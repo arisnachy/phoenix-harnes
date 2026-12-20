@@ -928,6 +928,17 @@ export async function createNodeLocalModelRuntimeManager(): Promise<LocalModelRu
       },
     }),
     enableStrata:true,
+    enableRustingStrata:true,
+    rustingStrataGpuFreeBytes: async () => {
+      try {
+        const result = await promisify(execFile)(process.platform === 'win32' ? 'nvidia-smi.exe' : 'nvidia-smi', [
+          '--query-gpu=memory.free', '--format=csv,noheader,nounits',
+        ], { windowsHide: true, timeout: 5000, maxBuffer: 32768 })
+        const rows = result.stdout.trim().split(/\r?\n/u)
+        if (rows.length !== 1 || !/^\d+$/u.test(rows[0]?.trim() ?? '')) return undefined
+        return Number(rows[0]) * 1024 ** 2
+      } catch { return undefined }
+    },
     pullOllamaModel,
     deleteOllamaModel: deleteInstalledOllamaModel,
     readOllamaThinking: readOllamaThinkingCapabilities,

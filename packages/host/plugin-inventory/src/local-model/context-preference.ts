@@ -17,6 +17,12 @@ export function applyLocalContextPreference(
   model: LocalModelCatalogEntry, preference: LocalContextPreference | undefined,
 ): LocalModelCatalogEntry {
   const target = preference ?? 'max'
+  if (model.backend === 'rustingstrata') {
+    if (typeof target !== 'number' || !isLocalContextPreference(target)) return model
+    const contextWindow = Math.min(model.contextWindow, target)
+    return { ...model, contextWindow, preferredContextWindow: contextWindow,
+      maxTokens: Math.min(model.maxTokens, contextWindow - 1) }
+  }
   if (model.backend !== 'ollama' || target === 'auto'
     || !isLocalContextPreference(target) || model.nativeContextWindow === undefined) return model
   const requested = target === 'max' ? model.nativeContextWindow : target

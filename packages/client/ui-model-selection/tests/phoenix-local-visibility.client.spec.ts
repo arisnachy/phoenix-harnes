@@ -31,6 +31,27 @@ function localState(installed: boolean): PhoenixLocalInstallState {
 }
 
 describe('Phoenix Local selector availability', () => {
+  it('offers an installed RustingStrata profile without hiding the Strata copy of its weights', () => {
+    const rust = 'rustingstrata:qwen'
+    const strata = 'strata:qwen'
+    const state: PhoenixLocalInstallState = {
+      selectedModelId: strata,
+      installedModelIds: [strata],
+      strataInstalledModelIds: [strata],
+      catalog: [
+        { id: strata, displayName: 'Qwen', backend: 'strata', weightGroup: 'same-file' },
+        { id: rust, displayName: 'Qwen', backend: 'rustingstrata', weightGroup: 'same-file' },
+      ],
+    }
+    const selection = { provider: 'phoenix-local', model: rust }
+    expect(() => { assertPhoenixLocalSelectable(selection, state) }).toThrow()
+    const ready = { ...state, rustingStrataInstalledModelIds: [rust] }
+    expect(() => { assertPhoenixLocalSelectable(selection, ready) }).not.toThrow()
+    const directory = { current: selectedCloud, routable: true, groups: [LOCAL_GROUP], failures: [] }
+    const models = projectPhoenixLocalAvailability(directory, ready).groups[0]?.models
+    expect(models?.map(model => model.id)).toEqual([strata, rust])
+    expect(models?.[1]?.description).toContain('RustingStrata')
+  })
   it('hides Phoenix Local and marks it unroutable until its selected model is installed', () => {
     const projected = projectPhoenixLocalAvailability({
       current: selectedLocal,
@@ -95,8 +116,8 @@ describe('Installed local model selection', () => {
     expect(result.current.model).toBe(gemma)
     expect(result.groups[1]?.name).not.toContain('🔥')
     expect(result.groups[1]?.models.map(model => model.id)).toEqual([gemma, qwen, 'gguf'])
-    expect(() => assertPhoenixLocalSelectable({ provider: 'phoenix-local', model: qwen }, inventory)).not.toThrow()
-    expect(() => assertPhoenixLocalSelectable({ provider: 'phoenix-local', model: 'stale' }, inventory)).toThrow()
+    expect(() => { assertPhoenixLocalSelectable({ provider: 'phoenix-local', model: qwen }, inventory) }).not.toThrow()
+    expect(() => { assertPhoenixLocalSelectable({ provider: 'phoenix-local', model: 'stale' }, inventory) }).toThrow()
   })
 
   it('exposes and persists only the active local model thinking choices without sending synthetic effort to the session', async () => {

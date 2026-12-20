@@ -6,7 +6,7 @@ import type { AgentHandle } from '@phoenix-ai/dsh-agent'
 import { CallId, createUserMessage } from '@phoenix-ai/dsh-llm'
 import { SessionId } from '@phoenix-ai/dsh-session'
 import type {} from '@phoenix-ai/dsh-agent-presets'
-import type {} from '@phoenix-ai/dsh-system-prompt'
+import { PHOENIX_ORIGIN_IDENTITY } from '@phoenix-ai/dsh-system-prompt'
 import { assertFixtureInventory, launchWebScaffold, type WebScaffold } from './scaffold.ts'
 
 const SNAPSHOT_DIR = fileURLToPath(new URL('./snapshots/minimal-preset', import.meta.url))
@@ -46,7 +46,7 @@ describe('minimal agent preset', () => {
     if (failures.length > 1) throw new AggregateError(failures, 'minimal preset smoke teardown failed')
   })
 
-  it('sends the exact RL prompt and schemas, then executes the persistent shell and editor', async () => {
+  it('sends provenance and the exact minimal persona and schemas, then runs the shell and editor', async () => {
     agentHandle.agent.followup(createUserMessage({
       content: [{ type: 'text', text: PROMPT }],
       source: { kind: 'user' },
@@ -107,8 +107,8 @@ describe('minimal agent preset', () => {
       .replaceAll('\\', '/')
       .trimEnd()
 
+    expect(requestHeader.system).toBe(PHOENIX_ORIGIN_IDENTITY + '\n\nYou are a helpful software engineer assistant.')
     expect({
-      prompt: requestHeader.system,
       tools: requestHeader.tools?.map(tool => tool.name === 'pwsh' ? 'bash' : tool.name),
       bash: text(shell),
       editor: text(editor),
@@ -118,7 +118,6 @@ describe('minimal agent preset', () => {
         "editor": "Here's the content of {{cwd}}/preset-smoke.txt with line numbers (which has a total of 2 lines):
            1  MINIMAL_EDITOR_OK
            2",
-        "prompt": "You are a helpful software engineer assistant.",
         "tools": [
           "bash",
           "gmail_read",

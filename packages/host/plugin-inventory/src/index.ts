@@ -1,3 +1,7 @@
+import { localMediaJobState, localVideoMediaReady, setupMissingMediaForVideo, startLocalMediaJob } from './local-media-job.js'
+import { configuredRef2vaRoot, loadRef2vaWorker } from './local-h3-ref2va.js'
+import { verifyLocalH3, renderLocalH3 } from './local-h3-video.js'
+import { configuredQwenTrialRoot, loadQwenTrialWorker, qwenImagePreferred, qwenImageTrialStatus } from './qwen-image-trial.js'
 import { configuredFluxRoot, loadFluxWorker, type FluxImageInput } from './flux-image.js'
 import { applyLocalContextPreference } from './local-model/context-preference.js'
 /** Read-only Loader inventory plus trusted PHOENIX update and local-model controls. */
@@ -27,7 +31,7 @@ import {
 } from './local-model/index.ts'
 import { searchLocalLibrary } from './local-model/library.ts'
 import { resolvePhoenixHome } from './local-model/node-runtime.ts'
-import type { StrataOperation, StrataJob } from './types.ts'
+import type { LocalMediaJobState, StrataOperation, StrataJob } from './types.ts'
 import { startStrataOperation, strataJobState } from './local-model/strata-manager.ts'
 import { startEngineMaintenance } from './local-model/engine-maintenance.ts'
 import { createLocalModelPaths } from './local-model/paths.ts'
@@ -148,6 +152,12 @@ function publicLocalSnapshot(snapshot: LocalModelRuntimeSnapshot): PhoenixLocalM
     installedModelIds: [...snapshot.installedModelIds],
     ...(snapshot.ollamaInstalledModelIds === undefined ? {} : { ollamaInstalledModelIds: [...snapshot.ollamaInstalledModelIds] }),
     ...(snapshot.strataInstalledModelIds === undefined ? {} : { strataInstalledModelIds:[...snapshot.strataInstalledModelIds] }),
+    ...(snapshot.rustingStrataInstalledModelIds === undefined ? {}
+      : { rustingStrataInstalledModelIds: [...snapshot.rustingStrataInstalledModelIds] }),
+    ...(snapshot.rustingStrataTelemetry === undefined || snapshot.phase !== 'running' ? {}
+      : { rustingStrataTelemetry: { ...snapshot.rustingStrataTelemetry } }),
+    ...(snapshot.phase === 'running' && snapshot.rustingGatewayFirstAnswerMs !== undefined
+      ? { rustingGatewayFirstAnswerMs: snapshot.rustingGatewayFirstAnswerMs } : {}),
     ...(snapshot.strataActive === undefined ? {} : { strataActive:snapshot.strataActive }),
     thinking: snapshot.thinking ?? null,
     ...(snapshot.contextPreferences === undefined ? {} : { contextPreferences: snapshot.contextPreferences }),
@@ -175,10 +185,12 @@ function publicLocalSnapshot(snapshot: LocalModelRuntimeSnapshot): PhoenixLocalM
         ...(model.residentVramBytes === undefined ? {} : { residentVramBytes: model.residentVramBytes }),
         ...(model.residentContextWindow === undefined ? {} : { residentContextWindow: model.residentContextWindow }),
         ...(model.capabilities === undefined ? {} : { capabilities: [...model.capabilities] }),
-        ...(model.backend === 'strata' && model.weightGroup ? { weightGroup:model.weightGroup } : {}),
-        ...(model.backend === 'strata' && model.architecture ? { architecture:model.architecture } : {}),
-        ...(model.backend === 'strata' && model.lastRates && model.id === snapshot.selectedModelId
-          && snapshot.strataActive ? { lastRates:model.lastRates } : {}),
+        ...((model.backend === 'strata' || model.backend === 'rustingstrata') && model.weightGroup ? { weightGroup:model.weightGroup } : {}),
+        ...(model.backend === 'rustingstrata' && model.runtimeVersion ? { runtimeVersion:model.runtimeVersion } : {}),
+        ...(model.backend === 'rustingstrata' && model.vision !== undefined ? { vision:model.vision } : {}),
+        ...((model.backend === 'strata' || model.backend === 'rustingstrata') && model.architecture ? { architecture:model.architecture } : {}),
+        ...((model.backend === 'strata' || model.backend === 'rustingstrata') && model.lastRates && model.id === snapshot.selectedModelId
+          && (model.backend === 'rustingstrata' ? snapshot.phase === 'running' : snapshot.strataActive) ? { lastRates:model.lastRates } : {}),
         ...(model.quantization === undefined ? {} : { quantization: model.quantization }),
         ...(model.parameterSize === undefined ? {} : { parameterSize: model.parameterSize }),
         maxTokens: model.maxTokens,
@@ -470,6 +482,14 @@ export class PluginInventoryGateway extends TypertRemoteService {
    * Read the state of Host-owned Strata maintenance.
    * @returns Current maintenance phase and progress.
    */
+  /** Read the optional media installer without starting a download. */
+  @Remote('mediaSetupState')
+  mediaSetupState(): LocalMediaJobState { return localMediaJobState() }
+
+  /** Begin the allowlisted media install after the Settings consent gesture. */
+  @Remote('startMediaSetup')
+  startMediaSetup(request: { acceptTerms: boolean }): LocalMediaJobState { return startLocalMediaJob(request) }
+
   @Remote('strataMaintenanceState')
   strataMaintenanceState(): StrataJob { return strataJobState() }
 
@@ -1217,10 +1237,11 @@ export class PluginInventoryGateway extends TypertRemoteService {
    * @returns Updated sanitized Phoenix Local state.
    */
   /** Host-only bridge, not exposed to RPC callers. */
-  fluxGpuConfigured(): boolean { return configuredFluxRoot() !== undefined }
+  fluxGpuConfigured(): boolean { return !qwenImagePreferred() && configuredFluxRoot() !== undefined }
 
   /** Admit FLUX only after the same Strata model cedes the GPU. */
   async generateFluxImage(args: FluxImageInput, signal: AbortSignal): Promise<Buffer> {
+    if (qwenImagePreferred()) throw new Error('El perfil de imágenes requiere Qwen-Image.')
     const root = configuredFluxRoot()
     if (root === undefined) throw new Error('FLUX GPU no está configurado.')
     const local = await this.localModel
@@ -1228,6 +1249,62 @@ export class PluginInventoryGateway extends TypertRemoteService {
     const worker = await loadFluxWorker()
     await worker.verifyFluxInstall(root)
     return await local.withImageGpuTurn(() => worker.runFluxGpu(root, args, signal), signal)
+  }
+
+  /** Owner-selected local image preference. */
+  qwenImagePreferred(): boolean { return qwenImagePreferred() }
+
+  /** Read local Qwen image file presence without loading any model. */
+  qwenImageTrialStatus(): ReturnType<typeof qwenImageTrialStatus> { return qwenImageTrialStatus() }
+
+  /** Host-only, opt-in Qwen-Image GPU trial. */
+  async generateQwenTrialImage(
+    args: { prompt: string; seed: number; width: number; height: number; reference?: Blob },
+    signal: AbortSignal,
+  ): Promise<Buffer> {
+    const root = configuredQwenTrialRoot()
+    if (root === undefined) throw new Error('Qwen-Image trial is not configured.')
+    const local = await this.localModel
+    if (!local.withImageGpuTurn) throw new Error('Strata cannot safely release the GPU.')
+    const worker = await loadQwenTrialWorker()
+    const files = await worker.verifyQwenTrial(root, signal, args.reference !== undefined)
+    return await local.withImageGpuTurn(
+      () => worker.runQwenTrial(root, files, args, signal), signal, { publishBeforeRestore: true },
+    )
+  }
+
+
+  localH3Configured(): boolean { return localVideoMediaReady() }
+
+  async generateLocalH3(brief: { imagePrompt: string; videoPrompt: string }, signal: AbortSignal): Promise<Buffer> {
+    const root = configuredQwenTrialRoot()
+    if (root === undefined || !this.localH3Configured()) {
+      const setup = setupMissingMediaForVideo()
+      if (setup.phase === 'running') {
+        throw new Error('PHOENIX está descargando los archivos que faltan. Consulta Ajustes → Modelos.')
+      }
+      if (setup.phase === 'missing' || setup.phase === 'error') {
+        throw new Error('Abre Ajustes → Modelos → Video e imágenes locales para aceptar las licencias o reanudar la instalación.')
+      }
+      throw new Error('El generador local de video no está disponible en este despliegue.')
+    }
+    const local = await this.localModel
+    if (!local.withImageGpuTurn) throw new Error('Strata no puede ceder la GPU de manera segura.')
+    const worker = await loadQwenTrialWorker()
+    const files = await worker.verifyQwenTrial(root, signal)
+    const ref2vaRoot = configuredRef2vaRoot()
+    const render = ref2vaRoot === undefined
+      ? await verifyLocalH3(signal).then(video => (reference: Buffer) => renderLocalH3(video, reference, brief.videoPrompt, signal))
+      : await loadRef2vaWorker().then(async (ref2va) => {
+        const media = await ref2va.verifyRef2va(ref2vaRoot, signal)
+        return (reference: Buffer) => ref2va.renderRef2va(media, reference, brief.videoPrompt, signal)
+      })
+    return await local.withImageGpuTurn(async () => {
+      const reference = await worker.runQwenTrial(root, files, {
+        prompt: brief.imagePrompt, width: 1536, height: 1024, seed: 42,
+      }, signal)
+      return await render(reference)
+    }, signal)
   }
 
   @Remote('stopLocalModel')

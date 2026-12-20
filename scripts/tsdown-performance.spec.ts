@@ -3,16 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { optimizePhoenixTsdownInput } from './tsdown-performance.ts'
-
-function matchesExternal(rule: unknown, specifier: string): boolean {
-  if (Array.isArray(rule)) return rule.some(candidate => matchesExternal(candidate, specifier))
-  if (typeof rule === 'string') return rule === specifier
-  if (rule instanceof RegExp) {
-    rule.lastIndex = 0
-    return rule.test(specifier)
-  }
-  return false
-}
+import { matchesExternal } from './tsdown-test-helpers.ts'
 
 async function fixture(manifest: Record<string, unknown>): Promise<string> {
   const cwd = await mkdtemp(join(tmpdir(), 'phoenix-tsdown-perf-'))

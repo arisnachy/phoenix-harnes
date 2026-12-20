@@ -27,6 +27,7 @@ import z from '@phoenix-ai/schemastery'
 import { bindScopeParent, createScope, scopeOf, type Scope, type ScopeKey, type ScopeParentBinding } from '@phoenix-ai/dsh-scope'
 // Type-only: resolves the `agent/created` lifecycle event this service watches.
 import type {} from '@phoenix-ai/dsh-agent'
+import type {} from '@phoenix-ai/dsh-tools'
 import { settingsNamespace, type SettingsScope, type default as SettingsService } from '@phoenix-ai/dsh-settings'
 import { dshHomePath } from '@phoenix-ai/dsh-home-paths'
 import { discoverPresets, USER_PRESET_DIR } from './discovery.ts'
@@ -90,6 +91,7 @@ export class AgentPresets extends Service {
       trust: z.union(['system', 'user'] as const).default('user'),
     })).default([]),
     includeUserRoot: z.boolean().default(true),
+    globalToolAllowlists: z.dict(z.array(z.string().required())),
   }) as z<Config>
 
   /**
@@ -520,6 +522,17 @@ export class AgentPresets extends Service {
         const stamp = await compositionStamp(preset.path)
         if (stamp === undefined) {
           throw new PresetMountError(preset.id, `composition file is unreadable: ${preset.path}`)
+        }
+        const allowlists = this.config.globalToolAllowlists
+        const allow = preset.trust === 'system' && allowlists !== undefined && Object.hasOwn(allowlists, preset.id)
+          ? allowlists[preset.id] : undefined
+        if (allow !== undefined) {
+          if (scope.ctx.get('tools') === undefined) {
+            throw new PresetMountError(preset.id, 'global tool allowlist requires the tool registry')
+          }
+          await scope.ctx.plugin(Object.assign((policyCtx: Context) => {
+            policyCtx.tools.limitGlobalTools(allow)
+          }, { inject: ['tools'] }))
         }
         await mountPreset(scope.ctx, preset)
         return { key, scope, stamp }

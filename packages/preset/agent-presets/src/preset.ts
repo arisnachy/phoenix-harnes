@@ -59,6 +59,8 @@ export interface Config {
    * configured root. False mounts a roster over `roots` alone.
    */
   includeUserRoot: boolean
+  /** Names of root-registered tools visible to each opted-in system preset. */
+  globalToolAllowlists?: Record<string, string[]>
 }
 
 /**

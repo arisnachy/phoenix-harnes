@@ -298,7 +298,7 @@ export function InputBar({
     voiceRepairAbortRef.current = controller
     setVoiceRepairing(true)
     setCodexVoiceFailure('Phoenix está recuperando Codex Live automáticamente…')
-    void waitForCodexLiveRepair(controller.signal).then(async outcome => {
+    void waitForCodexLiveRepair(controller.signal).then(async (outcome) => {
       if (controller.signal.aborted || voiceRepairAbortRef.current !== controller) return
       if (outcome === 'ready') {
         voiceStartingRef.current = true
@@ -418,7 +418,8 @@ export function InputBar({
     } finally {
       voiceStartingRef.current = false
     }
-  }, [ensureHarnessVoiceRecognition, locked, machineBusy, nativeCodexVoiceOnly, resumeAfterRepair, sessionId, startVoiceRecognition, voiceEnabled])
+  }, [ensureHarnessVoiceRecognition, locked, machineBusy, nativeCodexVoiceOnly,
+    resumeAfterRepair, sessionId, startVoiceRecognition, voiceEnabled])
 
   // Browser recognition is fallback input only. Never compete with an active
   // Codex Live microphone; when Live ends, the published assistant state causes
@@ -1139,95 +1140,108 @@ export function InputBar({
             {rightItems}
             {renderSlot('conversation.input.model', { locked: modelSeatLocked })}
             <ContextMeter useProjection={useProjection} t={t} />
-            {codexVoiceFailure !== null && !voiceEnabled && (
-              <span
-                role="status"
-                className={clsx(css.voiceFallback, (voiceRepairing || codexRealtimeRequiresLogin(codexVoiceFailure)) && css.voiceReconnect)}
-                data-codex-voice-fallback
-                title={voiceRepairing
-                  ? 'Codex Live: comprobando disponibilidad'
-                  : codexRealtimeRequiresLogin(codexVoiceFailure)
-                  ? 'Codex Live: inicia sesión de nuevo'
-                  : 'Codex Live no disponible. Abre Detalles para conocer el motivo.'}
-              >
-                {voiceRepairing
-                  ? <>Recuperando Codex Live… · <button type="button" className={css.voiceReconnectAction} onClick={() => { void toggleVoice() }}>Cancelar</button></>
-                  : codexRealtimeRequiresLogin(codexVoiceFailure)
-                  ? <>Codex desconectado · <button type="button" className={css.voiceReconnectAction} onClick={openCodexReconnection}>Reconectar</button></>
-                  : <>Codex Live sin conexión</>}
-              </span>
-            )}
-            {codexVoiceFailure !== null && !voiceRepairing
-              && !codexRealtimeRequiresLogin(codexVoiceFailure) && !voiceEnabled && (
-              <details className={css.voiceDetails}>
-                <summary aria-label="Mostrar diagnóstico de Codex Live">Detalles</summary>
-                <div className={css.voiceDetailsBody}>
-                  <p>Codex no pudo establecer el canal nativo de voz. Kira puede seguir trabajando con el respaldo de voz autorizado.</p>
-                  <code>{codexVoiceFailure.slice(0, 460)}</code>
+            {((voiceEnabled && (useAlternativeVoice || voiceAssistant.audioBlocked === true))
+              || (!voiceEnabled && (codexVoiceFailure !== null || voiceState !== 'unsupported'))) && (
+              <details className={css.voiceMenu}>
+                <summary aria-label="Opciones de voz" title="Opciones de voz">
+                  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+                    <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </summary>
+                <div className={css.voiceMenuBody}>
+                  {codexVoiceFailure !== null && !voiceEnabled && (
+                    <span
+                      role="status"
+                      className={clsx(
+                        css.voiceFallback, (voiceRepairing || codexRealtimeRequiresLogin(codexVoiceFailure)) && css.voiceReconnect,
+                      )}
+                      data-codex-voice-fallback
+                      title={voiceRepairing
+                        ? 'Codex Live: comprobando disponibilidad'
+                        : codexRealtimeRequiresLogin(codexVoiceFailure)
+                          ? 'Codex Live: inicia sesión de nuevo'
+                          : 'Codex Live no disponible. Abre Detalles para conocer el motivo.'}
+                    >
+                      {voiceRepairing
+                        ? <>Recuperando Codex Live… · <button type="button" className={css.voiceReconnectAction} onClick={() => { void toggleVoice() }}>Cancelar</button></>
+                        : codexRealtimeRequiresLogin(codexVoiceFailure)
+                          ? <>Codex desconectado · <button type="button" className={css.voiceReconnectAction} onClick={openCodexReconnection}>Reconectar</button></>
+                          : <>Codex Live sin conexión</>}
+                    </span>
+                  )}
+                  {codexVoiceFailure !== null && !voiceRepairing
+                    && !codexRealtimeRequiresLogin(codexVoiceFailure) && !voiceEnabled && (
+                    <details className={css.voiceDetails}>
+                      <summary aria-label="Mostrar diagnóstico de Codex Live">Detalles</summary>
+                      <div className={css.voiceDetailsBody}>
+                        <p>Codex no pudo abrir el canal nativo de voz.
+                          {' '}Kira puede seguir trabajando con el respaldo de voz autorizado.</p>
+                        <code>{codexVoiceFailure.slice(0, 460)}</code>
+                      </div>
+                    </details>
+                  )}
+                  {codexVoiceFailure !== null && !voiceRepairing
+                    && !codexRealtimeRequiresLogin(codexVoiceFailure) && !voiceEnabled && (
+                    <button
+                      type="button"
+                      className={css.voiceReconnectAction}
+                      data-codex-live-retry
+                      disabled={locked || machineBusy}
+                      aria-label="Reintentar conexión nativa de Codex Live"
+                      title="Volver a comprobar Codex Live y reabrir la voz nativa. No activa el reconocimiento del navegador."
+                      onClick={() => { void toggleVoice() }}
+                    >
+                      Reintentar Codex Live
+                    </button>
+                  )}
+                  {voiceEnabled && voiceAssistant.audioBlocked === true && (
+                    <button type="button" className={css.voiceAudioUnlock}
+                      data-codex-audio-unlock
+                      aria-label="Activar sonido de Codex"
+                      title="El navegador bloqueó la reproducción. Activar sonido sin reiniciar la conversación."
+                      onMouseDown={keepFocus}
+                      onClick={() => { retryCodexRealtimeAudio() }}>
+                      Activar sonido
+                    </button>
+                  )}
+                  {voiceEnabled && useAlternativeVoice && (
+                    <span className={css.voiceAlternativeActive} role="status"
+                      title="Reconocimiento del navegador con voz de PHOENIX. No es Codex Live.">
+                      Voz alternativa activa
+                      <button type="button" className={css.voiceReconnectAction}
+                        onClick={() => {
+                          setApprovedVoiceFallback(false)
+                          voiceRef.current?.abort()
+                          voiceRef.current = null
+                          setVoiceAssistantActive(false)
+                          setUseAlternativeVoice(false)
+                          setCodexVoiceFailure(null)
+                        }}>Revocar permiso</button>
+                    </span>
+                  )}
+                  {!voiceRepairing && voiceState !== 'unsupported' && !voiceEnabled && (
+                    <button
+                      type="button"
+                      className={css.voiceReconnectAction}
+                      data-phoenix-voice-alternative
+                      aria-label="Usar voz alternativa de Phoenix"
+                      title="Usa el reconocimiento del navegador, que puede usar su propio servicio, y la voz local de PHOENIX. El modelo del chat conserva sus herramientas. No es Codex Live."
+                      disabled={locked || machineBusy}
+                      onClick={chooseAlternativeVoice}
+                    >
+                      Usar voz alternativa
+                    </button>
+                  )}
                 </div>
               </details>
-            )}
-            {codexVoiceFailure !== null && !voiceRepairing
-              && !codexRealtimeRequiresLogin(codexVoiceFailure) && !voiceEnabled && (
-              <button
-                type="button"
-                className={css.voiceReconnectAction}
-                data-codex-live-retry
-                disabled={locked || machineBusy}
-                aria-label="Reintentar conexión nativa de Codex Live"
-                title="Volver a comprobar Codex Live y reabrir la voz nativa. No activa el reconocimiento del navegador."
-                onClick={() => { void toggleVoice() }}
-              >
-                Reintentar Codex Live
-              </button>
-            )}
-            {voiceEnabled && voiceAssistant.audioBlocked === true && (
-              <button type="button" className={css.voiceAudioUnlock}
-                data-codex-audio-unlock
-                aria-label="Activar sonido de Codex"
-                title="El navegador bloqueó la reproducción. Activar sonido sin reiniciar la conversación."
-                onMouseDown={keepFocus}
-                onClick={() => { retryCodexRealtimeAudio() }}>
-                Activar sonido
-              </button>
-            )}
-            {voiceEnabled && useAlternativeVoice && (
-              <span className={css.voiceAlternativeActive} role="status"
-                title="Respaldo autorizado: reconocimiento del navegador y voz de Phoenix (Kokoro si está disponible). No es Codex Live.">
-                Voz alternativa activa
-                <button type="button" className={css.voiceReconnectAction}
-                  onClick={() => {
-                    setApprovedVoiceFallback(false)
-                    voiceRef.current?.abort()
-                    voiceRef.current = null
-                    setVoiceAssistantActive(false)
-                    setUseAlternativeVoice(false)
-                    setCodexVoiceFailure(null)
-                  }}>Revocar permiso</button>
-              </span>
-            )}
-            {codexVoiceFailure !== null
-              && !codexRealtimeRequiresLogin(codexVoiceFailure)
-              && voiceState !== 'unsupported' && !voiceEnabled && (
-              <button
-                type="button"
-                className={css.voiceReconnectAction}
-                data-phoenix-voice-alternative
-                aria-label="Usar voz alternativa de Phoenix"
-                title="Autorizar el reconocimiento del navegador y síntesis de Phoenix (Kokoro si está disponible). No es Codex Live. Guarda el permiso localmente hasta revocarlo."
-                disabled={locked || machineBusy}
-                onClick={chooseAlternativeVoice}
-              >
-                Usar voz alternativa
-              </button>
             )}
             {(voiceState !== 'unsupported' || hasCodexRealtimeVoiceSupport()) && (
               <Tooltip
                 label={voiceRepairing
                   ? 'Cancelar la recuperación automática de Codex Live'
                   : codexVoiceFailure !== null
-                  ? 'Codex Live sin conexión. Reintenta la voz nativa o consulta Detalles.'
-                  : voiceEnabled ? t('input.voice.stop') : t('input.voice.start')}
+                    ? 'Codex Live sin conexión. Reintenta la voz nativa o consulta Detalles.'
+                    : voiceEnabled ? t('input.voice.stop') : t('input.voice.start')}
                 side="top"
                 delayMs={500}
               >

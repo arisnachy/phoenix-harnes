@@ -20,8 +20,9 @@ $held = $false
 try {
   try { $held = $mutex.WaitOne([TimeSpan]::FromMinutes(25)) } catch [System.Threading.AbandonedMutexException] { $held = $true }
   if (-not $held) { throw 'Otra instalación de FLUX sigue en progreso.' }
-if ((Test-Path -LiteralPath $py) -and (Test-Path -LiteralPath $ready) -and ((Get-Content -LiteralPath $ready -Raw).Trim() -eq $commit)) {
-  & $py -c 'import openvino, torch, fastapi, uvicorn; from diffusers import Flux2KleinPipeline; assert "CPU" in openvino.Core().available_devices'
+ if ((Test-Path -LiteralPath $py) -and (Test-Path -LiteralPath $ready) -and ((Get-Content -LiteralPath $ready -Raw).Trim() -eq $commit)) {
+  # Inner quotes are doubled so they survive native argument passing on Windows PowerShell 5.1.
+  & $py -c 'import openvino, torch, fastapi, uvicorn; from diffusers import Flux2KleinPipeline; assert ''CPU'' in openvino.Core().available_devices'
   if ($LASTEXITCODE -eq 0) {
     Set-Content -LiteralPath $ready -Value $commit -Encoding Ascii
     Write-Host '[PHOENIX FastSD] Python environment verified.'
@@ -44,7 +45,7 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
     $prefix = if ($systemPython -eq 'py') { @('-3') } else { @() }
     & $systemPython @prefix -m pip install --user uv
     if ($LASTEXITCODE -eq 0) {
-      $userScripts = (& $systemPython @prefix -c 'import sysconfig; print(sysconfig.get_path("scripts", scheme="nt_user"))' | Select-Object -Last 1)
+      $userScripts = (& $systemPython @prefix -c 'import sysconfig; print(sysconfig.get_path(''scripts'', scheme=''nt_user''))' | Select-Object -Last 1)
       if ($LASTEXITCODE -eq 0 -and $userScripts) { $env:PATH = $userScripts.Trim() + ';' + $env:PATH }
     }
   }
@@ -89,7 +90,7 @@ if (-not $venvHealthy) {
 if (-not (Test-Path -LiteralPath $py)) { throw 'No se encontró el ejecutable Python de FastSD.' }
 Invoke-Checked 'uv' @('pip', 'install', '--python', $py, 'torch==2.8.0', '--index-url', 'https://download.pytorch.org/whl/cpu')
 Invoke-Checked 'uv' @('pip', 'install', '--python', $py, '-r', (Join-Path $destination 'requirements.txt'))
-Invoke-Checked $py @('-c', 'import openvino, torch, fastapi, uvicorn; from diffusers import Flux2KleinPipeline; assert "CPU" in openvino.Core().available_devices; print("FLUX.2 OpenVINO dependencies ready")')
+Invoke-Checked $py @('-c', 'import openvino, torch, fastapi, uvicorn; from diffusers import Flux2KleinPipeline; assert ''CPU'' in openvino.Core().available_devices; print(''FLUX.2 OpenVINO dependencies ready'')')
 Set-Content -LiteralPath $ready -Value $commit -Encoding Ascii
 Write-Host '[PHOENIX FastSD] Instalación preparada. El modelo se descargará bajo demanda en la primera generación.'
 

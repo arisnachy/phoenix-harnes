@@ -73,6 +73,17 @@ export type LocalModelCatalogEntry = LocalModelMetadata & (
     lastRates?: { prefill?: number; decode?: number }
   }
   | {
+    backend: 'rustingstrata'
+    rustingStrataId: string
+    rustingStrataModelName: string
+    runtimeVersion?: string
+    profileHash?: string
+    weightGroup?: string
+    architecture?: string
+    vision?: boolean
+    lastRates?: { prefill?: number; decode?: number }
+  }
+  | {
     backend: 'llama-server'
     modelFileName: string
     sourceUrl: string
@@ -125,6 +136,7 @@ export interface LocalModelPersistentState {
   mode: LocalModelMode
   selectedModelId: string
   installedModelIds: string[]
+  rustingStrataExcludedIds?: string[]
   /** User choice; existing Qwen installations keep their previous off default. */
   thinking?: LocalThinking
   /** Persist explicit context choices by stable model id. */
@@ -171,5 +183,8 @@ export interface LocalModelRuntimeSnapshot extends LocalModelPersistentState {
   /** Models physically present in Ollama, independent of PHOENIX linkage. */
   ollamaInstalledModelIds?: string[]
   strataInstalledModelIds?: string[]
+  rustingStrataInstalledModelIds?: string[]
+  rustingGatewayFirstAnswerMs?: number
+  rustingStrataTelemetry?: import('./rustingstrata-runtime.js').RustingStrataTelemetry
   strataActive?: boolean
 }

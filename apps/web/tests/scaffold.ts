@@ -408,6 +408,7 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
     surfaceContext?: boolean
   } | undefined
   const surfaceContext = webRuntimeConfig?.surfaceContext !== false
+  const shippedPresetConfig = (composedRows.find(row => row.id === 'agent-presets')?.config ?? {}) as Record<string, unknown>
   const patches: PatchOptions[] = [
     ...basePatches,
     ...surfacePatches,
@@ -427,6 +428,7 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
     {
       id: 'agent-presets',
       config: {
+        ...shippedPresetConfig,
         default: 'standard',
         roots: [{ path: SHIPPED_PRESET_DIR, trust: 'system' }],
         includeUserRoot: false,
@@ -515,7 +517,7 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
       ? []
       // Never the derived harness-home root: a developer's own presets must not
       // be able to change a golden, whatever roots a scenario asks for.
-      : [{ id: 'agent-presets', config: { ...options.agentPresets, includeUserRoot: false } }],
+      : [{ id: 'agent-presets', config: { ...shippedPresetConfig, ...options.agentPresets, includeUserRoot: false } }],
     ...options.toolsMode === undefined ? [] : [{ id: 'tools', config: { mode: options.toolsMode } }],
     // The shipped Web bundle already owns both runners and the Cordis UI. This
     // scenario adds only the model-facing tools that exercise those services.

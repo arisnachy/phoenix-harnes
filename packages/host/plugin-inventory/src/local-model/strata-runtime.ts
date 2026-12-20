@@ -425,7 +425,7 @@ export async function startInstalledStrata(
     if (running.length === 1 && !status.loading && obj(status.install).running !== true) {
       const live = running[0]
       const previous = await previousStrataServer(live, model)
-      if (previous && await checkStrataHealth(previous.baseUrl, model)) {
+      if (live && previous && await restoreStrataReadiness(live, previous.baseUrl, model)) {
         handedOff = true
         return { ...previous, releaseIfExited: () => releaseExitedStrata(previous.pid, release), stop: async () => {
           await callStrataTool('strata_stop', { port: previous.port, force: false }, 120_000)
@@ -542,8 +542,44 @@ async function rememberStrataServer(model: StrataEntry, port: number, pid: numbe
   } catch { /* A missing receipt disables reattachment only. */ }
 }
 
+/** Recover an idle, PHOENIX-owned exact Strata model without stopping the server.
+ * @param model - Verified selected model and context.
+ * @param port - Loopback port of the running managed server.
+ * @returns Whether Strata now reports the exact model loaded and ready.
+ */
+export async function recoverOwnedStrata(model: StrataEntry, port: number): Promise<boolean> {
+  try {
+    const status = obj(await callStrataTool('strata_status', { port, hardware:false }))
+    const running = rows(status.running)
+    if (running.length !== 1 || status.loading || obj(status.install).running === true) return false
+    const live = running[0]
+    if (live?.port !== port || (queuedCount(live) ?? 0) > 0) return false
+    const previous = await previousStrataServer(live, model)
+    return previous !== undefined && await restoreStrataReadiness(live, previous.baseUrl, model)
+  } catch { return false }
+}
+
+async function restoreStrataReadiness(live: Row, baseUrl: string, model: StrataEntry): Promise<boolean> {
+  try {
+    const root = new URL(baseUrl)
+    const response = await fetch(new URL('/health', root), { signal:AbortSignal.timeout(3000), redirect:'error' })
+    if (!response.ok) return false
+    const health = obj(await response.json())
+    if (strataHealthMatches(health, model)) return true
+    if (live.loaded !== false || health.loaded !== false || queuedCount(live) !== 0 || health.api_key !== false
+      || !strataHealthMatches({ ...health, loaded:true }, model)) return false
+    // Native load admission refuses active or queued requests atomically. Do not
+    // send a synthetic chat turn, and never force-stop on a refused reload.
+    const resumed = await fetch(new URL('/v1/load', root), {
+      method:'POST', headers:{ 'Content-Type':'application/json' },
+      body:JSON.stringify({ model:model.strataModelName }), signal:AbortSignal.timeout(180_000), redirect:'error',
+    })
+    return resumed.ok && await checkStrataHealth(baseUrl, model)
+  } catch { return false }
+}
+
 async function previousStrataServer(live: Row | undefined, model: StrataEntry) {
-  if (!live || !positive(live.port) || live.port > 65535 || live.loaded !== true || live.busy !== false
+  if (!live || live.other === true || !positive(live.port) || live.port > 65535 || live.busy !== false
     || (model.vision !== undefined && live.images !== model.vision)
     || live.api_key_required !== false || (live.model !== model.strataModelName && live.model !== model.strataId)
     || live.context !== model.contextWindow

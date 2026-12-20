@@ -74,6 +74,42 @@ function client(initial = snapshot()): PhoenixLocalModelClient & { calls: Record
 }
 
 describe('PhoenixLocalPanel', () => {
+  it('lets a discovered RustingStrata model be unlinked without selecting or deleting it', async () => {
+    const id = 'rustingstrata:gguf-example'
+    const base = snapshot()
+    const local = client(snapshot({ phase: 'ready', rustingStrataInstalledModelIds: [id],
+      catalog: [...base.catalog, { ...base.catalog[0]!, id, backend: 'rustingstrata', displayName: 'Shared GGUF' }],
+    }))
+    render(<PhoenixLocalPanel client={local} t={t} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Unlink Shared GGUF' }))
+    const dialog = screen.getByRole('alertdialog', { name: 'Shared GGUF' })
+    expect(dialog.textContent).toContain('No model files will be deleted.')
+    expect(local.calls['uninstall']).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Unlink' }))
+    await waitFor(() => { expect(local.calls['uninstall']).toHaveBeenCalledWith(id) })
+    expect(local.calls['setDefaultModel']).not.toHaveBeenCalled()
+  })
+
+
+  it('shows RustingStrata runtime readings without inventing missing telemetry', async () => {
+    const id = 'rustingstrata:qwen'
+    const local = client(snapshot({
+      selectedModelId: id, installedModelIds: [id], rustingStrataInstalledModelIds: [id], phase: 'running',
+      catalog: [{ id, backend: 'rustingstrata', displayName: 'Qwen RustingStrata', runtimeVersion: '1.8.5', sizeBytes: 1,
+        estimatedRamBytes: 0, contextWindow: 200000, maxTokens: 1024, recommended: false }],
+      rustingStrataTelemetry: { backend: 'cuda', contextWindow: 200000, vramUsedBytes: 2 ** 30,
+        ramCapBytes: 2 ** 31, expertHits: 95, expertMisses: 5, lastRates: { decode: 82 } },
+    }))
+    render(<div data-phoenix-settings-page="models-local"><PhoenixLocalPanel client={local} t={t} /></div>)
+    fireEvent.click(await screen.findByRole('button', { name: localEn.studioTabRuntime }))
+    expect(await screen.findByText('CUDA · Context:')).toBeTruthy()
+    expect(screen.getByText('GPU VRAM:')).toBeTruthy()
+    expect(screen.getByText('RAM max:')).toBeTruthy()
+    expect(screen.getByText('Expert cache (hits / misses):').parentElement?.textContent).toContain('95 / 5')
+    expect(screen.getByText('Decode:').parentElement?.textContent).toContain('82 tok/s')
+    expect(screen.queryByText('Prefill:')).toBeNull()
+  })
+
   it('uninstalls the exact row without changing the active model or deleting before confirmation', async () => {
     const local = client(snapshot({ installedModelIds: ['gemma-4-e2b-it-q4-0', 'qwen3.5-4b-q4-k-m'], phase: 'running' }))
     render(<div data-phoenix-settings-page="models-local"><PhoenixLocalPanel client={local} t={t} /></div>)
