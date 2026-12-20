@@ -1151,3 +1151,34 @@ it('shows both local media statuses without offering generation or silent fallba
   })
   expect(attempt.isError).toBe(true)
 })
+
+it('prioritizes host status over a third-party pricing lookup for the observed local model question', async () => {
+  const { ctx, agent } = await mount()
+  for (const name of ['local_image_status', 'local_video_status', 'mcp__heygen__get_video_model_costs',
+    'mcp__fastsd__status']) ctx.tools.register(tool(name))
+  const local = Object.assign(agent, { options: { provider: 'phoenix-local' } })
+  const result = await ctx.systemPrompt.assemble({
+    scope: local, requestProvider: 'phoenix-local', incomingUserText: 'Qué modelo de generación de video e imagen usas por defecto?',
+    localToolBudget: { maxTools: 100, maxSchemaChars: 100_000 },
+  })
+  const names = result.tools.map(t => t.name)
+  expect(names).toEqual(expect.arrayContaining(['local_image_status', 'local_video_status']))
+  expect(names).not.toContain('mcp__heygen__get_video_model_costs')
+  const search = await ctx.tools.execute({
+    signal, callId: CallId('media-status'), name: 'tool_search', agent: local,
+    arguments: { query: 'image generation video model', limit: 2 },
+  })
+  expect(JSON.stringify(search.value)).toContain('local_video_status')
+  expect(JSON.stringify(search.value)).toContain('local_image_status')
+})
+
+it('offers the native actuator immediately for a targeted Desktop Live capture', async () => {
+  const { ctx, agent } = await mount()
+  const local = Object.assign(agent, { options: { provider: 'phoenix-local' } })
+  ctx.tools.register(tool('computer'))
+  const result = await ctx.systemPrompt.assemble({
+    scope: local, requestProvider: 'phoenix-local',
+    incomingUserText: 'Usa computer para capturar la ventana de PHOENIX en Desktop Live sin cambiar el foco.',
+  })
+  expect(result.tools.map(t => t.name)).toContain('computer')
+})

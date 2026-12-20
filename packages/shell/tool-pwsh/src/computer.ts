@@ -2107,6 +2107,8 @@ export function registerComputerTool(ctx: Context): void {
       'If navigation fails, report the actual controller error and continue with other authorized web tools.',
       'Native Windows windows/focus/click/type/key/scroll retain the fixed PowerShell fallback.',
       'Use windows_state for live Windows foreground process name, native event counters and battery/AC state when relevant. No screenshots or PowerShell process needed; this is current state, not a recording of user activity. Compare revisions only during the same host lifetime and never poll repeatedly or launch model work for every event.',
+      'Desktop Live is the automatic viewer for computer. Use action=windows then action=screenshot with target=hwnd:0x... '
+      + 'from that list. This observes a covered window without focus. Do not search for another viewer tool or capture the full screen.',
       'For native Windows apps, prefer semantic uia_inspect on an exact hwnd from windows, then uia_invoke/toggle/select/expand/collapse/set_value on a returned enabled element and supported pattern.',
       'UIA mutations require foreground focus, a fresh same-session inspection, and normal permissions; re-inspect after every action. No password fields or field values are exposed.',
       'UIA returns semantic receipts instead of automatic image attachments. Use screenshot when visual verification is needed; never equate dispatch with application-level success.',
@@ -2260,7 +2262,11 @@ export function registerComputerTool(ctx: Context): void {
       return {
         action: args.action,
         status: 'ok' as const,
-        ...output.length > 0 && args.action !== 'screenshot' ? { details: output } : {},
+        ...output.length > 0 && args.action !== 'screenshot' ? {
+          details: args.action === 'windows'
+            ? output + '\nDesktop Live: use computer action=screenshot target=hwnd:0x... from this list. No focus needed.'
+            : output,
+        } : {},
         postScreenshot,
       }
     },

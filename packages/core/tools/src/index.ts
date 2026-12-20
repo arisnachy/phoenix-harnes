@@ -77,8 +77,13 @@ function unapprovedMediaAlternative(name: string, text: string | undefined, view
   const [, provider, operation = ''] = match
   const video = /video|talking_photo|avatar_generation/u.test(operation)
   const generated = /generate|generat|create|image_to_video|text_to_video|reference_to_video/u.test(operation)
-  if (!generated || !view.has(video ? 'local_video_status' : 'local_image_status')) return false
+  const catalog = /(?:model|cost|pricing|catalog|capabilit|status)/u.test(operation)
+  if ((!generated && !catalog) || !view.has(video ? 'local_video_status' : 'local_image_status')) return false
   const query = localDiscoveryText(text ?? '')
+  if (!generated && catalog) {
+    const explicit = query.split(/[^a-z0-9]+/u).includes(provider ?? '')
+    return !explicit && /\b(?:video|videos|image|imagen|imagenes|iamgen|iamage|generacion|generador|modelos?)\b/u.test(query)
+  }
   if (/\b(?:no|not|never|sin)\b/u.test(query)) return true
   const selected = /\b(?:con|usando|usa|usar|using|with|use)\s+(fastsd|canva|heygen|higgsfield|magnific|fal|replicate)\b/u.exec(query)
   return selected?.[1] !== provider
@@ -139,6 +144,10 @@ function rankLocalDiscovery<T extends { name: string; description: string }>(def
     const desc = localDiscoveryText(definition.description)
     const nameWords = name.split(/[^\p{L}\p{N}]+/u)
     let score = query === name ? 100_000 : 0
+    if (/\b(?:models?|modelos?|backend|default|status|instalados?|motor|generador)\b/u.test(query)) {
+      if (name === 'local_image_status' && /image|imagen|qwen|iamage|iamgen/u.test(query)) score += 9000
+      if (name === 'local_video_status' && /video|minimax|hailuo/u.test(query)) score += 9000
+    }
     if (name.length >= 3 && words.includes(name)) score += 5_000
     for (const word of words) {
       if (nameWords.includes(word)) score += 200
@@ -160,6 +169,14 @@ function rankLocalDiscovery<T extends { name: string; description: string }>(def
 function localInitialCapability(text: string): readonly string[] {
   const query = localDiscoveryText(text)
   const result: string[] = []
+  if (/\b(?:computer|escritorio|skydive|skidive|desktop live|captura de ventana)\b/u.test(query)
+    && /\b(?:usa|abre|captura\w*|muestra|localiza\w*|controla|escribe|clic|use|open|click|screenshot)\b/u.test(query)) {
+    result.push('computer')
+  }
+  if (/\b(?:navegador|browser|minibrowser|https?:\/\/)/u.test(query)
+    && /\b(?:abre|abrir|visita|navega|open|visit|browse)\b/u.test(query)) {
+    result.push(PUBLIC_BROWSER_NAVIGATE, READ_BROWSER_TAB)
+  }
   if (/\b(?:gmail|correo|inbox)\b/u.test(query)
     && /\b(?:revisar?|lee|leer|busca|buscar|check|read|search|muestra)\b/u.test(query)) {
     result.push('gmail_search', 'connector_list')
@@ -192,7 +209,7 @@ function localInitialCapability(text: string): readonly string[] {
   const fileAction = /\b(?:busca|encuentra|lista|enumera|muestra|localiza|explora|revisa|find|search|list|locate|scan|show|enumerate)\b/u
   if (result.length === 0 && matched.length === 1 && first !== undefined
     && (first.preferred[0] !== 'glob' || fileAction.test(query))) result.push(...first.preferred.slice(0, 1))
-  return [...new Set(result)].slice(0, LOCAL_DISCOVERY_LIMIT)
+  return [...new Set(result)]
 }
 
 /** Whether the current human explicitly requests a generated image, rather
@@ -1824,7 +1841,9 @@ export class ToolRuntime extends Service {
       && view.visible.has(TOOL_SEARCH_NAME) && incomingUserText !== undefined
       && !this.localInitialSeeded.has(scope)) {
       const initial = localInitialCapability(this.localHumanText.get(scope) ?? incomingUserText)
-        .filter(name => view.visible.has(name) && !isMcpToolName(name))
+        .filter(name => view.visible.has(name)
+          && (!isMcpToolName(name) || name === PUBLIC_BROWSER_NAVIGATE || name === READ_BROWSER_TAB))
+        .slice(0, LOCAL_DISCOVERY_LIMIT)
       if (initial.length > 0) this.searchMcpTools({ names: initial, limit: initial.length }, scope, requestProvider)
       // Only a claimed human mission gets a durable seed marker. Synthetic
       // assembly callers may provide a different explicit incoming request.
