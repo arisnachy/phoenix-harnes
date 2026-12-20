@@ -1321,7 +1321,8 @@ export class PluginInventoryGateway extends TypertRemoteService {
       return local.withImageGpuTurn(async () => ref.renderRef2va(media, await draw(), brief.videoPrompt, signal), signal)
     }
     return local.withImageGpuTurn(() => produce(media, brief, signal, draw,
-      (image, prompt, seconds, previous) => ref.renderRef2va(media, image, prompt, signal, seconds, previous)), signal)
+      (image, prompt, seconds, previous, namedRefs) =>
+        ref.renderRef2va(media, image, prompt, signal, seconds, previous, undefined, namedRefs)), signal)
   }
 
   @Remote('stopLocalModel')

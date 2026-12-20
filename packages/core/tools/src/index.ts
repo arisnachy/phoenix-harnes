@@ -89,17 +89,27 @@ function unapprovedMediaAlternative(name: string, text: string | undefined, view
   return selected?.[1] !== provider
 }
 
+function namedEpisodeRequest(query: string): boolean {
+  return /\bseries?\b/u.test(query) && /\b(?:episodio|capitulo)\s+(?:numero\s+)?[1-9][0-9]*\b/u.test(query)
+}
+
 function localVideoIntent(text: string | undefined): boolean {
   if (text === undefined) return false
   const query = localDiscoveryText(text)
   if (negatedMediaRequest(query)) return false
+  if (namedEpisodeRequest(query) && /\b(?:continua\w*|reanuda\w*)\b/u.test(query)) return true
   return /\b(?:videos?|clips?|tomas?|cortometraje|largometraje|pelicula|minimax h3|ref2va|local_video_generation)\b/u.test(query)
     && (/\b(?:genera\w*|crea\w*|haz\w*|render\w*|produc\w*|make|continua\w*|reanuda\w*|monta\w*)\b/u.test(query)
       || /\bhas\s+(?:un|una|el|la|este|esta|ese|esa)\s+(?:videos?|clips?|tomas?|cortometraje|largometraje|pelicula)\b/u.test(query))
 }
 
+const NEGATED_MEDIA_REQUEST = new RegExp(
+  String.raw`\b(?:no|not|never|sin|without)\s+(?:me\s+)?(?:(?:quiero|necesito|hace falta)\s+(?:que\s+(?:me\s+)?)?)?`
+    + String.raw`(?:genera\w*|crea\w*|haz\w*|hagas|has(?:\s+de)?|hacer|edita\w*|render\w*|produc\w*|continua\w*|`
+    + String.raw`reanuda\w*|monta\w*|generate|create|make|edit)\b`, 'u',
+)
 function negatedMediaRequest(query: string): boolean {
-  return /\b(?:no|not|never|sin|without)\s+(?:me\s+)?(?:(?:quiero|necesito|hace falta)\s+(?:que\s+(?:me\s+)?)?)?(?:genera\w*|crea\w*|haz\w*|hagas|has(?:\s+de)?|hacer|edita\w*|render\w*|produc\w*|continua\w*|reanuda\w*|monta\w*|generate|create|make|edit)\b/u.test(query)
+  return NEGATED_MEDIA_REQUEST.test(query)
 }
 const MCP_TOOL_PREFIX = 'mcp__'
 const TOOL_SEARCH_NAME = 'tool_search'
@@ -1925,8 +1935,10 @@ export class ToolRuntime extends Service {
     if (localDiscovery(scope, requestProvider)) {
       definitions = definitions.filter(definition => !unapprovedMediaAlternative(definition.name, currentText, view.visible))
       const mediaQuery = /\b(?:minima[xz]|hailuo|videos?|imagen(?:es)?|images?|iamgen|iamage|qwen[\s-]+(?:image|imagen))\b/u
-      if (currentText !== undefined && mediaQuery.test(localDiscoveryText(currentText))) {
-        for (const name of LOCAL_MEDIA_STATUS) {
+      const query = currentText === undefined ? '' : localDiscoveryText(currentText)
+      const statusTools = mediaQuery.test(query) ? LOCAL_MEDIA_STATUS : namedEpisodeRequest(query) ? ['local_video_status'] : []
+      if (statusTools.length > 0) {
+        for (const name of statusTools) {
           const status = view.visible.get(name)
           if (status !== undefined && !definitions.includes(status)) definitions.push(status)
         }

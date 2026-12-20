@@ -8,7 +8,7 @@ interface Ref2vaWorker {
   prepareRef2vaWav(input: Buffer, seconds: number): Buffer
   verifyRef2va(root: string, signal: AbortSignal): Promise<Ref2vaMedia>
   renderRef2va(media: Ref2vaMedia, reference: Buffer, prompt: string, signal: AbortSignal,
-    seconds?: number, previous?: Buffer, guide?: Buffer): Promise<Buffer>
+    seconds?: number, previous?: Buffer, guide?: Buffer, namedRefs?: readonly Buffer[]): Promise<Buffer>
 }
 
 /**
