@@ -36,6 +36,7 @@ export interface EpisodeStatus extends EpisodeKey {
   lastCompletedScene?: string
   nextScene?: string
   path?: string
+  requiresNativeAudio?: true
 }
 
 type StoredEpisode = EpisodeKey & {
@@ -204,8 +205,17 @@ async function publish(root: string, value: StoredEpisode, source: Buffer | stri
   }
 }
 
+function requiresNativeAudio(draft: StoredEpisode['draft']): boolean {
+  return draft.nativeAudio === undefined && draft.dialogue?.some(line => line.trim() !== '') === true
+}
+
 async function view(root: string, value: StoredEpisode): Promise<EpisodeStatus> {
   const { seriesId, episode, cast, completed, draft } = value
+  if (requiresNativeAudio(draft)) return {
+    seriesId, episode, cast, completed: 0, total: draft.scenes.length,
+    durationSeconds: draft.durationSeconds, state: 'pending', requiresNativeAudio: true,
+    ...(draft.scenes[0] === undefined ? {} : { nextScene: draft.scenes[0] }),
+  }
   const status: EpisodeStatus = {
     seriesId, episode, cast, completed, total: draft.scenes.length,
     durationSeconds: draft.durationSeconds, state: value.published ? 'complete' : 'pending',
@@ -246,11 +256,18 @@ export async function readStoredEpisodeStatus(cwd: string, key: EpisodeKey): Pro
  */
 export async function advanceStoredEpisode(
   cwd: string, key: EpisodeKey, input: EpisodeDraft | undefined, signal: AbortSignal, render: Render,
-  options: { finish?: boolean } = {},
+  options: { finish?: boolean; legacyAudio?: NativeVideoAudio } = {},
 ): Promise<EpisodeStatus> {
   validateKey(key)
   signal.throwIfAborted()
   const checked = input === undefined ? undefined : checkDraft(input)
+  const legacyAudio = parseNativeVideoAudio(options.legacyAudio)
+  if (legacyAudio !== undefined && checked !== undefined) {
+    throw Error('La actualización de audio nativo solo se usa al reanudar un episodio guardado.')
+  }
+  if (checked !== undefined && requiresNativeAudio(checked)) {
+    throw Error('El diálogo requiere la configuración de audio nativo.')
+  }
   const root = await realpath(resolve(cwd))
   const parts = ['.artifacts', 'series', 'show-' + key.seriesId]
   const identity = join(root, ...parts, String(key.episode))
@@ -276,6 +293,21 @@ export async function advanceStoredEpisode(
       await writeEpisode(folder, value)
     } else if (checked !== undefined && (JSON.stringify(checked) !== JSON.stringify(value.draft)
       || (input?.cast !== undefined && input.cast !== value.cast))) throw Error('Este episodio ya tiene otro plan guardado.')
+    if (requiresNativeAudio(value.draft)) {
+      if (legacyAudio === undefined) {
+        throw Error('Este episodio usa un plan antiguo sin audio nativo. Reanuda con nativeAudio para verificar el diálogo.')
+      }
+      // Old shots were not verified. Put the corrected draft in a distinct
+      // production and artifact identity without deleting the original files.
+      signal.throwIfAborted()
+      value = {
+        ...value, draft: { ...value.draft, nativeAudio: legacyAudio }, completed: 0, published: false,
+        artifact: 'minimax-h3-' + randomUUID() + '.mp4',
+      }
+      await writeEpisode(folder, value)
+    } else if (legacyAudio !== undefined) {
+      throw Error('El episodio ya tiene audio nativo o no contiene diálogo; reanuda sin nativeAudio.')
+    }
     const total = value.draft.scenes.length
     if (value.published) return await view(root, value)
     const brief = parseVideoBrief({

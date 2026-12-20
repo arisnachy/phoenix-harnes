@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { lstat, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -8,12 +8,14 @@ import { advanceStoredEpisode, readStoredEpisodeStatus } from '../src/video-epis
 import { rememberSeriesCharacter } from '../src/series-character-refs.ts'
 
 const key = { seriesId: 'aventura', episode: 1 }
+const nativeAudio = { language: 'Spanish', voice: 'Adult Dominican narrator', soundscape: 'Quiet wind', music: 'N/A' }
 const draft = {
   cast: 'Ana, exploradora de capa violeta, voz dominicana.',
   imagePrompt: 'Ana al pie de las montañas',
   videoPrompt: 'Una aventura de Ana',
   scenes: ['Ana cruza el puente', 'Ana llega a la casa'],
   dialogue: ['Ya voy', 'Llegamos'],
+  nativeAudio,
   durationSeconds: 25,
 }
 const mp4 = Buffer.from([0, 0, 0, 12, 102, 116, 121, 112, 105, 115, 111, 109])
@@ -151,6 +153,38 @@ it('preserves explicit native voice direction across a saved episode and resume'
       expect(plan.nativeAudio).toEqual(nativeAudio)
       return mp4
     })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it.each([true, false])('requires native audio before resuming unverified saved dialogue (published: %s)', async (published) => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-legacy-episode-'))
+  try {
+    const original = await advanceStoredEpisode(root, key, draft, stop,
+      async () => published ? mp4 : ({ completed: 1, total: 2 }))
+    const ledger = join(root, '.artifacts', 'series', 'show-aventura', 'episode-1.json')
+    const raw = JSON.parse(await readFile(ledger, 'utf8')) as { draft: Partial<typeof draft> }
+    delete raw.draft.nativeAudio
+    await writeFile(ledger, JSON.stringify(raw))
+    const before = await readFile(ledger)
+    await expect(advanceStoredEpisode(root, key, undefined, stop, fail)).rejects.toThrow(/audio nativo/u)
+    expect(await readFile(ledger)).toEqual(before)
+    const status = await readStoredEpisodeStatus(root, key)
+    expect(status).toMatchObject({ state: 'pending', completed: 0, requiresNativeAudio: true })
+    expect(status).not.toHaveProperty('path')
+    const repaired = await advanceStoredEpisode(root, key, undefined, stop, async (plan) => {
+      expect(plan.nativeAudio).toEqual(nativeAudio)
+      expect(plan.dialogue).toEqual(draft.dialogue)
+      expect(plan.scenes).toEqual(draft.scenes)
+      expect(plan.series.cast).toBe(draft.cast)
+      return mp4
+    }, { legacyAudio: nativeAudio })
+    expect(repaired).toMatchObject({ state: 'complete', completed: 2 })
+    expect(repaired.path).not.toEqual(original.path)
+    if (original.path !== undefined) expect(await readFile(original.path)).toEqual(mp4)
+    await expect(advanceStoredEpisode(root, key, undefined, stop, fail, { legacyAudio: nativeAudio }))
+      .rejects.toThrow(/ya tiene audio nativo/u)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

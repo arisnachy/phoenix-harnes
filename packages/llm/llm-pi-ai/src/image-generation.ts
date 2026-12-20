@@ -1731,7 +1731,7 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
             seriesId: { type: 'string' }, episode: { type: 'integer' }, cast: { type: 'string' },
             completed: { type: 'integer' }, total: { type: 'integer' }, durationSeconds: { type: 'integer' },
             lastCompletedScene: { type: 'string' }, nextScene: { type: 'string' },
-            path: { type: 'string' },
+            path: { type: 'string' }, requiresNativeAudio: { type: 'boolean', const: true },
           } },
         },
       },
@@ -1785,7 +1785,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Si falla, informa por qué y pide permiso antes de ofrecer otro motor. Primero planifica el guion y el reparto.',
       'Qwen Image dibuja la referencia fija. MiniMax H3 híbrido usa también el último fotograma de cada toma.',
       'Escribe en positivo. Para una serie, envía el plan completo una vez: el Host guardará cada toma hasta entregar el MP4.',
-      'Reanuda un episodio con resume=true, seriesId y episode solamente; conserva todas las tomas y diálogos del plan guardado.',
+      'Reanuda con resume=true, seriesId y episode. Solo si el estado indica requiresNativeAudio, añade nativeAudio.',
+      'La actualización conserva guion, diálogo y reparto, pero no reutiliza tomas antiguas sin verificar.',
       'Para videos sin serie, repite exactamente los argumentos hasta obtener el montaje MP4.',
       'Para un capítulo nuevo, consulta local_video_status del episodio anterior y conserva lo que pasó y el reparto; no vuelvas a generar el episodio anterior.',
       'Informa del avance en el idioma del usuario. Planifica acciones distintas y un desenlace solo en la última toma.',
@@ -1812,7 +1813,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
             music: { type: 'string', maxLength: 240, description: 'Música de fondo en inglés, sin voces. Usa N/A cuando no se quiere música.' },
           },
         },
-        resume: { type: 'boolean', description: 'Continúa un episodio guardado. Con true, pasa solo seriesId y episode.' },
+        resume: { type: 'boolean',
+          description: 'Con true, pasa seriesId y episode; añade nativeAudio solo si el plan antiguo lo necesita.' },
         seriesId: { type: 'string', description: 'Slug estable de la serie, reutilizado en todos sus episodios.' },
         episode: { type: 'integer', minimum: 1, description: 'Número de episodio cuando se usa seriesId.' },
         characters: { type: 'array', items: { type: 'string', maxLength: 64 }, minItems: 1, maxItems: 2,
@@ -1858,11 +1860,14 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       if (args.resume === true) {
         const { seriesId, episode } = args
         if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
-          || Object.keys(args).some(k => k !== 'resume' && k !== 'seriesId' && k !== 'episode')) {
-          throw Error('Para reanudar indica solo resume=true, seriesId y episode; se requiere MiniMax híbrido.')
+          || Object.keys(args).some(k => k !== 'resume' && k !== 'seriesId' && k !== 'episode' && k !== 'nativeAudio')) {
+          throw Error('Para reanudar indica resume=true, seriesId y episode; se requiere MiniMax híbrido.')
         }
+        const legacyAudio = parseNativeVideoAudio(args.nativeAudio)
         return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, undefined,
-          exec.signal, plan => generate(plan, exec.signal), { finish: true }))
+          exec.signal, plan => generate(plan, exec.signal), {
+            finish: true, ...(legacyAudio === undefined ? {} : { legacyAudio }),
+          }))
       }
       const { durationSeconds = hybrid ? 15 : 5, scenes = [''], dialogue, guideWav, resume, characters, nativeAudio: rawAudio, ...script } = args
       const nativeAudio = parseNativeVideoAudio(rawAudio)
