@@ -12,6 +12,7 @@
  * @module @phoenix-ai/dsh-tool-pwsh/computer
  */
 
+import { warmDesktop } from './warm-desktop.ts'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
@@ -1360,7 +1361,7 @@ public static class PhoenixDesktop {
 }
 "@
 
-Add-Type -TypeDefinition $source -Language CSharp
+if (-not ('PhoenixDesktop' -as [type])) { Add-Type -TypeDefinition $source -Language CSharp }
 [PhoenixDesktop]::EnableDpiAwareness()
 $action = $env:PHX_ACTION
 $button = if ($env:PHX_BUTTON) { $env:PHX_BUTTON } else { 'left' }
@@ -1837,6 +1838,9 @@ export async function runWindowsComputerAction(args: ComputerToolArgs, signal?: 
   }
 
   const invocation = windowsComputerInvocation(args)
+  if (sessionId && !descriptor && !isUiaAction(args.action)) {
+    return warmDesktop(WINDOWS_DRIVER, sessionId, invocation.env, DESKTOP_ACTION_TIMEOUT_MS, signal)
+  }
   return await executeComputerInvocation(invocation, signal)
 }
 
@@ -2248,7 +2252,7 @@ export function registerComputerTool(ctx: Context): void {
         const screenshotTarget = computerVerificationTarget(effectiveArgs, output)
         const fresh = await runWindowsComputerAction({
           action: 'screenshot', ...(screenshotTarget === undefined ? {} : { target: screenshotTarget }),
-        }, exec.signal)
+        }, exec.signal, session === undefined ? undefined : String(session.header.id))
         postScreenshot = await attachDesktopScreenshot(ctx, exec, fresh,
           desktopScreenshotLabel(`PHOENIX post-${args.action} desktop screenshot`, screenshotTarget))
       }
