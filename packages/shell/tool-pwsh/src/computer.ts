@@ -1024,6 +1024,15 @@ public static class PhoenixDesktop {
   [DllImport("user32.dll")]
   private static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
 
+  [DllImport("user32.dll")]
+  private static extern IntPtr WindowFromPoint(long point);
+  [DllImport("user32.dll")]
+  private static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
+
+  public static bool OwnsPoint(IntPtr hWnd, int x, int y) {
+    return GetAncestor(WindowFromPoint(((long)y << 32) | (uint)x), 2) == hWnd;
+  }
+
   public static int[] CaptureBounds(IntPtr hWnd) {
     if (hWnd == IntPtr.Zero || !IsWindow(hWnd) || IsIconic(hWnd))
       throw new InvalidOperationException("selected screenshot window is unavailable or minimized");
@@ -1033,7 +1042,7 @@ public static class PhoenixDesktop {
     int height = rect.Bottom - rect.Top;
     if (width <= 0 || height <= 0 || (long)width * height > 16000000L)
       throw new InvalidOperationException("selected window dimensions are not capturable");
-    return new int[] { width, height };
+    return new int[] { width, height, rect.Left, rect.Top };
   }
 
   public static bool SnapshotWindow(IntPtr hWnd, IntPtr hdc) {
@@ -1501,6 +1510,12 @@ switch ($action) {
         try {
           if (-not [PhoenixDesktop]::SnapshotWindow($hwnd, $hdc)) { throw 'selected window refused PrintWindow capture' }
         } finally { $graphics.ReleaseHdc($hdc) }
+        $point = [System.Windows.Forms.Cursor]::Position
+        if ([PhoenixDesktop]::OwnsPoint($hwnd, $point.X, $point.Y)) {
+          $pointer = [System.Windows.Forms.Cursors]::Default
+          $box = [System.Drawing.Rectangle]::new(($point.X - $size[2]), ($point.Y - $size[3]), $pointer.Size.Width, $pointer.Size.Height)
+          $pointer.Draw($graphics, $box)
+        }
       } else {
         $graphics.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $bitmap.Size, [System.Drawing.CopyPixelOperation]::SourceCopy)
       }
@@ -2247,8 +2262,9 @@ export function registerComputerTool(ctx: Context): void {
       if (args.action === 'screenshot') {
         postScreenshot = await attachDesktopScreenshot(ctx, exec, output,
           desktopScreenshotLabel('PHOENIX desktop screenshot', effectiveArgs.target))
-      } else if (shouldCaptureAfterAction(args.action) && !isMiniBrowserReceipt(output)) {
-        await delay(POST_ACTION_SETTLE_MS, exec.signal)
+      } else if (!isMiniBrowserReceipt(output) && (shouldCaptureAfterAction(args.action)
+        || (args.action === 'move' && computerVerificationTarget(effectiveArgs, output) !== undefined))) {
+        if (args.action !== 'move') await delay(POST_ACTION_SETTLE_MS, exec.signal)
         // Bind the verification image to the window that accepted the action,
         // not whatever application the user foregrounds while we capture it.
         const screenshotTarget = computerVerificationTarget(effectiveArgs, output)
