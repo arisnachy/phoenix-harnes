@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "c91cceaa624a3c909beb65d4b6d0710a71434401",
-  "publishedAt": "2026-12-20T15:07:14Z",
+  "sourceCommit": "83ab3de3b6c72f23882426ae462556edcb6f2fb4",
+  "publishedAt": "2026-12-20T16:11:13Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,20 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "83ab3de3b6c72f23882426ae462556edcb6f2fb4",
+      "publishedAt": "2026-12-20T16:11:13Z",
+      "summary": "Merge pull request #2717 from arisnachy/fix/native-media-schema-gpu-handoff",
+      "prNumber": 2717,
+      "changes": [
+        "fix(media): validate native status schemas at registration",
+        "test(media): verify native generators in the shipped preset",
+        "fix(local): expose cancellable wait for GPU restore",
+        "fix(local): wait for media handoff before chat admission",
+        "test(local): cover chat continuation after media rendering"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "c91cceaa624a3c909beb65d4b6d0710a71434401",
       "publishedAt": "2026-12-20T15:07:14Z",
