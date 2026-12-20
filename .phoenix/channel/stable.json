@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "83ab3de3b6c72f23882426ae462556edcb6f2fb4",
-  "publishedAt": "2026-12-20T16:11:13Z",
+  "sourceCommit": "4cb25e58cd4abd6a404e668578dcb63410b6ddb9",
+  "publishedAt": "2026-12-20T16:43:00Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,18 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "4cb25e58cd4abd6a404e668578dcb63410b6ddb9",
+      "publishedAt": "2026-12-20T16:43:00Z",
+      "summary": "Merge pull request #2719 from arisnachy/feat/skydive-modern-viewer",
+      "prNumber": 2719,
+      "changes": [
+        "feat(skydive): modern Desktop Live viewer with audio toggle and warmer actuator",
+        "perf(skydive): add action batching, no-activate flag, and 45ms live polling",
+        "feat(skydive): add virtual desktop isolation, fast input burst, UIA/WASAPI perception, and WebSocket stream"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "83ab3de3b6c72f23882426ae462556edcb6f2fb4",
       "publishedAt": "2026-12-20T16:11:13Z",
