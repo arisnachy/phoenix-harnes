@@ -1,6 +1,6 @@
 # Agent Note: Named local character references for series
 
-Status: proposed
+Status: implemented
 
 English | [中文](2026-12-20-series-character-references.zh.md)
 
@@ -18,4 +18,4 @@ An absolute path exposed to chat invites accidental access outside the selected 
 
 ## Consequences
 
-The local image tool accepts explicit naming of a series and character in the current human request, requires a PHOENIX Local session, and dispatches to local Qwen without fallback. Saving uses fresh Qwen output, not a profile or attached photo. Reusing forwards the exact stored PNG to Qwen; fixture tests cover the dispatch, not real GPU quality. Episode rendering is unchanged: it still needs to resolve a shot's named cast to bytes before building MiniMax references. Keep the existing cast anchor as the default for legacy productions. A full local test must generate a new reference, reopen the series and reuse it with a clean session. Work from a single host writer per series; multi-process registration and moving a workspace require explicit coordination.
+The local image tool requires the current user to identify a series and a character and explicitly request saving or reusing the reference. It dispatches to local Qwen only and does not accept profile or attached photos through this route. An episode stores up to two character selectors; each render resolves the same exact PNGs, including after a process restart. MiniMax keeps the cast anchor and prior-shot keyframe as separate inputs. The file identity is deterministic; appearance and audio still need visual and listening checks. Nightly scheduling is not part of this change.
