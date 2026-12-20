@@ -214,7 +214,7 @@ async function view(root: string, value: StoredEpisode): Promise<EpisodeStatus> 
   if (requiresNativeAudio(draft)) return {
     seriesId, episode, cast, completed: 0, total: draft.scenes.length,
     durationSeconds: draft.durationSeconds, state: 'pending', requiresNativeAudio: true,
-    nextScene: draft.scenes[0],
+    ...(draft.scenes[0] === undefined ? {} : { nextScene: draft.scenes[0] }),
   }
   const status: EpisodeStatus = {
     seriesId, episode, cast, completed, total: draft.scenes.length,
