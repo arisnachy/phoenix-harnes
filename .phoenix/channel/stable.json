@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "4f1c072b6674d68043004d284c29ca25ec01962b",
-  "publishedAt": "2026-12-20T16:59:28Z",
+  "sourceCommit": "344464f2128b8241ec9979e05c309c698e2a21cf",
+  "publishedAt": "2026-12-20T17:29:52Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "344464f2128b8241ec9979e05c309c698e2a21cf",
+      "publishedAt": "2026-12-20T17:29:52Z",
+      "summary": "Merge pull request #2722 from arisnachy/feat/phoenix-egm-intelligence",
+      "prNumber": 2722,
+      "changes": [
+        "feat(hardness): add EGM prompt optimizer and 3-Goldfish independent review panel"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "4f1c072b6674d68043004d284c29ca25ec01962b",
       "publishedAt": "2026-12-20T16:59:28Z",
