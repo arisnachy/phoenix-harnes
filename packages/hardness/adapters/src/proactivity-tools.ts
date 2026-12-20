@@ -233,7 +233,7 @@ export function createProactivityWatchTool(engine: ProactivityEngine): ToolDefin
     description: 'Create a durable condition watch. Phoenix checks privately on an anchored interval and sends one notification only when the condition is verified true; false checks remain silent. Use an event-driven connector/webhook instead when one already exists. Polling watches are limited to once per hour or slower.',
     parameters: {
       title: { type: 'string', required: true },
-      condition: { type: 'string', required: true, description: 'Objective condition to verify from current read-only evidence.' },
+      condition: { type: 'string', required: true, description: 'Objective condition to verify. For an explicit Gmail alert use gmail-query: followed by the authorized Gmail query.' },
       notificationInstruction: { type: 'string', required: true, description: 'What Phoenix should tell the user after the condition becomes true.' },
       runAt: { type: 'string', required: true, description: 'ISO-8601 date-time for the first check, including the intended UTC offset when known.' },
       everyMinutes: { type: 'number', required: true, description: 'Check interval in minutes. Must be at least 60.' },
@@ -251,6 +251,12 @@ export function createProactivityWatchTool(engine: ProactivityEngine): ToolDefin
       const agentId = targetAgent(exec)
       const automaticScope = args.requestedByUser === true || exec.agent === undefined
         ? undefined : activeScheduledMissionScope(exec.agent.session)
+      if (args.condition.startsWith('gmail-query:')) {
+        const query = args.condition.slice('gmail-query:'.length).trim()
+        if (!agentId || args.requestedByUser !== true || !query || query.length > 512) {
+          throw new ToolArgsError(['Gmail watches need an explicit user request, a target conversation and a bounded query.'])
+        }
+      }
       const task = await engine.create({
         title: args.title,
         condition: args.condition,

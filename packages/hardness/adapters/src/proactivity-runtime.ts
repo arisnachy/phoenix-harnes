@@ -1,11 +1,11 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { COMPANION_LOCAL_MODEL, companionAvailableTools, COMPANION_LOCAL_PERSONA, companionGreeting, companionFailure, companionCognitivePlan, companionCognitiveContext, companionWantsCognitiveReceipt, companionCognitiveReceipt, companionCompilePlan, companionEngineReceipts, companionEngineSummary, companionOperationalChecks, companionOperationalEngine, type CompanionOperationalResult } from './companion-local-policy.ts'
 import { AttentionStore, parseAttentionReceipt } from './proactivity-attention-store.ts'
 import { parseFinixChat, parseScheduledTaskCreation, parseScheduledTaskId, parseScheduledTaskUpdate } from './proactivity-rpc-input.ts'
 import { scheduledMissionScopeActive } from './mission-scope.ts'
 import type { Context } from '@phoenix-ai/cordis'
 import type { Agent, AgentRegistry } from '@phoenix-ai/dsh-agent'
-import { boundContextSummary, createUserMessage, type ContentBlock } from '@phoenix-ai/dsh-llm'
+import { CallId, boundContextSummary, createUserMessage, type ContentBlock } from '@phoenix-ai/dsh-llm'
 import type { SubagentRuntime } from '@phoenix-ai/dsh-subagent'
 import type { HostConnectionHandle } from '@phoenix-ai/dsh-client-connection'
 import type { RpcResult } from '@phoenix-ai/dsh-host-apiproxy/api'
@@ -290,12 +290,46 @@ function conditionWatchPrompt(input: ProactivityExecution): ContentBlock[] {
   }]
 }
 
+/**
+ * Interpret only a successful Gmail list response. Keep message identifiers out of task history.
+ * @param result - Raw registered tool value.
+ * @returns A condition decision with no private mail content.
+ */
+export function gmailWatchDecision(result: unknown): ConditionWatchDecision {
+  const raw: unknown = typeof result === 'string' ? JSON.parse(result) : result
+  const response = raw as { ok?: boolean; truncated?: boolean; data?: { messages?: unknown; resultSizeEstimate?: unknown } }
+  if (response?.ok !== true || response.truncated !== false || !response.data) throw Error('Revisa la conexión autorizada de Gmail.')
+  const messages = response.data.messages
+  if (Array.isArray(messages) && messages.some((m: unknown) =>
+    typeof m === 'object' && m !== null && 'id' in m && typeof m.id === 'string' && m.id.trim())) {
+    return { met: true, evidence: 'Gmail confirmó una coincidencia con la búsqueda autorizada.' }
+  }
+  if ((messages === undefined || Array.isArray(messages) && !messages.length) && response.data.resultSizeEstimate === 0) {
+    return { met: false, evidence: 'Sin coincidencias en Gmail.' }
+  }
+  throw Error('Gmail no confirmó el resultado de la búsqueda.')
+}
+
 async function evaluateConditionWatch(
   input: ProactivityExecution,
   parent: Agent,
   subagents: Pick<SubagentRuntime, 'getProvider' | 'start'> | undefined,
   providerName: string,
 ): Promise<ConditionWatchDecision> {
+  if (input.task.condition?.startsWith('gmail-query:')) {
+    const query = input.task.condition.slice('gmail-query:'.length).trim()
+    if (input.task.createdBy !== 'user' || input.task.delivery !== 'chat' || input.task.visibility !== 'visible'
+      || input.task.targetAgentId !== parent.id || !input.task.targetAgentId || !query || query.length > 512) {
+      throw Error('La vigilancia de Gmail requiere una solicitud explícita en la conversación de origen.')
+    }
+    if (!parent.ctx.tools.schemas(parent).some(t => t.name === 'gmail_search')) throw Error('Conecta Gmail para continuar.')
+    const result = await parent.ctx.tools.execute({
+      callId: CallId(randomUUID()), name: 'gmail_search', arguments: { query, max_results: 1 },
+      agent: parent, signal: AbortSignal.timeout(30_000),
+    })
+    if (result.isError) throw Error('No se pudo consultar Gmail. Revisa la conexión.')
+    return gmailWatchDecision(result.value)
+  }
   if (subagents === undefined) {
     throw new ProactivityDeferredError(`condition-watch provider is not available: ${providerName}`)
   }
