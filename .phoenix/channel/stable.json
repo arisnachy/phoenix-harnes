@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "b004e0062135bf60083b379ab97874b4a0fe652c",
-  "publishedAt": "2026-12-20T01:47:21Z",
+  "sourceCommit": "d353d800715d670af0ad7b40718f473a72b81527",
+  "publishedAt": "2026-12-20T02:45:15Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "d353d800715d670af0ad7b40718f473a72b81527",
+      "publishedAt": "2026-12-20T02:45:15Z",
+      "summary": "Merge pull request #2700 from arisnachy/fix/finix-qwen-image-discovery-20261219",
+      "prNumber": 2700,
+      "changes": [
+        "fix(image): expose live Qwen-Image presence and correct Finix routing instructions"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "b004e0062135bf60083b379ab97874b4a0fe652c",
       "publishedAt": "2026-12-20T01:47:21Z",
