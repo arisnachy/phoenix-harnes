@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "90ac741f4a7ee86148a88d4082e20556ecd9a161",
-  "publishedAt": "2026-12-20T18:15:58Z",
+  "sourceCommit": "7bce404b35354b512e2b15ab4165f0f7258f91e2",
+  "publishedAt": "2026-12-20T18:46:28Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,18 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "7bce404b35354b512e2b15ab4165f0f7258f91e2",
+      "publishedAt": "2026-12-20T18:46:28Z",
+      "summary": "Merge pull request #2728 from arisnachy/feat/h3-series-characters",
+      "prNumber": 2728,
+      "changes": [
+        "Persist local MiniMax episodes and Qwen character references",
+        "Document the local character and episode release",
+        "Fix series fixture types under strict host checks"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "90ac741f4a7ee86148a88d4082e20556ecd9a161",
       "publishedAt": "2026-12-20T18:15:58Z",
