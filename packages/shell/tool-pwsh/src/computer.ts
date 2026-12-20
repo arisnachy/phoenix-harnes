@@ -1212,6 +1212,11 @@ public static class PhoenixDesktop {
    */
   public static string FocusWindow(string selector, bool allowRestore) {
     IntPtr hWnd = ResolveWindow(selector);
+    // Background callers must not restore minimized windows: SW_RESTORE can activate them.
+    if (Environment.GetEnvironmentVariable("PHX_NO_ACTIVATE") == "1") {
+      return DescribeWindow(hWnd) + " restored=false activation=skipped";
+    }
+
     bool restored = false;
     if (IsIconic(hWnd)) {
       if (!allowRestore) {
