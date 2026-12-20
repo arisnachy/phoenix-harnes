@@ -56,8 +56,12 @@
 .speechText { display: grid; gap: 5px; text-align: start; padding: 2px; min-width: 0; flex: 1; border: 0; background: transparent; color: inherit; font: inherit; font-size: 12px; line-height: 1.45; cursor: pointer; }
 .speechText strong { color: var(--dsw-specific-phoenix-accent, #ef5c20); }
 .speechClose { flex: none; border: 0; background: transparent; color: var(--dsw-alias-label-secondary); font-size: 16px; cursor: pointer; }
-@container finix-workspace (max-width: 1599px) { .speech { display: none; } }
-.dock[data-hero='true'] .speech { display: none; }
+.speech { z-index: 4; max-width: min(240px, calc(100vw - 48px)); }
+.speechText span { overflow-wrap: anywhere; max-height: 7.25em; overflow: auto; }
+@container finix-workspace (max-width: 849px) {
+  .speech { inset-block: calc(100% + 6px) auto; inset-inline-end: 0; }
+  .speech::after { top: -7px; bottom: auto; transform: rotate(225deg); }
+}
 
 /* Centered home card is 1000px; preserve it when both gutters really fit. */
 @container finix-workspace (min-width: 1240px) {
@@ -73,5 +77,5 @@
   .dock[data-open='true'] { flex: 0 0 min(35%, 260px); }
   .dock[data-open='true'] .team:has([data-kira-teams]) { max-height: 40%; }
 }
-.dock[data-open='true'] .launcher, .dock:has([data-kira-teams]) .speech { display: none; }
+.dock[data-open='true'] .launcher { display: none; }
 @media (prefers-reduced-motion: reduce) { .dock svg, .dock svg * { animation: none !important; } }
