@@ -2,7 +2,7 @@ import type {
   ChatConversationViewNode, ConversationTimelineSnapshot, RunningToolCall, ToolCallBlock,
 } from '@phoenix-ai/dsh-client-runtime/client'
 import type { AssistantChatData, ToolChatData } from '../contract/chat-nodes.ts'
-import { isRunningTool } from '../contract/chat-nodes.ts'
+import { isRunningTool, isSettledTool } from '../contract/chat-nodes.ts'
 
 /** High-level lifecycle label shown to the user. */
 export type TurnPhase = 'preparing' | 'thinking' | 'running-tools' | 'verifying'
@@ -91,6 +91,38 @@ export function toolActivity(name: string, argsRaw?: string): TurnActivity {
   return TOOL_ACTIVITY_MATCHERS.find(([, pattern]) => pattern.test(normalized))?.[0] ?? 'running-tools'
 }
 
+/** Whether a tool belongs to the native MiniMax control flow. */
+function isNativeVideoTool(name: string | undefined): boolean {
+  return name === 'local_video_status' || name === 'local_video_generation'
+}
+
+/** Whether the immediately preceding operation is a settled native video call. */
+export function isNativeVideoReceipt(block: ToolCallBlock): boolean {
+  return isSettledTool(block) && isNativeVideoTool(block.call?.name)
+}
+
+/**
+ * Keep provisional native video continuation prose out of the visible transcript.
+ * @param data - Assistant step after a native video receipt in the same turn.
+ * @returns Whether the dashboard should present tool activity instead of commentary.
+ */
+export function isNativeVideoContinuation(data: AssistantChatData): boolean {
+  if (data.status === 'interrupted') return false
+  let videoCall = false
+  for (const block of data.blocks) {
+    if (block.kind === 'tool-call') {
+      if (block.name === '' && data.status === 'running') continue
+      if (!isNativeVideoTool(block.name)) return false
+      videoCall = true
+    } else if (block.kind === 'text') {
+      if (block.text.includes('```')) return false
+    } else if (block.kind !== 'reasoning') {
+      return false
+    }
+  }
+  return data.status === 'running' || videoCall
+}
+
 /** Prefer the most recently started running child so Code Dispatch reports the work actually in flight. */
 function latestRunningTool(block: ToolCallBlock): RunningToolCall | null {
   let latest = isRunningTool(block) ? block : null
@@ -175,7 +207,11 @@ export function turnProgress(
     if (data.status === 'running' && (lastBlock?.kind === 'reasoning' || lastBlock?.kind === 'tool-call')) {
       return { phase: 'thinking', activity: 'thinking' }
     }
-    if (assistantIndex > toolIndex && hasAssistantSurface(data)) return null
+    const previous = turnNodes[toolIndex]
+    const videoContinuation = previous?.kind === 'tool-call'
+      && isNativeVideoReceipt((previous.data as ToolChatData).root)
+      && isNativeVideoContinuation(data)
+    if (!videoContinuation && assistantIndex > toolIndex && hasAssistantSurface(data)) return null
   }
 
   if (tools.length > 0) return { phase: 'verifying', activity: 'verifying' }
