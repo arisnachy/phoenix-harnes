@@ -5,7 +5,8 @@ import { resolvePhoenixHome } from './local-model/node-runtime.js'
 type Ref2vaMedia = { root: string; runtime: string; python: string }
 interface Ref2vaWorker {
   verifyRef2va(root: string, signal: AbortSignal): Promise<Ref2vaMedia>
-  renderRef2va(media: Ref2vaMedia, reference: Buffer, prompt: string, signal: AbortSignal): Promise<Buffer>
+  renderRef2va(media: Ref2vaMedia, reference: Buffer, prompt: string, signal: AbortSignal,
+    seconds?: number, previous?: Buffer): Promise<Buffer>
 }
 
 /**

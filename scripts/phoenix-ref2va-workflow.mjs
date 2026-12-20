@@ -215,11 +215,17 @@ const TEMPLATE = {
     }
   }
 };
-export function buildRef2vaGraph(prompt, seed) {
+export function buildRef2vaGraph(prompt, seed, seconds=5, continuation=false) {
+  if(!Number.isInteger(seconds)||seconds<5||seconds>15) throw Error('Invalid shot duration');
   if (typeof prompt!=='string' || prompt.trim().length<3 || prompt.length>2500 || prompt.includes('\0')
     || !Number.isSafeInteger(seed) || seed<0) throw new Error('Prompt or seed invalid');
   const g=structuredClone(TEMPLATE);
   g['5'].inputs.prompt=prompt.trim();
+  g['5'].inputs.length=5+17*Math.ceil((seconds*24-5)/17);
+  if(continuation){
+    g['90']={class_type:'LoadImage',inputs:{image:'previous.png'}};
+    g['5'].inputs['ref_images.ref_image_1']=['90',0];
+  }
   g['11'].inputs.noise_seed=seed;
   return g;
 }

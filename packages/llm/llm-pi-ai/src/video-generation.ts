@@ -1,6 +1,6 @@
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { readFile, lstat, mkdir, realpath, writeFile } from 'node:fs/promises'
+import { copyFile, readFile, lstat, mkdir, realpath, writeFile } from 'node:fs/promises'
 
 export function parseVideoBrief(value: unknown): { imagePrompt: string; videoPrompt: string } {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Falta el guion del video.')
@@ -20,8 +20,8 @@ export function isVideoMp4(bytes: Buffer): boolean {
     && bytes.toString('ascii', 4, 8) === 'ftyp'
 }
 
-export async function saveWorkspaceVideo(cwd: string, data: Buffer): Promise<string> {
-  if (!isVideoMp4(data) || data.length > 30_000_000) throw new Error('MiniMax H3 no devolvió un MP4 válido.')
+export async function saveWorkspaceVideo(cwd: string, data: Buffer | string): Promise<string> {
+  if (typeof data !== 'string' && (!isVideoMp4(data) || data.length > 30_000_000)) throw new Error('MiniMax H3 no devolvió un MP4 válido.')
   let folder = await realpath(resolve(cwd))
   for (const part of ['.artifacts', 'generated-videos']) {
     const p = join(folder, part)
@@ -33,6 +33,10 @@ export async function saveWorkspaceVideo(cwd: string, data: Buffer): Promise<str
     folder = p
   }
   const path = join(folder, 'minimax-h3-' + randomUUID() + '.mp4')
+  if (typeof data === 'string') {
+    await copyFile(data, path, 1)
+    return path
+  }
   await writeFile(path, data, { flag: 'wx' })
   return path
 }
