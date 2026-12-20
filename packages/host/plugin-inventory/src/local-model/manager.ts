@@ -126,6 +126,7 @@ export interface LocalModelRuntimeManager {
   beginInstall?(modelId: string): LocalModelRuntimeSnapshot
   start(): Promise<LocalModelRuntimeSnapshot>
   ensureRunning(): Promise<string>
+  waitForMediaRestore?(signal: AbortSignal): Promise<void>
   /** Hold a lease until the proxy finishes forwarding a request. */
   acquireInference?(modelId: string): () => void
   /** Yield an idle benchmark to an incoming inference request. */
@@ -1447,6 +1448,22 @@ class RuntimeManager implements LocalModelRuntimeManager {
       return finished.value
     } finally {
       if (this.imageGpuRestore === undefined) this.imageGpuTurn = false
+    }
+  }
+
+  /** Wait only for a finished render's GPU handoff, never for a new render. */
+  async waitForMediaRestore(signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted()
+    const restored = this.imageGpuRestore
+    if (restored === undefined) return
+    const cancelled = Promise.withResolvers<never>()
+    const onAbort = (): void => { cancelled.reject(signal.reason) }
+    signal.addEventListener('abort', onAbort, { once: true })
+    try {
+      await Promise.race([restored, cancelled.promise])
+      signal.throwIfAborted()
+    } finally {
+      signal.removeEventListener('abort', onAbort)
     }
   }
 
