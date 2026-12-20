@@ -6,7 +6,8 @@
 // attaching a tooltip never changes the anchor's layout context. The bubble is
 // position:fixed and coordinates come from the anchor's rect at show time, so
 // it escapes ancestor overflow clipping (the sidebar rail clips its column)
-// without a portal.
+// via a portal even inside transformed, sticky composers.
+import { createPortal } from 'react-dom'
 
 import { cloneElement, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FocusEventHandler, MouseEventHandler, MutableRefObject, ReactElement, Ref } from 'react'
@@ -152,7 +153,7 @@ export function Tooltip({ label, side = 'right', delayMs = 0, disabled = false, 
         onFocus: (e) => { children.props.onFocus?.(e); triggers.current.focus = true; cancelShow(); show() },
         onBlur: (e) => { children.props.onBlur?.(e); triggers.current.focus = false; hide() },
       })}
-      {pos !== null && (
+      {pos !== null && createPortal(
         <span
           ref={bubble}
           className={css.bubble}
@@ -161,7 +162,8 @@ export function Tooltip({ label, side = 'right', delayMs = 0, disabled = false, 
           role="tooltip"
         >
           {resolvedLabel}
-        </span>
+        </span>,
+        document.body,
       )}
     </>
   )

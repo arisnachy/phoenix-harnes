@@ -77,7 +77,7 @@ export function DesktopLive({ sessionId, active }: { sessionId: string; active: 
     try {
       // A deliberate user gesture is required by Chrome. Never capture a desktop silently.
       const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { displaySurface: 'window', frameRate: 15 },
+        video: { displaySurface: 'window', frameRate: 15, cursor: 'always' } as MediaTrackConstraints,
         audio: false,
       })
       const track = stream.getVideoTracks()[0]
