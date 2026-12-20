@@ -313,3 +313,31 @@ describe('MiniMax H3 native playback', () => {
       .filter(item => item.kind === 'local-video')).toEqual([])
   })
 })
+
+describe('MiniMax continuation presentation', () => {
+  const mediaStatus: BrowserFlowNode = {
+    key: 'video-status', kind: 'tool-call',
+    data: { root: { kind: 'tool-result', callId: 'status-1', call: { name: 'local_video_status' },
+      content: [{ type: 'text', text: 'Tomas listas: 0/2.' }], isError: false, subCalls: [] } },
+  }
+  const prose = (status: 'running' | 'settled', name?: string): BrowserFlowNode => ({
+    key: 'continuation', kind: 'assistant-step',
+    data: { status, blocks: [{ kind: 'text', text: "The state has not changed. I'll retry." },
+      ...(name === undefined ? [] : [{ kind: 'tool-call', name }])] },
+  })
+
+  it('shows native tool activity instead of free-form commentary in a video retry', () => {
+    for (const continuation of [prose('running'), prose('settled', 'local_video_generation')]) {
+      const flow = buildFlow([user('start', 'Genera el video'), mediaStatus, continuation])
+      expect(flow.some(item => item.key === 'continuation')).toBe(false)
+      expect(flow.some(item => item.kind === 'activity')).toBe(true)
+    }
+  })
+
+  it('keeps the final reply, unrelated tool prose, and a later user turn', () => {
+    expect(buildFlow([mediaStatus, prose('settled')]).some(item => item.key === 'continuation')).toBe(true)
+    expect(buildFlow([mediaStatus, prose('settled', 'web_search')]).some(item => item.key === 'continuation')).toBe(true)
+    expect(buildFlow([mediaStatus, user('new', 'Otra pregunta'), prose('running')])
+      .some(item => item.key === 'continuation')).toBe(true)
+  })
+})

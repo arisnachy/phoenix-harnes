@@ -384,6 +384,14 @@ describe('chat tool activity grouping', () => {
     expect(screen.getByTestId('node-context')).toBeTruthy()
   })
 
+  it.each([
+    ['local_video_generation', 'status.generatingVideo'],
+    ['local_video_status', 'status.checkingVideo'],
+  ])('uses a localized status for %s', (name, statusKey) => {
+    renderChat([context(1, 'system')], [{ ...runningTool(), name }])
+    expect(screen.getByRole('status').textContent).toContain(statusKey)
+  })
+
   it('shows a progress canvas only when a real image generator is running', () => {
     renderChat([context(1, 'system')], [{ ...runningTool(), name: 'image_gen.text2im' }])
 

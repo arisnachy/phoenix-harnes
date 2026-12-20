@@ -20,7 +20,9 @@ import { oracleCardsFromToolResult } from './oracle-tool-cards.ts'
 import { TradingDashboard } from './TradingDashboard.tsx'
 import { TradingMarketChart } from './TradingMarketChart.tsx'
 import { tradingDashboardFromToolResult, tradingMarketFromToolResult, type TradingDashboardSnapshot, type TradingMarketSelection } from './trading-tool-cards.ts'
-import { nativeBrowserAction, toolActivity, type TurnActivity, type TurnProgress } from './turn-progress.ts'
+import {
+  isNativeVideoContinuation, isNativeVideoReceipt, nativeBrowserAction, toolActivity, type TurnActivity, type TurnProgress,
+} from './turn-progress.ts'
 import { LivingMascot, mascotPose } from './LivingMascot.tsx'
 import chatCss from './ChatView.module.css'
 import css from './ToolActivityFlow.module.css'
@@ -516,6 +518,7 @@ export function buildFlow(nodes: readonly OrderedChatNode[]): FlowItem[] {
   // The current human turn owns the display domain. Incidental Binance reads
   // from a Code subcall must never insert the full trading dashboard.
   let tradingRequested = false
+  let followsNativeVideoReceipt = false
 
   const flush = (avoidAnchorKey?: string): void => {
     const first = pending[0]
@@ -532,6 +535,8 @@ export function buildFlow(nodes: readonly OrderedChatNode[]): FlowItem[] {
   }
 
   for (const node of nodes) {
+    if (node.kind === 'user' || node.kind === 'steering' || node.kind === 'turn-tail') followsNativeVideoReceipt = false
+    if (node.kind === 'tool-call') followsNativeVideoReceipt = isNativeVideoReceipt((node.data as ToolChatData).root)
     if (repeatedImageArtifact(node, toolImageIds)) continue
     // Connector authorization is a user action, not background tool telemetry.
     // Keep its compact Connect/Reconnect card directly in the chat flow instead
@@ -613,6 +618,7 @@ export function buildFlow(nodes: readonly OrderedChatNode[]): FlowItem[] {
 
     const assistant = assistantData(node)
     if (assistant !== null) {
+      if (followsNativeVideoReceipt && isNativeVideoContinuation(assistant)) continue
       const reasoning = reasoningItems(node, assistant)
       if (reasoning.length > 0) pending.push(...reasoning)
       if (hasAssistantSurface(assistant)) {
@@ -1080,7 +1086,9 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, 
                     ? 'status.preparing'
                     : 'status.thinking'
   const waiting = elapsedMs >= 30_000 && (progress.phase === 'thinking' || progress.phase === 'preparing')
-  const message = waiting ? t('status.awaitingModel') : t(progress.plan ?? statusKey)
+  const videoStatusKey = progress.detail === 'local_video_generation' ? 'status.generatingVideo'
+    : progress.detail === 'local_video_status' ? 'status.checkingVideo' : undefined
+  const message = waiting ? t('status.awaitingModel') : t(videoStatusKey ?? progress.plan ?? statusKey)
   const label = progress.operations ? message + ' · ' + t('status.operations') + ' ' + progress.operations : message
   const showClock = elapsedMs >= 15_000
   const technicalTitle = progress.detail === undefined || progress.detail === ''
