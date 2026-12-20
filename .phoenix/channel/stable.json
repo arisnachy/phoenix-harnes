@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "4cb25e58cd4abd6a404e668578dcb63410b6ddb9",
-  "publishedAt": "2026-12-20T16:43:00Z",
+  "sourceCommit": "4f1c072b6674d68043004d284c29ca25ec01962b",
+  "publishedAt": "2026-12-20T16:59:28Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "4f1c072b6674d68043004d284c29ca25ec01962b",
+      "publishedAt": "2026-12-20T16:59:28Z",
+      "summary": "Merge pull request #2723 from arisnachy/promotion/main-4c69bab8fb714fa39d1f6e60335e2135088d76b5",
+      "prNumber": 2723,
+      "changes": [
+        "Guide MiniMax H3 video with an explicit local WAV"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "4cb25e58cd4abd6a404e668578dcb63410b6ddb9",
       "publishedAt": "2026-12-20T16:43:00Z",
