@@ -1,6 +1,7 @@
 /** Telegram Bot API gateway: owner-paired long polling to the real Phoenix Agent inbox.
  * There is intentionally no Codex microphone or realtime voice activity here.
  */
+import { transcribeNote } from './phone-note.js'
 import { randomInt, randomUUID } from 'node:crypto'
 import type { Context } from '@phoenix-ai/cordis'
 import { credentialRef } from '@phoenix-ai/dsh-credentials'
@@ -43,6 +44,8 @@ interface TelegramUpdate {
   update_id: number
   message?: {
     message_id: number
+    voice?: { file_id: string; duration: number; file_size?: number }
+    forward_origin?: unknown
     text?: string
     from?: { id?: number; is_bot?: boolean }
     chat?: { id?: number; type?: string }
@@ -58,11 +61,12 @@ interface TelegramGateway {
     create(request: { rpcId: string; payload: { sessionId: ReturnType<typeof SessionId> } }): Promise<{
       result: { ok: true; value: { sessionId: ReturnType<typeof SessionId> } } | { ok: false; error: { code: string } }
     }>
-    prompt(request: { rpcId: string; payload: {
-      sessionId: ReturnType<typeof SessionId>
-      mode: 'queue'
-      content: Array<{ type: 'text'; text: string }>
-    } }): Promise<{
+    prompt(request: { rpcId: string
+      payload: {
+        sessionId: ReturnType<typeof SessionId>
+        mode: 'queue'
+        content: Array<{ type: 'text'; text: string }>
+      } }): Promise<{
       result: { ok: true; value: { accepted: true } } | { ok: false; error: { code: string } }
     }>
   }
@@ -70,7 +74,7 @@ interface TelegramGateway {
 
 /** One pinned Bot API call. Telegram requires its token in the path; never log URLs. */
 async function botApi(
-  token: string, method: 'getMe' | 'getUpdates' | 'sendMessage' | 'sendChatAction',
+  token: string, method: 'getFile' | 'getMe' | 'getUpdates' | 'sendMessage' | 'sendChatAction',
   params: Record<string, unknown>, signal?: AbortSignal,
   request: typeof fetch = fetch,
 ): Promise<TelegramApiResponse> {
@@ -126,6 +130,7 @@ function eligible(update: TelegramUpdate): { id: number; text: string } | undefi
   const id = m?.chat?.id
   if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0
     || m?.chat?.type !== 'private' || m?.from?.is_bot === true || m?.from?.id !== id) return undefined
+  if (m.voice && !m.forward_origin && !m.text) return { id, text: '' }
   const text = m.text?.trim()
   return text ? { id, text: text.slice(0, MAX_TEXT) } : undefined
 }
@@ -207,7 +212,7 @@ export class TelegramInbox {
   }
   private async sleep(signal: AbortSignal, duration: number): Promise<void> {
     if (signal.aborted) return
-    await new Promise<void>(resolve => {
+    await new Promise<void>((resolve) => {
       const timer = setTimeout(() => { signal.removeEventListener('abort', done); resolve() }, duration)
       const done = (): void => { clearTimeout(timer); signal.removeEventListener('abort', done); resolve() }
       signal.addEventListener('abort', done, { once: true })
@@ -290,6 +295,28 @@ export class TelegramInbox {
       return
     }
     if (owner !== String(incoming.id)) return
+    const voice = update.message?.voice
+    if (voice) {
+      if (update.message?.forward_origin || incoming.text) return
+      const signal = AbortSignal.any([AbortSignal.timeout(90_000), ...(this.controller ? [this.controller.signal] : [])])
+      try {
+        if (!Number.isFinite(voice.duration) || voice.duration <= 0 || voice.duration > 180
+          || (voice.file_size ?? 0) > 8_388_608) throw Error('telegram-note-limit')
+        const file = await botApi(token, 'getFile', { file_id: voice.file_id }, signal)
+        const path = (file.result as { file_path?: string })?.file_path
+        if (typeof path !== 'string' || !/^voice\/[a-zA-Z0-9_-]+\.(?:oga|ogg|opus)$/u.test(path)) throw Error('telegram-note-path')
+        const response = await fetch('https://api.telegram.org/file/bot' + token + '/' + path, {
+          redirect: 'error', cache: 'no-store', signal,
+        })
+        incoming.text = await transcribeNote(response, signal)
+        signal.throwIfAborted()
+        if (incoming.text.length > MAX_TEXT) throw Error('telegram-note-length')
+      } catch {
+        if (this.controller?.signal.aborted) return
+        await this.send(token, incoming.id, 'No pude transcribir la nota localmente. Prueba una nota de hasta 3 minutos o escribe el mensaje.')
+        return
+      }
+    }
     if (incoming.text === '/start') {
       await this.send(token, incoming.id, 'Soy Kira. Envíame lo que necesitas y lo ejecutaré en Phoenix cuando el harness esté disponible.')
       return

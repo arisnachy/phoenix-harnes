@@ -16,10 +16,11 @@ function fixture() {
     unset: async (key: string) => { values.delete(String(key)) },
   }
   const messages: Array<{ role: string; source: { kind: string }; content: Array<{ type: 'text'; text: string }> }> = []
-  const events: Array<{ type: 'turn/end'; data: { reason:
+  const events: Array<{ type: 'turn/end'
+    data: { reason:
     | { kind: 'completed' }
     | { kind: 'error'; error: { code: string } }
-  } }> = []
+    } }> = []
   const followup = vi.fn((input: { content: Array<{ type: string; text: string }> }) => {
     messages.push({
       role: 'assistant', source: { kind: 'model' },
@@ -65,7 +66,7 @@ function fixture() {
   }
   const context = { get: (name: string) => name === 'credentials' ? creds
     : name === 'agents' ? agents : name === 'apiProxy' ? { sessions } : undefined,
-    logger: { warn: vi.fn() } }
+  logger: { warn: vi.fn() } }
   const inbox = new TelegramInbox(context as never)
   const sent = vi.fn(async (_token: string, _chat: number, _text: string) => undefined)
   const typing = vi.fn(async (_token: string, _chat: number, _signal: AbortSignal) => undefined)
@@ -139,7 +140,7 @@ describe('Telegram owner-paired Host inbox', () => {
     const f = fixture()
     f.values.set('PHOENIX_TELEGRAM_OWNER_CHAT_ID', '12345')
     let finish!: () => void
-    const pending = new Promise<void>(resolve => { finish = resolve })
+    const pending = new Promise<void>((resolve) => { finish = resolve })
     f.agent.whenIdle = vi.fn(async () => {
       await pending
       return undefined
@@ -251,4 +252,25 @@ describe('Telegram owner-paired Host inbox', () => {
     await f.internal.process(makeMessage(999, `/start ${code}`), TOKEN, f.creds)
     expect(await f.inbox.isPaired()).toBe(false)
   })
+})
+
+it('rejects unpaired, forwarded and oversized notes before downloading audio', async () => {
+  const f = fixture()
+  f.values.set('PHOENIX_TELEGRAM_OWNER_CHAT_ID', '12345')
+  const note = (id: number, duration: number, forwarded = false) => ({
+    update_id: 50, message: { ...makeMessage(id, '').message, voice: { file_id: 'abc', duration },
+      ...(forwarded ? { forward_origin: { type: 'user' } } : {}) },
+  })
+  const request = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected request'))
+  try {
+    await f.internal.process(note(22222, 1), TOKEN, f.creds)
+    await f.internal.process(note(12345, 1, true), TOKEN, f.creds)
+    expect(f.sent).not.toHaveBeenCalled()
+    await f.internal.process(note(12345, 181), TOKEN, f.creds)
+    expect(f.sent).toHaveBeenCalledOnce()
+    expect(request).not.toHaveBeenCalled()
+    expect(f.followup).not.toHaveBeenCalled()
+  } finally {
+    request.mockRestore()
+  }
 })
