@@ -204,12 +204,17 @@ describe('scheduled email execution', () => {
     expect(dispose).toHaveBeenCalledTimes(1)
   })
 
-  it('uses the verified Kira mailbox for host-owned email delivery exactly once per occurrence key', async () => {
+  it.each([true, false])('only delivers visible text through the Kira mailbox (has text: %s)', async (hasText) => {
+    const output = [
+      { type: 'reasoning', text: 'Internal only.' },
+      ...(hasText ? [{ type: 'text', text: 'Informe terminado y adjunto disponible en Drive.' }] : []),
+      { type: 'reasoning', text: 'Another internal block.' },
+    ]
     const sendMail = vi.fn(async () => {})
     const start = vi.fn(async (_provider: string, request: { prompt: Array<{ type: string; text: string }> }) => ({
       id: 'child',
       result: Promise.resolve({
-        output: [{ type: 'text', text: 'Informe terminado y adjunto disponible en Drive.' }],
+        output,
         stopReason: 'completed',
       }),
       dispose: async () => {},
@@ -234,6 +239,12 @@ describe('scheduled email execution', () => {
         sendMail,
       },
     )
+
+    if (!hasText) {
+      await expect(executor.execute(execution())).rejects.toThrow('scheduled email produced no message body')
+      expect(sendMail).not.toHaveBeenCalled()
+      return
+    }
 
     await expect(executor.execute(execution())).resolves.toEqual({
       summary: 'email sent to owner@example.com: Informe terminado y adjunto disponible en Drive.',
