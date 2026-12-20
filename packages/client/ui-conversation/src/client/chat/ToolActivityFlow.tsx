@@ -776,7 +776,9 @@ export function isDesktopPrompt(text: string): boolean {
     || /\b(?:calculadora|calculator|explorador de archivos|file explorer)\b/u.test(normalized)
   const action = /\b(?:abre|abres|abrir|entra|entrar|ingresa|ingresar|inicia|ejecuta|dibuja|dibujo|trazo|traza)\b/u.test(normalized)
     || /\b(?:trabaja|controla|muestra|open|draw|launch|use|usa)\b/u.test(normalized)
-  return application && action
+  const desktop = /\b(?:escritorio|desktop|windows)\b/u.test(normalized)
+  const skydive = /\b(?:sky|ski)[ -]?dive\b/u.test(normalized)
+  return (application || desktop && skydive) && action
 }
 
 function isDesktopRequest(node: OrderedChatNode): boolean {
