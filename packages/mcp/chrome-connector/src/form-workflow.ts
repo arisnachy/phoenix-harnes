@@ -2,7 +2,7 @@
  * Single model-tool round-trip for phased form filling, verified selections
  * and (when explicitly authorized) one submission with a bounded DOM receipt.
  */
-import { browserBatchExpression, browserInteractionExpression, type BrowserInteraction } from './browser-interactions.ts'
+import { browserBatchExpression, browserFillAndVerifyExpression, browserInteractionExpression, type BrowserInteraction } from './browser-interactions.ts'
 
 type BatchResult = { ok: boolean; completed: number; results: Array<{ reason?: string }> }
 type FormPage = { title: string; url: string; text: string }
@@ -50,6 +50,27 @@ export async function runBrowserFormWorkflow(
     ok, stage, actionsCompleted, checksPassed, submitted,
     receiptConfirmed: false, ...(reason ? { reason } : {}), durationMs: Date.now() - start,
   })
+
+  // Keep multi-stage interactions and every submission on the existing path.
+  // A plain form can complete and re-read its fields without another CDP call.
+  const singlePhase = workflow.phases.length === 1 ? workflow.phases[0] : undefined
+  if (!workflow.submit && singlePhase?.length && workflow.checks.length
+    && singlePhase.every(action => action.operation === 'fill' || action.operation === 'select' || action.operation === 'check')
+    && workflow.checks.every(check => check.operation === 'verify')) {
+    const response = await evaluate(browserFillAndVerifyExpression(singlePhase, workflow.checks)) as {
+      writes: BatchResult
+      checks?: BatchResult
+    }
+    actionsCompleted = response.writes.completed
+    if (!response.writes.ok) return {
+      ...result('actions', false, response.writes.results[actionsCompleted]?.reason ?? 'DOM_ACTION_FAILED'),
+      phase: 1,
+    }
+    checksPassed = response.checks?.completed ?? 0
+    if (!response.checks?.ok) return result('verification', false,
+      response.checks?.results[checksPassed]?.reason ?? 'FORM_VERIFICATION_FAILED')
+    return result('verified', true)
+  }
 
   for (const [index, phase] of workflow.phases.entries()) {
     const response = await evaluate(browserBatchExpression(phase)) as BatchResult

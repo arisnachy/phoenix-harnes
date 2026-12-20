@@ -56,19 +56,37 @@ function installBrowserMock(current: typeof state = state) {
 }
 
 describe('MiniBrowser in Phoenix conversation', () => {
+  it('draws the action pointer at the matching captured frame and removes it when inactive', async () => {
+    const site = { ...state, url: 'https://example.test/form', title: 'Fixture', tabs: [] }
+    installBrowserMock(site)
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url.startsWith('/phoenix-mini-browser/frame')
+      ? new Response(new Uint8Array([255, 216, 255, 217]), {
+        headers: { 'content-type': 'image/jpeg', 'x-phoenix-action-pointer': '0.25000,0.50000,field' },
+      })
+      : new Response(JSON.stringify(site), { headers: { 'content-type': 'application/json' } })))
+    const view = render(<MiniBrowser sessionId="pointer-fixture" requested />)
+    const frame = await screen.findByAltText('Página actual: Fixture')
+    Object.defineProperties(frame, { naturalWidth: { value: 1280 }, naturalHeight: { value: 800 } })
+    fireEvent.load(frame)
+    const cursor = view.container.querySelector('svg[viewBox="0 0 160 100"]')
+    expect(cursor?.querySelector('g')?.getAttribute('transform')).toBe('translate(40 50)')
+    view.rerender(<MiniBrowser sessionId="pointer-fixture" requested active={false} />)
+    expect(view.container.querySelector('svg[viewBox="0 0 160 100"]')).toBeNull()
+  })
+
   it('keeps the adaptive dock minimal until the person opens advanced tools', async () => {
     installBrowserMock()
     const pin=vi.fn(),close=vi.fn()
     render(<MiniBrowser sessionId="compact-session" requested compact
       onPinChange={pin} onClose={close}/>)
-    await waitFor(()=>expect(screen.getByRole('region',{name:'Navegador de Kira'})).toBeTruthy())
-    expect(screen.queryByRole('textbox',{name:'Dirección web'})).toBeNull()
-    fireEvent.click(screen.getByRole('button',{name:'Más herramientas del navegador'}))
-    expect(screen.getByRole('textbox',{name:'Dirección web'})).toBeTruthy()
+    await waitFor(()=>expect(screen.getByRole('region',{ name:'Navegador de Kira' })).toBeTruthy())
+    expect(screen.queryByRole('textbox',{ name:'Dirección web' })).toBeNull()
+    fireEvent.click(screen.getByRole('button',{ name:'Más herramientas del navegador' }))
+    expect(screen.getByRole('textbox',{ name:'Dirección web' })).toBeTruthy()
     expect(pin).toHaveBeenCalledWith(true)
-    fireEvent.click(screen.getByRole('button',{name:'Cerrar navegador y volver al chat'}))
+    fireEvent.click(screen.getByRole('button',{ name:'Cerrar navegador y volver al chat' }))
     expect(close).toHaveBeenCalledTimes(1)
-    expect(screen.queryByRole('region',{name:'Navegador de Kira'})).toBeNull()
+    expect(screen.queryByRole('region',{ name:'Navegador de Kira' })).toBeNull()
   })
 
   it('opens a real public research source after Chrome is available, once per URL', async () => {
@@ -412,8 +430,7 @@ describe('MiniBrowser in Phoenix conversation', () => {
     // This gesture is queued behind the ambiguous first mutation and must be
     // discarded when the first request times out rather than replayed.
     fireEvent.click(screen.getByRole('button', { name: 'Ir' }))
-    act(() => { vi.advanceTimersByTime(26_000) })
-    for (let i = 0; i < 10; i += 1) await Promise.resolve()
+    await act(async () => { await vi.advanceTimersByTimeAsync(26_000) })
     expect(screen.getByRole('alert').textContent).toContain('tardó demasiado')
     expect(actionCount).toBe(1)
     fireEvent.click(screen.getByRole('button', { name: 'Ir' }))
