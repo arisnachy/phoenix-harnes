@@ -83,6 +83,7 @@ interface ImageExecutionContext {
         readonly cwd?: string
       }
       readonly events?: readonly { readonly type: string; readonly data: unknown }[]
+      requestContext?(): { readonly provider?: string } | undefined
     }
   }
 }
@@ -1673,6 +1674,40 @@ export function installCodexAvatarTransform(ctx: Context): void {
  * @param ctx - Context whose image-related services were already injected.
  */
 
+function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): void {
+  services.tools.register({
+    name: 'local_video_status',
+    description: 'Consulta de solo lectura de MiniMax H3. Úsala cuando pregunten si hay MiniMax o video local. '
+      + 'No inicia la GPU ni genera clips. Si MiniMax falla, explica el motivo y pide permiso antes de usar otro motor.',
+    parameters: { type: 'object', additionalProperties: false, properties: {} },
+    output: {
+      schema: {
+        type: 'object',
+        required: ['model', 'availability', 'generationVerified'],
+        properties: {
+          model: { const: 'MiniMax H3' },
+          availability: { enum: ['host_unavailable', 'no_listo', 'archivos_presentes'] },
+          generationVerified: { const: false },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+    },
+    timeoutMs: 5_000,
+    execute(_args, exec) {
+      exec.signal.throwIfAborted()
+      const inventory = typeof ctx.get === 'function'
+        ? (ctx.get as (name: string) => unknown)('pluginInventory') as { localH3Configured?: () => boolean } | undefined
+        : undefined
+      const configured = inventory?.localH3Configured?.()
+      return Promise.resolve({
+        model: 'MiniMax H3',
+        availability: configured === undefined ? 'host_unavailable' : configured ? 'archivos_presentes' : 'no_listo',
+        generationVerified: false,
+      })
+    },
+  })
+}
+
 function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeContext): void {
   const host = (): {
     hybridVideoAvailable?(): boolean
@@ -1680,10 +1715,12 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       signal: AbortSignal): Promise<Buffer | { completed: number; total: number; master?: string }>
   } | undefined => (ctx.get as (name: string) => unknown)('pluginInventory') as ReturnType<typeof host>
   if (process.platform !== 'win32') return
+  installLocalVideoStatus(ctx, services)
   services.tools.register({
     name: 'local_video_generation',
     description: [
-      'Crea video local cuando lo pide el usuario. Primero planifica el arco, guion, reparto, voces y escenarios.',
+      'Usa MiniMax H3 primero para crear video. Para verificar disponibilidad sin renderizar usa local_video_status.',
+      'Si falla, informa por qué y pide permiso antes de ofrecer otro motor. Primero planifica el guion y el reparto.',
       'Qwen Image dibuja la referencia fija. MiniMax H3 híbrido usa también el último fotograma de cada toma.',
       'Escribe en positivo. Una toma por llamada. Repite exactamente los argumentos hasta obtener el montaje MP4.',
       'Informa del avance entre tomas. Un solo desenlace al final de la película.',
@@ -1778,7 +1815,9 @@ function installLocalImageStatus(ctx: Context, services: ImageRuntimeContext): v
       return Promise.resolve({
         model: LOCAL_QWEN_IMAGE_MODEL,
         availability: inventory?.qwenImageTrialStatus?.() ?? 'host_unavailable',
-        preferred: inventory?.qwenImagePreferred?.() ?? null,
+        preferred: inventory === undefined ? null : process.platform === 'win32'
+          && (exec.agent?.session?.requestContext?.()?.provider ?? exec.agent?.options.provider) === 'phoenix-local'
+          ? true : inventory.qwenImagePreferred?.() ?? null,
         generationVerified: false,
       })
     },
@@ -1796,8 +1835,8 @@ export function installCodexImageGeneration(ctx: Context): void {
   services.tools.register({
     name: 'image_generation',
     description: qwenOnly
-      ? 'Use local Qwen-Image. Call local_image_status to check file presence and preference. ' + imageGenerationToolDescription
-      : imageGenerationToolDescription,
+      ? 'Use local Qwen-Image. Call local_image_status to check file presence and preference. Do not switch without the user choosing a different engine. ' + imageGenerationToolDescription
+      : 'In Windows PHOENIX Local, use Qwen-Image first. If unavailable, report the problem before using another engine. ' + imageGenerationToolDescription,
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -1913,7 +1952,16 @@ export function installCodexImageGeneration(ctx: Context): void {
       const explicitQwen = args.backend === 'qwen-image' || /\b(?:con|usa|usando|using|use|with)\s+qwen[\s-]+image\b/iu.test(requestText)
       // Owner preference also governs old stored backend hints and non-local chat models.
       // Reject unsupported operations inside this branch before any cloud or FLUX fallback.
-      if (explicitQwen || gateway?.qwenImagePreferred?.() === true) {
+      const localFirst = process.platform === 'win32'
+        && (exec.agent?.session?.requestContext?.()?.provider ?? exec.agent?.options.provider) === 'phoenix-local'
+      // Only the human's current choice can authorize changing engines; an
+      // argument chosen by the model is not that authorization.
+      const pickedAlternative = /\b(?:con|usando|usa|usar|using|with|use)\s+(flux|fastsd|codex)\b/iu
+        .exec(requestText)?.[1]?.toLowerCase()
+      const authorizedAlternative = /\b(?:no|not|never|sin)\b/iu.test(requestText) ? undefined : pickedAlternative
+      const useQwen = explicitQwen || ((localFirst || gateway?.qwenImagePreferred?.() === true)
+        && authorizedAlternative === undefined)
+      if (useQwen) {
         if (clinicalReference !== undefined) throw new Error('Qwen-Image no está validado para editar estudios clínicos.')
         // oxlint-disable-next-line @stylistic/max-len -- Keep the locale-aware intent expression readable as one pattern.
         const expectsSource = /\b(?:esta\s+(?:foto|imagen)|foto\s+adjunta|imagen\s+adjunta|foto\s+anterior|imagen\s+anterior|attached\s+(?:image|photo)|this\s+(?:image|photo))\b/iu.test(requestText)
@@ -1921,7 +1969,9 @@ export function installCodexImageGeneration(ctx: Context): void {
           throw new Error('Adjunta la foto en este turno para que Qwen-Image pueda usarla.')
         }
         if (args.background === 'transparent') throw new Error('Qwen-Image no ofrece transparencia en este perfil.')
-        if (!gateway?.generateQwenTrialImage) throw new Error('Qwen-Image no está disponible en este equipo.')
+        if (!gateway?.generateQwenTrialImage) {
+          throw new Error('Qwen-Image no está disponible en este equipo. No se usó otro motor; pide permiso antes de cambiarlo.')
+        }
         const qualityBrief = prompt
           + '\n\nKeep the requested style. Use clean contours, crisp edges, and clear details on the main subjects; no halos or artificial grain.'
         const sourcePhoto = qwenReference === undefined
@@ -1944,14 +1994,16 @@ export function installCodexImageGeneration(ctx: Context): void {
           exec.agent?.session?.header.cwd, exec.signal,
         )
       }
-      const flux = hostFluxImage(ctx)
-      if (explicitFlux && (flux === undefined || referenceKind === 'clinical')) {
+      const flux = authorizedAlternative === 'fastsd' ? undefined : hostFluxImage(ctx)
+      const useFlux = authorizedAlternative === 'flux' || (authorizedAlternative === undefined && explicitFlux)
+      if (useFlux && (flux === undefined || referenceKind === 'clinical')) {
         throw new Error('FLUX GPU no está disponible para esta solicitud.')
       }
-      const requestedBackend = explicitFlux ? 'local'
+      const requestedBackend = authorizedAlternative === 'codex' ? 'codex'
+        : authorizedAlternative === 'fastsd' || useFlux ? 'local'
         : args.backend === undefined || args.backend === 'auto'
           ? (flux !== undefined && exec.agent?.options.provider === 'phoenix-local' ? 'local' : 'auto')
-          : args.backend
+          : args.backend === 'flux' ? 'local' : args.backend
       // Validate private reference and routing before invoking any paid or remote
       // provider. The same verified normalized bytes are used for all attempts.
       const backends = clinicalReference !== undefined

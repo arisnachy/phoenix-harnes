@@ -1132,3 +1132,22 @@ it('focuses a compound explicit URL reading request on fetch', async () => {
     await ctx.fiber.dispose()
   }
 })
+
+it('shows both local media statuses without offering generation or silent fallback on a capability question', async () => {
+  const { ctx, agent } = await mount()
+  for (const name of ['image_generation', 'local_image_status', 'local_video_generation', 'local_video_status',
+    'mcp__fastsd__generate_image', 'mcp__canva__generate_image', 'mcp__heygen__text_to_video']) ctx.tools.register(tool(name))
+  const local = Object.assign(agent, { options: { provider: 'phoenix-local' } })
+  const result = await ctx.systemPrompt.assemble({
+    scope: local, requestProvider: 'phoenix-local', incomingUserText: '¿Tienes MiniMax y Qwen Imagen?',
+    localToolBudget: { maxTools: 100, maxSchemaChars: 100_000 },
+  })
+  expect(result.tools.map(t => t.name)).toEqual(expect.arrayContaining(['local_image_status', 'local_video_status']))
+  expect(result.tools.map(t => t.name)).not.toContain('local_video_generation')
+  expect(result.tools.map(t => t.name)).not.toContain('mcp__heygen__text_to_video')
+  expect(result.tools.map(t => t.name)).not.toContain('mcp__canva__generate_image')
+  const attempt = await ctx.tools.execute({
+    signal, callId: CallId('unapproved-media'), name: 'mcp__fastsd__generate_image', agent: local, arguments: {},
+  })
+  expect(attempt.isError).toBe(true)
+})
