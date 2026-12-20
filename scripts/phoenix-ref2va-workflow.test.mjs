@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildRef2vaGraph, ref2vaOutput } from './phoenix-ref2va-workflow.mjs';
+import { buildRef2vaGraph, prepareRef2vaWav, ref2vaOutput } from './phoenix-ref2va-workflow.mjs';
 
 test('uses fixed verified nodes, one image, four Euler steps and user-controlled style', () => {
   const g=buildRef2vaGraph('Anime 2D, una taza.', 306024);
@@ -29,4 +29,32 @@ test('continues with a second guide and enough frames to trim to 15s', () => {
   assert.deepEqual(g['5'].inputs['ref_images.ref_image_1'], ['90', 0]);
   assert.equal(g['90'].inputs.image, 'previous.png');
   assert.throws(() => buildRef2vaGraph('Plano', 42, 16));
+});
+
+test('the supplied WAV guides frame zero and is also the exported soundtrack', () => {
+  const guided = buildRef2vaGraph('Habla', 42, 5, false, true);
+  assert.equal(guided['91'].class_type, 'LoadAudio');
+  assert.equal(guided['92'].class_type, 'MiniMaxH3AddGuide');
+  assert.equal(guided['92'].inputs.frame_idx, 0);
+  assert.deepEqual(guided['92'].inputs.audio, ['91', 0]);
+  assert.deepEqual(guided['11'].inputs.positive, ['92', 0]);
+  assert.deepEqual(guided['14'].inputs.audio, ['91', 0]);
+  assert.equal(guided['13'], undefined);
+  const native = buildRef2vaGraph('Habla', 42, 5);
+  assert.deepEqual(native['11'].inputs.positive, ['5', 0]);
+  assert.deepEqual(native['14'].inputs.audio, ['13', 0]);
+});
+test('pads a PCM WAV with silence to the MiniMax frame grid without cutting speech', () => {
+  const input = Buffer.alloc(44 + 48000 * 2, 0);
+  input.write('RIFF'); input.writeUInt32LE(input.length - 8, 4); input.write('WAVEfmt ', 8);
+  input.writeUInt32LE(16, 16); input.writeUInt16LE(1, 20); input.writeUInt16LE(1, 22);
+  input.writeUInt32LE(48000, 24); input.writeUInt32LE(96000, 28);
+  input.writeUInt16LE(2, 32); input.writeUInt16LE(16, 34);
+  input.write('data', 36); input.writeUInt32LE(input.length - 44, 40); input.writeInt16LE(123, 44);
+  const padded = prepareRef2vaWav(input, 5);
+  assert.equal(padded.length, 44 + 248000 * 2);
+  assert.equal(padded.readInt16LE(44), 123);
+  assert.equal(padded.readInt16LE(padded.length - 2), 0);
+  assert.throws(() => prepareRef2vaWav(Buffer.alloc(44), 5));
+  assert.throws(() => prepareRef2vaWav(input, 0));
 });

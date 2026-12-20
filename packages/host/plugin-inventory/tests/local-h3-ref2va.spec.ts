@@ -1,5 +1,8 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { configuredRef2vaRoot, loadRef2vaWorker } from '../src/local-h3-ref2va.ts'
+import { configuredRef2vaRoot, loadRef2vaWorker, readRef2vaGuide } from '../src/local-h3-ref2va.ts'
 import { loadQwenTrialWorker } from '../src/qwen-image-trial.ts'
 
 const state = vi.hoisted(() => ({ marker: '', incomplete: '', missing: true }))
@@ -57,4 +60,19 @@ describe('existing Ref2VA installation', () => {
     expect(typeof image.verifyQwenTrial).toBe('function')
     expect(typeof image.runQwenTrial).toBe('function')
   })
+})
+
+it('only reads a bounded WAV named at the workspace root', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'phoenix-h3-guide-'))
+  try {
+    const signal = new AbortController().signal
+    const data = Buffer.alloc(48, 42)
+    await writeFile(join(root, 'Mi voz.wav'), data)
+    expect(await readRef2vaGuide(root, 'Mi voz.wav', signal)).toEqual(data)
+    await expect(readRef2vaGuide(root, '../Mi voz.wav', signal)).rejects.toThrow(/nombre/)
+    await expect(readRef2vaGuide(root, 'CON.wav', signal)).rejects.toThrow(/nombre/)
+    await expect(readRef2vaGuide(root, 'Mi voz.wav', AbortSignal.abort())).rejects.toThrow()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
