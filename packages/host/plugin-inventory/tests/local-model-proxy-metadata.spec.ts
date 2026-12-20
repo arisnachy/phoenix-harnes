@@ -499,6 +499,44 @@ describe('Phoenix Local proxy metadata and model fencing', () => {
     }
   })
 
+  it('waits for the image GPU handoff before leasing the selected chat model', async () => {
+    const entered = Promise.withResolvers<void>()
+    const restored = Promise.withResolvers<void>()
+    const model = getLocalModel(QWEN_ID)
+    if (model === undefined) throw new Error('Missing model fixture')
+    const backend = await serve((_request, response) => {
+      response.setHeader('content-type', 'application/json')
+      response.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'OK' } }] }))
+    })
+    const id = 'strata:media-restore'
+    const manager = runtimeManager(id, async () => `http://127.0.0.1:${port(backend)}/v1`)
+    manager.selectedModelMetadata = () => ({
+      ...model, id, backend: 'strata', strataId: 'media-restore', strataModelName: 'test',
+    })
+    manager.waitForMediaRestore = async () => {
+      entered.resolve()
+      await restored.promise
+    }
+    let pending = true
+    manager.acquireInference = () => {
+      if (pending) throw new Error('The chat cannot take the GPU yet')
+      return () => {}
+    }
+    const proxy = await startProxy(manager)
+    const reply = fetch(`http://127.0.0.1:${port(proxy)}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: PHOENIX_LOCAL_PROXY_AUTHORIZATION, [PHOENIX_LOCAL_MODEL_HEADER]: id },
+      body: JSON.stringify({ model: 'phoenix-local', messages: [{ role: 'user', content: 'Hola' }], stream: false }),
+    })
+    try {
+      expect(await Promise.race([entered.promise.then(() => 'waiting'), reply.then(() => 'returned')])).toBe('waiting')
+    } finally {
+      pending = false
+      restored.resolve()
+    }
+    expect((await reply).status).toBe(200)
+  })
+
   it('readmits native context overflow before inference without changing the selected model or prompt', async () => {
     const source = 'MARKER ' + 'data '.repeat(48_000)
     const messages = [{ role: 'user', content: source }]

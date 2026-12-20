@@ -250,6 +250,22 @@ describe('the shipped Web composition', () => {
     }
   })
 
+  it('registers native image and Windows video tools with the shipped tool runtime', async () => {
+    const handle = await ctx.agents.create({
+      sessionId: SessionId('preset-native-media'),
+      setup: agentCtx => ctx.agentPresets.mount(agentCtx, 'kira-max').then(() => undefined),
+    })
+    try {
+      const tools = toolNames(ctx, handle.agent)
+      expect(tools).toEqual(expect.arrayContaining(['image_generation', 'local_image_status']))
+      if (process.platform === 'win32') {
+        expect(tools).toEqual(expect.arrayContaining(['local_video_generation', 'local_video_status']))
+      }
+    } finally {
+      await handle.dispose()
+    }
+  })
+
   it('composes Kira Max with the full production tool catalog plus Cordis authoring', async () => {
     const handle = await ctx.agents.create({
       sessionId: SessionId('preset-kira-max'),

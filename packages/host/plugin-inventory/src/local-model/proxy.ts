@@ -456,6 +456,9 @@ async function forward(
       return
     }
     let body = await readBody(request)
+    if (request.method === 'POST' && route === '/chat/completions') {
+      await manager.waitForMediaRestore?.(clientClosed.signal)
+    }
     const runtime = manager.snapshot()
     const selected = manager.selectedModelMetadata?.() ?? getLocalModel(runtime.selectedModelId)
     const requestedModel = request.headers[PHOENIX_LOCAL_MODEL_HEADER]
