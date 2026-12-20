@@ -62,16 +62,29 @@ export async function produce(media: { root: string; python: string }, plan: Pla
   draw: () => Promise<Buffer>, render: (image: Buffer, prompt: string, seconds: number, previous?: Buffer) => Promise<Buffer>) {
   const lengths = shotLengths(plan.durationSeconds)
   if (plan.scenes.length !== lengths.length) throw Error('Se requiere un guion por toma de ' + lengths.join(', ') + ' segundos.')
-  const prompts = plan.scenes.map((scene, i) => [plan.videoPrompt, i
-    ? 'Image 1: cast and setting. Continue from image 2.' : 'Image 1: cast and setting.', scene].join('\n'))
-  if (prompts.some(p => p.length > 2500)) throw Error('Acorta el guion por toma.')
-  const identity = [plan.workspace, plan.imagePrompt, prompts, lengths]
-  if (plan.dialogue) {
-    if (plan.dialogue.length !== lengths.length || plan.dialogue.some(t => typeof t !== 'string' || t.length > 500 || t.includes('\0'))) {
-      throw Error('Diálogo inválido. Usa una línea por toma.')
-    }
-    identity.push(plan.dialogue)
+  const lines = plan.dialogue
+  if (lines && (lines.length !== lengths.length || lines.some(line => typeof line !== 'string' || line.length > 500 || line.includes('\0')))) {
+    throw Error('Diálogo inválido. Usa una línea por toma.')
   }
+  const scenes = plan.scenes.map(scene => scene.trim())
+  if (scenes.length > 1 && (scenes.some(scene => !scene) || new Set(scenes.map(scene => scene.toLowerCase())).size !== scenes.length)) {
+    throw Error('Describe una acción distinta en cada toma.')
+  }
+  const prompts = scenes.map((scene, i) => {
+    const line = lines?.[i]?.trim()
+    return [
+      i
+        ? '<Picture 2> is the final frame of the previous shot: start from its pose, position, and lighting. <Picture 1> is the cast and setting reference. Continue the action from <Picture 2>.'
+        : '<Picture 1> is the cast and setting reference.',
+      scenes.length === 1 ? plan.videoPrompt : '',
+      scene,
+      'Generate synchronized native audio: scene ambience and timed sound effects. If music is requested, sustain the same motif and leave space for the voice.',
+      line ? 'Spoken dialogue (say exactly once): ' + JSON.stringify(line) + ' Clear close-mic native pronunciation; lips closed after the line.'
+        : lines ? 'Soundscape: ambience and effects. The characters remain silent.' : '',
+    ].filter(Boolean).join('\n')
+  })
+  if (prompts.some(p => p.length > 2500)) throw Error('Acorta el guion por toma.')
+  const identity = ['native-shot-audio-v2', plan.workspace, plan.imagePrompt, prompts, lengths]
   const key = createHash('sha256').update(JSON.stringify(plan.series ? [...identity, plan.series] : identity)).digest('hex')
   const castKey = plan.series && createHash('sha256')
     .update(JSON.stringify([plan.workspace, plan.series.id, plan.series.cast])).digest('hex')
@@ -88,30 +101,13 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       await writeFile(temp, data, { signal, flag: 'wx' })
       await rename(temp, file)
     }
-    const clips = lengths.map((s, i) => ({ path: join(dir, i + '.mp4'), keepFrames: s * 24,
-      ...(plan.dialogue ? { voicePath: plan.dialogue[i]?.trim() ? join(dir, i + '.wav') : '' } : {}),
-    }))
+    const clips = lengths.map((s, i) => ({ path: join(dir, i + '.mp4'), keepFrames: s * 24 }))
     const script = join(dir, 'script.json')
     if (!await exists(script)) await commit(script, JSON.stringify({ ...plan, lengths, clips }, null, 2))
     const master = join(dir, 'master.mp4')
     const total = clips.length
     let rendered = false
     for (const [i, clip] of clips.entries()) {
-      if (clip.voicePath && !await exists(clip.voicePath)) {
-        const temp = join(dir, randomUUID() + '.wav')
-        const code = [
-          "$ErrorActionPreference='Stop'",
-          'Add-Type -AssemblyName System.Speech',
-          '$v=New-Object System.Speech.Synthesis.SpeechSynthesizer',
-          '$v.SelectVoiceByHints(0,0,0,[Globalization.CultureInfo]::GetCultureInfo("es-ES"))',
-          'if ($v.Voice.Culture.TwoLetterISOLanguageName -ne "es") { throw "Falta una voz en español" }',
-          'try { $v.SetOutputToWaveFile($env:H3_FILE); $v.Speak($env:H3_LINE) } finally { $v.Dispose() }',
-        ].join(';')
-        const shell = join(process.env.SystemRoot ?? 'C:/Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe')
-        await promisify(execFile)(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(code, 'utf16le').toString('base64')],
-          { signal, windowsHide: true, env: { ...process.env, H3_FILE: temp, H3_LINE: plan.dialogue?.[i] } })
-        await rename(temp, clip.voicePath)
-      }
       if (await exists(clip.path)) continue
       if (rendered) return { completed: i, total }
       const prompt = prompts[i]

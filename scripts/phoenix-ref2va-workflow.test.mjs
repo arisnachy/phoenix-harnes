@@ -28,6 +28,11 @@ test('continues with a second guide and enough frames to trim to 15s', () => {
   assert.equal(g['5'].inputs.length, 362);
   assert.deepEqual(g['5'].inputs['ref_images.ref_image_1'], ['90', 0]);
   assert.equal(g['90'].inputs.image, 'previous.png');
+  assert.equal(g['92'].class_type, 'MiniMaxH3AddGuide');
+  assert.deepEqual(g['92'].inputs.image, ['90', 0]);
+  assert.equal(g['92'].inputs.frame_idx, 0);
+  assert.deepEqual(g['11'].inputs.positive, ['92', 0]);
+  assert.deepEqual(g['14'].inputs.audio, ['13', 0]);
   assert.throws(() => buildRef2vaGraph('Plano', 42, 16));
 });
 

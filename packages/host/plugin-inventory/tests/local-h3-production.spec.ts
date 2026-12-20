@@ -1,5 +1,9 @@
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { expect, it } from 'vitest'
-import { shotLengths } from '../src/local-h3-production.js'
+import { produce, shotLengths } from '../src/local-h3-production.js'
 
 it('keeps a single timeline for shorts and hour-long productions', () => {
   expect(shotLengths(16)).toEqual([11, 5])
@@ -11,4 +15,41 @@ it('keeps a single timeline for shorts and hour-long productions', () => {
     expect(shots.reduce((a, b) => a + b, 0)).toBe(seconds)
     expect(shots.every(n => n >= 5 && n <= 15)).toBe(true)
   }
+})
+
+it('does not feed the finale to the opening shot', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-shot-test-'))
+  try {
+    const prompts: string[] = []
+    const result = await produce({ root, python: 'unused' }, {
+      workspace: root, imagePrompt: 'City rooftop',
+      videoPrompt: 'Toma 1: corre. Toma 2: Corte final.',
+      scenes: ['Corre entre charcos con lluvia', 'Salta sobre el dron'], dialogue: ['Siente el viento', 'Corte final'], durationSeconds: 25,
+    }, new AbortController().signal, async () => Buffer.from('reference'),
+    async (_image, prompt) => {
+      prompts.push(prompt)
+      return Buffer.from('fixture video')
+    })
+    expect(result).toEqual({ completed: 1, total: 2 })
+    expect(prompts[0]).toContain('Corre entre charcos con lluvia')
+    expect(prompts[0]).not.toMatch(/Corte final|Salta sobre el dron/)
+    expect(prompts[0]).toContain('Spoken dialogue (say exactly once): "Siente el viento"')
+    const [job] = await readdir(root)
+    const files = await readdir(join(root, job!))
+    expect(files.sort()).toEqual(['0.mp4', 'cast.png', 'script.json'])
+    const saved = JSON.parse(await readFile(join(root, job!, 'script.json'), 'utf8')) as { clips: unknown[] }
+    expect(saved.clips).toEqual([
+      { path: join(root, job!, '0.mp4'), keepFrames: 360 }, { path: join(root, job!, '1.mp4'), keepFrames: 240 },
+    ])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('rejects repeated scene text before drawing or rendering', async () => {
+  const fail = async () => { throw new Error('Unexpected renderer call') }
+  await expect(produce({ root: 'unused', python: 'unused' }, {
+    workspace: 'unused', imagePrompt: 'City rooftop', videoPrompt: 'Multi-shot',
+    scenes: ['Run across the rooftop', ' run across the rooftop '], durationSeconds: 25,
+  }, new AbortController().signal, fail, fail)).rejects.toThrow('acción distinta')
 })
