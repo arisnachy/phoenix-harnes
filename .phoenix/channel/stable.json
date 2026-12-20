@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "a3e13953101a4c0ae0c9bff581173f5244e00510",
-  "publishedAt": "2026-12-20T20:07:34Z",
+  "sourceCommit": "0be96a7d9c0f4844c7a27a50eb5d52e76fcb4e04",
+  "publishedAt": "2026-12-20T23:37:45Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,21 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "0be96a7d9c0f4844c7a27a50eb5d52e76fcb4e04",
+      "publishedAt": "2026-12-20T23:37:45Z",
+      "summary": "Merge pull request #2733 from arisnachy/fix/scheduled-email-visible-text",
+      "prNumber": 2733,
+      "changes": [
+        "Complete local video episodes with structured native dialogue",
+        "Verify native MiniMax dialogue before saving each shot",
+        "Speed up verified MiniBrowser actions and show the cursor",
+        "Exclude internal output blocks from scheduled email",
+        "Test scheduled email without internal blocks",
+        "Document the scheduled email output boundary"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "a3e13953101a4c0ae0c9bff581173f5244e00510",
       "publishedAt": "2026-12-20T20:07:34Z",
