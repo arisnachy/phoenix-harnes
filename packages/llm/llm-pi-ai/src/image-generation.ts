@@ -1675,15 +1675,25 @@ export function installCodexAvatarTransform(ctx: Context): void {
 
 function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeContext): void {
   const host = (): {
-    generateLocalH3?(brief: ReturnType<typeof parseVideoBrief>, signal: AbortSignal): Promise<Buffer>
+    hybridVideoAvailable?(): boolean
+    generateLocalH3?(brief: ReturnType<typeof parseVideoBrief> & { scenes?: string[]; durationSeconds?: number; workspace?: string },
+      signal: AbortSignal): Promise<Buffer | { completed: number; total: number; master?: string }>
   } | undefined => (ctx.get as (name: string) => unknown)('pluginInventory') as ReturnType<typeof host>
   if (process.platform !== 'win32') return
   services.tools.register({
     name: 'local_video_generation',
-    description: 'Genera un MP4 LOCAL con MiniMax H3, solo cuando el usuario pide crear un video. Escribe un guion breve con diálogo textual en el idioma solicitado, y describe el primer fotograma para que Qwen-Image lo genere. El perfil actual crea un clip 480p de unos cinco segundos; la prueba inicial tardó unos diez minutos. No uses la herramienta de imagen por separado para el fotograma.',
+    description: [
+      'Crea video local cuando lo pide el usuario. Primero planifica el arco, guion, reparto, voces y escenarios.',
+      'Qwen Image dibuja la referencia fija. MiniMax H3 híbrido usa también el último fotograma de cada toma.',
+      'Escribe en positivo. Una toma por llamada. Repite exactamente los argumentos hasta obtener el montaje MP4.',
+      'Informa del avance entre tomas. Un solo desenlace al final de la película.',
+    ].join(' '),
     parameters: {
       type: 'object', additionalProperties: false, required: ['imagePrompt', 'videoPrompt'],
       properties: {
+        durationSeconds: { type: 'integer', minimum: 5, maximum: 3600, description: 'Duración total. Por defecto 15 segundos.' },
+        scenes: { type: 'array', items: { type: 'string' }, maxItems: 240,
+          description: 'Una acción, cámara y diálogo literal por toma de 15 s. Reserva al menos 5 s para la última.' },
         seriesId: { type: 'string', description: 'Slug estable de la serie, reutilizado en todos sus episodios.' },
         episode: { type: 'integer', minimum: 1, description: 'Número de episodio cuando se usa seriesId.' },
         cast: { type: 'string', maxLength: 800, description: 'Solo al crear la serie. Nombres, rasgos, vestuario, voces y acentos.' },
@@ -1692,9 +1702,11 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       },
     },
     output: {
-      schema: { type: 'object', required: ['path', 'model', 'attachment'], properties: { path: { type: 'string' }, model: { type: 'string' }, attachment: { type: 'object' } } },
+      schema: { type: 'object', required: ['model'], properties: { progress: { type: 'string' }, path: { type: 'string' }, model: { type: 'string' }, attachment: { type: 'object' } } },
       render(_args, value) {
-        const video = value as { path: string; attachment: FileAttachmentRef }
+        const video = value as { path: string; progress?: string; attachment?: FileAttachmentRef }
+        if (video.progress) return [{ type: 'text', text: video.progress }]
+        if (!video.attachment) return [{ type: 'text', text: 'Montaje local guardado en ' + video.path }]
         return [{ type: 'text', text: 'Video local generado: ' + video.path }, { type: 'file', attachment: video.attachment }]
       },
     },
@@ -1706,14 +1718,26 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         throw new Error('Usa un chat de PHOENIX Local con espacio de trabajo y Strata activo.')
       }
       exec.signal.throwIfAborted()
-      const episode = await prepareEpisode(cwd, raw)
-      const brief = episode.brief
-      const data = await gateway.generateLocalH3(brief, exec.signal)
+      const { durationSeconds = gateway.hybridVideoAvailable?.() ? 15 : 5, scenes = [''], ...script } = raw as Record<string, unknown>
+      if (typeof durationSeconds !== 'number' || !Array.isArray(scenes) || scenes.length > 240
+        || scenes.some(s => typeof s !== 'string' || s.includes('\0') || (scenes.length > 1 && !s.trim()))) {
+        throw Error('Plan de tomas inválido.')
+      }
+      const episode = await prepareEpisode(cwd, script)
+      const model = 'MiniMax H3 + Qwen Image'
+      const result = await gateway.generateLocalH3({ ...episode.brief, durationSeconds, scenes, workspace: cwd }, exec.signal)
       exec.signal.throwIfAborted()
-      const path = await saveWorkspaceVideo(cwd, data)
+      if (!Buffer.isBuffer(result) && !result.master) {
+        return { model, progress: 'Tomas listas ' + result.completed + '/' + result.total + '. Continúa con los mismos argumentos.' }
+      }
+      const source = Buffer.isBuffer(result) ? result : result.master
+      if (!source) throw Error('Falta el montaje.')
+      const path = await saveWorkspaceVideo(cwd, source)
       await episode.record?.(path)
+      if ((await stat(path)).size > 24_000_000) return { path, model }
+      const data = await readFile(path)
       const attachment = await services.attachments.saveFile({ data, mediaType: 'video/mp4', name: basename(path) })
-      return { path, attachment, model: 'MiniMax H3 FL2VA INT8 + Qwen-Image' }
+      return { path, attachment, model }
     },
   })
 }

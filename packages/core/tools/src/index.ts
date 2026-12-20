@@ -69,8 +69,8 @@ const SDK_RENDERERS: Record<string, (schemas: ToolSdkSchema[]) => string> = {
 const NATIVE_IMAGE_GENERATION_TOOL = 'image_generation'
 const LOCAL_VIDEO_TOOL = 'local_video_generation'
 function localVideoIntent(text: string | undefined): boolean {
-  return text !== undefined && /\b(?:video|clip|cortometraje|minimax h3)\b/iu.test(text.normalize('NFD').replace(/\p{Diacritic}/gu,''))
-    && /\b(?:genera\w*|crea\w*|haz\w*|render\w*|produc\w*|make)\b/iu.test(text)
+  return text !== undefined && /\b(?:videos?|clips?|tomas?|cortometraje|largometraje|pelicula|minimax h3|ref2va|local_video_generation)\b/iu.test(text.normalize('NFD').replace(/\p{Diacritic}/gu,''))
+    && /\b(?:genera\w*|crea\w*|haz\w*|render\w*|produc\w*|make|continua\w*|reanuda\w*|monta\w*)\b/iu.test(text.normalize('NFD').replace(/\p{Diacritic}/gu, ''))
 }
 const MCP_TOOL_PREFIX = 'mcp__'
 const TOOL_SEARCH_NAME = 'tool_search'

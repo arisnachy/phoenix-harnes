@@ -22,3 +22,11 @@ test('rejects traversal and anything not from the expected local output', () => 
   assert.throws(()=>ref2vaOutput(history('../phoenix-ref2va_00001_.mp4')));
   assert.throws(()=>ref2vaOutput({outputs:{'15':{images:[{filename:'phoenix-ref2va_00001_.mp4',subfolder:'../wrong',type:'output'}]}}}));
 });
+
+test('continues with a second guide and enough frames to trim to 15s', () => {
+  const g = buildRef2vaGraph('Amanecer', 42, 15, true);
+  assert.equal(g['5'].inputs.length, 362);
+  assert.deepEqual(g['5'].inputs['ref_images.ref_image_1'], ['90', 0]);
+  assert.equal(g['90'].inputs.image, 'previous.png');
+  assert.throws(() => buildRef2vaGraph('Plano', 42, 16));
+});

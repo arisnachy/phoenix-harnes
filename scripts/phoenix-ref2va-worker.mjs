@@ -40,11 +40,12 @@ function isPng(input){
  return Buffer.isBuffer(input) && input.length>=24 && input.length<=24*1024*1024
   && input.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
 }
-export async function renderRef2va(media, reference, prompt, signal) {
+export async function renderRef2va(media, reference, prompt, signal, seconds=5, previous) {
  if(!isPng(reference)) throw new Error('Ref2VA requiere una referencia PNG válida.');
- const graph=buildRef2vaGraph(prompt,42);
+ const graph=buildRef2vaGraph(prompt,42,seconds,Boolean(previous));
  const work=await mkdtemp(join(media.root,'phoenix-ref2va-'));
  await mkdir(join(work,'input')); await mkdir(join(work,'output'));
+ if(previous) await writeFile(join(work,'input','previous.png'),previous,{signal,flag:'wx'});
  await writeFile(join(work,'input','reference.png'),reference,{signal,flag:'wx'});
  const modelPaths={ref2va:{base_path:join(media.root,'models'),diffusion_models:'diffusion_models',
   text_encoders:'text_encoders',vae:'vae',loras:'loras'}};
