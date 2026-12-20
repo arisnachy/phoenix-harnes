@@ -1426,9 +1426,10 @@ export function ToolActivityFlow({
     && newestBrowserKey === newestRequestKey && newestBrowserKey === newestToolBackedBrowserKey
   const [pinnedBrowserKey, setPinnedBrowserKey] = useState<string | undefined>()
   const [dismissedBrowserKey, setDismissedBrowserKey] = useState<string | undefined>()
+  const [previewKey, setPreviewKey] = useState<string>()
   const previouslyActiveBrowser = useRef<string | undefined>(undefined)
   const visibleBrowserKey = activeBrowserTurn && dismissedBrowserKey !== newestBrowserKey
-    ? newestBrowserKey : pinnedBrowserKey ?? verifiedMediaBrowserKey
+    ? newestBrowserKey : pinnedBrowserKey ?? verifiedMediaBrowserKey ?? previewKey
   // Secure Ask is a local human-only surface. Keep its state with the chat
   // flow so the form is a sibling of the browser workspace, never a child of
   // the browser image or the activity sidebar. It is not a ChatNode and is
@@ -1471,6 +1472,7 @@ export function ToolActivityFlow({
   }, [clearSecureRequest, visibleBrowserKey])
   useEffect(() => {
     if (activeBrowserTurn) {
+      setPreviewKey(undefined)
       // Optimistic admission alone does not replace a retained player because
       // the new browser has not become active yet.
       if (verifiedMediaBrowserKey !== undefined && verifiedMediaBrowserKey !== newestBrowserKey)
@@ -1478,16 +1480,23 @@ export function ToolActivityFlow({
       previouslyActiveBrowser.current = newestBrowserKey
     }
     else if (!browserTurnRunning && previouslyActiveBrowser.current !== undefined) {
-      // A genuine completed browser turn: the host frees this conversation's
-      // process unless the person explicitly pinned the navigator or explicitly
-      // asked to keep a YouTube video playing in the chat.
+      // Keep a verified browser visible briefly so the reader can inspect or pin it.
       const retainedMedia = previouslyActiveBrowser.current === verifiedMediaBrowserKey
-      if (pinnedBrowserKey === undefined && !retainedMedia)
-        void releaseMiniBrowserSession(sessionId)
+      if (pinnedBrowserKey === undefined && !retainedMedia && previouslyActiveBrowser.current !== dismissedBrowserKey)
+        setPreviewKey(previouslyActiveBrowser.current)
       previouslyActiveBrowser.current = undefined
     }
-  }, [activeBrowserTurn, browserTurnRunning, newestBrowserKey, pinnedBrowserKey, sessionId, verifiedMediaBrowserKey])
+  }, [activeBrowserTurn, browserTurnRunning, newestBrowserKey, pinnedBrowserKey, sessionId, verifiedMediaBrowserKey, dismissedBrowserKey])
   useEffect(() => {
+    if (!previewKey || activeBrowserTurn || pinnedBrowserKey || verifiedMediaBrowserKey || dismissedBrowserKey === previewKey) return
+    const timer = window.setTimeout(() => {
+      setPreviewKey(undefined)
+      void releaseMiniBrowserSession(sessionId)
+    }, 45_000)
+    return () => window.clearTimeout(timer)
+  }, [activeBrowserTurn, sessionId, previewKey, pinnedBrowserKey, verifiedMediaBrowserKey, dismissedBrowserKey])
+  useEffect(() => {
+    setPreviewKey(undefined)
     setPinnedBrowserKey(undefined)
     setDismissedBrowserKey(undefined)
     setVerifiedMediaBrowserKey(undefined)
@@ -1552,7 +1561,7 @@ export function ToolActivityFlow({
                         sessionId={sessionId}
                         inputActions={inputActions}
                         live={item.live}
-                        active={activeBrowserTurn || pinnedBrowserKey === item.userKey}
+                        active={activeBrowserTurn || pinnedBrowserKey === item.userKey || previewKey === item.userKey}
                         items={item.items}
                         {...item.tabId === undefined ? {} : { tabId: item.tabId }}
                         {...item.sourceUrl === undefined ? {} : { sourceUrl: item.sourceUrl }}
@@ -1560,6 +1569,7 @@ export function ToolActivityFlow({
                         onActivate={() => { setSelectedBrowserKey(item.userKey) }}
                         pinned={pinnedBrowserKey === item.userKey}
                         onPinChange={(value) => {
+                          setPreviewKey(undefined)
                           setPinnedBrowserKey(value ? item.userKey : undefined)
                           if (!value && !activeBrowserTurn && item.userKey !== verifiedMediaBrowserKey)
                             void releaseMiniBrowserSession(sessionId)
@@ -1573,6 +1583,7 @@ export function ToolActivityFlow({
                         }}
                         onClose={() => {
                           setPinnedBrowserKey(undefined)
+                          setPreviewKey(undefined)
                           setDismissedBrowserKey(item.userKey)
                           setVerifiedMediaBrowserKey(current => current === item.userKey ? undefined : current)
                           void releaseMiniBrowserSession(sessionId)

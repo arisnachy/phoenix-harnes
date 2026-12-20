@@ -669,10 +669,13 @@ export function MiniBrowser({
       }
     }
     void poll()
-    const timer = window.setInterval(() => { void poll() }, 1700)
+    const inspectVisible = () => { if (!document.hidden && !actionRequest.current) void poll() }
+    const timer = window.setInterval(inspectVisible, 650)
+    document.addEventListener('visibilitychange', inspectVisible)
     return () => {
       mounted.current = false
       previousActive.current = false
+      document.removeEventListener('visibilitychange', inspectVisible)
       first.abort()
       actionRequest.current?.abort()
       for (const queued of actionQueue.current.splice(0)) queued.resolve()
@@ -695,7 +698,10 @@ export function MiniBrowser({
     const tabId = snapshot.tabId
     if (tabId === undefined) return
     let stopped = false
+    let timer: number | undefined
+    let backoff = 0
     const load = async () => {
+      window.clearTimeout(timer)
       // Hidden Phoenix tabs need no expensive Chromium JPEG capture.
       // A visibility event below refreshes the frame when the user returns.
       if (document.hidden || document.visibilityState === 'hidden') return
@@ -708,6 +714,7 @@ export function MiniBrowser({
       try {
         const blob = await captureFrame(tabId, sessionId, controller.signal)
         if (stopped || !mounted.current || controller.signal.aborted) return
+        backoff = 0
         const next = URL.createObjectURL(blob)
         const previous = frameRef.current
         frameRef.current = next
@@ -716,6 +723,7 @@ export function MiniBrowser({
         if (previous) URL.revokeObjectURL(previous)
       } catch (reason) {
         if (!stopped && !controller.signal.aborted) {
+          backoff = Math.min(4000, backoff ? backoff * 2 : 1000)
           setCaptureError(reason instanceof Error ? reason.message : String(reason))
         }
         // A failed screenshot does not discard the last successful frame,
@@ -730,6 +738,8 @@ export function MiniBrowser({
           void load()
         } else if (stopped || controller.signal.aborted) {
           frameRefreshPending.current = false
+        } else if (!document.hidden) {
+          timer = window.setTimeout(() => { void load() }, backoff || (expanded ? 250 : 400))
         }
       }
     }
@@ -740,12 +750,11 @@ export function MiniBrowser({
     void load()
     // Render a live preview without competing continuously with Kira's
     // CDP form filling. UI gestures still refresh the frame on their next tick.
-    const timer = window.setInterval(() => { void load() }, expanded ? 3000 : 4000)
     const onVisible = () => { if (document.visibilityState === 'visible') void load() }
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       stopped = true
-      window.clearInterval(timer)
+      window.clearTimeout(timer)
       document.removeEventListener('visibilitychange', onVisible)
       if (refreshFrame.current === refresh) refreshFrame.current = undefined
       const request = frameRequest.current
