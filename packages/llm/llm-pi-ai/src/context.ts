@@ -1,3 +1,4 @@
+import { localSpeech } from './local-speech.ts'
 /**
  * Harness request-history conversion into pi-ai's Context vocabulary.
  *
@@ -986,7 +987,7 @@ function assertSupportedImageRoles(messages: readonly Message[]): void {
 async function userContent(
   blocks: readonly ContentBlock[],
   requestImages: ReadonlyMap<AttachmentId, RequestImageAttachment>,
-  requestFiles: ReadonlyMap<AttachmentId, StoredFileAttachment>,
+  requestFiles: ReadonlyMap<AttachmentId, StoredFileAttachment & { speech?: string }>,
   maxInlineFileBytes: number,
 ): Promise<string | (TextContent | ImageContent)[]> {
   const content: (TextContent | ImageContent)[] = []
@@ -1017,6 +1018,10 @@ async function userContent(
           )
         }
         const name = safeFileName(block.attachment)
+        if (stored.speech) {
+          content.push({ type: 'text', text: name + '\n' + stored.speech + '\n' })
+          break
+        }
         let projection
         try {
           projection = projectFileContent(block.attachment, stored.data, maxInlineFileBytes)
@@ -1113,11 +1118,22 @@ async function prepareRequestFiles(
   messages: readonly Message[],
   attachments: AttachmentStore,
   signal?: AbortSignal,
-): Promise<Map<AttachmentId, StoredFileAttachment>> {
+  local = false,
+): Promise<Map<AttachmentId, StoredFileAttachment & { speech?: string }>> {
+  const human = new Map<AttachmentId, FileAttachmentRef>()
+  if (local) {
+    for (const msg of messages) {
+      if (msg.role === 'user' && msg.source.kind === 'user') collectFileRefs(msg.content, human)
+    }
+  }
   const refs = new Map<AttachmentId, FileAttachmentRef>()
   for (const message of messages) collectFileRefs(message.content, refs)
   const entries = await Promise.all([...refs.values()].map(async (ref) => {
     const stored = await attachments.readFile(ref, signal)
+    if (human.has(ref.attachmentId) && stored.ref.attachmentId === ref.attachmentId && stored.data.byteLength === ref.bytes) {
+      const speech = await localSpeech(ref.mediaType, stored.data, signal)
+      if (speech) return [ref.attachmentId, { ...stored, speech }] as const
+    }
     return [ref.attachmentId, stored] as const
   }))
   return new Map(entries)
@@ -1306,7 +1322,7 @@ async function toPiContextWithImages(
   })
   assertLatestHumanImagesRetained(options.messages, requestMessages)
   const requestImages = await prepareRequestImages(requestMessages, attachments, requestImagePolicy, options.signal)
-  const requestFiles = await prepareRequestFiles(requestMessages, attachments, options.signal)
+  const requestFiles = await prepareRequestFiles(requestMessages, attachments, options.signal, options.provider === 'phoenix-local')
   const exactMessages = offloadRequestImagesWithPolicy(requestMessages, {
     representation: 'base64',
     ...maxRequestImageBytes === undefined ? {} : { maxBytes: maxRequestImageBytes },

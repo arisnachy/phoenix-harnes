@@ -1292,3 +1292,13 @@ describe('automatic local history paging', () => {
     expect(wrong).toBe(fitted)
   })
 })
+
+it('distinguishes an invalid human audio upload from a generic binary on the local path', async () => {
+  const ref = fileRef({ mediaType: 'audio/wav', name: 'speech.wav', bytes: 3 })
+  const message = createUserMessage({ content: [{ type: 'file', attachment: ref }], source: { kind: 'user' } })
+  const store = fileStore(async value => ({ ref: value, data: Uint8Array.of(1, 2, 3) }))
+  const local = await toPiContext({ ...request([message]), provider: 'phoenix-local' }, store)
+  expect(JSON.stringify(local.messages)).toContain('Audio unavailable')
+  const cloud = await toPiContext(request([message]), store)
+  expect(JSON.stringify(cloud.messages)).toContain('Attached binary file')
+})
