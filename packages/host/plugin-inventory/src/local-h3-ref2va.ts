@@ -9,6 +9,8 @@ interface Ref2vaWorker {
   verifyRef2va(root: string, signal: AbortSignal): Promise<Ref2vaMedia>
   renderRef2va(media: Ref2vaMedia, reference: Buffer, prompt: string, signal: AbortSignal,
     seconds?: number, previous?: Buffer, guide?: Buffer, namedRefs?: readonly Buffer[], seed?: number): Promise<Buffer>
+  renderRef2vaTakes(media: Ref2vaMedia, reference: Buffer, prompt: string, signal: AbortSignal,
+    seconds?: number, previous?: Buffer, guide?: Buffer, namedRefs?: readonly Buffer[], seed?: number): AsyncIterable<Buffer>
 }
 
 /**

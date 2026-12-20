@@ -64,7 +64,7 @@ async function exists(path: string) {
 export async function produce(media: { root: string; python: string }, plan: Plan, signal: AbortSignal,
   draw: () => Promise<Buffer>,
   render: (image: Buffer, prompt: string, seconds: number, previous?: Buffer,
-    namedRefs?: readonly Buffer[], seed?: number) => Promise<Buffer>,
+    namedRefs?: readonly Buffer[], seed?: number) => Promise<Buffer> | AsyncIterable<Buffer>,
   verifyDialogue?: (video: Buffer, line: string, language: string, signal: AbortSignal) => Promise<boolean>) {
   const lengths = shotLengths(plan.durationSeconds)
   if (plan.scenes.length !== lengths.length) throw Error('Se requiere un guion por toma de ' + lengths.join(', ') + ' segundos.')
@@ -132,6 +132,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
   })
   if (prompts.some(p => p.length > 2500)) throw Error('Acorta el guion por toma.')
   const identity = [verifyDialogue && plan.nativeAudio ? 'native-shot-audio-v4-verified' : 'native-shot-audio-v2', plan.workspace, plan.imagePrompt, prompts, lengths]
+  if (process.env.PHOENIX_H3_RESOLUTION === '768p') identity.push('768p')
   if (refReceipts.length > 0) identity.push(JSON.stringify(refReceipts))
   const key = createHash('sha256').update(JSON.stringify(plan.series ? [...identity, plan.series] : identity)).digest('hex')
   const castKey = plan.series && createHash('sha256')
@@ -185,15 +186,29 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       const cursor = join(dir, i + '.next-seed')
       const seed = await exists(cursor) ? Number(await readFile(cursor, 'utf8')) : 42
       if (!Number.isSafeInteger(seed) || seed < 42 || seed > 0x7fffffff) throw Error('Semilla de reintento inválida.')
-      let output = await render(anchorImage, prompt, clip.keepFrames / 24, previous, namedImages, seed)
-      if (verifyDialogue && language && !await verifyDialogue(output, line ?? '', language, signal)) {
+      const start = (n: number) => render(anchorImage, prompt, clip.keepFrames / 24, previous, namedImages, n)
+      async function* candidates() {
+        const first = await start(seed)
+        if (!Buffer.isBuffer(first)) { yield* first; return }
+        yield first
+        const second = await start(seed + 1)
+        if (Buffer.isBuffer(second)) yield second
+        else yield* second
+      }
+      let output: Buffer | undefined
+      let rejected = 0
+      for await (const take of candidates()) {
         signal.throwIfAborted()
-        await commit(cursor, String(seed + 1))
-        output = await render(anchorImage, prompt, clip.keepFrames / 24, previous, namedImages, seed + 1)
-        if (!await verifyDialogue(output, line ?? '', language, signal)) {
-          await commit(cursor, String(seed + 2))
-          throw Error('No se pudo verificar el diálogo de la toma ' + (i + 1) + ' tras dos intentos. Se conservaron las tomas anteriores.')
+        if (!verifyDialogue || !language || await verifyDialogue(take, line ?? '', language, signal)) {
+          output = take
+          break
         }
+        signal.throwIfAborted()
+        await commit(cursor, String(seed + ++rejected))
+        if (rejected >= 2) break
+      }
+      if (!output) {
+        throw Error('No se pudo verificar el diálogo de la toma ' + (i + 1) + ' tras dos intentos. Se conservaron las tomas anteriores.')
       }
       await commit(clip.path, output)
       rendered = true

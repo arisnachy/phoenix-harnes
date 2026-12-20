@@ -42,13 +42,20 @@ function isPng(input){
  return Buffer.isBuffer(input) && input.length>=24 && input.length<=24*1024*1024
   && input.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
 }
-export async function renderRef2va(media, reference, prompt, signal, seconds=5, previous, guide, namedRefs=[], seed=42) {
+export async function renderRef2va(...args) {
+ const takes=renderRef2vaTakes(...args);
+ try { return (await takes.next()).value; }
+ finally { await takes.return(); }
+}
+
+// Keep graph nodes warm only for the two seeds of one shot, inside its GPU lease.
+export async function* renderRef2vaTakes(media, reference, prompt, signal, seconds=5, previous, guide, namedRefs=[], seed=42) {
  if(!isPng(reference)) throw new Error('Ref2VA requiere una referencia PNG válida.');
  const wav = guide === undefined ? undefined : prepareRef2vaWav(guide, seconds);
  if (!Array.isArray(namedRefs) || namedRefs.length>2 || namedRefs.some(img=>!isPng(img) || img.length>10*1024*1024)) {
   throw new Error('Ref2VA requiere hasta dos referencias PNG de personaje válidas.');
  }
- const graph = buildRef2vaGraph(prompt, seed, seconds, Boolean(previous), wav !== undefined, namedRefs.length);
+ const graph = buildRef2vaGraph(prompt, seed, seconds, Boolean(previous), wav !== undefined, namedRefs.length, process.env.PHOENIX_H3_RESOLUTION || '480p');
  const work=await mkdtemp(join(media.root,'phoenix-ref2va-'));
  await mkdir(join(work,'input')); await mkdir(join(work,'output'));
  if(previous) await writeFile(join(work,'input','previous.png'),previous,{signal,flag:'wx'});
@@ -62,7 +69,7 @@ export async function renderRef2va(media, reference, prompt, signal, seconds=5, 
  await writeFile(join(work,'models.yaml'),JSON.stringify(modelPaths),{flag:'wx',signal});
  const port=await freePort();
  const url='http://127.0.0.1:'+port;
- const deadline=AbortSignal.any([signal,AbortSignal.timeout(18*60*1000)]);
+ let deadline=AbortSignal.any([signal,AbortSignal.timeout(18*60*1000)]);
  deadline.throwIfAborted();
  const child=spawn(media.python,[
   '-s','ComfyUI/main.py','--listen','127.0.0.1','--port',String(port),'--lowvram','--reserve-vram','1',
@@ -92,23 +99,28 @@ export async function renderRef2va(media, reference, prompt, signal, seconds=5, 
   if(!status?.devices?.some(d=>typeof d.name==='string' && /RTX 3060/i.test(d.name))) {
    throw new Error('La copia probada de Ref2VA debe iniciar con la RTX 3060, no en CPU.');
   }
-  const r=await call('/prompt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:graph})});
-  if(!/^[0-9a-f-]{36}$/i.test(r.prompt_id??'')) throw new Error('ComfyUI no aceptó la toma.');
-  for(;;){
-   const h=(await call('/history/'+r.prompt_id))[r.prompt_id];
-   if(h?.status?.status_str==='error'){
-    const detail=h.status.messages?.find(m=>m[0]==='execution_error')?.[1]?.exception_message;
-    throw new Error('Ref2VA no terminó la toma.'+(typeof detail==='string'?' '+detail.slice(0,300):''));
+  for(let attempt=0;attempt<2;attempt++){
+   if(attempt) deadline=AbortSignal.any([signal,AbortSignal.timeout(18*60*1000)]);
+   graph['11'].inputs.noise_seed=seed+attempt;
+   const r=await call('/prompt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:graph})});
+   if(!/^[0-9a-f-]{36}$/i.test(r.prompt_id??'')) throw new Error('ComfyUI no aceptó la toma.');
+   for(;;){
+    const h=(await call('/history/'+r.prompt_id))[r.prompt_id];
+    if(h?.status?.status_str==='error'){
+     const detail=h.status.messages?.find(m=>m[0]==='execution_error')?.[1]?.exception_message;
+     throw new Error('Ref2VA no terminó la toma.'+(typeof detail==='string'?' '+detail.slice(0,300):''));
+    }
+    if(h?.status?.completed){
+     const file=join(work,'output',ref2vaOutput(h));
+     const st=await stat(file);
+     if(!st.isFile() || st.size<100 || st.size>25*1024*1024) throw new Error('El MP4 de Ref2VA no es válido.');
+     const bytes=await readFile(file,{signal:deadline});
+     if(bytes.toString('ascii',4,8)!=='ftyp') throw new Error('El video no tiene cabecera MP4.');
+     yield bytes;
+     break;
+    }
+    await sleep(600,undefined,{signal:deadline});
    }
-   if(h?.status?.completed){
-    const file=join(work,'output',ref2vaOutput(h));
-    const st=await stat(file);
-    if(!st.isFile() || st.size<100 || st.size>25*1024*1024) throw new Error('El MP4 de Ref2VA no es válido.');
-    const bytes=await readFile(file,{signal:deadline});
-    if(bytes.toString('ascii',4,8)!=='ftyp') throw new Error('El video no tiene cabecera MP4.');
-    return bytes;
-   }
-   await sleep(600,undefined,{signal:deadline});
   }
  } finally {
   if(!closed && child.pid) child.kill();

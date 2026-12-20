@@ -77,3 +77,11 @@ test('includes named cast references without replacing either transition or nati
   assert.deepEqual(first['5'].inputs['ref_images.ref_image_1'], ['93', 0]);
   assert.throws(() => buildRef2vaGraph('Una toma', 42, 5, false, false, 3));
 });
+
+test('native high detail keeps joint audio and 24 fps without changing preview defaults', () => {
+  const g = buildRef2vaGraph('Quiet room', 43, 5, true, false, 1, '768p');
+  assert.deepEqual([g['5'].inputs.width, g['5'].inputs.height], [1344, 768]);
+  assert.deepEqual(g['14'].inputs.audio, ['13', 0]);
+  assert.equal(g['14'].inputs.fps, 24);
+  assert.throws(() => buildRef2vaGraph('Quiet room', 43, 5, false, false, 0, '8k'));
+});

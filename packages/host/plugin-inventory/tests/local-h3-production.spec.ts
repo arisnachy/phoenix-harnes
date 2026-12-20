@@ -121,6 +121,35 @@ it('retries only the rejected spoken shot with a different seed before committin
   }
 })
 
+it('keeps a single worker warm on retry and releases it on acceptance', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-verified-speech-'))
+  try {
+    const seeds: Array<number | undefined> = []
+    const verified: string[] = []
+    const result = await produce({ root, python: 'unused' }, {
+      workspace: root, imagePrompt: 'Toy', videoPrompt: 'Intro',
+      scenes: ['Mediapuerca waves at the camera.', 'Ken reacts.'],
+      dialogue: ['Esto se los debe Mediapuerca.', ''],
+      nativeAudio: { language: 'Spanish', voice: 'Dominican Spanish', soundscape: 'Quiet stage.', music: 'N/A' },
+      durationSeconds: 16,
+    }, AbortSignal.timeout(5000), async () => Buffer.from('reference'),
+    async function* (_image, _prompt, _seconds, _previous, _refs, seed?: number) {
+      seeds.push(seed)
+      try { yield Buffer.from('garbled'); yield Buffer.from('clear') } finally { seeds.push(0) }
+    }, async (clip: Buffer) => {
+      verified.push(clip.toString())
+      return clip.toString() === 'clear'
+    })
+    expect(result).toEqual({ completed: 1, total: 2 })
+    expect(seeds).toEqual([42, 0])
+    expect(verified).toEqual(['garbled', 'clear'])
+    const [job] = await readdir(root)
+    expect(await readFile(join(root, job!, '0.mp4'), 'utf8')).toBe('clear')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it('never commits dialogue that still fails after the only retry', async () => {
   const root = await mkdtemp(join(tmpdir(), 'h3-rejected-speech-'))
   try {
