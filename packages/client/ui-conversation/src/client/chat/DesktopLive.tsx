@@ -167,9 +167,33 @@ export function DesktopLive({ sessionId, active, running }: { sessionId: string;
     }
     const resume = (): void => { if (!document.hidden) void poll() }
     document.addEventListener('visibilitychange', resume)
+
+    let ws: WebSocket | null = null
+    if (typeof WebSocket === 'function' && typeof window !== 'undefined' && window.location?.host) {
+      try {
+        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+        ws = new WebSocket(`${proto}//${window.location.host}/phoenix-desktop-live/ws${suffix}`)
+        ws.binaryType = 'blob'
+        ws.onmessage = (event) => {
+          if (stopped || !(event.data instanceof Blob) || event.data.size < 24) return
+          const next = URL.createObjectURL(event.data)
+          const previous = imageRef.current
+          imageRef.current = next
+          imageOwnerRef.current = sessionId
+          setImage(next)
+          setStatus(prev => ({ ...prev, available: true, paused: false, source: 'stream' }))
+          if (previous) URL.revokeObjectURL(previous)
+        }
+        ws.onerror = () => { ws?.close(); ws = null }
+      } catch {
+        ws = null
+      }
+    }
+
     void poll()
     return () => {
       stopped = true
+      ws?.close()
       request.abort()
       document.removeEventListener('visibilitychange', resume)
       window.clearTimeout(timer)
