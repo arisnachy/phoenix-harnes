@@ -1110,7 +1110,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   start(): Promise<LocalModelRuntimeSnapshot> {
-    if (this.imageGpuTurn) return Promise.reject(new LocalModelRuntimeFault('local-model-busy', 'FLUX está usando la GPU.'))
+    if (this.imageGpuTurn) return Promise.reject(new LocalModelRuntimeFault('local-model-busy', 'El generador multimedia está usando la GPU.'))
     if (this.startJob !== undefined) return this.startJob
     const job = this.startInternal().catch((error: unknown) => {
       if (this.current.phase === 'starting') {
@@ -1452,7 +1452,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
 
   async ensureRunning(): Promise<string> {
     if (this.imageGpuRestore !== undefined) await this.imageGpuRestore
-    if (this.imageGpuTurn) throw new LocalModelRuntimeFault('local-model-busy', 'FLUX está usando la GPU; el chat retomará cuando termine.')
+    if (this.imageGpuTurn) throw new LocalModelRuntimeFault('local-model-busy', 'El generador multimedia está usando la GPU; el chat retomará cuando termine.')
     if (this.selectedRemoval || (this.installJob !== undefined && !this.backgroundOllamaInstall
       && this.current.phase !== 'ready' && this.current.phase !== 'running')) {
       throw new LocalModelRuntimeFault('local-model-busy', 'Se está cambiando el modelo local seleccionado.')
@@ -1590,7 +1590,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   acquireInference(modelId: string): () => void {
-    if (this.imageGpuTurn) throw new LocalModelRuntimeFault('local-model-busy', 'FLUX está usando la GPU.')
+    if (this.imageGpuTurn) throw new LocalModelRuntimeFault('local-model-busy', 'El generador multimedia está usando la GPU.')
     if (this.selectionInProgress || this.contextCalibrationController !== undefined
       || (this.installJob !== undefined && !this.backgroundOllamaInstall)
       || this.selectedRemoval || modelId !== this.persistent.selectedModelId) {
@@ -1609,7 +1609,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   private assertNoRemoval(ownsSelection = false): void {
-    if (this.imageGpuTurn) throw new LocalModelRuntimeFault('local-model-busy', 'FLUX está usando la GPU.')
+    if (this.imageGpuTurn) throw new LocalModelRuntimeFault('local-model-busy', 'El generador multimedia está usando la GPU.')
     if (this.selectionInProgress && !ownsSelection) {
       throw new LocalModelRuntimeFault('local-model-busy', 'Se está seleccionando otro modelo local.')
     }

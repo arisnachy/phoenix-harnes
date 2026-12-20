@@ -451,7 +451,9 @@ export function createProactivityExecutor(
             : proactivePrompt(input, config, conditionEvidence, resolvedRecipient) }],
           parent,
           signal: controller.signal,
-          ...(companion ? { agentOptions: COMPANION_LOCAL_MODEL, toolFilter: companionAvailableTools(parent.ctx.tools.schemas().map(schema => schema.name)), persona: COMPANION_LOCAL_PERSONA } : {}),
+          ...(companion ? { agentOptions: COMPANION_LOCAL_MODEL,
+            toolFilter: companionAvailableTools(parent.ctx.tools.schemas().map(schema => schema.name)),
+            persona: COMPANION_LOCAL_PERSONA } : {}),
         })
         try {
           const result = await run.result
@@ -459,6 +461,10 @@ export function createProactivityExecutor(
             if (companion) {
               const end = run.localAgent?.session.events.findLast(event => event.type === 'turn/end')
               const reason = end?.type === 'turn/end' ? end.data.reason : undefined
+              if (reason?.kind === 'error' && result.stopReason === 'error'
+                && ['local-model-busy', 'hearth_native_busy', 'phoenix_local_memory_pressure'].includes(reason.error.code)) {
+                throw new ProactivityDeferredError('Finix espera a que el motor local vuelva a estar disponible.')
+              }
               const evidence = reason?.kind === 'error' ? reason.error.code + ' ' + reason.error.message : ''
               throw new Error(companionFailure(result.stopReason, evidence + ' ' + (result.diagnostic ?? '')))
             }
@@ -480,11 +486,14 @@ export function createProactivityExecutor(
             return { summary: `email sent to ${resolvedRecipient}: ${summary}`, ...(conditionEvidence === undefined ? {} : { terminal: true }) }
           }
           const engineReceipts = companion ? companionEngineReceipts(run.localAgent?.session.events ?? []) : []
-          const postflight = cognitivePlan !== undefined && (cognitivePlan.profile.persistent || cognitivePlan.profile.previousFailure || inspectCognition) && run.localAgent !== undefined
+          const postflight = cognitivePlan !== undefined
+            && (cognitivePlan.profile.persistent || cognitivePlan.profile.previousFailure || inspectCognition)
+            && run.localAgent !== undefined
             ? await companionOperationalEngine(run.localAgent, 'metrics', AbortSignal.timeout(3000))
             : undefined
           if (!missionStillActive()) return skipped()
-          const includeReceipt = cognitivePlan !== undefined && (inspectCognition || compileReceipt !== undefined || engineReceipts.length > 0 || operational.length > 0)
+          const includeReceipt = cognitivePlan !== undefined
+            && (inspectCognition || compileReceipt !== undefined || engineReceipts.length > 0 || operational.length > 0)
           const reportedSummary = includeReceipt
             ? companionCognitiveReceipt(cognitivePlan) + '\n' + companionEngineSummary([{ engine: 'HARDNESS/planner', status: 'completed', elapsedMs: planningElapsed }, ...(compileReceipt === undefined ? [] : [compileReceipt]), ...operational.map(item => item.receipt), ...engineReceipts, ...(postflight === undefined ? [] : [{ ...postflight.receipt, engine: postflight.receipt.engine + '/child' }])]) + '\n\n' + summary
             : summary
