@@ -5,6 +5,7 @@ import { join, isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolvePhoenixHome } from './local-model/node-runtime.js'
 import { configuredLocalMedia } from './local-media-install.js'
+import { configuredRef2vaRoot } from './local-h3-ref2va.js'
 import { localH3Configured } from './local-h3-video.js'
 import { configuredQwenTrialRoot, qwenImageTrialStatus } from './qwen-image-trial.js'
 
@@ -53,11 +54,14 @@ export function admitMediaInstall(platform: string, territory: string | undefine
 const installer = fileURLToPath(new URL('../../../../scripts/phoenix-media-install.ps1', import.meta.url))
 let running: ReturnType<typeof spawn> | undefined
 let failed = false
-function ready(): boolean {
-  return localH3Configured() && qwenImageTrialStatus() === 'archivos_presentes'
+/** Check whether the video route can reuse a configured local installation.
+ * @returns Whether both the video backend and its Qwen image generator are present.
+ */
+export function localVideoMediaReady(): boolean {
+  return (configuredRef2vaRoot() !== undefined || localH3Configured()) && qwenImageTrialStatus() === 'archivos_presentes'
 }
 export function localMediaJobState(): LocalMediaJobState {
-  const phase = running !== undefined ? 'running' : ready() ? 'ready' : failed ? 'error'
+  const phase = running !== undefined ? 'running' : localVideoMediaReady() ? 'ready' : failed ? 'error'
     : supported(process.platform,process.env.PHOENIX_MEDIA_INSTALL_COUNTRY) && existsSync(installer)
       ? 'missing' : 'unavailable'
   return { phase, downloadBytes: totalBytes }
@@ -82,7 +86,7 @@ export function setupMissingMediaForVideo(): LocalMediaJobState {
   return launchMediaJob()
 }
 function launchMediaJob(): LocalMediaJobState {
-  if (running !== undefined || ready()) return localMediaJobState()
+  if (running !== undefined || localVideoMediaReady()) return localMediaJobState()
   const systemRoot = process.env.SystemRoot
   if (!systemRoot || !isAbsolute(systemRoot) || !existsSync(installer)) throw new Error('No se encontró el instalador local.')
   const shell = join(systemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe')
@@ -98,7 +102,7 @@ function launchMediaJob(): LocalMediaJobState {
   child.once('error', () => { failed = true })
   child.once('close', (code) => {
     if (running === child) running = undefined
-    failed = code !== 0 || !ready()
+    failed = code !== 0 || !localVideoMediaReady()
   })
   return localMediaJobState()
 }

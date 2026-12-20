@@ -1,5 +1,6 @@
-import { localMediaJobState, setupMissingMediaForVideo, startLocalMediaJob } from './local-media-job.js'
-import { localH3Configured, verifyLocalH3, renderLocalH3 } from './local-h3-video.js'
+import { localMediaJobState, localVideoMediaReady, setupMissingMediaForVideo, startLocalMediaJob } from './local-media-job.js'
+import { configuredRef2vaRoot, loadRef2vaWorker } from './local-h3-ref2va.js'
+import { verifyLocalH3, renderLocalH3 } from './local-h3-video.js'
 import { configuredQwenTrialRoot, loadQwenTrialWorker, qwenImagePreferred, qwenImageTrialStatus } from './qwen-image-trial.js'
 import { configuredFluxRoot, loadFluxWorker, type FluxImageInput } from './flux-image.js'
 import { applyLocalContextPreference } from './local-model/context-preference.js'
@@ -1273,7 +1274,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
   }
 
 
-  localH3Configured(): boolean { return localH3Configured() && qwenImageTrialStatus() === 'archivos_presentes' }
+  localH3Configured(): boolean { return localVideoMediaReady() }
 
   async generateLocalH3(brief: { imagePrompt: string; videoPrompt: string }, signal: AbortSignal): Promise<Buffer> {
     const root = configuredQwenTrialRoot()
@@ -1291,12 +1292,18 @@ export class PluginInventoryGateway extends TypertRemoteService {
     if (!local.withImageGpuTurn) throw new Error('Strata no puede ceder la GPU de manera segura.')
     const worker = await loadQwenTrialWorker()
     const files = await worker.verifyQwenTrial(root, signal)
-    const video = await verifyLocalH3(signal)
+    const ref2vaRoot = configuredRef2vaRoot()
+    const render = ref2vaRoot === undefined
+      ? await verifyLocalH3(signal).then(video => (reference: Buffer) => renderLocalH3(video, reference, brief.videoPrompt, signal))
+      : await loadRef2vaWorker().then(async (ref2va) => {
+        const media = await ref2va.verifyRef2va(ref2vaRoot, signal)
+        return (reference: Buffer) => ref2va.renderRef2va(media, reference, brief.videoPrompt, signal)
+      })
     return await local.withImageGpuTurn(async () => {
       const reference = await worker.runQwenTrial(root, files, {
         prompt: brief.imagePrompt, width: 1536, height: 1024, seed: 42,
       }, signal)
-      return await renderLocalH3(video, reference, brief.videoPrompt, signal)
+      return await render(reference)
     }, signal)
   }
 

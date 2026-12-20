@@ -2,6 +2,12 @@ import { describe, expect, it, vi } from 'vitest'
 import { admitMediaInstall, canAutoRepairMedia } from '../src/local-media-job.ts'
 import { localMediaJobState, setupMissingMediaForVideo } from '../src/local-media-job.ts'
 
+const media = vi.hoisted(() => ({ ref2va: false, qwen: false }))
+
+vi.mock('../src/local-h3-ref2va.js', () => ({
+  configuredRef2vaRoot: () => media.ref2va ? 'E:/existing-video-models' : undefined,
+}))
+
 vi.mock('node:child_process', async importOriginal => ({
   ...await importOriginal<typeof import('node:child_process')>(),
   spawn: vi.fn(),
@@ -19,7 +25,7 @@ vi.mock('node:fs', async (importOriginal) => {
 vi.mock('../src/local-h3-video.js', () => ({ localH3Configured: () => false }))
 vi.mock('../src/qwen-image-trial.js', () => ({
   configuredQwenTrialRoot: () => undefined,
-  qwenImageTrialStatus: () => 'no_configurado',
+  qwenImageTrialStatus: () => media.qwen ? 'archivos_presentes' : 'no_configurado',
 }))
 vi.mock('../src/local-media-install.js', () => ({ configuredLocalMedia: () => undefined }))
 
@@ -73,5 +79,24 @@ it('resumes after an interrupted installer on the next video request, without re
   } finally {
     vi.unstubAllEnvs()
     vi.unstubAllGlobals()
+  }
+})
+
+
+it('keeps owner-installed Ref2VA and Qwen ready without downloading the retired base model', async () => {
+  const { spawn } = await import('node:child_process')
+  const spawnMock = vi.mocked(spawn)
+  spawnMock.mockClear()
+  media.ref2va = true
+  media.qwen = true
+  try {
+    expect(localMediaJobState().phase).toBe('ready')
+    expect(setupMissingMediaForVideo().phase).toBe('ready')
+    expect(spawnMock).not.toHaveBeenCalled()
+    media.qwen = false
+    expect(localMediaJobState().phase).not.toBe('ready')
+  } finally {
+    media.ref2va = false
+    media.qwen = false
   }
 })
