@@ -91,3 +91,51 @@ it('rejects dialogue markup smuggled into the shot directions before the GPU sta
     durationSeconds: 5,
   }, AbortSignal.timeout(5000), fail, fail)).rejects.toThrow(/diálogo.*marcas/i)
 })
+
+it('retries only the rejected spoken shot with a different seed before committing it', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-verified-speech-'))
+  try {
+    const seeds: Array<number | undefined> = []
+    const verified: string[] = []
+    const result = await produce({ root, python: 'unused' }, {
+      workspace: root, imagePrompt: 'Toy', videoPrompt: 'Intro',
+      scenes: ['Mediapuerca waves at the camera.', 'Ken reacts.'],
+      dialogue: ['Esto se los debe Mediapuerca.', ''],
+      nativeAudio: { language: 'Spanish', voice: 'Dominican Spanish', soundscape: 'Quiet stage.', music: 'N/A' },
+      durationSeconds: 16,
+    }, AbortSignal.timeout(5000), async () => Buffer.from('reference'),
+    async (_image, _prompt, _seconds, _previous, _refs, seed?: number) => {
+      seeds.push(seed)
+      return Buffer.from(seeds.length === 1 ? 'garbled' : 'clear')
+    }, async (clip: Buffer) => {
+      verified.push(clip.toString())
+      return clip.toString() === 'clear'
+    })
+    expect(result).toEqual({ completed: 1, total: 2 })
+    expect(seeds).toEqual([42, 43])
+    expect(verified).toEqual(['garbled', 'clear'])
+    const [job] = await readdir(root)
+    expect(await readFile(join(root, job!, '0.mp4'), 'utf8')).toBe('clear')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('never commits dialogue that still fails after the only retry', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-rejected-speech-'))
+  try {
+    let renders = 0
+    await expect(produce({ root, python: 'unused' }, {
+      workspace: root, imagePrompt: 'Toy', videoPrompt: 'Intro',
+      scenes: ['The orange toy waves.', 'Ken reacts.'], dialogue: ['Esto se los debe Mediapuerca.', ''],
+      nativeAudio: { language: 'Spanish', voice: 'Dominican Spanish', soundscape: 'Quiet stage.', music: 'N/A' },
+      durationSeconds: 16,
+    }, AbortSignal.timeout(5000), async () => Buffer.from('reference'),
+    async () => { renders++; return Buffer.from('invalid speech') }, async () => false)).rejects.toThrow(/no se pudo verificar/i)
+    expect(renders).toBe(2)
+    const [job] = await readdir(root)
+    expect(await readdir(join(root, job!))).not.toContain('0.mp4')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

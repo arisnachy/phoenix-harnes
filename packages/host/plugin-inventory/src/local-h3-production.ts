@@ -58,11 +58,14 @@ async function exists(path: string) {
  * @param signal - Cancellation from chat.
  * @param draw - Qwen reference renderer.
  * @param render - Hybrid renderer.
+ * @param verifyDialogue - Optional local verifier for explicit native dialogue.
  * @returns Progress or the finished master.
  */
 export async function produce(media: { root: string; python: string }, plan: Plan, signal: AbortSignal,
   draw: () => Promise<Buffer>,
-  render: (image: Buffer, prompt: string, seconds: number, previous?: Buffer, namedRefs?: readonly Buffer[]) => Promise<Buffer>) {
+  render: (image: Buffer, prompt: string, seconds: number, previous?: Buffer,
+    namedRefs?: readonly Buffer[], seed?: number) => Promise<Buffer>,
+  verifyDialogue?: (video: Buffer, line: string, language: string, signal: AbortSignal) => Promise<boolean>) {
   const lengths = shotLengths(plan.durationSeconds)
   if (plan.scenes.length !== lengths.length) throw Error('Se requiere un guion por toma de ' + lengths.join(', ') + ' segundos.')
   const lines = plan.dialogue
@@ -120,7 +123,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
     ].filter(Boolean).join('\n')
   })
   if (prompts.some(p => p.length > 2500)) throw Error('Acorta el guion por toma.')
-  const identity = ['native-shot-audio-v2', plan.workspace, plan.imagePrompt, prompts, lengths]
+  const identity = [verifyDialogue && plan.nativeAudio && lines?.some(line => line.trim()) ? 'native-shot-audio-v3-verified' : 'native-shot-audio-v2', plan.workspace, plan.imagePrompt, prompts, lengths]
   if (refReceipts.length > 0) identity.push(JSON.stringify(refReceipts))
   const key = createHash('sha256').update(JSON.stringify(plan.series ? [...identity, plan.series] : identity)).digest('hex')
   const castKey = plan.series && createHash('sha256')
@@ -168,7 +171,17 @@ export async function produce(media: { root: string; python: string }, plan: Pla
         previous = await readFile(frame)
       }
       const namedImages = refs.length ? refs.map(ref => ref.png) : undefined
-      const output = await render(await readFile(anchor), prompt, clip.keepFrames / 24, previous, namedImages)
+      const anchorImage = await readFile(anchor)
+      const line = lines?.[i]?.trim()
+      const language = plan.nativeAudio?.language
+      let output = await render(anchorImage, prompt, clip.keepFrames / 24, previous, namedImages, 42)
+      if (verifyDialogue && line && language && !await verifyDialogue(output, line, language, signal)) {
+        signal.throwIfAborted()
+        output = await render(anchorImage, prompt, clip.keepFrames / 24, previous, namedImages, 43)
+        if (!await verifyDialogue(output, line, language, signal)) {
+          throw Error('No se pudo verificar el diálogo de la toma ' + (i + 1) + ' tras dos intentos. Se conservaron las tomas anteriores.')
+        }
+      }
       await commit(clip.path, output)
       rendered = true
     }

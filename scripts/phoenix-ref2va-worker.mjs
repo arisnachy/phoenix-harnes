@@ -42,13 +42,13 @@ function isPng(input){
  return Buffer.isBuffer(input) && input.length>=24 && input.length<=24*1024*1024
   && input.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
 }
-export async function renderRef2va(media, reference, prompt, signal, seconds=5, previous, guide, namedRefs=[]) {
+export async function renderRef2va(media, reference, prompt, signal, seconds=5, previous, guide, namedRefs=[], seed=42) {
  if(!isPng(reference)) throw new Error('Ref2VA requiere una referencia PNG válida.');
  const wav = guide === undefined ? undefined : prepareRef2vaWav(guide, seconds);
  if (!Array.isArray(namedRefs) || namedRefs.length>2 || namedRefs.some(img=>!isPng(img) || img.length>10*1024*1024)) {
   throw new Error('Ref2VA requiere hasta dos referencias PNG de personaje válidas.');
  }
- const graph = buildRef2vaGraph(prompt, 42, seconds, Boolean(previous), wav !== undefined, namedRefs.length);
+ const graph = buildRef2vaGraph(prompt, seed, seconds, Boolean(previous), wav !== undefined, namedRefs.length);
  const work=await mkdtemp(join(media.root,'phoenix-ref2va-'));
  await mkdir(join(work,'input')); await mkdir(join(work,'output'));
  if(previous) await writeFile(join(work,'input','previous.png'),previous,{signal,flag:'wx'});
