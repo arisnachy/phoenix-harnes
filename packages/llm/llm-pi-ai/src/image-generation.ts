@@ -83,6 +83,7 @@ interface ImageExecutionContext {
         readonly cwd?: string
       }
       readonly events?: readonly { readonly type: string; readonly data: unknown }[]
+      requestContext?(): { readonly provider?: string } | undefined
     }
   }
 }
@@ -2002,7 +2003,7 @@ export function installCodexImageGeneration(ctx: Context): void {
         : authorizedAlternative === 'fastsd' || useFlux ? 'local'
         : args.backend === undefined || args.backend === 'auto'
           ? (flux !== undefined && exec.agent?.options.provider === 'phoenix-local' ? 'local' : 'auto')
-          : args.backend
+          : args.backend === 'flux' ? 'local' : args.backend
       // Validate private reference and routing before invoking any paid or remote
       // provider. The same verified normalized bytes are used for all attempts.
       const backends = clinicalReference !== undefined
