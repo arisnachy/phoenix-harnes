@@ -1,0 +1,281 @@
+import { randomUUID } from 'node:crypto'
+import { copyFile, lstat, mkdir, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { isVideoMp4, parseVideoBrief, prepareEpisode } from './video-generation.js'
+import { recallSeriesCharacter } from './series-character-refs.js'
+
+export interface EpisodeKey {
+  seriesId: string
+  episode: number
+}
+
+export interface EpisodeDraft {
+  cast?: string
+  characters?: string[]
+  imagePrompt: string
+  videoPrompt: string
+  scenes: string[]
+  dialogue?: string[]
+  durationSeconds: number
+}
+
+export interface EpisodeRenderJob extends Omit<EpisodeDraft, 'cast' | 'characters'> {
+  characterReferences?: readonly { name: string; png: Buffer }[]
+  workspace: string
+  series: { id: string; episode: number; cast: string }
+}
+
+export interface EpisodeStatus extends EpisodeKey {
+  state: 'pending' | 'complete'
+  durationSeconds: number
+  cast: string
+  completed: number
+  total: number
+  lastCompletedScene?: string
+  nextScene?: string
+  path?: string
+}
+
+type StoredEpisode = EpisodeKey & {
+  version: 1
+  draft: Omit<EpisodeDraft, 'cast'>
+  cast: string
+  completed: number
+  artifact: string
+  published: boolean
+}
+
+type Render = (plan: EpisodeRenderJob) => Promise<Buffer | { completed: number; total: number; master?: string }>
+const episodeLocks = new Set<string>()
+const noFile = (error: unknown): boolean => (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
+const artifactName = /^minimax-h3-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.mp4$/u
+
+function validateKey(key: EpisodeKey): void {
+  if (typeof key.seriesId !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/u.test(key.seriesId)
+    || !Number.isSafeInteger(key.episode) || key.episode < 1) throw Error('Serie o episodio inválido.')
+}
+
+function checkedCast(cast: unknown): string {
+  if (typeof cast !== 'string' || cast.trim().length < 3 || cast.length > 800 || cast.includes('\0')) {
+    throw Error('Ficha de personajes inválida.')
+  }
+  return cast
+}
+
+function checkDraft(draft: EpisodeDraft): Omit<EpisodeDraft, 'cast'> {
+  const { durationSeconds, scenes, dialogue, imagePrompt, videoPrompt, characters } = draft
+  if (!Number.isInteger(durationSeconds) || durationSeconds < 5 || durationSeconds > 3600) {
+    throw Error('Duración de episodio inválida.')
+  }
+  const total = Math.ceil(durationSeconds / 15)
+  if (!Array.isArray(scenes) || scenes.length !== total || scenes.some(s => typeof s !== 'string' || s.length > 2000
+    || s.includes('\0') || (total > 1 && !s.trim()))) throw Error('Se requiere una descripción por toma.')
+  if (dialogue !== undefined && (!Array.isArray(dialogue) || dialogue.length !== total
+    || dialogue.some(s => typeof s !== 'string' || s.length > 500 || s.includes('\0')))) {
+    throw Error('Se requiere una línea de diálogo por toma.')
+  }
+  if (draft.cast !== undefined) checkedCast(draft.cast)
+  if (characters !== undefined && (!Array.isArray(characters) || characters.length < 1 || characters.length > 2
+    || characters.some(name => typeof name !== 'string' || !name.trim() || name.length > 64))) {
+    throw Error('Indica uno o dos nombres o alias de personajes de la serie.')
+  }
+  return { ...parseVideoBrief({ imagePrompt, videoPrompt }), durationSeconds, scenes,
+    ...(dialogue === undefined ? {} : { dialogue }), ...(characters === undefined ? {} : { characters }) }
+}
+
+async function namedReferences(root: string, seriesId: string, selectors: string[] | undefined) {
+  if (!selectors) return undefined
+  const refs = await Promise.all(selectors.map(async (selector) => {
+    const result = await recallSeriesCharacter(root, seriesId, selector)
+    if (!result) throw Error('No hay referencia guardada para el personaje ' + selector + '. Créala primero con Qwen-Image.')
+    return result
+  }))
+  if (new Set(refs.map(r => r.character.id)).size !== refs.length) throw Error('No repitas un personaje con otro alias.')
+  return refs.map(r => ({ name: r.character.name, png: r.png }))
+}
+
+async function childFolder(root: string, parts: readonly string[], create: boolean): Promise<string | undefined> {
+  for (const part of parts) {
+    const p = join(root, part)
+    if (create) await mkdir(p).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'EEXIST') throw error })
+    const info = await lstat(p).catch((error: unknown) => { if (!create && noFile(error)) return undefined; throw error })
+    if (info === undefined) return undefined
+    if (!info.isDirectory() || info.isSymbolicLink() || await realpath(p) !== p) throw Error('Ruta local de episodio insegura.')
+    root = p
+  }
+  return root
+}
+
+async function regular(file: string) {
+  const info = await lstat(file).catch((error: unknown) => { if (noFile(error)) return undefined; throw error })
+  if (info !== undefined && (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1)) {
+    throw Error('Archivo local de episodio inseguro.')
+  }
+  return info
+}
+
+async function readEpisode(folder: string, key: EpisodeKey): Promise<StoredEpisode | undefined> {
+  const file = join(folder, 'episode-' + key.episode + '.json')
+  const info = await regular(file)
+  if (info === undefined) return undefined
+  if (info.size > 4_000_000) throw Error('Plan de episodio demasiado grande.')
+  const value = JSON.parse(await readFile(file, 'utf8')) as StoredEpisode
+  if (!value || value.version !== 1 || value.seriesId !== key.seriesId || value.episode !== key.episode
+    || !Number.isSafeInteger(value.completed) || value.completed < 0 || typeof value.published !== 'boolean'
+    || typeof value.artifact !== 'string' || !artifactName.test(value.artifact)) throw Error('Plan de episodio inválido.')
+  const draft = checkDraft(value.draft)
+  checkedCast(value.cast)
+  if (value.completed > draft.scenes.length || (value.published && value.completed !== draft.scenes.length)) {
+    throw Error('Progreso de episodio inválido.')
+  }
+  return { ...value, draft }
+}
+
+async function writeEpisode(folder: string, value: StoredEpisode): Promise<void> {
+  const file = join(folder, 'episode-' + value.episode + '.json')
+  const temp = join(folder, randomUUID() + '.tmp')
+  try {
+    await writeFile(temp, JSON.stringify(value), { flag: 'wx', mode: 0o600 })
+    await rename(temp, file)
+  } finally {
+    await rm(temp, { force: true })
+  }
+}
+
+async function validMaster(file: string): Promise<boolean> {
+  const info = await regular(file)
+  if (info === undefined) return false
+  const handle = await open(file, 'r')
+  try {
+    const header = Buffer.alloc(12)
+    const { bytesRead } = await handle.read(header, 0, 12, 0)
+    if (bytesRead !== 12 || header.readUInt32BE(0) < 12 || header.readUInt32BE(0) > info.size
+      || header.toString('ascii', 4, 8) !== 'ftyp') throw Error('Montaje de episodio inválido.')
+    return true
+  } finally {
+    await handle.close()
+  }
+}
+
+async function publish(root: string, value: StoredEpisode, source: Buffer | string, signal: AbortSignal): Promise<void> {
+  const folder = await childFolder(root, ['.artifacts', 'generated-videos'], true)
+  if (folder === undefined) throw Error('No se encontró una carpeta de videos válida.')
+  const target = join(folder, value.artifact)
+  if (await validMaster(target)) return
+  const temp = join(folder, randomUUID() + '.tmp')
+  try {
+    if (typeof source === 'string') {
+      if (!await validMaster(source)) throw Error('Falta el MP4 de MiniMax H3.')
+      await copyFile(source, temp, 1)
+    } else {
+      if (!isVideoMp4(source) || source.length > 30_000_000) throw Error('MiniMax H3 no devolvió un MP4 válido.')
+      await writeFile(temp, source, { flag: 'wx', signal })
+    }
+    signal.throwIfAborted()
+    await rename(temp, target)
+  } finally {
+    await rm(temp, { force: true })
+  }
+}
+
+async function view(root: string, value: StoredEpisode): Promise<EpisodeStatus> {
+  const { seriesId, episode, cast, completed, draft } = value
+  const status: EpisodeStatus = {
+    seriesId, episode, cast, completed, total: draft.scenes.length,
+    durationSeconds: draft.durationSeconds, state: value.published ? 'complete' : 'pending',
+    ...(completed > 0 ? { lastCompletedScene: draft.scenes[completed - 1] } : {}),
+    ...(completed < draft.scenes.length ? { nextScene: draft.scenes[completed] } : {}),
+  }
+  if (!value.published) return status
+  const folder = await childFolder(root, ['.artifacts', 'generated-videos'], false)
+  const path = folder && join(folder, value.artifact)
+  if (!path || !await validMaster(path)) throw Error('No se encontró el montaje publicado de este episodio.')
+  return { ...status, path }
+}
+
+/**
+ * Read one episode's saved progress, without creating files or renting the GPU.
+ * @param cwd - Authorized workspace.
+ * @param key - Stable series slug and episode number.
+ * @returns Verified progress or no saved episode.
+ */
+export async function readStoredEpisodeStatus(cwd: string, key: EpisodeKey): Promise<EpisodeStatus | undefined> {
+  validateKey(key)
+  const root = await realpath(resolve(cwd))
+  const folder = await childFolder(root, ['.artifacts', 'series', 'show-' + key.seriesId], false)
+  if (folder === undefined) return undefined
+  const value = await readEpisode(folder, key)
+  return value === undefined ? undefined : await view(root, value)
+}
+
+/**
+ * Save a complete episode plan once and continue it in bounded render calls.
+ * @param cwd - Authorized workspace.
+ * @param key - Stable series slug and episode number.
+ * @param input - Initial draft, identical re-submission, or undefined to resume.
+ * @param signal - Cancellation signal for the current call.
+ * @param render - Existing GPU-managed MiniMax render entry point.
+ * @returns Persisted progress, or the same workspace artifact on repeated completion.
+ */
+export async function advanceStoredEpisode(
+  cwd: string, key: EpisodeKey, input: EpisodeDraft | undefined, signal: AbortSignal, render: Render,
+): Promise<EpisodeStatus> {
+  validateKey(key)
+  signal.throwIfAborted()
+  const checked = input === undefined ? undefined : checkDraft(input)
+  const root = await realpath(resolve(cwd))
+  const parts = ['.artifacts', 'series', 'show-' + key.seriesId]
+  const identity = join(root, ...parts, String(key.episode))
+  const lock = process.platform === 'win32' ? identity.toLowerCase() : identity
+  if (episodeLocks.has(lock)) throw Error('Este episodio ya se está generando.')
+  episodeLocks.add(lock)
+  try {
+    const folder = await childFolder(root, parts, checked !== undefined)
+    if (folder === undefined) throw Error('No hay plan guardado para este episodio.')
+    let value = await readEpisode(folder, key)
+    let references
+    if (value === undefined) {
+      if (checked === undefined) throw Error('No hay plan guardado para este episodio.')
+      references = await namedReferences(root, key.seriesId, checked.characters)
+      const seeded = await prepareEpisode(root, {
+        ...key, cast: input?.cast, imagePrompt: checked.imagePrompt, videoPrompt: checked.videoPrompt,
+      })
+      if (seeded.series === undefined) throw Error('No se pudo asociar el reparto.')
+      value = {
+        ...key, version: 1, draft: checked, cast: seeded.series.cast, completed: 0,
+        artifact: 'minimax-h3-' + randomUUID() + '.mp4', published: false,
+      }
+      await writeEpisode(folder, value)
+    } else if (checked !== undefined && (JSON.stringify(checked) !== JSON.stringify(value.draft)
+      || (input?.cast !== undefined && input.cast !== value.cast))) throw Error('Este episodio ya tiene otro plan guardado.')
+    const total = value.draft.scenes.length
+    if (value.published) return await view(root, value)
+    const brief = parseVideoBrief({
+      imagePrompt: value.cast + '\n' + value.draft.imagePrompt,
+      videoPrompt: value.cast + '\n' + value.draft.videoPrompt,
+    })
+    references ??= await namedReferences(root, key.seriesId, value.draft.characters)
+    const { characters: _characters, ...renderDraft } = value.draft
+    const job = {
+      ...renderDraft, ...brief, workspace: root,
+      ...(references === undefined ? {} : { characterReferences: references }),
+      series: { id: key.seriesId, episode: key.episode, cast: value.cast },
+    }
+    signal.throwIfAborted()
+    const result = await render(job)
+    signal.throwIfAborted()
+    const source = Buffer.isBuffer(result) ? result : result.master
+    if (source !== undefined) {
+      await publish(root, value, source, signal)
+      value = { ...value, published: true, completed: total }
+    } else {
+      if (Buffer.isBuffer(result) || result.total !== total || !Number.isSafeInteger(result.completed)
+        || result.completed < value.completed || result.completed >= total) throw Error('El motor devolvió progreso inválido.')
+      value = { ...value, completed: result.completed }
+    }
+    await writeEpisode(folder, value)
+    return await view(root, value)
+  } finally {
+    episodeLocks.delete(lock)
+  }
+}

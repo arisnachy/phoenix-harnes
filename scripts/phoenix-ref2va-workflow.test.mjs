@@ -63,3 +63,17 @@ test('pads a PCM WAV with silence to the MiniMax frame grid without cutting spee
   assert.throws(() => prepareRef2vaWav(Buffer.alloc(44), 5));
   assert.throws(() => prepareRef2vaWav(input, 0));
 });
+
+test('includes named cast references without replacing either transition or native audio', () => {
+  const continuation = buildRef2vaGraph('Una toma', 42, 5, true, false, 2);
+  assert.deepEqual(continuation['5'].inputs['ref_images.ref_image_0'], ['16', 0]);
+  assert.deepEqual(continuation['5'].inputs['ref_images.ref_image_1'], ['90', 0]);
+  assert.deepEqual(continuation['5'].inputs['ref_images.ref_image_2'], ['93', 0]);
+  assert.deepEqual(continuation['5'].inputs['ref_images.ref_image_3'], ['94', 0]);
+  assert.equal(continuation['93'].inputs.image, 'character-ref-0.png');
+  assert.equal(continuation['94'].inputs.image, 'character-ref-1.png');
+  assert.deepEqual(continuation['14'].inputs.audio, ['13', 0]);
+  const first = buildRef2vaGraph('Una toma', 42, 5, false, false, 1);
+  assert.deepEqual(first['5'].inputs['ref_images.ref_image_1'], ['93', 0]);
+  assert.throws(() => buildRef2vaGraph('Una toma', 42, 5, false, false, 3));
+});

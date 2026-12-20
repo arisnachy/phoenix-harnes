@@ -2,7 +2,7 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Context } from '@phoenix-ai/cordis'
-import type { StoredImageAttachment, ImageMediaType } from '@phoenix-ai/dsh-attachment'
+import type { StoredImageAttachment, ImageMediaType, ImageAttachmentRef } from '@phoenix-ai/dsh-attachment'
 import { describe, expect, it, vi } from 'vitest'
 import { spawnSubprocess } from '../../../subprocess/subprocess-local/src/spawn.ts'
 import {
@@ -1000,5 +1000,129 @@ describe('Codex image generation bridge', () => {
         },
       },
     })
+  })
+})
+
+it.skipIf(process.platform !== 'win32')('resumes a MiniMax episode through the real registered video and status tools', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-tool-episode-'))
+  try {
+    const registered = new Map<string, CapturedImageTool>()
+    const mp4 = Buffer.from([0, 0, 0, 12, 102, 116, 121, 112, 105, 115, 111, 109])
+    const generate = vi.fn()
+      .mockResolvedValueOnce({ completed: 1, total: 2 })
+      .mockResolvedValueOnce(mp4)
+    const host = { localH3Configured: () => true, hybridVideoAvailable: () => true, generateLocalH3: generate }
+    const ctx = {
+      tools: { register: (tool: CapturedImageTool & { name: string }) => { registered.set(tool.name, tool) } },
+      attachments: { saveFile: async () => ({ attachmentId: 'video-test' }) },
+      get: (name: string) => name === 'pluginInventory' ? host : undefined,
+    } as unknown as Context
+    installCodexImageGeneration(ctx)
+    const render = registered.get('local_video_generation')!
+    const status = registered.get('local_video_status')!
+    const exec = { signal: new AbortController().signal, agent: {
+      options: { provider: 'phoenix-local' }, session: { header: { cwd: root } },
+    } }
+    const key = { seriesId: 'cuento', episode: 1 }
+    expect(await status.execute(key, exec)).toMatchObject({ episodeStatus: { state: 'not_found' } })
+    await expect(render.execute({
+      ...key, cast: 'Una niña de abrigo violeta',
+      imagePrompt: 'Una tarde en el campo', videoPrompt: 'Paseo bajo el sol',
+      durationSeconds: 20, scenes: ['Sale de casa', 'Regresa'], dialogue: ['Hasta luego', 'Ya volví'],
+    }, exec)).resolves.toMatchObject({ progress: expect.stringContaining('resume=true') })
+    expect(await status.execute(key, exec)).toMatchObject({ episodeStatus: { state: 'pending', completed: 1, total: 2 } })
+    const result = await render.execute({ ...key, resume: true }, exec) as { path: string }
+    expect(generate).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      durationSeconds: 20, scenes: ['Sale de casa', 'Regresa'], dialogue: ['Hasta luego', 'Ya volví'],
+    }), exec.signal)
+    expect(await render.execute({ ...key, resume: true }, exec)).toMatchObject({ path: result.path })
+    expect(await status.execute(key, exec)).toMatchObject({ episodeStatus: { state: 'complete', completed: 2, path: result.path } })
+    expect(generate).toHaveBeenCalledTimes(2)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+describe('local series character image workflow', () => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/gqkAAAAASUVORK5CYII=', 'base64')
+  const attach = { attachmentId: 'sha256:series-test-output', mediaType: 'image/png', bytes: png.length, width: 1, height: 1, name: 'qwen.png' } as const
+  const save = { prompt: 'Anime portrait', seriesCharacter: { mode: 'save', seriesId: 'neon-city', name: 'Aika' } }
+  const reuse = { prompt: 'Anime portrait at a neon station', seriesCharacter: { ...save.seriesCharacter, mode: 'reuse' } }
+
+  function setup(workspace: string, available = true) {
+    let registered: CapturedImageTool | undefined
+    const render = vi.fn(async (_input: { reference?: Blob; prompt: string }) => png)
+    const read = vi.fn(async (ref: { attachmentId: string }) => {
+      if (ref.attachmentId !== attach.attachmentId) throw new Error('Private image read is forbidden')
+      return { ref: attach, data: png }
+    })
+    const ctx = {
+      tools: { register(definition: CapturedImageTool & { name: string }) {
+        if (definition.name === 'image_generation') registered = definition
+        return () => {}
+      } },
+      subprocess: { async resolveExecutable() { throw new Error('Cloud must not be invoked') } },
+      attachments: { readImage: read, async saveImage() { return attach } },
+      get: () => available ? { generateQwenTrialImage: render } : undefined,
+    } as unknown as Context
+    installCodexImageGeneration(ctx)
+    if (registered === undefined) throw new Error('Missing image tool')
+    const invoke = (args: unknown, text: string, provider = 'phoenix-local', photo?: ImageAttachmentRef) =>
+      registered?.execute(args, {
+        signal: new AbortController().signal,
+        agent: { options: { provider }, session: { header: { cwd: workspace }, events: [
+          { type: 'turn/start', data: {} },
+          { type: 'user/message', data: { source: { kind: 'user' }, content: [
+            { type: 'text', text }, ...(photo === undefined ? [] : [{ type: 'image', attachment: photo }]),
+          ] } },
+        ] } },
+      })
+    return { render, read, invoke }
+  }
+
+  it('saves the trusted Qwen PNG and forwards the exact reference in a fresh session', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'phoenix-series-image-e2e-'))
+    try {
+      const create = setup(workspace)
+      const first = await create.invoke(save, 'Genera una imagen y guarda el personaje Aika de la serie neon-city.')
+      expect(first).toMatchObject({ provider: 'local', seriesCharacter: { name: 'Aika', seriesId: 'neon-city', mode: 'save' } })
+      expect(create.render.mock.calls[0]?.[0].reference).toBeUndefined()
+      const next = setup(workspace)
+      const second = await next.invoke(reuse, 'Reutiliza el personaje AIKA de la serie neon-city en la estación.')
+      expect(second).toMatchObject({ provider: 'local', seriesCharacter: { name: 'Aika', seriesId: 'neon-city', mode: 'reuse' } })
+      expect((second as { seriesCharacter: { id: string } }).seriesCharacter.id)
+        .toBe((first as { seriesCharacter: { id: string } }).seriesCharacter.id)
+      const forwarded = next.render.mock.calls[0]?.[0].reference
+      expect(forwarded?.type).toBe('image/png')
+      expect(Buffer.from(await forwarded!.arrayBuffer())).toEqual(png)
+      expect(next.render.mock.calls[0]?.[0].prompt).toContain('same character identity')
+    } finally {
+      await rm(workspace, { recursive: true, force: true })
+    }
+  })
+
+  it('does not dispatch when the model invents intent, chooses cloud, or supplies a photo', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'phoenix-series-image-deny-'))
+    const remote = vi.fn(async () => { throw new Error('Remote image call is forbidden') })
+    vi.stubGlobal('fetch', remote)
+    try {
+      const mock = setup(workspace)
+      const prompt = 'Guarda el personaje Aika de la serie neon-city.'
+      await expect(mock.invoke(save, 'Genera cualquier imagen.')).rejects.toThrow(/mensaje|personaje/i)
+      await expect(mock.invoke(save, 'No guardes el personaje Aika de la serie neon-city.')).rejects.toThrow(/mensaje|personaje/i)
+      await expect(mock.invoke({ ...save, backend: 'free' }, prompt)).rejects.toThrow(/Qwen.*local/i)
+      await expect(mock.invoke(save, prompt, 'codex')).rejects.toThrow(/local/i)
+      await expect(mock.invoke(save, prompt, 'phoenix-local', { ...attach, attachmentId: 'sha256:private-photo' }))
+        .rejects.toThrow(/foto|imagen/i)
+      await expect(mock.invoke(save, prompt + ' Usa mi foto como referencia.')).rejects.toThrow(/foto|imagen/i)
+      await expect(mock.invoke(reuse, 'Usa el personaje Aika de la serie neon-city.')).rejects.toThrow(/referencia/i)
+      await expect(setup(workspace, false).invoke(save, prompt)).rejects.toThrow(/Qwen.*disponible/i)
+      expect(mock.render).not.toHaveBeenCalled()
+      expect(mock.read).not.toHaveBeenCalled()
+      expect(remote).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+      await rm(workspace, { recursive: true, force: true })
+    }
   })
 })

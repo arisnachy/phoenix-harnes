@@ -1,3 +1,4 @@
+import { recallSeriesCharacter, rememberSeriesCharacter } from './series-character-refs.ts'
 import { hybridName, baseName, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './media-routing.ts'
 /**
  * Provider-aware real-raster image-generation bridge.
@@ -11,7 +12,8 @@ import { hybridName, baseName, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './medi
  * @module dsh-llm-pi-ai/image-generation
  */
 
-import { parseVideoBrief, prepareEpisode, saveWorkspaceVideo } from './video-generation.ts'
+import { parseVideoBrief, saveWorkspaceVideo } from './video-generation.ts'
+import { advanceStoredEpisode, readStoredEpisodeStatus, type EpisodeStatus } from './video-episode-ledger.ts'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
@@ -134,6 +136,7 @@ interface ImageGenerationValue {
   /** Absolute local path the next tool call can reopen with `read_image`. */
   readonly path: string
   readonly attachment: ImageAttachmentRef
+  readonly seriesCharacter?: SeriesImageRequest & { readonly id: string }
 }
 
 /**
@@ -1260,6 +1263,37 @@ async function waitForFreshImage(
   return undefined
 }
 
+interface SeriesImageRequest {
+  readonly mode: 'save' | 'reuse'
+  readonly seriesId: string
+  readonly name: string
+}
+
+function seriesImageRequest(raw: unknown, requestText: string): SeriesImageRequest | undefined {
+  if (typeof raw !== 'object' || raw === null || !('seriesCharacter' in raw)) return undefined
+  const value = raw.seriesCharacter
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Solicitud de personaje inválida.')
+  const args = value as Record<string, unknown>
+  const { mode, seriesId, name } = args
+  if ((mode !== 'save' && mode !== 'reuse') || typeof seriesId !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/u.test(seriesId)
+    || typeof name !== 'string' || name.length > 120 || !/^[\p{L}\p{N}][\p{L}\p{M}\p{N} .’'_-]*$/u.test(name.trim())
+    || Object.keys(args).some(key => key !== 'mode' && key !== 'seriesId' && key !== 'name')) {
+    throw new Error('Indica un nombre de personaje, una serie y si quieres guardar o reutilizar su referencia.')
+  }
+  const normalize = (text: string): string => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+    .replace(/[^\p{L}\p{N}_-]+/gu, ' ').trim()
+  const user = ' ' + normalize(requestText) + ' '
+  const verb = mode === 'save'
+    ? /\b(?:guarda|guardar|registra|registrar|recuerda|recordar|save|register|remember)\b/u
+    : /\b(?:usa|usar|reutiliza|reutilizar|con|use|reuse|with)\b/u
+  const denied = /\b(?:no|never|not|sin)\s+(?:lo\s+)?(?:guard\w*|registr\w*|recuerd\w*|us\w*|reutiliz\w*|sav\w*|remember\w*|reus\w*)\b/u
+  if (!verb.test(user) || denied.test(user) || !user.includes(' ' + normalize(seriesId) + ' ')
+    || !user.includes(' ' + normalize(name) + ' ')) {
+    throw new Error('En tu mensaje actual, pide guardar o reutilizar el personaje y nombra la serie y el personaje.')
+  }
+  return { mode, seriesId, name: name.trim() }
+}
+
 function imageGenerationArgs(args: unknown): ImageGenerationArgs {
   if (typeof args !== 'object' || args === null || Array.isArray(args)) {
     throw new Error('image_generation: arguments must be an object')
@@ -1679,8 +1713,11 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
   services.tools.register({
     name: 'local_video_status',
     description: 'Consulta de solo lectura de MiniMax H3. Úsala cuando pregunten si hay MiniMax o video local. '
-      + 'No inicia la GPU ni genera clips. Si MiniMax falla, explica el motivo y pide permiso antes de usar otro motor.',
-    parameters: { type: 'object', additionalProperties: false, properties: {} },
+      + 'Con seriesId y episode consulta el reparto, la última escena terminada y la siguiente del guion. No inicia la GPU ni genera clips.',
+    parameters: {
+      type: 'object', additionalProperties: false,
+      properties: { seriesId: { type: 'string' }, episode: { type: 'integer', minimum: 1 } },
+    },
     output: {
       schema: {
         type: 'object',
@@ -1689,22 +1726,39 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
           model: { type: 'string', enum: ['MiniMax H3', hybridName, baseName] },
           availability: { type: 'string', enum: ['host_unavailable', 'no_listo', 'archivos_presentes'] },
           generationVerified: { type: 'boolean', const: false },
+          episodeStatus: { type: 'object', properties: {
+            state: { type: 'string', enum: ['not_found', 'pending', 'complete'] },
+            seriesId: { type: 'string' }, episode: { type: 'integer' }, cast: { type: 'string' },
+            completed: { type: 'integer' }, total: { type: 'integer' }, durationSeconds: { type: 'integer' },
+            lastCompletedScene: { type: 'string' }, nextScene: { type: 'string' },
+            path: { type: 'string' },
+          } },
         },
       },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
     timeoutMs: 5_000,
-    execute(_args, exec) {
+    async execute(raw, exec) {
       exec.signal.throwIfAborted()
       const inventory = typeof ctx.get === 'function'
         ? (ctx.get as (name: string) => unknown)('pluginInventory') as { localH3Configured?: () => boolean; hybridVideoAvailable?: () => boolean } | undefined
         : undefined
       const configured = inventory?.localH3Configured?.()
-      return Promise.resolve({
+      const { seriesId, episode } = (raw ?? {}) as { seriesId?: string; episode?: number }
+      let episodeStatus: EpisodeStatus | { state: 'not_found'; seriesId: string; episode: number } | undefined
+      if (seriesId !== undefined || episode !== undefined) {
+        const cwd = exec.agent?.session?.header.cwd
+        if (!cwd || typeof seriesId !== 'string' || typeof episode !== 'number') {
+          throw Error('Indica la serie y el número de episodio en su espacio de trabajo.')
+        }
+        episodeStatus = await readStoredEpisodeStatus(cwd, { seriesId, episode }) ?? { state: 'not_found', seriesId, episode }
+      }
+      return {
         model: inventory?.hybridVideoAvailable?.() ? hybridName : 'MiniMax H3',
         availability: configured === undefined ? 'host_unavailable' : configured ? 'archivos_presentes' : 'no_listo',
         generationVerified: false,
-      })
+        ...(episodeStatus === undefined ? {} : { episodeStatus }),
+      }
     },
   })
 }
@@ -1715,6 +1769,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
     generateLocalH3?(brief: ReturnType<typeof parseVideoBrief> & { scenes?: string[]
       dialogue?: string[]
       guideWav?: string
+      characterReferences?: readonly { name: string; png: Buffer }[]
       durationSeconds?: number
       workspace?: string
       series?: { id: string; episode: number; cast: string } },
@@ -1728,11 +1783,14 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Usa MiniMax H3 primero para crear video. Para verificar disponibilidad sin renderizar usa local_video_status.',
       'Si falla, informa por qué y pide permiso antes de ofrecer otro motor. Primero planifica el guion y el reparto.',
       'Qwen Image dibuja la referencia fija. MiniMax H3 híbrido usa también el último fotograma de cada toma.',
-      'Escribe en positivo. Una toma por llamada. Repite exactamente los argumentos hasta obtener el montaje MP4.',
+      'Escribe en positivo. Se procesa una toma por llamada. En una serie, guarda primero el plan completo.',
+      'Reanuda un episodio con resume=true, seriesId y episode solamente; conserva todas las tomas y diálogos del plan guardado.',
+      'Para videos sin serie, repite exactamente los argumentos hasta obtener el montaje MP4.',
+      'Para un capítulo nuevo, consulta local_video_status del episodio anterior y conserva lo que pasó y el reparto; no vuelvas a generar el episodio anterior.',
       'Informa del avance. Planifica acciones distintas, continuidad visual y sonora, y el desenlace solo en la última toma. Mantén la voz, música y efectos nativos de MiniMax.',
     ].join(' '),
     parameters: {
-      type: 'object', additionalProperties: false, required: ['imagePrompt', 'videoPrompt'],
+      type: 'object', additionalProperties: false,
       properties: {
         durationSeconds: { type: 'integer', minimum: 5, maximum: 3600, description: 'Duración total. Por defecto 15 segundos.' },
         guideWav: { type: 'string', maxLength: 124,
@@ -1741,8 +1799,11 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           description: 'Híbrido: frase literal e idioma solicitado por toma. Una línea vacía indica personajes en silencio y conserva ambiente, música y efectos. MiniMax genera la voz nativa.' },
         scenes: { type: 'array', items: { type: 'string' }, maxItems: 240,
           description: 'Una acción distinta, cámara y sonidos por toma de hasta 15 s. Incluye cómo empieza y termina la acción y cómo continúa el ambiente o la música. El texto hablado va en dialogue. Reserva al menos 5 s para la última.' },
+        resume: { type: 'boolean', description: 'Continúa un episodio guardado. Con true, pasa solo seriesId y episode.' },
         seriesId: { type: 'string', description: 'Slug estable de la serie, reutilizado en todos sus episodios.' },
         episode: { type: 'integer', minimum: 1, description: 'Número de episodio cuando se usa seriesId.' },
+        characters: { type: 'array', items: { type: 'string', maxLength: 64 }, minItems: 1, maxItems: 2,
+          description: 'Nombres o alias de uno o dos personajes guardados de esta serie; reutiliza sus referencias Qwen-Image.' },
         cast: { type: 'string', maxLength: 800, description: 'Solo al crear la serie. Nombres, rasgos, vestuario, voces y acentos.' },
         imagePrompt: { type: 'string', description: 'Plano inicial coherente: personajes, encuadre y ambiente, sin instrucciones de movimiento.' },
         videoPrompt: { type: 'string', description: 'Acción, cámara y sonidos de una toma única. En varias tomas, describe acciones, cámara, música y efectos solo en scenes, y frases exactas en dialogue.' },
@@ -1765,7 +1826,36 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         throw new Error('Usa un chat de PHOENIX Local con espacio de trabajo y Strata activo.')
       }
       exec.signal.throwIfAborted()
-      const { durationSeconds = gateway.hybridVideoAvailable?.() ? 15 : 5, scenes = [''], dialogue, guideWav, ...script } = raw as Record<string, unknown>
+      const generate = gateway.generateLocalH3.bind(gateway)
+      const hybrid = gateway.hybridVideoAvailable?.() === true
+      const model = (hybrid ? hybridName : baseName) + ' + ' + LOCAL_QWEN_IMAGE_MODEL
+      const deliver = async (path: string) => {
+        exec.signal.throwIfAborted()
+        if ((await stat(path)).size > 24_000_000) return { path, model }
+        const data = await readFile(path)
+        const attachment = await services.attachments.saveFile({ data, mediaType: 'video/mp4', name: basename(path) })
+        return { path, attachment, model }
+      }
+      const fromEpisode = async (value: EpisodeStatus) => {
+        if (value.path !== undefined) return await deliver(value.path)
+        return { model, progress: 'Tomas listas ' + value.completed + '/' + value.total
+          + '. Reanuda con resume=true, seriesId=' + value.seriesId + ' y episode=' + value.episode + '.' }
+      }
+      const args = raw as Record<string, unknown>
+      if (args.resume === true) {
+        const { seriesId, episode } = args
+        if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
+          || Object.keys(args).some(k => k !== 'resume' && k !== 'seriesId' && k !== 'episode')) {
+          throw Error('Para reanudar indica solo resume=true, seriesId y episode; se requiere MiniMax híbrido.')
+        }
+        return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, undefined,
+          exec.signal, plan => generate(plan, exec.signal)))
+      }
+      const { durationSeconds = hybrid ? 15 : 5, scenes = [''], dialogue, guideWav, resume, characters, ...script } = args
+      if (characters !== undefined && (!Array.isArray(characters) || script.seriesId === undefined || guideWav !== undefined)) {
+        throw Error('Las referencias por nombre requieren una serie sin guía WAV.')
+      }
+      if (resume !== undefined && resume !== false) throw Error('Valor de resume inválido.')
       if (typeof durationSeconds !== 'number' || !Array.isArray(scenes) || scenes.length > 240
         || scenes.some(s => typeof s !== 'string' || s.includes('\0') || (scenes.length > 1 && !s.trim()))) {
         throw Error('Plan de tomas inválido.')
@@ -1783,11 +1873,20 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           throw Error('Indica el nombre del WAV en tu mensaje. La guía requiere una toma híbrida de 5 a 15 segundos sin dialogue.')
         }
       }
-      const episode = await prepareEpisode(cwd, script)
-      const model = (gateway.hybridVideoAvailable?.() ? hybridName : baseName) + ' + ' + LOCAL_QWEN_IMAGE_MODEL
-      const result = await gateway.generateLocalH3({
-        ...episode.brief, durationSeconds, scenes, workspace: cwd, ...(Array.isArray(dialogue) ? { dialogue } : {}),
-        ...(episode.series ? { series: episode.series } : {}),
+      if (script.seriesId !== undefined || script.episode !== undefined || script.cast !== undefined) {
+        const { seriesId, episode, cast, ...prompts } = script
+        if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
+          || (cast !== undefined && typeof cast !== 'string')) throw Error('La serie requiere MiniMax híbrido, un slug y un número.')
+        return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, {
+          ...parseVideoBrief(prompts), durationSeconds, scenes,
+          ...(cast === undefined ? {} : { cast }),
+          ...(Array.isArray(characters) ? { characters } : {}),
+          ...(Array.isArray(dialogue) ? { dialogue } : {}),
+        }, exec.signal, plan => generate(plan, exec.signal)))
+      }
+      const result = await generate({
+        ...parseVideoBrief(script), durationSeconds, scenes, workspace: cwd,
+        ...(Array.isArray(dialogue) ? { dialogue } : {}),
         ...(typeof guideWav === 'string' ? { guideWav } : {}),
       }, exec.signal)
       exec.signal.throwIfAborted()
@@ -1796,12 +1895,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       }
       const source = Buffer.isBuffer(result) ? result : result.master
       if (!source) throw Error('Falta el montaje.')
-      const path = await saveWorkspaceVideo(cwd, source)
-      await episode.record?.(path)
-      if ((await stat(path)).size > 24_000_000) return { path, model }
-      const data = await readFile(path)
-      const attachment = await services.attachments.saveFile({ data, mediaType: 'video/mp4', name: basename(path) })
-      return { path, attachment, model }
+      return await deliver(await saveWorkspaceVideo(cwd, source))
     },
   })
 }
@@ -1894,6 +1988,17 @@ export function installCodexImageGeneration(ctx: Context): void {
           enum: ['auto', 'opaque', 'transparent'],
           description: 'Requested background guidance. Omit for auto.',
         },
+        seriesCharacter: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['mode', 'seriesId', 'name'],
+          description: 'Optional, local PHOENIX chat only. Use only when the human explicitly names the series and character in this turn and asks to save or reuse the reference. Uses local Qwen with no file inputs or backend fallback.',
+          properties: {
+            mode: { type: 'string', enum: ['save', 'reuse'] },
+            seriesId: { type: 'string', minLength: 1, maxLength: 64, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$' },
+            name: { type: 'string', minLength: 1, maxLength: 120 },
+          },
+        },
         backend: {
           type: 'string',
           enum: qwenOnly ? ['qwen-image', 'auto', 'local'] : ['auto', 'codex', 'local', 'free', 'qwen-image', 'flux'],
@@ -1909,6 +2014,13 @@ export function installCodexImageGeneration(ctx: Context): void {
           provider: { type: 'string', enum: ['codex', 'local', 'cloudflare', 'huggingface'] },
           model: { type: 'string' },
           path: { type: 'string' },
+          seriesCharacter: {
+            type: 'object', additionalProperties: false, required: ['mode', 'seriesId', 'name', 'id'],
+            properties: {
+              mode: { type: 'string', enum: ['save', 'reuse'] }, seriesId: { type: 'string' },
+              name: { type: 'string' }, id: { type: 'string' },
+            },
+          },
           attachment: {
             type: 'object',
             additionalProperties: true,
@@ -1930,7 +2042,7 @@ export function installCodexImageGeneration(ctx: Context): void {
         return [
           {
             type: 'text',
-            text: `Generated image with ${result.provider === 'codex' ? 'Codex' : result.provider === 'local' ? 'Local image backend' : result.provider === 'cloudflare' ? 'Cloudflare Workers AI' : 'Hugging Face'} [model: ${result.model}] (${result.attachment.width}×${result.attachment.height}, ${result.attachment.mediaType}).\n<path>${result.path}</path>`,
+            text: `Generated image with ${result.provider === 'codex' ? 'Codex' : result.provider === 'local' ? 'Local image backend' : result.provider === 'cloudflare' ? 'Cloudflare Workers AI' : 'Hugging Face'} [model: ${result.model}] (${result.attachment.width}├ù${result.attachment.height}, ${result.attachment.mediaType}).\n<path>${result.path}</path>`,
           },
           { type: 'image', attachment: result.attachment },
         ]
@@ -1947,10 +2059,20 @@ export function installCodexImageGeneration(ctx: Context): void {
       if (prompt.length > 32_000) throw new Error('image_generation: prompt exceeds the 32,000-character safety bound')
 
       const events = exec.agent?.session?.events
-      const rawProfileReference = events === undefined ? undefined : latestProfileReference(events)
       const requestText = events === undefined ? '' : latestUserText(events)
+      const series = seriesImageRequest(rawArgs, requestText)
+      const workspace = exec.agent?.session?.header.cwd
+      const provider = exec.agent?.session?.requestContext?.()?.provider ?? exec.agent?.options.provider
+      if (series !== undefined && (!workspace || provider !== 'phoenix-local'
+        || (args.backend !== undefined && !['qwen-image', 'auto', 'local'].includes(args.backend)))) {
+        throw new Error('Los personajes de una serie requieren Qwen-Image local y un espacio de trabajo local.')
+      }
+      const rawProfileReference = series !== undefined || events === undefined ? undefined : latestProfileReference(events)
       const wantsProfile = requestsProfileLikeness(requestText)
       const currentPhoto = events === undefined ? undefined : latestClinicalSourceReference(events)
+      if (series !== undefined && (wantsProfile || currentPhoto !== undefined || requestsMedicalSourceFidelity(requestText, prompt))) {
+        throw new Error('Guarda o reutiliza un personaje por separado, sin fotos personales ni imágenes adjuntas.')
+      }
       const profileReference = wantsProfile ? currentPhoto ?? rawProfileReference : undefined
       if (wantsProfile && profileReference === undefined) {
         throw new Error('Para hacer una imagen tuya, activa la referencia de foto en Perfil y vuelve a pedirla.')
@@ -1978,52 +2100,62 @@ export function installCodexImageGeneration(ctx: Context): void {
       const explicitQwen = args.backend === 'qwen-image' || /\b(?:con|usa|usando|using|use|with)\s+qwen[\s-]+image\b/iu.test(requestText)
       // Owner preference also governs old stored backend hints and non-local chat models.
       // Reject unsupported operations inside this branch before any cloud or FLUX fallback.
-      const localFirst = process.platform === 'win32'
-        && (exec.agent?.session?.requestContext?.()?.provider ?? exec.agent?.options.provider) === 'phoenix-local'
+      const localFirst = process.platform === 'win32' && provider === 'phoenix-local'
       // Only the human's current choice can authorize changing engines; an
       // argument chosen by the model is not that authorization.
       const pickedAlternative = /\b(?:con|usando|usa|usar|using|with|use)\s+(flux|fastsd|codex)\b/iu
         .exec(requestText)?.[1]?.toLowerCase()
       const authorizedAlternative = /\b(?:no|not|never|sin)\b/iu.test(requestText) ? undefined : pickedAlternative
-      const useQwen = explicitQwen || ((localFirst || gateway?.qwenImagePreferred?.() === true)
+      if (series !== undefined && authorizedAlternative !== undefined) throw new Error('Los personajes requieren Qwen-Image local.')
+      const useQwen = series !== undefined || explicitQwen || ((localFirst || gateway?.qwenImagePreferred?.() === true)
         && authorizedAlternative === undefined)
       if (useQwen) {
-        if (clinicalReference !== undefined) throw new Error('Qwen-Image no está validado para editar estudios clínicos.')
+        if (clinicalReference !== undefined) throw new Error('Qwen-Image no est├í validado para editar estudios cl├¡nicos.')
         // oxlint-disable-next-line @stylistic/max-len -- Keep the locale-aware intent expression readable as one pattern.
         const expectsSource = /\b(?:esta\s+(?:foto|imagen)|foto\s+adjunta|imagen\s+adjunta|foto\s+anterior|imagen\s+anterior|attached\s+(?:image|photo)|this\s+(?:image|photo))\b/iu.test(requestText)
-        if (expectsSource && qwenReference === undefined) {
+        if (series === undefined && expectsSource && qwenReference === undefined) {
           throw new Error('Adjunta la foto en este turno para que Qwen-Image pueda usarla.')
         }
         if (args.background === 'transparent') throw new Error('Qwen-Image no ofrece transparencia en este perfil.')
         if (!gateway?.generateQwenTrialImage) {
-          throw new Error('Qwen-Image no está disponible en este equipo. No se usó otro motor; pide permiso antes de cambiarlo.')
+          throw new Error('Qwen-Image no est├í disponible en este equipo. No se us├│ otro motor; pide permiso antes de cambiarlo.')
         }
-        const qualityBrief = prompt
+        exec.signal.throwIfAborted()
+        const saved = series !== undefined && workspace !== undefined
+          ? await recallSeriesCharacter(workspace, series.seriesId, series.name) : undefined
+        if (series?.mode === 'reuse' && saved === undefined) throw new Error('No hay una referencia guardada para ese personaje.')
+        if (series?.mode === 'save' && saved !== undefined) throw new Error('Ya hay una referencia guardada para ese personaje; usa reutilizar.')
+        const identity = saved === undefined ? '' : '\nPreserve the same character identity, face, hair and distinctive features from the supplied reference. Change only what the prompt requests.'
+        const qualityBrief = prompt + identity
           + '\n\nKeep the requested style. Use clean contours, crisp edges, and clear details on the main subjects; no halos or artificial grain.'
-        const sourcePhoto = qwenReference === undefined
+        const sourcePhoto = series !== undefined || qwenReference === undefined
           ? undefined : await servicesOf(ctx).attachments.readImage(qwenReference, exec.signal)
+        const referenceImage = saved !== undefined ? new Blob([new Uint8Array(saved.png)], { type: 'image/png' })
+          : sourcePhoto === undefined ? undefined : new Blob([Buffer.from(sourcePhoto.data)], { type: sourcePhoto.ref.mediaType })
         const dims = args.size === '1536x1024' ? { width: 1536, height: 1024 }
           : args.size === '1024x1536' ? { width: 1024, height: 1536 } : { width: 1024, height: 1024 }
         const data = await gateway.generateQwenTrialImage({
           ...dims, prompt: qualityBrief, seed: Math.floor(Math.random() * 0xFFFF_FFFF),
-          ...(sourcePhoto === undefined ? {} : {
-            reference: new Blob([Buffer.from(sourcePhoto.data)], { type: sourcePhoto.ref.mediaType }),
-          }),
+          ...(referenceImage === undefined ? {} : { reference: referenceImage }),
         }, exec.signal)
         exec.signal.throwIfAborted()
         if (data.length > MAX_FREE_IMAGE_BYTES || imageMediaTypeFromBytes(data) !== 'image/png') {
           throw new Error('Qwen-Image did not return a valid PNG.')
         }
+        const character = series?.mode === 'save' && workspace !== undefined
+          ? await rememberSeriesCharacter(workspace, series.seriesId, { name: series.name }, data, exec.signal) : saved?.character
         const { path, attachment } = await persistProviderRaster(ctx, data, 'image/png', 'qwen-image-gpu')
-        return await materializeGeneratedImageInWorkspace(
+        const result = await materializeGeneratedImageInWorkspace(
           servicesOf(ctx).attachments, { provider: 'local', model: LOCAL_QWEN_IMAGE_MODEL, path, attachment },
-          exec.agent?.session?.header.cwd, exec.signal,
+          workspace, exec.signal,
         )
+        return series !== undefined && character !== undefined
+          ? { ...result, seriesCharacter: { ...series, name: character.name, id: character.id } } : result
       }
       const flux = authorizedAlternative === 'fastsd' ? undefined : hostFluxImage(ctx)
       const useFlux = authorizedAlternative === 'flux' || (authorizedAlternative === undefined && explicitFlux)
       if (useFlux && (flux === undefined || referenceKind === 'clinical')) {
-        throw new Error('FLUX GPU no está disponible para esta solicitud.')
+        throw new Error('FLUX GPU no est├í disponible para esta solicitud.')
       }
       const requestedBackend = authorizedAlternative === 'codex' ? 'codex'
         : authorizedAlternative === 'fastsd' || useFlux ? 'local'

@@ -20,6 +20,7 @@ export type Plan = {
   scenes: string[]
   dialogue?: string[]
   guideWav?: string
+  characterReferences?: readonly { name: string; png: Buffer }[]
   durationSeconds: number
   workspace: string
 }
@@ -59,7 +60,8 @@ async function exists(path: string) {
  * @returns Progress or the finished master.
  */
 export async function produce(media: { root: string; python: string }, plan: Plan, signal: AbortSignal,
-  draw: () => Promise<Buffer>, render: (image: Buffer, prompt: string, seconds: number, previous?: Buffer) => Promise<Buffer>) {
+  draw: () => Promise<Buffer>,
+  render: (image: Buffer, prompt: string, seconds: number, previous?: Buffer, namedRefs?: readonly Buffer[]) => Promise<Buffer>) {
   const lengths = shotLengths(plan.durationSeconds)
   if (plan.scenes.length !== lengths.length) throw Error('Se requiere un guion por toma de ' + lengths.join(', ') + ' segundos.')
   const lines = plan.dialogue
@@ -70,12 +72,16 @@ export async function produce(media: { root: string; python: string }, plan: Pla
   if (scenes.length > 1 && (scenes.some(scene => !scene) || new Set(scenes.map(scene => scene.toLowerCase())).size !== scenes.length)) {
     throw Error('Describe una acción distinta en cada toma.')
   }
+  const { characterReferences: refs = [], ...storedPlan } = plan
+  if (refs.length > 2 || (refs.length > 0 && !plan.series)) throw Error('Selecciona hasta dos personajes de la serie.')
+  const refReceipts = refs.map(({ name, png }) => ({ name, hash: createHash('sha256').update(png).digest('hex') }))
   const prompts = scenes.map((scene, i) => {
     const line = lines?.[i]?.trim()
     return [
       i
         ? '<Picture 2> is the final frame of the previous shot: start from its pose, position, and lighting. <Picture 1> is the cast and setting reference. Continue the action from <Picture 2>.'
         : '<Picture 1> is the cast and setting reference.',
+      ...refs.map(({ name }, position) => '<Picture ' + (position + (i ? 3 : 2)) + '> is ' + JSON.stringify(name) + ', a character reference.'),
       scenes.length === 1 ? plan.videoPrompt : '',
       scene,
       'Generate synchronized native audio: scene ambience and timed sound effects. If music is requested, sustain the same motif and leave space for the voice.',
@@ -85,6 +91,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
   })
   if (prompts.some(p => p.length > 2500)) throw Error('Acorta el guion por toma.')
   const identity = ['native-shot-audio-v2', plan.workspace, plan.imagePrompt, prompts, lengths]
+  if (refReceipts.length > 0) identity.push(JSON.stringify(refReceipts))
   const key = createHash('sha256').update(JSON.stringify(plan.series ? [...identity, plan.series] : identity)).digest('hex')
   const castKey = plan.series && createHash('sha256')
     .update(JSON.stringify([plan.workspace, plan.series.id, plan.series.cast])).digest('hex')
@@ -99,11 +106,16 @@ export async function produce(media: { root: string; python: string }, plan: Pla
     const commit = async (file: string, data: Buffer | string) => {
       const temp = join(dir, randomUUID())
       await writeFile(temp, data, { signal, flag: 'wx' })
+      signal.throwIfAborted()
       await rename(temp, file)
     }
     const clips = lengths.map((s, i) => ({ path: join(dir, i + '.mp4'), keepFrames: s * 24 }))
     const script = join(dir, 'script.json')
-    if (!await exists(script)) await commit(script, JSON.stringify({ ...plan, lengths, clips }, null, 2))
+    if (!await exists(script)) {
+      await commit(script, JSON.stringify({
+        ...storedPlan, lengths, clips, ...(refReceipts.length ? { characterReferences: refReceipts } : {}),
+      }, null, 2))
+    }
     const master = join(dir, 'master.mp4')
     const total = clips.length
     let rendered = false
@@ -125,7 +137,9 @@ export async function produce(media: { root: string; python: string }, plan: Pla
         await run(extract, last.path, String(last.keepFrames), frame)
         previous = await readFile(frame)
       }
-      await commit(clip.path, await render(await readFile(anchor), prompt, clip.keepFrames / 24, previous))
+      const namedImages = refs.length ? refs.map(ref => ref.png) : undefined
+      const output = await render(await readFile(anchor), prompt, clip.keepFrames / 24, previous, namedImages)
+      await commit(clip.path, output)
       rendered = true
     }
     if (!await exists(master)) {
@@ -134,6 +148,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       else if (await readFile(list, 'utf8') !== JSON.stringify(clips)) throw Error('Plan de montaje modificado.')
       const temp = join(dir, randomUUID() + '.mp4')
       await run(assembleLocalH3Scenes, list, temp)
+      signal.throwIfAborted()
       await rename(temp, master)
     }
     return { completed: total, total, master }

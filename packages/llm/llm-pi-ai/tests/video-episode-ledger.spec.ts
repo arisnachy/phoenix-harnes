@@ -1,0 +1,112 @@
+import { lstat, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { expect, it } from 'vitest'
+
+import { advanceStoredEpisode, readStoredEpisodeStatus } from '../src/video-episode-ledger.ts'
+import { rememberSeriesCharacter } from '../src/series-character-refs.ts'
+
+const key = { seriesId: 'aventura', episode: 1 }
+const draft = {
+  cast: 'Ana, exploradora de capa violeta, voz dominicana.',
+  imagePrompt: 'Ana al pie de las montañas',
+  videoPrompt: 'Una aventura de Ana',
+  scenes: ['Ana cruza el puente', 'Ana llega a la casa'],
+  dialogue: ['Ya voy', 'Llegamos'],
+  durationSeconds: 25,
+}
+const mp4 = Buffer.from([0, 0, 0, 12, 102, 116, 121, 112, 105, 115, 111, 109])
+const stop = new AbortController().signal
+const fail = async () => { throw new Error('Unexpected renderer call') }
+
+it('restores the complete plan by episode ID and publishes one finished file', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-episode-'))
+  try {
+    expect(await readStoredEpisodeStatus(root, key)).toBeUndefined()
+    await expect(lstat(join(root, '.artifacts'))).rejects.toMatchObject({ code: 'ENOENT' })
+    const incomplete = await advanceStoredEpisode(root, key, draft, stop, async (plan) => {
+      expect(plan.scenes).toEqual(draft.scenes)
+      expect(plan.dialogue).toEqual(draft.dialogue)
+      expect(plan.series.cast).toBe(draft.cast)
+      return { completed: 1, total: 2 }
+    })
+    expect(incomplete).toMatchObject({ state: 'pending', completed: 1, total: 2, durationSeconds: 25,
+      lastCompletedScene: draft.scenes[0], nextScene: draft.scenes[1] })
+    expect(await readStoredEpisodeStatus(root, key)).toEqual(incomplete)
+    await expect(advanceStoredEpisode(root, key, { ...draft, videoPrompt: 'Otro guion' }, stop, fail)).rejects.toThrow(/plan/)
+    const complete = await advanceStoredEpisode(root, key, undefined, stop, async (plan) => {
+      expect(plan.scenes).toEqual(draft.scenes)
+      expect(plan.dialogue).toEqual(draft.dialogue)
+      expect(plan.videoPrompt).toContain(draft.cast)
+      return mp4
+    })
+    expect(complete).toMatchObject({ state: 'complete', completed: 2, total: 2, lastCompletedScene: draft.scenes[1] })
+    expect(complete).not.toHaveProperty('nextScene')
+    expect(await readFile(complete.path!)).toEqual(mp4)
+    expect(await advanceStoredEpisode(root, key, undefined, stop, fail)).toEqual(complete)
+    expect(await readStoredEpisodeStatus(root, key)).toEqual(complete)
+    expect(await readdir(join(root, '.artifacts', 'generated-videos'))).toHaveLength(1)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('reuses the written series canon in a new episode and rejects invalid shot plans before writing', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-episode-'))
+  try {
+    await expect(advanceStoredEpisode(root, key, { ...draft, scenes: ['una toma sola'] }, stop, fail)).rejects.toThrow(/toma/)
+    await expect(lstat(join(root, '.artifacts'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await advanceStoredEpisode(root, key, draft, stop, async () => ({ completed: 1, total: 2 }))
+    const next = { ...key, episode: 2 }
+    const second = { ...draft, cast: undefined, videoPrompt: 'Otro episodio' }
+    await advanceStoredEpisode(root, next, second, stop, async (plan) => {
+      expect(plan.series.cast).toBe(draft.cast)
+      return { completed: 1, total: 2 }
+    })
+    expect(await readStoredEpisodeStatus(root, next)).toMatchObject({ completed: 1, cast: draft.cast })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('preserves saved progress when a resumed shot is cancelled, then continues with the same plan', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-episode-'))
+  try {
+    await advanceStoredEpisode(root, key, draft, stop, async () => ({ completed: 1, total: 2 }))
+    const controller = new AbortController()
+    const pending = advanceStoredEpisode(root, key, undefined, controller.signal, async (plan) => {
+      expect(plan.scenes).toEqual(draft.scenes)
+      controller.abort(new Error('paused between shots'))
+      return mp4
+    })
+    await expect(pending).rejects.toThrow('paused between shots')
+    expect(await readStoredEpisodeStatus(root, key)).toMatchObject({ state: 'pending', completed: 1 })
+    await expect(lstat(join(root, '.artifacts', 'generated-videos'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await advanceStoredEpisode(root, key, undefined, stop, async () => mp4)).toMatchObject({ state: 'complete', completed: 2 })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('reuses the exact selected character PNG by alias when resuming', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-episode-'))
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/gqkAAAAASUVORK5CYII=', 'base64')
+  try {
+    await rememberSeriesCharacter(root, key.seriesId, { name: 'Ana', aliases: ['Exploradora'] }, png)
+    const withCast = { ...draft, characters: ['exploradora'] }
+    await advanceStoredEpisode(root, key, withCast, stop, async (plan) => {
+      expect(plan.characterReferences).toEqual([{ name: 'Ana', png }])
+      return { completed: 1, total: 2 }
+    })
+    await advanceStoredEpisode(root, key, undefined, stop, async (plan) => {
+      expect(plan.characterReferences).toEqual([{ name: 'Ana', png }])
+      return mp4
+    })
+    await expect(advanceStoredEpisode(root, { ...key, episode: 2 }, {
+      ...draft, characters: ['Desconocido'],
+    }, stop, fail)).rejects.toThrow(/personaje/i)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

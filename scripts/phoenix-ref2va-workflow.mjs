@@ -253,7 +253,7 @@ export function prepareRef2vaWav(input, seconds) {
   return output;
 }
 
-export function buildRef2vaGraph(prompt, seed, seconds=5, continuation=false, guide=false) {
+export function buildRef2vaGraph(prompt, seed, seconds=5, continuation=false, guide=false, namedRefs=0) {
   if(!Number.isInteger(seconds)||seconds<5||seconds>15) throw Error('Invalid shot duration');
   if (typeof prompt!=='string' || prompt.trim().length<3 || prompt.length>2500 || prompt.includes('\0')
     || !Number.isSafeInteger(seed) || seed<0) throw new Error('Prompt or seed invalid');
@@ -263,6 +263,12 @@ export function buildRef2vaGraph(prompt, seed, seconds=5, continuation=false, gu
   if(continuation){
     g['90']={class_type:'LoadImage',inputs:{image:'previous.png'}};
     g['5'].inputs['ref_images.ref_image_1']=['90',0];
+  }
+  if (!Number.isInteger(namedRefs) || namedRefs < 0 || namedRefs > 2) throw Error('Invalid character references');
+  for (let i = 0; i < namedRefs; i++) {
+    const node = String(93 + i);
+    g[node] = { class_type: 'LoadImage', inputs: { image: 'character-ref-' + i + '.png' } };
+    g['5'].inputs['ref_images.ref_image_' + (1 + Number(continuation) + i)] = [node, 0];
   }
   if (continuation || guide) {
     g['92'] = { class_type: 'MiniMaxH3AddGuide', inputs: {
