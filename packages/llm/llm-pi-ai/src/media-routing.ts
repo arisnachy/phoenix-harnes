@@ -39,8 +39,8 @@ export function withMediaRoute(options: GenerateOptions, resolve?: () => ReturnT
   const text = message?.content.filter(b => b.type === 'text').map(b => b.text).join(' ') ?? ''
   const query = text.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '')
   const visual =
-    /\b(?:imagen(?:es)?|imagne|iamgen|images?|fotos?|videos?|clips?|peliculas?|minima[xz]|heygen|flux|iamage|series?|episodios?)\b/u
-  if (!visual.test(query)) {
+    /\b(?:imagen(?:es)?|imag(?:ne|es?)|iamgen|fotos?|videos?|clips?|peliculas?|minima[xz]|heygen|flux|iamage|series?|episodios?)\b/u
+  if (!visual.test(query) && !/\bcapitulos?\b/u.test(query)) {
     return options
   }
   const route = resolve()
@@ -49,11 +49,14 @@ export function withMediaRoute(options: GenerateOptions, resolve?: () => ReturnT
     route.video && 'Video: ' + route.video + ' (local_video_generation). Archivos presentes: ' + route.videoReady,
   ].filter(Boolean)
   if (!facts.length) return options
-  const production = route.video && /\b(?:videos?|clips?|peliculas?|series?|episodios?)\b/u.test(query)
+  const production = route.video && /\b(?:videos?|clips?|peliculas?|series?|episodios?|capitulos?)\b/u.test(query)
     ? 'Para video largo, conserva seriesId, episode y cast. Planifica guion, voces, tomas de hasta 15 s, continuidad y montaje final.'
     : ''
   const system = [options.system, production,
-    production && 'Para voz en MiniMax híbrido, pasa dialogue con el texto exacto en español por toma, y cadena vacía para silencio.',
+    production && 'Para continuar consulta local_video_status(seriesId). Reanuda con resume=true, seriesId y episode si sigue pendiente.',
+    production && 'Si piden programar, conserva serie, episodio y espacio en la tarea. Verifica el estado antes de repetir una toma.',
+    production && 'Para diálogo literal español usa nativeAudio.soundtrack=scripted y dialogue por toma. Vacío = silencio.',
+    production && 'Piper guía los labios y sustituye toda la pista. Si piden audio nativo, conserva soundtrack=native.',
     'PHOENIX · Preferencias actuales del Host. Tienen prioridad sobre el historial y catálogos.',
     ...facts, 'Usa estos motores primero. Si fallan, informa y pide permiso antes de cambiar de proveedor.',
     'Al identificar generadores, distingue modelos locales de conectores MCP. Confirma generación solo con recibo.'].filter(Boolean).join('\n')

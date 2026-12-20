@@ -1,4 +1,5 @@
 import { produce, type Plan } from './local-h3-production.js'
+import { spanishH3Guide } from './local-h3-speech.js'
 import { verifyLocalH3Dialogue } from './local-h3-dialogue.js'
 import { localMediaJobState, localVideoMediaReady, setupMissingMediaForVideo, startLocalMediaJob } from './local-media-job.js'
 import { configuredRef2vaRoot, loadRef2vaWorker, readRef2vaGuide } from './local-h3-ref2va.js'
@@ -1322,8 +1323,9 @@ export class PluginInventoryGateway extends TypertRemoteService {
       return local.withImageGpuTurn(async () => ref.renderRef2va(media, await draw(), brief.videoPrompt, signal), signal)
     }
     return local.withImageGpuTurn(() => produce(media, brief, signal, draw,
-      (image, prompt, seconds, previous, namedRefs, seed) =>
-        ref.renderRef2va(media, image, prompt, signal, seconds, previous, undefined, namedRefs, seed), verifyLocalH3Dialogue), signal)
+      (image, prompt, seconds, previous, namedRefs, seed, guide) =>
+        ref.renderRef2va(media, image, prompt, signal, seconds, previous, guide, namedRefs, seed),
+      verifyLocalH3Dialogue, spanishH3Guide(brief.nativeAudio?.language)), signal)
   }
 
   @Remote('stopLocalModel')

@@ -13,7 +13,7 @@ import { hybridName, baseName, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './medi
  */
 
 import { parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, type NativeVideoAudio } from './video-generation.ts'
-import { advanceStoredEpisode, readStoredEpisodeStatus, type EpisodeStatus } from './video-episode-ledger.ts'
+import { advanceStoredEpisode, currentEpisode, readStoredEpisodeStatus, type EpisodeStatus } from './video-episode-ledger.ts'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
@@ -1713,7 +1713,7 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
   services.tools.register({
     name: 'local_video_status',
     description: 'Consulta de solo lectura de MiniMax H3. Úsala cuando pregunten si hay MiniMax o video local. '
-      + 'Con seriesId y episode consulta el reparto, la última escena terminada y la siguiente del guion. No inicia la GPU ni genera clips.',
+      + 'Con seriesId devuelve el primer capítulo pendiente o el último terminado. Añade episode para buscar uno concreto.',
     parameters: {
       type: 'object', additionalProperties: false,
       properties: { seriesId: { type: 'string' }, episode: { type: 'integer', minimum: 1 } },
@@ -1748,10 +1748,12 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
       let episodeStatus: EpisodeStatus | { state: 'not_found'; seriesId: string; episode: number } | undefined
       if (seriesId !== undefined || episode !== undefined) {
         const cwd = exec.agent?.session?.header.cwd
-        if (!cwd || typeof seriesId !== 'string' || typeof episode !== 'number') {
+        if (!cwd || typeof seriesId !== 'string' || (episode !== undefined && typeof episode !== 'number')) {
           throw Error('Indica la serie y el número de episodio en su espacio de trabajo.')
         }
-        episodeStatus = await readStoredEpisodeStatus(cwd, { seriesId, episode }) ?? { state: 'not_found', seriesId, episode }
+        episodeStatus = episode === undefined
+          ? await currentEpisode(cwd, seriesId) ?? { state: 'not_found', seriesId, episode: 1 }
+          : await readStoredEpisodeStatus(cwd, { seriesId, episode }) ?? { state: 'not_found', seriesId, episode }
       }
       return {
         model: inventory?.hybridVideoAvailable?.() ? hybridName : 'MiniMax H3',
@@ -1791,7 +1793,9 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Para un capítulo nuevo, consulta local_video_status del episodio anterior y conserva lo que pasó y el reparto; no vuelvas a generar el episodio anterior.',
       'Informa del avance en el idioma del usuario. Planifica acciones distintas y un desenlace solo en la última toma.',
       'Usa nativeAudio al planificar audio nativo. En los parámetros internos de MiniMax, redacta acción, ambiente y voz en inglés; conserva el diálogo literal y el texto visible en su idioma original.',
-      'No escribas locuciones ni diálogo en las descripciones. Una sola persona habla por toma y empieza temprano; la voz, la música y los efectos siguen siendo nativos de MiniMax.',
+      'No escribas locuciones ni diálogo en las descripciones. Una sola persona habla por toma.',
+      'Para diálogo español literal usa nativeAudio.soundtrack=scripted. Piper guía la boca y reemplaza toda la banda sonora.',
+      'Para voces de personaje, música y ambiente nativos usa soundtrack=native y verifica el diálogo.',
     ].join(' '),
     parameters: {
       type: 'object', additionalProperties: false,
@@ -1807,6 +1811,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           type: 'object', additionalProperties: false, required: ['language', 'voice', 'soundscape', 'music'],
           description: 'Audio nativo de MiniMax. Obligatorio para un plan nuevo con diálogo. No se usa con un WAV.',
           properties: {
+            soundtrack: { type: 'string', enum: ['scripted', 'native'],
+              description: 'scripted para guion literal en español con Piper. native para sonido conjunto de MiniMax.' },
             language: { type: 'string', maxLength: 32, description: 'Nombre del idioma hablado en inglés, por ejemplo Spanish. No es el idioma del chat.' },
             voice: { type: 'string', maxLength: 160, description: 'Identidad y acento vocal en inglés, sin palabras habladas. Ejemplo: a relaxed adult Dominican Spanish voice.' },
             soundscape: { type: 'string', maxLength: 240, description: 'Ambiente y efectos físicos en inglés, sin diálogo ni locución.' },

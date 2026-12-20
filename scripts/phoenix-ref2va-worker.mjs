@@ -108,7 +108,7 @@ export async function renderRef2va(media, reference, prompt, signal, seconds=5, 
     if(bytes.toString('ascii',4,8)!=='ftyp') throw new Error('El video no tiene cabecera MP4.');
     return bytes;
    }
-   await sleep(2200,undefined,{signal:deadline});
+   await sleep(600,undefined,{signal:deadline});
   }
  } finally {
   if(!closed && child.pid) child.kill();

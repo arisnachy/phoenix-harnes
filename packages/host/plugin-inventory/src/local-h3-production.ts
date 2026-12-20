@@ -19,7 +19,7 @@ export type Plan = {
   videoPrompt: string
   scenes: string[]
   dialogue?: string[]
-  nativeAudio?: { language: string; voice: string; soundscape: string; music: string }
+  nativeAudio?: { soundtrack?: 'scripted' | 'native'; language: string; voice: string; soundscape: string; music: string }
   guideWav?: string
   characterReferences?: readonly { name: string; png: Buffer }[]
   durationSeconds: number
@@ -58,14 +58,16 @@ async function exists(path: string) {
  * @param signal - Cancellation from chat.
  * @param draw - Qwen reference renderer.
  * @param render - Hybrid renderer.
+ * @param guideSpeech - Optional pinned soundtrack used for conditioning and final mux.
  * @param verifyDialogue - Optional local verifier for explicit native dialogue.
  * @returns Progress or the finished master.
  */
 export async function produce(media: { root: string; python: string }, plan: Plan, signal: AbortSignal,
   draw: () => Promise<Buffer>,
   render: (image: Buffer, prompt: string, seconds: number, previous?: Buffer,
-    namedRefs?: readonly Buffer[], seed?: number) => Promise<Buffer>,
-  verifyDialogue?: (video: Buffer, line: string, language: string, signal: AbortSignal) => Promise<boolean>) {
+    namedRefs?: readonly Buffer[], seed?: number, guide?: Buffer) => Promise<Buffer>,
+  verifyDialogue?: (video: Buffer, line: string, language: string, signal: AbortSignal) => Promise<boolean>,
+  guideSpeech?: (line: string, signal: AbortSignal) => Promise<Buffer>) {
   const lengths = shotLengths(plan.durationSeconds)
   if (plan.scenes.length !== lengths.length) throw Error('Se requiere un guion por toma de ' + lengths.join(', ') + ' segundos.')
   const lines = plan.dialogue
@@ -79,6 +81,10 @@ export async function produce(media: { root: string; python: string }, plan: Pla
   const { characterReferences: refs = [], ...storedPlan } = plan
   if (refs.length > 2 || (refs.length > 0 && !plan.series)) throw Error('Selecciona hasta dos personajes de la serie.')
   const refReceipts = refs.map(({ name, png }) => ({ name, hash: createHash('sha256').update(png).digest('hex') }))
+  const guided = plan.nativeAudio?.soundtrack === 'scripted' ? guideSpeech : undefined
+  if (plan.nativeAudio?.soundtrack === 'scripted' && (!guided || !lines)) {
+    throw Error('La voz de guion necesita Piper español instalado y una línea por toma. No se cambió a voz generada.')
+  }
   const prompts = scenes.map((scene, i) => {
     const line = lines?.[i]?.trim()
     if (plan.nativeAudio !== undefined) {
@@ -97,10 +103,12 @@ export async function produce(media: { root: string; python: string }, plan: Pla
         ...(i > 0 ? ['<Picture 2>: fully_preserved - start from its pose, composition and lighting.'] : []),
         ...refs.map((_ref, position) => '<Picture ' + (position + (i ? 3 : 2)) + '>: fully_preserved - retain character identity.'),
       ]
-      const speech = line
-        ? 'Early in the action, the visible speaker (S1) speaks once in ' + voice + ' <d>[' + language + '] ' + line
+      const speech = guided && line
+        ? 'The visible speaker faces camera. Match mouth shapes and pauses to the supplied soundtrack. Lips rest when speech ends.'
+        : line
+          ? 'Early in the action, the visible speaker (S1) speaks once in ' + voice + ' <d>[' + language + '] ' + line
           + '</d> The speaker closes their mouth and the action continues with room tone.'
-        : 'The characters keep their mouths closed; only the specified ambience and physical sound are audible.'
+          : 'The characters keep their mouths closed; only the specified ambience and physical sound are audible.'
       return [
         'subject_definitions:\n' + definitions.join('\n'),
         'summary:\n[reference generation] A single audiovisual shot follows the reference and the direction below.',
@@ -124,6 +132,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
   })
   if (prompts.some(p => p.length > 2500)) throw Error('Acorta el guion por toma.')
   const identity = [verifyDialogue && plan.nativeAudio && lines?.some(line => line.trim()) ? 'native-shot-audio-v3-verified' : 'native-shot-audio-v2', plan.workspace, plan.imagePrompt, prompts, lengths]
+  if (guided) identity.push(JSON.stringify(['piper-es-mx-v1', lines]))
   if (refReceipts.length > 0) identity.push(JSON.stringify(refReceipts))
   const key = createHash('sha256').update(JSON.stringify(plan.series ? [...identity, plan.series] : identity)).digest('hex')
   const castKey = plan.series && createHash('sha256')
@@ -157,6 +166,10 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       if (rendered) return { completed: i, total }
       const prompt = prompts[i]
       if (!prompt) throw Error('Falta el guion de la toma.')
+      const line = lines?.[i]?.trim()
+      const voicePath = join(dir, i + '.wav')
+      if (guided && !await exists(voicePath)) await commit(voicePath, await guided(line ?? '', signal))
+      const guide = guided ? await readFile(voicePath) : undefined
       const last = clips[i - 1]
       const anchor = join(dir, 'cast.png')
       if (!await exists(anchor)) {
@@ -172,10 +185,11 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       }
       const namedImages = refs.length ? refs.map(ref => ref.png) : undefined
       const anchorImage = await readFile(anchor)
-      const line = lines?.[i]?.trim()
       const language = plan.nativeAudio?.language
-      let output = await render(anchorImage, prompt, clip.keepFrames / 24, previous, namedImages, 42)
-      if (verifyDialogue && line && language && !await verifyDialogue(output, line, language, signal)) {
+      let output = guide
+        ? await render(anchorImage, prompt, clip.keepFrames / 24, previous, namedImages, 42, guide)
+        : await render(anchorImage, prompt, clip.keepFrames / 24, previous, namedImages, 42)
+      if (!guide && verifyDialogue && line && language && !await verifyDialogue(output, line, language, signal)) {
         signal.throwIfAborted()
         output = await render(anchorImage, prompt, clip.keepFrames / 24, previous, namedImages, 43)
         if (!await verifyDialogue(output, line, language, signal)) {

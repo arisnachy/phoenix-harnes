@@ -14,8 +14,7 @@ assert 120 <= wanted <= 86400
 with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
     video = output.add_stream("libx264", rate=FPS)
     video.width, video.height, video.pix_fmt = WIDTH, HEIGHT, "yuv420p"
-    video.bit_rate = 3600000
-    video.options = {"preset":"veryfast", "maxrate":"4200k", "bufsize":"4200k"}
+    video.options = {"preset":"veryfast", "crf":"17", "maxrate":"8000k", "bufsize":"16000k"}
     audio = output.add_stream("aac", rate=SR)
     audio.layout, audio.bit_rate = "stereo", 128000
     video_pts = 0

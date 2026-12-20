@@ -139,3 +139,29 @@ it('never commits dialogue that still fails after the only retry', async () => {
     await rm(root, { recursive: true, force: true })
   }
 })
+
+it('conditions motion with the exact script before rendering and keeps the audio for resume', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-guide-'))
+  try {
+    const line = 'El tren sale mañana.'
+    const wav = Buffer.from('test audio')
+    const result = await produce({ root, python: 'unused' }, {
+      workspace: root, imagePrompt: 'Train', videoPrompt: 'Trip',
+      scenes: ['The driver speaks.', 'The train leaves.'], dialogue: [line, ''], durationSeconds: 16,
+      nativeAudio: { soundtrack: 'scripted', language: 'Spanish', voice: 'Adult', soundscape: 'Station.', music: 'N/A' },
+    }, AbortSignal.timeout(5000), async () => Buffer.from('reference'),
+    async (_image, prompt, _seconds, _previous, _refs, _seed, guide) => {
+      expect(guide).toEqual(wav)
+      expect(prompt).toContain('mouth shapes')
+      return Buffer.from('rendered')
+    }, undefined, async (text) => {
+      expect(text).toBe(line)
+      return wav
+    })
+    expect(result.completed).toBe(1)
+    const [job] = await readdir(root)
+    expect(await readFile(join(root, job!, '0.wav'))).toEqual(wav)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
