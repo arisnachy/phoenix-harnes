@@ -1729,7 +1729,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Si falla, informa por qué y pide permiso antes de ofrecer otro motor. Primero planifica el guion y el reparto.',
       'Qwen Image dibuja la referencia fija. MiniMax H3 híbrido usa también el último fotograma de cada toma.',
       'Escribe en positivo. Una toma por llamada. Repite exactamente los argumentos hasta obtener el montaje MP4.',
-      'Informa del avance entre tomas. Un solo desenlace al final de la película.',
+      'Informa del avance. Planifica acciones distintas, continuidad visual y sonora, y el desenlace solo en la última toma. Mantén la voz, música y efectos nativos de MiniMax.',
     ].join(' '),
     parameters: {
       type: 'object', additionalProperties: false, required: ['imagePrompt', 'videoPrompt'],
@@ -1738,14 +1738,14 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         guideWav: { type: 'string', maxLength: 124,
           description: 'Opcional: nombre del WAV PCM 16-bit en la raíz del espacio de trabajo, indicado por el usuario en este turno. Una toma híbrida de 5 a 15 s. El WAV guía la boca desde el inicio y es el audio final; no combines con dialogue.' },
         dialogue: { type: 'array', items: { type: 'string', maxLength: 500 }, maxItems: 240,
-          description: 'Híbrido: para voz usa siempre un texto literal por toma en español. Vacío = silencio. Sustituye el audio generado.' },
+          description: 'Híbrido: frase literal e idioma solicitado por toma. Una línea vacía indica personajes en silencio y conserva ambiente, música y efectos. MiniMax genera la voz nativa.' },
         scenes: { type: 'array', items: { type: 'string' }, maxItems: 240,
-          description: 'Una acción, cámara y diálogo literal por toma de 15 s. Reserva al menos 5 s para la última.' },
+          description: 'Una acción distinta, cámara y sonidos por toma de hasta 15 s. Incluye cómo empieza y termina la acción y cómo continúa el ambiente o la música. El texto hablado va en dialogue. Reserva al menos 5 s para la última.' },
         seriesId: { type: 'string', description: 'Slug estable de la serie, reutilizado en todos sus episodios.' },
         episode: { type: 'integer', minimum: 1, description: 'Número de episodio cuando se usa seriesId.' },
         cast: { type: 'string', maxLength: 800, description: 'Solo al crear la serie. Nombres, rasgos, vestuario, voces y acentos.' },
         imagePrompt: { type: 'string', description: 'Plano inicial coherente: personajes, encuadre y ambiente, sin instrucciones de movimiento.' },
-        videoPrompt: { type: 'string', description: 'Acción, cámara, sonidos y diálogo exacto. Si corresponde, especifica voz en español.' },
+        videoPrompt: { type: 'string', description: 'Acción, cámara y sonidos de una toma única. En varias tomas, describe acciones, cámara, música y efectos solo en scenes, y frases exactas en dialogue.' },
       },
     },
     output: {
@@ -1772,7 +1772,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       }
       if (dialogue !== undefined && (!gateway.hybridVideoAvailable?.() || !Array.isArray(dialogue)
         || dialogue.length !== scenes.length || dialogue.some(line => typeof line !== 'string' || line.length > 500))) {
-        throw Error('El doblaje requiere el perfil híbrido y una línea por toma.')
+        throw Error('El diálogo nativo requiere el perfil híbrido y una línea por toma.')
       }
       if (guideWav !== undefined) {
         const events = exec.agent?.session?.events
@@ -1780,7 +1780,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         if (typeof guideWav !== 'string' || !guideWav || !request.includes(guideWav)
           || !gateway.hybridVideoAvailable?.() || dialogue !== undefined || script.seriesId !== undefined
           || scenes.length !== 1 || !Number.isInteger(durationSeconds) || durationSeconds < 5 || durationSeconds > 15) {
-          throw Error('Indica el nombre del WAV en tu mensaje. La guía requiere una toma híbrida de 5 a 15 segundos sin doblaje.')
+          throw Error('Indica el nombre del WAV en tu mensaje. La guía requiere una toma híbrida de 5 a 15 segundos sin dialogue.')
         }
       }
       const episode = await prepareEpisode(cwd, script)
