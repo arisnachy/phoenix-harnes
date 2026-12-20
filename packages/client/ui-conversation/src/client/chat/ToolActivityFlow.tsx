@@ -798,6 +798,15 @@ function isDesktopRequest(node: OrderedChatNode): boolean {
  */
 export function addDesktopCards(flow: FlowItem[], nodes: readonly OrderedChatNode[]): FlowItem[] {
   const requests = new Set(nodes.filter(isDesktopRequest).map(node => node.key))
+  let owner: string | undefined
+  for (const node of nodes) {
+    if (node.kind === 'user' || node.kind === 'steering') owner = node.key
+    if (!owner || node.kind !== 'tool-call') continue
+    const root = (node.data as ToolChatData).root
+    if (root && toolCallName(root) === 'computer' && !nativeBrowserAction('computer', toolCallArguments(root))) {
+      requests.add(owner)
+    }
+  }
   const output: FlowItem[] = []
   for (const item of flow) {
     output.push(item)

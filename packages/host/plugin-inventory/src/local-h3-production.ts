@@ -13,7 +13,14 @@ with av.open(sys.argv[1]) as src:
             break
     else: raise ValueError("Missing transition frame")
 `
-export type Plan = { imagePrompt: string; videoPrompt: string; scenes: string[]; durationSeconds: number; workspace: string }
+export type Plan = {
+  series?: { id: string; episode: number; cast: string }
+  imagePrompt: string
+  videoPrompt: string
+  scenes: string[]
+  durationSeconds: number
+  workspace: string
+}
 const active = new Set<string>()
 
 /**
@@ -56,7 +63,10 @@ export async function produce(media: { root: string; python: string }, plan: Pla
   const prompts = plan.scenes.map((scene, i) => [plan.videoPrompt, i
     ? 'Image 1: cast and setting. Continue from image 2.' : 'Image 1: cast and setting.', scene].join('\n'))
   if (prompts.some(p => p.length > 2500)) throw Error('Acorta el guion por toma.')
-  const key = createHash('sha256').update(JSON.stringify([plan.workspace, plan.imagePrompt, prompts, lengths])).digest('hex')
+  const identity = [plan.workspace, plan.imagePrompt, prompts, lengths]
+  const key = createHash('sha256').update(JSON.stringify(plan.series ? [...identity, plan.series] : identity)).digest('hex')
+  const castKey = plan.series && createHash('sha256')
+    .update(JSON.stringify([plan.workspace, plan.series.id, plan.series.cast])).digest('hex')
   const dir = join(media.root, 'production-' + key)
   if (active.has(dir)) throw Error('Esta producción está en curso.')
   active.add(dir)
@@ -83,7 +93,11 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       if (!prompt) throw Error('Falta el guion de la toma.')
       const last = clips[i - 1]
       const anchor = join(dir, 'cast.png')
-      if (!await exists(anchor)) await commit(anchor, await draw())
+      if (!await exists(anchor)) {
+        const library = castKey && join(media.root, 'series-' + castKey + '.png')
+        if (library && !await exists(library)) await commit(library, await draw())
+        await commit(anchor, library ? await readFile(library) : await draw())
+      }
       let previous: Buffer | undefined
       if (last) {
         const frame = join(dir, randomUUID() + '.png')

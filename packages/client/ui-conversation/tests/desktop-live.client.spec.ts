@@ -35,3 +35,10 @@ describe('Desktop Live transcript visibility', () => {
     expect(output.map(x => x.key)).toEqual(['user-1', 'desktop:user-1', 'user-2'])
   })
 })
+
+it('shows the viewer after a real computer action even for an unnamed application', () => {
+  const user = { key: 'u', kind: 'user', data: { content: [{ type: 'text', text: 'Abre mi editor' }] } }
+  const root = { name: 'computer', argsRaw: JSON.stringify({ action: 'focus' }) }
+  const nodes = [user, { key: 't', kind: 'tool-call', data: { root } }]
+  expect(addDesktopCards([{ kind: 'node', key: 'u' }], nodes).map(x => x.key)).toEqual(['u', 'desktop:u'])
+})

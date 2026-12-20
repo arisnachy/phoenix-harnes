@@ -82,6 +82,7 @@ export async function prepareEpisode(cwd: string, raw: unknown) {
   if (saved === undefined) await writeFile(file, canon, { flag: 'wx' })
   return {
     brief,
+    series: { id: seriesId, episode, cast: canon },
     record: async (output: string) => {
       const receipt = join(folder, 'episode-' + episode + '-' + randomUUID() + '.json')
       await writeFile(receipt, JSON.stringify({ seriesId, episode, cast: canon, script, output }), { flag: 'wx' })

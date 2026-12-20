@@ -1896,7 +1896,7 @@ export class ToolRuntime extends Service {
     }
     if (localDiscovery(scope, requestProvider)) {
       definitions = definitions.filter(definition => !unapprovedMediaAlternative(definition.name, currentText, view.visible))
-      const mediaQuery = /\b(?:minimax|hailuo|qwen[\s-]+(?:image|imagen)|generador(?:es)? de (?:video|imagen(?:es)?))\b/u
+      const mediaQuery = /\b(?:minima[xz]|hailuo|videos?|imagen(?:es)?|images?|iamgen|iamage|qwen[\s-]+(?:image|imagen))\b/u
       if (currentText !== undefined && mediaQuery.test(localDiscoveryText(currentText))) {
         for (const name of LOCAL_MEDIA_STATUS) {
           const status = view.visible.get(name)
