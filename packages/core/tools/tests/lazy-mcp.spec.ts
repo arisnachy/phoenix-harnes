@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@phoenix-ai/cordis'
 import { createScope } from '@phoenix-ai/dsh-scope'
-import AgentRegistry, { type Agent } from '@phoenix-ai/dsh-agent'
+import AgentRegistry, { emitAgentEvent, type Agent } from '@phoenix-ai/dsh-agent'
 import AgentLoop from '@phoenix-ai/dsh-agent-loop'
 import LlmRuntime, { CallId, createUserMessage, LlmAdapter } from '@phoenix-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@phoenix-ai/dsh-llm'
@@ -1181,4 +1181,30 @@ it('offers the native actuator immediately for a targeted Desktop Live capture',
     incomingUserText: 'Usa computer para capturar la ventana de PHOENIX en Desktop Live sin cambiar el foco.',
   })
   expect(result.tools.map(t => t.name)).toContain('computer')
+})
+
+it.each([
+  ['excelenmte entonces has una imagen con qwen imagen', 'image_generation', true],
+  ['entonces has un video de prueba con MiniMax', 'local_video_generation', true],
+  ['No has de generar una imagen', 'image_generation', false],
+  ['No hagas un video con MiniMax', 'local_video_generation', false],
+  ['¿Tienes Qwen Imagen?', 'image_generation', false],
+  ['¿Tienes MiniMax H3 para video?', 'local_video_generation', false],
+] as const)('gates native media by the current Spanish request: %s', async (request, name, admitted) => {
+  const { ctx, agent } = await mount()
+  Object.assign(agent, { options: { provider: 'phoenix-local' } })
+  const calls: string[] = []
+  ctx.tools.register({ ...tool(name), execute: async () => { calls.push(name); return 'fixture receipt' } })
+  try {
+    emitAgentEvent(ctx, agent, 'agent/inbox/claimed', { message: message(request, { kind: 'user' }), turn: 1 })
+    const result = await ctx.systemPrompt.assemble({
+      scope: agent, requestProvider: 'phoenix-local', incomingUserText: request,
+      localToolBudget: { maxTools: 100, maxSchemaChars: 100_000 },
+    })
+    expect(result.tools.some(item => item.name === name)).toBe(admitted)
+    await ctx.tools.execute({ signal, callId: CallId('local-media-intent'), name, agent, arguments: {} })
+    expect(calls).toEqual(admitted ? [name] : [])
+  } finally {
+    await ctx.fiber.dispose()
+  }
 })
