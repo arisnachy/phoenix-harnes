@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "d353d800715d670af0ad7b40718f473a72b81527",
-  "publishedAt": "2026-12-20T02:45:15Z",
+  "sourceCommit": "530ce4521346609c8f4f4388ff3a11445d6bf2a4",
+  "publishedAt": "2026-12-20T04:44:47Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,27 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "530ce4521346609c8f4f4388ff3a11445d6bf2a4",
+      "publishedAt": "2026-12-20T04:44:47Z",
+      "summary": "Merge pull request #2710 from arisnachy/fix/local-first-media-finix-20261220",
+      "prNumber": 2710,
+      "changes": [
+        "feat(video): storyboard hybrid H3 shots with Qwen anchors and resumable PyAV assembly",
+        "fix(video): require matching direction before rendering each shot",
+        "fix(finix): recover WebGL and surface task alerts on mobile and desktop",
+        "fix(finix): defer scheduled companion work while local inference is busy",
+        "fix(skydive): adapt Desktop Live refresh and recognize desktop requests",
+        "perf(skydive): reuse a session-scoped Windows actuator between verified input actions",
+        "feat(planning): handle transposed Spanish input without changing user constraints",
+        "feat(phone): transcribe paired Telegram voice notes locally with offline Whisper",
+        "feat(audio): transcribe authorized chat audio and video locally before inference",
+        "feat(missions): verify scoped Gmail alerts with a read-only search",
+        "Prefer Qwen Image and MiniMax in local chat without silent provider swaps",
+        "Fix media route context and backend types for Windows guard"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "d353d800715d670af0ad7b40718f473a72b81527",
       "publishedAt": "2026-12-20T02:45:15Z",
