@@ -53,7 +53,7 @@ function start(driver: string, owner: string) {
     if (!pending || !line.startsWith('ok:') && !line.startsWith('error:')) return close()
     const data = Buffer.from(line.slice(line.indexOf(':') + 1), 'base64').toString('utf8').trim()
     if (!line.startsWith('ok:') || !data) return close(new Error(data || 'Empty desktop receipt'))
-    idle = setTimeout(() => close(), 30_000)
+    idle = setTimeout(() => close(), 60_000)
     idle.unref()
     pending(undefined, data)
   })
@@ -97,6 +97,25 @@ export function warmDesktop(driver: string, owner: string, fields: Readonly<Reco
   if (current && current.owner !== owner) current.close()
   current ??= start(driver, owner)
   return current.run(fields, timeout, signal)
+}
+
+/**
+ * Execute a burst of approved desktop actions sequentially on the warm actuator
+ * without tearing down the session between steps.
+ */
+export async function warmDesktopBatch(
+  driver: string,
+  owner: string,
+  actions: ReadonlyArray<Readonly<Record<string, string>>>,
+  perActionTimeout: number,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const results: string[] = []
+  for (const fields of actions) {
+    signal?.throwIfAborted()
+    results.push(await warmDesktop(driver, owner, { PHX_NO_ACTIVATE: '1', ...fields }, perActionTimeout, signal))
+  }
+  return results
 }
 
 let feed: { path: string; target: string; until: number; stop: () => void } | undefined
