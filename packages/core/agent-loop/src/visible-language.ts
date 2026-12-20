@@ -11,7 +11,8 @@ export function visibleLanguage(preference: unknown, team: string | undefined, h
   if (direct === 'ingles' || direct === 'english') return 'en'
   const locale = typeof preference === 'string' ? preference.trim().toLowerCase().split(/[-_]/u,1)[0] : undefined
   if (locale === 'es' || locale === 'en' || locale === 'zh') return locale
-  if (/\b(?:crea\w*|haz\w*|quiero|necesito|revisa\w*|arregla\w*|muestrame|dime)\b/u.test(prose)
+  if (/^(?:sigue|continua|reanuda)[+!.]*$/u.test(prose)) return 'es'
+  if (/\b(?:crea\w*|haz\w*|quiero|necesito|revisa\w*|arregla\w*|renderiza\w*|reanuda\w*|continua\w*|muestrame|dime)\b/u.test(prose)
     && /\b(?:una?|el|la|los|las|con|para|que|del|espanol)\b/u.test(prose)) return 'es'
   if (team?.startsWith('Team conversational language: Spanish (es).')) return 'es'
   if (team?.startsWith('Team conversational language: English (en).')) return 'en'

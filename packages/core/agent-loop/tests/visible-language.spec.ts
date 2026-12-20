@@ -17,3 +17,9 @@ describe('Finix visible language across tool continuation', () => {
     expect(visibleLanguage(undefined,undefined,'example.ts')).toBeUndefined()
   })
 })
+
+it.each(['renderiza el intro', 'sigue+', 'reanuda el episodio 1'])(
+  'keeps Spanish for the short video follow-up %s despite old English team prose', (message) => {
+    expect(visibleLanguage(undefined, 'Team conversational language: English (en).', message)).toBe('es')
+  },
+)

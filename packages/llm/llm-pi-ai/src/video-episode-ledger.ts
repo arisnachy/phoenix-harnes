@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { copyFile, lstat, mkdir, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { isVideoMp4, parseVideoBrief, prepareEpisode } from './video-generation.js'
+import { setTimeout as delay } from 'node:timers/promises'
+import { isVideoMp4, parseNativeVideoAudio, parseVideoBrief, prepareEpisode, type NativeVideoAudio } from './video-generation.js'
 import { recallSeriesCharacter } from './series-character-refs.js'
 
 export interface EpisodeKey {
@@ -16,6 +17,7 @@ export interface EpisodeDraft {
   videoPrompt: string
   scenes: string[]
   dialogue?: string[]
+  nativeAudio?: NativeVideoAudio
   durationSeconds: number
 }
 
@@ -47,6 +49,28 @@ type StoredEpisode = EpisodeKey & {
 
 type Render = (plan: EpisodeRenderJob) => Promise<Buffer | { completed: number; total: number; master?: string }>
 const episodeLocks = new Set<string>()
+const transientRenderCodes = new Set(['EAGAIN', 'EBUSY', 'ETIMEDOUT'])
+
+async function renderEpisodeStep(render: Render, job: EpisodeRenderJob, signal: AbortSignal,
+  finish: boolean, completed: number, total: number): ReturnType<Render> {
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted()
+    try {
+      return await render(job)
+    } catch (error) {
+      signal.throwIfAborted()
+      if (!finish) throw error
+      const code = (error as NodeJS.ErrnoException | undefined)?.code
+      if (attempt === 0 && code !== undefined && transientRenderCodes.has(code)) {
+        await delay(250, undefined, { signal })
+        continue
+      }
+      const reason = error instanceof Error ? error.message : 'error desconocido'
+      throw Error('MiniMax no completó la toma ' + (completed + 1) + '/' + total
+        + ' o su montaje. Tomas guardadas: ' + completed + '. Causa: ' + reason, { cause: error })
+    }
+  }
+}
 const noFile = (error: unknown): boolean => (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
 const artifactName = /^minimax-h3-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.mp4$/u
 
@@ -64,6 +88,7 @@ function checkedCast(cast: unknown): string {
 
 function checkDraft(draft: EpisodeDraft): Omit<EpisodeDraft, 'cast'> {
   const { durationSeconds, scenes, dialogue, imagePrompt, videoPrompt, characters } = draft
+  const nativeAudio = parseNativeVideoAudio(draft.nativeAudio)
   if (!Number.isInteger(durationSeconds) || durationSeconds < 5 || durationSeconds > 3600) {
     throw Error('Duración de episodio inválida.')
   }
@@ -80,7 +105,8 @@ function checkDraft(draft: EpisodeDraft): Omit<EpisodeDraft, 'cast'> {
     throw Error('Indica uno o dos nombres o alias de personajes de la serie.')
   }
   return { ...parseVideoBrief({ imagePrompt, videoPrompt }), durationSeconds, scenes,
-    ...(dialogue === undefined ? {} : { dialogue }), ...(characters === undefined ? {} : { characters }) }
+    ...(dialogue === undefined ? {} : { dialogue }), ...(characters === undefined ? {} : { characters }),
+    ...(nativeAudio === undefined ? {} : { nativeAudio }) }
 }
 
 async function namedReferences(root: string, seriesId: string, selectors: string[] | undefined) {
@@ -215,10 +241,12 @@ export async function readStoredEpisodeStatus(cwd: string, key: EpisodeKey): Pro
  * @param input - Initial draft, identical re-submission, or undefined to resume.
  * @param signal - Cancellation signal for the current call.
  * @param render - Existing GPU-managed MiniMax render entry point.
+ * @param options - Continue on persisted progress without requiring another chat turn.
  * @returns Persisted progress, or the same workspace artifact on repeated completion.
  */
 export async function advanceStoredEpisode(
   cwd: string, key: EpisodeKey, input: EpisodeDraft | undefined, signal: AbortSignal, render: Render,
+  options: { finish?: boolean } = {},
 ): Promise<EpisodeStatus> {
   validateKey(key)
   signal.throwIfAborted()
@@ -261,19 +289,23 @@ export async function advanceStoredEpisode(
       ...(references === undefined ? {} : { characterReferences: references }),
       series: { id: key.seriesId, episode: key.episode, cast: value.cast },
     }
-    signal.throwIfAborted()
-    const result = await render(job)
-    signal.throwIfAborted()
-    const source = Buffer.isBuffer(result) ? result : result.master
-    if (source !== undefined) {
-      await publish(root, value, source, signal)
-      value = { ...value, published: true, completed: total }
-    } else {
-      if (Buffer.isBuffer(result) || result.total !== total || !Number.isSafeInteger(result.completed)
-        || result.completed < value.completed || result.completed >= total) throw Error('El motor devolvió progreso inválido.')
-      value = { ...value, completed: result.completed }
-    }
-    await writeEpisode(folder, value)
+    do {
+      const result = await renderEpisodeStep(render, job, signal, options.finish === true, value.completed, total)
+      signal.throwIfAborted()
+      const source = Buffer.isBuffer(result) ? result : result.master
+      if (source !== undefined) {
+        await publish(root, value, source, signal)
+        value = { ...value, published: true, completed: total }
+      } else {
+        if (Buffer.isBuffer(result) || result.total !== total || !Number.isSafeInteger(result.completed)
+          || result.completed < value.completed || result.completed >= total
+          || (options.finish && result.completed === value.completed)) {
+          throw Error('MiniMax no avanzó en la toma ' + (value.completed + 1) + '/' + total + ': progreso inválido.')
+        }
+        value = { ...value, completed: result.completed }
+      }
+      await writeEpisode(folder, value)
+    } while (options.finish && !value.published)
     return await view(root, value)
   } finally {
     episodeLocks.delete(lock)

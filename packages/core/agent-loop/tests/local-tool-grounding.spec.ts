@@ -127,3 +127,22 @@ describe('local model tool grounding', () => {
     expect(bodyCalls).toEqual(['local-discovered', 'cloud-call', 'host-direct'])
   })
 })
+
+it('reports undispatched calls in the language of the actual local video request', async () => {
+  const localAdapter = new MockAdapter([
+    toolCallResponse('not-offered', OFF_MENU_TOOL, {}),
+    textResponse('El video sigue pendiente.'),
+  ])
+  const ctx = await harness(localAdapter, new MockAdapter([]))
+  try {
+    const agent = ctx.agentLoop.create(SessionId('local-spanish-recovery'), { provider: 'phoenix-local', model: 'phoenix-local' })
+    send(agent, 'Renderiza el intro')
+    await waitForIdle(ctx, agent)
+    const result = agent.session.events.find(event => event.type === 'tool/result')
+    expect(result?.data.error?.code).toBe('TOOL_NOT_OFFERED')
+    expect(JSON.stringify(result?.data.message.content)).toContain('PHOENIX no ejecutó')
+    expect(JSON.stringify(localAdapter.requests[1])).toContain('Idioma visible de este turno')
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
