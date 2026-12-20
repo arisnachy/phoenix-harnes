@@ -112,8 +112,13 @@ export async function followWindow(driver: string, path: string, target?: string
     feed.until = Date.now() + 90_000
     return
   }
-  feed?.stop()
+  const previous = feed
+  previous?.stop()
   feed = undefined
+  if (previous) {
+    await unlink(previous.path + '.live').catch(() => undefined)
+    if (feed) return
+  }
   if (!target || !/^hwnd:0x[1-9a-f][0-9a-f]{0,15}$/iu.test(target)) return
   const lease = path + '.watch'
   const temp = path + '.' + randomUUID()
@@ -137,7 +142,8 @@ export async function followWindow(driver: string, path: string, target?: string
       }
       connected = true
       const data = await worker.run({ PHX_ACTION: 'screenshot', PHX_TARGET: target, PHX_PREVIEW: '1' }, 3500)
-      if (feed !== owner || Date.now() - (await stat(lease)).mtimeMs > 700) break
+      if (feed !== owner) break
+      if (Date.now() - (await stat(lease)).mtimeMs > 700) continue
       await writeFile(temp, Buffer.from(data, 'base64'), { flag: 'wx', mode: 0o600 })
       if (feed !== owner) break
       await rename(temp, path + '.live')
