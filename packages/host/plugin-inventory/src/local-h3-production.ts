@@ -79,6 +79,8 @@ export async function produce(media: { root: string; python: string }, plan: Pla
     for (const [i, clip] of clips.entries()) {
       if (await exists(clip.path)) continue
       if (rendered) return { completed: i, total }
+      const prompt = prompts[i]
+      if (!prompt) throw Error('Falta el guion de la toma.')
       const last = clips[i - 1]
       const anchor = join(dir, 'cast.png')
       if (!await exists(anchor)) await commit(anchor, await draw())
@@ -88,7 +90,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
         await run(extract, last.path, String(last.keepFrames), frame)
         previous = await readFile(frame)
       }
-      await commit(clip.path, await render(await readFile(anchor), prompts[i], clip.keepFrames / 24, previous))
+      await commit(clip.path, await render(await readFile(anchor), prompt, clip.keepFrames / 24, previous))
       rendered = true
     }
     if (!await exists(master)) {
