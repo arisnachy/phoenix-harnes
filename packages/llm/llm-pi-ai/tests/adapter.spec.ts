@@ -125,6 +125,10 @@ describe('PiAiAdapter provider routing', () => {
       }),
       resolveApiKey: () => Promise.resolve(undefined),
       resolveLocalModel: () => Promise.resolve(selection),
+      resolveMediaRoute: () => ({
+        image: 'Qwen-Image-2.1-Turbo Q5_K_S', imageReady: true,
+        video: 'MiniMax H3 híbrido FL2VA/Ref2VA INT8', videoReady: true,
+      }),
       auth: memoryAuth(),
     })
     ctx.llm.registerAdapter(['phoenix-local'], adapter)
@@ -158,9 +162,12 @@ describe('PiAiAdapter provider routing', () => {
     const fitting = markAgentLoopRequest({
       ...loopRequest,
       system: 'Phoenix tools and instructions. Use authorized lookup when needed.',
+      messages: [latest, createUserMessage({
+        content: [{ type: 'text', text: 'que genrador de video e imagne usas?' }], source: { kind: 'user' },
+      })],
     })
     const fittingChunks = []
-    for await (const chunk of ctx.llm.stream(fitting)) fittingChunks.push(chunk)
+    for await (const chunk of prepared.stream(fitting)) fittingChunks.push(chunk)
     expect(fittingChunks).toContainEqual(expect.objectContaining({
       type: 'block-end', block: { type: 'text', text: 'hello' },
     }))
@@ -170,6 +177,8 @@ describe('PiAiAdapter provider routing', () => {
     const request = server.requests[0] as { max_tokens?: unknown; messages?: unknown }
     expect(request.max_tokens).toBe(768)
     expect(JSON.stringify(request.messages)).toContain('hola local')
+    expect(JSON.stringify(request.messages)).toContain('MiniMax H3 híbrido')
+    expect(JSON.stringify(request.messages)).toContain('Qwen-Image-2.1-Turbo')
     expect(JSON.stringify(request.messages)).toContain('Phoenix tools and instructions')
     expect(request).toHaveProperty('tools', [expect.objectContaining({
       type: 'function', function: expect.objectContaining({ name: 'lookup' }) as unknown,
