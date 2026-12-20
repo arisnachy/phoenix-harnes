@@ -10,13 +10,14 @@
  * @module dsh-llm-pi-ai/image-generation
  */
 
+import { parseVideoBrief, prepareEpisode, saveWorkspaceVideo } from './video-generation.ts'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@phoenix-ai/cordis'
-import type { AttachmentStore, ImageAttachmentRef, ImageMediaType, StoredImageAttachment } from '@phoenix-ai/dsh-attachment'
+import type { AttachmentStore, FileAttachmentRef, ImageAttachmentRef, ImageMediaType, StoredImageAttachment } from '@phoenix-ai/dsh-attachment'
 import { credentialRef } from '@phoenix-ai/dsh-credentials'
 import type { ContentBlock } from '@phoenix-ai/dsh-llm'
 
@@ -122,7 +123,7 @@ interface ImageGenerationArgs {
   readonly size?: ImageSize
   readonly quality?: ImageQuality
   readonly background?: ImageBackground
-  readonly backend?: ImageGenerationBackend
+  readonly backend?: ImageGenerationBackend | 'qwen-image' | 'flux'
 }
 
 interface ImageGenerationValue {
@@ -1276,7 +1277,7 @@ function imageGenerationArgs(args: unknown): ImageGenerationArgs {
     ...(typeof value.size === 'string' ? { size: value.size as ImageSize } : {}),
     ...(typeof value.quality === 'string' ? { quality: value.quality as ImageQuality } : {}),
     ...(typeof value.background === 'string' ? { background: value.background as ImageBackground } : {}),
-    ...(typeof value.backend === 'string' ? { backend: value.backend as ImageGenerationBackend } : {}),
+    ...(typeof value.backend === 'string' ? { backend: value.backend as ImageGenerationBackend | 'qwen-image' | 'flux' } : {}),
   }
 }
 
@@ -1670,11 +1671,64 @@ export function installCodexAvatarTransform(ctx: Context): void {
  * dependencies merely to contribute one optional tool.
  * @param ctx - Context whose image-related services were already injected.
  */
+
+function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeContext): void {
+  const host = (): {
+    generateLocalH3?(brief: ReturnType<typeof parseVideoBrief>, signal: AbortSignal): Promise<Buffer>
+  } | undefined => (ctx.get as (name: string) => unknown)('pluginInventory') as ReturnType<typeof host>
+  if (process.platform !== 'win32') return
+  services.tools.register({
+    name: 'local_video_generation',
+    description: 'Genera un MP4 LOCAL con MiniMax H3, solo cuando el usuario pide crear un video. Escribe un guion breve con diálogo textual en el idioma solicitado, y describe el primer fotograma para que Qwen-Image lo genere. El perfil actual crea un clip 480p de unos cinco segundos; la prueba inicial tardó unos diez minutos. No uses la herramienta de imagen por separado para el fotograma.',
+    parameters: {
+      type: 'object', additionalProperties: false, required: ['imagePrompt', 'videoPrompt'],
+      properties: {
+        seriesId: { type: 'string', description: 'Slug estable de la serie, reutilizado en todos sus episodios.' },
+        episode: { type: 'integer', minimum: 1, description: 'Número de episodio cuando se usa seriesId.' },
+        cast: { type: 'string', maxLength: 800, description: 'Solo al crear la serie. Nombres, rasgos, vestuario, voces y acentos.' },
+        imagePrompt: { type: 'string', description: 'Plano inicial coherente: personajes, encuadre y ambiente, sin instrucciones de movimiento.' },
+        videoPrompt: { type: 'string', description: 'Acción, cámara, sonidos y diálogo exacto. Si corresponde, especifica voz en español.' },
+      },
+    },
+    output: {
+      schema: { type: 'object', required: ['path', 'model', 'attachment'], properties: { path: { type: 'string' }, model: { type: 'string' }, attachment: { type: 'object' } } },
+      render(_args, value) {
+        const video = value as { path: string; attachment: FileAttachmentRef }
+        return [{ type: 'text', text: 'Video local generado: ' + video.path }, { type: 'file', attachment: video.attachment }]
+      },
+    },
+    timeoutMs: 30 * 60_000,
+    async execute(raw, exec) {
+      const cwd = exec.agent?.session?.header.cwd
+      const gateway = host()
+      if (exec.agent?.options.provider !== 'phoenix-local' || !cwd || !gateway?.generateLocalH3) {
+        throw new Error('Usa un chat de PHOENIX Local con espacio de trabajo y Strata activo.')
+      }
+      exec.signal.throwIfAborted()
+      const episode = await prepareEpisode(cwd, raw)
+      const brief = episode.brief
+      const data = await gateway.generateLocalH3(brief, exec.signal)
+      exec.signal.throwIfAborted()
+      const path = await saveWorkspaceVideo(cwd, data)
+      await episode.record?.(path)
+      const attachment = await services.attachments.saveFile({ data, mediaType: 'video/mp4', name: basename(path) })
+      return { path, attachment, model: 'MiniMax H3 FL2VA INT8 + Qwen-Image' }
+    },
+  })
+}
+
 export function installCodexImageGeneration(ctx: Context): void {
   const services = servicesOf(ctx)
+  installLocalH3VideoGeneration(ctx, services)
+  const inventory = typeof ctx.get === 'function'
+    ? (ctx.get as (key: string) => unknown)('pluginInventory') as { qwenImagePreferred?: () => boolean } | undefined
+    : undefined
+  const qwenOnly = inventory?.qwenImagePreferred?.() === true
   services.tools.register({
     name: 'image_generation',
-    description: imageGenerationToolDescription,
+    description: qwenOnly
+      ? 'Generate images with local Qwen-Image. Pass the full visual brief and use the attached image for reference edits.'
+      : imageGenerationToolDescription,
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -1708,8 +1762,8 @@ export function installCodexImageGeneration(ctx: Context): void {
         },
         backend: {
           type: 'string',
-          enum: ['auto', 'codex', 'local', 'free'],
-          description: 'Image backend. Prefer auto: Codex/ChatGPT first regardless of the text model, then a configured local endpoint or native FastSD CPU (text-to-image only), then Cloudflare Workers AI free allocation and Hugging Face free credits. Explicit values disable fallback.',
+          enum: qwenOnly ? ['qwen-image', 'auto', 'local'] : ['auto', 'codex', 'local', 'free', 'qwen-image', 'flux'],
+          description: qwenOnly ? 'Local Qwen-Image only.' : 'Image backend. Use qwen-image for explicit Qwen-Image, flux for explicit FLUX GPU. In a local chat, auto honors the configured image engine (Qwen-Image for text-to-image and ordinary photo edits where configured). Otherwise auto uses Codex/ChatGPT first regardless of the text model, then a configured local endpoint or native FastSD CPU (text-to-image only), then Cloudflare Workers AI free allocation and Hugging Face free credits. Explicit values disable fallback.',
         },
       },
     },
@@ -1762,7 +1816,8 @@ export function installCodexImageGeneration(ctx: Context): void {
       const rawProfileReference = events === undefined ? undefined : latestProfileReference(events)
       const requestText = events === undefined ? '' : latestUserText(events)
       const wantsProfile = requestsProfileLikeness(requestText)
-      const profileReference = wantsProfile ? rawProfileReference : undefined
+      const currentPhoto = events === undefined ? undefined : latestClinicalSourceReference(events)
+      const profileReference = wantsProfile ? currentPhoto ?? rawProfileReference : undefined
       if (wantsProfile && profileReference === undefined) {
         throw new Error('Para hacer una imagen tuya, activa la referencia de foto en Perfil y vuelve a pedirla.')
       }
@@ -1774,11 +1829,60 @@ export function installCodexImageGeneration(ctx: Context): void {
         throw new Error('image_generation: adjunta el estudio medico original en este turno para conservar su anatomia; no se fabricara una replica desde texto.')
       }
       const reference = profileReference ?? clinicalReference
+      // oxlint-disable-next-line @stylistic/max-len -- Keep the locale-aware intent expression readable as one pattern.
+      const usesCurrentPhoto = /\b(?:esta\s+(?:foto|imagen)|foto\s+adjunta|imagen\s+adjunta|esta\s+referencia|attached\s+(?:image|photo)|this\s+(?:image|photo)|edita|retoca|caricatura)\b/iu.test(requestText)
+      const qwenReference = reference ?? (usesCurrentPhoto ? currentPhoto : undefined)
       const referenceKind: 'profile' | 'clinical' = clinicalReference === undefined ? 'profile' : 'clinical'
+      const gateway = typeof ctx.get === 'function' ? (ctx.get as (name: string) => unknown)('pluginInventory') as {
+        generateQwenTrialImage?: (
+          input: { prompt: string; seed: number; width: number; height: number; reference?: Blob },
+          signal: AbortSignal,
+        ) => Promise<Buffer>
+        qwenImagePreferred?: () => boolean
+      } : undefined
+      const explicitFlux = args.backend === 'flux' || /\b(?:con|usando|using|with)\s+flux\b/iu.test(requestText)
+      const explicitQwen = args.backend === 'qwen-image' || /\b(?:con|usa|usando|using|use|with)\s+qwen[\s-]+image\b/iu.test(requestText)
+      // Owner preference also governs old stored backend hints and non-local chat models.
+      // Reject unsupported operations inside this branch before any cloud or FLUX fallback.
+      if (explicitQwen || gateway?.qwenImagePreferred?.() === true) {
+        if (clinicalReference !== undefined) throw new Error('Qwen-Image no está validado para editar estudios clínicos.')
+        // oxlint-disable-next-line @stylistic/max-len -- Keep the locale-aware intent expression readable as one pattern.
+        const expectsSource = /\b(?:esta\s+(?:foto|imagen)|foto\s+adjunta|imagen\s+adjunta|foto\s+anterior|imagen\s+anterior|attached\s+(?:image|photo)|this\s+(?:image|photo))\b/iu.test(requestText)
+        if (expectsSource && qwenReference === undefined) {
+          throw new Error('Adjunta la foto en este turno para que Qwen-Image pueda usarla.')
+        }
+        if (args.background === 'transparent') throw new Error('Qwen-Image no ofrece transparencia en este perfil.')
+        if (!gateway?.generateQwenTrialImage) throw new Error('Qwen-Image no está disponible en este equipo.')
+        const qualityBrief = prompt
+          + '\n\nKeep the requested style. Use clean contours, crisp edges, and clear details on the main subjects; no halos or artificial grain.'
+        const sourcePhoto = qwenReference === undefined
+          ? undefined : await servicesOf(ctx).attachments.readImage(qwenReference, exec.signal)
+        const dims = args.size === '1536x1024' ? { width: 1536, height: 1024 }
+          : args.size === '1024x1536' ? { width: 1024, height: 1536 } : { width: 1024, height: 1024 }
+        const data = await gateway.generateQwenTrialImage({
+          ...dims, prompt: qualityBrief, seed: Math.floor(Math.random() * 0xFFFF_FFFF),
+          ...(sourcePhoto === undefined ? {} : {
+            reference: new Blob([Buffer.from(sourcePhoto.data)], { type: sourcePhoto.ref.mediaType }),
+          }),
+        }, exec.signal)
+        exec.signal.throwIfAborted()
+        if (data.length > MAX_FREE_IMAGE_BYTES || imageMediaTypeFromBytes(data) !== 'image/png') {
+          throw new Error('Qwen-Image did not return a valid PNG.')
+        }
+        const { path, attachment } = await persistProviderRaster(ctx, data, 'image/png', 'qwen-image-gpu')
+        return await materializeGeneratedImageInWorkspace(
+          servicesOf(ctx).attachments, { provider: 'local', model: 'Qwen-Image-2.1-Turbo Q5_K_S', path, attachment },
+          exec.agent?.session?.header.cwd, exec.signal,
+        )
+      }
       const flux = hostFluxImage(ctx)
-      const requestedBackend = args.backend === undefined || args.backend === 'auto'
-        ? (flux !== undefined && exec.agent?.options.provider === 'phoenix-local' ? 'local' : 'auto')
-        : args.backend
+      if (explicitFlux && (flux === undefined || referenceKind === 'clinical')) {
+        throw new Error('FLUX GPU no está disponible para esta solicitud.')
+      }
+      const requestedBackend = explicitFlux ? 'local'
+        : args.backend === undefined || args.backend === 'auto'
+          ? (flux !== undefined && exec.agent?.options.provider === 'phoenix-local' ? 'local' : 'auto')
+          : args.backend
       // Validate private reference and routing before invoking any paid or remote
       // provider. The same verified normalized bytes are used for all attempts.
       const backends = clinicalReference !== undefined

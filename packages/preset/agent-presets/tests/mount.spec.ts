@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Context } from '@phoenix-ai/cordis'
 import Loader from '@phoenix-ai/cordis-plugin-loader'
 import Include from '@phoenix-ai/cordis-plugin-include'
-import LlmRuntime from '@phoenix-ai/dsh-llm'
+import LlmRuntime, { CallId } from '@phoenix-ai/dsh-llm'
 import SessionStore, { SessionId } from '@phoenix-ai/dsh-session'
 import SystemPrompt from '@phoenix-ai/dsh-system-prompt'
 import ToolRuntime from '@phoenix-ai/dsh-tools'
@@ -109,6 +109,41 @@ describe('composing an agent from a preset', () => {
     expect(toolNames(ctx, alpha)).toEqual(['alpha'])
     expect(toolNames(ctx, beta)).toEqual(['beta'])
     expect(toolNames(ctx)).toEqual([])
+  })
+
+  it('limits inherited host tools only for a configured preset, including future registrations', async () => {
+    const app = await harness({
+      default: 'standard', roots: ROOTS, includeUserRoot: false,
+      globalToolAllowlists: { minimal: ['shared_connector', 'later_connector'] },
+    })
+    try {
+      const unexpected = vi.fn(async () => 'host tool ran')
+      const register = (name: string): void => {
+        app.tools.register({
+          name, description: name, parameters: { type: 'object' },
+          output: { schema: { type: 'string' }, render: () => [{ type: 'text', text: 'host tool ran' }] },
+          execute: unexpected,
+        })
+      }
+      register('shared_connector')
+      register('unexpected_host_tool')
+      const minimal = await agentOn(app, 'sess-host-mask-minimal', 'minimal')
+      const standard = await agentOn(app, 'sess-host-mask-standard', 'standard')
+      register('later_connector')
+      register('later_unexpected')
+      expect(toolNames(app, minimal)).toEqual(['beta', 'later_connector', 'shared_connector'])
+      expect(toolNames(app, standard)).toEqual(['alpha', 'later_connector', 'later_unexpected', 'shared_connector', 'unexpected_host_tool'])
+      const invoke = (agent: Agent) => app.tools.execute({
+        signal: new AbortController().signal, callId: CallId('host-mask'), name: 'unexpected_host_tool', arguments: {}, agent,
+      })
+      const rejected = await invoke(minimal)
+      expect(rejected.content).toEqual([{ type: 'text', text: 'Error: unknown tool "unexpected_host_tool"' }])
+      expect(unexpected).not.toHaveBeenCalled()
+      expect((await invoke(standard)).content).toEqual([{ type: 'text', text: 'host tool ran' }])
+      expect(unexpected).toHaveBeenCalledTimes(1)
+    } finally {
+      await app.fiber.dispose()
+    }
   })
 
   it('scopes prompt sections and assembled schemas to the same session', async () => {

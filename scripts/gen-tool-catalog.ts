@@ -19,7 +19,7 @@ import SqliteSessionQueryEngine from '@phoenix-ai/dsh-session-query-sqlite'
 import GoalService from '@phoenix-ai/dsh-goal'
 import SystemPrompt from '@phoenix-ai/dsh-system-prompt'
 import ToolRuntime, { type Config as ToolsConfig } from '@phoenix-ai/dsh-tools'
-import LocalBashExecutor from '@phoenix-ai/dsh-bash-local'
+import ShellExecutor from '@phoenix-ai/dsh-shell'
 import * as BashEnvPlugin from '@phoenix-ai/dsh-shell-env'
 import { PwshLocalExecutor } from '@phoenix-ai/dsh-pwsh-local'
 import LocalSubprocessRuntime from '@phoenix-ai/dsh-subprocess-local'
@@ -104,6 +104,21 @@ class CatalogAttachmentStore extends AttachmentStore {
 
   override readImage(_ref: ImageAttachmentRef): Promise<StoredImageAttachment> {
     return Promise.reject(new Error('gen-tool-catalog: attachment reads are unreachable during schema harvest'))
+  }
+}
+
+/** Catalog registration needs the shell schema contract, never a command executor. */
+class CatalogSchemaShell extends ShellExecutor {
+  override resolve(): never {
+    throw new Error('gen-tool-catalog: shell resolution is unreachable during schema harvest')
+  }
+
+  override run(): Promise<never> {
+    return Promise.reject(new Error('gen-tool-catalog: shell execution is unreachable during schema harvest'))
+  }
+
+  override start(): never {
+    throw new Error('gen-tool-catalog: background shell execution is unreachable during schema harvest')
   }
 }
 
@@ -249,7 +264,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
     async mount(ctx) {
       await ctx.plugin(LocalSubprocessRuntime)
       await ctx.plugin(BashEnvPlugin)
-      await ctx.plugin(LocalBashExecutor)
+      await ctx.plugin(CatalogSchemaShell)
       await ctx.plugin(ToolBash)
     },
     note:

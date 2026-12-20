@@ -1,0 +1,36 @@
+import { readFileSync, statSync } from 'node:fs'
+import { join, win32 } from 'node:path'
+import { resolvePhoenixHome } from './local-model/node-runtime.js'
+
+type Ref2vaMedia = { root: string; runtime: string; python: string }
+interface Ref2vaWorker {
+  verifyRef2va(root: string, signal: AbortSignal): Promise<Ref2vaMedia>
+  renderRef2va(media: Ref2vaMedia, reference: Buffer, prompt: string, signal: AbortSignal): Promise<Buffer>
+}
+
+/**
+ * Read the explicit owner setting for a pre-existing Windows Ref2VA runtime.
+ * @returns Existing root when the entry points and hybrid weights are present.
+ */
+export function configuredRef2vaRoot(): string | undefined {
+  if (process.platform !== 'win32') return undefined
+  try {
+    const marker = join(resolvePhoenixHome(), 'video-ref2va-root.txt')
+    const root = readFileSync(marker, 'utf8').replace(/^\uFEFF/u, '').trim()
+    if (!win32.isAbsolute(root) || !/^[a-z]:[\\/]/iu.test(root)) return undefined
+    const runtime = join(root, 'runtime', 'ComfyUI_windows_portable')
+    const checkpoint = join(root, 'models', 'diffusion_models', 'minimax_h3_hybrid_fl2va_ref2va_b30-49-int8.safetensors')
+    return statSync(join(runtime, 'python_embeded', 'python.exe')).isFile()
+      && statSync(join(runtime, 'ComfyUI', 'main.py')).isFile()
+      && statSync(checkpoint).isFile()
+      ? root : undefined
+  } catch { return undefined }
+}
+
+/** Import the packaged worker without starting ComfyUI.
+ * @returns Render and asset verification functions.
+ */
+export async function loadRef2vaWorker(): Promise<Ref2vaWorker> {
+  const url = new URL('../../../../scripts/phoenix-ref2va-worker.mjs', import.meta.url)
+  return await import(url.href) as Ref2vaWorker
+}

@@ -690,3 +690,51 @@
 @media (prefers-reduced-motion: reduce) {
   .card, .voice, .primary { transition: none; }
 }
+
+/* Keep voice status and recovery controls out of the composer toolbar flow. */
+.voiceMenu {
+  position: relative;
+  flex: 0 0 auto;
+}
+.voiceMenu > summary {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  list-style: none;
+}
+.voiceMenu > summary::-webkit-details-marker { display: none; }
+.voiceMenu > summary:hover,
+.voiceMenu[open] > summary { background: var(--dsw-alias-interactive-bg-hover); }
+.voiceMenuBody {
+  position: absolute;
+  z-index: 21;
+  right: 0;
+  bottom: calc(100% + 8px);
+  display: grid;
+  gap: 8px;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 44px));
+  padding: 10px 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: var(--dsw-alias-surface-primary);
+  color: var(--dsw-alias-label-secondary);
+  box-shadow: 0 6px 20px rgba(0,0,0,.12);
+  font-size: 12px;
+}
+.voiceMenuBody .voiceDetailsBody {
+  position: static;
+  width: auto;
+  padding: 6px 0 0;
+  border: 0;
+  box-shadow: none;
+}
+.voiceMenuBody .voiceFallback,
+.voiceMenuBody .voiceAlternativeActive {
+  max-width: none;
+  white-space: normal;
+}

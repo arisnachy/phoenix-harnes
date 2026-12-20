@@ -6,6 +6,12 @@ import { delimiter, dirname, join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 const updater = resolve('scripts/phoenix-managed-update.mjs')
+const mediaWorkers = [
+  'phoenix-qwen-image-trial.mjs',
+  'phoenix-ref2va-worker.mjs',
+  'phoenix-ref2va-workflow.mjs',
+  'phoenix-ref2va-verified-assets.mjs',
+]
 const gitEnv = {
   ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_'))),
   GIT_CONFIG_NOSYSTEM: '1',
@@ -40,6 +46,11 @@ function makeFixture(sandbox: string) {
   write(join(source, '.gitignore'), '/apps/cli/lib/\n/.phoenix-managed-install\n')
   write(join(source, 'package.json'), JSON.stringify({ packageManager: 'pnpm@11.7.0' }))
   write(join(source, 'version.txt'), 'previous')
+  // Use the real shipped modules, not stub exports. The renderers are imported,
+  // not executed: the fixture is offline and does not allocate a GPU.
+  for (const file of mediaWorkers) {
+    write(join(source, 'scripts', file), readFileSync(resolve('scripts', file), 'utf8'))
+  }
   git(source, 'add', '.')
   git(source, 'commit', '-m', 'Previous fixture')
   const previous = git(source, 'rev-parse', 'HEAD')
@@ -62,6 +73,27 @@ function makeFixture(sandbox: string) {
   const original = '{"id":"test-session","message":"preserve this session"}\n'
   write(session, original)
   write(settings, '{"theme":"test"}\n')
+  const qwenRoot = join(sandbox, 'Existing Qwen')
+  const videoRoot = join(sandbox, 'Existing Ref2VA')
+  const qwenMarker = join(profile, 'qwen-image-trial-root.txt')
+  const videoMarker = join(profile, 'video-ref2va-root.txt')
+  const qwenMarkerModel = join(qwenRoot, 'verified-models', 'fixture.gguf')
+  const videoMarkerModel = join(videoRoot, 'models', 'fixture.safetensors')
+  write(qwenMarker, qwenRoot + '\n')
+  write(videoMarker, videoRoot + '\n')
+  write(qwenMarkerModel, 'existing-qwen-fixture')
+  write(videoMarkerModel, 'existing-ref2va-fixture')
+  const probe = join(toolchain, 'media-probe.mjs')
+  write(probe, `
+    import { join } from 'node:path';
+    import { pathToFileURL } from 'node:url';
+    const load = file => import(pathToFileURL(join(process.cwd(), 'scripts', file)).href);
+    const qwen = await load('phoenix-qwen-image-trial.mjs');
+    const video = await load('phoenix-ref2va-worker.mjs');
+    if (typeof qwen.runQwenTrial !== 'function' || typeof video.renderRef2va !== 'function') {
+      throw new Error('Missing local media worker exports');
+    }
+  `)
   write(join(toolchain, 'build.mjs'), `
     import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
     const version = readFileSync('version.txt', 'utf8');
@@ -95,11 +127,14 @@ function makeFixture(sandbox: string) {
     ].join('\n') + '\n', true)
     write(join(toolchain, 'npm'), '#!/bin/sh\nexit 98\n', true)
   }
-  return { installed, profile, toolchain, previous, candidate, session, settings, original }
+  return {
+    installed, profile, toolchain, previous, candidate, session, settings, original,
+    qwenRoot, videoRoot, qwenMarker, videoMarker, qwenMarkerModel, videoMarkerModel, probe,
+  }
 }
 
 describe('managed updater with a local Git fixture', () => {
-  it.each([false, true])('preserves the external profile (live build failure: %s)', (failLive) => {
+  it.each([false, true])('preserves external model files and the profile (live build failure: %s)', (failLive) => {
     const sandbox = mkdtempSync(join(tmpdir(), 'phoenix-managed-fixture-'))
     try {
       const f = makeFixture(sandbox)
@@ -127,6 +162,12 @@ describe('managed updater with a local Git fixture', () => {
       expect(git(f.installed, 'rev-parse', 'refs/phoenix/recovery/last-good')).toBe(retained)
       expect(readFileSync(f.session, 'utf8')).toBe(f.original)
       expect(readFileSync(f.settings, 'utf8')).toBe('{"theme":"test"}\n')
+      expect(readFileSync(f.qwenMarker, 'utf8')).toBe(f.qwenRoot + '\n')
+      expect(readFileSync(f.videoMarker, 'utf8')).toBe(f.videoRoot + '\n')
+      expect(readFileSync(f.qwenMarkerModel, 'utf8')).toBe('existing-qwen-fixture')
+      expect(readFileSync(f.videoMarkerModel, 'utf8')).toBe('existing-ref2va-fixture')
+      const probe = spawnSync(process.execPath, [f.probe], { cwd: f.installed, encoding: 'utf8', windowsHide: true })
+      expect(probe.status, probe.stderr || probe.error?.message).toBe(0)
       const version = spawnSync(process.execPath, ['apps/cli/lib/bin.js'], { cwd: f.installed, encoding: 'utf8' })
       expect(version.status).toBe(0)
       expect(version.stdout.trim()).toBe(failLive ? 'previous' : 'candidate')

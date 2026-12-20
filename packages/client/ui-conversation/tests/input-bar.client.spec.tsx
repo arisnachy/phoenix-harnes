@@ -1988,6 +1988,10 @@ describe('command launcher chrome and control seats', () => {
       await act(async () => { await Promise.resolve() })
       expect(recognition).not.toHaveBeenCalled()
       expect(voiceAdapter.getVoiceAssistantSnapshot().active).toBe(false)
+      const voiceMenu = view.container.querySelector('summary[aria-label="Opciones de voz"]')?.closest('details')
+      expect(voiceMenu?.open).toBe(false)
+      expect(voiceMenu?.querySelector('[data-phoenix-voice-alternative]')).not.toBeNull()
+      voiceMenu!.open = true
       const alternate = view.getByRole('button', { name: 'Usar voz alternativa de Phoenix' })
       fireEvent.click(alternate)
       await act(async () => { await Promise.resolve() })

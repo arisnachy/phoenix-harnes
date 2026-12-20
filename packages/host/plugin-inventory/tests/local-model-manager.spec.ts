@@ -1,3 +1,4 @@
+import * as rustingStrata from '../src/local-model/rustingstrata-runtime.js'
 import { describe, expect, it, vi } from 'vitest'
 import { createLocalModelPaths } from '../src/local-model/paths.js'
 import { getLocalModel } from '../src/local-model/catalog.js'
@@ -77,6 +78,88 @@ function harness(initial?: Partial<LocalModelPersistentState>) {
 }
 
 describe('LocalModelRuntimeManager', () => {
+  it('keeps a detached shared RustingStrata model hidden after rediscovery and restart', async () => {
+    const model = {
+      id: 'rustingstrata:gguf-shared', backend: 'rustingstrata', rustingStrataId: 'gguf-shared',
+      rustingStrataModelName: 'shared-model', displayName: 'Shared GGUF', contextWindow: 200000,
+      maxTokens: 199999, sizeBytes: 1, estimatedRamBytes: 1, recommended: false,
+    } as const
+    const discovery = vi.spyOn(rustingStrata, 'listRustingStrataModels').mockResolvedValue([model])
+    try {
+      const { dependencies, readState } = harness()
+      dependencies.enableRustingStrata = true
+      const manager = await createLocalModelRuntimeManager(dependencies)
+      await manager.refreshCatalog()
+      expect(manager.snapshot().rustingStrataInstalledModelIds).toContain(model.id)
+      const detached = await manager.uninstall(model.id)
+      expect(detached.rustingStrataInstalledModelIds).not.toContain(model.id)
+      expect(detached.selectedModelId).toBe('gemma-4-e2b-it-q4-0')
+      expect(dependencies.remove).not.toHaveBeenCalled()
+      expect(readState().rustingStrataExcludedIds).toEqual([model.id])
+      const restarted = await createLocalModelRuntimeManager(dependencies)
+      await restarted.refreshCatalog()
+      expect(restarted.snapshot().rustingStrataInstalledModelIds).not.toContain(model.id)
+      expect(getLocalModel(model.id)).toBeUndefined()
+    } finally {
+      discovery.mockRestore()
+    }
+  })
+
+
+  it('restores the previous selection when the experimental RustingStrata startup fails', async () => {
+    const previous = 'gemma-4-e2b-it-q4-0'
+    const model = {
+      id: 'rustingstrata:test', backend: 'rustingstrata', rustingStrataId: 'test', rustingStrataModelName: 'test-model',
+      displayName: 'RustingStrata test', contextWindow: 200000, maxTokens: 199999,
+      sizeBytes: 1, estimatedRamBytes: 1, recommended: false,
+    } as const
+    const inventory = vi.spyOn(rustingStrata, 'listRustingStrataModels').mockResolvedValue([model])
+    const launch = vi.spyOn(rustingStrata, 'startInstalledRustingStrata').mockRejectedValue(new Error('No GPU budget'))
+    try {
+      const { dependencies, readState } = harness({ selectedModelId: previous, installedModelIds: [previous] })
+      dependencies.enableRustingStrata = true
+      const manager = await createLocalModelRuntimeManager(dependencies)
+      await expect(manager.setDefaultModel(model.id, true)).rejects.toMatchObject({ code: 'rustingstrata-start-failed' })
+      expect(readState().selectedModelId).toBe(previous)
+      expect(manager.snapshot()).toMatchObject({ selectedModelId: previous, phase: 'ready' })
+      expect(manager.rustingStrataAuthorization?.('http://127.0.0.1:17842/v1', model.id)).toBeUndefined()
+    } finally {
+      inventory.mockRestore()
+      launch.mockRestore()
+    }
+  })
+
+  it('discovers and restores RustingStrata on cold start when selected in state.json', async () => {
+    const model = {
+      id: 'rustingstrata:qwen4-35b-a3b-iq3-xxs',
+      backend: 'rustingstrata',
+      rustingStrataId: 'qwen4-35b-a3b-iq3-xxs',
+      rustingStrataModelName: 'phoenix-rustingstrata-qwen4-35b-a3b-iq3-xxs',
+      runtimeVersion: '1.8.5',
+      displayName: 'Qwen4 35B · RustingStrata (experimental)',
+      contextWindow: 200000,
+      maxTokens: 199999,
+      sizeBytes: 26571386368,
+      estimatedRamBytes: 20 * 1024 ** 3,
+      recommended: false,
+    } as const
+    const inventory = vi.spyOn(rustingStrata, 'listRustingStrataModels').mockResolvedValue([model])
+    try {
+      const { dependencies } = harness({ selectedModelId: model.id, installedModelIds: [] })
+      dependencies.enableRustingStrata = true
+      const manager = await createLocalModelRuntimeManager(dependencies)
+      await manager.refreshCatalog()
+      const snap = manager.snapshot()
+      expect(snap.selectedModelId).toBe(model.id)
+      expect(snap.rustingStrataInstalledModelIds).toContain(model.id)
+      expect(getLocalModel(model.id)?.contextWindow).toBe(200000)
+    } finally {
+      inventory.mockRestore()
+    }
+  })
+
+
+
   it('quarantines a healthy staged CPU runtime when functional inference fails and preserves the pinned fallback', async () => {
     const id = 'gemma-4-e2b-it-q4-0'
     const { dependencies } = harness({ selectedModelId: id, installedModelIds: [id] })
@@ -497,7 +580,7 @@ describe('LocalModelRuntimeManager', () => {
     const entered = Promise.withResolvers<AbortSignal>()
     dependencies.calibrateOllamaContext = async (_model, _key, signal) => {
       entered.resolve(signal)
-      await new Promise<void>(resolve => signal.addEventListener('abort', () => { resolve() }, { once: true }))
+      await new Promise<void>((resolve) =>{  signal.addEventListener('abort', () => { resolve() }, { once: true }) })
       return undefined
     }
     const manager = await createLocalModelRuntimeManager(dependencies)
@@ -1260,7 +1343,7 @@ it('accepts a long install immediately, rejects duplicate requests, and publishe
   expect(manager.beginInstall!(id).phase).toBe('installing')
   expect(() => manager.beginInstall!(id)).toThrow(/instalación/)
   release()
-  await vi.waitFor(() => expect(manager.snapshot().phase).toBe('ready'))
+  await vi.waitFor(() =>{  expect(manager.snapshot().phase).toBe('ready') })
   expect(manager.snapshot().installedModelIds).toContain(id)
 })
 
@@ -1268,10 +1351,10 @@ it('publishes a rejected queued install and allows retry', async () => {
   const { dependencies } = harness()
   const manager = await createLocalModelRuntimeManager(dependencies)
   expect(manager.beginInstall!('unknown-model-id').phase).toBe('installing')
-  await vi.waitFor(() => expect(manager.snapshot().phase).toBe('error'))
+  await vi.waitFor(() =>{  expect(manager.snapshot().phase).toBe('error') })
   expect(manager.snapshot().error?.code).toBe('unknown-model')
   expect(manager.beginInstall!('gemma-4-e2b-it-q4-0').error).toBeUndefined()
-  await vi.waitFor(() => expect(manager.snapshot().phase).toBe('ready'))
+  await vi.waitFor(() =>{  expect(manager.snapshot().phase).toBe('ready') })
 })
 
 
@@ -1282,7 +1365,7 @@ it('publishes the exact installation target and stage, then the completed receip
   const stages: string[] = []
   manager.subscribe((value) => { if (value.installation) stages.push(value.installation.stage) })
   expect(manager.beginInstall!(id).installation?.modelId).toBe(id)
-  await vi.waitFor(() => expect(manager.snapshot().installation?.stage).toBe('complete'))
+  await vi.waitFor(() =>{  expect(manager.snapshot().installation?.stage).toBe('complete') })
   expect(stages).toEqual(expect.arrayContaining(['runtime-download', 'runtime-extract', 'model-download', 'verifying', 'complete']))
 })
 
@@ -1295,7 +1378,7 @@ it('clears the startup phase after a port allocation failure and permits install
   expect(manager.snapshot().phase).toBe('error')
   expect(manager.snapshot().error?.code).toBe('start-failed')
   expect(manager.beginInstall!(id).phase).toBe('installing')
-  await vi.waitFor(() => expect(manager.snapshot().phase).toBe('ready'))
+  await vi.waitFor(() =>{  expect(manager.snapshot().phase).toBe('ready') })
 })
 
 it('reports an active inference instead of a fictitious installation and permits retry after release', async () => {
@@ -1310,7 +1393,7 @@ it('reports an active inference instead of a fictitious installation and permits
     release()
   }
   expect(manager.beginInstall!(id).phase).toBe('installing')
-  await vi.waitFor(() => expect(manager.snapshot().phase).toBe('ready'))
+  await vi.waitFor(() =>{  expect(manager.snapshot().phase).toBe('ready') })
 })
 
 describe('independent Ollama download lifecycle', () => {
@@ -1336,7 +1419,7 @@ describe('independent Ollama download lifecycle', () => {
     const release = manager.acquireInference!(selected)
     try {
       expect(manager.beginInstall!(target).phase).toBe('running')
-      await vi.waitFor(() => expect(manager.snapshot().installation?.stage).toBe('model-download'))
+      await vi.waitFor(() =>{  expect(manager.snapshot().installation?.stage).toBe('model-download') })
       expect(await manager.ensureRunning()).toBe(endpoint)
       const concurrent = manager.acquireInference!(selected)
       concurrent()
@@ -1346,7 +1429,7 @@ describe('independent Ollama download lifecycle', () => {
       release()
       releasePull()
     }
-    await vi.waitFor(() => expect(manager.snapshot().installation?.stage).toBe(fail ? 'failed' : 'complete'))
+    await vi.waitFor(() =>{  expect(manager.snapshot().installation?.stage).toBe(fail ? 'failed' : 'complete') })
     expect(manager.snapshot().phase).toBe('running')
     expect(manager.snapshot().selectedModelId).toBe(selected)
     expect(readState().selectedModelId).toBe(selected)

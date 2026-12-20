@@ -466,7 +466,7 @@ export function residentComputerRequestForAction(args: ComputerToolArgs, request
     schema: RESIDENT_DESKTOP_CONTROL_SCHEMA,
     requestId,
     type: args.action,
-    ...(args.target === undefined ? {} : { target: normalizedDesktopTarget(args.target)! }),
+    ...(args.target === undefined ? {} : { target: normalizedDesktopTarget(args.target) ?? args.target }),
     ...(args.url === undefined ? {} : { url: args.url }),
     ...(args.origin === undefined ? {} : { origin: normalizeCredentialOrigin(args.origin) }),
     ...(args.fields === undefined ? {} : { fields: args.fields }),
@@ -641,7 +641,7 @@ export function desktopPreviewCommandForAction(
   }
   return {
     type: 'phoenix.desktop.preview',
-    ...(args.target === undefined ? {} : { target: normalizedDesktopTarget(args.target)! }),
+    ...(args.target === undefined ? {} : { target: normalizedDesktopTarget(args.target) ?? args.target }),
     sessionId,
     observe: args.action === 'screenshot' || args.action === 'windows' || args.action === 'windows_state' || args.action === 'uia_inspect',
   }
@@ -1203,7 +1203,7 @@ public static class PhoenixDesktop {
       }
       ShowWindowAsync(hWnd, SW_RESTORE);
       restored = true;
-      Thread.Sleep(120);
+      for (int tick = 0; tick < 12 && IsIconic(hWnd); tick++) Thread.Sleep(10);
     }
 
     // Windows foreground policy can reject transient focus requests.
@@ -1227,7 +1227,7 @@ public static class PhoenixDesktop {
         if (attachedForeground) AttachThreadInput(currentThread, foregroundThread, false);
         if (attachedTarget) AttachThreadInput(currentThread, targetThread, false);
       }
-      Thread.Sleep(140);
+      for (int tick = 0; tick < 14 && GetForegroundWindow() != hWnd; tick++) Thread.Sleep(10);
     }
     if (GetForegroundWindow() != hWnd) {
       throw new InvalidOperationException("Windows refused focus for " + DescribeWindow(hWnd)
@@ -1576,8 +1576,10 @@ export function nativeDesktopTurnActive(events: readonly { readonly type: string
     if (msg.source?.kind !== 'user') continue
     const text = (msg.content ?? []).map(block => block.type === 'text' ? block.text ?? '' : '').join(' ')
       .normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLowerCase()
-    const native = /\b(?:paint|mspaint|bloc de notas|notepad|calculadora|calculator|explorador de windows|file explorer|desktop live)\b/u.test(text)
-    const action = /\b(?:abre|abrir|entra|entrar|ingresa|inicia|ejecuta|dibuja|dibujo|trazo|traza|crea|crear|haz|hace|controla|muestra|usa|open|draw|use|launch)\b/u.test(text)
+    const native = /\b(?:paint|mspaint|bloc de notas|notepad|calculadora|calculator)\b/u.test(text)
+      || /\b(?:explorador de windows|file explorer|desktop live)\b/u.test(text)
+    const action = /\b(?:abre|abrir|entra|entrar|ingresa|inicia|ejecuta|dibuja|dibujo|trazo|traza)\b/u.test(text)
+      || /\b(?:crea|crear|haz|hace|controla|muestra|usa|open|draw|use|launch)\b/u.test(text)
     const web = /\b(?:pagina web|navegador|chrome|youtube|sitio web|tutorial web)\b/u.test(text)
     return native && action && !web
   }
@@ -1648,7 +1650,7 @@ export function windowsComputerInvocation(args: ComputerToolArgs): ComputerInvoc
   putNumber(env, 'PHX_X2', args.x2)
   putNumber(env, 'PHX_Y2', args.y2)
   putNumber(env, 'PHX_DELTA', args.delta)
-  if (args.target !== undefined) env.PHX_TARGET = normalizedDesktopTarget(args.target)!
+  if (args.target !== undefined) env.PHX_TARGET = normalizedDesktopTarget(args.target) ?? args.target
   if (args.button !== undefined) env.PHX_BUTTON = args.button
   if (args.text !== undefined) env.PHX_TEXT = args.text
   if (args.keys !== undefined) env.PHX_KEYS = args.keys
@@ -2160,22 +2162,22 @@ export function registerComputerTool(ctx: Context): void {
         text: value.action === 'windows_state'
           ? `Native Windows state (read-only):\n${value.details ?? '{}'}`
           : isUiaAction(value.action as ComputerAction)
-          ? `Windows UI Automation receipt (untrusted app metadata; verify the outcome):\n${value.details ?? '{}'}\nRe-inspect before another mutation; use screenshot if needed.`
-          : value.action === 'windows'
-          ? `Visible top-level windows:\n${value.details ?? '<none>'}`
-          : value.action === 'screenshot'
-            ? (value.postScreenshot ? 'Desktop screenshot captured and attached for the next model step.' : 'Desktop screenshot captured for Desktop Live, but not attached to the model.')
-            : value.action === 'browser_inspect'
-              ? `Phoenix embedded browser inspection:\n${value.details ?? '{}'}`
-              : value.action.startsWith('browser_')
-                ? `Phoenix browser command ${value.action} dispatched.`
+            ? `Windows UI Automation receipt (untrusted app metadata; verify the outcome):\n${value.details ?? '{}'}\nRe-inspect before another mutation; use screenshot if needed.`
+            : value.action === 'windows'
+              ? `Visible top-level windows:\n${value.details ?? '<none>'}`
+              : value.action === 'screenshot'
+                ? (value.postScreenshot ? 'Desktop screenshot captured and attached for the next model step.' : 'Desktop screenshot captured for Desktop Live, but not attached to the model.')
+                : value.action === 'browser_inspect'
+                  ? `Phoenix embedded browser inspection:\n${value.details ?? '{}'}`
+                  : value.action.startsWith('browser_')
+                    ? `Phoenix browser command ${value.action} dispatched.`
                   + (value.details === undefined ? '' : `\n${value.details}`)
                   + (value.postScreenshot
                     ? '\nA fresh desktop screenshot was attached.'
                     : '\nCall browser_inspect to verify the rendered page when needed.')
-                : value.postScreenshot
-                  ? `Desktop ${value.action} input sent and a fresh post-action screenshot was attached. Verify the visible result before proceeding.`
-                  : `Desktop ${value.action} input sent.`,
+                    : value.postScreenshot
+                      ? `Desktop ${value.action} input sent and a fresh post-action screenshot was attached. Verify the visible result before proceeding.`
+                      : `Desktop ${value.action} input sent.`,
       }],
     },
     async execute(args: ComputerToolArgs, exec) {
@@ -2224,7 +2226,9 @@ export function registerComputerTool(ctx: Context): void {
           if (typeof control.id === 'string' && control.id.length <= 256
             && /^-?\d+(?:,-?\d+){0,31}$/u.test(control.id) && control.enabled === true) elements.add(control.id)
         }
-        uiaReceipts.set(session, { target: receipt.target.toLowerCase(), identity: receipt.identity, elements, expiresAt: Date.now() + 60_000 })
+        uiaReceipts.set(session, {
+          target: receipt.target.toLowerCase(), identity: receipt.identity, elements, expiresAt: Date.now() + 60_000,
+        })
       }
       if (session !== undefined && !isEmbeddedBrowserAction(args.action)
         && args.action !== 'windows' && args.action !== 'windows_state' && args.action !== 'screenshot') {

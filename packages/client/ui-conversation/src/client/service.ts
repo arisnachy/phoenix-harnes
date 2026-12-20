@@ -14,7 +14,7 @@ import type { Context } from '@phoenix-ai/cordis'
 // method) instead of the standalone helper.
 import type { ISessions, SessionFace, SessionId } from '@phoenix-ai/dsh-client-runtime/client'
 import type { SubmitImageAttachment, SubmitOutcome } from '@phoenix-ai/dsh-client-ui-input-trigger/client'
-import type { ImageAttachmentRef, ImageMediaType } from '@phoenix-ai/dsh-attachment'
+import type { FileAttachmentRef, ImageAttachmentRef, ImageMediaType } from '@phoenix-ai/dsh-attachment'
 import type { ComposerAttachment } from './contract/slots.ts'
 import type { QueueAction, QueueItemId } from './contract/queue.ts'
 import type { ComposerBlocks, DraftAttachmentId, SessionInputResolver } from './contract/input.ts'
@@ -262,7 +262,7 @@ export class ConversationController extends Service implements IConversation {
    * @param attachment - durable image reference.
    * @returns browser URL valid until its rendered session is released.
    */
-  resolveImage(sessionId: SessionId, attachment: ImageAttachmentRef): Promise<string> {
+  resolveImage(sessionId: SessionId, attachment: ImageAttachmentRef | FileAttachmentRef): Promise<string> {
     if (this.disposed) return Promise.reject(new Error('conversation.resolveImage: service is disposed'))
     const key = `${sessionId}:${attachment.attachmentId}`
     const cached = this.imageUrls.get(key)

@@ -695,7 +695,7 @@ describe('PHOENIX Local capability-aware discovery', () => {
     expect(explicit.tools.map(item => item.name)).toContain('image_generation')
   })
 
-  it.each(['¿Puedes hacerme una imagen de una taza azul?', 'Quiero que me hagas una imagen de Finix.', 'Edita esta imagen y cambia solo la luz.'])('expone la herramienta para un encargo de imagen: %s', async (request) => {
+  it.each(['¿Puedes hacerme una imagen de una taza azul?', 'Quiero que me hagas una imagen de Finix.', 'Edita esta imagen y cambia solo la luz.', 'Hazme una caricatura anime a partir de esta foto.', 'Reintenta con Qwen-Image.', 'crera una pagina web profesional elegante con imagenes dale'])('expone la herramienta para un encargo de imagen: %s', async (request) => {
     const { ctx, agent } = await mount()
     Object.assign(agent, { options: { provider: 'phoenix-local' } })
     ctx.tools.register(tool('image_generation'))

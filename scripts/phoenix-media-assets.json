@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "engineSha": "2d4db0dc25ce334192af65abeddc0b3982a5d6e4a0b64b8dd61eb93484299c9a",
+  "licenses": [
+    "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE",
+    "https://huggingface.co/unsloth/Qwen-Image-2.1-Turbo-GGUF"
+  ],
+  "assets": [
+    {
+      "group": "runtime",
+      "name": "sd-master-9496c7b-bin-win-cuda12-x64.zip",
+      "bytes": 443941565,
+      "sha": "5485716e4a4189011aa25c5b42eb9ff7c9793da511be2305a66292a1935b31cc",
+      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1257-9496c7b/sd-master-9496c7b-bin-win-cuda12-x64.zip"
+    },
+    {
+      "group": "runtime",
+      "name": "cudart-sd-bin-win-cu12-x64.zip",
+      "bytes": 563452046,
+      "sha": "fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d",
+      "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1257-9496c7b/cudart-sd-bin-win-cu12-x64.zip"
+    },
+    {
+      "group": "runtime",
+      "name": "ComfyUI_windows_portable_nvidia_cu126.7z",
+      "bytes": 1953377203,
+      "sha": "5ee30187506bd2414dc83d8cc5d48002aa91b93d04f2bba8a2a40df2339ffc9c",
+      "url": "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.49.0/ComfyUI_windows_portable_nvidia_cu126.7z"
+    },
+    {
+      "group": "qwen",
+      "name": "qwen-image-2.1-turbo-Q5_K_S.gguf",
+      "bytes": 4501948224,
+      "sha": "72d93eb6f5d7be1a619c34f525393d001bc2fb9485d087f63c8462932b40177d",
+      "url": "https://huggingface.co/unsloth/Qwen-Image-2.1-Turbo-GGUF/resolve/bd53e520a64472adaff780da0b2f2d7eb1605e30/qwen-image-2.1-turbo-Q5_K_S.gguf"
+    },
+    {
+      "group": "qwen",
+      "name": "Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf",
+      "bytes": 5148699488,
+      "sha": "e3d1a6e87c5cb31e054f2c3bc0dd82ffde052f613de5eef3665b7bd33c9b703e",
+      "url": "https://huggingface.co/unsloth/Qwen3-VL-8B-Instruct-GGUF/resolve/b93a7ee713758252c555be4210c00540df954dc2/Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf"
+    },
+    {
+      "group": "qwen",
+      "name": "mmproj-F16.gguf",
+      "bytes": 1159030336,
+      "sha": "d406d03ebabefdef86a2c86bf0c1b65f9e046f7a81c218f25de4931b46a07fc4",
+      "url": "https://huggingface.co/unsloth/Qwen3-VL-8B-Instruct-GGUF/resolve/b93a7ee713758252c555be4210c00540df954dc2/mmproj-F16.gguf"
+    },
+    {
+      "group": "qwen",
+      "name": "qwen_image_2.1_vae_bf16.safetensors",
+      "bytes": 675508656,
+      "sha": "71879ffd5321e6d10c3c87513e2b474b1252efa7f3dec2969214a9bf06a6dd5c",
+      "url": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/7dec257e163e25b676ac9514d42106cd5b2c4c3b/vae/qwen_image_2.1_vae_bf16.safetensors"
+    },
+    {
+      "bytes": 20970379616,
+      "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/4b53a35191437de05370da548e59aeabe2a5a09a/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+      "name": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+      "group": "h3",
+      "sha": "e889202c41dafb67b10d67b97f0d8541508036a6090af23425a5c2615d03c47a"
+    },
+    {
+      "bytes": 18218065024,
+      "url": "https://huggingface.co/leejet/MiniMax-H3-GGUF/resolve/eee1dd2f05b755b28bd1b785925cbfeebfcba9d9/qwen3vl_32b_minimax_h3-Q4_K_M.gguf",
+      "name": "qwen3vl_32b_minimax_h3-Q4_K_M.gguf",
+      "group": "h3",
+      "sha": "11e6efe70a57ce7f4838c47bdbd1a1c4b8ce10e2b7747f1b065990b70f4b05fc"
+    },
+    {
+      "bytes": 2811065184,
+      "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/4b53a35191437de05370da548e59aeabe2a5a09a/vae/minimax_h3_video_vae_int8_convrot.safetensors",
+      "name": "minimax_h3_video_vae_int8_convrot.safetensors",
+      "group": "h3",
+      "sha": "52a2c8c73583c86e4f41cdcce3a6ad0ea562987bc0bf3d60a0cef5f5c8e60c0e"
+    },
+    {
+      "bytes": 605254808,
+      "url": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/4b53a35191437de05370da548e59aeabe2a5a09a/vae/minimax_h3_audio_vae_fp32.safetensors",
+      "name": "minimax_h3_audio_vae_fp32.safetensors",
+      "group": "h3",
+      "sha": "8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48"
+    }
+  ]
+}

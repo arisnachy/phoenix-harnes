@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { PhoenixLocalKey } from './phoenix-local-locales.ts'
+import { LocalMediaSetup, type MediaSetupStatus } from './LocalMediaSetup.tsx'
 import { LocalLibraryExplorer } from './LocalLibraryExplorer.tsx'
 import type { LocalLibraryRequest, LocalLibrarySnapshot } from './LocalLibraryExplorer.tsx'
 import styles from './PhoenixLocalPanel.module.css'
@@ -21,10 +22,11 @@ export type PhoenixLocalModelPhase =
 export interface PhoenixLocalModelCatalogEntry {
   readonly id: string
   readonly displayName: string
-  readonly backend?: 'ollama' | 'llama-server' | 'strata'
+  readonly backend?: 'ollama' | 'llama-server' | 'strata' | 'rustingstrata'
   readonly sizeBytes: number
   readonly estimatedRamBytes: number
   readonly contextWindow: number
+  readonly runtimeVersion?: string
   readonly nativeContextWindow?: number
   readonly residentBytes?: number
   readonly residentVramBytes?: number
@@ -82,6 +84,18 @@ export interface PhoenixLocalModelSnapshot {
   readonly selectedModelId: string
   readonly installedModelIds: readonly string[]
   readonly strataInstalledModelIds?: readonly string[]
+  readonly rustingStrataInstalledModelIds?: readonly string[]
+  readonly rustingGatewayFirstAnswerMs?: number
+  readonly rustingStrataTelemetry?: {
+    readonly backend: 'cuda'
+    readonly contextWindow: number
+    readonly vramUsedBytes?: number
+    readonly vramTotalBytes?: number
+    readonly ramCapBytes?: number
+    readonly expertHits?: number
+    readonly expertMisses?: number
+    readonly lastRates?: { readonly prefill?: number; readonly decode?: number }
+  }
   readonly ollamaInstalledModelIds?: readonly string[]
   readonly phase: PhoenixLocalModelPhase
   readonly installation?: { readonly modelId: string; readonly stage: 'preparing' | 'runtime-download' | 'runtime-extract' | 'model-download' | 'verifying' | 'strata-setup' | 'activating' | 'complete' | 'failed' }
@@ -93,6 +107,8 @@ export interface PhoenixLocalModelSnapshot {
 /** Browser-safe façade over the Host-owned Phoenix Local remote. */
 export interface PhoenixLocalModelClient {
   state(): Promise<PhoenixLocalModelSnapshot>
+  mediaSetupState?(this: void): Promise<MediaSetupStatus>
+  startMediaSetup?(this: void): Promise<MediaSetupStatus>
   hardwareState?(): Promise<HardwareInventorySnapshot>
   searchLibrary?(request: LocalLibraryRequest): Promise<LocalLibrarySnapshot>
   strataMaintenance?(action: 'bootstrap' | 'check' | 'update'): Promise<{ phase: 'idle' | 'running' | 'success' | 'error'; message?: string }>
@@ -188,7 +204,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
     const timer = window.setInterval(refreshHardware, 30_000)
     return () => { active = false; window.clearInterval(timer) }
   }, [client])
-  const [removal, setRemoval] = useState<{ id: string; name: string; kind: 'uninstall' | 'unlink' | 'delete' }>()
+  const [removal, setRemoval] = useState<{ id: string; name: string; kind: 'uninstall' | 'unlink' | 'unlink-rusting' | 'delete' }>()
 
   const refresh = useCallback(async (clearFailure = true): Promise<void> => {
     if (refreshInFlight.current) return
@@ -238,8 +254,10 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   const receiptKey = receipt === undefined ? undefined : receipt.modelId + ':' + receipt.stage
   const installStageLabels = { preparing: 'installPreparing', 'runtime-download': 'installRuntimeDownload', 'runtime-extract': 'installRuntimeExtract', 'model-download': 'installModelDownload', verifying: 'installVerifying', 'strata-setup': 'installStrataSetup', activating: 'installActivating', complete: 'installComplete', failed: 'installFailed' } as const
   const managedModels = (snapshot?.catalog ?? []).filter(model =>
-    model.backend === 'strata' && snapshot?.strataInstalledModelIds !== undefined
-      ? snapshot.strataInstalledModelIds.includes(model.id) : snapshot?.installedModelIds.includes(model.id))
+    model.backend === 'rustingstrata' ? snapshot?.rustingStrataInstalledModelIds?.includes(model.id) === true
+      : model.backend === 'strata' && snapshot?.strataInstalledModelIds !== undefined
+        ? snapshot.strataInstalledModelIds.includes(model.id) : snapshot?.installedModelIds.includes(model.id))
+  const telemetry = snapshot?.phase === 'running' ? snapshot.rustingStrataTelemetry : undefined
   const targetContext = cognitiveTarget(snapshot?.lastRequiredContext)
   const visibleManaged = managedModels.filter(model => [model.displayName, model.id, model.backend, model.quantization, model.architecture].join(' ').toLocaleLowerCase().includes(installedSearch.trim().toLocaleLowerCase())
     && matchesModelFilters(installedEvidence(model), modelFilters, hardware))
@@ -249,7 +267,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
   }
   const groups = new Map<string, PhoenixLocalModelCatalogEntry[]>()
   for (const model of visibleManaged) {
-    const key = model.weightGroup ?? model.id
+    const key = (model.backend ?? '') + ':' + (model.weightGroup ?? model.id)
     const profiles = groups.get(key) ?? []
     profiles.push(model)
     groups.set(key, profiles)
@@ -346,6 +364,9 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
         <span className={styles['label']}>{t('status')}</span>
         <strong className={styles['status']}>{statusCopy(snapshot.phase, t)}</strong>
       </div>
+
+      {client.mediaSetupState && client.startMediaSetup
+        && <LocalMediaSetup status={client.mediaSetupState} install={client.startMediaSetup} t={t} />}
 
       {failure !== undefined || snapshot.error !== undefined ? (
         <div className={styles['error']} role="alert">
@@ -445,8 +466,8 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
                     })
                   }}>{active ? t('studioConfigure') : t('studioSelectConfigure')}</button>
                 <button type="button" className={styles['rowDanger']} disabled={removalBlocked}
-                  aria-label={t(model.backend === 'ollama' ? 'studioUnlinkModel' : 'studioUninstallModel').replace('{model}', model.displayName)}
-                  onClick={() => { setRemoval({ id: model.id, name: model.displayName, kind: model.backend === 'ollama' ? 'unlink' : 'uninstall' }) }}>{t(model.backend === 'ollama' ? 'disconnectOllama' : 'uninstall')}</button>
+                  aria-label={t(model.backend === 'rustingstrata' ? 'rustingUnlinkModel' : model.backend === 'ollama' ? 'studioUnlinkModel' : 'studioUninstallModel').replace('{model}', model.displayName)}
+                  onClick={() => { setRemoval({ id: model.id, name: model.displayName, kind: model.backend === 'rustingstrata' ? 'unlink-rusting' : model.backend === 'ollama' ? 'unlink' : 'uninstall' }) }}>{t(model.backend === 'rustingstrata' ? 'rustingUnlink' : model.backend === 'ollama' ? 'disconnectOllama' : 'uninstall')}</button>
                 {canDeleteOllama && <button type="button" className={styles['rowDanger']} disabled={removalBlocked}
                   aria-label={t('studioDeleteModel').replace('{model}', model.displayName)}
                   onClick={() => { setRemoval({ id: model.id, name: model.displayName, kind: 'delete' }) }}>
@@ -455,19 +476,21 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
               </div>
               {removal?.id === model.id && <div role="alertdialog" className={styles['rowConfirm']} aria-label={removal.name}>
                 <strong>{removal.name}</strong>
-                <p>{removal.kind === 'delete' ? t('ollamaDeleteQuestion').replace('{model}', removal.name) : t(removal.kind === 'unlink' ? 'disconnectOllamaQuestion' : 'uninstallQuestion')}</p>
+                <p>{removal.kind === 'delete' ? t('ollamaDeleteQuestion').replace('{model}', removal.name) : t(removal.kind === 'unlink-rusting' ? 'rustingUnlinkQuestion' : removal.kind === 'unlink' ? 'disconnectOllamaQuestion' : 'uninstallQuestion')}</p>
                 <div className={styles['actions']}>
                   <button type="button" className={styles['secondary']} onClick={() => { setRemoval(undefined) }}>{t('cancel')}</button>
                   <button type="button" className={styles['danger']} disabled={removalBlocked}
                     onClick={() => {
                       const target = removal
-                      if (removalBlocked || !snapshot.installedModelIds.includes(target.id)) return
+                      if (removalBlocked || !(target.kind === 'unlink-rusting'
+                        ? snapshot.rustingStrataInstalledModelIds?.includes(target.id)
+                        : snapshot.installedModelIds.includes(target.id))) return
                       setRemoval(undefined)
                       if (target.kind === 'delete') {
                         const remove = client.removeFromOllama?.bind(client)
                         if (remove !== undefined && installedOllamaIds.has(target.id)) void run(() => remove(target.id))
                       } else void run(() => client.uninstall(target.id))
-                    }}>{t(removal.kind === 'delete' ? 'ollamaDeleteConfirm' : removal.kind === 'unlink' ? 'disconnectOllama' : 'uninstallConfirm')}</button>
+                    }}>{t(removal.kind === 'delete' ? 'ollamaDeleteConfirm' : removal.kind === 'unlink-rusting' ? 'rustingUnlink' : removal.kind === 'unlink' ? 'disconnectOllama' : 'uninstallConfirm')}</button>
                 </div>
               </div>}
             </div>
@@ -579,6 +602,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
       <div className={styles['sectionAnchor']} data-studio-hidden={studioView !== 'runtime'}>
         {selected === undefined ? null : (
           <div className={styles['facts']}>
+            {selected.backend === 'rustingstrata' && <span><b>RustingStrata{selected.runtimeVersion ? ' ' + selected.runtimeVersion : ''}</b> (experimental)</span>}
             {selected.quantization !== undefined && <span><b>{t('studioQuantization')}:</b> {selected.quantization}</span>}
             {selected.parameterSize !== undefined && <span><b>{t('studioParameters')}:</b> {selected.parameterSize}</span>}
             {selected.capabilities !== undefined && <span><b>{t('studioCapabilities')}:</b> {selected.capabilities.length === 0 ? t('studioUnknown') : selected.capabilities.join(' · ')}</span>}
@@ -586,7 +610,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
             <span><b>{t('ram')}:</b> {selected.estimatedRamBytes > 0 ? formatBytes(selected.estimatedRamBytes) : t('studioUnknown')}</span>
             <span><b>{t('context')}:</b> {selected.contextWindow.toLocaleString()} tokens</span>
             {selected.residentBytes !== undefined && selected.residentVramBytes !== undefined && (
-              <span><b>CPU / GPU (Ollama):</b>{' '}
+              <span><b>CPU / GPU:</b>{' '}
                 {formatBytes(selected.residentBytes - selected.residentVramBytes)}{' / '}
                 {formatBytes(selected.residentVramBytes)}</span>
             )}
@@ -595,9 +619,41 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
             )}
             <span><b>{t('inputBudget')}:</b> {inputBudget.toLocaleString()} tokens</span>
             <span><b>{t('outputBudget')}:</b> {outputBudget.toLocaleString()} tokens</span>
+            {selected.backend === 'rustingstrata' && telemetry !== undefined && <>
+              <span><b>{telemetry.backend.toUpperCase()} · {t('context')}:</b> {telemetry.contextWindow.toLocaleString()} tokens</span>
+              {telemetry.vramUsedBytes !== undefined && <span><b>GPU VRAM:</b> {formatBytes(telemetry.vramUsedBytes)}
+                {telemetry.vramTotalBytes !== undefined && ' / ' + formatBytes(telemetry.vramTotalBytes)}</span>}
+              {telemetry.ramCapBytes !== undefined && <span><b>RAM max:</b> {formatBytes(telemetry.ramCapBytes)}</span>}
+              {(telemetry.expertHits !== undefined || telemetry.expertMisses !== undefined) && <span><b>Expert cache (hits / misses):</b>{' '}
+                {telemetry.expertHits?.toLocaleString() ?? '-'} / {telemetry.expertMisses?.toLocaleString() ?? '-'}</span>}
+              {snapshot.rustingGatewayFirstAnswerMs !== undefined && (
+                <span><b>PHOENIX gateway TTFT:</b> {snapshot.rustingGatewayFirstAnswerMs.toLocaleString()} ms</span>
+              )}
+              {telemetry.lastRates?.prefill !== undefined && <span><b>Prefill:</b>{' '}
+                {telemetry.lastRates.prefill.toLocaleString()} tok/s</span>}
+              {telemetry.lastRates?.decode !== undefined && <span><b>Decode:</b> {telemetry.lastRates.decode.toLocaleString()} tok/s</span>}
+            </>}
           </div>
         )}
 
+        {selected?.backend === 'rustingstrata' && client.setContextPreference !== undefined && (
+          <label className={styles['field']}>
+            <span className={styles['label']}>{t('contextPreference')}</span>
+            <select value={String(snapshot.contextPreferences?.[selected.id] ?? 'max')}
+              disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
+              onChange={(event) => {
+                const raw = event.currentTarget.value
+                const preference = raw === 'max' ? 'max' : Number(raw)
+                const change = client.setContextPreference?.bind(client)
+                if (change !== undefined) void run(() => change(selected.id, preference))
+              }}>
+              {[4096, 8192, 16384, 32768, 65536, 131072].map(tokens => (
+                <option key={tokens} value={String(tokens)}>{tokens.toLocaleString()} tokens</option>
+              ))}
+              <option value="max">{t('contextMax')}</option>
+            </select>
+          </label>
+        )}
         {selected?.backend === 'ollama' ? (
           <>
             {client.setContextPreference !== undefined && selected.nativeContextWindow !== undefined && (
@@ -722,7 +778,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
             className={`${styles['danger']} ${styles['legacyRemoval']}`}
             disabled={busy || TRANSIENT_PHASES.has(snapshot.phase)}
             onClick={() => { setConfirmUninstall(true) }}
-          >{selected.backend === 'ollama' ? t('disconnectOllama') : t('uninstall')}</button>
+          >{selected.backend === 'rustingstrata' ? t('rustingUnlink') : selected.backend === 'ollama' ? t('disconnectOllama') : t('uninstall')}</button>
         ) : null}
       </div>
 
@@ -750,7 +806,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
       ) : null}
       {confirmUninstall && selected !== undefined ? (
         <div className={styles['confirm']} role="alertdialog" aria-label={t('uninstallQuestion')}>
-          <p>{selected.backend === 'ollama' ? t('disconnectOllamaQuestion') : t('uninstallQuestion')}</p>
+          <p>{selected.backend === 'rustingstrata' ? t('rustingUnlinkQuestion') : selected.backend === 'ollama' ? t('disconnectOllamaQuestion') : t('uninstallQuestion')}</p>
           <div className={styles['actions']}>
             <button type="button" className={styles['secondary']} onClick={() => { setConfirmUninstall(false) }}>{t('cancel')}</button>
             <button
@@ -760,7 +816,7 @@ export function PhoenixLocalPanel({ client, t }: PhoenixLocalPanelProps): ReactN
                 setConfirmUninstall(false)
                 void run(() => client.uninstall(selected.id))
               }}
-            >{selected.backend === 'ollama' ? t('disconnectOllama') : t('uninstallConfirm')}</button>
+            >{selected.backend === 'rustingstrata' ? t('rustingUnlink') : selected.backend === 'ollama' ? t('disconnectOllama') : t('uninstallConfirm')}</button>
           </div>
         </div>
       ) : null}
