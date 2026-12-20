@@ -98,6 +98,7 @@ function localVideoIntent(text: string | undefined): boolean {
   const query = localDiscoveryText(text)
   if (negatedMediaRequest(query)) return false
   if (namedEpisodeRequest(query) && /\b(?:continua\w*|reanuda\w*)\b/u.test(query)) return true
+  if (/\b(?:renderiza|genera|crea|haz)\s+(?:(?:el|un|este|ese|la|una|esta|esa)\s+)?(?:intro|introduccion)\b/u.test(query)) return true
   return /\b(?:videos?|clips?|tomas?|cortometraje|largometraje|pelicula|minimax h3|ref2va|local_video_generation)\b/u.test(query)
     && (/\b(?:genera\w*|crea\w*|haz\w*|render\w*|produc\w*|make|continua\w*|reanuda\w*|monta\w*)\b/u.test(query)
       || /\bhas\s+(?:un|una|el|la|este|esta|ese|esa)\s+(?:videos?|clips?|tomas?|cortometraje|largometraje|pelicula)\b/u.test(query))

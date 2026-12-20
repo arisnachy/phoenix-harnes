@@ -53,3 +53,41 @@ it('rejects repeated scene text before drawing or rendering', async () => {
     scenes: ['Run across the rooftop', ' run across the rooftop '], durationSeconds: 25,
   }, new AbortController().signal, fail, fail)).rejects.toThrow('acción distinta')
 })
+
+it('passes literal native speech in a tagged track, not as camera directions or on-screen text', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-native-dialogue-'))
+  try {
+    const prompts: string[] = []
+    await produce({ root, python: 'unused' }, {
+      workspace: root, imagePrompt: 'Toy in a blue outfit', videoPrompt: 'Intro',
+      scenes: ['Ken waves and then lowers his hand. Static medium shot.', 'Ken lifts the red box.'],
+      dialogue: ['Hola, bienvenidos al show de Ken.', 'Miren lo que encontré.'],
+      nativeAudio: { language: 'Spanish', voice: 'an adult Dominican voice', soundscape: 'Quiet room tone.', music: 'N/A' },
+      durationSeconds: 16,
+    }, AbortSignal.timeout(5000), async () => Buffer.from('reference'),
+    async (_image, prompt) => {
+      prompts.push(prompt)
+      return Buffer.from('fixture video')
+    })
+    const [opening] = prompts
+    expect(opening).toContain('detailed_description:')
+    expect(opening).toContain('Ken waves and then lowers his hand.')
+    expect(opening).toContain('(S1)')
+    expect(opening?.match(/<d>.*?<\/d>/gu)).toEqual(['<d>[Spanish] Hola, bienvenidos al show de Ken.</d>'])
+    expect(opening).toContain('overall_soundscape:\nQuiet room tone.')
+    expect(opening).toContain('non_diegetic_music:\nN/A')
+    expect(opening).not.toContain('Miren lo que encontré.')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('rejects dialogue markup smuggled into the shot directions before the GPU starts', async () => {
+  const fail = async () => { throw new Error('Unexpected renderer call') }
+  await expect(produce({ root: 'unused', python: 'unused' }, {
+    workspace: 'unused', imagePrompt: 'Toy', videoPrompt: 'Intro',
+    scenes: ['Ken waves <d>Unintended line</d>'], dialogue: ['Hola.'],
+    nativeAudio: { language: 'Spanish', voice: 'an adult Dominican voice', soundscape: 'Quiet room tone.', music: 'N/A' },
+    durationSeconds: 5,
+  }, AbortSignal.timeout(5000), fail, fail)).rejects.toThrow(/diálogo.*marcas/i)
+})

@@ -111,3 +111,47 @@ it('reuses the exact selected character PNG by alias when resuming', async () =>
     await rm(root, { recursive: true, force: true })
   }
 })
+
+it('finishes a 30 second episode in one request, retrying only a transient failed take', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-episode-'))
+  try {
+    const attempts: number[] = []
+    const finished = await advanceStoredEpisode(root, key, { ...draft, durationSeconds: 30 }, stop, async () => {
+      const status = await readStoredEpisodeStatus(root, key)
+      attempts.push(status?.completed ?? -1)
+      if (attempts.length === 1) return { completed: 1, total: 2 }
+      if (attempts.length === 2) throw Object.assign(new Error('Temporary busy file'), { code: 'EBUSY' })
+      return mp4
+    }, { finish: true })
+    expect(attempts).toEqual([0, 1, 1])
+    expect(finished).toMatchObject({ state: 'complete', completed: 2, total: 2, durationSeconds: 30 })
+    expect(await readFile(finished.path!)).toEqual(mp4)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('stops on invalid progress rather than looping and keeps the last saved take', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-episode-'))
+  try {
+    const partial = await advanceStoredEpisode(root, key, draft, stop, async () => ({ completed: 1, total: 2 }))
+    await expect(advanceStoredEpisode(root, key, undefined, stop,
+      async () => ({ completed: 1, total: 2 }), { finish: true })).rejects.toThrow(/toma 2.*progreso/i)
+    expect(await readStoredEpisodeStatus(root, key)).toEqual(partial)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+it('preserves explicit native voice direction across a saved episode and resume', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-episode-'))
+  const nativeAudio = { language: 'Spanish', voice: 'an adult Dominican voice', soundscape: 'Quiet room tone.', music: 'N/A' }
+  try {
+    await advanceStoredEpisode(root, key, { ...draft, nativeAudio }, stop, async () => ({ completed: 1, total: 2 }))
+    await advanceStoredEpisode(root, key, undefined, stop, async (plan) => {
+      expect(plan.nativeAudio).toEqual(nativeAudio)
+      return mp4
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

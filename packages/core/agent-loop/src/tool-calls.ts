@@ -12,6 +12,7 @@
  */
 
 import { createHash } from 'node:crypto'
+import type { VisibleLanguage } from './visible-language.ts'
 import type { Context } from '@phoenix-ai/cordis'
 import { assertNever, createToolResultMessage, type ToolCallBlock } from '@phoenix-ai/dsh-llm'
 import { createUserMessage } from '@phoenix-ai/dsh-llm/message'
@@ -45,8 +46,11 @@ interface GroupOutcome {
 }
 
 /** Model-visible instruction that keeps one failed tool attempt from ending a mission. */
-const TOOL_FAILURE_RECOVERY_PROMPT = (toolName: string): string =>
-  `Tool ${JSON.stringify(toolName)} failed in the previous attempt. Do not treat this tool failure as mission failure. `
+const TOOL_FAILURE_RECOVERY_PROMPT = (toolName: string, language?: VisibleLanguage): string => language === 'es'
+  ? `La herramienta ${JSON.stringify(toolName)} falló en el intento anterior. Eso no significa que toda la tarea haya fallado. `
+    + 'Examina el resultado exacto, identifica la causa y cambia de estrategia si puedes continuar de forma autorizada. '
+    + 'No pidas aprobación para una recuperación rutinaria ni afirmes que terminaste sin verificar el resultado.'
+  : `Tool ${JSON.stringify(toolName)} failed in the previous attempt. Do not treat this tool failure as mission failure. `
   + 'Inspect the exact tool result, diagnose the cause, inspect available alternatives, change strategy and continue '
   + 'working toward the objective. Do not request approval for routine recovery. Do not claim completion until the '
   + 'objective and its acceptance evidence are verified.'
@@ -135,6 +139,7 @@ const REPEATED_FAILURE_GUIDANCE = 'The same tool and arguments failed three time
  * @param signal - abort signal shared by the step.
  * @param acceptContext - accepts committed result context for the next step boundary.
  * @param offeredTools - model-facing direct tools when the route enforces an offered set.
+ * @param language - Visible language selected from the current human request.
  */
 export async function executeToolCalls(
   ctx: Context,
@@ -144,6 +149,7 @@ export async function executeToolCalls(
   signal: AbortSignal,
   acceptContext: (context: UserMessage) => void,
   offeredTools?: ReadonlySet<string>,
+  language?: VisibleLanguage,
 ): Promise<{ concluded: boolean }> {
   const agent = ctx.agents.requireInitiator()
   const { session } = agent
@@ -170,7 +176,7 @@ export async function executeToolCalls(
     const mode = first.offered ? ctx.tools.executionMode(first.exec).kind : 'parallel'
     const group = mode === 'parallel' ? planned.slice(next) : [first]
     const outcome = await runGroup(
-      ctx, turn, step, group, mode, signal, acceptContext, concluded,
+      ctx, turn, step, group, mode, signal, acceptContext, concluded, language,
     )
     next += outcome.consumed
     concluded ||= outcome.concluded
@@ -209,9 +215,18 @@ async function runGroup(
   signal: AbortSignal,
   acceptContext: (context: UserMessage) => void,
   previouslyConcluded: boolean,
+  language?: VisibleLanguage,
 ): Promise<GroupOutcome> {
   const { session } = ctx.agents.requireInitiator()
   const { maxParallelToolCalls } = ctx.agentLoop.config
+  const notOffered = language === 'es'
+    ? 'PHOENIX no ejecutó esta llamada porque la herramienta no estaba habilitada para este paso. '
+      + 'Usa una herramienta ofrecida o búscala con tool_search si está disponible.'
+    : TOOL_NOT_OFFERED_GUIDANCE
+  const repeated = language === 'es'
+    ? 'Esta herramienta falló tres veces con los mismos argumentos en este turno. PHOENIX no la ejecutó de nuevo. '
+      + 'Identifica la causa, corrige los argumentos o explica el bloqueo. No afirmes que se completó ni repitas a ciegas.'
+    : REPEATED_FAILURE_GUIDANCE
   const slots: (Slot | undefined)[] = group.map(() => undefined)
   // Started slots retain their `tool/call` seq so the result can cite it.
   const callSeqs: number[] = group.map(() => -1)
@@ -249,7 +264,7 @@ async function runGroup(
         && result.error.info?.code !== TOOL_ABORTED_BEFORE_DISPATCH) {
         acceptContext(createUserMessage({
           content: [{ type: 'text', text: result.error.info?.code === REPEATED_TOOL_FAILURE
-            ? REPEATED_FAILURE_GUIDANCE : TOOL_FAILURE_RECOVERY_PROMPT(call.block.name) }],
+            ? repeated : TOOL_FAILURE_RECOVERY_PROMPT(call.block.name, language) }],
           source: { kind: 'plugin', plugin: 'agent-loop' },
         }))
       }
@@ -266,9 +281,9 @@ async function runGroup(
     started++
     if (repeatedFailure(session, turn, call.block)) {
       const result: ToolExecutionResult = {
-        content: [{ type: 'text', text: REPEATED_FAILURE_GUIDANCE }],
+        content: [{ type: 'text', text: repeated }],
         isError: true,
-        error: { message: REPEATED_FAILURE_GUIDANCE, info: { name: 'RepeatedToolFailure', code: REPEATED_TOOL_FAILURE } },
+        error: { message: repeated, info: { name: 'RepeatedToolFailure', code: REPEATED_TOOL_FAILURE } },
       }
       // Already recorded the call; commit a truthful synthetic result in model order.
       slots[index] = { result, synthetic: true }
@@ -278,9 +293,9 @@ async function runGroup(
       slots[index] = {
         synthetic: true,
         result: {
-          content: [{ type: 'text', text: TOOL_NOT_OFFERED_GUIDANCE }],
+          content: [{ type: 'text', text: notOffered }],
           isError: true,
-          error: { message: TOOL_NOT_OFFERED_GUIDANCE, info: { name: 'ToolNotOffered', code: TOOL_NOT_OFFERED } },
+          error: { message: notOffered, info: { name: 'ToolNotOffered', code: TOOL_NOT_OFFERED } },
         },
       }
       return

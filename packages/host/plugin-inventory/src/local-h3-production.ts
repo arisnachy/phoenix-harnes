@@ -19,6 +19,7 @@ export type Plan = {
   videoPrompt: string
   scenes: string[]
   dialogue?: string[]
+  nativeAudio?: { language: string; voice: string; soundscape: string; music: string }
   guideWav?: string
   characterReferences?: readonly { name: string; png: Buffer }[]
   durationSeconds: number
@@ -77,6 +78,35 @@ export async function produce(media: { root: string; python: string }, plan: Pla
   const refReceipts = refs.map(({ name, png }) => ({ name, hash: createHash('sha256').update(png).digest('hex') }))
   const prompts = scenes.map((scene, i) => {
     const line = lines?.[i]?.trim()
+    if (plan.nativeAudio !== undefined) {
+      const { language, voice, soundscape, music } = plan.nativeAudio
+      const direction = scene || (scenes.length === 1 ? plan.videoPrompt : '')
+      if ([direction, line].some(text => text && /<\s*\/?\s*d\b/iu.test(text))) {
+        throw Error('Deja el diálogo literal separado y sin marcas dentro de las acotaciones.')
+      }
+      const definitions = [
+        '<Picture 1> is the cast and setting reference.',
+        ...(i > 0 ? ['<Picture 2> is the last retained frame of the previous shot.'] : []),
+        ...refs.map(({ name }, position) => '<Picture ' + (position + (i ? 3 : 2)) + '> is the approved reference for ' + JSON.stringify(name) + '.'),
+      ]
+      const retention = [
+        '<Picture 1>: fully_preserved - preserve character identity, clothing and setting.',
+        ...(i > 0 ? ['<Picture 2>: fully_preserved - start from its pose, composition and lighting.'] : []),
+        ...refs.map((_ref, position) => '<Picture ' + (position + (i ? 3 : 2)) + '>: fully_preserved - retain character identity.'),
+      ]
+      const speech = line
+        ? 'Early in the action, the visible speaker (S1) speaks once in ' + voice + ' <d>[' + language + '] ' + line
+          + '</d> The speaker closes their mouth and the action continues with room tone.'
+        : 'The characters keep their mouths closed; only the specified ambience and physical sound are audible.'
+      return [
+        'subject_definitions:\n' + definitions.join('\n'),
+        'summary:\n[reference generation] A single audiovisual shot follows the reference and the direction below.',
+        'retention_analysis:\n' + retention.join('\n'),
+        'detailed_description:\n[Shot 1] ' + direction + '\n' + speech,
+        'overall_soundscape:\n' + soundscape,
+        'non_diegetic_music:\n' + music,
+      ].join('\n\n')
+    }
     return [
       i
         ? '<Picture 2> is the final frame of the previous shot: start from its pose, position, and lighting. <Picture 1> is the cast and setting reference. Continue the action from <Picture 2>.'

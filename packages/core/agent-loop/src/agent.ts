@@ -448,9 +448,7 @@ export class ReactLoopAgent implements Agent {
     incomingUserText = '',
     repairToolFormat = false,
   ): string {
-    const locale = this.loopCtx.get('settings')?.get(settingsNamespace('locale'))
-    const preference = typeof locale === 'object' && locale !== null && 'preference' in locale ? locale.preference : undefined
-    let system = renderResidentLocalPrompt(assembly, preference, incomingUserText, repairToolFormat)
+    let system = renderResidentLocalPrompt(assembly, this.localePreference(), incomingUserText, repairToolFormat)
     system += '\nUse the current runtime date for relative-date requests; never invent another date. If unavailable, inspect authorized runtime before claiming recency.'
     if (tools.some(tool => tool.name === 'tool_search')) {
       system += '\nYou are the configured PHOENIX agent, not a standalone offline chatbot.'
@@ -459,6 +457,11 @@ export class ReactLoopAgent implements Agent {
         + ' Discover missing authorized tool signatures as needed. Never claim an unavailable capability or bypass permissions.'
     }
     return system
+  }
+
+  private localePreference(): unknown {
+    const locale = this.loopCtx.get('settings')?.get(settingsNamespace('locale'))
+    return typeof locale === 'object' && locale !== null && 'preference' in locale ? locale.preference : undefined
   }
 
   /**
@@ -1059,6 +1062,12 @@ export class ReactLoopAgent implements Agent {
           this.loopCtx, turn, step, toolCalls, signal,
           context => this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [context]),
           localOfferedTools(request),
+          localLatency ? visibleLanguage(
+            this.localePreference(),
+            assembly.sections.find(section => section.name === 'team:language-lock')?.text,
+            derived.findLast(message => message.role === 'user' && message.source.kind === 'user')
+              ?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ') ?? '',
+          ) : undefined,
         ))
       } finally {
         this.toolBoundaryActive = false

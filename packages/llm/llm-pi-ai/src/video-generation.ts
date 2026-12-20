@@ -89,3 +89,30 @@ export async function prepareEpisode(cwd: string, raw: unknown) {
     },
   }
 }
+
+/** Spoken language and separate non-dialogue sound directions for a local H3 plan. */
+export interface NativeVideoAudio {
+  language: string
+  voice: string
+  soundscape: string
+  music: string
+}
+
+/**
+ * Validate native audio directions before persisting a new plan or acquiring the GPU.
+ * @param value - Untrusted tool or persisted plan value.
+ * @returns Canonical directions, or undefined for a legacy plan without them.
+ */
+export function parseNativeVideoAudio(value: unknown): NativeVideoAudio | undefined {
+  if (value === undefined) return undefined
+  const bad = () => Error('Indica idioma, voz, ambiente y música (N/A si no hay música) para el audio nativo.')
+  if (typeof value !== 'object' || value === null || Array.isArray(value)
+    || Object.keys(value).some(key => !['language', 'voice', 'soundscape', 'music'].includes(key))) throw bad()
+  const { language, voice, soundscape, music } = value as Record<string, unknown>
+  const text = (input: unknown, max: number): string => {
+    if (typeof input !== 'string' || !input.trim() || input.length > max || (/[<>]/u.test(input) || [...input].some(char => char.charCodeAt(0) < 32))) throw bad()
+    return input.trim()
+  }
+  if (typeof language !== 'string' || !/^[A-Za-z][A-Za-z -]{1,30}[A-Za-z]$/u.test(language.trim())) throw bad()
+  return { language: language.trim(), voice: text(voice, 160), soundscape: text(soundscape, 240), music: text(music, 240) }
+}
