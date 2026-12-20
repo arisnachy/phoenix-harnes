@@ -1,3 +1,4 @@
+import { withMediaRoute, type mediaRoute } from './media-routing.ts'
 /**
  * Generic pi-ai-backed implementation of the Harness LLM seam.
  *
@@ -169,6 +170,7 @@ export interface PiAiAdapterOptions {
     signal?: AbortSignal) => Promise<PhoenixLocalModelMetadata | undefined>
   /** Resolve the optional durable attachment service at request time. */
   resolveAttachments?: () => AttachmentStore | undefined
+  resolveMediaRoute?: () => ReturnType<typeof mediaRoute>
   /**
    * Observe one assistant history message degrading to provider-neutral
    * conversion because its stored replay state is unusable by this build.
@@ -515,7 +517,7 @@ export class PiAiAdapter extends LlmAdapter {
 
   stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     const liveReasoning = this.config.reasoningForModel?.(options.provider, options.model)
-    return this.streamWithSnapshot(options, this.current(), liveReasoning)
+    return this.streamWithSnapshot(withMediaRoute(options, this.config.resolveMediaRoute), this.current(), liveReasoning)
   }
 
   private async * streamWithSnapshot(

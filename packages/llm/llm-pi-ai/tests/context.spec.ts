@@ -1302,3 +1302,22 @@ it('distinguishes an invalid human audio upload from a generic binary on the loc
   const cloud = await toPiContext(request([message]), store)
   expect(JSON.stringify(cloud.messages)).toContain('Attached binary file')
 })
+
+it('uses current image and hybrid video routes even when previous answers name stale providers', async () => {
+  const { withMediaRoute, mediaRoute } = await import('../src/media-routing.ts')
+  const message = createUserMessage({
+    content: [{ type: 'text', text: 'qué modelo de generación de video e iamage usas solo dame el nombre' }],
+    source: { kind: 'user' },
+  })
+  const options = { ...request([message]), provider: 'phoenix-local' }
+  const resolve = () => mediaRoute({
+    qwenImagePreferred: () => true, qwenImageTrialStatus: () => 'archivos_presentes',
+    hybridVideoAvailable: () => true, localH3Configured: () => true,
+  })
+  const result = withMediaRoute(options, resolve)
+  expect(result.system).toContain('Qwen-Image-2.1-Turbo Q5_K_S')
+  expect(result.system).toContain('MiniMax H3 híbrido FL2VA/Ref2VA INT8')
+  expect(result.messages).toBe(options.messages)
+  expect(withMediaRoute({ ...options, messages: [] }, resolve).system).toBe(options.system)
+  expect(withMediaRoute(options, () => mediaRoute(undefined))).toBe(options)
+})

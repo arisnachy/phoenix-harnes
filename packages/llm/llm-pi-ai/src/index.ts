@@ -1,3 +1,4 @@
+import { mediaRoute } from './media-routing.ts'
 /**
  * Generic pi-ai-backed LLM adapter plugin. One plugin instance owns a dict of
  * provider routes; a route naming an installed pi-ai provider inherits that
@@ -415,6 +416,7 @@ export function apply(ctx: Context, config: Config): void {
     negotiateLocalContext: (profile, modelId, requiredContext, signal) =>
       resolvePhoenixLocalModel(profile, signal, { modelId, requiredContext }),
     resolveAttachments: () => ctx.get('attachments'),
+    resolveMediaRoute: () => mediaRoute((ctx.get as (key: string) => unknown)('pluginInventory') as Parameters<typeof mediaRoute>[0]),
     onReplayDegrade: ({ provider, model, reason }) => {
       ctx.logger.warn(
         `llm-pi-ai: unusable replay state on assistant history for route "${provider}/${model}";`

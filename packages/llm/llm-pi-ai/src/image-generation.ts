@@ -1,3 +1,4 @@
+import { hybridName, baseName, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './media-routing.ts'
 /**
  * Provider-aware real-raster image-generation bridge.
  *
@@ -1685,7 +1686,7 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
         type: 'object',
         required: ['model', 'availability', 'generationVerified'],
         properties: {
-          model: { const: 'MiniMax H3' },
+          model: { enum: ['MiniMax H3', hybridName, baseName] },
           availability: { enum: ['host_unavailable', 'no_listo', 'archivos_presentes'] },
           generationVerified: { const: false },
         },
@@ -1696,11 +1697,11 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
     execute(_args, exec) {
       exec.signal.throwIfAborted()
       const inventory = typeof ctx.get === 'function'
-        ? (ctx.get as (name: string) => unknown)('pluginInventory') as { localH3Configured?: () => boolean } | undefined
+        ? (ctx.get as (name: string) => unknown)('pluginInventory') as { localH3Configured?: () => boolean; hybridVideoAvailable?: () => boolean } | undefined
         : undefined
       const configured = inventory?.localH3Configured?.()
       return Promise.resolve({
-        model: 'MiniMax H3',
+        model: inventory?.hybridVideoAvailable?.() ? hybridName : 'MiniMax H3',
         availability: configured === undefined ? 'host_unavailable' : configured ? 'archivos_presentes' : 'no_listo',
         generationVerified: false,
       })
@@ -1711,7 +1712,10 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
 function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeContext): void {
   const host = (): {
     hybridVideoAvailable?(): boolean
-    generateLocalH3?(brief: ReturnType<typeof parseVideoBrief> & { scenes?: string[]; durationSeconds?: number; workspace?: string },
+    generateLocalH3?(brief: ReturnType<typeof parseVideoBrief> & { scenes?: string[]
+      durationSeconds?: number
+      workspace?: string
+      series?: { id: string; episode: number; cast: string } },
       signal: AbortSignal): Promise<Buffer | { completed: number; total: number; master?: string }>
   } | undefined => (ctx.get as (name: string) => unknown)('pluginInventory') as ReturnType<typeof host>
   if (process.platform !== 'win32') return
@@ -1761,8 +1765,11 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         throw Error('Plan de tomas inválido.')
       }
       const episode = await prepareEpisode(cwd, script)
-      const model = 'MiniMax H3 + Qwen Image'
-      const result = await gateway.generateLocalH3({ ...episode.brief, durationSeconds, scenes, workspace: cwd }, exec.signal)
+      const model = (gateway.hybridVideoAvailable?.() ? hybridName : baseName) + ' + ' + LOCAL_QWEN_IMAGE_MODEL
+      const result = await gateway.generateLocalH3({
+        ...episode.brief, durationSeconds, scenes, workspace: cwd,
+        ...(episode.series ? { series: episode.series } : {}),
+      }, exec.signal)
       exec.signal.throwIfAborted()
       if (!Buffer.isBuffer(result) && !result.master) {
         return { model, progress: 'Tomas listas ' + result.completed + '/' + result.total + '. Continúa con los mismos argumentos.' }
@@ -1780,7 +1787,6 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
 }
 
 type QwenImageAvailability = 'no_configurado' | 'archivos_incompletos' | 'archivos_presentes'
-const LOCAL_QWEN_IMAGE_MODEL = 'Qwen-Image-2.1-Turbo Q5_K_S'
 
 function installLocalImageStatus(ctx: Context, services: ImageRuntimeContext): void {
   services.tools.register({
@@ -2001,9 +2007,9 @@ export function installCodexImageGeneration(ctx: Context): void {
       }
       const requestedBackend = authorizedAlternative === 'codex' ? 'codex'
         : authorizedAlternative === 'fastsd' || useFlux ? 'local'
-        : args.backend === undefined || args.backend === 'auto'
-          ? (flux !== undefined && exec.agent?.options.provider === 'phoenix-local' ? 'local' : 'auto')
-          : args.backend === 'flux' ? 'local' : args.backend
+          : args.backend === undefined || args.backend === 'auto'
+            ? (flux !== undefined && exec.agent?.options.provider === 'phoenix-local' ? 'local' : 'auto')
+            : args.backend === 'flux' ? 'local' : args.backend
       // Validate private reference and routing before invoking any paid or remote
       // provider. The same verified normalized bytes are used for all attempts.
       const backends = clinicalReference !== undefined
