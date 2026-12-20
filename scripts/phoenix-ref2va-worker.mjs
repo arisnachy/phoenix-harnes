@@ -6,7 +6,9 @@ import { createServer } from 'node:net';
 import { mkdir, mkdtemp, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { buildRef2vaGraph, ref2vaOutput, H3_DESKTOP_CHECKPOINT } from './phoenix-ref2va-workflow.mjs';
+import { buildRef2vaGraph, prepareRef2vaWav, ref2vaOutput, H3_DESKTOP_CHECKPOINT } from './phoenix-ref2va-workflow.mjs';
+
+export { prepareRef2vaWav }
 
 const assets = [
  ['diffusion_models',H3_DESKTOP_CHECKPOINT,20970379632,'64f57f77ed85df04f7c0989ab84a5c3c110fb43a40dbc9badfe8ab2d5baafbca'],
@@ -40,13 +42,15 @@ function isPng(input){
  return Buffer.isBuffer(input) && input.length>=24 && input.length<=24*1024*1024
   && input.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
 }
-export async function renderRef2va(media, reference, prompt, signal, seconds=5, previous) {
+export async function renderRef2va(media, reference, prompt, signal, seconds=5, previous, guide) {
  if(!isPng(reference)) throw new Error('Ref2VA requiere una referencia PNG válida.');
- const graph=buildRef2vaGraph(prompt,42,seconds,Boolean(previous));
+ const wav = guide === undefined ? undefined : prepareRef2vaWav(guide, seconds);
+ const graph = buildRef2vaGraph(prompt, 42, seconds, Boolean(previous), wav !== undefined);
  const work=await mkdtemp(join(media.root,'phoenix-ref2va-'));
  await mkdir(join(work,'input')); await mkdir(join(work,'output'));
  if(previous) await writeFile(join(work,'input','previous.png'),previous,{signal,flag:'wx'});
  await writeFile(join(work,'input','reference.png'),reference,{signal,flag:'wx'});
+ if (wav !== undefined) await writeFile(join(work, 'input', 'guide.wav'), wav, { signal, flag: 'wx' });
  const modelPaths={ref2va:{base_path:join(media.root,'models'),diffusion_models:'diffusion_models',
   text_encoders:'text_encoders',vae:'vae',loras:'loras'}};
  await writeFile(join(work,'models.yaml'),JSON.stringify(modelPaths),{flag:'wx',signal});

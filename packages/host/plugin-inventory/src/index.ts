@@ -1,6 +1,6 @@
 import { produce, type Plan } from './local-h3-production.js'
 import { localMediaJobState, localVideoMediaReady, setupMissingMediaForVideo, startLocalMediaJob } from './local-media-job.js'
-import { configuredRef2vaRoot, loadRef2vaWorker } from './local-h3-ref2va.js'
+import { configuredRef2vaRoot, loadRef2vaWorker, readRef2vaGuide } from './local-h3-ref2va.js'
 import { verifyLocalH3, renderLocalH3 } from './local-h3-video.js'
 import { configuredQwenTrialRoot, loadQwenTrialWorker, qwenImagePreferred, qwenImageTrialStatus } from './qwen-image-trial.js'
 import { configuredFluxRoot, loadFluxWorker, type FluxImageInput } from './flux-image.js'
@@ -1296,6 +1296,10 @@ export class PluginInventoryGateway extends TypertRemoteService {
     const worker = await loadQwenTrialWorker()
     const files = await worker.verifyQwenTrial(root, signal)
     const ref2vaRoot = configuredRef2vaRoot()
+    if ('scenes' in brief && brief.guideWav !== undefined && (
+      ref2vaRoot === undefined || brief.dialogue !== undefined || brief.series !== undefined
+      || brief.scenes.length !== 1 || brief.durationSeconds < 5 || brief.durationSeconds > 15
+    )) throw Error('La guía WAV requiere MiniMax híbrido y una sola toma de 5 a 15 segundos sin doblaje.')
     const draw = () => worker.runQwenTrial(root, files, {
       prompt: brief.imagePrompt, width: 1536, height: 1024, seed: 42,
     }, signal)
@@ -1306,6 +1310,13 @@ export class PluginInventoryGateway extends TypertRemoteService {
     }
     const ref = await loadRef2vaWorker()
     const media = await ref.verifyRef2va(ref2vaRoot, signal)
+    if ('scenes' in brief && brief.guideWav !== undefined) {
+      const input = await readRef2vaGuide(brief.workspace, brief.guideWav, signal)
+      const wav = ref.prepareRef2vaWav(input, brief.durationSeconds)
+      const prompt = [brief.videoPrompt, brief.scenes[0]].filter(Boolean).join('\n')
+      return local.withImageGpuTurn(async () =>
+        ref.renderRef2va(media, await draw(), prompt, signal, brief.durationSeconds, undefined, wav), signal)
+    }
     if (!('scenes' in brief)) {
       return local.withImageGpuTurn(async () => ref.renderRef2va(media, await draw(), brief.videoPrompt, signal), signal)
     }
