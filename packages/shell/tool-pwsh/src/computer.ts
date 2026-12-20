@@ -12,7 +12,7 @@
  * @module @phoenix-ai/dsh-tool-pwsh/computer
  */
 
-import { warmDesktop } from './warm-desktop.ts'
+import { followWindow, warmDesktop } from './warm-desktop.ts'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
@@ -1033,6 +1033,12 @@ public static class PhoenixDesktop {
     return GetAncestor(WindowFromPoint(((long)y << 32) | (uint)x), 2) == hWnd;
   }
 
+  public static uint CaptureOwner(IntPtr hWnd) {
+    uint pid;
+    GetWindowThreadProcessId(hWnd, out pid);
+    return pid;
+  }
+
   public static int[] CaptureBounds(IntPtr hWnd) {
     if (hWnd == IntPtr.Zero || !IsWindow(hWnd) || IsIconic(hWnd))
       throw new InvalidOperationException("selected screenshot window is unavailable or minimized");
@@ -1497,6 +1503,11 @@ switch ($action) {
       # Fail closed rather than returning the foreground/another conversation.
       $hwnd = [PhoenixDesktop]::ResolveWindow($target)
       $size = [PhoenixDesktop]::CaptureBounds($hwnd)
+      if ($env:PHX_PREVIEW) {
+        $ownerId = [PhoenixDesktop]::CaptureOwner($hwnd)
+        if (-not $ownerId -or ($global:previewOwner -and $global:previewOwner -ne $ownerId)) { throw 'Window owner changed' }
+        $global:previewOwner = $ownerId
+      }
       $bitmap = New-Object System.Drawing.Bitmap -ArgumentList $size[0], $size[1]
     } else {
       $bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
@@ -2045,6 +2056,7 @@ async function attachDesktopScreenshot(
   exec: ToolRunContext,
   base64Png: string,
   label: string,
+  target?: string,
 ): Promise<boolean> {
   if (exec.agent === undefined) throw new Error('Computer screenshot requires an owning agent session')
   if (base64Png.length === 0) throw new Error('Computer screenshot driver returned no image bytes')
@@ -2057,7 +2069,9 @@ async function attachDesktopScreenshot(
   // Keep the genuine Desktop Live frame observable in the conversation even
   // when no durable model-image store has been mounted yet.
   try {
-    await publishDesktopObservation(String(exec.agent.session.header.id), bytes)
+    const id = String(exec.agent.session.header.id)
+    await publishDesktopObservation(id, bytes)
+    void followWindow(WINDOWS_DRIVER, desktopObservationPath(id), target).catch(() => undefined)
   } catch {
     // User-facing preview is best-effort, not proof the desktop capture failed.
   }
@@ -2261,7 +2275,7 @@ export function registerComputerTool(ctx: Context): void {
 
       if (args.action === 'screenshot') {
         postScreenshot = await attachDesktopScreenshot(ctx, exec, output,
-          desktopScreenshotLabel('PHOENIX desktop screenshot', effectiveArgs.target))
+          desktopScreenshotLabel('PHOENIX desktop screenshot', effectiveArgs.target), effectiveArgs.target)
       } else if (!isMiniBrowserReceipt(output) && (shouldCaptureAfterAction(args.action)
         || (args.action === 'move' && computerVerificationTarget(effectiveArgs, output) !== undefined))) {
         if (args.action !== 'move') await delay(POST_ACTION_SETTLE_MS, exec.signal)
@@ -2272,7 +2286,7 @@ export function registerComputerTool(ctx: Context): void {
           action: 'screenshot', ...(screenshotTarget === undefined ? {} : { target: screenshotTarget }),
         }, exec.signal, session === undefined ? undefined : String(session.header.id))
         postScreenshot = await attachDesktopScreenshot(ctx, exec, fresh,
-          desktopScreenshotLabel(`PHOENIX post-${args.action} desktop screenshot`, screenshotTarget))
+          desktopScreenshotLabel(`PHOENIX post-${args.action} desktop screenshot`, screenshotTarget), screenshotTarget)
       }
 
       return {
