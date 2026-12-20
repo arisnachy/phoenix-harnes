@@ -55,8 +55,8 @@ export function withMediaRoute(options: GenerateOptions, resolve?: () => ReturnT
   const system = [options.system, production,
     production && 'Para continuar consulta local_video_status(seriesId). Reanuda con resume=true, seriesId y episode si sigue pendiente.',
     production && 'Si piden programar, conserva serie, episodio y espacio en la tarea. Verifica el estado antes de repetir una toma.',
-    production && 'Para diálogo literal español usa nativeAudio.soundtrack=scripted y dialogue por toma. Vacío = silencio.',
-    production && 'Piper guía los labios y sustituye toda la pista. Si piden audio nativo, conserva soundtrack=native.',
+    production && 'MiniMax H3 genera voz, efectos, ambiente y música. Usa nativeAudio y una frase literal en dialogue por toma.',
+    production && 'En scenes marca [speaker: Nombre] donde habla. No repitas la locución. Para efectos sin habla usa dialogue vacío.',
     'PHOENIX · Preferencias actuales del Host. Tienen prioridad sobre el historial y catálogos.',
     ...facts, 'Usa estos motores primero. Si fallan, informa y pide permiso antes de cambiar de proveedor.',
     'Al identificar generadores, distingue modelos locales de conectores MCP. Confirma generación solo con recibo.'].filter(Boolean).join('\n')

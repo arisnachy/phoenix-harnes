@@ -140,27 +140,44 @@ it('never commits dialogue that still fails after the only retry', async () => {
   }
 })
 
-it('conditions motion with the exact script before rendering and keeps the audio for resume', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'h3-guide-'))
+it('anchors a single native utterance at the actor cue without losing the ambience or score', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-speaker-'))
   try {
-    const line = 'El tren sale mañana.'
-    const wav = Buffer.from('test audio')
-    const result = await produce({ root, python: 'unused' }, {
-      workspace: root, imagePrompt: 'Train', videoPrompt: 'Trip',
-      scenes: ['The driver speaks.', 'The train leaves.'], dialogue: [line, ''], durationSeconds: 16,
-      nativeAudio: { soundtrack: 'scripted', language: 'Spanish', voice: 'Adult', soundscape: 'Station.', music: 'N/A' },
-    }, AbortSignal.timeout(5000), async () => Buffer.from('reference'),
-    async (_image, prompt, _seconds, _previous, _refs, _seed, guide) => {
-      expect(guide).toEqual(wav)
-      expect(prompt).toContain('mouth shapes')
-      return Buffer.from('rendered')
-    }, undefined, async (text) => {
-      expect(text).toBe(line)
-      return wav
+    await produce({ root, python: 'unused' }, {
+      workspace: root, imagePrompt: 'Stage', videoPrompt: 'Scene',
+      scenes: ['Ken waves. [speaker: Ana] Ken smiles.', 'The curtain falls.'], dialogue: ['Hola...', ''],
+      nativeAudio: { language: 'Spanish', voice: 'a warm alto', soundscape: 'Curtain rustle.', music: 'Guitar.' },
+      durationSeconds: 16,
+    }, AbortSignal.timeout(5000), async () => Buffer.from('cast'), async (_image, prompt) => {
+      expect(prompt).toMatch(/Ken waves.*Ana .*<d>\[Spanish\] Hola\.<\/d>.*Ken smiles/u)
+      expect(prompt.match(/<d>/gu)).toHaveLength(1)
+      expect(prompt).toContain('Curtain rustle.')
+      expect(prompt).toContain('Guitar.')
+      return Buffer.from('shot')
     })
-    expect(result.completed).toBe(1)
-    const [job] = await readdir(root)
-    expect(await readFile(join(root, job!, '0.wav'))).toEqual(wav)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('rejects invented speech in nonverbal shots and avoids retrying rejected seeds after restart', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-ambient-'))
+  try {
+    const seeds: number[] = []
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(produce({ root, python: 'unused' }, {
+        workspace: root, imagePrompt: 'Stage', videoPrompt: 'Scene',
+        scenes: ['Rain falls.', 'Lights dim.'], dialogue: ['', ''], durationSeconds: 16,
+        nativeAudio: { language: 'Spanish', voice: 'N/A', soundscape: 'Rain.', music: 'Guitar.' },
+      }, AbortSignal.timeout(5000), async () => Buffer.from('cast'), async (_image, _prompt, _seconds, _prev, _refs, seed) => {
+        seeds.push(seed!)
+        return Buffer.from('unwanted speech')
+      }, async (_video, expected) => {
+        expect(expected).toBe('')
+        return false
+      })).rejects.toThrow(/verificar/u)
+    }
+    expect(seeds).toEqual([42, 43, 44, 45])
   } finally {
     await rm(root, { recursive: true, force: true })
   }

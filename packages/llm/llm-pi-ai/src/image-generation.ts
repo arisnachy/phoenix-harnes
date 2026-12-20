@@ -1794,8 +1794,9 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Informa del avance en el idioma del usuario. Planifica acciones distintas y un desenlace solo en la última toma.',
       'Usa nativeAudio al planificar audio nativo. En los parámetros internos de MiniMax, redacta acción, ambiente y voz en inglés; conserva el diálogo literal y el texto visible en su idioma original.',
       'No escribas locuciones ni diálogo en las descripciones. Una sola persona habla por toma.',
-      'Para diálogo español literal usa nativeAudio.soundtrack=scripted. Piper guía la boca y reemplaza toda la banda sonora.',
-      'Para voces de personaje, música y ambiente nativos usa soundtrack=native y verifica el diálogo.',
+      'MiniMax genera voz, ambiente, efectos y música juntos. En scenes inserta [speaker: Nombre] en el instante de habla.',
+      'Ejemplo: Ken turns toward camera. [speaker: Ken] He smiles. En dialogue escribe solo la frase. Para una risa describe la acción.',
+      'Usa nativeAudio y dialogue por toma, incluso para silencio verbal (cadena vacía). Mantén una sola boca visible al hablar.',
     ].join(' '),
     parameters: {
       type: 'object', additionalProperties: false,
@@ -1811,8 +1812,6 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           type: 'object', additionalProperties: false, required: ['language', 'voice', 'soundscape', 'music'],
           description: 'Audio nativo de MiniMax. Obligatorio para un plan nuevo con diálogo. No se usa con un WAV.',
           properties: {
-            soundtrack: { type: 'string', enum: ['scripted', 'native'],
-              description: 'scripted para guion literal en español con Piper. native para sonido conjunto de MiniMax.' },
             language: { type: 'string', maxLength: 32, description: 'Nombre del idioma hablado en inglés, por ejemplo Spanish. No es el idioma del chat.' },
             voice: { type: 'string', maxLength: 160, description: 'Identidad y acento vocal en inglés, sin palabras habladas. Ejemplo: a relaxed adult Dominican Spanish voice.' },
             soundscape: { type: 'string', maxLength: 240, description: 'Ambiente y efectos físicos en inglés, sin diálogo ni locución.' },
