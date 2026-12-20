@@ -21,6 +21,7 @@ describe('Tooltip', () => {
       expect(label).not.toHaveBeenCalled()
       act(() => { vi.advanceTimersByTime(1) })
       expect(screen.getByRole('tooltip').textContent).toBe('Timing details')
+      expect(screen.getByRole('tooltip').parentElement).toBe(document.body)
       expect(label).toHaveBeenCalledOnce()
     } finally {
       vi.useRealTimers()
