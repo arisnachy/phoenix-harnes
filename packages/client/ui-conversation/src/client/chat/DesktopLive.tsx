@@ -108,11 +108,14 @@ export function DesktopLive({ sessionId, active }: { sessionId: string; active: 
     if (!active || collapsed || live !== null) return
     let stopped = false
     let busy = false
+    let timer: number | undefined
     const request = new AbortController()
     const url = '/phoenix-desktop-live/'
     const suffix = '?sessionId=' + encodeURIComponent(sessionId)
     const poll = async () => {
-      if (busy || stopped) return
+      if (busy || stopped || document.hidden) return
+      window.clearTimeout(timer)
+      let delay = 1200
       busy = true
       try {
         const stateResponse = await fetch(url + 'state' + suffix, {
@@ -122,6 +125,7 @@ export function DesktopLive({ sessionId, active }: { sessionId: string; active: 
         const state = await stateResponse.json() as DesktopState
         if (stopped || typeof state.available !== 'boolean') return
         setStatus(state)
+        if (state.available && state.paused) return
         if (!state.available) {
           setImage(undefined)
           if (imageRef.current) URL.revokeObjectURL(imageRef.current)
@@ -140,19 +144,25 @@ export function DesktopLive({ sessionId, active }: { sessionId: string; active: 
         imageRef.current = next
         imageOwnerRef.current = sessionId
         setImage(next)
+        delay = state.source === 'observation' ? 500 : 250
         if (previous) URL.revokeObjectURL(previous)
       } catch (error) {
         if (!stopped) {
           setStatus({ available: false, paused: false, title: '', reason: error instanceof Error ? error.message : 'Desktop Live no disponible.' })
         }
-      } finally { busy = false }
+      } finally {
+        busy = false
+        if (!stopped && !document.hidden) timer = window.setTimeout(() => { void poll() }, delay)
+      }
     }
+    const resume = (): void => { if (!document.hidden) void poll() }
+    document.addEventListener('visibilitychange', resume)
     void poll()
-    const timer = window.setInterval(() => { void poll() }, 650)
     return () => {
       stopped = true
       request.abort()
-      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', resume)
+      window.clearTimeout(timer)
     }
   }, [sessionId, active, collapsed, live])
 
@@ -165,7 +175,7 @@ export function DesktopLive({ sessionId, active }: { sessionId: string; active: 
   return (
     <section className={css.root} data-chat-flow-kind="desktop-live" aria-label="Phoenix Desktop Live">
       <header className={css.header}>
-        <strong>▣ Desktop Live</strong>
+        <strong>▣ Skydive · Desktop Live</strong>
         <span className={css.status}>{liveWindow ? 'Ventana en directo' : status.available
           ? status.paused ? 'Pausado' : status.source === 'observation' ? 'Captura reciente' : 'Captura nativa'
           : 'Sin conexión'}</span>
@@ -180,7 +190,7 @@ export function DesktopLive({ sessionId, active }: { sessionId: string; active: 
       {!collapsed && (liveWindow
         ? <div className={css.viewport}>
           <video ref={videoRef} className={css.frame} autoPlay muted playsInline aria-label="Ventana Windows compartida en tiempo real" />
-          <div className={css.caption}>Vídeo de la ventana que seleccionaste · Cambiar de pestaña no cambia la ventana compartida. La captura no controla la aplicación.</div>
+          <div className={css.caption}>Solo ves la ventana elegida. Compartirla no concede control.</div>
         </div>
         : status.available && ownedImage
           ? <div className={css.viewport}>
@@ -192,7 +202,7 @@ export function DesktopLive({ sessionId, active }: { sessionId: string; active: 
           : <div className={css.empty}>
             <strong>No hay una aplicación verificada en Desktop Live.</strong>
             <p>{status.reason || 'Kira debe iniciar Computer Use y seleccionar una ventana real.'}</p>
-            <p>Para ver Paint u otra aplicación continuamente desde Phoenix Web, pulsa «Compartir ventana en directo» y elige solo esa ventana. Tu autorización no se comparte con otras conversaciones.</p>
+            <p>Elige «Compartir ventana en directo» y selecciona una ventana. Solo se comparte en esta conversación.</p>
           </div>)}
     </section>
   )
