@@ -122,9 +122,22 @@ export function LivingMascot({ pose: observedPose, large = false, hour, activity
         if (ticket === generation) cleanup = mountFinix(canvas, ambient, () => live.current, setRendered)
       }).catch(() => { if (ticket === generation) setRendered(false) })
     }
+    const lost = (event: Event): void => {
+      event.preventDefault()
+      generation++
+      setRendered(false)
+    }
+    canvas.addEventListener('webglcontextlost', lost)
+    canvas.addEventListener('webglcontextrestored', sync)
     sync()
     reduced.addEventListener('change', sync)
-    return () => { generation++; reduced.removeEventListener('change', sync); cleanup?.() }
+    return () => {
+      generation++
+      canvas.removeEventListener('webglcontextlost', lost)
+      canvas.removeEventListener('webglcontextrestored', sync)
+      reduced.removeEventListener('change', sync)
+      cleanup?.()
+    }
   }, [enabled, ambient])
   return (
     <svg viewBox="0 0 120 108" className={css.livingMascot} data-mascot-pose={pose} data-observed-pose={observedPose} data-finix-gallery={gallery} data-finix-scene={scene}

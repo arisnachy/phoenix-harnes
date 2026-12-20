@@ -42,7 +42,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   const [draftName, setDraftName] = useState(name)
   const [rows, setRows] = useState<readonly FinixOutput[]>([])
   const [cleared, setCleared] = useState(readCleared)
-  const visibleRows = rows.filter(row => cleared.get(row.id) !== outputRevision(row) && (!row.resident || row.initiative !== undefined))
+  const visibleRows = rows.filter(row => cleared.get(row.id) !== outputRevision(row) && (!row.resident || row.status === 'failed' || row.initiative !== undefined))
   const clearConversation = (): void => {
     const next = new Map(cleared)
     for (const row of rows) { next.delete(row.id); next.set(row.id, outputRevision(row)) }
@@ -75,7 +75,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
     setReceipt(undefined)
     try {
       await submitMessage(instruction, new AbortController().signal)
-      setDrafts(previous => {
+      setDrafts((previous) => {
         const next = new Map(previous)
         if (next.get(session)?.trim() === instruction) next.delete(session)
         return next
@@ -110,10 +110,13 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   }, [loadOutput, open, refreshRevision])
   const running = !error && rows.some(row => row.status === 'running')
   const pose: MascotPose = running ? 'plan' : !error && rows.some(row => row.status === 'failed') ? 'tools' : 'ready'
-  const notice = !error ? visibleRows.find(row => row.resident && row.initiative !== undefined)?.initiative : undefined
+  const item = visibleRows.find(row => row.resident && row.initiative !== undefined)
+    ?? visibleRows.find(row => row.status === 'failed')
+  const notice = item?.initiative ?? (item ? 'Necesita atención · ' + item.title : undefined)
+  const revision = item ? JSON.stringify([item.id, outputRevision(item), notice]) : undefined
   const [acknowledged, setAcknowledged] = useState<string | undefined>()
-  useEffect(() => { if (open && notice !== undefined) setAcknowledged(notice) }, [open, notice])
-  const showNotice = !open && notice !== undefined && notice !== acknowledged
+  useEffect(() => { if (open && notice !== undefined) setAcknowledged(revision) }, [open, notice, revision])
+  const showNotice = !open && notice !== undefined && revision !== acknowledged
   return <aside className={css.dock} data-finix-dock="" data-open={open ? 'true' : 'false'} data-hero={hero ? 'true' : 'false'} data-available={available ? 'true' : 'false'} aria-label="Centro de actividad de Finix y Kira">
     <div className={css.team} data-shared-kira-seat="">{team}</div>
     {open && <section id={id} className={css.panel} aria-label="Salida de Finix">
@@ -124,10 +127,10 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
         <button type="button" className={css.rename} aria-label="Personalizar nombre de Finix" onClick={() => { setDraftName(name); setEditingName(value => !value) }}>✎</button>
         <button type="button" className={css.close} aria-label="Cerrar salida de Finix" onClick={onToggle}>×</button>
       </div>
-      {editingName && <form className={css.nameForm} onSubmit={event => {
+      {editingName && <form className={css.nameForm} onSubmit={(event) => {
         event.preventDefault(); setName(saveCompanionName(draftName)); setEditingName(false)
       }}><label>Nombre<input aria-label="Nombre de tu compañero" value={draftName} maxLength={24} onChange={event => setDraftName(event.currentTarget.value)} /></label><button type="submit">Guardar</button></form>}
-      <div className={css.items} ref={feed} role="log" aria-label="Conversación de Finix" onScroll={event => {
+      <div className={css.items} ref={feed} role="log" aria-label="Conversación de Finix" onScroll={(event) => {
         const el = event.currentTarget
         follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
       }}>
@@ -138,17 +141,19 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
           {!row.resident && <div className={css.request}>{row.recurring ? 'Misión · ' : ''}{row.title}</div>}
           <div className={css.byline}><span className={css.miniAvatar}><LivingMascot pose={row.status === 'running' && !error ? 'plan' : row.status === 'failed' ? 'tools' : 'ready'} /></span><strong>{name}</strong><span>· {row.resident ? 'Iniciativa propia' : 'Respuesta'}</span></div>
           {row.resident && row.initiative && <div className={css.result}>{row.initiative}</div>}
-          {!row.resident && row.recentHistory.filter(item => item.summary !== undefined || item.error !== undefined).slice(-1).map((item, i) =>
-            <div className={css.result} key={i}><MarkdownText text={item.summary ?? item.error ?? ''} /></div>)}
+          {(!row.resident || row.status === 'failed') && row.recentHistory
+            .filter(item => item.summary !== undefined || item.error !== undefined).slice(-1).map((item, i) =>
+              <div className={css.result} key={i}><MarkdownText text={item.summary ?? item.error ?? ''} /></div>)}
           {(error || row.status === 'running' || row.status === 'failed' || row.status === 'paused' || row.status === 'cancelled') && <span className={css.state}>{error ? 'Estado anterior · sin conexión actual' : statusText[row.status] ?? row.status}</span>}
         </article>)}
       </div>
-      <form className={css.composer} aria-label="Enviar mensaje directo a Finix" onSubmit={event => { event.preventDefault(); void sendMessage() }}>
+      <form className={css.composer} aria-label="Enviar mensaje directo a Finix" onSubmit={(event) => { event.preventDefault(); void sendMessage() }}>
         {receipt !== undefined && receipt.session === composerSession && <p className={css.composerReceipt} role={receipt.failed ? 'alert' : 'status'}>{receipt.text}</p>}
         <div className={css.composerRow}>
           <textarea aria-label={'Mensaje para ' + name} placeholder={composerSession === undefined ? 'Abre una conversación…' : 'Habla con ' + name + '…'} rows={1} maxLength={6000} value={draft}
-            disabled={submitMessage === undefined || composerSession === undefined || sending} onChange={event => setDraft(event.currentTarget.value)}
-            onKeyDown={event => {
+            disabled={submitMessage === undefined || composerSession === undefined || sending}
+            onChange={event => setDraft(event.currentTarget.value)}
+            onKeyDown={(event) => {
               if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
               event.preventDefault()
               void sendMessage()
@@ -160,7 +165,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
         <p className={css.hint}>{composerSession === undefined ? 'Selecciona un espacio y una conversación.' : 'También desde el input principal con @finix-local · misión: objetivo'}</p>
       </form>
     </section>}
-    {showNotice && <div className={css.speech} role="status" data-finix-initiative-bubble=""><button type="button" className={css.speechText} onClick={onToggle}><strong>{name}</strong><span>{notice}</span></button><button type="button" className={css.speechClose} aria-label="Descartar aviso de Finix" onClick={() => setAcknowledged(notice)}>×</button></div>}
+    {showNotice && <div className={css.speech} role="status" data-finix-initiative-bubble=""><button type="button" className={css.speechText} onClick={onToggle}><strong>{name}</strong><span>{notice}</span></button><button type="button" className={css.speechClose} aria-label="Descartar aviso de Finix" onClick={() => setAcknowledged(revision)}>×</button></div>}
     <button type="button" className={css.launcher} aria-label={open ? 'Ocultar Finix' : 'Abrir Finix'} aria-expanded={open} aria-controls={open ? id : undefined} onClick={onToggle} title={name}>
       <LivingMascot pose={pose} />{(running || showNotice) && <span className={css.dot} aria-label={running ? 'Trabajando' : 'Aviso pendiente'} />}
     </button>
