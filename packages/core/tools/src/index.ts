@@ -68,6 +68,22 @@ const SDK_RENDERERS: Record<string, (schemas: ToolSdkSchema[]) => string> = {
 
 const NATIVE_IMAGE_GENERATION_TOOL = 'image_generation'
 const LOCAL_VIDEO_TOOL = 'local_video_generation'
+const LOCAL_MEDIA_STATUS = ['local_image_status', 'local_video_status'] as const
+
+/** A model-selected provider or old approval must not silently replace local media. */
+function unapprovedMediaAlternative(name: string, text: string | undefined, view: ReadonlyMap<string, ToolDefinition>): boolean {
+  const match = /^mcp__(fastsd|canva|heygen|higgsfield|magnific|fal|replicate)__(.+)$/u.exec(name)
+  if (!match) return false
+  const [, provider, operation = ''] = match
+  const video = /video|talking_photo|avatar_generation/u.test(operation)
+  const generated = /generate|generat|create|image_to_video|text_to_video|reference_to_video/u.test(operation)
+  if (!generated || !view.has(video ? 'local_video_status' : 'local_image_status')) return false
+  const query = localDiscoveryText(text ?? '')
+  if (/\b(?:no|not|never|sin)\b/u.test(query)) return true
+  const selected = /\b(?:con|usando|usa|usar|using|with|use)\s+(fastsd|canva|heygen|higgsfield|magnific|fal|replicate)\b/u.exec(query)
+  return selected?.[1] !== provider
+}
+
 function localVideoIntent(text: string | undefined): boolean {
   return text !== undefined && /\b(?:videos?|clips?|tomas?|cortometraje|largometraje|pelicula|minimax h3|ref2va|local_video_generation)\b/iu.test(text.normalize('NFD').replace(/\p{Diacritic}/gu,''))
     && /\b(?:genera\w*|crea\w*|haz\w*|render\w*|produc\w*|make|continua\w*|reanuda\w*|monta\w*)\b/iu.test(text.normalize('NFD').replace(/\p{Diacritic}/gu, ''))
@@ -1578,7 +1594,8 @@ export class ToolRuntime extends Service {
     const view = this.view(scope, requestProvider)
     const local = localDiscovery(scope, requestProvider)
     const currentText = scope === undefined ? undefined : this.localHumanText.get(scope)
-    const candidates = [...view.visible.values()].filter(definition => local
+    const candidates = [...view.visible.values()].filter(definition => !local
+      || !unapprovedMediaAlternative(definition.name, currentText, view.visible)).filter(definition => local
       ? definition.name !== TOOL_SEARCH_NAME && definition.name !== RUN_CODE_NAME
         && (definition.name !== NATIVE_IMAGE_GENERATION_TOOL || currentText === undefined || localExplicitImageIntent(currentText))
       : isMcpToolName(definition.name))
@@ -1877,6 +1894,16 @@ export class ToolRuntime extends Service {
     if (localDiscovery(scope, requestProvider) && currentText !== undefined && !localExplicitImageIntent(currentText)) {
       definitions = definitions.filter(definition => definition.name !== NATIVE_IMAGE_GENERATION_TOOL)
     }
+    if (localDiscovery(scope, requestProvider)) {
+      definitions = definitions.filter(definition => !unapprovedMediaAlternative(definition.name, currentText, view.visible))
+      const mediaQuery = /\b(?:minimax|hailuo|qwen[\s-]+(?:image|imagen)|generador(?:es)? de (?:video|imagen(?:es)?))\b/u
+      if (currentText !== undefined && mediaQuery.test(localDiscoveryText(currentText))) {
+        for (const name of LOCAL_MEDIA_STATUS) {
+          const status = view.visible.get(name)
+          if (status !== undefined && !definitions.includes(status)) definitions.push(status)
+        }
+      }
+    }
     const videoTool = view.visible.get(LOCAL_VIDEO_TOOL)
     definitions = definitions.filter(definition => definition.name !== LOCAL_VIDEO_TOOL)
     if (videoTool !== undefined && requestProvider === 'phoenix-local' && localVideoIntent(currentText)) definitions.push(videoTool)
@@ -2172,6 +2199,7 @@ export class ToolRuntime extends Service {
     const tool = view.visible.get(name)
     if (tool === undefined) return undefined
     const currentText = scope === undefined ? undefined : this.localHumanText.get(scope)
+    if (localDiscovery(scope) && unapprovedMediaAlternative(name, currentText, view.visible)) return undefined
     if (name === LOCAL_VIDEO_TOOL && !localVideoIntent(currentText)) return undefined
     if (name === NATIVE_IMAGE_GENERATION_TOOL && localDiscovery(scope) && currentText !== undefined
       && !localExplicitImageIntent(currentText)) return undefined

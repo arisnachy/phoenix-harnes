@@ -100,3 +100,43 @@ it('advertises Qwen and checks live file presence even when the host arrives aft
   })
   expect(generate).not.toHaveBeenCalled()
 })
+
+it('keeps Qwen first for Windows local chat even without a saved preference, and does not fall back', async () => {
+  const tools = new Map<string, (args: unknown, exec: unknown) => Promise<unknown>>()
+  const qwen = vi.fn(async () => { throw new Error('Qwen GPU busy') })
+  const flux = vi.fn(async () => { throw new Error('unexpected FLUX fallback') })
+  const ctx = {
+    tools: { register(tool: { name: string; execute: (args: unknown, exec: unknown) => Promise<unknown> }) {
+      tools.set(tool.name, tool.execute); return () => {}
+    } },
+    get: () => ({
+      generateQwenTrialImage: qwen, fluxGpuConfigured: () => true, generateFluxImage: flux,
+      localH3Configured: () => true,
+    }),
+  } as unknown as Context
+  const platform = process.platform
+  Object.defineProperty(process, 'platform', { value: 'win32' })
+  try {
+    installCodexImageGeneration(ctx)
+    const generate = tools.get('image_generation')!
+    const request = { signal: new AbortController().signal, agent: { options: { provider: 'phoenix-local' } } }
+    await expect(generate({ prompt: 'Una taza azul', backend: 'flux' }, request)).rejects.toThrow('Qwen GPU busy')
+    expect(qwen).toHaveBeenCalledOnce()
+    expect(flux).not.toHaveBeenCalled()
+    const events = [{ type: 'user/message', data: {
+      source: { kind: 'user' }, content: [{ type: 'text', text: 'Genera una imagen con FLUX.' }],
+    } }]
+    await expect(generate({ prompt: 'Una taza azul' }, {
+      ...request, agent: { ...request.agent, session: { header: {}, events } },
+    })).rejects.toThrow('unexpected FLUX fallback')
+    expect(flux).toHaveBeenCalledOnce()
+    const status = tools.get('local_video_status')!
+    expect(status).toBeDefined()
+    await expect(status({}, request)).resolves.toMatchObject({
+      model: 'MiniMax H3', availability: 'archivos_presentes', generationVerified: false,
+    })
+    await expect(tools.get('local_image_status')!({}, request)).resolves.toMatchObject({ preferred: true })
+  } finally {
+    Object.defineProperty(process, 'platform', { value: platform })
+  }
+})
