@@ -1554,7 +1554,7 @@ export function ToolActivityFlow({
               : item.kind === 'sports' || item.kind === 'oracle' || item.kind === 'healthia'
                 ? <EvidenceSurface kind={item.kind} blocks={item.blocks} inputActions={inputActions} />
                 : item.kind === 'desktop'
-                  ? <DesktopLive sessionId={sessionId} active={item.key === latestDesktopKey} />
+                  ? <DesktopLive sessionId={sessionId} running={browserTurnRunning} active={item.key === latestDesktopKey} />
                   : item.kind === 'browser-workspace'
                     ? item.userKey === visibleBrowserKey
                       ? <BrowserWorkspace

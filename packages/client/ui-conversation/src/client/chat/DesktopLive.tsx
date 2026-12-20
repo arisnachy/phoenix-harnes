@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import css from './DesktopLive.module.css'
 
-interface DesktopState { available: boolean; paused: boolean; title: string; reason: string; source?: 'native' | 'observation' }
+interface DesktopState { available: boolean; paused: boolean; title: string; reason: string; source?: 'native' | 'observation' | 'stream' }
 const HEADERS = { 'x-phoenix-mini-browser': '1' }
 const EMPTY: DesktopState = { available: false, paused: false, title: '', reason: 'Conectando con Desktop Live…' }
 
@@ -14,7 +14,7 @@ export function isWindowCapture(track: MediaStreamTrack): boolean {
   return track.getSettings().displaySurface === 'window'
 }
 
-export function DesktopLive({ sessionId, active }: { sessionId: string; active: boolean }) {
+export function DesktopLive({ sessionId, active, running }: { sessionId: string; active: boolean; running?: boolean }) {
   const [status, setStatus] = useState<DesktopState>(EMPTY)
   const [image, setImage] = useState<string>()
   const [collapsed, setCollapsed] = useState(false)
@@ -119,13 +119,14 @@ export function DesktopLive({ sessionId, active }: { sessionId: string; active: 
       busy = true
       try {
         const stateResponse = await fetch(url + 'state' + suffix, {
-          cache: 'no-store', headers: HEADERS, signal: request.signal,
+          cache: 'no-store', headers: running ? { ...HEADERS, 'x-phoenix-live-view': '1' } : HEADERS, signal: request.signal,
         })
         if (!stateResponse.ok) throw new Error('El servidor de Desktop Live no respondió.')
         const state = await stateResponse.json() as DesktopState
         if (stopped || typeof state.available !== 'boolean') return
         setStatus(state)
         if (state.available && state.paused) return
+        if (running) delay = 350
         if (!state.available) {
           setImage(undefined)
           if (imageRef.current) URL.revokeObjectURL(imageRef.current)
@@ -144,7 +145,7 @@ export function DesktopLive({ sessionId, active }: { sessionId: string; active: 
         imageRef.current = next
         imageOwnerRef.current = sessionId
         setImage(next)
-        delay = state.source === 'observation' ? 500 : 250
+        delay = state.source === 'observation' ? 350 : 85
         if (previous) URL.revokeObjectURL(previous)
       } catch (error) {
         if (!stopped) {
@@ -164,26 +165,27 @@ export function DesktopLive({ sessionId, active }: { sessionId: string; active: 
       document.removeEventListener('visibilitychange', resume)
       window.clearTimeout(timer)
     }
-  }, [sessionId, active, collapsed, live])
+  }, [sessionId, active, collapsed, live, running])
 
   useEffect(() => () => {
     if (imageRef.current) URL.revokeObjectURL(imageRef.current)
   }, [])
 
   const liveWindow = live !== null && liveOwner === sessionId
+  const streaming = running && !collapsed && status.source === 'stream' && imageOwnerRef.current === sessionId && image
   const ownedImage = imageOwnerRef.current === sessionId ? image : undefined
   return (
     <section className={css.root} data-chat-flow-kind="desktop-live" aria-label="Phoenix Desktop Live">
       <header className={css.header}>
         <strong>▣ Skydive · Desktop Live</strong>
-        <span className={css.status}>{liveWindow ? 'Ventana en directo' : status.available
-          ? status.paused ? 'Pausado' : status.source === 'observation' ? 'Captura reciente' : 'Captura nativa'
+        <span className={css.status}>{liveWindow || streaming ? 'Ventana en directo' : status.available
+          ? status.paused ? 'Pausado' : status.source === 'observation' ? 'Captura reciente' : 'Vista de ventana'
           : 'Sin conexión'}</span>
         <div className={css.actions}>
           <button type="button" onClick={() => { if (liveWindow) stopSharing(); else void startSharing() }}
             disabled={!active}>{liveWindow ? 'Detener directo' : 'Compartir ventana en directo'}</button>
           <button type="button" aria-label={collapsed ? 'Mostrar Desktop Live' : 'Contraer Desktop Live'}
-            onClick={() => setCollapsed(value => !value)}>{collapsed ? 'Mostrar' : 'Contraer'}</button>
+            onClick={() => setCollapsed(value => !value)}>{collapsed ? 'Mostrar' : 'Pausar'}</button>
         </div>
       </header>
       {captureError && <p className={css.warning} role="alert">{captureError}</p>}

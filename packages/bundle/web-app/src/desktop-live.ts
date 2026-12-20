@@ -1,5 +1,5 @@
 /** Session-scoped native application frames, surfaced in the Phoenix Web chat. */
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, stat, utimes } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { createConnection } from 'node:net'
@@ -10,7 +10,7 @@ import type {} from '@phoenix-ai/dsh-host-webserver'
 import { miniBrowserRequestAllowed, miniBrowserSingleHeader } from './mini-browser.ts'
 import { validBrowserScopeId } from './mini-browser-scopes.ts'
 
-interface NativeState { available: boolean; paused: boolean; title: string; reason: string; source?: 'native' | 'observation' }
+interface NativeState { available: boolean; paused: boolean; title: string; reason: string; source?: 'native' | 'observation' | 'stream' }
 const DISCONNECTED: NativeState = {
   available: false, paused: false, title: '', reason: 'Aún no hay una captura verificada de esta conversación. El visor se actualizará al recibir una captura de la ventana seleccionada.',
 }
@@ -119,11 +119,11 @@ function observationFile(sessionId: string): string {
     createHash('sha256').update(sessionId).digest('hex') + '.png')
 }
 
-async function recentObservation(sessionId: string): Promise<Buffer | undefined> {
-  const path = observationFile(sessionId)
+async function recentObservation(sessionId: string, live = false): Promise<Buffer | undefined> {
+  const path = observationFile(sessionId) + (live ? '.live' : '')
   try {
     const file = await stat(path)
-    if (Date.now() - file.mtimeMs > OBSERVATION_MAX_AGE_MS
+    if (Date.now() - file.mtimeMs > (live ? 1500 : OBSERVATION_MAX_AGE_MS)
       || file.size < 24 || file.size > 16 * 1024 * 1024) return undefined
     const png = await readFile(path)
     return png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
@@ -151,6 +151,9 @@ export async function readDesktopLiveState(sessionId: string): Promise<NativeSta
   } catch {
     // A missing native shell may still have real screenshots from the model tool.
   }
+  if (await recentObservation(sessionId, true)) {
+    return { available: true, paused: false, title: 'Ventana Windows', reason: '', source: 'stream' }
+  }
   const observation = await recentObservation(sessionId)
   return observation === undefined ? DISCONNECTED : {
     available: true, paused: false, title: 'Última captura verificada del escritorio',
@@ -163,6 +166,8 @@ export async function readDesktopLiveState(sessionId: string): Promise<NativeSta
  * @returns Verified native or recently observed PNG bytes.
  */
 export async function readDesktopLiveFrame(sessionId: string): Promise<Buffer> {
+  const frame = await recentObservation(sessionId, true)
+  if (frame !== undefined) return frame
   let base64: string
   try {
     base64 = await requestNative(sessionId, 'phoenix.desktop.live-frame')
@@ -197,7 +202,14 @@ export function registerDesktopLiveRoutes(ctx: Context): void {
     kind: 'exact', path: '/phoenix-desktop-live/state',
     handler: async (req, res) => {
       if (!guard(req, res)) return
-      try { sendJson(res, 200, await readDesktopLiveState(requestedSession(req))) }
+      try {
+        const id = requestedSession(req)
+        if (req.headers['x-phoenix-live-view'] === '1') {
+          const now = new Date()
+          await utimes(observationFile(id) + '.watch', now, now).catch(() => undefined)
+        }
+        sendJson(res, 200, await readDesktopLiveState(id))
+      }
       catch (error) { sendJson(res, 400, { error: String(error) }) }
     },
   })

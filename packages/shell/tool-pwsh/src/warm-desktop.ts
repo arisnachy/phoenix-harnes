@@ -1,3 +1,6 @@
+import { stat, unlink, writeFile, rename } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { setTimeout as wait } from 'node:timers/promises'
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -94,4 +97,58 @@ export function warmDesktop(driver: string, owner: string, fields: Readonly<Reco
   if (current && current.owner !== owner) current.close()
   current ??= start(driver, owner)
   return current.run(fields, timeout, signal)
+}
+
+let feed: { path: string; target: string; until: number; stop: () => void } | undefined
+
+/** Follow only an already captured HWND while the owning turn's visible panel requests frames.
+ * @param driver - Bundled, fixed desktop driver.
+ * @param path - Server-owned observation path.
+ * @param target - Verified exact window selector.
+ */
+export async function followWindow(driver: string, path: string, target?: string): Promise<void> {
+  if (process.platform !== 'win32') return
+  if (feed && feed.path === path && feed.target === target) {
+    feed.until = Date.now() + 90_000
+    return
+  }
+  feed?.stop()
+  feed = undefined
+  if (!target || !/^hwnd:0x[1-9a-f][0-9a-f]{0,15}$/iu.test(target)) return
+  const lease = path + '.watch'
+  const temp = path + '.' + randomUUID()
+  const worker = start(driver, path)
+  const owner = { path, target, until: Date.now() + 90_000, stop: () => worker.close() }
+  feed = owner
+  try {
+    await writeFile(lease, '', { flag: 'wx', mode: 0o600 }).catch(() => undefined)
+    const began = Date.now()
+    let connected = false
+    while (feed === owner && Date.now() < owner.until) {
+      const stamp = (await stat(lease)).mtimeMs
+      if (stamp <= began || Date.now() - stamp > 700) {
+        if (connected) {
+          await unlink(path + '.live').catch(() => undefined)
+          connected = false
+        }
+        if (Date.now() - Math.max(began, stamp) > 20_000) break
+        await wait(120)
+        continue
+      }
+      connected = true
+      const data = await worker.run({ PHX_ACTION: 'screenshot', PHX_TARGET: target, PHX_PREVIEW: '1' }, 3500)
+      if (feed !== owner || Date.now() - (await stat(lease)).mtimeMs > 700) break
+      await writeFile(temp, Buffer.from(data, 'base64'), { flag: 'wx', mode: 0o600 })
+      if (feed !== owner) break
+      await rename(temp, path + '.live')
+      await wait(65)
+    }
+  } finally {
+    worker.close()
+    await unlink(temp).catch(() => undefined)
+    if (feed === owner) {
+      feed = undefined
+      await unlink(path + '.live').catch(() => undefined)
+    }
+  }
 }
