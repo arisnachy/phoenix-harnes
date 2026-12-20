@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "530ce4521346609c8f4f4388ff3a11445d6bf2a4",
-  "publishedAt": "2026-12-20T04:44:47Z",
+  "sourceCommit": "c91cceaa624a3c909beb65d4b6d0710a71434401",
+  "publishedAt": "2026-12-20T15:07:14Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,25 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "c91cceaa624a3c909beb65d4b6d0710a71434401",
+      "publishedAt": "2026-12-20T15:07:14Z",
+      "summary": "Merge pull request #2716 from arisnachy/fix/native-media-spanish-imperative",
+      "prNumber": 2716,
+      "changes": [
+        "fix(media): resolve live local models, carry series anchors and surface native desktop actions",
+        "fix(skydive): surface native actions, keep browser previews and prefer host media status",
+        "fix(chat): isolate tooltip geometry, show live pointer and dub H3 shots from script",
+        "test(media): verify clinical guard and tooltip portal, refresh generated references",
+        "fix(desktop): include pointer in scoped native observations after movement",
+        "feat(skydive): stream authorized Windows targets to active chat without blocking input",
+        "fix(skydive): retire stale windows and resume after in-flight pause",
+        "fix(local): carry host media inventory through prepared chat calls",
+        "fix(tools): route colloquial Spanish requests to native media",
+        "test(tools): cover native media visibility and execution"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "530ce4521346609c8f4f4388ff3a11445d6bf2a4",
       "publishedAt": "2026-12-20T04:44:47Z",
