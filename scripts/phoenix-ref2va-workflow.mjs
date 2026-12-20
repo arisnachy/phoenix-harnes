@@ -264,12 +264,16 @@ export function buildRef2vaGraph(prompt, seed, seconds=5, continuation=false, gu
     g['90']={class_type:'LoadImage',inputs:{image:'previous.png'}};
     g['5'].inputs['ref_images.ref_image_1']=['90',0];
   }
-  if (guide) {
-    g['91'] = { class_type: 'LoadAudio', inputs: { audio: 'guide.wav' } };
+  if (continuation || guide) {
     g['92'] = { class_type: 'MiniMaxH3AddGuide', inputs: {
-      positive: ['5', 0], latent: ['5', 1], audio_vae: ['4', 0], audio: ['91', 0], frame_idx: 0,
+      positive: ['5', 0], latent: ['5', 1], frame_idx: 0,
+      ...(continuation ? { vae: ['3', 0], image: ['90', 0] } : {}),
+      ...(guide ? { audio_vae: ['4', 0], audio: ['91', 0] } : {}),
     } };
     g['11'].inputs.positive = ['92', 0];
+  }
+  if (guide) {
+    g['91'] = { class_type: 'LoadAudio', inputs: { audio: 'guide.wav' } };
     g['14'].inputs.audio = ['91', 0];
     delete g['13'];
   }
