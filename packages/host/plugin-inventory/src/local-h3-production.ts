@@ -297,7 +297,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
         if (decision === true) output = kept
         else if (decision === 'review') fallback = kept
         seed = Math.max(43, savedSeed)
-        if (!receipt) {
+        if (!output && !receipt) {
           await commit(retryReceipt, String(seed))
         }
       }
@@ -306,7 +306,6 @@ export async function produce(media: { root: string; python: string }, plan: Pla
         if (!Buffer.isBuffer(first)) { yield* first; return }
         yield first
         if (seed === savedSeed && !receipt) {
-          if (fallback) await commit(retryReceipt, String(seed + 1))
           const second = await start(seed + 1)
           if (Buffer.isBuffer(second)) yield second
           else yield* second
@@ -317,6 +316,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       if (!output && !(hasPriorReview && receipt)) {
         for await (const take of candidates()) {
           const decision = await verify(take)
+          signal.throwIfAborted()
           tried++
           if (decision === true) { output = take; break }
           if (decision === 'review' && !fallback) {
@@ -324,6 +324,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
             if (!await exists(review)) await commit(review, take)
           }
           await commit(cursor, String(seed + tried))
+          if (!hasPriorReview && fallback && tried === 1) await commit(retryReceipt, String(seed + tried))
           if (tried >= (hasPriorReview ? 1 : 2)) break
         }
       }

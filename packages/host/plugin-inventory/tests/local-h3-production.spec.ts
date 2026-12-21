@@ -242,7 +242,7 @@ it('recovers a disputed take without waiting for approval and checkpoints the re
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
-it('resumes after an interruption without redrawing or restarting the spent dialogue retry', async () => {
+it.each(['buffer', 'stream'] as const)('resumes %s after an interruption without redrawing or repeating its retry', async (mode) => {
   const root = await mkdtemp(join(tmpdir(), 'h3-review-resume-'))
   const plan = {
     workspace: root, imagePrompt: 'Stage', videoPrompt: 'Scene', durationSeconds: 16,
@@ -254,10 +254,13 @@ it('resumes after an interruption without redrawing or restarting the spent dial
   const draw = async () => Buffer.from('cast')
   const review = async () => 'review' as const
   try {
-    await expect(produce({ root, python: 'unused' }, plan, stop.signal, draw, async () => {
+    const next = async () => {
       if (++renders === 2) { stop.abort(new Error('interrupted')); throw stop.signal.reason }
       return Buffer.from('kept')
-    }, review)).rejects.toThrow('interrupted')
+    }
+    async function* stream() { yield await next(); yield await next() }
+    await expect(produce({ root, python: 'unused' }, plan, stop.signal, draw,
+      mode === 'stream' ? stream : next, review)).rejects.toThrow('interrupted')
     const result = await produce({ root, python: 'unused' }, plan, AbortSignal.timeout(5000),
       async () => { throw Error('redrew cast') }, async () => { throw Error('rerendered the spent retry') }, review)
     expect(result).toMatchObject({ completed: 1, total: 2 })
