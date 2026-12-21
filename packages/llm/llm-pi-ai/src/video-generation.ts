@@ -1,6 +1,6 @@
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { copyFile, readFile, lstat, mkdir, realpath, writeFile } from 'node:fs/promises'
+import { open, copyFile, readFile, lstat, mkdir, realpath, writeFile } from 'node:fs/promises'
 
 export function parseVideoBrief(value: unknown): { imagePrompt: string; videoPrompt: string } {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Falta el guion del video.')
@@ -115,4 +115,46 @@ export function parseNativeVideoAudio(value: unknown): NativeVideoAudio | undefi
   }
   if (typeof language !== 'string' || !/^[A-Za-z][A-Za-z -]{1,30}[A-Za-z]$/u.test(language.trim())) throw bad()
   return { language: language.trim(), voice: text(voice, 160), soundscape: text(soundscape, 240), music: text(music, 240) }
+}
+
+/** Read only MP4 box headers and track handlers, including extended sizes. No playback claims. */
+export async function inspectVideoTracks(path: string): Promise<{ bytes: number; audio: boolean }> {
+  const file = await open(path, 'r')
+  try {
+    const { size } = await file.stat()
+    const header = Buffer.alloc(16)
+    let remaining = 8192
+    let video = false
+    let audio = false
+    let media = false
+    const invalid = () => new Error('MP4 incompleto o sin pista de video verificable. Comprueba el montaje antes de reintentar.')
+    async function scan(start: number, end: number, depth: number): Promise<void> {
+      let pos = start
+      while (pos < end) {
+        if (--remaining < 0 || end - pos < 8) throw invalid()
+        const length = Math.min(16, end - pos)
+        if ((await file.read(header, 0, length, pos)).bytesRead !== length) throw invalid()
+        const kind = header.toString('latin1', 4, 8)
+        const small = header.readUInt32BE()
+        const offset = small === 1 ? 16 : 8
+        if (length < offset || (pos === 0 && kind !== 'ftyp')) throw invalid()
+        const span = small === 1 ? Number(header.readBigUInt64BE(8)) : small || end - pos
+        if (!Number.isSafeInteger(span) || span < offset || span > end - pos) throw invalid()
+        if (depth === 0 && kind === 'mdat' && span > offset) media = true
+        if (kind === ['moov', 'trak', 'mdia'][depth]) await scan(pos + offset, pos + span, depth + 1)
+        if (depth === 3 && kind === 'hdlr') {
+          if (span < offset + 12 || (await file.read(header, 0, 4, pos + offset + 8)).bytesRead !== 4) throw invalid()
+          const type = header.toString('latin1', 0, 4)
+          video ||= type === 'vide'
+          audio ||= type === 'soun'
+        }
+        pos += span
+      }
+    }
+    await scan(0, size, 0)
+    if (!media || !video) throw invalid()
+    return { bytes: size, audio }
+  } finally {
+    await file.close()
+  }
 }

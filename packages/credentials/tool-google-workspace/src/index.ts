@@ -10,6 +10,7 @@ import type {
 import {
   defineTool,
   ToolArgsError,
+  ToolOutcomeUnknownError,
   type JsonValue,
 } from '@phoenix-ai/dsh-tools'
 import type {} from '@phoenix-ai/dsh-authorization/google'
@@ -94,7 +95,30 @@ function clampInteger(value: number | undefined, fallback: number, min: number, 
 }
 
 async function call(ctx: Context, request: GoogleApiRequest): Promise<WorkspaceToolResult> {
-  return projectResponse(await ctx.googleApi.request(request))
+  const sending = request.service === 'gmail' && request.method === 'POST' && request.path.split('?')[0] === 'users/me/messages/send'
+  const response = await ctx.googleApi.request(request).catch((error: unknown) => {
+    if (!sending || request.signal?.aborted || (error instanceof Error && error.name.startsWith('Authorization'))) throw error
+    throw new ToolOutcomeUnknownError('Envío sin confirmar. Comprueba Enviados antes de repetir.')
+  })
+  if (sending && response.status >= 500) throw new ToolOutcomeUnknownError('Gmail sin confirmar. Consulta Enviados.')
+  if (!response.ok || response.status < 200 || response.status >= 300) {
+    const guidance = response.status === 401 ? 'Reautoriza la cuenta.'
+      : response.status === 403 ? 'Comprueba los permisos del servicio y la cuota.'
+        : response.status === 429 ? 'Espera antes de volver a consultar.'
+          : 'Verifica el servicio y la ruta.'
+    throw new Error('Google ' + request.service + ' HTTP ' + response.status + '. ' + guidance
+      + (request.method && request.method !== 'GET' ? ' Comprueba el resultado antes de repetir la operación.' : ''))
+  }
+  const result = projectResponse(response)
+  if (sending) {
+    const data = result.data
+    const receipt = data && typeof data === 'object' && !Array.isArray(data)
+      ? data.id ?? data.messageId ?? data.message_id : undefined
+    if (typeof receipt !== 'string' || !receipt.trim()) {
+      throw new ToolOutcomeUnknownError('Envío sin identificador. Comprueba Enviados antes de repetir.')
+    }
+  }
+  return result
 }
 
 /** Register practical Gmail/Calendar/Drive tools plus one bounded advanced Workspace request tool. */
@@ -294,7 +318,8 @@ export function apply(ctx: Context): void {
       if (!METHODS.has(method)) throw new ToolArgsError(['method must be GET, POST, PUT, PATCH, or DELETE'])
       return call(ctx, {
         service,
-        path: args.path,
+        // Accept a single service-relative slash for reads. Never normalize network paths or writes.
+        path: method === 'GET' && /^\/[a-zA-Z0-9_-]/u.test(args.path) ? args.path.slice(1) : args.path,
         method,
         ...(args.body === undefined ? {} : {
           body: args.body,

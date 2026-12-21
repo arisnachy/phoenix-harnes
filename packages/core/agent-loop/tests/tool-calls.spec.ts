@@ -124,6 +124,36 @@ describe('tool-call scheduler: grouping and barriers', () => {
     expect(results.flatMap((event, i) => event.data.error?.code === 'PHOENIX_REPEATED_TOOL_FAILURE' ? [i] : [])).toEqual(blocked)
     expect(results.at(-1)?.data.message.content[0]).toMatchObject({ type: 'tool-result', isError: false })
   })
+  it('does not replay an ambiguous render while allowing status checks', async () => {
+    const adapter = new MockAdapter([
+      toolCallResponse('c1', 'local_video_generation', {}),
+      toolCallResponse('c2', 'local_video_generation', {}),
+      textResponse('unconfirmed'),
+      toolCallResponse('c4', 'local_video_generation', {}),
+      toolCallResponse('c3', 'local_video_status', {}),
+      textResponse('checked'),
+    ])
+    const ctx = await harness(adapter)
+    const { ToolOutcomeUnknownError } = await import('@phoenix-ai/dsh-tools')
+    const calls: string[] = []
+    for (const name of ['local_video_generation', 'local_video_status']) {
+      ctx.tools.register(defineContentToolFixture({
+        name, description: 'check uncertain renders', parameters: {},
+        async execute() {
+          calls.push(name)
+          if (name === 'local_video_generation') throw new ToolOutcomeUnknownError('uncertain')
+          return [{ type: 'text', text: 'pending' }]
+        },
+      }))
+    }
+    const agent = ctx.agentLoop.create(SessionId('unknown-render'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'render video' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'continue' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    expect(calls).toEqual(['local_video_generation', 'local_video_status'])
+  })
+
   it('recognizes reordered JSON keys as the same failed strategy but permits changed inputs', async () => {
     const input = [{ id: 'bad', mode: 'read' }, { mode: 'read', id: 'bad' },
       { id: 'bad', mode: 'read' }, { mode: 'read', id: 'bad' }, { id: 'good', mode: 'read' }]
