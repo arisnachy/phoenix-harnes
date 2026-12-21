@@ -219,29 +219,51 @@ it('rejects invented speech in nonverbal shots and avoids retrying rejected seed
 })
 
 
-it('keeps a name-disputed clip for review without rerendering or publishing', async () => {
+it('recovers a disputed take without waiting for approval and checkpoints the replacement', async () => {
   const root = await mkdtemp(join(tmpdir(), 'h3-name-review-'))
   const plan = {
-    workspace: root, imagePrompt: 'Stage', videoPrompt: 'Ken on stage', durationSeconds: 5,
-    scenes: ['Ken waves. [speaker: Ken] Ken smiles.'], dialogue: ['Bienvenidos al show de Ken.'],
+    workspace: root, imagePrompt: 'Stage', videoPrompt: 'Ken on stage', durationSeconds: 16,
+    scenes: ['Ken waves. [speaker: Ken] Ken smiles.', 'Curtains fall.'],
+    dialogue: ['Bienvenidos al show de Ken.', ''],
     nativeAudio: { language: 'Spanish', voice: 'Adult Dominican voice', soundscape: 'Quiet stage', music: 'N/A' },
   }
-  let renders = 0
-  const run = () => produce({ root, python: 'unused' }, plan, AbortSignal.timeout(5000),
-    async () => Buffer.from('cast'), async () => { renders++; return Buffer.from('candidate') },
-    async (_video, _line, _language, _signal, speaker) => {
-      expect(speaker).toBe('Ken')
-      return 'review'
-    })
+  const seeds: number[] = []
   try {
-    await expect(run()).rejects.toThrow(/conservada para revisión/)
-    await expect(run()).rejects.toThrow(/conservada para revisión/)
-    expect(renders).toBe(1)
+    const result = await produce({ root, python: 'unused' }, plan, AbortSignal.timeout(5000),
+      async () => Buffer.from('cast'), async (_i, _p, _s, _prev, _refs, seed) => {
+        seeds.push(seed!)
+        return Buffer.from(String(seed))
+      }, async video => video.toString() === '42' ? 'review' : true)
+    expect(result).toMatchObject({ completed: 1, total: 2 })
+    expect(seeds).toEqual([42, 43])
     const [folder] = await readdir(root)
-    const files = await readdir(join(root, folder!))
-    expect(files).toContain('0.review.mp4')
-    expect(files).not.toContain('0.mp4')
-    expect(files).not.toContain('master.mp4')
+    expect(await readFile(join(root, folder!, '0.mp4'), 'utf8')).toBe('43')
+    expect(await readFile(join(root, folder!, '0.review.mp4'), 'utf8')).toBe('42')
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it('resumes after an interruption without redrawing or restarting the spent dialogue retry', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-review-resume-'))
+  const plan = {
+    workspace: root, imagePrompt: 'Stage', videoPrompt: 'Scene', durationSeconds: 16,
+    scenes: ['Ken waves.', 'Lights dim.'], dialogue: ['Hola.', ''],
+    nativeAudio: { language: 'Spanish', voice: 'Adult voice', soundscape: 'Quiet', music: 'N/A' },
+  }
+  const stop = new AbortController()
+  let renders = 0
+  const draw = async () => Buffer.from('cast')
+  const review = async () => 'review' as const
+  try {
+    await expect(produce({ root, python: 'unused' }, plan, stop.signal, draw, async () => {
+      if (++renders === 2) { stop.abort(new Error('interrupted')); throw stop.signal.reason }
+      return Buffer.from('kept')
+    }, review)).rejects.toThrow('interrupted')
+    const result = await produce({ root, python: 'unused' }, plan, AbortSignal.timeout(5000),
+      async () => { throw Error('redrew cast') }, async () => { throw Error('rerendered the spent retry') }, review)
+    expect(result).toMatchObject({ completed: 1, total: 2 })
+    const [folder] = await readdir(root)
+    expect(await readFile(join(root, folder!, '0.mp4'), 'utf8')).toBe('kept')
+    expect(await readFile(join(root, folder!, '0.speech-uncertain'), 'utf8')).toBe('1')
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
