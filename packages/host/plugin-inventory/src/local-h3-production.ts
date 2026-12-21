@@ -252,8 +252,8 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       if (await exists(clip.path)) continue
       if (rendered) return { completed: i, total }
       const review = join(dir, i + '.review.mp4')
-      const uncertain = join(dir, i + '.speech-uncertain')
-      const retryReceipt = join(dir, i + '.review-retry')
+      const uncertain = join(dir, String(i) + '.speech-uncertain')
+      const retryReceipt = join(dir, String(i) + '.review-retry')
       const prompt = renderPrompts[i]
       if (!prompt) throw Error('Falta el guion de la toma.')
       const last = clips[i - 1]
@@ -408,7 +408,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       if (final !== temp) await unlink(temp).catch(() => {})
     }
     const uncertainShots = (await Promise.all(clips.map(async (_, i) =>
-      await exists(join(dir, i + '.speech-uncertain')) ? i + 1 : undefined))).filter((i): i is number => i !== undefined)
+      await exists(join(dir, String(i) + '.speech-uncertain')) ? i + 1 : undefined))).filter((i): i is number => i !== undefined)
     const warnings = [
       ...(wantsUpscale && !finishProfile ? ['Se guardó en resolución nativa: el escalador 768p no está disponible.'] : []),
       ...(uncertainShots.length ? ['El video está montado; no se pudo confirmar el diálogo de las tomas ' + uncertainShots.join(', ') + '.'] : []),

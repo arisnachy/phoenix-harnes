@@ -1302,7 +1302,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
       ref2vaRoot === undefined || brief.dialogue !== undefined || brief.series !== undefined
       || brief.scenes.length !== 1 || brief.durationSeconds < 5 || brief.durationSeconds > 15
     )) throw Error('La guía WAV requiere MiniMax híbrido y una sola toma de 5 a 15 segundos sin doblaje.')
-    const speakerDirection = 'nativeAudio' in brief ? h3SpeakerVisualDirection(brief.nativeAudio?.speakerAppearance) : ''
+    const speakerDirection = 'scenes' in brief ? h3SpeakerVisualDirection(brief.nativeAudio?.speakerAppearance) : ''
     const draw = () => worker.runQwenTrial(root, files, {
       prompt: [speakerDirection, brief.imagePrompt].filter(Boolean).join(' '), width: 1536, height: 1024, seed: 42,
     }, signal)
