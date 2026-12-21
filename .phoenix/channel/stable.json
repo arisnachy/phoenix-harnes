@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "913269a9074ae0f660aab7441db826bd8c24df73",
-  "publishedAt": "2026-12-21T02:43:06Z",
+  "sourceCommit": "b0bbb5bcd63f3eb525b7f0a50e5b82b73b64b6d9",
+  "publishedAt": "2026-12-21T09:45:02Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,22 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "b0bbb5bcd63f3eb525b7f0a50e5b82b73b64b6d9",
+      "publishedAt": "2026-12-21T09:45:02Z",
+      "summary": "fix(video): smooth movement only across verified speech-safe joins (#2746)",
+      "prNumber": 2746,
+      "changes": [
+        "Preserve MiniMax takes on speaker-name transcription disagreements (#2740)",
+        "fix(video): time native dialogue and retain ambiguous takes (#2741)",
+        "fix(video): remove silent cast flashes at shot cuts (#2742)",
+        "fix(video): smooth native audio and color across continuous H3 shots (#2743)",
+        "fix(video): keep MiniMax decoder reference frames immutable (#2744)",
+        "fix(video): smooth transient lighting changes at continuous joins (#2745)",
+        "fix(video): smooth movement only across verified speech-safe joins (#2746)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "913269a9074ae0f660aab7441db826bd8c24df73",
       "publishedAt": "2026-12-21T02:43:06Z",
