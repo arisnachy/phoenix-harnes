@@ -1731,7 +1731,7 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
             seriesId: { type: 'string' }, episode: { type: 'integer' }, cast: { type: 'string' },
             completed: { type: 'integer' }, total: { type: 'integer' }, durationSeconds: { type: 'integer' },
             lastCompletedScene: { type: 'string' }, nextScene: { type: 'string' },
-            path: { type: 'string' }, requiresNativeAudio: { type: 'boolean', const: true }, blockedShot: { type: 'string' },
+            path: { type: 'string' }, requiresNativeAudio: { type: 'boolean', const: true }, blockedShot: { type: 'string' }, finishWarning: { type: 'string' },
           } },
         },
       },
@@ -1872,7 +1872,10 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         return { path, attachment, model }
       }
       const fromEpisode = async (value: EpisodeStatus) => {
-        if (value.path !== undefined) return await deliver(value.path)
+        if (value.path !== undefined) {
+          const output = await deliver(value.path)
+          return value.finishWarning ? { ...output, finishWarning: value.finishWarning } : output
+        }
         return { model, progress: 'Tomas listas ' + value.completed + '/' + value.total
           + '. Reanuda con resume=true, seriesId=' + value.seriesId + ' y episode=' + value.episode + '.' }
       }

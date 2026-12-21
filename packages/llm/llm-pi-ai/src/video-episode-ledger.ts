@@ -38,6 +38,7 @@ export interface EpisodeStatus extends EpisodeKey {
   path?: string
   requiresNativeAudio?: true
   blockedShot?: string
+  finishWarning?: string
 }
 
 type StoredEpisode = EpisodeKey & {
@@ -47,9 +48,10 @@ type StoredEpisode = EpisodeKey & {
   completed: number
   artifact: string
   published: boolean
+  finishWarning?: string
 }
 
-type Render = (plan: EpisodeRenderJob) => Promise<Buffer | { completed: number; total: number; master?: string }>
+type Render = (plan: EpisodeRenderJob) => Promise<Buffer | { completed: number; total: number; master?: string; finishWarning?: string }>
 const episodeLocks = new Set<string>()
 const transientRenderCodes = new Set(['EAGAIN', 'EBUSY', 'ETIMEDOUT'])
 
@@ -73,6 +75,9 @@ async function renderEpisodeStep(render: Render, job: EpisodeRenderJob, signal: 
     }
   }
 }
+const validFinishWarning = (value: unknown): value is string => typeof value === 'string'
+  && value.length > 0 && value.length <= 600 && !/[\u0000-\u001f\u007f]/u.test(value)
+
 const noFile = (error: unknown): boolean => (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
 const artifactName = /^minimax-h3-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.mp4$/u
 
@@ -200,6 +205,9 @@ async function readEpisode(folder: string, key: EpisodeKey): Promise<StoredEpiso
   if (value.completed > draft.scenes.length || (value.published && value.completed !== draft.scenes.length)) {
     throw Error('Progreso de episodio inválido.')
   }
+  if (value.finishWarning !== undefined && (!value.published || !validFinishWarning(value.finishWarning))) {
+    throw Error('Aviso de montaje de episodio inválido.')
+  }
   return { ...value, draft }
 }
 
@@ -274,7 +282,7 @@ async function view(root: string, value: StoredEpisode): Promise<EpisodeStatus> 
   const folder = await childFolder(root, ['.artifacts', 'generated-videos'], false)
   const path = folder && join(folder, value.artifact)
   if (!path || !await validMaster(path)) throw Error('No se encontró el montaje publicado de este episodio.')
-  return { ...status, path }
+  return { ...status, path, ...(value.finishWarning === undefined ? {} : { finishWarning: value.finishWarning }) }
 }
 
 /** Find the earliest unfinished chapter or the latest completed one without launching a render.
@@ -411,7 +419,10 @@ export async function advanceStoredEpisode(
       const source = Buffer.isBuffer(result) ? result : result.master
       if (source !== undefined) {
         await publish(root, value, source, signal)
-        value = { ...value, published: true, completed: total }
+        const warning = Buffer.isBuffer(result) ? undefined : result.finishWarning
+        value = { ...value, published: true, completed: total,
+          ...(validFinishWarning(warning) ? { finishWarning: warning } : {}),
+        }
       } else {
         if (Buffer.isBuffer(result) || result.total !== total || !Number.isSafeInteger(result.completed)
           || result.completed < value.completed || result.completed >= total

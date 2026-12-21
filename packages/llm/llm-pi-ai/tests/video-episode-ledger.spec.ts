@@ -54,6 +54,22 @@ it('restores the complete plan by episode ID and publishes one finished file', a
   }
 })
 
+it('keeps the dialogue verification warning alongside a completed episode and after resume', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-episode-warning-'))
+  try {
+    const master = join(root, 'master.mp4')
+    await writeFile(master, mp4)
+    const finishWarning = 'El video está montado; no se pudo confirmar el diálogo de la toma 2.'
+    const result = await advanceStoredEpisode(root, key, draft, stop,
+      async () => ({ completed: 2, total: 2, master, finishWarning }), { finish: true })
+    expect(result).toMatchObject({ state: 'complete', completed: 2, finishWarning })
+    expect(await readStoredEpisodeStatus(root, key)).toEqual(result)
+    expect(await advanceStoredEpisode(root, key, undefined, stop, fail)).toEqual(result)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it('reuses the written series canon in a new episode and rejects invalid shot plans before writing', async () => {
   const root = await mkdtemp(join(tmpdir(), 'h3-episode-'))
   try {
