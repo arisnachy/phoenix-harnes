@@ -56,7 +56,8 @@ export function withMediaRoute(options: GenerateOptions, resolve?: () => ReturnT
     production && 'Para continuar consulta local_video_status(seriesId). Reanuda con resume=true, seriesId y episode si sigue pendiente.',
     production && 'Si piden programar, conserva serie, episodio y espacio en la tarea. Verifica el estado antes de repetir una toma.',
     production && 'MiniMax H3 genera voz, efectos, ambiente y música. Usa nativeAudio y una frase literal en dialogue por toma.',
-    production && 'En scenes marca [speaker: Nombre] donde habla. No repitas la locución. Para efectos sin habla usa dialogue vacío.',
+    production && 'En scenes usa como máximo una marca [speaker: Nombre] por toma. Para silencio, sin marca y con dialogue vacío.',
+    production && 'Si el estado devuelve blockedShot y cero tomas verificadas, corrige con repairShots en el mismo episodio; no abras otro capítulo ni reenvíes el mismo plan fallido.',
     'PHOENIX · Preferencias actuales del Host. Tienen prioridad sobre el historial y catálogos.',
     ...facts, 'Usa estos motores primero. Si fallan, informa y pide permiso antes de cambiar de proveedor.',
     'Al identificar generadores, distingue modelos locales de conectores MCP. Confirma generación solo con recibo.'].filter(Boolean).join('\n')

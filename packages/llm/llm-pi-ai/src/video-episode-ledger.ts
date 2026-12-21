@@ -37,6 +37,7 @@ export interface EpisodeStatus extends EpisodeKey {
   nextScene?: string
   path?: string
   requiresNativeAudio?: true
+  blockedShot?: string
 }
 
 type StoredEpisode = EpisodeKey & {
@@ -108,6 +109,47 @@ function checkDraft(draft: EpisodeDraft): Omit<EpisodeDraft, 'cast'> {
   return { ...parseVideoBrief({ imagePrompt, videoPrompt }), durationSeconds, scenes,
     ...(dialogue === undefined ? {} : { dialogue }), ...(characters === undefined ? {} : { characters }),
     ...(nativeAudio === undefined ? {} : { nativeAudio }) }
+}
+
+function shotPlanIssue(draft: StoredEpisode['draft']): string | undefined {
+  if (draft.nativeAudio === undefined) return undefined
+  const seen = new Set<string>()
+  for (const [i, scene] of draft.scenes.entries()) {
+    const direction = scene.trim() || draft.videoPrompt
+    const line = draft.dialogue?.[i]?.trim()
+    const marks = [...direction.matchAll(/\[speaker:\s*([^\[\]\r\n<>]{1,80})\]/giu)]
+    const label = 'Toma ' + (i + 1) + ': '
+    if (marks.length > 1) return label + 'usa un solo hablante y una sola marca [speaker: Nombre].'
+    if (marks.length && (!line || !marks[0]?.[1]?.trim())) {
+      return label + 'una marca [speaker: Nombre] requiere una frase literal en dialogue; quítala si la toma es silenciosa.'
+    }
+    if (/<\s*\/?\s*d\b/iu.test(direction) || (line && /<\s*\/?\s*d\b/iu.test(line))) {
+      return label + 'separa la frase literal de las acotaciones y no incluyas marcas <d>.'
+    }
+    const action = direction.toLowerCase()
+    if (seen.has(action)) return label + 'describe una acción distinta para esta toma.'
+    seen.add(action)
+  }
+  return undefined
+}
+
+function repairShotDraft(value: StoredEpisode, raw: unknown): StoredEpisode['draft'] {
+  if (value.completed !== 0 || value.published) throw Error('No se puede reemplazar un plan con tomas verificadas.')
+  if (value.draft.nativeAudio === undefined) throw Error('Repara primero el audio nativo del plan guardado.')
+  if (!raw || typeof raw !== 'object' || !('scenes' in raw) || !('dialogue' in raw)
+    || Object.keys(raw).some(k => k !== 'scenes' && k !== 'dialogue')
+    || !Array.isArray(raw.scenes) || !Array.isArray(raw.dialogue)) throw Error('repairShots requiere scenes y dialogue.')
+  const next = checkDraft({ ...value.draft, scenes: raw.scenes, dialogue: raw.dialogue })
+  if (value.draft.dialogue?.some(line => line.trim()) && !next.dialogue?.some(line => line.trim())) {
+    throw Error('Conserva el diálogo nativo en el guion corregido.')
+  }
+  if (JSON.stringify(next.scenes) === JSON.stringify(value.draft.scenes)
+    && JSON.stringify(next.dialogue) === JSON.stringify(value.draft.dialogue)) {
+    throw Error('Corrige la toma antes de reenviar el plan; no repitas los mismos argumentos.')
+  }
+  const issue = shotPlanIssue(next)
+  if (issue) throw Error(issue)
+  return next
 }
 
 async function namedReferences(root: string, seriesId: string, selectors: string[] | undefined) {
@@ -222,7 +264,10 @@ async function view(root: string, value: StoredEpisode): Promise<EpisodeStatus> 
     ...(completed > 0 ? { lastCompletedScene: draft.scenes[completed - 1] } : {}),
     ...(completed < draft.scenes.length ? { nextScene: draft.scenes[completed] } : {}),
   }
-  if (!value.published) return status
+  if (!value.published) {
+    const blockedShot = shotPlanIssue(draft)
+    return blockedShot === undefined ? status : { ...status, blockedShot }
+  }
   const folder = await childFolder(root, ['.artifacts', 'generated-videos'], false)
   const path = folder && join(folder, value.artifact)
   if (!path || !await validMaster(path)) throw Error('No se encontró el montaje publicado de este episodio.')
@@ -278,7 +323,7 @@ export async function readStoredEpisodeStatus(cwd: string, key: EpisodeKey): Pro
  */
 export async function advanceStoredEpisode(
   cwd: string, key: EpisodeKey, input: EpisodeDraft | undefined, signal: AbortSignal, render: Render,
-  options: { finish?: boolean; legacyAudio?: NativeVideoAudio } = {},
+  options: { finish?: boolean; legacyAudio?: NativeVideoAudio; repairShots?: unknown } = {},
 ): Promise<EpisodeStatus> {
   validateKey(key)
   signal.throwIfAborted()
@@ -290,6 +335,12 @@ export async function advanceStoredEpisode(
   if (checked !== undefined && requiresNativeAudio(checked)) {
     throw Error('El diálogo requiere la configuración de audio nativo.')
   }
+  const repair = options.repairShots
+  if (repair !== undefined && (checked !== undefined || legacyAudio !== undefined)) {
+    throw Error('Usa repairShots solo al reanudar, sin reemplazar el reparto ni el audio nativo.')
+  }
+  const preflight = checked === undefined ? undefined : shotPlanIssue(checked)
+  if (preflight !== undefined) throw Error(preflight)
   const root = await realpath(resolve(cwd))
   const parts = ['.artifacts', 'series', 'show-' + key.seriesId]
   const identity = join(root, ...parts, String(key.episode))
@@ -315,6 +366,12 @@ export async function advanceStoredEpisode(
       await writeEpisode(folder, value)
     } else if (checked !== undefined && (JSON.stringify(checked) !== JSON.stringify(value.draft)
       || (input?.cast !== undefined && input.cast !== value.cast))) throw Error('Este episodio ya tiene otro plan guardado.')
+    if (repair !== undefined) {
+      const draft = repairShotDraft(value, repair)
+      signal.throwIfAborted()
+      value = { ...value, draft, artifact: 'minimax-h3-' + randomUUID() + '.mp4' }
+      await writeEpisode(folder, value)
+    }
     if (requiresNativeAudio(value.draft)) {
       if (legacyAudio === undefined) {
         throw Error('Este episodio usa un plan antiguo sin audio nativo. Reanuda con nativeAudio para verificar el diálogo.')
@@ -332,6 +389,8 @@ export async function advanceStoredEpisode(
     }
     const total = value.draft.scenes.length
     if (value.published) return await view(root, value)
+    const blocked = shotPlanIssue(value.draft)
+    if (blocked) throw Error(blocked + (value.completed === 0 ? ' Reanuda este episodio con repairShots corregido.' : ' Conserva las tomas verificadas.'))
     const brief = parseVideoBrief({
       imagePrompt: value.cast + '\n' + value.draft.imagePrompt,
       videoPrompt: value.cast + '\n' + value.draft.videoPrompt,

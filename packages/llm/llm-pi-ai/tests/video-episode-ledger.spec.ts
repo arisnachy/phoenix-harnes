@@ -207,3 +207,34 @@ it('finds a pending episode across sessions without knowing its number', async (
     await rm(root, { recursive: true, force: true })
   }
 })
+
+
+it('rejects a two-speaker shot before saving an episode', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-invalid-shot-'))
+  try {
+    await expect(advanceStoredEpisode(root, key, {
+      ...draft, scenes: ['[speaker: Ana] [speaker: Luis] They cross the bridge.', 'They arrive.'],
+    }, stop, fail)).rejects.toThrow(/Toma 1.*hablante/)
+    expect(await readStoredEpisodeStatus(root, key)).toBeUndefined()
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it('repairs a blocked episode with no verified shots without changing its cast or voice', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-repair-shot-'))
+  try {
+    await expect(advanceStoredEpisode(root, key, draft, stop, fail)).rejects.toThrow('Unexpected renderer call')
+    const file = join(root, '.artifacts', 'series', 'show-' + key.seriesId, 'episode-1.json')
+    const saved = JSON.parse(await readFile(file, 'utf8'))
+    saved.draft.scenes[0] = '[speaker: Ana] [speaker: Luis] They cross the bridge.'
+    await writeFile(file, JSON.stringify(saved))
+    expect(await readStoredEpisodeStatus(root, key)).toMatchObject({ blockedShot: expect.stringMatching(/Toma 1.*hablante/) })
+    await expect(advanceStoredEpisode(root, key, undefined, stop, fail)).rejects.toThrow(/repairShots/)
+    const repairShots = { scenes: ['[speaker: Ana] She crosses the bridge.', 'They arrive.'], dialogue: draft.dialogue }
+    const next = await advanceStoredEpisode(root, key, undefined, stop, async plan => {
+      expect(plan).toMatchObject({ durationSeconds: draft.durationSeconds, nativeAudio, ...repairShots, series: { cast: draft.cast } })
+      return { completed: 1, total: 2 }
+    }, { repairShots })
+    expect(next).toMatchObject({ completed: 1, total: 2 })
+    await expect(advanceStoredEpisode(root, key, undefined, stop, fail, { repairShots })).rejects.toThrow(/tomas verificadas/)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
