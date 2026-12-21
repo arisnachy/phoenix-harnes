@@ -1,3 +1,4 @@
+import { phoenixLocalProxyAddress } from '@phoenix-ai/dsh-llm'
 import { createRustingAnswerObserver } from './rustingstrata-stream.js'
 import { setTimeout as waitForDesktop } from 'node:timers/promises'
 import { existsSync } from 'node:fs'
@@ -23,7 +24,7 @@ import type { LocalModelCatalogEntry, LocalThinking } from './types.js'
 import { NativeOllamaChatError, nativePromptTokensPerChar, relayNativeOllamaChat, toNativeOllamaChat, getNativeLocalMetrics, getNativeLocalPrewarmMetrics } from './ollama-native-chat.js'
 
 /** Stable loopback port exposed to the normal Phoenix LLM provider. */
-export const PHOENIX_LOCAL_PROXY_PORT = 17_842
+export const PHOENIX_LOCAL_PROXY_PORT = phoenixLocalProxyAddress(process.env.PHOENIX_LOCAL_PROXY_PORT).port
 
 /** Stable OpenAI-compatible base URL used by the `phoenix-local` provider. */
 export const PHOENIX_LOCAL_PROXY_BASE_URL = `http://127.0.0.1:${String(PHOENIX_LOCAL_PROXY_PORT)}/v1`

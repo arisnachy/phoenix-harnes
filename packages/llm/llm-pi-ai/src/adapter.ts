@@ -55,6 +55,7 @@ import {
   LlmError,
   ReasoningEffortId,
   recordLocalOfferedTools,
+  phoenixLocalProxyAddress,
 } from '@phoenix-ai/dsh-llm'
 import type {
   GenerateOptions,
@@ -479,7 +480,7 @@ export class PiAiAdapter extends LlmAdapter {
       // speculative prefix probe. Never forward it to a cloud/custom route.
       ...(provider === 'phoenix-local' && selected === 'phoenix-local'
         && localModel?.outputPlanningTokens !== undefined
-        && this.profileOf(snapshot, provider).baseURL === 'http://127.0.0.1:17842/v1' ? {
+        && this.profileOf(snapshot, provider).baseURL === phoenixLocalProxyAddress(process.env.PHOENIX_LOCAL_PROXY_PORT).baseURL ? {
           warmPrefix: async (options: GenerateOptions): Promise<boolean> => {
             if (options.provider !== provider || options.model !== model || options.maxTokens !== 1
               || options.signal === undefined || !options.system) return false
@@ -573,7 +574,7 @@ export class PiAiAdapter extends LlmAdapter {
     let localModel = localModelLookup === undefined ? preparedLocalModel : await localModelLookup
     if (localModel == null && options.provider === 'phoenix-local' && this.config.negotiateLocalContext !== undefined) {
       localModel = await this.localModelFor(snapshot, options.provider, options.model, options.signal)
-      if (localModel == null && profile.baseURL === 'http://127.0.0.1:17842/v1') {
+      if (localModel == null && profile.baseURL === phoenixLocalProxyAddress(process.env.PHOENIX_LOCAL_PROXY_PORT).baseURL) {
         throw new LlmError('Phoenix Local: el Host no confirmó el contexto operativo del modelo; no se sustituirá por un límite ficticio de 4096.', 'SERVER')
       }
     }

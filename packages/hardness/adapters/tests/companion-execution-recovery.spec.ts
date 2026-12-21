@@ -1,3 +1,4 @@
+import { parseFinixChat } from '../src/proactivity-rpc-input.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { companionGreeting, companionFailure } from '../src/companion-local-policy.ts'
 import { createProactivityExecutor } from '../src/proactivity-runtime.ts'
@@ -42,5 +43,49 @@ describe('Finix execution recovery', () => {
     expect(companionFailure('error', 'pi-ai stream idle timeout')).toContain('[LOCAL_TIMEOUT]')
     expect(companionFailure('error', 'secret=abc')).not.toContain('secret=abc')
     expect(companionFailure('error', 'unclassified')).toContain('[LOCAL_UNKNOWN]')
+  })
+})
+
+
+describe('Finix video completion', () => {
+  const request = parseFinixChat({ sessionId: 'agent-a', instruction: 'Hazme un video corto' })
+  function exercise(events: unknown[], withRenderer = true) {
+    const start = vi.fn(async () => ({ result: Promise.resolve({
+      stopReason: 'completed', output: [{ type: 'text', text: 'Plan: remate.' }],
+    }), localAgent: { session: { events } }, dispose: async () => {} }))
+    const parent = { ctx: { tools: { schemas: () => withRenderer ? [
+      { name: 'local_video_generation' }, { name: 'local_video_status' }, { name: 'bash' },
+    ] : [] } } }
+    const store = new MemoryProactivityStore()
+    const adapter = createProactivityExecutor({ get: () => parent } as never, {
+      getProvider: () => ({ capabilities: { toolFilter: true, persona: true } }), start,
+    } as never, { pollMs: 1000, privateWorkProvider: 'spawn', privateWorkResultChars: 2000 })
+    return { start, engine: new ProactivityEngine(store, adapter) }
+  }
+  it('keeps the permission through persistence and accepts only a real renderer receipt', async () => {
+    const { start, engine } = exercise([
+      { type: 'tool/call', data: { name: 'local_video_generation', callId: 'video' } },
+      { type: 'tool/result', data: { message: { source: { callId: 'video' },
+        content: [{ type: 'tool-result', toolCallId: 'video', content: [{ type: 'text', text: 'Video local generado: C:/test/corto.mp4' }] }] } } },
+    ])
+    const task = await engine.create(request)
+    expect((await engine.get(task.id))?.companionLocalVideo).toBe(true)
+    await engine.runDue(new Date())
+    expect(start).toHaveBeenCalledWith('spawn', expect.objectContaining({
+      toolFilter: { allow: ['tool_search', 'local_video_status', 'local_video_generation'] },
+      agentOptions: { provider: 'phoenix-local', model: 'phoenix-local' },
+    }))
+    expect((await engine.get(task.id))?.history.at(-1)).toMatchObject({
+      status: 'completed', summary: 'Video local generado: C:/test/corto.mp4',
+    })
+  })
+  it('does not mark a plan-only response completed or fall back when the renderer is missing', async () => {
+    for (const available of [true, false]) {
+      const { engine, start } = exercise([], available)
+      const task = await engine.create(request)
+      await engine.runDue(new Date())
+      expect((await engine.get(task.id))?.history.at(-1)?.status).toBe('failed')
+      if (!available) expect(start).not.toHaveBeenCalled()
+    }
   })
 })

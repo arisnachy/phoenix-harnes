@@ -32,6 +32,7 @@ import { normalizeApiKey } from './api-key.ts'
 import { contentHasImage, projectImagesForTextModel } from './content.ts'
 
 export * from './attribution.ts'
+export * from './phoenix-local-address.ts'
 export * from './brand.ts'
 export * from './never.ts'
 export * from './error.ts'

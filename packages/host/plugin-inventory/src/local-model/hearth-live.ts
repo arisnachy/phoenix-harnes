@@ -1,3 +1,4 @@
+import { phoenixLocalProxyAddress } from '@phoenix-ai/dsh-llm'
 import { lstat, readFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import type { LocalModelCatalogEntry } from './types.js'
@@ -27,7 +28,7 @@ export async function readHearthLiveRoute(model: LocalModelCatalogEntry | undefi
     const value = JSON.parse(await readFile(config, 'utf8')) as Partial<HearthLiveRoute> & { schema?: number } | null
     if (value === null || value.schema !== 1 || typeof value.modelTag !== 'string'
       || typeof value.port !== 'number' || !Number.isSafeInteger(value.port) || value.port < 1024 || value.port > 65535
-      || value.port === 17842 || value.port === 11434
+      || value.port === 17842 || value.port === phoenixLocalProxyAddress(process.env.PHOENIX_LOCAL_PROXY_PORT).port || value.port === 11434
       || typeof value.key !== 'string' || !/^[a-f0-9]{64}$/u.test(value.key)
       || typeof value.context !== 'number' || !Number.isSafeInteger(value.context) || value.context < 4096
       || value.context > 1048576) throw unavailable()

@@ -56,7 +56,7 @@ import { mediaRoute } from './media-routing.ts'
 
 import type { Context } from '@phoenix-ai/cordis'
 import { launchEnvironmentOf } from '@phoenix-ai/dsh-launch-environment'
-import { assertUsableApiKey, LlmError } from '@phoenix-ai/dsh-llm'
+import { assertUsableApiKey, LlmError, phoenixLocalProxyAddress } from '@phoenix-ai/dsh-llm'
 import type { AdapterRegistrationHandle, DirectoryRegistrationHandle, LlmConfigurableProvider } from '@phoenix-ai/dsh-llm'
 import { deepEqualJson, installSettingsSection, settingsNamespace } from '@phoenix-ai/dsh-settings'
 import { PiAiAdapter, type PhoenixLocalModelMetadata } from './adapter.ts'
@@ -137,7 +137,7 @@ export const PHOENIX_LOCAL_PROVIDER = 'phoenix-local'
 /** Stable model id selected through the same picker as cloud models. */
 export const PHOENIX_LOCAL_MODEL = 'phoenix-local'
 /** Stable lightweight Host proxy; the heavy llama-server stays behind it. */
-export const PHOENIX_LOCAL_BASE_URL = 'http://127.0.0.1:17842/v1'
+export const PHOENIX_LOCAL_BASE_URL = phoenixLocalProxyAddress(process.env.PHOENIX_LOCAL_PROXY_PORT).baseURL
 /** Non-secret marker that satisfies pi-ai's OpenAI-compatible auth preflight for the loopback-only route. */
 export const PHOENIX_LOCAL_AUTHORIZATION = 'Bearer phoenix-local'
 /** Conservative shared budget that also fits CPU-first Ollama Qwen 2B. */
