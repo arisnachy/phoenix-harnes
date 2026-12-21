@@ -25,6 +25,7 @@ export interface ExperienceRunMetrics {
   readonly verified: boolean
   readonly qualityPassed: boolean
   /** Sanitized failure operation names, never tool arguments or secrets. */
+  readonly uniformFailures?: true
   readonly lastFailure?: MetaFailure
   readonly failedTools?: readonly string[]
 }
@@ -68,6 +69,7 @@ interface ActiveEpisode {
   failedToolCalls: number
   retries: number
   userInterventions: number
+  uniformFailures?: boolean
   lastFailure?: MetaFailure
   failedTools: string[]
 }
@@ -166,6 +168,10 @@ export class ExperienceLearningEngine {
   observeToolResult(sessionId: string, failed: boolean, toolName?: string, failure?: MetaFailure): void {
     const episode = this.active.get(sessionId)
     if (episode === undefined || !failed) return
+    const named = toolName !== undefined && /^[a-zA-Z0-9_.:-]{1,96}$/u.test(toolName)
+    episode.uniformFailures = named && !!failure && failure !== 'unknown' && failure !== 'cancelled'
+      && (episode.failedToolCalls === 0 || (episode.uniformFailures === true
+        && episode.failedTools[0] === toolName && episode.lastFailure === failure))
     episode.failedToolCalls += 1
     if (failure && failure !== 'unknown' && failure !== 'cancelled') episode.lastFailure = failure
     if (toolName !== undefined && /^[a-zA-Z0-9_.:-]{1,96}$/u.test(toolName)
@@ -246,6 +252,7 @@ export class ExperienceLearningEngine {
       userInterventions: episode.userInterventions,
       verified,
       qualityPassed: verified,
+      ...(episode.uniformFailures && episode.failedToolCalls > 1 ? { uniformFailures: true as const } : {}),
       ...(episode.lastFailure ? { lastFailure: episode.lastFailure } : {}),
       ...(episode.failedTools.length === 0 ? {} : { failedTools: [...episode.failedTools] }),
     }
@@ -297,13 +304,15 @@ export class ExperienceLearningEngine {
   relatedSignal(state: ExperienceAggregate | undefined): { otherTasks: number; verifiedAfterIssue: number } | undefined {
     const last = state?.recentRuns.at(-1)
     const tool = last?.failedTools?.[0]
-    if (!state?.projectId || !last?.lastFailure || !tool || last.failedTools?.length !== 1 || last.failedToolCalls !== 1) return
+    if (!state?.projectId || !last?.lastFailure || !tool || last.failedTools?.length !== 1
+      || (last.failedToolCalls !== 1 && !last.uniformFailures)) return
     let otherTasks = 0
     let verifiedAfterIssue = 0
     for (const row of this.aggregates.values()) {
       if (row.key === state.key || row.projectId !== state.projectId) continue
       const sample = row.recentRuns.at(-1)
-      if (sample?.lastFailure !== last.lastFailure || sample.failedToolCalls !== 1 || sample.failedTools?.[0] !== tool) continue
+      if (sample?.lastFailure !== last.lastFailure
+        || (sample.failedToolCalls !== 1 && !sample.uniformFailures) || sample.failedTools?.[0] !== tool) continue
       otherTasks++
       if (sample.verified && sample.qualityPassed) verifiedAfterIssue++
     }
@@ -504,6 +513,8 @@ function isRunMetrics(value: unknown): value is ExperienceRunMetrics {
     && (value.lastFailure === undefined || (isCount(value.failedToolCalls) && value.failedToolCalls > 0
       && typeof value.lastFailure === 'string'
       && ['unconfirmed', 'target', 'context', 'transport', 'quota', 'permission', 'invalid-input', 'output-limit'].includes(value.lastFailure)))
+    && (value.uniformFailures === undefined || (value.uniformFailures === true && value.lastFailure !== undefined
+      && value.failedToolCalls > 1 && Array.isArray(value.failedTools) && value.failedTools.length === 1))
     && (value.failedTools === undefined || (Array.isArray(value.failedTools)
       && value.failedTools.length <= 8
       && value.failedTools.every(name => typeof name === 'string' && /^[a-zA-Z0-9_.:-]{1,96}$/u.test(name))))

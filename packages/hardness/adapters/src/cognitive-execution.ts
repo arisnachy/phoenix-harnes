@@ -117,9 +117,21 @@ export async function executeCognitiveOperation(
       ? sliceCognitiveSources(sources, input.sliceBytes as number)
       : sources.map(source => ({ id: source.id, content: source.content }))
     const leaves: Array<{ id: string; sourceId?: string; finding: string }> = []
-    for (const unit of units) {
-      const finding = await ask('Analyze this source fragment against the task. Cite its ID, note uncertainty and use at most 480 characters. ' + JSON.stringify({ task, unit }), 600)
-      leaves.push({ id: unit.id, ...('sourceId' in unit ? { sourceId: unit.sourceId } : {}), finding })
+    const width = input.parallel === true ? 2 : 1
+    for (let start = 0; start < units.length; start += width) {
+      signal.throwIfAborted()
+      const batch = units.slice(start, start + width)
+      const results = await Promise.allSettled(batch.map(async (unit) => {
+        const finding = await ask(
+          'Analyze this source fragment against the task. Cite its ID, identify counterevidence and uncertainty. '
+          + 'Use at most 480 characters. ' + JSON.stringify({ task, unit }), 600,
+        )
+        return { id: unit.id, ...('sourceId' in unit ? { sourceId: unit.sourceId } : {}), finding }
+      }))
+      for (const result of results) {
+        if (result.status === 'rejected') throw result.reason
+        leaves.push(result.value)
+      }
     }
     let summaries: Array<{ ids: string[]; sourceIds?: string[]; finding: string }> = leaves.map(leaf => ({
       ids: [leaf.id], ...(leaf.sourceId === undefined ? {} : { sourceIds: [leaf.sourceId] }), finding: leaf.finding,
@@ -134,7 +146,7 @@ export async function executeCognitiveOperation(
       }
       summaries = reduced
     }
-    const synthesis = await ask('Synthesize only these findings for the task. Preserve source IDs, disagreements and gaps. Do not add unsupported facts. At most 1000 characters. ' + JSON.stringify({ task, summaries }), 1200)
+    const synthesis = await ask('Synthesize only these findings for the task. Preserve source IDs, disagreements and gaps. State the strongest counterexample and what would resolve it. Do not add unsupported facts. At most 1000 characters. ' + JSON.stringify({ task, summaries }), 1200)
     return { operation, status: 'completed', calls, leaves, synthesis, sourceCoverage: sources.map(source => source.id),
       ...(slicing ? { fragmentCount: units.length } : {}),
       independentTruthVerification: false, nativeContextExtended: false }
@@ -217,9 +229,13 @@ export async function executeCognitiveOperation(
 
     const candidates: ExploredStrategy[] = []
     for (const strategy of strategies) {
+      const challenge = candidates.length === 0 ? '' : 'Use a different mechanism from the first strategy. '
+        + 'Challenge its assumptions, avoid cosmetic rewrites, and preserve all hard constraints. '
       const proposed = await ask(
         'Draft one improved task instruction for this proposal strategy. Use only the supplied baseline, training examples, and declared strategy direction. Do not include example answers as lookup rules. Preserve constraints and return only the candidate instruction, at most 1000 characters. '
-        + JSON.stringify({ baseline, training, strategy }),
+        + challenge + JSON.stringify({
+          baseline, training, strategy, firstDirection: candidates.length ? strategies[0]?.direction : undefined,
+        }),
         1200,
       )
       candidates.push({ id: strategy.id, candidate: proposed.trim(), candidatePasses: 0, regressions: [], cases: [] })
@@ -302,7 +318,7 @@ export async function executeCognitiveOperation(
 export function createCognitiveExecutionTool(runtime?: CognitiveWorkerRuntime): ToolDefinition {
   return defineTool({
     name: 'phoenix_cognitive_execute',
-    description: 'Run sequential fresh-model analysis over authorized source fragments, a paired exact-answer experiment on 2-3 supplied cases, or generate and evaluate prompt candidates from separate training examples. Explicit slicing is capped at six fragments. Optional exploration compares exactly two strategies on the same held-out cases in at most eleven calls. No automatic promotion. Results are supplied-case observations, not independent truth verification.',
+    description: 'Run fresh-model analysis (optional request.parallel=true pairs independent reads when capacity permits) over authorized source fragments, a paired exact-answer experiment on 2-3 supplied cases, or generate and evaluate prompt candidates from separate training examples. Explicit slicing is capped at six fragments. Optional exploration compares exactly two strategies on the same held-out cases in at most eleven calls. No automatic promotion. Results are supplied-case observations, not independent truth verification.',
     parameters: {
       operation: { type: 'string', enum: ['analyze', 'experiment', 'optimize'], required: true },
       request: { type: 'object', required: true, additionalProperties: true,

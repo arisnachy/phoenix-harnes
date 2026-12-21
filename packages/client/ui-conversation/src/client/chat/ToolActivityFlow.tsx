@@ -79,7 +79,7 @@ interface ToolActivityFlowProps extends SeatProps {
 }
 
 type ActivityItem =
-  | { readonly kind: 'node'; readonly key: string; readonly liveTool: boolean; readonly receipt?: { readonly activity: TurnActivity; readonly failed: boolean; readonly toolName: string } }
+  | { readonly kind: 'node'; readonly key: string; readonly liveTool: boolean; readonly receipt?: { readonly activity: TurnActivity; readonly failed: boolean; readonly toolName: string; readonly proof?: Proof | undefined } }
   | {
     readonly kind: 'reasoning'
     readonly key: string
@@ -185,6 +185,33 @@ function isActionableConnectorRecovery(node: OrderedChatNode): boolean {
   }
 }
 
+type Proof = 'activity.unconfirmed' | 'activity.mailAccepted' | 'activity.videoDecoded' | 'activity.videoSound'
+  | 'activity.notDispatched' | 'activity.accessDenied' | 'activity.googleRead'
+
+function toolProof(root: ToolCallBlock): Proof | undefined {
+  if (!isSettledTool(root)) return
+  const code = root.error?.code
+  if (code === 'TOOL_OUTCOME_UNKNOWN') return 'activity.unconfirmed'
+  if (code === 'TOOL_NOT_OFFERED' || code === 'PHOENIX_REPEATED_TOOL_FAILURE') return 'activity.notDispatched'
+  if (code === 'GOOGLE_ACCESS_DENIED') return 'activity.accessDenied'
+  if (root.isError) return
+  const name = root.call?.name
+  const first = root.content[0]
+  if (first?.type !== 'text') return
+  if (name === 'local_video_generation' && first.text.includes('Inicio decodificado (hasta 5 s):')) {
+    return first.text.includes('Hay señal de audio en la muestra.') ? 'activity.videoSound' : 'activity.videoDecoded'
+  }
+  if (name !== 'gmail_send' && name !== 'gmail_search' && name !== 'gmail_read') return
+  try {
+    const value = JSON.parse(first.text)
+    if (value?.ok !== true || value.truncated !== false || value.status !== 200) return
+    const data = value.data
+    if (name !== 'gmail_send') return 'activity.googleRead'
+    const id = data?.id ?? data?.messageId ?? data?.message_id
+    if (typeof id === 'string' && id.trim()) return 'activity.mailAccepted'
+  } catch { /* Unstructured content cannot substantiate delivery. */ }
+}
+
 function activityNode(node: OrderedChatNode): ActivityItem {
   if (node.kind !== 'tool-call') return { kind: 'node', key: node.key, liveTool: false }
   const root = (node.data as ToolChatData).root
@@ -195,6 +222,7 @@ function activityNode(node: OrderedChatNode): ActivityItem {
       activity: toolActivity(root.call?.name ?? '', root.call?.argsRaw),
       toolName: root.call?.name ?? '',
       failed: root.isError,
+      proof: toolProof(root),
     } } : {}),
   }
 }
@@ -974,6 +1002,8 @@ function ToolActivityGroup({
   const receipts = history.flatMap(item =>
     item.kind === 'node' && item.receipt !== undefined ? [item.receipt] : [])
   const latest = receipts.at(-1)
+  const previousErrors = receipts.slice(0, -1).filter(item => item.failed).length
+  const uncertain = receipts.slice(0, -1).some(item => item.proof === 'activity.unconfirmed')
   const groupTitle = t(history.every(item => item.kind === 'reasoning') ? 'context.analysis' : 'context.tools')
   const connector = latest === undefined ? null : connectorReceipt(latest.toolName)
   const activityKey = activityReceiptKey(latest?.activity)
@@ -1009,7 +1039,9 @@ function ToolActivityGroup({
                 : receipts.length === 1
                   ? t('activity.latestOne', { action: t(activityKey) })
                   : t('activity.latest', { count: receipts.length, action: t(activityKey) })}
-              {latest.failed && <> · {t('activity.failed')}</>}
+              {latest.proof ? <> · {t(latest.proof)}</> : latest.failed && <> · {t('activity.failed')}</>}
+              {uncertain ? <> · {t('activity.priorUnknown')}</>
+                : previousErrors > 0 && <> · {t('activity.priorErrors', { count: previousErrors })}</>}
             </span>
           )}
           <ToolActivityChevron open={open} />
