@@ -1760,10 +1760,10 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
       return {
         model: inventory?.hybridVideoAvailable?.() ? hybridName : 'MiniMax H3',
         availability: configured === undefined ? 'host_unavailable' : configured ? 'archivos_presentes' : 'no_listo',
-        ...(!configured || (episodeStatus !== undefined && !episodeStatus.path)
+        ...(!configured || (episodeStatus !== undefined && !('path' in episodeStatus && episodeStatus.path))
           ? { generationVerified: false }
           : await mediaProof(exec.agent?.session?.header.cwd, inventory?.hybridVideoAvailable?.() ? hybridName : baseName,
-            episodeStatus?.path)),
+            episodeStatus && 'path' in episodeStatus ? episodeStatus.path : undefined)),
         ...(episodeStatus === undefined ? {} : { episodeStatus }),
       }
     },
