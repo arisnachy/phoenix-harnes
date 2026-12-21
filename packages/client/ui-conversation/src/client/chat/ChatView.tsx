@@ -127,7 +127,8 @@ function userMessageText(node: UserMessageNode): string {
  * ordered business Node crosses the keyed renderer seat.
  */
 export function ChatView({
-  useSession, useSessions, useInput, useStore, renderSlot, sessionId, openFile, loadOlder, loadImage, inspectCall, chatScroll, forkAt,
+  useSession, useSessions, useInput, useStore, renderSlot, sessionId, openFile,
+  stopDesktopTurn, loadOlder, loadImage, inspectCall, chatScroll, forkAt,
   fileMentions, workspaceFileMentions, openCanvas, runArtifact, inputActions, t,
 }: ChatViewSlotProps) {
   const order = useSession(s => s.chat.order)
@@ -624,7 +625,7 @@ export function ChatView({
               </button>
             </div>
           )}
-          <ToolActivityFlow
+          <ToolActivityFlow stopDesktopTurn={stopDesktopTurn}
             sessionId={sessionId}
             inputActions={inputActions}
             nodes={chatNodes}
