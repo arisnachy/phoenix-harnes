@@ -457,6 +457,20 @@ describe('chat tool activity grouping', () => {
     expect(screen.queryByTestId('node-tool-call')).toBeNull()
   })
 
+  it('keeps an ambiguous result visible after a subsequent successful read', () => {
+    renderChat([{ ...settledTool('send'), isError: true, error: { name: 'Error', code: 'TOOL_OUTCOME_UNKNOWN' } },
+      { ...settledTool('read'), seq: 3, time: 3000 }])
+    expect(screen.getByTestId('tool-activity-receipt').textContent).toContain('activity.priorUnknown')
+  })
+
+  it('reports acceptance only for a structured Gmail receipt and keeps the identifier private', () => {
+    renderChat([{ ...settledTool(), call: { name: 'gmail_send', argsRaw: '{}' },
+      content: [{ type: 'text', text: JSON.stringify({ ok: true, status: 200, truncated: false, data: { id: 'secret' } }) }] }])
+    const text = screen.getByTestId('tool-activity-receipt').textContent
+    expect(text).toContain('activity.mailAccepted')
+    expect(text).not.toContain('secret')
+  })
+
   it('reports a failed observed tool without implying successful task completion', () => {
     renderChat([context(1, 'system'), { ...settledTool(), isError: true }])
     expect(screen.getByTestId('tool-activity-receipt').textContent)

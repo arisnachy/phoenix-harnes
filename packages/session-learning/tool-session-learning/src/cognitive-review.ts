@@ -55,7 +55,10 @@ export function cognitionGuidance(state: ExperienceAggregate | undefined): strin
   const hint = last?.lastFailure && metaRecoveryHint(last.lastFailure)
   if (hint && last) {
     const outcome = last.verified ? 'The outcome was verified despite this issue.' : 'The outcome was not verified.'
-    return 'Cognitive review: previous signal=' + last.lastFailure + '. ' + outcome
+    const repeat = last.uniformFailures
+      ? 'The same tool failed ' + last.failedToolCalls + ' times. Check status and change strategy before spending again. '
+      : ''
+    return repeat + 'Cognitive review: previous signal=' + last.lastFailure + '. ' + outcome
       + ' Treat it as historical evidence. Test the current assumption before acting. ' + hint
   }
   switch (review.agency.next) {

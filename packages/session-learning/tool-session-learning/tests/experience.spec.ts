@@ -468,3 +468,23 @@ it('links recurring single-tool signals only within one project without leaking 
   expect(engine.relatedSignal(current)).toEqual({ otherTasks: 1, verifiedAfterIssue: 1 })
   expect(engine.relatedSignal(completeRuns(1))).toBeUndefined()
 })
+
+it('remembers seven equivalent failures across a restart without conflating mixed causes', () => {
+  const engine = new ExperienceLearningEngine()
+  const run = (text: string, mixed: boolean) => {
+    engine.beginTask({ sessionId: text, text, projectId: 'film', occurredAt: 1 })
+    for (let i = 0; i < 7; i++) {
+      engine.observeToolCall(text)
+      engine.observeToolResult(text, true, 'local_video_generation', mixed && i === 2 ? 'permission' : 'transport')
+    }
+    return engine.finishUnverified(text, 100, true)!
+  }
+  const first = run('Render the opening scene', false)
+  const second = run('Animate a new landscape', false)
+  const third = run('Prepare a studio interview', true)
+  const restored = new ExperienceLearningEngine()
+  restored.restore([recordFor(first), recordFor(second), recordFor(third)])
+  expect(cognitionGuidance(decodeExperienceAggregate(recordFor(first)))).toContain('7 times')
+  expect(restored.relatedSignal(second)).toEqual({ otherTasks: 1, verifiedAfterIssue: 0 })
+  expect(restored.relatedSignal(third)).toBeUndefined()
+})
