@@ -1,3 +1,4 @@
+import { mediaProof, recordMediaProof } from './media-generation-proof.ts'
 import { recallSeriesCharacter, rememberSeriesCharacter } from './series-character-refs.ts'
 import { hybridName, baseName, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './media-routing.ts'
 /**
@@ -1725,7 +1726,8 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
         properties: {
           model: { type: 'string', enum: ['MiniMax H3', hybridName, baseName] },
           availability: { type: 'string', enum: ['host_unavailable', 'no_listo', 'archivos_presentes'] },
-          generationVerified: { type: 'boolean', const: false },
+          generationVerified: { type: 'boolean' },
+          lastVerifiedAt: { type: 'string', description: 'Última salida comprobada en este proyecto. No garantiza disponibilidad actual.' },
           episodeStatus: { type: 'object', properties: {
             state: { type: 'string', enum: ['not_found', 'pending', 'complete'] },
             seriesId: { type: 'string' }, episode: { type: 'integer' }, cast: { type: 'string' },
@@ -1758,7 +1760,10 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
       return {
         model: inventory?.hybridVideoAvailable?.() ? hybridName : 'MiniMax H3',
         availability: configured === undefined ? 'host_unavailable' : configured ? 'archivos_presentes' : 'no_listo',
-        generationVerified: false,
+        ...(!configured || (episodeStatus !== undefined && !episodeStatus.path)
+          ? { generationVerified: false }
+          : await mediaProof(exec.agent?.session?.header.cwd, inventory?.hybridVideoAvailable?.() ? hybridName : baseName,
+            episodeStatus?.path)),
         ...(episodeStatus === undefined ? {} : { episodeStatus }),
       }
     },
@@ -1867,9 +1872,11 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       const deliver = async (path: string) => {
         exec.signal.throwIfAborted()
         const tracks = await inspectVideoTracks(path)
+        const sample = await sampleVideo(path, tracks.audio, exec.signal)
+        if (sample.startsWith('Inicio decodificado')) await recordMediaProof(cwd, hybrid ? hybridName : baseName, path)
         const receipt = 'MP4 de ' + tracks.bytes + ' bytes. Pista de video presente. '
           + (tracks.audio ? 'Pista de audio presente.' : 'Sin pista de audio.')
-          + ' ' + await sampleVideo(path, tracks.audio, exec.signal)
+          + ' ' + sample
           + ' Sin comprobar diálogo, sincronía ni reproducción en altavoces.'
         if (tracks.bytes > 24_000_000) return { path, model, receipt }
         const data = await readFile(path)
@@ -1975,13 +1982,14 @@ function installLocalImageStatus(ctx: Context, services: ImageRuntimeContext): v
           model: { type: 'string', const: LOCAL_QWEN_IMAGE_MODEL },
           availability: { type: 'string', enum: ['host_unavailable', 'no_configurado', 'archivos_incompletos', 'archivos_presentes'] },
           preferred: { oneOf: [{ type: 'boolean' }, { type: 'null' }] },
-          generationVerified: { type: 'boolean', const: false },
+          generationVerified: { type: 'boolean' },
+          lastVerifiedAt: { type: 'string', description: 'Última salida comprobada en este proyecto. No garantiza disponibilidad actual.' },
         },
       },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
     timeoutMs: 5_000,
-    execute(_args, exec) {
+    async execute(_args, exec) {
       exec.signal.throwIfAborted()
       // Resolve on invocation: the Host can register after the model adapters.
       const inventory = typeof ctx.get === 'function'
@@ -1990,13 +1998,15 @@ function installLocalImageStatus(ctx: Context, services: ImageRuntimeContext): v
           qwenImagePreferred?: () => boolean
         } | undefined
         : undefined
+      const availability = inventory?.qwenImageTrialStatus?.() ?? 'host_unavailable'
       return Promise.resolve({
         model: LOCAL_QWEN_IMAGE_MODEL,
-        availability: inventory?.qwenImageTrialStatus?.() ?? 'host_unavailable',
+        availability,
         preferred: inventory === undefined ? null : process.platform === 'win32'
           && (exec.agent?.session?.requestContext?.()?.provider ?? exec.agent?.options.provider) === 'phoenix-local'
           ? true : inventory.qwenImagePreferred?.() ?? null,
-        generationVerified: false,
+        ...(availability === 'archivos_presentes'
+          ? await mediaProof(exec.agent?.session?.header.cwd, LOCAL_QWEN_IMAGE_MODEL) : { generationVerified: false }),
       })
     },
   })
@@ -2207,6 +2217,7 @@ export function installCodexImageGeneration(ctx: Context): void {
           servicesOf(ctx).attachments, { provider: 'local', model: LOCAL_QWEN_IMAGE_MODEL, path, attachment },
           workspace, exec.signal,
         )
+        if (workspace && result.path) await recordMediaProof(workspace, LOCAL_QWEN_IMAGE_MODEL, result.path)
         return series !== undefined && character !== undefined
           ? { ...result, seriesCharacter: { ...series, name: character.name, id: character.id } } : result
       }
