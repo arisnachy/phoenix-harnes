@@ -84,6 +84,13 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
     return true
   }
   if (showsExtraPhrase(heard) && showsExtraPhrase(checked)) return false
+  // Reject a substantially different line only when two recognizers agree on what was actually said.
+  // Small spelling/phonetic discrepancies alone still stay inconclusive.
+  if (wanted.length >= 4 && heard.length >= 4 && heard.length === checked.length
+    && heard.filter((word, i) => match(word, checked[i])).length * 5 >= heard.length * 4) {
+    const recognized = (words: string[]) => wanted.filter(word => words.some(actual => match(word, actual))).length
+    if (recognized(heard) * 2 < wanted.length && recognized(checked) * 2 < wanted.length) return false
+  }
   return 'review'
 }
 

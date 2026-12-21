@@ -62,6 +62,19 @@ it('rejects only corroborated blocks of added speech within a spoken take', asyn
   } finally { speech.primary = 'La Luna ilumina el jardín.'; speech.fallback = undefined }
 })
 
+it('rejects two corroborating reads of the wrong line without penalizing the regional false positive', async () => {
+  const clip = Buffer.from('0000ftypisom')
+  const check = (line: string) => verifyLocalH3Dialogue(clip, line, 'Spanish', AbortSignal.timeout(5000), 'Ken')
+  try {
+    speech.primary = 'Me la quedo yo, la calvicia se presume, no se esconde.'
+    speech.fallback = 'Me la quedo yo. La calvicie se presume, no se esconde.'
+    expect(await check('Me la quedo yo. La calvicie se presume, no se esconde.')).toBe(true)
+    expect(await check('Hoy llegó un submarino de color verde al estudio.')).toBe(false)
+    speech.fallback = undefined
+    expect(await check('Hoy llegó un submarino de color verde al estudio.')).toBe('review')
+  } finally { speech.primary = 'La Luna ilumina el jardín.'; speech.fallback = undefined }
+})
+
 it('reports real speech bounds only on an accepted native line', async () => {
   const clip = Buffer.from('0000ftypisom')
   const bounds = vi.fn()
