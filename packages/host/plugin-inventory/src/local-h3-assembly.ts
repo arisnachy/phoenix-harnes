@@ -94,13 +94,16 @@ def matching_tables(previous, current, limited):
     return tables
 
 def apply_tables(frame, tables):
-    for plane, lookup in zip(frame.planes, tables):
-        if lookup is not None:
-            old = np.frombuffer(plane, dtype=np.uint8).reshape(plane.height, plane.line_size)
-            data = old.copy()
-            data[:, :plane.width] = lookup[old[:, :plane.width]]
-            plane.update(data)
-    return frame
+    if not any(lookup is not None for lookup in tables):
+        return frame
+    # Decoder buffers can be referenced by later interframes. Never grade them in place.
+    graded = av.VideoFrame(frame.width, frame.height, "yuv420p")
+    for source, target, lookup in zip(frame.planes, graded.planes, tables):
+        old = np.frombuffer(source, dtype=np.uint8).reshape(source.height, source.line_size)[:, :source.width]
+        data = np.zeros((target.height, target.line_size), dtype=np.uint8)
+        data[:, :target.width] = old if lookup is None else lookup[old]
+        target.update(data)
+    return graded
 
 def read_handle(path, start, count):
     start = max(0, start)
