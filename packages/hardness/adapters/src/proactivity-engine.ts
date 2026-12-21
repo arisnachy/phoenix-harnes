@@ -718,12 +718,15 @@ export class ProactivityEngine {
       .map(cloneTask)
   }
 
-  private async setStatus(id: string, status: 'paused' | 'cancelled' | 'scheduled'): Promise<ProactivityTask> {
+  private async setStatus(id: string, status: 'paused' | 'cancelled' | 'scheduled', failedAt?: string): Promise<ProactivityTask> {
     return this.exclusive(async () => {
       const snapshot = await this.snapshot()
       const index = snapshot.tasks.findIndex(task => task.id === id)
       const current = snapshot.tasks[index]
       if (current === undefined) throw new Error(`unknown proactivity task: ${id}`)
+      if (failedAt !== undefined && (current.status !== 'failed' || current.history.at(-1)?.finishedAt !== failedAt)) {
+        throw Error('Scheduled retry superseded')
+      }
       if ((current.status === 'completed' || current.status === 'cancelled') && status !== 'cancelled') {
         throw new Error(`task ${id} is terminal: ${current.status}`)
       }
@@ -743,10 +746,11 @@ export class ProactivityEngine {
   pause(id: string): Promise<ProactivityTask> { return this.setStatus(id, 'paused') }
   /**
    * Resume a paused proactive task.
+   * @param failedAt - Automatic retries require the original failure to remain current.
    * @param id - Durable task identifier.
    * @returns Updated scheduled task snapshot.
    */
-  resume(id: string): Promise<ProactivityTask> { return this.setStatus(id, 'scheduled') }
+  resume(id: string, failedAt?: string): Promise<ProactivityTask> { return this.setStatus(id, 'scheduled', failedAt) }
   /**
    * Cancel a proactive task permanently.
    * @param id - Durable task identifier.
@@ -759,7 +763,11 @@ export class ProactivityEngine {
    * @param patch - User-authorized editable fields.
    * @returns Persisted task snapshot.
    */
-  async update(id: string, patch: { title?: string; instruction?: string; runAt?: string; catchUp?: ProactivityCatchUp }, requireScheduled = false): Promise<ProactivityTask> {
+  async update(
+    id: string,
+    patch: { title?: string; instruction?: string; runAt?: string; catchUp?: ProactivityCatchUp },
+    requireScheduled = false,
+  ): Promise<ProactivityTask> {
     return this.exclusive(async () => {
       const snapshot = await this.snapshot()
       const current = snapshot.tasks.find(task => task.id === id)

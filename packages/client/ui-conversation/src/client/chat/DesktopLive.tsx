@@ -14,7 +14,12 @@ export function isWindowCapture(track: MediaStreamTrack): boolean {
   return track.getSettings().displaySurface === 'window'
 }
 
-export function DesktopLive({ sessionId, active, running }: { sessionId: string; active: boolean; running?: boolean }) {
+export function DesktopLive({ sessionId, active, running, onTakeover }: {
+  sessionId: string
+  active: boolean
+  running?: boolean
+  onTakeover?: (() => void) | undefined
+}) {
   const [status, setStatus] = useState<DesktopState>(EMPTY)
   const [image, setImage] = useState<string>()
   const [collapsed, setCollapsed] = useState(false)
@@ -121,9 +126,14 @@ export function DesktopLive({ sessionId, active, running }: { sessionId: string;
     const request = new AbortController()
     const url = '/phoenix-desktop-live/'
     const suffix = '?sessionId=' + encodeURIComponent(sessionId)
+    let lastFrame = -Infinity
     const poll = async () => {
       if (busy || stopped || document.hidden) return
       window.clearTimeout(timer)
+      if (performance.now() - lastFrame < 750) {
+        timer = window.setTimeout(() => { void poll() }, 350)
+        return
+      }
       let delay = 1200
       busy = true
       try {
@@ -148,7 +158,7 @@ export function DesktopLive({ sessionId, active, running }: { sessionId: string;
         if (!frameResponse.ok) throw new Error('La aplicación no entregó una captura válida.')
         const blob = await frameResponse.blob()
         if (!blob.type.startsWith('image/png') || blob.size < 24) throw new Error('Captura PNG incorrecta.')
-        if (stopped) return
+        if (stopped || performance.now() - lastFrame < 750) return
         const next = URL.createObjectURL(blob)
         const previous = imageRef.current
         imageRef.current = next
@@ -176,6 +186,8 @@ export function DesktopLive({ sessionId, active, running }: { sessionId: string;
         ws.binaryType = 'blob'
         ws.onmessage = (event) => {
           if (stopped || !(event.data instanceof Blob) || event.data.size < 24) return
+          if (document.hidden) return
+          lastFrame = performance.now()
           const next = URL.createObjectURL(event.data)
           const previous = imageRef.current
           imageRef.current = next
@@ -226,8 +238,13 @@ export function DesktopLive({ sessionId, active, running }: { sessionId: string;
           <button type="button" className={liveWindow ? css.activeBtn : undefined}
             onClick={() => { if (liveWindow) stopSharing(); else void startSharing() }}
             disabled={!active}>{liveWindow ? 'Detener directo' : 'Compartir ventana en directo'}</button>
+          {active && running && onTakeover && (
+            <button type="button" onClick={onTakeover} title="Detener el turno de Kira para seguir manualmente">
+              Tomar el control
+            </button>
+          )}
           <button type="button" aria-label={collapsed ? 'Mostrar Desktop Live' : 'Contraer Desktop Live'}
-            onClick={() => setCollapsed(value => !value)}>{collapsed ? 'Mostrar' : 'Pausar'}</button>
+            onClick={() => setCollapsed(value => !value)}>{collapsed ? 'Mostrar' : 'Ocultar visor'}</button>
         </div>
       </header>
       {captureError && <p className={css.warning} role="alert">{captureError}</p>}

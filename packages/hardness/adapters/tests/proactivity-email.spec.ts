@@ -362,3 +362,23 @@ describe('scheduled email execution', () => {
   })
 
 })
+
+it.each(['completed', 'aborted', 'error'])('reconciles scheduled chat delivery after restart: %s', async (kind) => {
+  const events: unknown[] = []
+  const followup = vi.fn((data: unknown) => {
+    events.push({ type: 'user/message', data }, { type: 'tool/call' }, { type: 'turn/end', data: { reason: { kind } } })
+  })
+  const parent = { id: 'agent-a', followup, session: { events }, whenIdle: async () => {} }
+  const execute = () => createProactivityExecutor(
+    { get: () => parent, roots: () => [parent], list: () => [parent] } as never, undefined,
+    { pollMs: 15000, privateWorkProvider: 'spawn', privateWorkResultChars: 12000 },
+  ).execute(execution({ delivery: 'chat', senderIdentity: 'auto' }))
+  if (kind === 'completed') {
+    await execute()
+    expect((await execute()).summary).toContain('Recovered')
+  } else {
+    await expect(execute()).rejects.toThrow('requires review')
+    await expect(execute()).rejects.toThrow('requires review')
+  }
+  expect(followup).toHaveBeenCalledTimes(1)
+})

@@ -303,3 +303,13 @@ describe('HARDNESS ProactivityEngine', () => {
     expect(task?.history.map(item => item.status)).toEqual(['failed', 'completed'])
   })
 })
+
+it('preserves an owner pause when a retry races the task update', async () => {
+  const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => { throw Error('offline') } })
+  const task = await engine.create({ title: 'Read', instruction: 'Inspect', createdBy: 'user', runAt: new Date().toISOString() })
+  await engine.runDue(new Date(Date.now() + 1000))
+  const failure = (await engine.get(task.id))!.history.at(-1)!
+  await engine.pause(task.id)
+  await expect(engine.resume(task.id, failure.finishedAt)).rejects.toThrow('superseded')
+  expect((await engine.get(task.id))?.status).toBe('paused')
+})

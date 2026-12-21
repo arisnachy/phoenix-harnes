@@ -57,6 +57,7 @@ interface OrderedChatNode {
 }
 
 interface ToolActivityFlowProps extends SeatProps {
+  readonly stopDesktopTurn?: (() => void) | undefined
   readonly sessionId: string
   readonly inputActions: ChatViewSlotProps['inputActions']
   readonly nodes: readonly OrderedChatNode[]
@@ -1403,7 +1404,7 @@ function BrowserWorkspace({
  * @returns The grouped transcript flow.
  */
 export function ToolActivityFlow({
-  nodes, optimisticSubmit, turnStatus, browserTurnOpen, sessionId, inputActions, ...seatProps
+  nodes, optimisticSubmit, turnStatus, browserTurnOpen, sessionId, inputActions, stopDesktopTurn, ...seatProps
 }: ToolActivityFlowProps) {
   const ordinaryFlow = useMemo(
     () => addDesktopCards(addBrowserCards(buildAnchoredFlow(nodes, optimisticSubmit), nodes), nodes),
@@ -1562,7 +1563,8 @@ export function ToolActivityFlow({
               : item.kind === 'sports' || item.kind === 'oracle' || item.kind === 'healthia'
                 ? <EvidenceSurface kind={item.kind} blocks={item.blocks} inputActions={inputActions} />
                 : item.kind === 'desktop'
-                  ? <DesktopLive sessionId={sessionId} running={browserTurnRunning} active={item.key === latestDesktopKey} />
+                  ? <DesktopLive sessionId={sessionId} running={browserTurnRunning}
+                    active={item.key === latestDesktopKey} onTakeover={stopDesktopTurn} />
                   : item.kind === 'browser-workspace'
                     ? item.userKey === visibleBrowserKey
                       ? <BrowserWorkspace
