@@ -4,6 +4,7 @@ import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { assembleLocalH3Scenes } from './local-h3-assembly.js'
+import { cleanLocalH3Shot, upscaleLocalH3Master } from './local-h3-finish-runtime.js'
 import type { NativeH3SpeechBounds } from './local-h3-dialogue.js'
 import { smoothLocalH3Motion } from './local-h3-motion.js'
 
@@ -45,10 +46,14 @@ export function localH3FinishPlan(scenes: readonly string[], dialogue: readonly 
 
 /**
  * @param seconds - Requested runtime.
+ * @param requestedShots - Optional explicit two-shot edit for shorts.
  * @returns Shot lengths at 24 fps.
  */
-export function shotLengths(seconds: number): number[] {
+export function shotLengths(seconds: number, requestedShots?: number): number[] {
   if (!Number.isInteger(seconds) || seconds < 5 || seconds > 3600) throw Error('Duración de 5 a 3600 segundos.')
+  if (requestedShots === 2 && seconds >= 6 && seconds <= 15) {
+    return [Math.ceil(seconds / 2), Math.floor(seconds / 2)]
+  }
   const lengths: number[] = []
   while (seconds > 15) {
     const n = Math.min(15, seconds - 5)
@@ -93,6 +98,7 @@ async function exists(path: string) {
  * @param draw - Qwen reference renderer.
  * @param render - Hybrid renderer.
  * @param verifyDialogue - Optional local verifier for explicit native dialogue.
+ * @param finishProfile - Optional provisioned CPU upscale profile.
  * @returns Progress or the finished master.
  */
 export async function produce(media: { root: string; python: string }, plan: Plan, signal: AbortSignal,
@@ -100,8 +106,9 @@ export async function produce(media: { root: string; python: string }, plan: Pla
   render: (image: Buffer, prompt: string, seconds: number, previous?: Buffer,
     namedRefs?: readonly Buffer[], seed?: number) => Promise<Buffer> | AsyncIterable<Buffer>,
   verifyDialogue?: (video: Buffer, line: string, language: string, signal: AbortSignal, speaker?: string,
-    onVerifiedSpeech?: (bounds: NativeH3SpeechBounds) => void) => Promise<boolean | 'review'>) {
-  const lengths = shotLengths(plan.durationSeconds)
+    onVerifiedSpeech?: (bounds: NativeH3SpeechBounds) => void) => Promise<boolean | 'review'>,
+  finishProfile?: string) {
+  const lengths = shotLengths(plan.durationSeconds, plan.scenes.length)
   if (plan.scenes.length !== lengths.length) throw Error('Se requiere un guion por toma de ' + lengths.join(', ') + ' segundos.')
   const lines = plan.dialogue
   if (lines && (lines.length !== lengths.length || lines.some(line => typeof line !== 'string' || line.length > 500 || line.includes('\0')))) {
@@ -230,7 +237,8 @@ export async function produce(media: { root: string; python: string }, plan: Pla
         ...storedPlan, lengths, clips, ...(refReceipts.length ? { characterReferences: refReceipts } : {}),
       }, null, 2))
     }
-    const master = join(dir, 'master.mp4')
+    const wantsUpscale = process.env.PHOENIX_H3_RESOLUTION !== '768p'
+    const master = join(dir, wantsUpscale && finishProfile ? 'master-finish-v1-hdn.mp4' : 'master-finish-v1.mp4')
     const total = clips.length
     let rendered = false
     for (const [i, clip] of clips.entries()) {
@@ -261,7 +269,10 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       const cursor = join(dir, i + '.next-seed')
       const seed = await exists(cursor) ? Number(await readFile(cursor, 'utf8')) : 42
       if (!Number.isSafeInteger(seed) || seed < 42 || seed > 0x7fffffff) throw Error('Semilla de reintento inválida.')
-      const start = (n: number) => render(anchorImage, prompt, clip.keepFrames / 24, previous, namedImages, n)
+      const keptSeconds = clip.keepFrames / 24
+      const reserve = finish[i]?.matchPrevious && finish[i]?.ambientOnly ? 1 : 0
+      const renderSeconds = Math.min(15, Math.max(5, keptSeconds + reserve))
+      const start = (n: number) => render(anchorImage, prompt, renderSeconds, previous, namedImages, n)
       async function* candidates() {
         const first = await start(seed)
         if (!Buffer.isBuffer(first)) { yield* first; return }
@@ -298,9 +309,22 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       rendered = true
     }
     if (!await exists(master)) {
-      const list = join(dir, 'edit.json')
-      if (!await exists(list)) await commit(list, JSON.stringify(clips))
-      else if (await readFile(list, 'utf8') !== JSON.stringify(clips)) throw Error('Plan de montaje modificado.')
+      const list = join(dir, randomUUID() + '.edit-finish-v1.json')
+      const edit: Array<{ path: string; keepFrames: number; autoMatch?: true }> = []
+      for (const [i, clip] of clips.entries()) {
+        const cleaned = join(dir, i + '.finish-v1.mp4')
+        if (!await exists(cleaned)) {
+          const working = join(dir, randomUUID() + '.mp4')
+          try {
+            const result = await run(cleanLocalH3Shot, clip.path, working)
+            if (result.stdout.trim() === 'accepted' && await exists(working)) await rename(working, cleaned)
+          } catch { signal.throwIfAborted() }
+          finally { await unlink(working).catch(() => {}) }
+        }
+        edit.push({ ...clip, path: await exists(cleaned) ? cleaned : clip.path,
+          ...(finish[i]?.matchPrevious && finish[i]?.ambientOnly ? { autoMatch: true as const } : {}) })
+      }
+      await commit(list, JSON.stringify(edit))
       const temp = join(dir, randomUUID() + '.mp4')
       const flags = finish.map(shot => Number(shot.matchPrevious) + 2 * Number(shot.ambientOnly)).join('')
       const bounds = await Promise.all(clips.map(async (_clip, i) => {
@@ -316,27 +340,44 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       }))
       const motion = localH3MotionFlags(finish, lengths, bounds)
       const assembled = await run(assembleLocalH3Scenes, list, temp, join(dir, 'cast.png'), flags)
+        .finally(() => unlink(list).catch(() => {}))
       const lengthsOut = /^kept frames: ([0-9,]+)$/mu.exec(assembled.stdout)?.[1]?.split(',').map(Number)
+      const matchedTrims = /^anchor trims: ([0-9,]+)$/mu.exec(assembled.stdout)?.[1]?.split(',').map(Number)
       let final = temp
       if (lengthsOut?.length === clips.length && motion.includes('1')) {
         const cuts: number[] = []
         let position = 0
         lengthsOut.forEach((keep, i) => {
-          if (i > 0 && motion[i] === '1') cuts.push(position)
+          if (i > 0 && motion[i] === '1' && !matchedTrims?.[i]) cuts.push(position)
           position += keep
         })
         const candidate = join(dir, randomUUID() + '.mp4')
         try {
-          const result = await run(smoothLocalH3Motion, temp, candidate, cuts.join(','))
-          if (/^[1-9][0-9]*$/u.test(result.stdout.trim()) && await exists(candidate)) final = candidate
+          const result = cuts.length ? await run(smoothLocalH3Motion, temp, candidate, cuts.join(',')) : undefined
+          if (result && /^[1-9][0-9]*$/u.test(result.stdout.trim()) && await exists(candidate)) final = candidate
         } catch { signal.throwIfAborted() }
         if (final !== candidate) await unlink(candidate).catch(() => {})
+      }
+      if (wantsUpscale && finishProfile) {
+        const candidate = join(dir, randomUUID() + '.mp4')
+        try {
+          const result = await run(upscaleLocalH3Master, final, candidate, finishProfile)
+          if (result.stdout.trim() !== 'upscaled' || !await exists(candidate)) throw Error('La exportación a 768p no pasó la verificación.')
+          if (final !== temp) await unlink(final)
+          final = candidate
+        } catch (error) {
+          await unlink(candidate).catch(() => {})
+          signal.throwIfAborted()
+          throw error
+        }
       }
       signal.throwIfAborted()
       await rename(final, master)
       if (final !== temp) await unlink(temp).catch(() => {})
     }
-    return { completed: total, total, master }
+    return { completed: total, total, master,
+      ...(wantsUpscale && !finishProfile ? { finishWarning: 'Se guardó en resolución nativa: el escalador 768p no está disponible.' } : {}),
+    }
   } finally {
     active.delete(dir)
   }
