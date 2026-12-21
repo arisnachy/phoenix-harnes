@@ -199,8 +199,9 @@ export function apply(ctx: Context, config: Config): void {
       const key = callId === undefined ? undefined : `${sessionId}:${callId}`
       const toolName = key === undefined ? undefined : names?.get(key)
       if (key !== undefined) names?.delete(key)
-      if (classifyMetaFailure(isRecord(data) ? data.error : undefined) !== 'cancelled') {
-        experience.observeToolResult(learningOwnerId, toolResultFailed(data), toolName)
+      const failure = classifyMetaFailure(isRecord(data) ? data.error : undefined)
+      if (failure !== 'cancelled') {
+        experience.observeToolResult(learningOwnerId, toolResultFailed(data), toolName, failure)
       }
       return
     }
@@ -515,6 +516,7 @@ export function apply(ctx: Context, config: Config): void {
         description: 'Memory category; use preference for user choices and lesson or skill for verified learning.',
       },
       summary: { type: 'string', required: true, description: 'Short secret-free statement to retain.' },
+      rationale: { type: 'string', description: 'Optional short, secret-free verbatim reason from the current user for this choice.' },
       confidence: { type: 'number', description: 'Optional confidence from 0 to 1; defaults to 0.8.' },
     },
     output: MEMORY_OUTPUT,
@@ -525,11 +527,16 @@ export function apply(ctx: Context, config: Config): void {
       if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) {
         throw new TypeError('confidence must be between 0 and 1')
       }
+      const rationale = args.rationale?.trim()
+      if (rationale && (rationale.length > 240 || /[\r\n]/u.test(rationale)
+        || !userTextForAssembly({ agent: execution.agent })?.includes(rationale))) {
+        throw new TypeError('Use a short literal reason stated by the current user or omit rationale.')
+      }
       const memory = await ctx.learningMemory.remember({
         sessionId: String(execution.agent.session.id),
         eventSeq: execution.agent.session.seq,
         kind: args.kind,
-        summary: args.summary,
+        summary: rationale ? args.summary + ' · Motivo citado: ' + JSON.stringify(rationale) : args.summary,
         sourceEventType: 'tool/memory_remember',
         confidence,
         occurredAt: Date.now(),

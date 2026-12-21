@@ -1,7 +1,7 @@
 /** Evidence-only cognitive review derived from the existing durable experience ledger.
  * No new model calls, storage, agent scheduler, permissions, or inferred mental states. */
 import type { ExperienceAggregate, ExperienceRunMetrics } from './experience.ts'
-import { assessMetaEvidence, compareMetaExperience } from './metacognition.ts'
+import { assessMetaEvidence, compareMetaExperience, metaRecoveryHint } from './metacognition.ts'
 
 type NextAction = 'discover' | 'diagnose' | 'verify' | 'compare' | 'reuse'
 
@@ -18,13 +18,14 @@ export function reviewCognition(state: ExperienceAggregate | undefined) {
   const ratio = (previous: number | null, current: number | null) =>
     previous !== null && previous > 0 && current !== null ? current / previous : null
   const wallRatio = comparison === undefined ? null : ratio(comparison.earlier.averageWallMs, comparison.recent.averageWallMs)
-  const tokenRatio = comparison === undefined ? null : ratio(comparison.earlier.averageReportedTokens, comparison.recent.averageReportedTokens)
+  const tokenRatio = comparison === undefined ? null
+    : ratio(comparison.earlier.averageReportedTokens, comparison.recent.averageReportedTokens)
   const costRegression = (wallRatio !== null && wallRatio >= 1.5) || (tokenRatio !== null && tokenRatio >= 1.5)
   const next: NextAction = rows.length === 0 ? 'discover'
     : repeatedFriction ? 'diagnose'
-    : recentQualityLoss ? 'verify'
-    : costRegression ? 'compare'
-    : evidence.sufficientForReuse && recent.length > 0 && recent.every(row => row.verified && row.qualityPassed) ? 'reuse' : 'verify'
+      : recentQualityLoss ? 'verify'
+        : costRegression ? 'compare'
+          : evidence.sufficientForReuse && recent.length > 0 && recent.every(row => row.verified && row.qualityPassed) ? 'reuse' : 'verify'
   return {
     schema: 'phoenix.cognition.review.v1',
     evidence,
@@ -39,7 +40,9 @@ export function reviewCognition(state: ExperienceAggregate | undefined) {
     foresight: { repeatedFriction, recentQualityLoss, costRegression, predictiveProbability: null },
     agency: { next, executionAuthority: 'existing-policy-only', autonomousDispatch: false },
     plasticity: { changeCandidate: next === 'diagnose' || next === 'compare', requiresVerifiedOutcome: true, causalConclusion: false },
-    autobiographical: { observedEpisodes: evidence.attempts, verifiedEpisodes: evidence.verified, lastObservedAt: rows.at(-1)?.occurredAt ?? null },
+    autobiographical: {
+      observedEpisodes: evidence.attempts, verifiedEpisodes: evidence.verified, lastObservedAt: rows.at(-1)?.occurredAt ?? null,
+    },
     uncertainty: { userEmotion: 'not-inferred', userIntent: 'use-current-explicit-request', worldState: 'not-observed' },
   } as const
 }
@@ -48,6 +51,13 @@ export function reviewCognition(state: ExperienceAggregate | undefined) {
 export function cognitionGuidance(state: ExperienceAggregate | undefined): string {
   if (state === undefined) return ''
   const review = reviewCognition(state)
+  const last = state.recentRuns.at(-1)
+  const hint = last?.lastFailure && metaRecoveryHint(last.lastFailure)
+  if (hint && last) {
+    const outcome = last.verified ? 'The outcome was verified despite this issue.' : 'The outcome was not verified.'
+    return 'Cognitive review: previous signal=' + last.lastFailure + '. ' + outcome
+      + ' Treat it as historical evidence. Test the current assumption before acting. ' + hint
+  }
   switch (review.agency.next) {
     case 'diagnose': return 'Cognitive review: recurring tool/retry friction observed. Diagnose the cause using available evidence; do not repeat the same failed route.'
     case 'verify': return 'Cognitive review: evidence does not justify automatic procedure reuse. Preserve partial progress and verify the current outcome against the actual user goal.'

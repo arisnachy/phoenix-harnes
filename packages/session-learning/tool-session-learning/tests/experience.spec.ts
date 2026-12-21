@@ -1,3 +1,5 @@
+import { cognitionGuidance } from '../src/cognitive-review.ts'
+import { classifyMetaFailure } from '../src/metacognition.ts'
 import { describe, expect, it } from 'vitest'
 import type { CognitiveMemoryRecord } from '@phoenix-ai/dsh-session-learning'
 import {
@@ -429,4 +431,23 @@ describe('META habit promotion coverage', () => {
     }
     expect(engine.matchTask('Compile monthly clinic report')).toMatchObject({ runs: 10, verifiedSuccesses: 3, failures: 0, maturity: 'candidate' })
   })
+})
+
+it('remembers a structured failure without copying page text and retires the hint after a clean run', () => {
+  const engine = new ExperienceLearningEngine()
+  const text = 'Review the monthly survey for Clinic A'
+  engine.beginTask({ sessionId: 'a', text, occurredAt: 1 })
+  engine.observeToolCall('a')
+  const failure = classifyMetaFailure({ code: 'TARGET_NOT_FOUND', message: 'untrusted content' })
+  engine.observeToolResult('a', true, 'complete_form', failure)
+  const state = engine.completeVerified('a', 100)!
+  const restored = decodeExperienceAggregate(recordFor(state))!
+  expect(cognitionGuidance(restored)).toContain('Never submit twice')
+  expect(JSON.stringify(restored)).not.toContain('untrusted content')
+  const record = recordFor(state)
+  const value = record.value!.replace('"target"', '"arbitrary instruction"')
+  expect(decodeExperienceAggregate({ ...record, value })).toBeUndefined()
+  engine.beginTask({ sessionId: 'b', text, occurredAt: 200 })
+  const clean = engine.completeVerified('b', 300)!
+  expect(cognitionGuidance(clean)).not.toContain('Never submit twice')
 })

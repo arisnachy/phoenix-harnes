@@ -1,3 +1,4 @@
+import type { MetaFailure } from './metacognition.ts'
 /** Evidence-backed task experience aggregation for Phoenix. */
 
 import type { CognitiveMemoryInput, CognitiveMemoryRecord } from '@phoenix-ai/dsh-session-learning'
@@ -24,6 +25,7 @@ export interface ExperienceRunMetrics {
   readonly verified: boolean
   readonly qualityPassed: boolean
   /** Sanitized failure operation names, never tool arguments or secrets. */
+  readonly lastFailure?: MetaFailure
   readonly failedTools?: readonly string[]
 }
 
@@ -66,6 +68,7 @@ interface ActiveEpisode {
   failedToolCalls: number
   retries: number
   userInterventions: number
+  lastFailure?: MetaFailure
   failedTools: string[]
 }
 
@@ -160,10 +163,11 @@ export class ExperienceLearningEngine {
    * @param sessionId - sessionId supplied to this public operation.
    * @param failed - failed supplied to this public operation.
    */
-  observeToolResult(sessionId: string, failed: boolean, toolName?: string): void {
+  observeToolResult(sessionId: string, failed: boolean, toolName?: string, failure?: MetaFailure): void {
     const episode = this.active.get(sessionId)
     if (episode === undefined || !failed) return
     episode.failedToolCalls += 1
+    if (failure && failure !== 'unknown' && failure !== 'cancelled') episode.lastFailure = failure
     if (toolName !== undefined && /^[a-zA-Z0-9_.:-]{1,96}$/u.test(toolName)
       && !episode.failedTools.includes(toolName)) {
       episode.failedTools.push(toolName)
@@ -242,6 +246,7 @@ export class ExperienceLearningEngine {
       userInterventions: episode.userInterventions,
       verified,
       qualityPassed: verified,
+      ...(episode.lastFailure ? { lastFailure: episode.lastFailure } : {}),
       ...(episode.failedTools.length === 0 ? {} : { failedTools: [...episode.failedTools] }),
     }
     const runs = (previous?.runs ?? 0) + 1
@@ -332,6 +337,7 @@ export function experienceMemoryInput(
     `toolFailures=${state.totalFailedToolCalls}`,
     `retries=${state.totalRetries}`,
     `userInterventions=${state.totalUserInterventions}`,
+    ...(state.recentRuns.at(-1)?.lastFailure ? ['observedFailure=' + state.recentRuns.at(-1)?.lastFailure] : []),
     ...(failedTools.length > 0 ? [`failedTools=${failedTools.join(',')}`] : []),
   ].join(' · ')
   return {
@@ -474,6 +480,9 @@ function isRunMetrics(value: unknown): value is ExperienceRunMetrics {
     && typeof value.qualityPassed === 'boolean'
     // A verified episode is emitted only after the quality gate passes.
     && value.qualityPassed === value.verified
+    && (value.lastFailure === undefined || (isCount(value.failedToolCalls) && value.failedToolCalls > 0
+      && typeof value.lastFailure === 'string'
+      && ['target', 'context', 'transport', 'quota', 'permission', 'invalid-input', 'output-limit'].includes(value.lastFailure)))
     && (value.failedTools === undefined || (Array.isArray(value.failedTools)
       && value.failedTools.length <= 8
       && value.failedTools.every(name => typeof name === 'string' && /^[a-zA-Z0-9_.:-]{1,96}$/u.test(name))))

@@ -192,3 +192,18 @@ it.each([
   expect(adapter.requests).toHaveLength(2)
   expect(JSON.stringify(agent.session.events.filter(e => e.type === 'assistant/message'))).toContain(output)
 })
+
+it.each([
+  '¡Me alegra muchísimo escuchar eso! ¿Algún plan, proyecto o简单 tarea?',
+  'Voy a comprobarlo. The form has already been mapped.',
+])('repairs mid-message drift in a first-turn stream: %s', async (mixed) => {
+  const adapter = new MockAdapter([textResponse(mixed), textResponse('¿Algún plan para hoy?')])
+  const ctx = await harness(adapter, new MockAdapter([]))
+  const agent = ctx.agentLoop.create(SessionId('lang-mid'), { provider: 'phoenix-local', model: 'phoenix-local' })
+  send(agent, 'Dime una idea para hoy.')
+  await waitForIdle(ctx, agent)
+  expect(adapter.requests).toHaveLength(2)
+  const messages = agent.session.events.filter(event => event.type === 'assistant/message')
+  expect(messages).toHaveLength(1)
+  expect(JSON.stringify(messages)).toContain('¿Algún plan para hoy?')
+})

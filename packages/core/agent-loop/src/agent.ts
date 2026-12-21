@@ -1,4 +1,4 @@
-import { checkSpanishOpening, localToolFormatRepair, visibleLanguage, visibleLanguageInstruction } from './visible-language.ts'
+import { checkSpanishStream, localToolFormatRepair, visibleLanguage, visibleLanguageInstruction } from './visible-language.ts'
 /**
  * Default Agent driver over queued turns and step-boundary input. Every request
  * is derived from the session log.
@@ -908,11 +908,12 @@ export class ReactLoopAgent implements Agent {
       const requestStartedAt = Date.now()
       const derived = this.session.deriveMessages()
       const boundaryMessages = projectRequestHistory(derived, this.session.events.findLast(event => event.type === 'step/start')?.data.historyProjection)
+      const human = derived.findLast(message => message.role === 'user' && message.source.kind === 'user')
+        ?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ') ?? ''
       const language = visibleLanguage(
         this.localePreference(),
         assembly.sections.find(section => section.name === 'team:language-lock')?.text,
-        derived.findLast(message => message.role === 'user' && message.source.kind === 'user')
-          ?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ') ?? '',
+        human,
       )
       const auditId = randomUUID()
       const { request, preparedCall } = await this.buildRequest(
@@ -931,12 +932,12 @@ export class ReactLoopAgent implements Agent {
       try {
         const stream = preparedCall?.stream(request) ?? this.loopCtx.llm.stream(request)
         signal.throwIfAborted()
-        const check = localLatency && step > 1 && language === 'es' && !repairLanguage
-        for await (const chunk of check ? checkSpanishOpening(stream) : stream) {
+        const check = localLatency && language === 'es' && !repairLanguage
+        for await (const chunk of check ? checkSpanishStream(stream, human) : stream) {
           if (chunk === null) {
             signal.throwIfAborted()
             const correction = createUserMessage({
-              content: [{ type: 'text', text: 'Continúa el mismo paso en español. Conserva los identificadores y las citas literales. '
+              content: [{ type: 'text', text: 'Redacta el mensaje completo en español, sin mezclar idiomas. Conserva código y citas. '
                 + 'No repitas operaciones ya ejecutadas.' }],
               source: { kind: 'plugin', plugin: 'agent-loop' },
             })
