@@ -1790,7 +1790,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Reanuda con resume=true, seriesId y episode. Solo si el estado indica requiresNativeAudio, añade nativeAudio.',
       'Si blockedShot indica un guion inválido y hay cero tomas verificadas, reanuda el mismo episodio con repairShots: scenes corregidas y dialogue literal por toma. Conserva reparto y voz. No crees otro episodio para esquivar un error.',
       'Si el verificador agota sus dos intentos, no repitas el mismo plan automáticamente. Informa qué toma falló y conserva las tomas verificadas.',
-      'Para videos sin serie, repite exactamente los argumentos hasta obtener el montaje MP4.',
+      'Para un video suelto, aunque tenga varias tomas o personajes, omite seriesId, episode, cast y characters. Describe el reparto en imagePrompt y scenes; no inventes una serie ni referencias guardadas.',
+      'En un video suelto, repite los mismos argumentos solo si la herramienta devuelve progreso con tomas guardadas; si rechaza el plan, corrige los campos que señala antes de reintentar.',
       'Para un capítulo nuevo, consulta local_video_status del episodio anterior y conserva lo que pasó y el reparto; no vuelvas a generar el episodio anterior.',
       'Informa del avance en el idioma del usuario. Planifica acciones distintas y un desenlace solo en la última toma.',
       'Usa nativeAudio al planificar audio nativo. En los parámetros internos de MiniMax, redacta acción, ambiente y voz en inglés; conserva el diálogo literal y el texto visible en su idioma original.',
@@ -1893,7 +1894,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         throw Error('Las direcciones de voz nativa requieren MiniMax híbrido sin WAV.')
       }
       if (characters !== undefined && (!Array.isArray(characters) || script.seriesId === undefined || guideWav !== undefined)) {
-        throw Error('Las referencias por nombre requieren una serie sin guía WAV.')
+        throw Error('Para video suelto omite characters, cast, seriesId y episode; describe los personajes en imagePrompt y scenes. Para reutilizar referencias guardadas indica la serie real, sin WAV.')
       }
       if (resume !== undefined && resume !== false) throw Error('Valor de resume inválido.')
       if (typeof durationSeconds !== 'number' || !Array.isArray(scenes) || scenes.length > 240
@@ -1919,7 +1920,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       if (script.seriesId !== undefined || script.episode !== undefined || script.cast !== undefined) {
         const { seriesId, episode, cast, ...prompts } = script
         if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
-          || (cast !== undefined && typeof cast !== 'string')) throw Error('La serie requiere MiniMax híbrido, un slug y un número.')
+          || (cast !== undefined && typeof cast !== 'string')) throw Error('Un episodio requiere MiniMax híbrido, seriesId y episode. Para video suelto omite seriesId, episode, cast y characters; describe el reparto en imagePrompt y scenes.')
         return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, {
           ...parseVideoBrief(prompts), durationSeconds, scenes,
           ...(cast === undefined ? {} : { cast }),

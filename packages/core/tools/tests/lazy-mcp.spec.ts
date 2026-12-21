@@ -1186,6 +1186,8 @@ it('offers the native actuator immediately for a targeted Desktop Live capture',
 it.each([
   ['excelenmte entonces has una imagen con qwen imagen', 'image_generation', true],
   ['entonces has un video de prueba con MiniMax', 'local_video_generation', true],
+  ['Repite la prueba como video suelto con MiniMax, no como serie.', 'local_video_generation', true],
+  ['No repitas el video hasta que lo revise.', 'local_video_generation', false],
   ['Reanuda la serie aventura donde quedó', 'local_video_generation', true],
   ['Crea el próximo capítulo de la serie aventura', 'local_video_generation', true],
   ['¿En qué capítulo quedó la serie aventura?', 'local_video_generation', false],
