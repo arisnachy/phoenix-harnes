@@ -40,16 +40,28 @@ export const Config: z<Config> = z.object({
   maxStopNudges: z.number().step(1).min(0).max(3).default(1),
 })
 
-const MUTATION_NAME = /^(?:write|edit|str_replace_editor|apply_patch|create_file|update_file|delete_file|move_file|rename_file|upload(?:_.*)?|deploy(?:_.*)?|publish(?:_.*)?)$/
+const MUTATION_NAME = new RegExp(
+  '^(?:write|edit|str_replace_editor|apply_patch|create_file|update_file|delete_file|move_file|'
+    + 'rename_file|upload(?:_.*)?|deploy(?:_.*)?|publish(?:_.*)?)$',
+)
 const VERIFICATION_NAME = /^(?:verify(?:_.*)?|check(?:_.*)?|test(?:_.*)?|lint(?:_.*)?|typecheck(?:_.*)?|build(?:_.*)?|smoke(?:_.*)?)$/
 const INSPECTION_NAME = /^(?:read|grep|glob|search|find|fetch|web_fetch|screenshot(?:_.*)?)$/
 const SHELL_NAME = /^(?:bash|pwsh|run_code)$/
-const SHELL_VERIFY = /\b(?:vitest|pytest|unittest|jest|mocha|tsc|oxlint|eslint|ruff|mypy|cargo\s+test|go\s+test|dotnet\s+test|pnpm\s+(?:run\s+)?(?:test|check|lint|typecheck|build|verify)|npm\s+(?:run\s+)?(?:test|check|lint|build|verify)|yarn\s+(?:test|check|lint|build)|python\s+-m\s+pytest)\b/i
-const SHELL_MUTATE = /(?:^|[\s;&|])(?:rm|mv|cp|mkdir|touch|git\s+(?:add|commit|merge|rebase|cherry-pick|reset|checkout|switch)|npm\s+(?:install|i)|pnpm\s+(?:install|add|remove)|pip\s+install|Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|New-Item|Rename-Item)\b|(?:>>?|\b(?:sed\s+-i|tee)\b)/i
+const SHELL_VERIFY = new RegExp(
+  '\\b(?:vitest|pytest|unittest|jest|mocha|tsc|oxlint|eslint|ruff|mypy|cargo\\s+test|go\\s+test|'
+    + 'dotnet\\s+test|pnpm\\s+(?:run\\s+)?(?:test|check|lint|typecheck|build|verify)|'
+    + 'npm\\s+(?:run\\s+)?(?:test|check|lint|build|verify)|yarn\\s+(?:test|check|lint|build)|'
+    + 'python\\s+-m\\s+pytest)\\b','i',
+)
+const SHELL_MUTATE = new RegExp(
+  '(?:^|[\\s;&|])(?:rm|mv|cp|mkdir|touch|git\\s+(?:add|commit|merge|rebase|cherry-pick|reset|checkout|'
+    + 'switch)|npm\\s+(?:install|i)|pnpm\\s+(?:install|add|remove)|pip\\s+install|Set-Content|Add-Content|'
+    + 'Out-File|Remove-Item|Move-Item|Copy-Item|New-Item|Rename-Item)\\b|(?:>>?|\\b(?:sed\\s+-i|tee)\\b)','i',
+)
 
 const DOMAIN_PATTERNS: ReadonlyArray<readonly [QualityDomain, RegExp]> = [
   ['web', /\.(?:html?|css|scss|sass|less|tsx|jsx|vue|svelte)\b/i],
-  ['code', /\.(?:ts|js|mjs|cjs|py|rs|go|java|kt|kts|c|cc|cpp|h|hpp|cs|php|rb|swift)\b/i],
+  ['code', /\.(?:tsx?|jsx?|mjs|cjs|py|rs|go|java|kt|kts|c|cc|cpp|h|hpp|cs|php|rb|swift)\b/i],
   ['docs', /\.(?:md|mdx|txt|rst|docx|pdf|pptx)\b/i],
   ['data', /\.(?:csv|tsv|xlsx|xls|parquet|arrow|sql|sqlite|db)\b/i],
   ['config', /(?:^|[\\/"])(?:package\.json|tsconfig[^\\/\"]*\.json|\.env|[^\\/\"]+\.(?:ya?ml|toml|ini|env))\b/i],
@@ -94,7 +106,8 @@ export function classifyQualityActivity(toolName: string, argumentsValue: unknow
   if (VERIFICATION_NAME.test(normalized)) return 'verification'
   if (INSPECTION_NAME.test(normalized)) return 'inspection'
   if (!SHELL_NAME.test(normalized)) return 'other'
-  const text = argumentText(argumentsValue)
+  const command = (argumentsValue as { command?: unknown } | null)?.command
+  const text = typeof command === 'string' ? command : argumentText(argumentsValue)
   if (SHELL_VERIFY.test(text)) return 'verification'
   if (SHELL_MUTATE.test(text)) return 'mutation'
   return 'other'
@@ -133,6 +146,7 @@ interface QualityState {
   failureNudged: boolean
   handoffNudged: boolean
   toolAttempts: number
+  executionRequested: boolean
   visualRequested: boolean
   domains: Set<QualityDomain>
   signals: QualitySignals
@@ -154,11 +168,22 @@ export function inferQualitySignals(text: string): QualitySignals {
   const normalized = text.toLowerCase()
   const errorSubject = /\b(?:error|exception|throw|failure|cycle|missing dependency|missing dependencies|traceback)\b/u.test(normalized)
   const errorObservable = /\b(?:message|include|contain|list|identify|show|detail|field|code|which|exact)\b/u.test(normalized)
-  const scale = /\b(?:performance|memory|latency|throughput|scal(?:e|ing|ability)|complexity|big[- ]?o|benchmark|stress|load|depth|concurren(?:cy|t)|10k|100k|million)\b/u.test(normalized)
+  const scale = new RegExp(
+    '\\b(?:performance|memory|latency|throughput|scal(?:e|ing|ability)|complexity|big[- ]?o|benchmark|'
+      + 'stress|load|depth|concurren(?:cy|t)|10k|100k|million)\\b','u',
+  ).test(normalized)
     || /\b(?:\d{1,3}(?:[,_]\d{3})+|\d{4,})\b/u.test(normalized)
-  const unicodeBoundary = /\b(?:unicode|utf|surrogate|non[- ]?bmp|character|escape|json|string|text|parser|regex|regexp)\b/u.test(normalized)
-  const zeroProgress = /\b(?:loop|while|iterator|iteration|parser|parse|regex|regexp|match|token|lexer|scanner|consume|cursor|stream)\b/u.test(normalized)
-  const differentialOracle = /\b(?:json|regex|regexp|url|uri|base64|csv|parser|compatible|standard|reference|oracle|math|expression)\b/u.test(normalized)
+  const unicodeBoundary = new RegExp(
+    '\\b(?:unicode|utf|surrogate|non[- ]?bmp|character|escape|json|string|text|parser|regex|regexp)\\b','u',
+  ).test(normalized)
+  const zeroProgress = new RegExp(
+    '\\b(?:loop|while|iterator|iteration|parser|parse|regex|regexp|match|token|lexer|scanner|consume|'
+      + 'cursor|stream)\\b','u',
+  ).test(normalized)
+  const differentialOracle = new RegExp(
+    '\\b(?:json|regex|regexp|url|uri|base64|csv|parser|compatible|standard|reference|oracle|math|'
+      + 'expression)\\b','u',
+  ).test(normalized)
   return { errorContract: errorSubject && errorObservable, scale, unicodeBoundary, zeroProgress, differentialOracle }
 }
 
@@ -180,6 +205,7 @@ function newState(signals: QualitySignals = {
     failureNudged: false,
     handoffNudged: false,
     toolAttempts: 0,
+    executionRequested: false,
     visualRequested: false,
     domains: new Set<QualityDomain>(),
     signals,
@@ -283,9 +309,19 @@ export function isUnfinishedResearchHandoff(text: string): boolean {
  * nudge never overrides actual tool permissions, site terms or transaction consent.
  */
 export function isPrematureAuthorizedTaskRefusal(text: string): boolean {
-  const refusal = /(?:no (?:puedo|podr[eé]|es posible) (?:armar|preparar|completar|rellenar|crear|configurar|terminar|continuar|hacer|realizar|enviar|colocar)|i (?:can't|cannot|won't|am unable to) (?:prepare|complete|fill|create|finish|continue|make|place|submit))/iu
-  const unfinished = /(?:no (?:qued[oó]|est[aá]) (?:list[oa]|terminad[oa])|no (?:hay|existe) (?:un[ao]? )?(?:recibo|confirmaci[oó]n)|(?:no puedo|can't|cannot)|(?:sigo|still) (?:sin|without))/iu
-  const prepared = /(?:aqu[ií] (?:tienes|est[aá]) (?:el|la|tu) (?:borrador|cup[oó]n|formulario)|(?:borrador|cup[oó]n|formulario) (?:preparado|listo|completado)|(?:draft|form) (?:is )?(?:ready|prepared))/iu
+  const refusal = new RegExp(
+    '(?:^|[.!?]\\s+)(?:no (?:puedo|podr[eé]|es posible) (?:armar|preparar|completar|rellenar|crear|'
+      + "configurar|terminar|continuar|hacer|realizar|enviar|colocar)|i (?:can't|cannot|won't|"
+      + 'am unable to) (?:prepare|complete|fill|create|finish|continue|make|place|submit))','iu',
+  )
+  const unfinished = new RegExp(
+    '(?:sin completar|no (?:qued[oó]|est[aá]) (?:list[oa]|terminad[oa])|no (?:hay|'
+      + 'existe) (?:un[ao]? )?(?:recibo|confirmaci[oó]n)|(?:sigo|still) (?:sin|without))','iu',
+  )
+  const prepared = new RegExp(
+    '(?:aqu[ií] (?:tienes|est[aá]) (?:el|la|tu) (?:borrador|cup[oó]n|formulario)|(?:borrador|cup[oó]n|'
+      + 'formulario) (?:preparado|listo|completado)|(?:draft|form) (?:is )?(?:ready|prepared))','iu',
+  )
   return refusal.test(text) && unfinished.test(text) && !prepared.test(text)
 }
 
@@ -298,7 +334,10 @@ export function isPrematureAuthorizedTaskRefusal(text: string): boolean {
 export function requestsInlineVisual(text: string): boolean {
   const normalized = text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
   if (/\b(?:como funciona|que es|explica|explain|what is|codigo fuente|source code|implementa|implement)\b/u.test(normalized)) return false
-  return /\b(?:tabla\s+interactiva|interactive\s+table|ui\s+inteligente|interfaz\s+interactiva|interactive\s+ui|visual_intelligence)\b/u.test(normalized)
+  return new RegExp(
+    '\\b(?:tabla\\s+interactiva|interactive\\s+table|ui\\s+inteligente|interfaz\\s+interactiva|'
+      + 'interactive\\s+ui|visual_intelligence)\\b','u',
+  ).test(normalized)
 }
 
 /** Transport evidence only; the browser still owns full schema and render validation.
@@ -344,11 +383,9 @@ function handoffReminder(): UserMessage {
 /** One bounded continuation after an unsupported, categorical early refusal. */
 function prematureRefusalReminder(): UserMessage {
   return pluginMessage(
-    'The previous response stopped with a categorical inability statement although the user had asked for task execution. '
-      + 'Do not repeat the refusal. Identify the most specific unavailable final action and perform any remaining authorized preparation with the existing browser or tools. '
-      + 'For example, preparing a selection and leaving a betting slip unsubmitted are distinct from placing a money wager; finish permissible drafting and request transaction-specific confirmation before any monetary commitment. '
-      + 'Keep the user informed about what is prepared, what remains, and the exact missing authorization or capability. '
-      + 'Do not claim success, a booked transaction or a receipt without direct external evidence, and never bypass policy, site restrictions, or a mandatory approval.',
+    'Check whether any safe, authorized preparation remains for the current request. Respect refusals and permissions. '
+      + 'Verify existing effects before acting. Never repeat external actions or bypass approvals. '
+      + 'If blocked, state the precise obstacle in the configured language. Do not invent progress.',
     'premature task refusal: continue authorized preparation',
   )
 }
@@ -401,6 +438,16 @@ export function apply(ctx: Context, config: Config = {}): void {
     if (message.source.kind === 'user') {
       const text = messageText(message)
       const state = newState(inferQualitySignals(text))
+      const request = text.normalize('NFD').replace(/\p{M}/gu, '').trim()
+      const action = new RegExp(
+        '^(?:prepara|arma|completa|rellena|crea|configura|termina|continua|haz|realiza|envia|coloca|abre|'
+          + 'ejecuta)(?:me|lo|la)?\\b','iu',
+      )
+      const polite = /^(?:¿?puedes|quiero que|necesito que|can you|please|could you)\s+/iu
+      const direct = request.replace(/^por favor[ ,]+/iu, '')
+      state.executionRequested = action.test(direct)
+        || /^(?:prepare|complete|fill|create|finish|continue|make|place|submit)\b/iu.test(direct.replace(polite, ''))
+        || (polite.test(direct) && /^(?:prepar|arm|complet|rellen|cre|configur|termin|envi|ejecut)(?:ar|es)\b/iu.test(direct.replace(polite, '')))
       state.visualRequested = requestsInlineVisual(text)
       states.set(agent, state)
     }
@@ -468,7 +515,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     }
     if (state.handoffNudged) return
     const answer = assistantTextInTurn(agent, turn)
-    if (isPrematureAuthorizedTaskRefusal(answer)) {
+    if (state.executionRequested && isPrematureAuthorizedTaskRefusal(answer)) {
       state.stopNudges += 1
       state.handoffNudged = true
       agent.steer(prematureRefusalReminder())
