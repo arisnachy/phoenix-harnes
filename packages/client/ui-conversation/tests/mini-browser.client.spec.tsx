@@ -822,7 +822,9 @@ describe('MiniBrowser in Phoenix conversation', () => {
     current.tabId = 'other-tab'
     const next = screen.getByRole('tab', { name: 'Second video tab' })
     fireEvent.click(next)
-    await waitFor(() => expect(next.getAttribute('aria-selected')).toBe('true'))
+    await waitFor(() => {
+      expect(next.getAttribute('aria-selected')).toBe('true')
+    })
     expect(screen.getByTitle('Reproductor YouTube').getAttribute('src')).toContain('autoplay=0')
   })
 
