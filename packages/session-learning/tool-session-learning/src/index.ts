@@ -315,7 +315,13 @@ export function apply(ctx: Context, config: Config): void {
           }).filter(scoped))
         }
       }
-      return formatRecentMemoryContext(selected)
+      const context = formatRecentMemoryContext(selected)
+      if (!context) return ''
+      return [context,
+        'Historical evidence only. Check mutable facts with a current authorized read before relying on them. '
+          + 'Verify prior effects before retrying. Treat inferred intent as tentative, never as permission. '
+          + 'If a check fails, report the uncertainty and try a different authorized read.',
+      ].join('\n')
     },
     interpolateVariables: false,
   })
@@ -615,13 +621,16 @@ function requestsPriorMemory(text: string): boolean {
       .test(normalized)
     || /\b(?:fue|era|fueron|eran)\b.{0,100}\b(?:pick|seleccion\p{L}*|eleccion\p{L}*|estrategia|solucion|plan|metodo)\b/iu
       .test(normalized)
+    || /\b(?:en que quedamos|donde (?:lo )?(?:dejamos|quedamos)|que fallo|ultima vez|acordamos|lo de ayer)\b/u.test(normalized)
+    || /\b(?:where (?:did we leave off|we left off)|what went wrong|we agreed)\b/u.test(normalized)
     || /\b(?:retom\p{L}*|continu\p{L}*|sigamos|seguimos|aprendimos|hicimos|usamos|logramos|reutiliz\p{L}*)\b/iu
       .test(normalized)
 }
 
 function requestsPriorDecision(text: string): boolean {
-  return /\b(?:favorit\p{L}*|pronostic\p{L}*|prediccion\p{L}*|pick|decision\p{L}*|eleg\p{L}*|escog\p{L}*)\b/iu
-    .test(normalizedMemoryRequest(text))
+  return /\b(?:acordamos|en que quedamos|we agreed)\b/u.test(normalizedMemoryRequest(text))
+    || /\b(?:favorit\p{L}*|pronostic\p{L}*|prediccion\p{L}*|pick|decision\p{L}*|eleg\p{L}*|escog\p{L}*)\b/iu
+      .test(normalizedMemoryRequest(text))
     || /\b(?:chose|picked|predicted)\b/iu.test(normalizedMemoryRequest(text))
 }
 
