@@ -1731,7 +1731,7 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
             seriesId: { type: 'string' }, episode: { type: 'integer' }, cast: { type: 'string' },
             completed: { type: 'integer' }, total: { type: 'integer' }, durationSeconds: { type: 'integer' },
             lastCompletedScene: { type: 'string' }, nextScene: { type: 'string' },
-            path: { type: 'string' }, requiresNativeAudio: { type: 'boolean', const: true },
+            path: { type: 'string' }, requiresNativeAudio: { type: 'boolean', const: true }, blockedShot: { type: 'string' },
           } },
         },
       },
@@ -1788,7 +1788,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Qwen Image dibuja la referencia fija. MiniMax H3 híbrido usa también el último fotograma de cada toma.',
       'Escribe en positivo. Para una serie, envía el plan completo una vez: el Host guardará cada toma hasta entregar el MP4.',
       'Reanuda con resume=true, seriesId y episode. Solo si el estado indica requiresNativeAudio, añade nativeAudio.',
-      'La actualización conserva guion, diálogo y reparto, pero no reutiliza tomas antiguas sin verificar.',
+      'Si blockedShot indica un guion inválido y hay cero tomas verificadas, reanuda el mismo episodio con repairShots: scenes corregidas y dialogue literal por toma. Conserva reparto y voz. No crees otro episodio para esquivar un error.',
+      'Si el verificador agota sus dos intentos, no repitas el mismo plan automáticamente. Informa qué toma falló y conserva las tomas verificadas.',
       'Para videos sin serie, repite exactamente los argumentos hasta obtener el montaje MP4.',
       'Para un capítulo nuevo, consulta local_video_status del episodio anterior y conserva lo que pasó y el reparto; no vuelvas a generar el episodio anterior.',
       'Informa del avance en el idioma del usuario. Planifica acciones distintas y un desenlace solo en la última toma.',
@@ -1807,7 +1808,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         dialogue: { type: 'array', items: { type: 'string', maxLength: 500 }, maxItems: 240,
           description: 'Híbrido: frase literal e idioma solicitado por toma. Una línea vacía indica personajes en silencio y conserva ambiente, música y efectos. MiniMax genera la voz nativa.' },
         scenes: { type: 'array', items: { type: 'string' }, maxItems: 240,
-          description: 'Una descripción distinta por toma: cantidad = ceil(duración total / 15); 30 s requiere exactamente dos. Describe acción, cámara, ambiente y continuidad. Deja el diálogo en dialogue y reserva al menos 5 s para la última toma.' },
+          description: 'Una descripción distinta por toma: cantidad = ceil(duración total / 15); 30 s requiere dos. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
         nativeAudio: {
           type: 'object', additionalProperties: false, required: ['language', 'voice', 'soundscape', 'music'],
           description: 'Audio nativo de MiniMax. Obligatorio para un plan nuevo con diálogo. No se usa con un WAV.',
@@ -1820,6 +1821,14 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         },
         resume: { type: 'boolean',
           description: 'Con true, pasa seriesId y episode; añade nativeAudio solo si el plan antiguo lo necesita.' },
+        repairShots: {
+          type: 'object', additionalProperties: false, required: ['scenes', 'dialogue'],
+          description: 'Solo con resume=true y cero tomas verificadas. Corrige las tomas del mismo episodio sin cambiar personajes, duración ni voz.',
+          properties: {
+            scenes: { type: 'array', items: { type: 'string', maxLength: 2000 }, minItems: 1, maxItems: 240 },
+            dialogue: { type: 'array', items: { type: 'string', maxLength: 500 }, minItems: 1, maxItems: 240 },
+          },
+        },
         seriesId: { type: 'string', description: 'Slug estable de la serie, reutilizado en todos sus episodios.' },
         episode: { type: 'integer', minimum: 1, description: 'Número de episodio cuando se usa seriesId.' },
         characters: { type: 'array', items: { type: 'string', maxLength: 64 }, minItems: 1, maxItems: 2,
@@ -1865,16 +1874,18 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       if (args.resume === true) {
         const { seriesId, episode } = args
         if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
-          || Object.keys(args).some(k => k !== 'resume' && k !== 'seriesId' && k !== 'episode' && k !== 'nativeAudio')) {
+          || Object.keys(args).some(k => k !== 'resume' && k !== 'seriesId' && k !== 'episode' && k !== 'nativeAudio' && k !== 'repairShots')) {
           throw Error('Para reanudar indica resume=true, seriesId y episode; se requiere MiniMax híbrido.')
         }
         const legacyAudio = parseNativeVideoAudio(args.nativeAudio)
         return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, undefined,
           exec.signal, plan => generate(plan, exec.signal), {
             finish: true, ...(legacyAudio === undefined ? {} : { legacyAudio }),
+            ...(args.repairShots === undefined ? {} : { repairShots: args.repairShots }),
           }))
       }
       const { durationSeconds = hybrid ? 15 : 5, scenes = [''], dialogue, guideWav, resume, characters, nativeAudio: rawAudio, ...script } = args
+      if (script.repairShots !== undefined) throw Error('Usa repairShots con resume=true, seriesId y episode.')
       const nativeAudio = parseNativeVideoAudio(rawAudio)
       if (nativeAudio !== undefined && (!hybrid || guideWav !== undefined)) {
         throw Error('Las direcciones de voz nativa requieren MiniMax híbrido sin WAV.')
