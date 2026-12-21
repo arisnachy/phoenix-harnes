@@ -42,15 +42,14 @@ function openClawCli(): CliCommand {
 }
 
 function probe(args: readonly string[], timeoutMs = 5000): Promise<boolean> {
-  return new Promise(resolve => {
+  return new Promise((resolve) => {
     const cli = openClawCli()
     let finished = false
     let child: ReturnType<typeof spawn>
-    let timer: ReturnType<typeof setTimeout> | undefined
     const complete = (success: boolean): void => {
       if (finished) return
       finished = true
-      if (timer !== undefined) clearTimeout(timer)
+      clearTimeout(timer)
       resolve(success)
     }
     try {
@@ -60,12 +59,12 @@ function probe(args: readonly string[], timeoutMs = 5000): Promise<boolean> {
         shell: false,
       })
     } catch {
-      complete(false)
+      resolve(false)
       return
     }
-    timer = setTimeout(() => { child.kill(); complete(false) }, timeoutMs)
+    const timer = setTimeout(() => { child.kill(); complete(false) }, timeoutMs)
     child.on('error', () => { complete(false) })
-    child.on('close', code => { complete(code === 0) })
+    child.on('close', (code) => { complete(code === 0) })
   })
 }
 

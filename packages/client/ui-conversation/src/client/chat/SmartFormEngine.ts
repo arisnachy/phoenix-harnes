@@ -91,8 +91,13 @@ export interface SmartResult {
   readonly ready: boolean
   readonly missing: readonly string[]
   readonly outputs: readonly {
-    readonly id: string; readonly label: string; readonly value: number | string | null
-    readonly text: string; readonly unit?: string; readonly band?: string; readonly error?: string
+    readonly id: string
+    readonly label: string
+    readonly value: number | string | null
+    readonly text: string
+    readonly unit?: string
+    readonly band?: string
+    readonly error?: string
   }[]
 }
 
@@ -161,7 +166,7 @@ function validateField(v: unknown, ids: Set<string>): v is SmartField {
         || !(bounded(opt.value,120) || num(opt.value)) || values.has(String(opt.value))) return false
       values.add(String(opt.value))
     }
-    if (v.default !== undefined && !v.options.some((o: {value:unknown}) => o.value === v.default)) return false
+    if (v.default !== undefined && !v.options.some((o: { value:unknown }) => o.value === v.default)) return false
   }
   if (v.type === 'checkbox' && v.default !== undefined && typeof v.default !== 'boolean') return false
   if ((v.type === 'number' || v.type === 'range') && v.default !== undefined
@@ -198,7 +203,7 @@ export function parseSmartForm(v: unknown): SmartFormSpec | null {
   const mustCalculate = ['calculator','scientific','test','scale'].includes(String(p.kind))
   if (mustCalculate && (!Array.isArray(p.outputs) || p.outputs.length === 0)) return null
   let readsInput = false
-  let budget = {remaining: 350}
+  const budget = { remaining: 350 }
   for (const o of p.outputs ?? []) {
     if (!isObject(o) || !keys(o,['id','label','expression','unit','precision','description','bands'])
       || !id(o.id) || ids.has(o.id) || outputIds.has(o.id) || !bounded(o.label,160)
@@ -286,12 +291,16 @@ function calc(expr: SmartExpr, values: Record<string, FormValue>, today: string)
   if ('today' in expr) return today
   if (expr.op === 'pi') return Math.PI
   if (expr.op === 'if') {
-    const test = calc(expr.args[0]!,values,today)
-    return calc(expr.args[test ? 1 : 2]!,values,today)
+    const [test, yes, no] = expr.args
+    if (!test || !yes || !no) return null
+    return calc(calc(test, values, today) ? yes : no, values, today)
   }
   if (expr.op === 'and') return expr.args.every(a => calc(a,values,today) === true)
   if (expr.op === 'or') return expr.args.some(a => calc(a,values,today) === true)
-  if (expr.op === 'not') return calc(expr.args[0]!,values,today) === false
+  if (expr.op === 'not') {
+    const input = expr.args[0]
+    return input === undefined ? null : calc(input, values, today) === false
+  }
   const a = expr.args.map(e => calc(e,values,today))
   if (a.some(x => x === null)) return null
   const x = a[0], y = a[1]
@@ -348,7 +357,7 @@ function calc(expr: SmartExpr, values: Record<string, FormValue>, today: string)
 }
 function formatted(value: Scalar, precision?: number): string {
   if (value === null) return 'No calculable'
-  if (typeof value === 'number') return Number(value.toFixed(precision ?? 2)).toLocaleString('es-DO',{maximumFractionDigits:precision ?? 2})
+  if (typeof value === 'number') return Number(value.toFixed(precision ?? 2)).toLocaleString('es-DO',{ maximumFractionDigits:precision ?? 2 })
   if (typeof value === 'boolean') return value ? 'Sí' : 'No'
   return value
 }
@@ -360,7 +369,7 @@ function formatted(value: Scalar, precision?: number): string {
  * @returns Validation status and derived outputs
  */
 export function calculateSmartForm(spec: SmartFormSpec, values: Record<string, FormValue>, today = localToday()): SmartResult {
-  const missing = spec.props.fields.filter(field => {
+  const missing = spec.props.fields.filter((field) => {
     if (!fieldVisible(field,values) || field.required === false) return false
     const value = values[field.id]
     if (value === undefined || value === '') return true
@@ -376,7 +385,7 @@ export function calculateSmartForm(spec: SmartFormSpec, values: Record<string, F
   }).map(field => field.id)
   const ready = missing.length === 0
   return {
-    ready, missing, outputs: (spec.props.outputs ?? []).map(o => {
+    ready, missing, outputs: (spec.props.outputs ?? []).map((o) => {
       const raw = ready ? calc(o.expression,values,today) : null
       const value = typeof raw === 'boolean' ? (raw ? 'Sí' : 'No') : raw
       const band = typeof raw === 'number' ? o.bands?.find(b => raw <= b.max)?.label : undefined
@@ -384,8 +393,8 @@ export function calculateSmartForm(spec: SmartFormSpec, values: Record<string, F
         id:o.id, label:o.label, value: typeof value === 'number' || typeof value === 'string' ? value : null,
         text:ready ? formatted(raw,o.precision) : '—',
         ...(o.unit === undefined ? {} : { unit:o.unit }),
-        ...(band === undefined ? {} : {band}),
-        ...(ready && raw === null ? {error:'Revisa los datos, fechas o el dominio de la fórmula.'} : {}),
+        ...(band === undefined ? {} : { band }),
+        ...(ready && raw === null ? { error:'Revisa los datos, fechas o el dominio de la fórmula.' } : {}),
       }
     }),
   }
