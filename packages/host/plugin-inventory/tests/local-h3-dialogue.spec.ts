@@ -7,24 +7,24 @@ vi.mock('node:child_process', () => ({
   execFile: (_cmd: string, args: string[], opts: { timeout: number }, done: (error: null, result: string) => void) => {
     speech.calls.push(opts.timeout)
     return {
-    stdin: {
-      on: vi.fn(),
-      end: () => done(null, JSON.stringify(args.includes('large-v3') ? speech.fallback ?? null : args.includes('speech') ? speech.primary : 'la Luna y Lumina el jardín.')),
-    },
+      stdin: {
+        on: vi.fn(),
+        end: () => done(null, JSON.stringify(args.includes('large-v3') ? speech.fallback ?? null : args.includes('speech') ? speech.primary : 'la Luna y Lumina el jardín.')),
+      },
     }
   },
 }))
 
-it('checks continuous speech without VAD splits and still rejects extra words and unsolicited dialogue', async () => {
+it('checks continuous speech without VAD splits and holds uncertain extra words but rejects unsolicited dialogue', async () => {
   const clip = Buffer.from('0000ftypisom')
   const check = (line: string) => verifyLocalH3Dialogue(clip, line, 'Spanish', new AbortController().signal)
   expect(await check('La luna ilumina el jardín.')).toBe(true)
-  expect(await check('La luna ilumina.')).toBe(false)
+  expect(await check('La luna ilumina.')).toBe('review')
   expect(await check('')).toBe(false)
 })
 
 
-it('holds a name-only disagreement and never ignores extra words', async () => {
+it('uses the second model for an unresolved discrepancy and holds extra words', async () => {
   const clip = Buffer.from('0000ftypisom')
   const check = () => verifyLocalH3Dialogue(clip, '¡Bienvenidos al show de Ken!', 'Spanish', AbortSignal.timeout(5000), 'Ken')
   try {
@@ -34,9 +34,30 @@ it('holds a name-only disagreement and never ignores extra words', async () => {
     expect(speech.calls).toEqual([75_000, 20_000])
     speech.fallback = 'Bienvenidos al show de Ken.'
     expect(await check()).toBe(true)
+    speech.fallback = undefined
     speech.primary = 'Bienvenidos al show de King, amigos.'
-    expect(await check()).toBe(false)
+    expect(await check()).toBe('review')
     speech.primary = 'Bienvenidos al show para Ken.'
-    expect(await check()).toBe(false)
+    expect(await check()).toBe('review')
   } finally { speech.primary = 'La Luna ilumina el jardín.'; speech.fallback = undefined; speech.calls.length = 0 }
+})
+
+it('keeps Dominican spelling disagreements without regenerating', async () => {
+  const clip = Buffer.from('0000ftypisom')
+  try {
+    speech.primary = 'Esto se lo devía.'
+    expect(await verifyLocalH3Dialogue(clip, '¡Esto se los debía!', 'Spanish', AbortSignal.timeout(5000))).toBe(true)
+    speech.primary = 'Ya incendí las luces.'
+    expect(await verifyLocalH3Dialogue(clip, '¡Ya encendí las luces!', 'Spanish', AbortSignal.timeout(5000))).toBe('review')
+  } finally { speech.primary = 'La Luna ilumina el jardín.' }
+})
+it('rejects only corroborated blocks of added speech within a spoken take', async () => {
+  const clip = Buffer.from('0000ftypisom')
+  try {
+    speech.primary = 'No han toque ven a tela, bienvenidos al show.'
+    speech.fallback = 'No anter ve una tela, bienvenidos al show.'
+    expect(await verifyLocalH3Dialogue(clip, 'Bienvenidos al show.', 'Spanish', AbortSignal.timeout(5000))).toBe(false)
+    speech.fallback = 'Bienvenidos al show.'
+    expect(await verifyLocalH3Dialogue(clip, 'Bienvenidos al show.', 'Spanish', AbortSignal.timeout(5000))).toBe('review')
+  } finally { speech.primary = 'La Luna ilumina el jardín.'; speech.fallback = undefined }
 })

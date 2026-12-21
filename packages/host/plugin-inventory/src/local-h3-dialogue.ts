@@ -6,7 +6,13 @@ audio = io.BytesIO(sys.stdin.buffer.read())
 requested = sys.argv[1].strip().lower()
 language = "es" if requested in ("es", "español", "spanish", "es-do", "es-419") else None
 try:
-    model = WhisperModel(sys.argv[3], device="cpu", compute_type="int8", local_files_only=True)
+    if sys.argv[3] == "large-v3":
+        try:
+            model = WhisperModel("large-v3", device="cpu", compute_type="int8", local_files_only=True)
+        except (OSError, ValueError):
+            model = WhisperModel("base", device="cpu", compute_type="int8", local_files_only=True)
+    else:
+        model = WhisperModel("tiny", device="cpu", compute_type="int8", local_files_only=True)
 except (OSError, ValueError):
     if sys.argv[3] != "large-v3": raise
     print("null")
@@ -24,11 +30,11 @@ const tokens = (value: string): string[] => value.normalize('NFKC').toLocaleLowe
  * @param expected - Literal spoken line.
  * @param language - Requested dialogue language.
  * @param signal - Generation cancellation and deadline.
- * @param speaker - Explicitly named speaker from the shot directions.
- * @returns Exact dialogue match, mismatch, or a name-only dispute needing review.
+ * @param _speaker - Legacy speaker hint; spelling alone no longer decides the review.
+ * @returns Exact dialogue match, mismatch, or a a disputed transcript needing review.
  */
 export async function verifyLocalH3Dialogue(video: Buffer, expected: string, language: string, signal: AbortSignal,
-  speaker?: string): Promise<boolean | 'review'> {
+  _speaker?: string): Promise<boolean | 'review'> {
   signal.throwIfAborted()
   if (video.length < 12 || video.length > 25 * 1024 * 1024 || video.toString('ascii', 4, 8) !== 'ftyp') {
     throw Error('No se pudo verificar la voz: el video local no es válido.')
@@ -39,21 +45,25 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   const primary = await transcribe(video, language, mode, 'tiny', signal)
   if (primary === null) throw Error('No se pudo verificar la voz: falta la transcripción local.')
   const heard = tokens(primary)
-  const differences = wanted.filter((word, i) => word !== heard[i])
-  if (heard.length !== wanted.length) return false
-  if (differences.length === 0) return true
-  const speakerWords = tokens(speaker ?? '')
-  if (wanted.length < 4 || differences.length !== 1 || !differences.every(word => speakerWords.includes(word))) {
-    return false
-  }
-  // Do not bias the decoder toward the desired spelling or treat phonetic similarity as proof.
+  if (wanted.length === 0) return heard.length === 0
+  const spanish = /^(es(?:-[a-z0-9]+)*|español|spanish)$/iu.test(language.trim())
+  const match = (expected: string, actual: string | undefined) => expected === actual || (spanish && actual !== undefined
+    && (expected.replace(/v/gu, 'b') === actual.replace(/v/gu, 'b')
+      || (expected.length >= 3 && expected.endsWith('s') && expected.slice(0, -1) === actual)))
+  const exact = (words: string[]) => words.length === wanted.length && wanted.every((word, i) => match(word, words[i]))
+  if (exact(heard)) return true
+  const hasLine = (words: string[]) => words.some((_, start) => wanted.every((word, i) => match(word, words[start + i])))
+  const showsExtraPhrase = (words: string[]) => words.length - wanted.length >= 4 && hasLine(words)
+  // A single noisy transcript is not enough to discard a spoken take. Try a second local model.
   const second = await transcribe(video, language, mode, 'large-v3', signal).catch(() => {
     signal.throwIfAborted()
     return null
   })
   signal.throwIfAborted()
   const checked = second === null ? [] : tokens(second)
-  return checked.length === wanted.length && wanted.every((word, i) => word === checked[i]) ? true : 'review'
+  if (exact(checked) && heard.length <= wanted.length + 1) return true
+  if (showsExtraPhrase(heard) && showsExtraPhrase(checked)) return false
+  return 'review'
 }
 
 async function transcribe(video: Buffer, language: string, mode: string, model: 'tiny' | 'large-v3',
