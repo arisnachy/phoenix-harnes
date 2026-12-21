@@ -289,6 +289,27 @@ export class ExperienceLearningEngine {
     return state === undefined ? undefined : structuredClone(state)
   }
 
+  /**
+   * Corroborate a recent signal on a single tool across distinct tasks in the same project.
+   * @param state - Matched task, never an unrestricted search across owners.
+   * @returns Aggregated evidence only. No other task names or stored text leave this engine.
+   */
+  relatedSignal(state: ExperienceAggregate | undefined): { otherTasks: number; verifiedAfterIssue: number } | undefined {
+    const last = state?.recentRuns.at(-1)
+    const tool = last?.failedTools?.[0]
+    if (!state?.projectId || !last?.lastFailure || !tool || last.failedTools?.length !== 1 || last.failedToolCalls !== 1) return
+    let otherTasks = 0
+    let verifiedAfterIssue = 0
+    for (const row of this.aggregates.values()) {
+      if (row.key === state.key || row.projectId !== state.projectId) continue
+      const sample = row.recentRuns.at(-1)
+      if (sample?.lastFailure !== last.lastFailure || sample.failedToolCalls !== 1 || sample.failedTools?.[0] !== tool) continue
+      otherTasks++
+      if (sample.verified && sample.qualityPassed) verifiedAfterIssue++
+    }
+    return otherTasks ? { otherTasks, verifiedAfterIssue } : undefined
+  }
+
   private bestMatchingAggregate(fingerprint: TaskFingerprint, projectId?: string): ExperienceAggregate | undefined {
     let best: ExperienceAggregate | undefined
     let bestScore = 0

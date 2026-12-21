@@ -451,3 +451,20 @@ it('remembers a structured failure without copying page text and retires the hin
   const clean = engine.completeVerified('b', 300)!
   expect(cognitionGuidance(clean)).not.toContain('Never submit twice')
 })
+
+it('links recurring single-tool signals only within one project without leaking other tasks', () => {
+  const engine = new ExperienceLearningEngine()
+  const run = (text: string, projectId: string, tool: string) => {
+    engine.beginTask({ sessionId: text, text, projectId, occurredAt: 10 })
+    engine.observeToolCall(text)
+    engine.observeToolResult(text, true, tool, 'target')
+    return engine.completeVerified(text, 100)!
+  }
+  const current = run('Inspect the hotel booking calendar', 'a', 'browser')
+  run('Update customer addresses', 'b', 'browser')
+  run('Calculate payroll totals', 'a', 'desktop')
+  expect(engine.relatedSignal(current)).toBeUndefined()
+  run('Read confidential scientific publications', 'a', 'browser')
+  expect(engine.relatedSignal(current)).toEqual({ otherTasks: 1, verifiedAfterIssue: 1 })
+  expect(engine.relatedSignal(completeRuns(1))).toBeUndefined()
+})

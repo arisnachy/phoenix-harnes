@@ -287,6 +287,7 @@ it('reports only a result count once to the paired owner during a long turn', as
     f.agent.whenIdle = vi.fn(async () => {
       f.events.splice(0, f.events.length, { type: 'tool/result', data: { secret: 'private' } } as never)
       await pending
+      return undefined
     })
     const active = f.internal.process(makeMessage(12345, 'Revisa mis tareas'), TOKEN, f.creds)
     await vi.advanceTimersByTimeAsync(91_000)
