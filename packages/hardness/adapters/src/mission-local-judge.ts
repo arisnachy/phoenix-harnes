@@ -12,7 +12,7 @@ function deterministicDecision(input: HardnessMissionJudgeInput): MissionJudgeDe
     && text(input.rendered.kind) && input.rendered.artifactId === input.artifactId && text(input.evidenceId)
   const criteria = input.criteria.filter(item => item.mandatory).map((item) => {
     const tested = item.status === 'TESTED' || item.status === 'VERIFIED'
-    const valid = tested && item.evidence.length > 0
+    const valid = tested && item.evidence.length > 0 && item.evidence.every(text)
     return {
       id: item.id,
       verdict: valid ? 'pass' as const : 'fail' as const,
@@ -21,6 +21,13 @@ function deterministicDecision(input: HardnessMissionJudgeInput): MissionJudgeDe
     }
   })
   const missing = criteria.filter(item => item.verdict !== 'pass').map(item => `provide evidence for criterion ${item.id}`)
+  const required = input.goal.acceptanceCriteria.filter(item => item.mandatory)
+  for (const original of required) {
+    const matches = input.criteria.filter(item => item.id === original.id && item.mandatory)
+    if (matches.length !== 1 || matches[0]?.description !== original.description) {
+      missing.push('restore original criterion ' + original.id)
+    }
+  }
   if (!artifactReady) missing.push('provide a complete rendered artifact and durable evidence')
   if (missing.length > 0) {
     const changes = [...new Set(missing)].slice(0, MAX_ITEMS)

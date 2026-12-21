@@ -1,5 +1,6 @@
 /** Model-facing Google Workspace tools backed by the host-owned OAuth broker. */
 
+import { AuthorizationError } from '@phoenix-ai/dsh-authorization'
 import { Buffer } from 'node:buffer'
 import type { Context } from '@phoenix-ai/cordis'
 import type {
@@ -106,8 +107,11 @@ async function call(ctx: Context, request: GoogleApiRequest): Promise<WorkspaceT
       : response.status === 403 ? 'Comprueba los permisos del servicio y la cuota.'
         : response.status === 429 ? 'Espera antes de volver a consultar.'
           : 'Verifica el servicio y la ruta.'
-    throw new Error('Google ' + request.service + ' HTTP ' + response.status + '. ' + guidance
-      + (request.method && request.method !== 'GET' ? ' Comprueba el resultado antes de repetir la operación.' : ''))
+    const message = 'Google ' + request.service + ' HTTP ' + response.status + '. ' + guidance
+      + (request.method && request.method !== 'GET' ? ' Comprueba el resultado antes de repetir la operación.' : '')
+    if (response.status === 401 || response.status === 403) throw new AuthorizationError(message, 'GOOGLE_ACCESS_DENIED')
+    if (response.status === 429) throw new AuthorizationError(message, 'GOOGLE_RATE_LIMIT')
+    throw new Error(message)
   }
   const result = projectResponse(response)
   if (sending) {

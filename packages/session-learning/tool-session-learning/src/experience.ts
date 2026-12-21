@@ -503,7 +503,7 @@ function isRunMetrics(value: unknown): value is ExperienceRunMetrics {
     && value.qualityPassed === value.verified
     && (value.lastFailure === undefined || (isCount(value.failedToolCalls) && value.failedToolCalls > 0
       && typeof value.lastFailure === 'string'
-      && ['target', 'context', 'transport', 'quota', 'permission', 'invalid-input', 'output-limit'].includes(value.lastFailure)))
+      && ['unconfirmed', 'target', 'context', 'transport', 'quota', 'permission', 'invalid-input', 'output-limit'].includes(value.lastFailure)))
     && (value.failedTools === undefined || (Array.isArray(value.failedTools)
       && value.failedTools.length <= 8
       && value.failedTools.every(name => typeof name === 'string' && /^[a-zA-Z0-9_.:-]{1,96}$/u.test(name))))
