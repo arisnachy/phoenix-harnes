@@ -93,6 +93,63 @@ def matching_tables(previous, current, limited):
                                         [0, lo+.01, lo+16+offset, hi-24+offset, hi-.01, 255])).astype(np.uint8))
     return tables
 
+def median_surface(batch):
+    return np.rint(np.median(batch, axis=0)).astype(np.uint8)
+
+def opening_grade(previous, opening, limited, edge=None):
+    if not opening:
+        return None, {}
+    first = matching_tables(edge if edge is not None else previous, opening[0], limited)
+    if first is None or len(opening) < 7:
+        return first, {}
+    rest = opening[3:7]
+    # A steady plateau is required. A continuing light change is not a flash.
+    levels = [float(np.mean(planes(frame)[0])) for frame in rest]
+    if max(levels) - min(levels) > 1.25:
+        return first, {}
+    settled = median_surface(rest)
+    base = matching_tables(previous, settled, limited)
+    if base is None:
+        return first, {}
+    identity = np.arange(256, dtype=np.uint8)
+    transient = {}
+    for i, frame in enumerate(opening[:3]):
+        pulse = matching_tables(settled, frame, limited)
+        if pulse is None or pulse[0] is None:
+            continue
+        change = pulse[0].astype(np.int16) - identity
+        if np.max(np.abs(change)) <= 4:
+            # Compose the two lookups once; don't encode or blur a second time.
+            y = base[0] if base[0] is not None else identity
+            transient[i] = [y[pulse[0]], base[1], base[2]]
+    if edge is None:
+        return base, transient
+    prior_level = float(np.mean(planes(edge)[0]))
+    def level(frame, lookup):
+        y = planes(frame)[0]
+        return float(np.mean(y if lookup is None else lookup[y]))
+    legacy = [prior_level] + [level(frame, first[0]) for frame in opening]
+    def measurements():
+        return [prior_level] + [level(frame, transient.get(i, base)[0]) for i, frame in enumerate(opening)]
+    candidate = measurements()
+    if max(np.abs(np.diff(candidate))) > min(1.15, max(np.abs(np.diff(legacy))) + .10):
+        # Fit only the light trajectory between actual retained frames. Do not
+        # synthesize motion, smear edges, or edit the duration of the shot.
+        lo, hi = (16, 235) if limited else (0, 255)
+        for i in range(3):
+            target = prior_level + (candidate[4] - prior_level) * (i + 1) / 4
+            correction = np.clip(target - candidate[i + 1], -2.5, 2.5)
+            if abs(correction) < .5:
+                continue
+            lookup = transient.get(i, base)[0]
+            current = identity if lookup is None else lookup
+            curve = np.rint(np.interp(np.arange(256), [0, lo+.01, lo+16, hi-24, hi-.01, 255],
+                                     [0, lo+.01, lo+16+correction, hi-24+correction, hi-.01, 255])).astype(np.uint8)
+            transient[i] = [curve[current], base[1], base[2]]
+        if max(np.abs(np.diff(measurements()))) > max(np.abs(np.diff(legacy))) + .10:
+            return first, {}
+    return base, transient
+
 def apply_tables(frame, tables):
     if not any(lookup is not None for lookup in tables):
         return frame
@@ -163,7 +220,7 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
             output.mux(packet)
     prior = None
     trims = []
-    previous_surface, previous_audio = None, None
+    previous_surface, previous_edge, previous_audio = None, None, None
     finish_log = []
     for i, clip in enumerate(clips):
         keep = clip["keepFrames"]
@@ -177,14 +234,19 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
         keep -= short
         wanted -= short
         tables = None
+        transient = {}
+        tail_surfaces = []
         crossfade = None
         gain = 1.
         if (flags[i] & 1) and previous_surface is not None and shared_colors:
             with av.open(clip["path"]) as probe:
+                opening = []
                 for j, candidate in enumerate(probe.decode(video=0)):
-                    if j == skip:
-                        tables = matching_tables(previous_surface, surface(candidate), initial_colors[1] == 1)
+                    if j >= skip:
+                        opening.append(surface(candidate))
+                    if len(opening) == 7:
                         break
+                tables, transient = opening_grade(previous_surface, opening, initial_colors[1] == 1, previous_edge)
         # The visual gate also protects deliberate cuts from level matching.
         if tables is not None and flags[i] & 2 and previous_audio is not None:
             path, end, previous_flags, previous_gain = previous_audio
@@ -196,7 +258,7 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
             if previous_flags & 2 and gain != 1. and tail.shape[1] >= width and head.shape[1] >= width:
                 crossfade = tail[:, -width:]
         finish_log.append((int(sum(x is not None for x in tables)) if tables else 0, round(20*np.log10(gain), 2),
-                           int(crossfade is not None)))
+                           int(crossfade is not None), len(transient)))
         audio_start = audio_pts
         audio_end = audio_pts + keep * SR // FPS
         audio_skip = skip * SR // FPS
@@ -239,9 +301,12 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
                         assert frame.width == WIDTH and frame.height == HEIGHT
                         frame = frame.reformat(format="yuv420p")
                         if tables is not None:
-                            frame = apply_tables(frame, tables)
-                        if remaining == 1 and i + 1 < len(clips) and flags[i+1] & 1:
-                            previous_surface = surface(frame)
+                            frame = apply_tables(frame, transient.get(keep - remaining, tables))
+                        if remaining <= 4 and i + 1 < len(clips) and flags[i+1] & 1:
+                            tail_surfaces.append(surface(frame))
+                            if remaining == 1:
+                                previous_surface = median_surface(tail_surfaces)
+                                previous_edge = tail_surfaces[-1]
                         frame.pts, frame.time_base = video_pts, Fraction(1, FPS)
                         video_pts += 1
                         remaining -= 1
@@ -266,7 +331,7 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
 if anchor is not None:
     print('anchor trims: ' + ','.join(map(str, trims)))
 if len(sys.argv) == 5:
-    print('finish (planes, dB, crossfade): ' + json.dumps(finish_log))
+    print('finish (planes, dB, crossfade, pulse frames): ' + json.dumps(finish_log))
 with av.open(sys.argv[2]) as verified:
     assert sum(1 for _ in verified.decode(video=0)) == wanted
 with av.open(sys.argv[2]) as verified:
