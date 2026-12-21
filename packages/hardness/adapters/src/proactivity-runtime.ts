@@ -287,7 +287,7 @@ function conditionWatchPrompt(input: ProactivityExecution): ContentBlock[] {
       + `Recent checks: ${JSON.stringify(recent)}\n\n`
       + 'Evaluate the condition against current evidence. Use the current Phoenix Reality Context and call phoenix_reality_now when available if a relevant signal is stale or missing. Use only the available read-only tools. '
       + 'Do not send messages, edit state, install connectors, schedule work, or perform side effects. '
-      + 'Return met=true only when current evidence clearly satisfies the condition. '
+      + 'Read the current source with a tool. Session history alone cannot establish current state. Return met=true only for observed changes. '
       + 'If evidence is missing, stale, ambiguous, or the condition is not yet true, return met=false. '
       + 'Keep evidence concise and factual.\n</phoenix_condition_watch>',
   }]
@@ -311,6 +311,21 @@ export function gmailWatchDecision(result: unknown): ConditionWatchDecision {
     return { met: false, evidence: 'Sin coincidencias en Gmail.' }
   }
   throw Error('Gmail no confirmó el resultado de la búsqueda.')
+}
+
+// Only observations made by this watch can justify a positive notification.
+function observedWatchSource(agent: Agent | undefined, since: number): boolean {
+  const pending = new Set<string>()
+  for (const event of agent?.session.events ?? []) {
+    if (!(event.time >= since)) continue
+    if (event.type === 'tool/call' && ['read', 'read_image', 'glob', 'grep', 'web_search', 'web_fetch',
+      'phoenix_reality_now'].includes(event.data.name)) pending.add(event.data.callId)
+    if (event.type !== 'tool/result' || !pending.delete(event.data.message.source.callId)) continue
+    const block = event.data.message.content[0]
+    if (!event.data.error && !block.isError && block.content.some(item =>
+      item.type === 'image' || (item.type === 'text' && item.text.trim().length > 0))) return true
+  }
+  return false
 }
 
 async function evaluateConditionWatch(
@@ -347,6 +362,7 @@ async function evaluateConditionWatch(
     throw new ProactivityDeferredError(`condition-watch provider lacks read-only tool filtering: ${providerName}`)
   }
   const controller = new AbortController()
+  const started = Date.now()
   const run = await subagents.start(providerName, {
     label: `Watch: ${input.task.title}`,
     prompt: conditionWatchPrompt(input),
@@ -362,6 +378,9 @@ async function evaluateConditionWatch(
     }
     const decision = conditionDecision(result.structured)
     if (decision === undefined) throw new Error('condition watch returned invalid structured output')
+    if (decision.met && !observedWatchSource(run.localAgent, started)) {
+      throw new ProactivityDeferredError('Falta una lectura verificable de esta ejecución. La vigilancia sigue pendiente.')
+    }
     return decision
   } finally {
     await run.dispose()

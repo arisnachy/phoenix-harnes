@@ -332,7 +332,12 @@ describe('scheduled email execution', () => {
     const sendMail = vi.fn(async () => {})
     const followup = vi.fn()
     const parent = { id: 'agent-a', followup, whenIdle: async () => {} }
-    const start = vi.fn(async () => ({ result: Promise.resolve({ stopReason: 'completed', structured: { met: true, evidence: 'Confirmed' }, output: [{ type: 'text', text: 'Verified result' }] }), dispose: async () => {} }))
+    const start = vi.fn(async () => ({ localAgent: { session: { events: [
+      { type: 'tool/call', time: Date.now(), data: { name: 'web_fetch', callId: 'check' } },
+      { type: 'tool/result', time: Date.now(), data: { message: {
+        source: { callId: 'check' }, content: [{ isError: false, content: [{ type: 'text', text: 'Release available' }] }],
+      } } },
+    ] } }, result: Promise.resolve({ stopReason: 'completed', structured: { met: true, evidence: 'Confirmed' }, output: [{ type: 'text', text: 'Verified result' }] }), dispose: async () => {} }))
     const executor = createProactivityExecutor({ get: () => parent } as never, { getProvider: () => ({ capabilities: { outputSchema: true, toolFilter: true } }), start } as never, { pollMs: 1000, privateWorkProvider: 'spawn', privateWorkResultChars: 1000, sendMail })
     await expect(executor.execute(execution({ condition: 'Ready', recipient: 'owner@example.com' }))).resolves.toMatchObject({ terminal: true })
     expect(sendMail).toHaveBeenCalledOnce()

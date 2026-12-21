@@ -230,11 +230,33 @@ export function renderAdaptiveCognitiveGuidance(
     .test([request, ...hints].join(' ')) && !/\b(?:no|nunca|solo|only|json|silently)\b/u.test(request)
   const project = repair || /\b(?:crea\w*|disena\w*|desarrolla\w*|build|implement\w*|investiga\w*|repara\w*|research)\b/u.test(request)
     && !/\b(?:json|solo|only|sin explicaciones|silently)\b/u.test(request)
-  if (!project && !website && !learning && !persistent && !connector && !review
+  const now = /\b(?:ahora|actualmente|en tiempo real|right now|currently|hora actual|que hora es)\b/u.test(request)
+    || /\b(?:clima|temperatura|pronostico|weather|servicio)\b.*\b(?:hoy|today|actual|disponible|caido)\b/u.test(request)
+  const creative = /\b(?:alternativas|variantes|original|creativ[oa]|conceptos|innovador\w*|variations)\b/u.test(request)
+    && /\b(?:idea\w*|disen\w*|propon\w*|crea\w*|genera\w*|design|create)\b/u.test(request)
+  const physical = /\b(?:domotica|enchufe|sensor|bombilla|home assistant|smart plug|cable fisico)\b/u.test(request)
+  if (!now && !creative && !physical && !project && !website && !learning && !persistent && !connector && !review
     && !needs.grounding && !needs.verification && !needs.recovery && !needs.caseSearch && !toolGuideNeeded) return ''
 
   const local = providerFor(assembly) === 'phoenix-local'
   const guidance: string[] = []
+  if (now) guidance.push(
+    'Use a current tool observation with time, timezone and source for changing facts. '
+    + 'Check location and freshness. Report unavailable evidence explicitly. Never infer live state from memory.',
+  )
+  if (creative) guidance.push(
+    'Keep hard constraints fixed. Compare distinct mechanisms or compositions, discard cosmetic duplicates, '
+    + 'test finalists against each constraint and present only the requested number. Avoid duplicate paid renders.',
+  )
+  if (physical) guidance.push(
+    'Check actual paired device capabilities and permissions. Verify a fresh independent sensor reading after a command. '
+    + 'An accepted command does not prove physical action. Identify any manual step.',
+  )
+  if (repair || deep) guidance.push(
+    'Name a competing cause and test the observation that would rule out your preferred explanation. '
+    + 'Batch independent reads when resources permit. Serialize dependent writes. '
+    + 'Checkpoint original constraints, unresolved effects and evidence references before compaction.',
+  )
   if (repair && hints.length) guidance.push(
     'Possible spelling corrections for planning only: ' + hints.join(', ') + '. Preserve identifiers and permissions.',
   )

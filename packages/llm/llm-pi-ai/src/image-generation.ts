@@ -12,7 +12,7 @@ import { hybridName, baseName, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './medi
  * @module dsh-llm-pi-ai/image-generation
  */
 
-import { H3_SPEAKER_APPEARANCES, inspectVideoTracks, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, type NativeVideoAudio } from './video-generation.ts'
+import { H3_SPEAKER_APPEARANCES, sampleVideo, inspectVideoTracks, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, type NativeVideoAudio } from './video-generation.ts'
 import { advanceStoredEpisode, currentEpisode, readStoredEpisodeStatus, type EpisodeStatus } from './video-episode-ledger.ts'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
@@ -1869,7 +1869,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         const tracks = await inspectVideoTracks(path)
         const receipt = 'MP4 de ' + tracks.bytes + ' bytes. Pista de video presente. '
           + (tracks.audio ? 'Pista de audio presente.' : 'Sin pista de audio.')
-          + ' Sin comprobar reproducción, diálogo ni sincronía.'
+          + ' ' + await sampleVideo(path, tracks.audio, exec.signal)
+          + ' Sin comprobar diálogo, sincronía ni reproducción en altavoces.'
         if (tracks.bytes > 24_000_000) return { path, model, receipt }
         const data = await readFile(path)
         const attachment = await services.attachments.saveFile({ data, mediaType: 'video/mp4', name: basename(path) })
