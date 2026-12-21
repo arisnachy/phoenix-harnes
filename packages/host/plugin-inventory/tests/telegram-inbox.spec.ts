@@ -274,3 +274,33 @@ it('rejects unpaired, forwarded and oversized notes before downloading audio', a
     request.mockRestore()
   }
 })
+
+it('reports only a result count once to the paired owner during a long turn', async () => {
+  vi.useFakeTimers()
+  const request = vi.fn(async (_url: unknown, _init: RequestInit) => Response.json({ ok: true, result: {} }))
+  vi.stubGlobal('fetch', request)
+  try {
+    const f = fixture()
+    f.values.set('PHOENIX_TELEGRAM_OWNER_CHAT_ID', '12345')
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => { finish = resolve })
+    f.agent.whenIdle = vi.fn(async () => {
+      f.events.splice(0, f.events.length, { type: 'tool/result', data: { secret: 'private' } } as never)
+      await pending
+      return undefined
+    })
+    const active = f.internal.process(makeMessage(12345, 'Revisa mis tareas'), TOKEN, f.creds)
+    await vi.advanceTimersByTimeAsync(91_000)
+    expect(request).toHaveBeenCalledTimes(1)
+    const body = JSON.parse(String(request.mock.calls[0]![1].body))
+    expect(body.chat_id).toBe(12345)
+    expect(body.text).toContain('resultado: 1')
+    expect(body.text).not.toContain('private')
+    finish()
+    await active
+    expect(f.sent).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})

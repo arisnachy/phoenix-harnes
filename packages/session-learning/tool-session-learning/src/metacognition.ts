@@ -26,7 +26,7 @@ export function assessMetaEvidence(state: Pick<ExperienceAggregate, 'runs' | 've
 }
 
 /** Failure category is an operational clue, never a diagnosis without inspection. */
-export type MetaFailure = 'permission' | 'quota' | 'context' | 'output-limit' | 'transport' | 'invalid-input' | 'cancelled' | 'unknown'
+export type MetaFailure = 'permission' | 'quota' | 'context' | 'output-limit' | 'transport' | 'invalid-input' | 'cancelled' | 'target' | 'unknown'
 
 /** Categorize only machine error codes, not untrusted tool text or model speculation.
  * @param error - Structured error from a canonical session event.
@@ -37,6 +37,7 @@ export function classifyMetaFailure(error: unknown): MetaFailure {
   const code = (error as { code?: unknown }).code
   if (typeof code !== 'string' || code.length > 128) return 'unknown'
   if (/^(?:TOOL_ABORTED(?:_BEFORE_DISPATCH)?|ABORT_ERR|ABORTED|CANCELLED)$/iu.test(code)) return 'cancelled'
+  if (/^(?:TARGET_NOT_FOUND|STALE_ELEMENT|ELEMENT_NOT_FOUND|TAB_NOT_FOUND)$/iu.test(code)) return 'target'
   if (/(?:PERMISSION|FORBIDDEN|UNAUTHORIZED|APPROVAL|ACCESS_DENIED|AUTH_REQUIRED)/iu.test(code)) return 'permission'
   if (/(?:QUOTA|RATE_LIMIT|RESOURCE_EXHAUSTED)/iu.test(code)) return 'quota'
   if (/(?:OUTPUT_TOKEN_LIMIT|MAX_OUTPUT_TOKENS|MAX_TOKENS)/iu.test(code)) return 'output-limit'
@@ -52,6 +53,7 @@ export function classifyMetaFailure(error: unknown): MetaFailure {
  */
 export function metaRecoveryHint(failure: MetaFailure): string | undefined {
   switch (failure) {
+    case 'target': return 'Refresh the live page or tab inventory. Check whether the previous action took effect before targeting a verified element. Never submit twice.'
     case 'permission': return 'Permission or authentication failure: respect the denial; inspect existing authorization and request approval only through the normal policy. Never bypass it.'
     case 'quota': return 'Quota or rate limit signal: inspect live provider availability and retry timing. Use only an already-authorized alternative under the current routing policy.'
     case 'context': return 'Context limit signal: preserve current constraints and verified artifacts using existing checkpoint/compaction; do not invent a context limit or discard the task.'

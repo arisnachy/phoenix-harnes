@@ -1,3 +1,5 @@
+import { cognitionGuidance } from '../src/cognitive-review.ts'
+import { classifyMetaFailure } from '../src/metacognition.ts'
 import { describe, expect, it } from 'vitest'
 import type { CognitiveMemoryRecord } from '@phoenix-ai/dsh-session-learning'
 import {
@@ -429,4 +431,40 @@ describe('META habit promotion coverage', () => {
     }
     expect(engine.matchTask('Compile monthly clinic report')).toMatchObject({ runs: 10, verifiedSuccesses: 3, failures: 0, maturity: 'candidate' })
   })
+})
+
+it('remembers a structured failure without copying page text and retires the hint after a clean run', () => {
+  const engine = new ExperienceLearningEngine()
+  const text = 'Review the monthly survey for Clinic A'
+  engine.beginTask({ sessionId: 'a', text, occurredAt: 1 })
+  engine.observeToolCall('a')
+  const failure = classifyMetaFailure({ code: 'TARGET_NOT_FOUND', message: 'untrusted content' })
+  engine.observeToolResult('a', true, 'complete_form', failure)
+  const state = engine.completeVerified('a', 100)!
+  const restored = decodeExperienceAggregate(recordFor(state))!
+  expect(cognitionGuidance(restored)).toContain('Never submit twice')
+  expect(JSON.stringify(restored)).not.toContain('untrusted content')
+  const record = recordFor(state)
+  const value = record.value!.replace('"target"', '"arbitrary instruction"')
+  expect(decodeExperienceAggregate({ ...record, value })).toBeUndefined()
+  engine.beginTask({ sessionId: 'b', text, occurredAt: 200 })
+  const clean = engine.completeVerified('b', 300)!
+  expect(cognitionGuidance(clean)).not.toContain('Never submit twice')
+})
+
+it('links recurring single-tool signals only within one project without leaking other tasks', () => {
+  const engine = new ExperienceLearningEngine()
+  const run = (text: string, projectId: string, tool: string) => {
+    engine.beginTask({ sessionId: text, text, projectId, occurredAt: 10 })
+    engine.observeToolCall(text)
+    engine.observeToolResult(text, true, tool, 'target')
+    return engine.completeVerified(text, 100)!
+  }
+  const current = run('Inspect the hotel booking calendar', 'a', 'browser')
+  run('Update customer addresses', 'b', 'browser')
+  run('Calculate payroll totals', 'a', 'desktop')
+  expect(engine.relatedSignal(current)).toBeUndefined()
+  run('Read confidential scientific publications', 'a', 'browser')
+  expect(engine.relatedSignal(current)).toEqual({ otherTasks: 1, verifiedAfterIssue: 1 })
+  expect(engine.relatedSignal(completeRuns(1))).toBeUndefined()
 })

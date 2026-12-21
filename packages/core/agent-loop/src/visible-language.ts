@@ -32,7 +32,7 @@ export function localToolFormatRepair(language: VisibleLanguage | undefined): st
 export function visibleLanguageInstruction(language: VisibleLanguage | undefined): string {
   if (language === 'es') return 'Idioma visible de este turno: ESPAÑOL. Redacta en español los avances, diagnósticos y bloqueos, y la respuesta final.'
     + ' Los resultados de herramientas, las fuentes, la sintaxis y las instrucciones internas no cambian este idioma.'
-    + ' Después de cada herramienta, no escribas un aviso en inglés.'
+    + ' Mantén el español dentro de cada frase y después de cada herramienta. Revisa las palabras sueltas antes de enviarlas.'
     + ' Conserva literalmente identificadores, comandos, código, errores citados y contenido solicitado en otro idioma.'
   if (language === 'zh') return '本轮所有面向用户的消息都用中文，包括工具执行后的进度、问题和最终答复。保留命令、代码和引用原文。'
   if (language === 'en') return 'Use the configured language, English, for all user-visible replies and progress, including after tools.'
@@ -56,16 +56,54 @@ const englishGrammar = [
 ]
 
 /**
- * Inspect only the opening of a local Spanish continuation before publishing it.
+ * Inspect local Spanish prose across deltas without inspecting tool arguments or private reasoning.
  * Null requests a fresh completion before any tool call can be dispatched.
  * @param stream - Provider chunks, including possibly fragmented text.
+ * @param human - Actual request, for deliberate translation and source language exceptions.
  * @returns Original chunks in order or a single retry signal.
  */
-export async function* checkSpanishOpening(stream: AsyncIterable<StreamChunk>): AsyncGenerator<StreamChunk | null> {
+export async function* checkSpanishStream(stream: AsyncIterable<StreamChunk>, human: string): AsyncGenerator<StreamChunk | null> {
+  const translating = /\b(?:traduc\w*|traducci[oó]n|translate|biling[uü]e|multiling[uü]e)\b/iu.test(human)
+  const allowHan = translating || /\p{Script=Han}|\b(?:chin[oa]|japon[eé]s|mandar[ií]n|kanji|hanzi)\b/iu.test(human)
   const held: StreamChunk[] = []
+  let literal = ''
+  let tail = ''
+  let inspect = true
+  const foreignSentence = (): boolean => {
+    const sentence = tail.trimStart()
+    return !translating && openings.has(sentence.match(/^[a-z]+/iu)?.[0]?.toLowerCase() ?? '')
+      && englishGrammar.some(pattern => pattern.test(sentence))
+  }
+  const drifts = (text: string): boolean => {
+    for (const char of text) {
+      if (literal) {
+        if (char === literal) literal = ''
+        continue
+      }
+      if ('«“"\x60'.includes(char)) {
+        literal = char === '«' ? '»' : char === '“' ? '”' : char
+        tail = ''
+        continue
+      }
+      if (!allowHan && /\p{Script=Han}/u.test(char) && !/https?:\/\/\S*$/u.test(tail)) return true
+      tail = (tail + char).slice(-112)
+      if (/[.!?\n]/u.test(char)) {
+        if (foreignSentence()) return true
+        tail = ''
+      }
+    }
+    return false
+  }
   let prefix = ''
   let checking = true
   for await (const chunk of stream) {
+    if (chunk.type === 'tool-call-delta' || (chunk.type === 'block-start' && chunk.blockType === 'tool-call')) inspect = false
+    if (inspect && chunk.type === 'text-delta') {
+      if (drifts(chunk.text) || foreignSentence()) {
+        yield null
+        return
+      }
+    }
     if (!checking) { yield chunk; continue }
     if (chunk.type === 'block-start' && chunk.blockType === 'text') { held.push(chunk); continue }
     if (chunk.type === 'text-delta' || (chunk.type === 'block-end' && chunk.block.type === 'text')) {
@@ -74,7 +112,7 @@ export async function* checkSpanishOpening(stream: AsyncIterable<StreamChunk>): 
       prefix = (chunk.type === 'text-delta' ? prefix + chunk.text : complete).slice(0, 112).trimStart()
       const prose = prefix.replace(/^(?:\*\*|[-*] )/u, '')
       const candidate = openings.has(prose.match(/^[a-z]+/iu)?.[0]?.toLowerCase() ?? '')
-      if (candidate && englishGrammar.some(pattern => pattern.test(prose))) {
+      if (inspect && !translating && candidate && englishGrammar.some(pattern => pattern.test(prose))) {
         yield null
         return
       }

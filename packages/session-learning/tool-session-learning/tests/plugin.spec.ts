@@ -178,6 +178,32 @@ describe('tool-session-learning plugin', () => {
     expect(manual.value).toContain('The saved production repair')
   })
 
+  it('retains a cited reason for a choice and rejects invented motives', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'phoenix-choice-'))
+    roots.push(root)
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SystemPrompt, { persona: '' })
+    await ctx.plugin(ToolRegistry)
+    await ctx.plugin(LearningMemoryService, { path: join(root, 'memory.jsonl') })
+    await ctx.plugin(plugin, {})
+    const session = ctx.sessions.create(SessionId('choice'), { meta: {} })
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'Prefiero exportar en PNG porque conserva la transparencia.' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    const remember = (rationale: string, id: string) => ctx.tools.execute({
+      signal: new AbortController().signal, callId: CallId(id), name: 'memory_remember',
+      agent: { id: session.id, session } as never,
+      arguments: { kind: 'preference', summary: 'Exportar en PNG', rationale },
+    })
+    expect((await remember('conserva la transparencia', 'reason')).isError).toBe(false)
+    expect((await remember('es más barato', 'invented')).isError).toBe(true)
+    const stored = JSON.stringify(ctx.learningMemory.recall(10))
+    expect(stored).toContain('conserva la transparencia')
+    expect(stored).not.toContain('es más barato')
+  })
+
   it('registers guided procedural teaching with a procedure-specific contract', async () => {
     const root = await mkdtemp(join(tmpdir(), 'phoenix-learning-teach-'))
     roots.push(root)

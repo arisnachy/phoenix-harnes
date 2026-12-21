@@ -291,7 +291,7 @@ export class TelegramInbox {
       if (match[1] !== expected) { this.pairFailures += 1; return }
       await persist(creds, OWNER_REF, String(incoming.id))
       await creds.unset(ref(PAIR_REF))
-      await this.send(token, incoming.id, 'Vinculación confirmada. Soy Kira en Phoenix. Puedes enviarme instrucciones por escrito.')
+      await this.send(token, incoming.id, 'Vinculación confirmada. Soy Kira en Phoenix. Puedes enviarme texto o notas de voz de hasta tres minutos.')
       return
     }
     if (owner !== String(incoming.id)) return
@@ -394,7 +394,18 @@ export class TelegramInbox {
       })
       if (!accepted.result.ok) throw new Error('telegram-prompt-' + accepted.result.error.code)
       stage = 'execution'
-      await agent.whenIdle()
+      // One progress receipt for a slow owner request. Never forward tool content or model traces.
+      const timer = setTimeout(() => {
+        if (signal.aborted) return
+        const recent = agent.session.events.slice(eventStart)
+        if (recent.some(event => event.type === 'turn/end')) return
+        const count = recent.filter(event => event.type === 'tool/result').length
+        const status = count > 0 ? 'Operaciones con resultado: ' + count + '.'
+          : recent.some(event => event.type === 'turn/start') ? 'La tarea sigue en curso.' : 'Tu solicitud sigue en la cola.'
+        void botApi(token, 'sendMessage', { chat_id: chat, text: status + ' Te avisaré aquí cuando termine.' },
+          AbortSignal.any([signal, AbortSignal.timeout(8_000)])).catch(() => {})
+      }, 45_000)
+      try { await agent.whenIdle() } finally { clearTimeout(timer) }
       const events = agent.session.events.slice(eventStart)
       const lastTurn = events.findLast(event => event.type === 'turn/end')
       if (lastTurn?.type === 'turn/end') {
