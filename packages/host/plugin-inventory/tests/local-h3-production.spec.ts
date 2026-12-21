@@ -71,6 +71,8 @@ it('passes literal native speech in a tagged track, not as camera directions or 
     })
     const [opening] = prompts
     expect(opening).toContain('detailed_description:')
+    expect(opening).toMatch(/\[\d+s-\d+s\].*<d>/u)
+    expect(opening).toContain('closed-mouth reaction')
     expect(opening).toContain('Ken waves and then lowers his hand.')
     expect(opening).toContain('(S1)')
     expect(opening?.match(/<d>.*?<\/d>/gu)).toEqual(['<d>[Spanish] Hola, bienvenidos al show de Ken.</d>'])
@@ -178,7 +180,7 @@ it('anchors a single native utterance at the actor cue without losing the ambien
       nativeAudio: { language: 'Spanish', voice: 'a warm alto', soundscape: 'Curtain rustle.', music: 'Guitar.' },
       durationSeconds: 16,
     }, AbortSignal.timeout(5000), async () => Buffer.from('cast'), async (_image, prompt) => {
-      expect(prompt).toMatch(/Ken waves.*Ana .*<d>\[Spanish\] Hola\.<\/d>.*Ken smiles/u)
+      expect(prompt).toMatch(/Ken waves.*Ana .*<d>\[Spanish\] Hola\.<\/d>[\s\S]*Ken smiles/u)
       expect(prompt.match(/<d>/gu)).toHaveLength(1)
       expect(prompt).toContain('Curtain rustle.')
       expect(prompt).toContain('Guitar.')

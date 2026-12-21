@@ -80,6 +80,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
   if (refs.length > 2 || (refs.length > 0 && !plan.series)) throw Error('Selecciona hasta dos personajes de la serie.')
   const refReceipts = refs.map(({ name, png }) => ({ name, hash: createHash('sha256').update(png).digest('hex') }))
   const speakers: Array<string | undefined> = []
+  const timedTracks: Array<{ original: string; timed: string; sound: string }> = []
   const prompts = scenes.map((scene, i) => {
     const line = lines?.[i]?.trim()
     if (plan.nativeAudio !== undefined) {
@@ -110,6 +111,21 @@ export async function produce(media: { root: string; python: string }, plan: Pla
           + speaker + ' (S1) speaks once at a natural pace in ' + voice + ' <d>[' + language + '] ' + literal
           + '</d> The mouth comes to rest. The remaining action plays over ambience and effects.'
         : 'The characters keep their mouths closed. The soundtrack carries ambience, music and physical effects.'
+      const seconds = lengths[i] ?? 5
+      const begin = seconds > 6 ? 2 : 1
+      const end = Math.min(seconds - 1, begin + Math.max(2, Math.ceil((words?.split(' ').length ?? 0) / 2)))
+      const room = soundscape.trim() || 'Quiet room tone and soft sounds from the visible action.'
+      const timed = line
+        ? '[0s-' + begin + 's] The speaker faces camera, lips at rest. [' + begin + 's-' + end + 's] '
+          + speaker + ' (S1) speaks once in ' + voice + ' <d>[' + language + '] ' + literal + '</d>'
+          + '\n[' + end + 's-' + seconds + 's] Hold a closed-mouth reaction while the visible action continues.'
+        : '[0s-' + seconds + 's] The characters keep their mouths closed during the visible action.'
+      timedTracks[i] = {
+        original: speech,
+        timed,
+        sound: line ? room + '\n[0s-' + begin + 's] Room tone. [' + begin + 's-' + end
+          + 's] Solo close-miked voice. [' + end + 's-' + seconds + 's] Room tone and physical effects.' : room,
+      }
       const shot = mark ? direction.replace(mark[0], () => speech) : [direction, speech].join(' ')
       return [
         'subject_definitions:\n' + definitions.join('\n'),
@@ -132,7 +148,14 @@ export async function produce(media: { root: string; python: string }, plan: Pla
         : lines ? 'Soundscape: ambience and effects. The characters remain silent.' : '',
     ].filter(Boolean).join('\n')
   })
-  if (prompts.some(p => p.length > 2500)) throw Error('Acorta el guion por toma.')
+  // Keep the old identity so updated prompting does not orphan completed clips and review files.
+  const renderPrompts = prompts.map((prompt, i) => {
+    const track = timedTracks[i]
+    if (!track || !plan.nativeAudio) return prompt
+    return prompt.replace(track.original, () => track.timed)
+      .replace('overall_soundscape:\n' + plan.nativeAudio.soundscape, () => 'overall_soundscape:\n' + track.sound)
+  })
+  if (renderPrompts.some(p => p.length > 2500)) throw Error('Acorta el guion por toma.')
   const identity = [verifyDialogue && plan.nativeAudio ? 'native-shot-audio-v4-verified' : 'native-shot-audio-v2', plan.workspace, plan.imagePrompt, prompts, lengths]
   if (process.env.PHOENIX_H3_RESOLUTION === '768p') identity.push('768p')
   if (refReceipts.length > 0) identity.push(JSON.stringify(refReceipts))
@@ -167,9 +190,9 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       if (await exists(clip.path)) continue
       if (rendered) return { completed: i, total }
       const review = join(dir, i + '.review.mp4')
-      const reviewError = () => Error('Toma ' + (i + 1) + ' conservada para revisión: duda con el nombre del hablante. No vuelvas a renderizar el mismo plan automáticamente.')
+      const reviewError = () => Error('Toma ' + (i + 1) + ' conservada para revisión: la transcripción del diálogo no es concluyente. No vuelvas a renderizar el mismo plan automáticamente.')
       if (await exists(review)) throw reviewError()
-      const prompt = prompts[i]
+      const prompt = renderPrompts[i]
       if (!prompt) throw Error('Falta el guion de la toma.')
       const last = clips[i - 1]
       const anchor = join(dir, 'cast.png')
