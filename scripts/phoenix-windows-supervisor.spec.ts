@@ -644,6 +644,14 @@ describe('PHOENIX Windows updater supervisor resilience', () => {
     expect(makePredicate()('new-head')).toBe(false)
   })
 
+  it('keeps the optional desktop shortcut repair out of the Host restart path', () => {
+    const repair = source.slice(source.indexOf('function repairDesktopShortcut()'), source.indexOf('function officialPhoenixRemote()'))
+    expect(repair).toContain('spawn(')
+    expect(repair).toContain("'--repair-runtime'")
+    expect(repair).toContain('child.unref()')
+    expect(repair).not.toContain('spawnSync(')
+    expect(repair).not.toContain('ensurePhoenixDesktopShortcut(')
+  })
   it('keeps cleanup-only mode available without spawning duplicate cleanup passes from each Host', () => {
     expect(source).toContain("if (process.argv.includes('--cleanup-storage'))")
     expect(source).toContain('recoverStaleStagingIndexLock()')
