@@ -104,9 +104,22 @@ describe('classification', () => {
     expect(isUnfinishedResearchHandoff('No se puede garantizar que las seis selecciones ganen.')).toBe(false)
   })
 
+  it.each([
+    ['que quieres mejorarte en verdad dime a sisnceridad', 'Hay un equilibrio entre "no puedo hacer eso" y "esto sí".'],
+    ['¿Qué quieres mejorar?', 'No puedo preparar ese formulario. Sigue sin completar.'],
+    ['Prepara el formulario', 'El ejemplo dice "no puedo hacer eso". Sigue sin completar.'],
+  ])('leaves finished conversation alone for %s', async (text, answer) => {
+    const ctx = await harness()
+    ctx.llm.registerAdapter(['mock-chat'], new MockAdapter([textResponse(answer), textResponse('unexpected')]))
+    const agent = ctx.agentLoop.create(SessionId('chat'), { provider: 'mock-chat', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+    await waitForIdle(ctx, agent)
+    expect(notices(agent)).toHaveLength(0)
+  })
+
   it('detects premature inability while allowing honest verified completion states', () => {
     expect(isPrematureAuthorizedTaskRefusal(
-      'El ticket no quedó listo y no hay una apuesta confirmada. No puedo armar el cupón en la casa de apuestas, aunque tú hagas el envío final.'
+      'El ticket no quedó listo y no hay una apuesta confirmada. No puedo armar el cupón en la casa de apuestas, aunque tú hagas el envío final.',
     )).toBe(true)
     expect(isPrematureAuthorizedTaskRefusal('No puedo preparar ese formulario. Sigue sin completar.')).toBe(true)
     expect(isPrematureAuthorizedTaskRefusal('No hay apuesta confirmada; el cupón preparado está listo para tu revisión.')).toBe(false)
