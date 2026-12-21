@@ -199,13 +199,15 @@ export function renderAdaptiveCognitiveGuidance(
 ): string {
   if (workerAgent(assembly.agent)) return ''
   const { text, currentTurnFailed: failed } = turnSignals(assembly)
-  if (text.length === 0
-    || isConversationalFastPathText(text) || isContextualConversationFastPathText(text)) return ''
+  const request = normalize(text)
+  const creative = (/\b(?:alternativas?|variantes?|original(?:es)?|creativ[oa]s?|creatividad)\b/u.test(request)
+    || /\b(?:conceptos?|ideas|propuestas|innovador\w*|variations)\b/u.test(request))
+    && /\b(?:dame|sugiere|inventa|imagina|busco|idea\w*|disen\w*|propon\w*|crea\w*|genera\w*|design|create)\b/u.test(request)
+  if (!text || (!creative && (isConversationalFastPathText(text) || isContextualConversationFastPathText(text)))) return ''
 
   const needs = needsFor(text, failed)
   const toolGuideNeeded = cognitiveExecutionAvailable
     && (needs.contextRecovery || needs.explicitExplore || needs.promptExperiment)
-  const request = normalize(text)
   const deep = /\b(?:arquitectura compleja|analisis profundo|deep research|revision independiente)\b/u.test(request)
     || /\b(?:independent review|investigacion profunda)\b/u.test(request)
     || /\b(?:migracion critica|plan de migracion|production migration)\b/u.test(request)
@@ -232,8 +234,6 @@ export function renderAdaptiveCognitiveGuidance(
     && !/\b(?:json|solo|only|sin explicaciones|silently)\b/u.test(request)
   const now = /\b(?:ahora|actualmente|en tiempo real|right now|currently|hora actual|que hora es)\b/u.test(request)
     || /\b(?:clima|temperatura|pronostico|weather|servicio)\b.*\b(?:hoy|today|actual|disponible|caido)\b/u.test(request)
-  const creative = /\b(?:alternativas|variantes|original|creativ[oa]|conceptos|innovador\w*|variations)\b/u.test(request)
-    && /\b(?:idea\w*|disen\w*|propon\w*|crea\w*|genera\w*|design|create)\b/u.test(request)
   const physical = /\b(?:domotica|enchufe|sensor|bombilla|home assistant|smart plug|cable fisico)\b/u.test(request)
   if (!now && !creative && !physical && !project && !website && !learning && !persistent && !connector && !review
     && !needs.grounding && !needs.verification && !needs.recovery && !needs.caseSearch && !toolGuideNeeded) return ''
@@ -246,7 +246,10 @@ export function renderAdaptiveCognitiveGuidance(
   )
   if (creative) guidance.push(
     'Keep hard constraints fixed. Compare distinct mechanisms or compositions, discard cosmetic duplicates, '
-    + 'test finalists against each constraint and present only the requested number. Avoid duplicate paid renders.',
+    + 'For multiple ideas, assign each a distinct central metaphor or causal mechanism. Strip away styling and names. '
+    + 'If two rely on the same symbol or solution, replace one from another domain unless the user requires that motif. '
+    + 'Do this within the response, without extra tool calls. Then test finalists against each constraint and present only the requested number. '
+    + 'Avoid duplicate paid renders.',
   )
   if (physical) guidance.push(
     'Check actual paired device capabilities and permissions. Verify a fresh independent sensor reading after a command. '

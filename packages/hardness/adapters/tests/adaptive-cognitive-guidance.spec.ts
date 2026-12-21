@@ -298,6 +298,9 @@ it('uses spelling hints only for planning and keeps literal input intact', () =>
 it('selects current, creative, physical and counterexample checks without bloating greetings', () => {
   expect(render('¿Qué hora es?')).toContain('timezone')
   expect(render('¿Cuál es el clima hoy?')).toContain('freshness')
+  expect(render('Dame ideas para un icono')).toContain('same symbol or solution')
+  expect(render('Dame propuestas originales')).toContain('unless the user requires that motif')
+  expect(render('Hola')).not.toContain('same symbol or solution')
   expect(render('Diseña tres variantes originales')).toContain('cosmetic duplicates')
   expect(render('Revisa mi enchufe')).toContain('sensor reading')
   expect(render('Arregla el problema de conexión')).toContain('competing cause')
