@@ -251,7 +251,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       if (!await exists(list)) await commit(list, JSON.stringify(clips))
       else if (await readFile(list, 'utf8') !== JSON.stringify(clips)) throw Error('Plan de montaje modificado.')
       const temp = join(dir, randomUUID() + '.mp4')
-      await run(assembleLocalH3Scenes, list, temp)
+      await run(assembleLocalH3Scenes, list, temp, join(dir, 'cast.png'))
       signal.throwIfAborted()
       await rename(temp, master)
     }
