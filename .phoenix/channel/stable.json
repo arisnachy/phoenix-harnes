@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "0be96a7d9c0f4844c7a27a50eb5d52e76fcb4e04",
-  "publishedAt": "2026-12-20T23:37:45Z",
+  "sourceCommit": "913269a9074ae0f660aab7441db826bd8c24df73",
+  "publishedAt": "2026-12-21T02:43:06Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,28 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "913269a9074ae0f660aab7441db826bd8c24df73",
+      "publishedAt": "2026-12-21T02:43:06Z",
+      "summary": "fix(video): validate native shots before saving and repair blocked episodes (#2739)",
+      "prNumber": 2739,
+      "changes": [
+        "Present native video continuation in the configured locale",
+        "Cover localized native video continuation",
+        "Document native video progress localization",
+        "Require verified native audio on legacy MiniMax resume",
+        "Omit missing first scene from legacy video status",
+        "fix(h3): guide Spanish shots with literal audio and locate resumable episodes",
+        "fix(h3): use verified local laugh cue for scripted Spanish openings",
+        "fix(h3): keep audio native, anchor each speaker and reject unsolicited speech",
+        "fix(h3): reuse shot graph for native retries and support optional 768p masters",
+        "fix(h3): preserve measured luma fidelity across episode assembly",
+        "fix(h3): verify continuous dialogue without VAD syllable splits",
+        "fix(agent-loop): keep local progress in Spanish across English tool results",
+        "fix(video): validate native shots before saving and repair blocked episodes (#2739)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "0be96a7d9c0f4844c7a27a50eb5d52e76fcb4e04",
       "publishedAt": "2026-12-20T23:37:45Z",
