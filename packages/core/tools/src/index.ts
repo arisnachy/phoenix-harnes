@@ -96,7 +96,15 @@ function namedEpisodeRequest(query: string): boolean {
 function localVideoIntent(text: string | undefined): boolean {
   if (text === undefined) return false
   const query = localDiscoveryText(text)
-  if (negatedMediaRequest(query)) return false
+  if (negatedMediaRequest(query)
+    || /\b(?:no|nunca)\s+(?:(?:me|nos|lo|la|los|las)\s+){0,2}(?:generes?|crees?|hagas?|renderices?|produzcas?)\b/u.test(query)) return false
+  // Accept a missing vowel only in a direct creation command, not in a quotation.
+  const typedCreation = new RegExp(
+    String.raw`^(?:\[finix team\]\s+)?(?:por favor[,\s]+)?crame\s+(?:(?:un|una|el|la|este|esta|ese|esa)\s+)?`
+      + String.raw`(?:videos?|clips?|corto|cortometraje|largometraje|pelicula)\b`,
+    'u',
+  )
+  if (typedCreation.test(query.trimStart())) return true
   const directRetry = /^(?:por favor[, ]+)?(?:repite|reintenta)(?:\s+la\s+prueba\s+como)?\s+(?:(?:el|un|este|ese)\s+)?(?:video|clip)\b/u
   const videoRetry = /\b(?:repite|reintenta)\s+(?:la\s+prueba\s+como\s+|el\s+|un\s+)?video\b/u
   if ((directRetry.test(query.trim()) || videoRetry.test(query))

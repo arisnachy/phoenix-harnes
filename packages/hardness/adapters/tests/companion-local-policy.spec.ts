@@ -127,6 +127,12 @@ describe('Finix direct local video work', () => {
     expect(parseScheduledTaskCreation({ ...payload, instruction: request.instruction, executionPolicy: 'companion-local' }, 0).companionLocalVideo).toBeUndefined()
     expect(() => parseFinixChat({ ...request, companionLocalVideo: true }, 0)).toThrow()
   })
+  it('accepts an unambiguous typed video request without treating quotations as orders', () => {
+    expect(parseFinixChat({ ...request, instruction: 'crame un video de 12 segundos de un anime' }, 0).companionLocalVideo).toBe(true)
+    for (const instruction of ['No crame un video', 'Corrige la frase «crame un video»', 'Crame un video, pero no lo generes todavía', 'Crame un video con HeyGen']) {
+      expect(parseFinixChat({ ...request, instruction }, 0).companionLocalVideo).toBeUndefined()
+    }
+  })
   it('exposes only native video and status for that task, never shell or cloud', () => {
     const registry = ['read', 'bash', 'mcp__heygen__generate_video', 'local_video_generation', 'local_video_status']
     expect(companionAvailableTools(registry, true).allow).toEqual(['tool_search', 'local_video_status', 'local_video_generation'])

@@ -1185,6 +1185,10 @@ it('offers the native actuator immediately for a targeted Desktop Live capture',
 
 it.each([
   ['excelenmte entonces has una imagen con qwen imagen', 'image_generation', true],
+  ['[Finix Team]\ncrame un video de 12 segundo dividios en 2 bloques de 6segundo de un anime', 'local_video_generation', true],
+  ['No crame un video', 'local_video_generation', false],
+  ['Corrige la frase «crame un video»', 'local_video_generation', false],
+  ['Crame un video, pero no lo generes todavía', 'local_video_generation', false],
   ['entonces has un video de prueba con MiniMax', 'local_video_generation', true],
   ['Repite la prueba como video suelto con MiniMax, no como serie.', 'local_video_generation', true],
   ['No repitas el video hasta que lo revise.', 'local_video_generation', false],

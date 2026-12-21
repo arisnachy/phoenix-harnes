@@ -19,7 +19,7 @@ const COMPANION_VIDEO_TOOLS = ['tool_search', 'local_video_status', COMPANION_VI
 export function companionVideoRequest(instruction: string): boolean {
   const text = instruction.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
   const create = new RegExp(
-    String.raw`^(?:por favor[, ]+)?(?:haz(?:me|nos)?|has|crea(?:me|nos)?|genera(?:me|nos)?`
+    String.raw`^(?:por favor[, ]+)?(?:haz(?:me|nos)?|has|crea(?:me|nos)?|crame|genera(?:me|nos)?`
     + String.raw`|renderiza(?:me|nos)?|produce(?:me|nos)?|make|generate|create)\s+(?:(?:un|una|el|la|este|esta|a|the)\s+)?`
     + String.raw`(?:(?:corto|short)\s+)?(?:videos?|clips?|corto|cortometraje|short video|short film)\b`,
     'u',
