@@ -26,6 +26,20 @@ export type Plan = {
   workspace: string
 }
 const active = new Set<string>()
+const startsNewScene = /^\s*(?:\[cut\]|\[scene change\]|(?:hard )?cut to\b|corte a\b)/iu
+
+/**
+ * @param scenes - Shot directions with optional deliberate cuts.
+ * @param dialogue - Literal dialogue per shot.
+ * @param verifiedNative - Whether native dialogue verification is active.
+ * @returns Visual and audio finishing eligibility.
+ */
+export function localH3FinishPlan(scenes: readonly string[], dialogue: readonly string[] | undefined, verifiedNative: boolean) {
+  return scenes.map((scene, i) => ({
+    matchPrevious: i > 0 && !startsNewScene.test(scene),
+    ambientOnly: verifiedNative && dialogue?.[i]?.trim() === '',
+  }))
+}
 
 /**
  * @param seconds - Requested runtime.
@@ -72,7 +86,8 @@ export async function produce(media: { root: string; python: string }, plan: Pla
   if (lines && (lines.length !== lengths.length || lines.some(line => typeof line !== 'string' || line.length > 500 || line.includes('\0')))) {
     throw Error('Diálogo inválido. Usa una línea por toma.')
   }
-  const scenes = plan.scenes.map(scene => scene.trim())
+  const finish = localH3FinishPlan(plan.scenes, lines, !!verifyDialogue && !!plan.nativeAudio)
+  const scenes = plan.scenes.map(scene => scene.trim().replace(/^\[(?:cut|scene change)\]\s*/iu, ''))
   if (scenes.length > 1 && (scenes.some(scene => !scene) || new Set(scenes.map(scene => scene.toLowerCase())).size !== scenes.length)) {
     throw Error('Describe una acción distinta en cada toma.')
   }
@@ -82,6 +97,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
   const speakers: Array<string | undefined> = []
   const timedTracks: Array<{ original: string; timed: string; sound: string }> = []
   const prompts = scenes.map((scene, i) => {
+    const continuation = finish[i]?.matchPrevious === true
     const line = lines?.[i]?.trim()
     if (plan.nativeAudio !== undefined) {
       const { language, voice, soundscape, music } = plan.nativeAudio
@@ -89,15 +105,22 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       if ([direction, line].some(text => text && /<\s*\/?\s*d\b/iu.test(text))) {
         throw Error('Deja el diálogo literal separado y sin marcas dentro de las acotaciones.')
       }
+      const headings = [
+        /(?:^|\n)\s*(?:subject_definitions|summary|retention_analysis|detailed_description)\s*:/iu,
+        /(?:^|\n)\s*(?:integrated_multimodal_description|overall_soundscape|non_diegetic_music)\s*:/iu,
+      ]
+      if ([direction, line, voice, soundscape, music].some(text => text && headings.some(field => field.test(text)))) {
+        throw Error('Usa los campos de MiniMax por separado; no los repitas dentro del guion.')
+      }
       const definitions = [
         '<Picture 1> is the cast and setting reference.',
-        ...(i > 0 ? ['<Picture 2> is the last retained frame of the previous shot.'] : []),
-        ...refs.map(({ name }, position) => '<Picture ' + (position + (i ? 3 : 2)) + '> is the approved reference for ' + JSON.stringify(name) + '.'),
+        ...(continuation ? ['<Picture 2> is the last retained frame of the previous shot.'] : []),
+        ...refs.map(({ name }, position) => '<Picture ' + (position + (continuation ? 3 : 2)) + '> is the approved reference for ' + JSON.stringify(name) + '.'),
       ]
       const retention = [
         '<Picture 1>: fully_preserved - preserve character identity, clothing and setting.',
-        ...(i > 0 ? ['<Picture 2>: fully_preserved - start from its pose, composition and lighting.'] : []),
-        ...refs.map((_ref, position) => '<Picture ' + (position + (i ? 3 : 2)) + '>: fully_preserved - retain character identity.'),
+        ...(continuation ? ['<Picture 2>: fully_preserved - start from its pose, composition and lighting.'] : []),
+        ...refs.map((_ref, position) => '<Picture ' + (position + (continuation ? 3 : 2)) + '>: fully_preserved - retain character identity.'),
       ]
       const marks = [...direction.matchAll(/\[speaker:\s*([^\[\]\r\n<>]{1,80})\]/giu)]
       const mark = marks[0]
@@ -114,17 +137,18 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       const seconds = lengths[i] ?? 5
       const begin = seconds > 6 ? 2 : 1
       const end = Math.min(seconds - 1, begin + Math.max(2, Math.ceil((words?.split(' ').length ?? 0) / 2)))
-      const room = soundscape.trim() || 'Quiet room tone and soft sounds from the visible action.'
+      const ambience = soundscape.trim() || 'Quiet ambience and soft sounds from the visible action.'
       const timed = line
         ? '[0s-' + begin + 's] The speaker faces camera, lips at rest. [' + begin + 's-' + end + 's] '
           + speaker + ' (S1) speaks once in ' + voice + ' <d>[' + language + '] ' + literal + '</d>'
           + '\n[' + end + 's-' + seconds + 's] Hold a closed-mouth reaction while the visible action continues.'
         : '[0s-' + seconds + 's] The characters keep their mouths closed during the visible action.'
+      const continuous = /[.!?]$/u.test(ambience) ? ambience : ambience + '.'
       timedTracks[i] = {
         original: speech,
         timed,
-        sound: line ? room + '\n[0s-' + begin + 's] Room tone. [' + begin + 's-' + end
-          + 's] Solo close-miked voice. [' + end + 's-' + seconds + 's] Room tone and physical effects.' : room,
+        sound: continuous + ' Carry the ambient bed from the first frame to the last.'
+          + (line ? '\n[' + begin + 's-' + end + 's] One clear voice over the same ambient bed.' : ''),
       }
       const shot = mark ? direction.replace(mark[0], () => speech) : [direction, speech].join(' ')
       return [
@@ -137,10 +161,10 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       ].join('\n\n')
     }
     return [
-      i
+      continuation
         ? '<Picture 2> is the final frame of the previous shot: start from its pose, position, and lighting. <Picture 1> is the cast and setting reference. Continue the action from <Picture 2>.'
         : '<Picture 1> is the cast and setting reference.',
-      ...refs.map(({ name }, position) => '<Picture ' + (position + (i ? 3 : 2)) + '> is ' + JSON.stringify(name) + ', a character reference.'),
+      ...refs.map(({ name }, position) => '<Picture ' + (position + (continuation ? 3 : 2)) + '> is ' + JSON.stringify(name) + ', a character reference.'),
       scenes.length === 1 ? plan.videoPrompt : '',
       scene,
       'Generate synchronized native audio: scene ambience and timed sound effects. If music is requested, sustain the same motif and leave space for the voice.',
@@ -152,8 +176,10 @@ export async function produce(media: { root: string; python: string }, plan: Pla
   const renderPrompts = prompts.map((prompt, i) => {
     const track = timedTracks[i]
     if (!track || !plan.nativeAudio) return prompt
-    return prompt.replace(track.original, () => track.timed)
+    const structured = prompt.replace(track.original, () => track.timed)
       .replace('overall_soundscape:\n' + plan.nativeAudio.soundscape, () => 'overall_soundscape:\n' + track.sound)
+    return !finish[i]?.matchPrevious ? structured : structured.replace('detailed_description:\n[Shot 1] ', () =>
+      'detailed_description:\n[Shot 1] At 0.00s match <Picture 2>. For continuous action preserve exposure, light direction, palette and motion pace. ')
   })
   if (renderPrompts.some(p => p.length > 2500)) throw Error('Acorta el guion por toma.')
   const identity = [verifyDialogue && plan.nativeAudio ? 'native-shot-audio-v4-verified' : 'native-shot-audio-v2', plan.workspace, plan.imagePrompt, prompts, lengths]
@@ -202,7 +228,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
         await commit(anchor, library ? await readFile(library) : await draw())
       }
       let previous: Buffer | undefined
-      if (last) {
+      if (last && finish[i]?.matchPrevious) {
         const frame = join(dir, randomUUID() + '.png')
         await run(extract, last.path, String(last.keepFrames), frame)
         previous = await readFile(frame)
@@ -251,7 +277,8 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       if (!await exists(list)) await commit(list, JSON.stringify(clips))
       else if (await readFile(list, 'utf8') !== JSON.stringify(clips)) throw Error('Plan de montaje modificado.')
       const temp = join(dir, randomUUID() + '.mp4')
-      await run(assembleLocalH3Scenes, list, temp, join(dir, 'cast.png'))
+      const flags = finish.map(shot => Number(shot.matchPrevious) + 2 * Number(shot.ambientOnly)).join('')
+      await run(assembleLocalH3Scenes, list, temp, join(dir, 'cast.png'), flags)
       signal.throwIfAborted()
       await rename(temp, master)
     }

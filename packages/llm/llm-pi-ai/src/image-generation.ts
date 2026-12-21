@@ -1795,7 +1795,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Informa del avance en el idioma del usuario. Planifica acciones distintas y un desenlace solo en la última toma.',
       'Usa nativeAudio al planificar audio nativo. En los parámetros internos de MiniMax, redacta acción, ambiente y voz en inglés; conserva el diálogo literal y el texto visible en su idioma original.',
       'No escribas locuciones ni diálogo en las descripciones. Una sola persona habla por toma.',
-      'MiniMax genera voz, ambiente, efectos y música juntos. En scenes inserta [speaker: Nombre] en el instante de habla.',
+      'MiniMax genera la voz nativa. Mantén ambientes físicos y música de fondo en sus respectivos campos de nativeAudio; no repitas la música en scenes. Si no se pidió música, usa music: N/A.',
+      'Antes de renderizar, planifica cada unión: para acción continua mantén vestuario, lugar, luz, ritmo y ambiente de la toma anterior; si cambia el lugar, la hora o la luz intencionalmente, empieza scenes con [cut] y describe la transición.',
       'Ejemplo: Ken turns toward camera. [speaker: Ken] He smiles. En dialogue escribe solo la frase. Para una risa describe la acción.',
       'Usa nativeAudio y dialogue por toma, incluso para silencio verbal (cadena vacía). Mantén una sola boca visible al hablar.',
     ].join(' '),
@@ -1835,7 +1836,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           description: 'Nombres o alias de uno o dos personajes guardados de esta serie; reutiliza sus referencias Qwen-Image.' },
         cast: { type: 'string', maxLength: 800, description: 'Solo al crear la serie. Nombres, rasgos, vestuario, voces y acentos.' },
         imagePrompt: { type: 'string', description: 'Plano inicial coherente: personajes, encuadre y ambiente, sin instrucciones de movimiento.' },
-        videoPrompt: { type: 'string', description: 'Acción, cámara y sonidos de una toma única. En varias tomas, describe acciones, cámara, música y efectos solo en scenes, y frases exactas en dialogue.' },
+        videoPrompt: { type: 'string', description: 'Acción, cámara y sonidos de una toma única. Para varias tomas, usa scenes para acción y cámara, dialogue para frases exactas y nativeAudio para ambiente y música.' },
       },
     },
     output: {
