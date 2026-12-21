@@ -111,3 +111,17 @@ it('retains lower-ranked candidates until persisted acknowledgments have been ap
   const tasks = Array.from({ length: 12 }, (_, index) => task({ id: `candidate-${index}`, recurrence: { kind: 'once' } }))
   expect(buildProactivityAttentionItems(tasks, NOW)).toHaveLength(12)
 })
+
+it('keeps one notification revision for consecutive identical checks and issues a fresh one on change', () => {
+  const check = (hour: string, summary: string) => {
+    const at = '2026-09-29T' + hour + ':00:00.000Z'
+    return { phase: 'deliver' as const, scheduledFor: at, idempotencyKey: at,
+      startedAt: at, finishedAt: at, status: 'completed' as const, summary }
+  }
+  const first = check('13', 'A new document arrived.')
+  const second = check('14', first.summary)
+  const third = check('15', 'Two new documents arrived.')
+  const item = (...history: typeof first[]) => buildProactivityAttentionItems([task({ history })], NOW)[0]
+  expect(item(first, second)).toEqual(item(first))
+  expect(item(first, second, third)?.revision).not.toEqual(item(first)?.revision)
+})

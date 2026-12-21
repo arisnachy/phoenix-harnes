@@ -78,6 +78,7 @@ export async function retryFailedProactivityTasks(
       && task.recurrence.kind === 'once' && task.preparationInstruction === undefined && companionGreeting(task.instruction) !== undefined
       && !task.history.some(row => row.status === 'completed' && row.phase === 'deliver')
     if (!recoverGreeting && task.executionPolicy === 'companion-local' && /^Finix \[LOCAL_(?:DISABLED|INSTALL|MEMORY|CONTEXT|REFUSAL|ABORTED)\]/u.test(latest.error ?? '')) continue
+    if (latest.error === 'scheduled chat requires review') continue
     const attempts = failedAttempts(task.history, latest)
     if (!recoverGreeting && attempts >= policy.maxAttempts) continue
     const finishedAt = Date.parse(latest.finishedAt)
@@ -85,7 +86,7 @@ export async function retryFailedProactivityTasks(
     if (!recoverGreeting && nowMs < finishedAt + delayForAttempt(attempts, policy)) continue
 
     try {
-      await engine.resume(task.id)
+      await engine.resume(task.id, latest.finishedAt)
       resumed += 1
     } catch {
       // Another actor may have paused/cancelled/completed it between list and

@@ -118,8 +118,8 @@ function readDecision(value: unknown, expected: HardnessMissionJudgeInput['crite
   }
   if (!uniqueMetaCriteria(decision.criteria) || decision.criteria.some(row => !expected.some(item => item.id === row.id))
     || !validMetaVerdict({ ...decision,
-    failedCriterion: expected.some(item => item.mandatory && !decision.criteria.some(row => row.id === item.id && row.verdict === 'pass' && row.evidence.length > 0)),
-    qualityFailed: decision.quality.verdict !== 'pass' || decision.quality.evidence.length === 0 })) return undefined
+      failedCriterion: expected.some(item => item.mandatory && !decision.criteria.some(row => row.id === item.id && row.verdict === 'pass' && row.evidence.length > 0)),
+      qualityFailed: decision.quality.verdict !== 'pass' || decision.quality.evidence.length === 0 })) return undefined
   return decision
 }
 
@@ -149,6 +149,8 @@ function prompt(input: HardnessMissionJudgeInput): ContentBlock[] {
     type: 'text',
     text: '<hardness_mission_judge>\n'
       + `Candidate: ${JSON.stringify(review)}\n\n`
+      + 'First derive a falsifiable acceptance check from the goal. Look for evidence that contradicts success. '
+      + 'Recompute checkable totals independently and distinguish missing evidence from observed failures. '
       + 'Act as an implacable independent completion judge. Compare the original objective, every deliverable, '
       + 'every mandatory criterion, the locked goal quality requirements, and every item in qualityContract against the actual artifact and durable evidence. '
       + 'The qualityContract is task-specific and mandatory: do not pass the quality gate unless each relevant requirement has concrete evidence. '

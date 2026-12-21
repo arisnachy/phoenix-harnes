@@ -201,6 +201,9 @@ function proactivePrompt(
     `Occurrence: ${input.scheduledFor}`,
     `Idempotency key: ${input.idempotencyKey}`,
     `Instruction: ${input.instruction}`,
+    'Verify the most consequential assumption first. Check existing effects before any write. '
+      + 'Use independent read-only checks in parallel when available. Verify exact quantities by calculation. '
+      + 'Stay within authorized scope. Report material changes, verified outcomes and uncertainty in the configured language.',
     'Execution-time reality: use the current Phoenix Reality Context. Re-check any stale or missing time, timezone, calendar, location, weather/daylight, network, device-resource, connector-auth, provider/quota, or update-state fact that materially affects this task before acting. When phoenix_reality_now is available, use it for synchronized refresh rather than guessing.',
     'Use relevant already-authorized MCP and connector tools when they provide fresher or more authoritative evidence. Do not install, connect, authenticate, or broaden permissions merely to complete background work.',
   ]
@@ -365,6 +368,37 @@ async function evaluateConditionWatch(
   }
 }
 
+// A chat receipt confirms this occurrence only, not its external side effects.
+function scheduledChatReceipt(parent: Agent, input: ProactivityExecution): boolean {
+  const events = parent.session?.events
+  if (!events) return false
+  const marker = '<phoenix_proactive_task>\nTask: ' + input.task.title + '\nOccurrence: ' + input.scheduledFor
+    + '\nIdempotency key: ' + input.idempotencyKey + '\n'
+  const at = events.findLastIndex(event => event.type === 'user/message'
+    && event.data.source.kind === 'plugin' && event.data.source.plugin === 'hardness-adapters'
+    && event.data.content.some(part => part.type === 'text' && part.text.startsWith(marker)))
+  if (at < 0) return false
+  let dispatched = false
+  for (let i = at + 1; i < events.length; i++) {
+    const event = events[i]
+    if (event?.type === 'turn/start') break
+    if (event?.type === 'tool/call') dispatched = true
+    if (event?.type !== 'turn/end') continue
+    if (event.data.reason.kind === 'completed') return true
+    if (event.data.reason.kind === 'aborted' || event.data.reason.kind === 'blocked' || dispatched) {
+      throw Error('scheduled chat requires review')
+    }
+    return false
+  }
+  if (dispatched) throw Error('scheduled chat requires review')
+  return false
+}
+
+async function confirmChat(parent: Agent, input: ProactivityExecution): Promise<void> {
+  await parent.whenIdle()
+  if (parent.session?.events && !scheduledChatReceipt(parent, input)) throw Error('scheduled chat not confirmed')
+}
+
 /**
  * Create the execution adapter that wakes a live agent for communication and
  * uses an isolated one-shot subagent for private preparation or office work.
@@ -416,6 +450,9 @@ export function createProactivityExecutor(
           const previous = await config.mailReady?.(input.idempotencyKey)
           if (previous !== undefined) return { summary: `email sent to ${resolvedRecipient}: ${previous}`, ...(input.task.condition === undefined ? {} : { terminal: true }) }
         }
+        if (input.phase === 'deliver' && input.task.delivery === 'chat' && scheduledChatReceipt(parent, input)) {
+          return { summary: 'Recovered completed scheduled chat turn.', ...(input.task.condition ? { terminal: true } : {}) }
+        }
         let conditionEvidence: string | undefined
         if (input.phase === 'deliver' && input.task.condition !== undefined) {
           const decision = await evaluateConditionWatch(input, parent, subagents, config.privateWorkProvider)
@@ -433,7 +470,7 @@ export function createProactivityExecutor(
                 summary: boundContextSummary(`Condition met: ${input.task.title}`),
               },
             }))
-            await parent.whenIdle()
+            await confirmChat(parent, input)
             return {
               summary: `condition met and notification accepted: ${decision.evidence}`,
               terminal: true,
@@ -453,7 +490,7 @@ export function createProactivityExecutor(
               summary: boundContextSummary(`Scheduled task: ${input.task.title}`),
             },
           }))
-          await parent.whenIdle()
+          await confirmChat(parent, input)
           return { summary: lease.resumed ? 'resumed persisted Phoenix agent and completed scheduled chat turn' : 'accepted by the live Phoenix agent inbox' }
         }
 
@@ -619,7 +656,11 @@ export function buildProactivityAttentionItems(
     const priority = attentionPriority(task)
     const latestOutcome = task.history.at(-1)
     const failed = latestOutcome?.status === 'failed' ? latestOutcome : undefined
-    const failureDetail = compactAttentionText(task.attentionText)
+    const failureDetail = failed?.error === 'scheduled chat requires review'
+      ? 'La tarea se interrumpió. Revisa el resultado antes de repetir la acción.'
+      : failed?.error === 'scheduled chat not confirmed'
+        ? 'No se pudo confirmar la respuesta de la tarea programada.'
+        : compactAttentionText(task.attentionText)
     if (failed !== undefined && failureDetail !== undefined && Date.parse(failed.finishedAt) >= oldestResult) {
       items.push({
         id: `${task.id}:failure:${failed.finishedAt}`,
@@ -634,8 +675,15 @@ export function buildProactivityAttentionItems(
       continue
     }
 
-    const latestDelivery = [...task.history].reverse().find(row =>
-      row.phase === 'deliver' && row.status === 'completed' && row.summary !== undefined)
+    // Preserve the original attention revision while the same material result repeats.
+    let latestDelivery: ProactivityTask['history'][number] | undefined
+    for (let i = task.history.length - 1; i >= 0; i--) {
+      const row = task.history[i]
+      if (!row || row.phase !== 'deliver') continue
+      if (row.status !== 'completed' || !materialAttentionSummary(row.summary)) break
+      if (latestDelivery && latestDelivery.summary?.trim() !== row.summary?.trim()) break
+      latestDelivery = row
+    }
     const summary = materialAttentionSummary(latestDelivery?.summary)
     const canSurfaceResult = mode === 'result' || (mode === 'auto' && task.delivery === 'work')
     if (canSurfaceResult && latestDelivery !== undefined && summary !== undefined
