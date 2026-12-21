@@ -358,3 +358,26 @@ describe('bounded hierarchical reduction and prompt improvement', () => {
     expect(worker).not.toHaveBeenCalled()
   })
 })
+
+it('pairs independent source reads only on request and preserves source order before synthesis', async () => {
+  let active = 0
+  let peak = 0
+  const worker = async (prompt: string) => {
+    if (prompt.includes('Synthesize only')) {
+      expect(active).toBe(0)
+      expect(prompt).toContain('counterexample')
+      return 'bounded conclusion'
+    }
+    peak = Math.max(peak, ++active)
+    await Promise.resolve()
+    active--
+    return 'observed'
+  }
+  const units = ['one', 'two', 'three'].map(id => ({ id, content: id }))
+  for (const parallel of [false, true]) {
+    peak = 0
+    const result = await executeCognitiveOperation('analyze', { task: 'compare', parallel, units }, worker, signal())
+    expect(result).toMatchObject({ calls: 4, leaves: units.map(({ id }) => ({ id })) })
+    expect(peak).toBe(parallel ? 2 : 1)
+  }
+})
