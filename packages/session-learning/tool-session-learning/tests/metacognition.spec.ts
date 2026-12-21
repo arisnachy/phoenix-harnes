@@ -46,3 +46,8 @@ describe('META historical counterfactual baseline', () => {
     expect(compareMetaExperience(rows.slice(0, 3))).toBeUndefined()
   })
 })
+
+it('separates missing receipts from bad paths', () => {
+  expect(classifyMetaFailure({ code: 'TOOL_OUTCOME_UNKNOWN' })).toBe('unconfirmed')
+  expect(classifyMetaFailure({ code: 'GOOGLE_PATH_DENIED' })).toBe('invalid-input')
+})

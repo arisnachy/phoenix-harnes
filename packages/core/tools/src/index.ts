@@ -97,8 +97,10 @@ function localVideoIntent(text: string | undefined): boolean {
   if (text === undefined) return false
   const query = localDiscoveryText(text)
   if (negatedMediaRequest(query)) return false
-  if (/^(?:por favor[, ]+)?(?:repite|reintenta)(?:\s+la\s+prueba\s+como)?\s+(?:(?:el|un|este|ese)\s+)?(?:video|clip)\b/u
-    .test(query.trim())) return true
+  const directRetry = /^(?:por favor[, ]+)?(?:repite|reintenta)(?:\s+la\s+prueba\s+como)?\s+(?:(?:el|un|este|ese)\s+)?(?:video|clip)\b/u
+  const videoRetry = /\b(?:repite|reintenta)\s+(?:la\s+prueba\s+como\s+|el\s+|un\s+)?video\b/u
+  if ((directRetry.test(query.trim()) || videoRetry.test(query))
+    && !/\b(?:no|nunca|sin)\s+(?:repite|repitas|reintenta|reintentes)\b/u.test(query)) return true
   if (namedEpisodeRequest(query) && /\b(?:continua\w*|reanuda\w*|crea|genera|renderiza)\b/u.test(query)) return true
   if (/\b(?:renderiza|genera|crea|haz)\s+(?:(?:el|un|este|ese|la|una|esta|esa)\s+)?(?:intro|introduccion)\b/u.test(query)) return true
   return /\b(?:videos?|clips?|tomas?|cortometraje|largometraje|pelicula|minimax h3|ref2va|local_video_generation)\b/u.test(query)
@@ -859,6 +861,14 @@ export class ToolNotFoundError extends HarnessError {
       'UNKNOWN_TOOL',
     )
     this.name = 'ToolNotFoundError'
+  }
+}
+
+/** A side effect may have occurred but the service did not return a usable receipt. */
+export class ToolOutcomeUnknownError extends HarnessError {
+  constructor(message: string) {
+    super(message, 'TOOL_OUTCOME_UNKNOWN')
+    this.name = 'ToolOutcomeUnknownError'
   }
 }
 

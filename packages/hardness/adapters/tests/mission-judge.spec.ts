@@ -266,3 +266,15 @@ describe('META mission judge verification', () => {
     await expect(judge(input())).resolves.toMatchObject({ verdict: 'blocked' })
   })
 })
+
+it('rejects a dropped, substituted, duplicated or blank-evidence requirement', async () => {
+  for (const variant of ['dropped', 'substituted', 'duplicated', 'blank']) {
+    const candidate = input()
+    const first = candidate.criteria[0]!
+    if (variant === 'dropped') candidate.criteria = []
+    if (variant === 'substituted') first.description = 'easier task'
+    if (variant === 'duplicated') candidate.criteria.push(first)
+    if (variant === 'blank') first.evidence = [' ']
+    await expect(createDeterministicMissionJudge()(candidate)).resolves.toMatchObject({ verdict: 'needs_changes' })
+  }
+})
