@@ -6,7 +6,8 @@ audio = io.BytesIO(sys.stdin.buffer.read())
 requested = sys.argv[1].strip().lower()
 language = "es" if requested in ("es", "español", "spanish", "es-do", "es-419") else None
 model = WhisperModel("tiny", device="cpu", compute_type="int8", local_files_only=True)
-segments, _ = model.transcribe(audio, language=language, beam_size=4, vad_filter=False, condition_on_previous_text=False)
+segments, _ = model.transcribe(audio, language=language, beam_size=4, vad_filter=True,
+    vad_parameters=dict(min_silence_duration_ms=320, speech_pad_ms=180), condition_on_previous_text=False)
 print(json.dumps(" ".join(s.text.strip() for s in segments), ensure_ascii=False))
 `
 
@@ -49,5 +50,5 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   })
   const wanted = tokens(expected)
   const heard = tokens(transcript)
-  return wanted.length > 0 && heard.length === wanted.length && wanted.every((word, i) => word === heard[i])
+  return heard.length === wanted.length && wanted.every((word, i) => word === heard[i])
 }

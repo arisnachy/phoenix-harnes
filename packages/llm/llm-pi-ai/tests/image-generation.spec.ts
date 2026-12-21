@@ -1010,6 +1010,7 @@ it.skipIf(process.platform !== 'win32')('resumes a MiniMax episode through the r
     const mp4 = Buffer.from([0, 0, 0, 12, 102, 116, 121, 112, 105, 115, 111, 109])
     const generate = vi.fn()
       .mockResolvedValueOnce({ completed: 1, total: 2 })
+      .mockRejectedValueOnce(new Error('interrupción de prueba'))
       .mockResolvedValueOnce(mp4)
     const host = { localH3Configured: () => true, hybridVideoAvailable: () => true, generateLocalH3: generate }
     const ctx = {
@@ -1028,16 +1029,17 @@ it.skipIf(process.platform !== 'win32')('resumes a MiniMax episode through the r
     await expect(render.execute({
       ...key, cast: 'Una niña de abrigo violeta',
       imagePrompt: 'Una tarde en el campo', videoPrompt: 'Paseo bajo el sol',
+      nativeAudio: { language: 'Spanish', voice: 'Adult', soundscape: 'Wind', music: 'N/A' },
       durationSeconds: 20, scenes: ['Sale de casa', 'Regresa'], dialogue: ['Hasta luego', 'Ya volví'],
-    }, exec)).resolves.toMatchObject({ progress: expect.stringContaining('resume=true') })
+    }, exec)).rejects.toThrow(/Tomas guardadas: 1/u)
     expect(await status.execute(key, exec)).toMatchObject({ episodeStatus: { state: 'pending', completed: 1, total: 2 } })
     const result = await render.execute({ ...key, resume: true }, exec) as { path: string }
-    expect(generate).toHaveBeenNthCalledWith(2, expect.objectContaining({
+    expect(generate).toHaveBeenNthCalledWith(3, expect.objectContaining({
       durationSeconds: 20, scenes: ['Sale de casa', 'Regresa'], dialogue: ['Hasta luego', 'Ya volví'],
     }), exec.signal)
     expect(await render.execute({ ...key, resume: true }, exec)).toMatchObject({ path: result.path })
     expect(await status.execute(key, exec)).toMatchObject({ episodeStatus: { state: 'complete', completed: 2, path: result.path } })
-    expect(generate).toHaveBeenCalledTimes(2)
+    expect(generate).toHaveBeenCalledTimes(3)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

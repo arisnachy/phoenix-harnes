@@ -253,11 +253,15 @@ export function prepareRef2vaWav(input, seconds) {
   return output;
 }
 
-export function buildRef2vaGraph(prompt, seed, seconds=5, continuation=false, guide=false, namedRefs=0) {
+export function buildRef2vaGraph(prompt, seed, seconds=5, continuation=false, guide=false, namedRefs=0, resolution='480p') {
   if(!Number.isInteger(seconds)||seconds<5||seconds>15) throw Error('Invalid shot duration');
   if (typeof prompt!=='string' || prompt.trim().length<3 || prompt.length>2500 || prompt.includes('\0')
     || !Number.isSafeInteger(seed) || seed<0) throw new Error('Prompt or seed invalid');
   const g=structuredClone(TEMPLATE);
+  if (resolution === '768p') {
+    g['5'].inputs.width = 1344;
+    g['5'].inputs.height = 768;
+  } else if (resolution !== '480p') throw Error('Invalid H3 resolution');
   g['5'].inputs.prompt=prompt.trim();
   g['5'].inputs.length=shotFrames(seconds);
   if(continuation){

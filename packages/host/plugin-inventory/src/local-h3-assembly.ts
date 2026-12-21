@@ -6,16 +6,18 @@ import numpy as np
 
 FPS = 24
 SR = 48000
-WIDTH, HEIGHT = 864, 480
 clips = json.load(open(sys.argv[1], encoding="utf-8-sig"))
 assert 1 <= len(clips) <= 240
+with av.open(clips[0]["path"]) as first:
+    stream = first.streams.video[0]
+    WIDTH, HEIGHT = stream.width, stream.height
+    assert (WIDTH, HEIGHT) in ((864, 480), (1344, 768))
 wanted = sum(x["keepFrames"] for x in clips)
 assert 120 <= wanted <= 86400
 with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
     video = output.add_stream("libx264", rate=FPS)
     video.width, video.height, video.pix_fmt = WIDTH, HEIGHT, "yuv420p"
-    video.bit_rate = 3600000
-    video.options = {"preset":"veryfast", "maxrate":"4200k", "bufsize":"4200k"}
+    video.options = {"preset":"veryfast", "crf":"7", "maxrate":"8000k", "bufsize":"16000k"}
     audio = output.add_stream("aac", rate=SR)
     audio.layout, audio.bit_rate = "stereo", 128000
     video_pts = 0

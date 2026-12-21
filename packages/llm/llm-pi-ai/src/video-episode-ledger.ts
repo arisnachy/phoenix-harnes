@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { copyFile, lstat, mkdir, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isVideoMp4, parseNativeVideoAudio, parseVideoBrief, prepareEpisode, type NativeVideoAudio } from './video-generation.js'
@@ -227,6 +227,28 @@ async function view(root: string, value: StoredEpisode): Promise<EpisodeStatus> 
   const path = folder && join(folder, value.artifact)
   if (!path || !await validMaster(path)) throw Error('No se encontró el montaje publicado de este episodio.')
   return { ...status, path }
+}
+
+/** Find the earliest unfinished chapter or the latest completed one without launching a render.
+ * @param cwd - Authorized workspace.
+ * @param seriesId - Stable series identifier.
+ * @returns Saved episode status when present.
+ */
+export async function currentEpisode(cwd: string, seriesId: string): Promise<EpisodeStatus | undefined> {
+  validateKey({ seriesId, episode: 1 })
+  const root = await realpath(resolve(cwd))
+  const folder = await childFolder(root, ['.artifacts', 'series', 'show-' + seriesId], false)
+  if (!folder) return undefined
+  const numbers = (await readdir(folder)).map(name => Number(/^episode-([1-9]\d*)\.json$/u.exec(name)?.[1]))
+    .filter(Number.isSafeInteger).sort((a, b) => a - b)
+  let latest: StoredEpisode | undefined
+  for (const episode of numbers) {
+    const value = await readEpisode(folder, { seriesId, episode })
+    if (!value) continue
+    if (!value.published || requiresNativeAudio(value.draft)) return view(root, value)
+    latest = value
+  }
+  return latest ? view(root, latest) : undefined
 }
 
 /**

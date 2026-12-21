@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { expect, it } from 'vitest'
 
-import { advanceStoredEpisode, readStoredEpisodeStatus } from '../src/video-episode-ledger.ts'
+import { advanceStoredEpisode, currentEpisode, readStoredEpisodeStatus } from '../src/video-episode-ledger.ts'
 import { rememberSeriesCharacter } from '../src/series-character-refs.ts'
 
 const key = { seriesId: 'aventura', episode: 1 }
@@ -185,6 +185,24 @@ it.each([true, false])('requires native audio before resuming unverified saved d
     if (original.path !== undefined) expect(await readFile(original.path)).toEqual(mp4)
     await expect(advanceStoredEpisode(root, key, undefined, stop, fail, { legacyAudio: nativeAudio }))
       .rejects.toThrow(/ya tiene audio nativo/u)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('finds a pending episode across sessions without knowing its number', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-series-state-'))
+  try {
+    expect(await currentEpisode(root, key.seriesId)).toBeUndefined()
+    const second = { ...key, episode: 2 }
+    await advanceStoredEpisode(root, key, draft, stop, async () => ({ completed: 1, total: 2 }))
+    await advanceStoredEpisode(root, second, draft, stop, async () => ({ completed: 1, total: 2 }))
+    expect(await currentEpisode(root, key.seriesId)).toMatchObject({ episode: 1, completed: 1, nextScene: draft.scenes[1] })
+    await advanceStoredEpisode(root, key, undefined, stop, async () => mp4)
+    expect(await currentEpisode(root, key.seriesId)).toMatchObject({ episode: 2, state: 'pending' })
+    await advanceStoredEpisode(root, second, undefined, stop, async () => mp4)
+    expect(await currentEpisode(root, key.seriesId)).toMatchObject({ episode: 2, state: 'complete' })
+    await expect(currentEpisode(root, '../other')).rejects.toThrow()
   } finally {
     await rm(root, { recursive: true, force: true })
   }

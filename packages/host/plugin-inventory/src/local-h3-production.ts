@@ -64,7 +64,7 @@ async function exists(path: string) {
 export async function produce(media: { root: string; python: string }, plan: Plan, signal: AbortSignal,
   draw: () => Promise<Buffer>,
   render: (image: Buffer, prompt: string, seconds: number, previous?: Buffer,
-    namedRefs?: readonly Buffer[], seed?: number) => Promise<Buffer>,
+    namedRefs?: readonly Buffer[], seed?: number) => Promise<Buffer> | AsyncIterable<Buffer>,
   verifyDialogue?: (video: Buffer, line: string, language: string, signal: AbortSignal) => Promise<boolean>) {
   const lengths = shotLengths(plan.durationSeconds)
   if (plan.scenes.length !== lengths.length) throw Error('Se requiere un guion por toma de ' + lengths.join(', ') + ' segundos.')
@@ -97,15 +97,23 @@ export async function produce(media: { root: string; python: string }, plan: Pla
         ...(i > 0 ? ['<Picture 2>: fully_preserved - start from its pose, composition and lighting.'] : []),
         ...refs.map((_ref, position) => '<Picture ' + (position + (i ? 3 : 2)) + '>: fully_preserved - retain character identity.'),
       ]
+      const marks = [...direction.matchAll(/\[speaker:\s*([^\[\]\r\n<>]{1,80})\]/giu)]
+      const mark = marks[0]
+      if (marks.length > 1 || (mark && (!line || !mark[1]?.trim()))) throw Error('Usa un hablante por toma con diálogo.')
+      const speaker = mark?.[1]?.trim() ?? 'the visible speaker'
+      const words = line?.replace(/\s+/gu, ' ').replace(/[.?!…]+$/u, end => end.match(/[?!]/u)?.[0] ?? '.')
+      const literal = words && !/[.!?]$/u.test(words) ? words + '.' : words
       const speech = line
-        ? 'Early in the action, the visible speaker (S1) speaks once in ' + voice + ' <d>[' + language + '] ' + line
-          + '</d> The speaker closes their mouth and the action continues with room tone.'
-        : 'The characters keep their mouths closed; only the specified ambience and physical sound are audible.'
+        ? 'In a steady close view, ' + speaker + ' (S1) faces the camera, lips clearly visible. The listeners remain quiet. '
+          + speaker + ' (S1) speaks once at a natural pace in ' + voice + ' <d>[' + language + '] ' + literal
+          + '</d> The mouth comes to rest. The remaining action plays over ambience and effects.'
+        : 'The characters keep their mouths closed. The soundtrack carries ambience, music and physical effects.'
+      const shot = mark ? direction.replace(mark[0], () => speech) : [direction, speech].join(' ')
       return [
         'subject_definitions:\n' + definitions.join('\n'),
         'summary:\n[reference generation] A single audiovisual shot follows the reference and the direction below.',
         'retention_analysis:\n' + retention.join('\n'),
-        'detailed_description:\n[Shot 1] ' + direction + '\n' + speech,
+        'detailed_description:\n[Shot 1] ' + shot,
         'overall_soundscape:\n' + soundscape,
         'non_diegetic_music:\n' + music,
       ].join('\n\n')
@@ -123,7 +131,8 @@ export async function produce(media: { root: string; python: string }, plan: Pla
     ].filter(Boolean).join('\n')
   })
   if (prompts.some(p => p.length > 2500)) throw Error('Acorta el guion por toma.')
-  const identity = [verifyDialogue && plan.nativeAudio && lines?.some(line => line.trim()) ? 'native-shot-audio-v3-verified' : 'native-shot-audio-v2', plan.workspace, plan.imagePrompt, prompts, lengths]
+  const identity = [verifyDialogue && plan.nativeAudio ? 'native-shot-audio-v4-verified' : 'native-shot-audio-v2', plan.workspace, plan.imagePrompt, prompts, lengths]
+  if (process.env.PHOENIX_H3_RESOLUTION === '768p') identity.push('768p')
   if (refReceipts.length > 0) identity.push(JSON.stringify(refReceipts))
   const key = createHash('sha256').update(JSON.stringify(plan.series ? [...identity, plan.series] : identity)).digest('hex')
   const castKey = plan.series && createHash('sha256')
@@ -174,13 +183,32 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       const anchorImage = await readFile(anchor)
       const line = lines?.[i]?.trim()
       const language = plan.nativeAudio?.language
-      let output = await render(anchorImage, prompt, clip.keepFrames / 24, previous, namedImages, 42)
-      if (verifyDialogue && line && language && !await verifyDialogue(output, line, language, signal)) {
+      const cursor = join(dir, i + '.next-seed')
+      const seed = await exists(cursor) ? Number(await readFile(cursor, 'utf8')) : 42
+      if (!Number.isSafeInteger(seed) || seed < 42 || seed > 0x7fffffff) throw Error('Semilla de reintento inválida.')
+      const start = (n: number) => render(anchorImage, prompt, clip.keepFrames / 24, previous, namedImages, n)
+      async function* candidates() {
+        const first = await start(seed)
+        if (!Buffer.isBuffer(first)) { yield* first; return }
+        yield first
+        const second = await start(seed + 1)
+        if (Buffer.isBuffer(second)) yield second
+        else yield* second
+      }
+      let output: Buffer | undefined
+      let rejected = 0
+      for await (const take of candidates()) {
         signal.throwIfAborted()
-        output = await render(anchorImage, prompt, clip.keepFrames / 24, previous, namedImages, 43)
-        if (!await verifyDialogue(output, line, language, signal)) {
-          throw Error('No se pudo verificar el diálogo de la toma ' + (i + 1) + ' tras dos intentos. Se conservaron las tomas anteriores.')
+        if (!verifyDialogue || !language || await verifyDialogue(take, line ?? '', language, signal)) {
+          output = take
+          break
         }
+        signal.throwIfAborted()
+        await commit(cursor, String(seed + ++rejected))
+        if (rejected >= 2) break
+      }
+      if (!output) {
+        throw Error('No se pudo verificar el diálogo de la toma ' + (i + 1) + ' tras dos intentos. Se conservaron las tomas anteriores.')
       }
       await commit(clip.path, output)
       rendered = true
