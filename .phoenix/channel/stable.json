@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "b0bbb5bcd63f3eb525b7f0a50e5b82b73b64b6d9",
-  "publishedAt": "2026-12-21T09:45:02Z",
+  "sourceCommit": "ceb9b6874f8049041e3141cadebca154c319b481",
+  "publishedAt": "2026-12-21T15:18:17Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,17 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "ceb9b6874f8049041e3141cadebca154c319b481",
+      "publishedAt": "2026-12-21T15:18:17Z",
+      "summary": "feat(video): finish local H3 shots with verified continuity and 768p (#2748)",
+      "prNumber": 2748,
+      "changes": [
+        "fix(windows): keep shortcut repair off the update path (#2747)",
+        "feat(video): finish local H3 shots with verified continuity and 768p (#2748)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "b0bbb5bcd63f3eb525b7f0a50e5b82b73b64b6d9",
       "publishedAt": "2026-12-21T09:45:02Z",
