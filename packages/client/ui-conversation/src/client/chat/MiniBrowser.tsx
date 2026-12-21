@@ -3,7 +3,7 @@
  * tab Kira controls. No website iframe, hidden scripts, fake screenshots or
  * model-generated browser states. Fullscreen is a larger view of SAME tab.
  */
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type WheelEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type WheelEvent } from 'react'
 import { Modal, PhoenixLogo } from '@phoenix-ai/dsh-client-ui-primitives'
 import css from './MiniBrowser.module.css'
 
@@ -787,12 +787,18 @@ export function MiniBrowser({
     if (frameRef.current) URL.revokeObjectURL(frameRef.current)
   }, [])
 
+  // Reset playback before the new tab is interactive, not in a passive effect
+  // that can overwrite a click on the newly displayed controls.
+  useLayoutEffect(() => {
+    setPlayingVideo(false)
+    setVideoSurface(true)
+  }, [sessionId, snapshot.tabId, snapshot.url])
+
   useEffect(() => {
     if (snapshot.url && snapshot.url !== 'about:blank' && snapshot.url !== lastObservedUrl.current) {
       setDismissed(false)
       setCollapsed(false)
     }
-    if (snapshot.url !== lastObservedUrl.current) { setPlayingVideo(false); setVideoSurface(true) }
     lastObservedUrl.current = snapshot.url
   }, [snapshot.url])
 
