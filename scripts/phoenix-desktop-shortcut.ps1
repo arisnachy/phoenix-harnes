@@ -316,7 +316,7 @@ catch {
 try {
   $ie4uinit = Join-Path $env:SystemRoot 'System32\ie4uinit.exe'
   if (Test-Path -LiteralPath $ie4uinit -PathType Leaf) {
-    Start-Process -FilePath $ie4uinit -ArgumentList '-show' -WindowStyle Hidden -Wait
+    Start-Process -FilePath $ie4uinit -ArgumentList '-show' -WindowStyle Hidden
   }
 }
 catch {

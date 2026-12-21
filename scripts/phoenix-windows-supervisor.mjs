@@ -25,7 +25,6 @@ import { isManagedReleaseBranch } from './phoenix-update-policy.mjs'
 import { hasDetachedRuntimeReserve } from './phoenix-runtime-capacity.mjs'
 import { assertPromotedStableTarget } from './phoenix-stable-freshness.mjs'
 import { hydratePhoenixEnvironment } from './phoenix-windows-environment.mjs'
-import { ensurePhoenixDesktopShortcut } from './phoenix-windows-shortcut.mjs'
 import { recordPhoenixUpdateStep, writePhoenixUpdateState } from './phoenix-update-state.mjs'
 import { pinPhoenixUpdateLiveHelper, validPinnedPhoenixUpdateLiveHelper } from './phoenix-update-live-pin.mjs'
 
@@ -171,15 +170,32 @@ function prepareKokoroFallback() {
   child.unref()
 }
 
+let desktopShortcutWorker
 function repairDesktopShortcut() {
-  if (process.platform !== 'win32') return
+  if (process.platform !== 'win32' || desktopShortcutWorker !== undefined) return
   try {
-    const result = ensurePhoenixDesktopShortcut(root, { sourceRoot: runtimeRoot })
-    if (result.status === 'ready' && result.shortcut !== undefined) {
-      console.error(`[PHOENIX] desktop shortcut ready: ${result.shortcut}`)
+    // Explorer/COM can hang. No shortcut work may hold the Host lifecycle.
+    const worker = join(supervisorSourceRoot, 'scripts', 'phoenix-windows-shortcut.mjs')
+    const child = spawn(process.execPath, [worker, '--repair-runtime', runtimeRoot], {
+      cwd: root, windowsHide: true, stdio: 'ignore',
+    })
+    desktopShortcutWorker = child
+    const timeout = setTimeout(() => { child.kill() }, 30_000)
+    timeout.unref()
+    const finish = () => {
+      clearTimeout(timeout)
+      if (desktopShortcutWorker === child) desktopShortcutWorker = undefined
     }
+    child.once('error', (error) => {
+      finish()
+      console.error(`[PHOENIX] warning: desktop shortcut repair could not start: ${error.message}`)
+    })
+    child.once('exit', (code) => {
+      finish()
+      if (code !== 0) console.error('[PHOENIX] warning: desktop shortcut repair did not complete.')
+    })
+    child.unref()
   } catch (error) {
-    // Desktop integration is convenience, never a boot/update dependency.
     console.error(`[PHOENIX] warning: desktop shortcut repair failed: ${error instanceof Error ? error.message : String(error)}`)
   }
 }

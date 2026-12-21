@@ -41,7 +41,7 @@ const ownerRecordPath = join(homedir(), '.dsh', 'phoenix-desktop-owner.json')
 
 function gitOutput(root, args) {
   const result = nodeSpawnSync('git', ['-C', root, ...args], {
-    windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2_000,
   })
   return result.status === 0 ? result.stdout?.trim() : undefined
 }
@@ -66,7 +66,7 @@ function desktopOwnershipDecision(root, sourceRoot) {
     if (existingHead !== undefined) {
       const newer = existingHead !== candidateHead
         && nodeSpawnSync('git', ['-C', sourceRoot, 'merge-base', '--is-ancestor', existingHead, candidateHead], {
-          windowsHide: true, stdio: 'ignore',
+          windowsHide: true, stdio: 'ignore', timeout: 2_000,
         }).status === 0
       if (!newer) return { allowed: false }
     }
@@ -132,6 +132,8 @@ export function ensurePhoenixDesktopShortcut(root, options = {}) {
     encoding: 'utf8',
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 12_000,
+    killSignal: 'SIGKILL',
   })
 
   if (result.error !== undefined) throw result.error
@@ -155,20 +157,23 @@ function primaryCheckoutForInstall(root) {
 }
 
 async function main() {
-  if (!process.argv.includes('--install')) return
+  const repair = process.argv[2] === '--repair-runtime'
+  if (!repair && !process.argv.includes('--install')) return
   if (process.platform !== 'win32') return
 
-  const root = resolve(fileURLToPath(new URL('..', import.meta.url)))
+  if (repair && process.argv.length !== 4) throw new Error('expected the local runtime root')
+  const root = repair ? process.cwd() : resolve(fileURLToPath(new URL('..', import.meta.url)))
   // Candidate updates are linked Git worktrees (.git is a file). Never allow a
   // disposable stage such as phoenix-stage-* to become the user's desktop target.
   if (!primaryCheckoutForInstall(root)) return
 
   try {
-    const result = ensurePhoenixDesktopShortcut(root)
+    const result = ensurePhoenixDesktopShortcut(root, repair ? { sourceRoot: process.argv[3] } : {})
     if (result.status === 'ready' && result.shortcut !== undefined) {
       console.error(`[PHOENIX] desktop shortcut ready: ${result.shortcut}`)
     }
   } catch (error) {
+    if (repair) process.exitCode = 1
     // A desktop integration failure must never make dependency installation fail.
     console.error(`[PHOENIX] warning: desktop shortcut could not be prepared: ${error instanceof Error ? error.message : String(error)}`)
   }
