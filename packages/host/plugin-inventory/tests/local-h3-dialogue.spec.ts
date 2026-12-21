@@ -31,7 +31,7 @@ it('uses the second model for an unresolved discrepancy and holds extra words', 
     speech.calls.length = 0
     speech.primary = 'Bienvenidos al Show de King.'
     expect(await check()).toBe('review')
-    expect(speech.calls).toEqual([75_000, 20_000])
+    expect(speech.calls).toEqual([75_000, 45_000])
     speech.fallback = 'Bienvenidos al show de Ken.'
     expect(await check()).toBe(true)
     speech.fallback = undefined

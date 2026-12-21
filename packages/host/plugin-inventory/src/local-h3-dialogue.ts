@@ -99,7 +99,7 @@ async function transcribe(video: Buffer, language: string, mode: string, model: 
   return new Promise<Transcript | null>((resolve, reject) => {
     const child = execFile('uv', ['run', '--offline', '--no-project', '--with', 'faster-whisper', 'python',
       '-I', '-X', 'utf8', '-c', script, language, mode, model], {
-      signal, windowsHide: true, timeout: model === 'large-v3' ? 20_000 : 75_000, maxBuffer: 65_536, encoding: 'utf8',
+      signal, windowsHide: true, timeout: model === 'large-v3' ? 45_000 : 75_000, maxBuffer: 65_536, encoding: 'utf8',
     }, (error, stdout) => {
       if (signal.aborted) reject(signal.reason)
       else if (error) reject(Error('No se pudo verificar la voz con el transcriptor local de PHOENIX.'))
