@@ -1,4 +1,4 @@
-import { localToolFormatRepair, visibleLanguage, visibleLanguageInstruction } from './visible-language.ts'
+import { checkSpanishOpening, localToolFormatRepair, visibleLanguage, visibleLanguageInstruction } from './visible-language.ts'
 /**
  * Default Agent driver over queued turns and step-boundary input. Every request
  * is derived from the session log.
@@ -902,11 +902,18 @@ export class ReactLoopAgent implements Agent {
       }))
     }
 
+    let repairLanguage = false
     let repairToolFormat = false
-    while (true) {
+    requestLoop: while (true) {
       const requestStartedAt = Date.now()
       const derived = this.session.deriveMessages()
       const boundaryMessages = projectRequestHistory(derived, this.session.events.findLast(event => event.type === 'step/start')?.data.historyProjection)
+      const language = visibleLanguage(
+        this.localePreference(),
+        assembly.sections.find(section => section.name === 'team:language-lock')?.text,
+        derived.findLast(message => message.role === 'user' && message.source.kind === 'user')
+          ?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ') ?? '',
+      )
       const auditId = randomUUID()
       const { request, preparedCall } = await this.buildRequest(
         turn, step, assembly.tools, system, boundaryMessages, signal, auditId, assembly, repairToolFormat,
@@ -924,7 +931,20 @@ export class ReactLoopAgent implements Agent {
       try {
         const stream = preparedCall?.stream(request) ?? this.loopCtx.llm.stream(request)
         signal.throwIfAborted()
-        for await (const chunk of stream) {
+        const check = localLatency && step > 1 && language === 'es' && !repairLanguage
+        for await (const chunk of check ? checkSpanishOpening(stream) : stream) {
+          if (chunk === null) {
+            signal.throwIfAborted()
+            const correction = createUserMessage({
+              content: [{ type: 'text', text: 'Continúa el mismo paso en español. Conserva los identificadores y las citas literales. '
+                + 'No repitas operaciones ya ejecutadas.' }],
+              source: { kind: 'plugin', plugin: 'agent-loop' },
+            })
+            this.session.append('user/message', correction, this.runtimeContext.surfaceIntent(correction))
+            repairLanguage = true
+            failureCode = 'LANGUAGE_DRIFT'
+            continue requestLoop
+          }
           signal.throwIfAborted()
           if (localLatency && firstChunkMs === undefined) firstChunkMs = Date.now() - streamStartedAt
           if (localLatency && firstTextMs === undefined && chunk.type === 'text-delta' && chunk.text.length > 0) {
@@ -1062,15 +1082,16 @@ export class ReactLoopAgent implements Agent {
           this.loopCtx, turn, step, toolCalls, signal,
           context => this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [context]),
           localOfferedTools(request),
-          localLatency ? visibleLanguage(
-            this.localePreference(),
-            assembly.sections.find(section => section.name === 'team:language-lock')?.text,
-            derived.findLast(message => message.role === 'user' && message.source.kind === 'user')
-              ?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ') ?? '',
-          ) : undefined,
+          localLatency ? language : undefined,
         ))
       } finally {
         this.toolBoundaryActive = false
+      }
+      if (!concluded && localLatency && language === 'es' && !this.inbox.nextStep.some(item => item.source.kind === 'user')) {
+        this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [createUserMessage({
+          content: [{ type: 'text', text: 'Continúa en español, también en los avances. Conserva literales, código e identificadores.' }],
+          source: { kind: 'plugin', plugin: 'agent-loop' },
+        })])
       }
       // Tool-only model steps should not cost another model turn just to narrate
       // the next call. Keep a periodic progress reminder for long silent work.

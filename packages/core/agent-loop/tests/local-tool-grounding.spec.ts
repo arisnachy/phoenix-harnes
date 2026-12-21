@@ -146,3 +146,49 @@ it('reports undispatched calls in the language of the actual local video request
     await ctx.fiber.dispose()
   }
 })
+
+it.each([
+  'The form has already been mapped (name, phone, email).',
+  'Schema confirmed. Fill in the simulated order.',
+  'The 8 fields were filled in and verified, but the submission failed.',
+])('repairs streamed English after a tool without replaying it: %s', async (english) => {
+  const adapter = new MockAdapter([
+    toolCallResponse('inspect', 'tool_search', { query: 'inspect_page' }),
+    toolCallResponse('inspect2', 'inspect_page', {}),
+    textResponse(english),
+    textResponse('He revisado el formulario. El botón indica TARGET_NOT_FOUND.'),
+  ])
+  const ctx = await harness(adapter, new MockAdapter([]))
+  let calls = 0
+  ctx.tools.register(defineContentToolFixture({
+    name: 'inspect_page', description: 'Inspect a form.', parameters: {},
+    async execute() {
+      calls++
+      return [{ type: 'text', text: 'Form: name, phone, email. Submit button.' }]
+    },
+  }))
+  const agent = ctx.agentLoop.create(SessionId('lang-tool'), { provider: 'phoenix-local', model: 'phoenix-local' })
+  send(agent, 'Revisa el formulario de prueba.')
+  await waitForIdle(ctx, agent)
+  expect(calls).toBe(1)
+  expect(adapter.requests).toHaveLength(4)
+  expect(JSON.stringify(adapter.requests[2]?.messages)).toContain('Continúa en español')
+  const visible = JSON.stringify(agent.session.events.filter(e => e.type === 'assistant/chunk' || e.type === 'assistant/message'))
+  expect(visible).not.toContain(english)
+  expect(visible).toContain('He revisado el formulario')
+  expect(visible).toContain('TARGET_NOT_FOUND')
+})
+
+it.each([
+  ['Revisa el formulario.', '«The form has already been mapped» es el texto original.'],
+  ['Revisa el formulario.', 'El botón Submit indica TARGET_NOT_FOUND.'],
+  ['Responde en inglés. Revisa el formulario.', 'The form has already been mapped.'],
+])('keeps literal text and explicit language changes: %s / %s', async (human, output) => {
+  const adapter = new MockAdapter([toolCallResponse('lookup', 'tool_search', { query: 'form' }), textResponse(output)])
+  const ctx = await harness(adapter, new MockAdapter([]))
+  const agent = ctx.agentLoop.create(SessionId('lang-literal'), { provider: 'phoenix-local', model: 'phoenix-local' })
+  send(agent, human)
+  await waitForIdle(ctx, agent)
+  expect(adapter.requests).toHaveLength(2)
+  expect(JSON.stringify(agent.session.events.filter(e => e.type === 'assistant/message'))).toContain(output)
+})
