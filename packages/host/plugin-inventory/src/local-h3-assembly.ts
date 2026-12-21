@@ -15,7 +15,7 @@ with av.open(clips[0]["path"]) as first:
     assert (WIDTH, HEIGHT) in ((864, 480), (1344, 768))
 wanted = sum(x["keepFrames"] for x in clips)
 anchor = None
-if len(sys.argv) == 4:
+if len(sys.argv) >= 4:
     with Image.open(sys.argv[3]) as im:
         anchor = np.asarray(im.convert('RGB').resize((96, 54)), dtype=np.float32)
 
@@ -55,11 +55,98 @@ def anchor_prefix(path, prior):
                 if left == 0:
                     return i
     return 0
+# Shot-local CPU finishing: fail closed on intentional edits or unmatched geometry.
+def surface(frame):
+    return frame.reformat(width=96, height=54, format="yuv420p").to_ndarray().reshape(-1).copy()
+
+def planes(data):
+    return (data[:5184].reshape(54, 96), data[5184:6480].reshape(27, 48),
+            data[6480:].reshape(27, 48))
+
+def matching_tables(previous, current, limited):
+    p, c = planes(previous), planes(current)
+    a, b = p[0].astype(np.float32), c[0].astype(np.float32)
+    good = []
+    for y in range(0, 54, 6):
+        for x in range(0, 96, 8):
+            u, v = a[y:y+6, x:x+8], b[y:y+6, x:x+8]
+            u0, v0 = u - u.mean(), v - v.mean()
+            # Insist on similar texture, not just similar overall brightness.
+            if u0.std() >= 2 and v0.std() >= 2 and np.mean(np.abs(u0-v0)) < 3.5:
+                good.append((y, x))
+    displacement = np.abs(a-b)
+    if len(good) < 20 or np.median(displacement) > 12 or np.mean(displacement) > 15:
+        return None
+    tables = []
+    for i, (old, new) in enumerate(zip(p, c)):
+        height, width = (6, 8) if i == 0 else (3, 4)
+        offsets = np.array([np.median(old[y*height//6:y*height//6+height, x*width//8:x*width//8+width].astype(np.int16)
+                                     - new[y*height//6:y*height//6+height, x*width//8:x*width//8+width])
+                            for y, x in good])
+        offset = float(np.median(offsets))
+        limit = 9 if i == 0 else 4
+        if abs(offset) < 1 or abs(offset) > limit or np.mean(np.abs(offsets-offset) <= limit / 2) < .7:
+            tables.append(None)
+            continue
+        lo, hi = (16, 235 if i == 0 else 240) if limited else (0, 255)
+        tables.append(np.rint(np.interp(np.arange(256), [0, lo+.01, lo+16, hi-24, hi-.01, 255],
+                                        [0, lo+.01, lo+16+offset, hi-24+offset, hi-.01, 255])).astype(np.uint8))
+    return tables
+
+def apply_tables(frame, tables):
+    for plane, lookup in zip(frame.planes, tables):
+        if lookup is not None:
+            old = np.frombuffer(plane, dtype=np.uint8).reshape(plane.height, plane.line_size)
+            data = old.copy()
+            data[:, :plane.width] = lookup[old[:, :plane.width]]
+            plane.update(data)
+    return frame
+
+def read_handle(path, start, count):
+    start = max(0, start)
+    with av.open(path) as source:
+        sampler = av.AudioResampler(format="fltp", layout="stereo", rate=SR)
+        position, parts = 0, []
+        for audio_frame in source.decode(audio=0):
+            audio_frame.pts = None
+            for block in sampler.resample(audio_frame):
+                end = position + block.samples
+                if end > start and position < start + count:
+                    parts.append(block.to_ndarray()[:, max(0, start-position):min(block.samples, start+count-position)])
+                position = end
+            if position >= start + count:
+                break
+    return np.concatenate(parts, axis=1) if parts else np.empty((2, 0), dtype=np.float32)
+
+def ambient_adjustment(previous, incoming):
+    if previous.shape[1] < SR//2 or incoming.shape[1] < SR//2:
+        return 1.
+    def level(y):
+        power = np.mean(y[:, :y.shape[1]//2400*2400].reshape(2, -1, 2400)**2, axis=(0, 2))
+        return float(np.median(power))
+    a, b = level(previous), level(incoming)
+    if not (1.e-8 < a < .0025 and 1.e-8 < b < .0025) or not np.isfinite(a+b):
+        return 1.
+    db = 10*np.log10(a/b)
+    return float(10**(np.clip(db, -8, 4)/20)) if 1.5 < abs(db) < 15 else 1.
+
+flags = [int(flag) for flag in sys.argv[4]] if len(sys.argv) == 5 else [0]*len(clips)
+assert len(flags) == len(clips) and all(0 <= flag <= 3 for flag in flags)
+color_fields = ("colorspace", "color_range", "color_primaries", "color_trc")
+def color_signature(path):
+    with av.open(path) as source:
+        context = source.streams.video[0].codec_context
+        return tuple(getattr(context, key) for key in color_fields)
+initial_colors = color_signature(clips[0]["path"])
+shared_colors = all(color_signature(clip["path"]) == initial_colors for clip in clips[1:])
 assert 120 <= wanted <= 86400
 with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
     video = output.add_stream("libx264", rate=FPS)
     video.width, video.height, video.pix_fmt = WIDTH, HEIGHT, "yuv420p"
     video.options = {"preset":"veryfast", "crf":"7", "maxrate":"8000k", "bufsize":"16000k"}
+    if shared_colors:
+        for name, value in zip(color_fields, initial_colors):
+            setattr(video.codec_context, name, value)
     audio = output.add_stream("aac", rate=SR)
     audio.layout, audio.bit_rate = "stereo", 128000
     video_pts = 0
@@ -73,10 +160,12 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
             output.mux(packet)
     prior = None
     trims = []
-    for clip in clips:
+    previous_surface, previous_audio = None, None
+    finish_log = []
+    for i, clip in enumerate(clips):
         keep = clip["keepFrames"]
         assert isinstance(keep, int) and 0 < keep <= 362
-        skip = anchor_prefix(clip['path'], prior)
+        skip = anchor_prefix(clip['path'], prior) if not i or flags[i] & 1 or len(sys.argv) < 5 else 0
         trims.append(skip)
         # Use extra already-generated frames when possible; never freeze a shot to pad a cut.
         with av.open(clip['path']) as source:
@@ -84,6 +173,27 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
         short = max(0, keep + skip - available) if available and skip else skip
         keep -= short
         wanted -= short
+        tables = None
+        crossfade = None
+        gain = 1.
+        if (flags[i] & 1) and previous_surface is not None and shared_colors:
+            with av.open(clip["path"]) as probe:
+                for j, candidate in enumerate(probe.decode(video=0)):
+                    if j == skip:
+                        tables = matching_tables(previous_surface, surface(candidate), initial_colors[1] == 1)
+                        break
+        # The visual gate also protects deliberate cuts from level matching.
+        if tables is not None and flags[i] & 2 and previous_audio is not None:
+            path, end, previous_flags, previous_gain = previous_audio
+            tail = read_handle(path, end - SR, SR) * previous_gain
+            head = read_handle(clip["path"], skip * SR // FPS, SR)
+            gain = ambient_adjustment(tail, head)
+            width = SR * 32 // 100
+            # Don't replay audio from any shot that contained dialogue.
+            if previous_flags & 2 and gain != 1. and tail.shape[1] >= width and head.shape[1] >= width:
+                crossfade = tail[:, -width:]
+        finish_log.append((int(sum(x is not None for x in tables)) if tables else 0, round(20*np.log10(gain), 2),
+                           int(crossfade is not None)))
         audio_start = audio_pts
         audio_end = audio_pts + keep * SR // FPS
         audio_skip = skip * SR // FPS
@@ -98,6 +208,13 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
                 count = min(audio_end - audio_pts, block.samples - offset)
                 if count > 0:
                     values = block.to_ndarray()[:, offset:offset + count].copy()
+                    values *= gain
+                    if crossfade is not None:
+                        k = audio_pts - audio_start
+                        n = min(count, crossfade.shape[1] - k)
+                        if n > 0:
+                            phase = (np.arange(k, k+n, dtype=np.float32) / (crossfade.shape[1]-1)) * (np.pi / 2)
+                            values[:, :n] = crossfade[:, k:k+n] * np.cos(phase) + values[:, :n] * np.sin(phase)
                     # Short edge ramp prevents a click without moving dialogue against the picture.
                     if anchor is not None:
                         pts = np.arange(audio_pts, audio_pts + count)
@@ -118,6 +235,10 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
                             prior = small(frame)
                         assert frame.width == WIDTH and frame.height == HEIGHT
                         frame = frame.reformat(format="yuv420p")
+                        if tables is not None:
+                            frame = apply_tables(frame, tables)
+                        if remaining == 1 and i + 1 < len(clips) and flags[i+1] & 1:
+                            previous_surface = surface(frame)
                         frame.pts, frame.time_base = video_pts, Fraction(1, FPS)
                         video_pts += 1
                         remaining -= 1
@@ -135,11 +256,14 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
             raise ValueError("Empty native MiniMax audio: " + clip["path"])
         while audio_pts < audio_end:
             write_audio(np.zeros((2, min(1024, audio_end - audio_pts)), dtype=np.float32))
+        previous_audio = (clip["path"], (skip + keep) * SR // FPS, flags[i], gain)
     for stream in (video, audio):
         for packet in stream.encode():
             output.mux(packet)
 if anchor is not None:
     print('anchor trims: ' + ','.join(map(str, trims)))
+if len(sys.argv) == 5:
+    print('finish (planes, dB, crossfade): ' + json.dumps(finish_log))
 with av.open(sys.argv[2]) as verified:
     assert sum(1 for _ in verified.decode(video=0)) == wanted
 with av.open(sys.argv[2]) as verified:

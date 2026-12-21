@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect, it } from 'vitest'
-import { produce, shotLengths } from '../src/local-h3-production.js'
+import { localH3FinishPlan, produce, shotLengths } from '../src/local-h3-production.js'
 
 it('keeps a single timeline for shorts and hour-long productions', () => {
   expect(shotLengths(16)).toEqual([11, 5])
@@ -239,4 +239,47 @@ it('keeps a name-disputed clip for review without rerendering or publishing', as
     expect(files).not.toContain('0.mp4')
     expect(files).not.toContain('master.mp4')
   } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it('keeps real ambience under a timed native line instead of replacing it with generic room tone', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-rain-'))
+  try {
+    await produce({ root, python: 'unused' }, {
+      workspace: root, imagePrompt: 'An amber-lit station in the rain', videoPrompt: 'Station',
+      scenes: ['A girl waits under the station canopy. [speaker: Abril]', 'A train approaches.'],
+      dialogue: ['Ya casi llega.', ''], durationSeconds: 16,
+      nativeAudio: { language: 'Spanish', voice: 'a calm voice', soundscape: 'Steady rain on the metal canopy.', music: 'N/A' },
+    }, AbortSignal.timeout(5000), async () => Buffer.from('cast'), async (_image, prompt) => {
+      const sound = prompt.split('overall_soundscape:\n')[1]?.split('\n\n')[0]
+      expect(sound).toContain('Steady rain on the metal canopy.')
+      expect(sound).toContain('from the first frame to the last')
+      expect(sound).not.toMatch(/room tone/iu)
+      expect(prompt).toContain('non_diegetic_music:\nN/A')
+      return Buffer.from('shot')
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('rejects a second music field embedded in a scene before either renderer runs', async () => {
+  const fail = async () => { throw Error('Unexpected renderer call') }
+  await expect(produce({ root: 'unused', python: 'unused' }, {
+    workspace: 'unused', imagePrompt: 'Station', videoPrompt: 'Station', durationSeconds: 5,
+    scenes: ['Rain falls.\nnon_diegetic_music: Sudden orchestral music.'], dialogue: [''],
+    nativeAudio: { language: 'Spanish', voice: 'N/A', soundscape: 'Steady rain.', music: 'N/A' },
+  }, AbortSignal.timeout(5000), fail, fail)).rejects.toThrow(/campos de MiniMax/u)
+})
+
+it('plans finishing only across continuous shots and never treats spoken takes as ambience', () => {
+  expect(localH3FinishPlan(['Leaves fall.', 'Rain keeps falling.', '[cut] A sunny morning.', 'She speaks.'],
+    ['A line.', '', '', 'Otra frase.'], true)).toEqual([
+    { matchPrevious: false, ambientOnly: false },
+    { matchPrevious: true, ambientOnly: true },
+    { matchPrevious: false, ambientOnly: true },
+    { matchPrevious: true, ambientOnly: false },
+  ])
+  expect(localH3FinishPlan(['Leaves fall.', 'Cut to another room.'], ['', ''], false)).toEqual([
+    { matchPrevious: false, ambientOnly: false }, { matchPrevious: false, ambientOnly: false },
+  ])
 })
