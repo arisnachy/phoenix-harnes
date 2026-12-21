@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "ceb9b6874f8049041e3141cadebca154c319b481",
-  "publishedAt": "2026-12-21T15:18:17Z",
+  "sourceCommit": "e1d8edb2d5d69cb2ee36dd63983000a9ecc97afa",
+  "publishedAt": "2026-12-21T19:30:27Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,22 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "e1d8edb2d5d69cb2ee36dd63983000a9ecc97afa",
+      "publishedAt": "2026-12-21T19:30:27Z",
+      "summary": "Merge pull request #2753 from arisnachy/fix/staged-behavior-checks",
+      "prNumber": 2753,
+      "changes": [
+        "fix(assistant): ground decisions, remember failure signals and keep Spanish across local responses",
+        "feat(learning): corroborate tool signals across project tasks without exposing task contents",
+        "fix(proactivity): reconcile scheduled chat receipts and support desktop takeover",
+        "fix(desktop): bind takeover to scoped chat cancellation",
+        "fix(memory): recall decisions and failures on implicit follow-ups",
+        "fix(quality): prevent phantom retries after conversational answers",
+        "fix(updater): verify candidate behavior and retry failed client staging once"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "ceb9b6874f8049041e3141cadebca154c319b481",
       "publishedAt": "2026-12-21T15:18:17Z",
