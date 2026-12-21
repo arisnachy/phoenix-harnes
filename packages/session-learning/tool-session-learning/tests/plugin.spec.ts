@@ -158,6 +158,16 @@ describe('tool-session-learning plugin', () => {
     const found = ctx.learningMemory.searchCognitive('production repair', 5)
     expect(found.some(hit => hit.record.summary.includes('production repair'))).toBe(true)
 
+    for (const text of ['¿Qué falló en production repair?', '¿En qué quedamos con production repair?', 'Lo de ayer del production repair']) {
+      session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text }], source: { kind: 'user' },
+      }), { surfaceOp: 'append' })
+      const resumed = renderContextSnapshot(await ctx.systemPrompt.assemble({
+        agent: { id: String(session.id), session },
+      } as never))
+      expect(resumed).toContain('The saved production repair')
+      expect(resumed).toContain('Historical evidence only')
+    }
     // The same session can retrieve the stored lesson when explicitly asked.
     session.append('user/message', createUserMessage({
       content: [{ type: 'text', text: '¿Cuál fue la solución anterior del production repair?' }],
