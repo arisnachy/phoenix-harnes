@@ -1007,7 +1007,15 @@ it.skipIf(process.platform !== 'win32')('resumes a MiniMax episode through the r
   const root = await mkdtemp(join(tmpdir(), 'h3-tool-episode-'))
   try {
     const registered = new Map<string, CapturedImageTool>()
-    const mp4 = Buffer.from([0, 0, 0, 12, 102, 116, 121, 112, 105, 115, 111, 109])
+    const box = (name: string, body: Buffer) => {
+      const header = Buffer.alloc(8)
+      header.writeUInt32BE(body.length + 8)
+      header.write(name, 4)
+      return Buffer.concat([header, body])
+    }
+    const handler = box('hdlr', Buffer.concat([Buffer.alloc(8), Buffer.from('vide')]))
+    const mp4 = Buffer.concat([box('ftyp', Buffer.from('isom')), box('mdat', Buffer.alloc(4)),
+      box('moov', box('trak', box('mdia', handler)))])
     const generate = vi.fn()
       .mockResolvedValueOnce({ completed: 1, total: 2 })
       .mockRejectedValueOnce(new Error('interrupción de prueba'))

@@ -1193,6 +1193,8 @@ it.each([
   ['Renderiza el intro', 'local_video_generation', true],
   ['No renderices el intro', 'local_video_generation', false],
   ['¿En qué va el intro?', 'local_video_generation', false],
+  ['Repite la prueba como VIDEO SUELTO, no como serie.', 'local_video_generation', true],
+  ['No repitas el video', 'local_video_generation', false],
   ['sigue+', 'local_video_generation', false],
   ['Continúa el capítulo número 12 de la serie aventura', 'local_video_generation', true],
   ['No reanudes la serie aventura, episodio 2', 'local_video_generation', false],

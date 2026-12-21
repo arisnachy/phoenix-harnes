@@ -83,7 +83,7 @@ function canonicalToolArguments(raw: string): string {
   }
 }
 
-function callFingerprint(block: ToolCallBlock): string {
+function callFingerprint(block: Pick<ToolCallBlock, 'name' | 'arguments'>): string {
   return createHash('sha256').update(block.name).update('\0').update(canonicalToolArguments(block.arguments)).digest('hex')
 }
 
@@ -107,7 +107,27 @@ function recordToolOutcome(session: Session, turn: number, block: ToolCallBlock,
     const oldest = state.counts.keys().next()
     if (!oldest.done) state.counts.delete(oldest.value)
   }
-  state.counts.set(key, Math.min(MAX_IDENTICAL_FAILURES, count + 1))
+  const unknown = code === 'TOOL_OUTCOME_UNKNOWN'
+    && ['local_video_generation', 'gmail_send', 'google_workspace_request'].includes(block.name)
+  state.counts.set(key, unknown ? Infinity : Math.min(MAX_IDENTICAL_FAILURES, count + 1))
+}
+
+// An interrupted Host writes TOOL_OUTCOME_UNKNOWN directly into the durable session.
+function interruptedEffect(session: Session, turn: number, block: ToolCallBlock): boolean {
+  if (turn < 2 || !['gmail_send', 'local_video_generation', 'google_workspace_request'].includes(block.name)) return false
+  const pending = new Set<string>()
+  const events = session.events
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index]
+    if (event?.type !== 'tool/result' && event?.type !== 'tool/call') continue
+    if (event.data.turn < turn - 1) break
+    if (event.data.turn !== turn - 1) continue
+    if (event.type === 'tool/result') {
+      if (event.data.error?.code === 'TOOL_OUTCOME_UNKNOWN') pending.add(event.data.message.source.callId)
+    } else if (pending.delete(event.data.callId) && event.data.name === block.name
+      && callFingerprint(event.data) === callFingerprint(block)) return true
+  }
+  return false
 }
 
 function repeatedFailure(session: Session, turn: number, block: ToolCallBlock): boolean {
@@ -264,7 +284,7 @@ async function runGroup(
         && result.error.info?.code !== TOOL_ABORTED_BEFORE_DISPATCH) {
         acceptContext(createUserMessage({
           content: [{ type: 'text', text: result.error.info?.code === REPEATED_TOOL_FAILURE
-            ? repeated : TOOL_FAILURE_RECOVERY_PROMPT(call.block.name, language) }],
+            ? result.error.message : TOOL_FAILURE_RECOVERY_PROMPT(call.block.name, language) }],
           source: { kind: 'plugin', plugin: 'agent-loop' },
         }))
       }
@@ -279,11 +299,16 @@ async function runGroup(
     const call = group[index]!
     callSeqs[index] = appendToolCall(session, turn, step, call.block)
     started++
-    if (repeatedFailure(session, turn, call.block)) {
+    const interrupted = call.offered && interruptedEffect(session, turn, call.block)
+    if (interrupted || repeatedFailure(session, turn, call.block)) {
+      const unknown = interrupted || failureStreaks.get(session)?.counts.get(callFingerprint(call.block)) === Infinity
+      const guidance = !unknown ? repeated : language === 'es'
+        ? 'Resultado anterior incierto. No se repitió la operación. Verifica el estado o recibo con una consulta de lectura.'
+        : 'Previous outcome unknown. Not repeated. Check status or a receipt with a read-only operation.'
       const result: ToolExecutionResult = {
-        content: [{ type: 'text', text: repeated }],
+        content: [{ type: 'text', text: guidance }],
         isError: true,
-        error: { message: repeated, info: { name: 'RepeatedToolFailure', code: REPEATED_TOOL_FAILURE } },
+        error: { message: guidance, info: { name: 'RepeatedToolFailure', code: REPEATED_TOOL_FAILURE } },
       }
       // Already recorded the call; commit a truthful synthetic result in model order.
       slots[index] = { result, synthetic: true }

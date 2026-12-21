@@ -12,7 +12,7 @@ import { hybridName, baseName, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './medi
  * @module dsh-llm-pi-ai/image-generation
  */
 
-import { parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, type NativeVideoAudio } from './video-generation.ts'
+import { inspectVideoTracks, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, type NativeVideoAudio } from './video-generation.ts'
 import { advanceStoredEpisode, currentEpisode, readStoredEpisodeStatus, type EpisodeStatus } from './video-episode-ledger.ts'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
@@ -1790,7 +1790,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Reanuda con resume=true, seriesId y episode. Solo si el estado indica requiresNativeAudio, añade nativeAudio.',
       'Si blockedShot indica un guion inválido y hay cero tomas verificadas, reanuda el mismo episodio con repairShots: scenes corregidas y dialogue literal por toma. Conserva reparto y voz. No crees otro episodio para esquivar un error.',
       'Si el verificador agota sus dos intentos, no repitas el mismo plan automáticamente. Informa qué toma falló y conserva las tomas verificadas.',
-      'Para videos sin serie, repite exactamente los argumentos hasta obtener el montaje MP4.',
+      'Para videos sin serie continúa con los mismos argumentos solo si el contador de tomas avanza. Si falla o se estanca, consulta local_video_status antes de reintentar.',
       'Para un capítulo nuevo, consulta local_video_status del episodio anterior y conserva lo que pasó y el reparto; no vuelvas a generar el episodio anterior.',
       'Informa del avance en el idioma del usuario. Planifica acciones distintas y un desenlace solo en la última toma.',
       'Usa nativeAudio al planificar audio nativo. En los parámetros internos de MiniMax, redacta acción, ambiente y voz en inglés; conserva el diálogo literal y el texto visible en su idioma original.',
@@ -1840,11 +1840,11 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       },
     },
     output: {
-      schema: { type: 'object', required: ['model'], properties: { progress: { type: 'string' }, path: { type: 'string' }, model: { type: 'string' }, attachment: { type: 'object' }, finishWarning: { type: 'string' } } },
+      schema: { type: 'object', required: ['model'], properties: { receipt: { type: 'string' }, progress: { type: 'string' }, path: { type: 'string' }, model: { type: 'string' }, attachment: { type: 'object' }, finishWarning: { type: 'string' } } },
       render(_args, value) {
-        const video = value as { path: string; progress?: string; attachment?: FileAttachmentRef; finishWarning?: string }
+        const video = value as { path: string; progress?: string; receipt?: string; attachment?: FileAttachmentRef; finishWarning?: string }
         if (video.progress) return [{ type: 'text', text: video.progress }]
-        const warning = video.finishWarning ? ' ' + video.finishWarning : ''
+        const warning = ' ' + (video.receipt ?? '') + (video.finishWarning ? ' ' + video.finishWarning : '')
         if (!video.attachment) return [{ type: 'text', text: 'Montaje local guardado en ' + video.path + warning }]
         return [{ type: 'text', text: 'Video local generado: ' + video.path + warning }, { type: 'file', attachment: video.attachment }]
       },
@@ -1862,10 +1862,14 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       const model = (hybrid ? hybridName : baseName) + ' + ' + LOCAL_QWEN_IMAGE_MODEL
       const deliver = async (path: string) => {
         exec.signal.throwIfAborted()
-        if ((await stat(path)).size > 24_000_000) return { path, model }
+        const tracks = await inspectVideoTracks(path)
+        const receipt = 'MP4 de ' + tracks.bytes + ' bytes. Pista de video presente. '
+          + (tracks.audio ? 'Pista de audio presente.' : 'Sin pista de audio.')
+          + ' Sin comprobar reproducción, diálogo ni sincronía.'
+        if (tracks.bytes > 24_000_000) return { path, model, receipt }
         const data = await readFile(path)
         const attachment = await services.attachments.saveFile({ data, mediaType: 'video/mp4', name: basename(path) })
-        return { path, attachment, model }
+        return { path, attachment, model, receipt }
       }
       const fromEpisode = async (value: EpisodeStatus) => {
         if (value.path !== undefined) return await deliver(value.path)
