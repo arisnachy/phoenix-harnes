@@ -25,6 +25,55 @@ def small(frame):
 def delta(a, b):
     return float(np.abs(a - b).mean())
 
+def choose_join_offset(tail, incoming, maximum):
+    # A verified ambient-only continuation may discard a replayed action prefix.
+    # Compare both appearance and signed motion; no overlap proof, no automatic trim.
+    if maximum < 1 or len(tail) < 4 or len(incoming) < 5:
+        return 0
+    target = tail[-1]
+    prefix = incoming[0]
+    if delta(target, prefix) > 26:
+        return 0
+    velocity = (target - tail[0]) / (len(tail) - 1)
+    difference = np.abs(target - prefix).mean(axis=2)
+    moving = (difference >= 5) | (np.abs(velocity).mean(axis=2) >= 1.5)
+    fraction = float(moving.mean())
+    if fraction < .004 or fraction > .65:
+        return 0
+    def score(frame, after):
+        visual = delta(target[moving], frame[moving])
+        change = (after - frame) / 2
+        effort = delta(velocity[moving], change[moving])
+        return visual + .25 * effort
+    baseline = score(prefix, incoming[2])
+    if baseline < 2.5:
+        return 0
+    options = []
+    for i in range(1, min(maximum, len(incoming)-3) + 1):
+        frame = incoming[i]
+        distance = delta(target, frame)
+        if distance <= 10:
+            options.append((score(frame, incoming[i+2]), i))
+    if not options:
+        return 0
+    best, i = min(options)
+    return i if best <= baseline * .73 and baseline - best >= 2.5 else 0
+
+def motion_reference(frame):
+    return np.asarray(frame.to_image().resize((128, 72)), dtype=np.float32)
+
+def match_opening(path, tail, start, maximum):
+    if not tail or maximum < 1:
+        return start
+    frames = []
+    with av.open(path) as source:
+        for i, frame in enumerate(source.decode(video=0)):
+            if i >= start:
+                frames.append(motion_reference(frame))
+            if i >= start + maximum + 2:
+                break
+    return start + choose_join_offset(tail, frames, maximum)
+
 def anchor_prefix(path, prior):
     # A deliberately held opening, or a proper continuation, is not a cast flash.
     if anchor is None or prior is None or delta(anchor, prior) < 12:
@@ -222,15 +271,20 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
     trims = []
     kept = []
     previous_surface, previous_edge, previous_audio = None, None, None
+    previous_motion = []
     finish_log = []
     for i, clip in enumerate(clips):
         keep = clip["keepFrames"]
         assert isinstance(keep, int) and 0 < keep <= 362
         skip = anchor_prefix(clip['path'], prior) if not i or flags[i] & 1 or len(sys.argv) < 5 else 0
-        trims.append(skip)
+        previous_match = previous_motion
+        previous_motion = []
         # Use extra already-generated frames when possible; never freeze a shot to pad a cut.
         with av.open(clip['path']) as source:
             available = source.streams.video[0].frames
+        if i and (flags[i] & 3) == 3 and clip.get("autoMatch") is True and available:
+            skip = match_opening(clip["path"], previous_match, skip, max(0, min(24, available - keep - skip)))
+        trims.append(skip)
         short = max(0, keep + skip - available) if available and skip else skip
         keep -= short
         wanted -= short
@@ -301,6 +355,8 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
                         if remaining == 1 and anchor is not None:
                             prior = small(frame)
                         assert frame.width == WIDTH and frame.height == HEIGHT
+                        if remaining <= 5 and i + 1 < len(clips) and clips[i+1].get("autoMatch") is True:
+                            previous_motion.append(motion_reference(frame))
                         frame = frame.reformat(format="yuv420p")
                         if tables is not None:
                             frame = apply_tables(frame, transient.get(keep - remaining, tables))

@@ -1,4 +1,5 @@
 import { produce, type Plan } from './local-h3-production.js'
+import { resolveLocalH3FinishProfile, provisionLocalH3FinishProfile } from './local-h3-finish-runtime.js'
 import { verifyLocalH3Dialogue } from './local-h3-dialogue.js'
 import { localMediaJobState, localVideoMediaReady, setupMissingMediaForVideo, startLocalMediaJob } from './local-media-job.js'
 import { configuredRef2vaRoot, loadRef2vaWorker, readRef2vaGuide } from './local-h3-ref2va.js'
@@ -1321,9 +1322,21 @@ export class PluginInventoryGateway extends TypertRemoteService {
     if (!('scenes' in brief)) {
       return local.withImageGpuTurn(async () => ref.renderRef2va(media, await draw(), brief.videoPrompt, signal), signal)
     }
+    let finishProfile = await resolveLocalH3FinishProfile(media.root)
+    if (!finishProfile && process.platform === 'win32' && process.arch === 'x64' && process.env.PHOENIX_H3_RESOLUTION !== '768p') {
+      try {
+        const [{ execFile }, { promisify }, { join }] = await Promise.all([
+          import('node:child_process'), import('node:util'), import('node:path'),
+        ])
+        await promisify(execFile)(media.python, ['-I', '-c', provisionLocalH3FinishProfile,
+          join(media.root, 'phoenix-h3-finish-v1')], { signal, windowsHide: true, timeout: 120_000, cwd: media.root })
+        finishProfile = await resolveLocalH3FinishProfile(media.root)
+      } catch { signal.throwIfAborted() }
+    }
     return local.withImageGpuTurn(() => produce(media, brief, signal, draw,
       (image, prompt, seconds, previous, namedRefs, seed) =>
-        ref.renderRef2vaTakes(media, image, prompt, signal, seconds, previous, undefined, namedRefs, seed), verifyLocalH3Dialogue), signal)
+        ref.renderRef2vaTakes(media, image, prompt, signal, seconds, previous, undefined, namedRefs, seed),
+      verifyLocalH3Dialogue, finishProfile), signal)
   }
 
   @Remote('stopLocalModel')

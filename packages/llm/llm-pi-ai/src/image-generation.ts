@@ -1776,7 +1776,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       durationSeconds?: number
       workspace?: string
       series?: { id: string; episode: number; cast: string } },
-      signal: AbortSignal): Promise<Buffer | { completed: number; total: number; master?: string }>
+      signal: AbortSignal): Promise<Buffer | { completed: number; total: number; master?: string; finishWarning?: string }>
   } | undefined => (ctx.get as (name: string) => unknown)('pluginInventory') as ReturnType<typeof host>
   if (process.platform !== 'win32') return
   installLocalVideoStatus(ctx, services)
@@ -1809,7 +1809,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         dialogue: { type: 'array', items: { type: 'string', maxLength: 500 }, maxItems: 240,
           description: 'Híbrido: frase literal e idioma solicitado por toma. Una línea vacía indica personajes en silencio y conserva ambiente, música y efectos. MiniMax genera la voz nativa.' },
         scenes: { type: 'array', items: { type: 'string' }, maxItems: 240,
-          description: 'Una descripción distinta por toma: cantidad = ceil(duración total / 15); 30 s requiere dos. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
+          description: 'Una descripción distinta por toma: normalmente cantidad = ceil(duración total / 15); de 6 a 15 s puedes pedir dos tomas cortas para probar un empalme. 30 s requiere dos. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
         nativeAudio: {
           type: 'object', additionalProperties: false, required: ['language', 'voice', 'soundscape', 'music'],
           description: 'Audio nativo de MiniMax. Obligatorio para un plan nuevo con diálogo. No se usa con un WAV.',
@@ -1840,12 +1840,13 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       },
     },
     output: {
-      schema: { type: 'object', required: ['model'], properties: { progress: { type: 'string' }, path: { type: 'string' }, model: { type: 'string' }, attachment: { type: 'object' } } },
+      schema: { type: 'object', required: ['model'], properties: { progress: { type: 'string' }, path: { type: 'string' }, model: { type: 'string' }, attachment: { type: 'object' }, finishWarning: { type: 'string' } } },
       render(_args, value) {
-        const video = value as { path: string; progress?: string; attachment?: FileAttachmentRef }
+        const video = value as { path: string; progress?: string; attachment?: FileAttachmentRef; finishWarning?: string }
         if (video.progress) return [{ type: 'text', text: video.progress }]
-        if (!video.attachment) return [{ type: 'text', text: 'Montaje local guardado en ' + video.path }]
-        return [{ type: 'text', text: 'Video local generado: ' + video.path }, { type: 'file', attachment: video.attachment }]
+        const warning = video.finishWarning ? ' ' + video.finishWarning : ''
+        if (!video.attachment) return [{ type: 'text', text: 'Montaje local guardado en ' + video.path + warning }]
+        return [{ type: 'text', text: 'Video local generado: ' + video.path + warning }, { type: 'file', attachment: video.attachment }]
       },
     },
     timeoutMs: 30 * 60_000,
@@ -1939,7 +1940,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       }
       const source = Buffer.isBuffer(result) ? result : result.master
       if (!source) throw Error('Falta el montaje.')
-      return await deliver(await saveWorkspaceVideo(cwd, source))
+      const output = await deliver(await saveWorkspaceVideo(cwd, source))
+      return !Buffer.isBuffer(result) && result.finishWarning ? { ...output, finishWarning: result.finishWarning } : output
     },
   })
 }
