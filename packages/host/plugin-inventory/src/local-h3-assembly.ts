@@ -220,6 +220,7 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
             output.mux(packet)
     prior = None
     trims = []
+    kept = []
     previous_surface, previous_edge, previous_audio = None, None, None
     finish_log = []
     for i, clip in enumerate(clips):
@@ -233,6 +234,7 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
         short = max(0, keep + skip - available) if available and skip else skip
         keep -= short
         wanted -= short
+        kept.append(keep)
         tables = None
         transient = {}
         tail_surfaces = []
@@ -328,6 +330,8 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
     for stream in (video, audio):
         for packet in stream.encode():
             output.mux(packet)
+if len(sys.argv) == 5:
+    print('kept frames: ' + ','.join(map(str, kept)))
 if anchor is not None:
     print('anchor trims: ' + ','.join(map(str, trims)))
 if len(sys.argv) == 5:
