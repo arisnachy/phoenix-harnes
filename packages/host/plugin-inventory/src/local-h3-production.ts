@@ -65,7 +65,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
   draw: () => Promise<Buffer>,
   render: (image: Buffer, prompt: string, seconds: number, previous?: Buffer,
     namedRefs?: readonly Buffer[], seed?: number) => Promise<Buffer> | AsyncIterable<Buffer>,
-  verifyDialogue?: (video: Buffer, line: string, language: string, signal: AbortSignal) => Promise<boolean>) {
+  verifyDialogue?: (video: Buffer, line: string, language: string, signal: AbortSignal, speaker?: string) => Promise<boolean | 'review'>) {
   const lengths = shotLengths(plan.durationSeconds)
   if (plan.scenes.length !== lengths.length) throw Error('Se requiere un guion por toma de ' + lengths.join(', ') + ' segundos.')
   const lines = plan.dialogue
@@ -79,6 +79,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
   const { characterReferences: refs = [], ...storedPlan } = plan
   if (refs.length > 2 || (refs.length > 0 && !plan.series)) throw Error('Selecciona hasta dos personajes de la serie.')
   const refReceipts = refs.map(({ name, png }) => ({ name, hash: createHash('sha256').update(png).digest('hex') }))
+  const speakers: Array<string | undefined> = []
   const prompts = scenes.map((scene, i) => {
     const line = lines?.[i]?.trim()
     if (plan.nativeAudio !== undefined) {
@@ -100,7 +101,8 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       const marks = [...direction.matchAll(/\[speaker:\s*([^\[\]\r\n<>]{1,80})\]/giu)]
       const mark = marks[0]
       if (marks.length > 1 || (mark && (!line || !mark[1]?.trim()))) throw Error('Usa un hablante por toma con diálogo.')
-      const speaker = mark?.[1]?.trim() ?? 'the visible speaker'
+      speakers[i] = mark?.[1]?.trim()
+      const speaker = speakers[i] ?? 'the visible speaker'
       const words = line?.replace(/\s+/gu, ' ').replace(/[.?!…]+$/u, end => end.match(/[?!]/u)?.[0] ?? '.')
       const literal = words && !/[.!?]$/u.test(words) ? words + '.' : words
       const speech = line
@@ -164,6 +166,9 @@ export async function produce(media: { root: string; python: string }, plan: Pla
     for (const [i, clip] of clips.entries()) {
       if (await exists(clip.path)) continue
       if (rendered) return { completed: i, total }
+      const review = join(dir, i + '.review.mp4')
+      const reviewError = () => Error('Toma ' + (i + 1) + ' conservada para revisión: duda con el nombre del hablante. No vuelvas a renderizar el mismo plan automáticamente.')
+      if (await exists(review)) throw reviewError()
       const prompt = prompts[i]
       if (!prompt) throw Error('Falta el guion de la toma.')
       const last = clips[i - 1]
@@ -199,7 +204,12 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       let rejected = 0
       for await (const take of candidates()) {
         signal.throwIfAborted()
-        if (!verifyDialogue || !language || await verifyDialogue(take, line ?? '', language, signal)) {
+        const decision = !verifyDialogue || !language ? true : await verifyDialogue(take, line ?? '', language, signal, speakers[i])
+        if (decision === 'review') {
+          await commit(review, take)
+          throw reviewError()
+        }
+        if (decision) {
           output = take
           break
         }
