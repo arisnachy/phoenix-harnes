@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { verifyLocalH3Dialogue } from '../src/local-h3-dialogue.js'
 
-const speech = vi.hoisted(() => ({ primary: 'La Luna ilumina el jardín.', fallback: undefined as string | undefined, calls: [] as number[] }))
+const speech = vi.hoisted(() => ({ primary: 'La Luna ilumina el jardín.', fallback: undefined as string | undefined, receipt: undefined as unknown, calls: [] as number[] }))
 
 vi.mock('node:child_process', () => ({
   execFile: (_cmd: string, args: string[], opts: { timeout: number }, done: (error: null, result: string) => void) => {
@@ -9,7 +9,7 @@ vi.mock('node:child_process', () => ({
     return {
       stdin: {
         on: vi.fn(),
-        end: () => done(null, JSON.stringify(args.includes('large-v3') ? speech.fallback ?? null : args.includes('speech') ? speech.primary : 'la Luna y Lumina el jardín.')),
+        end: () => done(null, JSON.stringify(args.includes('large-v3') ? speech.fallback ?? null : args.includes('speech') ? speech.receipt ?? speech.primary : 'la Luna y Lumina el jardín.')),
       },
     }
   },
@@ -60,4 +60,19 @@ it('rejects only corroborated blocks of added speech within a spoken take', asyn
     speech.fallback = 'Bienvenidos al show.'
     expect(await verifyLocalH3Dialogue(clip, 'Bienvenidos al show.', 'Spanish', AbortSignal.timeout(5000))).toBe('review')
   } finally { speech.primary = 'La Luna ilumina el jardín.'; speech.fallback = undefined }
+})
+
+it('reports real speech bounds only on an accepted native line', async () => {
+  const clip = Buffer.from('0000ftypisom')
+  const bounds = vi.fn()
+  try {
+    speech.receipt = { text: 'La luna ilumina el jardín.', start: 1.1, end: 2.7 }
+    expect(await verifyLocalH3Dialogue(clip, 'La luna ilumina el jardín.', 'Spanish',
+      AbortSignal.timeout(5000), undefined, bounds)).toBe(true)
+    expect(bounds).toHaveBeenCalledExactlyOnceWith({ start: 1.1, end: 2.7 })
+    speech.receipt = { text: 'La luna ilumina el jardín.', start: 4.9, end: 0.2 }
+    expect(await verifyLocalH3Dialogue(clip, 'La luna ilumina el jardín.', 'Spanish',
+      AbortSignal.timeout(5000), undefined, bounds)).toBe(true)
+    expect(bounds).toHaveBeenCalledTimes(1)
+  } finally { speech.receipt = undefined }
 })

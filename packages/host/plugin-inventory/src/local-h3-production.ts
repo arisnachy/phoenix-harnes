@@ -2,8 +2,10 @@ import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
-import { lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { assembleLocalH3Scenes } from './local-h3-assembly.js'
+import type { NativeH3SpeechBounds } from './local-h3-dialogue.js'
+import { smoothLocalH3Motion } from './local-h3-motion.js'
 
 const extract = `import av,sys
 with av.open(sys.argv[1]) as src:
@@ -56,6 +58,24 @@ export function shotLengths(seconds: number): number[] {
   return [...lengths, seconds]
 }
 
+/**
+ * @param finish - Eligible scene and ambient boundaries from the production plan.
+ * @param lengths - Kept duration of each shot in seconds.
+ * @param bounds - Observed bounds for verified spoken takes.
+ * @returns An opt-in mask that always excludes unknown or nearby speech and deliberate cuts.
+ */
+export function localH3MotionFlags(finish: ReturnType<typeof localH3FinishPlan>, lengths: readonly number[],
+  bounds: readonly (NativeH3SpeechBounds | undefined)[]): string {
+  return finish.map((shot, i) => {
+    const left = bounds[i - 1]
+    const right = bounds[i]
+    const tailQuiet = finish[i - 1]?.ambientOnly === true || (!!left && left.end < (lengths[i - 1] ?? 0) - .65)
+    // Allow for the maximum removal of a silent reference flash from the next shot.
+    const headQuiet = shot.ambientOnly || (!!right && right.start > .95)
+    return shot.matchPrevious && tailQuiet && headQuiet ? '1' : '0'
+  }).join('')
+}
+
 async function exists(path: string) {
   const info = await lstat(path).catch((e: NodeJS.ErrnoException) => {
     if (e.code !== 'ENOENT') throw e
@@ -79,7 +99,8 @@ export async function produce(media: { root: string; python: string }, plan: Pla
   draw: () => Promise<Buffer>,
   render: (image: Buffer, prompt: string, seconds: number, previous?: Buffer,
     namedRefs?: readonly Buffer[], seed?: number) => Promise<Buffer> | AsyncIterable<Buffer>,
-  verifyDialogue?: (video: Buffer, line: string, language: string, signal: AbortSignal, speaker?: string) => Promise<boolean | 'review'>) {
+  verifyDialogue?: (video: Buffer, line: string, language: string, signal: AbortSignal, speaker?: string,
+    onVerifiedSpeech?: (bounds: NativeH3SpeechBounds) => void) => Promise<boolean | 'review'>) {
   const lengths = shotLengths(plan.durationSeconds)
   if (plan.scenes.length !== lengths.length) throw Error('Se requiere un guion por toma de ' + lengths.join(', ') + ' segundos.')
   const lines = plan.dialogue
@@ -250,10 +271,13 @@ export async function produce(media: { root: string; python: string }, plan: Pla
         else yield* second
       }
       let output: Buffer | undefined
+      let speechBounds: NativeH3SpeechBounds | undefined
       let rejected = 0
       for await (const take of candidates()) {
         signal.throwIfAborted()
-        const decision = !verifyDialogue || !language ? true : await verifyDialogue(take, line ?? '', language, signal, speakers[i])
+        speechBounds = undefined
+        const decision = !verifyDialogue || !language ? true
+          : await verifyDialogue(take, line ?? '', language, signal, speakers[i], (bounds) => { speechBounds = bounds })
         if (decision === 'review') {
           await commit(review, take)
           throw reviewError()
@@ -270,6 +294,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
         throw Error('No se pudo verificar el diálogo de la toma ' + (i + 1) + ' tras dos intentos. Se conservaron las tomas anteriores.')
       }
       await commit(clip.path, output)
+      if (speechBounds) await commit(join(dir, i + '.speech.json'), JSON.stringify(speechBounds))
       rendered = true
     }
     if (!await exists(master)) {
@@ -278,9 +303,38 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       else if (await readFile(list, 'utf8') !== JSON.stringify(clips)) throw Error('Plan de montaje modificado.')
       const temp = join(dir, randomUUID() + '.mp4')
       const flags = finish.map(shot => Number(shot.matchPrevious) + 2 * Number(shot.ambientOnly)).join('')
-      await run(assembleLocalH3Scenes, list, temp, join(dir, 'cast.png'), flags)
+      const bounds = await Promise.all(clips.map(async (_clip, i) => {
+        const file = join(dir, i + '.speech.json')
+        if (!await exists(file)) return undefined
+        try {
+          const value: unknown = JSON.parse(await readFile(file, 'utf8'))
+          if (!value || typeof value !== 'object' || !('start' in value) || !('end' in value)) return undefined
+          const { start, end } = value
+          return typeof start === 'number' && typeof end === 'number' && start >= 0 && end > start && end <= 16
+            ? { start, end } : undefined
+        } catch { return undefined }
+      }))
+      const motion = localH3MotionFlags(finish, lengths, bounds)
+      const assembled = await run(assembleLocalH3Scenes, list, temp, join(dir, 'cast.png'), flags)
+      const lengthsOut = /^kept frames: ([0-9,]+)$/mu.exec(assembled.stdout)?.[1]?.split(',').map(Number)
+      let final = temp
+      if (lengthsOut?.length === clips.length && motion.includes('1')) {
+        const cuts: number[] = []
+        let position = 0
+        lengthsOut.forEach((keep, i) => {
+          if (i > 0 && motion[i] === '1') cuts.push(position)
+          position += keep
+        })
+        const candidate = join(dir, randomUUID() + '.mp4')
+        try {
+          const result = await run(smoothLocalH3Motion, temp, candidate, cuts.join(','))
+          if (/^[1-9][0-9]*$/u.test(result.stdout.trim()) && await exists(candidate)) final = candidate
+        } catch { signal.throwIfAborted() }
+        if (final !== candidate) await unlink(candidate).catch(() => {})
+      }
       signal.throwIfAborted()
-      await rename(temp, master)
+      await rename(final, master)
+      if (final !== temp) await unlink(temp).catch(() => {})
     }
     return { completed: total, total, master }
   } finally {

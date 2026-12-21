@@ -19,9 +19,20 @@ except (OSError, ValueError):
     sys.exit(0)
 segments, _ = model.transcribe(audio, language=language, beam_size=4, vad_filter=sys.argv[2] == "ambience",
     vad_parameters=dict(min_silence_duration_ms=320, speech_pad_ms=180), condition_on_previous_text=False)
-print(json.dumps(" ".join(s.text.strip() for s in segments), ensure_ascii=False))
+segments = list(s for s in segments if s.text.strip())
+print(json.dumps({"text": " ".join(s.text.strip() for s in segments),
+    "start": min((s.start for s in segments), default=None),
+    "end": max((s.end for s in segments), default=None)}, ensure_ascii=False))
 `
 
+export interface NativeH3SpeechBounds {
+  start: number
+  end: number
+}
+interface Transcript {
+  text: string
+  bounds?: NativeH3SpeechBounds
+}
 const tokens = (value: string): string[] => value.normalize('NFKC').toLocaleLowerCase('es').match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
 
 /**
@@ -31,10 +42,11 @@ const tokens = (value: string): string[] => value.normalize('NFKC').toLocaleLowe
  * @param language - Requested dialogue language.
  * @param signal - Generation cancellation and deadline.
  * @param _speaker - Legacy speaker hint; spelling alone no longer decides the review.
- * @returns Exact dialogue match, mismatch, or a a disputed transcript needing review.
+ * @param onVerifiedSpeech - Optional bounds from the transcriber, never reported on a rejected take.
+ * @returns Exact dialogue match, mismatch, or a disputed transcript needing review.
  */
 export async function verifyLocalH3Dialogue(video: Buffer, expected: string, language: string, signal: AbortSignal,
-  _speaker?: string): Promise<boolean | 'review'> {
+  _speaker?: string, onVerifiedSpeech?: (bounds: NativeH3SpeechBounds) => void): Promise<boolean | 'review'> {
   signal.throwIfAborted()
   if (video.length < 12 || video.length > 25 * 1024 * 1024 || video.toString('ascii', 4, 8) !== 'ftyp') {
     throw Error('No se pudo verificar la voz: el video local no es válido.')
@@ -44,14 +56,17 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   const wanted = tokens(expected)
   const primary = await transcribe(video, language, mode, 'tiny', signal)
   if (primary === null) throw Error('No se pudo verificar la voz: falta la transcripción local.')
-  const heard = tokens(primary)
+  const heard = tokens(primary.text)
   if (wanted.length === 0) return heard.length === 0
   const spanish = /^(es(?:-[a-z0-9]+)*|español|spanish)$/iu.test(language.trim())
   const match = (expected: string, actual: string | undefined) => expected === actual || (spanish && actual !== undefined
     && (expected.replace(/v/gu, 'b') === actual.replace(/v/gu, 'b')
       || (expected.length >= 3 && expected.endsWith('s') && expected.slice(0, -1) === actual)))
   const exact = (words: string[]) => words.length === wanted.length && wanted.every((word, i) => match(word, words[i]))
-  if (exact(heard)) return true
+  if (exact(heard)) {
+    if (primary.bounds) onVerifiedSpeech?.(primary.bounds)
+    return true
+  }
   const hasLine = (words: string[]) => words.some((_, start) => wanted.every((word, i) => match(word, words[start + i])))
   const showsExtraPhrase = (words: string[]) => words.length - wanted.length >= 4 && hasLine(words)
   // A single noisy transcript is not enough to discard a spoken take. Try a second local model.
@@ -60,15 +75,21 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
     return null
   })
   signal.throwIfAborted()
-  const checked = second === null ? [] : tokens(second)
-  if (exact(checked) && heard.length <= wanted.length + 1) return true
+  const checked = second === null ? [] : tokens(second.text)
+  if (exact(checked) && heard.length <= wanted.length + 1) {
+    if (primary.bounds && second?.bounds) onVerifiedSpeech?.({
+      start: Math.min(primary.bounds.start, second.bounds.start),
+      end: Math.max(primary.bounds.end, second.bounds.end),
+    })
+    return true
+  }
   if (showsExtraPhrase(heard) && showsExtraPhrase(checked)) return false
   return 'review'
 }
 
 async function transcribe(video: Buffer, language: string, mode: string, model: 'tiny' | 'large-v3',
-  signal: AbortSignal): Promise<string | null> {
-  return new Promise<string | null>((resolve, reject) => {
+  signal: AbortSignal): Promise<Transcript | null> {
+  return new Promise<Transcript | null>((resolve, reject) => {
     const child = execFile('uv', ['run', '--offline', '--no-project', '--with', 'faster-whisper', 'python',
       '-I', '-X', 'utf8', '-c', script, language, mode, model], {
       signal, windowsHide: true, timeout: model === 'large-v3' ? 20_000 : 75_000, maxBuffer: 65_536, encoding: 'utf8',
@@ -78,8 +99,15 @@ async function transcribe(video: Buffer, language: string, mode: string, model: 
       else {
         try {
           const raw: unknown = JSON.parse(stdout)
-          if (typeof raw !== 'string' && !(raw === null && model === 'large-v3')) throw Error('invalid transcript')
-          resolve(raw)
+          if (raw === null && model === 'large-v3') return resolve(null)
+          if (typeof raw === 'string') return resolve({ text: raw })
+          if (!raw || typeof raw !== 'object' || !('text' in raw) || typeof raw.text !== 'string') throw Error('invalid transcript')
+          const { text } = raw
+          const start = 'start' in raw ? raw.start : undefined
+          const end = 'end' in raw ? raw.end : undefined
+          const bounds = typeof start === 'number' && typeof end === 'number'
+            && start >= 0 && end > start && end <= 16 ? { start, end } : undefined
+          resolve(bounds ? { text, bounds } : { text })
         } catch {
           reject(Error('No se pudo verificar la voz: respuesta inválida del transcriptor local.'))
         }

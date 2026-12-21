@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect, it } from 'vitest'
-import { localH3FinishPlan, produce, shotLengths } from '../src/local-h3-production.js'
+import { localH3FinishPlan, localH3MotionFlags, produce, shotLengths } from '../src/local-h3-production.js'
 
 it('keeps a single timeline for shorts and hour-long productions', () => {
   expect(shotLengths(16)).toEqual([11, 5])
@@ -282,4 +282,13 @@ it('plans finishing only across continuous shots and never treats spoken takes a
   expect(localH3FinishPlan(['Leaves fall.', 'Cut to another room.'], ['', ''], false)).toEqual([
     { matchPrevious: false, ambientOnly: false }, { matchPrevious: false, ambientOnly: false },
   ])
+})
+
+it('protects start and end speech when deciding whether to replace transition frames', () => {
+  const shots = ['Calm coast.', 'Hands move.', '[cut] A storm arrives.']
+  const plan = localH3FinishPlan(shots, ['A line.', 'A line.', ''], true)
+  expect(localH3MotionFlags(plan, [5, 5, 5], [{ start: 1.1, end: 3.1 }, { start: 1.2, end: 2.9 }])).toBe('010')
+  expect(localH3MotionFlags(plan, [5, 5, 5], [{ start: 1.1, end: 4.85 }, { start: 1.2, end: 2.9 }])).toBe('000')
+  expect(localH3MotionFlags(plan, [5, 5, 5], [{ start: 1.1, end: 3.1 }, { start: .1, end: 2.9 }])).toBe('000')
+  expect(localH3MotionFlags(plan, [5, 5, 5], [])).toBe('000')
 })
