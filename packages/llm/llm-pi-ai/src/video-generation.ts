@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { open, copyFile, readFile, lstat, mkdir, realpath, writeFile } from 'node:fs/promises'
@@ -164,5 +166,39 @@ export async function inspectVideoTracks(path: string): Promise<{ bytes: number;
     return { bytes: size, audio }
   } finally {
     await file.close()
+  }
+}
+
+const runDecoder = promisify(execFile)
+
+/** Sample the first five seconds locally. A decoder outage must never trigger another render. */
+export async function sampleVideo(path: string, audio: boolean, signal: AbortSignal): Promise<string> {
+  const options = { windowsHide: true, signal, timeout: 8000, maxBuffer: 131072, encoding: 'utf8' as const }
+  try {
+    let decoder = process.env.PHOENIX_VIDEO_FFMPEG?.trim() || 'ffmpeg'
+    if (decoder === 'ffmpeg') {
+      try {
+        await runDecoder(decoder, ['-version'], options)
+      } catch {
+        signal.throwIfAborted()
+        const found = await runDecoder('uv', ['run', '--offline', '--no-project', '--with', 'imageio-ffmpeg',
+          'python', '-I', '-c', 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())'], options)
+        decoder = found.stdout.trim()
+      }
+    }
+    const { stdout, stderr } = await runDecoder(decoder, [
+      '-nostdin', '-hide_banner', '-xerror', '-nostats', '-progress', 'pipe:1',
+      '-protocol_whitelist', 'file', '-threads', '2', '-f', 'mov', '-i', path, '-t', '5',
+      '-map', '0:v:0', ...(audio ? ['-map', '0:a:0', '-af', 'volumedetect'] : []), '-f', 'null', '-',
+    ], options)
+    const frames = Number([...stdout.matchAll(/^frame=\s*(\d+)/gmu)].at(-1)?.[1])
+    if (!(frames > 0)) return 'No se pudieron verificar fotogramas en la muestra.'
+    const peak = /max_volume:\s*(-?[\d.]+) dB/u.exec(stderr)?.[1]
+    const sound = !audio ? '' : Number(peak) > -91
+      ? ' Hay señal de audio en la muestra.' : ' Sin señal de audio confirmada en la muestra.'
+    return 'Inicio decodificado (hasta 5 s): ' + frames + ' fotogramas.' + sound
+  } catch {
+    signal.throwIfAborted()
+    return 'Decodificación sin confirmar. Conserva el archivo y revisa el reproductor antes de regenerar.'
   }
 }

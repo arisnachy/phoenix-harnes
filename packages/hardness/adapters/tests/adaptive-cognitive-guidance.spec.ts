@@ -294,3 +294,12 @@ it('uses spelling hints only for planning and keeps literal input intact', () =>
   expect(render('arregalr C:/modleo')).not.toContain('Possible spelling')
   expect(render('arregalr el modleo solo json')).not.toContain('Possible spelling')
 })
+
+it('selects current, creative, physical and counterexample checks without bloating greetings', () => {
+  expect(render('¿Qué hora es?')).toContain('timezone')
+  expect(render('¿Cuál es el clima hoy?')).toContain('freshness')
+  expect(render('Diseña tres variantes originales')).toContain('cosmetic duplicates')
+  expect(render('Revisa mi enchufe')).toContain('sensor reading')
+  expect(render('Arregla el problema de conexión')).toContain('competing cause')
+  expect(render('Hola')).toBe('')
+})

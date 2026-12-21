@@ -44,6 +44,7 @@ function execution(task: ProactivityTask, phase: 'prepare' | 'deliver' = 'delive
 }
 
 interface HarnessOptions {
+  readonly unobserved?: boolean
   readonly structured?: unknown
   readonly stopReason?: 'completed' | 'error'
   readonly diagnostic?: string
@@ -60,7 +61,12 @@ function harness(options: HarnessOptions = {}) {
   const dispose = vi.fn(async () => undefined)
   const start = vi.fn(async (_providerName: string, _request: unknown) => ({
     id: 'watch-child',
-    localAgent: undefined,
+    localAgent: options.unobserved ? undefined : { session: { events: [
+      { type: 'tool/call', time: Date.now(), data: { name: 'web_fetch', callId: 'check' } },
+      { type: 'tool/result', time: Date.now(), data: { message: {
+        source: { callId: 'check' }, content: [{ isError: false, content: [{ type: 'text', text: 'Release available' }] }],
+      } } },
+    ] } },
     result: Promise.resolve({
       stopReason: options.stopReason ?? 'completed',
       output: options.output ?? [],
@@ -114,6 +120,13 @@ describe('PHOENIX condition-watch executor', () => {
     expect(request?.toolFilter).toEqual({
       allow: ['read', 'read_image', 'glob', 'grep', 'session_search', 'session_event_search', 'web_search', 'web_fetch', 'phoenix_reality_now'],
     })
+    expect(test.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('defers a model-only positive without a source observation', async () => {
+    const test = harness({ unobserved: true, structured: { met: true, evidence: 'Confirmed' } })
+    await expect(test.executor.execute(execution(watchTask()))).rejects.toThrow('lectura verificable')
+    expect(test.followup).not.toHaveBeenCalled()
     expect(test.dispose).toHaveBeenCalledOnce()
   })
 
