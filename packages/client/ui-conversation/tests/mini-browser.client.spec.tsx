@@ -804,6 +804,30 @@ describe('MiniBrowser in Phoenix conversation', () => {
     fireEvent.click(screen.getByRole('button', { name: /Ver navegador de Kira/ }))
     expect(screen.queryByTitle('Reproductor YouTube')).toBeNull()
   })
+  it('requires a new playback gesture when a different tab has the same YouTube URL', async () => {
+    const url = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
+    const current = {
+      ...state,
+      url,
+      tabs: [
+        { id: state.tabId, title: 'First video tab', url },
+        { id: 'other-tab', title: 'Second video tab', url },
+      ],
+    }
+    installBrowserMock(current)
+    render(<MiniBrowser sessionId="test-chat" />)
+    fireEvent.click(await screen.findByRole('button', { name: /Reproducir con audio/ }))
+    expect(screen.getByTitle('Reproductor YouTube').getAttribute('src')).toContain('autoplay=1')
+
+    current.tabId = 'other-tab'
+    const next = screen.getByRole('tab', { name: 'Second video tab' })
+    fireEvent.click(next)
+    await waitFor(() => {
+      expect(next.getAttribute('aria-selected')).toBe('true')
+    })
+    expect(screen.getByTitle('Reproductor YouTube').getAttribute('src')).toContain('autoplay=0')
+  })
+
   it('keeps authorized tab capture visible when YouTube has no recognized playable watch URL', async () => {
     installBrowserMock({ ...state, url: 'https://www.youtube.com/', title: 'YouTube (error del reproductor)' })
     render(<MiniBrowser sessionId="test-chat" requested />)

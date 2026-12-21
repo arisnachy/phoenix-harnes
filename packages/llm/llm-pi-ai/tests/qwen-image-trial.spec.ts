@@ -76,11 +76,11 @@ it('advertises Qwen and checks live file presence even when the host arrives aft
   type Tool = { name: string; description: string; execute: (args: unknown, exec: unknown) => Promise<unknown> }
   const tools = new Map<string, Tool>()
   const generate = vi.fn()
-  let inventory: object | undefined
+  const host: { inventory?: object } = {}
   const ctx = {
     tools: { register(tool: Tool) { tools.set(tool.name, tool); return () => {} } },
     subprocess: {}, attachments: {},
-    get() { return inventory },
+    get() { return host.inventory },
   } as unknown as Context
   installCodexImageGeneration(ctx)
   expect(tools.get('image_generation')?.description).toContain('Qwen-Image')
@@ -89,7 +89,7 @@ it('advertises Qwen and checks live file presence even when the host arrives aft
   if (!status) throw new Error('Local image status tool missing')
   const exec = { signal: new AbortController().signal }
   await expect(status.execute({}, exec)).resolves.toMatchObject({ availability: 'host_unavailable' })
-  inventory = {
+  host.inventory = {
     qwenImagePreferred: () => true,
     qwenImageTrialStatus: () => 'archivos_presentes',
     generateQwenTrialImage: generate,

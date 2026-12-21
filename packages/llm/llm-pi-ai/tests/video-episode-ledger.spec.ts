@@ -54,6 +54,22 @@ it('restores the complete plan by episode ID and publishes one finished file', a
   }
 })
 
+it('keeps the dialogue verification warning alongside a completed episode and after resume', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-episode-warning-'))
+  try {
+    const master = join(root, 'master.mp4')
+    await writeFile(master, mp4)
+    const finishWarning = 'El video está montado; no se pudo confirmar el diálogo de la toma 2.'
+    const result = await advanceStoredEpisode(root, key, draft, stop,
+      async () => ({ completed: 2, total: 2, master, finishWarning }), { finish: true })
+    expect(result).toMatchObject({ state: 'complete', completed: 2, finishWarning })
+    expect(await readStoredEpisodeStatus(root, key)).toEqual(result)
+    expect(await advanceStoredEpisode(root, key, undefined, stop, fail)).toEqual(result)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it('reuses the written series canon in a new episode and rejects invalid shot plans before writing', async () => {
   const root = await mkdtemp(join(tmpdir(), 'h3-episode-'))
   try {
@@ -230,11 +246,27 @@ it('repairs a blocked episode with no verified shots without changing its cast o
     expect(await readStoredEpisodeStatus(root, key)).toMatchObject({ blockedShot: expect.stringMatching(/Toma 1.*hablante/) })
     await expect(advanceStoredEpisode(root, key, undefined, stop, fail)).rejects.toThrow(/repairShots/)
     const repairShots = { scenes: ['[speaker: Ana] She crosses the bridge.', 'They arrive.'], dialogue: draft.dialogue }
-    const next = await advanceStoredEpisode(root, key, undefined, stop, async plan => {
+    const next = await advanceStoredEpisode(root, key, undefined, stop, async (plan) => {
       expect(plan).toMatchObject({ durationSeconds: draft.durationSeconds, nativeAudio, ...repairShots, series: { cast: draft.cast } })
       return { completed: 1, total: 2 }
     }, { repairShots })
     expect(next).toMatchObject({ completed: 1, total: 2 })
     await expect(advanceStoredEpisode(root, key, undefined, stop, fail, { repairShots })).rejects.toThrow(/tomas verificadas/)
   } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it('saves a six-second episode with two explicit native shots and publishes both', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-episode-short-'))
+  const short = { ...draft, durationSeconds: 6, dialogue: ['Ya casi', ''] }
+  try {
+    const pending = await advanceStoredEpisode(root, key, short, stop, async (plan) => {
+      expect(plan).toMatchObject({ durationSeconds: 6, scenes: short.scenes, dialogue: short.dialogue })
+      return { completed: 1, total: 2 }
+    })
+    expect(pending).toMatchObject({ completed: 1, total: 2 })
+    expect(await advanceStoredEpisode(root, key, undefined, stop, async () => mp4))
+      .toMatchObject({ state: 'complete', completed: 2, total: 2 })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })

@@ -15,3 +15,7 @@ A multi-shot production sends only the current scene and its exact dialogue to M
 ## Consequences
 
 Old production caches use a separate key and are not reused or deleted. There is no automatic speech-provider fallback. Native speech accuracy, music continuity and visible mouth alignment still depend on the model; validate by rendering and watching adjacent shots.
+
+## Alternatives considered
+
+**Dub after rendering.** This loses MiniMax’s native voice and sound alignment. **Send every line to every shot.** This produces early or repeated dialogue.

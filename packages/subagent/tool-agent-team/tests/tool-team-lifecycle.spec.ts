@@ -8,6 +8,18 @@ import * as toolTeam from '../src/index.ts'
 import { setup, execute, spawnedChildId, assembly, waitRunning, waitNoAgent, text, SIGNAL } from './team-lifecycle-fixture.ts'
 
 describe('Team tool routing and installation lifecycle', () => {
+
+  it('does not abort prompt assembly when an inherited Team section no longer has a member', async () => {
+    const { ctx, lead } = await setup([])
+    expect(renderPrompt(await assembly(ctx, lead))).toContain('Your Team role is lead')
+    const membership = vi.spyOn(ctx.agentTeams, 'tryMembership').mockReturnValue(undefined)
+    try {
+      expect(renderPrompt(await assembly(ctx, lead))).not.toContain('Your Team role is lead')
+    } finally {
+      membership.mockRestore()
+    }
+  })
+
   it('keeps Codex inheritance when a configured default belongs to another provider', async () => {
     const { ctx, lead } = await setup(['hang'], false, {
       defaultModelProfile: 'foreign', modelProfiles: { foreign: { provider: 'mock', model: 'foreign' } },

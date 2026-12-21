@@ -1,4 +1,5 @@
 import type { CreateProactivityTaskInput, ProactivityRecurrence } from './proactivity-engine.ts'
+import { companionVideoRequest } from './companion-local-policy.ts'
 
 function record(value: unknown, context: string): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error(`invalid ${context}`)
@@ -120,7 +121,8 @@ export function parseFinixChat(input: unknown, now = Date.now()): CreateProactiv
   return { ...(mission ? { recurrence: { kind: 'interval' as const, everyMs: hours * 3600_000 } } : {}), title: instruction.replace(/\s+/gu, ' ').slice(0, 110), instruction,
     runAt: new Date(now).toISOString(), createdBy: 'user', targetAgentId: sessionId,
     executionPolicy: 'companion-local', delivery: 'work', attentionMode: 'result',
-    visibility: 'visible', catchUp: 'latest' }
+    visibility: 'visible', catchUp: 'latest',
+    ...(!mission && companionVideoRequest(instruction) ? { companionLocalVideo: true } : {}) }
 }
 
 /**

@@ -6565,6 +6565,10 @@ Persist one bounded Phoenix preference or verified lesson with provenance from t
       "type": "string",
       "description": "Short secret-free statement to retain."
     },
+    "rationale": {
+      "type": "string",
+      "description": "Optional short, secret-free verbatim reason from the current user for this choice."
+    },
     "confidence": {
       "type": "number",
       "description": "Optional confidence from 0 to 1; defaults to 0.8."

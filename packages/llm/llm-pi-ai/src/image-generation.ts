@@ -12,7 +12,7 @@ import { hybridName, baseName, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './medi
  * @module dsh-llm-pi-ai/image-generation
  */
 
-import { inspectVideoTracks, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, type NativeVideoAudio } from './video-generation.ts'
+import { H3_SPEAKER_APPEARANCES, inspectVideoTracks, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, type NativeVideoAudio } from './video-generation.ts'
 import { advanceStoredEpisode, currentEpisode, readStoredEpisodeStatus, type EpisodeStatus } from './video-episode-ledger.ts'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
@@ -1731,7 +1731,7 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
             seriesId: { type: 'string' }, episode: { type: 'integer' }, cast: { type: 'string' },
             completed: { type: 'integer' }, total: { type: 'integer' }, durationSeconds: { type: 'integer' },
             lastCompletedScene: { type: 'string' }, nextScene: { type: 'string' },
-            path: { type: 'string' }, requiresNativeAudio: { type: 'boolean', const: true }, blockedShot: { type: 'string' },
+            path: { type: 'string' }, requiresNativeAudio: { type: 'boolean', const: true }, blockedShot: { type: 'string' }, finishWarning: { type: 'string' },
           } },
         },
       },
@@ -1790,10 +1790,12 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Reanuda con resume=true, seriesId y episode. Solo si el estado indica requiresNativeAudio, añade nativeAudio.',
       'Si blockedShot indica un guion inválido y hay cero tomas verificadas, reanuda el mismo episodio con repairShots: scenes corregidas y dialogue literal por toma. Conserva reparto y voz. No crees otro episodio para esquivar un error.',
       'Si el verificador agota sus dos intentos, no repitas el mismo plan automáticamente. Informa qué toma falló y conserva las tomas verificadas.',
-      'Para videos sin serie continúa con los mismos argumentos solo si el contador de tomas avanza. Si falla o se estanca, consulta local_video_status antes de reintentar.',
+      'Para un video suelto, aunque tenga varias tomas o personajes, omite seriesId, episode, cast y characters. Describe el reparto en imagePrompt y scenes; no inventes una serie ni referencias guardadas.',
+      'En un video suelto, repite los mismos argumentos solo si avanza el contador de tomas guardadas. Si falla o se estanca, consulta local_video_status antes de reintentar; si rechazó campos del plan, corrige los que señaló.',
       'Para un capítulo nuevo, consulta local_video_status del episodio anterior y conserva lo que pasó y el reparto; no vuelvas a generar el episodio anterior.',
       'Informa del avance en el idioma del usuario. Planifica acciones distintas y un desenlace solo en la última toma.',
       'Usa nativeAudio al planificar audio nativo. En los parámetros internos de MiniMax, redacta acción, ambiente y voz en inglés; conserva el diálogo literal y el texto visible en su idioma original.',
+      'Para un solo hablante, conserva el mismo personaje en imagePrompt, scenes y nativeAudio; declara speakerAppearance y elige una voz acorde cuando el guion especifique edad y género.',
       'No escribas locuciones ni diálogo en las descripciones. Una sola persona habla por toma.',
       'MiniMax genera la voz nativa. Mantén ambientes físicos y música de fondo en sus respectivos campos de nativeAudio; no repitas la música en scenes. Si no se pidió música, usa music: N/A.',
       'Antes de renderizar, planifica cada unión: para acción continua mantén vestuario, lugar, luz, ritmo y ambiente de la toma anterior; si cambia el lugar, la hora o la luz intencionalmente, empieza scenes con [cut] y describe la transición.',
@@ -1815,6 +1817,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           description: 'Audio nativo de MiniMax. Obligatorio para un plan nuevo con diálogo. No se usa con un WAV.',
           properties: {
             language: { type: 'string', maxLength: 32, description: 'Nombre del idioma hablado en inglés, por ejemplo Spanish. No es el idioma del chat.' },
+            speakerAppearance: { type: 'string', enum: [...H3_SPEAKER_APPEARANCES],
+              description: 'Solo si el guion especifica un solo hablante: mujer adulta, hombre adulto, niña o niño. No deduzcas identidad de fotos.' },
             voice: { type: 'string', maxLength: 160, description: 'Identidad y acento vocal en inglés, sin palabras habladas. Ejemplo: a relaxed adult Dominican Spanish voice.' },
             soundscape: { type: 'string', maxLength: 240, description: 'Ambiente y efectos físicos en inglés, sin diálogo ni locución.' },
             music: { type: 'string', maxLength: 240, description: 'Música de fondo en inglés, sin voces. Usa N/A cuando no se quiere música.' },
@@ -1872,7 +1876,10 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         return { path, attachment, model, receipt }
       }
       const fromEpisode = async (value: EpisodeStatus) => {
-        if (value.path !== undefined) return await deliver(value.path)
+        if (value.path !== undefined) {
+          const output = await deliver(value.path)
+          return value.finishWarning ? { ...output, finishWarning: value.finishWarning } : output
+        }
         return { model, progress: 'Tomas listas ' + value.completed + '/' + value.total
           + '. Reanuda con resume=true, seriesId=' + value.seriesId + ' y episode=' + value.episode + '.' }
       }
@@ -1897,7 +1904,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         throw Error('Las direcciones de voz nativa requieren MiniMax híbrido sin WAV.')
       }
       if (characters !== undefined && (!Array.isArray(characters) || script.seriesId === undefined || guideWav !== undefined)) {
-        throw Error('Las referencias por nombre requieren una serie sin guía WAV.')
+        throw Error('Para video suelto omite characters, cast, seriesId y episode; describe los personajes en imagePrompt y scenes. Para reutilizar referencias guardadas indica la serie real, sin WAV.')
       }
       if (resume !== undefined && resume !== false) throw Error('Valor de resume inválido.')
       if (typeof durationSeconds !== 'number' || !Array.isArray(scenes) || scenes.length > 240
@@ -1923,7 +1930,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       if (script.seriesId !== undefined || script.episode !== undefined || script.cast !== undefined) {
         const { seriesId, episode, cast, ...prompts } = script
         if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
-          || (cast !== undefined && typeof cast !== 'string')) throw Error('La serie requiere MiniMax híbrido, un slug y un número.')
+          || (cast !== undefined && typeof cast !== 'string')) throw Error('Un episodio requiere MiniMax híbrido, seriesId y episode. Para video suelto omite seriesId, episode, cast y characters; describe el reparto en imagePrompt y scenes.')
         return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, {
           ...parseVideoBrief(prompts), durationSeconds, scenes,
           ...(cast === undefined ? {} : { cast }),

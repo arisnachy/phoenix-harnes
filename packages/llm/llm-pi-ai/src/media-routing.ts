@@ -53,6 +53,7 @@ export function withMediaRoute(options: GenerateOptions, resolve?: () => ReturnT
     ? 'Para video largo, conserva seriesId, episode y cast. Planifica guion, voces, tomas de hasta 15 s, continuidad y montaje final.'
     : ''
   const system = [options.system, production,
+    production && 'Si es un video suelto, omite seriesId, episode, cast y characters aunque tenga varias tomas. Describe el reparto en imagePrompt y scenes.',
     production && 'Para continuar consulta local_video_status(seriesId). Reanuda con resume=true, seriesId y episode si sigue pendiente.',
     production && 'Si piden programar, conserva serie, episodio y espacio en la tarea. Verifica el estado antes de repetir una toma.',
     production && 'MiniMax H3 genera voz, efectos, ambiente y música. Usa nativeAudio y una frase literal en dialogue por toma.',

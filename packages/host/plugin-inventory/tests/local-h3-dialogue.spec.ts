@@ -31,7 +31,7 @@ it('uses the second model for an unresolved discrepancy and holds extra words', 
     speech.calls.length = 0
     speech.primary = 'Bienvenidos al Show de King.'
     expect(await check()).toBe('review')
-    expect(speech.calls).toEqual([75_000, 20_000])
+    expect(speech.calls).toEqual([75_000, 45_000])
     speech.fallback = 'Bienvenidos al show de Ken.'
     expect(await check()).toBe(true)
     speech.fallback = undefined
@@ -59,6 +59,19 @@ it('rejects only corroborated blocks of added speech within a spoken take', asyn
     expect(await verifyLocalH3Dialogue(clip, 'Bienvenidos al show.', 'Spanish', AbortSignal.timeout(5000))).toBe(false)
     speech.fallback = 'Bienvenidos al show.'
     expect(await verifyLocalH3Dialogue(clip, 'Bienvenidos al show.', 'Spanish', AbortSignal.timeout(5000))).toBe('review')
+  } finally { speech.primary = 'La Luna ilumina el jardín.'; speech.fallback = undefined }
+})
+
+it('rejects two corroborating reads of the wrong line without penalizing the regional false positive', async () => {
+  const clip = Buffer.from('0000ftypisom')
+  const check = (line: string) => verifyLocalH3Dialogue(clip, line, 'Spanish', AbortSignal.timeout(5000), 'Ken')
+  try {
+    speech.primary = 'Me la quedo yo, la calvicia se presume, no se esconde.'
+    speech.fallback = 'Me la quedo yo. La calvicie se presume, no se esconde.'
+    expect(await check('Me la quedo yo. La calvicie se presume, no se esconde.')).toBe(true)
+    expect(await check('Hoy llegó un submarino de color verde al estudio.')).toBe(false)
+    speech.fallback = undefined
+    expect(await check('Hoy llegó un submarino de color verde al estudio.')).toBe('review')
   } finally { speech.primary = 'La Luna ilumina el jardín.'; speech.fallback = undefined }
 })
 

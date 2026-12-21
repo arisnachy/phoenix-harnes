@@ -22,7 +22,7 @@ const label = (v:unknown):v is string => typeof v==='string'&&v===v.trim()&&v.le
 const target = (v:unknown):v is NativeTarget => NATIVE_TARGETS.includes(v as NativeTarget)
 const revision = (v:unknown):v is number => Number.isSafeInteger(v)&&Number(v)>=0&&Number(v)<Number.MAX_SAFE_INTEGER
 const baseIds = NATIVE_TARGETS.slice(0,5)
-const defaults = ():NativeRevision => ({revision:0,entries:baseIds.map(value=>({id:value,target:value}))})
+const defaults = ():NativeRevision => ({ revision:0,entries:baseIds.map(value=>({ id:value,target:value })) })
 const record = (v:unknown):v is Record<string,unknown> => !!v&&typeof v==='object'&&!Array.isArray(v)
 function validRevision(v:unknown):v is NativeRevision {
   if(!record(v)||!revision(v.revision)||!Array.isArray(v.entries)||v.entries.length<5||v.entries.length>20)return false
@@ -36,11 +36,11 @@ function validRevision(v:unknown):v is NativeRevision {
 }
 function read(store:Store):Ledger {
   const raw=store.getItem(NATIVE_MENU_KEY)
-  if(raw===null)return {current:defaults()}
+  if(raw===null)return { current:defaults() }
   if(raw.length>20000)throw Error('NATIVE_MENU_STORAGE_INVALID')
   const v:unknown=JSON.parse(raw)
   if(!record(v)||!validRevision(v.current)||(v.previous!==undefined&&!validRevision(v.previous)))throw Error('NATIVE_MENU_STORAGE_INVALID')
-  return {current:v.current,...(v.previous?{previous:v.previous as NativeRevision}:{})}
+  return { current:v.current,...(v.previous?{ previous:v.previous as NativeRevision }:{}) }
 }
 /**
  * Read the current navigation revision with a safe default on invalid storage.
@@ -59,7 +59,7 @@ function candidate(raw:string|null):NativeRevision|undefined{
   try{const value:unknown=JSON.parse(raw);return validRevision(value)?value:undefined}catch{return undefined}
 }
 /** Navigation state and outcome from inspecting or recovering its local ledger. */
-export type NativeRecovery = {state:NativeRevision;status:'healthy'|'restored'|'defaulted'|'unavailable'}
+export type NativeRecovery = { state:NativeRevision;status:'healthy'|'restored'|'defaulted'|'unavailable' }
 /**
  * Bounded, local, automatic recovery; never changes permissions, app records or routes.
  * @param store - Local storage interface for the ledger and recovery checkpoint.
@@ -69,13 +69,13 @@ export type NativeRecovery = {state:NativeRevision;status:'healthy'|'restored'|'
 export function recoverNativeMenu(store:Store,now=Date.now()):NativeRecovery {
   try{
     const raw=store.getItem(NATIVE_MENU_KEY)
-    if(raw===null)return {state:defaults(),status:'healthy'}
+    if(raw===null)return { state:defaults(),status:'healthy' }
     try{
       const state=read(store).current
       checkpoint(store,state)
-      return {state,status:'healthy'}
+      return { state,status:'healthy' }
     }catch{/* Only the native ledger is damaged. */}
-    let valid:NativeRevision[]=[]
+    const valid:NativeRevision[]=[]
     if(raw.length<=20000){
       try{
         const parsed:unknown=JSON.parse(raw)
@@ -91,13 +91,13 @@ export function recoverNativeMenu(store:Store,now=Date.now()):NativeRecovery {
     // A fresh revision invalidates commands approved against the damaged ledger.
     const base=newest??defaults()
     const nextRevision=Math.max(base.revision+1,Number.isSafeInteger(now)&&now>=0?now:0)
-    if(!revision(nextRevision))return {state:base,status:'unavailable'}
-    const state:NativeRevision={revision:nextRevision,entries:base.entries}
-    store.setItem(NATIVE_MENU_KEY,JSON.stringify({current:state}))
+    if(!revision(nextRevision))return { state:base,status:'unavailable' }
+    const state:NativeRevision={ revision:nextRevision,entries:base.entries }
+    store.setItem(NATIVE_MENU_KEY,JSON.stringify({ current:state }))
     if(JSON.stringify(read(store).current)!==JSON.stringify(state))throw Error('NATIVE_RECOVERY_VERIFY_FAILED')
     checkpoint(store,state)
-    return {state,status:newest?'restored':'defaulted'}
-  }catch{return {state:readNativeMenu(store),status:'unavailable'}}
+    return { state,status:newest?'restored':'defaulted' }
+  }catch{return { state:readNativeMenu(store),status:'unavailable' }}
 }
 /**
  * Reject malformed operations and unknown action-specific fields.
@@ -108,7 +108,7 @@ export function parseNativeMenuCommand(value:unknown):NativeCommand|null {
   if(!record(value)||value.appId!=='general'||value.operation!=='native-menu'||!NATIVE_ACTIONS.includes(value.menuAction as NativeAction))return null
   const action=value.menuAction as NativeAction
   const base=['appId','operation','menuAction']
-  const extra:Record<NativeAction,string[]>={inspect:[],open:['sectionId'],rename:['sectionId','label','expectedRevision'],move:['sectionId','direction','expectedRevision'],add:['sectionId','label','target','expectedRevision'],remove:['sectionId','expectedRevision'],restore:['expectedRevision']}
+  const extra:Record<NativeAction,string[]>={ inspect:[],open:['sectionId'],rename:['sectionId','label','expectedRevision'],move:['sectionId','direction','expectedRevision'],add:['sectionId','label','target','expectedRevision'],remove:['sectionId','expectedRevision'],restore:['expectedRevision'] }
   if(Object.keys(value).some(k=>![...base,...extra[action]].includes(k)))return null
   if(!['inspect','restore'].includes(action)&&!id(value.sectionId))return null
   if(!['inspect','open'].includes(action)&&!revision(value.expectedRevision))return null
@@ -124,15 +124,16 @@ export function parseNativeMenuCommand(value:unknown):NativeCommand|null {
  * @param apply - Whether a valid edit should persist; false performs a preflight.
  * @returns Observed state, any opened destination, and the operation outcome code.
  */
-export function nativeMenuOperation(store:Store,raw:unknown,apply=false):{state:NativeRevision;opened?:NativeTarget;reason:string}{
+export function nativeMenuOperation(store:Store,raw:unknown,apply=false):{ state:NativeRevision;opened?:NativeTarget;reason:string }{
   const cmd=parseNativeMenuCommand(raw)
   if(!cmd)throw Error('INVALID_NATIVE_MENU_COMMAND')
   const ledger=read(store), current=ledger.current, entries=[...current.entries]
   const i=entries.findIndex(e=>e.id===cmd.sectionId)
-  if(cmd.menuAction==='inspect')return {state:current,reason:'NATIVE_MENU_INVENTORY'}
+  const entry=entries[i]
+  if(cmd.menuAction==='inspect')return { state:current,reason:'NATIVE_MENU_INVENTORY' }
   if(cmd.menuAction==='open'){
-    if(i<0)throw Error('UNKNOWN_NATIVE_MENU')
-    return {state:current,opened:entries[i]!.target,reason:'NATIVE_NAVIGATION'}
+    if(!entry)throw Error('UNKNOWN_NATIVE_MENU')
+    return { state:current,opened:entry.target,reason:'NATIVE_NAVIGATION' }
   }
   if(cmd.expectedRevision!==current.revision)throw Error('STALE_NATIVE_MENU_REVISION')
   if(cmd.menuAction==='restore'){
@@ -140,22 +141,26 @@ export function nativeMenuOperation(store:Store,raw:unknown,apply=false):{state:
     entries.splice(0,entries.length,...ledger.previous.entries)
   }else if(cmd.menuAction==='add'){
     if(i>=0||entries.length>=20)throw Error('DUPLICATE_OR_LIMIT')
-    entries.push({id:cmd.sectionId!,target:cmd.target!,label:cmd.label!})
+    if(cmd.sectionId===undefined||cmd.target===undefined||cmd.label===undefined)throw Error('INVALID_NATIVE_MENU_COMMAND')
+    entries.push({ id:cmd.sectionId,target:cmd.target,label:cmd.label })
   }else{
-    if(i<0)throw Error('UNKNOWN_NATIVE_MENU')
-    if(cmd.menuAction==='rename')entries[i]={...entries[i]!,label:cmd.label!}
+    if(!entry)throw Error('UNKNOWN_NATIVE_MENU')
+    if(cmd.menuAction==='rename'){
+      if(cmd.label===undefined)throw Error('INVALID_NATIVE_MENU_COMMAND')
+      entries[i]={ ...entry,label:cmd.label }
+    }
     if(cmd.menuAction==='remove'){
-      if(!entries[i]!.id.startsWith('shortcut-'))throw Error('PROTECTED_NATIVE_MENU')
+      if(!entry.id.startsWith('shortcut-'))throw Error('PROTECTED_NATIVE_MENU')
       entries.splice(i,1)
     }
     if(cmd.menuAction==='move'){
       const j=i+(cmd.direction==='up'?-1:1)
       if(j<0||j>=entries.length)throw Error('NATIVE_MENU_EDGE')
-      const item=entries.splice(i,1)[0]!
-      entries.splice(j,0,item)
+      entries.splice(i,1)
+      entries.splice(j,0,entry)
     }
   }
-  const next={revision:current.revision+1,entries}
+  const next={ revision:current.revision+1,entries }
   if(!validRevision(next))throw Error('INVALID_NATIVE_MENU_RESULT')
   if(apply){
     // Critical local change: require an independently readable recovery point.
@@ -164,7 +169,7 @@ export function nativeMenuOperation(store:Store,raw:unknown,apply=false):{state:
     store.setItem(NATIVE_CHECKPOINT_KEY,backup)
     if(store.getItem(NATIVE_CHECKPOINT_KEY)!==backup)throw Error('NATIVE_MENU_CHECKPOINT_FAILED')
     if(store.getItem(NATIVE_MENU_KEY)!==before)throw Error('STALE_NATIVE_MENU_REVISION')
-    const payload=JSON.stringify({current:next,previous:current})
+    const payload=JSON.stringify({ current:next,previous:current })
     try{
       store.setItem(NATIVE_MENU_KEY,payload)
       const observed=read(store).current
@@ -178,15 +183,15 @@ export function nativeMenuOperation(store:Store,raw:unknown,apply=false):{state:
         try{read(store);throw Error('NATIVE_MENU_CONCURRENT_CHANGE')}
         catch(error){if(error instanceof Error&&error.message==='NATIVE_MENU_CONCURRENT_CHANGE')throw error}
       }
-      const restored:NativeRevision={revision:next.revision+1,entries:current.entries}
+      const restored:NativeRevision={ revision:next.revision+1,entries:current.entries }
       if(!validRevision(restored))throw Error('NATIVE_MENU_ROLLBACK_FAILED')
       try{
-        store.setItem(NATIVE_MENU_KEY,JSON.stringify({current:restored,previous:current}))
+        store.setItem(NATIVE_MENU_KEY,JSON.stringify({ current:restored,previous:current }))
         if(JSON.stringify(read(store).current)!==JSON.stringify(restored))throw Error('verify')
         checkpoint(store,restored)
       }catch{throw Error('NATIVE_MENU_ROLLBACK_FAILED')}
       throw Error('NATIVE_MENU_CHANGE_REVERTED')
     }
   }
-  return {state:apply?next:current,reason:apply?'NATIVE_MENU_SAVED':'NATIVE_MENU_PREFLIGHT'}
+  return { state:apply?next:current,reason:apply?'NATIVE_MENU_SAVED':'NATIVE_MENU_PREFLIGHT' }
 }

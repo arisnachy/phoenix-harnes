@@ -22,11 +22,17 @@ export type Plan = {
   videoPrompt: string
   scenes: string[]
   dialogue?: string[]
-  nativeAudio?: { language: string; voice: string; soundscape: string; music: string }
+  nativeAudio?: { speakerAppearance?: 'adult-woman' | 'adult-man' | 'girl' | 'boy'; language: string; voice: string; soundscape: string; music: string }
   guideWav?: string
   characterReferences?: readonly { name: string; png: Buffer }[]
   durationSeconds: number
   workspace: string
+}
+const speakerLabels = { 'adult-woman': 'an adult woman', 'adult-man': 'an adult man', girl: 'a girl', boy: 'a boy' } as const
+
+/** Build the visual cast direction from the explicit, shared speaking role. */
+export function h3SpeakerVisualDirection(role: keyof typeof speakerLabels | undefined): string {
+  return role ? 'The speaking character is ' + speakerLabels[role] + '. Preserve this character across shots.' : ''
 }
 const active = new Set<string>()
 const startsNewScene = /^\s*(?:\[cut\]|\[scene change\]|(?:hard )?cut to\b|corte a\b)/iu
@@ -142,6 +148,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       }
       const definitions = [
         '<Picture 1> is the cast and setting reference.',
+        ...[h3SpeakerVisualDirection(plan.nativeAudio.speakerAppearance)].filter(Boolean),
         ...(continuation ? ['<Picture 2> is the last retained frame of the previous shot.'] : []),
         ...refs.map(({ name }, position) => '<Picture ' + (position + (continuation ? 3 : 2)) + '> is the approved reference for ' + JSON.stringify(name) + '.'),
       ]
@@ -245,8 +252,8 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       if (await exists(clip.path)) continue
       if (rendered) return { completed: i, total }
       const review = join(dir, i + '.review.mp4')
-      const reviewError = () => Error('Toma ' + (i + 1) + ' conservada para revisión: la transcripción del diálogo no es concluyente. No vuelvas a renderizar el mismo plan automáticamente.')
-      if (await exists(review)) throw reviewError()
+      const uncertain = join(dir, String(i) + '.speech-uncertain')
+      const retryReceipt = join(dir, String(i) + '.review-retry')
       const prompt = renderPrompts[i]
       if (!prompt) throw Error('Falta el guion de la toma.')
       const last = clips[i - 1]
@@ -267,42 +274,67 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       const line = lines?.[i]?.trim()
       const language = plan.nativeAudio?.language
       const cursor = join(dir, i + '.next-seed')
-      const seed = await exists(cursor) ? Number(await readFile(cursor, 'utf8')) : 42
-      if (!Number.isSafeInteger(seed) || seed < 42 || seed > 0x7fffffff) throw Error('Semilla de reintento inválida.')
+      const savedSeed = await exists(cursor) ? Number(await readFile(cursor, 'utf8')) : 42
+      if (!Number.isSafeInteger(savedSeed) || savedSeed < 42 || savedSeed > 0x7ffffffe) throw Error('Semilla de reintento inválida.')
       const keptSeconds = clip.keepFrames / 24
       const reserve = finish[i]?.matchPrevious && finish[i]?.ambientOnly ? 1 : 0
       const renderSeconds = Math.min(15, Math.max(5, keptSeconds + reserve))
       const start = (n: number) => render(anchorImage, prompt, renderSeconds, previous, namedImages, n)
+      const receipt = await exists(retryReceipt)
+      let speechBounds: NativeH3SpeechBounds | undefined
+      const verify = async (take: Buffer) => {
+        signal.throwIfAborted()
+        speechBounds = undefined
+        return !verifyDialogue || !language ? true
+          : await verifyDialogue(take, line ?? '', language, signal, speakers[i], (bounds) => { speechBounds = bounds })
+      }
+      let output: Buffer | undefined
+      let fallback: Buffer | undefined
+      let seed = savedSeed
+      if (await exists(review)) {
+        const kept = await readFile(review)
+        const decision = await verify(kept)
+        if (decision === true) output = kept
+        else if (decision === 'review') fallback = kept
+        seed = Math.max(43, savedSeed)
+        if (!output && !receipt) {
+          await commit(retryReceipt, String(seed))
+        }
+      }
       async function* candidates() {
         const first = await start(seed)
         if (!Buffer.isBuffer(first)) { yield* first; return }
         yield first
-        const second = await start(seed + 1)
-        if (Buffer.isBuffer(second)) yield second
-        else yield* second
+        if (seed === savedSeed && !receipt) {
+          const second = await start(seed + 1)
+          if (Buffer.isBuffer(second)) yield second
+          else yield* second
+        }
       }
-      let output: Buffer | undefined
-      let speechBounds: NativeH3SpeechBounds | undefined
-      let rejected = 0
-      for await (const take of candidates()) {
-        signal.throwIfAborted()
+      let tried = 0
+      const hasPriorReview = await exists(review)
+      if (!output && !(hasPriorReview && receipt)) {
+        for await (const take of candidates()) {
+          const decision = await verify(take)
+          signal.throwIfAborted()
+          tried++
+          if (decision === true) { output = take; break }
+          if (decision === 'review' && !fallback) {
+            fallback = take
+            if (!await exists(review)) await commit(review, take)
+          }
+          await commit(cursor, String(seed + tried))
+          if (!hasPriorReview && fallback && tried === 1) await commit(retryReceipt, String(seed + tried))
+          if (tried >= (hasPriorReview ? 1 : 2)) break
+        }
+      }
+      if (!output && fallback) {
+        await commit(uncertain, String(i + 1))
+        output = fallback
         speechBounds = undefined
-        const decision = !verifyDialogue || !language ? true
-          : await verifyDialogue(take, line ?? '', language, signal, speakers[i], (bounds) => { speechBounds = bounds })
-        if (decision === 'review') {
-          await commit(review, take)
-          throw reviewError()
-        }
-        if (decision) {
-          output = take
-          break
-        }
-        signal.throwIfAborted()
-        await commit(cursor, String(seed + ++rejected))
-        if (rejected >= 2) break
       }
       if (!output) {
-        throw Error('No se pudo verificar el diálogo de la toma ' + (i + 1) + ' tras dos intentos. Se conservaron las tomas anteriores.')
+        throw Error('No se pudo verificar el diálogo de la toma ' + (i + 1) + ' tras los intentos previstos. Se conservaron las tomas anteriores.')
       }
       await commit(clip.path, output)
       if (speechBounds) await commit(join(dir, i + '.speech.json'), JSON.stringify(speechBounds))
@@ -375,9 +407,13 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       await rename(final, master)
       if (final !== temp) await unlink(temp).catch(() => {})
     }
-    return { completed: total, total, master,
-      ...(wantsUpscale && !finishProfile ? { finishWarning: 'Se guardó en resolución nativa: el escalador 768p no está disponible.' } : {}),
-    }
+    const uncertainShots = (await Promise.all(clips.map(async (_, i) =>
+      await exists(join(dir, String(i) + '.speech-uncertain')) ? i + 1 : undefined))).filter((i): i is number => i !== undefined)
+    const warnings = [
+      ...(wantsUpscale && !finishProfile ? ['Se guardó en resolución nativa: el escalador 768p no está disponible.'] : []),
+      ...(uncertainShots.length ? ['El video está montado; no se pudo confirmar el diálogo de las tomas ' + uncertainShots.join(', ') + '.'] : []),
+    ]
+    return { completed: total, total, master, ...(warnings.length ? { finishWarning: warnings.join(' ') } : {}) }
   } finally {
     active.delete(dir)
   }

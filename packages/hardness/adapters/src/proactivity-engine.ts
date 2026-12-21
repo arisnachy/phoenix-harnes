@@ -65,6 +65,8 @@ export interface ProactivityTask {
   readonly recipient?: string
   readonly targetAgentId?: string
   readonly executionPolicy?: 'companion-local' | 'companion-resident'
+  /** Host-issued only by the immediate Finix chat path. */
+  readonly companionLocalVideo?: true
   /** An automatic task that belongs to a finite UME mission (not a user recurring task). */
   readonly missionScope?: ScheduledMissionScope
   /** Optional home-feed policy; omitted keeps the adaptive default. */
@@ -96,6 +98,8 @@ export interface CreateProactivityTaskInput {
   readonly recipient?: string
   readonly targetAgentId?: string
   readonly executionPolicy?: 'companion-local' | 'companion-resident'
+  /** Host-issued only by the immediate Finix chat path. */
+  readonly companionLocalVideo?: true
   /** Scope applied only to non-user followups created within an active mission. */
   readonly missionScope?: ScheduledMissionScope
   /** Optional home-feed policy; omitted keeps the adaptive default. */
@@ -411,6 +415,9 @@ function parseTask(raw: unknown): ProactivityTask {
   if (raw.executionPolicy !== undefined && raw.executionPolicy !== 'companion-local' && raw.executionPolicy !== 'companion-resident') throw new Error('invalid executionPolicy')
   if (raw.executionPolicy === 'companion-local' && raw.delivery !== 'work') throw new Error('companion-local requires work delivery')
   if (raw.executionPolicy === 'companion-resident' && (raw.createdBy !== 'system' || raw.delivery !== 'work' || raw.condition !== undefined || raw.preparationInstruction !== undefined)) throw new Error('invalid companion-resident policy')
+  if (raw.companionLocalVideo !== undefined && (raw.companionLocalVideo !== true || raw.executionPolicy !== 'companion-local'
+    || raw.createdBy !== 'user' || raw.delivery !== 'work' || typeof raw.targetAgentId !== 'string'
+    || recurrence.kind !== 'once' || raw.condition !== undefined || raw.preparationInstruction !== undefined)) throw new Error('invalid Finix video capability')
   const missionScope = raw.missionScope
   if (missionScope !== undefined && (!isRecord(missionScope)
     || typeof missionScope.sessionId !== 'string' || missionScope.sessionId.length === 0
@@ -444,6 +451,7 @@ function parseTask(raw: unknown): ProactivityTask {
     ...(raw.recipient === undefined ? {} : { recipient: nonEmpty(raw.recipient, 'recipient') }),
     ...(raw.targetAgentId === undefined ? {} : { targetAgentId: nonEmpty(raw.targetAgentId, 'targetAgentId') }),
     ...((raw.executionPolicy === 'companion-local' || raw.executionPolicy === 'companion-resident') ? { executionPolicy: raw.executionPolicy } : {}),
+    ...(raw.companionLocalVideo === true ? { companionLocalVideo: true } : {}),
     ...(missionScope === undefined ? {} : { missionScope: missionScope as unknown as ScheduledMissionScope }),
     ...(raw.attentionMode === undefined ? {} : { attentionMode: raw.attentionMode }),
     ...(raw.attentionPriority === undefined ? {} : { attentionPriority: raw.attentionPriority }),
@@ -639,6 +647,7 @@ export class ProactivityEngine {
         ...(input.recipient === undefined ? {} : { recipient: nonEmpty(input.recipient, 'recipient') }),
         ...(input.targetAgentId === undefined ? {} : { targetAgentId: nonEmpty(input.targetAgentId, 'targetAgentId') }),
         ...(input.executionPolicy === undefined ? {} : { executionPolicy: input.executionPolicy }),
+        ...(input.companionLocalVideo === true ? { companionLocalVideo: true } : {}),
         ...(input.missionScope === undefined || input.createdBy === 'user' ? {} : {
           missionScope: {
             sessionId: nonEmpty(input.missionScope.sessionId, 'missionScope.sessionId'),
@@ -774,7 +783,7 @@ export class ProactivityEngine {
       const now = new Date()
       if (current === undefined || current.visibility !== 'visible' || current.createdBy === 'system'
         || current.condition !== undefined || current.preparationInstruction !== undefined || current.missionScope !== undefined
-        || current.executionPolicy === 'companion-resident' || (current.status !== 'scheduled' && current.status !== 'paused')
+        || current.executionPolicy === 'companion-resident' || current.companionLocalVideo === true || (current.status !== 'scheduled' && current.status !== 'paused')
         || (requireScheduled && current.status !== 'scheduled')
         || (current.status === 'scheduled' && Date.parse(current.nextRunAt) <= now.getTime())) {
         throw new Error('only ordinary future or paused tasks can be edited')

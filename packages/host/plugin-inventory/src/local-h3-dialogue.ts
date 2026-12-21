@@ -84,6 +84,13 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
     return true
   }
   if (showsExtraPhrase(heard) && showsExtraPhrase(checked)) return false
+  // Reject a substantially different line only when two recognizers agree on what was actually said.
+  // Small spelling/phonetic discrepancies alone still stay inconclusive.
+  if (wanted.length >= 4 && heard.length >= 4 && heard.length === checked.length
+    && heard.filter((word, i) => match(word, checked[i])).length * 5 >= heard.length * 4) {
+    const recognized = (words: string[]) => wanted.filter(word => words.some(actual => match(word, actual))).length
+    if (recognized(heard) * 2 < wanted.length && recognized(checked) * 2 < wanted.length) return false
+  }
   return 'review'
 }
 
@@ -92,7 +99,7 @@ async function transcribe(video: Buffer, language: string, mode: string, model: 
   return new Promise<Transcript | null>((resolve, reject) => {
     const child = execFile('uv', ['run', '--offline', '--no-project', '--with', 'faster-whisper', 'python',
       '-I', '-X', 'utf8', '-c', script, language, mode, model], {
-      signal, windowsHide: true, timeout: model === 'large-v3' ? 20_000 : 75_000, maxBuffer: 65_536, encoding: 'utf8',
+      signal, windowsHide: true, timeout: model === 'large-v3' ? 45_000 : 75_000, maxBuffer: 65_536, encoding: 'utf8',
     }, (error, stdout) => {
       if (signal.aborted) reject(signal.reason)
       else if (error) reject(Error('No se pudo verificar la voz con el transcriptor local de PHOENIX.'))

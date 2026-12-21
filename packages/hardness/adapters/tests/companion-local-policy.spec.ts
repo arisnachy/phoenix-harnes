@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import type { SessionEvent } from '@phoenix-ai/dsh-session'
-import { parseScheduledTaskCreation } from '../src/proactivity-rpc-input.ts'
+import { parseFinixChat, parseScheduledTaskCreation } from '../src/proactivity-rpc-input.ts'
 import { COMPANION_LOCAL_MODEL, COMPANION_LOCAL_TOOLS, companionAvailableTools, companionCognitivePlan, companionCognitiveContext, companionWantsCognitiveReceipt, companionCognitiveReceipt, companionEngineReceipts, companionEngineSummary, companionCompilePlan, companionOperationalEngine, companionOperationalChecks } from '../src/companion-local-policy.ts'
 const payload = { title: 'Revisar proyecto', instruction: 'Revisa avances', runAt: '2026-11-28T10:00:00Z', delivery: 'work' }
 describe('local companion admission', () => {
@@ -114,5 +114,23 @@ describe('automatic operational intelligence', () => {
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({ name: 'phoenix_self_assess', arguments: { goal: 'auto' }, agent, signal }))
     expect((await companionOperationalEngine(agent, 'dreaming', signal)).receipt.status).toBe('unavailable')
     expect(execute).toHaveBeenCalledOnce()
+  })
+})
+
+describe('Finix direct local video work', () => {
+  const request = { sessionId: 'session-test', instruction: 'Hazme un video cortito con un Playmobil.' }
+  it('admits only an explicit, one-off video request from the Finix chat', () => {
+    expect(parseFinixChat(request, 0).companionLocalVideo).toBe(true)
+    for (const instruction of ['No hagas un video', '¿Puedes explicarme cómo hacer un video?', 'Dame un guion para un video', 'misión cada 2 horas: Hazme un video', 'Hazme un video con HeyGen', 'Hazme un video, pero no lo generes todavía']) {
+      expect(parseFinixChat({ ...request, instruction }, 0).companionLocalVideo).toBeUndefined()
+    }
+    expect(parseScheduledTaskCreation({ ...payload, instruction: request.instruction, executionPolicy: 'companion-local' }, 0).companionLocalVideo).toBeUndefined()
+    expect(() => parseFinixChat({ ...request, companionLocalVideo: true }, 0)).toThrow()
+  })
+  it('exposes only native video and status for that task, never shell or cloud', () => {
+    const registry = ['read', 'bash', 'mcp__heygen__generate_video', 'local_video_generation', 'local_video_status']
+    expect(companionAvailableTools(registry, true).allow).toEqual(['tool_search', 'local_video_status', 'local_video_generation'])
+    expect(companionAvailableTools(registry).allow).toEqual(['tool_search', 'read'])
+    expect(companionAvailableTools([], true).allow).toEqual(['tool_search'])
   })
 })
