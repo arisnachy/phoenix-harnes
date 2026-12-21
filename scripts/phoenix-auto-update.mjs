@@ -898,6 +898,7 @@ function writePrepared(root, inspection, plan) {
     base: inspection.current,
     mode: plan.mode,
     files: plan.files,
+    behaviorGate: 1,
     preparedAt: new Date().toISOString(),
   })
 }
@@ -914,7 +915,7 @@ function clearPrepared(root) {
 
 function stagedCandidateValid(root, target) {
   const prepared = readPrepared(root)
-  if (prepared?.target !== target) return false
+  if (prepared?.target !== target || prepared.behaviorGate !== 1) return false
   if (prepared.base !== effectiveCurrentCommit(root)) return false
   const stage = stageDirectory(root)
   if (!sameRepositoryWorktree(root, stage)) return false
@@ -1035,6 +1036,33 @@ function promotedTargetStillCurrent(root, target) {
   return { current: false, latest }
 }
 
+function checkCandidateBehavior(stage, label, plan, report) {
+  let phase
+  const progress = value => {
+    phase = value
+    report(value)
+  }
+  try {
+    buildAndSmoke(stage, label, plan, progress)
+  } catch (error) {
+    if (plan.mode !== 'client' || !['build', 'smoke'].includes(phase)) throw error
+    console.error('[PHOENIX RECOVERY] Incremental staging failed. Trying one full rebuild in the inactive copy.')
+    plan.mode = 'full'
+    buildAndSmoke(stage, label, plan, progress)
+  }
+  if (plan.mode === 'none') return
+  report('smoke')
+  const checks = [
+    'packages/guard/quality-policy/tests/quality-policy.spec.ts',
+    'packages/hardness/adapters/tests/proactivity-engine.spec.ts',
+    'packages/client/ui-conversation/tests/desktop-live.client.spec.ts',
+  ]
+  for (const file of checks) {
+    if (!existsSync(join(stage, file))) throw new Error('Missing candidate regression suite: ' + file)
+  }
+  corepack(stage, ['pnpm', 'exec', 'vitest', 'run', '--maxWorkers=2', ...checks], { inherit: true })
+}
+
 function stageCandidate(root, inspection) {
   const target = inspection.target
   const facts = updateFacts(inspection)
@@ -1056,7 +1084,7 @@ function stageCandidate(root, inspection) {
   console.error(`[PHOENIX UPDATE] preparing stable ${target.slice(0, 12)} while PHOENIX remains available...`)
   const stage = ensureStagingWorktree(root, target)
   try {
-    buildAndSmoke(stage, `preflight ${target.slice(0, 12)}`, plan, (phase) => {
+    checkCandidateBehavior(stage, `preflight ${target.slice(0, 12)}`, plan, (phase) => {
       writeState(root, { status: 'preparing', phase, ...facts })
     })
 
