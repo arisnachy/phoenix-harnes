@@ -22,11 +22,17 @@ export type Plan = {
   videoPrompt: string
   scenes: string[]
   dialogue?: string[]
-  nativeAudio?: { language: string; voice: string; soundscape: string; music: string }
+  nativeAudio?: { speakerAppearance?: 'adult-woman' | 'adult-man' | 'girl' | 'boy'; language: string; voice: string; soundscape: string; music: string }
   guideWav?: string
   characterReferences?: readonly { name: string; png: Buffer }[]
   durationSeconds: number
   workspace: string
+}
+const speakerLabels = { 'adult-woman': 'an adult woman', 'adult-man': 'an adult man', girl: 'a girl', boy: 'a boy' } as const
+
+/** Build the visual cast direction from the explicit, shared speaking role. */
+export function h3SpeakerVisualDirection(role: keyof typeof speakerLabels | undefined): string {
+  return role ? 'The speaking character is ' + speakerLabels[role] + '. Preserve this character across shots.' : ''
 }
 const active = new Set<string>()
 const startsNewScene = /^\s*(?:\[cut\]|\[scene change\]|(?:hard )?cut to\b|corte a\b)/iu
@@ -142,6 +148,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       }
       const definitions = [
         '<Picture 1> is the cast and setting reference.',
+        ...[h3SpeakerVisualDirection(plan.nativeAudio.speakerAppearance)].filter(Boolean),
         ...(continuation ? ['<Picture 2> is the last retained frame of the previous shot.'] : []),
         ...refs.map(({ name }, position) => '<Picture ' + (position + (continuation ? 3 : 2)) + '> is the approved reference for ' + JSON.stringify(name) + '.'),
       ]

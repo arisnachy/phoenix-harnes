@@ -65,7 +65,7 @@ it('passes literal native speech in a tagged track, not as camera directions or 
       workspace: root, imagePrompt: 'Toy in a blue outfit', videoPrompt: 'Intro',
       scenes: ['Ken waves and then lowers his hand. Static medium shot.', 'Ken lifts the red box.'],
       dialogue: ['Hola, bienvenidos al show de Ken.', 'Miren lo que encontré.'],
-      nativeAudio: { language: 'Spanish', voice: 'an adult Dominican voice', soundscape: 'Quiet room tone.', music: 'N/A' },
+      nativeAudio: { language: 'Spanish', voice: 'an adult Dominican voice', speakerAppearance: 'adult-man', soundscape: 'Quiet room tone.', music: 'N/A' },
       durationSeconds: 16,
     }, AbortSignal.timeout(5000), async () => Buffer.from('reference'),
     async (_image, prompt) => {
@@ -74,6 +74,7 @@ it('passes literal native speech in a tagged track, not as camera directions or 
     })
     const [opening] = prompts
     expect(opening).toContain('detailed_description:')
+    expect(opening).toContain('The speaking character is an adult man.')
     expect(opening).toMatch(/\[\d+s-\d+s\].*<d>/u)
     expect(opening).toContain('closed-mouth reaction')
     expect(opening).toContain('Ken waves and then lowers his hand.')
@@ -92,7 +93,7 @@ it('rejects dialogue markup smuggled into the shot directions before the GPU sta
   await expect(produce({ root: 'unused', python: 'unused' }, {
     workspace: 'unused', imagePrompt: 'Toy', videoPrompt: 'Intro',
     scenes: ['Ken waves <d>Unintended line</d>'], dialogue: ['Hola.'],
-    nativeAudio: { language: 'Spanish', voice: 'an adult Dominican voice', soundscape: 'Quiet room tone.', music: 'N/A' },
+    nativeAudio: { language: 'Spanish', voice: 'an adult Dominican voice', speakerAppearance: 'adult-man', soundscape: 'Quiet room tone.', music: 'N/A' },
     durationSeconds: 5,
   }, AbortSignal.timeout(5000), fail, fail)).rejects.toThrow(/diálogo.*marcas/i)
 })
