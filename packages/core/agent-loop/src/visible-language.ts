@@ -1,3 +1,5 @@
+import type { StreamChunk } from '@phoenix-ai/dsh-llm'
+
 export type VisibleLanguage = 'es' | 'en' | 'zh'
 
 /** A tool result or a teammate's older narration is never an explicit human language change. */
@@ -36,4 +38,57 @@ export function visibleLanguageInstruction(language: VisibleLanguage | undefined
   if (language === 'en') return 'Use the configured language, English, for all user-visible replies and progress, including after tools.'
     + ' Preserve literal quotes, code and identifiers.'
   return ''
+}
+
+// Require grammatical evidence, never isolated field labels, error codes or API names.
+const openings = new Set([
+  'the', 'i', 'we', 'it', 'this', 'that', 'now', 'next', 'before', 'after', 'first', 'let', 'there', 'all', 'here', 'schema',
+  'page', 'form', 'done', 'found', 'checking', 'my', 'your', 'clicking', 'since', 'based', 'looks', 'search', 'browser',
+])
+const englishGrammar = [
+  /\b(?:your|my|the|this)\s+(?:request|browser|order|account|search|results?|page|button|form)\s+(?:was|has|is|are|will|can)\b/iu,
+  /\b(?:on the|in the|to the|from the|for the|and then|based on|looks like|to check|to verify|to find|to open)\s+[a-z]/iu,
+  /\b(?:i|we)['’](?:ll|ve|m|re|d)\s+[a-z]/iu,
+  /\b(?:i|we)\s+(?:will|have|can|need|found|checked|verified|opened|am|tried|could|see|should)\b/iu,
+  /\b(?:the|this|that|all)\s+[\w -]{1,44}\s+(?:is|are|was|were|has|have|can|could|does|did|failed)\b/iu,
+  /\b(?:let me|before filling|after checking|here is|there are|there is|fill in the|check the|open the|verify the)\b/iu,
+  /\b(?:schema|page|form)\s+(?:confirmed|loaded|opened|verified|submitted|mapped)\b/iu,
+]
+
+/**
+ * Inspect only the opening of a local Spanish continuation before publishing it.
+ * Null requests a fresh completion before any tool call can be dispatched.
+ * @param stream - Provider chunks, including possibly fragmented text.
+ * @returns Original chunks in order or a single retry signal.
+ */
+export async function* checkSpanishOpening(stream: AsyncIterable<StreamChunk>): AsyncGenerator<StreamChunk | null> {
+  const held: StreamChunk[] = []
+  let prefix = ''
+  let checking = true
+  for await (const chunk of stream) {
+    if (!checking) { yield chunk; continue }
+    if (chunk.type === 'block-start' && chunk.blockType === 'text') { held.push(chunk); continue }
+    if (chunk.type === 'text-delta' || (chunk.type === 'block-end' && chunk.block.type === 'text')) {
+      held.push(chunk)
+      const complete = chunk.type === 'block-end' && chunk.block.type === 'text' ? chunk.block.text : ''
+      prefix = (chunk.type === 'text-delta' ? prefix + chunk.text : complete).slice(0, 112).trimStart()
+      const prose = prefix.replace(/^(?:\*\*|[-*] )/u, '')
+      const candidate = openings.has(prose.match(/^[a-z]+/iu)?.[0]?.toLowerCase() ?? '')
+      if (candidate && englishGrammar.some(pattern => pattern.test(prose))) {
+        yield null
+        return
+      }
+      if (chunk.type === 'text-delta' && held.length < 112 && prefix.length < 112
+        && (candidate || /^[a-z*]{0,9}$/iu.test(prose))) continue
+    } else if (!held.length && (chunk.type === 'reasoning-delta'
+      || (chunk.type === 'block-start' && chunk.blockType === 'reasoning')
+      || (chunk.type === 'block-end' && chunk.block.type === 'reasoning'))) {
+      yield chunk
+      continue
+    } else held.push(chunk)
+    checking = false
+    yield* held
+    held.length = 0
+  }
+  yield* held
 }
