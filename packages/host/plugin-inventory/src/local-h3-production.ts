@@ -10,6 +10,41 @@ import type { NativeH3SpeechBounds } from './local-h3-dialogue.js'
 import { smoothLocalH3Motion } from './local-h3-motion.js'
 import { singularityH3Profile } from './local-h3-ref2va.js'
 
+// Keep compressed video packets; replace only audio, never the picture.
+const silenceRepair = String.raw`import av,numpy as np,sys
+from fractions import Fraction
+src_path,dst_path,seconds,kind=sys.argv[1:]
+rate=48000
+rng=np.random.default_rng(821)
+kernel=np.hanning(41 if kind=="wind" else 11 if kind=="rain" else 81).astype(np.float32)
+kernel /= np.linalg.norm(kernel)
+history=np.zeros(len(kernel)-1,dtype=np.float32)
+with av.open(src_path) as src,av.open(dst_path,"w") as dst:
+    stream=src.streams.video[0]
+    video=dst.add_stream_from_template(stream)
+    audio=dst.add_stream("aac",rate=rate)
+    audio.layout="stereo"
+    for packet in src.demux(stream):
+        if packet.dts is not None:
+            packet.stream=video
+            dst.mux(packet)
+    remaining=round(float(seconds)*rate)
+    position=0
+    while remaining:
+        n=min(1024,remaining)
+        values=np.concatenate((history,rng.standard_normal(n,dtype=np.float32)))
+        history=values[-(len(kernel)-1):]
+        bed=np.convolve(values,kernel,mode="valid")*(.008 if kind!="room" else .002)
+        frame=av.AudioFrame.from_ndarray(np.stack((bed,bed)).astype(np.float32),format="fltp",layout="stereo")
+        frame.pts,frame.time_base,frame.sample_rate=position,Fraction(1,rate),rate
+        for packet in audio.encode(frame):
+            dst.mux(packet)
+        position+=n
+        remaining-=n
+    for packet in audio.encode():
+        dst.mux(packet)
+`
+
 const extract = String.raw`import av,sys
 from collections import deque
 from fractions import Fraction
@@ -134,13 +169,18 @@ async function exists(path: string) {
  * @param finishProfile - Optional provisioned CPU upscale profile.
  * @returns Progress or the finished master.
  */
-export async function produce(media: { root: string; python: string; profile?: string }, plan: Plan, signal: AbortSignal,
-  draw: () => Promise<Buffer>,
-  render: (image: Buffer, prompt: string, seconds: number, previous?: Buffer,
-    namedRefs?: readonly Buffer[], seed?: number, previousTail?: Buffer) => Promise<Buffer> | AsyncIterable<Buffer>,
-  verifyDialogue?: (video: Buffer, line: string, language: string, signal: AbortSignal, speaker?: string,
-    onVerifiedSpeech?: (bounds: NativeH3SpeechBounds) => void) => Promise<boolean | 'review'>,
-  finishProfile?: string) {
+export async function produce(media: {
+  root: string
+  python: string
+  profile?: string
+  repairSilentAudio?: (source: string, target: string, seconds: number, ambience: string) => Promise<void>
+}, plan: Plan, signal: AbortSignal,
+draw: () => Promise<Buffer>,
+render: (image: Buffer, prompt: string, seconds: number, previous?: Buffer,
+  namedRefs?: readonly Buffer[], seed?: number, previousTail?: Buffer) => Promise<Buffer> | AsyncIterable<Buffer>,
+verifyDialogue?: (video: Buffer, line: string, language: string, signal: AbortSignal, speaker?: string,
+  onVerifiedSpeech?: (bounds: NativeH3SpeechBounds) => void) => Promise<boolean | 'review'>,
+finishProfile?: string) {
   const temporal = media.profile === singularityH3Profile
   const lengths = shotLengths(plan.durationSeconds, plan.scenes.length)
   if (temporal && (process.env.PHOENIX_H3_RESOLUTION === '768p' || lengths.some(seconds => seconds > 6))) {
@@ -321,7 +361,9 @@ export async function produce(media: { root: string; python: string; profile?: s
       const keptSeconds = clip.keepFrames / 24
       const reserve = !temporal && finish[i]?.matchPrevious && finish[i]?.ambientOnly ? 1 : 0
       const renderSeconds = Math.min(15, Math.max(5, keptSeconds + reserve))
-      const start = (n: number) => render(anchorImage, prompt, renderSeconds, previous, namedImages, n, previousTail)
+      const renderPrompt = line === '' && prompt.length <= 2380
+        ? prompt + '\nAudio constraint: no speech, singing, whispers, vocals, or dialogue. Only ambience, music and effects.' : prompt
+      const start = (n: number) => render(anchorImage, renderPrompt, renderSeconds, previous, namedImages, n, previousTail)
       const receipt = await exists(retryReceipt)
       let speechBounds: NativeH3SpeechBounds | undefined
       const verify = async (take: Buffer) => {
@@ -336,6 +378,11 @@ export async function produce(media: { root: string; python: string; profile?: s
       }
       let output: Buffer | undefined
       let fallback: Buffer | undefined
+      // An explicitly empty script line is different from omitted dialogue.
+      const silent = line === '' && !!language && !!verifyDialogue
+      const rejected = join(dir, i + '.rejected-voice.mp4')
+      const repaired = join(dir, i + '.audio-repaired')
+      let unexpectedVoice: Buffer | undefined
       let seed = savedSeed
       if (await exists(review)) {
         const kept = await readFile(review)
@@ -365,6 +412,10 @@ export async function produce(media: { root: string; python: string; profile?: s
           signal.throwIfAborted()
           tried++
           if (decision === true) { output = take; break }
+          if (silent && decision === false && !unexpectedVoice) {
+            if (!await exists(rejected)) await commit(rejected, take)
+            unexpectedVoice = take
+          }
           if (decision === 'review' && !fallback) {
             fallback = take
             if (!await exists(review)) await commit(review, take)
@@ -373,6 +424,22 @@ export async function produce(media: { root: string; python: string; profile?: s
           if (!hasPriorReview && fallback && tried === 1) await commit(retryReceipt, String(seed + tried))
           if (tried >= (hasPriorReview ? 1 : 2)) break
         }
+      }
+      if (!output && !fallback && silent && unexpectedVoice) {
+        const working = join(dir, randomUUID() + '.ambient.mp4')
+        try {
+          const ambience = plan.nativeAudio?.soundscape ?? ''
+          const kind = /\b(?:rain|lluvia)\b/iu.test(ambience) ? 'rain'
+            : /\b(?:wind|viento|breeze)\b/iu.test(ambience) ? 'wind' : 'room'
+          if (media.repairSilentAudio) await media.repairSilentAudio(rejected, working, keptSeconds, kind)
+          else await run(silenceRepair, rejected, working, String(keptSeconds), kind)
+          const candidate = await readFile(working)
+          if (await verify(candidate) === true) {
+            await commit(repaired, kind)
+            output = candidate
+          }
+        } catch { signal.throwIfAborted() }
+        finally { await unlink(working).catch(() => {}) }
       }
       if (!output && fallback) {
         await commit(uncertain, String(i + 1))
@@ -457,8 +524,12 @@ export async function produce(media: { root: string; python: string; profile?: s
     }
     const uncertainShots = (await Promise.all(clips.map(async (_, i) =>
       await exists(join(dir, String(i) + '.speech-uncertain')) ? i + 1 : undefined))).filter((i): i is number => i !== undefined)
+    const repairedShots = (await Promise.all(clips.map(async (_, i) =>
+      await exists(join(dir, i + '.audio-repaired')) ? i + 1 : undefined))).filter((i): i is number => i !== undefined)
     const warnings = [
       ...(wantsUpscale && !finishProfile ? ['Se guardó en resolución nativa: el escalador 768p no está disponible.'] : []),
+      ...(repairedShots.length ? ['Se sustituyó el audio no previsto por ambiente local en las tomas '
+        + repairedShots.join(', ') + '; no se conservaron los efectos o música de esas pistas.'] : []),
       ...(uncertainShots.length ? ['El video está montado; no se pudo confirmar el diálogo de las tomas ' + uncertainShots.join(', ') + '.'] : []),
     ]
     return { completed: total, total, master, ...(warnings.length ? { finishWarning: warnings.join(' ') } : {}) }

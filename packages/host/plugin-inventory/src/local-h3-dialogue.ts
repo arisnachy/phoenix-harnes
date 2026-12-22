@@ -58,7 +58,7 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   const primary = await transcribe(video, language, mode, 'tiny', signal)
   if (primary === null) throw Error('No se pudo verificar la voz: falta la transcripción local.')
   const heard = tokens(primary.text)
-  if (wanted.length === 0) return heard.length === 0
+  if (wanted.length === 0 && heard.length === 0) return true
   const spanish = /^(es(?:-[a-z0-9]+)*|español|spanish)$/iu.test(language.trim())
   const match = (expected: string, actual: string | undefined) => expected === actual || (spanish && actual !== undefined
     && (expected.replace(/v/gu, 'b') === actual.replace(/v/gu, 'b')
@@ -77,6 +77,10 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   })
   signal.throwIfAborted()
   const checked = second === null ? [] : tokens(second.text)
+  // Both passes use VAD in ambience mode. An uncorroborated alarm must
+  // not cause replacement of actual effects or music.
+  if (wanted.length === 0) return second === null || checked.length === 0 ? 'review' : false
+
   if (exact(checked) && heard.length <= wanted.length + 1) {
     // Only the matching recognizer can locate the verified line. A disputed
     // Tiny transcript may extend into background effects past the retained cut.

@@ -20,7 +20,7 @@ it('checks continuous speech without VAD splits and holds uncertain extra words 
   const check = (line: string) => verifyLocalH3Dialogue(clip, line, 'Spanish', new AbortController().signal)
   expect(await check('La luna ilumina el jardín.')).toBe(true)
   expect(await check('La luna ilumina.')).toBe('review')
-  expect(await check('')).toBe(false)
+  expect(await check('')).toBe('review')
 })
 
 

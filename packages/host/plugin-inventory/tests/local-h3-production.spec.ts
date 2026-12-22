@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -337,4 +337,33 @@ it('uses one scene bed only for supported ambience and verified dialogue timings
   expect(localH3ContinuousBed(rain, ['Hola'], [undefined])).toBeUndefined()
   expect(localH3ContinuousBed({ ...rain, music: 'String quartet' }, ['Hola'], [speech])).toBeUndefined()
   expect(localH3ContinuousBed({ ...rain, soundscape: 'Rain and a loud door slam' }, ['Hola'], [speech])).toBeUndefined()
+})
+
+
+it('checkpoints repaired silent audio after two rejected candidates and keeps the source', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-silent-repair-'))
+  let attempts = 0
+  let repairs = 0
+  try {
+    const result = await produce({
+      root, python: 'unused',
+      repairSilentAudio: async (source, target, _seconds, ambience) => {
+        expect(await readFile(source, 'utf8')).toBe('invented speech 1')
+        expect(ambience).toBe('wind')
+        repairs++
+        await writeFile(target, 'same video with wind')
+      },
+    }, {
+      workspace: root, imagePrompt: 'Stage', videoPrompt: 'Scene',
+      scenes: ['The boy appears.', '[cut] The hall darkens.'], dialogue: ['', ''], durationSeconds: 16,
+      nativeAudio: { language: 'Spanish', voice: 'N/A', soundscape: 'Wind and footsteps.', music: 'Strings.' },
+    }, AbortSignal.timeout(5000), async () => Buffer.from('cast'),
+    async () => Buffer.from('invented speech ' + ++attempts),
+    async (video, expected) => expected === '' && video.toString() === 'same video with wind')
+    expect(result).toEqual({ completed: 1, total: 2 })
+    expect([attempts, repairs]).toEqual([2, 1])
+    const [folder] = await readdir(root)
+    expect(await readFile(join(root, folder!, '0.mp4'), 'utf8')).toBe('same video with wind')
+    expect(await readFile(join(root, folder!, '0.rejected-voice.mp4'), 'utf8')).toBe('invented speech 1')
+  } finally { await rm(root, { recursive: true, force: true }) }
 })
