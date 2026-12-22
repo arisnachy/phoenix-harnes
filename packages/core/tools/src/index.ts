@@ -1664,7 +1664,7 @@ export class ToolRuntime extends Service {
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
       },
       execute: (args, exec) => {
-        if (local && exec.agent && args && typeof args === 'object' && !Array.isArray(args) && typeof args.repair === 'string') {
+        if (local && exec.agent && args && typeof args === 'object' && 'repair' in args && typeof args.repair === 'string') {
           return Promise.resolve(this.repairSelection(exec.agent, args.repair.trim()))
         }
         return Promise.resolve(this.searchMcpTools(args, exec.agent))
