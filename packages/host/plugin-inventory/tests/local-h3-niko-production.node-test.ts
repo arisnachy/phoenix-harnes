@@ -373,7 +373,7 @@ test('a one-shot editorial repair emits its action and literal line once, withou
   assert.equal(prompt.match(/Editorial repair:/gu)?.length,1)
   assert.equal(prompt.includes('[speaker:'),false)
   assert.equal(prompt.match(/Entonces deberíamos venir más seguido\./gu)?.length,1)
-  assert.ok(prompt.includes('<d>'+line+'</d>'))
+  assert.ok(prompt.includes('<d>[Spanish] '+line+'</d>'))
 })
 
 test('short speech has a single utterance and a physical quiet tail instead of filling all available time',()=>{
@@ -387,4 +387,25 @@ test('short speech has a single utterance and a physical quiet tail instead of f
   const long=buildNikoSpeechTimingDirective(158,142,false,'Esta es una frase extensa que requiere respirar y hablar con naturalidad.')
   assert.match(long,/5\.34 seconds/u)
   assert.match(long,/single utterance/u)
+})
+
+test('native Ref2VA director uses the six-section proven workflow with stable speaker and exact audio windows',()=>{
+  const line='Mira la puerta.'
+  const plan={ workspace:'test',imagePrompt:'Ana left, Luis center, Vera right',videoPrompt:'A quiet station',
+    scenes:['Ana glances at the clock.','Luis looks at the door. [speaker: Luis] He lowers his gaze.'],dialogue:['Se apagó la luz.',line],
+    durationSeconds:12,visualStyle:'Hand-drawn anime',speakerVoices:[{ speaker:'Ana',voice:'adult female' },{ speaker:'Luis',voice:'adult male' }],
+    nativeAudio:{ language:'Spanish',voice:'adult male',soundscape:'quiet wind room tone',music:'N/A',
+      shotAudio:[{ soundscape:'quiet wind',music:'N/A' },{ soundscape:'quiet wind',music:'N/A' }] } }
+  const prompt=buildNikoShotPrompt(plan,2,plan.scenes[1]!,line,'Luis','adult male',{
+    cast:['Ana','Luis','Vera'],speakerReference:true,continuation:true,deliveredFrames:136,keepFrames:136,followingContinuation:true,anchorDescription:'Ana green coat, Luis brown coat and round glasses, Vera purple coat.' })
+  const sections=['subject_definitions','summary','retention_analysis','detailed_description','overall_soundscape','non_diegetic_music']
+  assert.deepEqual([...prompt.matchAll(/^([a-z_]+):$/gmu)].map(m=>m[1]),sections)
+  assert.match(prompt,/<Subject 2>.*Luis.*<Picture 2>/u)
+  assert.match(prompt,/<Subject 2> \(S2\).*<d>\[Spanish\] Mira la puerta\.<\/d>/u)
+  assert.match(prompt,/\[0s-2\.92s\]/u)
+  assert.match(prompt,/Ana green coat, Luis brown coat and round glasses, Vera purple coat\./u)
+  assert.match(prompt,/\[2\.92s-[0-9.]+s\]/u)
+  assert.equal(prompt.split(line).length-1,1)
+  assert.ok(prompt.indexOf('He lowers his gaze.')>prompt.indexOf('</d>'))
+  assert.ok(!prompt.includes('Se apagó la luz.'))
 })

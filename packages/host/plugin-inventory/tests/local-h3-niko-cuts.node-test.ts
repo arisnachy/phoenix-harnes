@@ -292,7 +292,7 @@ test('binds independent reference roles to actual image sockets without blending
   const spoken=nikoReferenceDirective(['Lucía','Marco'],'Lucía')
   assert.match(spoken,/<Picture 1>.*opening composition/u)
   assert.match(spoken,/<Subject 1> is Lucía.*<Picture 2>/u)
-  assert.match(spoken,/never blend/u)
+  assert.match(spoken,/identity remains distinct/u)
   assert.doesNotMatch(nikoReferenceDirective(['Marco']),/<Picture 2>/u)
 })
 

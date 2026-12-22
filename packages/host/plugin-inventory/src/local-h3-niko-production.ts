@@ -194,36 +194,80 @@ export function buildNikoSpeechTimingDirective(deliveredFrames:number,keepFrames
     +' Keep the planned ambient sound continuous.'
 }
 /** Compile only facts scheduled for this take. Episode synopsis and legacy audio are not shot directions. */
-export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:string,speaker?:string,voice?:string):string {
+interface NikoPromptContext {
+  cast:readonly string[]
+  speakerReference:boolean
+  continuation:boolean
+  deliveredFrames:number
+  keepFrames:number
+  followingContinuation:boolean
+  openingGuide?:boolean
+  anchorDescription?:string
+}
+/** Match the six sections and raw audio clock of the proven Ref2VA lab graph. */
+export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:string,speaker?:string,voice?:string,
+  context?:NikoPromptContext):string {
   const audio=plan.nativeAudio
   if(!audio)throw Error('Falta audio nativo.')
   const single=plan.scenes.length===1
   if(audio.shotAudio && audio.shotAudio.length!==plan.scenes.length)throw Error('Indica un bloque de audio por toma.')
   const scoped=audio.shotAudio?.[ordinal-1]??(single?audio:undefined)
   const clean=(value:string)=>value.replace(/\[speaker:[^\]]+\]/giu,'').split(line||'\0').join('').trim()
-  const action=clean(scene)
-  const overview=single?clean(plan.videoPrompt):''
-  const spoken=speaker && line
-    ? 'Only '+speaker+' speaks '+audio.language+' in '+(voice??audio.voice)+': <d>'+line+'</d>\n'
-      + 'Clearly visible speaking mouth. Finish speaking before the final second; all other characters listen.'
-    : 'No spoken dialogue. All mouths remain closed.'
+  const action=clean(scene),overview=single?clean(plan.videoPrompt):''
+  const boundary=/\[speaker:[^\]]+\]/iu.exec(scene)
+  const before=boundary?clean(scene.slice(0,boundary.index)):action
+  const after=boundary?clean(scene.slice(boundary.index+boundary[0].length)):''
+  const cast=context?.cast.length?context.cast:plan.characterReferences?.length?plan.characterReferences.map(r=>r.name):speaker?[speaker]:[]
+  const key=(name:string)=>name.normalize('NFKC').trim().toLowerCase()
+  const speakerIndex=speaker?cast.findIndex(name=>key(name)===key(speaker)):-1
+  const voiceIndex=speaker?plan.speakerVoices?.findIndex(v=>key(v.speaker)===key(speaker))??-1:-1
+  const actor=speakerIndex>=0?'<Subject '+(speakerIndex+1)+'> ':''
+  const id='(S'+(voiceIndex>=0?voiceIndex+1:1)+')'
+  const label=speaker?actor+id+', '+speaker:''
+  const utterance=label+' in a '+(voice??audio.voice)+' voice says once <d>['+audio.language+'] '+line+'</d>.'
+  let detail=speaker&&line?`${before} ${utterance} Clearly visible mouth; lips settle closed after the line. ${after}`
+    :action+' No spoken dialogue. All mouths remain closed.'
+  if(context&&speaker&&line){
+    const offset=context.continuation?22/24:0
+    const raw=context.deliveredFrames/24+offset
+    const deadline=Math.max(0,nikoSpeechDeadline(context.deliveredFrames,context.deliveredFrames-context.keepFrames,
+      context.followingContinuation)-.5)
+    const words=[...new Intl.Segmenter(undefined,{ granularity:'word' }).segment(line)].filter(p=>p.isWordLike).length
+    const speechLength=Math.max(1.5,words/2.4)
+    const start=Math.max(0,Math.min(2,deadline-speechLength))
+    const finish=Math.min(deadline,start+speechLength)
+    const t=(seconds:number)=>seconds.toFixed(2)
+    const startRaw=t(start+offset),finishRaw=t(finish+offset)
+    detail='[0s-'+startRaw+'s] '+before+' The characters breathe quietly with lips closed. '
+      +'['+startRaw+'s-'+finishRaw+'s] '+utterance+' The speaker mouth is visible. '
+      +'['+finishRaw+'s-'+t(raw)+'s] '+after+' The speaker settles with lips closed; physical ambience continues.'
+  }
+  const definitions=nikoReferenceDirective(cast,(context?.speakerReference??!!speaker)?speaker:undefined)
   return [
-    ...(plan.visualStyle ? ['Visual style: '+plan.visualStyle] : []),
-    ...(overview&&overview!==action ? [overview] : []),
-    action, spoken,
-    ...(scoped ? ['Ambient audio: '+scoped.soundscape+'. Music: '+scoped.music+'.']
-      : ['Audio: use only the physical sounds described in this shot. No additional score.']),
-  ].filter(Boolean).join('\n')
+    'subject_definitions:\n'+definitions,
+    'summary:\n'+(context?.continuation?'[video continuation + reference generation] Continue the accepted AV motion and ambience.'
+      :'[reference generation] One audiovisual shot from the approved opening composition.'),
+    'retention_analysis:\n<Picture 1>: fully_preserved - approved composition, wardrobe, persistent objects, light and visual medium.'
+      +(context?.anchorDescription?'\nApproved opening details: '+clean(context.anchorDescription):'')
+      +cast.map((name,index)=>'\n<Subject '+(index+1)+'> ('+name+'): fully_preserved - the same visible identity, hair, costume and physical relation.').join(''),
+    'detailed_description:\n'+(plan.visualStyle?plan.visualStyle+'\n':'')+'[Shot 1] '
+      +(context?.openingGuide?'Intentional camera cut. Start from <Picture 1>; retain the approved camera axis and physical state. ':'')
+      +(overview&&overview!==action?overview+' ':'')+detail,
+    'overall_soundscape:\n'+(scoped?scoped.soundscape:'Physical sounds described in the current shot.' )+' Continuous ambient bed.',
+    'non_diegetic_music:\n'+(scoped?.music??'N/A'),
+  ].join('\n\n')
 }
 
 /** Roles match the exact ordered Ref2VA sockets, not a guessed subject grouping. */
 export function nikoReferenceDirective(cast:readonly string[],speaker?:string):string {
   return [
     '<Picture 1> is the approved opening composition, scene, clothing and positions for this camera angle.',
-    'Keep each visible character distinct: '+(cast.join(', ')||'none')+'. Preserve props, ambient light and rendering style.',
-    ...(speaker?['<Subject 1> is '+speaker+', whose individual face, hair and wardrobe reference is <Picture 2>.',
-      'Use <Picture 2> for this character only; never blend this identity with another character in <Picture 1>.']:[]),
-  ].join(' ')
+    ...cast.map((name,index)=>'<Subject '+(index+1)+'> is '+name+' in <Picture 1>'
+      +(name===speaker?', whose individual face, hair and wardrobe reference is <Picture 2>.':'.')),
+    (cast.length?'Keep each visible character distinct: '+cast.join(', ')+'.':'Preserve the visible cast from <Picture 1>.')
+      +' Preserve props, ambient light and rendering style.',
+    ...(speaker?['Use <Picture 2> for this character only; each identity remains distinct.']:[]),
+  ].join('\n')
 }
 /** One resumable director step: no accepted artifact can be regenerated on resume. */
 export async function produceNikoDirector(root: string, plan: Plan, signal: AbortSignal,
@@ -404,12 +448,11 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         let candidate: Candidate
         if(recovered){candidate=JSON.parse(recovered.toString()) as Candidate}
         else {
-          const prompt=(adaptiveCut?'Intentional camera cut, same location and cast. Preserve the preceding action state; do not repeat earlier dialogue. New shot begins directly with the planned action.\n':'')
-            +(anchor.identityPolicy===2?nikoReferenceDirective(clock.cast,speakerPng?speaker:undefined)+'\n':'')
-            +(openingGuide?'Start exactly from the locked opening frame. Maintain the approved camera axis, cast and object/action state; no unplanned camera rotation.\n':'')
-            +buildNikoShotPrompt(plan,ordinal,scene,line,speaker,voice?.voice)
-            +buildNikoSpeechTimingDirective(clock.deliveredFrames,clock.keepFrames,timeline.shots[ordinal]?.continuation===true,line)
-            +(clock.keepFrames<clock.deliveredFrames?'\nComplete the action before the final second; hold the final pose.':'')
+          const prompt=buildNikoShotPrompt(plan,ordinal,scene,line,speaker,voice?.voice,{
+            cast:clock.cast,speakerReference:!!speakerPng,continuation:clock.continuation,
+            deliveredFrames:clock.deliveredFrames,keepFrames:clock.keepFrames,
+            followingContinuation:timeline.shots[ordinal]?.continuation===true,openingGuide:!!openingGuide||adaptiveCut,
+            anchorDescription:clock.anchor||anchor.prompt })
           let renderFailure:{ error:unknown }|undefined
           try{
             const remaining=timeline.shots.slice(ordinal-1)
@@ -709,8 +752,7 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
       verifyAnchor:async input=>({ status:hash(input.png)===hash(lockedGuide)?'match':'mismatch' }),
       resolveSpeaker:async (name)=>{const png=identityRefs.find(r=>r.name.normalize('NFKC').toLowerCase()===name.normalize('NFKC').toLowerCase())?.png
         if(!png)throw Error('No se encontró el retrato original.');return png},
-      render:input=>deps.render({ ...input,group:lockedGuide,openingGuide:lockedGuide,
-        prompt:nikoReferenceDirective(clock.cast,input.speaker?speakerMatch?.[1]:undefined)+'\n'+input.prompt }),
+      render:input=>deps.render({ ...input,group:lockedGuide,openingGuide:lockedGuide }),
       verify:input=>deps.verify({ ...input,group:lockedGuide,prior,timeline:{ ordinal:total,previousScene:prevClock.scene,
         futureScenes:[],visualStyle:plan.visualStyle,visibleCast:clock.cast,openingAnchor:prompt } }),
       ...(preview?{ preview:(item:NikoPreview)=>preview({ ...item,ordinal:item.ordinal===0?0:total,total }) }:{}),
