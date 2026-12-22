@@ -1434,18 +1434,35 @@ it('dispatches the historical standalone plan rather than replacement arguments 
 it('dispatches a standalone editorial repair using the original authorized plan and only the specified cut', async()=>{
   const generate=vi.fn(async(_plan:unknown)=>{throw Error('Host repair reached')})
   const tool=nativeVideoToolForTest(generate)
-  const human=(text:string)=>({type:'user/message',data:{source:{kind:'user'},content:[{type:'text',text}]}})
-  const call=(callId:string,args:unknown)=>({type:'tool/call',data:{callId,name:'local_video_generation',arguments:JSON.stringify(args)}})
-  const plan={imagePrompt:'Railway at dusk',durationSeconds:12,scenes:['Aitana waits','Aitana turns']}
-  const repair={standaloneRepair:{ordinal:2,direction:'Keep the prior camera axis.'}}
-  const events=[human('Haz el corto'),call('original',plan),{type:'tool/media-preview',data:{
-    callId:'original',kind:'reference',previewId:'a'.repeat(64)+':reference:0:'+'b'.repeat(64)}},
-    human('Corrige el segundo corte; conserva el primero'),call('repair',repair)]
-  const exec={callId:'repair',signal:new AbortController().signal,agent:{options:{provider:'phoenix-local'},
-    session:{header:{cwd:tmpdir()},events}}}
-  await expect(tool.execute({...repair,imagePrompt:'wrong new plan'},exec)).rejects.toThrow('Revisión inválida')
+  const human=(text:string)=>({ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',text }] } })
+  const call=(callId:string,args:unknown)=>({ type:'tool/call',data:{ callId,name:'local_video_generation',arguments:JSON.stringify(args) } })
+  const plan={ imagePrompt:'Railway at dusk',durationSeconds:12,scenes:['Aitana waits','Aitana turns'] }
+  const repair={ standaloneRepair:{ ordinal:2,direction:'Keep the prior camera axis.' } }
+  const events=[human('Haz el corto'),call('original',plan),{ type:'tool/media-preview',data:{
+    callId:'original',kind:'reference',previewId:'a'.repeat(64)+':reference:0:'+'b'.repeat(64) } },
+  human('Corrige el segundo corte; conserva el primero'),call('repair',repair)]
+  const exec={ callId:'repair',signal:new AbortController().signal,agent:{ options:{ provider:'phoenix-local' },
+    session:{ header:{ cwd:tmpdir() },events } } }
+  await expect(tool.execute({ ...repair,imagePrompt:'wrong new plan' },exec)).rejects.toThrow('Revisión inválida')
   expect(generate).not.toHaveBeenCalled()
   await expect(tool.execute(repair,exec)).rejects.toThrow('Host repair reached')
   expect(generate).toHaveBeenCalledOnce()
-  expect(generate.mock.calls[0]?.[0]).toMatchObject({...plan,videoPrompt:plan.scenes[0],standaloneRepair:repair.standaloneRepair})
+  expect(generate.mock.calls[0]?.[0]).toMatchObject({ ...plan,videoPrompt:plan.scenes[0],standaloneRepair:repair.standaloneRepair })
+})
+it('does not dispatch a fresh whole plan when the user explicitly preserved the first shot', async()=>{
+  const generate=vi.fn(async(_plan:unknown)=>{throw Error('Host repair reached')})
+  const tool=nativeVideoToolForTest(generate)
+  const human=(text:string)=>({ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',text }] } })
+  const call=(callId:string,args:unknown)=>({ type:'tool/call',data:{ callId,name:'local_video_generation',arguments:JSON.stringify(args) } })
+  const plan={ imagePrompt:'Railway at dusk',durationSeconds:12,scenes:['Aitana waits','[cut] Aitana turns'] }
+  const changed={ ...plan,scenes:['Aitana waits with her hands down','[cut] Aitana turns without changing her coat'] }
+  const request='Ahora deja el corto con la primera toma intacta y solo la segunda bien empalmada, sin cambiar la ropa.'
+  const events=[human('Haz el corto'),call('original',plan),{ type:'tool/media-preview',data:{
+    callId:'original',kind:'reference',previewId:'a'.repeat(64)+':reference:0:'+'b'.repeat(64) } },
+  human(request),call('repair',changed)]
+  const exec={ callId:'repair',signal:new AbortController().signal,agent:{ options:{ provider:'phoenix-local' },
+    session:{ header:{ cwd:tmpdir() },events } } }
+  await expect(tool.execute(changed,exec)).rejects.toThrow('Host repair reached')
+  expect(generate).toHaveBeenCalledOnce()
+  expect(generate.mock.calls[0]?.[0]).toMatchObject({ ...plan,standaloneRepair:{ ordinal:2,direction:request } })
 })

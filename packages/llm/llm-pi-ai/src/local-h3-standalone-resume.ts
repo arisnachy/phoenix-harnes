@@ -86,3 +86,23 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     || (typeof args.videoPrompt!=='string'&&!Array.isArray(args.scenes)))return { kind:'unavailable' }
   return { kind:'resume',args }
 }
+
+/** Guard for an explicit preservation contract when the model mistakenly submits a whole brief.
+ *  The normal semantic route is standaloneRepair. Never silently replace an approved prefix.
+ */
+export function explicitTwoShotPreservation(events:readonly Event[],currentCallId:string):string|undefined {
+  let quote=''
+  for(const event of events){
+    const data=record(event.data)
+    if(event.type==='user/message'&&record(data?.source)?.kind==='user')quote=textBlocks(data?.content)
+    if(event.type==='tool/call'&&data?.callId===currentCallId){
+      const words=quote.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+      const first=/\b(?:primera toma|primer corte|first shot|first cut|toma 1|shot 1)\b/u
+      const preserve=/\b(?:intact[ao]|intact|igual|conserv\w*|preserv\w*|unchanged|keep|sin tocar|no tocar)\b/u
+      const second=/\b(?:segunda toma|segundo corte|segunda|second shot|second cut|toma 2|shot 2|ultima toma|last shot)\b/u
+      const only=/\b(?:solo|solamente|unicamente|only|just)\b/u
+      if(quote.length<=1000&&first.test(words)&&preserve.test(words)&&second.test(words)&&only.test(words))return quote.trim()
+      return undefined
+    }
+  }
+}

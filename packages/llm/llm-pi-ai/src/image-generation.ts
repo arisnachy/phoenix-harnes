@@ -1,4 +1,4 @@
-import { findLocalH3StandaloneResume } from './local-h3-standalone-resume.ts'
+import { explicitTwoShotPreservation, findLocalH3StandaloneResume } from './local-h3-standalone-resume.ts'
 import { localH3RequestHasTerminalQa } from './local-h3-qa-terminal.ts'
 import { mediaProof, recordMediaProof } from './media-generation-proof.ts'
 import { recallSeriesCharacter, rememberSeriesCharacter } from './series-character-refs.ts'
@@ -1856,7 +1856,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       characterReferences?: readonly { name: string; png: Buffer }[]
       durationSeconds?: number
       workspace?: string
-      series?: { id: string; episode: number; cast: string }; standaloneRepair?:{ordinal:number;direction:string} },
+      series?: { id: string; episode: number; cast: string }
+      standaloneRepair?:{ ordinal:number;direction:string } },
       signal: AbortSignal, preview?: (item: LocalH3Preview) => Promise<void>): Promise<Buffer | {
         completed: number
         total: number
@@ -1869,6 +1870,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
   services.tools.register({
     name: 'local_video_generation',
     description: [
+      'REVISA UNA TOMA GUARDADA: si el usuario pide conservar las anteriores, usa exclusivamente standaloneRepair {ordinal,direction}; nunca envíes otro guion completo.',
       'Usa MiniMax H3 primero para crear video. Para verificar disponibilidad sin renderizar usa local_video_status.',
       'Si falla, informa por qué y pide permiso antes de ofrecer otro motor. Primero planifica el guion y el reparto.',
       ...localH3PreflightGuide,
@@ -1933,9 +1935,9 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         },
         resume: { type: 'boolean',
           description: 'Con true, pasa seriesId y episode; añade nativeAudio solo si el plan antiguo lo necesita.' },
-        standaloneRepair: {type:'object',additionalProperties:false,required:['ordinal','direction'],
+        standaloneRepair: { type:'object',additionalProperties:false,required:['ordinal','direction'],
           description:'Revisión de la última toma independiente ya entregada en este chat, sin regenerar el resto. No se combina con otros parámetros.',
-          properties:{ordinal:{type:'integer',minimum:2,maximum:240},direction:{type:'string',minLength:1,maxLength:1000}}},
+          properties:{ ordinal:{ type:'integer',minimum:2,maximum:240 },direction:{ type:'string',minLength:1,maxLength:1000 } } },
         repairShots: {
           type: 'object', additionalProperties: false, required: ['scenes', 'dialogue'],
           description: 'Solo con resume=true y cero tomas verificadas. Corrige las tomas del mismo episodio sin cambiar personajes, duración ni voz.',
@@ -2086,16 +2088,28 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           + ' Reanuda con resume=true, seriesId=' + value.seriesId + ' y episode=' + value.episode + '.' }
       }
       const requested=localH3Arguments(raw)
-      let standaloneRepair:{ordinal:number;direction:string}|undefined
+      let standaloneRepair:{ ordinal:number;direction:string }|undefined
       if(requested.standaloneRepair!==undefined){
         const edit=requested.standaloneRepair as Record<string,unknown>
         if(!edit||typeof edit!=='object'||Array.isArray(edit)||Object.keys(requested).length!==1
           ||Object.keys(edit).some(key=>!['ordinal','direction'].includes(key))||typeof edit.ordinal!=='number'
           ||!Number.isSafeInteger(edit.ordinal)||edit.ordinal<2||edit.ordinal>240||typeof edit.direction!=='string'
           ||!edit.direction.trim()||edit.direction.length>1000)throw Error('Revisión inválida. No se inició otro plan.')
-        standaloneRepair={ordinal:edit.ordinal,direction:edit.direction}
+        standaloneRepair={ ordinal:edit.ordinal,direction:edit.direction }
       }
-      const existing = session?.events && localCallId ? findLocalH3StandaloneResume(session.events, localCallId,Boolean(standaloneRepair)) : undefined
+      // An explicit preserve-only request is a host invariant, not just a prompting suggestion.
+      // Recover the original exact brief even if the model mistakenly sent every shot again.
+      if(!standaloneRepair&&session?.events&&localCallId){
+        const direction=explicitTwoShotPreservation(session.events,localCallId)
+        if(direction){
+          const prior=findLocalH3StandaloneResume(session.events,localCallId,true)
+          if(prior.kind!=='resume'||!Array.isArray(prior.args.scenes)||prior.args.scenes.length!==2)
+            throw Error('No se pudo confirmar la producción original de dos tomas; no se regenerará el video completo.')
+          standaloneRepair={ ordinal:2,direction }
+        }
+      }
+      const existing = session?.events && localCallId
+        ? findLocalH3StandaloneResume(session.events, localCallId,Boolean(standaloneRepair)) : undefined
       if(standaloneRepair&&existing?.kind!=='resume')throw Error('No se pudo recuperar el plan original. No se inició otro video.')
       if (existing?.kind === 'unavailable') {
         throw Error('No pude verificar un plan previo de este video suelto en este chat. No inicié otro video ni sustituí referencias.')
@@ -2189,7 +2203,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       if (unsupported) throw Error(unsupported)
       const plan = {
         ...localH3Brief(script, scenes, hybrid), ...production, durationSeconds, scenes, workspace: cwd,
-        ...(standaloneRepair?{standaloneRepair}:{}),
+        ...(standaloneRepair?{ standaloneRepair }:{}),
         ...(Array.isArray(dialogue) ? { dialogue } : {}),
         ...(typeof guideWav === 'string' ? { guideWav } : {}),
         ...(nativeAudio === undefined ? {} : { nativeAudio }),
