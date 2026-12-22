@@ -1570,16 +1570,52 @@ export class ToolRuntime extends Service {
     return dispose
   }
 
+  /** Stage discovery in a private copy. Commit only a scoped, resolvable schema, never an action. */
+  private repairSelection(scope: ScopeKey, name: string): JsonValue {
+    const blocked = (reason: string) => ({
+      enabled: true, matched: 0, selected: 0, tools: [], recovery: reason,
+    })
+    if (!localDiscovery(scope) || this.modeFor(scope) === 'code' || this.focusedPublicNavigation(scope)) {
+      return blocked('Route unavailable. Stop retrying. No approval decision was made.')
+    }
+    const visible = this.view(scope).visible
+    if (!visible.has(name) || !visible.has(TOOL_SEARCH_NAME) || name === TOOL_SEARCH_NAME || name === RUN_CODE_NAME) {
+      return blocked('Outside the current catalog. Do not infer an approval denial or retry.')
+    }
+    const prior = this.discoveredMcpTools.get(scope)
+    this.discoveredMcpTools.set(scope, new Set(prior))
+    let commit = false
+    try {
+      const result = this.searchMcpTools({ names: [name], limit: 1 }, scope)
+      if (!this.selectedMcpTools(scope).has(name) || !this.resolveExecution(name, scope, false)
+        || !this.promptVisibleDefinitions(this.view(scope), scope).some(item => item.name === name)) {
+        return blocked('Unavailable for this request. Stop discovery and explain the missing capability. No action ran.')
+      }
+      if (result && typeof result === 'object' && !Array.isArray(result) && result.selected === 1) {
+        commit = true
+        return { ...result, recovery: 'Schema selected only. Check the next offer. No action or approval occurred.' }
+      }
+      return blocked('Selection failed. Previous catalog retained. Stop retrying.')
+    } finally {
+      if (!commit) {
+        if (prior) this.discoveredMcpTools.set(scope, prior)
+        else this.discoveredMcpTools.delete(scope)
+      }
+    }
+  }
+
   /** Definition for the deferred MCP catalog search/discovery capability. */
   private createMcpSearchTool(local = false): ToolDefinition {
     return {
       name: TOOL_SEARCH_NAME,
       description: local
-        ? 'Discover authorized Phoenix tools (files, browser, workspace, skills). Matching schemas appear on the next step. Use short Spanish or English keywords or exact names.'
+        ? 'Discover authorized tools by keyword or exact name. After TOOL_NOT_OFFERED use repair with the exact name once. '
+          + 'This is not an approval denial. Do not change policies, restart or repeat diagnostics.'
         : 'Search the deferred MCP catalog. Matching tool schemas become available to this agent on the next model request.',
       parameters: {
         type: 'object',
         properties: {
+          ...(local ? { repair: { type: 'string', description: 'Exact name for scoped rediscovery without execution.' } } : {}),
           query: {
             type: 'string',
             description: local ? 'Short Spanish or English capability keywords or exact tool names.' : 'Case-insensitive text matched against MCP tool names and descriptions.',
@@ -1602,6 +1638,7 @@ export class ToolRuntime extends Service {
         schema: {
           type: 'object',
           properties: {
+            recovery: { type: 'string' },
             enabled: { type: 'boolean' },
             matched: { type: 'integer' },
             selected: { type: 'integer' },
@@ -1626,7 +1663,12 @@ export class ToolRuntime extends Service {
         },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
       },
-      execute: (args, exec) => Promise.resolve(this.searchMcpTools(args, exec.agent)),
+      execute: (args, exec) => {
+        if (local && exec.agent && args && typeof args === 'object' && 'repair' in args && typeof args.repair === 'string') {
+          return Promise.resolve(this.repairSelection(exec.agent, args.repair.trim()))
+        }
+        return Promise.resolve(this.searchMcpTools(args, exec.agent))
+      },
     }
   }
 
@@ -1920,7 +1962,7 @@ export class ToolRuntime extends Service {
         if (event?.type !== 'tool/call') continue
         const { name } = event.data
         if (event.data.callId === denied) {
-          if (view.visible.has(name)) this.searchMcpTools({ names: [name], limit: 1 }, scope, requestProvider)
+          if (view.visible.has(name)) this.repairSelection(scope, name)
           break
         }
         if (name !== TOOL_SEARCH_NAME) break
