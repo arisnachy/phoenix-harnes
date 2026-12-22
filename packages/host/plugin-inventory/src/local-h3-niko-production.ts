@@ -110,7 +110,8 @@ export interface NikoProductionDeps extends AnchorDeps {
     prompt:string
     cast:readonly string[]
     prior:Asset & { frames:number;lastKeptFrame:number }
-    references:readonly IdentityRef[] })=>Promise<Buffer|undefined>
+    references:readonly IdentityRef[]
+    editorialDirection?:string })=>Promise<Buffer|undefined>
   render: (input: RenderInput) => Promise<Candidate>
   verify: (input: VerifyInput) => Promise<{
     picture:boolean
@@ -598,7 +599,7 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,repair:{ o
   const priorPath=paths[total-2]
   if(!priorPath)throw Error('Falta el archivo de la toma anterior.')
   const prior={ ...prev.candidate.video,path:priorPath,frames:prevClock.deliveredFrames,lastKeptFrame:prevClock.keepFrames-1 }
-  const identity={ version:1,originalRevision:revision,replaces:replaced.acceptanceSha,previous:prev.acceptanceSha,
+  const identity={ version:2,originalRevision:revision,replaces:replaced.acceptanceSha,previous:prev.acceptanceSha,
     ordinal:total,direction:repair.direction,anchorSha:anchor.sha }
   const repairRoot=join(root,'repair-v1-'+hash(JSON.stringify(identity)).slice(0,32))
   const lock=repairRoot.toLowerCase()
@@ -613,7 +614,8 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,repair:{ o
       if(!guide||!receipt||receipt.toString()!==JSON.stringify({ ...identity,guideSha:hash(guide) }))
         throw Error('Recibo de revisión alterado.')
     }else{
-      guide=await deps.prepareOpeningGuide({ ordinal:total,group:anchor.png,prompt,cast:clock.cast,prior,references:anchor.returning })
+      guide=await deps.prepareOpeningGuide({ ordinal:total,group:anchor.png,prompt,cast:clock.cast,prior,
+        references:anchor.returning,editorialDirection:repair.direction })
       if(!guide?.length||guide.length>4*1024*1024)throw new HarnessError(
         'El nuevo encuadre no se ha podido certificar. Las tomas originales siguen intactas.','PHOENIX_H3_REFERENCE_REVIEW')
       await writeFile(guidePath,guide,{ flag:'wx' })
@@ -639,7 +641,7 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,repair:{ o
       verifyAnchor:async input=>({ status:hash(input.png)===hash(lockedGuide)?'match':'mismatch' }),
       resolveSpeaker:async (name)=>{const png=identityRefs.find(r=>r.name.normalize('NFKC').toLowerCase()===name.normalize('NFKC').toLowerCase())?.png
         if(!png)throw Error('No se encontró el retrato original.');return png},
-      render:input=>deps.render({ ...input,group:anchor.png,openingGuide:lockedGuide }),
+      render:input=>deps.render({ ...input,group:lockedGuide,openingGuide:lockedGuide }),
       verify:input=>deps.verify({ ...input,group:lockedGuide,prior,timeline:{ ordinal:total,previousScene:prevClock.scene,
         futureScenes:[],visualStyle:plan.visualStyle,visibleCast:clock.cast,openingAnchor:prompt } }),
       ...(preview?{ preview:(item:NikoPreview)=>preview({ ...item,ordinal:item.ordinal===0?0:total,total }) }:{}),

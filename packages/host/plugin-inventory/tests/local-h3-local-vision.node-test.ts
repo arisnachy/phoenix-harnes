@@ -455,3 +455,29 @@ test('anchor compact tuple retries malformed format once but never repeats a rea
   const result=await verifyH3Anchor({ png:pixel,prompt:'Mismo personaje con su taza',references:[],ordinal:1 },{ ...common,fetcher },new AbortController().signal)
   assert.equal(calls,2);assert.equal(result.status,'mismatch');assert.match(result.reason??'',/Collar/)
 })
+
+test('an editorial opening cannot pass merely because the specifically corrected state is hidden',async()=>{
+  const ordinary=['cast','props','style','composition'].map(check=>({ check,decision:'match',reason:'Coincide.' }))
+  const fetcher:typeof fetch=async()=>Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:ordinary }) } }] })
+  const request={ png:pixel,prompt:'Same person in a medium shot.',references:[],ordinal:2,
+    editorialDirection:'Keep the cup on the table and hands resting next to it.' }
+  const result=await verifyH3Anchor(request,{ ...common,fetcher },new AbortController().signal)
+  assert.equal(result.status,'unclear')
+})
+
+test('editorial guide requires positive visible evidence of the requested correction',async()=>{
+  const request={ png:pixel,prompt:'A medium shot',references:[],ordinal:2,editorialDirection:'Keep the cup on the table.' }
+  for(const decision of ['unclear','match'] as const){
+    const fetcher:typeof fetch=async(_url,options)=>{
+      const body=JSON.parse(String(options?.body))
+      assert.match(body.messages[0].content,/editEvidence/)
+      assert.ok(body.messages[1].content.some((item:{ text?:string })=>item.text?.includes(request.editorialDirection)))
+      return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({
+        findings:['cast','props','style','composition','editEvidence'].map(check=>({ check,
+          decision:check==='editEvidence'?decision:'match',reason:check==='editEvidence'&&decision==='unclear'?'Cup hidden.':'Visible match.' })),
+      }) } }] })
+    }
+    const result=await verifyH3Anchor(request,{ ...common,fetcher },new AbortController().signal)
+    assert.equal(result.status,decision)
+  }
+})

@@ -148,7 +148,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
     prepareOpeningGuide:async (input)=>{
       const samePlace=/\b(?:same|mismo|misma)\b/iu.test(input.prompt)
       const sameLocation=samePlace && !/\b(?:reverse|contraplano|opposite side|lado contrario)\b/iu.test(input.prompt)
-      const priorFrame=samePlace?(await extractH3VisualFrames(media.python,root,input.prior.path,
+      const priorFrame=(samePlace||input.editorialDirection)?(await extractH3VisualFrames(media.python,root,input.prior.path,
         input.prior.frames,[input.prior.lastKeptFrame],signal,true))[0]?.png:undefined
       const candidate=async(source:Buffer,scale=1,center?:{ x:number;y:number })=>{
         if(source.length<24||source.toString('hex',0,8)!=='89504e470d0a1a0a')return undefined
@@ -160,7 +160,8 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         const crop=await cropPng(source,{ left,top,width:w,height:h },signal)
         const png=await resizePng(crop,864,480,signal)
         const check=await verifyH3Anchor({ png,prompt:input.prompt,references:input.references,ordinal:input.ordinal,
-          ...(priorFrame?{ priorFrame }:{}) },options,signal)
+          ...(priorFrame?{ priorFrame }:{}),
+          ...(input.editorialDirection?{ editorialDirection:input.editorialDirection }:{}) },options,signal)
         return check.status==='match'?png:undefined
       }
       if(sameLocation&&priorFrame&&input.cast.length===1&&input.references.length===1){

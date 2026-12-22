@@ -117,6 +117,7 @@ test('new cut anchors persist and returning identity is supplied before render; 
         repairedRender.push(input.shotId)
         assert.equal(input.predecessor,undefined)
         assert.equal(input.openingGuide?.toString(),'guide-3')
+        assert.equal(input.group.toString(),'guide-3')
         await mkdir(input.attemptRoot,{ recursive:true });const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir)
         const v=join(dir,'take.mp4'),l=join(dir,'sidecar.safetensors'),vb=Buffer.from('repaired-three'),lb=Buffer.from('repaired-av')
         await writeFile(v,vb);await writeFile(l,lb)
