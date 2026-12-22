@@ -54,6 +54,10 @@ const localDirectorGuide = [
     + 'Un corte de cámara no reinicia el mundo; marca el cambio de escena o elipsis deliberados.',
   'Reusa referencias reales aprobadas: plano de grupo/escenario y retrato del hablante si el Host admite ambos. '
     + 'No reemplaces por texto ni inventes acceso. Usa una frase literal en dialogue por toma y [speaker: Nombre] en scenes sin duplicar texto.',
+  'Antes de renderizar, mide el tiempo útil de cada toma: deja margen para entrar al diálogo y cerrar la reacción. '
+    + 'Un susurro o una frase pausada necesita más tiempo. Si no cabe, alarga la toma o reparte el diálogo en otras tomas sin cortar ni reescribir las palabras solicitadas. '
+    + 'Durante la frase, encuadra la boca del hablante visible y sin obstrucciones, salvo voz en off explícita. '
+    + 'Reserva los insertos de objetos, cambios de encuadre que oculten la boca y cortes al oyente para antes o después de la frase.',
   'Para silencio, dialogue vacío y sin marca de hablante. En nativeAudio separa voz, ambiente y música; '
     + 'anota efectos sincronizados con su acción. Evita voces extra, música vocal y cortar una frase.',
   'El Host selecciona y confirma lo que puede ejecutar. Como referencia, solo si el Host confirma pinned22 aprobado: '

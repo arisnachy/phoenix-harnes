@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { selectH3Director, type DirectorInput, type RuntimeProof } from '../src/local-h3-director.ts'
+import { assessLocalH3SpeechBudget, selectH3Director, type DirectorInput, type RuntimeProof } from '../src/local-h3-director.ts'
 
 const sha = (s: string) => s.repeat(64)
 const state = { location: 'hall', castSha: sha('a'), objectsSha: sha('b'), styleSha: sha('c') }
@@ -100,4 +100,23 @@ test('requires exact accepted AV ancestry for both modes and plans an untrimmed 
     { ...latent('masked39'), pin: { ...pin, core: 'other' } },
   ]) assert.equal(selectH3Director({ ...masked, predecessor: { ...request.predecessor!, latent: broken } }).kind, 'replan')
   assert.equal(selectH3Director({ ...request, predecessor: { shotId: 'shot-1', accepted: true, end: state, sha: sha('1') } }).kind, 'replan')
+})
+
+test('replans whispered Spanish mystery dialogue that does not fit a six-second shot', () => {
+  const dialogue = 'Si el reloj vuelve a sonar esta noche, no dejes que nadie abra esa puerta.'
+  const input = { dialogue, durationSeconds: 6, language: 'es-DO', delivery: 'susurrando' }
+  const result = assessLocalH3SpeechBudget(input)
+  assert.equal(result.status, 'replan')
+  assert.ok(result.availableSeconds < 6)
+  assert.ok(result.words > result.maxWords)
+  assert.equal(input.dialogue, dialogue)
+  assert.equal(assessLocalH3SpeechBudget({ ...input, dialogue: 'No abras, Yaritza.' }).status, 'ok')
+})
+
+test('uses actual usable duration and explicit slow English delivery for animated sci-fi', () => {
+  const input = { dialogue: 'Commander, the last shuttle is ready and the entire crew is waiting for your signal to depart now.', durationSeconds: 6, language: 'English', delivery: 'says it slowly' }
+  assert.equal(assessLocalH3SpeechBudget(input).status, 'replan')
+  assert.equal(assessLocalH3SpeechBudget({ ...input, durationSeconds: 15 }).status, 'ok')
+  assert.equal(assessLocalH3SpeechBudget({ ...input, dialogue: 'Go, X Æ A-12.' }).status, 'ok')
+  assert.equal(assessLocalH3SpeechBudget({ ...input, dialogue: '', durationSeconds: 0 }).status, 'ok')
 })

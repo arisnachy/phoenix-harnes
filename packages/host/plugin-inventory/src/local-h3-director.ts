@@ -172,3 +172,31 @@ export function selectH3Director(input: DirectorInput): Admission {
     ...(latent ? { latent } : {}),
   }
 }
+
+/** Advisory preflight: replan the shot; never shorten or rewrite its literal dialogue here. */
+export function assessLocalH3SpeechBudget(input: {
+  readonly dialogue: string
+  readonly durationSeconds: number
+  readonly language?: string | undefined
+  readonly delivery?: string | undefined
+}): { status: 'ok' | 'replan'; words: number; maxWords: number; availableSeconds: number } {
+  const normalize = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  const language = normalize(input.language ?? '')
+  const delivery = normalize(input.delivery ?? '')
+  const measured = Number.isFinite(input.durationSeconds) ? input.durationSeconds : 0
+  // Leave room for getting into the line and the final expression/tail.
+  const availableSeconds = Math.max(0, measured - 0.5 - 0.75)
+  const text = input.dialogue.normalize('NFC').trim()
+  const words = (text.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:['’\-][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*/gu) ?? []).length
+  const deliberate = /\b(?:slow(?:ly)?|whisper\w*|susurr\w*|despacio|lent\w*|pausad\w*|chuchot\w*|lentement)\b/u.test(delivery)
+  const spanish = /^(?:es(?:[-_]|$)|spanish\b|espanol\b|castellano\b)/u.test(language)
+  const english = /^(?:en(?:[-_]|$)|english\b|ingles\b)/u.test(language)
+  const maxWords = Math.floor(availableSeconds * (deliberate ? 1.65 : spanish ? 2.5 : english ? 2.7 : 2.4))
+  // Count unsegmented CJK text as character units independently of foreign names.
+  const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu
+  const characters = (text.match(cjk) ?? []).length
+  const nonCjkWords = characters === 0 ? words : (text.replace(cjk, ' ').match(/[\p{L}\p{N}]+/gu) ?? []).length
+  const overBudget = nonCjkWords + characters / 2 > maxWords
+  const status = text.length === 0 || !overBudget ? 'ok' : 'replan'
+  return { status, words, maxWords, availableSeconds }
+}
