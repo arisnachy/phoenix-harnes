@@ -23,10 +23,29 @@ interface State {
   readonly objectsSha: string
   readonly styleSha: string
 }
+interface AcceptedLatent {
+  readonly mode: Mode
+  readonly format: 'niko-h3-av-safetensors'
+  readonly path: string
+  readonly sha: string
+  readonly verifiedBytesSha: string
+  readonly clipSha: string
+  readonly shotId: string
+  readonly planRevisionSha: string
+  readonly bytes: number
+  readonly pin: Pin
+  readonly fps: number
+  readonly sampleRate: number
+  readonly rawFrames: number
+  readonly videoSteps: number
+  readonly audioSteps: number
+  readonly cycle?: number
+}
 interface Predecessor {
+  readonly shotId: string
   readonly accepted: boolean
   readonly sha: string
-  readonly latentSha?: string
+  readonly latent?: AcceptedLatent
   readonly end: State
 }
 interface Reference {
@@ -51,6 +70,7 @@ export interface RuntimeProof {
   readonly cycle?: number
 }
 export interface DirectorInput {
+  readonly planRevisionSha: string
   readonly join: 'continue' | 'cut' | 'scene-change'
   readonly preference?: Mode
   readonly start: State
@@ -81,7 +101,7 @@ type Admission = {
   readonly clocks: Clocks
   readonly referenceOrder: readonly string[]
   readonly predecessorSha?: string
-  readonly latentSha?: string
+  readonly latent?: AcceptedLatent
   readonly carrySpeechAudio: false
 }
 
@@ -102,18 +122,31 @@ export function selectH3Director(input: DirectorInput): Admission {
     kind: 'replan', reason, detail,
   })
   const { join, start, predecessor, pin, references, speech, fps, sampleRate } = input
-  const mode = input.preference ?? 'pinned22'
-  const approved = input.proofs.find(proof => proof.mode === mode && proof.installed === true && proof.available === true
-    && proof.evidence === 'approved' && samePin(proof.pin, pin) && (mode !== 'masked39' || proof.cycle === 5))
+  const findApproved = (mode: Mode) => input.proofs.find(proof => proof.mode === mode
+    && proof.installed === true && proof.available === true && proof.evidence === 'approved'
+    && samePin(proof.pin, pin) && (mode !== 'masked39' || proof.cycle === 5))
+  const latent = join === 'continue' ? predecessor?.latent : undefined
+  // A continuing shot follows its accepted lineage even if another worker
+  // became available. A new base may prefer the promoted masked adapter.
+  const mode = input.preference ?? latent?.mode ?? (findApproved('masked39') ? 'masked39' : 'pinned22')
+  const approved = findApproved(mode)
   if ((mode !== 'pinned22' && mode !== 'masked39') || !approved || pin.gpu !== 'RTX 3060 12GB' || !pin.core.trim()
     || ![pin.checkpointSha, pin.graphSha, pin.workerSha].every(sha)) {
     return replan('runtime', 'No hay una prueba aprobada para el worker, versión, tarjeta y grafo activos; no cambies de adaptador en silencio.')
   }
-  if (!validState(start) || (join !== 'continue' && join !== 'cut' && join !== 'scene-change')
+  if (!sha(input.planRevisionSha) || !validState(start) || (join !== 'continue' && join !== 'cut' && join !== 'scene-change')
     || (join === 'continue' && !predecessor)
     || (predecessor && (!predecessor.accepted || !sha(predecessor.sha) || !validState(predecessor.end)
       || (join !== 'scene-change' && !sameState(predecessor.end, start))))
-    || (mode === 'masked39' && (join !== 'continue' || !sha(predecessor?.latentSha)))) {
+    || (join === 'continue' && (!latent || latent.mode !== mode || latent.format !== 'niko-h3-av-safetensors'
+      || !/^(?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.safetensors$/iu.test(latent.path)
+      || !Number.isSafeInteger(latent.bytes) || latent.bytes < 1 || !sha(latent.sha)
+      || latent.verifiedBytesSha !== latent.sha || latent.clipSha !== predecessor?.sha
+      || !latent.shotId.trim() || latent.shotId !== predecessor.shotId || latent.planRevisionSha !== input.planRevisionSha
+      || !samePin(latent.pin, pin)
+      || latent.fps !== 24 || latent.sampleRate !== 48000
+      || (mode === 'masked39' ? latent.rawFrames !== 141 || latent.videoSteps !== 42 || latent.audioSteps !== 235 || latent.cycle !== 5
+        : latent.rawFrames !== 158 || latent.videoSteps !== 47 || latent.audioSteps !== 263)))) {
     return replan('state', 'Revisa estado, corte y predecesor aprobado; no uses latentes de otra toma o de un candidato.')
   }
   if (!Number.isSafeInteger(approved.maxImageRefs) || references.length < 1 || references.length > Math.min(2, approved.maxImageRefs) || references[0]?.role !== 'group'
@@ -136,6 +169,6 @@ export function selectH3Director(input: DirectorInput): Admission {
     kind: 'render', mode, referenceOrder: references.map(ref => ref.sha), carrySpeechAudio: false,
     clocks: { fps, sampleRate, rawFrames, trimHead, trimTail, deliveredFrames, deliveredSamples: deliveredFrames * sampleRate / fps },
     ...(join === 'continue' && predecessor ? { predecessorSha: predecessor.sha } : {}),
-    ...(mode === 'masked39' && predecessor?.latentSha ? { latentSha: predecessor.latentSha } : {}),
+    ...(latent ? { latent } : {}),
   }
 }
