@@ -110,7 +110,7 @@ test('new cut anchors persist and returning identity is supplied before render; 
     const originalBytes=await readFile(originalFinal.master!)
     const repairedRender:string[]=[]
     const rejectedGuide=Buffer.from('rejected-guide')
-    const repaired=await repairNikoLastIndependent(root,plan,{ ordinal:3,direction:'Keep the same axis and wardrobe.' },signal,{
+    const repaired=await repairNikoLastIndependent(root,plan,{ ordinal:3,direction:'Keep the same axis and wardrobe.',replacementScene:'Aitana and Vidal sit facing each other in a fixed medium shot.' },signal,{
       ...deps,drawGroup:async()=>{throw Error('no drawing original references')},
       drawScene:async()=>{throw Error('no drawing original references')},
       resolveSpeaker:async()=>{throw Error('no re-resolving original')},
@@ -121,6 +121,10 @@ test('new cut anchors persist and returning identity is supplied before render; 
       },
       render:async (input)=>{
         repairedRender.push(input.shotId)
+        assert.match(input.prompt,/Aitana and Vidal sit facing each other/)
+        assert.doesNotMatch(input.prompt,/They speak\./)
+        assert.match(input.prompt,/<Picture 1>.*approved opening composition/)
+        assert.match(input.prompt,/Aitana, Vidal/)
         assert.equal(input.predecessor,undefined)
         assert.equal(input.openingGuide?.toString(),'guide-3')
         assert.equal(input.group.toString(),'guide-3')

@@ -1857,7 +1857,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       durationSeconds?: number
       workspace?: string
       series?: { id: string; episode: number; cast: string }
-      standaloneRepair?:{ ordinal:number;direction:string } },
+      standaloneRepair?:{ ordinal:number;direction:string;replacementScene?:string } },
       signal: AbortSignal, preview?: (item: LocalH3Preview) => Promise<void>): Promise<Buffer | {
         completed: number
         total: number
@@ -1870,7 +1870,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
   services.tools.register({
     name: 'local_video_generation',
     description: [
-      'REVISA UNA TOMA GUARDADA: si el usuario pide conservar las anteriores, usa exclusivamente standaloneRepair {ordinal,direction}; nunca envíes otro guion completo.',
+      'REVISA UNA TOMA GUARDADA: si el usuario pide conservar las anteriores, usa exclusivamente standaloneRepair {ordinal,direction,replacementScene}; nunca envíes otro guion completo.',
       'Usa MiniMax H3 primero para crear video. Para verificar disponibilidad sin renderizar usa local_video_status.',
       'Si falla, informa por qué y pide permiso antes de ofrecer otro motor. Primero planifica el guion y el reparto.',
       ...localH3PreflightGuide,
@@ -1882,7 +1882,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         + 'PHOENIX reencuadra un plan incompatible sin regenerar el guion; usa repairShots solo si indica que no puede hacerlo. ',
       'Si blockedShot indica un guion inválido y hay cero tomas verificadas, reanuda el mismo episodio con repairShots: scenes corregidas y dialogue literal por toma. Conserva reparto y voz. No crees otro episodio para esquivar un error.',
       'Si el verificador agota sus dos intentos, no repitas el mismo plan automáticamente. Informa qué toma falló y conserva las tomas verificadas.',
-      'Para corregir únicamente la última toma independiente de un video suelto ya entregado, llama solo con standaloneRepair (ordinal y dirección concreta de la corrección). El Host recupera el plan original, conserva los segmentos aprobados y entrega una revisión separada. Nunca envíes un plan nuevo para esa solicitud.',
+      'Para corregir únicamente la última toma independiente de un video suelto ya entregado, llama solo con standaloneRepair (ordinal y dirección concreta de la corrección). El Host recupera el plan original, conserva los segmentos aprobados y entrega una revisión separada. Incluye replacementScene: descripción positiva completa de la toma corregida, con posición física, mirada y cámara coherentes, sin instrucciones negativas ni acciones contradictorias del guion antiguo; el host conserva el diálogo y hablante original. Nunca envíes un plan nuevo para esa solicitud.',
       'Para un video suelto, aunque tenga varias tomas o personajes, omite seriesId, episode, cast y characters. Describe el reparto en imagePrompt y scenes; no inventes una serie ni referencias guardadas.',
       'Si el usuario pide seguir el mismo video suelto sin cambios, revisar una toma guardada, conservar lo que está bien o terminar sin volver a generar, llama a local_video_generation sin argumentos. Esa llamada recupera el plan y reevalúa los candidatos guardados sin regenerar por defecto. No busques un inspector aparte ni solicites permisos de carpetas: la revisión se realiza dentro del Host con sus archivos ya autorizados. No reescribas el plan.',
       'Para un video suelto, PHOENIX_H3_STANDALONE_CONTINUATION significa que la producción avanzó y falta el MP4. Repite de inmediato la llamada con sus argumentos idénticos, sin inventar una serie ni pedir al usuario, salvo si canceló. Si falla o no avanza, no repitas a ciegas.',
@@ -1937,7 +1937,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           description: 'Con true, pasa seriesId y episode; añade nativeAudio solo si el plan antiguo lo necesita.' },
         standaloneRepair: { type:'object',additionalProperties:false,required:['ordinal','direction'],
           description:'Revisión de la última toma independiente ya entregada en este chat, sin regenerar el resto. No se combina con otros parámetros.',
-          properties:{ ordinal:{ type:'integer',minimum:2,maximum:240 },direction:{ type:'string',minLength:1,maxLength:1000 } } },
+          properties:{ ordinal:{ type:'integer',minimum:2,maximum:240 },direction:{ type:'string',minLength:1,maxLength:1000 },
+            replacementScene:{ type:'string',minLength:8,maxLength:1400,description:'Descripción positiva INTEGRAL de la toma corregida, sin marcas de diálogo ni de reparto. Conserva la acción narrativa, identifica posiciones, miradas, objetos, cámara y evita instrucciones contradictorias antiguas.' } } },
         repairShots: {
           type: 'object', additionalProperties: false, required: ['scenes', 'dialogue'],
           description: 'Solo con resume=true y cero tomas verificadas. Corrige las tomas del mismo episodio sin cambiar personajes, duración ni voz.',
@@ -2088,14 +2089,17 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           + ' Reanuda con resume=true, seriesId=' + value.seriesId + ' y episode=' + value.episode + '.' }
       }
       const requested=localH3Arguments(raw)
-      let standaloneRepair:{ ordinal:number;direction:string }|undefined
+      let standaloneRepair:{ ordinal:number;direction:string;replacementScene?:string }|undefined
       if(requested.standaloneRepair!==undefined){
         const edit=requested.standaloneRepair as Record<string,unknown>
         if(!edit||typeof edit!=='object'||Array.isArray(edit)||Object.keys(requested).length!==1
-          ||Object.keys(edit).some(key=>!['ordinal','direction'].includes(key))||typeof edit.ordinal!=='number'
+          ||Object.keys(edit).some(key=>!['ordinal','direction','replacementScene'].includes(key))||typeof edit.ordinal!=='number'
           ||!Number.isSafeInteger(edit.ordinal)||edit.ordinal<2||edit.ordinal>240||typeof edit.direction!=='string'
-          ||!edit.direction.trim()||edit.direction.length>1000)throw Error('Revisión inválida. No se inició otro plan.')
-        standaloneRepair={ ordinal:edit.ordinal,direction:edit.direction }
+          ||!edit.direction.trim()||edit.direction.length>1000
+          ||(edit.replacementScene!==undefined&&(typeof edit.replacementScene!=='string'||edit.replacementScene.trim().length<8
+            ||edit.replacementScene.length>1400||/\[(?:speaker|cast|anchor|cut)\b/iu.test(edit.replacementScene))))throw Error('Revisión inválida. No se inició otro plan.')
+        standaloneRepair={ ordinal:edit.ordinal,direction:edit.direction,
+          ...(typeof edit.replacementScene==='string'?{ replacementScene:edit.replacementScene }:{}) }
       }
       // An explicit preserve-only request is a host invariant, not just a prompting suggestion.
       // Recover the original exact brief even if the model mistakenly sent every shot again.

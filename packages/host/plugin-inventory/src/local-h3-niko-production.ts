@@ -568,13 +568,16 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
 }
 
 /** A new, auditable last-cut revision. Never changes existing accepted receipts or source videos. */
-export async function repairNikoLastIndependent(root:string,plan:Plan,repair:{ ordinal:number;direction:string },signal:AbortSignal,
+export async function repairNikoLastIndependent(root:string,plan:Plan,
+  repair:{ ordinal:number;direction:string;replacementScene?:string },signal:AbortSignal,
   deps:NikoProductionDeps):Promise<{ completed:number;total:number;master?:string;finishWarning?:string }> {
   signal.throwIfAborted()
   let timeline=compileNikoTimeline(plan)
   const total=timeline.shots.length
   if(total<2||repair.ordinal!==total||timeline.shots[total-1]?.continuation||!timeline.cutAware
-    ||!repair.direction.trim()||repair.direction.length>1000||!deps.prepareOpeningGuide)
+    ||!repair.direction.trim()||repair.direction.length>1000||!deps.prepareOpeningGuide
+    ||(repair.replacementScene!==undefined&&(repair.replacementScene.trim().length<8||repair.replacementScene.length>1400
+      ||/\[(?:speaker|cast|anchor|cut)\b/iu.test(repair.replacementScene))))
     throw Error('La revisión actual requiere una última toma independiente; no se regenerarán tomas aprobadas.')
   const { characterReferences:refs=[],...plain }=plan
   const planSha=hash(JSON.stringify({ plain,refs:refs.map(r=>({ name:r.name,sha:hash(r.png) })),pin:deps.pin,
@@ -601,8 +604,9 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,repair:{ o
   const priorPath=paths[total-2]
   if(!priorPath)throw Error('Falta el archivo de la toma anterior.')
   const prior={ ...prev.candidate.video,path:priorPath,frames:prevClock.deliveredFrames,lastKeptFrame:prevClock.keepFrames-1 }
-  const identity={ version:2,originalRevision:revision,replaces:replaced.acceptanceSha,previous:prev.acceptanceSha,
-    ordinal:total,direction:repair.direction,anchorSha:anchor.sha }
+  const identity={ version:3,originalRevision:revision,replaces:replaced.acceptanceSha,previous:prev.acceptanceSha,
+    ordinal:total,direction:repair.direction,anchorSha:anchor.sha,
+    ...(repair.replacementScene?{ replacementScene:repair.replacementScene }:{}) }
   const repairRoot=join(root,'repair-v1-'+hash(JSON.stringify(identity)).slice(0,32))
   const lock=repairRoot.toLowerCase()
   if(active.has(lock))throw Error('Esta revisión ya está en curso.')
@@ -611,7 +615,11 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,repair:{ o
     await mkdir(repairRoot,{ recursive:true })
     const guidePath=join(repairRoot,'verified-opening.png'),receiptPath=guidePath+'.json'
     let guide:Buffer|undefined=await optional(guidePath);const receipt=await optional(receiptPath)
-    const prompt=anchor.prompt+' Corrección solicitada del encuadre: '+repair.direction
+    const prompt=repair.replacementScene
+      ? 'Compose the opening only, from this corrected shot: '+repair.replacementScene
+        +'. Visible cast: '+(clock.cast.join(', ')||'none')+'. Visual style: '+(plan.visualStyle??'original')
+        +'. Editorial continuity: '+repair.direction
+      : anchor.prompt+' Corrección solicitada del encuadre: '+repair.direction
     if(guide||receipt){
       if(!guide||!receipt||receipt.toString()!==JSON.stringify({ ...identity,guideSha:hash(guide) }))
         throw Error('Recibo de revisión alterado.')
@@ -641,7 +649,12 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,repair:{ o
     }
     const lockedGuide=guide
     const line=plan.dialogue?.[total-1]??''
-    const scene=clock.scene+' Editorial repair: '+repair.direction+' Start from the locked opening frame; keep the camera axis and physical state.'
+    const speakerMatch=/\[speaker:\s*([^\]]+)\]/iu.exec(clock.scene)
+    const speakerMarker=speakerMatch?.[0]
+    const scene=repair.replacementScene
+      ? repair.replacementScene+' Start from the locked opening frame; keep the camera axis and physical state.'
+        +(line&&speakerMarker?' '+speakerMarker+' '+line:'')
+      : clock.scene+' Editorial repair: '+repair.direction+' Start from the locked opening frame; keep the camera axis and physical state.'
     const { shotAudio,...audio }=plan.nativeAudio
     const selectedAudio=shotAudio?.[total-1]
     const preview=deps.preview
@@ -659,7 +672,8 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,repair:{ o
       verifyAnchor:async input=>({ status:hash(input.png)===hash(lockedGuide)?'match':'mismatch' }),
       resolveSpeaker:async (name)=>{const png=identityRefs.find(r=>r.name.normalize('NFKC').toLowerCase()===name.normalize('NFKC').toLowerCase())?.png
         if(!png)throw Error('No se encontró el retrato original.');return png},
-      render:input=>deps.render({ ...input,group:lockedGuide,openingGuide:lockedGuide }),
+      render:input=>deps.render({ ...input,group:lockedGuide,openingGuide:lockedGuide,
+        prompt:nikoReferenceDirective(clock.cast,input.speaker?speakerMatch?.[1]:undefined)+'\n'+input.prompt }),
       verify:input=>deps.verify({ ...input,group:lockedGuide,prior,timeline:{ ordinal:total,previousScene:prevClock.scene,
         futureScenes:[],visualStyle:plan.visualStyle,visibleCast:clock.cast,openingAnchor:prompt } }),
       ...(preview?{ preview:(item:NikoPreview)=>preview({ ...item,ordinal:item.ordinal===0?0:total,total }) }:{}),

@@ -1437,7 +1437,7 @@ it('dispatches a standalone editorial repair using the original authorized plan 
   const human=(text:string)=>({ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',text }] } })
   const call=(callId:string,args:unknown)=>({ type:'tool/call',data:{ callId,name:'local_video_generation',arguments:JSON.stringify(args) } })
   const plan={ imagePrompt:'Railway at dusk',durationSeconds:12,scenes:['Aitana waits','Aitana turns'] }
-  const repair={ standaloneRepair:{ ordinal:2,direction:'Keep the prior camera axis.' } }
+  const repair={ standaloneRepair:{ ordinal:2,direction:'Keep the prior camera axis.',replacementScene:'Aitana waits, facing west in a fixed medium shot.' } }
   const events=[human('Haz el corto'),call('original',plan),{ type:'tool/media-preview',data:{
     callId:'original',kind:'reference',previewId:'a'.repeat(64)+':reference:0:'+'b'.repeat(64) } },
   human('Corrige el segundo corte; conserva el primero'),call('repair',repair)]
