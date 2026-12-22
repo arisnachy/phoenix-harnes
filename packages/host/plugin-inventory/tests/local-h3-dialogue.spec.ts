@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { verifyLocalH3Dialogue } from '../src/local-h3-dialogue.js'
 
-const speech = vi.hoisted(() => ({ primary: 'La Luna ilumina el jardín.', fallback: undefined as string | undefined, receipt: undefined as unknown, calls: [] as number[] }))
+const speech = vi.hoisted(() => ({ primary: 'La Luna ilumina el jardín.', fallback: undefined as string | { text: string; start: number; end: number } | undefined, receipt: undefined as unknown, calls: [] as number[] }))
 
 vi.mock('node:child_process', () => ({
   execFile: (_cmd: string, args: string[], opts: { timeout: number }, done: (error: null, result: string) => void) => {
@@ -31,7 +31,7 @@ it('uses the second model for an unresolved discrepancy and holds extra words', 
     speech.calls.length = 0
     speech.primary = 'Bienvenidos al Show de King.'
     expect(await check()).toBe('review')
-    expect(speech.calls).toEqual([75_000, 45_000])
+    expect(speech.calls).toEqual([75_000, 90_000])
     speech.fallback = 'Bienvenidos al show de Ken.'
     expect(await check()).toBe(true)
     speech.fallback = undefined
@@ -88,4 +88,20 @@ it('reports real speech bounds only on an accepted native line', async () => {
       AbortSignal.timeout(5000), undefined, bounds)).toBe(true)
     expect(bounds).toHaveBeenCalledTimes(1)
   } finally { speech.receipt = undefined }
+})
+
+
+it('uses only the exact recognizer bounds and does not approve a disputed tail', async () => {
+  const clip = Buffer.from('0000ftypisom')
+  const bounds = vi.fn()
+  const check = () => verifyLocalH3Dialogue(clip, 'La señal ya volvió.', 'es-DO', AbortSignal.timeout(5000), undefined, bounds)
+  try {
+    speech.receipt = { text: 'La señal ya volteó.', start: 0, end: 6.18 }
+    speech.fallback = { text: 'La señal ya volvió.', start: 0.31, end: 5.4 }
+    expect(await check()).toBe(true)
+    expect(bounds).toHaveBeenCalledExactlyOnceWith({ start: 0.31, end: 5.4 })
+    speech.fallback = { text: 'La señal ya volvió. Todavía falta una cosa.', start: 0, end: 6.18 }
+    expect(await check()).toBe('review')
+    expect(bounds).toHaveBeenCalledTimes(1)
+  } finally { speech.receipt = undefined; speech.fallback = undefined }
 })

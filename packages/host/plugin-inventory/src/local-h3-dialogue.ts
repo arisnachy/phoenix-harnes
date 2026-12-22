@@ -8,16 +8,17 @@ language = "es" if requested in ("es", "español", "spanish", "es-do", "es-419")
 try:
     if sys.argv[3] == "large-v3":
         try:
-            model = WhisperModel("large-v3", device="cpu", compute_type="int8", local_files_only=True)
+            model = WhisperModel("large-v3", device="cpu", compute_type="int8", local_files_only=True, cpu_threads=2, num_workers=1)
         except (OSError, ValueError):
-            model = WhisperModel("base", device="cpu", compute_type="int8", local_files_only=True)
+            model = WhisperModel("base", device="cpu", compute_type="int8", local_files_only=True, cpu_threads=2, num_workers=1)
     else:
-        model = WhisperModel("tiny", device="cpu", compute_type="int8", local_files_only=True)
+        model = WhisperModel("tiny", device="cpu", compute_type="int8", local_files_only=True, cpu_threads=2, num_workers=1)
 except (OSError, ValueError):
     if sys.argv[3] != "large-v3": raise
     print("null")
     sys.exit(0)
-segments, _ = model.transcribe(audio, language=language, beam_size=4, vad_filter=sys.argv[2] == "ambience",
+segments, _ = model.transcribe(audio, language=language, beam_size=5 if sys.argv[3] == "large-v3" else 4,
+    vad_filter=sys.argv[2] == "ambience",
     vad_parameters=dict(min_silence_duration_ms=320, speech_pad_ms=180), condition_on_previous_text=False)
 segments = list(s for s in segments if s.text.strip())
 print(json.dumps({"text": " ".join(s.text.strip() for s in segments),
@@ -77,10 +78,9 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   signal.throwIfAborted()
   const checked = second === null ? [] : tokens(second.text)
   if (exact(checked) && heard.length <= wanted.length + 1) {
-    if (primary.bounds && second?.bounds) onVerifiedSpeech?.({
-      start: Math.min(primary.bounds.start, second.bounds.start),
-      end: Math.max(primary.bounds.end, second.bounds.end),
-    })
+    // Only the matching recognizer can locate the verified line. A disputed
+    // Tiny transcript may extend into background effects past the retained cut.
+    if (second?.bounds) onVerifiedSpeech?.(second.bounds)
     return true
   }
   if (showsExtraPhrase(heard) && showsExtraPhrase(checked)) return false
@@ -99,7 +99,7 @@ async function transcribe(video: Buffer, language: string, mode: string, model: 
   return new Promise<Transcript | null>((resolve, reject) => {
     const child = execFile('uv', ['run', '--offline', '--no-project', '--with', 'faster-whisper', 'python',
       '-I', '-X', 'utf8', '-c', script, language, mode, model], {
-      signal, windowsHide: true, timeout: model === 'large-v3' ? 45_000 : 75_000, maxBuffer: 65_536, encoding: 'utf8',
+      signal, windowsHide: true, timeout: model === 'large-v3' ? 90_000 : 75_000, maxBuffer: 65_536, encoding: 'utf8',
     }, (error, stdout) => {
       if (signal.aborted) reject(signal.reason)
       else if (error) reject(Error('No se pudo verificar la voz con el transcriptor local de PHOENIX.'))
