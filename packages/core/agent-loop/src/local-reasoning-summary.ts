@@ -150,7 +150,7 @@ export class LocalReasoningSummary {
           model, stream: false, format: spanish ? {
             type: 'object', properties: { paragraph: { type: 'string' } }, required: ['paragraph'], additionalProperties: false,
           } : 'json', keep_alive: '3m',
-          options: { num_gpu: 0, num_thread: 3, num_ctx: 1024, num_predict: 66, temperature: 0 },
+          options: { num_gpu: 0, num_thread: 2, num_ctx: 1024, num_predict: 48, temperature: 0 },
           messages: [
             { role: 'system', content: (spanish
               ? 'Escribe en espa\u00f1ol una frase natural y completa, como si contaras en voz baja a un colega en qu\u00e9 est\u00e1s trabajando ahora. Habla en primera persona. Var\u00eda el inicio seg\u00fan la acci\u00f3n concreta, sin f\u00f3rmulas repetidas. M\u00e1ximo 18 palabras. Devuelve solo el JSON con paragraph.'
