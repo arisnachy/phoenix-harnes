@@ -93,11 +93,20 @@ function namedEpisodeRequest(query: string): boolean {
   return /\bseries?\b/u.test(query) && /\b(?:episodio|capitulo|continua|reanuda|pendiente)\b/u.test(query)
 }
 
+// Conserving a saved screenplay is not a request to stop its video render.
+function videoNegatedRequest(query: string): boolean {
+  const keepSavedPlan = new RegExp(
+    String.raw`\bsin\s+(?:crear|generar|producir)\s+`
+      + String.raw`(?:otro guion|otra serie|un (?:nuevo guion|guion nuevo)|una (?:nueva serie|serie nueva))\b`, 'gu',
+  )
+  return negatedMediaRequest(query.replace(keepSavedPlan, ' '))
+}
+
 function episodeContinuation(query: string): boolean {
   return /^(?:(?:\[finix team\]|por favor)\s*[,\s]*)*(?:continua|reanuda|retoma|sigue)\s/u.test(query.trim())
     && /\b(?:episodio|capitulo)\b/u.test(query)
     && /\b(?:guardad[oa]|pendiente|donde quedo|desde|recuperacion)\b/u.test(query)
-    && !negatedMediaRequest(query)
+    && !videoNegatedRequest(query)
     && !/\b(?:no|nunca)\s+(?:(?:lo|la)\s+)?(?:continues|reanudes|retomes|sigas)\b/u.test(query)
     && !/\b(?:novela|libro|audiolibro|podcast)\b/u.test(query)
 }
@@ -105,7 +114,7 @@ function episodeContinuation(query: string): boolean {
 function localVideoIntent(text: string | undefined): boolean {
   if (text === undefined) return false
   const query = localDiscoveryText(text)
-  if (negatedMediaRequest(query)
+  if (videoNegatedRequest(query)
     || /\b(?:no|nunca)\s+(?:(?:me|nos|lo|la|los|las)\s+){0,2}(?:generes?|crees?|hagas?|renderices?|produzcas?)\b/u.test(query)) return false
   // Accept a missing vowel only in a direct creation command, not in a quotation.
   const typedCreation = new RegExp(

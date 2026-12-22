@@ -1196,6 +1196,9 @@ it.each([
   ['Reanuda la serie aventura donde quedó', 'local_video_generation', true],
   ['Continúa la producción de Ecos de Aurora desde el capítulo uno que está guardado. Usa la recuperación automática; '
     + 'no vuelvas a redactar el guion. Entrégame el capítulo completo de cinco minutos.', 'local_video_generation', true],
+  ['Genera el video local del capítulo guardado sin crear otro guion, pero no lo generes todavía', 'local_video_generation', false],
+  ['Reanuda la producción del capítulo guardado sin crear otra serie', 'local_video_generation', true],
+  ['Continúa la producción del capítulo guardado sin generar el video', 'local_video_generation', false],
   ['No continúes la producción del capítulo guardado', 'local_video_generation', false],
   ['¿Cómo va la producción del capítulo guardado?', 'local_video_generation', false],
   ['Retoma el capítulo guardado de mi novela', 'local_video_generation', false],
@@ -1349,5 +1352,32 @@ it('eagerly reoffers video for a saved chapter of this session, but not for a no
     expect(calls).toBe(2)
     expect(adapter.requests[2]?.tools?.map(item => item.name)).toContain(name)
     expect(adapter.requests[4]?.tools?.map(item => item.name)).not.toContain(name)
+  } finally { await ctx.fiber.dispose() }
+})
+
+
+it('offers the native execution schema when the saved-screenplay constraint forbids only replacement', async () => {
+  const name = 'local_video_generation'
+  const args = { resume: true, seriesId: 'ecos-de-aurora', episode: 1 }
+  const adapter = new NavigationAdapter([
+    { tool: { name: 'local_video_status', arguments: { seriesId: 'ecos-de-aurora', episode: 1 } } },
+    { tool: { name: 'tool_search', arguments: { names: [name] } } },
+    { tool: { name, arguments: args } },
+    { text: 'Continued' },
+  ])
+  const ctx = await mountAgentLoop(adapter)
+  const calls: unknown[] = []
+  ctx.tools.register({ ...tool('local_video_status'), execute: async () => 'fixture status' })
+  ctx.tools.register({ ...tool(name), execute: async (actual) => { calls.push(actual); return 'fixture video' } })
+  const agent = ctx.agentLoop.create(SessionId('saved-screenplay-resume'), { provider: 'phoenix-local', model: 'navigation-test' })
+  try {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message('Genera el video local de cinco minutos del capítulo 1 de Ecos de Aurora, que ya está guardado. '
+      + 'Reanúdalo con la recuperación automática, sin crear otro guion ni otra serie. Entrégamelo completo.', { kind: 'user' }))
+    await idle
+    for (const request of adapter.requests.slice(0, 3)) {
+      expect(request.tools?.some(item => item.name === name && item.parameters)).toBe(true)
+    }
+    expect(calls).toEqual([args])
   } finally { await ctx.fiber.dispose() }
 })
