@@ -101,6 +101,7 @@ export type NikoPreview = {
   }
 }
 export type NikoPreviewSink = (preview: NikoPreview) => Promise<void>
+export type NikoGuideReview = { png:Buffer;stage:'prior-crop'|'scene-crop'|'reference-edit';status:'match'|'mismatch'|'unclear';reason?:string }
 export interface NikoProductionDeps extends AnchorDeps {
   preview?: NikoPreviewSink
   pin: DirectorInput['pin']
@@ -111,7 +112,8 @@ export interface NikoProductionDeps extends AnchorDeps {
     cast:readonly string[]
     prior:Asset & { frames:number;lastKeptFrame:number }
     references:readonly IdentityRef[]
-    editorialDirection?:string })=>Promise<Buffer|undefined>
+    editorialDirection?:string
+    onCandidate?:(review:NikoGuideReview)=>Promise<void> })=>Promise<Buffer|undefined>
   render: (input: RenderInput) => Promise<Candidate>
   verify: (input: VerifyInput) => Promise<{
     picture:boolean
@@ -614,10 +616,26 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,repair:{ o
       if(!guide||!receipt||receipt.toString()!==JSON.stringify({ ...identity,guideSha:hash(guide) }))
         throw Error('Recibo de revisión alterado.')
     }else{
+      let lastFinding=''
+      const reviewRoot=join(repairRoot,'guide-review-v1')
       guide=await deps.prepareOpeningGuide({ ordinal:total,group:anchor.png,prompt,cast:clock.cast,prior,
-        references:anchor.returning,editorialDirection:repair.direction })
+        references:anchor.returning,editorialDirection:repair.direction,onCandidate:async (review)=>{
+          if(!review.png.length||review.png.length>4*1024*1024)throw Error('Invalid guide review image.')
+          const sha=hash(review.png),reason=review.reason?.slice(0,500)
+          const record={ version:1,sha,stage:review.stage,status:review.status,reason }
+          await mkdir(reviewRoot,{ recursive:true })
+          const persist=async(path:string,bytes:Buffer|string)=>{
+            try{await writeFile(path,bytes,{ flag:'wx' })}catch(error){
+              if((error as NodeJS.ErrnoException).code!=='EEXIST'||!(await readFile(path)).equals(Buffer.from(bytes)))throw error
+            }
+          }
+          await persist(join(reviewRoot,sha+'.png'),review.png)
+          const body=JSON.stringify(record)
+          await persist(join(reviewRoot,hash(body)+'.json'),body)
+          if(review.status!=='match')lastFinding=reason??review.status
+        } })
       if(!guide?.length||guide.length>4*1024*1024)throw new HarnessError(
-        'El nuevo encuadre no se ha podido certificar. Las tomas originales siguen intactas.','PHOENIX_H3_REFERENCE_REVIEW')
+        'El nuevo encuadre no se ha podido certificar. Las tomas originales siguen intactas.'+(lastFinding?' Evidencia: '+lastFinding:''),'PHOENIX_H3_REFERENCE_REVIEW')
       await writeFile(guidePath,guide,{ flag:'wx' })
       await writeFile(receiptPath,JSON.stringify({ ...identity,guideSha:hash(guide) }),{ flag:'wx' })
     }

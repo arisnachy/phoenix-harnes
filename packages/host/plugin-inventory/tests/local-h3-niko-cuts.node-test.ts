@@ -1,4 +1,4 @@
-import { mkdtemp,mkdir,writeFile,readFile,rm } from 'node:fs/promises'
+import { mkdtemp,mkdir,writeFile,readFile,readdir,rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -109,10 +109,16 @@ test('new cut anchors persist and returning identity is supplied before render; 
     const originalFinal=await produceNikoDirector(root,plan,signal,deps)
     const originalBytes=await readFile(originalFinal.master!)
     const repairedRender:string[]=[]
+    const rejectedGuide=Buffer.from('rejected-guide')
     const repaired=await repairNikoLastIndependent(root,plan,{ ordinal:3,direction:'Keep the same axis and wardrobe.' },signal,{
       ...deps,drawGroup:async()=>{throw Error('no drawing original references')},
       drawScene:async()=>{throw Error('no drawing original references')},
       resolveSpeaker:async()=>{throw Error('no re-resolving original')},
+      prepareOpeningGuide:async (input)=>{
+        await input.onCandidate?.({ png:rejectedGuide,stage:'prior-crop',status:'unclear',reason:'Hands hidden.' })
+        await input.onCandidate?.({ png:Buffer.from('guide-3'),stage:'reference-edit',status:'match' })
+        return Buffer.from('guide-3')
+      },
       render:async (input)=>{
         repairedRender.push(input.shotId)
         assert.equal(input.predecessor,undefined)
@@ -137,6 +143,13 @@ test('new cut anchors persist and returning identity is supplied before render; 
       },
     })
     assert.deepEqual(repairedRender,['shot-1'])
+    const repairFolder=(await readdir(root)).find(n=>n.startsWith('repair-v1-'))!
+    const reviewFolder=join(root,repairFolder,'guide-review-v1')
+    const reports=await Promise.all((await readdir(reviewFolder)).filter(n=>n.endsWith('.json')).map(async n=>JSON.parse(await readFile(join(reviewFolder,n),'utf8'))))
+    assert.equal(reports.length,2)
+    const rejected=reports.find(r=>r.status==='unclear')
+    assert.equal(rejected.reason,'Hands hidden.')
+    assert.deepEqual(await readFile(join(reviewFolder,rejected.sha+'.png')),rejectedGuide)
     assert.notEqual(repaired.master,originalFinal.master)
     assert.deepEqual(await readFile(originalFinal.master!),originalBytes)
     assert.equal(await readFile(repaired.master!,'utf8'),'repair-master')

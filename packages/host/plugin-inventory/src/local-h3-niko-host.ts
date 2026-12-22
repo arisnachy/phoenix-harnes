@@ -8,7 +8,7 @@ import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promi
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { Plan } from './local-h3-production.js'
-import { produceNikoDirector, repairNikoLastIndependent, type NikoProductionDeps, type NikoPreviewSink } from './local-h3-niko-production.js'
+import { produceNikoDirector, repairNikoLastIndependent, type NikoProductionDeps, type NikoGuideReview, type NikoPreviewSink } from './local-h3-niko-production.js'
 import { verifyLocalH3Dialogue, type NativeH3SpeechBounds } from './local-h3-dialogue.js'
 import { createH3LocalVisionVerifier, findH3SpeakerCrop, verifyH3Anchor } from './local-h3-local-vision.js'
 import { composeH3FaceContactSheet, extractH3VisualFrames, h3ConfirmedReviewMismatch } from './local-h3-visual-review.js'
@@ -150,7 +150,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       const sameLocation=samePlace && !/\b(?:reverse|contraplano|opposite side|lado contrario)\b/iu.test(input.prompt)
       const priorFrame=(samePlace||input.editorialDirection)?(await extractH3VisualFrames(media.python,root,input.prior.path,
         input.prior.frames,[input.prior.lastKeptFrame],signal,true))[0]?.png:undefined
-      const candidate=async(source:Buffer,scale=1,center?:{ x:number;y:number })=>{
+      const candidate=async(source:Buffer,stage:NikoGuideReview['stage'],scale=1,center?:{ x:number;y:number })=>{
         if(source.length<24||source.toString('hex',0,8)!=='89504e470d0a1a0a')return undefined
         const W=source.readUInt32BE(16),H=source.readUInt32BE(20)
         const units=Math.floor(Math.min(W/9,H/5)*scale)
@@ -162,6 +162,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         const check=await verifyH3Anchor({ png,prompt:input.prompt,references:input.references,ordinal:input.ordinal,
           ...(priorFrame?{ priorFrame }:{}),
           ...(input.editorialDirection?{ editorialDirection:input.editorialDirection }:{}) },options,signal)
+        await input.onCandidate?.({ png,stage,status:check.status,...(check.reason?{ reason:check.reason }:{}) })
         return check.status==='match'?png:undefined
       }
       if(sameLocation&&priorFrame&&input.cast.length===1&&input.references.length===1){
@@ -173,17 +174,21 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
           if(subject){
             const W=priorFrame.readUInt32BE(16),H=priorFrame.readUInt32BE(20),r=subject.rect
             const scale=Math.max(.55,Math.min(.82,r.width/W*1.16))
-            const found=await candidate(priorFrame,scale,{ x:r.left+r.width/2,y:r.top+Math.min(r.height*.37,H*scale/2) })
+            const found=await candidate(priorFrame,'prior-crop',scale,{ x:r.left+r.width/2,y:r.top+Math.min(r.height*.37,H*scale/2) })
             if(found)return found
           }
         }
       }
+      if(sameLocation&&priorFrame&&input.editorialDirection){
+        const full=await candidate(priorFrame,'prior-crop')
+        if(full)return full
+      }
       // A preapproved composition may also yield an exact aspect crop. Never stretch pixels, add black bars or guess a face.
       const H=input.group.readUInt32BE(20),W=input.group.readUInt32BE(16)
-      const cropped=await candidate(input.group,1,{ x:W/2,y:H/2 })
-        ?? (W/H<1.5?await candidate(input.group,1,{ x:W/2,y:H*.36 }):undefined)
+      const cropped=await candidate(input.group,'scene-crop',1,{ x:W/2,y:H/2 })
+        ?? (W/H<1.5?await candidate(input.group,'scene-crop',1,{ x:W/2,y:H*.36 }):undefined)
       if(cropped||!drawScene)return cropped
-      return await recoverH3OpeningGuide(input,drawScene,deps.lease,edited=>candidate(edited))
+      return await recoverH3OpeningGuide(input,drawScene,deps.lease,edited=>candidate(edited,'reference-edit'))
     },
     render:async input=>worker.renderNikoPinned22Candidate({ ...input,mediaRoot:media.root,comfyDir,
       runtime:input.openingGuide?{ ...runtime,graphPolicySha:worker.NIKO_GUIDED_GRAPH_POLICY_SHA }:runtime,signal }),
