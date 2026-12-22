@@ -241,7 +241,8 @@ async function runGroup(
   const { maxParallelToolCalls } = ctx.agentLoop.config
   const notOffered = language === 'es'
     ? 'PHOENIX no ejecutó esta llamada porque la herramienta no estaba habilitada para este paso. '
-      + 'Usa una herramienta ofrecida o búscala con tool_search si está disponible.'
+      + 'Usa tool_search con repair y el nombre exacto una sola vez si está disponible. '
+      + 'Esto no indica un rechazo de permisos. No cambies políticas ni reinicies el servidor.'
     : TOOL_NOT_OFFERED_GUIDANCE
   const repeated = language === 'es'
     ? 'Esta herramienta falló tres veces con los mismos argumentos en este turno. PHOENIX no la ejecutó de nuevo. '

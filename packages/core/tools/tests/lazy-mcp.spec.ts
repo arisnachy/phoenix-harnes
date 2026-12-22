@@ -1268,3 +1268,21 @@ it('recovers a rejected local tool by exact name without replaying the action', 
     expect(calls).toBe(1)
   } finally { await ctx.fiber.dispose() }
 })
+
+it('repairs only a visible schema and keeps prior selections on a blocked repair', async () => {
+  const { ctx, agent } = await mount()
+  Object.assign(agent, { options: { provider: 'phoenix-local' } })
+  let calls = 0
+  const name = 'custom_receipt_lookup'
+  ctx.tools.register({ ...tool(name), execute: async () => { calls++; return 'ok' } })
+  const repair = (target: string) => ctx.tools.execute({
+    signal, callId: CallId('repair-' + target), name: 'tool_search', agent, arguments: { repair: target },
+  })
+  try {
+    emitAgentEvent(ctx, agent, 'agent/inbox/claimed', { message: message('Busca el recibo', { kind: 'user' }), turn: 1 })
+    expect((await repair(name)).value).toMatchObject({ selected: 1, recovery: expect.stringContaining('Schema selected') })
+    expect((await repair('unknown')).value).toMatchObject({ selected: 0 })
+    expect((await ctx.systemPrompt.assemble({ scope: agent, requestProvider: 'phoenix-local' })).tools.map(t => t.name)).toContain(name)
+    expect(calls).toBe(0)
+  } finally { await ctx.fiber.dispose() }
+})
