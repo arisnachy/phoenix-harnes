@@ -1249,7 +1249,11 @@ it('keeps a successful local image available for a correction but not unrelated 
 
 it('recovers a rejected local tool by exact name without replaying the action', async () => {
   const name = 'custom_lookup_receipt'
-  const adapter = new NavigationAdapter([{ tool: { name, arguments: {} } }, { tool: { name, arguments: {} } }, { text: 'Done' }])
+  const adapter = new NavigationAdapter([
+    { tool: { name, arguments: {} } },
+    { tool: { name: 'tool_search', arguments: { query: 'unrelatedunknown' } } },
+    { tool: { name, arguments: {} } }, { text: 'Done' },
+  ])
   const ctx = await mountAgentLoop(adapter)
   let calls = 0
   ctx.tools.register({ ...tool(name), execute: async () => { calls++; return 'ok' } })
@@ -1259,7 +1263,8 @@ it('recovers a rejected local tool by exact name without replaying the action', 
     agent.followup(message('Busca mi recibo.', { kind: 'user' }))
     await idle
     expect(adapter.requests[0]?.tools?.map(item => item.name)).not.toContain(name)
-    expect(adapter.requests[1]?.tools?.map(item => item.name)).toContain(name)
+    expect(adapter.requests[1]?.tools?.map(item => item.name)).not.toContain(name)
+    expect(adapter.requests[2]?.tools?.map(item => item.name)).toContain(name)
     expect(calls).toBe(1)
   } finally { await ctx.fiber.dispose() }
 })

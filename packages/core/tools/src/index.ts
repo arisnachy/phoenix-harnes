@@ -1257,12 +1257,21 @@ export class ToolRuntime extends Service {
       const text = message.content
         .flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
       const query = localDiscoveryText(text)
-      const previousImage = this.imageProduced.delete(agent)
+      const recent = this.imageProduced.delete(agent)
+      const resume = /\b(?:regenera|rehaz|reintenta|vuelve a generar|retoma|redraw|retry)\b/u.test(query)
+      const lastImage = resume && localDiscovery(agent)
+        ? agent.session?.events?.findLast(event => event.type === 'tool/call' && event.data.name === NATIVE_IMAGE_GENERATION_TOOL)
+        : undefined
+      const previousImage = recent || (lastImage !== undefined && agent.session.events.some(event =>
+        event.type === 'tool/result' && event.data.message.source.callId === lastImage.data.callId
+        && (!event.data.error || event.data.error.code === 'TOOL_NOT_OFFERED')))
       this.imageCorrection.delete(agent)
+      const visual = /\b(?:imagen|foto|ilustracion|retrato|image|photo|image_generation|hoja de personaje)\b/u
+      const correction = /\b(?:falto|falta|olvidaste|corrige|corrigelo|corrigela|arregla|cambia|missing|fix)\b/u
       if (previousImage && localDiscovery(agent) && !negatedMediaRequest(query)
         && !/\b(?:no|sin|solo|solamente|unicamente|never|only|without)\b/u.test(query)
-        && /\b(?:falto|falta|olvidaste|corrige|corrigelo|corrigela|arregla|regenera|rehaz|cambia|missing|fix|redraw)\b/u.test(query)
-        && (message.content.some(block => block.type === 'image') || /\b(?:imagen|foto|ilustracion|retrato|image|photo)\b/u.test(query))) {
+        && (resume || correction.test(query))
+        && (message.content.some(block => block.type === 'image') || visual.test(query))) {
         this.imageCorrection.add(agent)
         this.nativeImageFirst.add(agent)
       }
@@ -1897,21 +1906,25 @@ export class ToolRuntime extends Service {
     if (scope && mode !== 'code' && localDiscovery(scope, requestProvider) && view.visible.has(TOOL_SEARCH_NAME)) {
       const events = (scope as Partial<Agent>).session?.events
       let denied: string | undefined
+      let searched = false
       for (let i = (events?.length ?? 0) - 1; i >= 0; i--) {
         const event = events?.[i]
         if (event?.type === 'user/message' && event.data.source.kind === 'user') break
         if (event?.type === 'turn/start' || event?.type === 'turn/end') break
         if (event?.type === 'tool/result') {
-          if (event.data.error?.code !== 'TOOL_NOT_OFFERED') break
-          denied = event.data.message.source.callId
+          if (event.data.error?.code === 'TOOL_NOT_OFFERED') {
+            if (!searched) break
+            denied = event.data.message.source.callId
+          } else if (event.data.error) break
         }
-        if (event?.type === 'tool/call' && event.data.callId === denied) {
-          const { name } = event.data
-          const previous = events?.findLast(entry => entry.type === 'assistant/message')
-          const single = previous?.data.message.content.filter(block => block.type === 'tool-call').length === 1
-          if (single && view.visible.has(name)) this.searchMcpTools({ names: [name], limit: 1 }, scope, requestProvider)
+        if (event?.type !== 'tool/call') continue
+        const { name } = event.data
+        if (event.data.callId === denied) {
+          if (view.visible.has(name)) this.searchMcpTools({ names: [name], limit: 1 }, scope, requestProvider)
           break
         }
+        if (name !== TOOL_SEARCH_NAME) break
+        searched = true
       }
     }
     // Preselect only a registered, scope-admitted native starting point for
