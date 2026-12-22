@@ -124,8 +124,9 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
     },
     render:async input=>worker.renderNikoPinned22Candidate({ ...input,mediaRoot:media.root,comfyDir,runtime,signal }),
     resolveSpeaker:async(name,group,traits)=>{
+      let diagnostic='No se obtuvo evidencia visual.'
       const crop=await findH3SpeakerCrop({ png:group,sha:hash(group),speaker:name,traits:(traits??plan.imagePrompt).slice(0,500) },{
-        ...options,cropPng:async(png,rect,turn)=>{
+        ...options,onDiagnostic:(reason)=>{diagnostic=reason},cropPng:async(png,rect,turn)=>{
           const source=join(root,randomUUID()+'.png'),output=join(root,randomUUID()+'.png')
           try{
             await writeFile(source,png,{ flag:'wx',signal:turn })
@@ -135,7 +136,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
           } finally {await unlink(source).catch(()=>{});await unlink(output).catch(()=>{})}
         },
       },signal)
-      if(!crop) throw Error('No se pudo localizar el hablante en la referencia grupal.')
+      if(!crop) throw Error('No se pudo localizar el hablante en la referencia grupal. '+diagnostic)
       return crop.png
     },
     verify:async (input)=>{

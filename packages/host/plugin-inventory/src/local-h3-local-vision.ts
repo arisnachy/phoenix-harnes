@@ -272,46 +272,95 @@ function dimensions(buf: Buffer) {
  * @returns A provenance-bearing crop, or undefined if identity is ambiguous.
  */
 export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speaker: string; traits: string },
-  options: Omit<Options, 'extract'> & { cropPng: (png: Buffer, rect: CropRect, signal: AbortSignal) => Promise<Buffer> },
+  options: Omit<Options, 'extract'> & { cropPng: (png: Buffer, rect: CropRect, signal: AbortSignal) => Promise<Buffer>
+    onDiagnostic?: (reason:string)=>void },
   signal: AbortSignal) {
   const endpoint = localProxy(options.baseURL)
   const { manager, mediaLeaseReleased, cropPng } = options
+  const reject=(reason:string)=>{options.onDiagnostic?.(reason);return undefined}
   signal.throwIfAborted()
   const size = dimensions(input.png)
   if (!size || !input.speaker.trim() || input.speaker.length > 80 || !input.traits.trim() || input.traits.length > 500
-    || createHash('sha256').update(input.png).digest('hex') !== input.sha) return undefined
+    || createHash('sha256').update(input.png).digest('hex') !== input.sha) return reject('Referencia o identidad inválida.')
   const modelId = manager.snapshot().selectedModelId
+  const pinned=()=>pinnedVision(manager,mediaLeaseReleased,modelId)
+  const request=options.fetcher??fetch
+  const instructions='Localiza la cabeza, cabello y cuello de solo el hablante esperado en esta imagen real. '
+    +'Dimensiones originales exactas '+size.width+' x '+size.height+' píxeles. Usa coordenadas enteras de la imagen original, '
+    +'origen arriba izquierda, x a la derecha, y hacia abajo, box=[x0,y0,x1,y1], x1/y1 exclusivos. NO normalices. '
+    +'Devuelve exclusivamente JSON con las ocho claves del ejemplo (valores ilustrativos, no las copies): '
+    +JSON.stringify({ match:'unique',speaker:input.speaker,visiblePeople:1,identity:'match',face:'visible',
+      otherPeopleInBox:false,coordinateSystem:'pixels',box:[0,0,Math.round(size.width*.4),Math.round(size.height*.5)] })
+    +'. visiblePeople cuenta las personas visibles, incluso otras caras; match unique solo si identidad y rostro inequívocos. '
+    +'identity: match o unclear; face: visible o unclear. Si hay duda usa match ambiguous y box null. '
+    +'Si es único, encuadra un retrato individual, nunca la imagen entera, y sin otra persona dentro.'
+  const content=[text('Nombre: '+input.speaker+'; rasgos aprobados: '+input.traits),image(input.png)]
   try {
-    if (!mediaLeaseReleased() || !manager.waitForMediaRestore) return undefined
+    if (!mediaLeaseReleased() || !manager.waitForMediaRestore) return reject('No se confirmó la liberación de GPU.')
     await manager.waitForMediaRestore(signal)
-    if (!pinnedVision(manager, mediaLeaseReleased, modelId)) return undefined
-    const answer = await sendVision(endpoint, options.fetcher ?? fetch, modelId,
-      'Localiza solo una persona claramente visible que coincida con los rasgos dados. Devuelve JSON {match,speaker,box}. '
-        + 'match unique solo si inequívoco, o ambiguous. box [x0,y0,x1,y1] normalizado 0–1; cabeza, cabello y cuello sin otra persona.',
-      [text('Nombre: ' + input.speaker + '; rasgos aprobados: ' + input.traits), image(input.png)], signal)
-    if (!pinnedVision(manager, mediaLeaseReleased, modelId) || !answer || typeof answer !== 'object'
-      || Object.keys(answer).length !== 3 || !('match' in answer) || answer.match !== 'unique'
-      || !('speaker' in answer) || answer.speaker !== input.speaker || !('box' in answer) || !Array.isArray(answer.box)
-      || answer.box.length !== 4 || answer.box.some((n: unknown) => typeof n !== 'number' || !Number.isFinite(n) || n < 0 || n > 1)) {
-      return undefined
+    if (!pinned()) return reject('No hay visión local confirmada.')
+    let rect:CropRect|undefined,sole=false,expanded=false,correction=''
+    for(let attempt=0;attempt<2;attempt++){
+      try{
+        const raw=await sendVision(endpoint,request,modelId,instructions+correction,content,signal)
+        if(!pinned())return reject('El modelo local cambió durante la identificación.')
+        const row=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw as Record<string,unknown>:undefined
+        if(row?.match==='ambiguous')return reject('Identidad ambigua en la referencia grupal.')
+        if(row?.match==='unique'&&typeof row.speaker==='string'&&row.speaker!==input.speaker)
+          return reject('La identidad localizada no corresponde al hablante esperado.')
+        if(!row||Object.keys(row).length!==8||row.match!=='unique'||row.speaker!==input.speaker
+          ||!Number.isSafeInteger(row.visiblePeople)||Number(row.visiblePeople)<1||Number(row.visiblePeople)>30
+          ||!['match','unclear'].includes(String(row.identity))||!['visible','unclear'].includes(String(row.face))
+          ||typeof row.otherPeopleInBox!=='boolean'||row.coordinateSystem!=='pixels'
+          ||!Array.isArray(row.box)||row.box.length!==4||row.box.some(n=>!Number.isSafeInteger(n)))
+          throw new H3PhaseSchemaFailure('Esquema del retrato inválido: ocho claves y box de cuatro enteros en píxeles.')
+        if(row.identity!=='match'||row.face!=='visible'||row.otherPeopleInBox)
+          return reject('El rostro o la identidad del hablante no son inequívocos, o hay otra persona dentro del recorte.')
+        const [left,top,right,bottom]=row.box as [number,number,number,number]
+        const width=right-left,height=bottom-top
+        if(left<0||top<0||right>size.width||bottom>size.height||width<1||height<1)
+          throw new H3PhaseSchemaFailure('Box fuera del tamaño original de la imagen.')
+        const w=width/size.width,h=height/size.height
+        if(width<48||height<48||w<.06||h<.06)return reject('Rostro demasiado pequeño para un retrato fiable.')
+        if(w>=1&&h>=1)return reject('El recorte coincide con la referencia grupal completa.')
+        sole=Number(row.visiblePeople)===1
+        expanded=w>.65||h>.85||w*h>.4
+        if(expanded&&(!sole||w>.95||h>.96||w*h>.85))
+          return reject('Retrato demasiado amplio; no hay un recorte individual seguro.')
+        rect={ left,top,width,height }
+        break
+      }catch(error){
+        signal.throwIfAborted()
+        if(error instanceof H3PhaseSchemaFailure&&attempt===0){
+          correction=' Corrección de esquema: '+error.publicReason+' Reevalúa la misma imagen, no adivines otra persona.'
+          continue
+        }
+        return reject(error instanceof H3LocalVisionFailure?error.publicReason:'No se pudo completar la solicitud visual del retrato.')
+      }
     }
-    const [x0, y0, x1, y1] = answer.box as [number, number, number, number]
-    const w = x1 - x0, h = y1 - y0
-    if (w < .08 || h < .08 || w > .65 || h > .85 || w * h > .4) return undefined
-    const left = Math.floor(x0 * size.width), top = Math.floor(y0 * size.height)
-    const width = Math.ceil(x1 * size.width) - left, height = Math.ceil(y1 * size.height) - top
-    const rect = { left, top, width, height }
-    const png = await cropPng(input.png, rect, signal)
+    if(!rect)return reject('No llegó un recorte individual válido.')
+    const png=await cropPng(input.png,rect,signal)
     signal.throwIfAborted()
-    const cropped = dimensions(png)
-    if (cropped?.width !== width || cropped.height !== height) return undefined
-    return { speaker: input.speaker, sourceSha: input.sha, png, rect, sha: createHash('sha256').update(png).digest('hex') }
-  } catch {
+    const cropped=dimensions(png),digest=createHash('sha256').update(png).digest('hex')
+    if(cropped?.width!==rect.width||cropped.height!==rect.height||digest===input.sha)
+      return reject('El recorte CPU no conserva las dimensiones ni identidad de archivo esperadas.')
+    if(expanded){
+      // Wider crop is only allowed for a sole actor, then re-check those actual pixels independently.
+      if(!sole||!pinned())return reject('No se confirmó un único personaje para el retrato amplio.')
+      const verified=await sendVision(endpoint,request,modelId,
+        'Compara imagen grupal original y recorte real. Confirma solo si el recorte es un retrato individual, el mismo hablante esperado, '
+        +'rostro visible y ninguna otra persona. JSON exacto {sameIdentity:boolean,face:"visible"|"unclear",otherPeople:boolean,portrait:boolean}.',
+        [text('Nombre: '+input.speaker+'; rasgos aprobados: '+input.traits),text('Original:'),image(input.png),text('Recorte real:'),image(png)],signal)
+      const proof=verified&&typeof verified==='object'&&!Array.isArray(verified)?verified as Record<string,unknown>:undefined
+      if(!pinned()||!proof||Object.keys(proof).length!==4||proof.sameIdentity!==true||proof.face!=='visible'
+        ||proof.otherPeople!==false||proof.portrait!==true)return reject('No se verificó el retrato amplio del único personaje.')
+    }
+    return { speaker:input.speaker,sourceSha:input.sha,png,rect,sha:digest }
+  } catch (error) {
     signal.throwIfAborted()
-    return undefined
+    return reject(error instanceof H3LocalVisionFailure?error.publicReason:'No se pudo completar el recorte individual local.')
   }
 }
-
 /** Inspect the actual opening still after GPU release, before spending a video render. */
 export async function verifyH3Anchor(input: {
   png: Buffer
