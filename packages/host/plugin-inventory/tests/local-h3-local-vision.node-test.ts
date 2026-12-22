@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { test } from 'node:test'
+import { createH3LocalVisionVerifier } from '../src/local-h3-local-vision.ts'
+
+const selectedModelId = 'strata:qwen4-test'
+const pixel = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex')
+const picture = { label: 'Referencia', png: pixel, sha: createHash('sha256').update(pixel).digest('hex') }
+const input = { candidateSha: 'a'.repeat(64), storyBoard: 'La puerta sigue cerrada.', references: [picture],
+  rawFrames: 158, trimHead: 22, trimTail: 0 }
+const local = {
+  snapshot: () => ({ phase: 'running', selectedModelId }),
+  selectedModelMetadata: () => ({ backend: 'strata', id: selectedModelId, vision: true }),
+  waitForMediaRestore: async () => {},
+}
+const common = {
+  baseURL: 'http://127.0.0.1:17842/v1',
+  manager: local, mediaLeaseReleased: () => true,
+  extract: async (frames: readonly number[]) => frames.map(frame => ({ frame, png: pixel })),
+}
+test('asks the exact local Strata route with inline image bytes and does not claim lip sync', async () => {
+  const fetcher: typeof fetch = async (url, options) => {
+    assert.equal(String(url), 'http://127.0.0.1:17842/v1/chat/completions')
+    assert.equal(options?.redirect, 'error')
+    assert.equal(new Headers(options?.headers).get('x-phoenix-local-model-id'), selectedModelId)
+    const body = JSON.parse(String(options?.body))
+    assert.equal(body.model, selectedModelId)
+    assert.equal(body.stream, false)
+    assert.equal(body.messages[1].content.filter((part: { type: string }) => part.type === 'image_url').length, 4)
+    assert.ok(JSON.stringify(body).includes(pixel.toString('base64')))
+    const findings = ['cast', 'props', 'continuity'].map(check => ({
+      check, decision: 'match', frames: [22, 157], reason: 'Visible.',
+    }))
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ findings }) } }] })
+  }
+  const verifier = createH3LocalVisionVerifier({ ...common, fetcher })
+  const result = await verifier(input, new AbortController().signal)
+  assert.equal(result.status, 'consistent-samples')
+  assert.equal(result.lipSyncVerified, false)
+})
+
+test('blocks external/redirection-prone routes and does not start vision inside a media lease', async () => {
+  const fail: typeof fetch = async () => { throw Error('unexpected network') }
+  assert.throws(() => createH3LocalVisionVerifier({ ...common, baseURL: 'https://example.org/v1', fetcher: fail }), /loopback/u)
+  const verifier = createH3LocalVisionVerifier({ ...common, mediaLeaseReleased: () => false, fetcher: fail,
+    manager: { ...local, waitForMediaRestore: async () => { throw Error('deadlock risk') } } })
+  assert.match((await verifier(input, new AbortController().signal)).status, /not-certified/u)
+})
