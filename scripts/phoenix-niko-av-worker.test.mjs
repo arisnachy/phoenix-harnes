@@ -136,3 +136,31 @@ test('invalid sample and cancelled lease fail closed, and a port failure is know
     assert.equal(portCalls,mode==='port'?1:0)
   }
 })
+
+test('high utilization is admissible only as verified WDDM desktop graphics within unchanged VRAM gate',async()=>{
+  const {waitForNikoGpuIdle,assessNikoDesktopGraphics}=await import('./phoenix-niko-av-worker.mjs')
+  const roots={windows:'C:\\Windows',programFiles:'C:\\Program Files',programFilesX86:'C:\\Program Files (x86)'}
+  const engine={name:'pid_12952_luid_0x00000000_0x0000AABB_phys_0_eng_0_engtype_3D',util:35,pid:12952,process:'chrome.exe',path:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'}
+  assert.deepEqual(assessNikoDesktopGraphics({roots,engines:[engine]}),{ok:true,kinds:['3D']})
+  for(const bad of [
+    {...engine,name:engine.name.replace('3D','Compute_0')},
+    {...engine,path:'C:\\Users\\Someone\\chrome.exe'},
+    {...engine,process:'python.exe'},
+    {...engine,path:null},
+    {...engine,pid:99999},
+    {...engine,util:0},
+  ])assert.equal(assessNikoDesktopGraphics({roots,engines:[bad]}).ok,false)
+  const graphics=async()=>assessNikoDesktopGraphics({roots,engines:[engine]})
+  let t=0,calls=0
+  await waitForNikoGpuIdle({gpu:async()=>({used:815,util:45}),desktopGraphics:async()=>{calls++;return graphics()},signal:new AbortController().signal,now:()=>t,pause:async ms=>{t+=ms}})
+  assert.equal(calls,2)
+  t=0;calls=0
+  await assert.rejects(waitForNikoGpuIdle({gpu:async()=>({used:1601,util:45}),desktopGraphics:async()=>{calls++;return graphics()},signal:new AbortController().signal,now:()=>t,pause:async ms=>{t+=ms}}),/GPU is busy/)
+  assert.equal(calls,0)
+})
+
+test('unknown desktop evidence resets admission and never exposes process names in failure',async()=>{
+  const {waitForNikoGpuIdle}=await import('./phoenix-niko-av-worker.mjs')
+  let t=0,calls=0
+  await assert.rejects(waitForNikoGpuIdle({gpu:async()=>({used:900,util:45}),desktopGraphics:async()=>{calls++;return calls%2===1?{ok:true,kinds:['3D']}:{ok:false,kinds:['Compute_0']}},signal:new AbortController().signal,now:()=>t,pause:async ms=>{t+=ms}}),/GPU is busy.*900.*45.*Compute_0/)
+})

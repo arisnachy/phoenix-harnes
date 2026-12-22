@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs'
 import { copyFile, lstat, mkdir, open, realpath, writeFile, readdir } from 'node:fs/promises'
 import { execFile, spawn } from 'node:child_process'
 import { createServer } from 'node:net'
-import { isAbsolute, join, relative } from 'node:path'
+import { isAbsolute, join, relative, win32 } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { buildRef2vaGraph, H3_SINGULARITY_PROFILE } from './phoenix-ref2va-workflow.mjs'
@@ -184,10 +184,70 @@ with av.open(sys.argv[1]) as c:
  print(json.dumps(dict(codec=v.codec_context.name,width=v.codec_context.width,height=v.codec_context.height,fps=float(v.average_rate),frames=frames,audioCodec=a.codec_context.name,audioSampleRate=a.codec_context.sample_rate,audioSamples=round(float(a.duration*a.time_base)*a.codec_context.sample_rate))))
 `
 
-/** Poll under the caller's exclusive media lease: sustained idle, never a relaxed threshold. */
-export async function waitForNikoGpuIdle({gpu,signal,now=()=>performance.now(),pause=ms=>sleep(ms,undefined,{signal})}) {
+/** Classify active WDDM engines without trusting the executable basename alone. */
+export function assessNikoDesktopGraphics(snapshot) {
+  const kinds=new Set()
+  const result=ok=>({ok,kinds:[...kinds].sort()})
+  if(!snapshot||!Array.isArray(snapshot.engines)||!snapshot.roots)return result(false)
+  const {windows,programFiles,programFilesX86}=snapshot.roots
+  if(![windows,programFiles,programFilesX86].every(x=>typeof x==='string'&&/^[a-z]:\\/iu.test(x)))return result(false)
+  const norm=x=>win32.normalize(x).toLowerCase()
+  const expected=new Map([
+    ['chrome.exe',[win32.join(programFiles,'Google','Chrome','Application','chrome.exe'),win32.join(programFilesX86,'Google','Chrome','Application','chrome.exe')]],
+    ['msedge.exe',[win32.join(programFiles,'Microsoft','Edge','Application','msedge.exe'),win32.join(programFilesX86,'Microsoft','Edge','Application','msedge.exe')]],
+    ['dwm.exe',[win32.join(windows,'System32','dwm.exe')]],
+    ['explorer.exe',[win32.join(windows,'explorer.exe')]]
+  ])
+  let adapter
+  for(const e of snapshot.engines){
+    if(!e||!Number.isFinite(e.util)||e.util<0||e.util>100)return result(false)
+    if(e.util===0)continue
+    const m=typeof e.name==='string'&&e.name.match(/^pid_(\d+)_luid_(0x[0-9a-f]+_0x[0-9a-f]+)_phys_(\d+)_eng_(\d+)_engtype_([\w]+)$/iu)
+    if(!m){kinds.add('unknown');return result(false)}
+    const kind=m[5]
+    kinds.add(/^(3D|Copy|VideoDecode|Compute(?:_\d+)?|VideoEncode|VideoProcessing)$/u.test(kind)?kind:'unknown')
+    if(adapter!==undefined&&adapter!==m[2]+'_'+m[3])return result(false)
+    adapter=m[2]+'_'+m[3]
+    if(Number(m[1])!==e.pid||!['3D','Copy','VideoDecode'].includes(kind))return result(false)
+    const name=typeof e.process==='string'?e.process.toLowerCase():''
+    if(e.pid===4&&name==='system'&&kind==='Copy')continue
+    if(typeof e.path!=='string'||!expected.get(name)?.some(p=>norm(e.path)===norm(p)))return result(false)
+  }
+  return result(kinds.size>0)
+}
+
+// Collect new engine data for each overloaded sample. No cached results, and no process paths in diagnostics.
+// WDDM's 3D engine includes graphics shaders; this is not a claim that arbitrary browser shader work is distinguishable.
+const wddmProbe=String.raw`
+$ErrorActionPreference='Stop'
+$started=[DateTime]::UtcNow
+$rows=@(Get-CimInstance -ClassName Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine)
+if($rows.Count -eq 0){throw 'No WDDM samples'}
+$engines=@(foreach($row in $rows){
+  if($null -eq $row.UtilizationPercentage){throw 'Missing WDDM utilization'}
+  $util=[double]$row.UtilizationPercentage
+  if($util -eq 0){continue}
+  if($row.Name -notmatch '^pid_(\d+)_'){throw 'Invalid WDDM engine'}
+  $procId=[int]$Matches[1]
+  $p=Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$procId"
+  if(!$p -or !$p.CreationDate -or $p.CreationDate.ToUniversalTime() -gt $started){throw 'Engine process identity unavailable'}
+  @{name=$row.Name;util=$util;pid=$procId;process=$p.Name;path=$p.ExecutablePath}
+})
+@{roots=@{windows=$env:SystemRoot;programFiles=$env:ProgramW6432;programFilesX86=[Environment]::GetEnvironmentVariable('ProgramFiles(x86)')};engines=$engines} | ConvertTo-Json -Depth 5 -Compress
+`
+async function collectNikoDesktopGraphics(signal,remainingMs){
+  if(process.platform!=='win32'||remainingMs<500)return {ok:false,kinds:['unknown']}
+  try {
+    const {stdout}=await exec('powershell.exe',['-NoProfile','-NonInteractive','-Command',wddmProbe],{
+      windowsHide:true,timeout:Math.min(3500,remainingMs),signal,maxBuffer:256*1024})
+    return assessNikoDesktopGraphics(JSON.parse(stdout))
+  }catch{return {ok:false,kinds:['unknown']}}
+}
+
+/** Poll under the caller's exclusive media lease. High utilization with low VRAM is safe only with proven desktop-only graphics. */
+export async function waitForNikoGpuIdle({gpu,desktopGraphics,signal,now=()=>performance.now(),pause=ms=>sleep(ms,undefined,{signal})}) {
   const end=now()+20000
-  let consecutive=0
+  let consecutive=0,last='no sample'
   while(now()<end){
     signal.throwIfAborted()
     const row=await gpu()
@@ -195,17 +255,27 @@ export async function waitForNikoGpuIdle({gpu,signal,now=()=>performance.now(),p
     if(!row||!Number.isFinite(row.used)||!Number.isFinite(row.util)||row.used<0||row.util<0||row.util>100)
       throw Error('Unqualified GPU')
     if(now()>=end)break
-    consecutive=row.used<=1600&&row.util<=20?consecutive+1:0
+    let eligible=row.used<=1600&&row.util<=20
+    let kinds=[]
+    if(row.used<=1600&&row.util>20&&desktopGraphics){
+      const evidence=await desktopGraphics(signal,Math.max(0,end-now()))
+      signal.throwIfAborted()
+      eligible=evidence?.ok===true&&Array.isArray(evidence.kinds)&&evidence.kinds.length>0&&evidence.kinds.every(k=>['3D','Copy','VideoDecode'].includes(k))
+      kinds=Array.isArray(evidence?.kinds)?evidence.kinds.map(k=>/^(3D|Copy|VideoDecode|Compute(?:_\d+)?|VideoEncode|VideoProcessing)$/u.test(k)?k:'unknown'):[]
+    }
+    last=`VRAM ${row.used} MiB, utilization ${row.util}%, engines ${kinds.join(',')||'unverified'}`
+    if(now()>=end)break
+    consecutive=eligible?consecutive+1:0
     if(consecutive===2)return
     await pause(Math.min(1000,Math.max(0,end-now())))
   }
-  throw Error('GPU is busy after waiting for quiescence')
+  throw Error('GPU is busy after waiting for quiescence ('+last+')')
 }
 
 /** Failure here proves no child was started and no POST could have happened. */
-export async function prepareNikoWorkerStart({work,identity,signal,gpu,getPort,now,pause}) {
+export async function prepareNikoWorkerStart({work,identity,signal,gpu,desktopGraphics,getPort,now,pause}) {
   try {
-    await waitForNikoGpuIdle({gpu,signal,now,pause})
+    await waitForNikoGpuIdle({gpu,desktopGraphics,signal,now,pause})
     signal.throwIfAborted()
     const port=await getPort()
     signal.throwIfAborted()
@@ -267,7 +337,7 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
     if(!/RTX 3060/i.test(name)||!Number.isFinite(Number(used))||!Number.isFinite(Number(util)))throw Error('Unqualified GPU')
     return {used:Number(used),util:Number(util)}
   }
-  const port=await prepareNikoWorkerStart({work,identity,signal,gpu,getPort}),base='http://127.0.0.1:'+port
+  const port=await prepareNikoWorkerStart({work,identity,signal,gpu,desktopGraphics:collectNikoDesktopGraphics,getPort}),base='http://127.0.0.1:'+port
   const deadline=AbortSignal.any([signal,AbortSignal.timeout(18*60*1000)])
   const child=spawn(media.python,['-s',join(comfyDir,'main.py'),'--base-directory',comfyDir,
     '--listen','127.0.0.1','--port',String(port),'--lowvram','--reserve-vram','1','--disable-auto-launch',
