@@ -134,7 +134,7 @@ export function createH3LocalVisionVerifier(options: Options) {
               + review.timeline.futureScenes.map((scene, i) => ((review.timeline?.ordinal ?? 0) + i + 1) + ': ' + scene).join('\n').slice(0, 16000)),
           ] : []),
           ...review.references.flatMap(ref => [text('Referencia: ' + ref.label), image(ref.png)]),
-          ...review.frames.flatMap(frame => [text('Fotograma real ' + frame.frame), image(frame.png)]),
+          ...review.frames.flatMap(frame => [text('Fotograma real ' + frame.frame + (review.speech ? '; ASR: ' + (frame.frame >= review.speech.startFrame && frame.frame < review.speech.endFrame ? 'inside' : 'outside') : '')), image(frame.png)]),
         ]
         const result = await sendVision(endpoint, request, modelId, review.instructions, content, turn)
         if (!pinned()) throw Error('El modelo local cambió durante la inspección.')

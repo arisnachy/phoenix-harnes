@@ -136,7 +136,7 @@ test('local vision budget scales with real image count without dropping any fram
     assert.equal(body.messages[1].content.filter((part:{ type:string })=>part.type==='image_url').length,9)
     checked++
     return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({
-      findings:[...findings,{ check:'mouth',decision:'match',frames:[69],speaker:'Ana',reason:'Visible.' },
+      findings:[...findings,{ check:'mouth',decision:'match',frames:[69],speaker:'Ana',mouthClaim:{ frame:69,interval:'inside',observation:'expected-speaking' },reason:'Visible.' },
         { check:'narrative',decision:'match',frames:[22,157],reason:'Visible.' }],
     }) } }] })
   }

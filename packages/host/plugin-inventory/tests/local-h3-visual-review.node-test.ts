@@ -13,7 +13,7 @@ const shot: VisualInput = {
 }
 const evidence = (frame: number) => (['cast', 'props', 'style', 'continuity', 'mouth'] as const)
   .map(check => ({ check, decision: 'match' as const, frames: check === 'continuity' || check === 'props' || check === 'style' ? [22, frame, 157] : [frame],
-    reason: 'Visible en este fotograma.', ...(check === 'mouth' ? { speaker: 'Ana' } : {}) }))
+    reason: 'Visible en este fotograma.', ...(check === 'mouth' ? { speaker: 'Ana', mouthClaim: { frame, interval: 'inside', observation: 'expected-speaking' } } : {}) }))
 
 test('waits for restored local vision, then inspects exact retained frames with the reference bytes', async () => {
   const steps: string[] = []
@@ -64,4 +64,27 @@ test('fails closed on missing vision, missing selected frame or fabricated evide
   }, signal)
   assert.equal(wrongSubject.status, 'not-certified')
 
+})
+
+test('host computes the half-open ASR interval, so frame 122 in [30,123) cannot be an outside-mouth mismatch',async()=>{
+  const measured:VisualInput={ ...shot,speech:{ speaker:'Ana',startFrame:30,endFrame:123 } }
+  const deps={ waitForMediaRestore:async()=>true,localVisionAvailable:async()=>true,
+    extract:async(numbers:readonly number[])=>numbers.map(frame=>({ frame,png:tinyPng })) }
+  const cases=[
+    { decision:'mismatch',speaker:'Ana',mouthClaim:{ frame:122,interval:'outside',observation:'expected-speaking' },expected:'not-certified' },
+    { decision:'mismatch',speaker:'Ana',mouthClaim:{ frame:122,interval:'inside',observation:'expected-speaking' },expected:'not-certified' },
+    { decision:'match',speaker:'Ana',mouthClaim:{ frame:122,interval:'inside',observation:'expected-speaking' },expected:'consistent-samples' },
+    { decision:'mismatch',speaker:'Luis',mouthClaim:{ frame:122,interval:'inside',observation:'other-speaking' },expected:'visual-mismatch' },
+    { decision:'mismatch',speaker:'Ana',mouthClaim:{ frame:157,interval:'outside',observation:'expected-speaking' },expected:'not-certified' },
+    { decision:'match',speaker:'Ana',mouthClaim:{ frame:121,interval:'inside',observation:'expected-speaking' },expected:'not-certified' },
+  ] as const
+  for(const c of cases){
+    const result=await inspectH3CandidateVisual(measured,{ ...deps,reviewLocal:async()=>({ findings:evidence(122).map(x=>x.check==='mouth'
+      ?{ ...x,decision:c.decision,speaker:c.speaker,frames:[c.mouthClaim.frame===157?157:122],
+        mouthClaim:c.mouthClaim,reason:'El fotograma 122 está fuera del intervalo.' }:x) }) },signal)
+    assert.equal(result.status,c.expected,JSON.stringify(c))
+    assert.equal(result.lipSyncVerified,false)
+    if(c.expected==='not-certified'&&'findings' in result)
+      assert.equal(result.findings.find(x=>x.check==='mouth')?.decision,'unclear')
+  }
 })

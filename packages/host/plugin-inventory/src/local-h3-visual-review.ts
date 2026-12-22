@@ -22,12 +22,18 @@ export interface VisualInput {
   readonly speech?: { readonly speaker: string; readonly startFrame: number; readonly endFrame: number }
 }
 export interface VisualFrame { readonly frame: number; readonly png: Buffer }
+interface MouthClaim {
+  readonly frame: number
+  readonly interval: 'inside' | 'outside'
+  readonly observation: 'expected-speaking' | 'other-speaking' | 'unclear'
+}
 export interface Evidence {
   readonly check: 'cast' | 'props' | 'style' | 'continuity' | 'mouth' | 'narrative'
   readonly decision: 'match' | 'mismatch' | 'unclear'
   readonly frames: readonly number[]
   readonly reason: string
   readonly speaker?: string
+  readonly mouthClaim?: MouthClaim
 }
 // Only Host-generated, bounded public diagnostics cross this boundary, never backend error bodies.
 export class H3LocalVisionFailure extends Error {
@@ -42,7 +48,10 @@ const instructions = 'Compara las referencias aprobadas y el storyboard con los 
   + 'Devuelve solo JSON {findings:[{check,decision,frames,reason}]}; check: cast, props, style, continuity, y mouth solo si habla. '
   + 'decision: match, mismatch o unclear. Cita números de fotograma reales. Para props y continuidad compara inicio y final: '
   + 'geometría, orientación, posición, estado, colores e iluminación. Si algo no se distingue, usa unclear. '
-  + 'En mouth añade speaker: nombre de la persona que ves hablando en los fotogramas dentro del intervalo. '
+  + 'En mouth añade speaker (nombre exacto visible) y mouthClaim:{frame,interval,observation}. frame debe ser un fotograma citado; '
+  + 'interval: inside o outside según la etiqueta ASR de ese fotograma, observation: expected-speaking, other-speaking o unclear. '
+  + 'Solo match si la persona esperada parece hablar dentro de ASR; mismatch solo si otra persona claramente identificada parece hablar dentro de ASR. '
+  + 'Fuera del intervalo o si solo se ve una boca abierta, usa unclear; no infieras habla sin evidencia. '
   + 'Si no se distingue, responde unclear. No verifiques sincronización ni palabras. Nunca apruebes la toma.'
 
 interface VisualDeps {
@@ -85,7 +94,8 @@ function asFindings(raw: unknown, frames: readonly number[], speech: VisualInput
   const findings: Evidence[] = []
   for (const item of raw.findings) {
     if (!item || typeof item !== 'object'
-      || Object.keys(item).some(k => !['check', 'decision', 'frames', 'reason', 'speaker'].includes(k))
+      || Object.keys(item).some(k => !['check', 'decision', 'frames', 'reason', 'speaker', 'mouthClaim'].includes(k))
+      || ('mouthClaim' in item && item.check !== 'mouth')
       || ('speaker' in item && (item.check !== 'mouth' || typeof item.speaker !== 'string' || item.speaker.length > 80))
       || !wantedChecks.includes(item.check) || (item.check === 'mouth' && !speech) || (item.check === 'narrative' && !timeline) || seen.has(item.check)
       || (item.decision !== 'match' && item.decision !== 'mismatch' && item.decision !== 'unclear')
@@ -94,9 +104,43 @@ function asFindings(raw: unknown, frames: readonly number[], speech: VisualInput
       || item.frames.some((frame: unknown) => typeof frame !== 'number' || !frames.includes(frame))) return undefined
     if ((item.check === 'continuity' || item.check === 'props' || item.check === 'style' || item.check === 'narrative') && item.decision === 'match'
       && (!item.frames.includes(frames[0]) || !item.frames.includes(frames[frames.length - 1]))) return undefined
-    if (item.check === 'mouth' && speech
-      && !item.frames.some((frame: number) => frame >= speech.startFrame && frame < speech.endFrame)) return undefined
-    if (item.check === 'mouth' && speech && item.decision === 'match' && item.speaker !== speech.speaker) return undefined
+    if (item.check === 'mouth' && speech) {
+      seen.add(item.check)
+      const claim = item.mouthClaim
+      const unclear = (reason: string) => findings.push({
+        check: 'mouth', decision: 'unclear', frames: [...item.frames], reason,
+      })
+      if (!claim || typeof claim !== 'object' || Object.keys(claim).length !== 3
+        || !Number.isSafeInteger(claim.frame) || !item.frames.includes(claim.frame)
+        || !['inside', 'outside'].includes(claim.interval)
+        || !['expected-speaking', 'other-speaking', 'unclear'].includes(claim.observation)) {
+        unclear('Declaración de boca sin evidencia estructurada de un fotograma real.')
+        continue
+      }
+      const frame = claim.frame as number
+      const interval = frame >= speech.startFrame && frame < speech.endFrame ? 'inside' : 'outside'
+      if (claim.interval !== interval) {
+        unclear('Contradicción de intervalo ASR: el fotograma ' + frame + ' está '
+          + (interval === 'inside' ? 'dentro' : 'fuera') + ' de [' + speech.startFrame + ', ' + speech.endFrame + ').')
+        continue
+      }
+      const speaker = typeof item.speaker === 'string' ? item.speaker.trim() : ''
+      const observation = claim.observation as MouthClaim['observation']
+      // Still images outside measured speech cannot establish that another phrase was spoken.
+      const decision = interval === 'inside' && observation === 'expected-speaking' && speaker === speech.speaker ? 'match'
+        : interval === 'inside' && observation === 'other-speaking' && speaker && speaker !== speech.speaker ? 'mismatch' : 'unclear'
+      if (decision !== item.decision || decision === 'unclear') {
+        unclear('Atribución visual no concluyente en el fotograma ' + frame + '; no se verifica sincronía.')
+        continue
+      }
+      // Never use the model's prose to decide timing or attribution. Reconstruct the reason from validated fields.
+      findings.push({ check: 'mouth', decision, frames: [...item.frames], speaker,
+        mouthClaim: { frame, interval, observation },
+        reason: 'Fotograma ' + frame + ' dentro de ASR [' + speech.startFrame + ', ' + speech.endFrame
+          + '): ' + (decision === 'match' ? 'hablante esperado visible.' : 'otro hablante identificado: ' + speaker + '.'),
+      })
+      continue
+    }
     seen.add(item.check)
     findings.push({
       check: item.check, decision: item.decision, frames: [...item.frames], reason: item.reason,
