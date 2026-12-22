@@ -1137,7 +1137,7 @@ export function VideoPendingReviewCard({ review,nodeKey,t }:{
       <span className={css.videoReviewPendingLabel}>{t('video.reviewPending.label')}</span>
       <span>{t('video.reviewPending.shot').replace('{shot}',String(review.shot))}</span>
     </div>
-    <div>{t('video.reviewPending.findings')}: {review.checks.map(check=>t('video.reviewPending.'+check as const)).join(', ')}.</div>
+    <div>{t('video.reviewPending.findings')}: {review.checks.map(check=>t(`video.reviewPending.${check}` as const)).join(', ')}.</div>
     <details>
       <summary>{t('video.recovery.details')}</summary>
       <div className={css.videoReviewPendingEvidence}>{review.evidence.replace(/^Error:\s*/u,'')}</div>
