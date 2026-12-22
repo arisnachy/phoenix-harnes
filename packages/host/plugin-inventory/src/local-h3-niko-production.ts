@@ -55,18 +55,18 @@ interface RenderInput {
   prompt: string
   seed: number
   group: Buffer
-  speaker?: Buffer
-  predecessor?: Previous
+  speaker?: Buffer | undefined
+  predecessor?: Previous | undefined
 }
 interface VerifyInput {
   candidate: Candidate
   scene: string
   line: string
-  speaker?: string
+  speaker?: string | undefined
   group: Buffer
-  speakerPng?: Buffer
+  speakerPng?: Buffer | undefined
   language: string
-  prior?: Asset
+  prior?: Asset | undefined
 }
 export interface NikoProductionDeps {
   pin: DirectorInput['pin']
@@ -101,8 +101,8 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
     await mkdir(folder, { recursive:true })
     const store = createH3ReceiptStore(folder)
     const groupPath = join(folder, 'group.png')
-    let group = await optional(groupPath)
-    if (!group) { group = await deps.lease(deps.drawGroup); await writeFile(groupPath, group, { flag:'wx' }) }
+    let group: Buffer = await optional(groupPath) ?? Buffer.alloc(0)
+    if (!group.length) { group = await deps.lease(deps.drawGroup); await writeFile(groupPath, group, { flag:'wx' }) }
     const groupSha = hash(group)
     const revision = hash(JSON.stringify({ planSha,groupSha }))
     const state = { location:'planned-scene',castSha:groupSha,objectsSha:hash(plan.imagePrompt),styleSha:hash(plan.videoPrompt) }
@@ -127,15 +127,15 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         latent:{ ...previo.latent,path:join(prevDir,'av.safetensors') },
         videoSha:previo.video.sha,trimHeadFrames:ordinal===2?0:22,rawFrames:158 } : undefined
       const admission=selectH3Director({ planRevisionSha:revision,join:previous?'continue':'cut',start:state,
-        predecessor:previo&&predecessor?{ shotId:previo.shotId,accepted:true,sha:previo.video.sha,end:state,
+        ...(previo&&predecessor?{ predecessor:{ shotId:previo.shotId,accepted:true,sha:previo.video.sha,end:state,
           latent:{ mode:'pinned22',format:'niko-h3-av-safetensors',path:'av.safetensors',sha:previo.latent.sha,
             verifiedBytesSha:previo.latent.sha,
             clipSha:previo.video.sha,shotId:previo.shotId,planRevisionSha:revision,
-            bytes:previo.latent.bytes,pin:deps.pin,fps:24,sampleRate:48000,rawFrames:158,videoSteps:47,audioSteps:263 } }:undefined,
+            bytes:previo.latent.bytes,pin:deps.pin,fps:24,sampleRate:48000,rawFrames:158,videoSteps:47,audioSteps:263 } } }:{}),
         references:[{ label:'group',role:'group',sha:groupSha },
           ...(speakerPng&&speaker?[{ label:speaker,role:'speaker' as const,sha:hash(speakerPng) }]:[])],
-        speech:speaker?{ speaker,voiceId:voice?.voice??plan.nativeAudio.voice,
-          literal:line,startFrame:previous?30:8,endFrame:134 }:undefined,
+        ...(speaker?{ speech:{ speaker,voiceId:voice?.voice??plan.nativeAudio.voice,
+          literal:line,startFrame:previous?30:8,endFrame:134 } }:{}),
         fps:24,sampleRate:48000,pin:deps.pin,
         proofs:[{ mode:'pinned22',installed:true,available:true,evidence:'approved',pin:deps.pin,maxImageRefs:2 }] })
       if(admission.kind!=='render') throw Error(admission.detail)
