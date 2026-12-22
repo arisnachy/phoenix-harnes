@@ -401,14 +401,14 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           ...recorded,acceptanceSha:hash(JSON.stringify(recorded)) }):undefined
         let reverify=false
         let priorRecheck:Awaited<ReturnType<NikoProductionDeps['verify']>>|undefined
-        // v2 is a new focused verifier, not another blind render. Preserve the
-        // v1 start marker and exact rejected candidate evidence unchanged.
-        const recheckPath=join(dir,'late-overlap-reverification-v2-result.json')
+        // v3 binds explicit frame evidence labels, not another blind render. Preserve the
+        // prior start/result markers and exact rejected candidate evidence unchanged.
+        const recheckPath=join(dir,'late-overlap-reverification-v3-result.json')
         if(!recoveredAdaptation&&stored&&legacyLateOnly(stored)&&line&&timeline.shots[ordinal]?.continuation===true){
-          const marker=join(dir,'late-overlap-reverification-v2.json')
+          const marker=join(dir,'late-overlap-reverification-v3.json')
           const began=await readJoinOverride(marker)
           const report=await readJoinOverride(recheckPath)
-          const identity={ ...verdictId,verifier:'focused-visual-v2' }
+          const identity={ ...verdictId,verifier:'labeled-visual-v3' }
           if(began&&(!Object.entries(identity).every(([key,value])=>began[key]===value)
             ||began.status!=='reverification-started'))throw Error('Recibo de revisión alterado.')
           if(report){
@@ -439,7 +439,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
               ...(anchor.returning.length?{ identityRefs:anchor.returning }:{}),
               prior:(clock.continuation||adaptiveCut)&&previo&&prevDir?{ ...previo.video,path:join(prevDir,'video.mp4'),
                 frames:timeline.shots[ordinal-2]?.deliveredFrames??158 }:undefined }))
-        if(reverify)await writeJoinOverride(recheckPath,{ ...verdictId,verifier:'focused-visual-v2',status:'reverification-result',
+        if(reverify)await writeJoinOverride(recheckPath,{ ...verdictId,verifier:'labeled-visual-v3',status:'reverification-result',
           check:{ ...check,confirmedMismatch:check.confirmedMismatch===true,reason:check.reason?.slice(0,500) } })
         const adapted=check.picture&&check.voice&&!check.tailSpeechFree&&check.lateOverlap&&check.confirmedMismatch===true
           ? adaptNikoLateOverlap(plan,timeline,ordinal,check.lateOverlap) : undefined

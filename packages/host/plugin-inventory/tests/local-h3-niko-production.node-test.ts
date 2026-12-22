@@ -316,6 +316,8 @@ for(const mode of ['fresh','legacy','legacy-started','tampered','uncertain'] as 
           const oldVerdict=JSON.parse(await readFile(join(attemptDir,'confirmed-mismatch.json'),'utf8')) as Record<string,unknown>
           const { reason:_, ...identity }=oldVerdict
           await writeFile(join(attemptDir,'late-overlap-reverification.json'),JSON.stringify({ ...identity,status:'reverification-started' }))
+          await writeFile(join(attemptDir,'late-overlap-reverification-v2.json'),JSON.stringify({ ...identity,verifier:'focused-visual-v2',status:'reverification-started' }))
+          await writeFile(join(attemptDir,'late-overlap-reverification-v2-result.json'),JSON.stringify({ ...identity,verifier:'focused-visual-v2',status:'reverification-result',check:{ picture:false,voice:true,tailSpeechFree:false,confirmedMismatch:true,reason:'Escena: evidencia no válida.' } }))
         }
       }
       assert.deepEqual(await run(),{ completed:2,total:3 })
