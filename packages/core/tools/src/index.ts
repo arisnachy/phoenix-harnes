@@ -123,14 +123,18 @@ function localVideoIntent(text: string | undefined): boolean {
     'u',
   )
   if (typedCreation.test(query.trimStart())) return true
-  // "Un corto" is a film request when it directly follows a creation verb,
-  // not when it is an adjective in a request for a short summary or answer.
-  const shortFilm = new RegExp(
-    String.raw`^(?:(?:\[finix team\]|por favor)\s*[,\s]*)*`
-      + String.raw`(?:haz(?:me|nos)?|crea(?:me|nos)?|genera(?:me|nos)?|produce(?:me|nos)?|renderiza(?:me|nos)?|dame|quiero|necesito)`
-      + String.raw`\s+(?:(?:un|el|este|ese)\s+)?cortos?\b`, 'u',
+  // Match a requested audiovisual deliverable, not a short answer, screenplay,
+  // tutorial or quoted example. Anime/scene/opening alone can also mean prose or music.
+  const directMedia = new RegExp(
+    String.raw`^[¿?\s]*(?:(?:\[finix team\]|por favor|fenix|finix|phoenix)\s*[,\s]*)*`
+      + String.raw`(?:(?:podrias?|puedes?|me gustaria|quiero|necesito)\s+)?`
+      + String.raw`(?:haz(?:me|nos)?|hacer(?:me|nos)?|crea(?:me|nos|r)?|genera(?:me|nos|r)?|produce(?:me|nos|r)?`
+      + String.raw`|producir|renderiza(?:me|nos|r)?|dame|quiero|necesito)\s+(?:(?:un|una|el|la|este|esta|ese|esa)\s+)?`
+      + String.raw`(videos?|clips?|cortos?|cortometrajes?|largometrajes?|peliculas?|anime|escenas?|opening|ending)\b`, 'u',
   )
-  if (shortFilm.test(query.trimStart())) return true
+  const deliverable = directMedia.exec(query)
+  if (deliverable && (!/^(?:anime|escenas?|opening|ending)$/u.test(deliverable[1] ?? '')
+    || /\b(?:segundos?|minutos?|horas?|seconds?|minutes?)\b/u.test(query))) return true
   const directRetry = /^(?:por favor[, ]+)?(?:repite|reintenta)(?:\s+la\s+prueba\s+como)?\s+(?:(?:el|un|este|ese)\s+)?(?:video|clip)\b/u
   const videoRetry = /\b(?:repite|reintenta)\s+(?:la\s+prueba\s+como\s+|el\s+|un\s+)?video\b/u
   if ((directRetry.test(query.trim()) || videoRetry.test(query))
