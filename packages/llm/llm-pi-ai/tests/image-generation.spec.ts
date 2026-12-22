@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -1132,7 +1133,7 @@ it.each(['lease', 'stall', 'cancel'] as const)('advances an unchanged standalone
   }
 })
 it('recovers the omitted multishot brief and exact nativeAudio alias without changing shots, words or retry identity', async () => {
-  const generate = vi.fn(async (_plan: unknown) => ({ completed: 1, total: 2 }))
+  const generate = vi.fn(async (_plan: unknown) => { throw Error('plan captured') })
   const tool = nativeVideoToolForTest(generate)
   const scenes = [' [speaker: Ana] Ana points west. ', '[speaker: Juan] Juan turns east.']
   const dialogue = ['Mira allá.', 'Aquí voy.']
@@ -1140,8 +1141,8 @@ it('recovers the omitted multishot brief and exact nativeAudio alias without cha
   const plan = { imagePrompt: 'Ana and Juan, standing in the valley', durationSeconds: 12, scenes, dialogue }
   const exec = videoToolExecutionForTest()
   const raw = { ...plan, '/nativeAudio': nativeAudio }
-  await tool.execute(raw, exec)
-  await tool.execute({ ...plan, nativeAudio }, exec)
+  await expect(tool.execute(raw, exec)).rejects.toThrow('plan captured')
+  await expect(tool.execute({ ...plan, nativeAudio }, exec)).rejects.toThrow('plan captured')
   const first = generate.mock.calls[0]?.[0]
   expect(first).toMatchObject({ videoPrompt: scenes[0]?.trim(), durationSeconds: 12, scenes, dialogue, nativeAudio })
   expect(first).not.toHaveProperty('/nativeAudio')
@@ -1276,4 +1277,51 @@ describe('local series character image workflow', () => {
       await rm(workspace, { recursive: true, force: true })
     }
   })
+})
+
+it('publishes owned reference previews, then completes a short standalone video in one immutable tool invocation', async () => {
+  const root=await mkdtemp(join(tmpdir(),'phoenix-standalone-preview-'))
+  try {
+    const box=(name:string,body:Buffer)=>{
+      const header=Buffer.alloc(8);header.writeUInt32BE(body.length+8);header.write(name,4)
+      return Buffer.concat([header,body])
+    }
+    const handler=box('hdlr',Buffer.concat([Buffer.alloc(8),Buffer.from('vide')]))
+    const mp4=Buffer.concat([box('ftyp',Buffer.from('isom')),box('mdat',Buffer.alloc(4)),
+      box('moov',box('trak',box('mdia',handler)))])
+    const png=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.alloc(24)])
+    const events:{ type:string;data:unknown }[]=[{ type:'tool/call',data:{ callId:'owned' } }]
+    const append=vi.fn((type:string,data:unknown)=>{events.push({ type,data })})
+    const registered=new Map<string,CapturedImageTool>()
+    const saveImage=vi.fn(async()=>({ attachmentId:'reference',mediaType:'image/png' }))
+    const saveFile=vi.fn(async()=>({ attachmentId:'clip',mediaType:'video/mp4' }))
+    const generate=vi.fn(async(_plan:unknown,_signal:AbortSignal,publish?:(item:unknown)=>Promise<void>)=>{
+      await publish?.({ revision:'a'.repeat(64),sha:createHash('sha256').update(png).digest('hex'),
+        kind:'reference',ordinal:0,total:2,data:png })
+      if(generate.mock.calls.length===1)return { completed:1,total:2 }
+      return mp4
+    })
+    const ctx={
+      tools:{ register:(tool:CapturedImageTool & { name:string })=>{registered.set(tool.name,tool)} },
+      attachments:{ saveImage,saveFile },
+      get:()=>({ hybridVideoAvailable:()=>true,generateLocalH3:generate }),
+    } as unknown as Context
+    installCodexImageGeneration(ctx)
+    const tool=registered.get('local_video_generation')
+    if(!tool)throw Error('Video tool unavailable')
+    const exec={ callId:'owned',signal:new AbortController().signal,agent:{
+      options:{ provider:'phoenix-local' },session:{ header:{ cwd:root },events,append },
+    } }
+    const result=await tool.execute({ imagePrompt:'A railway at dusk',videoPrompt:'Observe the train',
+      durationSeconds:12,scenes:['Look west','Look east'] },exec)
+    expect(result).not.toHaveProperty('progress')
+    expect(result).toHaveProperty('path')
+    expect(generate).toHaveBeenCalledTimes(2)
+    expect(generate.mock.calls[0]?.[0]).toBe(generate.mock.calls[1]?.[0])
+    expect(append).toHaveBeenCalledOnce()
+    expect(append).toHaveBeenCalledWith('tool/media-preview',expect.objectContaining({ callId:'owned',kind:'reference',
+      content:{ type:'image',attachment:{ attachmentId:'reference',mediaType:'image/png' } } }))
+    expect(saveImage).toHaveBeenCalledOnce()
+    expect(saveFile).toHaveBeenCalledOnce()
+  } finally {await rm(root,{ recursive:true,force:true })}
 })

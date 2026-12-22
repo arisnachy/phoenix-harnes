@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url'
 import type { Context } from '@phoenix-ai/cordis'
 import type { AttachmentStore, FileAttachmentRef, ImageAttachmentRef, ImageMediaType, StoredImageAttachment } from '@phoenix-ai/dsh-attachment'
 import { credentialRef } from '@phoenix-ai/dsh-credentials'
-import type { ContentBlock } from '@phoenix-ai/dsh-llm'
+import type { CallId, ContentBlock } from '@phoenix-ai/dsh-llm'
 
 /** Stable failure classes used by the image bridge's diagnostics and tests. */
 export type CodexImageFailureKind = 'quota' | 'auth' | 'capability' | 'runtime'
@@ -76,7 +76,17 @@ interface ImageSubprocessService {
   }): ImageSubprocessHandle
 }
 
+interface LocalH3PreviewPublication {
+  readonly callId: CallId
+  readonly previewId: string
+  readonly kind: 'reference' | 'accepted' | 'assembly'
+  readonly ordinal: number
+  readonly total: number
+  readonly content?: Extract<ContentBlock,{ type: 'image' | 'file' }>
+}
 interface ImageExecutionContext {
+  readonly callId?: CallId
+  readonly rootCallId?: CallId
   readonly signal: AbortSignal
   readonly agent?: {
     readonly options: {
@@ -87,6 +97,7 @@ interface ImageExecutionContext {
         readonly cwd?: string
       }
       readonly events?: readonly { readonly type: string; readonly data: unknown }[]
+      append?(type: 'tool/media-preview', data: LocalH3PreviewPublication): unknown
       requestContext?(): { readonly provider?: string } | undefined
     }
   }
@@ -1931,11 +1942,16 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         throw new Error('Usa un chat de PHOENIX Local con espacio de trabajo y Strata activo.')
       }
       exec.signal.throwIfAborted()
-      const session = exec.agent.session
+      const session = exec.agent?.session
       const callId = exec.rootCallId ?? exec.callId
       // This is trusted local-host callback evidence, not a model-supplied tool
       // argument or a model-facing result. Never expose latent or private paths.
       const publish = async (item: LocalH3Preview) => {
+        // Only the actual tool execution's own session and existing call may
+        // publish. Headless/mocked execution contexts simply skip previews.
+        if (!session?.append || !session.events || typeof callId !== 'string' || !callId
+          || !session.events.some(event => event.type === 'tool/call' && typeof event.data === 'object'
+            && event.data !== null && 'callId' in event.data && event.data.callId === callId)) return
         if(exec.signal.aborted || !/^[0-9a-f]{64}$/u.test(item.revision) || !/^[0-9a-f]{64}$/u.test(item.sha)
           || !Number.isInteger(item.total) || item.total < 1 || item.total > 240
           || !Number.isInteger(item.ordinal) || (item.kind === 'reference' ? item.ordinal !== 0
@@ -1944,7 +1960,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           || !Buffer.isBuffer(item.data) || (item.kind==='assembly'?item.data.length!==0:item.data.length<12) || item.data.length > 24_000_000
           || createHash('sha256').update(item.data).digest('hex') !== item.sha) return
         const previewId = item.revision + ':' + item.kind + ':' + String(item.ordinal) + ':' + item.sha
-        if(session.events.some(event=>event.type==='tool/media-preview' && event.data.previewId===previewId)) return
+        if (session.events.some(event=>event.type==='tool/media-preview' && typeof event.data==='object'
+          && event.data!==null && 'previewId' in event.data && event.data.previewId===previewId)) return
         if(item.kind==='assembly'){
           session.append('tool/media-preview',{ callId,previewId,kind:item.kind,ordinal:item.ordinal,total:item.total })
           return
@@ -1964,7 +1981,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       }
       const generateHost = gateway.generateLocalH3.bind(gateway)
       const generate = (plan: Parameters<NonNullable<typeof gateway.generateLocalH3>>[0], signal: AbortSignal) =>
-        generateHost(plan,signal,publish)
+        session?.append && session.events && typeof callId === 'string' && callId
+          ? generateHost(plan,signal,publish) : generateHost(plan,signal)
       const hybrid = gateway.hybridVideoAvailable?.() === true
       const singularity = gateway.videoModelProfile?.() === singularityVideoId
       const videoName = singularity ? singularityVideoName : hybrid ? hybridName : baseName
@@ -2075,7 +2093,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           || result.total !== scenes.length || result.completed >= result.total) {
           throw Error('MiniMax no avanzó en el video suelto: progreso inválido. Se conservaron las tomas verificadas.')
         }
-        if (deadline === undefined || performance.now() >= deadline) {
+        if (deadline !== undefined && performance.now() >= deadline) {
           return { model, progress: 'Tomas listas ' + result.completed + '/' + result.total
             + '. PHOENIX_H3_STANDALONE_CONTINUATION: continúa ahora con los mismos argumentos, sin cambiar el plan.' }
         }
