@@ -1053,6 +1053,84 @@ it.skipIf(process.platform !== 'win32')('resumes a MiniMax episode through the r
   }
 })
 
+it('exposes a bounded episode checkpoint and the exact native continuation in the video tool', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'phoenix-video-lease-'))
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  try {
+    const registered = new Map<string, CapturedImageTool>()
+    const generate = vi.fn(async () => {
+      now += 12 * 60_000
+      return { completed: 1, total: 20 }
+    })
+    const ctx = {
+      tools: { register: (tool: CapturedImageTool & { name: string }) => { registered.set(tool.name, tool) } },
+      get: () => ({ localH3Configured: () => true, hybridVideoAvailable: () => true, generateLocalH3: generate }),
+    } as unknown as Context
+    installCodexImageGeneration(ctx)
+    const tool = registered.get('local_video_generation')!
+    const args = { seriesId: 'cuento', episode: 1 }
+    const result = await tool.execute({
+      ...args, cast: 'Una exploradora de capa violeta',
+      imagePrompt: 'Una exploradora al amanecer', videoPrompt: 'Cuaderno de viaje',
+      durationSeconds: 300, scenes: Array.from({ length: 20 }, (_, i) => 'Camina por el pueblo, plano ' + i),
+    }, { signal: new AbortController().signal, agent: {
+      options: { provider: 'phoenix-local' }, session: { header: { cwd: root } },
+    } })
+    expect(tool.timeoutMs).toBe(60 * 60_000)
+    expect(generate).toHaveBeenCalledTimes(1)
+    expect(result).not.toHaveProperty('path')
+    expect(result).toHaveProperty('progress', expect.stringContaining('Tomas listas 1/20.'))
+    expect(result).toHaveProperty('progress', expect.stringContaining(
+      'PHOENIX_H3_CONTINUATION ' + JSON.stringify({ resume: true, ...args }),
+    ))
+  } finally {
+    clock.mockRestore()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+it.each(['lease', 'stall', 'cancel'] as const)('advances an unchanged standalone plan only while useful (%s)', async (mode) => {
+  const root = await mkdtemp(join(tmpdir(), 'phoenix-standalone-lease-'))
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  try {
+    const registered = new Map<string, CapturedImageTool>()
+    const controller = new AbortController()
+    let dispatch = 0
+    const generate = vi.fn(async (_plan: unknown, signal: AbortSignal) => {
+      expect(signal).toBe(controller.signal)
+      dispatch += 1
+      if (mode === 'cancel' && dispatch === 2) controller.abort(new Error('detenido'))
+      now += 4 * 60_000
+      return { completed: mode === 'stall' ? 1 : dispatch, total: 20 }
+    })
+    const ctx = {
+      tools: { register: (tool: CapturedImageTool & { name: string }) => { registered.set(tool.name, tool) } },
+      get: () => ({ localH3Configured: () => true, hybridVideoAvailable: () => true, generateLocalH3: generate }),
+    } as unknown as Context
+    installCodexImageGeneration(ctx)
+    const tool = registered.get('local_video_generation')!
+    const result = tool.execute({
+      imagePrompt: 'Una exploradora al amanecer', videoPrompt: 'Cuaderno de viaje',
+      durationSeconds: 300, scenes: Array.from({ length: 20 }, (_, i) => 'Camina por el pueblo, plano ' + i),
+    }, { signal: controller.signal, agent: {
+      options: { provider: 'phoenix-local' }, session: { header: { cwd: root } },
+    } })
+    if (mode === 'lease') {
+      await expect(result).resolves.toHaveProperty('progress', expect.stringMatching(/Tomas listas 3\/20.*\bPHOENIX_H3_STANDALONE_CONTINUATION\b/isu))
+      expect(generate).toHaveBeenCalledTimes(3)
+    } else {
+      await expect(result).rejects.toThrow(mode === 'cancel' ? 'detenido' : /progreso inv[aá]lido/u)
+      expect(generate).toHaveBeenCalledTimes(2)
+    }
+    const firstPlan = generate.mock.calls[0]?.[0]
+    expect(firstPlan).not.toHaveProperty('series')
+    for (const [plan] of generate.mock.calls) expect(plan).toBe(firstPlan)
+  } finally {
+    clock.mockRestore()
+    await rm(root, { recursive: true, force: true })
+  }
+})
 describe('local series character image workflow', () => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/gqkAAAAASUVORK5CYII=', 'base64')
   const attach = { attachmentId: 'sha256:series-test-output', mediaType: 'image/png', bytes: png.length, width: 1, height: 1, name: 'qwen.png' } as const

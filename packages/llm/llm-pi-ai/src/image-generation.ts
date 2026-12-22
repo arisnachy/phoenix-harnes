@@ -1771,6 +1771,11 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
   })
 }
 
+// A single native shot may need the two provider attempts, reference setup and
+// finishing. The soft checkpoint lease below keeps additional admissions bounded.
+const LOCAL_H3_TOOL_TIMEOUT_MS = 60 * 60_000
+const LOCAL_H3_EPISODE_LEASE_MS = 12 * 60_000
+
 function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeContext): void {
   const host = (): {
     hybridVideoAvailable?(): boolean
@@ -1793,11 +1798,12 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Si falla, informa por qué y pide permiso antes de ofrecer otro motor. Primero planifica el guion y el reparto.',
       'Qwen Image dibuja la referencia fija. MiniMax H3 híbrido usa también el último fotograma de cada toma.',
       'Escribe en positivo. Para una serie, envía el plan completo una vez: el Host guardará cada toma hasta entregar el MP4.',
+      'Un progreso con PHOENIX_H3_CONTINUATION no es el resultado final ni un error. Invoca inmediatamente local_video_generation con solo los argumentos del bloque para continuar el mismo episodio sin pedir intervención; no lo repitas si el usuario cancela.',
       'Reanuda con resume=true, seriesId y episode. Solo si el estado indica requiresNativeAudio, añade nativeAudio.',
       'Si blockedShot indica un guion inválido y hay cero tomas verificadas, reanuda el mismo episodio con repairShots: scenes corregidas y dialogue literal por toma. Conserva reparto y voz. No crees otro episodio para esquivar un error.',
       'Si el verificador agota sus dos intentos, no repitas el mismo plan automáticamente. Informa qué toma falló y conserva las tomas verificadas.',
       'Para un video suelto, aunque tenga varias tomas o personajes, omite seriesId, episode, cast y characters. Describe el reparto en imagePrompt y scenes; no inventes una serie ni referencias guardadas.',
-      'En un video suelto, repite los mismos argumentos solo si avanza el contador de tomas guardadas. Si falla o se estanca, consulta local_video_status antes de reintentar; si rechazó campos del plan, corrige los que señaló.',
+      'Para un video suelto, PHOENIX_H3_STANDALONE_CONTINUATION significa que la producción avanzó y falta el MP4. Repite de inmediato la llamada con sus argumentos idénticos, sin inventar una serie ni pedir al usuario, salvo si canceló. Si falla o no avanza, no repitas a ciegas.',
       'Para un capítulo nuevo, consulta local_video_status del episodio anterior y conserva lo que pasó y el reparto; no vuelvas a generar el episodio anterior.',
       'Informa del avance en el idioma del usuario. Planifica acciones distintas y un desenlace solo en la última toma.',
       'Usa nativeAudio al planificar audio nativo. En los parámetros internos de MiniMax, redacta acción, ambiente y voz en inglés; conserva el diálogo literal y el texto visible en su idioma original.',
@@ -1859,7 +1865,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         return [{ type: 'text', text: 'Video local generado: ' + video.path + warning }, { type: 'file', attachment: video.attachment }]
       },
     },
-    timeoutMs: 30 * 60_000,
+    timeoutMs: LOCAL_H3_TOOL_TIMEOUT_MS,
     async execute(raw, exec) {
       const cwd = exec.agent?.session?.header.cwd
       const gateway = host()
@@ -1889,8 +1895,14 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           const output = await deliver(value.path)
           return value.finishWarning ? { ...output, finishWarning: value.finishWarning } : output
         }
-        return { model, progress: 'Tomas listas ' + value.completed + '/' + value.total
-          + '. Reanuda con resume=true, seriesId=' + value.seriesId + ' y episode=' + value.episode + '.' }
+        const continuation = { resume: true, seriesId: value.seriesId, episode: value.episode }
+        const progress = 'Tomas listas ' + value.completed + '/' + value.total + '.'
+        if (value.leaseYielded === true) {
+          return { model, progress: progress + ' Punto de control guardado. Continúa ahora sin pedir confirmación.'
+            + '\nPHOENIX_H3_CONTINUATION ' + JSON.stringify(continuation) }
+        }
+        return { model, progress: progress
+          + ' Reanuda con resume=true, seriesId=' + value.seriesId + ' y episode=' + value.episode + '.' }
       }
       const args = raw as Record<string, unknown>
       if (args.resume === true) {
@@ -1902,7 +1914,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         const legacyAudio = parseNativeVideoAudio(args.nativeAudio)
         return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, undefined,
           exec.signal, plan => generate(plan, exec.signal), {
-            finish: true, ...(legacyAudio === undefined ? {} : { legacyAudio }),
+            finish: true, leaseBudgetMs: LOCAL_H3_EPISODE_LEASE_MS, ...(legacyAudio === undefined ? {} : { legacyAudio }),
             ...(args.repairShots === undefined ? {} : { repairShots: args.repairShots }),
           }))
       }
@@ -1946,17 +1958,32 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           ...(Array.isArray(characters) ? { characters } : {}),
           ...(Array.isArray(dialogue) ? { dialogue } : {}),
           ...(nativeAudio === undefined ? {} : { nativeAudio }),
-        }, exec.signal, plan => generate(plan, exec.signal), { finish: true }))
+        }, exec.signal, plan => generate(plan, exec.signal), { finish: true, leaseBudgetMs: LOCAL_H3_EPISODE_LEASE_MS }))
       }
-      const result = await generate({
+      const plan = {
         ...parseVideoBrief(script), durationSeconds, scenes, workspace: cwd,
         ...(Array.isArray(dialogue) ? { dialogue } : {}),
         ...(typeof guideWav === 'string' ? { guideWav } : {}),
         ...(nativeAudio === undefined ? {} : { nativeAudio }),
-      }, exec.signal)
+      }
+      // The Host derives the loose production's durable identity from this
+      // exact plan, and each dispatch advances at most one verified shot.
+      const deadline = hybrid && durationSeconds > 60 ? performance.now() + LOCAL_H3_EPISODE_LEASE_MS : undefined
+      let result = await generate(plan, exec.signal)
       exec.signal.throwIfAborted()
-      if (!Buffer.isBuffer(result) && !result.master) {
-        return { model, progress: 'Tomas listas ' + result.completed + '/' + result.total + '. Continúa con los mismos argumentos.' }
+      let previous = 0
+      while (!Buffer.isBuffer(result) && !result.master) {
+        if (!Number.isSafeInteger(result.completed) || result.completed <= previous
+          || result.total !== scenes.length || result.completed >= result.total) {
+          throw Error('MiniMax no avanzó en el video suelto: progreso inválido. Se conservaron las tomas verificadas.')
+        }
+        if (deadline === undefined || performance.now() >= deadline) {
+          return { model, progress: 'Tomas listas ' + result.completed + '/' + result.total
+            + '. PHOENIX_H3_STANDALONE_CONTINUATION: continúa ahora con los mismos argumentos, sin cambiar el plan.' }
+        }
+        previous = result.completed
+        result = await generate(plan, exec.signal)
+        exec.signal.throwIfAborted()
       }
       const source = Buffer.isBuffer(result) ? result : result.master
       if (!source) throw Error('Falta el montaje.')

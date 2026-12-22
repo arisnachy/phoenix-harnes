@@ -40,6 +40,8 @@ export interface EpisodeStatus extends EpisodeKey {
   requiresNativeAudio?: true
   blockedShot?: string
   finishWarning?: string
+  /** This call stopped safely at a durable checkpoint; storage status has no transient marker. */
+  leaseYielded?: true
 }
 
 type StoredEpisode = EpisodeKey & {
@@ -333,10 +335,22 @@ export async function readStoredEpisodeStatus(cwd: string, key: EpisodeKey): Pro
  */
 export async function advanceStoredEpisode(
   cwd: string, key: EpisodeKey, input: EpisodeDraft | undefined, signal: AbortSignal, render: Render,
-  options: { finish?: boolean; legacyAudio?: NativeVideoAudio; repairShots?: unknown } = {},
+  options: {
+    finish?: boolean
+    legacyAudio?: NativeVideoAudio
+    repairShots?: unknown
+    /** Soft admission budget; an already dispatched shot may finish and persist. */
+    leaseBudgetMs?: number
+    /** Host/test clock, never a model-provided tool argument. */
+    monotonicNow?: () => number
+  } = {},
 ): Promise<EpisodeStatus> {
   validateKey(key)
   signal.throwIfAborted()
+  const { leaseBudgetMs, monotonicNow = () => performance.now() } = options
+  if (leaseBudgetMs !== undefined && (!Number.isSafeInteger(leaseBudgetMs) || leaseBudgetMs <= 0)) {
+    throw Error('Presupuesto de render inválido.')
+  }
   const checked = input === undefined ? undefined : checkDraft(input)
   const legacyAudio = parseNativeVideoAudio(options.legacyAudio)
   if (legacyAudio !== undefined && checked !== undefined) {
@@ -412,6 +426,9 @@ export async function advanceStoredEpisode(
       ...(references === undefined ? {} : { characterReferences: references }),
       series: { id: key.seriesId, episode: key.episode, cast: value.cast },
     }
+    // The first shot always starts. Yield only between verified checkpoints,
+    // never abort a good take just because this tool lease is almost spent.
+    const deadline = options.finish && leaseBudgetMs !== undefined ? monotonicNow() + leaseBudgetMs : undefined
     do {
       const result = await renderEpisodeStep(render, job, signal, options.finish === true, value.completed, total)
       signal.throwIfAborted()
@@ -431,6 +448,10 @@ export async function advanceStoredEpisode(
         value = { ...value, completed: result.completed }
       }
       await writeEpisode(folder, value)
+      signal.throwIfAborted()
+      if (!value.published && deadline !== undefined && monotonicNow() >= deadline) {
+        return { ...await view(root, value), leaseYielded: true }
+      }
     } while (options.finish && !value.published)
     return await view(root, value)
   } finally {

@@ -270,3 +270,46 @@ it('saves a six-second episode with two explicit native shots and publishes both
     await rm(root, { recursive: true, force: true })
   }
 })
+
+it('rotates the lease for a 300-second episode, keeps every shot across cancellation and publishes exactly once', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-episode-lease-'))
+  try {
+    const total = 20
+    const longEpisode = {
+      ...draft, durationSeconds: 300, dialogue: undefined,
+      scenes: Array.from({ length: total }, (_, i) => 'Ana recorre el pueblo. Plano ' + (i + 1)),
+    }
+    const shots: number[] = []
+    let time = 0
+    const options = { finish: true, leaseBudgetMs: 90, monotonicNow: () => time }
+    const renderer = async () => {
+      const before = await readStoredEpisodeStatus(root, key)
+      const next = (before?.completed ?? 0) + 1
+      if (next > total || shots.includes(next)) throw new Error('Duplicate or out-of-order rendering')
+      shots.push(next)
+      time += 45
+      return next === total ? mp4 : { completed: next, total }
+    }
+    let status = await advanceStoredEpisode(root, key, longEpisode, stop, renderer, options)
+    expect(status).toMatchObject({ completed: 2, total, state: 'pending', durationSeconds: 300, leaseYielded: true })
+    expect(await readStoredEpisodeStatus(root, key)).toMatchObject({ completed: 2, state: 'pending' })
+    expect(await readStoredEpisodeStatus(root, key)).not.toHaveProperty('leaseYielded')
+    const controller = new AbortController()
+    await expect(advanceStoredEpisode(root, key, undefined, controller.signal, async () => {
+      controller.abort(new Error('night interrupted'))
+      return { completed: 3, total }
+    }, options)).rejects.toThrow('night interrupted')
+    expect(await readStoredEpisodeStatus(root, key)).toMatchObject({ completed: 2, state: 'pending' })
+    for (let completed = 4; completed <= total; completed += 2) {
+      status = await advanceStoredEpisode(root, key, undefined, stop, renderer, options)
+      expect(status.completed).toBe(completed)
+    }
+    expect(status).toMatchObject({ completed: total, state: 'complete' })
+    expect(status).not.toHaveProperty('leaseYielded')
+    expect(shots).toEqual(Array.from({ length: total }, (_, i) => i + 1))
+    expect(await advanceStoredEpisode(root, key, undefined, stop, fail, options)).toEqual(status)
+    expect(await readdir(join(root, '.artifacts', 'generated-videos'))).toHaveLength(1)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
