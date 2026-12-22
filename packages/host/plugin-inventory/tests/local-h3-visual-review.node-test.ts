@@ -12,7 +12,7 @@ const shot: VisualInput = {
   speech: { speaker: 'Ana', startFrame: 48, endFrame: 90 },
 }
 const speechFrames=[48,58,68,78,89]
-const states=(frames:readonly number[])=>frames.map((frame,i)=>({ frame,identity:'expected',mouth:i===2?'open':'closed',other:'none',otherSpeaker:'' }))
+const states=(frames:readonly number[])=>frames.map((frame,i)=>({ frame,observation:i===2?'open':'closed' }))
 const evidence = (frame: number) => (['cast', 'props', 'style', 'continuity', 'mouth'] as const)
   .map(check => ({ check, decision: 'match' as const,
     frames: check==='mouth'?speechFrames:check === 'continuity' || check === 'props' || check === 'style' ? [22, frame, 157] : [frame],
@@ -62,7 +62,7 @@ test('fails closed on missing vision, missing selected frame or fabricated evide
   assert.equal(bug.status, 'visual-mismatch')
   assert.equal(bug.lipSyncVerified, false)
   const wrongSubject = await inspectH3CandidateVisual(shot, {
-    ...deps, reviewLocal: async () => ({ findings: evidence(68).map(x => x.check === 'mouth' ? { ...x, mouthStates:states(speechFrames).map(s=>({ ...s,identity:'unclear',mouth:'unclear' })) } : x) }),
+    ...deps, reviewLocal: async () => ({ findings: evidence(68).map(x => x.check === 'mouth' ? { ...x, mouthStates:states(speechFrames).map(s=>({ ...s,observation:'unclear' })) } : x) }),
   }, signal)
   assert.equal(wrongSubject.status, 'not-certified')
 
@@ -93,12 +93,12 @@ test('recoverable timing plus inconclusive visual evidence is not a confirmed de
 test('actual Mira mouth sample pattern confirms visible contrast, not lip synchronization',async()=>{
   const { assessH3MouthSampleStates }=await import('../src/local-h3-visual-review.ts')
   const frames=[74,93,113,133,153]
-  const states=frames.map((frame,i)=>({ frame,identity:'expected',mouth:[2,3].includes(i)?'open':'closed',other:'none',otherSpeaker:'' }))
+  const states=frames.map((frame,i)=>({ frame,observation:[2,3].includes(i)?'open':'closed' }))
   const speech={ speaker:'Mira',startFrame:74,endFrame:154 }
   assert.equal(assessH3MouthSampleStates(states,frames,speech)?.decision,'match')
-  assert.equal(assessH3MouthSampleStates(states.map(s=>({ ...s,mouth:'closed' })),frames,speech)?.decision,'unclear')
-  assert.equal(assessH3MouthSampleStates(states.map(s=>({ ...s,other:'unclear' })),frames,speech)?.decision,'unclear')
+  assert.equal(assessH3MouthSampleStates(states.map(s=>({ ...s,observation:'closed' })),frames,speech)?.decision,'unclear')
+  assert.equal(assessH3MouthSampleStates(states.map(s=>({ ...s,observation:'unclear' })),frames,speech)?.decision,'unclear')
   assert.equal(assessH3MouthSampleStates(states.map(s=>({ ...s,frame:s.frame===133?154:s.frame })),frames,speech),undefined)
-  assert.equal(assessH3MouthSampleStates(states.map(s=>({ ...s,mouth:'closed',other:s.mouth,otherSpeaker:'Luis' })),frames,speech)?.decision,'mismatch')
-  assert.equal(assessH3MouthSampleStates(states.map(s=>({ ...s,other:s.mouth,otherSpeaker:'Luis' })),frames,speech)?.decision,'unclear')
+  assert.equal(assessH3MouthSampleStates(states.map(s=>({ ...s,observation:s.observation==='open'?'other-open':'other-closed',otherSpeaker:'Luis' })),frames,speech)?.decision,'mismatch')
+  assert.equal(assessH3MouthSampleStates(states.map(s=>({ ...s,observation:'unclear' })),frames,speech)?.decision,'unclear')
 })

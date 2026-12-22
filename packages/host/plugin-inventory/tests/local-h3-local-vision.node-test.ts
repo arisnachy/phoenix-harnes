@@ -126,9 +126,7 @@ test('cannot certify a still from fabricated or incomplete review', async () => 
 })
 
 const mouthFixture=(frames:readonly(string|number)[]=['A','B','C','D','E'],unclear=false)=>({
-  check:'mouth',mouthStates:frames.map((frame,i)=>({
-    frame,identity:'expected',mouth:unclear?'unclear':i===2?'open':'closed',other:'none',otherSpeaker:'',
-  })),
+  states:frames.map((frame,i)=>[frame,unclear?'unclear':i===2?'open':'closed']),
 })
 test('spoken review splits scene and mouth, preserving mandatory frames, refs and attribution', async () => {
   const { localH3VisionBudgetMs }=await import('../src/local-h3-local-vision.ts')
@@ -153,9 +151,7 @@ test('spoken review splits scene and mouth, preserving mandatory frames, refs an
     assert.equal(count,7)
     for(const frame of [48,58,69,79,90])assert.ok(parts.some((p:{ text?:string })=>p.text?.includes('Fotograma real '+frame+'; ASR: inside')))
     assert.ok(!parts.some((p:{ text?:string })=>p.text?.includes('Prior end')||p.text?.includes('Future action')))
-    return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:[
-      mouthFixture([48,58,69,79,90]),
-    ] }) } }] })
+    return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(mouthFixture()) } }] })
   }
   const result=await createH3LocalVisionVerifier({ ...common,fetcher })({ ...input,
     references:[{ ...picture,label:'group' },{ ...picture,label:'Ana' },{ ...picture,label:'Prior end' }],
@@ -171,9 +167,7 @@ test('spoken phase failure does not certify and cites exact phase; no cross-phas
       calls++
       if(mode==='scene-timeout'&&calls===1||mode==='mouth-timeout'&&calls===2)return Response.json({}, { status:503 })
       if(calls===1)return Response.json({ choices:[{ finish_reason:'stop',message:{ content:exactJson } }] })
-      return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:[
-        mouthFixture(mode==='mouth-frame'?[22,'B','C','D','E']:undefined,mode==='mouth-unclear'),
-      ] }) } }] })
+      return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(mouthFixture(mode==='mouth-frame'?[22,'B','C','D','E']:undefined,mode==='mouth-unclear')) } }] })
     }
     const result=await createH3LocalVisionVerifier({ ...common,fetcher })({ ...input,
       references:[{ ...picture,label:'group' },{ ...picture,label:'Ana' }],
@@ -181,7 +175,7 @@ test('spoken phase failure does not certify and cites exact phase; no cross-phas
     assert.equal(result.status,'not-certified')
     assert.ok('reason' in result)
     assert.match(result.reason??'',mode==='scene-timeout'?/Escena.*HTTP 503/u:mode==='mouth-timeout'?/Boca.*HTTP 503/u:/Boca|mouth/u)
-    assert.equal(calls,mode==='scene-timeout'?1:mode==='mouth-frame'?3:2)
+    assert.equal(calls,mode==='scene-timeout'?1:mode==='mouth-frame'?4:2)
   }
 })
 test('network and unfinished responses preserve safe reasons but never certify or leak backend content',async()=>{
@@ -231,9 +225,7 @@ test('focused phase accepts exact labels but never interprets arbitrary image or
       if(calls===2)assert.match(body.messages[0].content,/Corrección de esquema/u)
       return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:result }) } }] })
     }
-    return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:[
-      mouthFixture(),
-    ] }) } }] })
+    return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(mouthFixture()) } }] })
   }
   const result=await createH3LocalVisionVerifier({ ...common,fetcher })({ ...input,
     references:[{ ...picture,label:'group' },{ ...picture,label:'Ana' }],speech:{ speaker:'Ana',startFrame:48,endFrame:91 } },new AbortController().signal)
@@ -251,10 +243,8 @@ test('malformed schema retries once; valid visual mismatch is never retried',asy
       const rows=mode==='duplicate'?findings.map((f,i)=>i===1?findings[0]:f):
         mode==='extra'?findings.map((f,i)=>i===0?{ ...f,unexpected:true }:f):
           mode==='missing'?findings.slice(1):
-            calls===1?findings.map((f,i)=>i===0?{ ...f,decision:'mismatch' }:f):[
-              mouthFixture(),
-            ]
-      return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:rows }) } }] })
+            calls===1?findings.map((f,i)=>i===0?{ ...f,decision:'mismatch' }:f):[]
+      return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(mode==='mismatch'&&calls===2?mouthFixture():{ findings:rows }) } }] })
     }
     const result=await createH3LocalVisionVerifier({ ...common,fetcher })({ ...input,
       references:[{ ...picture,label:'group' },{ ...picture,label:'Ana' }],speech:{ speaker:'Ana',startFrame:48,endFrame:91 } },new AbortController().signal)
@@ -283,5 +273,85 @@ test('scene-only uses labeled strict schema; missing spoken ASR is never treated
     assert.equal(result.status,speechExpected?'not-certified':'consistent-samples')
     assert.equal(result.lipSyncVerified,false)
     if(speechExpected){assert.ok('reason' in result);assert.match(result.reason??'',/Boca.*ASR/u)}
+  }
+})
+
+test('compact mouth tuple map diagnoses malformed count, duplicate, state and alternate identity without raw text',async()=>{
+  for(const mode of ['missing','duplicate','enum','other-name'] as const){
+    let calls=0
+    const fetcher:typeof fetch=async()=>{
+      calls++
+      if(calls===1)return Response.json({ choices:[{ finish_reason:'stop',message:{ content:exactJson } }] })
+      const states=mouthFixture().states
+      if(mode==='missing')states.pop()
+      if(mode==='duplicate')states[1]=['A','closed']
+      if(mode==='enum')states[2]=['C','private-invalid-value']
+      if(mode==='other-name')states[2]=['C','other-open']
+      return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ states }) } }] })
+    }
+    const result=await createH3LocalVisionVerifier({ ...common,fetcher })({ ...input,
+      references:[{ ...picture,label:'group' },{ ...picture,label:'Ana' }],speech:{ speaker:'Ana',startFrame:48,endFrame:91 } },new AbortController().signal)
+    assert.equal(calls,4)
+    assert.equal(result.status,'not-certified')
+    assert.ok('reason' in result)
+    assert.match(result.reason??'',mode==='missing'?/cantidad/u:mode==='duplicate'?/duplicada/u:mode==='enum'?/estado inválido/u:/otherSpeaker/u)
+    assert.doesNotMatch(result.reason??'',/private-invalid-value/u)
+  }
+})
+
+test('targeted repair rechecks only unclear real sample after contrast, and preserves the four clear observations',async()=>{
+  for(const resolved of [true,false]){
+    let calls=0
+    const fetcher:typeof fetch=async(_url,options)=>{
+      calls++
+      if(calls===1)return Response.json({ choices:[{ finish_reason:'stop',message:{ content:exactJson } }] })
+      const parts=JSON.parse(String(options?.body)).messages[1].content
+      if(calls===2)return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({
+        states:[['A','unclear'],['B','closed'],['C','closed'],['D','open'],['E','open']],
+      }) } }] })
+      assert.equal(parts.filter((p:{ type:string })=>p.type==='image_url').length,3)
+      assert.ok(parts.some((p:{ text?:string })=>p.text?.includes('Fotograma real 48')))
+      assert.ok(!parts.some((p:{ text?:string })=>p.text?.includes('Fotograma real 69')))
+      return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ states:[['A',resolved?'closed':'unclear']] }) } }] })
+    }
+    const result=await createH3LocalVisionVerifier({ ...common,fetcher })({ ...input,
+      references:[{ ...picture,label:'group' },{ ...picture,label:'Ana' }],speech:{ speaker:'Ana',startFrame:48,endFrame:91 } },new AbortController().signal)
+    assert.equal(calls,3)
+    assert.equal(result.status,resolved?'consistent-samples':'not-certified')
+    assert.equal(result.lipSyncVerified,false)
+  }
+})
+
+test('persistent full schema failure falls back to exact separate 3/2 frame groups once',async()=>{
+  let calls=0
+  const fetcher:typeof fetch=async(_url,options)=>{
+    calls++
+    if(calls===1)return Response.json({ choices:[{ finish_reason:'stop',message:{ content:exactJson } }] })
+    const parts=JSON.parse(String(options?.body)).messages[1].content
+    if(calls<=3)return Response.json({ choices:[{ finish_reason:'stop',message:{ content:'{"states":[]}' } }] })
+    assert.equal(parts.filter((p:{ type:string })=>p.type==='image_url').length,calls===4?5:4)
+    const states=calls===4?[['A','closed'],['B','closed'],['C','open']]:[['A','open'],['B','closed']]
+    return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ states }) } }] })
+  }
+  const result=await createH3LocalVisionVerifier({ ...common,fetcher })({ ...input,
+    references:[{ ...picture,label:'group' },{ ...picture,label:'Ana' }],speech:{ speaker:'Ana',startFrame:48,endFrame:91 } },new AbortController().signal)
+  assert.equal(calls,5)
+  assert.equal(result.status,'consistent-samples')
+  assert.equal(result.lipSyncVerified,false)
+})
+
+test('a conflicting or verified other actor is never repaired into an expected-speaker match',async()=>{
+  for(const ambiguous of [false,true]){
+    let calls=0
+    const fetcher:typeof fetch=async()=>{
+      calls++
+      if(calls===1)return Response.json({ choices:[{ finish_reason:'stop',message:{ content:exactJson } }] })
+      const states=[['A','closed'],['B','other-closed'],['C','other-open'],['D',ambiguous?'unclear':'other-open'],['E','closed']]
+      return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ states,otherSpeaker:'Luis' }) } }] })
+    }
+    const result=await createH3LocalVisionVerifier({ ...common,fetcher })({ ...input,
+      references:[{ ...picture,label:'group' },{ ...picture,label:'Ana' }],speech:{ speaker:'Ana',startFrame:48,endFrame:91 } },new AbortController().signal)
+    assert.equal(calls,2)
+    assert.equal(result.status,ambiguous?'not-certified':'visual-mismatch')
   }
 })

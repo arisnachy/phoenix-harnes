@@ -23,12 +23,12 @@ export interface VisualInput {
   readonly speech?: { readonly speaker: string; readonly startFrame: number; readonly endFrame: number }
 }
 export interface VisualFrame { readonly frame: number; readonly png: Buffer }
+const mouthObservations=['open','closed','other-open','other-closed','unclear'] as const
+type MouthObservation=typeof mouthObservations[number]
 interface MouthSampleState {
   readonly frame:number
-  readonly identity:'expected'|'absent'|'unclear'
-  readonly mouth:'open'|'closed'|'unclear'
-  readonly other:'open'|'closed'|'none'|'unclear'
-  readonly otherSpeaker:string
+  readonly observation:MouthObservation
+  readonly otherSpeaker?:string
 }
 export interface Evidence {
   readonly check: 'cast' | 'props' | 'style' | 'continuity' | 'mouth' | 'narrative'
@@ -103,39 +103,36 @@ export function assessH3MouthSampleStates(raw:unknown,frames:readonly number[],s
     ||JSON.stringify(frames)!==JSON.stringify(h3SpeechSampleFrames(speech)))return undefined
   const seen=new Set<number>(),states:MouthSampleState[]=[]
   for(const value of raw){
-    if(!value||typeof value!=='object'||Object.keys(value).length!==5
+    if(!value||typeof value!=='object'||Object.keys(value).some(k=>!['frame','observation','otherSpeaker'].includes(k))
       ||!Number.isSafeInteger(value.frame)||!frames.includes(value.frame)||seen.has(value.frame)
-      ||!['expected','absent','unclear'].includes(value.identity)||!['open','closed','unclear'].includes(value.mouth)
-      ||!['open','closed','none','unclear'].includes(value.other)||typeof value.otherSpeaker!=='string'||value.otherSpeaker.length>80
-      ||(value.identity!=='expected'&&value.mouth!=='unclear')
-      ||(value.other==='none'&&value.otherSpeaker)
-      ||(['open','closed'].includes(value.other)&&(!value.otherSpeaker.trim()||value.otherSpeaker.trim()===speech.speaker)))return undefined
+      ||!mouthObservations.includes(value.observation))return undefined
+    const other=value.observation==='other-open'||value.observation==='other-closed'
+    if(other&& (typeof value.otherSpeaker!=='string'||!value.otherSpeaker.trim()||value.otherSpeaker.length>80
+      ||value.otherSpeaker.trim().normalize('NFKC').toLowerCase()===speech.speaker.normalize('NFKC').toLowerCase().trim()))return undefined
+    if(!other&&value.otherSpeaker!==undefined)return undefined
     seen.add(value.frame)
-    states.push({ frame:value.frame,identity:value.identity,mouth:value.mouth,other:value.other,otherSpeaker:value.otherSpeaker.trim() })
+    states.push({ frame:value.frame,observation:value.observation,...(other?{ otherSpeaker:value.otherSpeaker.trim() }:{}) })
   }
   states.sort((a,b)=>a.frame-b.frame)
-  const expected=states.filter(s=>s.identity==='expected')
-  const contrast=expected.some(s=>s.mouth==='open')&&expected.some(s=>s.mouth==='closed')
-  const otherKnown=states.filter(s=>s.other==='open'||s.other==='closed')
+  const openFrames=states.filter(s=>s.observation==='open').map(s=>s.frame)
+  const closedFrames=states.filter(s=>s.observation==='closed').map(s=>s.frame)
+  const otherKnown=states.filter(s=>s.observation==='other-open'||s.observation==='other-closed')
   const others=new Set(otherKnown.map(s=>s.otherSpeaker))
-  const otherContrast=others.size===1&&otherKnown.some(s=>s.other==='open')&&otherKnown.some(s=>s.other==='closed')
-  const otherClear=states.every(s=>s.other==='none'||s.other==='closed')
-  const expectedStatic=states.every(s=>s.identity==='absent'||s.identity==='expected'&&s.mouth==='closed')
-  const openFrames=expected.filter(s=>s.mouth==='open').map(s=>s.frame)
-  const closedFrames=expected.filter(s=>s.mouth==='closed').map(s=>s.frame)
+  const summary=states.map((s,i)=>String.fromCharCode(65+i)+'='+s.observation).join(', ')
   const base={ check:'mouth' as const,frames:[...frames],mouthStates:states }
-  if(contrast&&otherClear&&expected.every(s=>s.mouth!=='unclear')&&states.every(s=>s.identity==='expected'))
+  // open/closed are only emitted when expected identity is unambiguous and all others are closed or absent.
+  if(openFrames.length&&closedFrames.length&&states.every(s=>s.observation==='open'||s.observation==='closed'))
     return { ...base,decision:'match',speaker:speech.speaker,
-      reason:'Identidad esperada y contraste visual de boca abierta ('+openFrames.join(', ')+') y cerrada ('+closedFrames.join(', ')
-        +') dentro de ASR; no certifica sincronía exacta.' }
-  if(otherContrast&&expectedStatic&&states.every(s=>s.other!=='unclear')){
+      reason:'Contraste visible de boca abierta ('+openFrames.join(', ')+') y cerrada ('+closedFrames.join(', ')
+        +') de la identidad esperada; '+summary+'. No certifica sincronía exacta.' }
+  if(others.size===1&&!openFrames.length&&states.every(s=>s.observation!=='unclear')
+    &&otherKnown.some(s=>s.observation==='other-open')&&otherKnown.some(s=>s.observation==='other-closed')){
     const speaker=otherKnown[0]?.otherSpeaker
     if(speaker)return { ...base,decision:'mismatch',speaker,
-      reason:'La boca del otro personaje identificado cambia entre abierta y cerrada, mientras el esperado permanece cerrado o ausente en ASR.' }
+      reason:'Contraste visible de un único otro personaje mientras el esperado permanece cerrado o ausente; '+summary+'.' }
   }
-  return { ...base,decision:'unclear',reason:'No se distingue contraste de boca e identidad suficiente, o hay otro actor ambiguo; no se verifica sincronía.' }
+  return { ...base,decision:'unclear',reason:'Contraste o identidad insuficiente en ASR: '+summary+'. No se verifica sincronía.' }
 }
-
 function asFindings(raw: unknown, frames: readonly number[], speech: VisualInput['speech'], timeline?: H3ReviewTimeline): Evidence[] | undefined {
   if (!raw || typeof raw !== 'object' || Object.keys(raw).length !== 1 || !('findings' in raw)
     || !Array.isArray(raw.findings) || raw.findings.length !== (speech ? 5 : 4) + (timeline ? 1 : 0)) return undefined
