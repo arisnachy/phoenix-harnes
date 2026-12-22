@@ -32,6 +32,19 @@ test('runtime object_info rejects missing sockets and wrong output type',()=>{
   schema.MiniMaxH3MotionContextTrim.output=['IMAGE','AUDIO']
   schema.MiniMaxH3MotionContextLoadLatent.output=['LATENT','INT','INT']
   assert.doesNotThrow(()=>assertNikoSockets(g,schema))
+  const ref = schema.MiniMaxH3ReferenceToVideo.input
+  delete ref.required['ref_images.ref_image_0']
+  delete ref.required['ref_images.ref_image_1']
+  // Actual ComfyUI 0.47 /object_info places prefix and max inside the template.
+  const template={input:{required:{ref_image:['IMAGE',{}]}},prefix:'ref_image_',min:0,max:9}
+  ref.optional.ref_images=['COMFY_AUTOGROW_V3',{template}]
+  assert.doesNotThrow(()=>assertNikoSockets(g,schema))
+  template.max=1
+  assert.throws(()=>assertNikoSockets(g,schema),/ref_images\.ref_image_1/u)
+  template.max=9
+  template.input.required.ref_image[0]='AUDIO'
+  assert.throws(()=>assertNikoSockets(g,schema),/ref_images\.ref_image_0/u)
+  template.input.required.ref_image[0]='IMAGE'
   delete schema.MiniMaxH3MotionContext.input.required.context_latent
   assert.throws(()=>assertNikoSockets(g,schema),/context_latent/)
   schema.MiniMaxH3MotionContext.input.required.context_latent=['LATENT',{}]

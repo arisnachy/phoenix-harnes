@@ -64,8 +64,9 @@ export function assertNikoSockets(graph, info) {
       if(Object.hasOwn(sockets,key)) continue
       const m=/^(ref_images)\.ref_image_([01])$/u.exec(key)
       const dynamic=m && class_type==='MiniMaxH3ReferenceToVideo' && sockets[m[1]]
-      if(dynamic?.[0]==='COMFY_AUTOGROW_V3' && dynamic[1]?.prefix==='ref_image_' && dynamic[1]?.max>Number(m[2])
-        && dynamic[1]?.template?.input?.required?.ref_image?.[0]==='IMAGE') continue
+      const template=dynamic?.[1]?.template
+      if(dynamic?.[0]==='COMFY_AUTOGROW_V3' && template?.prefix==='ref_image_' && template.min===0
+        && Number.isInteger(template.max) && template.max>Number(m[2]) && template.input?.required?.ref_image?.[0]==='IMAGE') continue
       throw Error('Missing socket '+class_type+'.'+key)
     }
   }
