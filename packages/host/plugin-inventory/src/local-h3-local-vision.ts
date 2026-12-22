@@ -44,10 +44,15 @@ async function boundedReply(response: Response) {
     }
     body += decoder.decode()
   } finally { await reader.cancel().catch(() => {}) }
-  const parsed = JSON.parse(body) as { choices?: { message?: { content?: unknown } }[] }
-  const content = parsed.choices?.[0]?.message?.content
-  if (typeof content !== 'string' || content.length > 8000) throw Error('No llegó JSON visual verificable.')
-  return JSON.parse(content) as unknown
+  const parsed = JSON.parse(body) as { choices?: { finish_reason?: unknown; message?: { content?: unknown } }[] }
+  const [choice] = parsed.choices ?? []
+  const content = choice?.message?.content
+  if (choice?.finish_reason !== 'stop' || typeof content !== 'string' || content.length > 8000) {
+    throw Error('No llegó un veredicto visual local completo.')
+  }
+  const visible = content.trim()
+  const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/iu.exec(visible)
+  return JSON.parse(fenced ? fenced[1] ?? '' : visible) as unknown
 }
 
 function pinnedVision(manager: LocalVisionRoute, release: () => boolean, modelId: string): boolean {
@@ -59,7 +64,8 @@ function pinnedVision(manager: LocalVisionRoute, release: () => boolean, modelId
 async function sendVision(endpoint: string, request: typeof fetch, modelId: string, instructions: string,
   content: readonly ContentPart[], turn: AbortSignal) {
   const body = JSON.stringify({
-    model: modelId, stream: false, temperature: 0, max_tokens: 512,
+    model: modelId, stream: false, temperature: 0, max_tokens: 2048,
+    chat_template_kwargs: { enable_thinking: false }, reasoning_effort: 'low',
     messages: [{ role: 'system', content: instructions }, { role: 'user', content }],
   })
   const response = await request(endpoint, {

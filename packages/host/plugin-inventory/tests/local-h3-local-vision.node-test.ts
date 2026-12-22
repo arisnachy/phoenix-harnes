@@ -31,7 +31,7 @@ test('asks the exact local Strata route with inline image bytes and does not cla
     const findings = ['cast', 'props', 'style', 'continuity'].map(check => ({
       check, decision: 'match', frames: [22, 157], reason: 'Visible.',
     }))
-    return Response.json({ choices: [{ message: { content: JSON.stringify({ findings }) } }] })
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ findings }) } }] })
   }
   const verifier = createH3LocalVisionVerifier({ ...common, fetcher })
   const result = await verifier(input, new AbortController().signal)
@@ -45,4 +45,35 @@ test('blocks external/redirection-prone routes and does not start vision inside 
   const verifier = createH3LocalVisionVerifier({ ...common, mediaLeaseReleased: () => false, fetcher: fail,
     manager: { ...local, waitForMediaRestore: async () => { throw Error('deadlock risk') } } })
   assert.match((await verifier(input, new AbortController().signal)).status, /not-certified/u)
+})
+
+const findings = ['cast', 'props', 'style', 'continuity'].map(check => ({
+  check, decision: 'match', frames: [22, 157], reason: 'Visible.',
+}))
+const exactJson = JSON.stringify({ findings })
+
+test('supports a single JSON fence and reserves a bounded visible verdict budget', async () => {
+  let requested: Record<string, unknown> | undefined
+  const fetcher: typeof fetch = async (_url, options) => {
+    requested = JSON.parse(String(options?.body)) as Record<string, unknown>
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { content: '\x60\x60\x60json\n' + exactJson + '\n\x60\x60\x60' } }] })
+  }
+  const result = await createH3LocalVisionVerifier({ ...common, fetcher })(input, new AbortController().signal)
+  assert.equal(result.status, 'consistent-samples')
+  assert.equal(requested?.max_tokens, 2048)
+  assert.deepEqual(requested?.chat_template_kwargs, { enable_thinking: false })
+  assert.equal(requested?.reasoning_effort, 'low')
+})
+
+test('does not accept truncation, prose-wrapped JSON, unfinished responses or reasoning as evidence', async () => {
+  for (const [finish_reason, content] of [
+    ['length', exactJson], ['stop', 'Te muestro el JSON: ' + exactJson], ['stop', ''],
+    ['tool_calls', exactJson], [undefined, exactJson],
+  ]) {
+    const fetcher: typeof fetch = async () => Response.json({
+      choices: [{ finish_reason, message: { content, reasoning_content: exactJson } }],
+    })
+    const result = await createH3LocalVisionVerifier({ ...common, fetcher })(input, new AbortController().signal)
+    assert.equal(result.status, 'not-certified')
+  }
 })
