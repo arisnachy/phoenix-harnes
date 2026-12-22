@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { verifyLocalH3Dialogue } from '../src/local-h3-dialogue.js'
 
-const speech = vi.hoisted(() => ({ primary: 'La Luna ilumina el jardín.', fallback: undefined as string | { text: string; start: number; end: number } | undefined, receipt: undefined as unknown, calls: [] as number[] }))
+const speech = vi.hoisted(() => ({ primary: 'La Luna ilumina el jardín.', fallback: undefined as string | { text: string; start: number; end: number } | undefined, receipt: undefined as unknown, independent: undefined as string | undefined, calls: [] as number[] }))
 
 vi.mock('node:child_process', () => ({
   execFile: (_cmd: string, args: string[], opts: { timeout: number }, done: (error: null, result: string) => void) => {
@@ -9,7 +9,7 @@ vi.mock('node:child_process', () => ({
     return {
       stdin: {
         on: vi.fn(),
-        end: () => done(null, JSON.stringify(args.includes('large-v3') ? speech.fallback ?? null : args.includes('speech') ? speech.receipt ?? speech.primary : 'la Luna y Lumina el jardín.')),
+        end: () => done(null, JSON.stringify(args.includes('parakeet') ? speech.independent ?? null : args.includes('large-v3') ? speech.fallback ?? null : args.includes('speech') ? speech.receipt ?? speech.primary : 'la Luna y Lumina el jardín.')),
       },
     }
   },
@@ -179,4 +179,25 @@ it('preserves a corroborated natural interjection and full speech tail, but not 
     expect(await verify()).toBe('review')
     expect(bounds).toHaveBeenCalledTimes(1)
   } finally { speech.receipt = undefined; speech.fallback = undefined }
+})
+
+it('uses a distinct recognizer to confirm unsolicited words even with a three-word script', async () => {
+  vi.stubEnv('PHOENIX_H3_PARAKEET_DIR','test-model-dir')
+  const clip=Buffer.from('0000ftypisom')
+  const check=()=>verifyLocalH3Dialogue(clip,'No lo toques','Spanish',AbortSignal.timeout(5000),'Cientifico')
+  try {
+    speech.primary='Scientifico? No lo toques.'
+    speech.fallback='Cientifico, no lo toques.'
+    speech.independent='Cientifico. No lo toques.'
+    expect(await check()).toBe(false)
+    speech.independent='No lo toques.'
+    expect(await check()).toBe('review')
+    speech.independent=undefined
+    expect(await check()).toBe('review')
+  } finally {
+    vi.unstubAllEnvs()
+    speech.primary='La Luna ilumina el jardin.'
+    speech.fallback=undefined
+    speech.independent=undefined
+  }
 })

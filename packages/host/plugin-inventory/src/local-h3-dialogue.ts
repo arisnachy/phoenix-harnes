@@ -27,6 +27,40 @@ print(json.dumps({"text": " ".join(s.text.strip() for s in segments),
     "end": max((w.end for w in words), default=None) if words else max((s.end for s in segments), default=None)}, ensure_ascii=False))
 `
 
+const independentScript = 'import av, io, json, numpy as np, pathlib, sherpa_onnx, sys\n' +
+  'root=pathlib.Path(sys.argv[2])\n' +
+  'with av.open(io.BytesIO(sys.stdin.buffer.read())) as c:\n' +
+  '    res=av.AudioResampler(format="fltp",layout="mono",rate=16000)\n' +
+  '    parts=[o.to_ndarray().flatten() for f in c.decode(audio=0) for o in res.resample(f)]\n' +
+  '    parts.extend(o.to_ndarray().flatten() for o in res.resample(None))\n' +
+  'pcm=np.concatenate(parts).astype(np.float32)\n' +
+  'rec=sherpa_onnx.OfflineRecognizer.from_transducer(tokens=str(root/"tokens.txt"),encoder=str(root/"encoder.int8.onnx"),' +
+  'decoder=str(root/"decoder.int8.onnx"),joiner=str(root/"joiner.int8.onnx"),num_threads=2,sample_rate=16000,' +
+  'feature_dim=80,model_type="nemo_transducer",provider="cpu")\n' +
+  'stream=rec.create_stream(); stream.accept_waveform(16000,pcm); rec.decode_stream(stream)\n' +
+  'print(json.dumps({"text":stream.result.text},ensure_ascii=False))\n'
+
+/** Optional locally provisioned independent hearing check; never assigns a fabricated time. */
+async function transcribeIndependent(video:Buffer,modelDir:string,signal:AbortSignal):Promise<string|null> {
+  return new Promise((resolve,reject)=>{
+    const child=execFile('uv',['run','--offline','--no-project','--with','sherpa-onnx==2.0.4','--with','faster-whisper',
+      'python','-I','-X','utf8','-c',independentScript,'parakeet',modelDir],{
+      signal,windowsHide:true,timeout:45_000,maxBuffer:65_536,encoding:'utf8',
+    },(error,stdout)=>{
+      if(signal.aborted){reject(signal.reason);return}
+      if(error){resolve(null);return}
+      try{
+        const value:unknown=JSON.parse(stdout)
+        if(typeof value==='string'){resolve(value);return}
+        resolve(value&&typeof value==='object'&&'text' in value&&typeof value.text==='string'?value.text:null)
+      }catch{resolve(null)}
+    })
+    const input=child.stdin
+    if(!input){resolve(null);return}
+    input.on('error',()=>signal.aborted?reject(signal.reason):resolve(null))
+    input.end(video)
+  })
+}
 export interface NativeH3SpeechBounds {
   start: number
   end: number
@@ -106,6 +140,21 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
       if (primary.bounds.end > retainedEnd + .04 && second.bounds.end > retainedEnd + .04) onConfirmedLateSpeech?.(union)
     }
     return 'review'
+  }
+  // A short unsolicited word is a real defect only when a different recognizer
+  // and the stronger Whisper pass independently agree. A single noisy read,
+  // regional spelling, or a natural vocal reaction still cannot force a rerender.
+  const independentDir=process.env.PHOENIX_H3_PARAKEET_DIR?.trim()
+  if(independentDir&&wanted.length>0&&second!==null&&checked.length>wanted.length
+    &&hasLine(checked)&&!naturalReaction(checked)){
+    const third=await transcribeIndependent(video,independentDir,signal)
+    signal.throwIfAborted()
+    if(third!==null){
+      const independent=tokens(third)
+      if(independent.length===checked.length
+        &&checked.every((word,i)=>unaccent(word)===unaccent(independent[i]??''))
+        &&hasLine(independent))return false
+    }
   }
   // Both passes use VAD in ambience mode. An uncorroborated alarm must
   // not cause replacement of actual effects or music.

@@ -212,7 +212,9 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
   const single=plan.scenes.length===1
   if(audio.shotAudio && audio.shotAudio.length!==plan.scenes.length)throw Error('Indica un bloque de audio por toma.')
   const scoped=audio.shotAudio?.[ordinal-1]??(single?audio:undefined)
-  const clean=(value:string)=>value.replace(/\[speaker:[^\]]+\]/giu,'').split(line||'\0').join('').trim()
+  const clean=(value:string)=>value.replace(/\[(?:speaker|cast|anchor):[^\]]+\]|\[cut\]/giu,' ')
+    .split(line||'\0').join('').trim()
+  const anchorDescription=context?.anchorDescription??/\[anchor:\s*([^\]]+)\]/iu.exec(scene)?.[1]
   const action=clean(scene),overview=single?clean(plan.videoPrompt):''
   const boundary=/\[speaker:[^\]]+\]/iu.exec(scene)
   const before=boundary?clean(scene.slice(0,boundary.index)):action
@@ -229,8 +231,9 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
   const voiceIndex=speaker?plan.speakerVoices?.findIndex(v=>key(v.speaker)===key(speaker))??-1:-1
   const actor=speakerIndex>=0?'<Subject '+(speakerIndex+1)+'> ':''
   const id='(S'+(voiceIndex>=0?voiceIndex+1:1)+')'
-  const label=speaker?actor+id+', '+speaker:''
+  const label=speaker?actor+id:''
   const utterance=label+' uses this voice: '+(voice??audio.voice)+'. '+spokenDirection+' Says once <d>['+audio.language+'] '+line+'</d>.'
+    +' The tagged line is the sole audible dialogue.'
   let detail=speaker&&line?`${before} ${utterance} Clearly visible mouth; lips settle closed after the line. ${afterSpeech}`
     :action+' No spoken dialogue. All mouths remain closed.'
   if(context&&speaker&&line){
@@ -254,7 +257,7 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
     'summary:\n'+(context?.continuation?'[video continuation + reference generation] Continue the accepted AV motion and ambience.'
       :'[reference generation] One audiovisual shot from the approved opening composition.'),
     'retention_analysis:\n<Picture 1>: fully_preserved - approved composition, wardrobe, persistent objects, light and visual medium.'
-      +(context?.anchorDescription?'\nApproved opening details: '+clean(context.anchorDescription):'')
+      +(anchorDescription?'\nApproved opening details: '+clean(anchorDescription):'')
       +cast.map((name,index)=>'\n<Subject '+(index+1)+'> ('+name+'): fully_preserved - the same visible identity, hair, costume and physical relation.').join(''),
     'detailed_description:\n'+(plan.visualStyle?plan.visualStyle+'\n':'')+'[Shot 1] '
       +(context?.openingGuide?'Intentional camera cut. Start from <Picture 1>; retain the approved camera axis and physical state. ':'')

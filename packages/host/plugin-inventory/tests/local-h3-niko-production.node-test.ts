@@ -425,3 +425,22 @@ test('speech direction after the speaker marker belongs inside the spoken window
   assert.ok(prompt.indexOf('She folds her arms afterward.')>tailStart)
   assert.equal(prompt.split(line).length-1,1)
 })
+
+test('director-only cast and anchor syntax never enters H3 spoken directions',()=>{
+  const name='Cient\u00edfico',line='No lo toques.'
+  const scene='[cut][anchor: Man waits by microscope][cast: '+name+'] He stops her wrist. [speaker: '+name+']'
+  const plan={ workspace:'test',imagePrompt:'Lab',videoPrompt:'Lab story',scenes:['She looks.',scene],
+    dialogue:['Est\u00e1 vivo.',line],durationSeconds:12,
+    speakerVoices:[{ speaker:name,voice:'adult male' }],
+    nativeAudio:{ language:'Spanish',voice:'adult male',soundscape:'equipment hum',music:'N/A' } }
+  const prompt=buildNikoShotPrompt(plan,2,scene,line,name,'adult male',{
+    cast:[name],speakerReference:true,continuation:false,deliveredFrames:158,keepFrames:144,
+    followingContinuation:false,openingGuide:true,anchorDescription:'Man waits by microscope' })
+  const detail=prompt.split('detailed_description:\n')[1]!.split('\n\noverall_soundscape:')[0]!
+  assert.doesNotMatch(detail,/\[(?:cast:|anchor:|cut\]|speaker:)/iu)
+  assert.doesNotMatch(detail,new RegExp(name,'u'))
+  assert.match(detail,/<Subject 1> \(S1\).*<d>\[Spanish\] No lo toques\.<\/d>/u)
+  assert.match(detail,/He stops her wrist\./u)
+  assert.match(prompt,/Approved opening details: Man waits by microscope/u)
+  assert.equal(prompt.split(line).length-1,1)
+})
