@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { inspectH3CandidateVisual, type VisualFrame, type VisualInput } from './local-h3-visual-review.ts'
+import { H3LocalVisionFailure, inspectH3CandidateVisual, type VisualFrame, type VisualInput } from './local-h3-visual-review.ts'
 
 interface LocalVisionRoute {
   readonly snapshot: () => { readonly phase: string; readonly selectedModelId: string }
@@ -26,10 +26,22 @@ function localProxy(baseURL: string) {
   return parsed.origin + '/v1/chat/completions'
 }
 
+function parseVisionJson(body: string): unknown {
+  try { return JSON.parse(body) as unknown }
+  catch { throw new H3LocalVisionFailure('La respuesta visual local no contiene JSON válido.') }
+}
+
+/** One minute for a still, plus twenty seconds per additional distinct input image; max 9 images. */
+export function localH3VisionBudgetMs(imageCount: number): number {
+  if (!Number.isSafeInteger(imageCount) || imageCount < 1 || imageCount > 9)
+    throw new H3LocalVisionFailure('Cantidad de imágenes de inspección inválida.')
+  return 60_000 + (imageCount - 1) * 20_000
+}
+
 async function boundedReply(response: Response) {
   if (!response.ok || !response.body) {
     await response.body?.cancel()
-    throw Error('La ruta de visión local no respondió.')
+    throw new H3LocalVisionFailure('La ruta visual local devolvió HTTP ' + response.status + '.')
   }
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
@@ -39,20 +51,20 @@ async function boundedReply(response: Response) {
       const { value, done } = await reader.read()
       if (done) break
       responseBytes += value.byteLength
-      if (responseBytes > 64_000) throw Error('Respuesta local demasiado grande.')
+      if (responseBytes > 64_000) throw new H3LocalVisionFailure('Respuesta visual local demasiado grande.')
       body += decoder.decode(value, { stream: true })
     }
     body += decoder.decode()
   } finally { await reader.cancel().catch(() => {}) }
-  const parsed = JSON.parse(body) as { choices?: { finish_reason?: unknown; message?: { content?: unknown } }[] }
+  const parsed = parseVisionJson(body) as { choices?: { finish_reason?: unknown; message?: { content?: unknown } }[] }
   const [choice] = parsed.choices ?? []
   const content = choice?.message?.content
   if (choice?.finish_reason !== 'stop' || typeof content !== 'string' || content.length > 8000) {
-    throw Error('No llegó un veredicto visual local completo.')
+    throw new H3LocalVisionFailure('Veredicto visual local incompleto.')
   }
   const visible = content.trim()
   const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/iu.exec(visible)
-  return JSON.parse(fenced ? fenced[1] ?? '' : visible) as unknown
+  return parseVisionJson(fenced ? fenced[1] ?? '' : visible)
 }
 
 function pinnedVision(manager: LocalVisionRoute, release: () => boolean, modelId: string): boolean {
@@ -68,11 +80,25 @@ async function sendVision(endpoint: string, request: typeof fetch, modelId: stri
     chat_template_kwargs: { enable_thinking: false }, reasoning_effort: 'low',
     messages: [{ role: 'system', content: instructions }, { role: 'user', content }],
   })
-  const response = await request(endpoint, {
-    method: 'POST', redirect: 'error', signal: AbortSignal.any([turn, AbortSignal.timeout(60_000)]),
-    headers: { authorization: 'Bearer phoenix-local', 'content-type': 'application/json', 'x-phoenix-local-model-id': modelId }, body,
-  })
-  return await boundedReply(response)
+  const imageCount = content.filter(part => part.type === 'image_url').length
+  const budget = localH3VisionBudgetMs(imageCount)
+  const timeout = AbortSignal.timeout(budget)
+  try {
+    const response = await request(endpoint, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.any([turn, timeout]),
+      headers: { authorization: 'Bearer phoenix-local', 'content-type': 'application/json', 'x-phoenix-local-model-id': modelId }, body,
+    })
+    const reply = await boundedReply(response)
+    turn.throwIfAborted()
+    timeout.throwIfAborted()
+    return reply
+  } catch (error) {
+    turn.throwIfAborted()
+    if (timeout.aborted) throw new H3LocalVisionFailure('La revisión visual local de ' + imageCount
+      + ' imágenes superó su límite de ' + budget / 1000 + ' segundos; sin veredicto.')
+    if (error instanceof H3LocalVisionFailure) throw error
+    throw new H3LocalVisionFailure('Falló el transporte de la revisión visual local.')
+  }
 }
 
 /**
@@ -230,8 +256,8 @@ export async function verifyH3Anchor(input: {
     if (failures.length) return { status:'mismatch', reason:failures.join('; ').slice(0,500) }
     if (doubts.length) return unclear(doubts.join('; ').slice(0,500))
     return { status:'match' }
-  } catch {
+  } catch (error) {
     signal.throwIfAborted()
-    return unclear('No se pudo completar la inspección visual de la referencia inicial.')
+    return unclear(error instanceof H3LocalVisionFailure ? error.publicReason : 'No se pudo completar la inspección visual de la referencia inicial.')
   }
 }

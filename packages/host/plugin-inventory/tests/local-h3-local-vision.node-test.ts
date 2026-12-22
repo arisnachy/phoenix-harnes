@@ -124,3 +124,61 @@ test('cannot certify a still from fabricated or incomplete review', async () => 
     { ...common,fetcher },new AbortController().signal)
   assert.equal(result.status,'unclear')
 })
+
+test('local vision budget scales with real image count without dropping any frames or references', async () => {
+  const { localH3VisionBudgetMs }=await import('../src/local-h3-local-vision.ts')
+  assert.equal(localH3VisionBudgetMs(1),60_000)
+  assert.equal(localH3VisionBudgetMs(9),220_000)
+  assert.throws(()=>localH3VisionBudgetMs(10))
+  let checked=0
+  const fetcher:typeof fetch=async (_url,options)=>{
+    const body=JSON.parse(String(options?.body))
+    assert.equal(body.messages[1].content.filter((part:{ type:string })=>part.type==='image_url').length,9)
+    checked++
+    return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({
+      findings:[...findings,{ check:'mouth',decision:'match',frames:[69],speaker:'Ana',reason:'Visible.' },
+        { check:'narrative',decision:'match',frames:[22,157],reason:'Visible.' }],
+    }) } }] })
+  }
+  const result=await createH3LocalVisionVerifier({ ...common,fetcher })({ ...input,
+    references:[picture,{ ...picture,label:'Portrait' },{ ...picture,label:'Prior end' }],
+    timeline:{ ordinal:2,futureScenes:['Future action.'] },speech:{ speaker:'Ana',startFrame:48,endFrame:91 } },new AbortController().signal)
+  assert.equal(checked,1)
+  assert.equal(result.status,'consistent-samples')
+})
+
+test('network and unfinished responses preserve safe reasons but never certify or leak backend content',async()=>{
+  for(const [fetcher,expected] of [
+    [async()=>{throw Error('private response path')},/transporte/u],
+    [async()=>Response.json({ private:'private response path' },{ status:503 }),/HTTP 503/u],
+    [async()=>Response.json({ choices:[{ finish_reason:'length',message:{ content:'private response path' } }] }),/incompleto/u],
+    [async()=>Response.json({ choices:[{ finish_reason:'stop',message:{ content:'private response path' } }] }),/JSON/u],
+  ] as const){
+    const result=await createH3LocalVisionVerifier({ ...common,fetcher })(input,new AbortController().signal)
+    assert.equal(result.status,'not-certified')
+    assert.ok('reason' in result)
+    assert.match(result.reason,expected)
+    assert.doesNotMatch(result.reason,/private response path/u)
+  }
+})
+
+test('local timeout produces a count-and-budget diagnostic, while user cancellation propagates',async (t)=>{
+  let budget=0
+  t.mock.method(AbortSignal,'timeout',(ms:number)=>{
+    budget=ms
+    return AbortSignal.abort(new DOMException('deadline','TimeoutError'))
+  })
+  const fetcher:typeof fetch=async (_url,options)=>{
+    options?.signal?.throwIfAborted()
+    throw Error('expected abortion')
+  }
+  const verify=createH3LocalVisionVerifier({ ...common,fetcher })
+  const result=await verify(input,new AbortController().signal)
+  assert.equal(budget,120_000)
+  assert.equal(result.status,'not-certified')
+  assert.ok('reason' in result)
+  assert.match(result.reason,/4 imágenes.*120 segundos/u)
+  const cancelled=new AbortController()
+  cancelled.abort()
+  await assert.rejects(verify(input,cancelled.signal),{ name:'AbortError' })
+})

@@ -29,6 +29,15 @@ export interface Evidence {
   readonly reason: string
   readonly speaker?: string
 }
+// Only Host-generated, bounded public diagnostics cross this boundary, never backend error bodies.
+export class H3LocalVisionFailure extends Error {
+  readonly publicReason: string
+  constructor(publicReason: string) {
+    super(publicReason)
+    this.publicReason = publicReason
+  }
+}
+
 const instructions = 'Compara las referencias aprobadas y el storyboard con los fotogramas numerados del candidato. '
   + 'Devuelve solo JSON {findings:[{check,decision,frames,reason}]}; check: cast, props, style, continuity, y mouth solo si habla. '
   + 'decision: match, mismatch o unclear. Cita números de fotograma reales. Para props y continuidad compara inicio y final: '
@@ -143,9 +152,9 @@ export async function inspectH3CandidateVisual(input: VisualInput, deps: VisualD
     const status = findings.some(item => item.decision === 'mismatch') ? 'visual-mismatch' as const
       : findings.some(item => item.decision === 'unclear') ? 'not-certified' as const : 'consistent-samples' as const
     return { ...base, status, frames, findings }
-  } catch {
+  } catch (error) {
     signal.throwIfAborted()
-    return unavailable('No se pudo completar la inspección visual local.')
+    return unavailable(error instanceof H3LocalVisionFailure ? error.publicReason : 'No se pudo completar la inspección visual local.')
   }
 }
 
