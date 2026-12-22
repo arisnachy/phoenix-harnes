@@ -138,6 +138,7 @@ interface ImageGenerationValue {
   readonly path: string
   readonly attachment: ImageAttachmentRef
   readonly seriesCharacter?: SeriesImageRequest & { readonly id: string }
+  readonly referenceSupplied?: true
 }
 
 /**
@@ -2082,6 +2083,7 @@ export function installCodexImageGeneration(ctx: Context): void {
           provider: { type: 'string', enum: ['codex', 'local', 'cloudflare', 'huggingface'] },
           model: { type: 'string' },
           path: { type: 'string' },
+          referenceSupplied: { type: 'boolean', const: true },
           seriesCharacter: {
             type: 'object', additionalProperties: false, required: ['mode', 'seriesId', 'name', 'id'],
             properties: {
@@ -2110,7 +2112,7 @@ export function installCodexImageGeneration(ctx: Context): void {
         return [
           {
             type: 'text',
-            text: `Generated image with ${result.provider === 'codex' ? 'Codex' : result.provider === 'local' ? 'Local image backend' : result.provider === 'cloudflare' ? 'Cloudflare Workers AI' : 'Hugging Face'} [model: ${result.model}] (${result.attachment.width}├ù${result.attachment.height}, ${result.attachment.mediaType}).\n<path>${result.path}</path>`,
+            text: `Generated image with ${result.provider === 'codex' ? 'Codex' : result.provider === 'local' ? 'Local image backend' : result.provider === 'cloudflare' ? 'Cloudflare Workers AI' : 'Hugging Face'} [model: ${result.model}] (${result.attachment.width}├ù${result.attachment.height}, ${result.attachment.mediaType}).${result.referenceSupplied === true ? ' Referencia visual enviada al motor local.' : ''}\n<path>${result.path}</path>`,
           },
           { type: 'image', attachment: result.attachment },
         ]
@@ -2153,8 +2155,21 @@ export function installCodexImageGeneration(ctx: Context): void {
         throw new Error('image_generation: adjunta el estudio medico original en este turno para conservar su anatomia; no se fabricara una replica desde texto.')
       }
       const reference = profileReference ?? clinicalReference
-      // oxlint-disable-next-line @stylistic/max-len -- Keep the locale-aware intent expression readable as one pattern.
-      const usesCurrentPhoto = /\b(?:esta\s+(?:foto|imagen)|foto\s+adjunta|imagen\s+adjunta|esta\s+referencia|attached\s+(?:image|photo)|this\s+(?:image|photo)|edita|retoca|caricatura)\b/iu.test(requestText)
+      const sourceText = requestText.normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLowerCase()
+      const ignoresPhoto = new RegExp(
+        String.raw`\b(?:sin\s+(?:usar|utilizar)|no\s+(?:uses|utilices|usar)|without\s+using|do\s+not\s+use)` +
+        String.raw`\s+(?:la\s+|esta\s+|the\s+|this\s+)?(?:foto|imagen|referencia|photo|image|reference)\b`, 'u',
+      )
+      const sourcePhrase = new RegExp(
+        String.raw`\b(?:esta\s+(?:foto|imagen|referencia)|(?:foto|imagen)\s+(?:adjunta|anterior|que\s+(?:te\s+)?` +
+        String.raw`(?:mande|envie|adjunte|subi))|(?:(?:tal\s+)?como|igual\s+(?:a|que)|fiel\s+a|segun|a\s+partir\s+de|` +
+        String.raw`basad[oa]s?\s+en|basandote\s+en|usa(?:r|ndo)?|utiliza|toma)\s+(?:la|esta)\s+(?:foto|imagen|referencia)|` +
+        String.raw`attached\s+(?:image|photo)|this\s+(?:image|photo|reference)|(?:like|based\s+on|using|use|match)\s+` +
+        String.raw`(?:the\s+)?(?:original|provided|reference|attached)\s+(?:image|photo))\b`, 'u',
+      )
+      const usesPhoto = !ignoresPhoto.test(sourceText)
+      const expectsSource = usesPhoto && sourcePhrase.test(sourceText)
+      const usesCurrentPhoto = usesPhoto && (expectsSource || /\b(?:edita|retoca|caricatura)\b/u.test(sourceText))
       const qwenReference = reference ?? (usesCurrentPhoto ? currentPhoto : undefined)
       const referenceKind: 'profile' | 'clinical' = clinicalReference === undefined ? 'profile' : 'clinical'
       const gateway = typeof ctx.get === 'function' ? (ctx.get as (name: string) => unknown)('pluginInventory') as {
@@ -2179,8 +2194,6 @@ export function installCodexImageGeneration(ctx: Context): void {
         && authorizedAlternative === undefined)
       if (useQwen) {
         if (clinicalReference !== undefined) throw new Error('Qwen-Image no est├í validado para editar estudios cl├¡nicos.')
-        // oxlint-disable-next-line @stylistic/max-len -- Keep the locale-aware intent expression readable as one pattern.
-        const expectsSource = /\b(?:esta\s+(?:foto|imagen)|foto\s+adjunta|imagen\s+adjunta|foto\s+anterior|imagen\s+anterior|attached\s+(?:image|photo)|this\s+(?:image|photo))\b/iu.test(requestText)
         if (series === undefined && expectsSource && qwenReference === undefined) {
           throw new Error('Adjunta la foto en este turno para que Qwen-Image pueda usarla.')
         }
@@ -2193,7 +2206,7 @@ export function installCodexImageGeneration(ctx: Context): void {
           ? await recallSeriesCharacter(workspace, series.seriesId, series.name) : undefined
         if (series?.mode === 'reuse' && saved === undefined) throw new Error('No hay una referencia guardada para ese personaje.')
         if (series?.mode === 'save' && saved !== undefined) throw new Error('Ya hay una referencia guardada para ese personaje; usa reutilizar.')
-        const identity = saved === undefined ? '' : '\nPreserve the same character identity, face, hair and distinctive features from the supplied reference. Change only what the prompt requests.'
+        const identity = saved === undefined && qwenReference === undefined ? '' : '\nPreserve the same character identity, face, hair and distinctive features from the supplied reference. Change only what the prompt requests.'
         const qualityBrief = prompt + identity
           + '\n\nKeep the requested style. Use clean contours, crisp edges, and clear details on the main subjects; no halos or artificial grain.'
         const sourcePhoto = series !== undefined || qwenReference === undefined
@@ -2214,7 +2227,8 @@ export function installCodexImageGeneration(ctx: Context): void {
           ? await rememberSeriesCharacter(workspace, series.seriesId, { name: series.name }, data, exec.signal) : saved?.character
         const { path, attachment } = await persistProviderRaster(ctx, data, 'image/png', 'qwen-image-gpu')
         const result = await materializeGeneratedImageInWorkspace(
-          servicesOf(ctx).attachments, { provider: 'local', model: LOCAL_QWEN_IMAGE_MODEL, path, attachment },
+          servicesOf(ctx).attachments, { provider: 'local', model: LOCAL_QWEN_IMAGE_MODEL, path, attachment,
+            ...(referenceImage === undefined ? {} : { referenceSupplied: true as const }) },
           workspace, exec.signal,
         )
         if (workspace && result.path) await recordMediaProof(workspace, LOCAL_QWEN_IMAGE_MODEL, result.path)
