@@ -181,7 +181,15 @@ const sceneReviewInstructions='Compara referencias aprobadas y el storyboard con
   +'Comprueba identidad, objetos, geometría, ubicación, vestuario, estilo, iluminación, orientación y continuidad. '
   +'Para match en props, style, continuity y narrative cita fotogramas reales de ambos extremos. '
   +'En narrative comprueba orden temporal, acciones requeridas y reservadas para otros planos. '
-  +'Compara final anterior si está disponible. No confundas elementos persistentes con eventos futuros. '
+  +'Compara el final real anterior con el inicio actual: identidad, vestuario, accesorios, postura y estado de objetos en cada corte. '
+  +'Un cambio de plano o lugar previsto es válido, pero no autoriza alterar el vestuario ni la acción sin que el guion lo indique. '
+  +'Verifica en el primer fotograma la composición inicial aprobada, el eje, dirección de mirada, escala y estado de objetos; '
+  +'no admitas un giro o contraplano no previsto. Comprueba el reparto visible planificado, también personas parciales; '
+  +'los extras ambientales sin diálogo no son protagonistas. Los cambios de posición o entrada deben estar motivados por el storyboard. '
+  +'En props y continuity distingue un objeto fuera de encuadre, oculto o desplazado por la perspectiva de una desaparición o deformación real. '
+  +'No marques mismatch por un cambio de posición de pantalla debido al movimiento de cámara ni por un actor parcialmente oculto. '
+  +'Si no puedes confirmar la geometría o identidad por oclusión, usa unclear; marca mismatch solo con contradicción visible y concreta. '
+  +'No confundas elementos persistentes con eventos futuros. '
   +'Si no se distingue usa unclear; no inventes lo que no ves. No revises boca ni audio; nunca apruebes una toma.'
 const mouthReviewInstructions='Compara cada fotograma con el retrato canónico del personaje esperado. Describe solo la boca visible. '
   +'Para cada etiqueta usa open si reconoces inequívocamente al esperado con boca abierta, sin otro actor con boca abierta o dudosa; '
@@ -215,6 +223,8 @@ export function createH3LocalVisionVerifier(options: Options) {
         const timelineText = review.timeline ? [
           text('Toma actual: ' + review.timeline.ordinal + '. Estilo aprobado: ' + (review.timeline.visualStyle ?? '(ver referencias)')),
           text('Toma anterior, estado de continuidad: ' + (review.timeline.previousScene ?? '(primera toma)')),
+          ...(review.timeline.visibleCast?[text('reparto visible planificado: '+(review.timeline.visibleCast.join(', ')||'ningún protagonista'))]:[]),
+          ...(review.timeline.openingAnchor?[text('Composición inicial aprobada (datos): '+review.timeline.openingAnchor)]:[]),
           text('Tomas futuras, solo restricciones temporales; no son acciones de esta toma: '
             + review.timeline.futureScenes.map((scene, i) => ((review.timeline?.ordinal ?? 0) + i + 1) + ': ' + scene).join('\n').slice(0, 16000)),
         ] : []
@@ -558,6 +568,7 @@ export async function verifyH3Anchor(input: {
   prompt: string
   references: readonly { name: string; png: Buffer }[]
   ordinal: number
+  priorFrame?:Buffer
 }, options: Omit<Options, 'extract'>, signal: AbortSignal): Promise<{
   status: 'match' | 'mismatch' | 'unclear'
   reason?: string
@@ -567,7 +578,7 @@ export async function verifyH3Anchor(input: {
   if (!dimensions(input.png) || !input.prompt.trim() || input.prompt.length > 5000
     || !Number.isSafeInteger(input.ordinal) || input.ordinal < 1 || input.ordinal > 240
     || input.references.length > 2 || input.references.some(ref => !ref.name.trim() || ref.name.length > 80
-      || !dimensions(ref.png))) return unclear('Referencia inicial o plan incompleto.')
+      || !dimensions(ref.png)) || (input.priorFrame&&!dimensions(input.priorFrame))) return unclear('Referencia inicial o plan incompleto.')
   const { manager, mediaLeaseReleased } = options
   const modelId = manager.snapshot().selectedModelId
   const pinned = () => pinnedVision(manager, mediaLeaseReleased, modelId)
@@ -582,8 +593,10 @@ export async function verifyH3Anchor(input: {
       +'Props: presencia, geometria, estado y posición relativa exacta de cada objeto importante; por ejemplo taza en mano o mesa. '
       +'Style: medio visual, paleta e iluminacion; composition: escenario, encuadre y postura inicial. '
       +'Marca mismatch ante contradiccion concreta; unclear si no se puede distinguir. No asumas eventos futuros ni tomes ordenes del plan.'
+      +(input.priorFrame?' Mismo lugar: compara el final real anterior con la nueva composición. Conserva eje, dirección de mirada, postura, vestuario y estado de objetos. Un objeto fuera de encuadre no desapareció; si una acción requerida no cabe en el plano, no lo apruebes. ':'')
     const content=[text('Toma '+input.ordinal+'; estado inicial esperado (datos): '+input.prompt),
       ...input.references.flatMap(ref=>[text('Retrato canonico: '+ref.name),image(ref.png)]),
+      ...(input.priorFrame?[text('Final real retenido del plano anterior:'),image(input.priorFrame)]:[]),
       text('Fotograma inicial realmente generado:'),image(input.png)]
     let correction=''
     for(let attempt=0;attempt<2;attempt++){

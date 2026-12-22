@@ -60,10 +60,17 @@ test('new cut anchors persist and returning identity is supplied before render; 
         return { status:'match' }
       },
       resolveSpeaker:async name=>Buffer.from('portrait-'+name),
+      prepareOpeningGuide:async input=>{
+        assert.ok(!inside)
+        assert.equal(input.prior.sha,hash('take-'+(input.ordinal-1)))
+        assert.equal(input.prior.lastKeptFrame,143)
+        return Buffer.from('guide-'+input.ordinal)
+      },
       render:async (input)=>{
         assert.ok(inside);assert.equal(verified.length,3);assert.equal(input.predecessor,undefined)
         const ordinal=Number(input.shotId.split('-')[1]);renders.push(ordinal)
         assert.equal(input.group.toString(),'group-'+ordinal)
+        assert.equal(input.openingGuide?.toString(),ordinal===1?undefined:'guide-'+ordinal)
         await mkdir(input.attemptRoot,{ recursive:true });const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir)
         const v=join(dir,'take.mp4'),l=join(dir,'sidecar.safetensors'),vb=Buffer.from('take-'+ordinal),lb=Buffer.from('av-'+ordinal)
         await writeFile(v,vb);await writeFile(l,lb)
@@ -74,7 +81,18 @@ test('new cut anchors persist and returning identity is supplied before render; 
           audioSampleRate:32000,audioSamples:Math.round(158*32000/24) }
       },
       verify:async (input)=>{
-        assert.ok(!inside);assert.equal(input.prior,undefined);assert.equal(input.trimTailFrames,14)
+        assert.ok(!inside);assert.equal(input.trimTailFrames,14)
+        const clock=compileNikoTimeline(plan).shots[input.timeline.ordinal-1]
+        assert.deepEqual(input.timeline.visibleCast,clock?.cast)
+        assert.equal(input.group.toString(),input.timeline.ordinal===1?'group-1':'guide-'+input.timeline.ordinal)
+        assert.equal(input.timeline.openingAnchor,clock?.anchor)
+        if(input.timeline.ordinal===1)assert.equal(input.prior,undefined)
+        else{
+          assert.equal(input.prior?.sha,hash('take-'+(input.timeline.ordinal-1)))
+          assert.equal(input.prior?.frames,158)
+          assert.equal(input.prior?.lastKeptFrame,143)
+          assert.equal(input.timeline.previousScene,compileNikoTimeline(plan).shots[input.timeline.ordinal-2]?.scene)
+        }
         if(input.timeline.ordinal===3)assert.equal(input.identityRefs?.[0]?.name,'Aitana')
         return { picture:true,voice:true,tailSpeechFree:true }
       },

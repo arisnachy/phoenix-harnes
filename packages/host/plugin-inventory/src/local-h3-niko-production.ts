@@ -61,6 +61,7 @@ interface RenderInput {
   seed: number
   group: Buffer
   speaker?: Buffer | undefined
+  openingGuide?: Buffer | undefined
   predecessor?: Previous | undefined
 }
 interface VerifyInput {
@@ -71,12 +72,12 @@ interface VerifyInput {
   group: Buffer
   speakerPng?: Buffer | undefined
   language: string
-  prior?: (Asset & { frames:number }) | undefined
+  prior?: (Asset & { frames:number; lastKeptFrame:number }) | undefined
   identityRefs?:readonly IdentityRef[]
   trimTailFrames?:number
   followingContinuation:boolean
   /** Nearby story beats for QA only, never sent to H3. */
-  timeline: { ordinal:number; previousScene?:string | undefined; futureScenes:readonly string[]; visualStyle?:string | undefined }
+  timeline: { ordinal:number; previousScene?:string | undefined; futureScenes:readonly string[]; visualStyle?:string | undefined; visibleCast?:readonly string[]; openingAnchor?:string }
 }
 export type NikoPreview = {
   readonly revision: string
@@ -96,6 +97,8 @@ export type NikoPreviewSink = (preview: NikoPreview) => Promise<void>
 export interface NikoProductionDeps extends AnchorDeps {
   preview?: NikoPreviewSink
   pin: DirectorInput['pin']
+  prepareOpeningGuide?:(input:{ ordinal:number; group:Buffer; prompt:string; cast:readonly string[];
+    prior:Asset & { frames:number;lastKeptFrame:number }; references:readonly IdentityRef[] })=>Promise<Buffer|undefined>
   render: (input: RenderInput) => Promise<Candidate>
   verify: (input: VerifyInput) => Promise<{
     picture:boolean
@@ -231,6 +234,11 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
   try {
     signal.throwIfAborted()
     await mkdir(folder, { recursive:true })
+    const guidePolicyPath=join(folder,'opening-guide-policy-v1.json')
+    const guidePolicy=await optional(guidePolicyPath)
+    if(guidePolicy&&guidePolicy.toString()!=='{"version":1}')throw Error('Política de ancla inicial alterada.')
+    const guideEnabled=Boolean(guidePolicy)||Boolean(timeline.cutAware&&deps.prepareOpeningGuide&&!await optional(join(folder,'shot-1.json')))
+    if(guideEnabled&&!guidePolicy)await writeFile(guidePolicyPath,'{"version":1}',{ flag:'wx' })
     const store = createH3ReceiptStore(folder)
     await progress('references',0)
     const anchors=await prepareNikoAnchors(folder,plan,timeline,deps,signal)
@@ -297,6 +305,29 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         fps:24,sampleRate:48000,pin:deps.pin,
         proofs:[{ mode:'pinned22',installed:true,available:true,evidence:'approved',pin:deps.pin,maxImageRefs:2 }] })
       if(admission.kind!=='render') throw Error(admission.detail)
+      let openingGuide:Buffer|undefined
+      if(guideEnabled&&!clock.continuation&&ordinal>1&&previo&&prevDir){
+        const previousClock=timeline.shots[ordinal-2]
+        if(!previousClock||!deps.prepareOpeningGuide)throw Error('Ancla inicial guiada no disponible.')
+        const prior={ ...previo.video,path:join(prevDir,'video.mp4'),frames:previousClock.deliveredFrames,lastKeptFrame:previousClock.keepFrames-1 }
+        const guidePath=join(folder,shotId+'-opening-guide-v1.png'),receiptPath=guidePath+'.json'
+        const identity={ revision,ordinal,previousVideoSha:prior.sha,previousFrame:prior.lastKeptFrame,
+          anchorSha:anchor.sha }
+        openingGuide=await optional(guidePath)
+        const receipt=await optional(receiptPath)
+        if(openingGuide||receipt){
+          const expected=openingGuide?JSON.stringify({ ...identity,guideSha:hash(openingGuide) }):''
+          if(!receipt||!openingGuide||receipt.toString()!==expected)throw Error('Recibo de ancla inicial alterado.')
+        }else{
+          openingGuide=await deps.prepareOpeningGuide({ ordinal,group,prompt:anchor.prompt,cast:clock.cast,
+            prior,references:anchor.returning })
+          if(!openingGuide?.length||openingGuide.length>4*1024*1024)throw new HarnessError(
+            'No se confirmó una composición inicial fiel al corte anterior. Se conservó el avance.',
+            'PHOENIX_H3_REFERENCE_REVIEW')
+          await writeFile(guidePath,openingGuide,{ flag:'wx' })
+          await writeFile(receiptPath,JSON.stringify({ ...identity,guideSha:hash(openingGuide) }),{ flag:'wx' })
+        }
+      }
       const pointer=join(folder,shotId+'.json'), renderRoot=join(folder,'renders')
       await mkdir(renderRoot,{ recursive:true })
       const canRecoverPrequeue=async(attemptId:string)=>{
@@ -352,6 +383,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         else {
           const prompt=(adaptiveCut?'Intentional camera cut, same location and cast. Preserve the preceding action state; do not repeat earlier dialogue. New shot begins directly with the planned action.\n':'')
             +(anchor.identityPolicy===2?nikoReferenceDirective(clock.cast,speakerPng?speaker:undefined)+'\n':'')
+            +(openingGuide?'Start exactly from the locked opening frame. Maintain the approved camera axis, cast and object/action state; no unplanned camera rotation.\n':'')
             +buildNikoShotPrompt(plan,ordinal,scene,line,speaker,voice?.voice)
             +buildNikoSpeechTimingDirective(clock.deliveredFrames,clock.keepFrames,timeline.shots[ordinal]?.continuation===true,line)
             +(clock.keepFrames<clock.deliveredFrames?'\nComplete the action before the final second; hold the final pose.':'')
@@ -362,7 +394,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
             await progress('rendering',ordinal,deps.preview?await timing.estimate(remaining):undefined)
             candidate=await deps.lease(()=>deps.render({ attemptId,
               attemptRoot:renderRoot,episodeId,shotId,planRevisionSha:revision,prompt,seed:retryOf?43:42,
-              group,speaker:speakerPng,predecessor }).catch((error:unknown)=>{
+              group,speaker:speakerPng,openingGuide,predecessor }).catch((error:unknown)=>{
               renderFailure={ error }
               throw error
             }))
@@ -442,15 +474,16 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           : priorRecheck??(stored&&!reverify ? { picture:false,voice:false,tailSpeechFree:false,confirmedMismatch:true,
             reason:undefined,lateOverlap:undefined,lateTail:undefined }
             : await deps.verify({ candidate:{ ...candidate,video:{ ...candidate.video,path:join(dir,'video.mp4') } },
-              scene,line,speaker,group,speakerPng,language:plan.nativeAudio.language,
+              scene,line,speaker,group:openingGuide??group,speakerPng,language:plan.nativeAudio.language,
               trimTailFrames:clock.deliveredFrames-clock.keepFrames,
               followingContinuation:timeline.shots[ordinal]?.continuation===true,
-              timeline:{ ordinal,previousScene:clock.continuation||adaptiveCut?timeline.shots[ordinal-2]?.scene:undefined,
+              timeline:{ ordinal,previousScene:timeline.shots[ordinal-2]?.scene,
                 futureScenes:timeline.shots.slice(ordinal,ordinal+3).map(s=>s.scene),
-                visualStyle:plan.visualStyle },
+                visualStyle:plan.visualStyle,...(timeline.cutAware?{ visibleCast:clock.cast }:{}),
+                ...(!clock.continuation?{ openingAnchor:clock.anchor }:{}) },
               ...(anchor.returning.length?{ identityRefs:anchor.returning }:{}),
-              prior:(clock.continuation||adaptiveCut)&&previo&&prevDir?{ ...previo.video,path:join(prevDir,'video.mp4'),
-                frames:timeline.shots[ordinal-2]?.deliveredFrames??158 }:undefined }))
+              prior:previo&&prevDir?{ ...previo.video,path:join(prevDir,'video.mp4'),
+                frames:timeline.shots[ordinal-2]?.deliveredFrames??158,lastKeptFrame:(timeline.shots[ordinal-2]?.keepFrames??158)-1 }:undefined }))
         if(reverify)await writeJoinOverride(recheckPath,{ ...verdictId,verifier:'labeled-visual-v3',status:'reverification-result',
           check:{ ...check,confirmedMismatch:check.confirmedMismatch===true,reason:check.reason?.slice(0,500) } })
         const lateBounds=check.lateOverlap??check.lateTail

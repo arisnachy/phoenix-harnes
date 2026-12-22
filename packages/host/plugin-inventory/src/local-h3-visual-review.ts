@@ -9,6 +9,8 @@ export interface H3ReviewTimeline {
   readonly previousScene?: string | undefined
   readonly futureScenes: readonly string[]
   readonly visualStyle?: string | undefined
+  readonly visibleCast?:readonly string[]
+  readonly openingAnchor?:string
 }
 interface VisualReference { readonly label: string; readonly png: Buffer; readonly sha: string }
 export interface VisualInput {
@@ -185,8 +187,10 @@ export async function inspectH3CandidateVisual(input: VisualInput, deps: VisualD
     || (input.timeline && (!Number.isSafeInteger(input.timeline.ordinal) || input.timeline.ordinal < 1
       || input.timeline.ordinal > 240 || input.timeline.futureScenes.length > 239
       || input.timeline.futureScenes.some(scene => typeof scene !== 'string' || scene.length > 1600)
-      || (input.timeline.previousScene?.length ?? 0) > 1600 || (input.timeline.visualStyle?.length ?? 0) > 1600))
-    || input.references.length < 1 || input.references.length > (input.timeline ? 3 : 2) || input.references.some(ref =>
+      || (input.timeline.previousScene?.length ?? 0) > 1600 || (input.timeline.visualStyle?.length ?? 0) > 1600
+      || (input.timeline.openingAnchor?.length??0)>2000 || (input.timeline.visibleCast?.length??0)>2
+      || input.timeline.visibleCast?.some(name=>!name.trim()||name.length>80)))
+    || input.references.length < 1 || input.references.length > (input.timeline ? 4 : 2) || input.references.some(ref =>
     !ref.label.trim() || ref.label.length > 80 || !png(ref.png, 4 * 1024 * 1024)
       || createHash('sha256').update(ref.png).digest('hex') !== ref.sha)) return unavailable('Plan o referencia incompleta.')
   try {

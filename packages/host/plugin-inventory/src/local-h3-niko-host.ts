@@ -49,7 +49,7 @@ type Worker = { renderNikoPinned22Candidate(input: Parameters<NikoProductionDeps
   runtime: typeof runtime
   signal: AbortSignal
 }): ReturnType<NikoProductionDeps['render']>
-fingerprintNikoRuntime(path: string, signal: AbortSignal): Promise<string> }
+fingerprintNikoRuntime(path: string, signal: AbortSignal): Promise<string>; NIKO_GUIDED_GRAPH_POLICY_SHA:string }
 
 const cropScript = `import sys
 from PIL import Image
@@ -142,7 +142,44 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       try{return await local.withImageGpuTurn(fn,signal)}
       finally{released=true}
     },
-    render:async input=>worker.renderNikoPinned22Candidate({ ...input,mediaRoot:media.root,comfyDir,runtime,signal }),
+    prepareOpeningGuide:async input=>{
+      const sameLocation=/\b(?:same|mismo|misma)\b/iu.test(input.prompt)
+        &&!/\b(?:reverse|contraplano|opposite side|lado contrario)\b/iu.test(input.prompt)
+      const priorFrame=sameLocation?(await extractH3VisualFrames(media.python,root,input.prior.path,
+        input.prior.frames,[input.prior.lastKeptFrame],signal,true))[0]?.png:undefined
+      const candidate=async(source:Buffer,scale=1,center?:{ x:number;y:number })=>{
+        const W=source.readUInt32BE(16),H=source.readUInt32BE(20)
+        const units=Math.floor(Math.min(W/9,H/5)*scale)
+        if(units<32)return undefined
+        const w=9*units,h=5*units,left=Math.max(0,Math.min(W-w,Math.round((center?.x??W/2)-w/2))),
+          top=Math.max(0,Math.min(H-h,Math.round((center?.y??H/2)-h/2)))
+        const crop=await cropPng(source,{ left,top,width:w,height:h },signal)
+        const png=await resizePng(crop,864,480,signal)
+        const check=await verifyH3Anchor({ png,prompt:input.prompt,references:input.references,ordinal:input.ordinal,
+          ...(priorFrame?{ priorFrame }:{}) },options,signal)
+        return check.status==='match'?png:undefined
+      }
+      if(priorFrame&&input.cast.length===1&&input.references.length===1){
+        const name=input.cast[0]
+        if(name){
+          const subject=await findH3SpeakerCrop({ png:priorFrame,sha:hash(priorFrame),speaker:name,traits:input.prompt.slice(0,500),
+            ...(input.references[0]?{ canonical:input.references[0].png }:{}) },{ ...options,cropPng,resizePng,
+            composeContactSheet:(panels,s)=>composeH3FaceContactSheet(media.python,panels,s) },signal)
+          if(subject){
+            const W=priorFrame.readUInt32BE(16),H=priorFrame.readUInt32BE(20),r=subject.rect
+            const scale=Math.max(.55,Math.min(.82,r.width/W*1.16))
+            const found=await candidate(priorFrame,scale,{ x:r.left+r.width/2,y:r.top+Math.min(r.height*.37,H*scale/2) })
+            if(found)return found
+          }
+        }
+      }
+      // A preapproved composition may also yield an exact aspect crop. Never stretch pixels, add black bars or guess a face.
+      const H=input.group.readUInt32BE(20),W=input.group.readUInt32BE(16)
+      return await candidate(input.group,1,{ x:W/2,y:H/2 })
+        ?? (W/H<1.5?await candidate(input.group,1,{ x:W/2,y:H*.36 }):undefined)
+    },
+    render:async input=>worker.renderNikoPinned22Candidate({ ...input,mediaRoot:media.root,comfyDir,
+      runtime:input.openingGuide?{ ...runtime,graphPolicySha:worker.NIKO_GUIDED_GRAPH_POLICY_SHA }:runtime,signal }),
     resolveSpeaker:async(name,group,traits,canonical)=>{
       let diagnostic='No se obtuvo evidencia visual.'
       const crop=await findH3SpeakerCrop({ png:group,sha:hash(group),speaker:name,
@@ -163,12 +200,12 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         ...(input.speakerPng&&input.speaker?[{ label:input.speaker,png:input.speakerPng,sha:hash(input.speakerPng) }]:[])]
       if(input.prior){
         const frames=input.prior.frames
-        const priorFrame=(await extractH3VisualFrames(media.python,root,input.prior.path,frames,[frames-1],signal))[0]
+        const priorFrame=(await extractH3VisualFrames(media.python,root,input.prior.path,frames,[input.prior.lastKeptFrame],signal))[0]
         if(!priorFrame) return { picture:false,voice:voice===true||!!lateSpeech,tailSpeechFree:false,reason:'Falta fotograma previo.' }
         refs.push({ label:'Final real de toma anterior aprobada',png:priorFrame.png,sha:hash(priorFrame.png) })
       }
-      // Independent cuts use canonical returning identity, not the previous
-      // scene's end frame. The group and current speaker stay local.
+      // Independent cuts use canonical returning identity AND actual preceding editorial state;
+      // the preceding frame is evidence, not an animation input.
       for(const ref of input.identityRefs??[]){
         if(!refs.some(r=>r.sha===hash(ref.png)))refs.push({ label:'Identidad aprobada: '+ref.name,png:ref.png,sha:hash(ref.png) })
       }

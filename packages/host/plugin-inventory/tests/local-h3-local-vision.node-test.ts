@@ -26,6 +26,8 @@ test('asks the exact local Strata route with inline image bytes and does not cla
     const body = JSON.parse(String(options?.body))
     assert.equal(body.model, selectedModelId)
     assert.equal(body.stream, false)
+    assert.match(body.messages[0].content,/fuera de encuadre/u)
+    assert.match(body.messages[0].content,/vestuario.*corte/u)
     assert.equal(body.messages[1].content.filter((part: { type: string }) => part.type === 'image_url').length, 4)
     assert.ok(JSON.stringify(body).includes(pixel.toString('base64')))
     const findings = ['cast', 'props', 'style', 'continuity'].map(check => ({
@@ -88,6 +90,8 @@ test('timeline review samples middle events and refuses premature narrative mile
       assert.match(body.messages[0].content, /narrative/u)
       const parts = body.messages[1].content
       assert.ok(parts.some((p: { text?: string }) => p.text?.includes(future)))
+      assert.ok(parts.some((p: { text?: string }) => p.text?.includes('Aitana')&&p.text?.includes('reparto')))
+      assert.ok(parts.some((p: { text?: string }) => p.text?.includes('camera stays in the same axis')))
       assert.ok(parts.some((p: { text?: string }) => p.text?.includes('Fotograma real 89')))
       const findings = ['cast', 'props', 'style', 'continuity', 'narrative'].map(check => ({
         check, decision: check === 'narrative' ? 'mismatch' : 'match',
@@ -97,7 +101,7 @@ test('timeline review samples middle events and refuses premature narrative mile
       return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ findings }) } }] })
     }
     const result = await createH3LocalVisionVerifier({ ...common, fetcher })({
-      ...input, storyBoard: current, timeline: { ordinal: 1, futureScenes: [future], visualStyle: 'consistent 2D' },
+      ...input, storyBoard: current, timeline: { ordinal: 1, futureScenes: [future], visualStyle: 'consistent 2D',visibleCast:['Aitana'],openingAnchor:'camera stays in the same axis' },
     }, new AbortController().signal)
     assert.equal(result.status, 'visual-mismatch')
   }

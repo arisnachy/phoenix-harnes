@@ -164,3 +164,15 @@ test('unknown desktop evidence resets admission and never exposes process names 
   let t=0,calls=0
   await assert.rejects(waitForNikoGpuIdle({gpu:async()=>({used:900,util:45}),desktopGraphics:async()=>{calls++;return calls%2===1?{ok:true,kinds:['3D']}:{ok:false,kinds:['Compute_0']}},signal:new AbortController().signal,now:()=>t,pause:async ms=>{t+=ms}}),/GPU is busy.*900.*45.*Compute_0/)
 })
+
+test('guided independent cut locks the approved opening without replacing ordered reference slots',()=>{
+  const graph=buildNikoPinned22Graph({prompt:'Same scene, new crop.',seed:42,continuation:false,speakerRef:true,openingGuide:true})
+  assert.equal(graph['37'].class_type,'LoadImage')
+  assert.equal(graph['37'].inputs.image,'opening-guide.png')
+  assert.equal(graph['38'].class_type,'MiniMaxH3AddGuide')
+  assert.deepEqual(graph['38'].inputs,{positive:['5',0],vae:['3',0],latent:['5',1],image:['37',0],frame_idx:0})
+  assert.deepEqual(graph['32'].inputs.conditioning,['38',0])
+  assert.deepEqual(graph['5'].inputs['ref_images.ref_image_0'],['16',0])
+  assert.deepEqual(graph['5'].inputs['ref_images.ref_image_1'],['36',0])
+  assert.throws(()=>buildNikoPinned22Graph({prompt:'Continue.',seed:42,continuation:true,speakerRef:true,openingGuide:true}),/guide/i)
+})

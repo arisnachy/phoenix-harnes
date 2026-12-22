@@ -18,8 +18,9 @@ const id = x => typeof x === 'string' && /^[a-zA-Z0-9_-]{1,96}$/u.test(x)
 const png = b => Buffer.isBuffer(b) && b.length >= 24 && b.length <= 24 * 1024 * 1024 && b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))
 
 /** The exact lab-approved pinned22 graph. Only the delivery paths and ordered references are isolated per attempt. */
-export function buildNikoPinned22Graph({prompt, seed, continuation, speakerRef}) {
+export function buildNikoPinned22Graph({prompt, seed, continuation, speakerRef, openingGuide=false}) {
   if (typeof continuation !== 'boolean' || typeof speakerRef !== 'boolean') throw Error('Invalid Niko input')
+  if(typeof openingGuide!=='boolean'||(openingGuide&&continuation))throw Error('Invalid opening guide for latent continuation')
   const g = buildRef2vaGraph(prompt, seed, 6, false, false, 0, '480p', H3_SINGULARITY_PROFILE)
   const node = (class_type,inputs) => ({class_type, inputs})
   g['5'].inputs.length = 158
@@ -36,6 +37,11 @@ export function buildNikoPinned22Graph({prompt, seed, continuation, speakerRef})
     context_length:'22',audio_vae:['4',0],hold:'pinned',conditioning:['5',0],vae:['3',0],
     latent:['5',1],context_latent:['31',0],sound_release:12,geiru_drop:false,audio_context_length:18,
   })
+  if(openingGuide){
+    g['37']=node('LoadImage',{image:'opening-guide.png'})
+    g['38']=node('MiniMaxH3AddGuide',{positive:['5',0],vae:['3',0],latent:['5',1],image:['37',0],frame_idx:0})
+    g['32'].inputs.conditioning=['38',0]
+  }
   g['11'].inputs.positive=['32',0]
   g['11'].inputs.latent_image=['32',2]
   g['33']=node('MiniMaxH3MotionContextTrim',{
@@ -54,6 +60,10 @@ export const NIKO_PINNED22_GRAPH_POLICY_SHA = sha(JSON.stringify(buildNikoPinned
   prompt:'Qualification template',seed:42,continuation:true,speakerRef:true,
 })))
 
+export const NIKO_GUIDED_GRAPH_POLICY_SHA = sha(JSON.stringify(buildNikoPinned22Graph({
+  prompt:'Qualification template',seed:42,continuation:false,speakerRef:true,openingGuide:true,
+})))
+
 /** Validate live nodes and socket names; V3 dynamic references are declared as one bounded autogrow group. */
 export function assertNikoSockets(graph, info) {
   for (const {class_type,inputs} of Object.values(graph)) {
@@ -70,6 +80,8 @@ export function assertNikoSockets(graph, info) {
       throw Error('Missing socket '+class_type+'.'+key)
     }
   }
+  if(Object.values(graph).some(n=>n.class_type==='MiniMaxH3AddGuide')&&info.MiniMaxH3AddGuide?.output?.[0]!=='CONDITIONING')
+    throw Error('Wrong output layout MiniMaxH3AddGuide')
   for(const [name, types] of Object.entries({
     MiniMaxH3MotionContextLoadLatent:['LATENT','INT','INT'],
     MiniMaxH3MotionContext:['CONDITIONING','INT','LATENT','INT'],
@@ -293,17 +305,18 @@ export async function prepareNikoWorkerStart({work,identity,signal,gpu,desktopGr
  * The caller is responsible for exclusive GPU lease and ledger acceptance/recovery.
  */
 export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoot,attemptId,episodeId,shotId,planRevisionSha,
-  prompt,seed,group,speaker,predecessor,runtime,signal}) {
+  prompt,seed,group,speaker,openingGuide,predecessor,runtime,signal}) {
   if(![mediaRoot,comfyDir,attemptRoot].every(isAbsolute)||![attemptId,episodeId,shotId].every(id)
     ||!validSha(planRevisionSha)||!png(group)||(speaker!==undefined&&!png(speaker))
     ||runtime?.approved!==true||runtime?.mode!=='pinned22'||runtime?.nikoCommit!==NIKO_COMMIT
-    ||runtime?.graphPolicySha!==NIKO_PINNED22_GRAPH_POLICY_SHA||runtime?.modelSha!==MODEL_SHA
+    ||(openingGuide!==undefined&&(!png(openingGuide)||openingGuide.readUInt32BE(16)!==864||openingGuide.readUInt32BE(20)!==480||predecessor))
+    ||runtime?.graphPolicySha!==(openingGuide?NIKO_GUIDED_GRAPH_POLICY_SHA:NIKO_PINNED22_GRAPH_POLICY_SHA)||runtime?.modelSha!==MODEL_SHA
     ||!validSha(runtime.runtimeSha)) throw Error('Unqualified Niko runtime or input')
   signal.throwIfAborted()
   const actual=await fingerprintNikoRuntime(comfyDir,signal)
   if(actual!==runtime.runtimeSha) throw Error('Niko runtime fingerprint changed')
   const media=await verifyRef2va(mediaRoot,signal,{id:H3_SINGULARITY_PROFILE})
-  const graph=buildNikoPinned22Graph({prompt,seed,continuation:!!predecessor,speakerRef:!!speaker})
+  const graph=buildNikoPinned22Graph({prompt,seed,continuation:!!predecessor,speakerRef:!!speaker,openingGuide:!!openingGuide})
   const trim=predecessor?22:0
   if(predecessor && (predecessor.accepted!==true||predecessor.tailSpeechFree!==true||predecessor.mode!=='pinned22'
     ||predecessor.episodeId!==episodeId||predecessor.planRevisionSha!==planRevisionSha||predecessor.runtimeSha!==runtime.runtimeSha
@@ -317,6 +330,7 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
   for(const folder of [input,output,join(work,'user'),join(work,'temp')])await mkdir(folder)
   await writeFile(join(input,'cast-group.png'),group,{flag:'wx',signal})
   if(speaker)await writeFile(join(input,'speaker.png'),speaker,{flag:'wx',signal})
+  if(openingGuide)await writeFile(join(input,'opening-guide.png'),openingGuide,{flag:'wx',signal})
   if(predecessor){
     // Copy into the private worker input, then rehash before passing the exact file to Niko.
     await copyFile(predecessor.latent.path,join(input,'predecessor.safetensors'))
