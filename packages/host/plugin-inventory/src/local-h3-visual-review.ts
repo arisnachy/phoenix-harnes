@@ -76,7 +76,17 @@ const pngSignature = '89504e470d0a1a0a'
 function png(data: Buffer, limit: number) {
   return Buffer.isBuffer(data) && data.length >= 24 && data.length <= limit && data.toString('hex', 0, 8) === pngSignature
 }
+/** Timing can be adapted only after the visual evidence is conclusive; ambiguity is not a defect. */
+export function h3ConfirmedReviewMismatch(visual: 'consistent-samples' | 'visual-mismatch' | 'not-certified',
+  voice: boolean | 'review', lateSpeech: boolean): boolean {
+  return visual === 'visual-mismatch' || voice === false || (lateSpeech && visual === 'consistent-samples')
+}
 const wantedChecks = ['cast', 'props', 'style', 'continuity', 'mouth', 'narrative'] as const
+/** Five evenly spaced samples avoid relying on a closed mouth at a phoneme boundary. */
+export function h3SpeechSampleFrames(speech: NonNullable<VisualInput['speech']>): number[] {
+  return [...new Set([0, .25, .5, .75, 1].map(fraction =>
+    speech.startFrame + Math.floor((speech.endFrame - 1 - speech.startFrame) * fraction)))]
+}
 function framePlan(input: VisualInput) {
   const { rawFrames, trimHead, trimTail, speech } = input
   const end = rawFrames - trimTail - 1
@@ -87,7 +97,7 @@ function framePlan(input: VisualInput) {
     return undefined
   }
   return [...new Set([trimHead, input.timeline ? Math.floor((trimHead + end) / 2) : trimHead + 2, end, ...(speech
-    ? [speech.startFrame, Math.floor((speech.startFrame + speech.endFrame - 1) / 2), speech.endFrame - 1] : [])])].sort((a, b) => a - b)
+    ? h3SpeechSampleFrames(speech) : [])])].sort((a, b) => a - b)
 }
 function asFindings(raw: unknown, frames: readonly number[], speech: VisualInput['speech'], timeline?: H3ReviewTimeline): Evidence[] | undefined {
   if (!raw || typeof raw !== 'object' || Object.keys(raw).length !== 1 || !('findings' in raw)
@@ -244,7 +254,7 @@ export async function extractH3VisualFrames(python: string, workspace: string, p
   rawFrames: number, frames: readonly number[], signal: AbortSignal): Promise<VisualFrame[]> {
   signal.throwIfAborted()
   if (!isAbsolute(python) || !isAbsolute(path) || !Number.isSafeInteger(rawFrames) || rawFrames < 1 || rawFrames > 362
-    || frames.length < 1 || frames.length > 6 || new Set(frames).size !== frames.length
+    || frames.length < 1 || frames.length > 8 || new Set(frames).size !== frames.length
     || frames.some(frame => !Number.isSafeInteger(frame) || frame < 0 || frame >= rawFrames)) throw Error('Ventana de inspección inválida.')
   const root = await realpath(workspace)
   const subpath = relative(root, path)
@@ -263,7 +273,7 @@ export async function extractH3VisualFrames(python: string, workspace: string, p
     }
   }
   const result = await promisify(execFile)(python, ['-I', '-c', extractScript, cursor, JSON.stringify(frames), String(rawFrames)],
-    { signal, windowsHide: true, timeout: 20_000, maxBuffer: 2_500_000, encoding: 'utf8' })
+    { signal, windowsHide: true, timeout: 20_000, maxBuffer: 3_500_000, encoding: 'utf8' })
   const decoded = JSON.parse(result.stdout) as { frame: number; png: string }[]
   return decoded.map(sample => ({ frame: sample.frame, png: Buffer.from(sample.png, 'base64') }))
 }

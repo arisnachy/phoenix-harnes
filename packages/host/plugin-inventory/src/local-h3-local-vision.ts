@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { H3LocalVisionFailure, inspectH3CandidateVisual, type VisualFrame, type VisualInput } from './local-h3-visual-review.ts'
+import { H3LocalVisionFailure, h3SpeechSampleFrames, inspectH3CandidateVisual, type VisualFrame, type VisualInput } from './local-h3-visual-review.ts'
 
 interface LocalVisionRoute {
   readonly snapshot: () => { readonly phase: string; readonly selectedModelId: string }
@@ -241,7 +241,7 @@ export function createH3LocalVisionVerifier(options: Options) {
         if(first===undefined||last===undefined)throw new H3LocalVisionFailure('Escena: faltan fotogramas.')
         const sceneOrdinals=new Set([first,review.timeline?Math.floor((first+last)/2):first+2,last])
         const sceneFrames=review.frames.filter(frame=>sceneOrdinals.has(frame.frame))
-        const mouthOrdinals=new Set([speech.startFrame,Math.floor((speech.startFrame+speech.endFrame-1)/2),speech.endFrame-1])
+        const mouthOrdinals=new Set(h3SpeechSampleFrames(speech))
         const mouthFrames=review.frames.filter(frame=>mouthOrdinals.has(frame.frame))
         const group=review.references.find(ref=>ref.label==='group')
         const portrait=review.references.find(ref=>ref.label===speech.speaker)

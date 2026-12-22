@@ -145,8 +145,8 @@ test('spoken review splits scene and mouth, preserving mandatory frames, refs an
         ...findings,{ check:'narrative',decision:'match',frames:[22,157],reason:'Visible.' },
       ] }) } }] })
     }
-    assert.equal(count,5)
-    for(const frame of [48,69,90])assert.ok(parts.some((p:{ text?:string })=>p.text?.includes('Fotograma real '+frame+'; ASR: inside')))
+    assert.equal(count,7)
+    for(const frame of [48,58,69,79,90])assert.ok(parts.some((p:{ text?:string })=>p.text?.includes('Fotograma real '+frame+'; ASR: inside')))
     assert.ok(!parts.some((p:{ text?:string })=>p.text?.includes('Prior end')||p.text?.includes('Future action')))
     return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:[
       { check:'mouth',decision:'match',frames:[69],speaker:'Ana',mouthClaim:{ frame:69,interval:'inside',observation:'expected-speaking' },reason:'Visible.' },
@@ -155,7 +155,7 @@ test('spoken review splits scene and mouth, preserving mandatory frames, refs an
   const result=await createH3LocalVisionVerifier({ ...common,fetcher })({ ...input,
     references:[{ ...picture,label:'group' },{ ...picture,label:'Ana' },{ ...picture,label:'Prior end' }],
     timeline:{ ordinal:2,futureScenes:['Future action.'] },speech:{ speaker:'Ana',startFrame:48,endFrame:91 } },new AbortController().signal)
-  assert.deepEqual(phases,[6,5])
+  assert.deepEqual(phases,[6,7])
   assert.equal(result.status,'consistent-samples')
 })
 
@@ -228,7 +228,7 @@ test('focused phase accepts exact labels but never interprets arbitrary image or
       return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:result }) } }] })
     }
     return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:[
-      { check:'mouth',decision:'match',frames:['B'],reason:'Visible.',speaker:'Ana',mouthClaim:{ frame:'B',interval:'inside',observation:'expected-speaking' } },
+      { check:'mouth',decision:'match',frames:['C'],reason:'Visible.',speaker:'Ana',mouthClaim:{ frame:'C',interval:'inside',observation:'expected-speaking' } },
     ] }) } }] })
   }
   const result=await createH3LocalVisionVerifier({ ...common,fetcher })({ ...input,

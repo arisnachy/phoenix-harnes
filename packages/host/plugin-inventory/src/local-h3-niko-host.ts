@@ -9,7 +9,7 @@ import type { Plan } from './local-h3-production.js'
 import { produceNikoDirector, type NikoProductionDeps, type NikoPreviewSink } from './local-h3-niko-production.js'
 import { verifyLocalH3Dialogue, type NativeH3SpeechBounds } from './local-h3-dialogue.js'
 import { createH3LocalVisionVerifier, findH3SpeakerCrop, verifyH3Anchor } from './local-h3-local-vision.js'
-import { extractH3VisualFrames } from './local-h3-visual-review.js'
+import { extractH3VisualFrames, h3ConfirmedReviewMismatch } from './local-h3-visual-review.js'
 import type { LocalModelRuntimeManager } from './local-model/manager.js'
 import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
 import { resolvePhoenixHome } from './local-model/node-runtime.js'
@@ -175,7 +175,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         tailSpeechFree:!input.line||!!bounds&&bounds.end<=tailEnd,
         ...(visual.status==='consistent-samples'&&lateSpeech&&input.followingContinuation?{ lateOverlap:{ start:lateSpeech.start,end:lateSpeech.end } }:{}),
         ...(visual.status==='consistent-samples'&&lateTail?{ lateTail:{ start:lateTail.start,end:lateTail.end } }:{}),
-        confirmedMismatch:visual.status==='visual-mismatch'||voice===false||!!lateSpeech,
+        confirmedMismatch:h3ConfirmedReviewMismatch(visual.status,voice,!!lateSpeech),
         reason:[lateSpeech?(input.followingContinuation?'Voz correcta, pero cruza el margen de continuidad: ':'Voz correcta, pero supera el recorte previsto: ')
           +lateSpeech.end.toFixed(2)+'s > '+tailEnd.toFixed(2)+'s.':'',reason,
         voice===false?'Diálogo incorrecto corroborado.':voice==='review'&&!lateSpeech?'Audio no concluyente.':''].filter(Boolean).join(' ').slice(0,500) }

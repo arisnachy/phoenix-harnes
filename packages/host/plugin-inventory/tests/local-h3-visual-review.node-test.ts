@@ -22,7 +22,7 @@ test('waits for restored local vision, then inspects exact retained frames with 
     localVisionAvailable: async () => { steps.push('local vision'); return true },
     extract: async (numbers) => {
       steps.push('frames')
-      assert.deepEqual(numbers, [22, 24, 48, 68, 89, 157])
+      assert.deepEqual(numbers, [22, 24, 48, 58, 68, 78, 89, 157])
       return numbers.map(frame => ({ frame, png: tinyPng }))
     },
     reviewLocal: async (input) => {
@@ -87,4 +87,13 @@ test('host computes the half-open ASR interval, so frame 122 in [30,123) cannot 
     if(c.expected==='not-certified'&&'findings' in result)
       assert.equal(result.findings.find(x=>x.check==='mouth')?.decision,'unclear')
   }
+})
+
+test('recoverable timing plus inconclusive visual evidence is not a confirmed defective take',async()=>{
+  const { h3ConfirmedReviewMismatch } = await import('../src/local-h3-visual-review.ts')
+  assert.equal(h3ConfirmedReviewMismatch('not-certified', true, true),false)
+  assert.equal(h3ConfirmedReviewMismatch('consistent-samples', true, true),true)
+  assert.equal(h3ConfirmedReviewMismatch('visual-mismatch', true, false),true)
+  assert.equal(h3ConfirmedReviewMismatch('not-certified', false, false),true)
+  assert.equal(h3ConfirmedReviewMismatch('not-certified', 'review', false),false)
 })
