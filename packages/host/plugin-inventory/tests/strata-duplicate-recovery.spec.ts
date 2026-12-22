@@ -1,8 +1,8 @@
+import { mkdtemp, mkdir, writeFile, readdir, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 import { join } from 'node:path'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { parseStrataOwnerReceipt, readStrataOwnerReceipts, releaseOwnedStrataDuplicates } from '../src/local-model/strata-duplicate-recovery.ts'
+import { archiveInactiveStrataReceipts, parseStrataOwnerReceipt, readStrataOwnerReceipts, releaseOwnedStrataDuplicates } from '../src/local-model/strata-duplicate-recovery.ts'
 
 const root = join(process.cwd(), 'strata-install', 'install')
 const model = { id: 'strata:qwen', modelName: 'qwen', context: 131072, profileHash: 'same' }
@@ -81,6 +81,36 @@ it('includes past receipts beyond 32 and keeps the separate current owner', asyn
       await writeFile(join(dir, String(50000 + n) + '.json'), JSON.stringify(owner(n)))
     }
     await expect(readStrataOwnerReceipts(storage)).rejects.toThrow('exceeds the safe inventory limit')
+  } finally {
+    await rm(storage, { recursive: true, force: true })
+  }
+})
+
+it('archives over 128 dead receipts without touching unknown, current, live PID or occupied port', async () => {
+  const storage = await mkdtemp(join(tmpdir(), 'strata-owner-archive-'))
+  const control = join(storage, '.strata-mcp')
+  const dir = join(control, 'phoenix-owned-servers')
+  const archive = join(control, 'phoenix-archived-servers')
+  const owner = (n: number) => JSON.stringify([model.id, model.context, 51000 + n, 500 + n, 'win:1234567', 'same', true]) + '\n'
+  try {
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(control, 'phoenix-owner.json'), owner(0))
+    for (let n = 0; n < 133; n += 1) {
+      await writeFile(join(dir, String(51000 + n) + '.json'), n === 3 ? 'unverified' : owner(n))
+    }
+    await expect(archiveInactiveStrataReceipts(storage, async () => { throw Error('inventory unavailable') }))
+      .rejects.toThrow('inventory unavailable')
+    expect(await readdir(dir)).toHaveLength(133)
+    expect(await archiveInactiveStrataReceipts(storage, async () => ({
+      pids: new Set([501]), ports: new Set([51002]),
+    }))).toBe(129)
+    expect((await readdir(dir)).sort()).toEqual(['51000.json', '51001.json', '51002.json', '51003.json'])
+    const archived = await readdir(archive)
+    expect(archived).toHaveLength(129)
+    const first = archived.find(name => name.startsWith('51004.json.'))
+    expect(first).toBeDefined()
+    expect(await readFile(join(archive, first!), 'utf8')).toBe(owner(4))
+    expect(await readFile(join(control, 'phoenix-owner.json'), 'utf8')).toBe(owner(0))
   } finally {
     await rm(storage, { recursive: true, force: true })
   }
