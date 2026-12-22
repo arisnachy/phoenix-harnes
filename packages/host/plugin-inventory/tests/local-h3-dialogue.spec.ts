@@ -105,3 +105,22 @@ it('uses only the exact recognizer bounds and does not approve a disputed tail',
     expect(bounds).toHaveBeenCalledTimes(1)
   } finally { speech.receipt = undefined; speech.fallback = undefined }
 })
+
+
+it('uses an exact second timing only when the exact first transcript touches the retained cut', async () => {
+  const clip = Buffer.from('0000ftypisom')
+  const spoken = 'Le falta la lengua y las marcas están frescas.'
+  const onVerified = vi.fn()
+  const verify = () => verifyLocalH3Dialogue(clip, spoken, 'Spanish', AbortSignal.timeout(5000), 'Elena', onVerified, 5.92)
+  try {
+    speech.receipt = { text: spoken, start: 0, end: 6 }
+    speech.fallback = { text: spoken, start: 0, end: 5.7 }
+    expect(await verify()).toBe(true)
+    expect(onVerified).toHaveBeenCalledExactlyOnceWith({ start: 0, end: 5.7 })
+    speech.fallback = { text: spoken + ' Habla alguien más.', start: 0, end: 5.7 }
+    expect(await verify()).toBe('review')
+    speech.fallback = { text: spoken, start: 0, end: 6 }
+    expect(await verify()).toBe('review')
+    expect(onVerified).toHaveBeenCalledTimes(1)
+  } finally { speech.receipt = undefined; speech.fallback = undefined }
+})

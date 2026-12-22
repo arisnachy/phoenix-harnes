@@ -179,7 +179,7 @@ draw: () => Promise<Buffer>,
 render: (image: Buffer, prompt: string, seconds: number, previous?: Buffer,
   namedRefs?: readonly Buffer[], seed?: number, previousTail?: Buffer) => Promise<Buffer> | AsyncIterable<Buffer>,
 verifyDialogue?: (video: Buffer, line: string, language: string, signal: AbortSignal, speaker?: string,
-  onVerifiedSpeech?: (bounds: NativeH3SpeechBounds) => void) => Promise<boolean | 'review'>,
+  onVerifiedSpeech?: (bounds: NativeH3SpeechBounds) => void, retainedEnd?: number) => Promise<boolean | 'review'>,
 finishProfile?: string) {
   const temporal = media.profile === singularityH3Profile
   const lengths = shotLengths(plan.durationSeconds, plan.scenes.length)
@@ -375,10 +375,11 @@ finishProfile?: string) {
         signal.throwIfAborted()
         speechBounds = undefined
         if (!verifyDialogue || !language) return true
-        const decision = await verifyDialogue(take, line ?? '', language, signal, speakers[i], (bounds) => { speechBounds = bounds })
+        const decision = await verifyDialogue(take, line ?? '', language, signal, speakers[i],
+          (bounds) => { speechBounds = bounds }, temporal && line ? keptSeconds - .08 : undefined)
         // Verify the retained shot, not dialogue the encoder would later trim.
         const bound = speechBounds as NativeH3SpeechBounds | undefined
-        if (temporal && line && decision === true && bound && bound.end > keptSeconds - .08) return false
+        if (temporal && line && decision === true && bound && bound.end > keptSeconds - .08) return 'review'
         return decision
       }
       let output: Buffer | undefined

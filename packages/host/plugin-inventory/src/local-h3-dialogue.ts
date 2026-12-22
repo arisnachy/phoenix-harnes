@@ -44,10 +44,11 @@ const tokens = (value: string): string[] => value.normalize('NFKC').toLocaleLowe
  * @param signal - Generation cancellation and deadline.
  * @param _speaker - Legacy speaker hint; spelling alone no longer decides the review.
  * @param onVerifiedSpeech - Optional bounds from the transcriber, never reported on a rejected take.
+ * @param retainedEnd - Latest safe end time of verified speech in the retained shot.
  * @returns Exact dialogue match, mismatch, or a disputed transcript needing review.
  */
 export async function verifyLocalH3Dialogue(video: Buffer, expected: string, language: string, signal: AbortSignal,
-  _speaker?: string, onVerifiedSpeech?: (bounds: NativeH3SpeechBounds) => void): Promise<boolean | 'review'> {
+  _speaker?: string, onVerifiedSpeech?: (bounds: NativeH3SpeechBounds) => void, retainedEnd?: number): Promise<boolean | 'review'> {
   signal.throwIfAborted()
   if (video.length < 12 || video.length > 25 * 1024 * 1024 || video.toString('ascii', 4, 8) !== 'ftyp') {
     throw Error('No se pudo verificar la voz: el video local no es válido.')
@@ -64,7 +65,9 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
     && (expected.replace(/v/gu, 'b') === actual.replace(/v/gu, 'b')
       || (expected.length >= 3 && expected.endsWith('s') && expected.slice(0, -1) === actual)))
   const exact = (words: string[]) => words.length === wanted.length && wanted.every((word, i) => match(word, words[i]))
-  if (exact(heard)) {
+  const primaryExact = exact(heard)
+  const trimRisk = primaryExact && retainedEnd !== undefined && (!primary.bounds || primary.bounds.end > retainedEnd)
+  if (primaryExact && !trimRisk) {
     if (primary.bounds) onVerifiedSpeech?.(primary.bounds)
     return true
   }
@@ -80,6 +83,14 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   // Both passes use VAD in ambience mode. An uncorroborated alarm must
   // not cause replacement of actual effects or music.
   if (wanted.length === 0) return second === null || checked.length === 0 ? 'review' : false
+  if (trimRisk) {
+    if (exact(checked) && second?.bounds && retainedEnd !== undefined && second.bounds.end <= retainedEnd) {
+      onVerifiedSpeech?.(second.bounds)
+      return true
+    }
+    return 'review'
+  }
+
 
   if (exact(checked) && heard.length <= wanted.length + 1) {
     // Only the matching recognizer can locate the verified line. A disputed
