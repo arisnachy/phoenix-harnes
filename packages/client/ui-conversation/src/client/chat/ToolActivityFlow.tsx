@@ -1145,7 +1145,7 @@ export function videoTimingElapsedMs(row: NonNullable<MediaPreviewData['progress
   return end===undefined ? undefined : Math.max(0,end-row.startedAt)
 }
 
-function VideoTiming({ preview,live,t,terminalAt }:{
+export function VideoTiming({ preview,live,t,terminalAt }:{
   preview: MediaPreviewData
   live: boolean
   t: ChatViewSlotProps['t']
@@ -1169,14 +1169,24 @@ function VideoTiming({ preview,live,t,terminalAt }:{
   const estimate=running&&row.phase==='rendering'&&row.estimate&&phaseSeconds<row.estimate.activeSeconds
     ? formatRunDuration((row.estimate.renderSeconds-phaseSeconds)*1000,t):undefined
   const prefix=!running&&row.phase!=='done'?t('video.timing.lastPhase')+' ':''
-  return <div role="status">
-    <div>{prefix}{phase}</div>
-    {elapsed !== undefined && <div>{t(row.scope==='turn'?'video.timing.elapsed':'video.timing.elapsedProduction')}: {elapsed}</div>}
-    {estimate && <div>{t('video.timing.eta')}: {estimate}</div>}
+  const elapsedLabel=t(row.scope==='turn'?'video.timing.elapsed':'video.timing.elapsedProduction')
+  const etaLabel=t('video.timing.eta')
+  return <div className={css.videoTiming} data-phase={row.phase} data-live={running || undefined}>
+    <span className={css.videoTimingIcon} aria-hidden="true">
+      <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+        <circle cx="10" cy="10" r="6.75" />
+        <path d="M10 6.6v3.75l2.5 1.4" />
+      </svg>
+    </span>
+    <span role="status" className={css.videoTimingPhase}>{prefix}{phase}</span>
+    {elapsed !== undefined && <span role="timer" className={css.videoTimingElapsed} aria-label={elapsedLabel} title={elapsedLabel}>
+      {elapsed}
+    </span>}
+    {estimate && <span role="note" className={css.videoTimingEstimate} title={etaLabel} aria-label={etaLabel}>≈ {estimate}</span>}
   </div>
 }
 
-function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, observedUrl }: {
+function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, observedUrl, hideClock = false }: {
   /** The running turn's logged `turn/start` time; null falls back to mount
    *  time when that boundary is outside the window. */
   readonly startTime: number | null
@@ -1187,6 +1197,7 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, 
   /** Use the reference hero-like position only for the first unfinished reply. */
   readonly centered?: boolean
   readonly observedUrl?: string | undefined
+  readonly hideClock?: boolean
   /** The owning view's locale seat. */
   readonly t: ChatViewSlotProps['t']
 }) {
@@ -1229,7 +1240,7 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, 
   const summaryAge = candidateSummary?.receivedAt === undefined ? 0 : Date.now() - candidateSummary.receivedAt
   const publicSummary = summaryAge < 24_000 ? candidateSummary : undefined
   const quiet = candidateSummary !== undefined && publicSummary === undefined && progress.activity === 'thinking'
-  const showClock = quiet || elapsedMs >= 15_000
+  const showClock = !hideClock && (quiet || elapsedMs >= 15_000)
   const technicalTitle = progress.detail === undefined || progress.detail === ''
     ? label
     : `${label} · ${progress.detail}`
@@ -1527,7 +1538,8 @@ function BrowserWorkspace({
         <div className={css.activityFooter}>
           {turnStatus?.progress != null && (
             <TurnStatus startTime={turnStatus.startTime} progress={turnStatus.progress}
-              expiresAfterMs={turnStatus.expiresAfterMs} t={seatProps.t} observedUrl={live && active ? page?.url : undefined} />
+              expiresAfterMs={turnStatus.expiresAfterMs} t={seatProps.t} observedUrl={live && active ? page?.url : undefined}
+              hideClock={items.some(item=>item.kind==='media-timing'&&item.live)} />
           )}
         </div>
         {!following && <button type="button" className={css.followLatest}
@@ -1675,6 +1687,7 @@ export function ToolActivityFlow({
       : item)
   }, [ordinaryFlow, newestBrowserKey, nodes, activeBrowserTurn, visibleBrowserKey])
   const hasBrowserWorkspace = flow.some(item => item.kind === 'browser-workspace' && item.live)
+  const hasLiveVideoTiming = flow.some(item=>item.kind==='media-timing'&&item.live)
   // The screenshot-like centered preparation state is confined to a blank
   // conversation's first pending answer, never to a continuing transcript.
   const centeredPreparing = turnStatus?.progress?.phase === 'preparing'
@@ -1699,6 +1712,7 @@ export function ToolActivityFlow({
               progress={turnStatus.progress}
               expiresAfterMs={turnStatus.expiresAfterMs}
               centered={centeredPreparing}
+              hideClock={hasLiveVideoTiming}
               t={seatProps.t}
             />
           )}
@@ -1802,6 +1816,7 @@ export function ToolActivityFlow({
           progress={turnStatus.progress}
           expiresAfterMs={turnStatus.expiresAfterMs}
           centered={centeredPreparing}
+          hideClock={hasLiveVideoTiming}
           t={seatProps.t}
         />
       )}

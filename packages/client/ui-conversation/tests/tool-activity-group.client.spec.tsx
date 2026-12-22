@@ -12,7 +12,7 @@ import type { ChatNodeOwnerProps, ChatViewSlotProps, RenderMessageImages } from 
 import type { InputState } from '../src/client/input/contract.ts'
 import { createChatStore } from '../src/client/stores.ts'
 import { ChatView } from '../src/client/chat/ChatView.tsx'
-import { buildFlow, videoTimingElapsedMs } from '../src/client/chat/ToolActivityFlow.tsx'
+import { buildFlow, VideoTiming, videoTimingElapsedMs } from '../src/client/chat/ToolActivityFlow.tsx'
 import { chatSnapshotFixture } from './chat-snapshot-fixture.client.ts'
 
 vi.mock('../src/client/chat/MiniBrowser.tsx', async importOriginal => ({
@@ -815,4 +815,25 @@ it.each(['success','failure','cancelled'] as const)('stops the video clock on th
   expect(videoTimingElapsedMs(row,false,999_000,after?.terminalAt)).toBe(300_000)
   expect(videoTimingElapsedMs(row,false,999_000)).toBeUndefined()
   expect(videoTimingElapsedMs({ ...row,phase:'done' },false,999_000)).toBe(69_000)
+})
+
+it('keeps video phase and numbers in a compact accessible status, with ETA only while rendering', () => {
+  const now=Date.now()
+  const labelValues:Record<string,string>={ 'video.timing.rendering':'Renderizando toma {shot}',
+    'video.timing.review':'Revisando toma {shot}', 'video.timing.lastPhase':'Última fase:',
+    'video.timing.elapsed':'Tiempo transcurrido', 'video.timing.eta':'Tiempo aproximado de render restante' }
+  const t=((key:string,value?:{ minutes:number;seconds:string })=>labelValues[key]
+    ?? (value?.minutes ? value.minutes+'m '+value.seconds+'s' : value?.seconds+'s')) as ChatViewSlotProps['t']
+  const preview={ callId:'niko' as never,previewId:'p',kind:'progress' as const,ordinal:1,total:3,
+    progress:{ phase:'rendering' as const,startedAt:now-15_000,phaseAt:now-5000,scope:'turn' as const,
+      estimate:{ activeSeconds:30,renderSeconds:90,samples:2 } } }
+  const view=render(<VideoTiming preview={preview} live t={t} />)
+  expect(screen.getByRole('status').textContent).toBe('Renderizando toma 1/3')
+  expect(screen.getByRole('timer',{ name:'Tiempo transcurrido' }).textContent).toBe('15s')
+  expect(screen.getByRole('note',{ name:'Tiempo aproximado de render restante' }).textContent).toMatch(/≈ 1m /u)
+  view.rerender(<VideoTiming preview={{ ...preview,progress:{ ...preview.progress,phase:'review' } }}
+    live={false} terminalAt={now+60_000} t={t} />)
+  expect(screen.getByRole('status').textContent).toBe('Última fase: Revisando toma 1/3')
+  expect(screen.queryByRole('note')).toBeNull()
+  expect(screen.getByRole('timer').textContent).toBe('1m 15s')
 })

@@ -345,3 +345,59 @@
 /* Inline activity receipt: no duplicate heading, card, or separate detail line. */
 .receiptIcon{display:inline-grid;place-items:center;width:18px;height:18px;flex:none;border-radius:4px;background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.10));color:var(--dsw-alias-label-primary);font-size:11px;font-weight:650}
 .toggle:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:3px;border-radius:4px}
+
+/* Video timing belongs to the transcript, not to the avatar's status. */
+.videoTiming {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  gap: 6px 8px;
+  box-sizing: border-box;
+  padding: 5px 8px 5px 6px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}
+
+.videoTimingIcon {
+  display: inline-grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  flex: none;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.videoTimingPhase {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.videoTiming[data-live='true'] .videoTimingPhase {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 550;
+}
+
+.videoTimingElapsed,
+.videoTimingEstimate {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.videoTimingElapsed {
+  padding: 2px 6px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 550;
+}
+
+.videoTimingEstimate {
+  color: var(--dsw-alias-label-secondary);
+}
