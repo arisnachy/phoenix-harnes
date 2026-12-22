@@ -82,7 +82,7 @@ test('timeline review samples middle events and refuses premature narrative mile
   for (const [current, future, reason] of [
     ['A traveler waits on an empty platform.', 'A train arrives in the next shot.', 'Train visible prematurely.'],
     ['A chef prepares a sealed box.', 'The box opens to reveal a cake later.', 'Cake appears before the reveal.'],
-  ]) {
+  ] as const) {
     const fetcher: typeof fetch = async (_url, options) => {
       const body = JSON.parse(String(options?.body))
       assert.match(body.messages[0].content, /narrative/u)
