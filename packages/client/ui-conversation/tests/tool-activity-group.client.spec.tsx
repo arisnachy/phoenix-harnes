@@ -12,7 +12,7 @@ import type { ChatNodeOwnerProps, ChatViewSlotProps, RenderMessageImages } from 
 import type { InputState } from '../src/client/input/contract.ts'
 import { createChatStore } from '../src/client/stores.ts'
 import { ChatView } from '../src/client/chat/ChatView.tsx'
-import { buildFlow, GeneratedVideo, VideoTiming, videoTimingElapsedMs } from '../src/client/chat/ToolActivityFlow.tsx'
+import { buildFlow, GeneratedVideo, VideoPendingReviewCard, VideoTiming, videoTimingElapsedMs } from '../src/client/chat/ToolActivityFlow.tsx'
 import { chatSnapshotFixture } from './chat-snapshot-fixture.client.ts'
 
 vi.mock('../src/client/chat/MiniBrowser.tsx', async importOriginal => ({
@@ -896,4 +896,37 @@ it('shows a single localized video header and changes the badge without changing
   expect(screen.getByText('Verificada').dataset.status).toBe('accepted')
   expect(screen.getByLabelText('Reproductor MiniMax')).toBe(video)
   expect(load).toHaveBeenCalledOnce()
+})
+
+it('treats a retained inconclusive MiniMax shot as review pending, not as a successful or failed QA verdict', () => {
+  const pending='Error: Toma 1: se conservó el candidato. No se pudo confirmar comprobación visual, verificación del diálogo, '
+    +'margen de audio antes del corte. Audio no concluyente. Esto no implica que la toma esté mal. No iniciar otro plan; informar al usuario.'
+  const confirmed='Toma 1: defecto confirmado tras el único reintento. Se conservaron ambos candidatos. '
+    +'No iniciar otro plan; informar al usuario.'
+  const record=(key:string,text:string,name='local_video_generation',code='PHOENIX_H3_QA_TERMINAL')=>({
+    key,kind:'tool-call',data:{ root:{ ...settledTool(key),isError:true,
+      call:{ name,argsRaw:'{}' },content:[{ type:'text',text }],error:{ name:'HarnessError',code } } },
+  })
+  const rows=buildFlow([record('pending',pending),record('defect',confirmed),record('backend','GPU driver disconnected'),
+    record('other',pending,'web_search'),record('wrong-code',pending,'local_video_generation','BACKEND_CRASH')])
+    .flatMap(item=>item.kind==='activity'?item.items:[])
+  const receipt=rows.find(item=>item.kind==='node'&&item.key==='pending')
+  expect(receipt).toMatchObject({ receipt:{ failed:false,pendingReview:{ shot:1,checks:['picture','speech','margin'],evidence:pending } } })
+  for (const key of ['defect','backend','other','wrong-code']) {
+    expect(rows.find(item=>item.kind==='node'&&item.key===key)).toMatchObject({ receipt:{ failed:true } })
+  }
+  if(receipt?.kind!=='node'||!receipt.receipt?.pendingReview)throw Error('Expected retained candidate')
+  const values:Record<string,string>={ 'video.reviewPending.label':'Encontré un área de mejora',
+    'video.reviewPending.shot':'Se conservó la toma {shot}', 'video.reviewPending.findings':'Falta confirmar',
+    'video.reviewPending.picture':'revisión visual', 'video.reviewPending.speech':'diálogo',
+    'video.reviewPending.margin':'margen de audio antes del corte', 'video.recovery.details':'Detalles técnicos' }
+  const t=((key:string)=>values[key]??key) as ChatViewSlotProps['t']
+  const view=render(<VideoPendingReviewCard review={receipt.receipt.pendingReview} nodeKey="pending" t={t} />)
+  expect(screen.getByText('Encontré un área de mejora')).toBeTruthy()
+  expect(screen.getByText('Se conservó la toma 1')).toBeTruthy()
+  expect(screen.queryByText('Resuelto')).toBeNull()
+  const detail=view.container.querySelector('details')
+  expect(detail?.open).toBe(false)
+  expect(detail?.textContent).toContain(pending.slice('Error: '.length))
+  expect(detail?.textContent).not.toContain('Error:')
 })

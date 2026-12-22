@@ -558,3 +558,19 @@
   color: var(--dsw-alias-label-secondary);
   font: var(--dsw-font-xs-13);
 }
+
+.videoReviewPendingLabel {
+  padding: 2px 6px;
+  border-radius: 999px;
+  color: color-mix(in srgb, var(--dsw-specific-phoenix-accent) 72%, var(--dsw-alias-label-primary));
+  background: color-mix(in srgb, var(--dsw-specific-phoenix-accent) 12%, var(--dsw-alias-bg-layer-1));
+  font-weight: 600;
+}
+
+.videoReviewPendingEvidence {
+  max-width: 66ch;
+  padding-block: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-secondary);
+}

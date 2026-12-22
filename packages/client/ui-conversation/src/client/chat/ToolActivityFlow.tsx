@@ -28,7 +28,7 @@ import { LivingMascot, mascotPose } from './LivingMascot.tsx'
 import { FinixSummaryDisclosure } from './FinixSummaryDisclosure.tsx'
 import chatCss from './ChatView.module.css'
 import css from './ToolActivityFlow.module.css'
-import { videoRecovery, type VideoRecovery } from './video-recovery.ts'
+import { videoPendingReview, videoRecovery, type VideoPendingReview, type VideoRecovery } from './video-recovery.ts'
 
 type VideoShotPreview = { readonly shot: string; readonly status: 'candidate' | 'accepted' | 'rejected' }
 
@@ -108,6 +108,7 @@ type ActivityItem =
       readonly failed: boolean
       readonly toolName: string
       readonly recovery?: VideoRecovery
+      readonly pendingReview?: VideoPendingReview
       readonly proof?: Proof | undefined
     }
   }
@@ -256,12 +257,14 @@ function activityNode(node: OrderedChatNode, recovery?: VideoRecovery): Activity
   if (node.kind !== 'tool-call') return { kind: 'node', key: node.key, liveTool: false }
   const root = (node.data as ToolChatData).root
   if (isRunningTool(root)) return { kind: 'node', key: node.key, liveTool: true }
+  const pendingReview=videoPendingReview(root)
   return {
     kind: 'node', key: node.key, liveTool: false,
     ...(isSettledTool(root) ? { receipt: {
       activity: toolActivity(root.call?.name ?? '', root.call?.argsRaw),
       toolName: root.call?.name ?? '',
-      failed: root.isError && !recovery,
+      failed: root.isError && !recovery && !pendingReview,
+      ...(pendingReview?{ pendingReview }:{}),
       ...(recovery?{ recovery }:{}),
       proof: toolProof(root),
     } } : {}),
@@ -1105,7 +1108,8 @@ function precedingActivitySummary(items: readonly ActivityItem[], index: number,
     item.kind === 'node' && item.receipt !== undefined ? [item.receipt] : [])
   const latest = receipts.at(-1)
   if (latest === undefined) return undefined
-  const action = latest.recovery?recoveryLabel(latest.recovery,t):t(activityReceiptKey(latest.activity))
+  const action = latest.pendingReview?t('video.reviewPending.label'):
+    latest.recovery?recoveryLabel(latest.recovery,t):t(activityReceiptKey(latest.activity))
   const summary = receipts.length === 1
     ? t('activity.latestOne', { action })
     : t('activity.latest', { count: receipts.length, action })
@@ -1121,6 +1125,24 @@ function recoveryLabel(recovery:VideoRecovery,t:ChatViewSlotProps['t']):string {
   if(!recovery.resolved)return t(recovery.category==='action'?'video.recovery.pendingAction':
     recovery.category==='brief'?'video.recovery.pendingBrief':'video.recovery.pendingSpeaker')
   return t('video.recovery.'+recovery.category as 'video.recovery.action'|'video.recovery.brief'|'video.recovery.speaker')
+}
+
+export function VideoPendingReviewCard({ review,nodeKey,t }:{
+  review: VideoPendingReview
+  nodeKey: string
+  t: ChatViewSlotProps['t']
+}){
+  return <div className={css.videoRecovery} data-review-pending data-chat-anchor-key={nodeKey}>
+    <div className={css.videoRecoveryHeading}>
+      <span className={css.videoReviewPendingLabel}>{t('video.reviewPending.label')}</span>
+      <span>{t('video.reviewPending.shot').replace('{shot}',String(review.shot))}</span>
+    </div>
+    <div>{t('video.reviewPending.findings')}: {review.checks.map(check=>t('video.reviewPending.'+check as const)).join(', ')}.</div>
+    <details>
+      <summary>{t('video.recovery.details')}</summary>
+      <div className={css.videoReviewPendingEvidence}>{review.evidence.replace(/^Error:\s*/u,'')}</div>
+    </details>
+  </div>
 }
 
 function ToolActivityGroup({
@@ -1155,7 +1177,8 @@ function ToolActivityGroup({
   const resolvedCount = new Set(receipts.flatMap(item=>item.recovery?.resolved?[recoveryKey(item.recovery)]:[])).size
   const groupTitle = t(history.every(item => item.kind === 'reasoning') ? 'context.analysis' : 'context.tools')
   const connector = latest === undefined ? null : connectorReceipt(latest.toolName)
-  const latestLabel = latest?.recovery?recoveryLabel(latest.recovery,t):t(activityReceiptKey(latest?.activity))
+  const latestLabel = latest?.pendingReview?t('video.reviewPending.label'):
+    latest?.recovery?recoveryLabel(latest.recovery,t):t(activityReceiptKey(latest?.activity))
   const recoveryCountLabel=resolvedCount>0
     ?t(resolvedCount===1?'video.recovery.one':'video.recovery.count').replace('{count}',String(resolvedCount)):undefined
 
@@ -1202,7 +1225,9 @@ function ToolActivityGroup({
       {open && hasHistory && (
         <div className={css.body}>
           {history.map((item, index) => item.kind === 'node'
-            ? item.receipt?.recovery ? recovered.get(recoveryKey(item.receipt.recovery))?.[0]===item.key && (
+            ? item.receipt?.pendingReview ? (
+              <VideoPendingReviewCard key={item.key} review={item.receipt.pendingReview} nodeKey={item.key} t={t} />
+            ) : item.receipt?.recovery ? recovered.get(recoveryKey(item.receipt.recovery))?.[0]===item.key && (
               <div key={item.key} className={css.videoRecovery} data-chat-anchor-key={item.key}>
                 <div className={css.videoRecoveryHeading}>
                   <span className={css.videoRecoveryLabel}>{t('video.recovery.label')}</span>

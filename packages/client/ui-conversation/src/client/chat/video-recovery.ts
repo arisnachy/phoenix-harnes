@@ -54,3 +54,33 @@ export function videoRecovery(
   }
   return undefined
 }
+
+export type VideoPendingReview = {
+  readonly shot: number
+  readonly checks: readonly ('picture' | 'speech' | 'margin')[]
+  readonly evidence: string
+}
+
+const pendingChecks = new Map([
+  ['comprobación visual','picture'],
+  ['verificación del diálogo','speech'],
+  ['margen de audio antes del corte','margin'],
+] as const)
+
+/** A retained but uncertified native candidate is neither a passed check nor a confirmed defect. */
+export function videoPendingReview(result: ToolResultNode): VideoPendingReview | undefined {
+  if (!result.isError || result.call?.name!=='local_video_generation'
+    || (result.error && result.error.code!=='PHOENIX_H3_QA_TERMINAL')) return undefined
+  const evidence=result.content.flatMap(block=>block.type==='text'?[block.text]:[]).join('\n').trim()
+  if (!evidence || evidence.length>1000) return undefined
+  const closing='Esto no implica que la toma esté mal. No iniciar otro plan; informar al usuario.'
+  if (!evidence.endsWith(closing)) return undefined
+  const match=/^(?:Error:\s*)?Toma (\d{1,3}): se conservó el candidato\. No se pudo confirmar ([^.]+)\./u.exec(evidence)
+  if(!match?.[2])return undefined
+  const shot=Number(match[1])
+  if(!Number.isSafeInteger(shot)||shot<1||shot>240)return undefined
+  const checks=match[2].split(', ').map(label=>pendingChecks.get(label as Parameters<typeof pendingChecks.get>[0]))
+  const verified=checks.filter((check):check is NonNullable<typeof check>=>check!==undefined)
+  if(!verified.length||verified.length!==checks.length||new Set(verified).size!==verified.length)return undefined
+  return { shot,checks:verified,evidence }
+}
