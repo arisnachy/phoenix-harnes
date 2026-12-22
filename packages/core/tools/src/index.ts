@@ -129,7 +129,8 @@ function localVideoIntent(text: string | undefined): boolean {
     String.raw`^[¿?\s]*(?:(?:\[finix team\]|por favor|fenix|finix|phoenix)\s*[,\s]*)*`
       + String.raw`(?:(?:podrias?|puedes?|me gustaria|quiero|necesito)\s+)?`
       + String.raw`(?:haz(?:me|nos)?|hacer(?:me|nos)?|crea(?:me|nos|r)?|genera(?:me|nos|r)?|produce(?:me|nos|r)?`
-      + String.raw`|producir|renderiza(?:me|nos|r)?|dame|quiero|necesito)\s+(?:(?:un|una|el|la|este|esta|ese|esa)\s+)?`
+      + String.raw`|producir|renderiza(?:me|nos|r)?|dame|quiero|necesito|continua|reanuda|retoma|sigue\s+con|repite|reintenta)`
+      + String.raw`\s+(?:(?:un|una|el|la|este|esta|ese|esa)\s+)?`
       + String.raw`(videos?|clips?|cortos?|cortometrajes?|largometrajes?|peliculas?|anime|escenas?|opening|ending)\b`, 'u',
   )
   const deliverable = directMedia.exec(query)
