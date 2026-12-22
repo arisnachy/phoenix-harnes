@@ -190,9 +190,10 @@ export async function recoverH3OpeningGuide(input:{ group:Buffer;prompt:string;o
   draw:(input:DrawSceneInput)=>Promise<Buffer>,lease:<T>(fn:()=>Promise<T>)=>Promise<T>,
   validate:(image:Buffer)=>Promise<Buffer|undefined>):Promise<Buffer|undefined>{
   const instruction='Edit the supplied approved scene, preserving its character identity, wardrobe, objects, setting and original visual style. '
-    +'Compose a wide 16:9 cinematic opening frame; include the required face, hands and relevant props in frame with margin. '
+    +'Compose the cinematic opening in the central 16:9 safe area of this 3:2 image. '
+    +'Leave generous vertical headroom and footroom; fit the required face, hands and props inside the central area. '
     +'Follow the latest requested editorial correction over any earlier camera direction. '
   const edited=await lease(()=>draw({ prompt:instruction+input.prompt,references:[{ name:'Approved scene',png:input.group }],
-    ordinal:input.ordinal,seed:43,width:1536,height:864 }))
+    ordinal:input.ordinal,seed:43,width:1536,height:1024 }))
   return await validate(edited)
 }

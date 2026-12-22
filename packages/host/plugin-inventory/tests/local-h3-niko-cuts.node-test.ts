@@ -320,6 +320,8 @@ test('an uncertified crop recovers by editing the exact approved source once, an
   assert.equal(await recover(request,draw,lease,async b=>b===edited?verified:undefined),verified)
   assert.deepEqual((calls[0] as { references:unknown }).references,[{ name:'Approved scene',png:original }])
   assert.equal(calls.length,1)
+  assert.equal((calls[0] as { width:number }).width,1536)
+  assert.equal((calls[0] as { height:number }).height,1024)
   assert.equal(await recover(request,draw,lease,async()=>undefined),undefined)
   assert.equal(calls.length,2)
 })
