@@ -196,7 +196,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         ?? (W/H<1.5?await candidate(input.group,'scene-crop',1,{ x:W/2,y:H*.36 }):undefined)
       if(cropped||!drawScene)return cropped
       return await recoverH3OpeningGuide({ ...input,...(samePlace&&priorFrame?{ previousFrame:priorFrame }:{}),
-        ...(subjectContext?{ subjectContext }:{}) },
+        ...(subjectContext?{ subjectContext }:{}),singleSubject:input.cast.length===1 },
       drawScene,deps.lease,edited=>candidate(edited,'reference-edit'),()=>editFinding)
     },
     render:async input=>worker.renderNikoPinned22Candidate({ ...input,mediaRoot:media.root,comfyDir,

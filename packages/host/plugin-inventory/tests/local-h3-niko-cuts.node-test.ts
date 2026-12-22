@@ -348,6 +348,8 @@ test('an uncertified crop recovers by editing the exact approved source once, an
   const subjectContext=Buffer.from('subject and actual table')
   assert.equal(await recover({ ...request,previousFrame,subjectContext },draw,lease,async()=>verified),verified)
   assert.deepEqual((calls[3] as { references:unknown }).references,[{ name:'Previous retained subject context',png:subjectContext }])
+  assert.equal(await recover({ ...request,previousFrame,singleSubject:true },draw,lease,async()=>verified),verified)
+  assert.deepEqual((calls[4] as { references:unknown }).references,[{ name:'Approved scene',png:original }])
 })
 
 

@@ -601,9 +601,9 @@ export async function verifyH3Anchor(input: {
       ? ' spatialContinuity: identifica a cada persona, hacia quién mira, su posición relativa y orientación corporal. Reconstruye su relación física con los objetos visibles y el eje de cámara. Marca mismatch si mira al lado equivocado de su interlocutor, cambia de lado sin movimiento o pierde un objeto que debería seguir visible. Un contraplano intencional puede cambiar la proyección, no las posiciones físicas. Una transición explícita de lugar no exige la misma disposición. '
       : ''
     const editorial=input.editorialDirection
-      ? ' La tupla editEvidence es obligatoria. Inspecciona cada objetivo concreto de la corrección visual solicitada. '
+      ? ' La tupla editEvidence es obligatoria. Inspecciona los objetivos concretos del estado inicial solicitado; una acción posterior solo exige un estado inicial compatible. '
         +'Si el estado a reparar requiere un objeto, manos, vestuario o postura, debe verse lo suficiente para comprobarlo; '
-        +'si está fuera de cuadro u oculto, marca editEvidence unclear, no match. No es suficiente inferirlo de otras imágenes. '
+        +'si está fuera de cuadro u oculto y es requerido al inicio, marca editEvidence unclear, no match. No es suficiente inferirlo de otras imágenes. '
         +'Acepta cambios de ángulo o escenario explícitamente previstos, manteniendo la identidad y estado de objetos que continúan.'
       : ''
     const content=[text('Toma '+input.ordinal+'; estado inicial esperado (datos): '+input.prompt),
