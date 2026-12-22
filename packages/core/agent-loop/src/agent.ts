@@ -1096,12 +1096,6 @@ export class ReactLoopAgent implements Agent {
       } finally {
         this.toolBoundaryActive = false
       }
-      if (!concluded && localLatency && language === 'es' && !this.inbox.nextStep.some(item => item.source.kind === 'user')) {
-        this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [createUserMessage({
-          content: [{ type: 'text', text: 'Continúa en español, también en los avances. Conserva literales, código e identificadores.' }],
-          source: { kind: 'plugin', plugin: 'agent-loop' },
-        })])
-      }
       // Tool-only model steps should not cost another model turn just to narrate
       // the next call. Keep a periodic progress reminder for long silent work.
       const now = Date.now()
@@ -1242,6 +1236,14 @@ export class ReactLoopAgent implements Agent {
           + 'Only use the offered action if still requested, authorized and not already performed. '
           + 'Otherwise explain the blocker in the user language and end this turn.'
       }
+    }
+    // Older sessions recorded a language reminder as a user-like event after every tool.
+    // Keep the transcript intact and omit only that exact internal message on replay.
+    if (config.provider === 'phoenix-local') {
+      boundaryMessages = boundaryMessages.filter(message =>
+        !(message.role === 'user' && message.source.kind === 'plugin' && message.source.plugin === 'agent-loop'
+          && message.content.length === 1 && message.content[0]?.type === 'text'
+          && message.content[0].text === 'Continúa en español, también en los avances. Conserva literales, código e identificadores.'))
     }
     const header = canonicalHeader({
       config,

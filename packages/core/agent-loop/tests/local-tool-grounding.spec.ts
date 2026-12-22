@@ -172,7 +172,10 @@ it.each([
   await waitForIdle(ctx, agent)
   expect(calls).toBe(1)
   expect(adapter.requests).toHaveLength(4)
-  expect(JSON.stringify(adapter.requests[2]?.messages)).toContain('Continúa en español')
+  for (const request of adapter.requests) {
+    expect(JSON.stringify(request.messages)).not.toContain('Continúa en español')
+  }
+  expect(adapter.requests[2]?.system).toContain('Aplica esta preferencia en silencio')
   const visible = JSON.stringify(agent.session.events.filter(e => e.type === 'assistant/chunk' || e.type === 'assistant/message'))
   expect(visible).not.toContain(english)
   expect(visible).toContain('He revisado el formulario')
