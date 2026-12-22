@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { mkdir, readFile, writeFile, copyFile, rename, rm } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, copyFile, rename, rm, lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { selectH3Director, type DirectorInput } from './local-h3-director.js'
 import { createH3ReceiptStore, type H3Candidate } from './local-h3-receipts.js'
@@ -85,7 +85,13 @@ export interface NikoProductionDeps {
   drawGroup: () => Promise<Buffer>
   lease: <T>(fn: () => Promise<T>) => Promise<T>
   render: (input: RenderInput) => Promise<Candidate>
-  verify: (input: VerifyInput) => Promise<{ picture: boolean; voice: boolean; tailSpeechFree: boolean }>
+  verify: (input: VerifyInput) => Promise<{
+    picture:boolean
+    voice:boolean
+    tailSpeechFree:boolean
+    confirmedMismatch?:boolean
+    reason?:string
+  }>
   resolveSpeaker?: (name: string, group: Buffer) => Promise<Buffer>
   assemble: (paths: string[], output: string, targetFrames: number) => Promise<void>
 }
@@ -95,6 +101,13 @@ export function verifiedNikoPrequeueFailure(value:unknown, expected:Record<strin
   const row=value as Record<string,unknown>
   return row.status==='prequeue-failed' && row.workerClosed===true && row.postStarted===false
     && Object.entries(expected).every(([key,part])=>row[key]===part)
+}
+async function replaceNikoPointer(pointer:string, attemptId:string, retryOf?:string):Promise<void> {
+  const staged=pointer+'.'+attemptId+'.tmp'
+  try{
+    await writeFile(staged,JSON.stringify({ attemptId,retryOf }),{ flag:'wx' })
+    await rename(staged,pointer)
+  }finally{await rm(staged,{ force:true }).catch(()=>{})}
 }
 const active = new Set<string>()
 async function optional(path: string) { return readFile(path).catch((e) => {if (!missing(e)) throw e; return undefined}) }
@@ -195,74 +208,107 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
       if(admission.kind!=='render') throw Error(admission.detail)
       const pointer=join(folder,shotId+'.json'), renderRoot=join(folder,'renders')
       await mkdir(renderRoot,{ recursive:true })
-      const pending=await optional(pointer)
-      let attemptId:string
-      let recovered:Buffer|undefined
-      if(pending){
-        attemptId=JSON.parse(pending.toString()).attemptId as string
-        if(!/^[a-f0-9-]{36}$/u.test(attemptId)) throw Error('Intento previo inválido.')
-        const prior=join(renderRoot,attemptId)
-        recovered=await optional(join(prior,'candidate.json'))
-        if(!recovered){
-          const failure=await optional(join(prior,'prequeue-failure.json'))
-          const queued=await optional(join(prior,'queued.json'))
-          const mark:unknown=failure ? JSON.parse(failure.toString()) : undefined
-          const expected={ attemptId,episodeId,shotId,planRevisionSha:revision,modelSha:deps.pin.checkpointSha,
-            runtimeSha:deps.pin.workerSha,previousAcceptedLatentSha:predecessor?.latent.sha??null }
-          if(queued || !verifiedNikoPrequeueFailure(mark,expected)) {
-            throw Error('Intento previo incompleto; se conserva para recuperación.')
+      for(;;){
+        signal.throwIfAborted()
+        const pending=await optional(pointer)
+        let attemptId:string
+        let recovered:Buffer|undefined
+        let retryOf:string|undefined
+        if(pending){
+          const selected=JSON.parse(pending.toString()) as { attemptId:string;retryOf?:string }
+          attemptId=selected.attemptId
+          retryOf=selected.retryOf
+          if(retryOf!==undefined && (!/^[a-f0-9-]{36}$/u.test(retryOf) || retryOf===attemptId))throw Error('Reintento previo inválido.')
+          if(!/^[a-f0-9-]{36}$/u.test(attemptId)) throw Error('Intento previo inválido.')
+          if(retryOf){
+            const proof=await optional(join(folder,'h3-receipts-v1','attempts',retryOf,'confirmed-mismatch.json'))
+            const mark=proof ? JSON.parse(proof.toString()) as Record<string,unknown> : undefined
+            if(mark?.status!=='confirmed-mismatch' || mark.attemptId!==retryOf || mark.planRevisionSha!==revision
+              || mark.shotId!==shotId)throw Error('No se verificó el origen del reintento.')
           }
-          attemptId=randomUUID()
-          const staged=pointer+'.'+attemptId+'.tmp'
-          try{
-            await writeFile(staged,JSON.stringify({ attemptId }),{ flag:'wx' })
-            await rename(staged,pointer)
-          }finally{await rm(staged,{ force:true }).catch(()=>{})}
+          const prior=join(renderRoot,attemptId)
+          recovered=await optional(join(prior,'candidate.json'))
+          // A fresh retry pointer may survive a crash before its attempt folder is created.
+          const unstartedRetry=retryOf && !await lstat(prior).catch((e)=>{if(!missing(e))throw e;return undefined})
+          if(!recovered && !unstartedRetry){
+            const failure=await optional(join(prior,'prequeue-failure.json'))
+            const queued=await optional(join(prior,'queued.json'))
+            const mark:unknown=failure ? JSON.parse(failure.toString()) : undefined
+            const expected={ attemptId,episodeId,shotId,planRevisionSha:revision,modelSha:deps.pin.checkpointSha,
+              runtimeSha:deps.pin.workerSha,previousAcceptedLatentSha:predecessor?.latent.sha??null }
+            if(queued || !verifiedNikoPrequeueFailure(mark,expected)) {
+              throw Error('Intento previo incompleto; se conserva para recuperación.')
+            }
+            attemptId=randomUUID()
+            await replaceNikoPointer(pointer,attemptId,retryOf)
+          }
+        }else{attemptId=randomUUID();await writeFile(pointer,JSON.stringify({ attemptId }),{ flag:'wx' })}
+        let candidate: Candidate
+        if(recovered){candidate=JSON.parse(recovered.toString()) as Candidate}
+        else {
+          const prompt=buildNikoShotPrompt(plan,ordinal,scene,line,speaker,voice?.voice)
+          candidate=await deps.lease(()=>deps.render({ attemptId,
+            attemptRoot:renderRoot,episodeId,shotId,planRevisionSha:revision,prompt,seed:retryOf?43:42,
+            group,speaker:speakerPng,predecessor }))
         }
-      }else{attemptId=randomUUID();await writeFile(pointer,JSON.stringify({ attemptId }),{ flag:'wx' })}
-      let candidate: Candidate
-      if(recovered){candidate=JSON.parse(recovered.toString()) as Candidate}
-      else {
-        const prompt=buildNikoShotPrompt(plan,ordinal,scene,line,speaker,voice?.voice)
-        candidate=await deps.lease(()=>deps.render({ attemptId,
-          attemptRoot:renderRoot,episodeId,shotId,planRevisionSha:revision,prompt,seed:42,group,speaker:speakerPng,predecessor }))
-      }
-      if(candidate.attemptId!==attemptId
-        ||candidate.episodeId!==episodeId
-        ||candidate.shotId!==shotId
-        ||candidate.planRevisionSha!==revision
-        ||candidate.runtimeSha!==deps.pin.workerSha
-        ||candidate.status!=='candidate'
-        ||candidate.modelSha!==deps.pin.checkpointSha
-        ||candidate.previousAcceptedLatentSha!==(predecessor?.latent.sha??null)
-        ||candidate.fps!==24
-        ||candidate.rawFrames!==158
-        ||candidate.trimHeadFrames!==admission.clocks.trimHead
-        ||candidate.trimTailFrames!==0
-        ||candidate.deliveredFrames!==admission.clocks.deliveredFrames
-        ||candidate.audioSampleRate!==32000
-        ||Math.abs(candidate.audioSamples-candidate.deliveredFrames*32000/24)>1) throw Error('Recibo o reloj del worker incorrecto.')
-      const dir=join(folder,'h3-receipts-v1','attempts',attemptId)
-      await mkdir(dir,{ recursive:true })
-      for(const [source,name] of [[candidate.video.path,'video.mp4'],[candidate.latent.path,'av.safetensors']] as const){
-        await copyFile(source,join(dir,name),constants.COPYFILE_EXCL).catch((e)=>{if(e.code!=='EEXIST')throw e})}
-      const receipt: H3Candidate={ attemptId,planSha:revision,ordinal,shotId,video:{ sha:candidate.video.sha,bytes:candidate.video.bytes },
-        latent:{ sha:candidate.latent.sha,bytes:candidate.latent.bytes },
-        ...(previous?{ parent:{ ordinal:ordinal-1,acceptanceSha:previous.acceptanceSha } }:{}) }
-      const recorded=await store.recordCandidate(receipt)
-      const check=await deps.verify({ candidate:{ ...candidate,video:{ ...candidate.video,path:join(dir,'video.mp4') } },
-        scene,line,speaker,group,speakerPng,language:plan.nativeAudio.language,
-        timeline:{ ordinal,previousScene:plan.scenes[ordinal-2],futureScenes:plan.scenes.slice(ordinal,ordinal+3),
-          visualStyle:plan.visualStyle },
-        prior:previo&&prevDir?{ ...previo.video,path:join(prevDir,'video.mp4') }:undefined })
-      if(!check.picture
-        ||!check.voice
-        ||!check.tailSpeechFree) throw Error('Candidato conservado; verificación audiovisual o margen de voz no concluyente.')
-      previous=await store.accept(recorded,async()=>({ decision:'verified',picture:true,voice:true,clocks:true }))
-      const acceptedPath=join(dir,'video.mp4')
-      paths.push(acceptedPath)
-      if (deps.preview && previous.candidate.video.bytes <= 24_000_000) {
-        await preview('accepted',ordinal,await readFile(acceptedPath),previous.candidate.video.sha)
+        if(candidate.attemptId!==attemptId
+          ||candidate.episodeId!==episodeId
+          ||candidate.shotId!==shotId
+          ||candidate.planRevisionSha!==revision
+          ||candidate.runtimeSha!==deps.pin.workerSha
+          ||candidate.status!=='candidate'
+          ||candidate.modelSha!==deps.pin.checkpointSha
+          ||candidate.previousAcceptedLatentSha!==(predecessor?.latent.sha??null)
+          ||candidate.fps!==24
+          ||candidate.rawFrames!==158
+          ||candidate.trimHeadFrames!==admission.clocks.trimHead
+          ||candidate.trimTailFrames!==0
+          ||candidate.deliveredFrames!==admission.clocks.deliveredFrames
+          ||candidate.audioSampleRate!==32000
+          ||Math.abs(candidate.audioSamples-candidate.deliveredFrames*32000/24)>1) throw Error('Recibo o reloj del worker incorrecto.')
+        const dir=join(folder,'h3-receipts-v1','attempts',attemptId)
+        await mkdir(dir,{ recursive:true })
+        for(const [source,name] of [[candidate.video.path,'video.mp4'],[candidate.latent.path,'av.safetensors']] as const){
+          await copyFile(source,join(dir,name),constants.COPYFILE_EXCL).catch((e)=>{if(e.code!=='EEXIST')throw e})}
+        const receipt: H3Candidate={ attemptId,planSha:revision,ordinal,shotId,
+          video:{ sha:candidate.video.sha,bytes:candidate.video.bytes },
+          latent:{ sha:candidate.latent.sha,bytes:candidate.latent.bytes },
+          ...(previous?{ parent:{ ordinal:ordinal-1,acceptanceSha:previous.acceptanceSha } }:{}) }
+        const recorded=await store.recordCandidate(receipt)
+        const verdictPath=join(dir,'confirmed-mismatch.json')
+        const priorVerdict=await optional(verdictPath)
+        const verdictId={ attemptId,shotId,planRevisionSha:revision,
+          videoSha:candidate.video.sha,latentSha:candidate.latent.sha }
+        const stored=priorVerdict ? JSON.parse(priorVerdict.toString()) as Record<string,unknown> : undefined
+        if(stored && (stored.status!=='confirmed-mismatch'
+          || !Object.entries(verdictId).every(([key,value])=>stored[key]===value)))throw Error('Veredicto previo inválido.')
+        const check=stored ? { picture:false,voice:false,tailSpeechFree:false,confirmedMismatch:true,reason:undefined }
+          : await deps.verify({ candidate:{ ...candidate,video:{ ...candidate.video,path:join(dir,'video.mp4') } },
+            scene,line,speaker,group,speakerPng,language:plan.nativeAudio.language,
+            timeline:{ ordinal,previousScene:plan.scenes[ordinal-2],futureScenes:plan.scenes.slice(ordinal,ordinal+3),
+              visualStyle:plan.visualStyle },
+            prior:previo&&prevDir?{ ...previo.video,path:join(prevDir,'video.mp4') }:undefined })
+        if(!check.picture || !check.voice || !check.tailSpeechFree){
+          if(check.confirmedMismatch!==true)throw Error('Candidato conservado; verificación audiovisual o margen de voz no concluyente.')
+          if(!stored){
+            const temp=verdictPath+'.'+randomUUID()+'.tmp'
+            try{
+              const reason=check.reason?.replace(/[\u0000-\u001f]/gu,' ').slice(0,240)
+              await writeFile(temp,JSON.stringify({ ...verdictId,status:'confirmed-mismatch',reason }),{ flag:'wx' })
+              await rename(temp,verdictPath)
+            }finally{await rm(temp,{ force:true }).catch(()=>{})}
+          }
+          if(retryOf)throw Error('Defecto confirmado después del único reintento; se conservaron ambos candidatos.')
+          await replaceNikoPointer(pointer,randomUUID(),attemptId)
+          continue
+        }
+        previous=await store.accept(recorded,async()=>({ decision:'verified',picture:true,voice:true,clocks:true }))
+        const acceptedPath=join(dir,'video.mp4')
+        paths.push(acceptedPath)
+        if (deps.preview && previous.candidate.video.bytes <= 24_000_000) {
+          await preview('accepted',ordinal,await readFile(acceptedPath),previous.candidate.video.sha)
+        }
+        break
       }
       if(ordinal<total) return { completed:ordinal,total }
     }

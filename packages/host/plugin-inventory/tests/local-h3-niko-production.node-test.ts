@@ -154,3 +154,70 @@ for(const sample of [
       /bloque de audio por toma/u)
   })
 }
+
+for(const mode of ['confirmed','uncertain','exhausted','restart'] as const){
+  test('bounded Niko quality retry: '+mode, async()=>{
+    const root=await mkdtemp(join(tmpdir(),'niko-quality-'))
+    const pin={ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:sha('model'),graphSha:sha('graph'),workerSha:sha('worker') }
+    const plan={ workspace:root,imagePrompt:'An animated character in a dark room',videoPrompt:'End event with lightning',
+      scenes:['Character looks to the doorway.','Lightning outside.'],dialogue:['',''],durationSeconds:12,
+      nativeAudio:{ language:'Spanish',voice:'none',soundscape:'eventual thunder',music:'N/A' } }
+    const draws:number[]=[]
+    const rendered:Array<{ seed:number;prompt:string;shotId:string;attemptId:string }>=[]
+    const ctl=new AbortController()
+    const deps:NikoProductionDeps={
+      pin,drawGroup:async()=>{draws.push(1);return Buffer.from('shared group')},
+      lease:async fn=>fn(),
+      render:async (input)=>{
+        rendered.push(input)
+        const dir=join(input.attemptRoot,input.attemptId)
+        await mkdir(dir)
+        const video=Buffer.from('video '+input.attemptId), latent=Buffer.from('latent '+input.attemptId)
+        const videoPath=join(dir,'take.mp4'), latentPath=join(dir,'clip.safetensors')
+        await writeFile(videoPath,video);await writeFile(latentPath,latent)
+        const frames=input.predecessor?136:158
+        const candidate={ attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,
+          planRevisionSha:input.planRevisionSha,runtimeSha:pin.workerSha,modelSha:pin.checkpointSha,
+          previousAcceptedLatentSha:input.predecessor?.latent.sha??null,status:'candidate' as const,graphSha:sha('graph real'),
+          video:{ path:videoPath,sha:sha(video),bytes:video.length },
+          latent:{ path:latentPath,sha:sha(latent),bytes:latent.length,format:'niko-h3-av-safetensors' as const },
+          fps:24,rawFrames:158,trimHeadFrames:158-frames,trimTailFrames:0,deliveredFrames:frames,
+          audioSampleRate:32000,audioSamples:Math.round(frames*32000/24) }
+        await writeFile(join(dir,'candidate.json'),JSON.stringify(candidate))
+        return candidate
+      },
+      verify:async ({ candidate })=>{
+        if(candidate.shotId==='shot-2' || (rendered.length===2 && mode!=='exhausted')){
+          return { picture:true,voice:true,tailSpeechFree:true }
+        }
+        if(mode==='restart')ctl.abort(new Error('checkpoint interruption'))
+        return { picture:false,voice:true,tailSpeechFree:true,confirmedMismatch:mode!=='uncertain',
+          reason:'Never put this reason or future lightning into the render.' }
+      },
+      assemble:async (_paths,out)=>{await writeFile(out,'master')},
+    }
+    const run=(signal=new AbortController().signal)=>produceNikoDirector(root,plan,signal,deps)
+    try{
+      if(mode==='restart'){
+        await assert.rejects(run(ctl.signal),/checkpoint interruption/u)
+        assert.deepEqual(rendered.map(r=>r.seed),[42])
+      }
+      if(mode==='uncertain'||mode==='exhausted'){
+        const expected=mode==='uncertain'?/no concluyente/u:/único reintento/u
+        await assert.rejects(run(),expected)
+        await assert.rejects(run(),expected)
+        assert.deepEqual(rendered.map(r=>r.seed),mode==='uncertain'?[42]:[42,43])
+      }else{
+        assert.equal((await run()).completed,1)
+        assert.equal((await run()).completed,2)
+        assert.deepEqual(rendered.map(r=>[r.shotId,r.seed]),[['shot-1',42],['shot-1',43],['shot-2',42]])
+      }
+      if(rendered[1]){
+        assert.equal(rendered[0]!.prompt,rendered[1].prompt)
+        assert.notEqual(rendered[0]!.attemptId,rendered[1].attemptId)
+      }
+      assert.ok(!rendered[0]!.prompt.includes('lightning'))
+      assert.equal(draws.length,1)
+    }finally{await rm(root,{ recursive:true,force:true })}
+  })
+}
