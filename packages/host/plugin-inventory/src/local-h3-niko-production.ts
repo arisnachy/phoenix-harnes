@@ -77,7 +77,14 @@ interface VerifyInput {
   trimTailFrames?:number
   followingContinuation:boolean
   /** Nearby story beats for QA only, never sent to H3. */
-  timeline: { ordinal:number; previousScene?:string | undefined; futureScenes:readonly string[]; visualStyle?:string | undefined; visibleCast?:readonly string[]; openingAnchor?:string }
+  timeline: {
+    ordinal:number
+    previousScene?:string | undefined
+    futureScenes:readonly string[]
+    visualStyle?:string | undefined
+    visibleCast?:readonly string[]
+    openingAnchor?:string
+  }
 }
 export type NikoPreview = {
   readonly revision: string
@@ -97,8 +104,13 @@ export type NikoPreviewSink = (preview: NikoPreview) => Promise<void>
 export interface NikoProductionDeps extends AnchorDeps {
   preview?: NikoPreviewSink
   pin: DirectorInput['pin']
-  prepareOpeningGuide?:(input:{ ordinal:number; group:Buffer; prompt:string; cast:readonly string[];
-    prior:Asset & { frames:number;lastKeptFrame:number }; references:readonly IdentityRef[] })=>Promise<Buffer|undefined>
+  prepareOpeningGuide?:(input:{
+    ordinal:number
+    group:Buffer
+    prompt:string
+    cast:readonly string[]
+    prior:Asset & { frames:number;lastKeptFrame:number }
+    references:readonly IdentityRef[] })=>Promise<Buffer|undefined>
   render: (input: RenderInput) => Promise<Candidate>
   verify: (input: VerifyInput) => Promise<{
     picture:boolean
@@ -179,14 +191,16 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
   const single=plan.scenes.length===1
   if(audio.shotAudio && audio.shotAudio.length!==plan.scenes.length)throw Error('Indica un bloque de audio por toma.')
   const scoped=audio.shotAudio?.[ordinal-1]??(single?audio:undefined)
-  const action=scene.replace(/\[speaker:[^\]]+\]/giu,'').replace(line || '\0','').trim()
+  const clean=(value:string)=>value.replace(/\[speaker:[^\]]+\]/giu,'').split(line||'\0').join('').trim()
+  const action=clean(scene)
+  const overview=single?clean(plan.videoPrompt):''
   const spoken=speaker && line
     ? 'Only '+speaker+' speaks '+audio.language+' in '+(voice??audio.voice)+': <d>'+line+'</d>\n'
       + 'Clearly visible speaking mouth. Finish speaking before the final second; all other characters listen.'
     : 'No spoken dialogue. All mouths remain closed.'
   return [
     ...(plan.visualStyle ? ['Visual style: '+plan.visualStyle] : []),
-    ...(single ? [plan.videoPrompt] : []),
+    ...(overview&&overview!==action ? [overview] : []),
     action, spoken,
     ...(scoped ? ['Ambient audio: '+scoped.soundscape+'. Music: '+scoped.music+'.']
       : ['Audio: use only the physical sounds described in this shot. No additional score.']),
@@ -483,7 +497,8 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
                 ...(!clock.continuation?{ openingAnchor:clock.anchor }:{}) },
               ...(anchor.returning.length?{ identityRefs:anchor.returning }:{}),
               prior:previo&&prevDir?{ ...previo.video,path:join(prevDir,'video.mp4'),
-                frames:timeline.shots[ordinal-2]?.deliveredFrames??158,lastKeptFrame:(timeline.shots[ordinal-2]?.keepFrames??158)-1 }:undefined }))
+                frames:timeline.shots[ordinal-2]?.deliveredFrames??158,
+                lastKeptFrame:(timeline.shots[ordinal-2]?.keepFrames??158)-1 }:undefined }))
         if(reverify)await writeJoinOverride(recheckPath,{ ...verdictId,verifier:'labeled-visual-v3',status:'reverification-result',
           check:{ ...check,confirmedMismatch:check.confirmedMismatch===true,reason:check.reason?.slice(0,500) } })
         const lateBounds=check.lateOverlap??check.lateTail
@@ -550,24 +565,24 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
 }
 
 /** A new, auditable last-cut revision. Never changes existing accepted receipts or source videos. */
-export async function repairNikoLastIndependent(root:string,plan:Plan,repair:{ordinal:number;direction:string},signal:AbortSignal,
-  deps:NikoProductionDeps):Promise<{completed:number;total:number;master?:string;finishWarning?:string}> {
+export async function repairNikoLastIndependent(root:string,plan:Plan,repair:{ ordinal:number;direction:string },signal:AbortSignal,
+  deps:NikoProductionDeps):Promise<{ completed:number;total:number;master?:string;finishWarning?:string }> {
   signal.throwIfAborted()
   let timeline=compileNikoTimeline(plan)
   const total=timeline.shots.length
   if(total<2||repair.ordinal!==total||timeline.shots[total-1]?.continuation||!timeline.cutAware
     ||!repair.direction.trim()||repair.direction.length>1000||!deps.prepareOpeningGuide)
     throw Error('La revisión actual requiere una última toma independiente; no se regenerarán tomas aprobadas.')
-  const {characterReferences:refs=[],...plain}=plan
-  const planSha=hash(JSON.stringify({plain,refs:refs.map(r=>({name:r.name,sha:hash(r.png)})),pin:deps.pin,
-    profile:'niko-pinned22-cuts-v1'}))
+  const { characterReferences:refs=[],...plain }=plan
+  const planSha=hash(JSON.stringify({ plain,refs:refs.map(r=>({ name:r.name,sha:hash(r.png) })),pin:deps.pin,
+    profile:'niko-pinned22-cuts-v1' }))
   const folder=join(root,planSha.slice(0,32))
   await lstat(join(folder,'master.mp4'))
   const noDraw=async()=>{throw Error('Falta una referencia original; no se regenerará un artefacto aceptado.')}
-  const anchors=await prepareNikoAnchors(folder,plan,timeline,{...deps,drawGroup:noDraw,drawScene:noDraw,
-    resolveSpeaker:noDraw,reframeScene:noDraw},signal)
-  const revision=hash(JSON.stringify({planSha,anchors:[...anchors].map(([ordinal,a])=>({ordinal,sha:a.sha,
-    identities:[...a.identities].map(([name,png])=>({name,sha:hash(png)}))}))}))
+  const anchors=await prepareNikoAnchors(folder,plan,timeline,{ ...deps,drawGroup:noDraw,drawScene:noDraw,
+    resolveSpeaker:noDraw,reframeScene:noDraw },signal)
+  const revision=hash(JSON.stringify({ planSha,anchors:[...anchors].map(([ordinal,a])=>({ ordinal,sha:a.sha,
+    identities:[...a.identities].map(([name,png])=>({ name,sha:hash(png) })) })) }))
   const store=createH3ReceiptStore(folder),paths:string[]=[],accepted=[]
   for(let i=1;i<=total;i++){
     const receipt=await store.accepted(revision,i)
@@ -580,57 +595,61 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,repair:{or
   if(!clock||!prevClock||!prev||!replaced||clock.continuation)throw Error('No se confirmó el corte independiente.')
   const anchor=anchors.get(clock.baseOrdinal)
   if(!anchor||!plan.nativeAudio)throw Error('Falta la referencia original.')
-  const prior={...prev.candidate.video,path:paths[total-2]!,frames:prevClock.deliveredFrames,lastKeptFrame:prevClock.keepFrames-1}
-  const identity={version:1,originalRevision:revision,replaces:replaced.acceptanceSha,previous:prev.acceptanceSha,
-    ordinal:total,direction:repair.direction,anchorSha:anchor.sha}
+  const priorPath=paths[total-2]
+  if(!priorPath)throw Error('Falta el archivo de la toma anterior.')
+  const prior={ ...prev.candidate.video,path:priorPath,frames:prevClock.deliveredFrames,lastKeptFrame:prevClock.keepFrames-1 }
+  const identity={ version:1,originalRevision:revision,replaces:replaced.acceptanceSha,previous:prev.acceptanceSha,
+    ordinal:total,direction:repair.direction,anchorSha:anchor.sha }
   const repairRoot=join(root,'repair-v1-'+hash(JSON.stringify(identity)).slice(0,32))
   const lock=repairRoot.toLowerCase()
   if(active.has(lock))throw Error('Esta revisión ya está en curso.')
   active.add(lock)
   try{
-    await mkdir(repairRoot,{recursive:true})
+    await mkdir(repairRoot,{ recursive:true })
     const guidePath=join(repairRoot,'verified-opening.png'),receiptPath=guidePath+'.json'
     let guide:Buffer|undefined=await optional(guidePath);const receipt=await optional(receiptPath)
     const prompt=anchor.prompt+' Corrección solicitada del encuadre: '+repair.direction
     if(guide||receipt){
-      if(!guide||!receipt||receipt.toString()!==JSON.stringify({...identity,guideSha:hash(guide)}))
+      if(!guide||!receipt||receipt.toString()!==JSON.stringify({ ...identity,guideSha:hash(guide) }))
         throw Error('Recibo de revisión alterado.')
     }else{
-      guide=await deps.prepareOpeningGuide({ordinal:total,group:anchor.png,prompt,cast:clock.cast,prior,references:anchor.returning})
+      guide=await deps.prepareOpeningGuide({ ordinal:total,group:anchor.png,prompt,cast:clock.cast,prior,references:anchor.returning })
       if(!guide?.length||guide.length>4*1024*1024)throw new HarnessError(
         'El nuevo encuadre no se ha podido certificar. Las tomas originales siguen intactas.','PHOENIX_H3_REFERENCE_REVIEW')
-      await writeFile(guidePath,guide,{flag:'wx'})
-      await writeFile(receiptPath,JSON.stringify({...identity,guideSha:hash(guide)}),{flag:'wx'})
+      await writeFile(guidePath,guide,{ flag:'wx' })
+      await writeFile(receiptPath,JSON.stringify({ ...identity,guideSha:hash(guide) }),{ flag:'wx' })
     }
     const lockedGuide=guide
     const line=plan.dialogue?.[total-1]??''
     const scene=clock.scene+' Editorial repair: '+repair.direction+' Start from the locked opening frame; keep the camera axis and physical state.'
-    const {shotAudio,...audio}=plan.nativeAudio
-    const identityRefs=clock.cast.flatMap(name=>{
+    const { shotAudio,...audio }=plan.nativeAudio
+    const selectedAudio=shotAudio?.[total-1]
+    const preview=deps.preview
+    const identityRefs=clock.cast.flatMap((name)=>{
       const png=anchor.identities.get(name.normalize('NFKC').trim().toLowerCase())
-      return png?[{name,png}]:[]
+      return png?[{ name,png }]:[]
     })
-    const repairedPlan:Plan={workspace:plan.workspace,imagePrompt:prompt,videoPrompt:scene,scenes:[scene],dialogue:[line],
-      nativeAudio:{...audio,...(shotAudio?.[total-1]?{shotAudio:[shotAudio[total-1]!]}:{})},
-      ...(plan.visualStyle?{visualStyle:plan.visualStyle}:{}),...(plan.speakerVoices?{speakerVoices:plan.speakerVoices}:{}),
-      characterReferences:identityRefs,durationSeconds:clock.keepFrames/24}
-    const {drawScene:_drawScene,prepareOpeningGuide:_prepareOpeningGuide,...repairDeps}=deps
+    const repairedPlan:Plan={ workspace:plan.workspace,imagePrompt:prompt,videoPrompt:scene,scenes:[scene],dialogue:[line],
+      nativeAudio:{ ...audio,...(selectedAudio?{ shotAudio:[selectedAudio] }:{}) },
+      ...(plan.visualStyle?{ visualStyle:plan.visualStyle }:{}),...(plan.speakerVoices?{ speakerVoices:plan.speakerVoices }:{}),
+      characterReferences:identityRefs,durationSeconds:clock.keepFrames/24 }
+    const { drawScene:_drawScene,prepareOpeningGuide:_prepareOpeningGuide,...repairDeps }=deps
     const result=await produceNikoDirector(join(repairRoot,'revision'),repairedPlan,signal,{
       ...repairDeps,drawGroup:async()=>lockedGuide,
-      verifyAnchor:async input=>({status:hash(input.png)===hash(lockedGuide)?'match':'mismatch'}),
-      resolveSpeaker:async name=>{const png=identityRefs.find(r=>r.name.normalize('NFKC').toLowerCase()===name.normalize('NFKC').toLowerCase())?.png
+      verifyAnchor:async input=>({ status:hash(input.png)===hash(lockedGuide)?'match':'mismatch' }),
+      resolveSpeaker:async (name)=>{const png=identityRefs.find(r=>r.name.normalize('NFKC').toLowerCase()===name.normalize('NFKC').toLowerCase())?.png
         if(!png)throw Error('No se encontró el retrato original.');return png},
-      render:input=>deps.render({...input,group:anchor.png,openingGuide:lockedGuide}),
-      verify:input=>deps.verify({...input,group:lockedGuide,prior,timeline:{ordinal:total,previousScene:prevClock.scene,
-        futureScenes:[],visualStyle:plan.visualStyle,visibleCast:clock.cast,openingAnchor:prompt}}),
-      ...(deps.preview?{preview:(item:NikoPreview)=>deps.preview!({...item,ordinal:item.ordinal===0?0:total,total})}:{}),
+      render:input=>deps.render({ ...input,group:anchor.png,openingGuide:lockedGuide }),
+      verify:input=>deps.verify({ ...input,group:lockedGuide,prior,timeline:{ ordinal:total,previousScene:prevClock.scene,
+        futureScenes:[],visualStyle:plan.visualStyle,visibleCast:clock.cast,openingAnchor:prompt } }),
+      ...(preview?{ preview:(item:NikoPreview)=>preview({ ...item,ordinal:item.ordinal===0?0:total,total }) }:{}),
       assemble:async(newPaths,output,_target,newClocks)=>{
-        if(newPaths.length!==1||newClocks.length!==1||!newClocks[0])throw Error('Revisión debe producir solo una toma.')
-        const clocks=[...timeline.shots.slice(0,-1),{...newClocks[0],ordinal:total,baseOrdinal:total}]
-        await deps.assemble([...paths.slice(0,-1),newPaths[0]!],output,clocks.reduce((sum,c)=>sum+c.keepFrames,0),clocks)
+        if(newPaths.length!==1||!newPaths[0]||newClocks.length!==1||!newClocks[0])throw Error('Revisión debe producir solo una toma.')
+        const clocks=[...timeline.shots.slice(0,-1),{ ...newClocks[0],ordinal:total,baseOrdinal:total }]
+        await deps.assemble([...paths.slice(0,-1),newPaths[0]],output,clocks.reduce((sum,c)=>sum+c.keepFrames,0),clocks)
       },
     })
-    return {completed:result.master?total:total-1,total,...(result.master?{master:result.master}:{}),
-      ...(result.finishWarning?{finishWarning:result.finishWarning}:{})}
+    return { completed:result.master?total:total-1,total,...(result.master?{ master:result.master }:{}),
+      ...(result.finishWarning?{ finishWarning:result.finishWarning }:{}) }
   }finally{active.delete(lock)}
 }

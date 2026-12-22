@@ -363,3 +363,15 @@ test('final verified short phrase preserves actual rendered tail and master on r
     assert.equal(renders,1);assert.equal(verifies,1);assert.equal(assemblies,1)
   }finally{await rm(root,{ recursive:true,force:true })}
 })
+
+test('a one-shot editorial repair emits its action and literal line once, without speaker metadata leaking',()=>{
+  const line='Entonces deberíamos venir más seguido.'
+  const scene='Marco smiles and speaks: [speaker: Marco] Editorial repair: keep the cup on the table.'
+  const plan={ workspace:'unused',imagePrompt:'Cafe',videoPrompt:scene,scenes:[scene],dialogue:[line],durationSeconds:6,
+    nativeAudio:{ language:'Spanish',voice:'warm adult male',soundscape:'quiet café',music:'N/A' } }
+  const prompt=buildNikoShotPrompt(plan,1,scene,line,'Marco')
+  assert.equal(prompt.match(/Editorial repair:/gu)?.length,1)
+  assert.equal(prompt.includes('[speaker:'),false)
+  assert.equal(prompt.match(/Entonces deberíamos venir más seguido\./gu)?.length,1)
+  assert.ok(prompt.includes('<d>'+line+'</d>'))
+})
