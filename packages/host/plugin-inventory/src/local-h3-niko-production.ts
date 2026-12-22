@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { mkdir, readFile, writeFile, copyFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, copyFile, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { selectH3Director, type DirectorInput } from './local-h3-director.js'
 import { createH3ReceiptStore, type H3Candidate } from './local-h3-receipts.js'
@@ -87,6 +87,13 @@ export interface NikoProductionDeps {
   resolveSpeaker?: (name: string, group: Buffer) => Promise<Buffer>
   assemble: (paths: string[], output: string, targetFrames: number) => Promise<void>
 }
+/** A marker is emitted only after the isolated worker closed without beginning POST /prompt. */
+export function verifiedNikoPrequeueFailure(value:unknown, expected:Record<string,string|null>):boolean {
+  if(!value || typeof value!=='object' || Array.isArray(value))return false
+  const row=value as Record<string,unknown>
+  return row.status==='prequeue-failed' && row.workerClosed===true && row.postStarted===false
+    && Object.entries(expected).every(([key,part])=>row[key]===part)
+}
 const active = new Set<string>()
 async function optional(path: string) { return readFile(path).catch((e) => {if (!missing(e)) throw e; return undefined}) }
 /** One resumable director step: no accepted artifact can be regenerated on resume. */
@@ -166,15 +173,32 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
       await mkdir(renderRoot,{ recursive:true })
       const pending=await optional(pointer)
       let attemptId:string
-      if(pending){ attemptId=JSON.parse(pending.toString()).attemptId as string
-        if(!/^[a-f0-9-]{36}$/u.test(attemptId)) throw Error('Intento previo inválido.') }
-      else {attemptId=randomUUID();await writeFile(pointer,JSON.stringify({ attemptId }),{ flag:'wx' })}
-      // Existing prepared attempt is never silently discarded, even after an interruption.
+      let recovered:Buffer|undefined
+      if(pending){
+        attemptId=JSON.parse(pending.toString()).attemptId as string
+        if(!/^[a-f0-9-]{36}$/u.test(attemptId)) throw Error('Intento previo inválido.')
+        const prior=join(renderRoot,attemptId)
+        recovered=await optional(join(prior,'candidate.json'))
+        if(!recovered){
+          const failure=await optional(join(prior,'prequeue-failure.json'))
+          const queued=await optional(join(prior,'queued.json'))
+          const mark:unknown=failure ? JSON.parse(failure.toString()) : undefined
+          const expected={ attemptId,episodeId,shotId,planRevisionSha:revision,modelSha:deps.pin.checkpointSha,
+            runtimeSha:deps.pin.workerSha,previousAcceptedLatentSha:predecessor?.latent.sha??null }
+          if(queued || !verifiedNikoPrequeueFailure(mark,expected)) {
+            throw Error('Intento previo incompleto; se conserva para recuperación.')
+          }
+          attemptId=randomUUID()
+          const staged=pointer+'.'+attemptId+'.tmp'
+          try{
+            await writeFile(staged,JSON.stringify({ attemptId }),{ flag:'wx' })
+            await rename(staged,pointer)
+          }finally{await rm(staged,{ force:true }).catch(()=>{})}
+        }
+      }else{attemptId=randomUUID();await writeFile(pointer,JSON.stringify({ attemptId }),{ flag:'wx' })}
       let candidate: Candidate
-      if(pending){const recovered=await optional(join(renderRoot,attemptId,'candidate.json'))
-        if(!recovered)throw Error('Intento previo incompleto; se conserva para recuperación.')
-        candidate=JSON.parse(recovered.toString()) as Candidate
-      } else {
+      if(recovered){candidate=JSON.parse(recovered.toString()) as Candidate}
+      else {
         const prompt=[
           plan.videoPrompt,scene.replace(/\[speaker:[^\]]+\]/giu,'').replace(line
         || '\0',''),

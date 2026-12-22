@@ -243,7 +243,7 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
     '--disable-metadata','--preview-method','none','--input-directory',input,'--output-directory',output,
     '--user-directory',join(work,'user'),'--temp-directory',join(work,'temp'),
     '--extra-model-paths-config',join(work,'models.yaml')],{cwd:comfyDir,windowsHide:true,env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'},stdio:['ignore','pipe','pipe']})
-  let failed,closed=false,log=''
+  let failed,closed=false,log='',beforePostFailure=false,postStarted=false
   const done=new Promise(resolve=>child.once('close',()=>{closed=true;resolve()}))
   child.once('error',e=>{failed=e})
   for(const s of [child.stdout,child.stderr])s.on('data',b=>{log=(log+b.toString()).slice(-64000)})
@@ -265,6 +265,7 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
     assertNikoOwnership(stats,output,input)
     // No automatic retry of this POST. A timeout may still have created a job.
     const started=Date.now()
+    postStarted=true
     const {prompt_id:promptId}=await call('/prompt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:graph,client_id:attemptId})})
     if(!/^[0-9a-f-]{36}$/iu.test(promptId??''))throw Error('Missing prompt id')
     await writeFile(join(work,'queued.json'),JSON.stringify({...identity,promptId,status:'queued'}),{flag:'wx',signal})
@@ -290,9 +291,16 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
       wallSeconds:(Date.now()-started)/1000,peakVRAM}
     await writeFile(join(work,'candidate.json'),JSON.stringify(receipt),{flag:'wx',signal})
     return receipt
+  } catch(error) {
+    beforePostFailure=!postStarted
+    throw error
   } finally {
     if(!closed&&child.pid) child.kill()
     await done
     await writeFile(join(work,'comfy.log'),log,{flag:'wx'}).catch(()=>{})
+    if(beforePostFailure&&closed){
+      await writeFile(join(work,'prequeue-failure.json'),JSON.stringify({...identity,status:'prequeue-failed',
+        workerClosed:true,postStarted:false}),{flag:'wx'})
+    }
   }
 }
