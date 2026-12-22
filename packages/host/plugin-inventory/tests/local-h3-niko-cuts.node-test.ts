@@ -164,7 +164,8 @@ test('a verified final line may retain existing frames to avoid cutting words',(
 test('rejects missing literal dialogue and unmarked reverse camera cuts before rendering',()=>{
   const conversational={ ...plan,durationSeconds:12,scenes:['Maya [speaker: Maya] greets Leo.',
     'Same conversation, now from a reverse over-the-shoulder angle: [speaker: Leo] answers.'] }
-  assert.throws(()=>compileNikoTimeline({ ...conversational,dialogue:undefined }),/frase literal/u)
+  const { dialogue: _omittedDialogue,...withoutDialogue }=conversational
+  assert.throws(()=>compileNikoTimeline(withoutDialogue),/frase literal/u)
   assert.throws(()=>compileNikoTimeline({ ...conversational,dialogue:['Hola.','Qué gusto.'] }),/corte/u)
   assert.throws(()=>compileNikoTimeline({ ...conversational,scenes:['Maya [speaker: Maya] speaks. Leo begins to answer as the shot ends.',
     '[speaker: Leo] answers.'],dialogue:['Hola.','Qué gusto.'],
