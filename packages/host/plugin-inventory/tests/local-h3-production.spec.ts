@@ -321,3 +321,11 @@ it('protects start and end speech when deciding whether to replace transition fr
   expect(localH3MotionFlags(plan, [5, 5, 5], [{ start: 1.1, end: 3.1 }, { start: .1, end: 2.9 }])).toBe('000')
   expect(localH3MotionFlags(plan, [5, 5, 5], [])).toBe('000')
 })
+
+it('balances explicit five-minute plans while preserving the 240-shot limit', () => {
+  expect(shotLengths(300, 50)).toEqual(Array(50).fill(6))
+  expect(shotLengths(300, 40)).toEqual([...Array(20).fill(8), ...Array(20).fill(7)])
+  expect(shotLengths(25, 2)).toEqual([15, 10])
+  expect(() => shotLengths(300, 61)).toThrow(/toma/)
+  expect(() => shotLengths(3600, 241)).toThrow(/toma/)
+})

@@ -3,14 +3,19 @@ import { open, realpath } from 'node:fs/promises'
 import { dirname, join, relative, win32 } from 'node:path'
 import { resolvePhoenixHome } from './local-model/node-runtime.js'
 
-type Ref2vaMedia = { root: string; runtime: string; python: string }
+export const singularityH3Profile = 'singularity-v3-turbofusion8'
+const singularityCheckpoint = 'Minimax-h3_SingularityV3_x_10ErosMaxRaw_ref2va_TurboFusion8s_pruned_int8_convrot.safetensors'
+
+type Ref2vaMedia = { root: string; runtime: string; python: string; profile?: string }
 interface Ref2vaWorker {
   prepareRef2vaWav(input: Buffer, seconds: number): Buffer
   verifyRef2va(root: string, signal: AbortSignal): Promise<Ref2vaMedia>
   renderRef2va(media: Ref2vaMedia, reference: Buffer, prompt: string, signal: AbortSignal,
-    seconds?: number, previous?: Buffer, guide?: Buffer, namedRefs?: readonly Buffer[], seed?: number): Promise<Buffer>
+    seconds?: number, previous?: Buffer, guide?: Buffer, namedRefs?: readonly Buffer[], seed?: number,
+    previousTail?: Buffer): Promise<Buffer>
   renderRef2vaTakes(media: Ref2vaMedia, reference: Buffer, prompt: string, signal: AbortSignal,
-    seconds?: number, previous?: Buffer, guide?: Buffer, namedRefs?: readonly Buffer[], seed?: number): AsyncIterable<Buffer>
+    seconds?: number, previous?: Buffer, guide?: Buffer, namedRefs?: readonly Buffer[], seed?: number,
+    previousTail?: Buffer): AsyncIterable<Buffer>
 }
 
 /**
@@ -24,7 +29,8 @@ export function configuredRef2vaRoot(): string | undefined {
     const root = readFileSync(marker, 'utf8').replace(/^\uFEFF/u, '').trim()
     if (!win32.isAbsolute(root) || !/^[a-z]:[\\/]/iu.test(root)) return undefined
     const runtime = join(root, 'runtime', 'ComfyUI_windows_portable')
-    const checkpoint = join(root, 'models', 'diffusion_models', 'minimax_h3_hybrid_fl2va_ref2va_b30-49-int8.safetensors')
+    const checkpoint = join(root, 'models', 'diffusion_models', process.env.PHOENIX_H3_PROFILE === singularityH3Profile
+      ? singularityCheckpoint : 'minimax_h3_hybrid_fl2va_ref2va_b30-49-int8.safetensors')
     return statSync(join(runtime, 'python_embeded', 'python.exe')).isFile()
       && statSync(join(runtime, 'ComfyUI', 'main.py')).isFile()
       && statSync(checkpoint).isFile()

@@ -1060,4 +1060,6 @@ interface PreparedDispatch {
   readonly dispatch: (options: GenerateOptions) => AsyncIterable<StreamChunk>
 }
 
+export { localVideoShotLengths } from './local-video-shot-lengths.js'
+
 export default LlmRuntime

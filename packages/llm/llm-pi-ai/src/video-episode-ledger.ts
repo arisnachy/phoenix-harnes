@@ -1,3 +1,4 @@
+import { localVideoShotLengths } from '@phoenix-ai/dsh-llm'
 import { randomUUID } from 'node:crypto'
 import { copyFile, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -99,9 +100,7 @@ function checkDraft(draft: EpisodeDraft): Omit<EpisodeDraft, 'cast'> {
   if (!Number.isInteger(durationSeconds) || durationSeconds < 5 || durationSeconds > 3600) {
     throw Error('Duración de episodio inválida.')
   }
-  // Match the Host's explicit two-shot option without changing standard episode splits.
-  const shortPair = durationSeconds >= 6 && durationSeconds <= 15 && Array.isArray(scenes) && scenes.length === 2
-  const total = shortPair ? 2 : Math.ceil(durationSeconds / 15)
+  const total = localVideoShotLengths(durationSeconds, Array.isArray(scenes) ? scenes.length : undefined).length
   if (!Array.isArray(scenes) || scenes.length !== total || scenes.some(s => typeof s !== 'string' || s.length > 2000
     || s.includes('\0') || (total > 1 && !s.trim()))) throw Error('Se requiere una descripción por toma.')
   if (dialogue !== undefined && (!Array.isArray(dialogue) || dialogue.length !== total

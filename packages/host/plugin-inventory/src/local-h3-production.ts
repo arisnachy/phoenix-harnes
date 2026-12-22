@@ -1,3 +1,4 @@
+import { localVideoShotLengths } from '@phoenix-ai/dsh-llm'
 import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -7,14 +8,32 @@ import { assembleLocalH3Scenes } from './local-h3-assembly.js'
 import { cleanLocalH3Shot, upscaleLocalH3Master } from './local-h3-finish-runtime.js'
 import type { NativeH3SpeechBounds } from './local-h3-dialogue.js'
 import { smoothLocalH3Motion } from './local-h3-motion.js'
+import { singularityH3Profile } from './local-h3-ref2va.js'
 
-const extract = `import av,sys
+const extract = String.raw`import av,sys
+from collections import deque
+from fractions import Fraction
+limit=int(sys.argv[2])
+tail=deque(maxlen=22)
 with av.open(sys.argv[1]) as src:
     for i,f in enumerate(src.decode(video=0)):
-        if i+1==int(sys.argv[2]):
+        if len(sys.argv)>4: tail.append(f)
+        if i+1==limit:
             f.to_image().save(sys.argv[3])
             break
     else: raise ValueError("Missing transition frame")
+if len(sys.argv)>4:
+    assert len(tail)==22
+    with av.open(sys.argv[4], "w") as output:
+        video=output.add_stream("libx264", rate=24)
+        video.width,video.height,video.pix_fmt=f.width,f.height,"yuv420p"
+        video.options={"crf":"10","preset":"fast"}
+        for i,frame in enumerate(tail):
+            frame.pts,frame.time_base=i,Fraction(1,24)
+            for packet in video.encode(frame):
+                output.mux(packet)
+        for packet in video.encode():
+            output.mux(packet)
 `
 export type Plan = {
   series?: { id: string; episode: number; cast: string }
@@ -56,17 +75,7 @@ export function localH3FinishPlan(scenes: readonly string[], dialogue: readonly 
  * @returns Shot lengths at 24 fps.
  */
 export function shotLengths(seconds: number, requestedShots?: number): number[] {
-  if (!Number.isInteger(seconds) || seconds < 5 || seconds > 3600) throw Error('Duración de 5 a 3600 segundos.')
-  if (requestedShots === 2 && seconds >= 6 && seconds <= 15) {
-    return [Math.ceil(seconds / 2), Math.floor(seconds / 2)]
-  }
-  const lengths: number[] = []
-  while (seconds > 15) {
-    const n = Math.min(15, seconds - 5)
-    lengths.push(n)
-    seconds -= n
-  }
-  return [...lengths, seconds]
+  return localVideoShotLengths(seconds, requestedShots)
 }
 
 /**
@@ -107,14 +116,18 @@ async function exists(path: string) {
  * @param finishProfile - Optional provisioned CPU upscale profile.
  * @returns Progress or the finished master.
  */
-export async function produce(media: { root: string; python: string }, plan: Plan, signal: AbortSignal,
+export async function produce(media: { root: string; python: string; profile?: string }, plan: Plan, signal: AbortSignal,
   draw: () => Promise<Buffer>,
   render: (image: Buffer, prompt: string, seconds: number, previous?: Buffer,
-    namedRefs?: readonly Buffer[], seed?: number) => Promise<Buffer> | AsyncIterable<Buffer>,
+    namedRefs?: readonly Buffer[], seed?: number, previousTail?: Buffer) => Promise<Buffer> | AsyncIterable<Buffer>,
   verifyDialogue?: (video: Buffer, line: string, language: string, signal: AbortSignal, speaker?: string,
     onVerifiedSpeech?: (bounds: NativeH3SpeechBounds) => void) => Promise<boolean | 'review'>,
   finishProfile?: string) {
+  const temporal = media.profile === singularityH3Profile
   const lengths = shotLengths(plan.durationSeconds, plan.scenes.length)
+  if (temporal && (process.env.PHOENIX_H3_RESOLUTION === '768p' || lengths.some(seconds => seconds > 6))) {
+    throw Error('Singularity en RTX 3060 usa 480p y tomas de hasta 6 segundos; conserva el guion y reparte el mismo video en más tomas.')
+  }
   if (plan.scenes.length !== lengths.length) throw Error('Se requiere un guion por toma de ' + lengths.join(', ') + ' segundos.')
   const lines = plan.dialogue
   if (lines && (lines.length !== lengths.length || lines.some(line => typeof line !== 'string' || line.length > 500 || line.includes('\0')))) {
@@ -147,15 +160,15 @@ export async function produce(media: { root: string; python: string }, plan: Pla
         throw Error('Usa los campos de MiniMax por separado; no los repitas dentro del guion.')
       }
       const definitions = [
-        '<Picture 1> is the cast and setting reference.',
+        (continuation && temporal) ? '<Picture 1> is the exact final frame; <Video 1> is the last 22 silent frames of the previous shot.' : '<Picture 1> is the cast and setting reference.',
         ...[h3SpeakerVisualDirection(plan.nativeAudio.speakerAppearance)].filter(Boolean),
-        ...(continuation ? ['<Picture 2> is the last retained frame of the previous shot.'] : []),
-        ...refs.map(({ name }, position) => '<Picture ' + (position + (continuation ? 3 : 2)) + '> is the approved reference for ' + JSON.stringify(name) + '.'),
+        ...(continuation && !temporal ? ['<Picture 2> is the last retained frame of the previous shot.'] : []),
+        ...refs.map(({ name }, position) => '<Picture ' + (position + (continuation && !temporal ? 3 : 2)) + '> is the approved reference for ' + JSON.stringify(name) + '.'),
       ]
       const retention = [
         '<Picture 1>: fully_preserved - preserve character identity, clothing and setting.',
-        ...(continuation ? ['<Picture 2>: fully_preserved - start from its pose, composition and lighting.'] : []),
-        ...refs.map((_ref, position) => '<Picture ' + (position + (continuation ? 3 : 2)) + '>: fully_preserved - retain character identity.'),
+        ...(continuation && !temporal ? ['<Picture 2>: fully_preserved - start from its pose, composition and lighting.'] : []),
+        ...refs.map((_ref, position) => '<Picture ' + (position + (continuation && !temporal ? 3 : 2)) + '>: fully_preserved - retain character identity.'),
       ]
       const marks = [...direction.matchAll(/\[speaker:\s*([^\[\]\r\n<>]{1,80})\]/giu)]
       const mark = marks[0]
@@ -197,9 +210,9 @@ export async function produce(media: { root: string; python: string }, plan: Pla
     }
     return [
       continuation
-        ? '<Picture 2> is the final frame of the previous shot: start from its pose, position, and lighting. <Picture 1> is the cast and setting reference. Continue the action from <Picture 2>.'
+        ? (temporal ? '<Picture 1> is the exact final frame; <Video 1> is the preceding 22 silent frames. Continue the action without resetting camera, pose, or light.' : '<Picture 2> is the final frame of the previous shot: start from its pose, position, and lighting. <Picture 1> is the cast and setting reference. Continue the action from <Picture 2>.')
         : '<Picture 1> is the cast and setting reference.',
-      ...refs.map(({ name }, position) => '<Picture ' + (position + (continuation ? 3 : 2)) + '> is ' + JSON.stringify(name) + ', a character reference.'),
+      ...refs.map(({ name }, position) => '<Picture ' + (position + (continuation && !temporal ? 3 : 2)) + '> is ' + JSON.stringify(name) + ', a character reference.'),
       scenes.length === 1 ? plan.videoPrompt : '',
       scene,
       'Generate synchronized native audio: scene ambience and timed sound effects. If music is requested, sustain the same motif and leave space for the voice.',
@@ -214,10 +227,13 @@ export async function produce(media: { root: string; python: string }, plan: Pla
     const structured = prompt.replace(track.original, () => track.timed)
       .replace('overall_soundscape:\n' + plan.nativeAudio.soundscape, () => 'overall_soundscape:\n' + track.sound)
     return !finish[i]?.matchPrevious ? structured : structured.replace('detailed_description:\n[Shot 1] ', () =>
-      'detailed_description:\n[Shot 1] At 0.00s match <Picture 2>. For continuous action preserve exposure, light direction, palette and motion pace. ')
+      'detailed_description:\n[Shot 1] ' + (temporal
+        ? 'At 0.00s match <Picture 1> exactly; continue the movement from <Video 1> without replaying or widening the shot. '
+        : 'At 0.00s match <Picture 2>. ') + 'For continuous action preserve exposure, light direction, palette and motion pace. ')
   })
   if (renderPrompts.some(p => p.length > 2500)) throw Error('Acorta el guion por toma.')
   const identity = [verifyDialogue && plan.nativeAudio ? 'native-shot-audio-v4-verified' : 'native-shot-audio-v2', plan.workspace, plan.imagePrompt, prompts, lengths]
+  if (temporal) identity.push('singularity-v3-turbofusion8-temporal-v1')
   if (process.env.PHOENIX_H3_RESOLUTION === '768p') identity.push('768p')
   if (refReceipts.length > 0) identity.push(JSON.stringify(refReceipts))
   const key = createHash('sha256').update(JSON.stringify(plan.series ? [...identity, plan.series] : identity)).digest('hex')
@@ -264,10 +280,18 @@ export async function produce(media: { root: string; python: string }, plan: Pla
         await commit(anchor, library ? await readFile(library) : await draw())
       }
       let previous: Buffer | undefined
+      let previousTail: Buffer | undefined
       if (last && finish[i]?.matchPrevious) {
         const frame = join(dir, randomUUID() + '.png')
-        await run(extract, last.path, String(last.keepFrames), frame)
-        previous = await readFile(frame)
+        const tail = temporal ? join(dir, randomUUID() + '.mp4') : undefined
+        try {
+          await run(extract, last.path, String(last.keepFrames), frame, ...(tail ? [tail] : []))
+          previous = await readFile(frame)
+          if (tail) previousTail = await readFile(tail)
+        } finally {
+          await unlink(frame).catch(() => {})
+          if (tail) await unlink(tail).catch(() => {})
+        }
       }
       const namedImages = refs.length ? refs.map(ref => ref.png) : undefined
       const anchorImage = await readFile(anchor)
@@ -277,9 +301,9 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       const savedSeed = await exists(cursor) ? Number(await readFile(cursor, 'utf8')) : 42
       if (!Number.isSafeInteger(savedSeed) || savedSeed < 42 || savedSeed > 0x7ffffffe) throw Error('Semilla de reintento inválida.')
       const keptSeconds = clip.keepFrames / 24
-      const reserve = finish[i]?.matchPrevious && finish[i]?.ambientOnly ? 1 : 0
+      const reserve = !temporal && finish[i]?.matchPrevious && finish[i]?.ambientOnly ? 1 : 0
       const renderSeconds = Math.min(15, Math.max(5, keptSeconds + reserve))
-      const start = (n: number) => render(anchorImage, prompt, renderSeconds, previous, namedImages, n)
+      const start = (n: number) => render(anchorImage, prompt, renderSeconds, previous, namedImages, n, previousTail)
       const receipt = await exists(retryReceipt)
       let speechBounds: NativeH3SpeechBounds | undefined
       const verify = async (take: Buffer) => {

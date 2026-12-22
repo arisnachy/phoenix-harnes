@@ -2,7 +2,7 @@ import { h3SpeakerVisualDirection, produce, type Plan } from './local-h3-product
 import { resolveLocalH3FinishProfile, provisionLocalH3FinishProfile } from './local-h3-finish-runtime.js'
 import { verifyLocalH3Dialogue } from './local-h3-dialogue.js'
 import { localMediaJobState, localVideoMediaReady, setupMissingMediaForVideo, startLocalMediaJob } from './local-media-job.js'
-import { configuredRef2vaRoot, loadRef2vaWorker, readRef2vaGuide } from './local-h3-ref2va.js'
+import { configuredRef2vaRoot, loadRef2vaWorker, readRef2vaGuide, singularityH3Profile } from './local-h3-ref2va.js'
 import { verifyLocalH3, renderLocalH3 } from './local-h3-video.js'
 import { configuredQwenTrialRoot, loadQwenTrialWorker, qwenImagePreferred, qwenImageTrialStatus } from './qwen-image-trial.js'
 import { configuredFluxRoot, loadFluxWorker, type FluxImageInput } from './flux-image.js'
@@ -1298,6 +1298,9 @@ export class PluginInventoryGateway extends TypertRemoteService {
     const worker = await loadQwenTrialWorker()
     const files = await worker.verifyQwenTrial(root, signal)
     const ref2vaRoot = configuredRef2vaRoot()
+    if (process.env.PHOENIX_H3_PROFILE === singularityH3Profile && ref2vaRoot === undefined) {
+      throw Error('Singularity está seleccionado pero no está instalado en el directorio Ref2VA. No se sustituyó el modelo.')
+    }
     if ('scenes' in brief && brief.guideWav !== undefined && (
       ref2vaRoot === undefined || brief.dialogue !== undefined || brief.series !== undefined
       || brief.scenes.length !== 1 || brief.durationSeconds < 5 || brief.durationSeconds > 15
@@ -1335,8 +1338,8 @@ export class PluginInventoryGateway extends TypertRemoteService {
       } catch { signal.throwIfAborted() }
     }
     return local.withImageGpuTurn(() => produce(media, brief, signal, draw,
-      (image, prompt, seconds, previous, namedRefs, seed) =>
-        ref.renderRef2vaTakes(media, image, prompt, signal, seconds, previous, undefined, namedRefs, seed),
+      (image, prompt, seconds, previous, namedRefs, seed, previousTail) =>
+        ref.renderRef2vaTakes(media, image, prompt, signal, seconds, previous, undefined, namedRefs, seed, previousTail),
       verifyLocalH3Dialogue, finishProfile), signal)
   }
 
