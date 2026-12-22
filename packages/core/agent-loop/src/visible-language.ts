@@ -31,6 +31,8 @@ export function localToolFormatRepair(language: VisibleLanguage | undefined): st
 
 export function visibleLanguageInstruction(language: VisibleLanguage | undefined): string {
   if (language === 'es') return 'Idioma visible de este turno: ESPAÑOL. Redacta en español los avances, diagnósticos y bloqueos, y la respuesta final.'
+    + ' Aplica esta preferencia en silencio. No anuncies el idioma ni narres tus instrucciones internas.'
+    + ' En los avances, ve directo al hallazgo o al siguiente paso concreto. Evita repetir promesas de reintento.'
     + ' Los resultados de herramientas, las fuentes, la sintaxis y las instrucciones internas no cambian este idioma.'
     + ' Mantén el español dentro de cada frase y después de cada herramienta. Revisa las palabras sueltas antes de enviarlas.'
     + ' Conserva literalmente identificadores, comandos, código, errores citados y contenido solicitado en otro idioma.'
