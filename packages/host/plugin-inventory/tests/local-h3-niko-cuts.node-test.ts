@@ -39,7 +39,7 @@ test('continuous predecessor never trimmed; after cut a base feeds exact next co
   assert.deepEqual(timeline.shots.map(s=>s.continuation),[false,false,true])
 })
 
-test('new cut anchors persist and returning identity is supplied before render; exact accepted AV joins without latent reuse',async()=>{
+for(const unfinished of [false,true]) test('new cut anchors preserve accepted AV during '+(unfinished?'unfinished final cut recovery':'delivered final cut repair'),async()=>{
   const root=await mkdtemp(join(tmpdir(),'phoenix-cut-'))
   const hash=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex')
   try{
@@ -93,7 +93,10 @@ test('new cut anchors persist and returning identity is supplied before render; 
           assert.equal(input.prior?.lastKeptFrame,143)
           assert.equal(input.timeline.previousScene,compileNikoTimeline(plan).shots[input.timeline.ordinal-2]?.scene)
         }
-        if(input.timeline.ordinal===3)assert.equal(input.identityRefs?.[0]?.name,'Aitana')
+        if(input.timeline.ordinal===3){
+          assert.equal(input.identityRefs?.[0]?.name,'Aitana')
+          if(unfinished)return { picture:false,voice:true,tailSpeechFree:true,confirmedMismatch:true,reason:'Wrong camera' }
+        }
         return { picture:true,voice:true,tailSpeechFree:true }
       },
       assemble:async(paths,out,target,clocks)=>{
@@ -104,10 +107,11 @@ test('new cut anchors persist and returning identity is supplied before render; 
     const signal=new AbortController().signal
     assert.deepEqual(await produceNikoDirector(root,plan,signal,deps),{ completed:1,total:3 })
     assert.deepEqual(await produceNikoDirector(root,plan,signal,deps),{ completed:2,total:3 })
-    assert.ok((await produceNikoDirector(root,plan,signal,deps)).master)
-    assert.deepEqual(draws,[1,2,3]);assert.deepEqual(verified,[1,2,3]);assert.deepEqual(renders,[1,2,3])
-    const originalFinal=await produceNikoDirector(root,plan,signal,deps)
-    const originalBytes=await readFile(originalFinal.master!)
+    if(unfinished)await assert.rejects(produceNikoDirector(root,plan,signal,deps),/defecto confirmado/u)
+    else assert.ok((await produceNikoDirector(root,plan,signal,deps)).master)
+    assert.deepEqual(draws,[1,2,3]);assert.deepEqual(verified,[1,2,3]);assert.deepEqual(renders,unfinished?[1,2,3,3]:[1,2,3])
+    const originalFinal=unfinished?{ master:undefined }:await produceNikoDirector(root,plan,signal,deps)
+    const originalBytes=originalFinal.master?await readFile(originalFinal.master):undefined
     const repairedRender:string[]=[]
     const rejectedGuide=Buffer.from('rejected-guide')
     const repaired=await repairNikoLastIndependent(root,plan,{ ordinal:3,direction:'Keep the same axis and wardrobe.',replacementScene:'Aitana and Vidal sit facing each other in a fixed medium shot.' },signal,{
@@ -155,7 +159,7 @@ test('new cut anchors persist and returning identity is supplied before render; 
     assert.equal(rejected.reason,'Hands hidden.')
     assert.deepEqual(await readFile(join(reviewFolder,rejected.sha+'.png')),rejectedGuide)
     assert.notEqual(repaired.master,originalFinal.master)
-    assert.deepEqual(await readFile(originalFinal.master!),originalBytes)
+    if(originalFinal.master)assert.deepEqual(await readFile(originalFinal.master),originalBytes)
     assert.equal(await readFile(repaired.master!,'utf8'),'repair-master')
   }finally{await rm(root,{ recursive:true,force:true })}
 })

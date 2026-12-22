@@ -181,8 +181,14 @@ export function buildNikoSpeechTimingDirective(deliveredFrames:number,keepFrames
   const deadline=nikoSpeechDeadline(deliveredFrames,deliveredFrames-keepFrames,followingContinuation)
   const target=Math.max(0,deadline-.5)
   const finalSilence=deliveredFrames/24-target
+  const words=[...new Intl.Segmenter(undefined,{ granularity:'word' }).segment(line)].filter(part=>part.isWordLike).length
+  const naturalEnd=Math.min(target,Math.max(1.4,.55+words/2.2))
+  const earlyTail=target-naturalEnd>=.8
+    ? ' At a natural pace the single line ends at approximately '+naturalEnd.toFixed(2)+' seconds; '
+      +'the remaining time is quiet breathing, closed lips and the planned nonverbal reaction.' : ''
   return '\nStart the line promptly in the new action, with the speaker mouth clearly visible.'
-    +' Speak the complete literal naturally, without a long pause between clauses.'
+    +' The spoken audio is a single utterance of the complete literal at a natural pace.'
+    +earlyTail
     +' Finish every word within '+target.toFixed(2)+' seconds of the new action,'
     +' then keep all mouths closed for the final '+finalSilence.toFixed(2)+' seconds.'
     +' Keep the planned ambient sound continuous.'
@@ -542,7 +548,10 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           if(retryOf||reverify||priorRecheck)throw new HarnessError('Toma '+ordinal+': defecto confirmado tras el único reintento. '
             +(ordinal-1)+' de '+total+' tomas anteriores verificadas. '
             +(check.reason?.replace(/[\u0000-\u001f]/gu,' ').slice(0,500)??'No hay evidencia suficiente para adaptar la unión.')+' '
-            +'Se conservaron ambos candidatos. No iniciar otro plan; informar al usuario.',
+            +'Se conservaron ambos candidatos. No iniciar otro plan. '
+            +(retryOf&&ordinal===total&&ordinal>1&&timeline.cutAware&&!clock.continuation
+              ?'Revisa solo esta ultima toma independiente con standaloneRepair, correccion concreta en ingles y el dialogo original. Conserva el prefijo. No esperes otro mensaje.'
+              :'Informa al usuario o reanuda el avance guardado segun la evidencia.'),
           'PHOENIX_H3_QA_TERMINAL')
           await replaceNikoPointer(pointer,randomUUID(),attemptId,prequeueRetryOf)
           continue
@@ -583,7 +592,7 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
   const planSha=hash(JSON.stringify({ plain,refs:refs.map(r=>({ name:r.name,sha:hash(r.png) })),pin:deps.pin,
     profile:'niko-pinned22-cuts-v1' }))
   const folder=join(root,planSha.slice(0,32))
-  await lstat(join(folder,'master.mp4'))
+  const originalMaster=await lstat(join(folder,'master.mp4')).catch((error)=>{if(!missing(error))throw error;return undefined})
   const noDraw=async()=>{throw Error('Falta una referencia original; no se regenerará un artefacto aceptado.')}
   const anchors=await prepareNikoAnchors(folder,plan,timeline,{ ...deps,drawGroup:noDraw,drawScene:noDraw,
     resolveSpeaker:noDraw,reframeScene:noDraw },signal)
@@ -592,19 +601,47 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
   const store=createH3ReceiptStore(folder),paths:string[]=[],accepted=[]
   for(let i=1;i<=total;i++){
     const receipt=await store.accepted(revision,i)
-    if(!receipt)throw Error('No se pudo confirmar la toma original '+i+'.')
+    if(!receipt){
+      if(i===total&&!originalMaster)break
+      throw Error('No se pudo confirmar la toma original '+i+'.')
+    }
     const override=await readJoinOverride(join(folder,'join-override-'+i+'.json'))
     if(override)timeline=applyJoinOverride(plan,timeline,i,override,receipt)
     accepted.push(receipt);paths.push(join(folder,'h3-receipts-v1','attempts',receipt.candidate.attemptId,'video.mp4'))
   }
   const clock=timeline.shots[total-1],prevClock=timeline.shots[total-2],prev=accepted[total-2],replaced=accepted[total-1]
-  if(!clock||!prevClock||!prev||!replaced||clock.continuation)throw Error('No se confirmó el corte independiente.')
+  if(!clock||!prevClock||!prev||clock.continuation)throw Error('No se confirmó el corte independiente.')
+  // A terminal unfinished shot is eligible only after both original attempts were explicitly rejected.
+  // Re-read the sealed candidate receipts and exact bytes; never repair an unconfirmed or active take.
+  let replaces=replaced?.acceptanceSha
+  if(!replaces){
+    const pending=await optional(join(folder,'shot-'+total+'.json'))
+    const pointer=pending?JSON.parse(pending.toString()) as { attemptId?:string;retryOf?:string }:undefined
+    const ids=[pointer?.attemptId,pointer?.retryOf]
+    if(ids[0]===ids[1]||ids.some(id=>typeof id!=='string'||!/^[a-f0-9-]{36}$/u.test(id)))
+      throw Error('Faltan dos intentos finales rechazados y conservados.')
+    const candidates=[]
+    for(const id of ids as string[]){
+      const attempt=join(folder,'h3-receipts-v1','attempts',id)
+      const raw=JSON.parse((await readFile(join(attempt,'candidate','manifest.json'))).toString()) as { candidate:H3Candidate;candidateSha:string }
+      const marker=JSON.parse((await readFile(join(attempt,'confirmed-mismatch.json'))).toString()) as Record<string,unknown>
+      if(raw.candidate.attemptId!==id||raw.candidate.ordinal!==total||raw.candidate.planSha!==revision
+        ||raw.candidate.shotId!=='shot-'+total||marker.status!=='confirmed-mismatch'||marker.attemptId!==id
+        ||marker.planRevisionSha!==revision||marker.shotId!==raw.candidate.shotId
+        ||marker.videoSha!==raw.candidate.video.sha||marker.latentSha!==raw.candidate.latent.sha)
+        throw Error('Rechazo final no confirmado para este plan.')
+      const sealed=await store.recordCandidate(raw.candidate)
+      if(sealed.candidateSha!==raw.candidateSha)throw Error('Candidato final alterado.')
+      candidates.push(sealed.candidateSha)
+    }
+    replaces='rejected:'+hash(JSON.stringify(candidates))
+  }
   const anchor=anchors.get(clock.baseOrdinal)
   if(!anchor||!plan.nativeAudio)throw Error('Falta la referencia original.')
   const priorPath=paths[total-2]
   if(!priorPath)throw Error('Falta el archivo de la toma anterior.')
   const prior={ ...prev.candidate.video,path:priorPath,frames:prevClock.deliveredFrames,lastKeptFrame:prevClock.keepFrames-1 }
-  const identity={ version:3,originalRevision:revision,replaces:replaced.acceptanceSha,previous:prev.acceptanceSha,
+  const identity={ version:3,originalRevision:revision,replaces,previous:prev.acceptanceSha,
     ordinal:total,direction:repair.direction,anchorSha:anchor.sha,
     ...(repair.replacementScene?{ replacementScene:repair.replacementScene }:{}) }
   const repairRoot=join(root,'repair-v1-'+hash(JSON.stringify(identity)).slice(0,32))
@@ -680,7 +717,7 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
       assemble:async(newPaths,output,_target,newClocks)=>{
         if(newPaths.length!==1||!newPaths[0]||newClocks.length!==1||!newClocks[0])throw Error('Revisión debe producir solo una toma.')
         const clocks=[...timeline.shots.slice(0,-1),{ ...newClocks[0],ordinal:total,baseOrdinal:total }]
-        await deps.assemble([...paths.slice(0,-1),newPaths[0]],output,clocks.reduce((sum,c)=>sum+c.keepFrames,0),clocks)
+        await deps.assemble([...paths.slice(0,total-1),newPaths[0]],output,clocks.reduce((sum,c)=>sum+c.keepFrames,0),clocks)
       },
     })
     return { completed:result.master?total:total-1,total,...(result.master?{ master:result.master }:{}),

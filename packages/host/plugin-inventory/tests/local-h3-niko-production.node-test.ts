@@ -375,3 +375,16 @@ test('a one-shot editorial repair emits its action and literal line once, withou
   assert.equal(prompt.match(/Entonces deberíamos venir más seguido\./gu)?.length,1)
   assert.ok(prompt.includes('<d>'+line+'</d>'))
 })
+
+test('short speech has a single utterance and a physical quiet tail instead of filling all available time',()=>{
+  const line='El último tren se fue.'
+  const directive=buildNikoSpeechTimingDirective(158,142,false,line)
+  assert.match(directive,/single utterance/u)
+  assert.match(directive,/approximately [0-9.]+ seconds/u)
+  assert.match(directive,/quiet breathing/u)
+  assert.match(directive,/5\.34 seconds/u)
+  assert.equal(directive.includes(line),false)
+  const long=buildNikoSpeechTimingDirective(158,142,false,'Esta es una frase extensa que requiere respirar y hablar con naturalidad.')
+  assert.match(long,/5\.34 seconds/u)
+  assert.match(long,/single utterance/u)
+})

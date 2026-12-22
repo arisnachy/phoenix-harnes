@@ -49,7 +49,19 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
   let continuation=false
   let editorial=false
   let currentRequest:number|undefined
-  const calls=new Map<string,{ request:number; continuation:boolean; editorial:boolean; args:unknown; evidence:boolean; denied:boolean }>()
+  let currentOrdinal:number|undefined
+  type CallEvidence={
+    request:number
+    continuation:boolean
+    editorial:boolean
+    args:unknown
+    evidence:boolean
+    denied:boolean
+    terminal:boolean
+    accepted:Set<number>
+    rejected:Set<number>
+  }
+  const calls=new Map<string,CallEvidence>()
   for(const event of events){
     const data=record(event.data)
     if(event.type==='user/message'&&record(data?.source)?.kind==='user'){
@@ -62,14 +74,24 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
       if(data.callId===currentCallId){
         if(!continuation&&!repair)return { kind:'normal' }
         currentRequest=request
+        if(repair&&typeof data.arguments==='string'){try{
+          const edit=record(record(JSON.parse(data.arguments))?.standaloneRepair)
+          if(typeof edit?.ordinal==='number')currentOrdinal=edit.ordinal
+        }catch{ /* invalid repair arguments remain unavailable */ }}
         continue
       }
-      calls.set(data.callId,{ request,continuation,editorial,args:data.arguments,evidence:false,denied:false })
+      calls.set(data.callId,{ request,continuation,editorial,args:data.arguments,
+        evidence:false,denied:false,terminal:false,accepted:new Set(),rejected:new Set() })
     }
     if(event.type==='tool/media-preview'&&typeof data?.callId==='string'&&typeof data.previewId==='string'
       && /^[a-f0-9]{64}:(?:reference|accepted|candidate|rejected|assembly):\d+:[a-f0-9]{64}$/u.test(data.previewId)){
       const call=calls.get(data.callId)
-      if(call)call.evidence=true
+      if(call){
+        call.evidence=true
+        const ordinal=Number(data.previewId.split(':')[2])
+        if(data.kind==='accepted')call.accepted.add(ordinal)
+        if(data.kind==='rejected')call.rejected.add(ordinal)
+      }
     }
     if(event.type==='tool/result'){
       const message=record(data?.message)
@@ -78,14 +100,25 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
       const code=record(data?.error)?.code
       if(!call)continue
       if(code==='TOOL_NOT_OFFERED'||code==='ABORTED_BEFORE_DISPATCH')call.denied=true
+      if(code==='PHOENIX_H3_QA_TERMINAL')call.terminal=true
       if(code==='PHOENIX_H3_QA_TERMINAL'||code==='PHOENIX_H3_REFERENCE_REVIEW'
         ||hasSavedReferenceEvidence(message)||!code&&hasDeliveredEvidence(message))call.evidence=true
     }
   }
   if(currentRequest===undefined)return { kind:'normal' }
-  const source=[...calls.values()].reverse().find(call=>
-    call.request<currentRequest && !call.continuation && !call.editorial && call.evidence
-    && !call.denied && !isEditorialRevision(call.args))
+  const eligible=(call:CallEvidence)=>
+    !call.continuation&&!call.editorial&&call.evidence&&!call.denied&&!isEditorialRevision(call.args)
+  const previous=[...calls.values()].reverse()
+  const currentTerminal=repair?previous.find(call=>call.request===currentRequest&&eligible(call)&&call.terminal):undefined
+  if(currentTerminal&&(
+    currentOrdinal===undefined||!Number.isSafeInteger(currentOrdinal)||currentOrdinal<2||currentOrdinal>240
+    ||!currentTerminal.rejected.has(currentOrdinal)
+    ||Array.from({ length:currentOrdinal-1 },(_,i)=>i+1).some(i=>!currentTerminal.accepted.has(i))
+    ||previous.some(call=>call.request===currentRequest&&!call.denied&&isEditorialRevision(call.args))))
+    return { kind:'unavailable' }
+  if(repair&&!currentTerminal&&previous.some(call=>call.request===currentRequest&&call.terminal&&!call.denied))
+    return { kind:'unavailable' }
+  const source=currentTerminal??previous.find(call=>call.request<currentRequest&&eligible(call))
   if(typeof source?.args!=='string'||source.args.length>2_000_000)return { kind:'unavailable' }
   let args:Record<string,unknown>|undefined
   try{args=record(JSON.parse(source.args))}catch{return { kind:'unavailable' }}

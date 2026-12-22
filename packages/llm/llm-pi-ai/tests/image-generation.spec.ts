@@ -1466,3 +1466,21 @@ it('does not dispatch a fresh whole plan when the user explicitly preserved the 
   expect(generate).toHaveBeenCalledOnce()
   expect(generate.mock.calls[0]?.[0]).toMatchObject({ ...plan,standaloneRepair:{ ordinal:2,direction:request } })
 })
+
+it('dispatches one autonomous final cut repair after terminal QA without a new human message',async()=>{
+  const generate=vi.fn(async(_plan:unknown)=>{throw Error('Host repair reached')})
+  const tool=nativeVideoToolForTest(generate)
+  const plan={ imagePrompt:'Railway',durationSeconds:12,scenes:['A woman waits','A man answers'] }
+  const repair={ standaloneRepair:{ ordinal:2,direction:'Correct only the final shot',replacementScene:'A man alone looks left.' } }
+  const call=(callId:string,args:unknown)=>({ type:'tool/call',data:{ callId,name:'local_video_generation',arguments:JSON.stringify(args) } })
+  const preview=(kind:string,ordinal:number)=>({ type:'tool/media-preview',data:{ callId:'original',kind,ordinal,
+    previewId:'a'.repeat(64)+':'+kind+':'+ordinal+':'+'b'.repeat(64) } })
+  const events=[{ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',text:'Hazme un video' }] } },
+    call('original',plan),preview('accepted',1),preview('rejected',2),{ type:'tool/result',data:{
+      message:{ source:{ kind:'tool',callId:'original' } },error:{ code:'PHOENIX_H3_QA_TERMINAL' } } },call('repair',repair)]
+  const exec={ callId:'repair',signal:new AbortController().signal,agent:{ options:{ provider:'phoenix-local' },
+    session:{ header:{ cwd:tmpdir() },events } } }
+  await expect(tool.execute(repair,exec)).rejects.toThrow('Host repair reached')
+  expect(generate).toHaveBeenCalledOnce()
+  expect(generate.mock.calls[0]?.[0]).toMatchObject({ ...plan,standaloneRepair:repair.standaloneRepair })
+})

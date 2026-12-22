@@ -495,3 +495,26 @@ test('a new angle cannot certify contradictory eyelines or object continuity acr
     editorialDirection:'Same wardrobe and gaze towards the other actor.' },{ ...common,fetcher },new AbortController().signal)
   assert.equal(result.status,'mismatch');assert.match(result.reason??'',/cup vanished/)
 })
+
+test('rechecks a disputed opening composition from the same pixels against explicit storyboard evidence',async()=>{
+  const prompt='Woman on the left looking right; man on the right looking left.'
+  for(const mode of ['match','mismatch','fabricated','contradictory','unclear'] as const){
+    let calls=0
+    const fetcher:typeof fetch=async(_url,opts)=>{
+      const body=JSON.parse(String(opts?.body));calls++
+      assert.ok(JSON.stringify(body).includes(pixel.toString('base64')))
+      if(calls===1)return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:[
+        ['cast','match','Both visible'],['props','match','Correct'],['style','match','Anime'],
+        ['composition','mismatch','Woman looks right, contradicting that she looks right.'],
+      ] }) } }] })
+      assert.match(body.messages[0].content,/cita literal/u)
+      const row={ decision:mode==='fabricated'||mode==='contradictory'?'mismatch':mode,
+        expected:mode==='fabricated'?'Woman must face left':'Woman on the left looking right',
+        observed:mode==='mismatch'?'Woman on the right looking left':'Woman on the left looking right' }
+      return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(row) } }] })
+    }
+    const result=await verifyH3Anchor({ png:pixel,prompt,references:[],ordinal:1 },{ ...common,fetcher },new AbortController().signal)
+    assert.equal(calls,2)
+    assert.equal(result.status,mode==='fabricated'||mode==='contradictory'?'unclear':mode)
+  }
+})

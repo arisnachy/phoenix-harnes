@@ -632,6 +632,30 @@ export async function verifyH3Anchor(input: {
           if(finding.decision==='mismatch')failures.push(finding.check+': '+finding.reason)
           if(finding.decision==='unclear')doubts.push(finding.check+': '+finding.reason)
         }
+        // A free-text composition verdict may accuse the image of exactly the requested state.
+        // Recheck only a disputed composition once using the same actual pixels and named plan.
+        if(failures.length===1&&failures[0]?.startsWith('composition: ')){
+          const recheck=await sendVision(localProxy(options.baseURL),options.fetcher??fetch,modelId,
+            'Comprueba independientemente solo la composicion inicial contra los datos del plan y la imagen real. '
+            +'No inventes restricciones geometricas ni conviertas acciones futuras en postura inicial. '
+            +'Describe lo visible antes de decidir; la misma direccion de mirada no es una contradiccion. '
+            +'JSON exacto {decision:"match"|"mismatch"|"unclear",expected:string,observed:string}. '
+            +'expected debe ser una cita literal del plan o correccion editorial (no una preferencia inventada); '
+            +'observed describe evidencia visible. Marca mismatch solo si ambas condiciones son incompatibles; '
+            +'match solo cuando hay evidencia positiva de compatibilidad; si faltan datos usa unclear.',content,signal)
+          const row=recheck&&typeof recheck==='object'&&!Array.isArray(recheck)?recheck as Record<string,unknown>:undefined
+          const normal=(value:string)=>value.normalize('NFKC').trim().toLowerCase().replace(/\s+/gu,' ')
+          if(!pinned()||!row||Object.keys(row).length!==3||!['match','mismatch','unclear'].includes(String(row.decision))
+            ||typeof row.expected!=='string'||typeof row.observed!=='string'||row.expected.trim().length<3
+            ||row.expected.length>500||!row.observed.trim()||row.observed.length>500
+            ||![input.prompt,input.editorialDirection??''].some(value=>normal(value).includes(normal(row.expected as string))))
+            return unclear('No se pudo contrastar la composicion con una cita exacta del plan.')
+          if(row.decision==='unclear'||(row.decision==='mismatch'&&normal(row.expected)===normal(row.observed)))
+            return unclear('Composicion sin evidencia de una contradiccion.')
+          if(row.decision==='mismatch')return { status:'mismatch',reason:('composition: '+row.observed+' / '+row.expected).slice(0,500) }
+          if(doubts.length)return unclear(doubts.join('; ').slice(0,500))
+          return { status:'match' }
+        }
         if(failures.length)return { status:'mismatch',reason:failures.join('; ').slice(0,500) }
         if(doubts.length)return unclear(doubts.join('; ').slice(0,500))
         return { status:'match' }

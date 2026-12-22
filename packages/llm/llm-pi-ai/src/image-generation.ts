@@ -1870,7 +1870,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
   services.tools.register({
     name: 'local_video_generation',
     description: [
-      'REVISA UNA TOMA GUARDADA: si el usuario pide conservar las anteriores, usa exclusivamente standaloneRepair {ordinal,direction,replacementScene}; nunca envíes otro guion completo.',
+      'REVISA UNA TOMA GUARDADA: si el usuario pide conservar las anteriores, o el Host confirma dos defectos en el corte final independiente con prefijo aprobado, usa exclusivamente standaloneRepair {ordinal,direction,replacementScene}; nunca envíes otro guion completo.',
       'Usa MiniMax H3 primero para crear video. Para verificar disponibilidad sin renderizar usa local_video_status.',
       'Si falla, informa por qué y pide permiso antes de ofrecer otro motor. Primero planifica el guion y el reparto.',
       ...localH3PreflightGuide,
@@ -1881,8 +1881,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Para un episodio guardado de Singularity sin tomas verificadas, reanuda solo con resume=true, seriesId y episode. '
         + 'PHOENIX reencuadra un plan incompatible sin regenerar el guion; usa repairShots solo si indica que no puede hacerlo. ',
       'Si blockedShot indica un guion inválido y hay cero tomas verificadas, reanuda el mismo episodio con repairShots: scenes corregidas y dialogue literal por toma. Conserva reparto y voz. No crees otro episodio para esquivar un error.',
-      'Si el verificador agota sus dos intentos, no repitas el mismo plan automáticamente. Informa qué toma falló y conserva las tomas verificadas.',
-      'Para corregir únicamente la última toma independiente de un video suelto ya entregado, llama solo con standaloneRepair (ordinal y dirección concreta de la corrección). El Host recupera el plan original, conserva los segmentos aprobados y entrega una revisión separada. Incluye replacementScene: descripción positiva completa de la toma corregida, con posición física, mirada y cámara coherentes, sin instrucciones negativas ni acciones contradictorias del guion antiguo; el host conserva el diálogo y hablante original. Nunca envíes un plan nuevo para esa solicitud.',
+      'Si el verificador agota sus dos intentos, conserva las tomas verificadas. Si el Host permite revisión del corte final independiente, usa una vez standaloneRepair con corrección concreta y sin esperar otro mensaje; si no hay evidencia suficiente, informa sin volver a iniciar un plan.',
+      'Para corregir únicamente la última toma independiente de un video suelto entregado o del final rechazado dos veces con prefijo aprobado, llama solo con standaloneRepair (ordinal y dirección concreta de la corrección). El Host recupera el plan original, conserva los segmentos aprobados y entrega una revisión separada. Incluye replacementScene: descripción positiva completa de la toma corregida, con posición física, mirada y cámara coherentes, sin instrucciones negativas ni acciones contradictorias del guion antiguo; el host conserva el diálogo y hablante original. Nunca envíes un plan nuevo para esa solicitud.',
       'Para un video suelto, aunque tenga varias tomas o personajes, omite seriesId, episode, cast y characters. Describe el reparto en imagePrompt y scenes; no inventes una serie ni referencias guardadas.',
       'Si el usuario pide seguir el mismo video suelto sin cambios, revisar una toma guardada, conservar lo que está bien o terminar sin volver a generar, llama a local_video_generation sin argumentos. Esa llamada recupera el plan y reevalúa los candidatos guardados sin regenerar por defecto. No busques un inspector aparte ni solicites permisos de carpetas: la revisión se realiza dentro del Host con sus archivos ya autorizados. No reescribas el plan.',
       'Para un video suelto, PHOENIX_H3_STANDALONE_CONTINUATION significa que la producción avanzó y falta el MP4. Repite de inmediato la llamada con sus argumentos idénticos, sin inventar una serie ni pedir al usuario, salvo si canceló. Si falla o no avanza, no repitas a ciegas.',
@@ -1907,7 +1907,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         dialogue: { type: 'array', items: { type: 'string', maxLength: 500 }, maxItems: 240,
           description: 'Híbrido: frase literal e idioma solicitado por toma. Una línea vacía indica personajes en silencio y conserva ambiente, música y efectos. MiniMax genera la voz nativa.' },
         scenes: { type: 'array', items: { type: 'string' }, maxItems: 240,
-          description: 'Una descripción distinta por toma: reparte la duración total de forma equilibrada en tomas de 5 a 15 s (máximo 240). Con Singularity en RTX 3060, usa tomas de 5–6 s a 480p y 50 tomas para 300 s. De 6 a 12 s se admiten dos tomas cortas. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
+          description: 'Dirección visual interna en inglés (diálogo literal exclusivamente en dialogue). Una descripción distinta por toma: reparte la duración total de forma equilibrada en tomas de 5 a 15 s (máximo 240). Con Singularity en RTX 3060, usa tomas de 5–6 s a 480p y 50 tomas para 300 s. De 6 a 12 s se admiten dos tomas cortas. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
         visualStyle: { type: 'string', maxLength: 240,
           description: 'Estilo visual fijo para todos los planos de la producción: medio, líneas, paleta y técnica. No describe la acción.' },
         speakerVoices: { type: 'array', minItems: 1, maxItems: 12,
@@ -1936,9 +1936,9 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         resume: { type: 'boolean',
           description: 'Con true, pasa seriesId y episode; añade nativeAudio solo si el plan antiguo lo necesita.' },
         standaloneRepair: { type:'object',additionalProperties:false,required:['ordinal','direction','replacementScene'],
-          description:'Revisión de la última toma independiente ya entregada en este chat, sin regenerar el resto. No se combina con otros parámetros.',
+          description:'Revisión de la última toma independiente entregada o fallida con prefijo verificado en este chat, sin regenerar el resto. No se combina con otros parámetros.',
           properties:{ ordinal:{ type:'integer',minimum:2,maximum:240 },direction:{ type:'string',minLength:1,maxLength:1000 },
-            replacementScene:{ type:'string',minLength:8,maxLength:1400,description:'Descripción positiva INTEGRAL de la toma corregida, sin marcas de diálogo ni de reparto. Conserva la acción narrativa, identifica posiciones, miradas, objetos, cámara y evita instrucciones contradictorias antiguas.' } } },
+            replacementScene:{ type:'string',minLength:8,maxLength:1400,description:'Descripción positiva INTEGRAL en inglés de la toma corregida, sin marcas de diálogo ni de reparto. Conserva la acción narrativa, identifica posiciones, miradas, objetos, cámara y evita instrucciones contradictorias antiguas.' } } },
         repairShots: {
           type: 'object', additionalProperties: false, required: ['scenes', 'dialogue'],
           description: 'Solo con resume=true y cero tomas verificadas. Corrige las tomas del mismo episodio sin cambiar personajes, duración ni voz.',
@@ -1952,8 +1952,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         characters: { type: 'array', items: { type: 'string', maxLength: 64 }, minItems: 1, maxItems: 2,
           description: 'Nombres o alias de uno o dos personajes guardados de esta serie; reutiliza sus referencias Qwen-Image.' },
         cast: { type: 'string', maxLength: 800, description: 'Solo al crear la serie. Nombres, rasgos, vestuario, voces y acentos.' },
-        imagePrompt: { type: 'string', description: 'Plano inicial coherente: personajes, encuadre y ambiente, sin instrucciones de movimiento.' },
-        videoPrompt: { type: 'string', description: 'Acción, cámara y sonidos; requerido para una toma única. Para varias tomas híbridas con scenes explícitas puede omitirse. Mantén las frases exactas en dialogue y el ambiente y la música en nativeAudio.' },
+        imagePrompt: { type: 'string', description: 'Descripción interna en inglés. Plano inicial coherente: personajes, encuadre y ambiente, sin instrucciones de movimiento.' },
+        videoPrompt: { type: 'string', description: 'Dirección técnica en inglés: acción, cámara y sonidos; requerido para una toma única. Para varias tomas híbridas con scenes explícitas puede omitirse. Mantén las frases exactas en dialogue y el ambiente y la música en nativeAudio.' },
       },
     },
     output: {
@@ -2049,9 +2049,6 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         session.append('tool/media-preview',{ callId,previewId,kind:item.kind,ordinal:item.ordinal,total:item.total,...(clipId?{ clipId }:{}),content })
       }
       const localCallId = exec.callId ?? exec.rootCallId
-      if (session?.events && localCallId && localH3RequestHasTerminalQa(session.events, localCallId)) {
-        throw Error('Ya se conservó un candidato de este pedido. No se inició otro video ni se cambió de plan. Informa qué quedó pendiente y espera otra indicación del usuario.')
-      }
       const generateHost = gateway.generateLocalH3.bind(gateway)
       const generate = (plan: Parameters<NonNullable<typeof gateway.generateLocalH3>>[0], signal: AbortSignal) =>
         session?.append && session.events && typeof callId === 'string' && callId
@@ -2100,6 +2097,9 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
             ||edit.replacementScene.length>1400||/\[(?:speaker|cast|anchor|cut)\b/iu.test(edit.replacementScene))))throw Error('Revisión inválida. No se inició otro plan.')
         standaloneRepair={ ordinal:edit.ordinal,direction:edit.direction,
           ...(typeof edit.replacementScene==='string'?{ replacementScene:edit.replacementScene }:{}) }
+      }
+      if (!standaloneRepair && session?.events && localCallId && localH3RequestHasTerminalQa(session.events, localCallId)) {
+        throw Error('Ya se conservó un candidato de este pedido. No se inició otro video ni se cambió de plan. Informa qué quedó pendiente y espera otra indicación del usuario.')
       }
       // An explicit preserve-only request is a host invariant, not just a prompting suggestion.
       // Recover the original exact brief even if the model mistakenly sent every shot again.

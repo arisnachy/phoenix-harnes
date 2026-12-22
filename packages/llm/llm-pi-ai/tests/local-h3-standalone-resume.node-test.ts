@@ -73,3 +73,17 @@ test('an editorial retry using empty or whole-plan arguments cannot shadow the o
     fix,call('next-repair',{ standaloneRepair:{ ordinal:2,direction:'Correct camera.' } })]
   assert.deepEqual(findLocalH3StandaloneResume(events,'next-repair',true),{ kind:'resume',args:originalTwo })
 })
+
+test('autonomous last-cut repair selects the current request with terminal QA and a verified prefix only once',()=>{
+  const repair={ standaloneRepair:{ ordinal:3,direction:'Keep the original line, fix camera.',replacementScene:'Vidal sits alone.' } }
+  const accepted=(id:string,ordinal:number)=>({ type:'tool/media-preview',data:{ callId:id,kind:'accepted',ordinal,
+    previewId:'a'.repeat(64)+':accepted:'+ordinal+':'+'b'.repeat(64) } })
+  const rejected={ type:'tool/media-preview',data:{ callId:'a',kind:'rejected',ordinal:3,
+    previewId:'a'.repeat(64)+':rejected:3:'+'c'.repeat(64) } }
+  const start=[human('Haz un corto'),call('a',original),accepted('a',1),accepted('a',2),rejected,result('a','PHOENIX_H3_QA_TERMINAL')]
+  assert.deepEqual(findLocalH3StandaloneResume([...start,call('repair',repair)],'repair',true),{ kind:'resume',args:original })
+  assert.equal(findLocalH3StandaloneResume([...start,call('repair',repair),result('repair','PHOENIX_H3_QA_TERMINAL'),
+    call('again',repair)],'again',true).kind,'unavailable')
+  assert.equal(findLocalH3StandaloneResume([human('Haz un corto'),call('a',original),rejected,result('a','PHOENIX_H3_QA_TERMINAL'),
+    call('repair',repair)],'repair',true).kind,'unavailable')
+})
