@@ -1131,6 +1131,55 @@ it.each(['lease', 'stall', 'cancel'] as const)('advances an unchanged standalone
     await rm(root, { recursive: true, force: true })
   }
 })
+it('recovers the omitted multishot brief and exact nativeAudio alias without changing shots, words or retry identity', async () => {
+  const generate = vi.fn(async (_plan: unknown) => ({ completed: 1, total: 2 }))
+  const tool = nativeVideoToolForTest(generate)
+  const scenes = [' [speaker: Ana] Ana points west. ', '[speaker: Juan] Juan turns east.']
+  const dialogue = ['Mira allá.', 'Aquí voy.']
+  const nativeAudio = { language: 'Spanish', voice: 'Dominican narrator', soundscape: 'Wind', music: 'N/A' }
+  const plan = { imagePrompt: 'Ana and Juan, standing in the valley', durationSeconds: 12, scenes, dialogue }
+  const exec = videoToolExecutionForTest()
+  const raw = { ...plan, '/nativeAudio': nativeAudio }
+  await tool.execute(raw, exec)
+  await tool.execute({ ...plan, nativeAudio }, exec)
+  const first = generate.mock.calls[0]?.[0]
+  expect(first).toMatchObject({ videoPrompt: scenes[0]?.trim(), durationSeconds: 12, scenes, dialogue, nativeAudio })
+  expect(first).not.toHaveProperty('/nativeAudio')
+  expect(raw).not.toHaveProperty('nativeAudio')
+  expect(first).toEqual(generate.mock.calls[1]?.[0])
+})
+
+it.each([
+  ['both keys', { nativeAudio: { language: 'Spanish', voice: 'Narrator', soundscape: 'Wind', music: 'N/A' },
+    '/nativeAudio': { language: 'Spanish', voice: 'Narrator', soundscape: 'Wind', music: 'N/A' } }, /nativeAudio/u],
+  ['other alias', { '/audio': { language: 'Spanish' } }, /argumento/i],
+  ['invalid alias value', { '/nativeAudio': { language: 'Esp' } }, /audio nativo/u],
+  ['missing single-scene prompt', { scenes: ['Ana camina.'] }, /guion/i],
+  ['blank second scene', { scenes: ['Ana camina.', '  '] }, /tomas/i],
+  ['overlong source', { scenes: ['x'.repeat(2501), 'Ana llega.'] }, /guion|tomas/i],
+  ['malformed explicit prompt', { videoPrompt: ' ' }, /guion/i],
+] as const)('does not guess or dispatch an invalid native video plan: %s', async (_name, fields, error) => {
+  const generate = vi.fn(async (_plan: unknown) => ({ completed: 1, total: 2 }))
+  const tool = nativeVideoToolForTest(generate)
+  await expect(tool.execute({ imagePrompt: 'Ana in the valley', durationSeconds: 12,
+    scenes: ['Ana walks west.', 'Ana turns east.'], ...fields }, videoToolExecutionForTest())).rejects.toThrow(error)
+  expect(generate).not.toHaveBeenCalled()
+})
+
+function nativeVideoToolForTest(generateLocalH3: (plan: unknown) => Promise<unknown>): CapturedImageTool {
+  const registered = new Map<string, CapturedImageTool>()
+  const ctx = {
+    tools: { register: (tool: CapturedImageTool & { name: string }) => { registered.set(tool.name, tool) } },
+    get: () => ({ hybridVideoAvailable: () => true, generateLocalH3 }),
+  } as unknown as Context
+  installCodexImageGeneration(ctx)
+  return registered.get('local_video_generation')!
+}
+
+function videoToolExecutionForTest(): Parameters<CapturedImageTool['execute']>[1] {
+  return { signal: new AbortController().signal,
+    agent: { options: { provider: 'phoenix-local' }, session: { header: { cwd: tmpdir() } } } }
+}
 describe('local series character image workflow', () => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/gqkAAAAASUVORK5CYII=', 'base64')
   const attach = { attachmentId: 'sha256:series-test-output', mediaType: 'image/png', bytes: png.length, width: 1, height: 1, name: 'qwen.png' } as const

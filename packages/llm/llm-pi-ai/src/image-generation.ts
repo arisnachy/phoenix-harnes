@@ -1788,6 +1788,27 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
 const LOCAL_H3_TOOL_TIMEOUT_MS = 60 * 60_000
 const LOCAL_H3_EPISODE_LEASE_MS = 12 * 60_000
 
+/** Recover only the exact malformed alias observed in local model tool calls. */
+function localH3Arguments(raw: unknown): Record<string, unknown> {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw Error('Falta el guion del video.')
+  const args = raw as Record<string, unknown>
+  if (!Object.hasOwn(args, '/nativeAudio')) return args
+  if (Object.hasOwn(args, 'nativeAudio')) throw Error('No combines nativeAudio con /nativeAudio.')
+  const { '/nativeAudio': nativeAudio, ...rest } = args
+  return { ...rest, nativeAudio }
+}
+
+/** Multishot MiniMax reads each scene directly; the base brief need not repeat all scenes. */
+function localH3Brief(script: Record<string, unknown>, scenes: readonly string[], hybrid: boolean): ReturnType<typeof parseVideoBrief> {
+  if (hybrid && !Object.hasOwn(script, 'videoPrompt') && scenes.length > 1
+    && scenes.every(scene => scene.trim().length >= 3 && scene.length <= 2500 && !scene.includes('\0'))) {
+    // Use literal source text, not a synthesis or a truncation. Per-shot
+    // scenes and dialogue remain separate and in their original order.
+    return parseVideoBrief({ ...script, videoPrompt: scenes[0] })
+  }
+  return parseVideoBrief(script)
+}
+
 function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeContext): void {
   const host = (): {
     hybridVideoAvailable?(): boolean
@@ -1865,7 +1886,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           description: 'Nombres o alias de uno o dos personajes guardados de esta serie; reutiliza sus referencias Qwen-Image.' },
         cast: { type: 'string', maxLength: 800, description: 'Solo al crear la serie. Nombres, rasgos, vestuario, voces y acentos.' },
         imagePrompt: { type: 'string', description: 'Plano inicial coherente: personajes, encuadre y ambiente, sin instrucciones de movimiento.' },
-        videoPrompt: { type: 'string', description: 'Acción, cámara y sonidos de una toma única. Para varias tomas, usa scenes para acción y cámara, dialogue para frases exactas y nativeAudio para ambiente y música.' },
+        videoPrompt: { type: 'string', description: 'Acción, cámara y sonidos; requerido para una toma única. Para varias tomas híbridas con scenes explícitas puede omitirse. Mantén las frases exactas en dialogue y el ambiente y la música en nativeAudio.' },
       },
     },
     output: {
@@ -1918,7 +1939,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         return { model, progress: progress
           + ' Reanuda con resume=true, seriesId=' + value.seriesId + ' y episode=' + value.episode + '.' }
       }
-      const args = raw as Record<string, unknown>
+      const args = localH3Arguments(raw)
       if (args.resume === true) {
         const { seriesId, episode } = args
         if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
@@ -1967,7 +1988,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
           || (cast !== undefined && typeof cast !== 'string')) throw Error('Un episodio requiere MiniMax híbrido, seriesId y episode. Para video suelto omite seriesId, episode, cast y characters; describe el reparto en imagePrompt y scenes.')
         return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, {
-          ...parseVideoBrief(prompts), durationSeconds, scenes,
+          ...localH3Brief(prompts, scenes, hybrid), durationSeconds, scenes,
           ...(cast === undefined ? {} : { cast }),
           ...(Array.isArray(characters) ? { characters } : {}),
           ...(Array.isArray(dialogue) ? { dialogue } : {}),
@@ -1975,7 +1996,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         }, exec.signal, plan => generate(plan, exec.signal), { finish: true, leaseBudgetMs: LOCAL_H3_EPISODE_LEASE_MS }))
       }
       const plan = {
-        ...parseVideoBrief(script), durationSeconds, scenes, workspace: cwd,
+        ...localH3Brief(script, scenes, hybrid), durationSeconds, scenes, workspace: cwd,
         ...(Array.isArray(dialogue) ? { dialogue } : {}),
         ...(typeof guideWav === 'string' ? { guideWav } : {}),
         ...(nativeAudio === undefined ? {} : { nativeAudio }),
