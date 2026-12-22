@@ -1262,7 +1262,7 @@ export class ToolRuntime extends Service {
       const lastImage = resume && localDiscovery(agent)
         ? agent.session?.events?.findLast(event => event.type === 'tool/call' && event.data.name === NATIVE_IMAGE_GENERATION_TOOL)
         : undefined
-      const previousImage = recent || (lastImage !== undefined && agent.session.events.some(event =>
+      const previousImage = recent || (lastImage?.type === 'tool/call' && agent.session.events.some(event =>
         event.type === 'tool/result' && event.data.message.source.callId === lastImage.data.callId
         && (!event.data.error || event.data.error.code === 'TOOL_NOT_OFFERED')))
       this.imageCorrection.delete(agent)
