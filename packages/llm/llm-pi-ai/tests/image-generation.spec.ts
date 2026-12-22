@@ -1194,7 +1194,7 @@ describe('local series character image workflow', () => {
     try {
       const mock = setup(workspace)
       const result = await mock.invoke({ prompt: 'Ken, four-angle model sheet', backend: 'qwen-image' },
-        'Crea a Ken como la imagen de frente, perfil y espalda.', 'phoenix-local', attach)
+        'Crea a Ken como la imagen de frente, perfil y espalda.', 'phoenix-local', attach as ImageAttachmentRef)
       expect(result).toMatchObject({ provider: 'local', referenceSupplied: true })
       expect(Object.keys(result as object)).not.toContain('sourcePath')
       expect(Object.keys(result as object)).not.toContain('sourceAttachment')

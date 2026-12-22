@@ -276,7 +276,7 @@ it('rotates the lease for a 300-second episode, keeps every shot across cancella
   try {
     const total = 20
     const longEpisode = {
-      ...draft, durationSeconds: 300, dialogue: undefined,
+      ...draft, durationSeconds: 300, dialogue: Array.from({ length: total }, () => ''),
       scenes: Array.from({ length: total }, (_, i) => 'Ana recorre el pueblo. Plano ' + (i + 1)),
     }
     const shots: number[] = []
