@@ -62,3 +62,14 @@ test('failed editorial repair does not replace the immutable original plan on th
     human('Repara el final sin tocar lo anterior'),call('next-repair',repair)]
   assert.deepEqual(findLocalH3StandaloneResume(events,'next-repair',true),{ kind:'resume',args:original })
 })
+
+
+test('an editorial retry using empty or whole-plan arguments cannot shadow the original evidence',()=>{
+  const originalTwo={ ...original,scenes:['One','Two'],durationSeconds:12 }
+  const fix=human('Conserva la primera toma intacta y corrige solo la segunda.')
+  const events=[human('Haz un corto'),call('original',originalTwo),preview('original'),
+    fix,call('empty-repair',{}),result('empty-repair','PHOENIX_H3_REFERENCE_REVIEW'),
+    fix,call('mistaken-whole-plan',changed),result('mistaken-whole-plan','PHOENIX_H3_REFERENCE_REVIEW'),
+    fix,call('next-repair',{ standaloneRepair:{ ordinal:2,direction:'Correct camera.' } })]
+  assert.deepEqual(findLocalH3StandaloneResume(events,'next-repair',true),{ kind:'resume',args:originalTwo })
+})

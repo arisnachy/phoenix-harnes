@@ -47,13 +47,16 @@ function isEditorialRevision(raw:unknown):boolean {
 export function findLocalH3StandaloneResume(events:readonly Event[], currentCallId:string, repair=false):Selection {
   let request=0
   let continuation=false
+  let editorial=false
   let currentRequest:number|undefined
-  const calls=new Map<string,{ request:number; continuation:boolean; args:unknown; evidence:boolean; denied:boolean }>()
+  const calls=new Map<string,{ request:number; continuation:boolean; editorial:boolean; args:unknown; evidence:boolean; denied:boolean }>()
   for(const event of events){
     const data=record(event.data)
     if(event.type==='user/message'&&record(data?.source)?.kind==='user'){
       request++
-      continuation=sameVideoRequest(textBlocks(data?.content))
+      const quote=textBlocks(data?.content)
+      continuation=sameVideoRequest(quote)
+      editorial=hasExplicitPreservationQuote(quote)
     }
     if(event.type==='tool/call'&&data?.name==='local_video_generation'&&typeof data.callId==='string'){
       if(data.callId===currentCallId){
@@ -61,7 +64,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
         currentRequest=request
         continue
       }
-      calls.set(data.callId,{ request,continuation,args:data.arguments,evidence:false,denied:false })
+      calls.set(data.callId,{ request,continuation,editorial,args:data.arguments,evidence:false,denied:false })
     }
     if(event.type==='tool/media-preview'&&typeof data?.callId==='string'&&typeof data.previewId==='string'
       && /^[a-f0-9]{64}:(?:reference|accepted|candidate|rejected|assembly):\d+:[a-f0-9]{64}$/u.test(data.previewId)){
@@ -81,7 +84,8 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
   }
   if(currentRequest===undefined)return { kind:'normal' }
   const source=[...calls.values()].reverse().find(call=>
-    call.request<currentRequest && !call.continuation && call.evidence && !call.denied && !isEditorialRevision(call.args))
+    call.request<currentRequest && !call.continuation && !call.editorial && call.evidence
+    && !call.denied && !isEditorialRevision(call.args))
   if(typeof source?.args!=='string'||source.args.length>2_000_000)return { kind:'unavailable' }
   let args:Record<string,unknown>|undefined
   try{args=record(JSON.parse(source.args))}catch{return { kind:'unavailable' }}
@@ -89,6 +93,15 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     || args.resume===true||typeof args.imagePrompt!=='string'||!args.imagePrompt.trim()
     || (typeof args.videoPrompt!=='string'&&!Array.isArray(args.scenes)))return { kind:'unavailable' }
   return { kind:'resume',args }
+}
+
+function hasExplicitPreservationQuote(quote:string):boolean {
+  const words=quote.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+  const first=/\b(?:primera toma|primer corte|first shot|first cut|toma 1|shot 1)\b/u
+  const preserve=/\b(?:intact[ao]|intact|igual|conserv\w*|preserv\w*|unchanged|keep|sin tocar|no tocar)\b/u
+  const second=/\b(?:segunda toma|segundo corte|segunda|second shot|second cut|toma 2|shot 2|ultima toma|last shot)\b/u
+  const only=/\b(?:solo|solamente|unicamente|only|just)\b/u
+  return quote.length<=1000&&first.test(words)&&preserve.test(words)&&second.test(words)&&only.test(words)
 }
 
 /** Guard for an explicit preservation contract when the model mistakenly submits a whole brief.
@@ -100,12 +113,7 @@ export function explicitTwoShotPreservation(events:readonly Event[],currentCallI
     const data=record(event.data)
     if(event.type==='user/message'&&record(data?.source)?.kind==='user')quote=textBlocks(data?.content)
     if(event.type==='tool/call'&&data?.callId===currentCallId){
-      const words=quote.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
-      const first=/\b(?:primera toma|primer corte|first shot|first cut|toma 1|shot 1)\b/u
-      const preserve=/\b(?:intact[ao]|intact|igual|conserv\w*|preserv\w*|unchanged|keep|sin tocar|no tocar)\b/u
-      const second=/\b(?:segunda toma|segundo corte|segunda|second shot|second cut|toma 2|shot 2|ultima toma|last shot)\b/u
-      const only=/\b(?:solo|solamente|unicamente|only|just)\b/u
-      if(quote.length<=1000&&first.test(words)&&preserve.test(words)&&second.test(words)&&only.test(words))return quote.trim()
+      if(hasExplicitPreservationQuote(quote))return quote.trim()
       return undefined
     }
   }
