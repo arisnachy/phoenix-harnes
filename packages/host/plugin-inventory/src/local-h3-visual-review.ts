@@ -4,10 +4,17 @@ import { lstat, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 
+export interface H3ReviewTimeline {
+  readonly ordinal: number
+  readonly previousScene?: string
+  readonly futureScenes: readonly string[]
+  readonly visualStyle?: string
+}
 interface VisualReference { readonly label: string; readonly png: Buffer; readonly sha: string }
 export interface VisualInput {
   readonly candidateSha: string
   readonly storyBoard: string
+  readonly timeline?: H3ReviewTimeline
   readonly references: readonly VisualReference[]
   readonly rawFrames: number
   readonly trimHead: number
@@ -16,7 +23,7 @@ export interface VisualInput {
 }
 export interface VisualFrame { readonly frame: number; readonly png: Buffer }
 export interface Evidence {
-  readonly check: 'cast' | 'props' | 'style' | 'continuity' | 'mouth'
+  readonly check: 'cast' | 'props' | 'style' | 'continuity' | 'mouth' | 'narrative'
   readonly decision: 'match' | 'mismatch' | 'unclear'
   readonly frames: readonly number[]
   readonly reason: string
@@ -37,6 +44,7 @@ interface VisualDeps {
   readonly reviewLocal: (request: {
     readonly instructions: string
     readonly storyBoard: string
+    readonly timeline?: H3ReviewTimeline
     readonly references: readonly VisualReference[]
     readonly frames: readonly VisualFrame[]
     readonly speech?: VisualInput['speech']
@@ -48,7 +56,7 @@ const pngSignature = '89504e470d0a1a0a'
 function png(data: Buffer, limit: number) {
   return Buffer.isBuffer(data) && data.length >= 24 && data.length <= limit && data.toString('hex', 0, 8) === pngSignature
 }
-const wantedChecks = ['cast', 'props', 'style', 'continuity', 'mouth'] as const
+const wantedChecks = ['cast', 'props', 'style', 'continuity', 'mouth', 'narrative'] as const
 function framePlan(input: VisualInput) {
   const { rawFrames, trimHead, trimTail, speech } = input
   const end = rawFrames - trimTail - 1
@@ -58,24 +66,24 @@ function framePlan(input: VisualInput) {
       || speech.startFrame < trimHead || speech.startFrame + 1 >= speech.endFrame || speech.endFrame > end + 1))) {
     return undefined
   }
-  return [...new Set([trimHead, trimHead + 2, end, ...(speech
+  return [...new Set([trimHead, input.timeline ? Math.floor((trimHead + end) / 2) : trimHead + 2, end, ...(speech
     ? [speech.startFrame, Math.floor((speech.startFrame + speech.endFrame - 1) / 2), speech.endFrame - 1] : [])])].sort((a, b) => a - b)
 }
-function asFindings(raw: unknown, frames: readonly number[], speech: VisualInput['speech']): Evidence[] | undefined {
+function asFindings(raw: unknown, frames: readonly number[], speech: VisualInput['speech'], timeline?: H3ReviewTimeline): Evidence[] | undefined {
   if (!raw || typeof raw !== 'object' || Object.keys(raw).length !== 1 || !('findings' in raw)
-    || !Array.isArray(raw.findings) || raw.findings.length !== (speech ? 5 : 4)) return undefined
+    || !Array.isArray(raw.findings) || raw.findings.length !== (speech ? 5 : 4) + (timeline ? 1 : 0)) return undefined
   const seen = new Set<string>()
   const findings: Evidence[] = []
   for (const item of raw.findings) {
     if (!item || typeof item !== 'object'
       || Object.keys(item).some(k => !['check', 'decision', 'frames', 'reason', 'speaker'].includes(k))
       || ('speaker' in item && (item.check !== 'mouth' || typeof item.speaker !== 'string' || item.speaker.length > 80))
-      || !wantedChecks.includes(item.check) || (item.check === 'mouth' && !speech) || seen.has(item.check)
+      || !wantedChecks.includes(item.check) || (item.check === 'mouth' && !speech) || (item.check === 'narrative' && !timeline) || seen.has(item.check)
       || (item.decision !== 'match' && item.decision !== 'mismatch' && item.decision !== 'unclear')
       || typeof item.reason !== 'string' || !item.reason.trim() || item.reason.length > 320
       || !Array.isArray(item.frames) || item.frames.length < 1 || item.frames.length > frames.length
       || item.frames.some((frame: unknown) => typeof frame !== 'number' || !frames.includes(frame))) return undefined
-    if ((item.check === 'continuity' || item.check === 'props' || item.check === 'style') && item.decision === 'match'
+    if ((item.check === 'continuity' || item.check === 'props' || item.check === 'style' || item.check === 'narrative') && item.decision === 'match'
       && (!item.frames.includes(frames[0]) || !item.frames.includes(frames[frames.length - 1]))) return undefined
     if (item.check === 'mouth' && speech
       && !item.frames.some((frame: number) => frame >= speech.startFrame && frame < speech.endFrame)) return undefined
@@ -103,7 +111,11 @@ export async function inspectH3CandidateVisual(input: VisualInput, deps: VisualD
   signal.throwIfAborted()
   const frames = framePlan(input)
   if (!sha.test(input.candidateSha) || !frames || !input.storyBoard.trim() || input.storyBoard.length > 1600
-    || input.references.length < 1 || input.references.length > 2 || input.references.some(ref =>
+    || (input.timeline && (!Number.isSafeInteger(input.timeline.ordinal) || input.timeline.ordinal < 1
+      || input.timeline.ordinal > 240 || input.timeline.futureScenes.length > 239
+      || input.timeline.futureScenes.some(scene => typeof scene !== 'string' || scene.length > 1600)
+      || (input.timeline.previousScene?.length ?? 0) > 1600 || (input.timeline.visualStyle?.length ?? 0) > 1600))
+    || input.references.length < 1 || input.references.length > (input.timeline ? 3 : 2) || input.references.some(ref =>
     !ref.label.trim() || ref.label.length > 80 || !png(ref.png, 4 * 1024 * 1024)
       || createHash('sha256').update(ref.png).digest('hex') !== ref.sha)) return unavailable('Plan o referencia incompleta.')
   try {
@@ -116,9 +128,16 @@ export async function inspectH3CandidateVisual(input: VisualInput, deps: VisualD
     }
     signal.throwIfAborted()
     const findings = asFindings(await deps.reviewLocal({
-      instructions, storyBoard: input.storyBoard, references: input.references, frames: sampled,
+      instructions: instructions + (input.timeline
+        ? ' Añade un hallazgo obligatorio narrative. Inspecciona principio, mitad y final de la toma actual: '
+          + 'si una acción, personaje, objeto, movimiento, cambio de estado o revelación reservada para otro plano aparece antes de tiempo, '
+          + 'falta una acción obligatoria, se invierte la dirección sin motivación o cambia el lugar/estilo sin un corte previsto, marca mismatch. '
+          + 'No confundas un elemento persistente con un evento futuro. Compara el último fotograma anterior si está disponible. '
+          + 'Los cambios previstos son válidos. Si la evidencia no basta, usa unclear; no inventes lo que no se ve.' : ''),
+      storyBoard: input.storyBoard, references: input.references, frames: sampled,
+      ...(input.timeline ? { timeline: input.timeline } : {}),
       ...(input.speech ? { speech: input.speech } : {}),
-    }, signal), frames, input.speech)
+    }, signal), frames, input.speech, input.timeline)
     signal.throwIfAborted()
     if (!findings) return unavailable('La respuesta visual no incluye evidencia válida de los fotogramas.')
     const status = findings.some(item => item.decision === 'mismatch') ? 'visual-mismatch' as const

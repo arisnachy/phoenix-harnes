@@ -77,3 +77,28 @@ test('does not accept truncation, prose-wrapped JSON, unfinished responses or re
     assert.equal(result.status, 'not-certified')
   }
 })
+
+test('timeline review samples middle events and refuses premature narrative milestones across genres', async () => {
+  for (const [current, future, reason] of [
+    ['A traveler waits on an empty platform.', 'A train arrives in the next shot.', 'Train visible prematurely.'],
+    ['A chef prepares a sealed box.', 'The box opens to reveal a cake later.', 'Cake appears before the reveal.'],
+  ]) {
+    const fetcher: typeof fetch = async (_url, options) => {
+      const body = JSON.parse(String(options?.body))
+      assert.match(body.messages[0].content, /narrative/u)
+      const parts = body.messages[1].content
+      assert.ok(parts.some((p: { text?: string }) => p.text?.includes(future)))
+      assert.ok(parts.some((p: { text?: string }) => p.text?.includes('Fotograma real 89')))
+      const findings = ['cast', 'props', 'style', 'continuity', 'narrative'].map(check => ({
+        check, decision: check === 'narrative' ? 'mismatch' : 'match',
+        frames: check === 'narrative' ? [89] : [22, 157],
+        reason: check === 'narrative' ? reason : 'Visible.',
+      }))
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ findings }) } }] })
+    }
+    const result = await createH3LocalVisionVerifier({ ...common, fetcher })({
+      ...input, storyBoard: current, timeline: { ordinal: 1, futureScenes: [future], visualStyle: 'consistent 2D' },
+    }, new AbortController().signal)
+    assert.equal(result.status, 'visual-mismatch')
+  }
+})
