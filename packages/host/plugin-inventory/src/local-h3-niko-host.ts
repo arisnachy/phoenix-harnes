@@ -139,17 +139,29 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       const tailEnd=c.deliveredFrames/24-.9
       let bounds:NativeH3SpeechBounds|undefined
       const voice=await verifyLocalH3Dialogue(await readFile(c.video.path),input.line,input.language,signal,input.speaker,
-        (b)=>{bounds=b},tailEnd)
-      if(voice!==true || (input.line && (!bounds || !input.speaker))) return { picture:false,voice:false,tailSpeechFree:false }
+        (b)=>{bounds=b},tailEnd).catch(() => { signal.throwIfAborted(); return 'review' as const })
+      const refs=[{ label:'group',png:input.group,sha:hash(input.group) },
+        ...(input.speakerPng&&input.speaker?[{ label:input.speaker,png:input.speakerPng,sha:hash(input.speakerPng) }]:[])]
+      if(input.prior){
+        const frames=input.timeline.ordinal===2?158:136
+        const priorFrame=(await extractH3VisualFrames(media.python,root,input.prior.path,frames,[frames-1],signal))[0]
+        if(!priorFrame) return { picture:false,voice:voice===true,tailSpeechFree:false,reason:'Falta fotograma previo.' }
+        refs.push({ label:'Final real de toma anterior aprobada',png:priorFrame.png,sha:hash(priorFrame.png) })
+      }
       const check=createH3LocalVisionVerifier({ ...options,
         extract:(ordinals,s)=>extractH3VisualFrames(media.python,root,c.video.path,c.deliveredFrames,ordinals,s) })
-      const visual=await check({ candidateSha:c.video.sha,storyBoard:input.scene,
-        references:[{ label:'group',png:input.group,sha:hash(input.group) },
-          ...(input.speakerPng&&input.speaker?[{ label:input.speaker,png:input.speakerPng,sha:hash(input.speakerPng) }]:[])],
+      const visual=await check({ candidateSha:c.video.sha,storyBoard:input.scene,timeline:input.timeline,
+        references:refs,
         rawFrames:c.deliveredFrames,trimHead:0,trimTail:0,
         ...(bounds&&input.speaker?{ speech:{ speaker:input.speaker,startFrame:Math.floor(bounds.start*24),
           endFrame:Math.ceil(bounds.end*24) } }:{}) },signal)
-      return { picture:visual.status==='consistent-samples',voice:true,tailSpeechFree:!input.line||!!bounds&&bounds.end<=tailEnd }
+      const reason=visual.status==='visual-mismatch' && 'findings' in visual
+        ? visual.findings.filter(f=>f.decision==='mismatch').map(f=>f.check+': '+f.reason).join('; ').slice(0,360)
+        : 'reason' in visual ? visual.reason : undefined
+      return { picture:visual.status==='consistent-samples',voice:voice===true,
+        tailSpeechFree:!input.line||!!bounds&&bounds.end<=tailEnd,
+        confirmedMismatch:visual.status==='visual-mismatch'||voice===false,
+        reason:[reason,voice===false?'Diálogo incorrecto corroborado.':voice==='review'?'Audio no concluyente.':''].filter(Boolean).join(' ').slice(0,500) }
     },
     assemble:async(paths,output,targetFrames)=>{
       const tmp=output+'.'+randomUUID()+'.mp4'

@@ -6,9 +6,9 @@ import { promisify } from 'node:util'
 
 export interface H3ReviewTimeline {
   readonly ordinal: number
-  readonly previousScene?: string
+  readonly previousScene?: string | undefined
   readonly futureScenes: readonly string[]
-  readonly visualStyle?: string
+  readonly visualStyle?: string | undefined
 }
 interface VisualReference { readonly label: string; readonly png: Buffer; readonly sha: string }
 export interface VisualInput {
