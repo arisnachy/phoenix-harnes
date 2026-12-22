@@ -1185,6 +1185,7 @@ it('offers the native actuator immediately for a targeted Desktop Live capture',
 
 it.each([
   ['excelenmte entonces has una imagen con qwen imagen', 'image_generation', true],
+  ['[Finix Team]\nhay que crear la imgane del personaje de todos sus lados para la biblia de la serie', 'image_generation', true],
   ['[Finix Team]\ncrame un video de 12 segundo dividios en 2 bloques de 6segundo de un anime', 'local_video_generation', true],
   ['No crame un video', 'local_video_generation', false],
   ['Corrige la frase «crame un video»', 'local_video_generation', false],
@@ -1267,4 +1268,29 @@ it('recovers a rejected local tool by exact name without replaying the action', 
     expect(adapter.requests[2]?.tools?.map(item => item.name)).toContain(name)
     expect(calls).toBe(1)
   } finally { await ctx.fiber.dispose() }
+})
+
+it.each([
+  [[], false],
+  [['Reintenta generar la hoja de personajes de la serie con Qwen-Image (image_generation, backend=qwen-image)', 'que es lo que falla y como arregalr?', 'prueba de nuevo', 'haslo con otro que no sea canvas'], true],
+  [['Haz una imagen del personaje', 'Haz un video de prueba'], false],
+  [['Haz una imagen del personaje', 'No hagas la imagen'], false],
+])('resolves a short image retry only from the same conversation: %j', async (history, admitted) => {
+  const { ctx, agent } = await mount()
+  await ctx.plugin(SessionStore)
+  Object.assign(agent, { options: { provider: 'phoenix-local' }, session: ctx.sessions.create() })
+  ctx.tools.register(tool('image_generation'))
+  ctx.tools.register(tool('local_image_status'))
+  ctx.tools.register(tool('mcp__canva__generate_image'))
+  for (const line of history) agent.session.append('user/message', message(line, { kind: 'user' }), { surfaceOp: 'append' })
+  const retry = message('[Finix Team]\nprueba  de nuevo', { kind: 'user' })
+  emitAgentEvent(ctx, agent, 'agent/inbox/claimed', { message: retry, turn: 1 })
+  const options = await ctx.systemPrompt.assemble({
+    scope: agent, requestProvider: 'phoenix-local', incomingUserText: '[Finix Team]\nprueba  de nuevo',
+    localToolBudget: { maxTools: 100, maxSchemaChars: 100_000 },
+  })
+  expect(options.tools.map(t => t.name).includes('image_generation')).toBe(admitted)
+  expect(options.tools.map(t => t.name)).not.toContain('mcp__canva__generate_image')
+  const result = await ctx.tools.execute({ signal, callId: CallId('bible-retry'), name: 'image_generation', agent, arguments: {} })
+  expect(result.isError).toBe(!admitted)
 })
