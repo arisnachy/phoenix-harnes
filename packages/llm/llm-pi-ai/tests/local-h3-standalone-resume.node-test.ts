@@ -112,3 +112,20 @@ test('within the same originating request prefer real rendered evidence over lat
     resume,call('again',{})]
   assert.deepEqual(findLocalH3StandaloneResume(events,'again'),{ kind:'resume',args:lab })
 })
+
+test('a resumed request repairs the final rejected shot against the original accepted revision, once',()=>{
+  const lab={ ...original,scenes:['One','Two'],durationSeconds:12 }
+  const media=(callId:string,kind:string,ordinal:number,rev='a')=>({ type:'tool/media-preview',data:{
+    callId,kind,ordinal,previewId:rev.repeat(64)+':'+kind+':'+ordinal+':'+'b'.repeat(64) } })
+  const repair={ standaloneRepair:{ ordinal:2,direction:'Keep green sleeve and original dialogue.' } }
+  const start=[human('Haz un corto de doce segundos'),call('actual',lab),media('actual','accepted',1),
+    media('actual','candidate',2),result('actual','PHOENIX_H3_QA_TERMINAL'),
+    human('Continua el mismo corto y corrige cualquier defecto que encuentres sin empezar de cero.'),
+    call('premature',repair),result('premature','INVALID_ARGS'),
+    call('resumed',changed),media('resumed','rejected',2),result('resumed','PHOENIX_H3_QA_TERMINAL')]
+  assert.deepEqual(findLocalH3StandaloneResume([...start,call('repair',repair)],'repair',true),{ kind:'resume',args:lab })
+  assert.deepEqual(findLocalH3StandaloneResume([...start,call('repair',repair),result('repair','INVALID_ARGS'),
+    call('again',repair)],'again',true),{ kind:'unavailable' })
+  const foreign=[...start.slice(0,-2),media('resumed','rejected',2,'c'),result('resumed','PHOENIX_H3_QA_TERMINAL')]
+  assert.deepEqual(findLocalH3StandaloneResume([...foreign,call('repair',repair)],'repair',true),{ kind:'unavailable' })
+})

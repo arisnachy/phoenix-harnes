@@ -75,8 +75,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     denied:boolean
     terminal:boolean
     rendered:boolean
-    accepted:Set<number>
-    rejected:Set<number>
+    byRevision:Map<string,{ accepted:Set<number>; rejected:Set<number> }>
   }
   const calls=new Map<string,CallEvidence>()
   for(const event of events){
@@ -98,17 +97,21 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
         continue
       }
       calls.set(data.callId,{ request,continuation,editorial,args:data.arguments,
-        evidence:false,denied:false,terminal:false,rendered:false,accepted:new Set(),rejected:new Set() })
+        evidence:false,denied:false,terminal:false,rendered:false,byRevision:new Map() })
     }
     if(event.type==='tool/media-preview'&&typeof data?.callId==='string'&&typeof data.previewId==='string'
       && /^[a-f0-9]{64}:(?:reference|accepted|candidate|rejected|assembly):\d+:[a-f0-9]{64}$/u.test(data.previewId)){
       const call=calls.get(data.callId)
       if(call){
         call.evidence=true
-        const ordinal=Number(data.previewId.split(':')[2])
-        if(data.kind==='candidate'||data.kind==='accepted'||data.kind==='rejected'||data.kind==='assembly')call.rendered=true
-        if(data.kind==='accepted')call.accepted.add(ordinal)
-        if(data.kind==='rejected')call.rejected.add(ordinal)
+        const [revision,kind,rawOrdinal]=data.previewId.split(':')
+        const ordinal=Number(rawOrdinal)
+        if(!revision||data.kind!==kind||!Number.isSafeInteger(ordinal)||ordinal<0||ordinal>240)continue
+        const proof=call.byRevision.get(revision)??{ accepted:new Set<number>(),rejected:new Set<number>() }
+        call.byRevision.set(revision,proof)
+        if(kind==='candidate'||kind==='accepted'||kind==='rejected'||kind==='assembly')call.rendered=true
+        if(kind==='accepted')proof.accepted.add(ordinal)
+        if(kind==='rejected')proof.rejected.add(ordinal)
       }
     }
     if(event.type==='tool/result'){
@@ -128,22 +131,42 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
   const eligible=(call:CallEvidence)=>
     !call.continuation&&!call.editorial&&call.evidence&&!call.denied&&!isEditorialRevision(call.args)
   const previous=[...calls.values()].reverse()
-  const currentTerminal=repair?previous.find(call=>call.request===currentRequest&&eligible(call)&&call.terminal):undefined
-  if(currentTerminal&&(
-    currentOrdinal===undefined||!Number.isSafeInteger(currentOrdinal)||currentOrdinal<2||currentOrdinal>240
-    ||!currentTerminal.rejected.has(currentOrdinal)
-    ||Array.from({ length:currentOrdinal-1 },(_,i)=>i+1).some(i=>!currentTerminal.accepted.has(i))
-    ||previous.some(call=>call.request===currentRequest&&!call.denied&&isEditorialRevision(call.args))))
-    return { kind:'unavailable' }
-  if(repair&&!currentTerminal&&previous.some(call=>call.request===currentRequest&&call.terminal&&!call.denied))
-    return { kind:'unavailable' }
+  const currentTerminal=repair?previous.find(call=>call.request===currentRequest&&call.terminal
+    &&!call.denied&&!call.editorial&&!isEditorialRevision(call.args)):undefined
   const prior=previous.filter(call=>call.request<currentRequest&&eligible(call))
   const recentRequest=prior[0]?.request
   const originating=prior.filter(call=>call.request===recentRequest)
+  if(currentTerminal){
+    const terminalIndex=previous.indexOf(currentTerminal)
+    if(currentOrdinal===undefined||!Number.isSafeInteger(currentOrdinal)||currentOrdinal<2||currentOrdinal>240
+      ||previous.slice(0,terminalIndex).some(call=>call.request===currentRequest&&!call.denied&&isEditorialRevision(call.args)))
+      return { kind:'unavailable' }
+    const ordinal=currentOrdinal
+    const revisions=[...currentTerminal.byRevision.entries()].filter(([,proof])=>proof.rejected.has(ordinal))
+    if(revisions.length!==1)return { kind:'unavailable' }
+    const revision=revisions[0]?.[0]
+    if(!revision)return { kind:'unavailable' }
+    // A continuation call can carry empty or changed arguments. Match its actual
+    // rejected receipt to the same production's original admitted brief.
+    const origin=currentTerminal.continuation
+      ?originating.find(call=>call.byRevision.has(revision)):currentTerminal
+    const originalArgs=standaloneArguments(origin?.args)
+    if(!origin||!originalArgs)return { kind:'unavailable' }
+    const verified=new Set<number>()
+    for(const call of previous.slice(terminalIndex)){
+      if(call.request<origin.request||call.denied||isEditorialRevision(call.args))continue
+      for(const accepted of call.byRevision.get(revision)?.accepted??[])verified.add(accepted)
+    }
+    if(Array.from({ length:ordinal-1 },(_,i)=>i+1).some(i=>!verified.has(i)))
+      return { kind:'unavailable' }
+    return { kind:'resume',args:originalArgs }
+  }
+  if(repair&&previous.some(call=>call.request===currentRequest&&call.terminal&&!call.denied))
+    return { kind:'unavailable' }
   // A later reference-only attempt cannot shadow the already rendered production
   // from the same request. Do not cross into a different human request to rank.
-  if(!currentTerminal&&originating[0]&&!standaloneArguments(originating[0].args))return { kind:'unavailable' }
-  const source=currentTerminal??originating.find(call=>call.rendered||call.terminal)??originating[0]
+  if(originating[0]&&!standaloneArguments(originating[0].args))return { kind:'unavailable' }
+  const source=originating.find(call=>call.rendered||call.terminal)??originating[0]
   const args=standaloneArguments(source?.args)
   if(!args)return { kind:'unavailable' }
   return { kind:'resume',args }
