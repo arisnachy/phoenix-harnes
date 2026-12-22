@@ -1,0 +1,64 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { buildNikoPinned22Graph, assertNikoSockets, parseNikoOutputs, validateNikoLatentHeader } from './phoenix-niko-av-worker.mjs'
+
+test('approved pinned22 graph loads actual latent and trims audio and video together', () => {
+  const g = buildNikoPinned22Graph({prompt:'A walks toward B.',seed:43,continuation:true,speakerRef:true})
+  assert.equal(g['5'].inputs.length,158)
+  assert.equal(g['5'].inputs.width,864)
+  assert.equal(g['5'].inputs.height,480)
+  assert.deepEqual(g['5'].inputs['ref_images.ref_image_1'],['36',0])
+  assert.equal(g['9'].inputs.steps,8)
+  assert.deepEqual(g['11'].inputs.positive,['32',0])
+  assert.deepEqual(g['11'].inputs.latent_image,['32',2])
+  assert.deepEqual(g['31'].inputs,{latent_path:'predecessor.safetensors',stock_format:false,clip_index:1,folder:'input'})
+  assert.deepEqual(g['32'].inputs,{context_length:'22',audio_vae:['4',0],hold:'pinned',conditioning:['5',0],vae:['3',0],latent:['5',1],context_latent:['31',0],sound_release:12,geiru_drop:false,audio_context_length:18})
+  assert.deepEqual(g['14'].inputs,{images:['33',0],audio:['33',1],fps:24})
+  assert.deepEqual(g['34'].inputs.latent,['11',0])
+  assert.deepEqual(g['34'].inputs.pin_frames,['32',1])
+  assert.ok(!Object.values(g).some(n=>n.class_type==='LoadVideo'))
+  const first=buildNikoPinned22Graph({prompt:'First shot.',seed:42,continuation:false,speakerRef:true})
+  assert.equal(first['31'].inputs.clip_index,0)
+  assert.throws(()=>buildNikoPinned22Graph({prompt:'First shot.',seed:42,continuation:false,speakerRef:'yes'}),/input/i)
+})
+test('runtime object_info rejects missing sockets and wrong output type',()=>{
+  const g=buildNikoPinned22Graph({prompt:'Test shot.',seed:1,continuation:true,speakerRef:true})
+  const schema={}
+  for (const n of Object.values(g)) {
+    schema[n.class_type]??={input:{required:{},optional:{}},output:['ANY','ANY','ANY','ANY']}
+    for(const k of Object.keys(n.inputs))schema[n.class_type].input.required[k]=['ANY',{}]
+  }
+  schema.MiniMaxH3MotionContext.output=['CONDITIONING','INT','LATENT','INT']
+  schema.MiniMaxH3MotionContextTrim.output=['IMAGE','AUDIO']
+  schema.MiniMaxH3MotionContextLoadLatent.output=['LATENT','INT','INT']
+  assert.doesNotThrow(()=>assertNikoSockets(g,schema))
+  delete schema.MiniMaxH3MotionContext.input.required.context_latent
+  assert.throws(()=>assertNikoSockets(g,schema),/context_latent/)
+  schema.MiniMaxH3MotionContext.input.required.context_latent=['LATENT',{}]
+  schema.MiniMaxH3MotionContext.output[2]='IMAGE'
+  assert.throws(()=>assertNikoSockets(g,schema),/output/)
+})
+test('history requires the exact isolated MP4 and latent descriptors',()=>{
+  const job={status:{status_str:'success',completed:true},outputs:{'15':{images:[{filename:'take_00001_.mp4',subfolder:'',type:'output'}]},'34':{latents:[{filename:'clip_00001.safetensors',subfolder:'',type:'output'}]}}}
+  assert.deepEqual(parseNikoOutputs(job),{video:'take_00001_.mp4',latent:'clip_00001.safetensors'})
+  const escaped=structuredClone(job);escaped.outputs['34'].latents[0].subfolder='..'
+  assert.throws(()=>parseNikoOutputs(escaped),/latent/i)
+  const incomplete=structuredClone(job);delete incomplete.outputs['34']
+  assert.throws(()=>parseNikoOutputs(incomplete),/latent/i)
+})
+test('sidecar requires the native AV tensor layout and expected pin',()=>{
+  const h={__metadata__:{format:'h3_motion_context_av_v1',pin_frames:'22',geiru_drop:'0'},audio:{dtype:'F32',shape:[1,32,2,263],data_offsets:[0,67328]},video:{dtype:'F32',shape:[1,24,47,30,54],data_offsets:[67328,7376768]}}
+  assert.doesNotThrow(()=>validateNikoLatentHeader(h,7376768,22))
+  assert.throws(()=>validateNikoLatentHeader(h,7376768,0),/pin/i)
+  assert.throws(()=>validateNikoLatentHeader({...h,audio:{...h.audio,shape:[1,32,2,235]}},7376768,22),/layout/i)
+})
+
+
+test('rejects renamed video or another local worker claiming the port',async()=>{
+  const { assertNikoOwnership }=await import('./phoenix-niko-av-worker.mjs')
+  const job={status:{status_str:'success',completed:true},outputs:{'15':{images:[{filename:'take_00001_Xmp4',subfolder:'',type:'output'}]},'34':{latents:[{filename:'clip_00001.safetensors',subfolder:'',type:'output'}]}}}
+  assert.throws(()=>parseNikoOutputs(job),/video/i)
+  const stats={system:{argv:['main.py','--listen','127.0.0.1','--output-directory','C:/test/ours','--input-directory','C:/test/in']},devices:[{name:'RTX 3060'}]}
+  assert.doesNotThrow(()=>assertNikoOwnership(stats,'C:/test/ours','C:/test/in'))
+  assert.throws(()=>assertNikoOwnership(stats,'C:/test/theirs','C:/test/in'),/owner/i)
+})

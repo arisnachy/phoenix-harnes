@@ -1,0 +1,257 @@
+import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { copyFile, lstat, mkdir, open, realpath, writeFile, readdir } from 'node:fs/promises'
+import { execFile, spawn } from 'node:child_process'
+import { createServer } from 'node:net'
+import { isAbsolute, join, relative } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { promisify } from 'node:util'
+import { buildRef2vaGraph, H3_SINGULARITY_PROFILE } from './phoenix-ref2va-workflow.mjs'
+import { verifyRef2va } from './phoenix-ref2va-worker.mjs'
+
+const exec = promisify(execFile)
+const MODEL_SHA = '2299f7312f8e639581881c02a4579d3a1270f1540dacb264a4a39dd2e33f7d0e'
+const NIKO_COMMIT = 'a3dcceab0329ca7afcd6d2eb9ea3dcfeeeea3d76'
+const sha = x => createHash('sha256').update(x).digest('hex')
+const validSha = x => typeof x === 'string' && /^[a-f0-9]{64}$/u.test(x)
+const id = x => typeof x === 'string' && /^[a-zA-Z0-9_-]{1,96}$/u.test(x)
+const png = b => Buffer.isBuffer(b) && b.length >= 24 && b.length <= 24 * 1024 * 1024 && b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))
+
+/** The exact lab-approved pinned22 graph. Only the delivery paths and ordered references are isolated per attempt. */
+export function buildNikoPinned22Graph({prompt, seed, continuation, speakerRef}) {
+  if (typeof continuation !== 'boolean' || typeof speakerRef !== 'boolean') throw Error('Invalid Niko input')
+  const g = buildRef2vaGraph(prompt, seed, 6, false, false, 0, '480p', H3_SINGULARITY_PROFILE)
+  const node = (class_type,inputs) => ({class_type, inputs})
+  g['5'].inputs.length = 158
+  g['16'].inputs.image = 'cast-group.png'
+  if (speakerRef) {
+    g['36'] = node('LoadImage',{image:'speaker.png'})
+    g['5'].inputs['ref_images.ref_image_1']=['36',0]
+  }
+  g['31']=node('MiniMaxH3MotionContextLoadLatent',{
+    latent_path: continuation ? 'predecessor.safetensors' : 'clip',
+    stock_format:false,clip_index:continuation?1:0,folder:continuation?'input':'output',
+  })
+  g['32']=node('MiniMaxH3MotionContext',{
+    context_length:'22',audio_vae:['4',0],hold:'pinned',conditioning:['5',0],vae:['3',0],
+    latent:['5',1],context_latent:['31',0],sound_release:12,geiru_drop:false,audio_context_length:18,
+  })
+  g['11'].inputs.positive=['32',0]
+  g['11'].inputs.latent_image=['32',2]
+  g['33']=node('MiniMaxH3MotionContextTrim',{
+    audio:['13',0],images:['12',0],trim_frames:['32',1],level_first_frame:true,last_clip:false,
+    geiru_drop:['32',3],fps:24,match_tail:true,
+  })
+  g['14'].inputs={images:['33',0],audio:['33',1],fps:24}
+  g['15'].inputs.filename_prefix='take'
+  g['34']=node('MiniMaxH3MotionContextSaveLatent',{
+    latent:['11',0],pin_frames:['32',1],filename_prefix:'clip',clip_index:1,geiru_drop:['32',3],
+  })
+  return g
+}
+
+export const NIKO_PINNED22_GRAPH_POLICY_SHA = sha(JSON.stringify(buildNikoPinned22Graph({
+  prompt:'Qualification template',seed:42,continuation:true,speakerRef:true,
+})))
+
+/** Validate live nodes and socket names; V3 dynamic references are declared as one bounded autogrow group. */
+export function assertNikoSockets(graph, info) {
+  for (const {class_type,inputs} of Object.values(graph)) {
+    const spec=info?.[class_type]
+    if (!spec?.input) throw Error('Missing node '+class_type)
+    const sockets={...spec.input.required,...spec.input.optional}
+    for(const key of Object.keys(inputs)) {
+      if(Object.hasOwn(sockets,key)) continue
+      const m=/^(ref_images)\.ref_image_([01])$/u.exec(key)
+      const dynamic=m && class_type==='MiniMaxH3ReferenceToVideo' && sockets[m[1]]
+      if(dynamic?.[0]==='COMFY_AUTOGROW_V3' && dynamic[1]?.prefix==='ref_image_' && dynamic[1]?.max>Number(m[2])
+        && dynamic[1]?.template?.input?.required?.ref_image?.[0]==='IMAGE') continue
+      throw Error('Missing socket '+class_type+'.'+key)
+    }
+  }
+  for(const [name, types] of Object.entries({
+    MiniMaxH3MotionContextLoadLatent:['LATENT','INT','INT'],
+    MiniMaxH3MotionContext:['CONDITIONING','INT','LATENT','INT'],
+    MiniMaxH3MotionContextTrim:['IMAGE','AUDIO'],
+  })) {
+    if(!types.every((type,i)=>info[name]?.output?.[i]===type)) throw Error('Wrong output layout '+name)
+  }
+}
+
+/** The newly spawned local worker must advertise its unique input/output pair. */
+export function assertNikoOwnership(stats,output,input) {
+  const args=stats?.system?.argv
+  if(!Array.isArray(args)||args[args.indexOf('--output-directory')+1]!==output
+    ||args[args.indexOf('--input-directory')+1]!==input
+    ||!args.includes('--listen')||args[args.indexOf('--listen')+1]!=='127.0.0.1'
+    ||!stats.devices?.some(d=>typeof d.name==='string'&&/RTX 3060/i.test(d.name)))throw Error('Niko worker ownership mismatch')
+}
+
+/** Require exactly the files produced by this isolated, one-shot attempt. */
+export function parseNikoOutputs(job) {
+  if(job?.status?.status_str!=='success' || job.status.completed!==true) throw Error('Niko prompt did not complete')
+  const video=[...(job.outputs?.['15']?.images??[]),...(job.outputs?.['15']?.videos??[])]
+  const latent=job.outputs?.['34']?.latents
+  const exact=(list,pattern,kind)=>{
+    if(!Array.isArray(list)||list.length!==1||list[0]?.type!=='output'||list[0]?.subfolder!==''
+      ||typeof list[0]?.filename!=='string'||!pattern.test(list[0].filename)) throw Error('Unexpected '+kind+' receipt')
+    return list[0].filename
+  }
+  return {video:exact(video,/^take_\d{5,}_\.mp4$/u,'video'),latent:exact(latent,/^clip_00001\.safetensors$/u,'latent')}
+}
+
+/** Check file layout before a sidecar can become an accepted predecessor. */
+export function validateNikoLatentHeader(header, bytes, expectedPin) {
+  if(![0,22].includes(expectedPin) || header?.__metadata__?.format!=='h3_motion_context_av_v1'
+    ||header.__metadata__.pin_frames!==String(expectedPin)||header.__metadata__.geiru_drop!=='0') throw Error('Wrong AV format or pin')
+  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
+  if(bytes!==7376768||header.audio?.dtype!=='F32'||header.video?.dtype!=='F32'
+    ||!same(header.audio.shape,[1,32,2,263])||!same(header.video.shape,[1,24,47,30,54])
+    ||!same(header.audio.data_offsets,[0,67328])||!same(header.video.data_offsets,[67328,7376768])
+    ||Object.keys(header).some(k=>!['__metadata__','audio','video'].includes(k))) throw Error('Wrong native AV layout')
+}
+async function fileReceipt(root,name,min,max,signal) {
+  const path=join(root,name)
+  const stat=await lstat(path)
+  if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size<min||stat.size>max
+    ||relative(await realpath(root),await realpath(path))!==name) throw Error('Unsafe or invalid artifact')
+  const hash=createHash('sha256')
+  for await(const chunk of createReadStream(path,{signal})) hash.update(chunk)
+  return {path,sha:hash.digest('hex'),bytes:stat.size}
+}
+async function validateSidecar(path,bytes,pin) {
+  const f=await open(path,'r')
+  try {
+    const prefix=Buffer.alloc(8)
+    if((await f.read(prefix,0,8,0)).bytesRead!==8) throw Error('Short safetensors header')
+    const n=Number(prefix.readBigUInt64LE())
+    if(!Number.isSafeInteger(n)||n<16||n>64*1024||n+8>=bytes) throw Error('Invalid safetensors header')
+    const head=Buffer.alloc(n)
+    if((await f.read(head,0,n,8)).bytesRead!==n) throw Error('Short safetensors header')
+    validateNikoLatentHeader(JSON.parse(head.toString('utf8')),bytes-n-8,pin)
+  } finally {await f.close()}
+}
+async function getPort(){
+  const s=createServer()
+  return new Promise((resolve,reject)=>{s.once('error',reject);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(e=>e?reject(e):resolve(p))})})
+}
+const mediaProbe=String.raw`import av,json,sys
+with av.open(sys.argv[1]) as c:
+ v=c.streams.video[0];a=c.streams.audio[0]
+ assert len(c.streams.video)==1 and len(c.streams.audio)==1
+ frames=sum(1 for _ in c.decode(video=0))
+ print(json.dumps(dict(codec=v.codec_context.name,width=v.codec_context.width,height=v.codec_context.height,fps=float(v.average_rate),frames=frames,audioCodec=a.codec_context.name,audioSampleRate=a.codec_context.sample_rate,audioSamples=round(float(a.duration*a.time_base)*a.codec_context.sample_rate))))
+`
+
+/**
+ * Run one candidate on a pinned external ComfyUI runtime; never claims editorial acceptance.
+ * `runtime` and `predecessor` are Host-verified inputs, never tool arguments.
+ * The caller is responsible for exclusive GPU lease and ledger acceptance/recovery.
+ */
+export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoot,attemptId,episodeId,shotId,planRevisionSha,
+  prompt,seed,group,speaker,predecessor,runtime,signal}) {
+  if(![mediaRoot,comfyDir,attemptRoot].every(isAbsolute)||![attemptId,episodeId,shotId].every(id)
+    ||!validSha(planRevisionSha)||!png(group)||(speaker!==undefined&&!png(speaker))
+    ||runtime?.approved!==true||runtime?.mode!=='pinned22'||runtime?.nikoCommit!==NIKO_COMMIT
+    ||runtime?.graphPolicySha!==NIKO_PINNED22_GRAPH_POLICY_SHA||runtime?.modelSha!==MODEL_SHA
+    ||!validSha(runtime.runtimeSha)||typeof runtime.verify!=='function') throw Error('Unqualified Niko runtime or input')
+  signal.throwIfAborted()
+  const actual=await runtime.verify(comfyDir,signal)
+  if(actual!==runtime.runtimeSha) throw Error('Niko runtime fingerprint changed')
+  const media=await verifyRef2va(mediaRoot,signal,{id:H3_SINGULARITY_PROFILE})
+  const graph=buildNikoPinned22Graph({prompt,seed,continuation:!!predecessor,speakerRef:!!speaker})
+  const trim=predecessor?22:0
+  if(predecessor && (predecessor.accepted!==true||predecessor.tailSpeechFree!==true||predecessor.mode!=='pinned22'
+    ||predecessor.episodeId!==episodeId||predecessor.planRevisionSha!==planRevisionSha||predecessor.runtimeSha!==runtime.runtimeSha
+    ||predecessor.shotId===shotId||!validSha(predecessor.latent?.sha)||!validSha(predecessor.videoSha)
+    ||![0,22].includes(predecessor.trimHeadFrames)||predecessor.rawFrames!==158
+    ||!isAbsolute(predecessor.latent.path))) throw Error('Unqualified predecessor or speech at tail')
+  const root=await realpath(attemptRoot)
+  const work=join(root,attemptId)
+  await mkdir(work)
+  const input=join(work,'input'),output=join(work,'output')
+  for(const folder of [input,output,join(work,'user'),join(work,'temp')])await mkdir(folder)
+  await writeFile(join(input,'cast-group.png'),group,{flag:'wx',signal})
+  if(speaker)await writeFile(join(input,'speaker.png'),speaker,{flag:'wx',signal})
+  if(predecessor){
+    // Copy into the private worker input, then rehash before passing the exact file to Niko.
+    await copyFile(predecessor.latent.path,join(input,'predecessor.safetensors'))
+    const l=await fileReceipt(input,'predecessor.safetensors',100,9*1024*1024,signal)
+    if(l.sha!==predecessor.latent.sha||l.bytes!==predecessor.latent.bytes)throw Error('Predecessor hash mismatch')
+    await validateSidecar(l.path,l.bytes,predecessor.trimHeadFrames)
+  }
+  await writeFile(join(work,'models.yaml'),JSON.stringify({ref2va:{base_path:join(media.root,'models'),
+    diffusion_models:'diffusion_models',text_encoders:'text_encoders',vae:'vae',loras:'loras'}}),{flag:'wx',signal})
+  const graphSha=sha(JSON.stringify(graph))
+  const identity={attemptId,episodeId,shotId,planRevisionSha,graphSha,modelSha:MODEL_SHA,
+    runtimeSha:runtime.runtimeSha,previousAcceptedLatentSha:predecessor?.latent.sha??null}
+  await writeFile(join(work,'attempt.json'),JSON.stringify({...identity,status:'prepared'}),{flag:'wx',signal})
+  // Refuse a competing GPU workload even if an upstream caller forgot to release the chat model.
+  const gpu=async()=>{
+    const {stdout}=await exec('nvidia-smi',['--query-gpu=name,memory.used,utilization.gpu','--format=csv,noheader,nounits'],{windowsHide:true,timeout:4000})
+    const [name,used,util]=stdout.trim().split(',').map(x=>x.trim())
+    if(!/RTX 3060/i.test(name)||!Number.isFinite(Number(used))||!Number.isFinite(Number(util)))throw Error('Unqualified GPU')
+    return {used:Number(used),util:Number(util)}
+  }
+  const idle=await gpu()
+  if(idle.used>1600||idle.util>20)throw Error('GPU is busy')
+  const port=await getPort(),base='http://127.0.0.1:'+port
+  const deadline=AbortSignal.any([signal,AbortSignal.timeout(18*60*1000)])
+  const child=spawn(media.python,['-s',join(comfyDir,'main.py'),'--base-directory',comfyDir,
+    '--listen','127.0.0.1','--port',String(port),'--lowvram','--reserve-vram','1','--disable-auto-launch',
+    '--disable-metadata','--preview-method','none','--input-directory',input,'--output-directory',output,
+    '--user-directory',join(work,'user'),'--temp-directory',join(work,'temp'),
+    '--extra-model-paths-config',join(work,'models.yaml')],{cwd:comfyDir,windowsHide:true,env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'},stdio:['ignore','pipe','pipe']})
+  let failed,closed=false,log=''
+  const done=new Promise(resolve=>child.once('close',()=>{closed=true;resolve()}))
+  child.once('error',e=>{failed=e})
+  for(const s of [child.stdout,child.stderr])s.on('data',b=>{log=(log+b.toString()).slice(-64000)})
+  const call=async(path,opts={})=>{
+    deadline.throwIfAborted()
+    if(failed||closed)throw Error('Niko worker exited')
+    const r=await fetch(base+path,{...opts,signal:AbortSignal.any([deadline,AbortSignal.timeout(8000)]),redirect:'error'})
+    if(!r.ok)throw Error('Niko HTTP '+r.status)
+    return r.json()
+  }
+  try {
+    let info
+    for(let i=0;i<60;i++){
+      try{info=await call('/object_info');break}catch(e){if(failed||closed||deadline.aborted)throw e;await sleep(1500,undefined,{signal:deadline})}
+    }
+    if(!info)throw Error('Niko worker unavailable')
+    assertNikoSockets(graph,info)
+    const stats=await call('/system_stats')
+    assertNikoOwnership(stats,output,input)
+    // No automatic retry of this POST. A timeout may still have created a job.
+    const started=Date.now()
+    const {prompt_id:promptId}=await call('/prompt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:graph,client_id:attemptId})})
+    if(!/^[0-9a-f-]{36}$/iu.test(promptId??''))throw Error('Missing prompt id')
+    await writeFile(join(work,'queued.json'),JSON.stringify({...identity,promptId,status:'queued'}),{flag:'wx',signal})
+    let job,peakVRAM=0
+    while(!job){
+      await sleep(4000,undefined,{signal:deadline})
+      peakVRAM=Math.max(peakVRAM,(await gpu()).used)
+      job=(await call('/history/'+promptId))[promptId]
+    }
+    const names=parseNikoOutputs(job)
+    const video=await fileReceipt(output,names.video,100,25*1024*1024,signal)
+    const latent=await fileReceipt(output,names.latent,100,9*1024*1024,signal)
+    await validateSidecar(latent.path,latent.bytes,trim)
+    const {stdout}=await exec(media.python,['-I','-X','utf8','-c',mediaProbe,video.path],{windowsHide:true,timeout:30000,signal})
+    const observed=JSON.parse(stdout)
+    const deliveredFrames=158-trim
+    if(observed.codec!=='h264'||observed.width!==864||observed.height!==480||observed.fps!==24
+      ||observed.frames!==deliveredFrames||observed.audioCodec!=='aac'||observed.audioSampleRate!==32000
+      ||Math.abs(observed.audioSamples-Math.round(deliveredFrames*32000/24))>1)throw Error('Incorrect candidate AV clocks')
+    const receipt={...identity,promptId,status:'candidate',video,latent:{...latent,format:'niko-h3-av-safetensors'},
+      fps:24,rawFrames:158,trimHeadFrames:trim,trimTailFrames:0,deliveredFrames,
+      audioSampleRate:observed.audioSampleRate,audioSamples:observed.audioSamples,duration:deliveredFrames/24,
+      wallSeconds:(Date.now()-started)/1000,peakVRAM}
+    await writeFile(join(work,'candidate.json'),JSON.stringify(receipt),{flag:'wx',signal})
+    return receipt
+  } finally {
+    if(!closed&&child.pid) child.kill()
+    await done
+    await writeFile(join(work,'comfy.log'),log,{flag:'wx'}).catch(()=>{})
+  }
+}
