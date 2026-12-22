@@ -6,7 +6,8 @@ import { promisify } from 'node:util'
 
 type Receipt = readonly [string, number, number, number, string, string | null, boolean | null]
 const run = promisify(execFile)
-const maxReceipts = 32
+const maxArchivedReceipts = 128
+const maxOwnerProcesses = maxArchivedReceipts + 1
 const isPort = (port: unknown): port is number => typeof port === 'number' && Number.isInteger(port) && port > 0 && port <= 65535
 const isPid = (pid: unknown): pid is number => typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0
 
@@ -53,13 +54,18 @@ export async function readStrataOwnerReceipts(root: string): Promise<Receipt[]> 
   const items = new Map<number, Receipt>()
   const current = await readReceipt(join(root, '.strata-mcp', 'phoenix-owner.json'))
   if (current) items.set(current[2], current)
+  let names: string[]
   try {
-    const names = (await readdir(dir)).filter(name => /^\d+\.json$/u.test(name)).slice(0, maxReceipts)
-    for (const name of names) {
-      const value = await readReceipt(join(dir, name))
-      if (value && name === String(value[2]) + '.json' && !items.has(value[2])) items.set(value[2], value)
-    }
-  } catch { /* No previous owner receipts on an older installation. */ }
+    names = (await readdir(dir)).filter(name => /^\d+\.json$/u.test(name))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [...items.values()]
+    throw error
+  }
+  if (names.length > maxArchivedReceipts) throw new Error('Strata ownership ledger exceeds the safe inventory limit')
+  for (const name of names) {
+    const value = await readReceipt(join(dir, name))
+    if (value && name === String(value[2]) + '.json' && !items.has(value[2])) items.set(value[2], value)
+  }
   return [...items.values()]
 }
 
@@ -124,7 +130,7 @@ async function getJson<T>(port: number, path: string, method = 'GET'): Promise<T
 /** Windows uses process creation time from Get-Process, the same identity as Strata. */
 export async function windowsStrataListeners(pids: readonly number[]): Promise<Listener[]> {
   if (process.platform !== 'win32' || pids.length === 0) return []
-  if (pids.length > maxReceipts || !pids.every(isPid)) throw new Error('Invalid Strata process inventory')
+  if (pids.length > maxOwnerProcesses || !pids.every(isPid)) throw new Error('Invalid Strata process inventory')
   const script = [
     '$ErrorActionPreference = "Stop"',
     '$ids = $env:PHOENIX_STRATA_OWNER_PIDS.Split(",") | ForEach-Object { [int]$_ }',

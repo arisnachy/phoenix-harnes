@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { join } from 'node:path'
-import { parseStrataOwnerReceipt, releaseOwnedStrataDuplicates } from '../src/local-model/strata-duplicate-recovery.ts'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { parseStrataOwnerReceipt, readStrataOwnerReceipts, releaseOwnedStrataDuplicates } from '../src/local-model/strata-duplicate-recovery.ts'
 
 const root = join(process.cwd(), 'strata-install', 'install')
 const model = { id: 'strata:qwen', modelName: 'qwen', context: 131072, profileHash: 'same' }
@@ -57,4 +59,29 @@ describe('Strata duplicate recovery', () => {
     expect(parseStrataOwnerReceipt(['strata:qwen', 131072, 51172, 321, 'unknown', 'same', true])).toBeUndefined()
     expect(parseStrataOwnerReceipt(['strata:qwen', 131072, 70000, 321, 'win:123', 'same', true])).toBeUndefined()
   })
+})
+
+it('includes past receipts beyond 32 and keeps the separate current owner', async () => {
+  const storage = await mkdtemp(join(tmpdir(), 'strata-owner-growth-'))
+  try {
+    const parent = join(storage, '.strata-mcp')
+    const dir = join(parent, 'phoenix-owned-servers')
+    await mkdir(dir, { recursive: true })
+    const owner = (n: number) => [model.id, model.context, 50000 + n, 300 + n, 'win:1234567', 'same', true]
+    await writeFile(join(parent, 'phoenix-owner.json'), JSON.stringify(owner(200)))
+    for (let n = 0; n < 39; n += 1) {
+      await writeFile(join(dir, String(50000 + n) + '.json'), JSON.stringify(owner(n)))
+    }
+    const receipts = await readStrataOwnerReceipts(storage)
+    expect(receipts).toHaveLength(40)
+    const inspect = deps()
+    await releaseOwnedStrataDuplicates(receipts, undefined, model, root, inspect)
+    expect(inspect.listeners).toHaveBeenCalledWith(expect.arrayContaining([500, 338]))
+    for (let n = 39; n < 129; n += 1) {
+      await writeFile(join(dir, String(50000 + n) + '.json'), JSON.stringify(owner(n)))
+    }
+    await expect(readStrataOwnerReceipts(storage)).rejects.toThrow('exceeds the safe inventory limit')
+  } finally {
+    await rm(storage, { recursive: true, force: true })
+  }
 })
