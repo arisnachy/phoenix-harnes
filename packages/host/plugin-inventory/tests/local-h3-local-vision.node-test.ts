@@ -125,6 +125,11 @@ test('cannot certify a still from fabricated or incomplete review', async () => 
   assert.equal(result.status,'unclear')
 })
 
+const mouthFixture=(frames:readonly(string|number)[]=['A','B','C','D','E'],unclear=false)=>({
+  check:'mouth',mouthStates:frames.map((frame,i)=>({
+    frame,identity:'expected',mouth:unclear?'unclear':i===2?'open':'closed',other:'none',otherSpeaker:'',
+  })),
+})
 test('spoken review splits scene and mouth, preserving mandatory frames, refs and attribution', async () => {
   const { localH3VisionBudgetMs }=await import('../src/local-h3-local-vision.ts')
   assert.equal(localH3VisionBudgetMs(1),60_000)
@@ -149,7 +154,7 @@ test('spoken review splits scene and mouth, preserving mandatory frames, refs an
     for(const frame of [48,58,69,79,90])assert.ok(parts.some((p:{ text?:string })=>p.text?.includes('Fotograma real '+frame+'; ASR: inside')))
     assert.ok(!parts.some((p:{ text?:string })=>p.text?.includes('Prior end')||p.text?.includes('Future action')))
     return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:[
-      { check:'mouth',decision:'match',frames:[69],speaker:'Ana',mouthClaim:{ frame:69,interval:'inside',observation:'expected-speaking' },reason:'Visible.' },
+      mouthFixture([48,58,69,79,90]),
     ] }) } }] })
   }
   const result=await createH3LocalVisionVerifier({ ...common,fetcher })({ ...input,
@@ -167,8 +172,7 @@ test('spoken phase failure does not certify and cites exact phase; no cross-phas
       if(mode==='scene-timeout'&&calls===1||mode==='mouth-timeout'&&calls===2)return Response.json({}, { status:503 })
       if(calls===1)return Response.json({ choices:[{ finish_reason:'stop',message:{ content:exactJson } }] })
       return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:[
-        { check:'mouth',decision:mode==='mouth-unclear'?'unclear':'match',frames:[mode==='mouth-frame'?22:69],speaker:'Ana',
-          mouthClaim:{ frame:mode==='mouth-frame'?22:69,interval:'inside',observation:'expected-speaking' },reason:'Doubt.' },
+        mouthFixture(mode==='mouth-frame'?[22,'B','C','D','E']:undefined,mode==='mouth-unclear'),
       ] }) } }] })
     }
     const result=await createH3LocalVisionVerifier({ ...common,fetcher })({ ...input,
@@ -228,7 +232,7 @@ test('focused phase accepts exact labels but never interprets arbitrary image or
       return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:result }) } }] })
     }
     return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:[
-      { check:'mouth',decision:'match',frames:['C'],reason:'Visible.',speaker:'Ana',mouthClaim:{ frame:'C',interval:'inside',observation:'expected-speaking' } },
+      mouthFixture(),
     ] }) } }] })
   }
   const result=await createH3LocalVisionVerifier({ ...common,fetcher })({ ...input,
@@ -236,7 +240,7 @@ test('focused phase accepts exact labels but never interprets arbitrary image or
   assert.equal(calls,3)
   assert.equal(result.status,'consistent-samples')
   assert.ok('findings' in result)
-  assert.deepEqual(result.findings.find(f=>f.check==='mouth')?.frames,[69])
+  assert.deepEqual(result.findings.find(f=>f.check==='mouth')?.frames,[48,58,69,79,90])
 })
 
 test('malformed schema retries once; valid visual mismatch is never retried',async()=>{
@@ -248,8 +252,7 @@ test('malformed schema retries once; valid visual mismatch is never retried',asy
         mode==='extra'?findings.map((f,i)=>i===0?{ ...f,unexpected:true }:f):
           mode==='missing'?findings.slice(1):
             calls===1?findings.map((f,i)=>i===0?{ ...f,decision:'mismatch' }:f):[
-              { check:'mouth',decision:'match',frames:['A'],reason:'Visible.',speaker:'Ana',
-                mouthClaim:{ frame:'A',interval:'inside',observation:'expected-speaking' } },
+              mouthFixture(),
             ]
       return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:rows }) } }] })
     }

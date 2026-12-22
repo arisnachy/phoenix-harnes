@@ -116,7 +116,24 @@ function phaseFindings(raw:unknown,expected:readonly string[],frames:readonly Vi
   for(const finding of raw.findings){
     if(!finding||typeof finding!=='object'||!expected.includes(finding.check))return fail('Clave check no permitida; usa '+expected.join(', ')+'.')
     if(seen.has(finding.check))return fail('Clave check duplicada: '+finding.check+'.')
-    const keys=['check','decision','frames','reason',...(finding.check==='mouth'?['speaker','mouthClaim']:[])]
+    if(finding.check==='mouth'){
+      if(Object.keys(finding).length!==2||!Array.isArray(finding.mouthStates)||finding.mouthStates.length!==frames.length)
+        return fail('Boca requiere exclusivamente check y mouthStates de todas las etiquetas enviadas.')
+      const mouthStates:unknown[]=[],used=new Set<number>()
+      for(const row of finding.mouthStates){
+        const frame=row&&mapFrame(row.frame)
+        if(!row||typeof row!=='object'||Object.keys(row).length!==5||frame===undefined||used.has(frame)
+          ||!['expected','absent','unclear'].includes(row.identity)||!['open','closed','unclear'].includes(row.mouth)
+          ||!['open','closed','none','unclear'].includes(row.other)||typeof row.otherSpeaker!=='string'||row.otherSpeaker.length>80)
+          return fail('Estado de boca inválido o etiqueta duplicada; cita cada etiqueta con los cinco campos exactos.')
+        used.add(frame)
+        mouthStates.push({ ...row,frame })
+      }
+      mapped.push({ check:'mouth',decision:'unclear',reason:'Muestras objetivas de boca.',frames:frames.map(f=>f.frame),mouthStates })
+      seen.add(finding.check)
+      continue
+    }
+    const keys=['check','decision','frames','reason']
     if(Object.keys(finding).some(k=>!keys.includes(k)))return fail('Campos adicionales no permitidos en '+finding.check+'.')
     if(!['match','mismatch','unclear'].includes(finding.decision)||typeof finding.reason!=='string'||!finding.reason.trim()
       ||finding.reason.length>320)return fail('Decision o reason inválido en '+finding.check+'.')
@@ -129,29 +146,21 @@ function phaseFindings(raw:unknown,expected:readonly string[],frames:readonly Vi
     if(finding.decision==='match'&&['style','props','continuity','narrative'].includes(finding.check)
       &&(!numbered.includes(frames[0]?.frame)||!numbered.includes(frames.at(-1)?.frame)))
       return fail('Faltan extremos reales en '+finding.check+'.')
-    let mouthClaim:unknown
-    if(finding.check==='mouth'){
-      const claim=finding.mouthClaim as Record<string,unknown>|undefined
-      const frame=claim&&mapFrame(claim.frame)
-      if(!claim||typeof claim!=='object'||Object.keys(claim).length!==3||frame===undefined||!numbered.includes(frame)
-        ||!['inside','outside'].includes(String(claim.interval))
-        ||!['expected-speaking','other-speaking','unclear'].includes(String(claim.observation)))
-        return fail('mouthClaim inválido; frame debe citar una etiqueta de frames.')
-      mouthClaim={ ...claim,frame }
-    }
-    mapped.push({ ...finding,frames:numbered,...(mouthClaim?{ mouthClaim }:{}) })
+    mapped.push({ ...finding,frames:numbered })
     seen.add(finding.check)
   }
   return mapped
 }
 function phaseContract(checks:readonly string[],frames:readonly VisualFrame[]):string {
   const labels=frames.map((frame,i)=>frameLabel(i)+'=fotograma real '+frame.frame).join('; ')
-  const example={ findings:checks.map(check=>({ check,decision:'unclear',frames:['A'],reason:'Describe evidencia visible.',
-    ...(check==='mouth'?{ speaker:'',mouthClaim:{ frame:'A',interval:'inside',observation:'unclear' } }:{}) })) }
+  const example={ findings:checks.map(check=>check==='mouth'
+    ? { check,mouthStates:frames.map((_frame,i)=>({ frame:frameLabel(i),identity:'unclear',mouth:'unclear',other:'unclear',otherSpeaker:'' })) }
+    : { check,decision:'unclear',frames:['A'],reason:'Describe evidencia visible.' }) }
   return ' Contrato estricto: checks exactos '+checks.join(', ')+'. Etiquetas permitidas: '+labels
-    +'. Usa letras A/B/C en frames y mouthClaim.frame (no ordinales de imágenes, no número de referencia). '
-    +'Cada check una vez, solo claves del ejemplo. Cita ambas etiquetas extremas para match de escena. '
-    +'Ejemplo de formato (decide por la evidencia, no copies decisiones): '+JSON.stringify(example)
+    +'. Usa las letras indicadas (no ordinales de imágenes ni números de referencia). Cada check una vez, solo claves del ejemplo. '
+    +(checks.includes('mouth')?'Mouth debe incluir exactamente un estado por cada etiqueta, sin omitir ninguna. '
+      :'Cita ambas etiquetas extremas para match de escena. ')
+    +'Ejemplo de formato (decide por la evidencia, no copies estados): '+JSON.stringify(example)
 }
 const sceneReviewInstructions='Compara referencias aprobadas y el storyboard con inicio, mitad y final reales del candidato. '
   +'Devuelve solo JSON {findings:[{check,decision,frames,reason}]}. EXACTAMENTE cast, props, style, continuity'
@@ -161,15 +170,13 @@ const sceneReviewInstructions='Compara referencias aprobadas y el storyboard con
   +'En narrative comprueba orden temporal, acciones requeridas y reservadas para otros planos. '
   +'Compara final anterior si está disponible. No confundas elementos persistentes con eventos futuros. '
   +'Si no se distingue usa unclear; no inventes lo que no ves. No revises boca ni audio; nunca apruebes una toma.'
-const mouthReviewInstructions='Inspecciona solo la atribución visual de la boca durante los fotogramas ASR ya etiquetados inside. '
-  +'Devuelve solo JSON {findings:[{check:"mouth",decision,frames,reason,speaker,mouthClaim:{frame,interval,observation}}]}. '
-  +'Un único hallazgo mouth. Cita un fotograma real de los enviados; interval debe copiar la etiqueta ASR. '
-  +'observation: expected-speaking, other-speaking o unclear. '
-  +'match solo si el hablante esperado coincide y parece hablar; mismatch solo si otro hablante inequívocamente identificado parece hablar. '
-  +'Compara todas las muestras inside y elige el fotograma más claro, no por defecto el primero ni el último. '
-  +'Si no hay evidencia suficiente, marca unclear. Una boca abierta sola no demuestra habla. '
-  +'No infieras palabras, sincronía, audio ni eventos fuera de estos fotogramas; no apruebes la toma.'
-
+const mouthReviewInstructions='Describe solo estados OBJETIVOS visibles, no decidas si alguien habla. Compara con el retrato canónico. '
+  +'Para cada fotograma ASR devuelve identity expected si reconoces inequívocamente al personaje esperado, absent si no aparece, unclear si no sabes. '
+  +'mouth open si la boca de esa identidad está claramente abierta, closed si cerrada, unclear si no visible o duda. '
+  +'other none si ninguna otra cara, closed/open si otra identidad visible tiene ese estado de boca, unclear si ambigua o hay varias caras. '
+  +'otherSpeaker nombre exacto de la otra identidad si puedes identificarla; vacío para none/unclear. No atribuyas un nombre inventado. '
+  +'Devuelve solo JSON {findings:[{check:"mouth",mouthStates:[{frame,identity,mouth,other,otherSpeaker}]}]}. '
+  +'Incluye todos los fotogramas etiquetados exactamente una vez, cada estado independientemente. No infieras habla, palabras, sincronía o audio.'
 /**
  * Bind the exact selected Strata model to the authenticated Host loopback.
  * @param options - Host-owned route and actual completion of the GPU lease.

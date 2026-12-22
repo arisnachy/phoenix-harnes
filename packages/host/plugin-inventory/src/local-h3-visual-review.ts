@@ -23,10 +23,12 @@ export interface VisualInput {
   readonly speech?: { readonly speaker: string; readonly startFrame: number; readonly endFrame: number }
 }
 export interface VisualFrame { readonly frame: number; readonly png: Buffer }
-interface MouthClaim {
-  readonly frame: number
-  readonly interval: 'inside' | 'outside'
-  readonly observation: 'expected-speaking' | 'other-speaking' | 'unclear'
+interface MouthSampleState {
+  readonly frame:number
+  readonly identity:'expected'|'absent'|'unclear'
+  readonly mouth:'open'|'closed'|'unclear'
+  readonly other:'open'|'closed'|'none'|'unclear'
+  readonly otherSpeaker:string
 }
 export interface Evidence {
   readonly check: 'cast' | 'props' | 'style' | 'continuity' | 'mouth' | 'narrative'
@@ -34,7 +36,7 @@ export interface Evidence {
   readonly frames: readonly number[]
   readonly reason: string
   readonly speaker?: string
-  readonly mouthClaim?: MouthClaim
+  readonly mouthStates?:readonly MouthSampleState[]
 }
 // Only Host-generated, bounded public diagnostics cross this boundary, never backend error bodies.
 export class H3LocalVisionFailure extends Error {
@@ -49,12 +51,7 @@ const instructions = 'Compara las referencias aprobadas y el storyboard con los 
   + 'Devuelve solo JSON {findings:[{check,decision,frames,reason}]}; check: cast, props, style, continuity, y mouth solo si habla. '
   + 'decision: match, mismatch o unclear. Cita números de fotograma reales. Para props y continuidad compara inicio y final: '
   + 'geometría, orientación, posición, estado, colores e iluminación. Si algo no se distingue, usa unclear. '
-  + 'En mouth añade speaker (nombre exacto visible) y mouthClaim:{frame,interval,observation}. frame debe ser un fotograma citado; '
-  + 'interval: inside o outside según la etiqueta ASR de ese fotograma, observation: expected-speaking, other-speaking o unclear. '
-  + 'Solo match si la persona esperada parece hablar dentro de ASR; mismatch solo si otra persona claramente identificada parece hablar dentro de ASR. '
-  + 'Fuera del intervalo o si solo se ve una boca abierta, usa unclear; no infieras habla sin evidencia. '
-  + 'Si no se distingue, responde unclear. No verifiques sincronización ni palabras. Nunca apruebes la toma.'
-
+  + 'En mouth describe cambios objetivos de boca e identidad dentro del intervalo ASR. No verifiques sincronización ni palabras. Nunca apruebes la toma.'
 interface VisualDeps {
   readonly waitForMediaRestore: (signal: AbortSignal) => Promise<boolean>
   readonly localVisionAvailable: () => Promise<boolean>
@@ -99,6 +96,46 @@ function framePlan(input: VisualInput) {
   return [...new Set([trimHead, input.timeline ? Math.floor((trimHead + end) / 2) : trimHead + 2, end, ...(speech
     ? h3SpeechSampleFrames(speech) : [])])].sort((a, b) => a - b)
 }
+/** Evaluate only temporal visual contrast of the actor matching the canonical reference within measured speech.
+ * An open mouth alone, or a changing unidentified face, never proves attribution or synchronization. */
+export function assessH3MouthSampleStates(raw:unknown,frames:readonly number[],speech:NonNullable<VisualInput['speech']>):Evidence|undefined {
+  if(!Array.isArray(raw)||raw.length!==frames.length||frames.length<2
+    ||JSON.stringify(frames)!==JSON.stringify(h3SpeechSampleFrames(speech)))return undefined
+  const seen=new Set<number>(),states:MouthSampleState[]=[]
+  for(const value of raw){
+    if(!value||typeof value!=='object'||Object.keys(value).length!==5
+      ||!Number.isSafeInteger(value.frame)||!frames.includes(value.frame)||seen.has(value.frame)
+      ||!['expected','absent','unclear'].includes(value.identity)||!['open','closed','unclear'].includes(value.mouth)
+      ||!['open','closed','none','unclear'].includes(value.other)||typeof value.otherSpeaker!=='string'||value.otherSpeaker.length>80
+      ||(value.identity!=='expected'&&value.mouth!=='unclear')
+      ||(value.other==='none'&&value.otherSpeaker)
+      ||(['open','closed'].includes(value.other)&&(!value.otherSpeaker.trim()||value.otherSpeaker.trim()===speech.speaker)))return undefined
+    seen.add(value.frame)
+    states.push({ frame:value.frame,identity:value.identity,mouth:value.mouth,other:value.other,otherSpeaker:value.otherSpeaker.trim() })
+  }
+  states.sort((a,b)=>a.frame-b.frame)
+  const expected=states.filter(s=>s.identity==='expected')
+  const contrast=expected.some(s=>s.mouth==='open')&&expected.some(s=>s.mouth==='closed')
+  const otherKnown=states.filter(s=>s.other==='open'||s.other==='closed')
+  const others=new Set(otherKnown.map(s=>s.otherSpeaker))
+  const otherContrast=others.size===1&&otherKnown.some(s=>s.other==='open')&&otherKnown.some(s=>s.other==='closed')
+  const otherClear=states.every(s=>s.other==='none'||s.other==='closed')
+  const expectedStatic=states.every(s=>s.identity==='absent'||s.identity==='expected'&&s.mouth==='closed')
+  const openFrames=expected.filter(s=>s.mouth==='open').map(s=>s.frame)
+  const closedFrames=expected.filter(s=>s.mouth==='closed').map(s=>s.frame)
+  const base={ check:'mouth' as const,frames:[...frames],mouthStates:states }
+  if(contrast&&otherClear&&expected.every(s=>s.mouth!=='unclear')&&states.every(s=>s.identity==='expected'))
+    return { ...base,decision:'match',speaker:speech.speaker,
+      reason:'Identidad esperada y contraste visual de boca abierta ('+openFrames.join(', ')+') y cerrada ('+closedFrames.join(', ')
+        +') dentro de ASR; no certifica sincronía exacta.' }
+  if(otherContrast&&expectedStatic&&states.every(s=>s.other!=='unclear')){
+    const speaker=otherKnown[0]?.otherSpeaker
+    if(speaker)return { ...base,decision:'mismatch',speaker,
+      reason:'La boca del otro personaje identificado cambia entre abierta y cerrada, mientras el esperado permanece cerrado o ausente en ASR.' }
+  }
+  return { ...base,decision:'unclear',reason:'No se distingue contraste de boca e identidad suficiente, o hay otro actor ambiguo; no se verifica sincronía.' }
+}
+
 function asFindings(raw: unknown, frames: readonly number[], speech: VisualInput['speech'], timeline?: H3ReviewTimeline): Evidence[] | undefined {
   if (!raw || typeof raw !== 'object' || Object.keys(raw).length !== 1 || !('findings' in raw)
     || !Array.isArray(raw.findings) || raw.findings.length !== (speech ? 5 : 4) + (timeline ? 1 : 0)) return undefined
@@ -106,8 +143,8 @@ function asFindings(raw: unknown, frames: readonly number[], speech: VisualInput
   const findings: Evidence[] = []
   for (const item of raw.findings) {
     if (!item || typeof item !== 'object'
-      || Object.keys(item).some(k => !['check', 'decision', 'frames', 'reason', 'speaker', 'mouthClaim'].includes(k))
-      || ('mouthClaim' in item && item.check !== 'mouth')
+      || Object.keys(item).some(k => !['check', 'decision', 'frames', 'reason', 'speaker', 'mouthStates'].includes(k))
+      || ('mouthStates' in item && item.check !== 'mouth')
       || ('speaker' in item && (item.check !== 'mouth' || typeof item.speaker !== 'string' || item.speaker.length > 80))
       || !wantedChecks.includes(item.check) || (item.check === 'mouth' && !speech) || (item.check === 'narrative' && !timeline) || seen.has(item.check)
       || (item.decision !== 'match' && item.decision !== 'mismatch' && item.decision !== 'unclear')
@@ -118,39 +155,9 @@ function asFindings(raw: unknown, frames: readonly number[], speech: VisualInput
       && (!item.frames.includes(frames[0]) || !item.frames.includes(frames[frames.length - 1]))) return undefined
     if (item.check === 'mouth' && speech) {
       seen.add(item.check)
-      const claim = item.mouthClaim
-      const unclear = (reason: string) => findings.push({
-        check: 'mouth', decision: 'unclear', frames: [...item.frames], reason,
-      })
-      if (!claim || typeof claim !== 'object' || Object.keys(claim).length !== 3
-        || !Number.isSafeInteger(claim.frame) || !item.frames.includes(claim.frame)
-        || !['inside', 'outside'].includes(claim.interval)
-        || !['expected-speaking', 'other-speaking', 'unclear'].includes(claim.observation)) {
-        unclear('Declaración de boca sin evidencia estructurada de un fotograma real.')
-        continue
-      }
-      const frame = claim.frame as number
-      const interval = frame >= speech.startFrame && frame < speech.endFrame ? 'inside' : 'outside'
-      if (claim.interval !== interval) {
-        unclear('Contradicción de intervalo ASR: el fotograma ' + frame + ' está '
-          + (interval === 'inside' ? 'dentro' : 'fuera') + ' de [' + speech.startFrame + ', ' + speech.endFrame + ').')
-        continue
-      }
-      const speaker = typeof item.speaker === 'string' ? item.speaker.trim() : ''
-      const observation = claim.observation as MouthClaim['observation']
-      // Still images outside measured speech cannot establish that another phrase was spoken.
-      const decision = interval === 'inside' && observation === 'expected-speaking' && speaker === speech.speaker ? 'match'
-        : interval === 'inside' && observation === 'other-speaking' && speaker && speaker !== speech.speaker ? 'mismatch' : 'unclear'
-      if (decision !== item.decision || decision === 'unclear') {
-        unclear('Atribución visual no concluyente en el fotograma ' + frame + '; no se verifica sincronía.')
-        continue
-      }
-      // Never use the model's prose to decide timing or attribution. Reconstruct the reason from validated fields.
-      findings.push({ check: 'mouth', decision, frames: [...item.frames], speaker,
-        mouthClaim: { frame, interval, observation },
-        reason: 'Fotograma ' + frame + ' dentro de ASR [' + speech.startFrame + ', ' + speech.endFrame
-          + '): ' + (decision === 'match' ? 'hablante esperado visible.' : 'otro hablante identificado: ' + speaker + '.'),
-      })
+      const assessed=assessH3MouthSampleStates(item.mouthStates,item.frames,speech)
+      findings.push(assessed??{ check:'mouth',decision:'unclear',frames:[...item.frames],
+        reason:'Faltan estados objetivos de boca en las muestras reales ASR.' })
       continue
     }
     seen.add(item.check)
