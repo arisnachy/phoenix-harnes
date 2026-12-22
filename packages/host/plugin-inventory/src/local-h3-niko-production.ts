@@ -67,6 +67,8 @@ interface VerifyInput {
   speakerPng?: Buffer | undefined
   language: string
   prior?: Asset | undefined
+  /** Nearby story beats for QA only, never sent to H3. */
+  timeline: { ordinal:number; previousScene?:string | undefined; futureScenes:readonly string[]; visualStyle?:string | undefined }
 }
 export type NikoPreview = {
   readonly revision: string
@@ -96,6 +98,27 @@ export function verifiedNikoPrequeueFailure(value:unknown, expected:Record<strin
 }
 const active = new Set<string>()
 async function optional(path: string) { return readFile(path).catch((e) => {if (!missing(e)) throw e; return undefined}) }
+/** Compile only facts scheduled for this take. Episode synopsis and legacy audio are not shot directions. */
+export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:string,speaker?:string,voice?:string):string {
+  const audio=plan.nativeAudio
+  if(!audio)throw Error('Falta audio nativo.')
+  const single=plan.scenes.length===1
+  if(audio.shotAudio && audio.shotAudio.length!==plan.scenes.length)throw Error('Indica un bloque de audio por toma.')
+  const scoped=audio.shotAudio?.[ordinal-1]??(single?audio:undefined)
+  const action=scene.replace(/\[speaker:[^\]]+\]/giu,'').replace(line || '\0','').trim()
+  const spoken=speaker && line
+    ? 'Only '+speaker+' speaks '+audio.language+' in '+(voice??audio.voice)+': <d>'+line+'</d>\n'
+      + 'Clearly visible speaking mouth. Finish speaking before the final second; all other characters listen.'
+    : 'No spoken dialogue. All mouths remain closed.'
+  return [
+    ...(plan.visualStyle ? ['Visual style: '+plan.visualStyle] : []),
+    ...(single ? [plan.videoPrompt] : []),
+    action, spoken,
+    ...(scoped ? ['Ambient audio: '+scoped.soundscape+'. Music: '+scoped.music+'.']
+      : ['Audio: use only the physical sounds described in this shot. No additional score.']),
+  ].filter(Boolean).join('\n')
+}
+
 /** One resumable director step: no accepted artifact can be regenerated on resume. */
 export async function produceNikoDirector(root: string, plan: Plan, signal: AbortSignal,
   deps: NikoProductionDeps): Promise<{ completed: number; total: number; master?: string }> {
@@ -106,6 +129,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         || plan.guideWav
         || (plan.dialogue && plan.dialogue.length !== total))
     throw Error('Plan del director incompatible.')
+  if(plan.nativeAudio.shotAudio && plan.nativeAudio.shotAudio.length!==total)throw Error('Indica un bloque de audio por toma.')
   const { characterReferences: refs = [], ...plain } = plan
   const planSha = hash(JSON.stringify({ plain, refs: refs.map(r => ({ name:r.name,sha:hash(r.png) })), pin:deps.pin,
     profile:'niko-pinned22-v1' }))
@@ -199,12 +223,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
       let candidate: Candidate
       if(recovered){candidate=JSON.parse(recovered.toString()) as Candidate}
       else {
-        const prompt=[
-          plan.videoPrompt,scene.replace(/\[speaker:[^\]]+\]/giu,'').replace(line
-        || '\0',''),
-          speaker?`Only ${speaker} speaks ${plan.nativeAudio.language} in ${voice?.voice??plan.nativeAudio.voice}: <d>${line}</d>.`:'No spoken dialogue.',
-          'Clearly visible speaking mouth. Finish speaking before the final second; all other characters listen.',
-          `Ambient audio: ${plan.nativeAudio.soundscape}. Music: ${plan.nativeAudio.music}.`].join('\n')
+        const prompt=buildNikoShotPrompt(plan,ordinal,scene,line,speaker,voice?.voice)
         candidate=await deps.lease(()=>deps.render({ attemptId,
           attemptRoot:renderRoot,episodeId,shotId,planRevisionSha:revision,prompt,seed:42,group,speaker:speakerPng,predecessor }))
       }
@@ -233,6 +252,8 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
       const recorded=await store.recordCandidate(receipt)
       const check=await deps.verify({ candidate:{ ...candidate,video:{ ...candidate.video,path:join(dir,'video.mp4') } },
         scene,line,speaker,group,speakerPng,language:plan.nativeAudio.language,
+        timeline:{ ordinal,previousScene:plan.scenes[ordinal-2],futureScenes:plan.scenes.slice(ordinal,ordinal+3),
+          visualStyle:plan.visualStyle },
         prior:previo&&prevDir?{ ...previo.video,path:join(prevDir,'video.mp4') }:undefined })
       if(!check.picture
         ||!check.voice

@@ -77,7 +77,14 @@ export type Plan = {
   videoPrompt: string
   scenes: string[]
   dialogue?: string[]
-  nativeAudio?: { speakerAppearance?: 'adult-woman' | 'adult-man' | 'girl' | 'boy'; language: string; voice: string; soundscape: string; music: string }
+  nativeAudio?: {
+    speakerAppearance?: 'adult-woman' | 'adult-man' | 'girl' | 'boy'
+    language: string
+    voice: string
+    soundscape: string
+    music: string
+    shotAudio?: readonly { soundscape: string; music: string }[]
+  }
   speakerVoices?: readonly H3SpeakerVoice[]
   speechQuality?: 'verified-series'
   guideWav?: string

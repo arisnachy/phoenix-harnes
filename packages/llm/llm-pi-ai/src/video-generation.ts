@@ -97,6 +97,7 @@ export const H3_SPEAKER_APPEARANCES = ['adult-woman', 'adult-man', 'girl', 'boy'
 
 export interface NativeVideoAudio {
   speakerAppearance?: typeof H3_SPEAKER_APPEARANCES[number]
+  shotAudio?: readonly { soundscape: string; music: string }[]
   language: string
   voice: string
   soundscape: string
@@ -112,17 +113,28 @@ export function parseNativeVideoAudio(value: unknown): NativeVideoAudio | undefi
   if (value === undefined) return undefined
   const bad = () => Error('Indica idioma, voz, ambiente y música (N/A si no hay música) para el audio nativo.')
   if (typeof value !== 'object' || value === null || Array.isArray(value)
-    || Object.keys(value).some(key => !['language', 'voice', 'soundscape', 'music', 'speakerAppearance'].includes(key))) throw bad()
-  const { language, voice, soundscape, music, speakerAppearance } = value as Record<string, unknown>
+    || Object.keys(value).some(key => !['language', 'voice', 'soundscape', 'music', 'speakerAppearance', 'shotAudio'].includes(key))) throw bad()
+  const { language, voice, soundscape, music, speakerAppearance, shotAudio } = value as Record<string, unknown>
   const text = (input: unknown, max: number): string => {
     if (typeof input !== 'string' || !input.trim() || input.length > max || (/[<>]/u.test(input) || [...input].some(char => char.charCodeAt(0) < 32))) throw bad()
     return input.trim()
   }
   if (typeof language !== 'string' || !/^[A-Za-z][A-Za-z -]{1,30}[A-Za-z]$/u.test(language.trim())) throw bad()
+  let scoped: NativeVideoAudio['shotAudio']
+  if (shotAudio !== undefined) {
+    if (!Array.isArray(shotAudio) || !shotAudio.length || shotAudio.length > 240) throw bad()
+    scoped = shotAudio.map((entry:unknown) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)
+        || Object.keys(entry).some(key => key!=='soundscape' && key!=='music')) throw bad()
+      const { soundscape: ambience, music: score } = entry as Record<string,unknown>
+      return { soundscape:text(ambience,240), music:text(score,240) }
+    })
+  }
   const appearance = H3_SPEAKER_APPEARANCES.find(candidate => candidate === speakerAppearance)
   if (speakerAppearance !== undefined && appearance === undefined) throw bad()
   return {
     language: language.trim(), voice: text(voice, 160), soundscape: text(soundscape, 240), music: text(music, 240),
+    ...(scoped === undefined ? {} : { shotAudio: scoped }),
     ...(appearance === undefined ? {} : { speakerAppearance: appearance }),
   }
 }

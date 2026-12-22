@@ -4,7 +4,7 @@ import { mkdtemp,writeFile,mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { produceNikoDirector, type NikoProductionDeps } from '../src/local-h3-niko-production.ts'
+import { buildNikoShotPrompt, produceNikoDirector, type NikoProductionDeps } from '../src/local-h3-niko-production.ts'
 const sha=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex')
 test('one lease per take, visual verdict follows lease, resume reuses accepted AV',async()=>{
   const root=await mkdtemp(join(tmpdir(),'phoenix-niko-'))
@@ -112,4 +112,45 @@ for(const mode of ['normal','prequeue','ambiguous','queued','foreign'] as const)
     }finally{await rm(root,{ recursive:true,force:true })}
   })
 
+}
+
+for(const sample of [
+  { style:'2-D inked anime', past:'Ana, in her established green coat, watches the empty tracks.',
+    present:'Ana waits, listening to soft rain.', future:'A silver train arrives with an air horn.',
+    effect:'air horn', prop:'silver train', voice:'quiet warm voice' },
+  { style:'stop-motion clay', past:'Milo, with the same yellow scarf, kneads by the cold oven.',
+    present:'Milo closes the bakery door.', future:'A neon spaceship lands with a rocket hiss.',
+    effect:'rocket hiss', prop:'neon spaceship', voice:'deep soft voice' },
+]){
+  test('shot compiler contains only the incident and sound assigned to the current take: '+sample.style,()=>{
+    const speaker=sample.past.split(',')[0]!
+    const plan={
+      workspace:'test',imagePrompt:sample.past,videoPrompt:sample.past+' '+sample.future,
+      scenes:[sample.past,sample.present,sample.future],dialogue:['Hola.','','Adiós.'],durationSeconds:18,
+      visualStyle:sample.style,nativeAudio:{
+        language:'Spanish',voice:'irrelevant ensemble voice',soundscape:'Rain, then '+sample.effect,music:'Reveal orchestra',
+        shotAudio:[
+          { soundscape:'quiet room tone',music:'N/A' }, { soundscape:'steady rain',music:'N/A' },
+          { soundscape:sample.effect,music:'Reveal orchestra' },
+        ],
+      },
+    }
+    const first=buildNikoShotPrompt(plan,1,sample.past,'Hola.',speaker,sample.voice)
+    assert.ok(first.includes(sample.style))
+    assert.ok(first.includes(sample.past))
+    assert.ok(first.includes(sample.voice))
+    assert.ok(first.includes('quiet room tone'))
+    assert.ok(!first.includes(sample.prop) && !first.includes(sample.effect) && !first.includes('Reveal orchestra'))
+    assert.ok(!first.includes('Adiós.') && !first.includes('irrelevant ensemble voice'))
+    const second=buildNikoShotPrompt(plan,2,sample.present,'')
+    assert.ok(second.includes('steady rain') && second.includes('No spoken dialogue'))
+    assert.ok(!second.includes(sample.past) && !second.includes(sample.effect) && !second.includes('<d>'))
+    const third=buildNikoShotPrompt(plan,3,sample.future,'Adiós.',speaker,sample.voice)
+    assert.ok(third.includes(sample.prop) && third.includes(sample.effect) && third.includes('Reveal orchestra'))
+    const { shotAudio,...legacy }=plan.nativeAudio
+    const old=buildNikoShotPrompt({ ...plan,nativeAudio:legacy },1,sample.past,'Hola.',speaker,sample.voice)
+    assert.ok(!old.includes(sample.effect) && !old.includes('Reveal orchestra') && old.includes(sample.style))
+    assert.throws(()=>buildNikoShotPrompt({ ...plan,nativeAudio:{ ...legacy,shotAudio:shotAudio.slice(0,1) } },1,sample.past,'Hola.'),
+      /bloque de audio por toma/u)
+  })
 }

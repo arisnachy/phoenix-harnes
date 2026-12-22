@@ -20,3 +20,11 @@ it('keeps a declared speaker appearance with the native voice without inferring 
   expect(parseNativeVideoAudio(audio)).toEqual(audio)
   expect(() => parseNativeVideoAudio({ ...audio, speakerAppearance: 'unknown-role' })).toThrow()
 })
+
+it('preserves ordered per-shot audio without admitting unrelated fields',()=>{
+  const audio={ language:'Spanish',voice:'Warm voice',soundscape:'Rain and an eventual train',music:'N/A' }
+  const shotAudio=[{ soundscape:'Gentle rain',music:'N/A' },{ soundscape:'Train arrives',music:'Short strings' }]
+  expect(parseNativeVideoAudio({ ...audio,shotAudio })).toEqual({ ...audio,shotAudio })
+  expect(()=>parseNativeVideoAudio({ ...audio,shotAudio:[{ soundscape:'Rain',music:'N/A',dialogue:'Extra' }] })).toThrow()
+  expect(()=>parseNativeVideoAudio({ ...audio,shotAudio:[] })).toThrow()
+})
