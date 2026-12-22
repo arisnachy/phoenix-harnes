@@ -165,7 +165,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       const visualTrim=lateTail?Math.max(0,c.deliveredFrames-Math.ceil((lateTail.end+.08)*24)):input.trimTailFrames??0
       const visual=await check({ candidateSha:c.video.sha,storyBoard:input.scene,timeline:input.timeline,
         references:refs,
-        rawFrames:c.deliveredFrames,trimHead:0,trimTail:visualTrim,
+        rawFrames:c.deliveredFrames,trimHead:0,trimTail:visualTrim,speechExpected:!!input.line.trim(),
         ...(spokenBounds&&input.speaker?{ speech:{ speaker:input.speaker,startFrame:Math.floor(spokenBounds.start*24),
           endFrame:Math.ceil(spokenBounds.end*24) } }:{}) },signal)
       const reason='findings' in visual

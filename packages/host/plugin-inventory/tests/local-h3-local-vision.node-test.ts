@@ -260,3 +260,25 @@ test('malformed schema retries once; valid visual mismatch is never retried',asy
     if(mode!=='mismatch'){assert.ok('reason' in result);assert.match(result.reason??'',/duplicada|adicionales|Cantidad/u)}
   }
 })
+
+test('scene-only uses labeled strict schema; missing spoken ASR is never treated as silence or certified',async()=>{
+  for(const speechExpected of [false,true]){
+    let calls=0
+    const fetcher:typeof fetch=async(_url,options)=>{
+      calls++
+      const body=JSON.parse(String(options?.body))
+      assert.match(body.messages[0].content,/A.*22/u)
+      if(calls===2)assert.match(body.messages[0].content,/Corrección de esquema/u)
+      const parts=body.messages[1].content
+      assert.ok(parts.some((p:{ text?:string })=>p.text?.includes(speechExpected?'Diálogo esperado':'no tiene diálogo')))
+      return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:findings.map((f,i)=>({
+        ...f,frames:calls===1&&i===0?[1]:['A','C'],
+      })) }) } }] })
+    }
+    const result=await createH3LocalVisionVerifier({ ...common,fetcher })({ ...input,speechExpected },new AbortController().signal)
+    assert.equal(calls,2)
+    assert.equal(result.status,speechExpected?'not-certified':'consistent-samples')
+    assert.equal(result.lipSyncVerified,false)
+    if(speechExpected){assert.ok('reason' in result);assert.match(result.reason??'',/Boca.*ASR/u)}
+  }
+})

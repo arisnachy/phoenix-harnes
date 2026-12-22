@@ -19,6 +19,7 @@ export interface VisualInput {
   readonly rawFrames: number
   readonly trimHead: number
   readonly trimTail: number
+  readonly speechExpected?: boolean
   readonly speech?: { readonly speaker: string; readonly startFrame: number; readonly endFrame: number }
 }
 export interface VisualFrame { readonly frame: number; readonly png: Buffer }
@@ -65,6 +66,7 @@ interface VisualDeps {
     readonly timeline?: H3ReviewTimeline
     readonly references: readonly VisualReference[]
     readonly frames: readonly VisualFrame[]
+    readonly speechExpected?: boolean
     readonly speech?: VisualInput['speech']
   }, signal: AbortSignal) => Promise<unknown>
 }
@@ -189,14 +191,17 @@ export async function inspectH3CandidateVisual(input: VisualInput, deps: VisualD
           + 'Los cambios previstos son válidos. Si la evidencia no basta, usa unclear; no inventes lo que no se ve.' : ''),
       storyBoard: input.storyBoard, references: input.references, frames: sampled,
       ...(input.timeline ? { timeline: input.timeline } : {}),
+      ...(input.speechExpected ? { speechExpected:true } : {}),
       ...(input.speech ? { speech: input.speech } : {}),
     }, signal), frames, input.speech, input.timeline)
     signal.throwIfAborted()
     if (!findings) return unavailable('La respuesta visual no incluye evidencia válida de los fotogramas.')
+    const missingSpeechBounds=input.speechExpected===true&&!input.speech
     const status = findings.some(item => item.decision === 'mismatch') ? 'visual-mismatch' as const
-      : findings.some(item => item.decision === 'unclear') ? 'not-certified' as const : 'consistent-samples' as const
+      : missingSpeechBounds||findings.some(item => item.decision === 'unclear') ? 'not-certified' as const : 'consistent-samples' as const
     return { ...base, status, frames, findings, ...(status==='not-certified'?{
-      reason:findings.filter(f=>f.decision==='unclear').map(f=>(f.check==='mouth'?'Boca':f.check)+': '+f.reason).join('; ').slice(0,500),
+      reason:[...(missingSpeechBounds?['Boca: falta intervalo ASR verificado para el diálogo esperado.']:[]),
+        ...findings.filter(f=>f.decision==='unclear').map(f=>(f.check==='mouth'?'Boca':f.check)+': '+f.reason)].join('; ').slice(0,500),
     }:{}) }
   } catch (error) {
     signal.throwIfAborted()
