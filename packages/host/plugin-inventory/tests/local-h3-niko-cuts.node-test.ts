@@ -200,7 +200,7 @@ test('upgrades unfinished cut identity crops without trusting old bad crops or r
       },
       verifyAnchor:async()=>({ status:'match' as const }),
       lease:async<T>(fn:()=>Promise<T>)=>fn(),
-      resolveSpeaker:async(name:string,group:Buffer)=>{crops.push(group.toString());return Buffer.from('valid-portrait')},
+      resolveSpeaker:async(_name:string,group:Buffer)=>{crops.push(group.toString());return Buffer.from('valid-portrait')},
     }
     const signal=new AbortController().signal
     const result=await prepareNikoAnchors(root,two,timeline,deps,signal)
