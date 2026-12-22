@@ -12,7 +12,7 @@ import type { ChatNodeOwnerProps, ChatViewSlotProps, RenderMessageImages } from 
 import type { InputState } from '../src/client/input/contract.ts'
 import { createChatStore } from '../src/client/stores.ts'
 import { ChatView } from '../src/client/chat/ChatView.tsx'
-import { buildFlow, GeneratedVideo, VideoPendingReviewCard, VideoTiming, videoTimingElapsedMs } from '../src/client/chat/ToolActivityFlow.tsx'
+import { buildFlow, GeneratedVideo, VideoPendingReviewRow, VideoTiming, videoTimingElapsedMs } from '../src/client/chat/ToolActivityFlow.tsx'
 import { chatSnapshotFixture } from './chat-snapshot-fixture.client.ts'
 
 vi.mock('../src/client/chat/MiniBrowser.tsx', async importOriginal => ({
@@ -921,12 +921,14 @@ it('treats a retained inconclusive MiniMax shot as review pending, not as a succ
     'video.reviewPending.picture':'revisión visual', 'video.reviewPending.speech':'diálogo',
     'video.reviewPending.margin':'margen de audio antes del corte', 'video.recovery.details':'Detalles técnicos' }
   const t=((key:string)=>values[key]??key) as ChatViewSlotProps['t']
-  const view=render(<VideoPendingReviewCard review={receipt.receipt.pendingReview} nodeKey="pending" t={t} />)
+  const view=render(<VideoPendingReviewRow review={receipt.receipt.pendingReview} nodeKey="pending" t={t} />)
   expect(screen.getByText('Encontré un área de mejora')).toBeTruthy()
   expect(screen.getByText('Se conservó la toma 1')).toBeTruthy()
   expect(screen.queryByText('Resuelto')).toBeNull()
   const detail=view.container.querySelector('details')
   expect(detail?.open).toBe(false)
+  expect(detail?.firstElementChild?.tagName).toBe('SUMMARY')
+  expect(detail?.firstElementChild?.querySelector('[data-tool-activity-chevron]')).not.toBeNull()
   expect(detail?.textContent).toContain(pending.slice('Error: '.length))
   expect(detail?.textContent).not.toContain('Error:')
 })

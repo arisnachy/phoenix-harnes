@@ -1127,22 +1127,25 @@ function recoveryLabel(recovery:VideoRecovery,t:ChatViewSlotProps['t']):string {
   return t('video.recovery.'+recovery.category as 'video.recovery.action'|'video.recovery.brief'|'video.recovery.speaker')
 }
 
-export function VideoPendingReviewCard({ review,nodeKey,t }:{
+export function VideoPendingReviewRow({ review,nodeKey,t }:{
   review: VideoPendingReview
   nodeKey: string
   t: ChatViewSlotProps['t']
 }){
-  return <div className={css.videoRecovery} data-review-pending data-chat-anchor-key={nodeKey}>
-    <div className={css.videoRecoveryHeading}>
-      <span className={css.videoReviewPendingLabel}>{t('video.reviewPending.label')}</span>
-      <span>{t('video.reviewPending.shot').replace('{shot}',String(review.shot))}</span>
-    </div>
-    <div>{t('video.reviewPending.findings')}: {review.checks.map(check=>t(`video.reviewPending.${check}` as const)).join(', ')}.</div>
-    <details>
-      <summary>{t('video.recovery.details')}</summary>
-      <div className={css.videoReviewPendingEvidence}>{review.evidence.replace(/^Error:\s*/u,'')}</div>
-    </details>
-  </div>
+  const checks=review.checks.map(check=>t('video.reviewPending.'+check as
+    'video.reviewPending.picture'|'video.reviewPending.speech'|'video.reviewPending.margin')).join(', ')
+  return <details className={css.videoReviewPendingRow} data-review-pending data-chat-anchor-key={nodeKey}>
+    <summary className={css.toggle} title={t('video.recovery.details')}>
+      <ToolActivityIcon />
+      <span className={css.receipt}>
+        <span className={css.videoReviewPendingLabel}>{t('video.reviewPending.label')}</span>
+        {' · '}<span>{t('video.reviewPending.shot').replace('{shot}',String(review.shot))}</span>
+        {' · '}{t('video.reviewPending.findings')}: {checks}.
+      </span>
+      <ToolActivityChevron open={false} />
+    </summary>
+    <div className={css.videoReviewPendingEvidence}>{review.evidence.replace(/^Error:\s*/u,'')}</div>
+  </details>
 }
 
 function ToolActivityGroup({
@@ -1226,7 +1229,7 @@ function ToolActivityGroup({
         <div className={css.body}>
           {history.map((item, index) => item.kind === 'node'
             ? item.receipt?.pendingReview ? (
-              <VideoPendingReviewCard key={item.key} review={item.receipt.pendingReview} nodeKey={item.key} t={t} />
+              <VideoPendingReviewRow key={item.key} review={item.receipt.pendingReview} nodeKey={item.key} t={t} />
             ) : item.receipt?.recovery ? recovered.get(recoveryKey(item.receipt.recovery))?.[0]===item.key && (
               <div key={item.key} className={css.videoRecovery} data-chat-anchor-key={item.key}>
                 <div className={css.videoRecoveryHeading}>

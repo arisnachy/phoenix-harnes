@@ -99,7 +99,13 @@ function videoNegatedRequest(query: string): boolean {
     String.raw`\bsin\s+(?:crear|generar|producir)\s+`
       + String.raw`(?:otro guion|otra serie|un (?:nuevo guion|guion nuevo)|una (?:nueva serie|serie nueva))\b`, 'gu',
   )
-  return negatedMediaRequest(query.replace(keepSavedPlan, ' '))
+  const sameSavedVideo = new RegExp(
+    String.raw`^(?:(?:por favor|fenix|phoenix)\s*[,\s]*)*(?:continua|reanuda|retoma|sigue con)\s+`
+      + String.raw`(?:(?:el|la|ese|este)\s+)?(?:mismo|misma)\s+(?:corto|video|clip)\b`, 'u',
+  ).test(query.trim())
+  const keepTakes = /\bsin\s+(?:volver a\s+)?(?:generar|renderizar|repetir)\s+(?:otra vez|de nuevo|las tomas guardadas|lo ya guardado)\b/gu
+  const narrowed = sameSavedVideo ? query.replace(keepTakes, ' ') : query
+  return negatedMediaRequest(narrowed.replace(keepSavedPlan, ' '))
 }
 
 function episodeContinuation(query: string): boolean {
