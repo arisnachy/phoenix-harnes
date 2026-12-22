@@ -31,6 +31,15 @@ function hasDeliveredEvidence(message:Record<string,unknown>|undefined):boolean 
   })
 }
 
+// Compatibility for already persisted Host evidence before the typed reference-review result.
+function hasSavedReferenceEvidence(message:Record<string,unknown>|undefined):boolean {
+  if(!Array.isArray(message?.content))return false
+  return message.content.map(record).some((block)=>{
+    if(block?.type!=='tool-result'||block.isError!==true)return false
+    const value=textBlocks(block.content).trim()
+    return value.length<=800 && /^(?:Error:\s*)?Referencia conservada; estado inicial no certificado: .+$/u.test(value)
+  })
+}
 export function findLocalH3StandaloneResume(events:readonly Event[], currentCallId:string):Selection {
   let request=0
   let continuation=false
@@ -62,7 +71,8 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
       const code=record(data?.error)?.code
       if(!call)continue
       if(code==='TOOL_NOT_OFFERED'||code==='ABORTED_BEFORE_DISPATCH')call.denied=true
-      if(code==='PHOENIX_H3_QA_TERMINAL'||!code&&hasDeliveredEvidence(message))call.evidence=true
+      if(code==='PHOENIX_H3_QA_TERMINAL'||code==='PHOENIX_H3_REFERENCE_REVIEW'
+        ||hasSavedReferenceEvidence(message)||!code&&hasDeliveredEvidence(message))call.evidence=true
     }
   }
   if(currentRequest===undefined)return { kind:'normal' }

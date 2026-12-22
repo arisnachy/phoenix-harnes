@@ -1,4 +1,4 @@
-import { mkdtemp,mkdir,writeFile,rm } from 'node:fs/promises'
+import { mkdtemp,mkdir,writeFile,readFile,rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -174,4 +174,51 @@ test('rejects missing literal dialogue and unmarked reverse camera cuts before r
     '[cast: Maya, Leo] Maya [speaker: Maya] greets Leo.',
     '[cut] [cast: Leo] [anchor: Leo holds his cup facing Maya.] [speaker: Leo] answers.' ],
   dialogue:['Hola.','Qué gusto.'] }))
+})
+
+test('upgrades unfinished cut identity crops without trusting old bad crops or replacing an approved base',async()=>{
+  const { prepareNikoAnchors }=await import('../src/local-h3-niko-anchors.ts')
+  const root=await mkdtemp(join(tmpdir(),'phoenix-anchor-migration-'))
+  const hash=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex')
+  try{
+    const two={ ...plan,durationSeconds:12,scenes:['[cast: Aitana] Aitana waits.',
+      '[cut] [cast: Aitana] [anchor: Aitana sits by the window.] She looks outside.'],dialogue:['',''] }
+    const timeline=compileNikoTimeline(two)
+    const oldCrop=join(root,'anchor-1-actor-'+hash('aitana').slice(0,16)+'.png')
+    const first=Buffer.from('old-good-group')
+    await writeFile(join(root,'anchor-1.png'),first)
+    await writeFile(oldCrop,'bogus background')
+    await writeFile(join(root,'anchor-2.png'),'old wrong identity')
+    const draws:number[]=[],crops:string[]=[]
+    const deps={
+      drawGroup:async()=>{throw Error('No legacy draw')},
+      drawScene:async(input: { ordinal:number;prompt:string;references:readonly { name:string;png:Buffer }[] })=>{
+        draws.push(input.ordinal)
+        assert.equal(input.references[0]?.png.toString(),'valid-portrait')
+        assert.match(input.prompt,/female traveler/u)
+        return Buffer.from('corrected-anchor')
+      },
+      verifyAnchor:async()=>({ status:'match' as const }),
+      lease:async<T>(fn:()=>Promise<T>)=>fn(),
+      resolveSpeaker:async(name:string,group:Buffer)=>{crops.push(group.toString());return Buffer.from('valid-portrait')},
+    }
+    const signal=new AbortController().signal
+    const result=await prepareNikoAnchors(root,two,timeline,deps,signal)
+    assert.equal(result.get(1)?.png.toString(),'old-good-group')
+    assert.equal(result.get(1)?.identityPolicy,2)
+    assert.equal(result.get(2)?.png.toString(),'corrected-anchor')
+    assert.deepEqual(draws,[2])
+    assert.equal(await readFile(oldCrop,'utf8'),'bogus background')
+    await writeFile(join(root,'shot-1.json'),'{"attemptId":"active"}')
+    await prepareNikoAnchors(root,two,timeline,deps,signal)
+    assert.deepEqual(draws,[2]);assert.equal(crops.length,2)
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
+test('binds independent reference roles to actual image sockets without blending identities',async()=>{
+  const { nikoReferenceDirective }=await import('../src/local-h3-niko-production.ts')
+  const spoken=nikoReferenceDirective(['Lucía','Marco'],'Lucía')
+  assert.match(spoken,/<Picture 1>.*opening composition/u)
+  assert.match(spoken,/<Subject 1> is Lucía.*<Picture 2>/u)
+  assert.match(spoken,/never blend/u)
+  assert.doesNotMatch(nikoReferenceDirective(['Marco']),/<Picture 2>/u)
 })

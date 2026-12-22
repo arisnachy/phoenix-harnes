@@ -375,6 +375,7 @@ test('no-contrast full frames request native detail only, merge visible contrast
           coordinateSystem:'pixels',box:[300,80,460,250],
         }) } }] })
       }
+      if(instruction.includes('RECORTE REAL'))return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ sameIdentity:true,face:'visible',otherPeople:false,portrait:true }) } }] })
       assert.match(instruction,/detalle/u)
       return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({
         states:mode==='ambiguous-crop'?[['A','open'],['B','closed']]:[['A','closed'],['B',mode==='resolve'?'open':'unclear'],['C','closed']],
@@ -412,6 +413,7 @@ test('sole-actor verified native crops use a single contact image; closed-only o
         match:mode==='ambiguous'?'ambiguous':'unique',speaker:'Ana',visiblePeople:mode==='multi'?2:1,identity:'match',
         face:'visible',otherPeopleInBox:false,coordinateSystem:'pixels',box:[300,80,460,250],
       }) } }] })
+      if(instruction.includes('RECORTE REAL'))return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ sameIdentity:true,face:'visible',otherPeople:false,portrait:true }) } }] })
       assert.equal(images.length,mode==='multi'?8:1)
       if(mode!=='multi'){
         assert.equal(images[0].image_url.url,'data:image/png;base64,'+sheet.toString('base64'))
@@ -435,4 +437,17 @@ test('sole-actor verified native crops use a single contact image; closed-only o
     assert.equal(crops,mode==='ambiguous'?0:3)
     assert.equal(result.lipSyncVerified,false)
   }
+})
+
+test('anchor compact tuple retries malformed format once but never repeats a real wardrobe mismatch',async()=>{
+  let calls=0
+  const fetcher:typeof fetch=async(_url,opts)=>{
+    const body=JSON.parse(String(opts?.body));calls++
+    if(calls===2)assert.match(body.messages[0].content,/Correccion de formato/)
+    return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:calls===1?[]:[
+      ['cast','mismatch','Collar diferente'],['props','match','Taza visible'],['style','match','Anime'],['composition','match','Encuadre'],
+    ] }) } }] })
+  }
+  const result=await verifyH3Anchor({ png:pixel,prompt:'Mismo personaje con su taza',references:[],ordinal:1 },{ ...common,fetcher },new AbortController().signal)
+  assert.equal(calls,2);assert.equal(result.status,'mismatch');assert.match(result.reason??'',/Collar/)
 })

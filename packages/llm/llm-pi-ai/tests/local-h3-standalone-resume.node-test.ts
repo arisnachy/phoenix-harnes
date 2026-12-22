@@ -35,3 +35,15 @@ test('only intervenes on same-video human continuity, and never reuses a series 
   assert.deepEqual(findLocalH3StandaloneResume([human('Haz un corto'),call('a',original),result('a','TOOL_NOT_OFFERED'),
     resume,call('b',changed)],'b'),{ kind:'unavailable' })
 })
+
+test('recovers the exact admitted standalone plan after a saved reference review, not a preflight rejection',()=>{
+  const saved={ type:'tool/result',data:{
+    message:{ source:{ kind:'tool',callId:'b' },content:[{ type:'tool-result',isError:true,
+      content:[{ type:'text',text:'Error: Referencia conservada; estado inicial no certificado: Hallazgos visuales de referencia inválidos.' }] }] },
+    error:{ code:'UNKNOWN' },
+  } }
+  const prior=[human('Haz un corto'),call('a',original),result('a','INVALID_ARGS'),call('b',changed),saved]
+  assert.deepEqual(findLocalH3StandaloneResume([...prior,resume,call('c',{})],'c'),{ kind:'resume',args:changed })
+  assert.deepEqual(findLocalH3StandaloneResume([human('Haz un corto'),call('a',original),
+    result('a','PHOENIX_H3_REFERENCE_REVIEW'),resume,call('c',{})],'c'),{ kind:'resume',args:original })
+})

@@ -190,6 +190,15 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
   ].filter(Boolean).join('\n')
 }
 
+/** Roles match the exact ordered Ref2VA sockets, not a guessed subject grouping. */
+export function nikoReferenceDirective(cast:readonly string[],speaker?:string):string {
+  return [
+    '<Picture 1> is the approved opening composition, scene, clothing and positions for this camera angle.',
+    'Keep each visible character distinct: '+(cast.join(', ')||'none')+'. Preserve props, ambient light and rendering style.',
+    ...(speaker?['<Subject 1> is '+speaker+', whose individual face, hair and wardrobe reference is <Picture 2>.',
+      'Use <Picture 2> for this character only; never blend this identity with another character in <Picture 1>.']:[]),
+  ].join(' ')
+}
 /** One resumable director step: no accepted artifact can be regenerated on resume. */
 export async function produceNikoDirector(root: string, plan: Plan, signal: AbortSignal,
   deps: NikoProductionDeps): Promise<{ completed: number; total: number; master?: string; finishWarning?:string }> {
@@ -342,6 +351,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         if(recovered){candidate=JSON.parse(recovered.toString()) as Candidate}
         else {
           const prompt=(adaptiveCut?'Intentional camera cut, same location and cast. Preserve the preceding action state; do not repeat earlier dialogue. New shot begins directly with the planned action.\n':'')
+            +(anchor.identityPolicy===2?nikoReferenceDirective(clock.cast,speakerPng?speaker:undefined)+'\n':'')
             +buildNikoShotPrompt(plan,ordinal,scene,line,speaker,voice?.voice)
             +buildNikoSpeechTimingDirective(clock.deliveredFrames,clock.keepFrames,timeline.shots[ordinal]?.continuation===true,line)
             +(clock.keepFrames<clock.deliveredFrames?'\nComplete the action before the final second; hold the final pose.':'')

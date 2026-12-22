@@ -122,6 +122,15 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       return await readFile(output)
     } finally {await unlink(source).catch(()=>{});await unlink(output).catch(()=>{})}
   }
+  const resizePng=async(png:Buffer,width:number,height:number,turn:AbortSignal)=>{
+    const source=join(root,randomUUID()+'.png'),output=join(root,randomUUID()+'.png')
+    const code='import sys; from PIL import Image; Image.open(sys.argv[1]).resize(tuple(map(int,sys.argv[3:])),Image.Resampling.LANCZOS).save(sys.argv[2],format="PNG")'
+    try{
+      await writeFile(source,png,{ flag:'wx',signal:turn })
+      await run(media.python,['-I','-c',code,source,output,String(width),String(height)],{ signal:turn,windowsHide:true,timeout:20_000 })
+      return await readFile(output)
+    }finally{await unlink(source).catch(()=>{});await unlink(output).catch(()=>{})}
+  }
   const deps:NikoProductionDeps = {
     pin,drawGroup:draw,...(preview ? { preview } : {}),...(drawScene ? { drawScene }:{}),
     verifyAnchor: input=>verifyH3Anchor(input,options,signal),
@@ -132,10 +141,12 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       finally{released=true}
     },
     render:async input=>worker.renderNikoPinned22Candidate({ ...input,mediaRoot:media.root,comfyDir,runtime,signal }),
-    resolveSpeaker:async(name,group,traits)=>{
+    resolveSpeaker:async(name,group,traits,canonical)=>{
       let diagnostic='No se obtuvo evidencia visual.'
-      const crop=await findH3SpeakerCrop({ png:group,sha:hash(group),speaker:name,traits:(traits??plan.imagePrompt).slice(0,500) },{
-        ...options,onDiagnostic:(reason)=>{diagnostic=reason},cropPng,
+      const crop=await findH3SpeakerCrop({ png:group,sha:hash(group),speaker:name,
+        traits:(traits??plan.imagePrompt).slice(0,500),...(canonical?{ canonical }:{}) },{
+        ...options,onDiagnostic:(reason)=>{diagnostic=reason},cropPng,resizePng,
+        composeContactSheet:(panels,s)=>composeH3FaceContactSheet(media.python,panels,s),
       },signal)
       if(!crop) throw Error('No se pudo localizar el hablante en la referencia grupal. '+diagnostic)
       return crop.png
@@ -161,7 +172,8 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       }
       const check=createH3LocalVisionVerifier({ ...options,
         extract:(ordinals,s)=>extractH3VisualFrames(media.python,root,c.video.path,c.deliveredFrames,ordinals,s),
-        extractDetail:(ordinals,s)=>extractH3VisualFrames(media.python,root,c.video.path,c.deliveredFrames,ordinals,s,true),cropPng,
+        extractDetail:(ordinals,s)=>extractH3VisualFrames(media.python,root,c.video.path,c.deliveredFrames,ordinals,s,true),
+        cropPng,resizePng,
         composeContactSheet:(panels,s)=>composeH3FaceContactSheet(media.python,panels,s) })
       const spokenBounds=bounds??lateSpeech
       const lateTail=lateSpeech&&!input.followingContinuation&&lateSpeech.end<=c.deliveredFrames/24-.08?lateSpeech:undefined

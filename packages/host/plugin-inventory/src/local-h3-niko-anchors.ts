@@ -1,3 +1,4 @@
+import { HarnessError } from '@phoenix-ai/dsh-llm'
 import { createHash } from 'node:crypto'
 import { readFile,writeFile,lstat } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -20,7 +21,7 @@ export interface AnchorDeps{
   drawScene?:(input:DrawSceneInput)=>Promise<Buffer>
   verifyAnchor?:(input:VerifyAnchorInput)=>Promise<{ status:'match'|'mismatch'|'unclear';reason?:string }>
   lease:<T>(fn:()=>Promise<T>)=>Promise<T>
-  resolveSpeaker?:(name:string,group:Buffer,traits?:string)=>Promise<Buffer>
+  resolveSpeaker?:(name:string,group:Buffer,traits?:string,canonical?:Buffer)=>Promise<Buffer>
 }
 export interface SceneAnchor {
   readonly png:Buffer
@@ -28,6 +29,7 @@ export interface SceneAnchor {
   readonly identities:ReadonlyMap<string,Buffer>
   readonly returning:readonly IdentityRef[]
   readonly prompt:string
+  readonly identityPolicy?:2
 }
 
 const matchRecord=async(path:string,expected:object)=>{
@@ -47,6 +49,21 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
   if(timeline.cutAware&&(!deps.drawScene||!deps.verifyAnchor||!deps.resolveSpeaker)) {
     throw Error('Cortes requieren generador de referencia y verificador locales; no se utilizará un grupo ajeno.')
   }
+  // Never rewrite identity receipts already used by an in-flight/accepted video.
+  // A new or not-yet-rendered cut production can safely use the verified crop policy.
+  let identityV2=false
+  if(timeline.cutAware){
+    const policy=join(folder,'anchor-identity-policy-v2.json')
+    const stored=await optional(policy)
+    const value='{"version":2}'
+    if(stored){
+      if(stored.toString()!==value)throw Error('Política de identidad alterada.')
+      identityV2=true
+    }else if(!await optional(join(folder,'shot-1.json'))){
+      await writeFile(policy,value,{ flag:'wx' })
+      identityV2=true
+    }
+  }
   const refs=new Map<string,IdentityRef>((plan.characterReferences??[]).map(ref=>[key(ref.name),ref]))
   for(const shot of timeline.shots.filter(s=>!s.continuation)){
     signal.throwIfAborted()
@@ -56,9 +73,13 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
     })
     const prompt=timeline.cutAware?[shot.anchor,plan.visualStyle,
       'Still opening frame only. Visible cast: '+(shot.cast.join(', ')||'none')+'.',
-      ...(returning.length?['Keep exact appearance of the supplied portrait of '+returning.map(r=>r.name).join(', ')+'.']:[])].filter(Boolean).join(' ')
+      ...(returning.length?['Keep exact appearance of the supplied portrait of '+returning.map(r=>r.name).join(', ')+'.',
+        ...(identityV2?['Preserve the returning character’s hairstyle, garment cut, colors and persistent props'
+          +' from the approved first-frame design.'
+          +' Visible cast and new camera instructions above override the old composition; never add off-screen characters. '
+          +'Original design for wardrobe and persistent objects only: '+plan.imagePrompt.slice(0,1800)]:[])]:[])].filter(Boolean).join(' ')
       : [plan.imagePrompt,plan.visualStyle].filter(Boolean).join(' ')
-    const base=timeline.cutAware?join(folder,'anchor-'+shot.ordinal):join(folder,'group')
+    const base=timeline.cutAware?join(folder,'anchor-'+shot.ordinal+(identityV2&&returning.length?'-identity-v2':'')):join(folder,'group')
     const exposureHash=sha(JSON.stringify({ prompt,refs:returning.map(r=>({ name:r.name,sha:sha(r.png) })) }))
     let group:Buffer|undefined
     for(let attempt=0;attempt<2;attempt++){
@@ -81,7 +102,8 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
       const check=prior==='mismatch'?{ status:'mismatch' as const }:await deps.verifyAnchor({
         png:group,prompt,references:returning,ordinal:shot.ordinal,
       })
-      if(check.status==='unclear')throw Error('Referencia conservada; estado inicial no certificado: '+(check.reason??'sin evidencia'))
+      if(check.status==='unclear')throw new HarnessError('Referencia conservada; estado inicial no certificado: '
+        +(check.reason??'sin evidencia'),'PHOENIX_H3_REFERENCE_REVIEW')
       if(!prior)await writeFile(marker,JSON.stringify({ ...identity,status:check.status }),{ flag:'wx' })
       if(check.status==='match')break
       if(attempt===1||!deps.drawScene)throw Error('Referencia inicial incorrecta tras el reintento permitido.')
@@ -96,10 +118,10 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
     if(timeline.cutAware){
       // A crop is actual pixels from this exact scene, never invented identity.
       for(const name of shot.cast){
-        const label=key(name),cropPath=base+'-actor-'+sha(label).slice(0,16)+'.png'
+        const label=key(name),cropPath=base+(identityV2?'-actor-v2-':'-actor-')+sha(label).slice(0,16)+'.png'
         let png=await optional(cropPath)
         if(!png){
-          png=await deps.resolveSpeaker?.(name,group,prompt)
+          png=await deps.resolveSpeaker?.(name,group,prompt,identityV2?refs.get(label)?.png:undefined)
           if(!png||!png.length||sha(png)===sha(group))throw Error('No se pudo identificar '+name+' en el plano inicial.')
           await writeFile(cropPath,png,{ flag:'wx' })
         }
@@ -110,7 +132,7 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
         if(!refs.has(label))refs.set(label,{ name,png })
       }
     }
-    result.set(shot.ordinal,{ png:group,sha:sha(group),identities,returning,prompt })
+    result.set(shot.ordinal,{ png:group,sha:sha(group),identities,returning,prompt,...(identityV2?{ identityPolicy:2 }: {}) })
   }
   return result
 }
