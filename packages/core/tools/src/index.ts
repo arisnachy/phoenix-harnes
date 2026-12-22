@@ -1,3 +1,4 @@
+import { recentCapabilityReceipt } from './local-capability-history.js'
 /**
  * Tool registry, model presentation modes, and pre/guard/around/post/result
  * execution pipeline.
@@ -1483,6 +1484,25 @@ export class ToolRuntime extends Service {
     ctx.systemPrompt.tools(context => this.wireSchemas(context.scope, context.agent, context.requestProvider,
       'incomingUserText' in context && typeof context.incomingUserText === 'string' ? context.incomingUserText : undefined, context.localToolBudget))
     ctx.systemPrompt.section({
+      name:'tools:local-deferred-capability-catalog',
+      order:128,
+      interpolateVariables:false,
+      text:({scope,requestProvider})=>{
+        if(!scope||!localDiscovery(scope,requestProvider)||this.modeFor(scope)==='code')return ''
+        const visible=this.view(scope,requestProvider).visible
+        const catalog=[
+          [LOCAL_VIDEO_TOOL,'Video local: crear, continuar o revisar una toma de una producción guardada; standaloneRepair conserva las tomas aprobadas.'],
+          [NATIVE_IMAGE_GENERATION_TOOL,'Imágenes locales: crear y editar preservando referencias.'],
+          ['local_video_status','Consultar estado de video sin generar.'],
+          ['local_image_status','Consultar estado de imagen sin generar.'],
+        ].filter(([name])=>name&&visible.has(name))
+        return catalog.length?'Capacidades registradas del Host (esquemas bajo demanda, no permisos nuevos): '
+          +catalog.map(([name,purpose])=>name+': '+purpose).join(' ')
+          +' Elige por la tarea humana, no por palabras exactas. Usa tool_search por el nombre de la capacidad si falta el esquema. '
+          +' selected > 0 significa disponible para la siguiente llamada, no ausente. Si el buscador requiere contexto, usa repair e intent con la cita humana real. No pruebes motores alternativos para esquivar una restricción.':''
+      },
+    })
+    ctx.systemPrompt.section({
       name: 'tools:local-standalone-video-resume',
       order: 129,
       interpolateVariables: false,
@@ -1891,19 +1911,9 @@ export class ToolRuntime extends Service {
     if((name===LOCAL_VIDEO_TOOL?videoNegatedRequest(query):negatedMediaRequest(query))
       ||/^[¡!¿?\s]*(?:no|nunca)\s+(?:me\s+)?(?:corrijas|arregles|repares|ajustes|mejores|regeneres|repitas)\b/u.test(query))return false
     const agent=scope as Partial<Agent>
-    const events=agent.session?.events?.slice(-2048).reverse()??[]
-    let humans=0
-    for(const event of events){
-      if(event.type==='user/message'&&event.data.source.kind==='user'&&++humans>4)break
-      if(event.type!=='tool/call'||event.data.name!==name)continue
-      const callId=event.data.callId
-      const proof=events.some(result=>(result.type==='tool/result'&&result.data.message.source.callId===callId&&!result.data.error)
-        ||(result.type==='tool/media-preview'&&result.data.callId===callId&&result.data.kind==='accepted'))
-      if(!proof)continue
-      this.semanticMedia.set(scope,new Set([...(this.semanticMedia.get(scope)??[]),name]))
-      return true
-    }
-    return false
+    if(!recentCapabilityReceipt(agent.session?.events??[],name))return false
+    this.semanticMedia.set(scope,new Set([...(this.semanticMedia.get(scope)??[]),name]))
+    return true
   }
 
   /** Return and select a bounded set of visible MCP schemas for one agent. */
