@@ -1,3 +1,4 @@
+import { findLocalH3StandaloneResume } from './local-h3-standalone-resume.ts'
 import { localH3RequestHasTerminalQa } from './local-h3-qa-terminal.ts'
 import { mediaProof, recordMediaProof } from './media-generation-proof.ts'
 import { recallSeriesCharacter, rememberSeriesCharacter } from './series-character-refs.ts'
@@ -1866,6 +1867,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Si blockedShot indica un guion inválido y hay cero tomas verificadas, reanuda el mismo episodio con repairShots: scenes corregidas y dialogue literal por toma. Conserva reparto y voz. No crees otro episodio para esquivar un error.',
       'Si el verificador agota sus dos intentos, no repitas el mismo plan automáticamente. Informa qué toma falló y conserva las tomas verificadas.',
       'Para un video suelto, aunque tenga varias tomas o personajes, omite seriesId, episode, cast y characters. Describe el reparto en imagePrompt y scenes; no inventes una serie ni referencias guardadas.',
+      'Si el usuario pide seguir el mismo video suelto sin cambios, llama a local_video_generation sin argumentos. El Host recupera el plan ejecutado del chat; no lo reescribas.',
       'Para un video suelto, PHOENIX_H3_STANDALONE_CONTINUATION significa que la producción avanzó y falta el MP4. Repite de inmediato la llamada con sus argumentos idénticos, sin inventar una serie ni pedir al usuario, salvo si canceló. Si falla o no avanza, no repitas a ciegas.',
       'Para un capítulo nuevo, consulta local_video_status del episodio anterior y conserva lo que pasó y el reparto; no vuelvas a generar el episodio anterior.',
       'Informa del avance en el idioma del usuario. Planifica acciones distintas y revela cada acontecimiento cuando corresponda.',
@@ -2040,7 +2042,11 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         return { model, progress: progress
           + ' Reanuda con resume=true, seriesId=' + value.seriesId + ' y episode=' + value.episode + '.' }
       }
-      const args = localH3Arguments(raw)
+      const existing = session?.events && localCallId ? findLocalH3StandaloneResume(session.events, localCallId) : undefined
+      if (existing?.kind === 'unavailable') {
+        throw Error('No pude verificar un plan previo de este video suelto en este chat. No inicié otro video ni sustituí referencias.')
+      }
+      const args = localH3Arguments(existing?.kind === 'resume' ? existing.args : raw)
       if (args.resume === true) {
         const { seriesId, episode } = args
         if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'

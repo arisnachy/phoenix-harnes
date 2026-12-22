@@ -1370,3 +1370,30 @@ it('does not dispatch a different local video plan after a real terminal QA resu
   await expect(tool.execute(changed,ctx('next'))).rejects.toThrow('reached Host')
   expect(generateLocalH3).toHaveBeenCalledOnce()
 })
+
+it('dispatches the historical standalone plan rather than replacement arguments on a human resume', async () => {
+  if(process.platform!=='win32')return
+  const generateLocalH3=vi.fn(async(_plan:unknown)=>{throw Error('Host reached')})
+  const registered=new Map<string,CapturedImageTool>()
+  installCodexImageGeneration({
+    tools:{ register:(tool:CapturedImageTool & { name:string })=>{registered.set(tool.name,tool)} },
+    attachments:{},get:()=>({ hybridVideoAvailable:()=>true,generateLocalH3 }),
+  } as unknown as Context)
+  const tool=registered.get('local_video_generation')
+  if(!tool)throw Error('Video tool unavailable')
+  const human=(text:string)=>({ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',text }] } })
+  const call=(callId:string,args:unknown)=>({ type:'tool/call',data:{
+    callId,name:'local_video_generation',arguments:JSON.stringify(args),
+  } })
+  const plan={ imagePrompt:'A railway at dawn',durationSeconds:12,scenes:['Look west','Look east'] }
+  const retry={ ...plan,scenes:['Look west','Leave the railway'] }
+  const events=[human('Haz el corto'),call('first',plan),{ type:'tool/media-preview',data:{
+    callId:'first',kind:'reference',previewId:'a'.repeat(64)+':reference:0:'+'b'.repeat(64),
+  } },human('Continúa el mismo corto, reutiliza la referencia que ya preparaste y aprobaste'),call('resumed',retry)]
+  const exec={ callId:'resumed', signal:new AbortController().signal, agent:{
+    options:{ provider:'phoenix-local' },session:{ header:{ cwd:tmpdir() },events },
+  } }
+  await expect(tool.execute(retry,exec)).rejects.toThrow('Host reached')
+  expect(generateLocalH3).toHaveBeenCalledOnce()
+  expect(generateLocalH3.mock.calls[0]?.[0]).toMatchObject({ ...plan, videoPrompt:plan.scenes[0] })
+})

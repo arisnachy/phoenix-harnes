@@ -1,0 +1,78 @@
+/** Native tool calls and their Host evidence are durable conversation events. */
+type Event = { readonly type: string; readonly data: unknown }
+type Selection = { kind:'normal' } | { kind:'unavailable' } | { kind:'resume'; args:Record<string,unknown> }
+const record=(v:unknown):Record<string,unknown>|undefined =>
+  v!==null && typeof v==='object' && !Array.isArray(v) ? v as Record<string,unknown> : undefined
+
+function textBlocks(blocks:unknown):string {
+  return Array.isArray(blocks) ? blocks.map(record).filter(b=>b?.type==='text'&&typeof b.text==='string')
+    .map(b=>b?.text).join(' ') : ''
+}
+
+function sameVideoRequest(text:string):boolean {
+  const normalized=text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+  const request=normalized.replace(/\b(?:sin cambiar(?: nada)?|sin cambios|no (?:cambies|modifiques) nada|without changes|unchanged)\b/gu,'')
+  const follows = /\b(?:continua(?:r|mos)?|sigue|retoma(?:r)?|reanuda(?:r)?|prosigue|continue|resume)\b/u.test(request)
+  const sameWork = /\b(?:mismo|ese|este|dicho|anterior|same|existing|previous)\s+(?:corto|video|clip|short|film)\b/u.test(request)
+    || /\b(?:corto|video|clip)\s+anterior\b/u.test(request)
+  const negated = /\b(?:no (?:continua|continues|sigas|reanudes|retomes)|not continue|do not resume)\b/u.test(request)
+  const changes = /\b(?:pero|but|cambi\w*|modific\w*|ajust\w*|corrig\w*|agreg\w*|edit\w*|corta\w*)\b/u.test(request)
+    || /\b(?:reemplaz\w*|sustitu\w*|change\w*|replace\w*|add)\b/u.test(request)
+  return follows && sameWork && !negated && !changes
+}
+
+function hasDeliveredEvidence(message:Record<string,unknown>|undefined):boolean {
+  if(!Array.isArray(message?.content))return false
+  return message.content.map(record).some((block)=>{
+    if(block?.type!=='tool-result'||block.isError===true)return false
+    const text=textBlocks(block.content)
+    return (text.startsWith('Tomas listas ') && text.includes('PHOENIX_H3_STANDALONE_CONTINUATION:'))
+      || text.startsWith('Video local generado: ') || text.startsWith('Montaje local guardado en ')
+  })
+}
+
+export function findLocalH3StandaloneResume(events:readonly Event[], currentCallId:string):Selection {
+  let request=0
+  let continuation=false
+  let currentRequest:number|undefined
+  const calls=new Map<string,{ request:number; continuation:boolean; args:unknown; evidence:boolean; denied:boolean }>()
+  for(const event of events){
+    const data=record(event.data)
+    if(event.type==='user/message'&&record(data?.source)?.kind==='user'){
+      request++
+      continuation=sameVideoRequest(textBlocks(data?.content))
+    }
+    if(event.type==='tool/call'&&data?.name==='local_video_generation'&&typeof data.callId==='string'){
+      if(data.callId===currentCallId){
+        if(!continuation)return { kind:'normal' }
+        currentRequest=request
+        continue
+      }
+      calls.set(data.callId,{ request,continuation,args:data.arguments,evidence:false,denied:false })
+    }
+    if(event.type==='tool/media-preview'&&typeof data?.callId==='string'&&typeof data.previewId==='string'
+      && /^[a-f0-9]{64}:(?:reference|accepted|candidate|rejected|assembly):\d+:[a-f0-9]{64}$/u.test(data.previewId)){
+      const call=calls.get(data.callId)
+      if(call)call.evidence=true
+    }
+    if(event.type==='tool/result'){
+      const message=record(data?.message)
+      const source=record(message?.source)
+      const call=source?.kind==='tool'&&typeof source.callId==='string' ? calls.get(source.callId) : undefined
+      const code=record(data?.error)?.code
+      if(!call)continue
+      if(code==='TOOL_NOT_OFFERED'||code==='ABORTED_BEFORE_DISPATCH')call.denied=true
+      if(code==='PHOENIX_H3_QA_TERMINAL'||!code&&hasDeliveredEvidence(message))call.evidence=true
+    }
+  }
+  if(currentRequest===undefined)return { kind:'normal' }
+  const source=[...calls.values()].reverse().find(call=>
+    call.request<currentRequest && !call.continuation && call.evidence && !call.denied)
+  if(typeof source?.args!=='string'||source.args.length>2_000_000)return { kind:'unavailable' }
+  let args:Record<string,unknown>|undefined
+  try{args=record(JSON.parse(source.args))}catch{return { kind:'unavailable' }}
+  if(!args || ['seriesId','episode','cast','characters','guideWav','repairShots'].some(key=>Object.hasOwn(args,key))
+    || args.resume===true||typeof args.imagePrompt!=='string'||!args.imagePrompt.trim()
+    || (typeof args.videoPrompt!=='string'&&!Array.isArray(args.scenes)))return { kind:'unavailable' }
+  return { kind:'resume',args }
+}
