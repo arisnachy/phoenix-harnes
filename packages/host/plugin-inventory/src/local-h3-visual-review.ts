@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { lstat, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
@@ -153,7 +153,9 @@ function asFindings(raw: unknown, frames: readonly number[], speech: VisualInput
     if (item.check === 'mouth' && speech) {
       seen.add(item.check)
       const assessed=assessH3MouthSampleStates(item.mouthStates,item.frames,speech)
-      findings.push(assessed??{ check:'mouth',decision:'unclear',frames:[...item.frames],
+      if(assessed?.decision==='unclear'&&item.reason.startsWith('Boca detalle:'))
+        findings.push({ ...assessed,reason:(item.reason+' '+assessed.reason).slice(0,500) })
+      else findings.push(assessed??{ check:'mouth',decision:'unclear',frames:[...item.frames],
         reason:'Faltan estados objetivos de boca en las muestras reales ASR.' })
       continue
     }
@@ -224,7 +226,7 @@ export async function inspectH3CandidateVisual(input: VisualInput, deps: VisualD
 }
 
 const extractScript = String.raw`import av,base64,io,json,sys
-path,requested,raw_frames=sys.argv[1:]
+path,requested,raw_frames,detail=sys.argv[1:]
 wanted=set(json.loads(requested))
 limit=int(raw_frames)
 out=[]
@@ -236,9 +238,12 @@ with av.open(path) as src:
         if i>=limit: raise ValueError('unexpected raw frame count')
         if i in wanted:
             im=f.to_image()
-            im.thumbnail((432,288))
+            if detail=='native':
+                if im.width>1920 or im.height>1080: raise ValueError('native frame too large')
+            else: im.thumbnail((432,288))
             memory=io.BytesIO()
             im.save(memory,format='PNG')
+            if detail=='native' and len(memory.getvalue())>4*1024*1024: raise ValueError('native PNG too large')
             out.append({'frame':i,'png':base64.b64encode(memory.getvalue()).decode('ascii')})
     if len(out)!=len(wanted) or i!=limit-1: raise ValueError('missing frames')
 print(json.dumps(out))
@@ -255,10 +260,10 @@ print(json.dumps(out))
  * @returns PNG samples without changing the candidate or the GPU lease.
  */
 export async function extractH3VisualFrames(python: string, workspace: string, path: string,
-  rawFrames: number, frames: readonly number[], signal: AbortSignal): Promise<VisualFrame[]> {
+  rawFrames: number, frames: readonly number[], signal: AbortSignal, nativeDetail=false): Promise<VisualFrame[]> {
   signal.throwIfAborted()
   if (!isAbsolute(python) || !isAbsolute(path) || !Number.isSafeInteger(rawFrames) || rawFrames < 1 || rawFrames > 362
-    || frames.length < 1 || frames.length > 8 || new Set(frames).size !== frames.length
+    || frames.length < 1 || frames.length > (nativeDetail?3:8) || new Set(frames).size !== frames.length
     || frames.some(frame => !Number.isSafeInteger(frame) || frame < 0 || frame >= rawFrames)) throw Error('Ventana de inspección inválida.')
   const root = await realpath(workspace)
   const subpath = relative(root, path)
@@ -276,8 +281,62 @@ export async function extractH3VisualFrames(python: string, workspace: string, p
       throw Error('Candidato local con ruta insegura.')
     }
   }
-  const result = await promisify(execFile)(python, ['-I', '-c', extractScript, cursor, JSON.stringify(frames), String(rawFrames)],
-    { signal, windowsHide: true, timeout: 20_000, maxBuffer: 3_500_000, encoding: 'utf8' })
+  const result = await promisify(execFile)(python, ['-I', '-c', extractScript, cursor, JSON.stringify(frames), String(rawFrames),nativeDetail?'native':'preview'],
+    { signal, windowsHide: true, timeout: 20_000, maxBuffer: nativeDetail?18_000_000:3_500_000, encoding: 'utf8' })
   const decoded = JSON.parse(result.stdout) as { frame: number; png: string }[]
   return decoded.map(sample => ({ frame: sample.frame, png: Buffer.from(sample.png, 'base64') }))
+}
+
+
+/** One CPU composite at original crop pixel scale; labels are outside the source pixels. */
+const contactSheetScript=String.raw`import base64,io,json,sys,os
+from PIL import Image,ImageDraw,ImageFont
+items=json.loads(sys.stdin.read())
+images=[]
+for row in items:
+    im=Image.open(io.BytesIO(base64.b64decode(row['png']))).convert('RGB')
+    images.append((row['label'],im))
+w=max(im.width for _,im in images)+16
+h=max(im.height for _,im in images)+48
+cols=min(len(images),max(1,1920//w))
+rows=(len(images)+cols-1)//cols
+if w*cols>1920 or h*rows>1440: raise ValueError('contact sheet too large')
+sheet=Image.new('RGB',(w*cols,h*rows),'black')
+draw=ImageDraw.Draw(sheet)
+try: font=ImageFont.truetype(os.path.join(os.environ.get('WINDIR','C:\\Windows'),'Fonts','arial.ttf'),26)
+except Exception: font=ImageFont.load_default()
+for i,(label,im) in enumerate(images):
+    x=(i%cols)*w;y=(i//cols)*h
+    draw.text((x+8,y+4),label,font=font,fill='white')
+    px=x+(w-im.width)//2;py=y+40+(h-48-im.height)//2
+    sheet.paste(im,(px,py))
+    if sheet.crop((px,py,px+im.width,py+im.height)).tobytes()!=im.tobytes(): raise ValueError('panel pixels changed')
+memory=io.BytesIO()
+sheet.save(memory,format='PNG')
+if len(memory.getvalue())>4*1024*1024: raise ValueError('contact sheet PNG too large')
+sys.stdout.buffer.write(memory.getvalue())
+`
+export async function composeH3FaceContactSheet(python:string,panels:readonly { label:string;png:Buffer }[],
+  signal:AbortSignal):Promise<Buffer>{
+  signal.throwIfAborted()
+  if(!isAbsolute(python)||panels.length<1||panels.length>3||new Set(panels.map(p=>p.label)).size!==panels.length
+    ||panels.some(p=>! /^[A-C]$/u.test(p.label)||!png(p.png,4*1024*1024)))throw Error('Panel de contacto inválido.')
+  const deadline=AbortSignal.any([signal,AbortSignal.timeout(20_000)])
+  return await new Promise<Buffer>((resolve,reject)=>{
+    const child=spawn(python,['-I','-c',contactSheetScript],{ windowsHide:true,signal:deadline,stdio:['pipe','pipe','ignore'] })
+    const chunks:Buffer[]=[];let count=0
+    child.stdout.on('data',(b:Buffer)=>{
+      count+=b.length
+      if(count>4*1024*1024)child.kill()
+      else chunks.push(b)
+    })
+    child.once('error',reject)
+    child.stdin.on('error',reject)
+    child.once('close',(code)=>{
+      const result=Buffer.concat(chunks)
+      if(code!==0||deadline.aborted||!png(result,4*1024*1024)||count!==result.length)reject(Error('No se pudo componer el contacto nativo.'))
+      else resolve(result)
+    })
+    child.stdin.end(JSON.stringify(panels.map(p=>({ label:p.label,png:p.png.toString('base64') }))))
+  })
 }

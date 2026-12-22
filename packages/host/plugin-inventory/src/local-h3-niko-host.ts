@@ -9,7 +9,7 @@ import type { Plan } from './local-h3-production.js'
 import { produceNikoDirector, type NikoProductionDeps, type NikoPreviewSink } from './local-h3-niko-production.js'
 import { verifyLocalH3Dialogue, type NativeH3SpeechBounds } from './local-h3-dialogue.js'
 import { createH3LocalVisionVerifier, findH3SpeakerCrop, verifyH3Anchor } from './local-h3-local-vision.js'
-import { extractH3VisualFrames, h3ConfirmedReviewMismatch } from './local-h3-visual-review.js'
+import { composeH3FaceContactSheet, extractH3VisualFrames, h3ConfirmedReviewMismatch } from './local-h3-visual-review.js'
 import type { LocalModelRuntimeManager } from './local-model/manager.js'
 import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
 import { resolvePhoenixHome } from './local-model/node-runtime.js'
@@ -113,6 +113,15 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
   await mkdir(root,{ recursive:true })
   let released=true
   const options = { baseURL:PHOENIX_LOCAL_PROXY_BASE_URL,manager:local,mediaLeaseReleased:()=>released }
+  const cropPng=async(png:Buffer,rect:{ left:number;top:number;width:number;height:number },turn:AbortSignal)=>{
+    const source=join(root,randomUUID()+'.png'),output=join(root,randomUUID()+'.png')
+    try{
+      await writeFile(source,png,{ flag:'wx',signal:turn })
+      await run(media.python,['-I','-c',cropScript,source,output,
+        ...[rect.left,rect.top,rect.width,rect.height].map(String)],{ signal:turn,windowsHide:true,timeout:20_000 })
+      return await readFile(output)
+    } finally {await unlink(source).catch(()=>{});await unlink(output).catch(()=>{})}
+  }
   const deps:NikoProductionDeps = {
     pin,drawGroup:draw,...(preview ? { preview } : {}),...(drawScene ? { drawScene }:{}),
     verifyAnchor: input=>verifyH3Anchor(input,options,signal),
@@ -126,15 +135,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
     resolveSpeaker:async(name,group,traits)=>{
       let diagnostic='No se obtuvo evidencia visual.'
       const crop=await findH3SpeakerCrop({ png:group,sha:hash(group),speaker:name,traits:(traits??plan.imagePrompt).slice(0,500) },{
-        ...options,onDiagnostic:(reason)=>{diagnostic=reason},cropPng:async(png,rect,turn)=>{
-          const source=join(root,randomUUID()+'.png'),output=join(root,randomUUID()+'.png')
-          try{
-            await writeFile(source,png,{ flag:'wx',signal:turn })
-            await run(media.python,['-I','-c',cropScript,source,output,
-              ...[rect.left,rect.top,rect.width,rect.height].map(String)],{ signal:turn,windowsHide:true,timeout:20_000 })
-            return await readFile(output)
-          } finally {await unlink(source).catch(()=>{});await unlink(output).catch(()=>{})}
-        },
+        ...options,onDiagnostic:(reason)=>{diagnostic=reason},cropPng,
       },signal)
       if(!crop) throw Error('No se pudo localizar el hablante en la referencia grupal. '+diagnostic)
       return crop.png
@@ -159,7 +160,9 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         if(!refs.some(r=>r.sha===hash(ref.png)))refs.push({ label:'Identidad aprobada: '+ref.name,png:ref.png,sha:hash(ref.png) })
       }
       const check=createH3LocalVisionVerifier({ ...options,
-        extract:(ordinals,s)=>extractH3VisualFrames(media.python,root,c.video.path,c.deliveredFrames,ordinals,s) })
+        extract:(ordinals,s)=>extractH3VisualFrames(media.python,root,c.video.path,c.deliveredFrames,ordinals,s),
+        extractDetail:(ordinals,s)=>extractH3VisualFrames(media.python,root,c.video.path,c.deliveredFrames,ordinals,s,true),cropPng,
+        composeContactSheet:(panels,s)=>composeH3FaceContactSheet(media.python,panels,s) })
       const spokenBounds=bounds??lateSpeech
       const lateTail=lateSpeech&&!input.followingContinuation&&lateSpeech.end<=c.deliveredFrames/24-.08?lateSpeech:undefined
       const visualTrim=lateTail?Math.max(0,c.deliveredFrames-Math.ceil((lateTail.end+.08)*24)):input.trimTailFrames??0

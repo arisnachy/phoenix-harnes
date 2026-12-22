@@ -355,3 +355,84 @@ test('a conflicting or verified other actor is never repaired into an expected-s
     assert.equal(result.status,ambiguous?'not-certified':'visual-mismatch')
   }
 })
+
+test('no-contrast full frames request native detail only, merge visible contrast and never erase competing actor evidence',async()=>{
+  for(const mode of ['resolve','unclear','other','ambiguous-crop'] as const){
+    let calls=0,detailCalls=0,crops=0
+    const full=Buffer.from(pixel);full.writeUInt32BE(864,16);full.writeUInt32BE(480,20)
+    const portrait=Buffer.from(pixel);portrait.writeUInt32BE(160,16);portrait.writeUInt32BE(160,20)
+    const fetcher:typeof fetch=async(_url,options)=>{
+      calls++
+      const body=JSON.parse(String(options?.body)),instruction=body.messages[0].content
+      if(calls===1)return Response.json({ choices:[{ finish_reason:'stop',message:{ content:exactJson } }] })
+      if(calls===2)return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({
+        states:[['A','unclear'],['B','closed'],['C','closed'],['D','closed'],['E',mode==='other'?'other-open':'closed']],
+        ...(mode==='other'?{ otherSpeaker:'Luis' }:{}),
+      }) } }] })
+      if(instruction.includes('coordenadas enteras')){
+        return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({
+          match:mode==='ambiguous-crop'&&calls===3?'ambiguous':'unique',speaker:'Ana',visiblePeople:1,identity:'match',face:'visible',otherPeopleInBox:false,
+          coordinateSystem:'pixels',box:[300,80,460,250],
+        }) } }] })
+      }
+      assert.match(instruction,/detalle/u)
+      return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({
+        states:mode==='ambiguous-crop'?[['A','open'],['B','closed']]:[['A','closed'],['B',mode==='resolve'?'open':'unclear'],['C','closed']],
+      }) } }] })
+    }
+    const result=await createH3LocalVisionVerifier({ ...common,fetcher,
+      extractDetail:async (frames)=>{detailCalls++;assert.deepEqual(frames,[48,69,79]);return frames.map(frame=>({ frame,png:full }))},
+      cropPng:async(_png,rect)=>{
+        crops++;const crop=Buffer.from(pixel);crop.writeUInt32BE(rect.width,16);crop.writeUInt32BE(rect.height,20);return crop
+      },
+    })({ ...input,references:[{ ...picture,label:'group' },{ label:'Ana',png:portrait,sha:createHash('sha256').update(portrait).digest('hex') }],
+      speech:{ speaker:'Ana',startFrame:48,endFrame:91 } },new AbortController().signal)
+    assert.equal(result.status,mode==='resolve'?'consistent-samples':'not-certified')
+    assert.equal(detailCalls,mode==='other'?0:1)
+    assert.equal(crops,mode==='other'?0:mode==='ambiguous-crop'?2:3)
+    assert.equal(result.lipSyncVerified,false)
+  }
+})
+
+test('sole-actor verified native crops use a single contact image; closed-only or ambiguous localization cannot pass',async()=>{
+  for(const mode of ['contrast','closed','ambiguous','multi'] as const){
+    let calls=0,composites=0,crops=0
+    const full=Buffer.from(pixel);full.writeUInt32BE(864,16);full.writeUInt32BE(480,20)
+    const portrait=Buffer.from(pixel);portrait.writeUInt32BE(160,16);portrait.writeUInt32BE(160,20)
+    const sheet=Buffer.from(pixel);sheet.writeUInt32BE(600,16);sheet.writeUInt32BE(240,20)
+    const fetcher:typeof fetch=async(_url,options)=>{
+      calls++
+      const body=JSON.parse(String(options?.body)),instruction=body.messages[0].content
+      const images=body.messages[1].content.filter((p:{ type:string })=>p.type==='image_url')
+      if(calls===1)return Response.json({ choices:[{ finish_reason:'stop',message:{ content:exactJson } }] })
+      if(calls===2)return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ states:[
+        ['A','closed'],['B','closed'],['C','closed'],['D','closed'],['E','closed'],
+      ] }) } }] })
+      if(instruction.includes('coordenadas enteras'))return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({
+        match:mode==='ambiguous'?'ambiguous':'unique',speaker:'Ana',visiblePeople:mode==='multi'?2:1,identity:'match',
+        face:'visible',otherPeopleInBox:false,coordinateSystem:'pixels',box:[300,80,460,250],
+      }) } }] })
+      assert.equal(images.length,mode==='multi'?8:1)
+      if(mode!=='multi'){
+        assert.equal(images[0].image_url.url,'data:image/png;base64,'+sheet.toString('base64'))
+        assert.match(instruction,/paneles etiquetados/u)
+      }
+      return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({
+        states:[['A','closed'],['B',mode==='contrast'?'open':'closed'],['C','closed']],
+      }) } }] })
+    }
+    const result=await createH3LocalVisionVerifier({ ...common,fetcher,
+      extractDetail:async (frames)=>{assert.deepEqual(frames,[48,69,79]);return frames.map(frame=>({ frame,png:full }))},
+      cropPng:async(_png,rect)=>{
+        crops++;const crop=Buffer.from(pixel);crop.writeUInt32BE(rect.width,16);crop.writeUInt32BE(rect.height,20);return crop
+      },
+      composeContactSheet:async (panels)=>{composites++;assert.deepEqual(panels.map(p=>p.label),['A','B','C'])
+        assert.ok(panels.every(p=>p.png.readUInt32BE(16)===160));return sheet},
+    })({ ...input,references:[{ ...picture,label:'group' },{ label:'Ana',png:portrait,sha:createHash('sha256').update(portrait).digest('hex') }],
+      speech:{ speaker:'Ana',startFrame:48,endFrame:91 } },new AbortController().signal)
+    assert.equal(result.status,mode==='contrast'?'consistent-samples':'not-certified')
+    assert.equal(composites,mode==='contrast'||mode==='closed'?1:0)
+    assert.equal(crops,mode==='ambiguous'?0:3)
+    assert.equal(result.lipSyncVerified,false)
+  }
+})

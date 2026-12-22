@@ -11,6 +11,9 @@ interface Options {
   readonly manager: LocalVisionRoute
   readonly mediaLeaseReleased: () => boolean
   readonly extract: (frames: readonly number[], signal: AbortSignal) => Promise<readonly VisualFrame[]>
+  readonly extractDetail?: (frames:readonly number[],signal:AbortSignal)=>Promise<readonly VisualFrame[]>
+  readonly cropPng?: (png:Buffer,rect:CropRect,signal:AbortSignal)=>Promise<Buffer>
+  readonly composeContactSheet?: (panels:readonly { label:string;png:Buffer }[],signal:AbortSignal)=>Promise<Buffer>
   readonly fetcher?: typeof fetch
 }
 type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }
@@ -289,9 +292,69 @@ export function createH3LocalVisionVerifier(options: Options) {
             throw new H3LocalVisionFailure(error.publicReason+' Revisión reducida: '+reason)
           }
         }
+        const unavailableDetail=new Set<number>()
+        const detailNotes:string[]=[]
+        // A full-frame all-closed observation is inconclusive, not a confirmed audio/visual defect.
+        // Inspect at most three exact native-resolution frames and verified face crops as a different source of detail.
+        if(options.extractDetail&&options.cropPng&&states.every(s=>s.observation==='closed'||s.observation==='unclear')
+          &&states.some(s=>s.observation==='closed')){
+          const selected=new Set<number>()
+          for(const frame of mouthFrames)if(states.some(s=>s.frame===frame.frame&&s.observation==='unclear')&&selected.size<3)
+            selected.add(frame.frame)
+          for(const i of [0,Math.floor(mouthFrames.length*.5),Math.floor(mouthFrames.length*.75),1,mouthFrames.length-1]){
+            const f=mouthFrames[i]
+            if(f&&selected.size<3)selected.add(f.frame)
+          }
+          const ordinals=[...selected].sort((a,b)=>a-b)
+          const detailParts:ContentPart[]=[]
+          const resolved:VisualFrame[]=[]
+          const faces:{ label:string;png:Buffer;sole:boolean }[]=[]
+          try{
+            const native=await options.extractDetail(ordinals,turn)
+            if(native.length!==ordinals.length||native.some((f,i)=>f.frame!==ordinals[i]))
+              throw new H3LocalVisionFailure('Boca: fotogramas nativos no corresponden al candidato.')
+            for(const frame of native){
+              if(!pinned())throw new H3LocalVisionFailure('Boca: cambió la ruta local de visión.')
+              const size=dimensions(frame.png)
+              const previewSize=dimensions(mouthFrames.find(f=>f.frame===frame.frame)?.png??Buffer.alloc(0))
+              if(!size||!previewSize||size.width<=previewSize.width||size.height<=previewSize.height){
+                unavailableDetail.add(frame.frame);detailNotes.push('Fotograma '+frame.frame+': sin detalle nativo superior.');continue
+              }
+              let cropReason='Identidad o recorte no confirmado.'
+              const face=await findH3SpeakerCrop({ png:frame.png,sha:createHash('sha256').update(frame.png).digest('hex'),speaker:speech.speaker,
+                traits:'Misma identidad visible que el retrato canónico adjunto.',canonical:portrait.png },
+              { ...options,cropPng:options.cropPng,onDiagnostic:(r)=>{cropReason=r} },turn)
+              if(!face){unavailableDetail.add(frame.frame);detailNotes.push('Fotograma '+frame.frame+': '+cropReason);continue}
+              const label=frameLabel(resolved.length)
+              resolved.push(frame)
+              faces.push({ label,png:face.png,sole:face.visiblePeople===1 })
+              detailParts.push(text('Fotograma real '+frame.frame+'; ASR: inside; etiqueta '+label+'; imagen completa nativa.'),image(frame.png),
+                text('Detalle de la misma etiqueta '+label+'; recorte exacto del rostro de esta imagen, no otro fotograma.'),image(face.png))
+            }
+            if(resolved.length){
+              const sheet=options.composeContactSheet&&faces.every(f=>f.sole)
+                ?await options.composeContactSheet(faces.map(f=>({ label:f.label,png:f.png })),turn):undefined
+              if(sheet&&!dimensions(sheet))throw new H3LocalVisionFailure('Boca: contacto de rostro inválido.')
+              const detailed=statesOf(await run('Boca detalle',mouthReviewInstructions
+                +(sheet?' Todas las imágenes de rostro nativas fueron localizadas como única identidad visible. El contacto contiene paneles etiquetados; '
+                  +'compara las aperturas de boca entre paneles, sin inferir habla ni sincronía. Cada panel es un fotograma real distinto.'
+                  :' Usa el detalle de rostro para distinguir la forma de boca, y la imagen completa de la misma etiqueta para descartar otra persona.'),
+              sheet?[text('Hablante previamente identificado: '+speech.speaker+'; contacto de rostros exactos a escala nativa.'),image(sheet)]
+                :[text('Hablante esperado: '+speech.speaker),...referenceParts([group,portrait]),...detailParts],['mouth'],resolved,1))
+              states=states.map((s)=>{
+                const updated=detailed.find(d=>d.frame===s.frame)
+                if(sheet&&updated?.observation.startsWith('other-'))return { frame:s.frame,observation:'unclear' }
+                return updated??s
+              })
+            }
+          }catch(error){
+            turn.throwIfAborted();detailNotes.push(error instanceof H3LocalVisionFailure?error.publicReason:'No se completó el detalle local.')
+          }
+          states=states.map(s=>unavailableDetail.has(s.frame)?{ frame:s.frame,observation:'unclear' }:s)
+        }
         // If contrast was established but a few samples remain ambiguous, examine only those actual frames once.
         // Keep all previous clear observations, and never repair away a contrary actor.
-        const unclearFrames=mouthFrames.filter(f=>states.some(s=>s.frame===f.frame&&s.observation==='unclear'))
+        const unclearFrames=mouthFrames.filter(f=>!unavailableDetail.has(f.frame)&&states.some(s=>s.frame===f.frame&&s.observation==='unclear'))
         if(unclearFrames.length>0&&unclearFrames.length<=2
           &&states.some(s=>s.observation==='open')&&states.some(s=>s.observation==='closed')
           &&states.every(s=>['open','closed','unclear'].includes(s.observation))){
@@ -300,7 +363,8 @@ export function createH3LocalVisionVerifier(options: Options) {
             states=states.map(s=>s.observation==='unclear'?refined.find(r=>r.frame===s.frame)??s:s)
           }catch{turn.throwIfAborted() /* preserve every existing observation; no invented verdict or repeat */}
         }
-        const mouth={ check:'mouth',decision:'unclear',reason:'Muestras objetivas de boca.',
+        const mouth={ check:'mouth',decision:'unclear',
+          reason:detailNotes.length?('Boca detalle: '+detailNotes.join('; ')).slice(0,320):'Muestras objetivas de boca.',
           frames:mouthFrames.map(frame=>frame.frame),mouthStates:states }
         return { findings:[...scene,mouth] }
       },
@@ -325,7 +389,7 @@ function dimensions(buf: Buffer) {
  * @param signal - Local request cancellation.
  * @returns A provenance-bearing crop, or undefined if identity is ambiguous.
  */
-export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speaker: string; traits: string },
+export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speaker: string; traits: string; canonical?:Buffer },
   options: Omit<Options, 'extract'> & { cropPng: (png: Buffer, rect: CropRect, signal: AbortSignal) => Promise<Buffer>
     onDiagnostic?: (reason:string)=>void },
   signal: AbortSignal) {
@@ -335,6 +399,7 @@ export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speak
   signal.throwIfAborted()
   const size = dimensions(input.png)
   if (!size || !input.speaker.trim() || input.speaker.length > 80 || !input.traits.trim() || input.traits.length > 500
+    || (input.canonical!==undefined&&!dimensions(input.canonical))
     || createHash('sha256').update(input.png).digest('hex') !== input.sha) return reject('Referencia o identidad inválida.')
   const modelId = manager.snapshot().selectedModelId
   const pinned=()=>pinnedVision(manager,mediaLeaseReleased,modelId)
@@ -348,12 +413,14 @@ export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speak
     +'. visiblePeople cuenta las personas visibles, incluso otras caras; match unique solo si identidad y rostro inequívocos. '
     +'identity: match o unclear; face: visible o unclear. Si hay duda usa match ambiguous y box null. '
     +'Si es único, encuadra un retrato individual, nunca la imagen entera, y sin otra persona dentro.'
-  const content=[text('Nombre: '+input.speaker+'; rasgos aprobados: '+input.traits),image(input.png)]
+  const content=[text('Nombre: '+input.speaker+'; rasgos aprobados: '+input.traits),
+    ...(input.canonical?[text('Retrato canónico; localiza exactamente esta identidad en la imagen siguiente, no un personaje parecido.'),image(input.canonical)]:[]),
+    text('Imagen real donde localizar al hablante:'),image(input.png)]
   try {
     if (!mediaLeaseReleased() || !manager.waitForMediaRestore) return reject('No se confirmó la liberación de GPU.')
     await manager.waitForMediaRestore(signal)
     if (!pinned()) return reject('No hay visión local confirmada.')
-    let rect:CropRect|undefined,sole=false,expanded=false,correction=''
+    let rect:CropRect|undefined,sole=false,expanded=false,visiblePeople=0,correction=''
     for(let attempt=0;attempt<2;attempt++){
       try{
         const raw=await sendVision(endpoint,request,modelId,instructions+correction,content,signal)
@@ -377,7 +444,8 @@ export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speak
         const w=width/size.width,h=height/size.height
         if(width<48||height<48||w<.06||h<.06)return reject('Rostro demasiado pequeño para un retrato fiable.')
         if(w>=1&&h>=1)return reject('El recorte coincide con la referencia grupal completa.')
-        sole=Number(row.visiblePeople)===1
+        visiblePeople=Number(row.visiblePeople)
+        sole=visiblePeople===1
         expanded=w>.65||h>.85||w*h>.4
         if(expanded&&(!sole||w>.95||h>.96||w*h>.85))
           return reject('Retrato demasiado amplio; no hay un recorte individual seguro.')
@@ -409,7 +477,7 @@ export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speak
       if(!pinned()||!proof||Object.keys(proof).length!==4||proof.sameIdentity!==true||proof.face!=='visible'
         ||proof.otherPeople!==false||proof.portrait!==true)return reject('No se verificó el retrato amplio del único personaje.')
     }
-    return { speaker:input.speaker,sourceSha:input.sha,png,rect,sha:digest }
+    return { speaker:input.speaker,sourceSha:input.sha,png,rect,sha:digest,visiblePeople }
   } catch (error) {
     signal.throwIfAborted()
     return reject(error instanceof H3LocalVisionFailure?error.publicReason:'No se pudo completar el recorte individual local.')
