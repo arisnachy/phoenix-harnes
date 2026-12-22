@@ -141,3 +141,51 @@ export async function advanceSeriesProduction(workspace: string, seriesId: strin
       })) }
   } finally { active.delete(lock) }
 }
+
+export interface PreparedShotReferences {
+  readonly characters: readonly { id: string; png: Buffer }[]
+  readonly location: { id: string; png: Buffer }
+}
+
+/**
+ * Local opt-in boundary from Qwen checkpoints to a renderer that explicitly
+ * handles both individual identity and location inputs. Never silently flatten
+ * a prepared shot into a single group anchor.
+ * @param workspace - Authorized workspace.
+ * @param seriesId - Stable series key.
+ * @param options - Requested plan, local two-reference renderer, and exact shot index.
+ * @param signal - Cancellation shared by both production stages.
+ * @returns Reference progress or the renderer's shot result.
+ */
+export async function runPreparedSeriesShot<T>(workspace: string, seriesId: string, options: {
+  requested?: SeriesProductionPlan
+  shot: number
+  renderer: {
+    supportsSeparateIdentityAndLocation: boolean
+    draw: (asset: ProductionAsset, signal: AbortSignal) => Promise<Buffer>
+    render: (shot: PreparedShotReferences, signal: AbortSignal) => Promise<T>
+  }
+}, signal: AbortSignal) {
+  const { renderer, shot, requested } = options
+  signal.throwIfAborted()
+  if (!renderer.supportsSeparateIdentityAndLocation) {
+    throw Error('El renderizador local no confirma referencias separadas de personaje y escenario.')
+  }
+  if (!Number.isSafeInteger(shot) || shot < 0 || (requested && shot >= requested.shots.length)) {
+    throw Error('Toma fuera del plan de producción.')
+  }
+  if (requested?.shots.some(planShot => planShot.characters.length > 1)) {
+    throw Error('Este flujo admite como máximo una referencia de personaje y una de escenario por toma.')
+  }
+  const progress = await advanceSeriesProduction(workspace, seriesId, requested, renderer.draw, signal)
+  if (!progress.ready) return { stage: 'references' as const, completed: progress.completed, total: progress.total }
+  const selected = progress.shots?.[shot]
+  if (!selected?.location.png || selected.characters.length > 1) throw Error('Falta una referencia compatible para esta toma.')
+  const characters = selected.characters.map((character) => {
+    if (!character.png) throw Error('Falta el retrato individual para esta toma.')
+    return { id: character.id, png: character.png }
+  })
+  signal.throwIfAborted()
+  return { stage: 'rendered' as const,
+    value: await renderer.render({ characters, location: { id: selected.location.id, png: selected.location.png } }, signal) }
+}

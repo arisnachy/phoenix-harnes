@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect, it } from 'vitest'
-import { advanceSeriesProduction, type ProductionAsset } from '../src/series-production.ts'
+import { advanceSeriesProduction, type PreparedShotReferences, type ProductionAsset, runPreparedSeriesShot } from '../src/series-production.ts'
 
 const plan = {
   characters: [{ id: 'elena', name: 'Elena', direction: 'Green coat', voice: 'Dominican adult' }],
@@ -55,5 +55,37 @@ it('does not call Qwen for invalid plans or when the previous request was cancel
     const cancel = new AbortController()
     cancel.abort(Error('cancelled'))
     await expect(advanceSeriesProduction(workspace, 'aurora', plan, render, cancel.signal)).rejects.toThrow('cancelled')
+  } finally { await rm(workspace, { recursive: true, force: true }) }
+})
+
+it('runs H3 only after verified Qwen references and caps total distinct input images at two', async () => {
+  const workspace = await mkdtemp(join(tmpdir(), 'series-production-h3-'))
+  let drawn = 0
+  let renderCalls = 0
+  const renderer = {
+    supportsSeparateIdentityAndLocation: true,
+    draw: async () => fakePng(++drawn),
+    render: async (selected: PreparedShotReferences) => {
+      renderCalls++
+      expect(selected.characters).toEqual([{ id: 'elena', png: fakePng(2) }])
+      expect(selected.location).toEqual({ id: 'tower', png: fakePng(3) })
+      return 'stub H3'
+    },
+  }
+  try {
+    await expect(runPreparedSeriesShot(workspace, 'aurora', { shot: 0, requested: plan,
+      renderer: { ...renderer, supportsSeparateIdentityAndLocation: false },
+    }, signal)).rejects.toThrow(/no confirma/)
+    expect(drawn).toBe(0)
+    for (let i = 1; i <= 3; i++) {
+      expect(await runPreparedSeriesShot(workspace, 'aurora',
+        { shot: 0, renderer, ...(i === 1 ? { requested: plan } : {}) }, signal))
+        .toMatchObject({ stage: 'references', completed: i })
+    }
+    expect(renderCalls).toBe(0)
+    expect(await runPreparedSeriesShot(workspace, 'aurora', { shot: 0, renderer }, signal))
+      .toEqual({ stage: 'rendered', value: 'stub H3' })
+    expect(drawn).toBe(4)
+    expect(renderCalls).toBe(1)
   } finally { await rm(workspace, { recursive: true, force: true }) }
 })
