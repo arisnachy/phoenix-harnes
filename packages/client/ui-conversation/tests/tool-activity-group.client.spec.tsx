@@ -12,7 +12,7 @@ import type { ChatNodeOwnerProps, ChatViewSlotProps, RenderMessageImages } from 
 import type { InputState } from '../src/client/input/contract.ts'
 import { createChatStore } from '../src/client/stores.ts'
 import { ChatView } from '../src/client/chat/ChatView.tsx'
-import { buildFlow } from '../src/client/chat/ToolActivityFlow.tsx'
+import { buildFlow, videoTimingElapsedMs } from '../src/client/chat/ToolActivityFlow.tsx'
 import { chatSnapshotFixture } from './chat-snapshot-fixture.client.ts'
 
 vi.mock('../src/client/chat/MiniBrowser.tsx', async importOriginal => ({
@@ -797,4 +797,22 @@ it('keeps the latest measured video phase without replacing the candidate card',
   const items=buildFlow([progress('rendering',2000),clip,progress('review',3000)])
   expect(items.map(item=>item.kind)).toEqual(['local-video','media-timing'])
   expect(items[1]).toMatchObject({ preview:{ progress:{ phase:'review',startedAt:1000,phaseAt:3000 } },live:false })
+})
+
+it.each(['success','failure','cancelled'] as const)('stops the video clock on the owning %s timestamp, not QA start', (mode) => {
+  const row={ phase:'review' as const,startedAt:10_000,phaseAt:79_000,scope:'turn' as const }
+  const phase={ key:'preview',kind:'media-preview',data:{ callId:'niko',previewId:'review',kind:'progress',
+    ordinal:2,total:3,progress:row } }
+  const sibling={ key:'other',kind:'tool-call',data:{ root:{ ...settledTool('other'),time:99_000 } } }
+  const live={ key:'own',kind:'tool-call',data:{ root:runningTool('niko') } }
+  const during=buildFlow([live,sibling,phase]).find(item=>item.kind==='media-timing')
+  expect(during).toMatchObject({ live:true,terminalAt:undefined })
+  expect(videoTimingElapsedMs(row,true,120_000)).toBe(110_000)
+  const root={ ...settledTool('niko'),time:310_000,isError:mode!=='success',
+    ...(mode==='cancelled'?{ error:{ name:'Interrupted',code:'interrupted' } }:{}) }
+  const after=buildFlow([{ ...live,data:{ root } },sibling,phase]).find(item=>item.kind==='media-timing')
+  expect(after).toMatchObject({ live:false,terminalAt:310_000,preview:{ progress:{ phase:'review' } } })
+  expect(videoTimingElapsedMs(row,false,999_000,after?.terminalAt)).toBe(300_000)
+  expect(videoTimingElapsedMs(row,false,999_000)).toBeUndefined()
+  expect(videoTimingElapsedMs({ ...row,phase:'done' },false,999_000)).toBe(69_000)
 })
