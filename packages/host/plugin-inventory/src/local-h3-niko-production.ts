@@ -1,10 +1,10 @@
 import { HarnessError } from '@phoenix-ai/dsh-llm'
 import { createNikoTiming, nikoRenderClass } from './local-h3-niko-timing.js'
-import { compileNikoTimeline, nikoSpeechDeadline, type NikoShotClock } from './local-h3-niko-timeline.js'
+import { adaptNikoLateOverlap, compileNikoTimeline, nikoSpeechDeadline, type NikoShotClock, type NikoTimeline } from './local-h3-niko-timeline.js'
 import { prepareNikoAnchors, type AnchorDeps, type IdentityRef } from './local-h3-niko-anchors.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { mkdir, readFile, writeFile, copyFile, rename, rm, lstat } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, copyFile, rename, rm, lstat, open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { selectH3Director, type DirectorInput } from './local-h3-director.js'
 import { createH3ReceiptStore, type H3Candidate } from './local-h3-receipts.js'
@@ -101,6 +101,7 @@ export interface NikoProductionDeps extends AnchorDeps {
     picture:boolean
     voice:boolean
     tailSpeechFree:boolean
+    lateOverlap?:{ start:number;end:number }
     confirmedMismatch?:boolean
     reason?:string
   }>
@@ -120,6 +121,38 @@ async function replaceNikoPointer(pointer:string, attemptId:string, retryOf?:str
     await rename(staged,pointer)
   }finally{await rm(staged,{ force:true }).catch(()=>{})}
 }
+/** Narrow legacy evidence only permits one independent re-verification; it cannot approve anything. */
+function legacyLateOnly(mark:Record<string,unknown>):boolean {
+  return typeof mark.reason==='string'&&/^Voz correcta, pero cruza el margen de continuidad: \d+\.\d{2}s > \d+\.\d{2}s\.$/u.test(mark.reason)
+}
+async function readJoinOverride(path:string):Promise<Record<string,unknown>|undefined>{
+  const info=await lstat(path).catch((e)=>{if(!missing(e))throw e;return undefined})
+  if(!info)return undefined
+  if(!info.isFile()||info.isSymbolicLink()||info.nlink!==1||info.size>8192)throw Error('Recibo de unión inseguro.')
+  return JSON.parse(await readFile(path,'utf8')) as Record<string,unknown>
+}
+async function writeJoinOverride(path:string,record:object):Promise<void>{
+  const prior=await readJoinOverride(path)
+  const body=JSON.stringify(record)
+  if(prior){if(JSON.stringify(prior)!==body)throw Error('Recibo de unión distinto.');return}
+  const fd=await open(path,'wx')
+  try{await fd.writeFile(body);await fd.sync()}finally{await fd.close()}
+}
+function timelineSha(timeline:NikoTimeline):string{return hash(JSON.stringify(timeline))}
+function applyJoinOverride(plan:Plan,timeline:NikoTimeline,ordinal:number,record:Record<string,unknown>,
+  accepted:{ candidate:H3Candidate;candidateSha:string;acceptanceSha:string }):NikoTimeline{
+  const bounds=record.bounds as { start:number;end:number }|undefined
+  if(!bounds||record.version!==1||record.kind!=='late-overlap-cut'
+    ||record.planRevisionSha!==accepted.candidate.planSha||record.ordinal!==ordinal
+    ||record.attemptId!==accepted.candidate.attemptId||record.candidateSha!==accepted.candidateSha
+    ||record.videoSha!==accepted.candidate.video.sha||record.latentSha!==accepted.candidate.latent.sha
+    ||record.acceptanceSha!==accepted.acceptanceSha||record.previousTimelineSha!==timelineSha(timeline)
+    ||record.picture!==true||record.voice!==true)throw Error('Recibo de unión alterado.')
+  const adapted=adaptNikoLateOverlap(plan,timeline,ordinal,bounds)
+  if(!adapted||record.nextTimelineSha!==timelineSha(adapted))throw Error('Reloj de unión alterado.')
+  return adapted
+}
+
 const active = new Set<string>()
 async function optional(path: string) { return readFile(path).catch((e) => {if (!missing(e)) throw e; return undefined}) }
 /** Translate the actual retained and continuation clocks into explicit speech direction. */
@@ -166,7 +199,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         || (plan.dialogue && plan.dialogue.length !== total))
     throw Error('Plan del director incompatible.')
   if(plan.nativeAudio.shotAudio && plan.nativeAudio.shotAudio.length!==total)throw Error('Indica un bloque de audio por toma.')
-  const timeline=compileNikoTimeline(plan)
+  let timeline=compileNikoTimeline(plan)
   const { characterReferences: refs = [], ...plain } = plan
   const planSha = hash(JSON.stringify({ plain, refs: refs.map(r => ({ name:r.name,sha:hash(r.png) })), pin:deps.pin,
     profile:timeline.cutAware?'niko-pinned22-cuts-v1':'niko-pinned22-v1' }))
@@ -205,9 +238,12 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
     const paths: string[] = []
     let previous: Awaited<ReturnType<typeof store.accepted>> = undefined
     for(let ordinal=1;ordinal<=total;ordinal++) {
+      const overridePath=join(folder,'join-override-'+ordinal+'.json')
+      const override=await readJoinOverride(overridePath)
       const saved = await store.accepted(revision, ordinal)
       if(saved){
         const path = join(folder,'h3-receipts-v1','attempts',saved.candidate.attemptId,'video.mp4')
+        if(override)timeline=applyJoinOverride(plan,timeline,ordinal,override,saved)
         paths.push(path); previous=saved
         if (deps.preview && saved.candidate.video.bytes <= 24_000_000) {
           await preview('accepted',ordinal,await readFile(path),saved.candidate.video.sha)
@@ -221,6 +257,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
       const group=anchor.png,groupSha=anchor.sha
       const state={ location:'base-'+clock.baseOrdinal,castSha:groupSha,objectsSha:hash(anchor.prompt),
         styleSha:hash(plan.visualStyle??plan.videoPrompt) }
+      const adaptiveCut=ordinal>1&&!clock.continuation&&clock.baseOrdinal!==ordinal
       const shotId=`shot-${ordinal}`, scene=clock.scene, line=plan.dialogue?.[ordinal-1]?.trim() ?? ''
       const speaker=line ? /\[speaker:\s*([^\]]+)\]/iu.exec(scene)?.[1]?.trim() : undefined
       if(line&&!speaker) throw Error('Falta nombre del hablante en el plan de dirección.')
@@ -263,6 +300,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
       for(;;){
         signal.throwIfAborted()
         const pending=await optional(pointer)
+        if(override&&!pending)throw Error('Falta el intento exacto de la unión adaptada.')
         let attemptId:string
         let recovered:Buffer|undefined
         let retryOf:string|undefined
@@ -270,6 +308,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         if(pending){
           const selected=JSON.parse(pending.toString()) as { attemptId:string;retryOf?:string;prequeueRetryOf?:string }
           attemptId=selected.attemptId
+          if(override&&override.attemptId!==attemptId)throw Error('Intento distinto de la unión adaptada.')
           retryOf=selected.retryOf
           if(retryOf!==undefined && (!/^[a-f0-9-]{36}$/u.test(retryOf) || retryOf===attemptId))throw Error('Reintento previo inválido.')
           if(!/^[a-f0-9-]{36}$/u.test(attemptId)) throw Error('Intento previo inválido.')
@@ -289,6 +328,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
             if(!missing(e))throw e
             return undefined
           })
+          if(override&&!recovered)throw Error('Falta el candidato de la unión adaptada.')
           if(!recovered && !unstartedRetry){
             if(!await canRecoverPrequeue(attemptId))throw Error('Intento previo incompleto; se conserva para recuperación.')
             if(prequeueRetryOf)throw Error('Se agotó el único reintento de arranque; se conservó el avance.')
@@ -299,7 +339,8 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         let candidate: Candidate
         if(recovered){candidate=JSON.parse(recovered.toString()) as Candidate}
         else {
-          const prompt=buildNikoShotPrompt(plan,ordinal,scene,line,speaker,voice?.voice)
+          const prompt=(adaptiveCut?'Intentional camera cut, same location and cast. Preserve the preceding action state; do not repeat earlier dialogue. New shot begins directly with the planned action.\n':'')
+            +buildNikoShotPrompt(plan,ordinal,scene,line,speaker,voice?.voice)
             +buildNikoSpeechTimingDirective(clock.deliveredFrames,clock.keepFrames,timeline.shots[ordinal]?.continuation===true,line)
             +(clock.keepFrames<clock.deliveredFrames?'\nComplete the action before the final second; hold the final pose.':'')
           let renderFailure:{ error:unknown }|undefined
@@ -356,18 +397,43 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         if(stored && (stored.status!=='confirmed-mismatch'
           || !Object.entries(verdictId).every(([key,value])=>stored[key]===value)))throw Error('Veredicto previo inválido.')
         await progress('review',ordinal)
-        const check=stored ? { picture:false,voice:false,tailSpeechFree:false,confirmedMismatch:true,reason:undefined }
-          : await deps.verify({ candidate:{ ...candidate,video:{ ...candidate.video,path:join(dir,'video.mp4') } },
-            scene,line,speaker,group,speakerPng,language:plan.nativeAudio.language,
-            trimTailFrames:clock.deliveredFrames-clock.keepFrames,
-            followingContinuation:timeline.shots[ordinal]?.continuation===true,
-            timeline:{ ordinal,previousScene:clock.continuation?timeline.shots[ordinal-2]?.scene:undefined,
-              futureScenes:timeline.shots.slice(ordinal,ordinal+3).map(s=>s.scene),
-              visualStyle:plan.visualStyle },
-            ...(anchor.returning.length?{ identityRefs:anchor.returning }:{}),
-            prior:clock.continuation&&previo&&prevDir?{ ...previo.video,path:join(prevDir,'video.mp4'),
-              frames:timeline.shots[ordinal-2]?.deliveredFrames??158 }:undefined })
-        if(!check.picture || !check.voice || !check.tailSpeechFree){
+        const recoveredAdaptation=override?applyJoinOverride(plan,timeline,ordinal,override,{
+          ...recorded,acceptanceSha:hash(JSON.stringify(recorded)) }):undefined
+        let reverify=false
+        if(!recoveredAdaptation&&stored&&legacyLateOnly(stored)&&line&&timeline.shots[ordinal]?.continuation===true){
+          const marker=join(dir,'late-overlap-reverification.json')
+          if(!await optional(marker)){
+            await writeJoinOverride(marker,{ ...verdictId,status:'reverification-started' })
+            reverify=true
+          }
+        }
+        const check=recoveredAdaptation&&override ? { picture:true,voice:true,tailSpeechFree:false,confirmedMismatch:true,
+          reason:undefined,lateOverlap:override.bounds as { start:number;end:number } }
+          : stored&&!reverify ? { picture:false,voice:false,tailSpeechFree:false,confirmedMismatch:true,
+            reason:undefined,lateOverlap:undefined }
+            : await deps.verify({ candidate:{ ...candidate,video:{ ...candidate.video,path:join(dir,'video.mp4') } },
+              scene,line,speaker,group,speakerPng,language:plan.nativeAudio.language,
+              trimTailFrames:clock.deliveredFrames-clock.keepFrames,
+              followingContinuation:timeline.shots[ordinal]?.continuation===true,
+              timeline:{ ordinal,previousScene:clock.continuation||adaptiveCut?timeline.shots[ordinal-2]?.scene:undefined,
+                futureScenes:timeline.shots.slice(ordinal,ordinal+3).map(s=>s.scene),
+                visualStyle:plan.visualStyle },
+              ...(anchor.returning.length?{ identityRefs:anchor.returning }:{}),
+              prior:(clock.continuation||adaptiveCut)&&previo&&prevDir?{ ...previo.video,path:join(prevDir,'video.mp4'),
+                frames:timeline.shots[ordinal-2]?.deliveredFrames??158 }:undefined })
+        const adapted=check.picture&&check.voice&&!check.tailSpeechFree&&check.lateOverlap&&check.confirmedMismatch===true
+          ? adaptNikoLateOverlap(plan,timeline,ordinal,check.lateOverlap) : undefined
+        if(override&&!adapted)throw Error('No se pudo verificar la unión adaptada existente; se conserva el candidato.')
+        if(adapted&&check.lateOverlap){
+          const acceptanceSha=hash(JSON.stringify(recorded))
+          const marker={ version:1,kind:'late-overlap-cut',planRevisionSha:revision,ordinal,
+            attemptId,candidateSha:recorded.candidateSha,videoSha:candidate.video.sha,latentSha:candidate.latent.sha,
+            acceptanceSha,previousTimelineSha:timelineSha(timeline),nextTimelineSha:timelineSha(adapted),
+            bounds:check.lateOverlap,picture:true,voice:true }
+          await writeJoinOverride(overridePath,marker)
+          timeline=adapted
+        }
+        if(!check.picture || !check.voice || (!check.tailSpeechFree&&!adapted)){
           if(check.confirmedMismatch!==true){
             const pending=[
               !check.picture?'comprobación visual':'', !check.voice?'verificación del diálogo':'',
@@ -387,7 +453,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
             }finally{await rm(temp,{ force:true }).catch(()=>{})}
           }
           if(previewBytes)await preview('rejected',ordinal,previewBytes,candidate.video.sha)
-          if(retryOf)throw new HarnessError('Toma '+ordinal+': defecto confirmado tras el único reintento. '
+          if(retryOf||reverify)throw new HarnessError('Toma '+ordinal+': defecto confirmado tras el único reintento. '
             +'Se conservaron ambos candidatos. No iniciar otro plan; informar al usuario.',
           'PHOENIX_H3_QA_TERMINAL')
           await replaceNikoPointer(pointer,randomUUID(),attemptId,prequeueRetryOf)

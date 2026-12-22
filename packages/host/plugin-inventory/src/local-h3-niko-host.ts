@@ -170,6 +170,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         : 'reason' in visual ? visual.reason : undefined
       return { picture:visual.status==='consistent-samples',voice:voice===true||!!lateSpeech,
         tailSpeechFree:!input.line||!!bounds&&bounds.end<=tailEnd,
+        ...(visual.status==='consistent-samples'&&lateSpeech&&input.followingContinuation?{ lateOverlap:{ start:lateSpeech.start,end:lateSpeech.end } }:{}),
         confirmedMismatch:visual.status==='visual-mismatch'||voice===false||!!lateSpeech,
         reason:[reason,lateSpeech?'Voz correcta, pero cruza el margen de continuidad: '
           +lateSpeech.end.toFixed(2)+'s > '+tailEnd.toFixed(2)+'s.':'',

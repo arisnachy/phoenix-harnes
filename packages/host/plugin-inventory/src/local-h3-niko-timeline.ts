@@ -105,3 +105,42 @@ export function compileNikoTimeline(plan: Plan): NikoTimeline {
   return { cutAware,shots,targetFrames,...(targetFrames!==requested?{
     finishWarning:'Duración real '+(targetFrames/24).toFixed(3)+' s; el reloj de video no añade fotogramas inventados.' }: {}) }
 }
+
+/** A corroborated late line may require an independent next cut, never shortening accepted speech.
+ * Keep the same scene/cast anchor and immutable episode plan. Changes apply only to future clocks. */
+export function adaptNikoLateOverlap(plan:Plan,timeline:NikoTimeline,ordinal:number,
+  bounds:{ start:number;end:number }):NikoTimeline|undefined {
+  const current=timeline.shots[ordinal-1],next=timeline.shots[ordinal]
+  if(!current||!next?.continuation||!plan.nativeAudio||!plan.dialogue?.[ordinal-1]?.trim()
+    ||!Number.isFinite(bounds.start)||!Number.isFinite(bounds.end)||bounds.start<0||bounds.end<=bounds.start
+    ||bounds.end<=nikoSpeechDeadline(current.deliveredFrames,current.deliveredFrames-current.keepFrames,true)
+    ||bounds.end>nikoSpeechDeadline(current.deliveredFrames,current.deliveredFrames-current.keepFrames,false))return undefined
+  const shots=timeline.shots.map((shot,i)=>i<ordinal?{ ...shot }:{
+    ...shot,continuation:i===ordinal?false:shot.continuation,
+    deliveredFrames:i===ordinal?158:shot.deliveredFrames,
+    keepFrames:i===ordinal?158:shot.deliveredFrames,
+  })
+  const requested=Math.round(plan.durationSeconds*24)
+  const raw=shots.reduce((sum,shot)=>sum+shot.keepFrames,0)
+  const boundaries=shots.filter((shot,i)=>i>=ordinal&&(i===shots.length-1||!shots[i+1]?.continuation))
+  const surplus=raw-requested
+  if(surplus< -2||surplus>18*boundaries.length+2)return undefined
+  const crop=Math.max(0,Math.min(surplus,18*boundaries.length))
+  if(boundaries.length)boundaries.forEach((shot,i)=>{
+    shot.keepFrames-=Math.floor(crop/boundaries.length)+(i<crop%boundaries.length?1:0)
+  })
+  for(const shot of shots.slice(ordinal)){
+    const dialogue=plan.dialogue?.[shot.ordinal-1]?.trim()??''
+    if(!dialogue)continue
+    const marker=/\[speaker:\s*([^\]]+)\]/iu.exec(shot.scene)
+    const name=marker?.[1]?.trim()
+    const specific=resolveH3SpeakerVoice(plan.speakerVoices,name,!!plan.speakerVoices)
+    const spokenDirection=marker?shot.scene.slice(marker.index+marker[0].length).split(/[.!?;]/u)[0]??'':''
+    const speechClause=/\b(?:speaks?|whispers?|talks?|says?|habla|susurra|dice)\b/iu.test(spokenDirection)?spokenDirection:''
+    if(assessLocalH3SpeechBudget({ dialogue,durationSeconds:shot.keepFrames/24,
+      language:plan.nativeAudio.language,delivery:speechClause+' '+(specific?.voice??plan.nativeAudio.voice) }).status==='replan')return undefined
+  }
+  const targetFrames=raw-crop
+  return { cutAware:timeline.cutAware,shots,targetFrames,...(targetFrames!==requested?{
+    finishWarning:'Duración real '+(targetFrames/24).toFixed(3)+' s; el reloj de video no añade fotogramas inventados.' }:{}) }
+}

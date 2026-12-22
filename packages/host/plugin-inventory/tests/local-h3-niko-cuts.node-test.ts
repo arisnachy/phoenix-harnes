@@ -130,3 +130,20 @@ test('a slow camera move does not imply a slow speaking voice',()=>{
   assert.doesNotThrow(()=>compileNikoTimeline(basic))
   assert.throws(()=>compileNikoTimeline({ ...basic,speakerVoices:[{ speaker:'Renata',voice:'A slow whisper' }] }),/Replanifica/u)
 })
+
+test('late verified full dialogue can preserve prefix and replace only following latent join with independent cut',async()=>{
+  const { adaptNikoLateOverlap }=await import('../src/local-h3-niko-timeline.ts')
+  const continuous={ ...plan,scenes:['Aitana waits.','Aitana speaks. [speaker: Aitana] Hola.','Aitana walks.'],dialogue:['','Hola.',''] }
+  const baseline=compileNikoTimeline(continuous)
+  const adapted=adaptNikoLateOverlap(continuous,baseline,2,{ start:1.25,end:5.12 })
+  assert.ok(adapted)
+  assert.deepEqual(adapted.shots.map(s=>s.deliveredFrames),[158,136,158])
+  assert.deepEqual(adapted.shots.map(s=>s.keepFrames),[158,136,140])
+  assert.deepEqual(adapted.shots.map(s=>s.continuation),[false,true,false])
+  assert.deepEqual(adapted.shots.map(s=>s.baseOrdinal),[1,1,1])
+  assert.equal(adapted.targetFrames,434)
+  assert.ok(adapted.finishWarning)
+  assert.equal(adaptNikoLateOverlap(continuous,baseline,2,{ start:1.25,end:5.64 }),undefined)
+  assert.equal(adaptNikoLateOverlap(continuous,baseline,2,{ start:1.25,end:4.2 }),undefined)
+  assert.equal(adaptNikoLateOverlap(continuous,baseline,3,{ start:1.25,end:5.12 }),undefined)
+})

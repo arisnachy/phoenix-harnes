@@ -255,3 +255,71 @@ test('adds a concrete speech deadline to every continuing spoken take, not only 
   assert.equal(buildNikoSpeechTimingDirective(136,136,true,''),'')
   assert.match(buildNikoSpeechTimingDirective(158,142,false,line),/5\.34 seconds/u)
 })
+
+for(const mode of ['fresh','legacy','tampered','uncertain'] as const){
+  test('adaptive overlap: '+mode+' preserves accepted video and exact join across turns',async()=>{
+    const root=await mkdtemp(join(tmpdir(),'niko-adaptive-'))
+    try{
+      const pin={ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:sha('model'),graphSha:sha('graph'),workerSha:sha('worker') }
+      const plan={ workspace:root,imagePrompt:'Ana stands on the platform.',videoPrompt:'Ana waits and walks.',
+        scenes:['Ana waits.','Ana smiles [speaker: Ana] Hola.','Ana walks toward the stairs.'],
+        dialogue:['','Hola.',''],durationSeconds:18,
+        nativeAudio:{ language:'Spanish',voice:'adult female',soundscape:'rain',music:'N/A' } }
+      const trace:string[]=[];let old=mode==='legacy';let revision:string|undefined;let episodeId:string|undefined
+      const deps:NikoProductionDeps={ pin,drawGroup:async()=>Buffer.from('group'),resolveSpeaker:async()=>Buffer.from('portrait'),
+        lease:async fn=>fn(),
+        render:async (input)=>{
+          trace.push(input.shotId)
+          revision=input.planRevisionSha;episodeId=input.episodeId
+          if(input.shotId==='shot-2')assert.ok(input.predecessor)
+          if(input.shotId==='shot-3'){assert.equal(input.predecessor,undefined);assert.match(input.prompt,/Intentional camera cut/u)}
+          const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir)
+          const v=join(dir,'take.mp4'),l=join(dir,'av.safetensors'),vb=Buffer.from('video'+input.attemptId),lb=Buffer.from('latent'+input.attemptId)
+          await writeFile(v,vb);await writeFile(l,lb)
+          const frames=input.predecessor?136:158
+          const candidate={ attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
+            graphSha:sha('graph'),modelSha:pin.checkpointSha,runtimeSha:pin.workerSha,previousAcceptedLatentSha:input.predecessor?.latent.sha??null,
+            status:'candidate' as const,video:{ path:v,sha:sha(vb),bytes:vb.length },latent:{ path:l,sha:sha(lb),bytes:lb.length,format:'niko-h3-av-safetensors' as const },
+            fps:24,rawFrames:158,trimHeadFrames:158-frames,trimTailFrames:0,deliveredFrames:frames,
+            audioSampleRate:32000,audioSamples:Math.round(frames*32000/24) }
+          await writeFile(join(dir,'candidate.json'),JSON.stringify(candidate));return candidate
+        },
+        verify:async ({ candidate,followingContinuation,prior })=>{
+          if(candidate.shotId==='shot-2'){
+            assert.equal(followingContinuation,true)
+            if(old)return { picture:true,voice:true,tailSpeechFree:false,confirmedMismatch:true,
+              reason:'Voz correcta, pero cruza el margen de continuidad: 5.12s > 4.75s.' }
+            return { picture:mode!=='uncertain',voice:true,tailSpeechFree:false,confirmedMismatch:mode!=='uncertain',
+              lateOverlap:{ start:1.25,end:5.12 } }
+          }
+          if(candidate.shotId==='shot-3')assert.ok(prior)
+          return { picture:true,voice:true,tailSpeechFree:true }
+        },
+        assemble:async(paths,out,frames,clocks)=>{
+          assert.equal(paths.length,3);assert.equal(frames,434);assert.deepEqual(clocks.map(c=>c.keepFrames),[158,136,140])
+          await writeFile(out,'master')
+        },
+      }
+      const run=()=>produceNikoDirector(root,plan,new AbortController().signal,deps)
+      assert.deepEqual(await run(),{ completed:1,total:3 })
+      if(mode==='uncertain'){
+        await assert.rejects(run(),/No se pudo confirmar/u)
+        assert.deepEqual(trace,['shot-1','shot-2']);return
+      }
+      if(old){
+        await assert.rejects(run(),/único reintento/u);old=false
+        assert.deepEqual(trace,['shot-1','shot-2','shot-2'])
+      }
+      assert.deepEqual(await run(),{ completed:2,total:3 })
+      assert.ok(revision&&episodeId)
+      const marker=join(root,episodeId,'join-override-2.json')
+      if(mode==='tampered'){
+        await writeFile(marker,JSON.stringify({ version:1,ordinal:2,planRevisionSha:revision }))
+        await assert.rejects(run(),/Recibo de unión alterado/u);return
+      }
+      const final=await run();assert.ok(final.master);assert.ok(final.finishWarning)
+      assert.deepEqual(trace,mode==='legacy'?['shot-1','shot-2','shot-2','shot-3']:['shot-1','shot-2','shot-3'])
+      await run();assert.equal(trace.at(-1),'shot-3')
+    }finally{await rm(root,{ recursive:true,force:true })}
+  })
+}
