@@ -36,6 +36,7 @@ import {
 } from '@phoenix-ai/dsh-llm'
 import type { Scope } from '@phoenix-ai/dsh-scope'
 import { createScope } from '@phoenix-ai/dsh-scope'
+import { stalledDiscovery } from './discovery-loop.js'
 import type { EpochHeader, RequestContext, Session, SessionId, TurnEndReason, UserMessage } from '@phoenix-ai/dsh-session'
 import { canonicalHeader, headerEquals } from '@phoenix-ai/dsh-session'
 import { joinContextSections, renderCacheFriendlyPrompt, renderContextSections, renderPrompt } from '@phoenix-ai/dsh-system-prompt'
@@ -1026,6 +1027,13 @@ export class ReactLoopAgent implements Agent {
           throw new LlmError('El modelo no envió una llamada válida. La operación no se ejecutó.', 'INVALID_REQUEST')
         }
       }
+      if (localLatency && step >= 6 && stalledDiscovery(this.session.events, turn)
+        && blocks.some(block => block.type === 'tool-call')
+        && !blocks.some(block => block.type === 'tool-call' && localOfferedTools(request)?.has(block.name))) {
+        throw Error(language === 'es'
+          ? 'Detuve la búsqueda repetida. La última llamada no estaba habilitada y no se ejecutó.'
+          : 'Stopped repeated discovery. The last call was unavailable and was not executed.')
+      }
       const message = createAssistantMessage({
         content: blocks,
         source: {
@@ -1226,7 +1234,14 @@ export class ReactLoopAgent implements Agent {
       // Cognitive parity: the resident window is a hardware admission constraint,
       // never a license to rewrite or omit authored instructions. The exact
       // request is sent to the adapter, which owns admission and explicit errors.
+      const stalled = step >= 5 ? stalledDiscovery(this.session.events, turn) : undefined
+      if (stalled) tools = tools.filter(tool => tool.name === stalled)
       system = this.residentLocalSystem(assembly, tools, incomingUserText, repairToolFormat)
+      if (stalled) {
+        system += '\nDiscovery stalled after a rejected call. Stop searching and narrating retries. '
+          + 'Only use the offered action if still requested, authorized and not already performed. '
+          + 'Otherwise explain the blocker in the user language and end this turn.'
+      }
     }
     const header = canonicalHeader({
       config,

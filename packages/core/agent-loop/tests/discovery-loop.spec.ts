@@ -1,0 +1,25 @@
+import { expect, it } from 'vitest'
+import { stalledDiscovery } from '../src/discovery-loop.js'
+
+function detect(names: string[], turn = 1) {
+  const events = names.flatMap((name, index) => {
+    const callId = String(index)
+    const data = { turn: 1, step: index + 1 }
+    return [
+      { type: 'tool/call', data: { ...data, name, callId } },
+      { type: 'tool/result', data: { ...data, message: { source: { callId } },
+        error: index === 0 ? { code: 'TOOL_NOT_OFFERED' } : undefined } },
+    ]
+  })
+  return stalledDiscovery(events as unknown as Parameters<typeof stalledDiscovery>[0], turn)
+}
+
+it('breaks alternating discovery loops across domains, but resets on action or new turn', () => {
+  for (const name of ['image_generation', 'gmail_search', 'browser_navigate']) {
+    const history = [name, 'tool_search', 'system_runtime_inspect', 'skill_search']
+    expect(detect(history)).toBe(name)
+    expect(detect(history.slice(0, 3))).toBeUndefined()
+    expect(detect(history, 2)).toBeUndefined()
+    expect(detect([...history, 'read'])).toBeUndefined()
+  }
+})

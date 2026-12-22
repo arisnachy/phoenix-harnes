@@ -1204,6 +1204,13 @@ export class ToolRuntime extends Service {
    * cannot jump ahead of Codex/local/free image routing.
    */
   private readonly nativeImageFirst = new WeakSet<Agent>()
+  private readonly imageProduced = new WeakSet<ScopeKey>()
+  private readonly imageCorrection = new WeakSet<ScopeKey>()
+
+  private imageIntent(scope: ScopeKey | undefined, text: string): boolean {
+    return localExplicitImageIntent(text) || (scope !== undefined && this.imageCorrection.has(scope))
+  }
+
   private readonly localHumanText = new WeakMap<ScopeKey, string>()
   private readonly localInitialSeeded = new WeakSet<ScopeKey>()
   private readonly localWebReadPending = new WeakMap<ScopeKey, { fallbackUrl?: string; failed: boolean }>()
@@ -1249,11 +1256,30 @@ export class ToolRuntime extends Service {
       this.eagerLocalTools.delete(agent)
       const text = message.content
         .flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
+      const query = localDiscoveryText(text)
+      const recent = this.imageProduced.delete(agent)
+      const resume = /\b(?:regenera|rehaz|reintenta|vuelve a generar|retoma|redraw|retry)\b/u.test(query)
+      const lastImage = resume && localDiscovery(agent)
+        ? agent.session?.events?.findLast(event => event.type === 'tool/call' && event.data.name === NATIVE_IMAGE_GENERATION_TOOL)
+        : undefined
+      const previousImage = recent || (lastImage?.type === 'tool/call' && agent.session.events.some(event =>
+        event.type === 'tool/result' && event.data.message.source.callId === lastImage.data.callId
+        && (!event.data.error || event.data.error.code === 'TOOL_NOT_OFFERED')))
+      this.imageCorrection.delete(agent)
+      const visual = /\b(?:imagen|foto|ilustracion|retrato|image|photo|image_generation|hoja de personaje)\b/u
+      const correction = /\b(?:falto|falta|olvidaste|corrige|corrigelo|corrigela|arregla|cambia|missing|fix)\b/u
+      if (previousImage && localDiscovery(agent) && !negatedMediaRequest(query)
+        && !/\b(?:no|sin|solo|solamente|unicamente|never|only|without)\b/u.test(query)
+        && (resume || correction.test(query))
+        && (message.content.some(block => block.type === 'image') || visual.test(query))) {
+        this.imageCorrection.add(agent)
+        this.nativeImageFirst.add(agent)
+      }
       this.localHumanText.set(agent, text)
       this.localInitialSeeded.delete(agent)
       this.localWebReadPending.delete(agent)
       if (localDiscovery(agent)) this.discoveredMcpTools.delete(agent)
-      if (localDiscovery(agent) && !localExplicitImageIntent(text)) this.nativeImageFirst.delete(agent)
+      if (localDiscovery(agent) && !this.imageIntent(agent, text)) this.nativeImageFirst.delete(agent)
       const reading = this.nativeImageFirst.has(agent) ? undefined : parsePublicReading(text)
       const navigation = this.nativeImageFirst.has(agent) ? undefined : parsePublicNavigation(text)
       if (reading !== undefined) this.publicNavigationByScope.set(agent, { ...reading, reading: true, phase: 'start' })
@@ -1277,6 +1303,7 @@ export class ToolRuntime extends Service {
         exec.name === NATIVE_IMAGE_GENERATION_TOOL
         && exec.agent !== undefined
       ) {
+        if (!result.isError) this.imageProduced.add(exec.agent)
         this.nativeImageFirst.delete(exec.agent)
       }
       const navigation = this.focusedPublicNavigation(exec.agent)
@@ -1316,6 +1343,7 @@ export class ToolRuntime extends Service {
     ctx.on('agent/status', ({ agent, status }) => {
       if (status === 'idle') {
         this.nativeImageFirst.delete(agent)
+        this.imageCorrection.delete(agent)
         this.localHumanText.delete(agent)
         this.localInitialSeeded.delete(agent)
         this.localWebReadPending.delete(agent)
@@ -1654,7 +1682,7 @@ export class ToolRuntime extends Service {
     const candidates = [...view.visible.values()].filter(definition => !local
       || !unapprovedMediaAlternative(definition.name, currentText, view.visible)).filter(definition => local
       ? definition.name !== TOOL_SEARCH_NAME && definition.name !== RUN_CODE_NAME
-        && (definition.name !== NATIVE_IMAGE_GENERATION_TOOL || currentText === undefined || localExplicitImageIntent(currentText))
+        && (definition.name !== NATIVE_IMAGE_GENERATION_TOOL || currentText === undefined || this.imageIntent(scope, currentText))
       : isMcpToolName(definition.name))
     if ((!local && !this.deferredMcpCatalog(view.visible.values(), scope)) || scope === undefined
       || !view.visible.has(TOOL_SEARCH_NAME)) {
@@ -1874,6 +1902,31 @@ export class ToolRuntime extends Service {
         : definition === undefined ? [] : [this.schemaOf(definition, false)]
       return { schemas, knownNames: [...view.knownNames] }
     }
+    // Recover only a schema after rejection. Never replay arguments or invoke a tool.
+    if (scope && mode !== 'code' && localDiscovery(scope, requestProvider) && view.visible.has(TOOL_SEARCH_NAME)) {
+      const events = (scope as Partial<Agent>).session?.events
+      let denied: string | undefined
+      let searched = false
+      for (let i = (events?.length ?? 0) - 1; i >= 0; i--) {
+        const event = events?.[i]
+        if (event?.type === 'user/message' && event.data.source.kind === 'user') break
+        if (event?.type === 'turn/start' || event?.type === 'turn/end') break
+        if (event?.type === 'tool/result') {
+          if (event.data.error?.code === 'TOOL_NOT_OFFERED') {
+            if (!searched) break
+            denied = event.data.message.source.callId
+          } else if (event.data.error) break
+        }
+        if (event?.type !== 'tool/call') continue
+        const { name } = event.data
+        if (event.data.callId === denied) {
+          if (view.visible.has(name)) this.searchMcpTools({ names: [name], limit: 1 }, scope, requestProvider)
+          break
+        }
+        if (name !== TOOL_SEARCH_NAME) break
+        searched = true
+      }
+    }
     // Preselect only a registered, scope-admitted native starting point for
     // a fresh human request. No tool is executed, no restriction is bypassed,
     // and code-only/cloud presentation is unchanged.
@@ -1897,7 +1950,7 @@ export class ToolRuntime extends Service {
       && view.visible.has(TOOL_SEARCH_NAME) && (agent === undefined || !this.nativeImageFirst.has(agent))) {
       const currentText = this.localHumanText.get(scope) ?? incomingUserText
       const all = [...view.visible.values()].filter(definition => (definition.name !== RUN_CODE_NAME || mode === 'both')
-        && (definition.name !== NATIVE_IMAGE_GENERATION_TOOL || currentText === undefined || localExplicitImageIntent(currentText)))
+        && (definition.name !== NATIVE_IMAGE_GENERATION_TOOL || currentText === undefined || this.imageIntent(scope, currentText)))
       // This memo belongs to this assembly only: permissions and dynamic
       // schemas are always resolved again on the next request.
       const costs = new Map<ToolDefinition, number>()
@@ -1909,7 +1962,7 @@ export class ToolRuntime extends Service {
         return measured
       }
       const base = definitions.filter(definition => definition.name !== RUN_CODE_NAME
-        && (definition.name !== NATIVE_IMAGE_GENERATION_TOOL || currentText === undefined || localExplicitImageIntent(currentText)))
+        && (definition.name !== NATIVE_IMAGE_GENERATION_TOOL || currentText === undefined || this.imageIntent(scope, currentText)))
       const maxTools = Math.min(512, localToolBudget.maxTools)
       const maxChars = localToolBudget.maxSchemaChars
       // FULL only when all scoped definitions fit BOTH measured bounds. Otherwise
@@ -1950,7 +2003,7 @@ export class ToolRuntime extends Service {
       }
     }
     const currentText = (scope === undefined ? undefined : this.localHumanText.get(scope)) ?? incomingUserText
-    if (localDiscovery(scope, requestProvider) && currentText !== undefined && !localExplicitImageIntent(currentText)) {
+    if (localDiscovery(scope, requestProvider) && currentText !== undefined && !this.imageIntent(scope, currentText)) {
       definitions = definitions.filter(definition => definition.name !== NATIVE_IMAGE_GENERATION_TOOL)
     }
     if (localDiscovery(scope, requestProvider)) {
@@ -2263,7 +2316,7 @@ export class ToolRuntime extends Service {
     if (localDiscovery(scope) && unapprovedMediaAlternative(name, currentText, view.visible)) return undefined
     if (name === LOCAL_VIDEO_TOOL && !localVideoIntent(currentText)) return undefined
     if (name === NATIVE_IMAGE_GENERATION_TOOL && localDiscovery(scope) && currentText !== undefined
-      && !localExplicitImageIntent(currentText)) return undefined
+      && !this.imageIntent(scope, currentText)) return undefined
     // Deferred MCP tools are still registered and retain their normal policy
     // path, but a model/direct call cannot bypass discovery by guessing a
     // hidden name. Discovery selection is exact-agent state.
