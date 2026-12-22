@@ -13,7 +13,7 @@ const manager = {
 }
 const common = { baseURL: 'http://127.0.0.1:17842/v1', manager, mediaLeaseReleased: () => true }
 const answer = (content: object): typeof fetch => async () =>
-  Response.json({ choices: [{ message: { content: JSON.stringify(content) } }] })
+  Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(content) } }] })
 const signal = new AbortController().signal
 
 test('only returns a CPU crop of the original group image at an exact bounded, unambiguous box', async () => {
