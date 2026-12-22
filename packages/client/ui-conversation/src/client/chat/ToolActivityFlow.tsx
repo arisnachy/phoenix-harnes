@@ -525,7 +525,15 @@ function repeatedImageArtifact(
   return typeof attachmentId === 'string' && toolImageIds.get(artifact.callId)?.has(attachmentId) === true
 }
 
-export function buildFlow(nodes: readonly OrderedChatNode[]): FlowItem[] {
+export function buildFlow(nodes: readonly OrderedChatNode[], t?: ChatViewSlotProps['t']): FlowItem[] {
+  const statuses = new Map<string, 'accepted' | 'rejected'>()
+  for (const node of nodes) {
+    if (node.kind !== 'media-preview') continue
+    const item = node.data as MediaPreviewData
+    if (item.clipId && (item.kind === 'accepted' || item.kind === 'rejected') && statuses.get(item.clipId) !== 'accepted') {
+      statuses.set(item.clipId,item.kind)
+    }
+  }
   // A generated image is the primary UI. Keep the artifact only when it holds
   // genuinely different media or there is no native image in that tool call.
   // Correlating by call AND attachment prevents cross-turn/cross-tool hiding.
@@ -546,6 +554,7 @@ export function buildFlow(nodes: readonly OrderedChatNode[]): FlowItem[] {
   let pendingAnchorKey: string | undefined
   let sportsCards: GenerativeUiBlock[] = []
   const videosShown = new Set<string>()
+  const videoClipsShown = new Set<string>()
   let tradingVisible = false
   const sportsLocations = new Map<string, { flowIndex: number; blockIndex: number }>()
   // The current human turn owns the display domain. Incidental Binance reads
@@ -575,12 +584,19 @@ export function buildFlow(nodes: readonly OrderedChatNode[]): FlowItem[] {
         flush()
         flow.push({ kind:'images',key:'reference:'+preview.previewId,images:[{ attachment:block.attachment }],
           previewLabel:'Imagen de referencia generada' })
-      } else if (preview.kind==='accepted' && block?.type==='file' && block.attachment.mediaType==='video/mp4'
-        && block.attachment.bytes>0 && block.attachment.bytes<=24_000_000 && !videosShown.has(block.attachment.attachmentId)) {
+      } else if ((preview.kind==='accepted' || preview.kind==='candidate') && block?.type==='file' && block.attachment.mediaType==='video/mp4'
+        && block.attachment.bytes>0 && block.attachment.bytes<=24_000_000
+        && (preview.clipId ? !videoClipsShown.has(preview.clipId) : !videosShown.has(block.attachment.attachmentId))) {
         videosShown.add(block.attachment.attachmentId)
+        if (preview.clipId) videoClipsShown.add(preview.clipId)
         flush()
-        flow.push({ kind:'local-video',key:'preview:'+preview.previewId,attachment:block.attachment,
-          previewLabel:'Toma '+preview.ordinal+'/'+preview.total+' verificada' })
+        const status = (preview.clipId && statuses.get(preview.clipId)) || preview.kind
+        const shot = preview.ordinal+'/'+preview.total
+        const key = status==='accepted' ? 'video.previewAccepted' : status==='rejected' ? 'video.previewRejected' : 'video.previewCandidate'
+        const fallback = status==='accepted' ? 'Toma {shot} verificada' : status==='rejected'
+          ? 'Toma {shot} rechazada' : 'Toma {shot} preliminar'
+        flow.push({ kind:'local-video',key:'preview:'+(preview.clipId ?? preview.previewId),attachment:block.attachment,
+          previewLabel:(t?.(key) ?? fallback).replace('{shot}',shot) })
       }
       else if (preview.kind==='assembly') {
         flush()
@@ -748,8 +764,9 @@ export function buildFlow(nodes: readonly OrderedChatNode[]): FlowItem[] {
 function buildAnchoredFlow(
   nodes: readonly OrderedChatNode[],
   optimisticSubmit: ToolActivityFlowProps['optimisticSubmit'],
+  t: ChatViewSlotProps['t'],
 ): FlowItem[] {
-  if (optimisticSubmit === undefined || optimisticSubmit.text === '') return buildFlow(nodes)
+  if (optimisticSubmit === undefined || optimisticSubmit.text === '') return buildFlow(nodes,t)
   const anchorIndex = optimisticSubmit.afterNodeKey === null
     ? -1
     : nodes.findIndex(node => node.key === optimisticSubmit.afterNodeKey)
@@ -757,13 +774,13 @@ function buildAnchoredFlow(
     ? (optimisticSubmit.afterNodeKey === null ? 0 : nodes.length)
     : anchorIndex + 1
   return [
-    ...buildFlow(nodes.slice(0, splitAt)),
+    ...buildFlow(nodes.slice(0, splitAt),t),
     {
       kind: 'optimistic',
       key: `optimistic-user:${optimisticSubmit.startedAt}`,
       text: optimisticSubmit.text,
     },
-    ...buildFlow(nodes.slice(splitAt)),
+    ...buildFlow(nodes.slice(splitAt),t),
   ]
 }
 
@@ -1473,8 +1490,8 @@ export function ToolActivityFlow({
   nodes, optimisticSubmit, turnStatus, browserTurnOpen, sessionId, inputActions, stopDesktopTurn, ...seatProps
 }: ToolActivityFlowProps) {
   const ordinaryFlow = useMemo(
-    () => addDesktopCards(addBrowserCards(buildAnchoredFlow(nodes, optimisticSubmit), nodes), nodes),
-    [nodes, optimisticSubmit],
+    () => addDesktopCards(addBrowserCards(buildAnchoredFlow(nodes, optimisticSubmit, seatProps.t), nodes), nodes),
+    [nodes, optimisticSubmit, seatProps.t],
   )
   const browserKeys = ordinaryFlow.filter(item => item.kind === 'browser').map(item => item.userKey)
   const [selectedBrowserKey, setSelectedBrowserKey] = useState<string | undefined>()

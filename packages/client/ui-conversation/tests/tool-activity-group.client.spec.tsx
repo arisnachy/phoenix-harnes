@@ -775,3 +775,15 @@ it('shows trusted reference and accepted take while the tool itself is still run
   expect(items[0]).toMatchObject({ previewLabel:'Imagen de referencia generada' })
   expect(items[1]).toMatchObject({ previewLabel:'Toma 1/2 verificada' })
 })
+
+it('upgrades a preliminar shot in place and retains a distinct failed candidate', () => {
+  const make=(clipId:string,kind:string,ordinal:number,content:boolean)=>({ key:clipId+kind,kind:'media-preview',
+    data:{ previewId:clipId+kind,clipId,kind,ordinal,total:2,...(content?{ content:{ type:'file',
+      attachment:{ attachmentId:AttachmentId('sha256:'+clipId.repeat(64)),bytes:1024,mediaType:'video/mp4' } } }:{}) } })
+  const first=make('a','candidate',1,true),second=make('b','candidate',2,true)
+  const prelim=buildFlow([first,second])
+  expect(prelim).toMatchObject([{ previewLabel:'Toma 1/2 preliminar' },{ previewLabel:'Toma 2/2 preliminar' }])
+  const settled=buildFlow([first,make('a','accepted',1,false),second,make('b','rejected',2,false)])
+  expect(settled).toMatchObject([{ key:'preview:a',previewLabel:'Toma 1/2 verificada' },
+    { key:'preview:b',previewLabel:'Toma 2/2 rechazada' }])
+})

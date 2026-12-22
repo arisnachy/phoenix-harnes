@@ -80,7 +80,7 @@ export type NikoPreview = {
   readonly revision: string
   readonly sha: string
   readonly data: Buffer
-  readonly kind: 'reference' | 'accepted' | 'assembly'
+  readonly kind: 'reference' | 'candidate' | 'accepted' | 'rejected' | 'assembly'
   readonly ordinal: number
   readonly total: number
 }
@@ -288,6 +288,8 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           latent:{ sha:candidate.latent.sha,bytes:candidate.latent.bytes },
           ...(previous?{ parent:{ ordinal:ordinal-1,acceptanceSha:previous.acceptanceSha } }:{}) }
         const recorded=await store.recordCandidate(receipt)
+        const previewBytes=deps.preview && candidate.video.bytes<=24_000_000 ? await readFile(join(dir,'video.mp4')) : undefined
+        if(previewBytes)await preview('candidate',ordinal,previewBytes,candidate.video.sha)
         const verdictPath=join(dir,'confirmed-mismatch.json')
         const priorVerdict=await optional(verdictPath)
         const verdictId={ attemptId,shotId,planRevisionSha:revision,
@@ -324,6 +326,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
               await rename(temp,verdictPath)
             }finally{await rm(temp,{ force:true }).catch(()=>{})}
           }
+          if(previewBytes)await preview('rejected',ordinal,previewBytes,candidate.video.sha)
           if(retryOf)throw new HarnessError('Toma '+ordinal+': defecto confirmado tras el único reintento. '
             +'Se conservaron ambos candidatos. No iniciar otro plan; informar al usuario.',
           'PHOENIX_H3_QA_TERMINAL')
@@ -333,9 +336,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         previous=await store.accept(recorded,async()=>({ decision:'verified',picture:true,voice:true,clocks:true }))
         const acceptedPath=join(dir,'video.mp4')
         paths.push(acceptedPath)
-        if (deps.preview && previous.candidate.video.bytes <= 24_000_000) {
-          await preview('accepted',ordinal,await readFile(acceptedPath),previous.candidate.video.sha)
-        }
+        if (previewBytes) await preview('accepted',ordinal,previewBytes,previous.candidate.video.sha)
         break
       }
       if(ordinal<total) return { completed:ordinal,total }

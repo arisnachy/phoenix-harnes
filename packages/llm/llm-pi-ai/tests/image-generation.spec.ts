@@ -1298,6 +1298,9 @@ it('publishes owned reference previews, then completes a short standalone video 
     const generate=vi.fn(async(_plan:unknown,_signal:AbortSignal,publish?:(item:unknown)=>Promise<void>)=>{
       await publish?.({ revision:'a'.repeat(64),sha:createHash('sha256').update(png).digest('hex'),
         kind:'reference',ordinal:0,total:2,data:png })
+      const shot={ revision:'a'.repeat(64),sha:createHash('sha256').update(mp4).digest('hex'),ordinal:1,total:2,data:mp4 }
+      await publish?.({ ...shot,kind:'candidate' })
+      await publish?.({ ...shot,kind:'accepted' })
       if(generate.mock.calls.length===1)return { completed:1,total:2 }
       return mp4
     })
@@ -1318,11 +1321,14 @@ it('publishes owned reference previews, then completes a short standalone video 
     expect(result).toHaveProperty('path')
     expect(generate).toHaveBeenCalledTimes(2)
     expect(generate.mock.calls[0]?.[0]).toBe(generate.mock.calls[1]?.[0])
-    expect(append).toHaveBeenCalledOnce()
+    expect(append).toHaveBeenCalledTimes(3)
+    expect(events[2]?.data).toMatchObject({ kind:'candidate',content:{ type:'file' } })
+    expect(events[3]?.data).toMatchObject({ kind:'accepted' })
+    expect(events[3]?.data).not.toHaveProperty('content')
     expect(append).toHaveBeenCalledWith('tool/media-preview',expect.objectContaining({ callId:'owned',kind:'reference',
       content:{ type:'image',attachment:{ attachmentId:'reference',mediaType:'image/png' } } }))
     expect(saveImage).toHaveBeenCalledOnce()
-    expect(saveFile).toHaveBeenCalledOnce()
+    expect(saveFile).toHaveBeenCalledTimes(2)
   } finally {await rm(root,{ recursive:true,force:true })}
 })
 

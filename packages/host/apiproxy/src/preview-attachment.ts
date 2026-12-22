@@ -16,7 +16,7 @@ export function previewAttachmentContent(event: unknown): readonly unknown[] {
   if (typeof ref.attachmentId !== 'string' || !ref.attachmentId || !Number.isSafeInteger(ref.bytes)
     || typeof ref.bytes !== 'number' || ref.bytes <= 0 || ref.bytes > 24_000_000) return []
   if (data.kind === 'reference' && data.ordinal === 0 && block.type === 'image' && ref.mediaType === 'image/png') return [block]
-  if (data.kind === 'accepted' && data.ordinal >= 1 && data.ordinal <= data.total
+  if ((data.kind === 'accepted' || data.kind === 'candidate') && data.ordinal >= 1 && data.ordinal <= data.total
     && block.type === 'file' && ref.mediaType === 'video/mp4') return [block]
   return []
 }

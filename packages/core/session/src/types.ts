@@ -291,7 +291,8 @@ export interface SessionEventMap {
   'tool/media-preview': {
     callId: CallId
     previewId: string
-    kind: 'reference' | 'accepted' | 'assembly'
+    kind: 'reference' | 'candidate' | 'accepted' | 'rejected' | 'assembly'
+    clipId?: string
     ordinal: number
     total: number
     content?: Extract<ContentBlock,{ type: 'image' | 'file' }>

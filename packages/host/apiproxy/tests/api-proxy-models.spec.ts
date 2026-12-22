@@ -930,7 +930,7 @@ it('authorizes only preview attachments actually referenced by the owning sessio
   const api=createApiProxy(ctx,{ defaultModelSelection:()=>({ provider:'deepseek-official',model:'deepseek-chat' }),cwd:'/tmp' })
   agent.session.append('tool/media-preview',{ callId:'owned',previewId:'ref',kind:'reference',ordinal:0,total:2,
     content:{ type:'image',attachment:image } } as never)
-  agent.session.append('tool/media-preview',{ callId:'owned',previewId:'take',kind:'accepted',ordinal:1,total:2,
+  agent.session.append('tool/media-preview',{ callId:'owned',previewId:'take',kind:'candidate',clipId:'clip',ordinal:1,total:2,
     content:{ type:'file',attachment:clip } } as never)
   agent.session.append('tool/media-preview',{ callId:'owned',previewId:'bad',kind:'assembly',ordinal:2,total:2,
     content:{ type:'image',attachment:denied } } as never)
@@ -941,6 +941,8 @@ it('authorizes only preview attachments actually referenced by the owning sessio
   expect((await read('unknown')).result).toMatchObject({ ok:false,error:{ details:{ reason:'ATTACHMENT_NOT_REFERENCED' } } })
   const other=ctx.sessions.create()
   expect((await api.sessions.attachment(request({ sessionId:other.id,attachmentId:'preview-image' as never }))).result)
+    .toMatchObject({ ok:false,error:{ details:{ reason:'ATTACHMENT_NOT_REFERENCED' } } })
+  expect((await api.sessions.attachment(request({ sessionId:other.id,attachmentId:'preview-video' as never }))).result)
     .toMatchObject({ ok:false,error:{ details:{ reason:'ATTACHMENT_NOT_REFERENCED' } } })
   expect(readImage).toHaveBeenCalledOnce()
   expect(readFile).toHaveBeenCalledOnce()

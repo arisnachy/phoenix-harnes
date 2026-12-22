@@ -1736,5 +1736,9 @@ it('keeps media progress durable and ignorable without adding model context', ()
   const event=session.append('tool/media-preview',{ callId:CallId('native-video'),previewId:'assembly',
     kind:'assembly',ordinal:2,total:2 })
   expect(event.ignorable).toBe(true)
+  const shot={ callId:CallId('native-video'),clipId:'clip',ordinal:1,total:2 }
+  session.append('tool/media-preview',{ ...shot,previewId:'clip-candidate',kind:'candidate' })
+  session.append('tool/media-preview',{ ...shot,previewId:'clip-verdict',kind:'rejected' })
+  expect(session.events.slice(-2).map(e=>e.type)).toEqual(['tool/media-preview','tool/media-preview'])
   expect(session.deriveMessages()).toEqual(before)
 })

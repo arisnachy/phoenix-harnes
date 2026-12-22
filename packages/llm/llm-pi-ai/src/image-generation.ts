@@ -80,7 +80,8 @@ interface ImageSubprocessService {
 interface LocalH3PreviewPublication {
   readonly callId: CallId
   readonly previewId: string
-  readonly kind: 'reference' | 'accepted' | 'assembly'
+  readonly clipId?: string
+  readonly kind: 'reference' | 'candidate' | 'accepted' | 'rejected' | 'assembly'
   readonly ordinal: number
   readonly total: number
   readonly content?: Extract<ContentBlock,{ type: 'image' | 'file' }>
@@ -1824,7 +1825,7 @@ function localH3Brief(script: Record<string, unknown>, scenes: readonly string[]
 interface LocalH3Preview {
   revision: string
   sha: string
-  kind: 'reference' | 'accepted' | 'assembly'
+  kind: 'reference' | 'candidate' | 'accepted' | 'rejected' | 'assembly'
   ordinal: number
   total: number
   data: Buffer
@@ -1964,15 +1965,27 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           || !Number.isInteger(item.total) || item.total < 1 || item.total > 240
           || !Number.isInteger(item.ordinal) || (item.kind === 'reference' ? item.ordinal !== 0
           : item.kind === 'assembly' ? item.ordinal !== item.total
-            : item.kind !== 'accepted' || item.ordinal < 1 || item.ordinal > item.total)
+            : !['candidate','accepted','rejected'].includes(item.kind) || item.ordinal < 1 || item.ordinal > item.total)
           || !Buffer.isBuffer(item.data) || (item.kind==='assembly'?item.data.length!==0:item.data.length<12) || item.data.length > 24_000_000
           || createHash('sha256').update(item.data).digest('hex') !== item.sha) return
+        const clipId = item.kind==='reference' || item.kind==='assembly' ? undefined
+          : item.revision + ':' + String(item.ordinal) + ':' + item.sha
         const previewId = item.revision + ':' + item.kind + ':' + String(item.ordinal) + ':' + item.sha
         if (session.events.some(event=>event.type==='tool/media-preview' && typeof event.data==='object'
           && event.data!==null && 'previewId' in event.data && event.data.previewId===previewId)) return
         if(item.kind==='assembly'){
           session.append('tool/media-preview',{ callId,previewId,kind:item.kind,ordinal:item.ordinal,total:item.total })
           return
+        }
+        if (clipId && item.kind !== 'candidate') {
+          const hasPreliminary = session.events.some(event => event.type === 'tool/media-preview' && typeof event.data === 'object'
+            && event.data !== null && 'clipId' in event.data && event.data.clipId === clipId
+            && 'kind' in event.data && event.data.kind === 'candidate' && 'content' in event.data)
+          if (hasPreliminary) {
+            session.append('tool/media-preview',{ callId,previewId,kind:item.kind,ordinal:item.ordinal,total:item.total,clipId })
+            return
+          }
+          if (item.kind === 'rejected') return
         }
         let content: Extract<ContentBlock,{ type: 'image' | 'file' }>
         if(item.kind==='reference'){
@@ -1985,7 +1998,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           content={ type:'file',attachment }
         }
         if(exec.signal.aborted)return
-        session.append('tool/media-preview',{ callId,previewId,kind:item.kind,ordinal:item.ordinal,total:item.total,content })
+        session.append('tool/media-preview',{ callId,previewId,kind:item.kind,ordinal:item.ordinal,total:item.total,...(clipId?{ clipId }:{}),content })
       }
       const localCallId = exec.callId ?? exec.rootCallId
       if (session?.events && localCallId && localH3RequestHasTerminalQa(session.events, localCallId)) {
