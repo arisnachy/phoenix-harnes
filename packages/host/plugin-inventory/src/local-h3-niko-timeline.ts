@@ -122,7 +122,7 @@ export function adaptNikoLateOverlap(plan:Plan,timeline:NikoTimeline,ordinal:num
   })
   const requested=Math.round(plan.durationSeconds*24)
   const raw=shots.reduce((sum,shot)=>sum+shot.keepFrames,0)
-  const boundaries=shots.filter((shot,i)=>i>=ordinal&&(i===shots.length-1||!shots[i+1]?.continuation))
+  const boundaries=shots.filter((_,i)=>i>=ordinal&&(i===shots.length-1||!shots[i+1]?.continuation))
   const surplus=raw-requested
   if(surplus< -2||surplus>18*boundaries.length+2)return undefined
   const crop=Math.max(0,Math.min(surplus,18*boundaries.length))
