@@ -356,9 +356,15 @@ it('checkpoints repaired silent audio after two rejected candidates and keeps th
     }, {
       workspace: root, imagePrompt: 'Stage', videoPrompt: 'Scene',
       scenes: ['The boy appears.', '[cut] The hall darkens.'], dialogue: ['', ''], durationSeconds: 16,
-      nativeAudio: { language: 'Spanish', voice: 'N/A', soundscape: 'Wind and footsteps.', music: 'Strings.' },
+      nativeAudio: { language: 'Spanish', voice: 'N/A', soundscape: 'Wind and footsteps.', music: 'Strings.', speakerAppearance: 'adult-man' },
     }, AbortSignal.timeout(5000), async () => Buffer.from('cast'),
-    async () => Buffer.from('invented speech ' + ++attempts),
+    async (_image, prompt) => {
+      expect(prompt).not.toMatch(/speaking character|speaks once|<d>/iu)
+      expect(prompt).toContain('Wind and footsteps.')
+      expect(prompt).toContain('Strings.')
+      expect(prompt).toContain('strictly instrumental')
+      return Buffer.from('invented speech ' + ++attempts)
+    },
     async (video, expected) => expected === '' && video.toString() === 'same video with wind')
     expect(result).toEqual({ completed: 1, total: 2 })
     expect([attempts, repairs]).toEqual([2, 1])

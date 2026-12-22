@@ -361,8 +361,13 @@ finishProfile?: string) {
       const keptSeconds = clip.keepFrames / 24
       const reserve = !temporal && finish[i]?.matchPrevious && finish[i]?.ambientOnly ? 1 : 0
       const renderSeconds = Math.min(15, Math.max(5, keptSeconds + reserve))
-      const renderPrompt = line === '' && prompt.length <= 2380
-        ? prompt + '\nAudio constraint: no speech, singing, whispers, vocals, or dialogue. Only ambience, music and effects.' : prompt
+      let renderPrompt = prompt
+      if (line === '') {
+        const incompatible = h3SpeakerVisualDirection(plan.nativeAudio?.speakerAppearance)
+        if (incompatible) renderPrompt = renderPrompt.replace('\n' + incompatible + '\n', '\n')
+        const constraint = '\nNo speech, whispers, vocals or dialogue. Music, if requested above, is strictly instrumental.'
+        if (renderPrompt.length + constraint.length <= 2500) renderPrompt += constraint
+      }
       const start = (n: number) => render(anchorImage, renderPrompt, renderSeconds, previous, namedImages, n, previousTail)
       const receipt = await exists(retryReceipt)
       let speechBounds: NativeH3SpeechBounds | undefined
