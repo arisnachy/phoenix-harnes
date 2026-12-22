@@ -12,7 +12,8 @@ import type { ChatNodeOwnerProps, ChatViewSlotProps, RenderMessageImages } from 
 import type { InputState } from '../src/client/input/contract.ts'
 import { createChatStore } from '../src/client/stores.ts'
 import { ChatView } from '../src/client/chat/ChatView.tsx'
-import { buildFlow, GeneratedVideo, VideoPendingReviewRow, VideoTiming, videoTimingElapsedMs } from '../src/client/chat/ToolActivityFlow.tsx'
+import { activeVideoMascotPhase, buildFlow, GeneratedVideo, VideoPendingReviewRow, VideoTiming, videoTimingElapsedMs } from '../src/client/chat/ToolActivityFlow.tsx'
+import { LivingMascot, type FinixMediaPhase } from '../src/client/chat/LivingMascot.tsx'
 import { chatSnapshotFixture } from './chat-snapshot-fixture.client.ts'
 
 vi.mock('../src/client/chat/MiniBrowser.tsx', async importOriginal => ({
@@ -931,4 +932,30 @@ it('treats a retained inconclusive MiniMax shot as review pending, not as a succ
   expect(detail?.firstElementChild?.querySelector('[data-tool-activity-chevron]')).not.toBeNull()
   expect(detail?.textContent).toContain(pending.slice('Error: '.length))
   expect(detail?.textContent).not.toContain('Error:')
+})
+
+it('uses Finix film props only for the current observed local media phase, without replacing its body', () => {
+  const running={ key:'owner',kind:'tool-call',data:{ root:{ ...runningTool('niko'),name:'local_video_generation' } } }
+  const row=(phase:FinixMediaPhase|'done')=>({ key:'phase',kind:'media-preview',data:{
+    kind:'progress',callId:'niko',previewId:phase,ordinal:1,total:1,
+    progress:{ phase,startedAt:1000,phaseAt:2000 },
+  } })
+  const ui=render(<LivingMascot pose="tools" mediaPhase="references" />)
+  const body=ui.container.querySelector('[data-observed-pose]')
+  expect(body).not.toBeNull()
+  expect(body?.querySelector('[data-finix-media-prop="references"]')).not.toBeNull()
+  const phases:readonly FinixMediaPhase[]=['references','rendering','review','assembly']
+  for(const phase of phases){
+    const observed=activeVideoMascotPhase(buildFlow([running,row(phase)]))
+    expect(observed).toBe(phase)
+    ui.rerender(<LivingMascot pose="tools" mediaPhase={observed} />)
+    expect(ui.container.querySelector('[data-observed-pose]')).toBe(body)
+    expect(body?.querySelector('[data-finix-media-prop="'+phase+'"]')).not.toBeNull()
+  }
+  expect(activeVideoMascotPhase(buildFlow([running,row('done')]))).toBeUndefined()
+  expect(activeVideoMascotPhase(buildFlow([row('review')]))).toBeUndefined()
+  ui.rerender(<LivingMascot pose="tools" mediaPhase="video" />)
+  expect(body?.querySelector('[data-finix-media-prop="video"]')).not.toBeNull()
+  ui.rerender(<LivingMascot pose="tools" />)
+  expect(body?.querySelector('[data-finix-media-prop]')).toBeNull()
 })

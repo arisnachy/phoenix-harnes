@@ -24,7 +24,7 @@ import { tradingDashboardFromToolResult, tradingMarketFromToolResult, type Tradi
 import {
   isNativeVideoContinuation, isNativeVideoReceipt, nativeBrowserAction, toolActivity, type TurnActivity, type TurnProgress,
 } from './turn-progress.ts'
-import { LivingMascot, mascotPose } from './LivingMascot.tsx'
+import { LivingMascot, mascotPose, type FinixMediaPhase } from './LivingMascot.tsx'
 import { FinixSummaryDisclosure } from './FinixSummaryDisclosure.tsx'
 import chatCss from './ChatView.module.css'
 import css from './ToolActivityFlow.module.css'
@@ -1339,7 +1339,14 @@ export function VideoTiming({ preview,live,t,terminalAt }:{
   </div>
 }
 
-function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, observedUrl, hideClock = false }: {
+/** Keep mascot props tied to the current owning video tool, not stale previews or model prose. */
+export function activeVideoMascotPhase(items: readonly FlowItem[]): FinixMediaPhase | undefined {
+  const owned=items.findLast(item=>item.kind==='media-timing'&&item.live)
+  const phase=owned?.kind==='media-timing'?owned.preview.progress?.phase:undefined
+  return phase==='done'?undefined:phase
+}
+
+function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, observedUrl, hideClock = false, videoPhase }: {
   /** The running turn's logged `turn/start` time; null falls back to mount
    *  time when that boundary is outside the window. */
   readonly startTime: number | null
@@ -1351,6 +1358,7 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, 
   readonly centered?: boolean
   readonly observedUrl?: string | undefined
   readonly hideClock?: boolean
+  readonly videoPhase?: FinixMediaPhase | undefined
   /** The owning view's locale seat. */
   readonly t: ChatViewSlotProps['t']
 }) {
@@ -1393,6 +1401,7 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, 
   const summaryAge = candidateSummary?.receivedAt === undefined ? 0 : Date.now() - candidateSummary.receivedAt
   const publicSummary = summaryAge < 24_000 ? candidateSummary : undefined
   const quiet = candidateSummary !== undefined && publicSummary === undefined && progress.activity === 'thinking'
+  const mediaPhase=videoPhase??(progress.detail==='local_video_generation'?'video':undefined)
   const showClock = !hideClock && (quiet || elapsedMs >= 15_000)
   const technicalTitle = progress.detail === undefined || progress.detail === ''
     ? label
@@ -1438,7 +1447,8 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, 
       aria-live="polite"
       title={quiet ? undefined : publicSummary?.title ?? technicalTitle}
     >
-      <LivingMascot pose={mascotPose(progress)} activity={progress.activity} toolName={progress.detail} observedUrl={observedUrl} />
+      <LivingMascot pose={mascotPose(progress)} activity={progress.activity} toolName={progress.detail} observedUrl={observedUrl}
+        mediaPhase={mediaPhase} />
       {publicSummary !== undefined ? <FinixSummaryDisclosure key={publicSummary.title} section={publicSummary} /> : quiet ? null : (
         <span className={chatCss.turnStatusText}
           style={progress.plan || progress.operations || waiting ? { flex: '0 1 auto', whiteSpace: 'normal', lineHeight: 1.35 } : undefined}>
@@ -1692,7 +1702,7 @@ function BrowserWorkspace({
           {turnStatus?.progress != null && (
             <TurnStatus startTime={turnStatus.startTime} progress={turnStatus.progress}
               expiresAfterMs={turnStatus.expiresAfterMs} t={seatProps.t} observedUrl={live && active ? page?.url : undefined}
-              hideClock={items.some(item=>item.kind==='media-timing'&&item.live)} />
+              hideClock={items.some(item=>item.kind==='media-timing'&&item.live)} videoPhase={activeVideoMascotPhase(items)} />
           )}
         </div>
         {!following && <button type="button" className={css.followLatest}
@@ -1841,6 +1851,7 @@ export function ToolActivityFlow({
   }, [ordinaryFlow, newestBrowserKey, nodes, activeBrowserTurn, visibleBrowserKey])
   const hasBrowserWorkspace = flow.some(item => item.kind === 'browser-workspace' && item.live)
   const hasLiveVideoTiming = flow.some(item=>item.kind==='media-timing'&&item.live)
+  const videoPhase=activeVideoMascotPhase(flow)
   // The screenshot-like centered preparation state is confined to a blank
   // conversation's first pending answer, never to a continuing transcript.
   const centeredPreparing = turnStatus?.progress?.phase === 'preparing'
@@ -1865,7 +1876,7 @@ export function ToolActivityFlow({
               progress={turnStatus.progress}
               expiresAfterMs={turnStatus.expiresAfterMs}
               centered={centeredPreparing}
-              hideClock={hasLiveVideoTiming}
+              hideClock={hasLiveVideoTiming} videoPhase={videoPhase}
               t={seatProps.t}
             />
           )}
@@ -1969,7 +1980,7 @@ export function ToolActivityFlow({
           progress={turnStatus.progress}
           expiresAfterMs={turnStatus.expiresAfterMs}
           centered={centeredPreparing}
-          hideClock={hasLiveVideoTiming}
+          hideClock={hasLiveVideoTiming} videoPhase={videoPhase}
           t={seatProps.t}
         />
       )}

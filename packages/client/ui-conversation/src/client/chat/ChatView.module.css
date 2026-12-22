@@ -1338,3 +1338,11 @@
 @keyframes finix-drift {
   50% { transform: translate(-4px,-5px); opacity: .55; }
 }
+
+.finixMediaProps { transform-box: fill-box; transform-origin: center; }
+@media (prefers-reduced-motion: no-preference) {
+  .finixMediaProps { animation: finix-media-settle 260ms ease-out both; }
+  .finixMediaGlint { animation: finix-media-glint 3.2s ease-in-out infinite; }
+}
+@keyframes finix-media-settle { from { opacity: .65; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+@keyframes finix-media-glint { 0%, 100% { opacity: .55; } 54% { opacity: 1; } }
