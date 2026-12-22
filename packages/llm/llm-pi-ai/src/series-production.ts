@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { checkShotContinuity, type ShotContinuity } from './shot-continuity.js'
 
 export interface SeriesProductionPlan {
   readonly characters: readonly { id: string; name: string; direction: string; voice: string }[]
   readonly locations: readonly { id: string; direction: string }[]
   readonly shots: readonly { characters: readonly string[]; location: string }[]
+  readonly continuity?: readonly ShotContinuity[]
 }
 export interface ProductionAsset {
   readonly key: string
@@ -37,6 +39,15 @@ function validate(plan: SeriesProductionPlan) {
   if (plan.shots.some(shot => !locations.has(shot.location) || !Array.isArray(shot.characters)
     || shot.characters.length > 2 || new Set(shot.characters).size !== shot.characters.length
     || shot.characters.some((id: string) => !cast.has(id)))) throw Error('Referencias de toma inválidas.')
+  if (plan.continuity !== undefined) {
+    if (!Array.isArray(plan.continuity) || plan.continuity.length !== plan.shots.length
+      || plan.continuity.some((shot: ShotContinuity, i: number) => {
+        const selected = plan.shots[i]
+        return !selected || selected.location !== shot.location || selected.characters.length !== shot.visible.length
+          || shot.visible.some(id => !selected.characters.includes(id))
+      })) throw Error('El reparto o escenario de referencias no coincide con la continuidad por toma.')
+    checkShotContinuity(plan.continuity, plan.characters)
+  }
 }
 
 function assets(plan: SeriesProductionPlan): ProductionAsset[] {
