@@ -24,6 +24,7 @@ import {
   isNativeVideoContinuation, isNativeVideoReceipt, nativeBrowserAction, toolActivity, type TurnActivity, type TurnProgress,
 } from './turn-progress.ts'
 import { LivingMascot, mascotPose } from './LivingMascot.tsx'
+import { FinixSummaryDisclosure } from './FinixSummaryDisclosure.tsx'
 import chatCss from './ChatView.module.css'
 import css from './ToolActivityFlow.module.css'
 
@@ -1121,9 +1122,13 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, 
   const waiting = elapsedMs >= 30_000 && (progress.phase === 'thinking' || progress.phase === 'preparing')
   const videoStatusKey = progress.detail === 'local_video_generation' ? 'status.generatingVideo'
     : progress.detail === 'local_video_status' ? 'status.checkingVideo' : undefined
-  const message = waiting ? t('status.awaitingModel') : t(videoStatusKey ?? progress.plan ?? statusKey)
+  const message = t(progress.activity === 'preparing' ? 'status.preparing' : videoStatusKey ?? progress.plan ?? statusKey)
   const label = progress.operations ? message + ' · ' + t('status.operations') + ' ' + progress.operations : message
-  const showClock = elapsedMs >= 15_000
+  const candidateSummary = progress.activity === 'thinking' ? progress.publicReasoningSummary : undefined
+  const summaryAge = candidateSummary?.receivedAt === undefined ? 0 : Date.now() - candidateSummary.receivedAt
+  const publicSummary = summaryAge < 24_000 ? candidateSummary : undefined
+  const quiet = candidateSummary !== undefined && publicSummary === undefined && progress.activity === 'thinking'
+  const showClock = quiet || elapsedMs >= 15_000
   const technicalTitle = progress.detail === undefined || progress.detail === ''
     ? label
     : `${label} · ${progress.detail}`
@@ -1166,15 +1171,17 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, 
       data-activity={progress.activity}
       role="status"
       aria-live="polite"
-      title={technicalTitle}
+      title={quiet ? undefined : publicSummary?.title ?? technicalTitle}
     >
       <LivingMascot pose={mascotPose(progress)} activity={progress.activity} toolName={progress.detail} observedUrl={observedUrl} />
-      <span className={chatCss.turnStatusText}
-        style={progress.plan || progress.operations || waiting ? { flex: '0 1 auto', whiteSpace: 'normal', lineHeight: 1.35 } : undefined}>
-        {label.startsWith('Phoenix ') || label.startsWith('PHOENIX ')
-          ? <><strong className={chatCss.turnStatusBrand}>{label.split(' ')[0]}</strong>{label.slice(label.indexOf(' '))}</>
-          : label}
-      </span>
+      {publicSummary !== undefined ? <FinixSummaryDisclosure key={publicSummary.title} section={publicSummary} /> : quiet ? null : (
+        <span className={chatCss.turnStatusText}
+          style={progress.plan || progress.operations || waiting ? { flex: '0 1 auto', whiteSpace: 'normal', lineHeight: 1.35 } : undefined}>
+          {label.startsWith('Phoenix ') || label.startsWith('PHOENIX ')
+            ? <><strong className={chatCss.turnStatusBrand}>{label.split(' ')[0]}</strong>{label.slice(label.indexOf(' '))}</>
+            : label}
+        </span>
+      )}
       {showClock && (
         <span className={chatCss.turnStatusClock} aria-hidden>
           {formatRunDuration(elapsedMs, t)}

@@ -55,6 +55,7 @@ export interface AssistantChatData {
   readonly turn: number
   readonly step: number
   readonly blocks: readonly AssistantBlock[]
+  readonly publicReasoningSummary?: { readonly title: string; readonly paragraph: string; readonly receivedAt?: number }
   readonly time: number
   readonly usage?: unknown
   /** Actual model source of this output; absent when no durable model source exists. */

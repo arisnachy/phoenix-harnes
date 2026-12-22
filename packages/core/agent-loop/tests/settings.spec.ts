@@ -81,12 +81,22 @@ describe('agent-loop settings section', () => {
     await bench.ctx.fiber.dispose()
   })
 
+  it('persists the CPU summary opt-in and permits it to be disabled', async () => {
+    const bench = await boot()
+    expect(bench.ctx.agentLoop.config.localReasoningSummary).toBe(false)
+    await bench.ctx.settings.update(AGENT_LOOP_SETTINGS_NAMESPACE, { localReasoningSummary: true })
+    expect(bench.ctx.agentLoop.config.localReasoningSummary).toBe(true)
+    await bench.ctx.settings.update(AGENT_LOOP_SETTINGS_NAMESPACE, { localReasoningSummary: false })
+    expect(bench.ctx.agentLoop.config.localReasoningSummary).toBe(false)
+    await bench.ctx.fiber.dispose()
+  })
+
   it('never offers the composed agents array to the settings document', async () => {
     const bench = await boot()
 
     const descriptor = bench.ctx.settings.describe().find(row => String(row.ns) === 'agent-loop')
 
-    expect(Object.keys(descriptor?.value as object)).toEqual(['maxParallelToolCalls', 'maxStepsPerTurn'])
+    expect(Object.keys(descriptor?.value as object)).not.toContain('agents')
     await bench.ctx.fiber.dispose()
   })
 

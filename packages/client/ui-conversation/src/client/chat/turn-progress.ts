@@ -22,6 +22,7 @@ export type TurnActivity =
 
 /** Compact, truthful progress for the currently open turn. */
 export interface TurnProgress {
+  readonly publicReasoningSummary?: import('./FinixSummaryDisclosure.tsx').FinixSummarySection
   readonly operations?: number
   readonly plan?: 'status.createPlan'
     | 'status.compareRules' | 'status.researchPlan' | 'status.repairPlan' | 'status.reviewPlan' | undefined
@@ -205,7 +206,11 @@ export function turnProgress(
     const data = assistant.data as AssistantChatData
     const lastBlock = data.blocks.at(-1)
     if (data.status === 'running' && (lastBlock?.kind === 'reasoning' || lastBlock?.kind === 'tool-call')) {
-      return { phase: 'thinking', activity: 'thinking' }
+      return {
+        phase: 'thinking', activity: 'thinking',
+        ...lastBlock.kind !== 'reasoning' || data.publicReasoningSummary === undefined
+          ? {} : { publicReasoningSummary: data.publicReasoningSummary },
+      }
     }
     const previous = turnNodes[toolIndex]
     const videoContinuation = previous?.kind === 'tool-call'
