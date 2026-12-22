@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "e1d8edb2d5d69cb2ee36dd63983000a9ecc97afa",
-  "publishedAt": "2026-12-21T19:30:27Z",
+  "sourceCommit": "a19227fa71f6dc7c59872322668876755956666d",
+  "publishedAt": "2026-12-22T01:47:43Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,37 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "a19227fa71f6dc7c59872322668876755956666d",
+      "publishedAt": "2026-12-22T01:47:43Z",
+      "summary": "Merge pull request #2761 from arisnachy/fix/creative-diversity",
+      "prNumber": 2761,
+      "changes": [
+        "fix(video): validate and route local video plans",
+        "fix(video): share explicit speaker appearance across image and audio",
+        "fix(video): recover disputed takes and resume assembly",
+        "fix(video): persist the retry budget for streamed takes",
+        "fix(video): preserve finishing warnings for resumed episodes",
+        "fix(video): distinguish corroborated bad speech from accent uncertainty",
+        "fix(video): allow local large-v3 verification to complete",
+        "fix(finix): run local video and keep Strata ownership aligned",
+        "fix(ci): refresh generated catalogs and reconcile static checks",
+        "fix(minibrowser): reset video playback before the new tab is interactive",
+        "fix(tools): verify Workspace and video receipts and prevent ambiguous retries",
+        "fix(missions): retain uncertainty and reject missing original criteria",
+        "test(minibrowser): use void callback for playback assertion",
+        "fix(video): keep checkpoint paths and role guard lint-safe",
+        "docs(ci): refresh source references after Main reconciliation",
+        "fix(assistant): require observed watch results and decode sample media before reporting",
+        "fix(memory): preserve recurring failure patterns and show operation evidence in chat",
+        "feat(cognition): pair independent reads and challenge competing explanations",
+        "fix: recognize direct mistyped Spanish video requests",
+        "fix(media): verify historical Qwen and MiniMax outputs per workspace",
+        "fix(media): handle missing episode paths",
+        "fix(assistant): check for repeated concepts even in brief creative requests"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "e1d8edb2d5d69cb2ee36dd63983000a9ecc97afa",
       "publishedAt": "2026-12-21T19:30:27Z",
