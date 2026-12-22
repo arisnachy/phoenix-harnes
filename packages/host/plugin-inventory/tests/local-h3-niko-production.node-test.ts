@@ -54,7 +54,7 @@ test('one lease per take, visual verdict follows lease, resume reuses accepted A
     assert.deepEqual(media,['reference','candidate-1','accepted-1','reference','accepted-1','candidate-2','accepted-2','assembly'])
   }finally{await rm(root,{ recursive:true,force:true })}
 })
-for(const mode of ['normal','prequeue','ambiguous','queued','foreign'] as const){
+for(const mode of ['normal','prequeue','persistent','ambiguous','queued','foreign','candidate'] as const){
   test('Niko resume: '+mode,async()=>{
     const root=await mkdtemp(join(tmpdir(),'phoenix-niko-'))
     try{
@@ -63,14 +63,17 @@ for(const mode of ['normal','prequeue','ambiguous','queued','foreign'] as const)
       const plan={ workspace:root,imagePrompt:'Anime railway at dusk',
         videoPrompt:'Observe railway',scenes:['Look at the railway','Continue looking'],dialogue:['',''],
         nativeAudio:{ language:'Spanish',voice:'none',soundscape:'wind',music:'N/A' },durationSeconds:12 }
-      const trace:string[]=[];let inside=false, priorAttempt:string|undefined, drawCount=0
+      const trace:string[]=[];let inside=false, priorAttempt:string|undefined, drawCount=0, failures=0
       const deps:NikoProductionDeps={
         pin,
         drawGroup:async()=>{drawCount++;return group},
         lease:async<T>(fn:()=>Promise<T>)=>{assert.ok(!inside);inside=true;try{return await fn()}finally{inside=false}},
         render:async(input)=>{
           assert.equal(inside,true)
-          if(mode!=='normal'&&!priorAttempt){
+          if(mode!=='normal'&&(!priorAttempt||mode==='persistent')){
+            if(failures++>0)assert.notEqual(priorAttempt,input.attemptId)
+            assert.equal(input.seed,42)
+            assert.equal(input.shotId,'shot-1')
             priorAttempt=input.attemptId
             const attemptDir=join(input.attemptRoot,input.attemptId)
             await mkdir(attemptDir,{ recursive:true })
@@ -80,6 +83,7 @@ for(const mode of ['normal','prequeue','ambiguous','queued','foreign'] as const)
               previousAcceptedLatentSha:null,status:'prequeue-failed',postStarted:false,workerClosed:true,
             }))
             if(mode==='queued')await writeFile(join(attemptDir,'queued.json'),'{}')
+            if(mode==='candidate')await writeFile(join(attemptDir,'candidate.json'),'{}')
             throw Error('preflight failed')
           }
           assert.notEqual(input.attemptId,priorAttempt)
@@ -103,7 +107,19 @@ for(const mode of ['normal','prequeue','ambiguous','queued','foreign'] as const)
         assemble:async(paths,out)=>{assert.equal(inside,false);assert.equal(paths.length,2);await writeFile(out,'master')},
       }
       const signal=new AbortController().signal
-      if(mode!=='normal')await assert.rejects(produceNikoDirector(root,plan,signal,deps),/preflight failed/u)
+      if(mode!=='normal'&&mode!=='prequeue')await assert.rejects(produceNikoDirector(root,plan,signal,deps),
+        mode==='persistent' ? /reintento de arranque/u : /preflight failed/u)
+      if(mode==='persistent'){
+        await assert.rejects(produceNikoDirector(root,plan,signal,deps),/reintento de arranque/u)
+        assert.equal(failures,2)
+        assert.equal(drawCount,1)
+        return
+      }
+      if(mode==='candidate'){
+        await assert.rejects(produceNikoDirector(root,plan,signal,deps),/Recibo o reloj/u)
+        assert.equal(failures,1)
+        return
+      }
       if(mode==='ambiguous'||mode==='queued'||mode==='foreign'){
         await assert.rejects(produceNikoDirector(root,plan,signal,deps),/Intento previo incompleto/u)
         assert.equal(drawCount,1)
