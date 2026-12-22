@@ -248,9 +248,18 @@ function localInitialCapability(text: string): readonly string[] {
  */
 function localExplicitImageIntent(text: string): boolean {
   const query = localDiscoveryText(text)
+  const request = query.trimStart().replace(/^\[finix team\]\s*/u, '')
   if (negatedMediaRequest(query)) return false
-  if (/\b(?:reintenta|repite|prueba|intenta|vuelve a intentar|retry)\s+(?:con|using|with)\s+qwen[\s-]+image\b/u.test(query)
-    && !/\b(?:no|not|never|sin)\s+(?:reintenta|repite|prueba|intenta|vuelve|retry)\b/u.test(query)) return true
+  // A pasted production brief is an image request even without an imperative.
+  const visualBrief = /^(?:character (?:model sheet|turnaround(?: sheet)?)|ficha visual del personaje)\s+(?:turnaround\s+)?(?:of|for|de)\b/u
+  if (visualBrief.test(request)) return true
+  // A follow-up may specify the intended renderer rather than repeat the prompt.
+  const namedRetry = new RegExp(
+    String.raw`^(?:por favor[\s,]+)?(?:reintenta|repite|prueba|intenta|vuelve a intentar|retry)\s+(?:de nuevo\s+)?`
+    + String.raw`(?:(?:haciendolo|hazlo|generar\s+la\s+(?:ficha|hoja)\b[^.!?]{0,100})\s+)?`
+    + String.raw`(?:con|en|using|with)\s+qwen[\s-]+(?:image|imagen)\b`, 'u',
+  )
+  if (namedRetry.test(request)) return true
   const buildsWeb = /\b(?:crea|crear|creara|crera|haz|disena|construye|create|build|design|make)\b/u
   const webPage = /\b(?:pagina web|sitio web|website|webpage|landing page)\b/u
   const withImages = /\b(?:con|with)\s+(?:imagenes|fotos|ilustraciones|images|photos|illustrations)\b/u
@@ -259,12 +268,36 @@ function localExplicitImageIntent(text: string): boolean {
     && !/\b(?:no|not|never)\s+(?:crea|crees|hagas|create|build|generate)\b/u.test(query)) return true
   return new RegExp(
     String.raw`\b(?:genera(?:r|me)?|crea(?:r|me)?|disena(?:r|me)?|dibuja(?:r|me)?|haz(?:me)?|has|hacer(?:me|nos)?|hagas|edita(?:r|me)?|retoca(?:r|me)?|generate|create|draw|edit|retouch|` +
-    String.raw`design|make)\s+(?:(?:una?|uma|la|las|los|esta|esa|mi|algunas?|a|an|the|this|that|some|\d+)\s+)?(?:imagen(?:es)?|foto(?:s)?|` +
+    String.raw`design|make)\s+(?:(?:una?|uma|la|las|los|esta|esa|mi|algunas?|a|an|the|this|that|some|\d+)\s+)?(?:imagen(?:es)?|imgane|imgaen|iamgen|foto(?:s)?|` +
     String.raw`fotografia(?:s)?|ilustracion(?:es)?|caricatura(?:s)?|retrato(?:s)?|logo|banner|poster|portada|image(?:s)?|photo(?:s)?|picture(?:s)?|` +
     String.raw`illustration(?:s)?|cover)\b`,
     'u',
   ).test(query)
     && !/\b(?:no|not|never|sin)\s+(?:genera(?:r|s)?|crea(?:r|s)?|hagas|edita(?:r|s)?|generate|create|edit)\b/u.test(query)
+}
+
+/** Resolve a short retry only from recent human turns in the exact agent session. */
+function localImageRetryContext(agent: Agent, text: string, id: UserMessage['id']): string | undefined {
+  const normalize = (value: string) => localDiscoveryText(value).trim().replace(/^\[finix team\]\s*/u, '')
+  const retry = new RegExp(
+    String.raw`^(?:(?:prueba|intenta|hazlo|haslo)\s+de\s+nuevo|reintenta(?:lo)?|repitelo|`
+    + String.raw`(?:hazlo|haslo)\s+con\s+otro\s+que\s+no\s+sea\s+canva(?:s)?)(?:\s+por favor)?[.!?]*$`, 'u',
+  )
+  const diagnosis = /^(?:que (?:es lo que )?falla|por que (?:no |se )?(?:funciona|falla|genero)|como (?:lo )?arreg(?:l|al)\w*)\b/u
+  if (!retry.test(normalize(text))) return undefined
+  const events = agent.session?.events ?? []
+  let humans = 0
+  for (let i = events.length - 1; i >= Math.max(0, events.length - 16384) && humans < 5; i--) {
+    const event = events[i]
+    if (event?.type !== 'user/message' || event.data.source.kind !== 'user' || event.data.id === id) continue
+    humans++
+    const prior = event.data.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
+    const prompt = normalize(prior)
+    if (retry.test(prompt) || diagnosis.test(prompt)) continue
+    if (localVideoIntent(prior)) return undefined
+    return localExplicitImageIntent(prior) ? prior : undefined
+  }
+  return undefined
 }
 
 const PUBLIC_WEB_SEARCH = 'web_search'
@@ -1275,11 +1308,14 @@ export class ToolRuntime extends Service {
         this.imageCorrection.add(agent)
         this.nativeImageFirst.add(agent)
       }
-      this.localHumanText.set(agent, text)
+      const retryImage = localDiscovery(agent) ? localImageRetryContext(agent, text, message.id) : undefined
+      const policyText = retryImage ?? text
+      this.localHumanText.set(agent, policyText)
+      if (retryImage !== undefined) this.nativeImageFirst.add(agent)
       this.localInitialSeeded.delete(agent)
       this.localWebReadPending.delete(agent)
       if (localDiscovery(agent)) this.discoveredMcpTools.delete(agent)
-      if (localDiscovery(agent) && !this.imageIntent(agent, text)) this.nativeImageFirst.delete(agent)
+      if (localDiscovery(agent) && !this.imageIntent(agent, policyText)) this.nativeImageFirst.delete(agent)
       const reading = this.nativeImageFirst.has(agent) ? undefined : parsePublicReading(text)
       const navigation = this.nativeImageFirst.has(agent) ? undefined : parsePublicNavigation(text)
       if (reading !== undefined) this.publicNavigationByScope.set(agent, { ...reading, reading: true, phase: 'start' })
