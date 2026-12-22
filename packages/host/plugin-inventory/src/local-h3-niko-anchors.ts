@@ -186,14 +186,18 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
 }
 
 /** One bounded reference edit when exact, verified crops cannot satisfy the opening composition. */
-export async function recoverH3OpeningGuide(input:{ group:Buffer;prompt:string;ordinal:number },
+export async function recoverH3OpeningGuide(input:{ group:Buffer;prompt:string;ordinal:number;previousFrame?:Buffer },
   draw:(input:DrawSceneInput)=>Promise<Buffer>,lease:<T>(fn:()=>Promise<T>)=>Promise<T>,
   validate:(image:Buffer)=>Promise<Buffer|undefined>):Promise<Buffer|undefined>{
   const instruction='Edit the supplied approved scene, preserving its character identity, wardrobe, objects, setting and original visual style. '
     +'Compose the cinematic opening in the central 16:9 safe area of this 3:2 image. '
     +'Leave generous vertical headroom and footroom; fit the required face, hands and props inside the central area. '
     +'Follow the latest requested editorial correction over any earlier camera direction. '
-  const edited=await lease(()=>draw({ prompt:instruction+input.prompt,references:[{ name:'Approved scene',png:input.group }],
+  const linked=input.previousFrame
+    ? 'Use the supplied actual previous retained frame for actor geometry, eyeline, props and continuity; preserve their relative physical positions even if the camera changes angle. '
+    : ''
+  const edited=await lease(()=>draw({ prompt:instruction+linked+input.prompt,
+    references:[input.previousFrame?{ name:'Previous retained frame',png:input.previousFrame }:{ name:'Approved scene',png:input.group }],
     ordinal:input.ordinal,seed:43,width:1536,height:1024 }))
   return await validate(edited)
 }

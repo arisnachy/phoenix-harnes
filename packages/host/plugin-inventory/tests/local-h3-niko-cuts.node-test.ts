@@ -337,4 +337,8 @@ test('an uncertified crop recovers by editing the exact approved source once, an
   assert.equal((calls[0] as { height:number }).height,1024)
   assert.equal(await recover(request,draw,lease,async()=>undefined),undefined)
   assert.equal(calls.length,2)
+  const previousFrame=Buffer.from('actual prior final frame')
+  assert.equal(await recover({ ...request,previousFrame },draw,lease,async()=>verified),verified)
+  assert.deepEqual((calls[2] as { references:unknown }).references,[{ name:'Previous retained frame',png:previousFrame }])
+  assert.match((calls[2] as { prompt:string }).prompt,/eyeline/)
 })

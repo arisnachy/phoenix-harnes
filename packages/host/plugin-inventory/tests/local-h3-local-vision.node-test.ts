@@ -481,3 +481,17 @@ test('editorial guide requires positive visible evidence of the requested correc
     assert.equal(result.status,decision)
   }
 })
+
+
+test('a new angle cannot certify contradictory eyelines or object continuity across the real edit',async()=>{
+  const fetcher:typeof fetch=async(_url,options)=>{
+    const body=JSON.parse(String(options?.body))
+    assert.match(body.messages[0].content,/spatialContinuity/)
+    return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:
+      ['cast','props','style','composition','spatialContinuity','editEvidence'].map(check=>[
+        check,check==='spatialContinuity'?'mismatch':'match',check==='spatialContinuity'?'Speaker looks away from partner; cup vanished.':'Visible.']) }) } }] })
+  }
+  const result=await verifyH3Anchor({ png:pixel,prompt:'Same café, reverse angle',references:[],ordinal:2,priorFrame:pixel,
+    editorialDirection:'Same wardrobe and gaze towards the other actor.' },{ ...common,fetcher },new AbortController().signal)
+  assert.equal(result.status,'mismatch');assert.match(result.reason??'',/cup vanished/)
+})
