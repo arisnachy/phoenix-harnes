@@ -409,3 +409,19 @@ test('native Ref2VA director uses the six-section proven workflow with stable sp
   assert.ok(prompt.indexOf('He lowers his gaze.')>prompt.indexOf('</d>'))
   assert.ok(!prompt.includes('Se apagó la luz.'))
 })
+
+test('speech direction after the speaker marker belongs inside the spoken window, not the silent tail',()=>{
+  const scene='Two travelers face each other. [speaker: Ella] She lifts her eyes to him and speaks softly; he listens silently. She folds her arms afterward.'
+  const line='Se apagó la luz'
+  const plan={ workspace:'test',imagePrompt:'Two travelers face each other.',videoPrompt:'Night station',
+    scenes:[scene,'He looks at the door.'],dialogue:[line,''],durationSeconds:12,
+    nativeAudio:{ language:'Spanish',voice:'adult female',soundscape:'quiet wind',music:'N/A' } }
+  const prompt=buildNikoShotPrompt(plan,1,scene,line,'Ella','adult female',{
+    cast:['Ella','El'],speakerReference:true,continuation:false,deliveredFrames:158,keepFrames:158,followingContinuation:true })
+  const speechStart=prompt.indexOf('[2.00s-3.67s]')
+  const tailStart=prompt.indexOf('[3.67s-6.58s]')
+  assert.ok(speechStart>=0&&tailStart>speechStart)
+  assert.ok(prompt.indexOf('speaks softly')>speechStart&&prompt.indexOf('speaks softly')<tailStart)
+  assert.ok(prompt.indexOf('She folds her arms afterward.')>tailStart)
+  assert.equal(prompt.split(line).length-1,1)
+})

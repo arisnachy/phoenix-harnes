@@ -217,6 +217,12 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
   const boundary=/\[speaker:[^\]]+\]/iu.exec(scene)
   const before=boundary?clean(scene.slice(0,boundary.index)):action
   const after=boundary?clean(scene.slice(boundary.index+boundary[0].length)):''
+  // The first speech-direction sentence after a speaker marker belongs to the
+  // actual spoken interval; leaving it in the quiet tail asks for speech twice.
+  const firstAfter=/^([^.!?]+[.!?]?)([\s\S]*)$/u.exec(after)
+  const spokenDirection=firstAfter&&/\b(?:speaks?|whispers?|talks?|says?|answers?|replies?|asks?|habla|susurra|dice|responde|pregunta)\b/iu.test(firstAfter[1]??'')
+    ?(firstAfter[1]??'').trim():''
+  const afterSpeech=spokenDirection?firstAfter?.[2]?.trim()??'':after
   const cast=context?.cast.length?context.cast:plan.characterReferences?.length?plan.characterReferences.map(r=>r.name):speaker?[speaker]:[]
   const key=(name:string)=>name.normalize('NFKC').trim().toLowerCase()
   const speakerIndex=speaker?cast.findIndex(name=>key(name)===key(speaker)):-1
@@ -224,8 +230,8 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
   const actor=speakerIndex>=0?'<Subject '+(speakerIndex+1)+'> ':''
   const id='(S'+(voiceIndex>=0?voiceIndex+1:1)+')'
   const label=speaker?actor+id+', '+speaker:''
-  const utterance=label+' in a '+(voice??audio.voice)+' voice says once <d>['+audio.language+'] '+line+'</d>.'
-  let detail=speaker&&line?`${before} ${utterance} Clearly visible mouth; lips settle closed after the line. ${after}`
+  const utterance=label+' uses this voice: '+(voice??audio.voice)+'. '+spokenDirection+' Says once <d>['+audio.language+'] '+line+'</d>.'
+  let detail=speaker&&line?`${before} ${utterance} Clearly visible mouth; lips settle closed after the line. ${afterSpeech}`
     :action+' No spoken dialogue. All mouths remain closed.'
   if(context&&speaker&&line){
     const offset=context.continuation?22/24:0
@@ -240,7 +246,7 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
     const startRaw=t(start+offset),finishRaw=t(finish+offset)
     detail='[0s-'+startRaw+'s] '+before+' The characters breathe quietly with lips closed. '
       +'['+startRaw+'s-'+finishRaw+'s] '+utterance+' The speaker mouth is visible. '
-      +'['+finishRaw+'s-'+t(raw)+'s] '+after+' The speaker settles with lips closed; physical ambience continues.'
+      +'['+finishRaw+'s-'+t(raw)+'s] '+afterSpeech+' The speaker settles with lips closed; physical ambience continues.'
   }
   const definitions=nikoReferenceDirective(cast,(context?.speakerReference??!!speaker)?speaker:undefined)
   return [
