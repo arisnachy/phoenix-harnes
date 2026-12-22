@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { copyFile, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { isVideoMp4, parseNativeVideoAudio, parseVideoBrief, prepareEpisode, type NativeVideoAudio } from './video-generation.js'
+import { isVideoMp4, parseH3ProductionDirections, parseNativeVideoAudio, parseVideoBrief, prepareEpisode, type H3ProductionDirections, type NativeVideoAudio } from './video-generation.js'
 import { recallSeriesCharacter } from './series-character-refs.js'
 
 export interface EpisodeKey {
@@ -11,7 +11,7 @@ export interface EpisodeKey {
   episode: number
 }
 
-export interface EpisodeDraft {
+export interface EpisodeDraft extends H3ProductionDirections {
   cast?: string
   characters?: string[]
   imagePrompt: string
@@ -99,6 +99,8 @@ function checkedCast(cast: unknown): string {
 function checkDraft(draft: EpisodeDraft): Omit<EpisodeDraft, 'cast'> {
   const { durationSeconds, scenes, dialogue, imagePrompt, videoPrompt, characters } = draft
   const nativeAudio = parseNativeVideoAudio(draft.nativeAudio)
+  const production = parseH3ProductionDirections(draft)
+  if (production.speechQuality && !nativeAudio) throw Error('La serie verificada requiere audio nativo.')
   if (!Number.isInteger(durationSeconds) || durationSeconds < 5 || durationSeconds > 3600) {
     throw Error('Duración de episodio inválida.')
   }
@@ -114,7 +116,7 @@ function checkDraft(draft: EpisodeDraft): Omit<EpisodeDraft, 'cast'> {
     || characters.some(name => typeof name !== 'string' || !name.trim() || name.length > 64))) {
     throw Error('Indica uno o dos nombres o alias de personajes de la serie.')
   }
-  return { ...parseVideoBrief({ imagePrompt, videoPrompt }), durationSeconds, scenes,
+  return { ...parseVideoBrief({ imagePrompt, videoPrompt }), ...production, durationSeconds, scenes,
     ...(dialogue === undefined ? {} : { dialogue }), ...(characters === undefined ? {} : { characters }),
     ...(nativeAudio === undefined ? {} : { nativeAudio }) }
 }
@@ -133,6 +135,12 @@ function shotPlanIssue(draft: StoredEpisode['draft']): string | undefined {
     }
     if (/<\s*\/?\s*d\b/iu.test(direction) || (line && /<\s*\/?\s*d\b/iu.test(line))) {
       return label + 'separa la frase literal de las acotaciones y no incluyas marcas <d>.'
+    }
+    if (line && (draft.speechQuality === 'verified-series' || draft.speakerVoices !== undefined)) {
+      const speaker = marks[0]?.[1]?.trim().normalize('NFKC').toLowerCase()
+      if (!speaker || !draft.speakerVoices?.some(voice => voice.speaker.normalize('NFKC').toLowerCase() === speaker)) {
+        return label + 'la voz debe corresponder a un hablante registrado de la serie.'
+      }
     }
     const action = direction.toLowerCase()
     if (seen.has(action)) return label + 'describe una acción distinta para esta toma.'

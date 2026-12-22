@@ -13,7 +13,7 @@ import { hybridName, baseName, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './medi
  * @module dsh-llm-pi-ai/image-generation
  */
 
-import { H3_SPEAKER_APPEARANCES, sampleVideo, inspectVideoTracks, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, type NativeVideoAudio } from './video-generation.ts'
+import { H3_SPEAKER_APPEARANCES, sampleVideo, inspectVideoTracks, parseH3ProductionDirections, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, type H3ProductionDirections, type NativeVideoAudio } from './video-generation.ts'
 import { advanceStoredEpisode, currentEpisode, readStoredEpisodeStatus, singularityShotPlanIssue, type EpisodeStatus } from './video-episode-ledger.ts'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
@@ -1813,7 +1813,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
   const host = (): {
     hybridVideoAvailable?(): boolean
     videoModelProfile?(): string | undefined
-    generateLocalH3?(brief: ReturnType<typeof parseVideoBrief> & { scenes?: string[]
+    generateLocalH3?(brief: ReturnType<typeof parseVideoBrief> & H3ProductionDirections & { scenes?: string[]
       dialogue?: string[]
       guideWav?: string
       nativeAudio?: NativeVideoAudio
@@ -1844,6 +1844,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Informa del avance en el idioma del usuario. Planifica acciones distintas y un desenlace solo en la última toma.',
       'Usa nativeAudio al planificar audio nativo. En los parámetros internos de MiniMax, redacta acción, ambiente y voz en inglés; conserva el diálogo literal y el texto visible en su idioma original.',
       'Para un solo hablante, conserva el mismo personaje en imagePrompt, scenes y nativeAudio; declara speakerAppearance y elige una voz acorde cuando el guion especifique edad y género.',
+      'Para cada serie nueva conserva visualStyle fijo y speakerVoices por identidad, una sola voz por toma; no enumeres voces juntas en nativeAudio.voice.',
       'No escribas locuciones ni diálogo en las descripciones. Una sola persona habla por toma.',
       'MiniMax genera la voz nativa. Mantén ambientes físicos y música de fondo en sus respectivos campos de nativeAudio; no repitas la música en scenes. Si no se pidió música, usa music: N/A.',
       'Antes de renderizar, planifica cada unión: para acción continua mantén vestuario, lugar, luz, ritmo y ambiente de la toma anterior; si cambia el lugar, la hora o la luz intencionalmente, empieza scenes con [cut] y describe la transición.',
@@ -1860,6 +1861,14 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           description: 'Híbrido: frase literal e idioma solicitado por toma. Una línea vacía indica personajes en silencio y conserva ambiente, música y efectos. MiniMax genera la voz nativa.' },
         scenes: { type: 'array', items: { type: 'string' }, maxItems: 240,
           description: 'Una descripción distinta por toma: reparte la duración total de forma equilibrada en tomas de 5 a 15 s (máximo 240). Con Singularity en RTX 3060, usa tomas de 5–6 s a 480p y 50 tomas para 300 s. De 6 a 12 s se admiten dos tomas cortas. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
+        visualStyle: { type: 'string', maxLength: 240,
+          description: 'Estilo visual fijo para todos los planos de la producción: medio, líneas, paleta y técnica. No describe la acción.' },
+        speakerVoices: { type: 'array', minItems: 1, maxItems: 12,
+          description: 'Una ficha de voz por personaje; el nombre coincide con su marca [speaker: Nombre].',
+          items: { type: 'object', additionalProperties: false, required: ['speaker', 'voice'], properties: {
+            speaker: { type: 'string', maxLength: 80 }, voice: { type: 'string', maxLength: 240 },
+            speakerAppearance: { type: 'string', enum: [...H3_SPEAKER_APPEARANCES] },
+          } } },
         nativeAudio: {
           type: 'object', additionalProperties: false, required: ['language', 'voice', 'soundscape', 'music'],
           description: 'Audio nativo de MiniMax. Obligatorio para un plan nuevo con diálogo. No se usa con un WAV.',
@@ -1956,9 +1965,12 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
             ...(args.repairShots === undefined ? {} : { repairShots: args.repairShots }),
           }))
       }
-      const { durationSeconds = hybrid ? 15 : 5, scenes = [''], dialogue, guideWav, resume, characters, nativeAudio: rawAudio, ...script } = args
+      const { durationSeconds = hybrid ? 15 : 5, scenes = [''], dialogue, guideWav, resume, characters, visualStyle, speakerVoices, nativeAudio: rawAudio, ...script } = args
       if (script.repairShots !== undefined) throw Error('Usa repairShots con resume=true, seriesId y episode.')
       const nativeAudio = parseNativeVideoAudio(rawAudio)
+      const production = parseH3ProductionDirections({ visualStyle, speakerVoices,
+        ...(script.seriesId !== undefined && visualStyle !== undefined && speakerVoices !== undefined && nativeAudio !== undefined
+          ? { speechQuality: 'verified-series' } : {}) })
       if (nativeAudio !== undefined && (!hybrid || guideWav !== undefined)) {
         throw Error('Las direcciones de voz nativa requieren MiniMax híbrido sin WAV.')
       }
@@ -1991,7 +2003,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
           || (cast !== undefined && typeof cast !== 'string')) throw Error('Un episodio requiere MiniMax híbrido, seriesId y episode. Para video suelto omite seriesId, episode, cast y characters; describe el reparto en imagePrompt y scenes.')
         return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, {
-          ...localH3Brief(prompts, scenes, hybrid), durationSeconds, scenes,
+          ...localH3Brief(prompts, scenes, hybrid), ...production, durationSeconds, scenes,
           ...(cast === undefined ? {} : { cast }),
           ...(Array.isArray(characters) ? { characters } : {}),
           ...(Array.isArray(dialogue) ? { dialogue } : {}),
@@ -2001,7 +2013,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       const unsupported = singularity ? singularityShotPlanIssue(durationSeconds, scenes.length) : undefined
       if (unsupported) throw Error(unsupported)
       const plan = {
-        ...localH3Brief(script, scenes, hybrid), durationSeconds, scenes, workspace: cwd,
+        ...localH3Brief(script, scenes, hybrid), ...production, durationSeconds, scenes, workspace: cwd,
         ...(Array.isArray(dialogue) ? { dialogue } : {}),
         ...(typeof guideWav === 'string' ? { guideWav } : {}),
         ...(nativeAudio === undefined ? {} : { nativeAudio }),

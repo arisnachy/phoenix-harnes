@@ -412,3 +412,28 @@ it('keeps the selected cast voice and refuses to promote uncertain speech to a s
     expect(() => resolveH3SpeakerVoice([...voices, voices[0]!], 'Abril', true)).toThrow('duplicada')
   } finally { await rm(root, { recursive: true, force: true }) }
 })
+
+it('locks the production visual style through spoken and silent intentional cuts', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-style-lock-'))
+  const prompts: string[] = []
+  const plan = {
+    workspace: root, imagePrompt: 'Elena with a green coat', videoPrompt: 'A mystery',
+    visualStyle: '2D hand-drawn anime, ink outlines, flat cel colors, never live action',
+    scenes: ['Elena points sideways. [speaker: Elena]', '[cut] A clock on the wall.', '[cut] The empty street.'],
+    dialogue: ['Mira.', '', ''], durationSeconds: 18,
+    nativeAudio: { language: 'Spanish', voice: 'young female voice', soundscape: 'wind', music: 'N/A' },
+  }
+  const render = async (_image: Buffer, prompt: string) => {
+    prompts.push(prompt)
+    return Buffer.from('fixture video')
+  }
+  try {
+    for (let i = 0; i < 2; i++) await produce({ root, python: 'unused' }, plan,
+      AbortSignal.timeout(5000), async () => Buffer.from('reference'), render, async () => true)
+    expect(prompts).toHaveLength(2)
+    for (const prompt of prompts) expect(prompt).toContain(plan.visualStyle)
+    expect(prompts[0]).not.toContain('A clock on the wall')
+    expect(prompts[1]).not.toContain('Elena points sideways')
+    expect(prompts[1]).not.toContain('young female voice')
+  } finally { await rm(root, { recursive: true, force: true }) }
+})

@@ -72,6 +72,7 @@ if len(sys.argv)>4:
 `
 export type Plan = {
   series?: { id: string; episode: number; cast: string }
+  visualStyle?: string
   imagePrompt: string
   videoPrompt: string
   scenes: string[]
@@ -220,6 +221,11 @@ finishProfile?: string) {
   if (lines && (lines.length !== lengths.length || lines.some(line => typeof line !== 'string' || line.length > 500 || line.includes('\0')))) {
     throw Error('Diálogo inválido. Usa una línea por toma.')
   }
+  const visualStyle = plan.visualStyle?.trim()
+  if (plan.visualStyle !== undefined && (!visualStyle || visualStyle.length > 240 || /[<>\[\]\u0000-\u001f]/u.test(visualStyle))) {
+    throw Error('Define un estilo visual único y válido para toda la producción.')
+  }
+  const styleLock = visualStyle ? 'Locked visual style for every frame of this shot: ' + visualStyle + '. Preserve rendering medium, linework, palette, and identity.' : ''
   const strictSpeech = plan.speechQuality === 'verified-series'
   if (strictSpeech && (!verifyDialogue || !plan.nativeAudio)) throw Error('Falta la verificación local de audio de la serie.')
   const finish = localH3FinishPlan(plan.scenes, lines, !!verifyDialogue && !!plan.nativeAudio)
@@ -298,7 +304,7 @@ finishProfile?: string) {
       const shot = mark ? direction.replace(mark[0], () => speech) : [direction, speech].join(' ')
       return [
         'subject_definitions:\n' + definitions.join('\n'),
-        'summary:\n[reference generation] A single audiovisual shot follows the reference and the direction below.',
+        'summary:\n[reference generation] A single audiovisual shot follows the reference and the direction below.' + (styleLock ? ' ' + styleLock : ''),
         'retention_analysis:\n' + retention.join('\n'),
         'detailed_description:\n[Shot 1] ' + shot,
         'overall_soundscape:\n' + soundscape,
@@ -310,6 +316,7 @@ finishProfile?: string) {
         ? (temporal ? '<Picture 1> is the exact final frame; <Video 1> is the preceding 22 silent frames. Continue the action without resetting camera, pose, or light.' : '<Picture 2> is the final frame of the previous shot: start from its pose, position, and lighting. <Picture 1> is the cast and setting reference. Continue the action from <Picture 2>.')
         : '<Picture 1> is the cast and setting reference.',
       ...refs.map(({ name }, position) => '<Picture ' + (position + (continuation && !temporal ? 3 : 2)) + '> is ' + JSON.stringify(name) + ', a character reference.'),
+      styleLock,
       scenes.length === 1 ? plan.videoPrompt : '',
       scene,
       'Generate synchronized native audio: scene ambience and timed sound effects. If music is requested, sustain the same motif and leave space for the voice.',
@@ -330,6 +337,7 @@ finishProfile?: string) {
   })
   if (renderPrompts.some(p => p.length > 2500)) throw Error('Acorta el guion por toma.')
   const identity = [verifyDialogue && plan.nativeAudio ? 'native-shot-audio-v4-verified' : 'native-shot-audio-v2', plan.workspace, plan.imagePrompt, prompts, lengths]
+  if (strictSpeech) identity.push('verified-series-speech-v1')
   if (temporal) identity.push('singularity-v3-turbofusion8-temporal-v1')
   if (process.env.PHOENIX_H3_RESOLUTION === '768p') identity.push('768p')
   if (refReceipts.length > 0) identity.push(JSON.stringify(refReceipts))

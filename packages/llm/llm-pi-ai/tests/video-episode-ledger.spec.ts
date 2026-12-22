@@ -390,3 +390,30 @@ it('leaves the saved episode and literal speech untouched when a line does not f
     expect(await readFile(file, 'utf8')).toBe(saved)
   } finally { await rm(root, { recursive: true, force: true }) }
 })
+
+it('keeps style and exact speaker voices across a strict series resume', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-episode-style-voice-'))
+  const strict = {
+    ...draft, scenes: ['Ana crosses the bridge. [speaker: Ana]', '[cut] A house. [speaker: Ana]'],
+    visualStyle: 'Hand-drawn anime with cel shading, violet coat and ink outlines',
+    speakerVoices: [{ speaker: 'Ana', voice: 'Young adult Dominican Spanish woman' }],
+    speechQuality: 'verified-series' as const,
+  }
+  try {
+    await expect(advanceStoredEpisode(root, key, { ...strict, scenes: ['Ana walks. [speaker: Stranger]', strict.scenes[1]!] }, stop, fail))
+      .rejects.toThrow('hablante registrado')
+    await expect(lstat(join(root, '.artifacts'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await advanceStoredEpisode(root, key, strict, stop, async (plan) => {
+      expect(plan.visualStyle).toBe(strict.visualStyle)
+      expect(plan.speakerVoices).toEqual(strict.speakerVoices)
+      expect(plan.speechQuality).toBe('verified-series')
+      return { completed: 1, total: 2 }
+    })
+    await advanceStoredEpisode(root, key, undefined, stop, async (plan) => {
+      expect(plan.visualStyle).toBe(strict.visualStyle)
+      expect(plan.speakerVoices).toEqual(strict.speakerVoices)
+      expect(plan.speechQuality).toBe('verified-series')
+      return mp4
+    })
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
