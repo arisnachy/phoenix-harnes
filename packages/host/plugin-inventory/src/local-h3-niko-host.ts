@@ -1,4 +1,4 @@
-import { recoverH3OpeningGuide } from './local-h3-niko-anchors.js'
+import { recoverH3OpeningGuide, h3SubjectContextRect } from './local-h3-niko-anchors.js'
 import { reframeH3ApprovedPortrait } from './local-h3-reframe.js'
 import { nikoSpeechDeadline } from './local-h3-niko-timeline.js'
 import type { DrawSceneInput } from './local-h3-niko-anchors.js'
@@ -165,7 +165,8 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         await input.onCandidate?.({ png,stage,status:check.status,...(check.reason?{ reason:check.reason }:{}) })
         return check.status==='match'?png:undefined
       }
-      if(sameLocation&&priorFrame&&input.cast.length===1&&input.references.length===1){
+      let subjectContext:Buffer|undefined
+      if(samePlace&&priorFrame&&input.cast.length===1&&input.references.length===1){
         const name=input.cast[0]
         if(name){
           const subject=await findH3SpeakerCrop({ png:priorFrame,sha:hash(priorFrame),speaker:name,traits:input.prompt.slice(0,500),
@@ -173,9 +174,13 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
             composeContactSheet:(panels,s)=>composeH3FaceContactSheet(media.python,panels,s) },signal)
           if(subject){
             const W=priorFrame.readUInt32BE(16),H=priorFrame.readUInt32BE(20),r=subject.rect
-            const scale=Math.max(.55,Math.min(.82,r.width/W*1.16))
-            const found=await candidate(priorFrame,'prior-crop',scale,{ x:r.left+r.width/2,y:r.top+Math.min(r.height*.37,H*scale/2) })
-            if(found)return found
+            const contextRect=h3SubjectContextRect(W,H,r)
+            if(contextRect&&subject.visiblePeople>=2)subjectContext=await cropPng(priorFrame,contextRect,signal)
+            if(sameLocation){
+              const scale=Math.max(.55,Math.min(.82,r.width/W*1.16))
+              const found=await candidate(priorFrame,'prior-crop',scale,{ x:r.left+r.width/2,y:r.top+Math.min(r.height*.37,H*scale/2) })
+              if(found)return found
+            }
           }
         }
       }
@@ -188,8 +193,9 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       const cropped=await candidate(input.group,'scene-crop',1,{ x:W/2,y:H/2 })
         ?? (W/H<1.5?await candidate(input.group,'scene-crop',1,{ x:W/2,y:H*.36 }):undefined)
       if(cropped||!drawScene)return cropped
-      return await recoverH3OpeningGuide({ ...input,...(samePlace&&priorFrame?{ previousFrame:priorFrame }:{}) },
-        drawScene,deps.lease,edited=>candidate(edited,'reference-edit'))
+      return await recoverH3OpeningGuide({ ...input,...(samePlace&&priorFrame?{ previousFrame:priorFrame }:{}),
+        ...(subjectContext?{ subjectContext }:{}) },
+      drawScene,deps.lease,edited=>candidate(edited,'reference-edit'))
     },
     render:async input=>worker.renderNikoPinned22Candidate({ ...input,mediaRoot:media.root,comfyDir,
       runtime:input.openingGuide?{ ...runtime,graphPolicySha:worker.NIKO_GUIDED_GRAPH_POLICY_SHA }:runtime,signal }),

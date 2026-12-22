@@ -345,4 +345,20 @@ test('an uncertified crop recovers by editing the exact approved source once, an
   assert.equal(await recover({ ...request,previousFrame },draw,lease,async()=>verified),verified)
   assert.deepEqual((calls[2] as { references:unknown }).references,[{ name:'Previous retained frame',png:previousFrame }])
   assert.match((calls[2] as { prompt:string }).prompt,/eyeline/)
+  const subjectContext=Buffer.from('subject and actual table')
+  assert.equal(await recover({ ...request,previousFrame,subjectContext },draw,lease,async()=>verified),verified)
+  assert.deepEqual((calls[3] as { references:unknown }).references,[{ name:'Previous retained subject context',png:subjectContext }])
+})
+
+
+test('isolates a proven single subject while carrying the full-height physical context into an edit',async()=>{
+  const { h3SubjectContextRect }=await import('../src/local-h3-niko-anchors.ts')
+  const right=h3SubjectContextRect(864,480,{ left:520,top:20,width:190,height:200 })
+  assert.ok(right)
+  assert.equal(right.top,0);assert.equal(right.height,480)
+  assert.ok(right.left>=340);assert.ok(right.left+right.width<=864)
+  assert.ok(right.left<=520&&right.left+right.width>=710)
+  const left=h3SubjectContextRect(864,480,{ left:70,top:20,width:190,height:200 })
+  assert.ok(left&&left.left===0&&left.height===480)
+  assert.equal(h3SubjectContextRect(864,480,{ left:-1,top:0,width:100,height:200 }),undefined)
 })

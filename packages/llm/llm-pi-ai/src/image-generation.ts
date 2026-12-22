@@ -1935,7 +1935,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         },
         resume: { type: 'boolean',
           description: 'Con true, pasa seriesId y episode; añade nativeAudio solo si el plan antiguo lo necesita.' },
-        standaloneRepair: { type:'object',additionalProperties:false,required:['ordinal','direction'],
+        standaloneRepair: { type:'object',additionalProperties:false,required:['ordinal','direction','replacementScene'],
           description:'Revisión de la última toma independiente ya entregada en este chat, sin regenerar el resto. No se combina con otros parámetros.',
           properties:{ ordinal:{ type:'integer',minimum:2,maximum:240 },direction:{ type:'string',minLength:1,maxLength:1000 },
             replacementScene:{ type:'string',minLength:8,maxLength:1400,description:'Descripción positiva INTEGRAL de la toma corregida, sin marcas de diálogo ni de reparto. Conserva la acción narrativa, identifica posiciones, miradas, objetos, cámara y evita instrucciones contradictorias antiguas.' } } },
