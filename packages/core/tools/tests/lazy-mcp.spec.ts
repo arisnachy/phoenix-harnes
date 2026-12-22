@@ -1190,6 +1190,14 @@ it.each([
   ['Hazme un corto anime de misterio de unos 18 segundos en una estación, con tres personas hablando.', 'local_video_generation', true],
   ['[Finix Team]\nHazme un corto anime de misterio de unos 18 segundos en una estación, con tres personas hablando.', 'local_video_generation', true],
   ['Crea un corto animado de misterio', 'local_video_generation', true],
+  ['El cambio de cámara del corto de la cafetería quedó raro: Lucía cambia de ropa. Corrige únicamente la segunda toma para que el empalme sea natural. Conserva la primera toma exactamente como está y entrégame el video completo corregido.', 'local_video_generation', true],
+  ['Arregla el empalme del video y conserva el resto.', 'local_video_generation', true],
+
+  ['Corrige la frase que describe la imagen.', 'image_generation', false],
+  ['No mejores la foto todavía.', 'image_generation', false],
+  ['Repara solo el corte defectuoso del corto.', 'local_video_generation', true],
+  ['No corrijas la segunda toma todavía.', 'local_video_generation', false],
+  ['Corrige la frase sobre el video, no lo generes.', 'local_video_generation', false],
   ['Quiero un video de misterio de 18 segundos', 'local_video_generation', true],
   ['Podrías hacerme un corto anime de misterio?', 'local_video_generation', true],
   ['Fénix, hazme un anime de cinco minutos', 'local_video_generation', true],
@@ -1480,4 +1488,35 @@ it.each(['cloud override', 'abort during request'] as const)('does not route vid
     if(scenario === 'cloud override')expect(adapter.requests[0]?.provider).toBe('fixture-cloud')
     else expect(adapter.requests).toHaveLength(0)
   } finally { await ctx.fiber.dispose() }
+})
+
+it.each([
+  ['Que el empalme no se note y deja la toma anterior como está.', 'local_video_generation',true],
+  ['Corrige el audio del video, sin tocar la toma buena.', 'local_video_generation',true],
+  ['Mejora esta foto para que se vea más nítida.', 'image_generation',true],
+  ['Arregla la iluminación de la imagen original.', 'image_generation',true],
+  ['No hagas otro video todavía.', 'local_video_generation',false],
+  ['No mejores la foto todavía.', 'image_generation',false],
+] as const)('recovers a native capability using grounded semantic selection: %s', async(request,name,admitted)=>{
+  const { ctx,agent }=await mount()
+  Object.assign(agent,{ options:{ provider:'phoenix-local' } })
+  const calls:string[]=[]
+  ctx.tools.register({ ...tool(name),execute:async()=>{calls.push(name);return 'fixture receipt'} })
+  try{
+    emitAgentEvent(ctx,agent,'agent/inbox/claimed',{ message:message(request,{kind:'user'}),turn:1 })
+    const invalid=await ctx.tools.execute({signal,callId:CallId('ungrounded-recovery'),name:'tool_search',agent,
+      arguments:{repair:name,intent:{userQuote:'unrelated invented instruction',action:'perform the requested correction'}}})
+    expect(JSON.stringify(invalid.value).includes('Schema selected only')).toBe(false)
+    const selected=await ctx.tools.execute({signal,callId:CallId('semantic-recovery'),name:'tool_search',agent,
+      arguments:{repair:name,intent:{userQuote:request,action:'perform the requested correction'}}})
+    expect(JSON.stringify(selected.value).includes('Schema selected only')).toBe(admitted)
+    const result=await ctx.systemPrompt.assemble({scope:agent,requestProvider:'phoenix-local',incomingUserText:request,
+      localToolBudget:{maxTools:100,maxSchemaChars:100_000}})
+    expect(result.tools.some(t=>t.name===name)).toBe(admitted)
+    await ctx.tools.execute({signal,callId:CallId('semantic-run'),name,agent,arguments:{}})
+    expect(calls).toEqual(admitted?[name]:[])
+    emitAgentEvent(ctx,agent,'agent/inbox/claimed',{message:message('Cuéntame un chiste.',{kind:'user'}),turn:2})
+    await ctx.tools.execute({signal,callId:CallId('later-run'),name,agent,arguments:{}})
+    expect(calls).toEqual(admitted?[name]:[])
+  }finally{await ctx.fiber.dispose()}
 })

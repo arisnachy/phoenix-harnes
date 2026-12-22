@@ -2,7 +2,7 @@ import { mkdtemp,mkdir,writeFile,readFile,rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { produceNikoDirector, type NikoProductionDeps } from '../src/local-h3-niko-production.ts'
+import { produceNikoDirector, repairNikoLastIndependent, type NikoProductionDeps } from '../src/local-h3-niko-production.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { adaptNikoLateTail, compileNikoTimeline, nikoSpeechDeadline } from '../src/local-h3-niko-timeline.ts'
@@ -106,6 +106,35 @@ test('new cut anchors persist and returning identity is supplied before render; 
     assert.deepEqual(await produceNikoDirector(root,plan,signal,deps),{ completed:2,total:3 })
     assert.ok((await produceNikoDirector(root,plan,signal,deps)).master)
     assert.deepEqual(draws,[1,2,3]);assert.deepEqual(verified,[1,2,3]);assert.deepEqual(renders,[1,2,3])
+    const originalFinal=await produceNikoDirector(root,plan,signal,deps)
+    const originalBytes=await readFile(originalFinal.master!)
+    const repairedRender:string[]=[]
+    const repaired=await repairNikoLastIndependent(root,plan,{ ordinal:3,direction:'Keep the same axis and wardrobe.' },signal,{
+      ...deps,drawGroup:async()=>{throw Error('no drawing original references')},
+      drawScene:async()=>{throw Error('no drawing original references')},
+      resolveSpeaker:async()=>{throw Error('no re-resolving original')},
+      render:async input=>{
+        repairedRender.push(input.shotId)
+        assert.equal(input.predecessor,undefined)
+        assert.equal(input.openingGuide?.toString(),'guide-3')
+        await mkdir(input.attemptRoot,{recursive:true});const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir)
+        const v=join(dir,'take.mp4'),l=join(dir,'sidecar.safetensors'),vb=Buffer.from('repaired-three'),lb=Buffer.from('repaired-av')
+        await writeFile(v,vb);await writeFile(l,lb)
+        return {attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
+          graphSha:hash('graph'),modelSha:pin.checkpointSha,runtimeSha:pin.workerSha,previousAcceptedLatentSha:null,
+          status:'candidate',video:{path:v,sha:hash(vb),bytes:vb.length},latent:{path:l,sha:hash(lb),bytes:lb.length,format:'niko-h3-av-safetensors'},
+          fps:24,rawFrames:158,trimHeadFrames:0,trimTailFrames:0,deliveredFrames:158,audioSampleRate:32000,audioSamples:Math.round(158*32000/24)}
+      },
+      verify:async input=>{assert.equal(input.prior?.sha,hash('take-2'));assert.equal(input.timeline.ordinal,3);return {picture:true,voice:true,tailSpeechFree:true}},
+      assemble:async(paths,out,target,clocks)=>{
+        assert.deepEqual(await Promise.all(paths.map(async p=>(await readFile(p)).toString())),['take-1','take-2','repaired-three'])
+        assert.equal(target,432);assert.equal(clocks.length,3);await writeFile(out,'repair-master')
+      }
+    })
+    assert.deepEqual(repairedRender,['shot-1'])
+    assert.notEqual(repaired.master,originalFinal.master)
+    assert.deepEqual(await readFile(originalFinal.master!),originalBytes)
+    assert.equal(await readFile(repaired.master!,'utf8'),'repair-master')
   }finally{await rm(root,{ recursive:true,force:true })}
 })
 

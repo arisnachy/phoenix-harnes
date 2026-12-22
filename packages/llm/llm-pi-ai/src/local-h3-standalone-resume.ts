@@ -40,7 +40,7 @@ function hasSavedReferenceEvidence(message:Record<string,unknown>|undefined):boo
     return value.length<=800 && /^(?:Error:\s*)?Referencia conservada; estado inicial no certificado: .+$/u.test(value)
   })
 }
-export function findLocalH3StandaloneResume(events:readonly Event[], currentCallId:string):Selection {
+export function findLocalH3StandaloneResume(events:readonly Event[], currentCallId:string, repair=false):Selection {
   let request=0
   let continuation=false
   let currentRequest:number|undefined
@@ -53,7 +53,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     }
     if(event.type==='tool/call'&&data?.name==='local_video_generation'&&typeof data.callId==='string'){
       if(data.callId===currentCallId){
-        if(!continuation)return { kind:'normal' }
+        if(!continuation&&!repair)return { kind:'normal' }
         currentRequest=request
         continue
       }

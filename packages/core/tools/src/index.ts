@@ -135,6 +135,10 @@ function localVideoIntent(text: string | undefined): boolean {
   const query = localDiscoveryText(text)
   if (videoNegatedRequest(query)
     || /\b(?:no|nunca)\s+(?:(?:me|nos|lo|la|los|las)\s+){0,2}(?:generes?|crees?|hagas?|renderices?|produzcas?)\b/u.test(query)) return false
+  // Direct editorial repairs must rediscover the same local engine, even when the
+  // user describes the defect first and never says "generate".
+  const videoRepair = /(?:^|[.!?;:]\s*)(?:por favor[,\s]+)?(?:corrige|arregla|repara|ajusta|mejora|regenera|repite)\s+(?:(?:solo|solamente|unicamente)\s+)?(?:(?:el|la|este|esta|ese|esa)\s+)?(?:(?:primera|segunda|tercera|ultima|siguiente)\s+)?(?:toma|corte|empalme|video|clip|corto)\b/u
+  if(videoRepair.test(query.trim()))return true
   // Accept a missing vowel only in a direct creation command, not in a quotation.
   const typedCreation = new RegExp(
     String.raw`^(?:\[finix team\]\s+)?(?:por favor[,\s]+)?crame\s+(?:(?:un|una|el|la|este|esta|ese|esa)\s+)?`
@@ -1290,16 +1294,20 @@ export class ToolRuntime extends Service {
   private readonly nativeImageFirst = new WeakSet<Agent>()
   private readonly imageProduced = new WeakSet<ScopeKey>()
   private readonly imageCorrection = new WeakSet<ScopeKey>()
+  // Semantic recovery is turn-scoped, grounded in the actual user's request;
+  // the ordinary scoped tool registry remains authoritative.
+  private readonly semanticMedia = new WeakMap<ScopeKey,Set<string>>()
+  private readonly actualHumanText = new WeakMap<ScopeKey,string>()
 
   private imageIntent(scope: ScopeKey | undefined, text: string): boolean {
-    return localExplicitImageIntent(text) || (scope !== undefined && this.imageCorrection.has(scope))
+    return localExplicitImageIntent(text) || (scope !== undefined && (this.imageCorrection.has(scope)||this.semanticMedia.get(scope)?.has(NATIVE_IMAGE_GENERATION_TOOL)===true))
   }
 
   private readonly videoContinuation = new WeakSet<ScopeKey>()
   private readonly nativeVideoResume = new WeakSet<ScopeKey>()
 
   private videoIntent(scope: ScopeKey | undefined, text: string | undefined): boolean {
-    return localVideoIntent(text) || (scope !== undefined && this.videoContinuation.has(scope))
+    return localVideoIntent(text) || (scope !== undefined && (this.videoContinuation.has(scope)||this.semanticMedia.get(scope)?.has(LOCAL_VIDEO_TOOL)===true))
   }
 
   private readonly localHumanText = new WeakMap<ScopeKey, string>()
@@ -1348,6 +1356,8 @@ export class ToolRuntime extends Service {
       const text = message.content
         .flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
       const query = localDiscoveryText(text)
+      this.actualHumanText.set(agent,text)
+      this.semanticMedia.delete(agent)
       this.videoContinuation.delete(agent)
       this.nativeVideoResume.delete(agent)
       if (localDiscovery(agent) && sameStandaloneVideoResume(query)) this.nativeVideoResume.add(agent)
@@ -1456,6 +1466,8 @@ export class ToolRuntime extends Service {
     ctx.on('agent/status', ({ agent, status }) => {
       if (status === 'idle') {
         this.nativeImageFirst.delete(agent)
+        this.actualHumanText.delete(agent)
+        this.semanticMedia.delete(agent)
         this.imageCorrection.delete(agent)
         this.localHumanText.delete(agent)
         this.videoContinuation.delete(agent)
@@ -1699,7 +1711,7 @@ export class ToolRuntime extends Service {
   }
 
   /** Stage discovery in a private copy. Commit only a scoped, resolvable schema, never an action. */
-  private repairSelection(scope: ScopeKey, name: string): JsonValue {
+  private repairSelection(scope: ScopeKey, name: string, intent?:unknown): JsonValue {
     const blocked = (reason: string) => ({
       enabled: true, matched: 0, selected: 0, tools: [], recovery: reason,
     })
@@ -1709,6 +1721,22 @@ export class ToolRuntime extends Service {
     const visible = this.view(scope).visible
     if (!visible.has(name) || !visible.has(TOOL_SEARCH_NAME) || name === TOOL_SEARCH_NAME || name === RUN_CODE_NAME) {
       return blocked('Outside the current catalog. Do not infer an approval denial or retry.')
+    }
+    const priorSemantic=this.semanticMedia.get(scope)
+    if(intent!==undefined){
+      const evidence=intent as {userQuote?:unknown;action?:unknown}
+      const userText=this.actualHumanText.get(scope)
+      if(!evidence||typeof evidence!=='object'||Array.isArray(evidence)
+        ||typeof evidence.userQuote!=='string'||evidence.userQuote.trim().length<6||evidence.userQuote.length>2000
+        ||!userText?.includes(evidence.userQuote)||typeof evidence.action!=='string'||evidence.action.trim().length<5
+        ||evidence.action.length>300)return blocked('Semantic selection must quote the current actual user request and state the intended action. No action ran.')
+      if(name===LOCAL_VIDEO_TOOL||name===NATIVE_IMAGE_GENERATION_TOOL){
+        const query=localDiscoveryText(userText)
+        const negative=name===LOCAL_VIDEO_TOOL?videoNegatedRequest(query):negatedMediaRequest(query)
+        if(negative||/^(?:[¡!¿?\s]*)(?:no|nunca)\s+(?:me\s+)?(?:corrijas|arregles|repares|ajustes|mejores|regeneres|repitas)\b/u.test(query))
+          return blocked('User explicitly forbade or deferred the operation. No action ran.')
+        this.semanticMedia.set(scope,new Set([...(priorSemantic??[]),name]))
+      }
     }
     const prior = this.discoveredMcpTools.get(scope)
     this.discoveredMcpTools.set(scope, new Set(prior))
@@ -1728,6 +1756,8 @@ export class ToolRuntime extends Service {
       if (!commit) {
         if (prior) this.discoveredMcpTools.set(scope, prior)
         else this.discoveredMcpTools.delete(scope)
+        if(priorSemantic)this.semanticMedia.set(scope,priorSemantic)
+        else this.semanticMedia.delete(scope)
       }
     }
   }
@@ -1737,13 +1767,18 @@ export class ToolRuntime extends Service {
     return {
       name: TOOL_SEARCH_NAME,
       description: local
-        ? 'Discover authorized tools by keyword or exact name. After TOOL_NOT_OFFERED use repair with the exact name once. '
+        ? 'Discover authorized tools by capability or exact name. For a requested action not offered, use repair with the exact name and intent (quote the human request; explain the action). '
           + 'This is not an approval denial. Do not change policies, restart or repeat diagnostics.'
         : 'Search the deferred MCP catalog. Matching tool schemas become available to this agent on the next model request.',
       parameters: {
         type: 'object',
         properties: {
-          ...(local ? { repair: { type: 'string', description: 'Exact name for scoped rediscovery without execution.' } } : {}),
+          ...(local ? { repair: { type: 'string', description: 'Exact name for scoped rediscovery without execution.' },
+            intent:{type:'object',properties:{
+              userQuote:{type:'string',description:'Verbatim phrase from the current human request authorizing the task.'},
+              action:{type:'string',description:'Brief semantic description of the operation the user wants.'},
+            },required:['userQuote','action'],additionalProperties:false,
+            description:'For a requested action not recognized by eager presentation, ground semantic selection in the current user request.'} } : {}),
           query: {
             type: 'string',
             description: local ? 'Short Spanish or English capability keywords or exact tool names.' : 'Case-insensitive text matched against MCP tool names and descriptions.',
@@ -1793,7 +1828,7 @@ export class ToolRuntime extends Service {
       },
       execute: (args, exec) => {
         if (local && exec.agent && args && typeof args === 'object' && 'repair' in args && typeof args.repair === 'string') {
-          return Promise.resolve(this.repairSelection(exec.agent, args.repair.trim()))
+          return Promise.resolve(this.repairSelection(exec.agent, args.repair.trim(), 'intent' in args ? args.intent : undefined))
         }
         return Promise.resolve(this.searchMcpTools(args, exec.agent))
       },

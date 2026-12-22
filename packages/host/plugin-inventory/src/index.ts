@@ -1297,6 +1297,8 @@ export class PluginInventoryGateway extends TypertRemoteService {
   async generateLocalH3(brief: { imagePrompt: string; videoPrompt: string } | Plan, signal: AbortSignal, preview?: NikoPreviewSink) {
     const profile = configuredRef2vaProfile()
     const requestedRef2va = configuredRef2vaRoot()
+    if('scenes' in brief&&brief.standaloneRepair&&(profile.id!==singularityH3Profile||!requestedRef2va||!await localNikoDirectorEnabled()))
+      throw Error('El director local de revisión está indisponible; no se regenerarán tomas.')
     if (profile.id === singularityH3Profile && requestedRef2va === undefined) {
       throw Error('Singularity está seleccionado pero no se encontró su instalación; no se sustituyó el modelo.')
     }

@@ -1856,7 +1856,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       characterReferences?: readonly { name: string; png: Buffer }[]
       durationSeconds?: number
       workspace?: string
-      series?: { id: string; episode: number; cast: string } },
+      series?: { id: string; episode: number; cast: string }; standaloneRepair?:{ordinal:number;direction:string} },
       signal: AbortSignal, preview?: (item: LocalH3Preview) => Promise<void>): Promise<Buffer | {
         completed: number
         total: number
@@ -1880,6 +1880,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         + 'PHOENIX reencuadra un plan incompatible sin regenerar el guion; usa repairShots solo si indica que no puede hacerlo. ',
       'Si blockedShot indica un guion inválido y hay cero tomas verificadas, reanuda el mismo episodio con repairShots: scenes corregidas y dialogue literal por toma. Conserva reparto y voz. No crees otro episodio para esquivar un error.',
       'Si el verificador agota sus dos intentos, no repitas el mismo plan automáticamente. Informa qué toma falló y conserva las tomas verificadas.',
+      'Para corregir únicamente la última toma independiente de un video suelto ya entregado, llama solo con standaloneRepair (ordinal y dirección concreta de la corrección). El Host recupera el plan original, conserva los segmentos aprobados y entrega una revisión separada. Nunca envíes un plan nuevo para esa solicitud.',
       'Para un video suelto, aunque tenga varias tomas o personajes, omite seriesId, episode, cast y characters. Describe el reparto en imagePrompt y scenes; no inventes una serie ni referencias guardadas.',
       'Si el usuario pide seguir el mismo video suelto sin cambios, revisar una toma guardada, conservar lo que está bien o terminar sin volver a generar, llama a local_video_generation sin argumentos. Esa llamada recupera el plan y reevalúa los candidatos guardados sin regenerar por defecto. No busques un inspector aparte ni solicites permisos de carpetas: la revisión se realiza dentro del Host con sus archivos ya autorizados. No reescribas el plan.',
       'Para un video suelto, PHOENIX_H3_STANDALONE_CONTINUATION significa que la producción avanzó y falta el MP4. Repite de inmediato la llamada con sus argumentos idénticos, sin inventar una serie ni pedir al usuario, salvo si canceló. Si falla o no avanza, no repitas a ciegas.',
@@ -1932,6 +1933,9 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         },
         resume: { type: 'boolean',
           description: 'Con true, pasa seriesId y episode; añade nativeAudio solo si el plan antiguo lo necesita.' },
+        standaloneRepair: {type:'object',additionalProperties:false,required:['ordinal','direction'],
+          description:'Revisión de la última toma independiente ya entregada en este chat, sin regenerar el resto. No se combina con otros parámetros.',
+          properties:{ordinal:{type:'integer',minimum:2,maximum:240},direction:{type:'string',minLength:1,maxLength:1000}}},
         repairShots: {
           type: 'object', additionalProperties: false, required: ['scenes', 'dialogue'],
           description: 'Solo con resume=true y cero tomas verificadas. Corrige las tomas del mismo episodio sin cambiar personajes, duración ni voz.',
@@ -2081,7 +2085,18 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         return { model, progress: progress
           + ' Reanuda con resume=true, seriesId=' + value.seriesId + ' y episode=' + value.episode + '.' }
       }
-      const existing = session?.events && localCallId ? findLocalH3StandaloneResume(session.events, localCallId) : undefined
+      const requested=localH3Arguments(raw)
+      let standaloneRepair:{ordinal:number;direction:string}|undefined
+      if(requested.standaloneRepair!==undefined){
+        const edit=requested.standaloneRepair as Record<string,unknown>
+        if(!edit||typeof edit!=='object'||Array.isArray(edit)||Object.keys(requested).length!==1
+          ||Object.keys(edit).some(key=>!['ordinal','direction'].includes(key))||typeof edit.ordinal!=='number'
+          ||!Number.isSafeInteger(edit.ordinal)||edit.ordinal<2||edit.ordinal>240||typeof edit.direction!=='string'
+          ||!edit.direction.trim()||edit.direction.length>1000)throw Error('Revisión inválida. No se inició otro plan.')
+        standaloneRepair={ordinal:edit.ordinal,direction:edit.direction}
+      }
+      const existing = session?.events && localCallId ? findLocalH3StandaloneResume(session.events, localCallId,Boolean(standaloneRepair)) : undefined
+      if(standaloneRepair&&existing?.kind!=='resume')throw Error('No se pudo recuperar el plan original. No se inició otro video.')
       if (existing?.kind === 'unavailable') {
         throw Error('No pude verificar un plan previo de este video suelto en este chat. No inicié otro video ni sustituí referencias.')
       }
@@ -2174,6 +2189,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       if (unsupported) throw Error(unsupported)
       const plan = {
         ...localH3Brief(script, scenes, hybrid), ...production, durationSeconds, scenes, workspace: cwd,
+        ...(standaloneRepair?{standaloneRepair}:{}),
         ...(Array.isArray(dialogue) ? { dialogue } : {}),
         ...(typeof guideWav === 'string' ? { guideWav } : {}),
         ...(nativeAudio === undefined ? {} : { nativeAudio }),

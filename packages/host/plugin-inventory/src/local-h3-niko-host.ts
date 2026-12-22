@@ -7,7 +7,7 @@ import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promi
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { Plan } from './local-h3-production.js'
-import { produceNikoDirector, type NikoProductionDeps, type NikoPreviewSink } from './local-h3-niko-production.js'
+import { produceNikoDirector, repairNikoLastIndependent, type NikoProductionDeps, type NikoPreviewSink } from './local-h3-niko-production.js'
 import { verifyLocalH3Dialogue, type NativeH3SpeechBounds } from './local-h3-dialogue.js'
 import { createH3LocalVisionVerifier, findH3SpeakerCrop, verifyH3Anchor } from './local-h3-local-vision.js'
 import { composeH3FaceContactSheet, extractH3VisualFrames, h3ConfirmedReviewMismatch } from './local-h3-visual-review.js'
@@ -110,6 +110,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
   const url = new URL('../../../../scripts/phoenix-niko-av-worker.mjs', import.meta.url)
   const worker = await import(url.href) as Worker
   if (await worker.fingerprintNikoRuntime(comfyDir,signal) !== pin.workerSha) throw Error('Cambió el runtime aprobado de dirección.')
+  const {standaloneRepair,...originalPlan}=plan
   const root=join(media.root,'phoenix-niko-production-v1')
   await mkdir(root,{ recursive:true })
   let released=true
@@ -242,5 +243,5 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       finally{await unlink(tmp).catch(()=>{})}
     },
   }
-  return await produceNikoDirector(root,plan,signal,deps)
+  return standaloneRepair?await repairNikoLastIndependent(root,originalPlan,standaloneRepair,signal,deps):await produceNikoDirector(root,originalPlan,signal,deps)
 }
