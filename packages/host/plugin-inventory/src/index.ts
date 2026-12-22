@@ -1341,7 +1341,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
         if(input.references.length>1)throw Error('Este modelo de edición local admite una referencia individual.')
         const reference=input.references[0]?.png
         return await worker.runQwenTrial(root,editingFiles,{
-          prompt:input.prompt,width:1536,height:1024,seed:input.seed,
+          prompt:input.prompt,width:input.width??1536,height:input.height??1024,seed:input.seed,
           ...(reference?{ reference:new Blob([Uint8Array.from(reference)],{ type:'image/png' }) }:{}),
         },signal)
       }

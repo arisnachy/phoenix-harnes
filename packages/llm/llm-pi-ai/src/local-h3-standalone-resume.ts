@@ -40,6 +40,10 @@ function hasSavedReferenceEvidence(message:Record<string,unknown>|undefined):boo
     return value.length<=800 && /^(?:Error:\s*)?Referencia conservada; estado inicial no certificado: .+$/u.test(value)
   })
 }
+function isEditorialRevision(raw:unknown):boolean {
+  if(typeof raw!=='string')return false
+  try{return Object.hasOwn(record(JSON.parse(raw))??{},'standaloneRepair')}catch{return false}
+}
 export function findLocalH3StandaloneResume(events:readonly Event[], currentCallId:string, repair=false):Selection {
   let request=0
   let continuation=false
@@ -77,7 +81,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
   }
   if(currentRequest===undefined)return { kind:'normal' }
   const source=[...calls.values()].reverse().find(call=>
-    call.request<currentRequest && !call.continuation && call.evidence && !call.denied)
+    call.request<currentRequest && !call.continuation && call.evidence && !call.denied && !isEditorialRevision(call.args))
   if(typeof source?.args!=='string'||source.args.length>2_000_000)return { kind:'unavailable' }
   let args:Record<string,unknown>|undefined
   try{args=record(JSON.parse(source.args))}catch{return { kind:'unavailable' }}

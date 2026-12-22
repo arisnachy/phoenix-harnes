@@ -60,7 +60,7 @@ test('new cut anchors persist and returning identity is supplied before render; 
         return { status:'match' }
       },
       resolveSpeaker:async name=>Buffer.from('portrait-'+name),
-      prepareOpeningGuide:async input=>{
+      prepareOpeningGuide:async (input)=>{
         assert.ok(!inside)
         assert.equal(input.prior.sha,hash('take-'+(input.ordinal-1)))
         assert.equal(input.prior.lastKeptFrame,143)
@@ -113,23 +113,27 @@ test('new cut anchors persist and returning identity is supplied before render; 
       ...deps,drawGroup:async()=>{throw Error('no drawing original references')},
       drawScene:async()=>{throw Error('no drawing original references')},
       resolveSpeaker:async()=>{throw Error('no re-resolving original')},
-      render:async input=>{
+      render:async (input)=>{
         repairedRender.push(input.shotId)
         assert.equal(input.predecessor,undefined)
         assert.equal(input.openingGuide?.toString(),'guide-3')
-        await mkdir(input.attemptRoot,{recursive:true});const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir)
+        await mkdir(input.attemptRoot,{ recursive:true });const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir)
         const v=join(dir,'take.mp4'),l=join(dir,'sidecar.safetensors'),vb=Buffer.from('repaired-three'),lb=Buffer.from('repaired-av')
         await writeFile(v,vb);await writeFile(l,lb)
-        return {attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
+        return { attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
           graphSha:hash('graph'),modelSha:pin.checkpointSha,runtimeSha:pin.workerSha,previousAcceptedLatentSha:null,
-          status:'candidate',video:{path:v,sha:hash(vb),bytes:vb.length},latent:{path:l,sha:hash(lb),bytes:lb.length,format:'niko-h3-av-safetensors'},
-          fps:24,rawFrames:158,trimHeadFrames:0,trimTailFrames:0,deliveredFrames:158,audioSampleRate:32000,audioSamples:Math.round(158*32000/24)}
+          status:'candidate',video:{ path:v,sha:hash(vb),bytes:vb.length },latent:{ path:l,sha:hash(lb),bytes:lb.length,format:'niko-h3-av-safetensors' },
+          fps:24,rawFrames:158,trimHeadFrames:0,trimTailFrames:0,deliveredFrames:158,
+          audioSampleRate:32000,audioSamples:Math.round(158*32000/24) }
       },
-      verify:async input=>{assert.equal(input.prior?.sha,hash('take-2'));assert.equal(input.timeline.ordinal,3);return {picture:true,voice:true,tailSpeechFree:true}},
+      verify:async (input)=>{
+        assert.equal(input.prior?.sha,hash('take-2'));assert.equal(input.timeline.ordinal,3)
+        return { picture:true,voice:true,tailSpeechFree:true }
+      },
       assemble:async(paths,out,target,clocks)=>{
         assert.deepEqual(await Promise.all(paths.map(async p=>(await readFile(p)).toString())),['take-1','take-2','repaired-three'])
         assert.equal(target,432);assert.equal(clocks.length,3);await writeFile(out,'repair-master')
-      }
+      },
     })
     assert.deepEqual(repairedRender,['shot-1'])
     assert.notEqual(repaired.master,originalFinal.master)
@@ -299,4 +303,22 @@ test('a stable same-location single-character cut tries exact approved pixels be
     await prepareNikoAnchors(root,two,timeline,deps,signal)
     assert.equal(draws,1);assert.equal(reframes,1)
   }finally{await rm(root,{ recursive:true,force:true })}
+})
+
+test('an uncertified crop recovers by editing the exact approved source once, and never accepts an unverified guide',async()=>{
+  const module=await import('../src/local-h3-niko-anchors.ts')
+  const original=Buffer.from('approved reference')
+  const edited=Buffer.from('edited reference')
+  const verified=Buffer.from('verified landscape')
+  const calls:unknown[]=[]
+  const request={ group:original,prompt:'Marco is seated at the same table; cup stays on the table.',ordinal:2 }
+  const draw=async(input:unknown)=>{calls.push(input);return edited}
+  const lease=async<T>(fn:()=>Promise<T>)=>fn()
+  const recover=module.recoverH3OpeningGuide
+  assert.equal(typeof recover,'function')
+  assert.equal(await recover(request,draw,lease,async b=>b===edited?verified:undefined),verified)
+  assert.deepEqual((calls[0] as { references:unknown }).references,[{ name:'Approved scene',png:original }])
+  assert.equal(calls.length,1)
+  assert.equal(await recover(request,draw,lease,async()=>undefined),undefined)
+  assert.equal(calls.length,2)
 })

@@ -14,7 +14,7 @@ async function optional(path:string):Promise<Buffer|undefined>{
   return await readFile(path)
 }
 export type IdentityRef={ name:string;png:Buffer }
-export type DrawSceneInput={ prompt:string;references:readonly IdentityRef[];ordinal:number;seed:number }
+export type DrawSceneInput={ prompt:string;references:readonly IdentityRef[];ordinal:number;seed:number;width?:number;height?:number }
 export type VerifyAnchorInput={ png:Buffer;prompt:string;references:readonly IdentityRef[];ordinal:number }
 export interface AnchorDeps{
   drawGroup:()=>Promise<Buffer>
@@ -183,4 +183,16 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
     result.set(shot.ordinal,{ png:group,sha:sha(group),identities,returning,prompt,...(identityV2?{ identityPolicy:2 }: {}) })
   }
   return result
+}
+
+/** One bounded reference edit when exact, verified crops cannot satisfy the opening composition. */
+export async function recoverH3OpeningGuide(input:{ group:Buffer;prompt:string;ordinal:number },
+  draw:(input:DrawSceneInput)=>Promise<Buffer>,lease:<T>(fn:()=>Promise<T>)=>Promise<T>,
+  validate:(image:Buffer)=>Promise<Buffer|undefined>):Promise<Buffer|undefined>{
+  const instruction='Edit the supplied approved scene, preserving its character identity, wardrobe, objects, setting and original visual style. '
+    +'Compose a wide 16:9 cinematic opening frame; include the required face, hands and relevant props in frame with margin. '
+    +'Follow the latest requested editorial correction over any earlier camera direction. '
+  const edited=await lease(()=>draw({ prompt:instruction+input.prompt,references:[{ name:'Approved scene',png:input.group }],
+    ordinal:input.ordinal,seed:43,width:1536,height:864 }))
+  return await validate(edited)
 }

@@ -49,9 +49,16 @@ test('recovers the exact admitted standalone plan after a saved reference review
 })
 
 test('an explicit model-selected revision recovers original arguments, not the changed or denied plan',()=>{
-  const repair={standaloneRepair:{ordinal:3,direction:'Correct the camera; preserve other shots.'}}
+  const repair={ standaloneRepair:{ ordinal:3,direction:'Correct the camera; preserve other shots.' } }
   const events=[human('Haz un corto'),call('original',original),preview('original'),call('denied',changed),
     result('denied','TOOL_NOT_OFFERED'),human('Haz que el último empalme quede natural sin tocar el resto.'),call('repair',repair)]
-  assert.deepEqual(findLocalH3StandaloneResume(events,'repair',true),{kind:'resume',args:original})
-  assert.deepEqual(findLocalH3StandaloneResume([human('Corrige ese corto'),call('repair',repair)],'repair',true),{kind:'unavailable'})
+  assert.deepEqual(findLocalH3StandaloneResume(events,'repair',true),{ kind:'resume',args:original })
+  assert.deepEqual(findLocalH3StandaloneResume([human('Corrige ese corto'),call('repair',repair)],'repair',true),{ kind:'unavailable' })
+})
+test('failed editorial repair does not replace the immutable original plan on the next repair',()=>{
+  const repair={ standaloneRepair:{ ordinal:3,direction:'Preserve costume and camera.' } }
+  const events=[human('Haz un corto'),call('original',original),preview('original'),
+    human('Corrige el final'),call('failed-repair',repair),result('failed-repair','PHOENIX_H3_REFERENCE_REVIEW'),
+    human('Repara el final sin tocar lo anterior'),call('next-repair',repair)]
+  assert.deepEqual(findLocalH3StandaloneResume(events,'next-repair',true),{ kind:'resume',args:original })
 })
