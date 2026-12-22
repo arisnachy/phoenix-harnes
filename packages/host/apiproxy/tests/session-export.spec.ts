@@ -750,3 +750,19 @@ describe('session.export download endpoint', () => {
     expect(await response.text()).toContain('attachments')
   })
 })
+
+it('includes generated preview image and accepted video in a session export, not assembly metadata', async () => {
+  const preview=(kind:string,ordinal:number,content:unknown)=>JSON.stringify({ type:'tool/media-preview',seq:ordinal+2,time:1000,data:{
+    callId:'owned',previewId:kind,kind,ordinal,total:2,content } })
+  const image={ type:'image',attachment:{ attachmentId:'preview-img',mediaType:'image/png',bytes:4,width:2,height:2 } }
+  const file={ type:'file',attachment:{ attachmentId:'preview-video',mediaType:'video/mp4',bytes:4,name:'toma-1.mp4' } }
+  const root=artifact('session-root',undefined,[
+    '{"type":"session","version":0,"id":"session-root","createdAt":1000}',
+    preview('reference',0,image),preview('accepted',1,file),
+    preview('assembly',2,{ ...image,attachment:{ ...image.attachment,attachmentId:'deny' } }),
+  ].join('\n')+'\n')
+  const api=await buildApi({ 'session-root':root },[],{ fileAttachments:async ref=>({ ref,data:Uint8Array.of(1,2,3,4) }) })
+  const response=await toFetchHandler(api).fetch(new Request('http://host/api/session.export?sessionId=session-root'))
+  const files=unzipSync(await responseBytes(response))
+  expect(Object.keys(files).sort()).toEqual(['media/preview-img.png','media/preview-video.mp4','session.jsonl'])
+})

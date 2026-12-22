@@ -918,3 +918,31 @@ describe('Web session model selection', () => {
     await ctx.fiber.dispose()
   })
 })
+
+it('authorizes only preview attachments actually referenced by the owning session', async () => {
+  const { ctx,agent,sessionId }=await harness()
+  const image={ attachmentId:'preview-image',mediaType:'image/png',bytes:2,width:1,height:1 }
+  const clip={ attachmentId:'preview-video',mediaType:'video/mp4',bytes:2,name:'toma-1.mp4' }
+  const denied={ ...image,attachmentId:'unowned-image' }
+  const readImage=vi.fn(async()=>({ ref:image,data:Uint8Array.of(1,2) }))
+  const readFile=vi.fn(async()=>({ ref:clip,data:Uint8Array.of(3,4) }))
+  ctx.provide('attachments',{ readImage,readFile } as never)
+  const api=createApiProxy(ctx,{ defaultModelSelection:()=>({ provider:'deepseek-official',model:'deepseek-chat' }),cwd:'/tmp' })
+  agent.session.append('tool/media-preview',{ callId:'owned',previewId:'ref',kind:'reference',ordinal:0,total:2,
+    content:{ type:'image',attachment:image } } as never)
+  agent.session.append('tool/media-preview',{ callId:'owned',previewId:'take',kind:'accepted',ordinal:1,total:2,
+    content:{ type:'file',attachment:clip } } as never)
+  agent.session.append('tool/media-preview',{ callId:'owned',previewId:'bad',kind:'assembly',ordinal:2,total:2,
+    content:{ type:'image',attachment:denied } } as never)
+  const read=(id:string)=>api.sessions.attachment(request({ sessionId,attachmentId:id as never }))
+  expect((await read('preview-image')).result).toMatchObject({ ok:true,value:{ attachment:image,data:'AQI=' } })
+  expect((await read('preview-video')).result).toMatchObject({ ok:true,value:{ attachment:clip,data:'AwQ=' } })
+  expect((await read('unowned-image')).result).toMatchObject({ ok:false,error:{ details:{ reason:'ATTACHMENT_NOT_REFERENCED' } } })
+  expect((await read('unknown')).result).toMatchObject({ ok:false,error:{ details:{ reason:'ATTACHMENT_NOT_REFERENCED' } } })
+  const other=ctx.sessions.create()
+  expect((await api.sessions.attachment(request({ sessionId:other.id,attachmentId:'preview-image' as never }))).result)
+    .toMatchObject({ ok:false,error:{ details:{ reason:'ATTACHMENT_NOT_REFERENCED' } } })
+  expect(readImage).toHaveBeenCalledOnce()
+  expect(readFile).toHaveBeenCalledOnce()
+  await ctx.fiber.dispose()
+})
