@@ -125,28 +125,61 @@ test('cannot certify a still from fabricated or incomplete review', async () => 
   assert.equal(result.status,'unclear')
 })
 
-test('local vision budget scales with real image count without dropping any frames or references', async () => {
+test('spoken review splits scene and mouth, preserving mandatory frames, refs and attribution', async () => {
   const { localH3VisionBudgetMs }=await import('../src/local-h3-local-vision.ts')
   assert.equal(localH3VisionBudgetMs(1),60_000)
   assert.equal(localH3VisionBudgetMs(9),220_000)
   assert.throws(()=>localH3VisionBudgetMs(10))
-  let checked=0
+  const phases:number[]=[]
   const fetcher:typeof fetch=async (_url,options)=>{
     const body=JSON.parse(String(options?.body))
-    assert.equal(body.messages[1].content.filter((part:{ type:string })=>part.type==='image_url').length,9)
-    checked++
-    return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({
-      findings:[...findings,{ check:'mouth',decision:'match',frames:[69],speaker:'Ana',mouthClaim:{ frame:69,interval:'inside',observation:'expected-speaking' },reason:'Visible.' },
-        { check:'narrative',decision:'match',frames:[22,157],reason:'Visible.' }],
-    }) } }] })
+    const parts=body.messages[1].content
+    const count=parts.filter((part:{ type:string })=>part.type==='image_url').length
+    phases.push(count)
+    if(phases.length===1){
+      assert.equal(count,6)
+      assert.ok(parts.some((p:{ text?:string })=>p.text?.includes('Fotograma real 89')))
+      assert.ok(parts.some((p:{ text?:string })=>p.text?.includes('Prior end')))
+      assert.ok(parts.some((p:{ text?:string })=>p.text?.includes('Future action')))
+      return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:[
+        ...findings,{ check:'narrative',decision:'match',frames:[22,157],reason:'Visible.' },
+      ] }) } }] })
+    }
+    assert.equal(count,5)
+    for(const frame of [48,69,90])assert.ok(parts.some((p:{ text?:string })=>p.text?.includes('Fotograma real '+frame+'; ASR: inside')))
+    assert.ok(!parts.some((p:{ text?:string })=>p.text?.includes('Prior end')||p.text?.includes('Future action')))
+    return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:[
+      { check:'mouth',decision:'match',frames:[69],speaker:'Ana',mouthClaim:{ frame:69,interval:'inside',observation:'expected-speaking' },reason:'Visible.' },
+    ] }) } }] })
   }
   const result=await createH3LocalVisionVerifier({ ...common,fetcher })({ ...input,
-    references:[picture,{ ...picture,label:'Portrait' },{ ...picture,label:'Prior end' }],
+    references:[{ ...picture,label:'group' },{ ...picture,label:'Ana' },{ ...picture,label:'Prior end' }],
     timeline:{ ordinal:2,futureScenes:['Future action.'] },speech:{ speaker:'Ana',startFrame:48,endFrame:91 } },new AbortController().signal)
-  assert.equal(checked,1)
+  assert.deepEqual(phases,[6,5])
   assert.equal(result.status,'consistent-samples')
 })
 
+test('spoken phase failure does not certify and cites exact phase; no cross-phase fabricated frame',async()=>{
+  for(const mode of ['scene-timeout','mouth-timeout','mouth-frame','mouth-unclear'] as const){
+    let calls=0
+    const fetcher:typeof fetch=async()=>{
+      calls++
+      if(mode==='scene-timeout'&&calls===1||mode==='mouth-timeout'&&calls===2)return Response.json({}, { status:503 })
+      if(calls===1)return Response.json({ choices:[{ finish_reason:'stop',message:{ content:exactJson } }] })
+      return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:[
+        { check:'mouth',decision:mode==='mouth-unclear'?'unclear':'match',frames:[mode==='mouth-frame'?22:69],speaker:'Ana',
+          mouthClaim:{ frame:mode==='mouth-frame'?22:69,interval:'inside',observation:'expected-speaking' },reason:'Doubt.' },
+      ] }) } }] })
+    }
+    const result=await createH3LocalVisionVerifier({ ...common,fetcher })({ ...input,
+      references:[{ ...picture,label:'group' },{ ...picture,label:'Ana' }],
+      speech:{ speaker:'Ana',startFrame:48,endFrame:91 } },new AbortController().signal)
+    assert.equal(result.status,'not-certified')
+    assert.ok('reason' in result)
+    assert.match(result.reason??'',mode==='scene-timeout'?/Escena.*HTTP 503/u:mode==='mouth-timeout'?/Boca.*HTTP 503/u:/Boca|mouth/u)
+    assert.equal(calls,mode==='scene-timeout'?1:2)
+  }
+})
 test('network and unfinished responses preserve safe reasons but never certify or leak backend content',async()=>{
   for(const [fetcher,expected] of [
     [async()=>{throw Error('private response path')},/transporte/u],
@@ -157,8 +190,8 @@ test('network and unfinished responses preserve safe reasons but never certify o
     const result=await createH3LocalVisionVerifier({ ...common,fetcher })(input,new AbortController().signal)
     assert.equal(result.status,'not-certified')
     assert.ok('reason' in result)
-    assert.match(result.reason,expected)
-    assert.doesNotMatch(result.reason,/private response path/u)
+    assert.match(result.reason??'',expected)
+    assert.doesNotMatch(result.reason??'',/private response path/u)
   }
 })
 
@@ -177,7 +210,7 @@ test('local timeout produces a count-and-budget diagnostic, while user cancellat
   assert.equal(budget,120_000)
   assert.equal(result.status,'not-certified')
   assert.ok('reason' in result)
-  assert.match(result.reason,/4 imágenes.*120 segundos/u)
+  assert.match(result.reason??'',/4 imágenes.*120 segundos/u)
   const cancelled=new AbortController()
   cancelled.abort()
   await assert.rejects(verify(input,cancelled.signal),{ name:'AbortError' })

@@ -195,7 +195,9 @@ export async function inspectH3CandidateVisual(input: VisualInput, deps: VisualD
     if (!findings) return unavailable('La respuesta visual no incluye evidencia válida de los fotogramas.')
     const status = findings.some(item => item.decision === 'mismatch') ? 'visual-mismatch' as const
       : findings.some(item => item.decision === 'unclear') ? 'not-certified' as const : 'consistent-samples' as const
-    return { ...base, status, frames, findings }
+    return { ...base, status, frames, findings, ...(status==='not-certified'?{
+      reason:findings.filter(f=>f.decision==='unclear').map(f=>(f.check==='mouth'?'Boca':f.check)+': '+f.reason).join('; ').slice(0,500),
+    }:{}) }
   } catch (error) {
     signal.throwIfAborted()
     return unavailable(error instanceof H3LocalVisionFailure ? error.publicReason : 'No se pudo completar la inspección visual local.')
