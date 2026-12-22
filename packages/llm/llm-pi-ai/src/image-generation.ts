@@ -14,7 +14,7 @@ import { hybridName, baseName, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './medi
  */
 
 import { H3_SPEAKER_APPEARANCES, sampleVideo, inspectVideoTracks, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, type NativeVideoAudio } from './video-generation.ts'
-import { advanceStoredEpisode, currentEpisode, readStoredEpisodeStatus, type EpisodeStatus } from './video-episode-ledger.ts'
+import { advanceStoredEpisode, currentEpisode, readStoredEpisodeStatus, singularityShotPlanIssue, type EpisodeStatus } from './video-episode-ledger.ts'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
@@ -1909,7 +1909,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       exec.signal.throwIfAborted()
       const generate = gateway.generateLocalH3.bind(gateway)
       const hybrid = gateway.hybridVideoAvailable?.() === true
-      const videoName = gateway.videoModelProfile?.() === singularityVideoId ? singularityVideoName : hybrid ? hybridName : baseName
+      const singularity = gateway.videoModelProfile?.() === singularityVideoId
+      const videoName = singularity ? singularityVideoName : hybrid ? hybridName : baseName
       const model = videoName + ' + ' + LOCAL_QWEN_IMAGE_MODEL
       const deliver = async (path: string) => {
         exec.signal.throwIfAborted()
@@ -1949,7 +1950,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         const legacyAudio = parseNativeVideoAudio(args.nativeAudio)
         return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, undefined,
           exec.signal, plan => generate(plan, exec.signal), {
-            finish: true, leaseBudgetMs: LOCAL_H3_EPISODE_LEASE_MS, ...(legacyAudio === undefined ? {} : { legacyAudio }),
+            finish: true, leaseBudgetMs: LOCAL_H3_EPISODE_LEASE_MS, singularity, ...(legacyAudio === undefined ? {} : { legacyAudio }),
             ...(args.repairShots === undefined ? {} : { repairShots: args.repairShots }),
           }))
       }
@@ -1993,8 +1994,10 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           ...(Array.isArray(characters) ? { characters } : {}),
           ...(Array.isArray(dialogue) ? { dialogue } : {}),
           ...(nativeAudio === undefined ? {} : { nativeAudio }),
-        }, exec.signal, plan => generate(plan, exec.signal), { finish: true, leaseBudgetMs: LOCAL_H3_EPISODE_LEASE_MS }))
+        }, exec.signal, plan => generate(plan, exec.signal), { finish: true, leaseBudgetMs: LOCAL_H3_EPISODE_LEASE_MS, singularity }))
       }
+      const unsupported = singularity ? singularityShotPlanIssue(durationSeconds, scenes.length) : undefined
+      if (unsupported) throw Error(unsupported)
       const plan = {
         ...localH3Brief(script, scenes, hybrid), durationSeconds, scenes, workspace: cwd,
         ...(Array.isArray(dialogue) ? { dialogue } : {}),

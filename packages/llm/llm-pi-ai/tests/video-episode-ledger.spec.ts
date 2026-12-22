@@ -313,3 +313,39 @@ it('rotates the lease for a 300-second episode, keeps every shot across cancella
     await rm(root, { recursive: true, force: true })
   }
 })
+
+it('rejects 20 Singularity shots for 300s before GPU or persistence, then repairs the same zero-shot episode', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-singularity-repair-'))
+  const shots = (count: number) => Array.from({ length: count }, (_, i) => 'Ana explores view ' + (i + 1))
+  const lines = (count: number, line = 'Ya voy') => Array.from({ length: count }, (_, i) => i === 0 ? line : '')
+  const original = { ...draft, durationSeconds: 300, scenes: shots(20), dialogue: lines(20) }
+  const repairShots = { scenes: shots(50), dialogue: lines(50) }
+  const singularity = true
+  try {
+    await expect(advanceStoredEpisode(root, key, original, stop, fail, { singularity }))
+      .rejects.toThrow(/SINGULARITY_SHOT_LIMIT.*durationSeconds=300.*scenes con 50.*dialogue con 50/)
+    await expect(lstat(join(root, '.artifacts'))).rejects.toMatchObject({ code: 'ENOENT' })
+
+    // Reproduce a legacy reservation made before host rejected the incompatible GPU request.
+    await expect(advanceStoredEpisode(root, key, original, stop, fail)).rejects.toThrow('Unexpected renderer call')
+    await expect(advanceStoredEpisode(root, key, undefined, stop, fail, { singularity }))
+      .rejects.toThrow(/SINGULARITY_SHOT_LIMIT.*repairShots/)
+    await expect(advanceStoredEpisode(root, key, undefined, stop, fail, { repairShots }))
+      .rejects.toThrow(/Conserva el número de tomas/)
+    await expect(advanceStoredEpisode(root, key, undefined, stop, fail, { singularity,
+      repairShots: { ...repairShots, dialogue: lines(50, 'Incorrecto') },
+    })).rejects.toThrow(/diálogo literal/)
+    expect(await readStoredEpisodeStatus(root, key)).toMatchObject({ completed: 0, total: 20 })
+
+    const resumed = await advanceStoredEpisode(root, key, undefined, stop, async (plan) => {
+      expect(plan).toMatchObject({
+        ...repairShots, durationSeconds: 300, nativeAudio,
+        series: { id: key.seriesId, episode: key.episode, cast: draft.cast },
+      })
+      return { completed: 1, total: 50 }
+    }, { singularity, repairShots })
+    expect(resumed).toMatchObject({ ...key, completed: 1, total: 50, durationSeconds: 300 })
+    await expect(advanceStoredEpisode(root, key, undefined, stop, fail, { singularity, repairShots }))
+      .rejects.toThrow(/tomas verificadas/)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
