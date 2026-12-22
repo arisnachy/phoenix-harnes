@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect, it } from 'vitest'
-import { localH3FinishPlan, localH3MotionFlags, produce, shotLengths } from '../src/local-h3-production.js'
+import { localH3ContinuousBed, localH3FinishPlan, localH3MotionFlags, produce, shotLengths } from '../src/local-h3-production.js'
 
 it('keeps a single timeline for shorts and hour-long productions', () => {
   expect(shotLengths(6, 2)).toEqual([3, 3])
@@ -328,4 +328,13 @@ it('balances explicit five-minute plans while preserving the 240-shot limit', ()
   expect(shotLengths(25, 2)).toEqual([15, 10])
   expect(() => shotLengths(300, 61)).toThrow(/toma/)
   expect(() => shotLengths(3600, 241)).toThrow(/toma/)
+})
+
+it('uses one scene bed only for supported ambience and verified dialogue timings', () => {
+  const rain = { language: 'Spanish', voice: 'Male reader', soundscape: 'Gentle rain on the bridge', music: 'N/A' }
+  const speech = { start: 1, end: 3 }
+  expect(localH3ContinuousBed(rain, ['Hola', ''], [speech, undefined])).toBe('rain')
+  expect(localH3ContinuousBed(rain, ['Hola'], [undefined])).toBeUndefined()
+  expect(localH3ContinuousBed({ ...rain, music: 'String quartet' }, ['Hola'], [speech])).toBeUndefined()
+  expect(localH3ContinuousBed({ ...rain, soundscape: 'Rain and a loud door slam' }, ['Hola'], [speech])).toBeUndefined()
 })

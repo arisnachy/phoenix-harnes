@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs'
+import { lstatSync, readFileSync, statSync } from 'node:fs'
 import { open, realpath } from 'node:fs/promises'
 import { dirname, join, relative, win32 } from 'node:path'
 import { resolvePhoenixHome } from './local-model/node-runtime.js'
@@ -6,10 +6,29 @@ import { resolvePhoenixHome } from './local-model/node-runtime.js'
 export const singularityH3Profile = 'singularity-v3-turbofusion8'
 const singularityCheckpoint = 'Minimax-h3_SingularityV3_x_10ErosMaxRaw_ref2va_TurboFusion8s_pruned_int8_convrot.safetensors'
 
+type Ref2vaProfile = { id: string }
+
+/** The owner's local preference persists independently from the launcher process. */
+export function configuredRef2vaProfile(): Ref2vaProfile {
+  const marker = join(resolvePhoenixHome(), 'video-ref2va-profile.json')
+  try {
+    const file = lstatSync(marker)
+    if (!file.isFile() || file.isSymbolicLink() || file.size > 4096) throw Error('Preferencia Ref2VA local inválida.')
+    const data = JSON.parse(readFileSync(marker, 'utf8').replace(/^\uFEFF/u, '')) as Record<string, unknown>
+    if (data?.version !== 1 || (data.id !== 'hybrid-anyflow4' && data.id !== singularityH3Profile)) {
+      throw Error('Perfil Ref2VA local inválido.')
+    }
+    return { id: data.id }
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
+    return { id: process.env.PHOENIX_H3_PROFILE || 'hybrid-anyflow4' }
+  }
+}
+
 type Ref2vaMedia = { root: string; runtime: string; python: string; profile?: string }
 interface Ref2vaWorker {
   prepareRef2vaWav(input: Buffer, seconds: number): Buffer
-  verifyRef2va(root: string, signal: AbortSignal): Promise<Ref2vaMedia>
+  verifyRef2va(root: string, signal: AbortSignal, preference?: Ref2vaProfile): Promise<Ref2vaMedia>
   renderRef2va(media: Ref2vaMedia, reference: Buffer, prompt: string, signal: AbortSignal,
     seconds?: number, previous?: Buffer, guide?: Buffer, namedRefs?: readonly Buffer[], seed?: number,
     previousTail?: Buffer): Promise<Buffer>
@@ -29,7 +48,8 @@ export function configuredRef2vaRoot(): string | undefined {
     const root = readFileSync(marker, 'utf8').replace(/^\uFEFF/u, '').trim()
     if (!win32.isAbsolute(root) || !/^[a-z]:[\\/]/iu.test(root)) return undefined
     const runtime = join(root, 'runtime', 'ComfyUI_windows_portable')
-    const checkpoint = join(root, 'models', 'diffusion_models', process.env.PHOENIX_H3_PROFILE === singularityH3Profile
+    const preference = configuredRef2vaProfile()
+    const checkpoint = join(root, 'models', 'diffusion_models', preference.id === singularityH3Profile
       ? singularityCheckpoint : 'minimax_h3_hybrid_fl2va_ref2va_b30-49-int8.safetensors')
     return statSync(join(runtime, 'python_embeded', 'python.exe')).isFile()
       && statSync(join(runtime, 'ComfyUI', 'main.py')).isFile()

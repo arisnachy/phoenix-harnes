@@ -1711,6 +1711,9 @@ export function installCodexAvatarTransform(ctx: Context): void {
  * @param ctx - Context whose image-related services were already injected.
  */
 
+const singularityVideoId = 'singularity-v3-turbofusion8'
+const singularityVideoName = 'MiniMax H3 SingularityV3 TurboFusion 8'
+
 function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): void {
   services.tools.register({
     name: 'local_video_status',
@@ -1725,7 +1728,8 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
         type: 'object',
         required: ['model', 'availability', 'generationVerified'],
         properties: {
-          model: { type: 'string', enum: ['MiniMax H3', hybridName, baseName] },
+          model: { type: 'string', enum: ['MiniMax H3', hybridName, baseName, singularityVideoName] },
+          modelId: { type: 'string' },
           availability: { type: 'string', enum: ['host_unavailable', 'no_listo', 'archivos_presentes'] },
           generationVerified: { type: 'boolean' },
           lastVerifiedAt: { type: 'string', description: 'Última salida comprobada en este proyecto. No garantiza disponibilidad actual.' },
@@ -1744,9 +1748,16 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
     async execute(raw, exec) {
       exec.signal.throwIfAborted()
       const inventory = typeof ctx.get === 'function'
-        ? (ctx.get as (name: string) => unknown)('pluginInventory') as { localH3Configured?: () => boolean; hybridVideoAvailable?: () => boolean } | undefined
+        ? (ctx.get as (name: string) => unknown)('pluginInventory') as {
+          localH3Configured?: () => boolean
+          hybridVideoAvailable?: () => boolean
+          videoModelProfile?: () => string | undefined
+        } | undefined
         : undefined
       const configured = inventory?.localH3Configured?.()
+      const modelId = inventory?.videoModelProfile?.()
+      const hybrid = inventory?.hybridVideoAvailable?.() === true
+      const proofModel = modelId === singularityVideoId ? singularityVideoName : hybrid ? hybridName : baseName
       const { seriesId, episode } = (raw ?? {}) as { seriesId?: string; episode?: number }
       let episodeStatus: EpisodeStatus | { state: 'not_found'; seriesId: string; episode: number } | undefined
       if (seriesId !== undefined || episode !== undefined) {
@@ -1759,11 +1770,12 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
           : await readStoredEpisodeStatus(cwd, { seriesId, episode }) ?? { state: 'not_found', seriesId, episode }
       }
       return {
-        model: inventory?.hybridVideoAvailable?.() ? hybridName : 'MiniMax H3',
+        model: hybrid || modelId === singularityVideoId ? proofModel : 'MiniMax H3',
+        ...(modelId ? { modelId } : {}),
         availability: configured === undefined ? 'host_unavailable' : configured ? 'archivos_presentes' : 'no_listo',
         ...(!configured || (episodeStatus !== undefined && !('path' in episodeStatus && episodeStatus.path))
           ? { generationVerified: false }
-          : await mediaProof(exec.agent?.session?.header.cwd, inventory?.hybridVideoAvailable?.() ? hybridName : baseName,
+          : await mediaProof(exec.agent?.session?.header.cwd, proofModel,
             episodeStatus && 'path' in episodeStatus ? episodeStatus.path : undefined)),
         ...(episodeStatus === undefined ? {} : { episodeStatus }),
       }
@@ -1779,6 +1791,7 @@ const LOCAL_H3_EPISODE_LEASE_MS = 12 * 60_000
 function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeContext): void {
   const host = (): {
     hybridVideoAvailable?(): boolean
+    videoModelProfile?(): string | undefined
     generateLocalH3?(brief: ReturnType<typeof parseVideoBrief> & { scenes?: string[]
       dialogue?: string[]
       guideWav?: string
@@ -1875,12 +1888,13 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       exec.signal.throwIfAborted()
       const generate = gateway.generateLocalH3.bind(gateway)
       const hybrid = gateway.hybridVideoAvailable?.() === true
-      const model = (hybrid ? hybridName : baseName) + ' + ' + LOCAL_QWEN_IMAGE_MODEL
+      const videoName = gateway.videoModelProfile?.() === singularityVideoId ? singularityVideoName : hybrid ? hybridName : baseName
+      const model = videoName + ' + ' + LOCAL_QWEN_IMAGE_MODEL
       const deliver = async (path: string) => {
         exec.signal.throwIfAborted()
         const tracks = await inspectVideoTracks(path)
         const sample = await sampleVideo(path, tracks.audio, exec.signal)
-        if (sample.startsWith('Inicio decodificado')) await recordMediaProof(cwd, hybrid ? hybridName : baseName, path)
+        if (sample.startsWith('Inicio decodificado')) await recordMediaProof(cwd, videoName, path)
         const receipt = 'MP4 de ' + tracks.bytes + ' bytes. Pista de video presente. '
           + (tracks.audio ? 'Pista de audio presente.' : 'Sin pista de audio.')
           + ' ' + sample

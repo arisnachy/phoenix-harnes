@@ -18,8 +18,8 @@ const assets = [
  ['vae','minimax_h3_sol_vae_int8_convrot.safetensors',1988306504,'a742069ba173bc3aba64cf8d8289d073e0818f2753f2fc2768f0342645089682'],
  ['loras','AnyFlow2-H3-Ref2VA-33B-4step.pt',2781319449,'e5ece99e7dfafa23cffa0cb87f5361f60b48ba6cde1504331901546d08f22e09'],
 ];
-export async function verifyRef2va(root, signal) {
- const profile = process.env.PHOENIX_H3_PROFILE || 'hybrid-anyflow4';
+export async function verifyRef2va(root, signal, preference) {
+ const profile = preference?.id || process.env.PHOENIX_H3_PROFILE || 'hybrid-anyflow4';
  if (profile !== 'hybrid-anyflow4' && profile !== H3_SINGULARITY_PROFILE) throw Error('Perfil Ref2VA desconocido.');
  const singularity = profile === H3_SINGULARITY_PROFILE;
  const selected = singularity ? [
@@ -79,8 +79,10 @@ export async function* renderRef2vaTakes(media, reference, prompt, signal, secon
  }
  await writeFile(join(work,'input','reference.png'),singularity && previous ? previous : reference,{signal,flag:'wx'});
  if (wav !== undefined) await writeFile(join(work, 'input', 'guide.wav'), wav, { signal, flag: 'wx' });
- const modelPaths={ref2va:{base_path:join(media.root,'models'),diffusion_models:'diffusion_models',
-  text_encoders:'text_encoders',vae:'vae',loras:'loras'}};
+ const modelPaths={ref2va:{base_path:join(media.root,'models'),
+  ...(media.checkpoint ? {} : {diffusion_models:'diffusion_models'}),
+  text_encoders:'text_encoders',vae:'vae',loras:'loras'},
+  ...(media.checkpoint ? {verifiedCheckpoint:{base_path:dirname(media.checkpoint),diffusion_models:'.'}} : {})};
  await writeFile(join(work,'models.yaml'),JSON.stringify(modelPaths),{flag:'wx',signal});
  const port=await freePort();
  const url='http://127.0.0.1:'+port;

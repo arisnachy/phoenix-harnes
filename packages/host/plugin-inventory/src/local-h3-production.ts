@@ -49,6 +49,24 @@ export type Plan = {
 }
 const speakerLabels = { 'adult-woman': 'an adult woman', 'adult-man': 'an adult man', girl: 'a girl', boy: 'a boy' } as const
 
+/** A single procedural bed is safe only for known ambiance and bounded, verified speech. */
+export function localH3ContinuousBed(nativeAudio: Plan['nativeAudio'], dialogue: readonly string[] | undefined,
+  bounds: readonly (NativeH3SpeechBounds | undefined)[]): 'rain' | 'wind' | undefined {
+  if (!nativeAudio || !dialogue || dialogue.length !== bounds.length
+      || !/^(?:n\/?a|none|no music|sin m[uú]sica)\.?$/iu.test(nativeAudio.music.trim())) return undefined
+  if (dialogue.some((line, i) => {
+    const bound = bounds[i]
+    return line.trim() && (!bound || !Number.isFinite(bound.start) || !Number.isFinite(bound.end)
+      || bound.start < 0 || bound.end <= bound.start || bound.end > 6.6)
+  })) return undefined
+  const sound = nativeAudio.soundscape.trim()
+  if (/^(?:(?:gentle|quiet|soft|light|steady) )?rain(?: (?:on|over) (?:the )?[a-z -]+)?\.?$/iu.test(sound)
+      && !/\b(?:and|with|then)\b/iu.test(sound)) return 'rain'
+  if (/^(?:(?:gentle|quiet|soft|light|steady|rooftop) )?(?:wind|breeze)(?: (?:on|over) (?:the )?[a-z -]+)?\.?$/iu.test(sound)
+      && !/\b(?:and|with|then)\b/iu.test(sound)) return 'wind'
+  return undefined
+}
+
 /** Build the visual cast direction from the explicit, shared speaking role. */
 export function h3SpeakerVisualDirection(role: keyof typeof speakerLabels | undefined): string {
   return role ? 'The speaking character is ' + speakerLabels[role] + '. Preserve this character across shots.' : ''
@@ -309,8 +327,12 @@ export async function produce(media: { root: string; python: string; profile?: s
       const verify = async (take: Buffer) => {
         signal.throwIfAborted()
         speechBounds = undefined
-        return !verifyDialogue || !language ? true
-          : await verifyDialogue(take, line ?? '', language, signal, speakers[i], (bounds) => { speechBounds = bounds })
+        if (!verifyDialogue || !language) return true
+        const decision = await verifyDialogue(take, line ?? '', language, signal, speakers[i], (bounds) => { speechBounds = bounds })
+        // Verify the retained shot, not dialogue the encoder would later trim.
+        const bound = speechBounds as NativeH3SpeechBounds | undefined
+        if (temporal && line && decision === true && bound && bound.end > keptSeconds - .08) return false
+        return decision
       }
       let output: Buffer | undefined
       let fallback: Buffer | undefined
@@ -380,7 +402,6 @@ export async function produce(media: { root: string; python: string; profile?: s
         edit.push({ ...clip, path: await exists(cleaned) ? cleaned : clip.path,
           ...(finish[i]?.matchPrevious && finish[i]?.ambientOnly ? { autoMatch: true as const } : {}) })
       }
-      await commit(list, JSON.stringify(edit))
       const temp = join(dir, randomUUID() + '.mp4')
       const flags = finish.map(shot => Number(shot.matchPrevious) + 2 * Number(shot.ambientOnly)).join('')
       const bounds = await Promise.all(clips.map(async (_clip, i) => {
@@ -394,6 +415,9 @@ export async function produce(media: { root: string; python: string; profile?: s
             ? { start, end } : undefined
         } catch { return undefined }
       }))
+      const bed = temporal && clips.length > 1 ? localH3ContinuousBed(plan.nativeAudio, lines, bounds) : undefined
+      const assembly = !bed ? edit : edit.map((clip, i) => ({ ...clip, bed, speech: bounds[i] ?? null }))
+      await commit(list, JSON.stringify(assembly))
       const motion = localH3MotionFlags(finish, lengths, bounds)
       const assembled = await run(assembleLocalH3Scenes, list, temp, join(dir, 'cast.png'), flags)
         .finally(() => unlink(list).catch(() => {}))

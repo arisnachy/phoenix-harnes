@@ -14,6 +14,20 @@ with av.open(clips[0]["path"]) as first:
     WIDTH, HEIGHT = stream.width, stream.height
     assert (WIDTH, HEIGHT) in ((864, 480), (1344, 768))
 wanted = sum(x["keepFrames"] for x in clips)
+bed = clips[0].get("bed")
+if bed not in (None, "rain", "wind") or any(clip.get("bed") != bed for clip in clips):
+    raise ValueError("Invalid continuous sound bed")
+bed_rng = np.random.default_rng(24103)
+kernel = np.hanning(35 if bed == "wind" else 11).astype(np.float32)
+kernel /= np.linalg.norm(kernel)
+bed_history = np.zeros(len(kernel)-1, dtype=np.float32)
+
+def room_bed(count):
+    global bed_history
+    raw = bed_rng.standard_normal(count, dtype=np.float32)
+    stitched = np.concatenate((bed_history, raw))
+    bed_history = stitched[-(len(kernel)-1):]
+    return np.convolve(stitched, kernel, mode="valid") * .008
 anchor = None
 if len(sys.argv) >= 4:
     with Image.open(sys.argv[3]) as im:
@@ -304,7 +318,7 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
                         break
                 tables, transient = opening_grade(previous_surface, opening, initial_colors[1] == 1, previous_edge)
         # The visual gate also protects deliberate cuts from level matching.
-        if tables is not None and flags[i] & 2 and previous_audio is not None:
+        if bed is None and tables is not None and flags[i] & 2 and previous_audio is not None:
             path, end, previous_flags, previous_gain = previous_audio
             tail = read_handle(path, end - SR, SR) * previous_gain
             head = read_handle(clip["path"], skip * SR // FPS, SR)
@@ -341,6 +355,16 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
                         pts = np.arange(audio_pts, audio_pts + count)
                         ramp = np.minimum(1., np.minimum((pts - audio_start) / 240, (audio_end - 1 - pts) / 240))
                         values *= ramp
+                    if bed is not None:
+                        voice = clip.get("speech")
+                        if voice is None:
+                            values.fill(0)
+                        else:
+                            relative = (audio_pts - audio_start + np.arange(count)) / SR + video_skip / FPS
+                            rise = np.clip((relative - (float(voice["start"]) - .18)) / .10, 0, 1)
+                            fall = np.clip(((float(voice["end"]) + .22) - relative) / .12, 0, 1)
+                            values *= (rise * fall).astype(np.float32)
+                        values += room_bed(count)
                     write_audio(np.ascontiguousarray(values))
         with av.open(clip["path"]) as source:
             if not source.streams.audio:
@@ -381,7 +405,10 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
         if audio_pts == audio_end - keep * SR // FPS:
             raise ValueError("Empty native MiniMax audio: " + clip["path"])
         while audio_pts < audio_end:
-            write_audio(np.zeros((2, min(1024, audio_end - audio_pts)), dtype=np.float32))
+            padding = np.zeros((2, min(1024, audio_end - audio_pts)), dtype=np.float32)
+            if bed is not None:
+                padding += room_bed(padding.shape[1])
+            write_audio(padding)
         previous_audio = (clip["path"], (skip + keep) * SR // FPS, flags[i], gain)
     for stream in (video, audio):
         for packet in stream.encode():
