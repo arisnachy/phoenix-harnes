@@ -15,7 +15,7 @@ export interface VisualInput {
   readonly speech?: { readonly speaker: string; readonly startFrame: number; readonly endFrame: number }
 }
 export interface VisualFrame { readonly frame: number; readonly png: Buffer }
-interface Evidence {
+export interface Evidence {
   readonly check: 'cast' | 'props' | 'style' | 'continuity' | 'mouth'
   readonly decision: 'match' | 'mismatch' | 'unclear'
   readonly frames: readonly number[]

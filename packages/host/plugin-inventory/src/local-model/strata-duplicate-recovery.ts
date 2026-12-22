@@ -10,6 +10,8 @@ const maxArchivedReceipts = 128
 const maxOwnerProcesses = maxArchivedReceipts + 1
 const isPort = (port: unknown): port is number => typeof port === 'number' && Number.isInteger(port) && port > 0 && port <= 65535
 const isPid = (pid: unknown): pid is number => typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0
+const record = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** Read only the exact identity format written by Phoenix after a successful Strata claim. */
 export function parseStrataOwnerReceipt(value: unknown): Receipt | undefined {
