@@ -1,3 +1,4 @@
+import { generateLocalNiko, localNikoDirectorEnabled } from './local-h3-niko-host.js'
 import { h3SpeakerVisualDirection, produce, type Plan } from './local-h3-production.js'
 import { resolveLocalH3FinishProfile, provisionLocalH3FinishProfile } from './local-h3-finish-runtime.js'
 import { verifyLocalH3Dialogue } from './local-h3-dialogue.js'
@@ -1328,6 +1329,10 @@ export class PluginInventoryGateway extends TypertRemoteService {
     }
     const ref = await loadRef2vaWorker()
     const media = await ref.verifyRef2va(ref2vaRoot, signal, profile)
+    if ('scenes' in brief && await localNikoDirectorEnabled()) {
+      if (profile.id !== singularityH3Profile) throw Error('El director activo requiere Singularity validado.')
+      return await generateLocalNiko(media, brief, local, signal, draw)
+    }
     if ('scenes' in brief && brief.guideWav !== undefined) {
       const input = await readRef2vaGuide(brief.workspace, brief.guideWav, signal)
       const wav = ref.prepareRef2vaWav(input, brief.durationSeconds)

@@ -1,0 +1,190 @@
+import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { lstat, realpath } from 'node:fs/promises'
+import { isAbsolute, join, relative, sep } from 'node:path'
+import { promisify } from 'node:util'
+
+interface VisualReference { readonly label: string; readonly png: Buffer; readonly sha: string }
+export interface VisualInput {
+  readonly candidateSha: string
+  readonly storyBoard: string
+  readonly references: readonly VisualReference[]
+  readonly rawFrames: number
+  readonly trimHead: number
+  readonly trimTail: number
+  readonly speech?: { readonly speaker: string; readonly startFrame: number; readonly endFrame: number }
+}
+export interface VisualFrame { readonly frame: number; readonly png: Buffer }
+interface Evidence {
+  readonly check: 'cast' | 'props' | 'style' | 'continuity' | 'mouth'
+  readonly decision: 'match' | 'mismatch' | 'unclear'
+  readonly frames: readonly number[]
+  readonly reason: string
+  readonly speaker?: string
+}
+const instructions = 'Compara las referencias aprobadas y el storyboard con los fotogramas numerados del candidato. '
+  + 'Devuelve solo JSON {findings:[{check,decision,frames,reason}]}; check: cast, props, style, continuity, y mouth solo si habla. '
+  + 'decision: match, mismatch o unclear. Cita números de fotograma reales. Para props y continuidad compara inicio y final: '
+  + 'geometría, orientación, posición, estado, colores e iluminación. Si algo no se distingue, usa unclear. '
+  + 'En mouth añade speaker: nombre de la persona que ves hablando en los fotogramas dentro del intervalo. '
+  + 'Si no se distingue, responde unclear. No verifiques sincronización ni palabras. Nunca apruebes la toma.'
+
+interface VisualDeps {
+  readonly waitForMediaRestore: (signal: AbortSignal) => Promise<boolean>
+  readonly localVisionAvailable: () => Promise<boolean>
+  readonly extract: (frames: readonly number[], signal: AbortSignal) => Promise<readonly VisualFrame[]>
+  // The Host must bind the current local-only vision route, not a provider chooser.
+  readonly reviewLocal: (request: {
+    readonly instructions: string
+    readonly storyBoard: string
+    readonly references: readonly VisualReference[]
+    readonly frames: readonly VisualFrame[]
+    readonly speech?: VisualInput['speech']
+  }, signal: AbortSignal) => Promise<unknown>
+}
+
+const sha = /^[a-f0-9]{64}$/u
+const pngSignature = '89504e470d0a1a0a'
+function png(data: Buffer, limit: number) {
+  return Buffer.isBuffer(data) && data.length >= 24 && data.length <= limit && data.toString('hex', 0, 8) === pngSignature
+}
+const wantedChecks = ['cast', 'props', 'style', 'continuity', 'mouth'] as const
+function framePlan(input: VisualInput) {
+  const { rawFrames, trimHead, trimTail, speech } = input
+  const end = rawFrames - trimTail - 1
+  if (![rawFrames, trimHead, trimTail].every(Number.isSafeInteger) || rawFrames > 362 || trimHead < 0 || trimTail < 0
+    || end <= trimHead + 2 || (speech && (!speech.speaker.trim() || speech.speaker.length > 80
+      || ![speech.startFrame, speech.endFrame].every(Number.isSafeInteger)
+      || speech.startFrame < trimHead || speech.startFrame + 1 >= speech.endFrame || speech.endFrame > end + 1))) {
+    return undefined
+  }
+  return [...new Set([trimHead, trimHead + 2, end, ...(speech
+    ? [speech.startFrame, Math.floor((speech.startFrame + speech.endFrame - 1) / 2), speech.endFrame - 1] : [])])].sort((a, b) => a - b)
+}
+function asFindings(raw: unknown, frames: readonly number[], speech: VisualInput['speech']): Evidence[] | undefined {
+  if (!raw || typeof raw !== 'object' || Object.keys(raw).length !== 1 || !('findings' in raw)
+    || !Array.isArray(raw.findings) || raw.findings.length !== (speech ? 5 : 4)) return undefined
+  const seen = new Set<string>()
+  const findings: Evidence[] = []
+  for (const item of raw.findings) {
+    if (!item || typeof item !== 'object'
+      || Object.keys(item).some(k => !['check', 'decision', 'frames', 'reason', 'speaker'].includes(k))
+      || ('speaker' in item && (item.check !== 'mouth' || typeof item.speaker !== 'string' || item.speaker.length > 80))
+      || !wantedChecks.includes(item.check) || (item.check === 'mouth' && !speech) || seen.has(item.check)
+      || (item.decision !== 'match' && item.decision !== 'mismatch' && item.decision !== 'unclear')
+      || typeof item.reason !== 'string' || !item.reason.trim() || item.reason.length > 320
+      || !Array.isArray(item.frames) || item.frames.length < 1 || item.frames.length > frames.length
+      || item.frames.some((frame: unknown) => typeof frame !== 'number' || !frames.includes(frame))) return undefined
+    if ((item.check === 'continuity' || item.check === 'props' || item.check === 'style') && item.decision === 'match'
+      && (!item.frames.includes(frames[0]) || !item.frames.includes(frames[frames.length - 1]))) return undefined
+    if (item.check === 'mouth' && speech
+      && !item.frames.some((frame: number) => frame >= speech.startFrame && frame < speech.endFrame)) return undefined
+    if (item.check === 'mouth' && speech && item.decision === 'match' && item.speaker !== speech.speaker) return undefined
+    seen.add(item.check)
+    findings.push({
+      check: item.check, decision: item.decision, frames: [...item.frames], reason: item.reason,
+      ...(typeof item.speaker === 'string' ? { speaker: item.speaker } : {}),
+    })
+  }
+  return findings
+}
+
+/**
+ * Compare bounded samples after restoring the local vision model. Still
+ * frames can assess mouth visibility, not synchronization or an approval.
+ * @param input - Trusted accepted-plan state and exact candidate/reference hashes.
+ * @param deps - Host-bound local extractor and exact local-only visual model.
+ * @param signal - Cancellation for the review.
+ * @returns Sample evidence; no result certifies lipsync or authorizes acceptance.
+ */
+export async function inspectH3CandidateVisual(input: VisualInput, deps: VisualDeps, signal: AbortSignal) {
+  const base = { candidateSha: input.candidateSha, lipSyncVerified: false as const }
+  const unavailable = (reason: string) => ({ ...base, status: 'not-certified' as const, reason })
+  signal.throwIfAborted()
+  const frames = framePlan(input)
+  if (!sha.test(input.candidateSha) || !frames || !input.storyBoard.trim() || input.storyBoard.length > 1600
+    || input.references.length < 1 || input.references.length > 2 || input.references.some(ref =>
+    !ref.label.trim() || ref.label.length > 80 || !png(ref.png, 4 * 1024 * 1024)
+      || createHash('sha256').update(ref.png).digest('hex') !== ref.sha)) return unavailable('Plan o referencia incompleta.')
+  try {
+    if (!await deps.waitForMediaRestore(signal)) return unavailable('MiniMax aún no ha liberado la cesión de GPU.')
+    signal.throwIfAborted()
+    if (!await deps.localVisionAvailable()) return unavailable('No hay visión local confirmada en el modelo activo.')
+    const sampled = await deps.extract(frames, signal)
+    if (sampled.length !== frames.length || sampled.some((frame, i) => frame.frame !== frames[i] || !png(frame.png, 300_000))) {
+      return unavailable('Faltan fotogramas reales en la ventana retenida.')
+    }
+    signal.throwIfAborted()
+    const findings = asFindings(await deps.reviewLocal({
+      instructions, storyBoard: input.storyBoard, references: input.references, frames: sampled,
+      ...(input.speech ? { speech: input.speech } : {}),
+    }, signal), frames, input.speech)
+    signal.throwIfAborted()
+    if (!findings) return unavailable('La respuesta visual no incluye evidencia válida de los fotogramas.')
+    const status = findings.some(item => item.decision === 'mismatch') ? 'visual-mismatch' as const
+      : findings.some(item => item.decision === 'unclear') ? 'not-certified' as const : 'consistent-samples' as const
+    return { ...base, status, frames, findings }
+  } catch {
+    signal.throwIfAborted()
+    return unavailable('No se pudo completar la inspección visual local.')
+  }
+}
+
+const extractScript = String.raw`import av,base64,io,json,sys
+path,requested,raw_frames=sys.argv[1:]
+wanted=set(json.loads(requested))
+limit=int(raw_frames)
+out=[]
+with av.open(path) as src:
+    video=src.streams.video[0]
+    video.thread_count=1
+    i=-1
+    for i,f in enumerate(src.decode(video=0)):
+        if i>=limit: raise ValueError('unexpected raw frame count')
+        if i in wanted:
+            im=f.to_image()
+            im.thumbnail((432,288))
+            memory=io.BytesIO()
+            im.save(memory,format='PNG')
+            out.append({'frame':i,'png':base64.b64encode(memory.getvalue()).decode('ascii')})
+    if len(out)!=len(wanted) or i!=limit-1: raise ValueError('missing frames')
+print(json.dumps(out))
+`
+
+/**
+ * CPU-only PyAV adapter. Worker output is addressed under a private Host root.
+ * @param python - Absolute path to the already configured media interpreter.
+ * @param workspace - Canonical, private workspace authorized by the Host.
+ * @param path - Exact candidate video path obtained from the receipt, not from Qwen.
+ * @param rawFrames - Verified decoded frame count for this candidate.
+ * @param frames - Bounded sorted frame ordinals.
+ * @param signal - Cancellation.
+ * @returns PNG samples without changing the candidate or the GPU lease.
+ */
+export async function extractH3VisualFrames(python: string, workspace: string, path: string,
+  rawFrames: number, frames: readonly number[], signal: AbortSignal): Promise<VisualFrame[]> {
+  signal.throwIfAborted()
+  if (!isAbsolute(python) || !isAbsolute(path) || !Number.isSafeInteger(rawFrames) || rawFrames < 1 || rawFrames > 362
+    || frames.length < 1 || frames.length > 6 || new Set(frames).size !== frames.length
+    || frames.some(frame => !Number.isSafeInteger(frame) || frame < 0 || frame >= rawFrames)) throw Error('Ventana de inspección inválida.')
+  const root = await realpath(workspace)
+  const subpath = relative(root, path)
+  if (!subpath || subpath === '..' || subpath.startsWith('..' + sep) || isAbsolute(subpath) || !/\.mp4$/iu.test(path)) {
+    throw Error('Ruta de candidato fuera del espacio autorizado.')
+  }
+  let cursor = root
+  const parts = subpath.split(sep)
+  for (const [index, part] of parts.entries()) {
+    cursor = join(cursor, part)
+    const info = await lstat(cursor)
+    const actual = await realpath(cursor)
+    const same = process.platform === 'win32' ? actual.toLowerCase() === cursor.toLowerCase() : actual === cursor
+    if (!same || info.isSymbolicLink() || (index < parts.length - 1 ? !info.isDirectory() : !info.isFile() || info.nlink !== 1)) {
+      throw Error('Candidato local con ruta insegura.')
+    }
+  }
+  const result = await promisify(execFile)(python, ['-I', '-c', extractScript, cursor, JSON.stringify(frames), String(rawFrames)],
+    { signal, windowsHide: true, timeout: 20_000, maxBuffer: 2_500_000, encoding: 'utf8' })
+  const decoded = JSON.parse(result.stdout) as { frame: number; png: string }[]
+  return decoded.map(sample => ({ frame: sample.frame, png: Buffer.from(sample.png, 'base64') }))
+}

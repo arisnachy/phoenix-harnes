@@ -1,0 +1,162 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import type { Plan } from './local-h3-production.js'
+import { produceNikoDirector, type NikoProductionDeps } from './local-h3-niko-production.js'
+import { verifyLocalH3Dialogue, type NativeH3SpeechBounds } from './local-h3-dialogue.js'
+import { createH3LocalVisionVerifier, findH3SpeakerCrop } from './local-h3-local-vision.js'
+import { extractH3VisualFrames } from './local-h3-visual-review.js'
+import type { LocalModelRuntimeManager } from './local-model/manager.js'
+import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
+import { resolvePhoenixHome } from './local-model/node-runtime.js'
+
+const pin = {
+  gpu: 'RTX 3060 12GB', core: '0.47.0',
+  checkpointSha: '2299f7312f8e639581881c02a4579d3a1270f1540dacb264a4a39dd2e33f7d0e',
+  graphSha: 'e4083a5d70be89750f5be0e28b307b0a3a368be7c0c847dabc8b30b7184d4ee4',
+  workerSha: 'dcccb85759039e42f0778846665740feb1dadf18a9f640e17b9481db146a991a',
+}
+const runtime = {
+  approved: true, mode: 'pinned22', nikoCommit: 'a3dcceab0329ca7afcd6d2eb9ea3dcfeeeea3d76',
+  modelSha: pin.checkpointSha, graphPolicySha: pin.graphSha, runtimeSha: pin.workerSha,
+}
+const hash = (v: Buffer) => createHash('sha256').update(v).digest('hex')
+const run = promisify(execFile)
+
+/** Absent marker means legacy untouched; present invalid marker fails closed. */
+export async function localNikoDirectorEnabled(): Promise<boolean> {
+  const marker = join(resolvePhoenixHome(), 'video-niko-director-local.json')
+  const file = await lstat(marker).catch((e: NodeJS.ErrnoException) => {if(e.code==='ENOENT') return undefined; throw e})
+  if (!file) return false
+  if (!file.isFile() || file.isSymbolicLink() || file.size > 4096) throw Error('Perfil local de dirección inválido.')
+  const record = JSON.parse((await readFile(marker,'utf8')).replace(/^\uFEFF/u,'')) as {
+    version?: number
+    mode?: string
+    runtimeSha?: string }
+  if (record.version !== 1 || record.mode !== 'pinned22' || record.runtimeSha !== pin.workerSha)
+    throw Error('Perfil local de dirección no validado.')
+  return true
+}
+
+type Worker = { renderNikoPinned22Candidate(input: Parameters<NikoProductionDeps['render']>[0] & {
+  mediaRoot: string
+  comfyDir: string
+  runtime: typeof runtime
+  signal: AbortSignal
+}): ReturnType<NikoProductionDeps['render']>
+fingerprintNikoRuntime(path: string, signal: AbortSignal): Promise<string> }
+
+const cropScript = `import sys
+from PIL import Image
+x,y,w,h=map(int,sys.argv[3:])
+with Image.open(sys.argv[1]) as im:
+ im.crop((x,y,x+w,y+h)).save(sys.argv[2],format='PNG')
+`
+// Keep all interior clocks; the final shot can be cropped only within the already verified speech-free tail.
+const assembleScript = `import av,sys
+from fractions import Fraction
+out,target,*files=sys.argv[1:]
+target=int(target); fps=24; sr=48000
+pos=ap=0
+with av.open(files[0]) as first,av.open(out,'w') as dst:
+ ref=first.streams.video[0]
+ v=dst.add_stream('libx264',rate=fps)
+ v.width=ref.width;v.height=ref.height;v.pix_fmt='yuv420p';v.options={'crf':'12','preset':'veryfast','threads':'2'}
+ a=dst.add_stream('aac',rate=sr);a.layout='stereo';a.bit_rate=192000
+ for i,file in enumerate(files):
+  n=158 if i==0 else 136
+  keep=min(n,target-pos)
+  with av.open(file) as src:
+   sv=src.streams.video[0]
+   if sv.average_rate!=fps or (sv.width,sv.height)!=(ref.width,ref.height):raise RuntimeError('Video clocks differ')
+   read=0
+   for frame in src.decode(video=0):
+    if read<keep:
+     frame=frame.reformat(format='yuv420p');frame.pts=pos+read;frame.time_base=Fraction(1,fps)
+     for p in v.encode(frame):dst.mux(p)
+    read+=1
+   if read!=n:raise RuntimeError('Unexpected source frame count')
+  desired=keep*sr//fps;count=0
+  r=av.AudioResampler(format='fltp',layout='stereo',rate=sr)
+  with av.open(file) as src:
+   for af in [*src.decode(audio=0),None]:
+    for f0 in r.resample(af):
+     data=f0.to_ndarray()[:,:max(0,desired-count)]
+     if data.shape[1]:
+      f=av.AudioFrame.from_ndarray(data,format='fltp',layout='stereo')
+      f.sample_rate=sr;f.time_base=Fraction(1,sr);f.pts=ap+count
+      for p in a.encode(f):dst.mux(p)
+      count+=f.samples
+   if count!=desired:raise RuntimeError('Unexpected source sample count')
+  pos+=keep;ap+=count
+ for p in v.encode(None):dst.mux(p)
+ for p in a.encode(None):dst.mux(p)
+with av.open(out) as q:
+ audio=q.streams.audio[0]; video=q.streams.video[0]
+ if audio.rate!=sr or abs(float(audio.duration*audio.time_base)-target/fps)>.025:raise RuntimeError('Master audio clock')
+ if video.average_rate!=fps or sum(1 for _ in q.decode(video=0))!=target:raise RuntimeError('Master video clock')
+`
+
+/** Host-only experiment with the approved external runtime; no auto-install or cloud fallback. */
+export async function generateLocalNiko(media: { root: string;python: string }, plan: Plan, local: LocalModelRuntimeManager,
+  signal: AbortSignal, draw: () => Promise<Buffer>) {
+  const comfyDir = 'E:\\PHOENIX-VideoLab\\motion-context-comparison\\comfy'
+  const url = new URL('../../../../scripts/phoenix-niko-av-worker.mjs', import.meta.url)
+  const worker = await import(url.href) as Worker
+  if (await worker.fingerprintNikoRuntime(comfyDir,signal) !== pin.workerSha) throw Error('Cambió el runtime aprobado de dirección.')
+  const root=join(media.root,'phoenix-niko-production-v1')
+  await mkdir(root,{ recursive:true })
+  let released=true
+  const options = { baseURL:PHOENIX_LOCAL_PROXY_BASE_URL,manager:local,mediaLeaseReleased:()=>released }
+  const deps:NikoProductionDeps = {
+    pin,drawGroup:draw,
+    lease:async<T>(fn:()=>Promise<T>)=>{
+      if(!local.withImageGpuTurn)throw Error('No hay relevo seguro de GPU.')
+      released=false
+      try{return await local.withImageGpuTurn(fn,signal)}
+      finally{released=true}
+    },
+    render:async input=>worker.renderNikoPinned22Candidate({ ...input,mediaRoot:media.root,comfyDir,runtime,signal }),
+    resolveSpeaker:async(name,group)=>{
+      const crop=await findH3SpeakerCrop({ png:group,sha:hash(group),speaker:name,traits:plan.imagePrompt.slice(0,500) },{
+        ...options,cropPng:async(png,rect,turn)=>{
+          const source=join(root,randomUUID()+'.png'),output=join(root,randomUUID()+'.png')
+          try{
+            await writeFile(source,png,{ flag:'wx',signal:turn })
+            await run(media.python,['-I','-c',cropScript,source,output,
+              ...[rect.left,rect.top,rect.width,rect.height].map(String)],{ signal:turn,windowsHide:true,timeout:20_000 })
+            return await readFile(output)
+          } finally {await unlink(source).catch(()=>{});await unlink(output).catch(()=>{})}
+        },
+      },signal)
+      if(!crop) throw Error('No se pudo localizar el hablante en la referencia grupal.')
+      return crop.png
+    },
+    verify:async (input)=>{
+      const c=input.candidate
+      const tailEnd=c.deliveredFrames/24-.9
+      let bounds:NativeH3SpeechBounds|undefined
+      const voice=await verifyLocalH3Dialogue(await readFile(c.video.path),input.line,input.language,signal,input.speaker,
+        (b)=>{bounds=b},tailEnd)
+      if(voice!==true || (input.line && (!bounds || !input.speaker))) return { picture:false,voice:false,tailSpeechFree:false }
+      const check=createH3LocalVisionVerifier({ ...options,
+        extract:(ordinals,s)=>extractH3VisualFrames(media.python,root,c.video.path,c.deliveredFrames,ordinals,s) })
+      const visual=await check({ candidateSha:c.video.sha,storyBoard:input.scene,
+        references:[{ label:'group',png:input.group,sha:hash(input.group) },
+          ...(input.speakerPng&&input.speaker?[{ label:input.speaker,png:input.speakerPng,sha:hash(input.speakerPng) }]:[])],
+        rawFrames:c.deliveredFrames,trimHead:0,trimTail:0,
+        ...(bounds&&input.speaker?{ speech:{ speaker:input.speaker,startFrame:Math.floor(bounds.start*24),
+          endFrame:Math.ceil(bounds.end*24) } }:{}) },signal)
+      return { picture:visual.status==='consistent-samples',voice:true,tailSpeechFree:!input.line||!!bounds&&bounds.end<=tailEnd }
+    },
+    assemble:async(paths,output,targetFrames)=>{
+      const tmp=output+'.'+randomUUID()+'.mp4'
+      try {await run(media.python,['-I','-c',assembleScript,tmp,String(targetFrames),...paths],
+        { signal,windowsHide:true,timeout:15*60_000 });await rename(tmp,output)}
+      finally{await unlink(tmp).catch(()=>{})}
+    },
+  }
+  return await produceNikoDirector(root,plan,signal,deps)
+}
