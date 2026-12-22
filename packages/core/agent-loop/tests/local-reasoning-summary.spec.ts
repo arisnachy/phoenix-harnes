@@ -196,3 +196,66 @@ it('ignores invalid locales and safely handles failure while decoding the sideca
     supported.close()
   }
 })
+
+it.each([
+  ['es', 'Luz'],
+  ['en', 'Brighter'],
+  ['en', ''],
+])('rejects short language-ambiguous sections (%s)', async (locale, paragraph) => {
+  const request = vi.fn<typeof fetch>(async () => Response.json({ message: { content: JSON.stringify({ paragraph }) } }))
+  const emit = vi.fn()
+  const tap = new LocalReasoningSummary(locale, emit, request, async () => true)
+  try {
+    tap.push(0, chunk)
+    await wait()
+    expect(emit).not.toHaveBeenCalled()
+  } finally { tap.close() }
+})
+
+it('rejects an invalid locale region and ignores pushes after closing', async () => {
+  const request = vi.fn<typeof fetch>()
+  const tap = new LocalReasoningSummary('en-XXZ', vi.fn(), request, async () => true)
+  tap.end(99)
+  tap.push(0, chunk)
+  tap.close()
+  tap.push(1, chunk)
+  await wait()
+  expect(request).not.toHaveBeenCalled()
+})
+
+it('handles a failed sidecar tags query without falling through to inference', async () => {
+  const readiness = vi.fn<typeof fetch>(async () => new Response(null, { status: 404 }))
+  const request = vi.fn<typeof fetch>()
+  vi.stubGlobal('fetch', readiness)
+  const tap = new LocalReasoningSummary('es', vi.fn(), request)
+  try {
+    tap.push(0, chunk)
+    await wait()
+    expect(readiness).toHaveBeenCalledTimes(1)
+    expect(request).not.toHaveBeenCalled()
+  } finally {
+    tap.close()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('rejects unsafe excerpts before they can reach even the local sidecar', async () => {
+  const request = vi.fn<typeof fetch>()
+  const tap = new LocalReasoningSummary('es', vi.fn(), request, async () => true)
+  try {
+    tap.push(0, chunk + 'https://example.invalid data')
+    await wait()
+    expect(request).not.toHaveBeenCalled()
+  } finally { tap.close() }
+})
+
+it('does not publish a reply without the public sentence field', async () => {
+  const request = vi.fn<typeof fetch>(async () => Response.json({ message: {} }))
+  const emit = vi.fn()
+  const tap = new LocalReasoningSummary('es', emit, request, async () => true)
+  try {
+    tap.push(0, chunk)
+    await wait()
+    expect(emit).not.toHaveBeenCalled()
+  } finally { tap.close() }
+})

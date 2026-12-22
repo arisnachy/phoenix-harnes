@@ -1,8 +1,19 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { PathLike, RmOptions } from 'node:fs'
 import { parseStrataExpertResidency, verifyStrataExpertResidency } from '../src/local-model/strata-residency.ts'
+
+const failCleanup = vi.hoisted(() => ({ active: false }))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...fs,
+    rm: (path: PathLike, options?: RmOptions) => failCleanup.active && typeof path === 'string' && path.includes('.json.')
+      ? Promise.reject(new Error('test cleanup permission denied')) : fs.rm(path, options),
+  }
+})
 
 const start = '[strata] 2026-12-21 22:32:54 engine started: strata.exe'
 const disk = 'strata generate: not enough RAM for the expert arena (it needs 23.78 GiB): this run reads the experts from the file'
@@ -47,4 +58,17 @@ it('handles missing or empty logs, and a missing or malformed history marker', a
     await writeFile(file, [start, 'strata generate: experts via mmap (not enough RAM)'].join('\n'))
     expect(await verifyStrataExpertResidency(root, 'qwen', 'profile')).toBe('disk')
   } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it('preserves an available resident model when only receipt cleanup fails', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'phoenix-strata-resident-cleanup-'))
+  try {
+    await mkdir(join(root, '.strata-mcp'))
+    await writeFile(join(root, 'strata-qwen.log'), [start, resident].join('\n'))
+    failCleanup.active = true
+    await expect(verifyStrataExpertResidency(root, 'qwen', 'profile')).resolves.toBe('resident')
+  } finally {
+    failCleanup.active = false
+    await rm(root, { recursive: true, force: true })
+  }
 })

@@ -177,7 +177,8 @@ export class LocalReasoningSummary {
       // A slow/unavailable sidecar must never delay, break or replace the main answer.
     } finally {
       if (this.pending === abort) this.pending = undefined
-      if (activeSummary === abort) activeSummary = undefined
+      // push cannot acquire a new slot while this request owns it.
+      activeSummary = undefined
     }
   }
 }

@@ -112,9 +112,14 @@ export async function releaseOwnedStrataDuplicates(
   return released
 }
 
-async function getJson<T>(port: number, path: string, method = 'GET'): Promise<T> {
+/** Build the loopback-only URL shared by all recovery reads and unloads. */
+export function strataRecoveryUrl(port: number, path: string): string {
   if (!isPort(port)) throw new Error('Invalid Strata loopback port')
-  const response = await fetch('http://127.0.0.1:' + String(port) + path, {
+  return 'http://127.0.0.1:' + String(port) + path
+}
+
+async function getJson<T>(port: number, path: string, method = 'GET'): Promise<T> {
+  const response = await fetch(strataRecoveryUrl(port, path), {
     method, redirect: 'error', signal: AbortSignal.timeout(method === 'POST' ? 120_000 : 3_000),
     ...(method === 'POST' ? { headers: { 'content-type': 'application/json' }, body: '{}' } : {}),
   })

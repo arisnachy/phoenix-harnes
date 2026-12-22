@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 import { join } from 'node:path'
-import { parseStrataOwnerReceipt, readStrataOwnerReceipts, releaseOwnedStrataDuplicates, rememberStrataOwnerReceipt } from '../src/local-model/strata-duplicate-recovery.ts'
+import { parseStrataOwnerReceipt, readStrataOwnerReceipts, releaseOwnedStrataDuplicates, rememberStrataOwnerReceipt, strataRecoveryUrl } from '../src/local-model/strata-duplicate-recovery.ts'
 
 const root = join(process.cwd(), 'strata-install', 'install')
 const model = { id: 'strata:qwen', modelName: 'qwen', context: 131072, profileHash: 'same' }
@@ -97,4 +97,14 @@ it('does not unload when the service identity, key policy, or memory release is 
   const resident = deps()
   resident.health.mockReset().mockResolvedValue(health)
   await expect(releaseOwnedStrataDuplicates([receipt], undefined, model, root, resident)).rejects.toThrow('resident')
+})
+
+it('preserves the loopback guard and supports legacy receipts without a profile hash', async () => {
+  expect(() => strataRecoveryUrl(0, '/health')).toThrow('Invalid Strata loopback port')
+  expect(() => strataRecoveryUrl(65536, '/health')).toThrow('Invalid Strata loopback port')
+  expect(strataRecoveryUrl(51172, '/health')).toBe('http://127.0.0.1:51172/health')
+  const old = parseStrataOwnerReceipt([model.id, model.context, 51172, 321, 'win:1234567', null, false])
+  if (!old) throw Error('Legacy owner receipt should parse')
+  const legacy = { id: model.id, modelName: model.modelName, context: model.context }
+  expect(await releaseOwnedStrataDuplicates([old], undefined, legacy, root, deps())).toEqual([51172])
 })
