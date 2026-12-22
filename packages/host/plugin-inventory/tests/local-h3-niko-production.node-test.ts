@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp,writeFile,mkdir, rm } from 'node:fs/promises'
+import { mkdtemp,writeFile,mkdir,readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -256,7 +256,7 @@ test('adds a concrete speech deadline to every continuing spoken take, not only 
   assert.match(buildNikoSpeechTimingDirective(158,142,false,line),/5\.34 seconds/u)
 })
 
-for(const mode of ['fresh','legacy','tampered','uncertain'] as const){
+for(const mode of ['fresh','legacy','legacy-started','tampered','uncertain'] as const){
   test('adaptive overlap: '+mode+' preserves accepted video and exact join across turns',async()=>{
     const root=await mkdtemp(join(tmpdir(),'niko-adaptive-'))
     try{
@@ -265,7 +265,7 @@ for(const mode of ['fresh','legacy','tampered','uncertain'] as const){
         scenes:['Ana waits.','Ana smiles [speaker: Ana] Hola.','Ana walks toward the stairs.'],
         dialogue:['','Hola.',''],durationSeconds:18,
         nativeAudio:{ language:'Spanish',voice:'adult female',soundscape:'rain',music:'N/A' } }
-      const trace:string[]=[];let old=mode==='legacy';let revision:string|undefined;let episodeId:string|undefined
+      const trace:string[]=[];let old=mode==='legacy'||mode==='legacy-started';let revision:string|undefined;let episodeId:string|undefined
       const deps:NikoProductionDeps={ pin,drawGroup:async()=>Buffer.from('group'),resolveSpeaker:async()=>Buffer.from('portrait'),
         lease:async fn=>fn(),
         render:async (input)=>{
@@ -309,6 +309,14 @@ for(const mode of ['fresh','legacy','tampered','uncertain'] as const){
       if(old){
         await assert.rejects(run(),/único reintento/u);old=false
         assert.deepEqual(trace,['shot-1','shot-2','shot-2'])
+        if(mode==='legacy-started'){
+          const dir=join(root,episodeId!)
+          const pointer=JSON.parse(await readFile(join(dir,'shot-2.json'),'utf8')) as { attemptId:string }
+          const attemptDir=join(dir,'h3-receipts-v1','attempts',pointer.attemptId)
+          const oldVerdict=JSON.parse(await readFile(join(attemptDir,'confirmed-mismatch.json'),'utf8')) as Record<string,unknown>
+          const { reason:_, ...identity }=oldVerdict
+          await writeFile(join(attemptDir,'late-overlap-reverification.json'),JSON.stringify({ ...identity,status:'reverification-started' }))
+        }
       }
       assert.deepEqual(await run(),{ completed:2,total:3 })
       assert.ok(revision&&episodeId)
@@ -318,7 +326,7 @@ for(const mode of ['fresh','legacy','tampered','uncertain'] as const){
         await assert.rejects(run(),/Recibo de unión alterado/u);return
       }
       const final=await run();assert.ok(final.master);assert.ok(final.finishWarning)
-      assert.deepEqual(trace,mode==='legacy'?['shot-1','shot-2','shot-2','shot-3']:['shot-1','shot-2','shot-3'])
+      assert.deepEqual(trace,(mode==='legacy'||mode==='legacy-started')?['shot-1','shot-2','shot-2','shot-3']:['shot-1','shot-2','shot-3'])
       await run();assert.equal(trace.at(-1),'shot-3')
     }finally{await rm(root,{ recursive:true,force:true })}
   })

@@ -165,15 +165,15 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         rawFrames:c.deliveredFrames,trimHead:0,trimTail:input.trimTailFrames??0,
         ...(spokenBounds&&input.speaker?{ speech:{ speaker:input.speaker,startFrame:Math.floor(spokenBounds.start*24),
           endFrame:Math.ceil(spokenBounds.end*24) } }:{}) },signal)
-      const reason=visual.status==='visual-mismatch' && 'findings' in visual
-        ? visual.findings.filter(f=>f.decision==='mismatch').map(f=>f.check+': '+f.reason).join('; ').slice(0,360)
+      const reason='findings' in visual
+        ? visual.findings.filter(f=>f.decision!=='match').map(f=>f.check+': '+f.reason).join('; ').slice(0,360)
         : 'reason' in visual ? visual.reason : undefined
       return { picture:visual.status==='consistent-samples',voice:voice===true||!!lateSpeech,
         tailSpeechFree:!input.line||!!bounds&&bounds.end<=tailEnd,
         ...(visual.status==='consistent-samples'&&lateSpeech&&input.followingContinuation?{ lateOverlap:{ start:lateSpeech.start,end:lateSpeech.end } }:{}),
         confirmedMismatch:visual.status==='visual-mismatch'||voice===false||!!lateSpeech,
-        reason:[reason,lateSpeech?'Voz correcta, pero cruza el margen de continuidad: '
-          +lateSpeech.end.toFixed(2)+'s > '+tailEnd.toFixed(2)+'s.':'',
+        reason:[lateSpeech?'Voz correcta, pero cruza el margen de continuidad: '
+          +lateSpeech.end.toFixed(2)+'s > '+tailEnd.toFixed(2)+'s.':'',reason,
         voice===false?'Diálogo incorrecto corroborado.':voice==='review'&&!lateSpeech?'Audio no concluyente.':''].filter(Boolean).join(' ').slice(0,500) }
     },
     assemble:async(paths,output,targetFrames,clocks)=>{

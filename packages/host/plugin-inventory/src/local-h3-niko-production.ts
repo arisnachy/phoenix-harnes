@@ -400,16 +400,34 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         const recoveredAdaptation=override?applyJoinOverride(plan,timeline,ordinal,override,{
           ...recorded,acceptanceSha:hash(JSON.stringify(recorded)) }):undefined
         let reverify=false
+        let priorRecheck:Awaited<ReturnType<NikoProductionDeps['verify']>>|undefined
+        // v2 is a new focused verifier, not another blind render. Preserve the
+        // v1 start marker and exact rejected candidate evidence unchanged.
+        const recheckPath=join(dir,'late-overlap-reverification-v2-result.json')
         if(!recoveredAdaptation&&stored&&legacyLateOnly(stored)&&line&&timeline.shots[ordinal]?.continuation===true){
-          const marker=join(dir,'late-overlap-reverification.json')
-          if(!await optional(marker)){
-            await writeJoinOverride(marker,{ ...verdictId,status:'reverification-started' })
+          const marker=join(dir,'late-overlap-reverification-v2.json')
+          const began=await readJoinOverride(marker)
+          const report=await readJoinOverride(recheckPath)
+          const identity={ ...verdictId,verifier:'focused-visual-v2' }
+          if(began&&(!Object.entries(identity).every(([key,value])=>began[key]===value)
+            ||began.status!=='reverification-started'))throw Error('Recibo de revisión alterado.')
+          if(report){
+            if(!began||!Object.entries(identity).every(([key,value])=>report[key]===value)
+              ||report.status!=='reverification-result'||!report.check||typeof report.check!=='object')throw Error('Resultado de revisión alterado.')
+            const evidence=report.check as Awaited<ReturnType<NikoProductionDeps['verify']>>
+            if(typeof evidence.picture!=='boolean'||typeof evidence.voice!=='boolean'||typeof evidence.tailSpeechFree!=='boolean'
+              ||typeof evidence.confirmedMismatch!=='boolean'||(evidence.reason!==undefined&&typeof evidence.reason!=='string')
+              ||(evidence.lateOverlap&&(!Number.isFinite(evidence.lateOverlap.start)||!Number.isFinite(evidence.lateOverlap.end)
+                ||evidence.lateOverlap.start<0||evidence.lateOverlap.end<=evidence.lateOverlap.start)))throw Error('Evidencia de revisión inválida.')
+            priorRecheck=evidence
+          }else if(!began){
+            await writeJoinOverride(marker,{ ...identity,status:'reverification-started' })
             reverify=true
           }
         }
         const check=recoveredAdaptation&&override ? { picture:true,voice:true,tailSpeechFree:false,confirmedMismatch:true,
           reason:undefined,lateOverlap:override.bounds as { start:number;end:number } }
-          : stored&&!reverify ? { picture:false,voice:false,tailSpeechFree:false,confirmedMismatch:true,
+          : priorRecheck??(stored&&!reverify ? { picture:false,voice:false,tailSpeechFree:false,confirmedMismatch:true,
             reason:undefined,lateOverlap:undefined }
             : await deps.verify({ candidate:{ ...candidate,video:{ ...candidate.video,path:join(dir,'video.mp4') } },
               scene,line,speaker,group,speakerPng,language:plan.nativeAudio.language,
@@ -420,7 +438,9 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
                 visualStyle:plan.visualStyle },
               ...(anchor.returning.length?{ identityRefs:anchor.returning }:{}),
               prior:(clock.continuation||adaptiveCut)&&previo&&prevDir?{ ...previo.video,path:join(prevDir,'video.mp4'),
-                frames:timeline.shots[ordinal-2]?.deliveredFrames??158 }:undefined })
+                frames:timeline.shots[ordinal-2]?.deliveredFrames??158 }:undefined }))
+        if(reverify)await writeJoinOverride(recheckPath,{ ...verdictId,verifier:'focused-visual-v2',status:'reverification-result',
+          check:{ ...check,confirmedMismatch:check.confirmedMismatch===true,reason:check.reason?.slice(0,500) } })
         const adapted=check.picture&&check.voice&&!check.tailSpeechFree&&check.lateOverlap&&check.confirmedMismatch===true
           ? adaptNikoLateOverlap(plan,timeline,ordinal,check.lateOverlap) : undefined
         if(override&&!adapted)throw Error('No se pudo verificar la unión adaptada existente; se conserva el candidato.')
@@ -453,7 +473,9 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
             }finally{await rm(temp,{ force:true }).catch(()=>{})}
           }
           if(previewBytes)await preview('rejected',ordinal,previewBytes,candidate.video.sha)
-          if(retryOf||reverify)throw new HarnessError('Toma '+ordinal+': defecto confirmado tras el único reintento. '
+          if(retryOf||reverify||priorRecheck)throw new HarnessError('Toma '+ordinal+': defecto confirmado tras el único reintento. '
+            +(ordinal-1)+' de '+total+' tomas anteriores verificadas. '
+            +(check.reason?.replace(/[\u0000-\u001f]/gu,' ').slice(0,500)??'No hay evidencia suficiente para adaptar la unión.')+' '
             +'Se conservaron ambos candidatos. No iniciar otro plan; informar al usuario.',
           'PHOENIX_H3_QA_TERMINAL')
           await replaceNikoPointer(pointer,randomUUID(),attemptId,prequeueRetryOf)
