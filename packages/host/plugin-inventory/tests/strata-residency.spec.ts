@@ -28,3 +28,23 @@ describe('Strata resident expert recovery', () => {
     } finally { await rm(root, { recursive: true, force: true }) }
   })
 })
+
+it('handles missing or empty logs, and a missing or malformed history marker', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'phoenix-strata-resident-empty-'))
+  try {
+    expect(await verifyStrataExpertResidency(root, 'qwen', undefined)).toBe('unknown')
+    expect(await verifyStrataExpertResidency(root, 'qwen', 'profile')).toBe('unknown')
+    await expect(verifyStrataExpertResidency(root, '../wrong', 'profile')).rejects.toThrow('variant')
+    const file = join(root, 'strata-qwen.log')
+    await writeFile(file, '')
+    expect(await verifyStrataExpertResidency(root, 'qwen', 'profile')).toBe('unknown')
+    await writeFile(file, start)
+    expect(await verifyStrataExpertResidency(root, 'qwen', 'profile')).toBe('unknown')
+    await writeFile(file, [start, resident].join('\n'))
+    expect(await verifyStrataExpertResidency(root, 'qwen', 'profile')).toBe('resident')
+    await mkdir(join(root, '.strata-mcp'))
+    await writeFile(join(root, '.strata-mcp', 'phoenix-resident-qwen.json'), 'null')
+    await writeFile(file, [start, 'strata generate: experts via mmap (not enough RAM)'].join('\n'))
+    expect(await verifyStrataExpertResidency(root, 'qwen', 'profile')).toBe('disk')
+  } finally { await rm(root, { recursive: true, force: true }) }
+})

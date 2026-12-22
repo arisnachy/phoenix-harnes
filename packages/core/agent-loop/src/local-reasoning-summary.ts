@@ -163,9 +163,11 @@ export class LocalReasoningSummary {
           ],
         }),
       })
-      if (!response.ok || signal.aborted) return
+      if (!response.ok) return
+      signal.throwIfAborted()
       const payload = await response.json() as { message?: { content?: unknown } }
-      if (signal.aborted || this.stopped || this.index !== index || this.pending !== abort
+      signal.throwIfAborted()
+      if (this.stopped || this.index !== index || this.pending !== abort
         || typeof payload.message?.content !== 'string') return
       const result = parse(payload.message.content, sample, this.locale)
       if (!result || (result.title + ' / ' + result.paragraph) === this.lastSection) return

@@ -8,6 +8,7 @@ type Receipt = readonly [string, number, number, number, string, string | null, 
 const run = promisify(execFile)
 const maxReceipts = 32
 const isPort = (port: unknown): port is number => typeof port === 'number' && Number.isInteger(port) && port > 0 && port <= 65535
+const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 const isPid = (pid: unknown): pid is number => typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0
 
 /** Read only the exact identity format written by Phoenix after a successful Strata claim. */
@@ -144,8 +145,12 @@ export async function windowsStrataListeners(pids: readonly number[]): Promise<L
   })
   const data: unknown = JSON.parse(stdout)
   if (!Array.isArray(data)) throw new Error('Invalid Strata process inventory')
-  return data.filter((l): l is Listener => l && isPid(l.pid) && isPort(l.port)
-    && typeof l.token === 'string' && typeof l.executable === 'string')
+  const rows: unknown[] = data
+  return rows.flatMap((row) => {
+    if (!record(row) || !isPid(row.pid) || !isPort(row.port)
+      || typeof row.token !== 'string' || typeof row.executable !== 'string') return []
+    return [{ pid: row.pid, port: row.port, token: row.token, executable: row.executable }]
+  })
 }
 
 /** The upstream status command only knows configured ports and the most recent
@@ -165,8 +170,9 @@ export async function assertNoUntrackedStrata(root: string, knownPorts: readonly
       const file = join(dir, n)
       const info = await lstat(file)
       if (!info.isFile() || info.isSymbolicLink() || info.size > 8192) continue
-      const r = JSON.parse(await readFile(file, 'utf8'))
-      if (r.role !== 'engine' || !isPid(r.pid) || !isPid(r.parent?.pid) || typeof r.parent.token !== 'string'
+      const r: unknown = JSON.parse(await readFile(file, 'utf8'))
+      if (!record(r) || r.role !== 'engine' || !isPid(r.pid) || !record(r.parent)
+        || !isPid(r.parent.pid) || typeof r.parent.token !== 'string'
         || !/^w:\d+$/u.test(r.parent.token) || n !== String(r.pid) + '.json') continue
       try { process.kill(r.pid, 0) } catch { continue }
       parents.set(r.parent.pid, r.parent.token.replace(/^w:/u, 'win:'))
