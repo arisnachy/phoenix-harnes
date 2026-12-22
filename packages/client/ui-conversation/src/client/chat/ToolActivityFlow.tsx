@@ -1141,7 +1141,7 @@ function VideoTiming({ preview,live,t }:{ preview:MediaPreviewData; live:boolean
   },[running])
   if(!row)return null
   const shot=preview.ordinal+'/'+preview.total
-  const phase=t('video.timing.'+row.phase).replace('{shot}',shot)
+  const phase=t(`video.timing.${row.phase}` as const).replace('{shot}',shot)
   const elapsed=formatRunDuration(Math.max(0,(running?now:row.phaseAt)-row.startedAt),t)
   const phaseSeconds=Math.max(0,(now-row.phaseAt)/1000)
   const estimate=running&&row.phase==='rendering'&&row.estimate&&phaseSeconds<row.estimate.activeSeconds
