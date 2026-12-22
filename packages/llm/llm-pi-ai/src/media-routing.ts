@@ -28,8 +28,8 @@ export const localH3PreflightGuide = [
     + 'trayectoria, postura, entradas/salidas, ubicación, geometría y cambios de props; fija hora, iluminación, estilo y voz.',
   'La referencia imagePrompt muestra el primer fotograma y solo elementos presentes entonces, sin adelantar el remate, '
     + 'personajes que todavía no entran, objetos aún ausentes ni transformaciones de tomas posteriores.',
-  'En un multishot usa videoPrompt para invariantes globales de identidad, medio visual, paleta y ambiente; '
-    + 'no metas la sinopsis de acciones futuras. '
+  'En un multishot usa visualStyle para invariantes globales de medio visual, paleta y técnica; describe identidad y estado en cada toma. '
+    + 'videoPrompt puede omitirse; no metas la sinopsis de acciones futuras. '
     + 'Describe en scenes la acción y cámara específica de cada toma, con movimientos y tiempos compatibles con su duración.',
   'Mantén las reglas del mundo y reserva los eventos futuros: revela cada acción, cambio, aparición o sorpresa '
     + 'solo en la toma donde ocurren. '

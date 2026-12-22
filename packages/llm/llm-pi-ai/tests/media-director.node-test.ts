@@ -60,7 +60,7 @@ test('preflights the complete timeline before the first GPU dispatch, without le
     /estado inicial.*estado final/u,
     /posición.*orientación.*lado de pantalla/u,
     /imagePrompt.*primer fotograma.*sin adelantar/u,
-    /videoPrompt.*invariantes globales/u,
+    /visualStyle.*invariantes globales/u,
     /reserva los eventos futuros.*solo en la toma donde ocurren/u,
     /efecto sonoro.*instante de su causa/u,
     /[Cc]ompara el final.*inicio.*siguiente/u,

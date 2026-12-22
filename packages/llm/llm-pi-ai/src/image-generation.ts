@@ -1869,7 +1869,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Informa del avance en el idioma del usuario. Planifica acciones distintas y revela cada acontecimiento cuando corresponda.',
       'Usa nativeAudio al planificar audio nativo. En los parámetros internos de MiniMax, redacta acción, ambiente y voz en inglés; conserva el diálogo literal y el texto visible en su idioma original.',
       'Para un solo hablante, conserva el mismo personaje en imagePrompt, scenes y nativeAudio; declara speakerAppearance y elige una voz acorde cuando el guion especifique edad y género.',
-      'Para cada serie nueva conserva visualStyle fijo y speakerVoices por identidad, una sola voz por toma; no enumeres voces juntas en nativeAudio.voice.',
+      'Para todo video con varias tomas, incluida cada serie nueva, declara visualStyle fijo y speakerVoices por identidad, una sola voz por toma; no enumeres voces juntas en nativeAudio.voice.',
       'No escribas locuciones ni diálogo en las descripciones. Una sola persona habla por toma.',
       'MiniMax genera la voz nativa. Mantén ambientes físicos y música de fondo en sus respectivos campos de nativeAudio; no repitas la música en scenes. Si no se pidió música, usa music: N/A.',
       'Para tomas múltiples, declara el ambiente y música de cada toma en nativeAudio.shotAudio. No adelantes el desenlace, efectos ni voces.',
