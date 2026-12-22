@@ -165,7 +165,7 @@ it('preserves a corroborated natural interjection and full speech tail, but not 
   const late = vi.fn(), bounds = vi.fn()
   const verify = () => verifyLocalH3Dialogue(clip, 'Qué extraño', 'es', AbortSignal.timeout(5000), 'Mira', bounds, 5.92, late)
   try {
-    speech.receipt = { text: 'Ah, qué extraño.', start: 3.88, end: 6.4 }
+    speech.receipt = { text: 'Ah, que extraño.', start: 3.88, end: 6.4 }
     speech.fallback = { text: 'Ah, qué extraño.', start: 3.1, end: 6.14 }
     expect(await verify()).toBe('review')
     expect(late).toHaveBeenCalledExactlyOnceWith({ start: 3.1, end: 6.4 })

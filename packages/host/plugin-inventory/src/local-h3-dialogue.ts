@@ -86,9 +86,16 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   // Require two independent matching reads, and preserve the whole audible reaction.
   const naturalReaction = (words: string[]) => spanish && wanted.length >= 2
     && words.length === wanted.length + 1 && ['ah', 'oh', 'eh', 'ay'].includes(words[0] ?? '')
-    && exact(words.slice(1))
+  const withoutReaction = (words: string[]) => naturalReaction(words) ? words.slice(1) : words
+  const primaryLine = withoutReaction(heard), secondaryLine = withoutReaction(checked)
+  // Written acute accents may differ between ASR engines. Require the other read to
+  // match the exact spelling; never remove the tilde of n or accept different words.
+  const unaccent = (word: string) => word.normalize('NFD').replace(/\u0301/gu, '').normalize('NFC')
+  const accentEquivalent = (words: string[]) => words.length === wanted.length
+    && wanted.every((word, i) => unaccent(word) === unaccent(words[i] ?? ''))
   if ((naturalReaction(heard) || naturalReaction(checked))
-    && (primaryExact || naturalReaction(heard)) && (exact(checked) || naturalReaction(checked))) {
+    && ((exact(primaryLine) && accentEquivalent(secondaryLine))
+      || (exact(secondaryLine) && accentEquivalent(primaryLine)))) {
     if (primary.bounds && second?.bounds && Math.abs(primary.bounds.end - second.bounds.end) <= .35) {
       const union = { start: Math.min(primary.bounds.start, second.bounds.start),
         end: Math.max(primary.bounds.end, second.bounds.end) }
