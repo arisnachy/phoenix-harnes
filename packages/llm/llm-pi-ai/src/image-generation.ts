@@ -15,7 +15,7 @@ import { hybridName, baseName, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './medi
 
 import { H3_SPEAKER_APPEARANCES, sampleVideo, inspectVideoTracks, parseH3ProductionDirections, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, type H3ProductionDirections, type NativeVideoAudio } from './video-generation.ts'
 import { advanceStoredEpisode, currentEpisode, readStoredEpisodeStatus, singularityShotPlanIssue, type EpisodeStatus } from './video-episode-ledger.ts'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, extname, join, resolve } from 'node:path'
@@ -1809,6 +1809,14 @@ function localH3Brief(script: Record<string, unknown>, scenes: readonly string[]
   return parseVideoBrief(script)
 }
 
+interface LocalH3Preview {
+  revision: string
+  sha: string
+  kind: 'reference' | 'accepted' | 'assembly'
+  ordinal: number
+  total: number
+  data: Buffer
+}
 function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeContext): void {
   const host = (): {
     hybridVideoAvailable?(): boolean
@@ -1821,7 +1829,12 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       durationSeconds?: number
       workspace?: string
       series?: { id: string; episode: number; cast: string } },
-      signal: AbortSignal): Promise<Buffer | { completed: number; total: number; master?: string; finishWarning?: string }>
+      signal: AbortSignal, preview?: (item: LocalH3Preview) => Promise<void>): Promise<Buffer | {
+        completed: number
+        total: number
+        master?: string
+        finishWarning?: string
+      }>
   } | undefined => (ctx.get as (name: string) => unknown)('pluginInventory') as ReturnType<typeof host>
   if (process.platform !== 'win32') return
   installLocalVideoStatus(ctx, services)
@@ -1918,7 +1931,40 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         throw new Error('Usa un chat de PHOENIX Local con espacio de trabajo y Strata activo.')
       }
       exec.signal.throwIfAborted()
-      const generate = gateway.generateLocalH3.bind(gateway)
+      const session = exec.agent.session
+      const callId = exec.rootCallId ?? exec.callId
+      // This is trusted local-host callback evidence, not a model-supplied tool
+      // argument or a model-facing result. Never expose latent or private paths.
+      const publish = async (item: LocalH3Preview) => {
+        if(exec.signal.aborted || !/^[0-9a-f]{64}$/u.test(item.revision) || !/^[0-9a-f]{64}$/u.test(item.sha)
+          || !Number.isInteger(item.total) || item.total < 1 || item.total > 240
+          || !Number.isInteger(item.ordinal) || (item.kind === 'reference' ? item.ordinal !== 0
+          : item.kind === 'assembly' ? item.ordinal !== item.total
+            : item.kind !== 'accepted' || item.ordinal < 1 || item.ordinal > item.total)
+          || !Buffer.isBuffer(item.data) || (item.kind==='assembly'?item.data.length!==0:item.data.length<12) || item.data.length > 24_000_000
+          || createHash('sha256').update(item.data).digest('hex') !== item.sha) return
+        const previewId = item.revision + ':' + item.kind + ':' + String(item.ordinal) + ':' + item.sha
+        if(session.events.some(event=>event.type==='tool/media-preview' && event.data.previewId===previewId)) return
+        if(item.kind==='assembly'){
+          session.append('tool/media-preview',{ callId,previewId,kind:item.kind,ordinal:item.ordinal,total:item.total })
+          return
+        }
+        let content: Extract<ContentBlock,{ type: 'image' | 'file' }>
+        if(item.kind==='reference'){
+          if(item.data.toString('hex',0,8)!=='89504e470d0a1a0a')return
+          const attachment=await services.attachments.saveImage({ data:item.data,mediaType:'image/png',name:'referencia.png' })
+          content={ type:'image',attachment }
+        }else{
+          if(item.data.toString('ascii',4,8)!=='ftyp')return
+          const attachment=await services.attachments.saveFile({ data:item.data,mediaType:'video/mp4',name:'toma-'+item.ordinal+'.mp4' })
+          content={ type:'file',attachment }
+        }
+        if(exec.signal.aborted)return
+        session.append('tool/media-preview',{ callId,previewId,kind:item.kind,ordinal:item.ordinal,total:item.total,content })
+      }
+      const generateHost = gateway.generateLocalH3.bind(gateway)
+      const generate = (plan: Parameters<NonNullable<typeof gateway.generateLocalH3>>[0], signal: AbortSignal) =>
+        generateHost(plan,signal,publish)
       const hybrid = gateway.hybridVideoAvailable?.() === true
       const singularity = gateway.videoModelProfile?.() === singularityVideoId
       const videoName = singularity ? singularityVideoName : hybrid ? hybridName : baseName

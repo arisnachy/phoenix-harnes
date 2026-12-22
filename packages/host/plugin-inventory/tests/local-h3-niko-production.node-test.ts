@@ -15,9 +15,11 @@ test('one lease per take, visual verdict follows lease, resume reuses accepted A
       videoPrompt:'Observe railway',scenes:['Look at the railway','Continue looking'],dialogue:['',''],
       nativeAudio:{ language:'Spanish',voice:'none',soundscape:'wind',music:'N/A' },durationSeconds:12 }
     const trace:string[]=[];let inside=false
+    const media:string[]=[]
     const deps:NikoProductionDeps={
       pin,
       drawGroup:async()=>group,
+      preview:async (item)=>{assert.equal(inside,false);media.push(item.kind==='accepted'?'accepted-'+item.ordinal:item.kind)},
       lease:async<T>(fn:()=>Promise<T>)=>{assert.ok(!inside);inside=true;try{return await fn()}finally{inside=false}},
       render:async(input)=>{
         assert.equal(inside,true)
@@ -44,5 +46,6 @@ test('one lease per take, visual verdict follows lease, resume reuses accepted A
     assert.deepEqual(await produceNikoDirector(root,plan,signal,deps),{ completed:1,total:2 })
     const final=await produceNikoDirector(root,plan,signal,deps);assert.equal(final.completed,2);assert.ok(final.master)
     assert.deepEqual(trace,['rendershot-1','verify','rendershot-2','verify'])
+    assert.deepEqual(media,['reference','accepted-1','reference','accepted-1','accepted-2','assembly'])
   }finally{await rm(root,{ recursive:true,force:true })}
 })

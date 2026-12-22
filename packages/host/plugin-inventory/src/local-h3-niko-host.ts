@@ -4,7 +4,7 @@ import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promi
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { Plan } from './local-h3-production.js'
-import { produceNikoDirector, type NikoProductionDeps } from './local-h3-niko-production.js'
+import { produceNikoDirector, type NikoProductionDeps, type NikoPreviewSink } from './local-h3-niko-production.js'
 import { verifyLocalH3Dialogue, type NativeH3SpeechBounds } from './local-h3-dialogue.js'
 import { createH3LocalVisionVerifier, findH3SpeakerCrop } from './local-h3-local-vision.js'
 import { extractH3VisualFrames } from './local-h3-visual-review.js'
@@ -101,7 +101,7 @@ with av.open(out) as q:
 
 /** Host-only experiment with the approved external runtime; no auto-install or cloud fallback. */
 export async function generateLocalNiko(media: { root: string;python: string }, plan: Plan, local: LocalModelRuntimeManager,
-  signal: AbortSignal, draw: () => Promise<Buffer>) {
+  signal: AbortSignal, draw: () => Promise<Buffer>, preview?: NikoPreviewSink) {
   const comfyDir = 'E:\\PHOENIX-VideoLab\\motion-context-comparison\\comfy'
   const url = new URL('../../../../scripts/phoenix-niko-av-worker.mjs', import.meta.url)
   const worker = await import(url.href) as Worker
@@ -111,7 +111,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
   let released=true
   const options = { baseURL:PHOENIX_LOCAL_PROXY_BASE_URL,manager:local,mediaLeaseReleased:()=>released }
   const deps:NikoProductionDeps = {
-    pin,drawGroup:draw,
+    pin,drawGroup:draw,...(preview ? { preview } : {}),
     lease:async<T>(fn:()=>Promise<T>)=>{
       if(!local.withImageGpuTurn)throw Error('No hay relevo seguro de GPU.')
       released=false

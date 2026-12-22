@@ -6,6 +6,7 @@ import { registerCompactionConversationNode } from './compaction.ts'
 import { registerUnknownConversationFallback } from './fallback.ts'
 import { registerHardnessArtifactConversationNode } from './hardness-artifact.ts'
 import { registerInboxConversationNodes } from './inbox.ts'
+import { registerMediaPreviewConversationNode } from './media-preview.ts'
 import { registerMessageConversationNode } from './message.ts'
 import { registerKiraTeamMessageNode } from './kira-team-message.ts'
 import { registerRetryConversationNode } from './retry.ts'
@@ -24,6 +25,7 @@ export function registerConversationNodes(ctx: Context): void {
   registerKiraTeamMessageNode(ctx)
   registerAssistantConversationNode(ctx)
   registerToolConversationNode(ctx)
+  registerMediaPreviewConversationNode(ctx)
   registerHardnessArtifactConversationNode(ctx)
   registerCommandConversationNode(ctx)
   registerCompactionConversationNode(ctx)

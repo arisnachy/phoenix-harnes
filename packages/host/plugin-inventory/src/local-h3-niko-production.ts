@@ -68,7 +68,17 @@ interface VerifyInput {
   language: string
   prior?: Asset | undefined
 }
+export type NikoPreview = {
+  readonly revision: string
+  readonly sha: string
+  readonly data: Buffer
+  readonly kind: 'reference' | 'accepted' | 'assembly'
+  readonly ordinal: number
+  readonly total: number
+}
+export type NikoPreviewSink = (preview: NikoPreview) => Promise<void>
 export interface NikoProductionDeps {
+  preview?: NikoPreviewSink
   pin: DirectorInput['pin']
   drawGroup: () => Promise<Buffer>
   lease: <T>(fn: () => Promise<T>) => Promise<T>
@@ -105,12 +115,25 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
     if (!group.length) { group = await deps.lease(deps.drawGroup); await writeFile(groupPath, group, { flag:'wx' }) }
     const groupSha = hash(group)
     const revision = hash(JSON.stringify({ planSha,groupSha }))
+    const preview = async (kind: NikoPreview['kind'], ordinal: number, data: Buffer, sha: string) => {
+      if (!deps.preview || signal.aborted || data.length > 24_000_000 || hash(data) !== sha) return
+      try { await deps.preview({ kind,ordinal,total,revision,sha,data }) }
+      catch { signal.throwIfAborted() /* preview transport failure cannot invalidate accepted work */ }
+    }
+    await preview('reference',0,group,groupSha)
     const state = { location:'planned-scene',castSha:groupSha,objectsSha:hash(plan.imagePrompt),styleSha:hash(plan.videoPrompt) }
     const paths: string[] = []
     let previous: Awaited<ReturnType<typeof store.accepted>> = undefined
     for(let ordinal=1;ordinal<=total;ordinal++) {
       const saved = await store.accepted(revision, ordinal)
-      if(saved){ paths.push(join(folder,'h3-receipts-v1','attempts',saved.candidate.attemptId,'video.mp4')); previous=saved; continue }
+      if(saved){
+        const path = join(folder,'h3-receipts-v1','attempts',saved.candidate.attemptId,'video.mp4')
+        paths.push(path); previous=saved
+        if (deps.preview && saved.candidate.video.bytes <= 24_000_000) {
+          await preview('accepted',ordinal,await readFile(path),saved.candidate.video.sha)
+        }
+        continue
+      }
       const shotId=`shot-${ordinal}`, scene=plan.scenes[ordinal-1] ?? '', line=plan.dialogue?.[ordinal-1]?.trim() ?? ''
       const speaker=line ? /\[speaker:\s*([^\]]+)\]/iu.exec(scene)?.[1]?.trim() : undefined
       if(line&&!speaker) throw Error('Falta nombre del hablante en el plan de dirección.')
@@ -191,13 +214,21 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         ||!check.voice
         ||!check.tailSpeechFree) throw Error('Candidato conservado; verificación audiovisual o margen de voz no concluyente.')
       previous=await store.accept(recorded,async()=>({ decision:'verified',picture:true,voice:true,clocks:true }))
-      paths.push(join(dir,'video.mp4'))
+      const acceptedPath=join(dir,'video.mp4')
+      paths.push(acceptedPath)
+      if (deps.preview && previous.candidate.video.bytes <= 24_000_000) {
+        await preview('accepted',ordinal,await readFile(acceptedPath),previous.candidate.video.sha)
+      }
       if(ordinal<total) return { completed:ordinal,total }
     }
     const output=join(folder,'master.mp4'), rawFrames=158+(total-1)*136, target=Math.round(plan.durationSeconds*24)
     if(target<rawFrames-12
         || target>rawFrames+12) throw Error('La duración pide replanificar tomas; no se recortará contenido arbitrariamente.')
-    if(!await optional(output)) await deps.assemble(paths,output,Math.min(rawFrames,target))
+    if(!await optional(output)) {
+      const empty=Buffer.alloc(0)
+      await preview('assembly',total,empty,hash(empty))
+      await deps.assemble(paths,output,Math.min(rawFrames,target))
+    }
     return { completed:total,total,master:output }
   } finally { active.delete(lock) }
 }

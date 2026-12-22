@@ -763,3 +763,15 @@ describe('HealthIA transcript cards are independent of model prose',()=>{
     expect(screen.queryByText('HealthIA · Perfil creado')).toBeNull()
   })
 })
+
+it('shows trusted reference and accepted take while the tool itself is still running', () => {
+  const ref={ key:'preview-ref',kind:'media-preview',data:{ previewId:'ref',kind:'reference',ordinal:0,total:2,
+    content:{ type:'image',attachment:generatedAttachment } } }
+  const take={ key:'preview-take',kind:'media-preview',data:{ previewId:'take',kind:'accepted',ordinal:1,total:2,
+    content:{ type:'file',attachment:{ attachmentId:AttachmentId('sha256:'+'d'.repeat(64)),bytes:1024,mediaType:'video/mp4' } } } }
+  const assembly={ key:'assembly',kind:'media-preview',data:{ previewId:'assembly',kind:'assembly',ordinal:2,total:2 } }
+  const items=buildFlow([ref,take,assembly])
+  expect(items.map(item=>item.kind)).toEqual(['images','local-video','media-status'])
+  expect(items[0]).toMatchObject({ previewLabel:'Imagen de referencia generada' })
+  expect(items[1]).toMatchObject({ previewLabel:'Toma 1/2 verificada' })
+})

@@ -1728,3 +1728,13 @@ describe('todo/write event', () => {
     expect(replayed.firstLiveSeq).toBe(original.seq)
   })
 })
+
+it('keeps media progress durable and ignorable without adding model context', () => {
+  const session=Session.create(SessionId('local-media-preview'))
+  session.append('turn/start',{ turn:1 })
+  const before=session.deriveMessages()
+  const event=session.append('tool/media-preview',{ callId:CallId('native-video'),previewId:'assembly',
+    kind:'assembly',ordinal:2,total:2 })
+  expect(event.ignorable).toBe(true)
+  expect(session.deriveMessages()).toEqual(before)
+})

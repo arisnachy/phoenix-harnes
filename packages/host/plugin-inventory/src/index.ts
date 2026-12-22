@@ -1,3 +1,4 @@
+import type { NikoPreviewSink } from './local-h3-niko-production.js'
 import { generateLocalNiko, localNikoDirectorEnabled } from './local-h3-niko-host.js'
 import { h3SpeakerVisualDirection, produce, type Plan } from './local-h3-production.js'
 import { resolveLocalH3FinishProfile, provisionLocalH3FinishProfile } from './local-h3-finish-runtime.js'
@@ -1292,7 +1293,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
     return localVideoMediaReady()
   }
 
-  async generateLocalH3(brief: { imagePrompt: string; videoPrompt: string } | Plan, signal: AbortSignal) {
+  async generateLocalH3(brief: { imagePrompt: string; videoPrompt: string } | Plan, signal: AbortSignal, preview?: NikoPreviewSink) {
     const profile = configuredRef2vaProfile()
     const requestedRef2va = configuredRef2vaRoot()
     if (profile.id === singularityH3Profile && requestedRef2va === undefined) {
@@ -1331,7 +1332,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
     const media = await ref.verifyRef2va(ref2vaRoot, signal, profile)
     if ('scenes' in brief && await localNikoDirectorEnabled()) {
       if (profile.id !== singularityH3Profile) throw Error('El director activo requiere Singularity validado.')
-      return await generateLocalNiko(media, brief, local, signal, draw)
+      return await generateLocalNiko(media, brief, local, signal, draw, preview)
     }
     if ('scenes' in brief && brief.guideWav !== undefined) {
       const input = await readRef2vaGuide(brief.workspace, brief.guideWav, signal)
