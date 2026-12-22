@@ -333,3 +333,33 @@ for(const mode of ['fresh','legacy','legacy-started','tampered','uncertain'] as 
     }finally{await rm(root,{ recursive:true,force:true })}
   })
 }
+
+test('final verified short phrase preserves actual rendered tail and master on restart',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'niko-tail-'))
+  try{
+    const pin={ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:sha('model'),graphSha:sha('graph'),workerSha:sha('worker') }
+    const plan={ workspace:root,imagePrompt:'Mira opens a book',videoPrompt:'Mira opens a book',scenes:['Mira opens a book [speaker: Mira] Qué extraño.'],dialogue:['Qué extraño'],durationSeconds:6,
+      nativeAudio:{ language:'Spanish',voice:'young female',soundscape:'library',music:'N/A' } }
+    let renders=0,verifies=0,assemblies=0
+    const deps:NikoProductionDeps={ pin,drawGroup:async()=>Buffer.from('group'),resolveSpeaker:async()=>Buffer.from('portrait'),lease:async f=>f(),
+      render:async (input)=>{
+        renders++; const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir)
+        const v=join(dir,'take.mp4'),l=join(dir,'av.safetensors'),vb=Buffer.from('video'),lb=Buffer.from('latent')
+        await writeFile(v,vb);await writeFile(l,lb)
+        const c={ attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
+          graphSha:sha('graph'),modelSha:pin.checkpointSha,runtimeSha:pin.workerSha,previousAcceptedLatentSha:null,status:'candidate' as const,
+          video:{ path:v,sha:sha(vb),bytes:vb.length },latent:{ path:l,sha:sha(lb),bytes:lb.length,format:'niko-h3-av-safetensors' as const },
+          fps:24,rawFrames:158,trimHeadFrames:0,trimTailFrames:0,deliveredFrames:158,audioSampleRate:32000,audioSamples:210667 }
+        await writeFile(join(dir,'candidate.json'),JSON.stringify(c)); return c
+      },
+      verify:async()=>{verifies++;return { picture:true,voice:true,tailSpeechFree:false,confirmedMismatch:true,
+        lateTail:{ start:3.78,end:6.22 } }},
+      assemble:async(_paths,out,frames,clocks)=>{assemblies++;assert.equal(frames,152);assert.equal(clocks[0]?.keepFrames,152);await writeFile(out,'master')},
+    }
+    const run=()=>produceNikoDirector(root,plan,new AbortController().signal,deps)
+    const final=await run();assert.ok(final.master);assert.match(final.finishWarning??'',/6\.333/u)
+    assert.equal(renders,1);assert.equal(verifies,1);assert.equal(assemblies,1)
+    const replay=await run();assert.equal(replay.master,final.master);assert.match(replay.finishWarning??'',/6\.333/u)
+    assert.equal(renders,1);assert.equal(verifies,1);assert.equal(assemblies,1)
+  }finally{await rm(root,{ recursive:true,force:true })}
+})

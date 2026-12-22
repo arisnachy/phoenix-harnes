@@ -161,9 +161,11 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       const check=createH3LocalVisionVerifier({ ...options,
         extract:(ordinals,s)=>extractH3VisualFrames(media.python,root,c.video.path,c.deliveredFrames,ordinals,s) })
       const spokenBounds=bounds??lateSpeech
+      const lateTail=lateSpeech&&!input.followingContinuation&&lateSpeech.end<=c.deliveredFrames/24-.08?lateSpeech:undefined
+      const visualTrim=lateTail?Math.max(0,c.deliveredFrames-Math.ceil((lateTail.end+.08)*24)):input.trimTailFrames??0
       const visual=await check({ candidateSha:c.video.sha,storyBoard:input.scene,timeline:input.timeline,
         references:refs,
-        rawFrames:c.deliveredFrames,trimHead:0,trimTail:input.trimTailFrames??0,
+        rawFrames:c.deliveredFrames,trimHead:0,trimTail:visualTrim,
         ...(spokenBounds&&input.speaker?{ speech:{ speaker:input.speaker,startFrame:Math.floor(spokenBounds.start*24),
           endFrame:Math.ceil(spokenBounds.end*24) } }:{}) },signal)
       const reason='findings' in visual
@@ -172,8 +174,9 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       return { picture:visual.status==='consistent-samples',voice:voice===true||!!lateSpeech,
         tailSpeechFree:!input.line||!!bounds&&bounds.end<=tailEnd,
         ...(visual.status==='consistent-samples'&&lateSpeech&&input.followingContinuation?{ lateOverlap:{ start:lateSpeech.start,end:lateSpeech.end } }:{}),
+        ...(visual.status==='consistent-samples'&&lateTail?{ lateTail:{ start:lateTail.start,end:lateTail.end } }:{}),
         confirmedMismatch:visual.status==='visual-mismatch'||voice===false||!!lateSpeech,
-        reason:[lateSpeech?'Voz correcta, pero cruza el margen de continuidad: '
+        reason:[lateSpeech?(input.followingContinuation?'Voz correcta, pero cruza el margen de continuidad: ':'Voz correcta, pero supera el recorte previsto: ')
           +lateSpeech.end.toFixed(2)+'s > '+tailEnd.toFixed(2)+'s.':'',reason,
         voice===false?'Diálogo incorrecto corroborado.':voice==='review'&&!lateSpeech?'Audio no concluyente.':''].filter(Boolean).join(' ').slice(0,500) }
     },

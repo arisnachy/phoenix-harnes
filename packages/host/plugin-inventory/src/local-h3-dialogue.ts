@@ -88,12 +88,17 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   // A correct literal can still cross the protected overlap. Require a matching
   // second reading and independent timing of the same final word before retry.
   if (retainedEnd !== undefined && exact(checked) && primary.bounds && second?.bounds
-    && wanted.length >= 4 && heard.length === wanted.length
-    && wanted.filter((word, i) => match(word, heard[i])).length * 5 >= wanted.length * 4
-    && match(wanted.at(-1) ?? '', heard.at(-1))
-    && primary.bounds.end > retainedEnd + .15 && second.bounds.end > retainedEnd + .15
     && Math.abs(primary.bounds.end - second.bounds.end) <= .35) {
-    onConfirmedLateSpeech?.(second.bounds)
+    if (primaryExact && primary.bounds.end > retainedEnd + .04 && second.bounds.end > retainedEnd + .04) {
+      // Both complete literals match; preserve the union of their observed word clocks.
+      onConfirmedLateSpeech?.({ start:Math.min(primary.bounds.start,second.bounds.start),
+        end:Math.max(primary.bounds.end,second.bounds.end) })
+    } else if(wanted.length >= 4 && heard.length === wanted.length
+      && wanted.filter((word, i) => match(word, heard[i])).length * 5 >= wanted.length * 4
+      && match(wanted.at(-1) ?? '', heard.at(-1))
+      && primary.bounds.end > retainedEnd + .15 && second.bounds.end > retainedEnd + .15) {
+      onConfirmedLateSpeech?.(second.bounds)
+    }
   }
   if (trimRisk) {
     if (exact(checked) && second?.bounds && retainedEnd !== undefined && second.bounds.end <= retainedEnd) {

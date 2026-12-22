@@ -1,6 +1,6 @@
 import { HarnessError } from '@phoenix-ai/dsh-llm'
 import { createNikoTiming, nikoRenderClass } from './local-h3-niko-timing.js'
-import { adaptNikoLateOverlap, compileNikoTimeline, nikoSpeechDeadline, type NikoShotClock, type NikoTimeline } from './local-h3-niko-timeline.js'
+import { adaptNikoLateOverlap, adaptNikoLateTail, compileNikoTimeline, nikoSpeechDeadline, type NikoShotClock, type NikoTimeline } from './local-h3-niko-timeline.js'
 import { prepareNikoAnchors, type AnchorDeps, type IdentityRef } from './local-h3-niko-anchors.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
@@ -102,6 +102,7 @@ export interface NikoProductionDeps extends AnchorDeps {
     voice:boolean
     tailSpeechFree:boolean
     lateOverlap?:{ start:number;end:number }
+    lateTail?:{ start:number;end:number }
     confirmedMismatch?:boolean
     reason?:string
   }>
@@ -142,13 +143,14 @@ function timelineSha(timeline:NikoTimeline):string{return hash(JSON.stringify(ti
 function applyJoinOverride(plan:Plan,timeline:NikoTimeline,ordinal:number,record:Record<string,unknown>,
   accepted:{ candidate:H3Candidate;candidateSha:string;acceptanceSha:string }):NikoTimeline{
   const bounds=record.bounds as { start:number;end:number }|undefined
-  if(!bounds||record.version!==1||record.kind!=='late-overlap-cut'
+  if(!bounds||record.version!==1||(record.kind!=='late-overlap-cut'&&record.kind!=='late-tail-extension')
     ||record.planRevisionSha!==accepted.candidate.planSha||record.ordinal!==ordinal
     ||record.attemptId!==accepted.candidate.attemptId||record.candidateSha!==accepted.candidateSha
     ||record.videoSha!==accepted.candidate.video.sha||record.latentSha!==accepted.candidate.latent.sha
     ||record.acceptanceSha!==accepted.acceptanceSha||record.previousTimelineSha!==timelineSha(timeline)
     ||record.picture!==true||record.voice!==true)throw Error('Recibo de unión alterado.')
-  const adapted=adaptNikoLateOverlap(plan,timeline,ordinal,bounds)
+  const adapted=record.kind==='late-tail-extension'?adaptNikoLateTail(plan,timeline,ordinal,bounds)
+    :adaptNikoLateOverlap(plan,timeline,ordinal,bounds)
   if(!adapted||record.nextTimelineSha!==timelineSha(adapted))throw Error('Reloj de unión alterado.')
   return adapted
 }
@@ -417,8 +419,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
             const evidence=report.check as Awaited<ReturnType<NikoProductionDeps['verify']>>
             if(typeof evidence.picture!=='boolean'||typeof evidence.voice!=='boolean'||typeof evidence.tailSpeechFree!=='boolean'
               ||typeof evidence.confirmedMismatch!=='boolean'||(evidence.reason!==undefined&&typeof evidence.reason!=='string')
-              ||(evidence.lateOverlap&&(!Number.isFinite(evidence.lateOverlap.start)||!Number.isFinite(evidence.lateOverlap.end)
-                ||evidence.lateOverlap.start<0||evidence.lateOverlap.end<=evidence.lateOverlap.start)))throw Error('Evidencia de revisión inválida.')
+              ||[evidence.lateOverlap,evidence.lateTail].some(b=>b&&(!Number.isFinite(b.start)||!Number.isFinite(b.end)||b.start<0||b.end<=b.start)))throw Error('Evidencia de revisión inválida.')
             priorRecheck=evidence
           }else if(!began){
             await writeJoinOverride(marker,{ ...identity,status:'reverification-started' })
@@ -426,9 +427,10 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           }
         }
         const check=recoveredAdaptation&&override ? { picture:true,voice:true,tailSpeechFree:false,confirmedMismatch:true,
-          reason:undefined,lateOverlap:override.bounds as { start:number;end:number } }
+          reason:undefined,lateOverlap:override.kind==='late-overlap-cut'?override.bounds as { start:number;end:number }:undefined,
+          lateTail:override.kind==='late-tail-extension'?override.bounds as { start:number;end:number }:undefined }
           : priorRecheck??(stored&&!reverify ? { picture:false,voice:false,tailSpeechFree:false,confirmedMismatch:true,
-            reason:undefined,lateOverlap:undefined }
+            reason:undefined,lateOverlap:undefined,lateTail:undefined }
             : await deps.verify({ candidate:{ ...candidate,video:{ ...candidate.video,path:join(dir,'video.mp4') } },
               scene,line,speaker,group,speakerPng,language:plan.nativeAudio.language,
               trimTailFrames:clock.deliveredFrames-clock.keepFrames,
@@ -441,15 +443,18 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
                 frames:timeline.shots[ordinal-2]?.deliveredFrames??158 }:undefined }))
         if(reverify)await writeJoinOverride(recheckPath,{ ...verdictId,verifier:'labeled-visual-v3',status:'reverification-result',
           check:{ ...check,confirmedMismatch:check.confirmedMismatch===true,reason:check.reason?.slice(0,500) } })
-        const adapted=check.picture&&check.voice&&!check.tailSpeechFree&&check.lateOverlap&&check.confirmedMismatch===true
-          ? adaptNikoLateOverlap(plan,timeline,ordinal,check.lateOverlap) : undefined
+        const lateBounds=check.lateOverlap??check.lateTail
+        const adaptationKind=check.lateOverlap?'late-overlap-cut':'late-tail-extension'
+        const adapted=check.picture&&check.voice&&!check.tailSpeechFree&&lateBounds&&check.confirmedMismatch===true
+          ? (check.lateOverlap?adaptNikoLateOverlap(plan,timeline,ordinal,lateBounds)
+            :adaptNikoLateTail(plan,timeline,ordinal,lateBounds)) : undefined
         if(override&&!adapted)throw Error('No se pudo verificar la unión adaptada existente; se conserva el candidato.')
-        if(adapted&&check.lateOverlap){
+        if(adapted&&lateBounds){
           const acceptanceSha=hash(JSON.stringify(recorded))
-          const marker={ version:1,kind:'late-overlap-cut',planRevisionSha:revision,ordinal,
+          const marker={ version:1,kind:adaptationKind,planRevisionSha:revision,ordinal,
             attemptId,candidateSha:recorded.candidateSha,videoSha:candidate.video.sha,latentSha:candidate.latent.sha,
             acceptanceSha,previousTimelineSha:timelineSha(timeline),nextTimelineSha:timelineSha(adapted),
-            bounds:check.lateOverlap,picture:true,voice:true }
+            bounds:lateBounds,picture:true,voice:true }
           await writeJoinOverride(overridePath,marker)
           timeline=adapted
         }

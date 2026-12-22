@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { produceNikoDirector, type NikoProductionDeps } from '../src/local-h3-niko-production.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { compileNikoTimeline, nikoSpeechDeadline } from '../src/local-h3-niko-timeline.ts'
+import { adaptNikoLateTail, compileNikoTimeline, nikoSpeechDeadline } from '../src/local-h3-niko-timeline.ts'
 
 const plan={ workspace:'unused',imagePrompt:'A female traveler stands still at a railway platform.',
   videoPrompt:'A journey',visualStyle:'Hand-drawn anime',
@@ -146,4 +146,17 @@ test('late verified full dialogue can preserve prefix and replace only following
   assert.equal(adaptNikoLateOverlap(continuous,baseline,2,{ start:1.25,end:5.64 }),undefined)
   assert.equal(adaptNikoLateOverlap(continuous,baseline,2,{ start:1.25,end:4.2 }),undefined)
   assert.equal(adaptNikoLateOverlap(continuous,baseline,3,{ start:1.25,end:5.12 }),undefined)
+})
+
+test('a verified final line may retain existing frames to avoid cutting words',()=>{
+  const plan={ workspace:'x',imagePrompt:'Mira opens a book',videoPrompt:'Mira opens a book',scenes:['Mira opens a book [speaker: Mira] Qué extraño.'],dialogue:['Qué extraño'],durationSeconds:6,
+    nativeAudio:{ language:'Spanish',voice:'young female',soundscape:'library',music:'N/A' } }
+  const timeline=compileNikoTimeline(plan)
+  assert.equal(timeline.targetFrames,144)
+  const extended=adaptNikoLateTail(plan,timeline,1,{ start:3.78,end:6.22 })
+  assert.equal(extended?.targetFrames,152)
+  assert.equal(extended?.shots[0]?.keepFrames,152)
+  assert.match(extended?.finishWarning??'',/6\.333/u)
+  assert.equal(adaptNikoLateTail(plan,timeline,1,{ start:3.78,end:6.6 }),undefined)
+  assert.equal(adaptNikoLateTail(plan,timeline,1,{ start:3.78,end:5.5 }),undefined)
 })

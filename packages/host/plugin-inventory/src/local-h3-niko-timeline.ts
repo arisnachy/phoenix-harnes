@@ -144,3 +144,18 @@ export function adaptNikoLateOverlap(plan:Plan,timeline:NikoTimeline,ordinal:num
   return { cutAware:timeline.cutAware,shots,targetFrames,...(targetFrames!==requested?{
     finishWarning:'Duración real '+(targetFrames/24).toFixed(3)+' s; el reloj de video no añade fotogramas inventados.' }:{}) }
 }
+
+/** Keep measured final speech using already-rendered pixels, within half a second of the request. */
+export function adaptNikoLateTail(plan:Plan,timeline:NikoTimeline,ordinal:number,
+  bounds:{ start:number;end:number }):NikoTimeline|undefined {
+  const current=timeline.shots[ordinal-1]
+  if(!current||ordinal!==timeline.shots.length||!plan.dialogue?.[ordinal-1]?.trim()
+    ||!Number.isFinite(bounds.start)||!Number.isFinite(bounds.end)||bounds.start<0||bounds.end<=bounds.start
+    ||bounds.end<=nikoSpeechDeadline(current.deliveredFrames,current.deliveredFrames-current.keepFrames,false))return undefined
+  const keep=Math.ceil((bounds.end+.08)*24)
+  const targetFrames=timeline.targetFrames+keep-current.keepFrames
+  if(keep<=current.keepFrames||keep>current.deliveredFrames||targetFrames>Math.round(plan.durationSeconds*24)+12)return undefined
+  const shots=timeline.shots.map((shot,i)=>i===ordinal-1?{ ...shot,keepFrames:keep }:{ ...shot })
+  return { cutAware:timeline.cutAware,shots,targetFrames,
+    finishWarning:'Duración real '+(targetFrames/24).toFixed(3)+' s para conservar completa la voz verificada.' }
+}

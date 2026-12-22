@@ -145,3 +145,17 @@ it('distinguishes independently corroborated late speech from bad dialogue', asy
     expect(late).not.toHaveBeenCalled()
   } finally { speech.receipt = undefined; speech.fallback = undefined }
 })
+
+it('confirms a two-word literal that crosses the requested trim using both exact word clocks',async()=>{
+  const late=vi.fn()
+  try{
+    speech.receipt={ text:'¿Qué extraño?',start:4.04,end:6.22 }
+    speech.fallback={ text:'¡Qué extraño!',start:3.78,end:6.02 }
+    await verifyLocalH3Dialogue(Buffer.from('0000ftypisom'),'Qué extraño','Spanish',AbortSignal.timeout(5000),'Mira',undefined,5.92,late)
+    expect(late).toHaveBeenCalledExactlyOnceWith({ start:3.78,end:6.22 })
+    late.mockClear()
+    speech.fallback={ text:'Qué extraño',start:3.78,end:5.82 }
+    expect(await verifyLocalH3Dialogue(Buffer.from('0000ftypisom'),'Qué extraño','Spanish',AbortSignal.timeout(5000),'Mira',undefined,5.92,late)).toBe(true)
+    expect(late).not.toHaveBeenCalled()
+  }finally{speech.receipt=undefined;speech.fallback=undefined}
+})
