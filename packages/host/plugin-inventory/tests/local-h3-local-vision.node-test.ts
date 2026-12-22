@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
-import { createH3LocalVisionVerifier } from '../src/local-h3-local-vision.ts'
+import { createH3LocalVisionVerifier, verifyH3Anchor } from '../src/local-h3-local-vision.ts'
 
 const selectedModelId = 'strata:qwen4-test'
 const pixel = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex')
@@ -101,4 +101,26 @@ test('timeline review samples middle events and refuses premature narrative mile
     }, new AbortController().signal)
     assert.equal(result.status, 'visual-mismatch')
   }
+})
+
+test('rejects a displaced prop in the reference still before spending a video render', async () => {
+  const fetcher: typeof fetch = async (_url, options) => {
+    const body = JSON.parse(String(options?.body))
+    assert.match(body.messages[0].content, /posici[oó]n/u)
+    assert.ok(body.messages[1].content.some((p: { text?:string }) => p.text?.includes('maleta encima del banco')))
+    return Response.json({ choices: [{ finish_reason:'stop',message:{ content:JSON.stringify({
+      findings:['cast','props','style','composition'].map(check=>({ check,
+        decision:check==='props'?'mismatch':'match',reason:check==='props'?'La maleta está en el piso.':'Coincide.' })),
+    }) } }] })
+  }
+  const result=await verifyH3Anchor({ png:pixel,prompt:'Una maleta encima del banco.',references:[],ordinal:1 },
+    { ...common,fetcher },new AbortController().signal)
+  assert.equal(result.status,'mismatch')
+  assert.match(result.reason ?? '',/maleta/u)
+})
+test('cannot certify a still from fabricated or incomplete review', async () => {
+  const fetcher: typeof fetch=async()=>Response.json({ choices:[{ finish_reason:'stop',message:{ content:'{"findings":[]}' } }] })
+  const result=await verifyH3Anchor({ png:pixel,prompt:'Still with an empty room.',references:[],ordinal:1 },
+    { ...common,fetcher },new AbortController().signal)
+  assert.equal(result.status,'unclear')
 })
