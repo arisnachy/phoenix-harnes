@@ -1,5 +1,5 @@
 import { HarnessError } from '@phoenix-ai/dsh-llm'
-import { compileNikoTimeline, type NikoShotClock } from './local-h3-niko-timeline.js'
+import { compileNikoTimeline, nikoSpeechDeadline, type NikoShotClock } from './local-h3-niko-timeline.js'
 import { prepareNikoAnchors, type AnchorDeps, type IdentityRef } from './local-h3-niko-anchors.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
@@ -114,6 +114,18 @@ async function replaceNikoPointer(pointer:string, attemptId:string, retryOf?:str
 }
 const active = new Set<string>()
 async function optional(path: string) { return readFile(path).catch((e) => {if (!missing(e)) throw e; return undefined}) }
+/** Translate the actual retained and continuation clocks into explicit speech direction. */
+export function buildNikoSpeechTimingDirective(deliveredFrames:number,keepFrames:number,followingContinuation:boolean,line:string):string {
+  if(!line.trim())return ''
+  const deadline=nikoSpeechDeadline(deliveredFrames,deliveredFrames-keepFrames,followingContinuation)
+  const target=Math.max(0,deadline-.5)
+  const finalSilence=deliveredFrames/24-target
+  return '\nStart the line promptly in the new action, with the speaker mouth clearly visible.'
+    +' Speak the complete literal naturally, without a long pause between clauses.'
+    +' Finish every word within '+target.toFixed(2)+' seconds of the new action,'
+    +' then keep all mouths closed for the final '+finalSilence.toFixed(2)+' seconds.'
+    +' Keep the planned ambient sound continuous.'
+}
 /** Compile only facts scheduled for this take. Episode synopsis and legacy audio are not shot directions. */
 export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:string,speaker?:string,voice?:string):string {
   const audio=plan.nativeAudio
@@ -269,7 +281,8 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         if(recovered){candidate=JSON.parse(recovered.toString()) as Candidate}
         else {
           const prompt=buildNikoShotPrompt(plan,ordinal,scene,line,speaker,voice?.voice)
-            +(clock.keepFrames<clock.deliveredFrames?'\nComplete the action and all speech before the final second; hold the final pose.':'')
+            +buildNikoSpeechTimingDirective(clock.deliveredFrames,clock.keepFrames,timeline.shots[ordinal]?.continuation===true,line)
+            +(clock.keepFrames<clock.deliveredFrames?'\nComplete the action before the final second; hold the final pose.':'')
           let renderFailure:{ error:unknown }|undefined
           try{
             candidate=await deps.lease(()=>deps.render({ attemptId,
@@ -337,7 +350,8 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
               !check.tailSpeechFree?'margen de audio antes del corte':'',
             ].filter(Boolean).join(', ')
             throw new HarnessError('Toma '+ordinal+': se conservó el candidato. No se pudo confirmar '+pending
-              +'. Esto no implica que la toma esté mal. No iniciar otro plan; informar al usuario.',
+              +'. '+(check.reason?.replace(/[\u0000-\u001f]/gu,' ').slice(0,240)??'')
+              +' Esto no implica que la toma esté mal. No iniciar otro plan; informar al usuario.',
             'PHOENIX_H3_QA_TERMINAL')
           }
           if(!stored){

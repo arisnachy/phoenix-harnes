@@ -141,15 +141,15 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
     verify:async (input)=>{
       const c=input.candidate
       const tailEnd=nikoSpeechDeadline(c.deliveredFrames,input.trimTailFrames??0,input.followingContinuation)
-      let bounds:NativeH3SpeechBounds|undefined
+      let bounds:NativeH3SpeechBounds|undefined,lateSpeech:NativeH3SpeechBounds|undefined
       const voice=await verifyLocalH3Dialogue(await readFile(c.video.path),input.line,input.language,signal,input.speaker,
-        (b)=>{bounds=b},tailEnd).catch(() => { signal.throwIfAborted(); return 'review' as const })
+        (b)=>{bounds=b},tailEnd,(b)=>{lateSpeech=b}).catch(() => { signal.throwIfAborted(); return 'review' as const })
       const refs=[{ label:'group',png:input.group,sha:hash(input.group) },
         ...(input.speakerPng&&input.speaker?[{ label:input.speaker,png:input.speakerPng,sha:hash(input.speakerPng) }]:[])]
       if(input.prior){
         const frames=input.prior.frames
         const priorFrame=(await extractH3VisualFrames(media.python,root,input.prior.path,frames,[frames-1],signal))[0]
-        if(!priorFrame) return { picture:false,voice:voice===true,tailSpeechFree:false,reason:'Falta fotograma previo.' }
+        if(!priorFrame) return { picture:false,voice:voice===true||!!lateSpeech,tailSpeechFree:false,reason:'Falta fotograma previo.' }
         refs.push({ label:'Final real de toma anterior aprobada',png:priorFrame.png,sha:hash(priorFrame.png) })
       }
       // Independent cuts use canonical returning identity, not the previous
@@ -159,18 +159,21 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       }
       const check=createH3LocalVisionVerifier({ ...options,
         extract:(ordinals,s)=>extractH3VisualFrames(media.python,root,c.video.path,c.deliveredFrames,ordinals,s) })
+      const spokenBounds=bounds??lateSpeech
       const visual=await check({ candidateSha:c.video.sha,storyBoard:input.scene,timeline:input.timeline,
         references:refs,
         rawFrames:c.deliveredFrames,trimHead:0,trimTail:input.trimTailFrames??0,
-        ...(bounds&&input.speaker?{ speech:{ speaker:input.speaker,startFrame:Math.floor(bounds.start*24),
-          endFrame:Math.ceil(bounds.end*24) } }:{}) },signal)
+        ...(spokenBounds&&input.speaker?{ speech:{ speaker:input.speaker,startFrame:Math.floor(spokenBounds.start*24),
+          endFrame:Math.ceil(spokenBounds.end*24) } }:{}) },signal)
       const reason=visual.status==='visual-mismatch' && 'findings' in visual
         ? visual.findings.filter(f=>f.decision==='mismatch').map(f=>f.check+': '+f.reason).join('; ').slice(0,360)
         : 'reason' in visual ? visual.reason : undefined
-      return { picture:visual.status==='consistent-samples',voice:voice===true,
+      return { picture:visual.status==='consistent-samples',voice:voice===true||!!lateSpeech,
         tailSpeechFree:!input.line||!!bounds&&bounds.end<=tailEnd,
-        confirmedMismatch:visual.status==='visual-mismatch'||voice===false,
-        reason:[reason,voice===false?'Diálogo incorrecto corroborado.':voice==='review'?'Audio no concluyente.':''].filter(Boolean).join(' ').slice(0,500) }
+        confirmedMismatch:visual.status==='visual-mismatch'||voice===false||!!lateSpeech,
+        reason:[reason,lateSpeech?'Voz correcta, pero cruza el margen de continuidad: '
+          +lateSpeech.end.toFixed(2)+'s > '+tailEnd.toFixed(2)+'s.':'',
+        voice===false?'Diálogo incorrecto corroborado.':voice==='review'&&!lateSpeech?'Audio no concluyente.':''].filter(Boolean).join(' ').slice(0,500) }
     },
     assemble:async(paths,output,targetFrames,clocks)=>{
       const tmp=output+'.'+randomUUID()+'.mp4'

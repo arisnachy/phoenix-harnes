@@ -4,7 +4,7 @@ import { mkdtemp,writeFile,mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { buildNikoShotPrompt, produceNikoDirector, type NikoProductionDeps } from '../src/local-h3-niko-production.ts'
+import { buildNikoShotPrompt, buildNikoSpeechTimingDirective, produceNikoDirector, type NikoProductionDeps } from '../src/local-h3-niko-production.ts'
 const sha=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex')
 test('one lease per take, visual verdict follows lease, resume reuses accepted AV',async()=>{
   const root=await mkdtemp(join(tmpdir(),'phoenix-niko-'))
@@ -243,3 +243,13 @@ for(const mode of ['confirmed','uncertain','exhausted','restart'] as const){
     }finally{await rm(root,{ recursive:true,force:true })}
   })
 }
+
+test('adds a concrete speech deadline to every continuing spoken take, not only trimmed tails',()=>{
+  const line='Nadie sube a las once. Solo baja.'
+  const directive=buildNikoSpeechTimingDirective(136,136,true,line)
+  assert.match(directive,/4\.25 seconds/u)
+  assert.match(directive,/1\.42 seconds/u)
+  assert.match(directive,/visible/u)
+  assert.equal(buildNikoSpeechTimingDirective(136,136,true,''),'')
+  assert.match(buildNikoSpeechTimingDirective(158,142,false,line),/5\.34 seconds/u)
+})

@@ -19,11 +19,12 @@ except (OSError, ValueError):
     sys.exit(0)
 segments, _ = model.transcribe(audio, language=language, beam_size=5 if sys.argv[3] == "large-v3" else 4,
     vad_filter=sys.argv[2] == "ambience",
-    vad_parameters=dict(min_silence_duration_ms=320, speech_pad_ms=180), condition_on_previous_text=False)
+    vad_parameters=dict(min_silence_duration_ms=320, speech_pad_ms=180), condition_on_previous_text=False, word_timestamps=sys.argv[2] == "speech")
 segments = list(s for s in segments if s.text.strip())
+words = [w for s in segments for w in (s.words or []) if w.word.strip() and any(c.isalnum() for c in w.word)]
 print(json.dumps({"text": " ".join(s.text.strip() for s in segments),
-    "start": min((s.start for s in segments), default=None),
-    "end": max((s.end for s in segments), default=None)}, ensure_ascii=False))
+    "start": min((w.start for w in words), default=None) if words else min((s.start for s in segments), default=None),
+    "end": max((w.end for w in words), default=None) if words else max((s.end for s in segments), default=None)}, ensure_ascii=False))
 `
 
 export interface NativeH3SpeechBounds {
@@ -48,7 +49,8 @@ const tokens = (value: string): string[] => value.normalize('NFKC').toLocaleLowe
  * @returns Exact dialogue match, mismatch, or a disputed transcript needing review.
  */
 export async function verifyLocalH3Dialogue(video: Buffer, expected: string, language: string, signal: AbortSignal,
-  _speaker?: string, onVerifiedSpeech?: (bounds: NativeH3SpeechBounds) => void, retainedEnd?: number): Promise<boolean | 'review'> {
+  _speaker?: string, onVerifiedSpeech?: (bounds: NativeH3SpeechBounds) => void, retainedEnd?: number,
+  onConfirmedLateSpeech?: (bounds: NativeH3SpeechBounds) => void): Promise<boolean | 'review'> {
   signal.throwIfAborted()
   if (video.length < 12 || video.length > 25 * 1024 * 1024 || video.toString('ascii', 4, 8) !== 'ftyp') {
     throw Error('No se pudo verificar la voz: el video local no es válido.')
@@ -83,6 +85,16 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   // Both passes use VAD in ambience mode. An uncorroborated alarm must
   // not cause replacement of actual effects or music.
   if (wanted.length === 0) return second === null || checked.length === 0 ? 'review' : false
+  // A correct literal can still cross the protected overlap. Require a matching
+  // second reading and independent timing of the same final word before retry.
+  if (retainedEnd !== undefined && exact(checked) && primary.bounds && second?.bounds
+    && wanted.length >= 4 && heard.length === wanted.length
+    && wanted.filter((word, i) => match(word, heard[i])).length * 5 >= wanted.length * 4
+    && match(wanted.at(-1) ?? '', heard.at(-1))
+    && primary.bounds.end > retainedEnd + .15 && second.bounds.end > retainedEnd + .15
+    && Math.abs(primary.bounds.end - second.bounds.end) <= .35) {
+    onConfirmedLateSpeech?.(second.bounds)
+  }
   if (trimRisk) {
     if (exact(checked) && second?.bounds && retainedEnd !== undefined && second.bounds.end <= retainedEnd) {
       onVerifiedSpeech?.(second.bounds)

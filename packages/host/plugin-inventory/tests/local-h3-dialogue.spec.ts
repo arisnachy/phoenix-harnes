@@ -124,3 +124,24 @@ it('uses an exact second timing only when the exact first transcript touches the
     expect(onVerified).toHaveBeenCalledTimes(1)
   } finally { speech.receipt = undefined; speech.fallback = undefined }
 })
+
+it('distinguishes independently corroborated late speech from bad dialogue', async () => {
+  const clip = Buffer.from('0000ftypisom')
+  const late = vi.fn()
+  const bounds = vi.fn()
+  try {
+    speech.receipt = { text: 'Nadie sube a la sonse, solo baja.', start: 1.48, end: 5.32 }
+    speech.fallback = { text: 'Nadie sube a las once. Solo baja.', start: 1.28, end: 5.12 }
+    const check = () => verifyLocalH3Dialogue(clip, 'Nadie sube a las once. Solo baja.', 'Spanish', AbortSignal.timeout(5000), 'Tomás', bounds, 4.75, late)
+    expect(await check()).toBe(true)
+    expect(late).toHaveBeenCalledExactlyOnceWith({ start: 1.28, end: 5.12 })
+    late.mockClear()
+    speech.receipt = { text: 'Nadie sube a la sonse, solo baja.', start: 1.48, end: 4.6 }
+    expect(await check()).toBe(true)
+    expect(late).not.toHaveBeenCalled()
+    speech.receipt = { text: 'Nadie sube a la sonse, solo baja.', start: 1.48, end: 5.32 }
+    speech.fallback = { text: 'Nadie sube a las once. Solo baja.', start: 1.28, end: 4.4 }
+    expect(await check()).toBe(true)
+    expect(late).not.toHaveBeenCalled()
+  } finally { speech.receipt = undefined; speech.fallback = undefined }
+})
