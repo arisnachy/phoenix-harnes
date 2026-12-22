@@ -348,58 +348,104 @@
 
 /* Video timing belongs to the transcript, not to the avatar's status. */
 .videoTiming {
+  --video-accent: var(--dsw-specific-phoenix-accent);
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   width: fit-content;
   max-width: 100%;
-  gap: 6px 8px;
+  gap: 5px 11px;
   box-sizing: border-box;
-  padding: 5px 8px 5px 6px;
+  padding: 6px 8px 6px 6px;
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-secondary);
   font: var(--dsw-font-xs-13);
 }
 
+.videoTimingIdentity,
+.videoTimingMetrics {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+}
+
+.videoTimingMetrics {
+  flex-wrap: wrap;
+  margin-inline-start: auto;
+}
+
 .videoTimingIcon {
   display: inline-grid;
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   place-items: center;
   flex: none;
-  border-radius: 6px;
-  background: var(--dsw-alias-bg-layer-1);
+  border-radius: 8px;
+  color: var(--video-accent);
+  background: linear-gradient(145deg, color-mix(in srgb, var(--video-accent) 17%, var(--dsw-alias-bg-layer-1)),
+    color-mix(in srgb, var(--video-accent) 5%, var(--dsw-alias-bg-layer-1)));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--video-accent) 23%, transparent);
+}
+
+.videoTimingIcon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.videoTiming[data-phase='done'] .videoTimingIcon {
+  color: var(--dsw-alias-state-success-primary);
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 11%, var(--dsw-alias-bg-layer-1));
+  box-shadow: none;
 }
 
 .videoTimingPhase {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.videoTiming[data-live='true'] .videoTimingPhase {
   color: var(--dsw-alias-label-primary);
   font-weight: 550;
 }
 
 .videoTimingElapsed,
 .videoTimingEstimate {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   white-space: nowrap;
+  padding: 3px 6px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 7px;
+  background: var(--dsw-alias-bg-layer-1);
   font-variant-numeric: tabular-nums;
 }
 
-.videoTimingElapsed {
-  padding: 2px 6px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 999px;
-  background: var(--dsw-alias-bg-layer-1);
+.videoTimingElapsed svg,
+.videoTimingEstimate svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.videoTimingElapsed strong,
+.videoTimingEstimate strong {
   color: var(--dsw-alias-label-primary);
-  font-weight: 550;
+  font-weight: 600;
 }
 
 .videoTimingEstimate {
+  border-color: color-mix(in srgb, var(--video-accent) 25%, var(--dsw-alias-border-l2));
+  background: color-mix(in srgb, var(--video-accent) 6%, var(--dsw-alias-bg-layer-1));
+}
+
+.videoTimingEstimate svg {
+  color: var(--video-accent);
+}
+
+.videoTimingMetricLabel {
   color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
 }
 
 .videoRecovery {

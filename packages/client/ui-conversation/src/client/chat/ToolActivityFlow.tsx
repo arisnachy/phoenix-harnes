@@ -1237,6 +1237,22 @@ export function videoTimingElapsedMs(row: NonNullable<MediaPreviewData['progress
   return end===undefined ? undefined : Math.max(0,end-row.startedAt)
 }
 
+function VideoTimingGlyph({ kind }:{ kind:NonNullable<MediaPreviewData['progress']>['phase']|'elapsed'|'remaining' }){
+  const paths={
+    references:'M5 15H3V5h12v2 M7 8h10v10H7z M8 15l3-3 2 2 1-1 2 2',
+    rendering:'M3 7h10v9H3z M13 10l4-2v7l-4-2 M6 4h4',
+    review:'M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5z M10 8v4m-2-2h4',
+    assembly:'M3 5h14v10H3z M3 8h14 M7 5v3m6-3v3 M8 11h4',
+    done:'M4 10l4 4 8-8',
+    elapsed:'M10 6v4l2.7 1.7 M10 3a7 7 0 1 1 0 14 7 7 0 0 1 0-14z',
+    remaining:'M5 3h10M5 17h10 M6 3v2l4 5-4 5v2 M14 3v2l-4 5 4 5v2',
+  } as const
+  return <svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none"
+    stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round">
+    <path d={paths[kind]} />
+  </svg>
+}
+
 export function VideoTiming({ preview,live,t,terminalAt }:{
   preview: MediaPreviewData
   live: boolean
@@ -1264,17 +1280,22 @@ export function VideoTiming({ preview,live,t,terminalAt }:{
   const elapsedLabel=t(row.scope==='turn'?'video.timing.elapsed':'video.timing.elapsedProduction')
   const etaLabel=t('video.timing.eta')
   return <div className={css.videoTiming} data-phase={row.phase} data-live={running || undefined}>
-    <span className={css.videoTimingIcon} aria-hidden="true">
-      <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
-        <circle cx="10" cy="10" r="6.75" />
-        <path d="M10 6.6v3.75l2.5 1.4" />
-      </svg>
+    <span className={css.videoTimingIdentity}>
+      <span className={css.videoTimingIcon}><VideoTimingGlyph kind={row.phase} /></span>
+      <span role="status" className={css.videoTimingPhase}>{prefix}{phase}</span>
     </span>
-    <span role="status" className={css.videoTimingPhase}>{prefix}{phase}</span>
-    {elapsed !== undefined && <span role="timer" className={css.videoTimingElapsed} aria-label={elapsedLabel} title={elapsedLabel}>
-      {elapsed}
+    {(elapsed !== undefined || estimate) && <span className={css.videoTimingMetrics}>
+      {elapsed !== undefined && <span role="timer" className={css.videoTimingElapsed} aria-label={elapsedLabel} title={elapsedLabel}>
+        <VideoTimingGlyph kind="elapsed" />
+        <span className={css.videoTimingMetricLabel}>{t('video.timing.elapsedShort')}</span>
+        <strong>{elapsed}</strong>
+      </span>}
+      {estimate && <span role="note" className={css.videoTimingEstimate} title={etaLabel} aria-label={etaLabel}>
+        <VideoTimingGlyph kind="remaining" />
+        <span className={css.videoTimingMetricLabel}>{t('video.timing.remainingShort')}</span>
+        <strong>≈ {estimate}</strong>
+      </span>}
     </span>}
-    {estimate && <span role="note" className={css.videoTimingEstimate} title={etaLabel} aria-label={etaLabel}>≈ {estimate}</span>}
   </div>
 }
 

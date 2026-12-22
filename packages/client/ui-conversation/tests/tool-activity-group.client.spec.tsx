@@ -821,7 +821,8 @@ it('keeps video phase and numbers in a compact accessible status, with ETA only 
   const now=Date.now()
   const labelValues:Record<string,string>={ 'video.timing.rendering':'Renderizando toma {shot}',
     'video.timing.review':'Revisando toma {shot}', 'video.timing.lastPhase':'Última fase:',
-    'video.timing.elapsed':'Tiempo transcurrido', 'video.timing.eta':'Tiempo aproximado de render restante' }
+    'video.timing.elapsed':'Tiempo transcurrido', 'video.timing.eta':'Tiempo aproximado de render restante',
+    'video.timing.elapsedShort':'Transcurrido', 'video.timing.remainingShort':'Render restante' }
   const t=((key:string,value?:{ minutes:number;seconds:string })=>labelValues[key]
     ?? (value?.minutes ? value.minutes+'m '+value.seconds+'s' : value?.seconds+'s')) as ChatViewSlotProps['t']
   const preview={ callId:'niko' as never,previewId:'p',kind:'progress' as const,ordinal:1,total:3,
@@ -829,13 +830,13 @@ it('keeps video phase and numbers in a compact accessible status, with ETA only 
       estimate:{ activeSeconds:30,renderSeconds:90,samples:2 } } }
   const view=render(<VideoTiming preview={preview} live t={t} />)
   expect(screen.getByRole('status').textContent).toBe('Renderizando toma 1/3')
-  expect(screen.getByRole('timer',{ name:'Tiempo transcurrido' }).textContent).toBe('15s')
-  expect(screen.getByRole('note',{ name:'Tiempo aproximado de render restante' }).textContent).toMatch(/≈ 1m /u)
+  expect(screen.getByRole('timer',{ name:'Tiempo transcurrido' }).textContent).toBe('Transcurrido15s')
+  expect(screen.getByRole('note',{ name:'Tiempo aproximado de render restante' }).textContent).toMatch(/Render restante≈ 1m /u)
   view.rerender(<VideoTiming preview={{ ...preview,progress:{ ...preview.progress,phase:'review' } }}
     live={false} terminalAt={now+60_000} t={t} />)
   expect(screen.getByRole('status').textContent).toBe('Última fase: Revisando toma 1/3')
   expect(screen.queryByRole('note')).toBeNull()
-  expect(screen.getByRole('timer').textContent).toBe('1m 15s')
+  expect(screen.getByRole('timer').textContent).toBe('Transcurrido1m 15s')
 })
 
 it('shows only recovered, evidenced MiniMax adjustments as neutral in the same turn', () => {
