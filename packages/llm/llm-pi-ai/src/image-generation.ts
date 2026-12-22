@@ -1,6 +1,6 @@
 import { mediaProof, recordMediaProof } from './media-generation-proof.ts'
 import { recallSeriesCharacter, rememberSeriesCharacter } from './series-character-refs.ts'
-import { hybridName, baseName, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './media-routing.ts'
+import { hybridName, baseName, localH3PreflightGuide, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './media-routing.ts'
 /**
  * Provider-aware real-raster image-generation bridge.
  *
@@ -1854,6 +1854,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
     description: [
       'Usa MiniMax H3 primero para crear video. Para verificar disponibilidad sin renderizar usa local_video_status.',
       'Si falla, informa por qué y pide permiso antes de ofrecer otro motor. Primero planifica el guion y el reparto.',
+      ...localH3PreflightGuide,
       'Qwen Image dibuja la referencia fija. MiniMax H3 híbrido usa también el último fotograma de cada toma.',
       'Escribe en positivo. Para una serie, envía el plan completo una vez: el Host guardará cada toma hasta entregar el MP4.',
       'Un progreso con PHOENIX_H3_CONTINUATION no es el resultado final ni un error. Invoca inmediatamente local_video_generation con solo los argumentos del bloque para continuar el mismo episodio sin pedir intervención; no lo repitas si el usuario cancela.',
@@ -1865,7 +1866,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Para un video suelto, aunque tenga varias tomas o personajes, omite seriesId, episode, cast y characters. Describe el reparto en imagePrompt y scenes; no inventes una serie ni referencias guardadas.',
       'Para un video suelto, PHOENIX_H3_STANDALONE_CONTINUATION significa que la producción avanzó y falta el MP4. Repite de inmediato la llamada con sus argumentos idénticos, sin inventar una serie ni pedir al usuario, salvo si canceló. Si falla o no avanza, no repitas a ciegas.',
       'Para un capítulo nuevo, consulta local_video_status del episodio anterior y conserva lo que pasó y el reparto; no vuelvas a generar el episodio anterior.',
-      'Informa del avance en el idioma del usuario. Planifica acciones distintas y un desenlace solo en la última toma.',
+      'Informa del avance en el idioma del usuario. Planifica acciones distintas y revela cada acontecimiento cuando corresponda.',
       'Usa nativeAudio al planificar audio nativo. En los parámetros internos de MiniMax, redacta acción, ambiente y voz en inglés; conserva el diálogo literal y el texto visible en su idioma original.',
       'Para un solo hablante, conserva el mismo personaje en imagePrompt, scenes y nativeAudio; declara speakerAppearance y elige una voz acorde cuando el guion especifique edad y género.',
       'Para cada serie nueva conserva visualStyle fijo y speakerVoices por identidad, una sola voz por toma; no enumeres voces juntas en nativeAudio.voice.',

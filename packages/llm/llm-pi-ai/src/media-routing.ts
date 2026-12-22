@@ -5,12 +5,50 @@ export const hybridName = 'MiniMax H3 híbrido FL2VA/Ref2VA INT8'
 export const baseName = 'MiniMax H3 FL2VA INT8'
 const singularityName = 'MiniMax H3 SingularityV3 TurboFusion 8'
 
-const videoWords = /\b(?:videos?|clips?|cortos?|cortometrajes?|peliculas?|series?|episodios?|capitulos?|anime)\b/u
-const videoInquiry = /^\s*[¿¡]?(?:como (?:se )?genera|que modelo|cuanto tarda)\b/u
-const videoAction = /\b(?:haz(?:me)?|hagas|crea(?:me)?|genera(?:me)?|renderiza|produce|monta|continua|reanuda(?:lo)?|retoma)\b/u
+const videoWords = new RegExp(
+  String.raw`\b(?:videos?|clips?|cortos?|cortometrajes?|peliculas?|series?|episodios?|capitulos?|anime|`
+  + String.raw`movies?|films?|episodes?|shorts?|animation)\b`, 'u',
+)
+const videoInquiry = new RegExp(
+  String.raw`^\s*[¿?]?(?:(?:quiero|quisiera)\s+saber|como (?:se )?(?:genera|hace|crea)|`
+  + String.raw`que modelo|cuanto tarda|which model|how (?:do|does|to))\b`, 'u',
+)
+const videoAction = new RegExp(
+  String.raw`\b(?:haz(?:me)?|hagas|crea(?:me)?|genera(?:me)?|renderiza|produce|monta|continua|reanuda(?:lo)?|retoma|`
+  + String.raw`quiero un[ao]?|quisiera un[ao]?|(?:puedes|podrias|vamos a) (?:hacer|crear|generar)|`
+  + String.raw`make|create|generate|render|produce|resume)\b`, 'u',
+)
+
+/** Applied both to the native tool schema and only actual video-production turns. */
+export const localH3PreflightGuide = [
+  'ANTES DE LA PRIMERA GENERACIÓN: prepara una línea temporal completa por toma con inicio, desarrollo y final; '
+    + 'distribuye los acontecimientos y la duración real. No lances un render para averiguar qué ocurrirá después.',
+  'Por cada toma define el estado inicial y estado final de cada actor y objeto: identidad, vestuario, '
+    + 'posición, orientación, lado de pantalla, '
+    + 'trayectoria, postura, entradas/salidas, ubicación, geometría y cambios de props; fija hora, iluminación, estilo y voz.',
+  'La referencia imagePrompt muestra el primer fotograma y solo elementos presentes entonces, sin adelantar el remate, '
+    + 'personajes que todavía no entran, objetos aún ausentes ni transformaciones de tomas posteriores.',
+  'En un multishot usa videoPrompt para invariantes globales de identidad, medio visual, paleta y ambiente; '
+    + 'no metas la sinopsis de acciones futuras. '
+    + 'Describe en scenes la acción y cámara específica de cada toma, con movimientos y tiempos compatibles con su duración.',
+  'Mantén las reglas del mundo y reserva los eventos futuros: revela cada acción, cambio, aparición o sorpresa '
+    + 'solo en la toma donde ocurren. '
+    + 'Si un acontecimiento tiene preparación, acción y reacción, conserva el estado y no repitas el acontecimiento en la reacción.',
+  'El ambiente continuo de nativeAudio.soundscape es el fondo físico común, no una lista de todos los sucesos. '
+    + 'Coloca cada efecto sonoro puntual en scenes en el instante de su causa; guarda diálogos literales únicamente en dialogue. '
+    + 'No adelantes ni repitas sonidos, voces, música o reacciones destinados a otra toma.',
+  'Compara el final de cada toma con el inicio de la siguiente: dirección del movimiento, posición física, puerta de entrada/salida, '
+    + 'props, mirada, cámara, tono, ritmo y audio. Elige continuidad física o corte deliberado que sigue la misma acción '
+    + 'desde otro ángulo; '
+    + 'no reinicies la acción en el corte. Marca [cut] si hay desplazamiento de escena, elipsis o cambio intencional de luz.',
+  'Corrige contradicciones antes de llamar a local_video_generation: revisa quién está dónde, qué sabe y qué está haciendo, '
+    + 'qué existe en cada instante, qué se oye y quién habla. Ajusta encuadres y reparto de tiempos sin cambiar la intención del usuario. '
+    + 'Si la historia requiere un golpe de efecto, deja que los planos preparatorios lo ganen sin revelarlo antes.',
+] as const
 
 const localDirectorGuide = [
   'DIRECTOR LOCAL: entiende el pedido normal; no le pidas JSON. Prepara guion y beats antes de cámaras: una acción concreta por toma.',
+  ...localH3PreflightGuide,
   'Continuidad: registra entrada/salida, dirección, poses, personajes, objetos, puertas, estilo e iluminación. '
     + 'Para objetos críticos usa ficha/recorte real: fija geometría, posición, estado y cambios previstos en el tiempo. '
     + 'Un corte de cámara no reinicia el mundo; marca el cambio de escena o elipsis deliberados.',

@@ -50,3 +50,34 @@ test('keeps status, image-only and cloud workflows out of the director instructi
   const resume = request('Continúa la producción del capítulo guardado, sin crear otro guion.')
   assert.match(withMediaRoute(resume, local).system ?? '', /resume=true/u)
 })
+
+test('preflights the complete timeline before the first GPU dispatch, without leaking future beats', () => {
+  const input = request('Hazme un corto cinematográfico de un viaje y una sorpresa final.')
+  const system = withMediaRoute(input, local).system ?? ''
+  for (const requirement of [
+    /ANTES DE LA PRIMERA GENERACIÓN/u,
+    /línea temporal.*inicio, desarrollo y final/u,
+    /estado inicial.*estado final/u,
+    /posición.*orientación.*lado de pantalla/u,
+    /imagePrompt.*primer fotograma.*sin adelantar/u,
+    /videoPrompt.*invariantes globales/u,
+    /reserva los eventos futuros.*solo en la toma donde ocurren/u,
+    /efecto sonoro.*instante de su causa/u,
+    /[Cc]ompara el final.*inicio.*siguiente/u,
+    /[Cc]orrige contradicciones antes de llamar/u,
+    /corte deliberado.*misma acción/u,
+  ]) assert.match(system, requirement)
+  assert.equal(withMediaRoute(input, local).messages, input.messages)
+  assert.doesNotMatch(system, /viaje y una sorpresa final/u)
+  assert.doesNotMatch(withMediaRoute(request('¿Cómo se genera un video?'), local).system ?? '', /ANTES DE LA PRIMERA GENERACIÓN/u)
+})
+
+test('grounds informal production requests, not requests to explain how a model works', () => {
+  for (const text of ['Quiero un corto de una tormenta', '¿Me puedes hacer un video de una puesta de sol?',
+    'Please make a short movie about a traveler.']) {
+    assert.match(withMediaRoute(request(text),local).system ?? '', /ANTES DE LA PRIMERA GENERACIÓN/u)
+  }
+  for (const inquiry of ['Quiero saber qué modelo genera video', '¿Cómo se hace un video?', 'Which model creates videos?']) {
+    assert.doesNotMatch(withMediaRoute(request(inquiry),local).system ?? '', /ANTES DE LA PRIMERA GENERACIÓN/u)
+  }
+})

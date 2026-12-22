@@ -1325,3 +1325,16 @@ it('publishes owned reference previews, then completes a short standalone video 
     expect(saveFile).toHaveBeenCalledOnce()
   } finally {await rm(root,{ recursive:true,force:true })}
 })
+
+it('exposes the pre-render production plan in the native tool guidance', () => {
+  const descriptions=new Map<string,string>()
+  const ctx={
+    tools:{ register(tool:{ name:string;description:string }){descriptions.set(tool.name,tool.description);return()=>{}} },
+    subprocess:{},attachments:{},get:()=>undefined,
+  } as unknown as Context
+  installCodexImageGeneration(ctx)
+  const description=descriptions.get('local_video_generation')
+  expect(description).toContain('ANTES DE LA PRIMERA GENERACIÓN')
+  expect(description).toContain('reserva los eventos futuros')
+  expect(description).toContain('Corrige contradicciones antes de llamar')
+})
