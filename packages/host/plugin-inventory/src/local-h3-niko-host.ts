@@ -1,3 +1,4 @@
+import { reframeH3ApprovedPortrait } from './local-h3-reframe.js'
 import { nikoSpeechDeadline } from './local-h3-niko-timeline.js'
 import type { DrawSceneInput } from './local-h3-niko-anchors.js'
 import { createHash, randomUUID } from 'node:crypto'
@@ -133,6 +134,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
   }
   const deps:NikoProductionDeps = {
     pin,drawGroup:draw,...(preview ? { preview } : {}),...(drawScene ? { drawScene }:{}),
+    reframeScene: input=>reframeH3ApprovedPortrait(media.python,input.group,input.portrait,signal),
     verifyAnchor: input=>verifyH3Anchor(input,options,signal),
     lease:async<T>(fn:()=>Promise<T>)=>{
       if(!local.withImageGpuTurn)throw Error('No hay relevo seguro de GPU.')

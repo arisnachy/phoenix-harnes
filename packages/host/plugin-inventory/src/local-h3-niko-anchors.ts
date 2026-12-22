@@ -19,6 +19,7 @@ export type VerifyAnchorInput={ png:Buffer;prompt:string;references:readonly Ide
 export interface AnchorDeps{
   drawGroup:()=>Promise<Buffer>
   drawScene?:(input:DrawSceneInput)=>Promise<Buffer>
+  reframeScene?:(input:{ group:Buffer;portrait:Buffer;ordinal:number;prompt:string })=>Promise<Buffer|undefined>
   verifyAnchor?:(input:VerifyAnchorInput)=>Promise<{ status:'match'|'mismatch'|'unclear';reason?:string }>
   lease:<T>(fn:()=>Promise<T>)=>Promise<T>
   resolveSpeaker?:(name:string,group:Buffer,traits?:string,canonical?:Buffer)=>Promise<Buffer>
@@ -64,6 +65,18 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
       identityV2=true
     }
   }
+  let reframeV1=false
+  if(identityV2&&deps.reframeScene){
+    const policy=join(folder,'anchor-reframe-policy-v1.json'),stored=await optional(policy)
+    const value='{"version":1}'
+    if(stored){
+      if(stored.toString()!==value)throw Error('Política de reencuadre alterada.')
+      reframeV1=true
+    }else if(!await optional(join(folder,'shot-1.json'))){
+      await writeFile(policy,value,{ flag:'wx' })
+      reframeV1=true
+    }
+  }
   const refs=new Map<string,IdentityRef>((plan.characterReferences??[]).map(ref=>[key(ref.name),ref]))
   for(const shot of timeline.shots.filter(s=>!s.continuation)){
     signal.throwIfAborted()
@@ -77,12 +90,45 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
         ...(identityV2?['Preserve the returning character’s hairstyle, garment cut, colors and persistent props'
           +' from the approved first-frame design.'
           +' Visible cast and new camera instructions above override the old composition; never add off-screen characters. '
-          +'Original design for wardrobe and persistent objects only: '+plan.imagePrompt.slice(0,1800)]:[])]:[])].filter(Boolean).join(' ')
+          +(reframeV1?'Use the supplied portrait for identity and wardrobe; depict only cast explicitly visible in this shot.'
+            :'Original design for wardrobe and persistent objects only: '+plan.imagePrompt.slice(0,1800))]:[])]:[])]
+      .filter(Boolean).join(' ')
       : [plan.imagePrompt,plan.visualStyle].filter(Boolean).join(' ')
-    const base=timeline.cutAware?join(folder,'anchor-'+shot.ordinal+(identityV2&&returning.length?'-identity-v2':'')):join(folder,'group')
+    const version=identityV2&&returning.length?(reframeV1?'-identity-v3':'-identity-v2'):''
+    let base=timeline.cutAware?join(folder,'anchor-'+shot.ordinal+version):join(folder,'group')
     const exposureHash=sha(JSON.stringify({ prompt,refs:returning.map(r=>({ name:r.name,sha:sha(r.png) })) }))
     let group:Buffer|undefined
-    for(let attempt=0;attempt<2;attempt++){
+    let reframeAccepted=false
+    const previous=[...result.values()].at(-1)
+    const reframeSubject=returning[0]
+    const previousPortrait=previous&&reframeSubject?previous.identities.get(key(reframeSubject.name)):undefined
+    // An intentional tighter shot at the same location can use actual pixels; never infer a new place or reverse a camera from a crop.
+    const sameLocation=/\b(?:same|mismo|misma)\b/iu.test(shot.anchor)
+      && !/\b(?:reverse|contraplano|opposite side|lado contrario)\b/iu.test(shot.anchor)
+      && /\b(?:single shot|close[- ]up|medium shot|plano medio|primer plano|plano individual)\b/iu.test(shot.anchor)
+    if(reframeV1&&shot.cast.length===1&&returning.length===1&&sameLocation&&previous&&previousPortrait
+      &&deps.reframeScene&&deps.verifyAnchor){
+      const reframeBase=join(folder,'anchor-'+shot.ordinal+'-reframe-v1')
+      const path=reframeBase+'.png'
+      const candidate=await optional(path)??await deps.reframeScene({
+        group:previous.png,portrait:previousPortrait,ordinal:shot.ordinal,prompt,
+      })
+      if(candidate&&candidate.length&&candidate.length<=24_000_000){
+        if(!await optional(path))await writeFile(path,candidate,{ flag:'wx' })
+        const identity={ exposureHash,sha:sha(candidate),ordinal:shot.ordinal,sourceSha:previous.sha,portraitSha:sha(previousPortrait) }
+        const marker=reframeBase+'.verdict.json'
+        const prior=await matchRecord(marker,identity)
+        const check:Awaited<ReturnType<NonNullable<AnchorDeps['verifyAnchor']>>>=prior==='match'||prior==='mismatch'
+          ?{ status:prior }:await deps.verifyAnchor({
+            png:candidate,prompt,references:returning,ordinal:shot.ordinal,
+          })
+        if(check.status==='unclear')throw new HarnessError('Referencia conservada; estado inicial no certificado: '
+          +(check.reason??'no se distingue el reencuadre'),'PHOENIX_H3_REFERENCE_REVIEW')
+        if(!prior)await writeFile(marker,JSON.stringify({ ...identity,status:check.status }),{ flag:'wx' })
+        if(check.status==='match'){group=candidate;base=reframeBase;reframeAccepted=true}
+      }
+    }
+    for(let attempt=0;attempt<2&&!reframeAccepted;attempt++){
       const suffix=attempt===0?'':'-retry'
       const path=base+suffix+'.png'
       group=await optional(path)
@@ -99,12 +145,14 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
       const marker=base+suffix+'.verdict.json'
       const prior=await matchRecord(marker,identity)
       if(prior==='match')break
-      const check=prior==='mismatch'?{ status:'mismatch' as const }:await deps.verifyAnchor({
-        png:group,prompt,references:returning,ordinal:shot.ordinal,
-      })
+      const check:Awaited<ReturnType<NonNullable<AnchorDeps['verifyAnchor']>>>=prior==='mismatch'
+        ?{ status:'mismatch' as const }:await deps.verifyAnchor({
+          png:group,prompt,references:returning,ordinal:shot.ordinal,
+        })
       if(check.status==='unclear')throw new HarnessError('Referencia conservada; estado inicial no certificado: '
         +(check.reason??'sin evidencia'),'PHOENIX_H3_REFERENCE_REVIEW')
-      if(!prior)await writeFile(marker,JSON.stringify({ ...identity,status:check.status }),{ flag:'wx' })
+      if(!prior)await writeFile(marker,JSON.stringify({ ...identity,status:check.status,
+        ...(check.reason?{ reason:check.reason.slice(0,500) }:{}) }),{ flag:'wx' })
       if(check.status==='match')break
       if(attempt===1||!deps.drawScene)throw Error('Referencia inicial incorrecta tras el reintento permitido.')
       // Existing legacy attempt may already own this group hash. Do not relink

@@ -222,3 +222,34 @@ test('binds independent reference roles to actual image sockets without blending
   assert.match(spoken,/never blend/u)
   assert.doesNotMatch(nikoReferenceDirective(['Marco']),/<Picture 2>/u)
 })
+
+test('a stable same-location single-character cut tries exact approved pixels before drawing a new image',async()=>{
+  const { prepareNikoAnchors }=await import('../src/local-h3-niko-anchors.ts')
+  const root=await mkdtemp(join(tmpdir(),'phoenix-reframe-'))
+  try{
+    const two={ ...plan,durationSeconds:12,scenes:['[cast: Aitana] Aitana sits.',
+      '[cut] [cast: Aitana] [anchor: Medium single shot of Aitana at the same table.] She looks up.'],dialogue:['',''] }
+    const timeline=compileNikoTimeline(two)
+    let draws=0,reframes=0
+    const deps={
+      drawGroup:async()=>{throw Error('Legacy draw not allowed')},
+      drawScene:async()=>{draws++;return Buffer.from('approved-group')},
+      reframeScene:async(input:{ group:Buffer;portrait:Buffer;ordinal:number;prompt:string })=>{
+        reframes++;assert.equal(input.group.toString(),'approved-group')
+        assert.equal(input.portrait.toString(),'approved-portrait')
+        assert.equal(input.ordinal,2)
+        return Buffer.from('real-reframed-pixels')
+      },
+      verifyAnchor:async()=>({ status:'match' as const }),
+      lease:async<T>(fn:()=>Promise<T>)=>fn(),
+      resolveSpeaker:async()=>Buffer.from('approved-portrait'),
+    }
+    const signal=new AbortController().signal
+    const result=await prepareNikoAnchors(root,two,timeline,deps,signal)
+    assert.equal(result.get(2)?.png.toString(),'real-reframed-pixels')
+    assert.equal(draws,1);assert.equal(reframes,1)
+    await writeFile(join(root,'shot-1.json'),'{"attemptId":"active"}')
+    await prepareNikoAnchors(root,two,timeline,deps,signal)
+    assert.equal(draws,1);assert.equal(reframes,1)
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
