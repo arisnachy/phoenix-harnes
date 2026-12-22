@@ -27,6 +27,7 @@ import {
 import type { GenerateOptions, LlmCallConfig, LlmModelContext, Message, PreparedLlmCall } from '@phoenix-ai/dsh-llm'
 import {
   BlockAssembler,
+  CallId,
   LlmError,
   createAssistantMessage,
   createUserMessage,
@@ -921,6 +922,40 @@ export class ReactLoopAgent implements Agent {
       const { request, preparedCall } = await this.buildRequest(
         turn, step, assembly.tools, system, boundaryMessages, signal, auditId, assembly, repairToolFormat,
       )
+      // Deterministic first step for an explicitly requested same-video resume.
+      // Tools owns the scoped intent and offered schema; normal dispatch still
+      // enforces all permissions and the native tool resolves the exact plan.
+      const resumeTool = 'local_video_generation'
+      if (step === 1 && request.provider === 'phoenix-local' && request.tools?.length === 1
+        && request.tools[0]?.name === resumeTool && this.inbox.nextStep.length === 0
+        && assembly.sections.some(section => section.name === 'tools:local-standalone-video-resume' && section.text.length > 0)) {
+        const events = this.session.events
+        const start = events.findLastIndex(event => event.type === 'turn/start' && event.data.turn === turn)
+        const current = start >= 0 ? events.slice(start + 1) : []
+        const humans = current.flatMap(event => event.type === 'user/message' && event.data.source.kind === 'user' ? [event.data] : [])
+        const claimed = humans.length === 1 ? humans[0] : undefined
+        if (claimed && isTextOnlyHumanBatch(humans) && !isExplicitUserStop(claimed)
+          && !current.some(event => event.type === 'tool/call' && event.data.name === resumeTool)) {
+          signal.throwIfAborted()
+          const call = { type: 'tool-call' as const, id: CallId(randomUUID()), name: resumeTool, arguments: '{}' }
+          this.session.append('assistant/message', {
+            turn, step,
+            message: createAssistantMessage({ content: [call], source: { provider: 'phoenix-host', model: 'video-resume' } }),
+          }, { surfaceOp: 'append', sourceEventSeqs: [] })
+          this.toolBoundaryActive = true
+          try {
+            const { concluded } = await executeToolCalls(
+              this.loopCtx, turn, step, [call], signal,
+              context => this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [context]),
+              localOfferedTools(request), language,
+            )
+            signal.throwIfAborted()
+            return concluded ? { kind: 'completed' } : null
+          } finally {
+            this.toolBoundaryActive = false
+          }
+        }
+      }
       const streamStartedAt = Date.now()
       const localLatency = request.provider === 'phoenix-local'
       const traceLocalLatency = localLatency && process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1'

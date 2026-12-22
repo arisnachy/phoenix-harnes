@@ -1408,11 +1408,11 @@ it('offers the native execution schema when the saved-screenplay constraint forb
   } finally { await ctx.fiber.dispose() }
 })
 
-it('focuses a local same-video resume on the authorized native tool until it settles', async () => {
+it('automatically dispatches a local same-video resume once before the model responds', async () => {
   const name = 'local_video_generation'
   const request = 'Continúa el mismo corto, conserva la toma guardada y termina el video.'
   const adapter = new NavigationAdapter([
-    { tool: { name, arguments: {} } }, { text: 'Continuado' },
+    { text: 'Continuado' },
     { text: 'Cambio de plan' }, { text: 'Pausado' }, { text: 'Consulta' },
   ])
   const ctx = await mountAgentLoop(adapter)
@@ -1430,9 +1430,12 @@ it('focuses a local same-video resume on the authorized native tool until it set
     await run('No continúes el mismo corto; cancela el render.')
     await run('Te pregunto qué significa «continúa el mismo corto».')
     expect(calls).toEqual([{}])
-    expect(adapter.requests[0]?.tools?.map(item => item.name)).toEqual([name])
-    expect(adapter.requests[0]?.system).toContain('local_video_generation {}')
-    for(const later of adapter.requests.slice(1)){
+    const routed = agent.session.events.filter(event => event.type === 'assistant/message'
+      && event.data.message.source.provider === 'phoenix-host' && event.data.message.source.model === 'video-resume')
+    expect(routed).toHaveLength(1)
+    expect(adapter.requests).toHaveLength(4)
+    expect(JSON.stringify(adapter.requests[0]?.messages)).toContain('fixture video')
+    for (const later of adapter.requests) {
       expect(later.tools?.map(item => item.name)).toContain('tool_search')
       expect(later.system).not.toContain('local_video_generation {}')
     }
@@ -1450,5 +1453,31 @@ it('does not synthesize native video guidance or offer when the capability is ab
     expect(adapter.requests[0]?.tools?.map(item=>item.name)).toContain('tool_search')
     expect(adapter.requests[0]?.tools?.map(item=>item.name)).not.toContain('local_video_generation')
     expect(adapter.requests[0]?.system).not.toContain('local_video_generation {}')
+  } finally { await ctx.fiber.dispose() }
+})
+
+it.each(['cloud override', 'abort during request'] as const)('does not route video automatically after %s', async (scenario) => {
+  const name = 'local_video_generation'
+  const adapter = new NavigationAdapter([{ text: 'No se ejecutó' }])
+  const ctx = await mountAgentLoop(adapter)
+  ctx.llm.registerAdapter(['fixture-cloud'], adapter)
+  let calls = 0
+  ctx.tools.register({ ...tool(name), execute: async () => { calls++; return 'fixture video' } })
+  const agent = ctx.agentLoop.create(SessionId('resume-boundary-'+scenario), { provider: 'phoenix-local', model: 'navigation-test' })
+  ctx.on('agent/request', async ({ agent:subject }, next) => {
+    const config = await next()
+    if (subject !== agent) return config
+    if (scenario === 'cloud override') return { ...config, provider:'fixture-cloud' }
+    agent.cancel({ kind:'user' })
+    return config
+  })
+  try {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message('Continúa el mismo corto, conserva la toma guardada y termina el video.', { kind:'user' }))
+    await idle
+    expect(calls).toBe(0)
+    expect(agent.session.events.some(event => event.type==='tool/call' && event.data.name===name)).toBe(false)
+    if(scenario === 'cloud override')expect(adapter.requests[0]?.provider).toBe('fixture-cloud')
+    else expect(adapter.requests).toHaveLength(0)
   } finally { await ctx.fiber.dispose() }
 })
