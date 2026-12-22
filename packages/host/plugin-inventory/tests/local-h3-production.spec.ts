@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect, it } from 'vitest'
-import { localH3ContinuousBed, localH3FinishPlan, localH3MotionFlags, produce, shotLengths } from '../src/local-h3-production.js'
+import { localH3ContinuousBed, localH3FinishPlan, localH3MotionFlags, produce, resolveH3SpeakerVoice, shotLengths } from '../src/local-h3-production.js'
 
 it('keeps a single timeline for shorts and hour-long productions', () => {
   expect(shotLengths(6, 2)).toEqual([3, 3])
@@ -371,5 +371,44 @@ it('checkpoints repaired silent audio after two rejected candidates and keeps th
     const [folder] = await readdir(root)
     expect(await readFile(join(root, folder!, '0.mp4'), 'utf8')).toBe('same video with wind')
     expect(await readFile(join(root, folder!, '0.rejected-voice.mp4'), 'utf8')).toBe('invented speech 1')
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it('keeps the selected cast voice and refuses to promote uncertain speech to a series final', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-series-voices-'))
+  const voices = [
+    { speaker: 'Abril', voice: 'clear Dominican Spanish female voice' },
+    { speaker: 'Mentor', voice: 'raspy elderly Spanish male voice' },
+  ]
+  const plan = {
+    workspace: root, imagePrompt: 'Stage', videoPrompt: 'Scene', durationSeconds: 16,
+    scenes: ['Two characters look at the sky. [speaker: Abril]', 'Clouds part.'],
+    dialogue: ['Mira el cielo.', ''], speakerVoices: voices, speechQuality: 'verified-series' as const,
+    nativeAudio: { language: 'Spanish', voice: 'global female, mentor male, boy, villain', soundscape: 'Quiet', music: 'N/A' },
+  }
+  const prompts: string[] = []
+  const render = async (_image: Buffer, prompt: string) => {
+    prompts.push(prompt)
+    return Buffer.from('take')
+  }
+  const review = async () => 'review' as const
+  try {
+    await expect(produce({ root, python: 'unused' }, plan, AbortSignal.timeout(5000),
+      async () => Buffer.from('cast'), render, review)).rejects.toThrow('No se pudo verificar')
+    expect(prompts).toHaveLength(2)
+    for (const prompt of prompts) {
+      expect(prompt).toContain(voices[0]!.voice)
+      expect(prompt).not.toContain(voices[1]!.voice)
+      expect(prompt).not.toContain(plan.nativeAudio.voice)
+    }
+    const folder = join(root, (await readdir(root))[0]!)
+    expect(await readdir(folder)).toContain('0.review.mp4')
+    expect(await readdir(folder)).not.toContain('0.mp4')
+    await expect(produce({ root, python: 'unused' }, plan, AbortSignal.timeout(5000),
+      async () => Buffer.from('cast'), render, review)).rejects.toThrow('No se pudo verificar')
+    expect(prompts).toHaveLength(2)
+    expect(resolveH3SpeakerVoice(voices, ' MENTOR ', true)).toBe(voices[1])
+    expect(() => resolveH3SpeakerVoice(voices, 'Invitado', true)).toThrow('ficha de voz')
+    expect(() => resolveH3SpeakerVoice([...voices, voices[0]!], 'Abril', true)).toThrow('duplicada')
   } finally { await rm(root, { recursive: true, force: true }) }
 })

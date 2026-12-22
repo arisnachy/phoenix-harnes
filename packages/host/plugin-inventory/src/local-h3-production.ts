@@ -77,12 +77,41 @@ export type Plan = {
   scenes: string[]
   dialogue?: string[]
   nativeAudio?: { speakerAppearance?: 'adult-woman' | 'adult-man' | 'girl' | 'boy'; language: string; voice: string; soundscape: string; music: string }
+  speakerVoices?: readonly H3SpeakerVoice[]
+  speechQuality?: 'verified-series'
   guideWav?: string
   characterReferences?: readonly { name: string; png: Buffer }[]
   durationSeconds: number
   workspace: string
 }
 const speakerLabels = { 'adult-woman': 'an adult woman', 'adult-man': 'an adult man', girl: 'a girl', boy: 'a boy' } as const
+export interface H3SpeakerVoice {
+  speaker: string
+  voice: string
+  speakerAppearance?: keyof typeof speakerLabels
+}
+
+/** Resolve one explicit cast voice; never split a free-form voice list. */
+export function resolveH3SpeakerVoice(
+  entries: readonly H3SpeakerVoice[] | undefined, speaker: string | undefined, required: boolean,
+): H3SpeakerVoice | undefined {
+  const key = (value: string) => value.trim().normalize('NFKC').toLowerCase()
+  if (entries === undefined && !required) return undefined
+  const names = new Set<string>()
+  let selected: H3SpeakerVoice | undefined
+  for (const entry of entries ?? []) {
+    const label = key(entry.speaker)
+    if (!label || label.length > 80 || names.has(label) || !entry.voice.trim()
+      || entry.voice.length > 240 || /[\r\n<>\[\]]/u.test(entry.voice)
+      || (entry.speakerAppearance !== undefined && !Object.hasOwn(speakerLabels, entry.speakerAppearance))) {
+      throw Error('Ficha de voz de reparto inválida o duplicada.')
+    }
+    names.add(label)
+    if (speaker && key(speaker) === label) selected = entry
+  }
+  if (!selected) throw Error('La toma hablada necesita una ficha de voz del hablante indicado.')
+  return selected
+}
 
 /** A single procedural bed is safe only for known ambiance and bounded, verified speech. */
 export function localH3ContinuousBed(nativeAudio: Plan['nativeAudio'], dialogue: readonly string[] | undefined,
@@ -191,6 +220,8 @@ finishProfile?: string) {
   if (lines && (lines.length !== lengths.length || lines.some(line => typeof line !== 'string' || line.length > 500 || line.includes('\0')))) {
     throw Error('Diálogo inválido. Usa una línea por toma.')
   }
+  const strictSpeech = plan.speechQuality === 'verified-series'
+  if (strictSpeech && (!verifyDialogue || !plan.nativeAudio)) throw Error('Falta la verificación local de audio de la serie.')
   const finish = localH3FinishPlan(plan.scenes, lines, !!verifyDialogue && !!plan.nativeAudio)
   const scenes = plan.scenes.map(scene => scene.trim().replace(/^\[(?:cut|scene change)\]\s*/iu, ''))
   if (scenes.length > 1 && (scenes.some(scene => !scene) || new Set(scenes.map(scene => scene.toLowerCase())).size !== scenes.length)) {
@@ -200,16 +231,27 @@ finishProfile?: string) {
   if (refs.length > 2 || (refs.length > 0 && !plan.series)) throw Error('Selecciona hasta dos personajes de la serie.')
   const refReceipts = refs.map(({ name, png }) => ({ name, hash: createHash('sha256').update(png).digest('hex') }))
   const speakers: Array<string | undefined> = []
+  const appearances: Array<H3SpeakerVoice['speakerAppearance']> = []
   const timedTracks: Array<{ original: string; timed: string; sound: string }> = []
   const prompts = scenes.map((scene, i) => {
     const continuation = finish[i]?.matchPrevious === true
     const line = lines?.[i]?.trim()
     if (plan.nativeAudio !== undefined) {
-      const { language, voice, soundscape, music } = plan.nativeAudio
+      const { language, soundscape, music } = plan.nativeAudio
       const direction = scene || (scenes.length === 1 ? plan.videoPrompt : '')
       if ([direction, line].some(text => text && /<\s*\/?\s*d\b/iu.test(text))) {
         throw Error('Deja el diálogo literal separado y sin marcas dentro de las acotaciones.')
       }
+      const marks = [...direction.matchAll(/\[speaker:\s*([^\[\]\r\n<>]{1,80})\]/giu)]
+      const mark = marks[0]
+      if (marks.length > 1 || (mark && (!line || !mark[1]?.trim()))) throw Error('Usa un hablante por toma con diálogo.')
+      speakers[i] = mark?.[1]?.trim()
+      const castVoice = line ? resolveH3SpeakerVoice(plan.speakerVoices, speakers[i], strictSpeech) : undefined
+      const voice = line ? castVoice?.voice ?? plan.nativeAudio.voice : ''
+      const appearance = line
+        ? castVoice?.speakerAppearance ?? (castVoice === undefined ? plan.nativeAudio.speakerAppearance : undefined)
+        : undefined
+      appearances[i] = appearance
       const headings = [
         /(?:^|\n)\s*(?:subject_definitions|summary|retention_analysis|detailed_description)\s*:/iu,
         /(?:^|\n)\s*(?:integrated_multimodal_description|overall_soundscape|non_diegetic_music)\s*:/iu,
@@ -219,7 +261,7 @@ finishProfile?: string) {
       }
       const definitions = [
         (continuation && temporal) ? '<Picture 1> is the exact final frame; <Video 1> is the last 22 silent frames of the previous shot.' : '<Picture 1> is the cast and setting reference.',
-        ...[h3SpeakerVisualDirection(plan.nativeAudio.speakerAppearance)].filter(Boolean),
+        ...[h3SpeakerVisualDirection(appearance)].filter(Boolean),
         ...(continuation && !temporal ? ['<Picture 2> is the last retained frame of the previous shot.'] : []),
         ...refs.map(({ name }, position) => '<Picture ' + (position + (continuation && !temporal ? 3 : 2)) + '> is the approved reference for ' + JSON.stringify(name) + '.'),
       ]
@@ -228,10 +270,7 @@ finishProfile?: string) {
         ...(continuation && !temporal ? ['<Picture 2>: fully_preserved - start from its pose, composition and lighting.'] : []),
         ...refs.map((_ref, position) => '<Picture ' + (position + (continuation && !temporal ? 3 : 2)) + '>: fully_preserved - retain character identity.'),
       ]
-      const marks = [...direction.matchAll(/\[speaker:\s*([^\[\]\r\n<>]{1,80})\]/giu)]
-      const mark = marks[0]
-      if (marks.length > 1 || (mark && (!line || !mark[1]?.trim()))) throw Error('Usa un hablante por toma con diálogo.')
-      speakers[i] = mark?.[1]?.trim()
+
       const speaker = speakers[i] ?? 'the visible speaker'
       const words = line?.replace(/\s+/gu, ' ').replace(/[.?!…]+$/u, end => end.match(/[?!]/u)?.[0] ?? '.')
       const literal = words && !/[.!?]$/u.test(words) ? words + '.' : words
@@ -323,7 +362,12 @@ finishProfile?: string) {
     const total = clips.length
     let rendered = false
     for (const [i, clip] of clips.entries()) {
-      if (await exists(clip.path)) continue
+      if (await exists(clip.path)) {
+        if (strictSpeech && await exists(join(dir, String(i) + '.speech-uncertain'))) {
+          throw Error('La toma ' + (i + 1) + ' está pendiente de verificar. No se generó un montaje final.')
+        }
+        continue
+      }
       if (rendered) return { completed: i, total }
       const review = join(dir, i + '.review.mp4')
       const uncertain = join(dir, String(i) + '.speech-uncertain')
@@ -363,7 +407,7 @@ finishProfile?: string) {
       const renderSeconds = Math.min(15, Math.max(5, keptSeconds + reserve))
       let renderPrompt = prompt
       if (line === '') {
-        const incompatible = h3SpeakerVisualDirection(plan.nativeAudio?.speakerAppearance)
+        const incompatible = h3SpeakerVisualDirection(appearances[i])
         if (incompatible) renderPrompt = renderPrompt.replace('\n' + incompatible + '\n', '\n')
         const constraint = '\nNo speech, whispers, vocals or dialogue. Music, if requested above, is strictly instrumental.'
         if (renderPrompt.length + constraint.length <= 2500) renderPrompt += constraint
@@ -447,7 +491,7 @@ finishProfile?: string) {
         } catch { signal.throwIfAborted() }
         finally { await unlink(working).catch(() => {}) }
       }
-      if (!output && fallback) {
+      if (!output && fallback && !strictSpeech) {
         await commit(uncertain, String(i + 1))
         output = fallback
         speechBounds = undefined
