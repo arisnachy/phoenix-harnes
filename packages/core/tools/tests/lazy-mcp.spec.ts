@@ -1194,6 +1194,12 @@ it.each([
   ['Repite la prueba como video suelto con MiniMax, no como serie.', 'local_video_generation', true],
   ['No repitas el video hasta que lo revise.', 'local_video_generation', false],
   ['Reanuda la serie aventura donde quedó', 'local_video_generation', true],
+  ['Continúa la producción de Ecos de Aurora desde el capítulo uno que está guardado. Usa la recuperación automática; '
+    + 'no vuelvas a redactar el guion. Entrégame el capítulo completo de cinco minutos.', 'local_video_generation', true],
+  ['No continúes la producción del capítulo guardado', 'local_video_generation', false],
+  ['¿Cómo va la producción del capítulo guardado?', 'local_video_generation', false],
+  ['Retoma el capítulo guardado de mi novela', 'local_video_generation', false],
+
   ['Crea el próximo capítulo de la serie aventura', 'local_video_generation', true],
   ['¿En qué capítulo quedó la serie aventura?', 'local_video_generation', false],
   ['Reanuda la serie aventura, episodio 2', 'local_video_generation', true],
@@ -1223,6 +1229,12 @@ it.each([
       localToolBudget: { maxTools: 100, maxSchemaChars: 100_000 },
     })
     expect(result.tools.some(item => item.name === name)).toBe(admitted)
+    if (name === 'local_video_generation') {
+      const found = await ctx.tools.execute({
+        signal, callId: CallId('find-authorized-video'), name: 'tool_search', agent, arguments: { names: [name] },
+      })
+      expect(JSON.stringify(found.value).includes(name)).toBe(admitted)
+    }
     await ctx.tools.execute({ signal, callId: CallId('local-media-intent'), name, agent, arguments: {} })
     expect(calls).toEqual(admitted ? [name] : [])
   } finally {
@@ -1310,5 +1322,32 @@ it('repairs only a visible schema and keeps prior selections on a blocked repair
     expect((await repair('unknown')).value).toMatchObject({ selected: 0 })
     expect((await ctx.systemPrompt.assemble({ scope: agent, requestProvider: 'phoenix-local' })).tools.map(t => t.name)).toContain(name)
     expect(calls).toBe(0)
+  } finally { await ctx.fiber.dispose() }
+})
+
+
+it('eagerly reoffers video for a saved chapter of this session, but not for a novel', async () => {
+  const name = 'local_video_generation'
+  const adapter = new NavigationAdapter([
+    { tool: { name, arguments: {} } }, { text: 'Plan saved' },
+    { tool: { name, arguments: {} } }, { text: 'Continued' },
+    { text: 'Novel response' },
+  ])
+  const ctx = await mountAgentLoop(adapter)
+  let calls = 0
+  ctx.tools.register({ ...tool(name), execute: async () => { calls++; return 'fixture receipt' } })
+  const agent = ctx.agentLoop.create(SessionId('saved-native-video'), { provider: 'phoenix-local', model: 'navigation-test' })
+  const run = async (text: string) => {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message(text, { kind: 'user' }))
+    await idle
+  }
+  try {
+    await run('Crea un video de prueba')
+    await run('Retoma el capítulo guardado donde quedó')
+    await run('Retoma el capítulo guardado de mi novela')
+    expect(calls).toBe(2)
+    expect(adapter.requests[2]?.tools?.map(item => item.name)).toContain(name)
+    expect(adapter.requests[4]?.tools?.map(item => item.name)).not.toContain(name)
   } finally { await ctx.fiber.dispose() }
 })

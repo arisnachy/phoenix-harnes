@@ -93,6 +93,15 @@ function namedEpisodeRequest(query: string): boolean {
   return /\bseries?\b/u.test(query) && /\b(?:episodio|capitulo|continua|reanuda|pendiente)\b/u.test(query)
 }
 
+function episodeContinuation(query: string): boolean {
+  return /^(?:(?:\[finix team\]|por favor)\s*[,\s]*)*(?:continua|reanuda|retoma|sigue)\s/u.test(query.trim())
+    && /\b(?:episodio|capitulo)\b/u.test(query)
+    && /\b(?:guardad[oa]|pendiente|donde quedo|desde|recuperacion)\b/u.test(query)
+    && !negatedMediaRequest(query)
+    && !/\b(?:no|nunca)\s+(?:(?:lo|la)\s+)?(?:continues|reanudes|retomes|sigas)\b/u.test(query)
+    && !/\b(?:novela|libro|audiolibro|podcast)\b/u.test(query)
+}
+
 function localVideoIntent(text: string | undefined): boolean {
   if (text === undefined) return false
   const query = localDiscoveryText(text)
@@ -109,6 +118,7 @@ function localVideoIntent(text: string | undefined): boolean {
   const videoRetry = /\b(?:repite|reintenta)\s+(?:la\s+prueba\s+como\s+|el\s+|un\s+)?video\b/u
   if ((directRetry.test(query.trim()) || videoRetry.test(query))
     && !/\b(?:no|nunca|sin)\s+(?:repite|repitas|reintenta|reintentes)\b/u.test(query)) return true
+  if (episodeContinuation(query) && /\bproduccion\b/u.test(query)) return true
   if (namedEpisodeRequest(query) && /\b(?:continua\w*|reanuda\w*|crea|genera|renderiza)\b/u.test(query)) return true
   if (/\b(?:renderiza|genera|crea|haz)\s+(?:(?:el|un|este|ese|la|una|esta|esa)\s+)?(?:intro|introduccion)\b/u.test(query)) return true
   return /\b(?:videos?|clips?|tomas?|cortometraje|largometraje|pelicula|minimax h3|ref2va|local_video_generation)\b/u.test(query)
@@ -1244,6 +1254,12 @@ export class ToolRuntime extends Service {
     return localExplicitImageIntent(text) || (scope !== undefined && this.imageCorrection.has(scope))
   }
 
+  private readonly videoContinuation = new WeakSet<ScopeKey>()
+
+  private videoIntent(scope: ScopeKey | undefined, text: string | undefined): boolean {
+    return localVideoIntent(text) || (scope !== undefined && this.videoContinuation.has(scope))
+  }
+
   private readonly localHumanText = new WeakMap<ScopeKey, string>()
   private readonly localInitialSeeded = new WeakSet<ScopeKey>()
   private readonly localWebReadPending = new WeakMap<ScopeKey, { fallbackUrl?: string; failed: boolean }>()
@@ -1290,6 +1306,22 @@ export class ToolRuntime extends Service {
       const text = message.content
         .flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
       const query = localDiscoveryText(text)
+      this.videoContinuation.delete(agent)
+      if (localDiscovery(agent) && episodeContinuation(query)) {
+        const prior = agent.session?.events?.slice(-512).reverse() ?? []
+        let humanTurns = 0
+        for (const event of prior) {
+          if (event.type === 'user/message' && event.data.source.kind === 'user' && event.data.id !== message.id
+            && ++humanTurns > 3) break
+          if (event.type === 'tool/call' && (event.data.name === LOCAL_VIDEO_TOOL || event.data.name === NATIVE_IMAGE_GENERATION_TOOL)) {
+            if (event.data.name === LOCAL_VIDEO_TOOL && prior.some(result =>
+              result.type === 'tool/result' && result.data.message.source.callId === event.data.callId && !result.data.error)) {
+              this.videoContinuation.add(agent)
+            }
+            break
+          }
+        }
+      }
       const recent = this.imageProduced.delete(agent)
       const resume = /\b(?:regenera|rehaz|reintenta|vuelve a generar|retoma|redraw|retry)\b/u.test(query)
       const lastImage = resume && localDiscovery(agent)
@@ -1381,6 +1413,7 @@ export class ToolRuntime extends Service {
         this.nativeImageFirst.delete(agent)
         this.imageCorrection.delete(agent)
         this.localHumanText.delete(agent)
+        this.videoContinuation.delete(agent)
         this.localInitialSeeded.delete(agent)
         this.localWebReadPending.delete(agent)
         this.discoveredMcpTools.delete(agent)
@@ -1760,6 +1793,7 @@ export class ToolRuntime extends Service {
     const candidates = [...view.visible.values()].filter(definition => !local
       || !unapprovedMediaAlternative(definition.name, currentText, view.visible)).filter(definition => local
       ? definition.name !== TOOL_SEARCH_NAME && definition.name !== RUN_CODE_NAME
+        && (definition.name !== LOCAL_VIDEO_TOOL || this.videoIntent(scope, currentText))
         && (definition.name !== NATIVE_IMAGE_GENERATION_TOOL || currentText === undefined || this.imageIntent(scope, currentText))
       : isMcpToolName(definition.name))
     if ((!local && !this.deferredMcpCatalog(view.visible.values(), scope)) || scope === undefined
@@ -2088,7 +2122,7 @@ export class ToolRuntime extends Service {
       definitions = definitions.filter(definition => !unapprovedMediaAlternative(definition.name, currentText, view.visible))
       const mediaQuery = /\b(?:minima[xz]|hailuo|videos?|imagen(?:es)?|images?|iamgen|iamage|qwen[\s-]+(?:image|imagen))\b/u
       const query = currentText === undefined ? '' : localDiscoveryText(currentText)
-      const statusTools = mediaQuery.test(query) ? LOCAL_MEDIA_STATUS : namedEpisodeRequest(query) ? ['local_video_status'] : []
+      const statusTools = mediaQuery.test(query) ? LOCAL_MEDIA_STATUS : (namedEpisodeRequest(query) || this.videoIntent(scope, currentText)) ? ['local_video_status'] : []
       if (statusTools.length > 0) {
         for (const name of statusTools) {
           const status = view.visible.get(name)
@@ -2098,7 +2132,7 @@ export class ToolRuntime extends Service {
     }
     const videoTool = view.visible.get(LOCAL_VIDEO_TOOL)
     definitions = definitions.filter(definition => definition.name !== LOCAL_VIDEO_TOOL)
-    if (videoTool !== undefined && requestProvider === 'phoenix-local' && localVideoIntent(currentText)) definitions.push(videoTool)
+    if (videoTool !== undefined && requestProvider === 'phoenix-local' && this.videoIntent(scope, currentText)) definitions.push(videoTool)
     const visible = this.modelVisibleDefinitions(definitions, agent)
     // The measured resident catalog is selected afresh from the current scope.
     // Canonical wire order avoids invalidating a native prefix just because
@@ -2392,7 +2426,7 @@ export class ToolRuntime extends Service {
     if (tool === undefined) return undefined
     const currentText = scope === undefined ? undefined : this.localHumanText.get(scope)
     if (localDiscovery(scope) && unapprovedMediaAlternative(name, currentText, view.visible)) return undefined
-    if (name === LOCAL_VIDEO_TOOL && !localVideoIntent(currentText)) return undefined
+    if (name === LOCAL_VIDEO_TOOL && !this.videoIntent(scope, currentText)) return undefined
     if (name === NATIVE_IMAGE_GENERATION_TOOL && localDiscovery(scope) && currentText !== undefined
       && !this.imageIntent(scope, currentText)) return undefined
     // Deferred MCP tools are still registered and retain their normal policy
