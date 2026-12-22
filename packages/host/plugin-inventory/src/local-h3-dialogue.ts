@@ -82,6 +82,24 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   })
   signal.throwIfAborted()
   const checked = second === null ? [] : tokens(second.text)
+  // A single leading Spanish vocal reaction does not change the scripted line.
+  // Require two independent matching reads, and preserve the whole audible reaction.
+  const naturalReaction = (words: string[]) => spanish && wanted.length >= 2
+    && words.length === wanted.length + 1 && ['ah', 'oh', 'eh', 'ay'].includes(words[0] ?? '')
+    && exact(words.slice(1))
+  if ((naturalReaction(heard) || naturalReaction(checked))
+    && (primaryExact || naturalReaction(heard)) && (exact(checked) || naturalReaction(checked))) {
+    if (primary.bounds && second?.bounds && Math.abs(primary.bounds.end - second.bounds.end) <= .35) {
+      const union = { start: Math.min(primary.bounds.start, second.bounds.start),
+        end: Math.max(primary.bounds.end, second.bounds.end) }
+      if (retainedEnd === undefined || union.end <= retainedEnd) {
+        onVerifiedSpeech?.(union)
+        return true
+      }
+      if (primary.bounds.end > retainedEnd + .04 && second.bounds.end > retainedEnd + .04) onConfirmedLateSpeech?.(union)
+    }
+    return 'review'
+  }
   // Both passes use VAD in ambience mode. An uncorroborated alarm must
   // not cause replacement of actual effects or music.
   if (wanted.length === 0) return second === null || checked.length === 0 ? 'review' : false

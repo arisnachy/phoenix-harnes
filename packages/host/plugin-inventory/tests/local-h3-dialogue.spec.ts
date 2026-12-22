@@ -159,3 +159,24 @@ it('confirms a two-word literal that crosses the requested trim using both exact
     expect(late).not.toHaveBeenCalled()
   }finally{speech.receipt=undefined;speech.fallback=undefined}
 })
+
+it('preserves a corroborated natural interjection and full speech tail, but not other added words', async () => {
+  const clip = Buffer.from('0000ftypisom')
+  const late = vi.fn(), bounds = vi.fn()
+  const verify = () => verifyLocalH3Dialogue(clip, 'Qué extraño', 'es', AbortSignal.timeout(5000), 'Mira', bounds, 5.92, late)
+  try {
+    speech.receipt = { text: 'Ah, qué extraño.', start: 3.88, end: 6.4 }
+    speech.fallback = { text: 'Ah, qué extraño.', start: 3.1, end: 6.14 }
+    expect(await verify()).toBe('review')
+    expect(late).toHaveBeenCalledExactlyOnceWith({ start: 3.1, end: 6.4 })
+    expect(bounds).not.toHaveBeenCalled()
+    speech.receipt = { text: 'Ah, qué extraño.', start: 2, end: 4.5 }
+    speech.fallback = { text: 'Qué extraño.', start: 2.1, end: 4.35 }
+    expect(await verify()).toBe(true)
+    expect(bounds).toHaveBeenCalledExactlyOnceWith({ start: 2, end: 4.5 })
+    speech.receipt = { text: 'Yo, qué extraño.', start: 2, end: 4.5 }
+    speech.fallback = { text: 'Yo, qué extraño.', start: 2.1, end: 4.35 }
+    expect(await verify()).toBe('review')
+    expect(bounds).toHaveBeenCalledTimes(1)
+  } finally { speech.receipt = undefined; speech.fallback = undefined }
+})
