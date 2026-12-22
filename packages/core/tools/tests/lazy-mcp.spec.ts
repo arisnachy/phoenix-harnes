@@ -1520,3 +1520,23 @@ it.each([
     expect(calls).toEqual(admitted?[name]:[])
   }finally{await ctx.fiber.dispose()}
 })
+it('recovers the exact previously used native video capability from the model selection without keyword matching',async()=>{
+  const name='local_video_generation'
+  const adapter=new NavigationAdapter([
+    {tool:{name,arguments:{}}},{text:'Video saved'},
+    {tool:{name:'tool_search',arguments:{query:name}}},{tool:{name,arguments:{}}},{text:'Revised'},
+    {tool:{name:'tool_search',arguments:{query:name}}},{text:'Not requested now'},
+  ])
+  const ctx=await mountAgentLoop(adapter)
+  let calls=0
+  ctx.tools.register({...tool(name),execute:async()=>{calls++;return 'fixture receipt'}})
+  const agent=ctx.agentLoop.create(SessionId('semantic-continuity-native-video'),{provider:'phoenix-local',model:'navigation-test'})
+  const run=async(text:string)=>{const idle=waitForIdle(ctx,agent);agent.followup(message(text,{kind:'user'}));await idle}
+  try{
+    await run('Crea un video de prueba')
+    await run('Deja la primera toma exactamente igual. En la segunda, que no se note el giro de cámara. Entrégame el corto completo ya arreglado, solo esa parte nueva.')
+    expect(calls).toBe(2)
+    await run('No hagas otro video todavía.')
+    expect(calls).toBe(2)
+  }finally{await ctx.fiber.dispose()}
+})

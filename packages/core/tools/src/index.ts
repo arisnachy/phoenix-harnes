@@ -1879,11 +1879,47 @@ export class ToolRuntime extends Service {
     })
   }
 
+  /** The model's exact selection is meaningful evidence when it returns to an
+   * actual successful operation in this same session. Unlike the eager hint,
+   * no vocabulary match is needed. The tool registry and explicit stop remain binding.
+   */
+  private recoverRecentMediaSelection(scope:ScopeKey,name:string):boolean {
+    if(name!==LOCAL_VIDEO_TOOL&&name!==NATIVE_IMAGE_GENERATION_TOOL)return false
+    const current=this.actualHumanText.get(scope)
+    if(!current)return false
+    const query=localDiscoveryText(current)
+    if((name===LOCAL_VIDEO_TOOL?videoNegatedRequest(query):negatedMediaRequest(query))
+      ||/^[¡!¿?\s]*(?:no|nunca)\s+(?:me\s+)?(?:corrijas|arregles|repares|ajustes|mejores|regeneres|repitas)\b/u.test(query))return false
+    const agent=scope as Partial<Agent>
+    const events=agent.session?.events?.slice(-2048).reverse()??[]
+    let humans=0
+    for(const event of events){
+      if(event.type==='user/message'&&event.data.source.kind==='user'&&++humans>4)break
+      if(event.type!=='tool/call'||event.data.name!==name)continue
+      const callId=event.data.callId
+      const proof=events.some(result=>(result.type==='tool/result'&&result.data.message.source.callId===callId&&!result.data.error)
+        ||(result.type==='tool/media-preview'&&result.data.callId===callId&&result.data.kind==='accepted'))
+      if(!proof)continue
+      this.semanticMedia.set(scope,new Set([...(this.semanticMedia.get(scope)??[]),name]))
+      return true
+    }
+    return false
+  }
+
   /** Return and select a bounded set of visible MCP schemas for one agent. */
   private searchMcpTools(rawArgs: unknown, scope?: ScopeKey, requestProvider?: string): JsonValue {
     const view = this.view(scope, requestProvider)
     const local = localDiscovery(scope, requestProvider)
     const currentText = scope === undefined ? undefined : this.localHumanText.get(scope)
+    const args=typeof rawArgs==='object'&&rawArgs!==null&&!Array.isArray(rawArgs)?rawArgs as Record<string,unknown>:{}
+    const requestedName=typeof args.query==='string'?args.query.trim().toLowerCase():Array.isArray(args.names)&&args.names.length===1
+      &&typeof args.names[0]==='string'?args.names[0]:undefined
+    const nativeExact=requestedName===LOCAL_VIDEO_TOOL||requestedName===NATIVE_IMAGE_GENERATION_TOOL
+    if(local&&scope!==undefined&&nativeExact&&view.visible.has(requestedName)&&view.visible.has(TOOL_SEARCH_NAME)
+      &&!unapprovedMediaAlternative(requestedName,currentText,view.visible)){
+      if(requestedName===LOCAL_VIDEO_TOOL?!this.videoIntent(scope,currentText):currentText!==undefined&&!this.imageIntent(scope,currentText))
+        this.recoverRecentMediaSelection(scope,requestedName)
+    }
     const candidates = [...view.visible.values()].filter(definition => !local
       || !unapprovedMediaAlternative(definition.name, currentText, view.visible)).filter(definition => local
       ? definition.name !== TOOL_SEARCH_NAME && definition.name !== RUN_CODE_NAME
@@ -1895,9 +1931,10 @@ export class ToolRuntime extends Service {
       return { enabled: false, matched: 0, selected: 0, tools: [] }
     }
 
-    const args = typeof rawArgs === 'object' && rawArgs !== null && !Array.isArray(rawArgs)
-      ? rawArgs as Record<string, unknown>
-      : {}
+    if(local&&nativeExact&&view.visible.has(requestedName)&&!candidates.some(item=>item.name===requestedName)){
+      return {enabled:true,matched:1,selected:0,tools:[],recovery:
+        'The capability exists in the authorized registry. If the human requested an action, use repair with the exact name and intent containing the verbatim user quote and intended action. If the request is informational or forbids action, use read-only status. No action ran.'}
+    }
     const query = typeof args.query === 'string' ? args.query.trim().toLocaleLowerCase() : ''
     const queryTerms = query.split(/\s+/u).filter(term => term.length > 0)
     const names = Array.isArray(args.names)
