@@ -184,6 +184,39 @@ with av.open(sys.argv[1]) as c:
  print(json.dumps(dict(codec=v.codec_context.name,width=v.codec_context.width,height=v.codec_context.height,fps=float(v.average_rate),frames=frames,audioCodec=a.codec_context.name,audioSampleRate=a.codec_context.sample_rate,audioSamples=round(float(a.duration*a.time_base)*a.codec_context.sample_rate))))
 `
 
+/** Poll under the caller's exclusive media lease: sustained idle, never a relaxed threshold. */
+export async function waitForNikoGpuIdle({gpu,signal,now=()=>performance.now(),pause=ms=>sleep(ms,undefined,{signal})}) {
+  const end=now()+20000
+  let consecutive=0
+  while(now()<end){
+    signal.throwIfAborted()
+    const row=await gpu()
+    signal.throwIfAborted()
+    if(!row||!Number.isFinite(row.used)||!Number.isFinite(row.util)||row.used<0||row.util<0||row.util>100)
+      throw Error('Unqualified GPU')
+    if(now()>=end)break
+    consecutive=row.used<=1600&&row.util<=20?consecutive+1:0
+    if(consecutive===2)return
+    await pause(Math.min(1000,Math.max(0,end-now())))
+  }
+  throw Error('GPU is busy after waiting for quiescence')
+}
+
+/** Failure here proves no child was started and no POST could have happened. */
+export async function prepareNikoWorkerStart({work,identity,signal,gpu,getPort,now,pause}) {
+  try {
+    await waitForNikoGpuIdle({gpu,signal,now,pause})
+    signal.throwIfAborted()
+    const port=await getPort()
+    signal.throwIfAborted()
+    return port
+  } catch(error) {
+    await writeFile(join(work,'prequeue-failure.json'),JSON.stringify({...identity,status:'prequeue-failed',
+      workerClosed:true,postStarted:false}),{flag:'wx'})
+    throw error
+  }
+}
+
 /**
  * Run one candidate on a pinned external ComfyUI runtime; never claims editorial acceptance.
  * `runtime` and `predecessor` are Host-verified inputs, never tool arguments.
@@ -234,9 +267,7 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
     if(!/RTX 3060/i.test(name)||!Number.isFinite(Number(used))||!Number.isFinite(Number(util)))throw Error('Unqualified GPU')
     return {used:Number(used),util:Number(util)}
   }
-  const idle=await gpu()
-  if(idle.used>1600||idle.util>20)throw Error('GPU is busy')
-  const port=await getPort(),base='http://127.0.0.1:'+port
+  const port=await prepareNikoWorkerStart({work,identity,signal,gpu,getPort}),base='http://127.0.0.1:'+port
   const deadline=AbortSignal.any([signal,AbortSignal.timeout(18*60*1000)])
   const child=spawn(media.python,['-s',join(comfyDir,'main.py'),'--base-directory',comfyDir,
     '--listen','127.0.0.1','--port',String(port),'--lowvram','--reserve-vram','1','--disable-auto-launch',

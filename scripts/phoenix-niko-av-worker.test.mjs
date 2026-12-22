@@ -91,3 +91,48 @@ test('runtime fingerprint changes with external pack content',async()=>{
     assert.notEqual(await fingerprintNikoRuntime(root,new AbortController().signal),a)
   } finally { await rm(root,{recursive:true,force:true}) }
 })
+
+test('GPU admission waits for two consecutive qualified samples rather than one transient idle',async()=>{
+  const { waitForNikoGpuIdle }=await import('./phoenix-niko-av-worker.mjs')
+  let t=0,calls=0
+  const rows=[{used:2500,util:0},{used:1500,util:10},{used:1500,util:40},{used:1600,util:20},{used:1599,util:19}]
+  await waitForNikoGpuIdle({gpu:async()=>rows[calls++],signal:new AbortController().signal,now:()=>t,pause:async ms=>{t+=ms}})
+  assert.equal(calls,5)
+  assert.equal(t,4000)
+})
+
+test('busy GPU preflight is bounded and durably records exact prequeue identity, never reserves port',async()=>{
+  const { prepareNikoWorkerStart }=await import('./phoenix-niko-av-worker.mjs')
+  const { mkdtemp,readFile }=await import('node:fs/promises')
+  const { join }=await import('node:path')
+  const { tmpdir }=await import('node:os')
+  const work=await mkdtemp(join(tmpdir(),'niko-prequeue-gpu-'))
+  const identity={attemptId:'attempt-1',episodeId:'episode-1',shotId:'shot-1',planRevisionSha:'a'.repeat(64),graphSha:'b'.repeat(64),modelSha:'c'.repeat(64),runtimeSha:'d'.repeat(64),previousAcceptedLatentSha:null}
+  let t=0,calls=0
+  await assert.rejects(prepareNikoWorkerStart({work,identity,signal:new AbortController().signal,gpu:async()=>({used:1601,util:0}),getPort:async()=>{calls++;return 12345},now:()=>t,pause:async ms=>{t+=ms}}),/GPU is busy/)
+  assert.equal(calls,0)
+  assert.equal(t,20000)
+  assert.deepEqual(JSON.parse(await readFile(join(work,'prequeue-failure.json'),'utf8')),{...identity,status:'prequeue-failed',workerClosed:true,postStarted:false})
+  await assert.rejects(readFile(join(work,'queued.json')), {code:'ENOENT'})
+})
+
+test('invalid sample and cancelled lease fail closed, and a port failure is known prequeue',async()=>{
+  const {prepareNikoWorkerStart}=await import('./phoenix-niko-av-worker.mjs')
+  const {mkdtemp,readFile}=await import('node:fs/promises')
+  const {join}=await import('node:path')
+  const {tmpdir}=await import('node:os')
+  for(const mode of ['invalid','cancelled','port']){
+    const work=await mkdtemp(join(tmpdir(),'niko-preflight-'))
+    const controller=new AbortController()
+    let t=0,portCalls=0
+    if(mode==='cancelled')controller.abort()
+    await assert.rejects(prepareNikoWorkerStart({work,identity:{attemptId:mode},signal:controller.signal,
+      gpu:async()=>({used:mode==='invalid'?NaN:1000,util:1}),
+      getPort:async()=>{portCalls++;throw Error('Port unavailable')},now:()=>t,pause:async ms=>{t+=ms}}))
+    const row=JSON.parse(await readFile(join(work,'prequeue-failure.json'),'utf8'))
+    assert.equal(row.attemptId,mode)
+    assert.equal(row.postStarted,false)
+    assert.equal(row.workerClosed,true)
+    assert.equal(portCalls,mode==='port'?1:0)
+  }
+})
