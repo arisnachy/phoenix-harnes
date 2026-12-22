@@ -183,6 +183,68 @@ function repairShotDraft(value: StoredEpisode, raw: unknown, singularity: boolea
   return next
 }
 
+/** Reframe existing beats without changing story events or spoken text. */
+function reframeSingularityDraft(value: StoredEpisode): StoredEpisode['draft'] {
+  const { durationSeconds, scenes, dialogue, videoPrompt } = value.draft
+  const wanted = Math.ceil(durationSeconds / 6)
+  const baseIssue = shotPlanIssue(value.draft)
+  if (baseIssue) throw Error(baseIssue)
+  if (wanted > 240 || Math.floor(durationSeconds / wanted) < 5) {
+    throw Error(singularityShotPlanIssue(durationSeconds, scenes.length))
+  }
+  const lengths = localVideoShotLengths(durationSeconds, wanted)
+  const reframed: string[] = []
+  const speech: string[] = []
+  const marker = /\[speaker:\s*[^\[\]\r\n<>]{1,80}\]/giu
+  for (const [beat, original] of scenes.entries()) {
+    const from = Math.floor(beat * wanted / scenes.length)
+    const until = Math.floor((beat + 1) * wanted / scenes.length)
+    const count = until - from
+    const direction = original.trim() || videoPrompt
+    const cut = direction.match(/^\[(?:cut|scene change)\]\s*/iu)?.[0].trim()
+    const speakers = Array.from(direction.matchAll(marker), match => match[0])
+    const line = dialogue?.[beat] ?? ''
+    if (speakers.length > 1 || (speakers.length && !line.trim())) {
+      throw Error('SINGULARITY_REFRAME_REVIEW: corrige manualmente el hablante de la toma ' + (beat + 1) + '.')
+    }
+    const action = direction.replace(/^\[(?:cut|scene change)\]\s*/iu, '').replace(marker, '').trim()
+    const talk = Math.floor(count / 2)
+    const speechSeconds = lengths[from + talk]
+    if (speechSeconds === undefined) throw Error('SINGULARITY_REFRAME_REVIEW: encuadre fuera del plan.')
+    const words = line.match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu)?.length ?? 0
+    const letters = line.match(/[\p{L}\p{N}]/gu)?.length ?? 0
+    // A conservative planning heuristic, not a claim about decoded speech duration.
+    if (words > Math.floor(2.4 * speechSeconds) || letters > 9 * speechSeconds) {
+      throw Error('SINGULARITY_REFRAME_REVIEW: la frase literal de la toma ' + (beat + 1)
+        + ' no cabe con margen en ' + speechSeconds + ' s. Revisa con repairShots sin truncar ni duplicar el diálogo.')
+    }
+    if (count === 1) {
+      reframed.push(original)
+      speech.push(line)
+      continue
+    }
+    for (let part = 0; part < count; part++) {
+      const framing = part === talk
+        ? 'Frame the central action of this beat once.'
+        : part < talk ? 'Frame the setup immediately before the central action; do not perform it yet.'
+          : 'Hold on the immediate aftermath or an existing detail; do not repeat the central action.'
+      const prefix = part === 0 && cut ? cut + ' ' : ''
+      const label = 'Beat ' + (beat + 1) + ', framing ' + (part + 1) + '/' + count + '. '
+      const suffix = part === talk && speakers[0] ? ' ' + speakers[0] : ''
+      const shot = prefix + label + framing + ' Keep the same continuity; add no event or character. Existing beat: ' + action + suffix
+      if (shot.length > 2000) {
+        throw Error('SINGULARITY_REFRAME_REVIEW: la toma ' + (beat + 1) + ' requiere un encuadre manual para no truncarla.')
+      }
+      reframed.push(shot)
+      speech.push(part === talk ? line : '')
+    }
+  }
+  const plan = checkDraft({ ...value.draft, scenes: reframed, ...(dialogue === undefined ? {} : { dialogue: speech }) })
+  const issue = singularityShotPlanIssue(plan.durationSeconds, plan.scenes.length) ?? shotPlanIssue(plan)
+  if (issue) throw Error(issue)
+  return plan
+}
+
 async function namedReferences(root: string, seriesId: string, selectors: string[] | undefined) {
   if (!selectors) return undefined
   const refs = await Promise.all(selectors.map(async (selector) => {
@@ -436,6 +498,14 @@ export async function advanceStoredEpisode(
       await writeEpisode(folder, value)
     } else if (legacyAudio !== undefined) {
       throw Error('El episodio ya tiene audio nativo o no contiene diálogo; reanuda sin nativeAudio.')
+    }
+    if (singularity && checked === undefined && repair === undefined && legacyAudio === undefined
+      && !value.published && value.completed === 0
+      && singularityShotPlanIssue(value.draft.durationSeconds, value.draft.scenes.length) !== undefined) {
+      const draft = reframeSingularityDraft(value)
+      signal.throwIfAborted()
+      value = { ...value, draft, artifact: 'minimax-h3-' + randomUUID() + '.mp4' }
+      await writeEpisode(folder, value)
     }
     const total = value.draft.scenes.length
     if (value.published) return await view(root, value)

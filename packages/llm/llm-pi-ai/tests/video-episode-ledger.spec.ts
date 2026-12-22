@@ -328,8 +328,6 @@ it('rejects 20 Singularity shots for 300s before GPU or persistence, then repair
 
     // Reproduce a legacy reservation made before host rejected the incompatible GPU request.
     await expect(advanceStoredEpisode(root, key, original, stop, fail)).rejects.toThrow('Unexpected renderer call')
-    await expect(advanceStoredEpisode(root, key, undefined, stop, fail, { singularity }))
-      .rejects.toThrow(/SINGULARITY_SHOT_LIMIT.*repairShots/)
     await expect(advanceStoredEpisode(root, key, undefined, stop, fail, { repairShots }))
       .rejects.toThrow(/Conserva el número de tomas/)
     await expect(advanceStoredEpisode(root, key, undefined, stop, fail, { singularity,
@@ -347,5 +345,48 @@ it('rejects 20 Singularity shots for 300s before GPU or persistence, then repair
     expect(resumed).toMatchObject({ ...key, completed: 1, total: 50, durationSeconds: 300 })
     await expect(advanceStoredEpisode(root, key, undefined, stop, fail, { singularity, repairShots }))
       .rejects.toThrow(/tomas verificadas/)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it('automatically reframes a saved 300s Singularity episode into fifty shots with exact speech and cuts', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-auto-reframe-'))
+  const spoken = 'La montaña nos guarda el camino.'
+  const original = { ...draft, durationSeconds: 300,
+    scenes: Array.from({ length: 20 }, (_, i) => (i === 0 ? '[cut] [speaker: Ana] ' : '') + 'Ana explores view ' + (i + 1) + '.'),
+    dialogue: Array.from({ length: 20 }, (_, i) => i === 0 ? spoken : '') }
+  try {
+    await expect(advanceStoredEpisode(root, key, original, stop, fail)).rejects.toThrow('Unexpected renderer call')
+    let timeline: string[] = []
+    const progress = await advanceStoredEpisode(root, key, undefined, stop, async (plan) => {
+      expect(plan).toMatchObject({ durationSeconds: 300, nativeAudio })
+      expect(plan.scenes).toHaveLength(50)
+      expect(plan.dialogue?.filter(Boolean)).toEqual([spoken])
+      expect(plan.scenes.filter(s => s.startsWith('[cut]'))).toHaveLength(1)
+      expect(plan.scenes.filter(s => s.includes('[speaker: Ana]'))).toHaveLength(1)
+      expect(plan.scenes[plan.dialogue!.indexOf(spoken)]).toContain('[speaker: Ana]')
+      expect(plan.scenes[0]).toMatch(/^\[cut\].*setup/)
+      for (let i = 1; i <= 20; i++) expect(plan.scenes.some(s => s.includes('Ana explores view ' + i + '.'))).toBe(true)
+      timeline = plan.scenes
+      return { completed: 1, total: 50 }
+    }, { singularity: true })
+    expect(progress).toMatchObject({ completed: 1, total: 50, durationSeconds: 300 })
+    await advanceStoredEpisode(root, key, undefined, stop, async (plan) => {
+      expect(plan.scenes).toEqual(timeline)
+      return { completed: 2, total: 50 }
+    }, { singularity: true })
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it('leaves the saved episode and literal speech untouched when a line does not fit the 5–6s profile', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-reframe-speech-'))
+  const spoken = 'Un dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince dieciséis.'
+  const original = { ...draft, dialogue: [spoken, ''] }
+  const file = join(root, '.artifacts', 'series', 'show-' + key.seriesId, 'episode-1.json')
+  try {
+    await expect(advanceStoredEpisode(root, key, original, stop, fail)).rejects.toThrow('Unexpected renderer call')
+    const saved = await readFile(file, 'utf8')
+    await expect(advanceStoredEpisode(root, key, undefined, stop, fail, { singularity: true }))
+      .rejects.toThrow(/SINGULARITY_REFRAME_REVIEW.*toma 1.*repairShots/)
+    expect(await readFile(file, 'utf8')).toBe(saved)
   } finally { await rm(root, { recursive: true, force: true }) }
 })

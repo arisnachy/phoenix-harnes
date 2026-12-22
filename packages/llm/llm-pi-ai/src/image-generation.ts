@@ -1834,6 +1834,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Escribe en positivo. Para una serie, envía el plan completo una vez: el Host guardará cada toma hasta entregar el MP4.',
       'Un progreso con PHOENIX_H3_CONTINUATION no es el resultado final ni un error. Invoca inmediatamente local_video_generation con solo los argumentos del bloque para continuar el mismo episodio sin pedir intervención; no lo repitas si el usuario cancela.',
       'Reanuda con resume=true, seriesId y episode. Solo si el estado indica requiresNativeAudio, añade nativeAudio.',
+      'Para un episodio guardado de Singularity sin tomas verificadas, reanuda solo con resume=true, seriesId y episode. '
+        + 'PHOENIX reencuadra un plan incompatible sin regenerar el guion; usa repairShots solo si indica que no puede hacerlo. ',
       'Si blockedShot indica un guion inválido y hay cero tomas verificadas, reanuda el mismo episodio con repairShots: scenes corregidas y dialogue literal por toma. Conserva reparto y voz. No crees otro episodio para esquivar un error.',
       'Si el verificador agota sus dos intentos, no repitas el mismo plan automáticamente. Informa qué toma falló y conserva las tomas verificadas.',
       'Para un video suelto, aunque tenga varias tomas o personajes, omite seriesId, episode, cast y characters. Describe el reparto en imagePrompt y scenes; no inventes una serie ni referencias guardadas.',
