@@ -123,6 +123,14 @@ function localVideoIntent(text: string | undefined): boolean {
     'u',
   )
   if (typedCreation.test(query.trimStart())) return true
+  // "Un corto" is a film request when it directly follows a creation verb,
+  // not when it is an adjective in a request for a short summary or answer.
+  const shortFilm = new RegExp(
+    String.raw`^(?:(?:\[finix team\]|por favor)\s*[,\s]*)*`
+      + String.raw`(?:haz(?:me|nos)?|crea(?:me|nos)?|genera(?:me|nos)?|produce(?:me|nos)?|renderiza(?:me|nos)?|dame|quiero|necesito)`
+      + String.raw`\s+(?:(?:un|el|este|ese)\s+)?cortos?\b`, 'u',
+  )
+  if (shortFilm.test(query.trimStart())) return true
   const directRetry = /^(?:por favor[, ]+)?(?:repite|reintenta)(?:\s+la\s+prueba\s+como)?\s+(?:(?:el|un|este|ese)\s+)?(?:video|clip)\b/u
   const videoRetry = /\b(?:repite|reintenta)\s+(?:la\s+prueba\s+como\s+|el\s+|un\s+)?video\b/u
   if ((directRetry.test(query.trim()) || videoRetry.test(query))

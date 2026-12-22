@@ -1,4 +1,7 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest'
+import { InputHub } from '../src/client/input/hub.ts'
+import type { ClientContext, SessionFace } from '@phoenix-ai/dsh-client-runtime/client'
 import { finixInstruction, parseFinixOutput, resolveFinixMessage, sendFinixMessage, setFinixRecipient } from '../src/client/input/finix-channel.ts'
 describe('Finix shared composer', () => {
   it('recognizes exact leading addresses and custom names, not file mentions', () => {
@@ -53,4 +56,25 @@ it('uses the same resident RPC without switching the selected main recipient', a
   await expect(sendFinixMessage(connection, 'direct-dock', 'a'.repeat(6001), signal)).rejects.toThrow()
   await expect(sendFinixMessage(undefined, 'direct-dock', 'Hola', signal)).rejects.toThrow('Host desconectado')
   expect(call).toHaveBeenCalledTimes(1)
+})
+
+it('keeps a normal Desktop prompt in the main conversation regardless of Finix avatar style', async () => {
+  const key = 'phoenix.team.avatar-style.default.v1'
+  const old = window.localStorage.getItem(key)
+  window.localStorage.setItem(key, 'finix')
+  const sendSession = vi.fn(async () => ({ kind: 'success' as const }))
+  const root = { get: () => ({ sendSession }), bail: async () => undefined } as unknown as ClientContext
+  const hub = new InputHub(root, vi.fn() as never)
+  const session = { sessionId: 'director-proof' } as SessionFace
+  const signal = new AbortController().signal
+  try {
+    const prompt = 'Hazme un corto anime de misterio'
+    await hub['sink'](session, prompt, [], 'queue', signal)
+    expect(sendSession).toHaveBeenLastCalledWith(session, prompt, [], 'queue', signal)
+    await hub['sink'](session, '@finix-team dirige el proyecto', [], 'queue', signal)
+    expect(sendSession).toHaveBeenLastCalledWith(session, '[Finix Team]\ndirige el proyecto', [], 'queue', signal)
+  } finally {
+    if (old === null) window.localStorage.removeItem(key)
+    else window.localStorage.setItem(key, old)
+  }
 })
