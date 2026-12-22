@@ -1167,6 +1167,29 @@ it.each([
   expect(generate).not.toHaveBeenCalled()
 })
 
+it('replans an incomplete conversational short before dispatching its GPU job', async () => {
+  const generate = vi.fn(async (_plan: unknown) => { throw Error('plan captured') })
+  const tool = nativeVideoToolForTest(generate)
+  const fields = {
+    imagePrompt: 'Maya and Leo in a café', durationSeconds: 12,
+    nativeAudio: { language: 'Spanish', voice: 'Dominican voices', soundscape: 'Café', music: 'N/A' },
+    scenes: ['Maya [speaker: Maya] greets Leo. Leo listens.',
+      'Same moment, now from a reverse over-the-shoulder angle: [speaker: Leo] answers.'],
+  }
+  await expect(tool.execute(fields, videoToolExecutionForTest())).rejects.toThrow(/frase literal.*corte/isu)
+  expect(generate).not.toHaveBeenCalled()
+  await expect(tool.execute({ ...fields, dialogue: ['Hola, Leo.', 'Qué gusto verte.'] },
+    videoToolExecutionForTest())).rejects.toThrow(/corte/iu)
+  expect(generate).not.toHaveBeenCalled()
+  await expect(tool.execute({ ...fields, scenes: ['[cast: Maya, Leo] Maya [speaker: Maya] speaks. Leo listens.',
+    '[cut] [cast: Leo] [anchor: Leo looks towards Maya with cup at chest.] [speaker: Leo] answers.'],
+  dialogue: ['Hola, Leo.', 'Qué gusto verte.'] }, videoToolExecutionForTest())).rejects.toThrow('plan captured')
+  await expect(tool.execute({ ...fields, scenes: ['Maya [speaker: Maya] greets Leo. Leo begins to answer as the shot ends.',
+    '[speaker: Leo] answers.'], dialogue: ['Hola, Leo.', 'Qué gusto verte.'],
+  speakerVoices: [{ speaker: 'Maya', voice: 'Woman' }, { speaker: 'Leo', voice: 'Man' }] },
+  videoToolExecutionForTest())).rejects.toThrow(/otra voz/iu)
+  expect(generate).toHaveBeenCalledTimes(1)
+})
 function nativeVideoToolForTest(generateLocalH3: (plan: unknown) => Promise<unknown>): CapturedImageTool {
   const registered = new Map<string, CapturedImageTool>()
   const ctx = {

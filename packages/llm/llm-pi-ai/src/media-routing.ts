@@ -40,7 +40,7 @@ export const localH3PreflightGuide = [
   'Compara el final de cada toma con el inicio de la siguiente: dirección del movimiento, posición física, puerta de entrada/salida, '
     + 'props, mirada, cámara, tono, ritmo y audio. Elige continuidad física o corte deliberado que sigue la misma acción '
     + 'desde otro ángulo; '
-    + 'no reinicies la acción en el corte. Marca [cut] si hay desplazamiento de escena, elipsis o cambio intencional de luz.',
+    + 'no reinicies la acción en el corte. Marca [cut] si hay un contraplano, cambio de cámara independiente, desplazamiento de escena, elipsis o cambio intencional de luz. Una conversación necesita la frase literal por cada hablante, incluso si el usuario no ha escrito las palabras.',
   'Al usar el director local con [cut], añade [cast: nombres visibles] en TODAS las tomas (none si no hay actores; máximo dos). '
     + 'Cada [cut] empieza también con [anchor: composición inmóvil del fotograma inicial de ese plano, estado real de personajes y objetos]. '
     + 'La primera toma usa imagePrompt. Se reutiliza el retrato físico de quien reaparece; máximo una identidad que regresa por plano nuevo. '

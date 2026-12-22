@@ -2123,6 +2123,32 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       if (Array.isArray(dialogue) && dialogue.some(line => typeof line === 'string' && line.trim()) && nativeAudio === undefined) {
         throw Error('Para diálogo nativo nuevo indica nativeAudio (idioma, voz, ambiente y música); conserva la frase literal en dialogue.')
       }
+      if (hybrid && guideWav === undefined) {
+        const issues: string[] = []
+        for (const [i, scene] of scenes.entries()) {
+          const line = dialogue?.[i]?.trim()
+          if (/\[speaker\s*:/iu.test(scene) && !line) {
+            issues.push('Toma ' + (i+1) + ': escribe la frase literal en dialogue, o elimina la marca de hablante si no habla.')
+          }
+          const speaker = /\[speaker:\s*([^\]]+)\]/iu.exec(scene)?.[1]?.trim().normalize('NFKC').toLowerCase()
+          const direction = ' ' + scene.normalize('NFKC').toLowerCase()
+          if (speaker && production.speakerVoices?.some(({ speaker: name }) => {
+            const other = name.normalize('NFKC').toLowerCase().trim()
+            return other !== speaker && direction.split(' ' + other).slice(1)
+              .some(tail =>
+                /^\s+(?:begins|starts)\s+to\s+(?:speak|answer|respond|talk)\b/u.test(tail)
+                || /^\s+(?:empieza|comienza)\s+a\s+(?:hablar|responder|contestar)\b/u.test(tail))
+          })) issues.push('Toma ' + (i+1) + ': no anticipes otra voz; reserva su respuesta a su propia toma.')
+          // A reverse-angle shot changes the camera, not the action/world. It must open a new base.
+          if (i > 0 && /\b(?:reverse (?:over[- ]the[- ]shoulder )?(?:angle|shot)|shot[- ]reverse[- ]shot|contraplano)\b/iu.test(scene)
+            && !/^\s*(?:\[(?:cut|scene change)\]|(?:cut\s+to|corte\s+a|cambio\s+de\s+escena)\b)/iu.test(scene)) {
+            issues.push('Toma ' + (i+1) + ': marca el corte de cámara con [cut], [cast: nombres] y [anchor: composición inicial];'
+              + ' conserva la misma acción y luz.')
+          }
+        }
+        if (issues.length) throw Error('El plan necesita una mejora antes de renderizar. ' + issues.join(' ')
+          + ' Corrige el guion y vuelve a llamar a la herramienta ahora, sin consultar al usuario ni cambiar el encargo.')
+      }
       if (guideWav !== undefined) {
         const events = exec.agent?.session?.events
         const request = events === undefined ? '' : latestUserText(events)

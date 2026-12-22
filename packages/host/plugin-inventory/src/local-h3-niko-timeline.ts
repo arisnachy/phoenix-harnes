@@ -73,6 +73,20 @@ export function compileNikoTimeline(plan: Plan): NikoTimeline {
     if(!scene)throw Error('Cada toma necesita una acción literal y distinta.')
     const line=plan.dialogue?.[index]?.trim()??''
     const speakers=[...scene.matchAll(/\[speaker:\s*([^\]]+)\]/giu)]
+    if(/\[speaker\s*:/iu.test(scene)&&(!line||speakers.length!==1||!speakers[0]?.[1]?.trim()))
+      throw Error('Toma '+ordinal+': escribe la frase literal en dialogue; elimina la marca de hablante si no habla.')
+    const speaker=actorKey(speakers[0]?.[1]??'')
+    const direction=' '+scene.normalize('NFKC').toLowerCase()
+    if(speaker&&plan.speakerVoices?.some(({ speaker:name })=>{
+      const other=actorKey(name)
+      return other!==speaker&&direction.split(' '+other).slice(1)
+        .some(tail=>
+          /^\s+(?:begins|starts)\s+to\s+(?:speak|answer|respond|talk)\b/u.test(tail)
+                || /^\s+(?:empieza|comienza)\s+a\s+(?:hablar|responder|contestar)\b/u.test(tail))
+    }))throw Error('Toma '+ordinal+': no anticipes otra voz; reserva su respuesta a su propia toma.')
+    if(index>0&&continuation
+      &&/\b(?:reverse (?:over[- ]the[- ]shoulder )?(?:angle|shot)|shot[- ]reverse[- ]shot|contraplano)\b/iu.test(scene))
+      throw Error('Toma '+ordinal+': marca el corte de cámara con [cut], [cast: nombres] y [anchor: composición inicial].')
     if(line&&(speakers.length!==1 || (cutAware&&!cast.some(name=>actorKey(name)===actorKey(speakers[0]?.[1]??''))))) {
       throw Error('Falta hablante visible inequívoco en toma '+ordinal)
     }

@@ -160,3 +160,17 @@ test('a verified final line may retain existing frames to avoid cutting words',(
   assert.equal(adaptNikoLateTail(plan,timeline,1,{ start:3.78,end:6.6 }),undefined)
   assert.equal(adaptNikoLateTail(plan,timeline,1,{ start:3.78,end:5.5 }),undefined)
 })
+
+test('rejects missing literal dialogue and unmarked reverse camera cuts before rendering',()=>{
+  const conversational={ ...plan,durationSeconds:12,scenes:['Maya [speaker: Maya] greets Leo.',
+    'Same conversation, now from a reverse over-the-shoulder angle: [speaker: Leo] answers.'] }
+  assert.throws(()=>compileNikoTimeline({ ...conversational,dialogue:undefined }),/frase literal/u)
+  assert.throws(()=>compileNikoTimeline({ ...conversational,dialogue:['Hola.','Qué gusto.'] }),/corte/u)
+  assert.throws(()=>compileNikoTimeline({ ...conversational,scenes:['Maya [speaker: Maya] speaks. Leo begins to answer as the shot ends.',
+    '[speaker: Leo] answers.'],dialogue:['Hola.','Qué gusto.'],
+  speakerVoices:[{ speaker:'Maya',voice:'Woman' },{ speaker:'Leo',voice:'Man' }] }),/otra voz/u)
+  assert.doesNotThrow(()=>compileNikoTimeline({ ...conversational,scenes:[
+    '[cast: Maya, Leo] Maya [speaker: Maya] greets Leo.',
+    '[cut] [cast: Leo] [anchor: Leo holds his cup facing Maya.] [speaker: Leo] answers.' ],
+  dialogue:['Hola.','Qué gusto.'] }))
+})
