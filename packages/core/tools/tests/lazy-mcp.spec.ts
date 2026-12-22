@@ -1407,3 +1407,48 @@ it('offers the native execution schema when the saved-screenplay constraint forb
     expect(calls).toEqual([args])
   } finally { await ctx.fiber.dispose() }
 })
+
+it('focuses a local same-video resume on the authorized native tool until it settles', async () => {
+  const name = 'local_video_generation'
+  const request = 'Continúa el mismo corto, conserva la toma guardada y termina el video.'
+  const adapter = new NavigationAdapter([
+    { tool: { name, arguments: {} } }, { text: 'Continuado' },
+    { text: 'Cambio de plan' }, { text: 'Pausado' }, { text: 'Consulta' },
+  ])
+  const ctx = await mountAgentLoop(adapter)
+  const calls: unknown[] = []
+  ctx.tools.register({ ...tool(name), execute: async (args) => { calls.push(args); return 'fixture video' } })
+  const agent = ctx.agentLoop.create(SessionId('saved-local-video-focus'), { provider: 'phoenix-local', model: 'navigation-test' })
+  const run = (text: string) => {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message(text, { kind: 'user' }))
+    return idle
+  }
+  try {
+    await run(request)
+    await run('Continúa el mismo corto pero cambia el final.')
+    await run('No continúes el mismo corto; cancela el render.')
+    await run('Te pregunto qué significa «continúa el mismo corto».')
+    expect(calls).toEqual([{}])
+    expect(adapter.requests[0]?.tools?.map(item => item.name)).toEqual([name])
+    expect(adapter.requests[0]?.system).toContain('local_video_generation {}')
+    for(const later of adapter.requests.slice(1)){
+      expect(later.tools?.map(item => item.name)).toContain('tool_search')
+      expect(later.system).not.toContain('local_video_generation {}')
+    }
+  } finally { await ctx.fiber.dispose() }
+})
+
+it('does not synthesize native video guidance or offer when the capability is absent', async () => {
+  const adapter = new NavigationAdapter([{ text: 'Sin herramienta' }])
+  const ctx = await mountAgentLoop(adapter)
+  const agent = ctx.agentLoop.create(SessionId('standalone-resume-no-native-tool'), { provider: 'phoenix-local', model: 'navigation-test' })
+  try {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message('Continúa el mismo corto, conserva la toma guardada y termina el video.', { kind:'user' }))
+    await idle
+    expect(adapter.requests[0]?.tools?.map(item=>item.name)).toContain('tool_search')
+    expect(adapter.requests[0]?.tools?.map(item=>item.name)).not.toContain('local_video_generation')
+    expect(adapter.requests[0]?.system).not.toContain('local_video_generation {}')
+  } finally { await ctx.fiber.dispose() }
+})

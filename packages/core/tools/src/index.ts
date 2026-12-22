@@ -108,6 +108,19 @@ function videoNegatedRequest(query: string): boolean {
   return negatedMediaRequest(narrowed.replace(keepSavedPlan, ' '))
 }
 
+/** Focus only a direct request to advance the existing standalone plan unchanged. */
+function sameStandaloneVideoResume(query: string): boolean {
+  const direct = new RegExp(
+    String.raw`^(?:(?:\[finix team\]|por favor|fenix|finix|phoenix)\s*[,\s]*)*`
+      + String.raw`(?:continua|reanuda|retoma|sigue con)\s+(?:con\s+)?`
+      + String.raw`(?:(?:el|la)\s+)?(?:mismo|ese|este)\s+(?:corto|video|clip)\b`, 'u',
+  )
+  if (!direct.test(query.trim()) || videoNegatedRequest(query)) return false
+  const rest = query.replace(/\b(?:sin (?:cambiar(?: nada)?|cambios)|no (?:cambies|modifiques) nada)\b/gu, '')
+  return !/\b(?:pero|cancela\w*|deten\w*|paus\w*|para (?:el|la)|stop|cancel|cambi\w*|modific\w*|ajust\w*)\b/u.test(rest)
+    && !/\b(?:corrig\w*|agreg\w*|edit\w*|reemplaz\w*|sustitu\w*|otra version|otro video|nuevo final|capitulo|episodio)\b/u.test(rest)
+}
+
 function episodeContinuation(query: string): boolean {
   return /^(?:(?:\[finix team\]|por favor)\s*[,\s]*)*(?:continua|reanuda|retoma|sigue)\s/u.test(query.trim())
     && /\b(?:episodio|capitulo)\b/u.test(query)
@@ -1283,6 +1296,7 @@ export class ToolRuntime extends Service {
   }
 
   private readonly videoContinuation = new WeakSet<ScopeKey>()
+  private readonly nativeVideoResume = new WeakSet<ScopeKey>()
 
   private videoIntent(scope: ScopeKey | undefined, text: string | undefined): boolean {
     return localVideoIntent(text) || (scope !== undefined && this.videoContinuation.has(scope))
@@ -1335,6 +1349,8 @@ export class ToolRuntime extends Service {
         .flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
       const query = localDiscoveryText(text)
       this.videoContinuation.delete(agent)
+      this.nativeVideoResume.delete(agent)
+      if (localDiscovery(agent) && sameStandaloneVideoResume(query)) this.nativeVideoResume.add(agent)
       if (localDiscovery(agent) && episodeContinuation(query)) {
         const prior = agent.session?.events?.slice(-512).reverse() ?? []
         let humanTurns = 0
@@ -1395,6 +1411,7 @@ export class ToolRuntime extends Service {
     // image_generation owns Codex -> local -> free. Once the attempt settles,
     // restore the tools needed to inspect, integrate and publish its result.
     ctx.on('tools/result', (exec, result) => {
+      if (exec.name === LOCAL_VIDEO_TOOL && exec.agent !== undefined) this.nativeVideoResume.delete(exec.agent)
       if (
         exec.name === NATIVE_IMAGE_GENERATION_TOOL
         && exec.agent !== undefined
@@ -1442,6 +1459,7 @@ export class ToolRuntime extends Service {
         this.imageCorrection.delete(agent)
         this.localHumanText.delete(agent)
         this.videoContinuation.delete(agent)
+        this.nativeVideoResume.delete(agent)
         this.localInitialSeeded.delete(agent)
         this.localWebReadPending.delete(agent)
         this.discoveredMcpTools.delete(agent)
@@ -1452,6 +1470,19 @@ export class ToolRuntime extends Service {
 
     ctx.systemPrompt.tools(context => this.wireSchemas(context.scope, context.agent, context.requestProvider,
       'incomingUserText' in context && typeof context.incomingUserText === 'string' ? context.incomingUserText : undefined, context.localToolBudget))
+    ctx.systemPrompt.section({
+      name: 'tools:local-standalone-video-resume',
+      order: 129,
+      interpolateVariables: false,
+      text: ({ scope, requestProvider }) => {
+        if (scope === undefined || !this.nativeVideoResume.has(scope) || !localDiscovery(scope, requestProvider)
+          || this.modeFor(scope) === 'code' || !this.videoIntent(scope, this.localHumanText.get(scope))
+          || !this.view(scope, requestProvider).visible.has(LOCAL_VIDEO_TOOL)) return ''
+        return 'Retoma el video guardado llamando ahora una vez a local_video_generation {}. '
+          + 'La herramienta recupera el plan y revisa el candidato guardado, sin sustituirlo por un render nuevo. '
+          + 'No reescribas el plan ni busques skills, inspectores u otros motores. Sigue el resultado real de la herramienta.'
+      },
+    })
     ctx.systemPrompt.section({
       name: 'tools:local-public-navigation',
       order: 130,
@@ -2161,6 +2192,11 @@ export class ToolRuntime extends Service {
     const videoTool = view.visible.get(LOCAL_VIDEO_TOOL)
     definitions = definitions.filter(definition => definition.name !== LOCAL_VIDEO_TOOL)
     if (videoTool !== undefined && requestProvider === 'phoenix-local' && this.videoIntent(scope, currentText)) definitions.push(videoTool)
+    // Select only a definition already admitted above; this is not an execution grant.
+    if (scope !== undefined && mode !== 'code' && requestProvider === 'phoenix-local'
+      && this.nativeVideoResume.has(scope) && videoTool !== undefined && definitions.includes(videoTool)) {
+      definitions = [videoTool]
+    }
     const visible = this.modelVisibleDefinitions(definitions, agent)
     // The measured resident catalog is selected afresh from the current scope.
     // Canonical wire order avoids invalidating a native prefix just because
