@@ -15,13 +15,14 @@ test('one lease per take, visual verdict follows lease, resume reuses accepted A
       videoPrompt:'Observe railway',scenes:['Look at the railway','Continue looking'],dialogue:['',''],
       nativeAudio:{ language:'Spanish',voice:'none',soundscape:'wind',music:'N/A' },durationSeconds:12 }
     const trace:string[]=[];let inside=false
-    const media:string[]=[]
+    const media:string[]=[], phases:string[]=[]
     const deps:NikoProductionDeps={
       pin,
       drawGroup:async()=>group,
       preview:async (item)=>{
         assert.equal(inside,false)
         assert.equal(sha(item.data),item.sha)
+        if(item.kind==='progress'){ phases.push(item.progress?.phase??'missing');return }
         if(item.kind==='candidate')trace.push('candidate-'+item.ordinal)
         media.push(item.kind==='accepted' || item.kind==='candidate' ? item.kind+'-'+item.ordinal : item.kind)
       },
@@ -52,6 +53,7 @@ test('one lease per take, visual verdict follows lease, resume reuses accepted A
     const final=await produceNikoDirector(root,plan,signal,deps);assert.equal(final.completed,2);assert.ok(final.master)
     assert.deepEqual(trace,['rendershot-1','candidate-1','verify','rendershot-2','candidate-2','verify'])
     assert.deepEqual(media,['reference','candidate-1','accepted-1','reference','accepted-1','candidate-2','accepted-2','assembly'])
+    assert.deepEqual(phases,['references','rendering','review','references','rendering','review','assembly','done'])
   }finally{await rm(root,{ recursive:true,force:true })}
 })
 for(const mode of ['normal','prequeue','persistent','ambiguous','queued','foreign','candidate'] as const){

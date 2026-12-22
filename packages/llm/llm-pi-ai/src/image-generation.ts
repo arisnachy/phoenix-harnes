@@ -82,7 +82,14 @@ interface LocalH3PreviewPublication {
   readonly callId: CallId
   readonly previewId: string
   readonly clipId?: string
-  readonly kind: 'reference' | 'candidate' | 'accepted' | 'rejected' | 'assembly'
+  readonly progress?: {
+    phase: 'references' | 'rendering' | 'review' | 'assembly' | 'done'
+    startedAt: number
+    phaseAt: number
+    scope?: 'turn' | 'production'
+    estimate?: { activeSeconds:number; renderSeconds:number; samples:number }
+  }
+  readonly kind: 'reference' | 'candidate' | 'accepted' | 'rejected' | 'assembly' | 'progress'
   readonly ordinal: number
   readonly total: number
   readonly content?: Extract<ContentBlock,{ type: 'image' | 'file' }>
@@ -99,7 +106,7 @@ interface ImageExecutionContext {
       readonly header: {
         readonly cwd?: string
       }
-      readonly events?: readonly { readonly type: string; readonly data: unknown }[]
+      readonly events?: readonly { readonly type: string; readonly data: unknown; readonly time?: number }[]
       append?(type: 'tool/media-preview', data: LocalH3PreviewPublication): unknown
       requestContext?(): { readonly provider?: string } | undefined
     }
@@ -1826,10 +1833,17 @@ function localH3Brief(script: Record<string, unknown>, scenes: readonly string[]
 interface LocalH3Preview {
   revision: string
   sha: string
-  kind: 'reference' | 'candidate' | 'accepted' | 'rejected' | 'assembly'
+  kind: 'reference' | 'candidate' | 'accepted' | 'rejected' | 'assembly' | 'progress'
   ordinal: number
   total: number
   data: Buffer
+  progress?: {
+    phase: 'references' | 'rendering' | 'review' | 'assembly' | 'done'
+    startedAt: number
+    phaseAt: number
+    scope?: 'turn' | 'production'
+    estimate?: { activeSeconds:number; renderSeconds:number; samples:number }
+  }
 }
 function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeContext): void {
   const host = (): {
@@ -1960,16 +1974,41 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       const publish = async (item: LocalH3Preview) => {
         // Only the actual tool execution's own session and existing call may
         // publish. Headless/mocked execution contexts simply skip previews.
-        if (!session?.append || !session.events || typeof callId !== 'string' || !callId
-          || !session.events.some(event => event.type === 'tool/call' && typeof event.data === 'object'
-            && event.data !== null && 'callId' in event.data && event.data.callId === callId)) return
+        if (!session?.append || !session.events || typeof callId !== 'string' || !callId) return
+        const owner = session.events.find(event => event.type === 'tool/call' && typeof event.data === 'object'
+          && event.data !== null && 'callId' in event.data && event.data.callId === callId)
+        if (!owner) return
         if(exec.signal.aborted || !/^[0-9a-f]{64}$/u.test(item.revision) || !/^[0-9a-f]{64}$/u.test(item.sha)
           || !Number.isInteger(item.total) || item.total < 1 || item.total > 240
-          || !Number.isInteger(item.ordinal) || (item.kind === 'reference' ? item.ordinal !== 0
+          || !Buffer.isBuffer(item.data) || item.data.length>24_000_000
+          || createHash('sha256').update(item.data).digest('hex') !== item.sha) return
+        if (item.kind === 'progress') {
+          const row=item.progress
+          if (item.data.length || !row || !['references','rendering','review','assembly','done'].includes(row.phase)
+            || !Number.isSafeInteger(row.startedAt) || !Number.isSafeInteger(row.phaseAt) || row.startedAt<=0
+            || row.phaseAt<row.startedAt || row.phaseAt>Date.now()+1000
+            || !Number.isInteger(item.ordinal) || item.ordinal<0 || item.ordinal>item.total) return
+          const turn = owner.data && typeof owner.data==='object' && 'turn' in owner.data ? owner.data.turn : undefined
+          const at = session.events.find(event=>event.type==='turn/start' && event.data && typeof event.data==='object'
+            && 'turn' in event.data && event.data.turn===turn)?.time
+          const hasTurn = typeof turn==='number' && typeof at==='number' && Number.isSafeInteger(at) && at>0 && at<=row.startedAt
+          const previous = session.events.find(event=>event.type==='tool/media-preview' && event.data && typeof event.data==='object'
+            && 'callId' in event.data && event.data.callId===callId && 'kind' in event.data && event.data.kind==='progress')
+            ?.data as LocalH3PreviewPublication | undefined
+          const startedAt=hasTurn?at:previous?.progress?.startedAt??row.startedAt
+          const estimate=row.estimate && row.phase==='rendering' && Number.isFinite(row.estimate.activeSeconds)
+            && row.estimate.activeSeconds>0 && Number.isFinite(row.estimate.renderSeconds)
+            && row.estimate.renderSeconds>=row.estimate.activeSeconds && row.estimate.renderSeconds<=7200*item.total
+            && Number.isSafeInteger(row.estimate.samples) && row.estimate.samples>0 && row.estimate.samples<=32 ? row.estimate : undefined
+          const previewId=item.revision+':progress:'+row.phase+':'+item.ordinal+':'+row.phaseAt
+          session.append('tool/media-preview',{ callId,previewId,kind:item.kind,ordinal:item.ordinal,total:item.total,
+            progress:{ phase:row.phase,startedAt,phaseAt:row.phaseAt,scope:hasTurn?'turn':'production',...(estimate?{ estimate }:{}) } })
+          return
+        }
+        if (!Number.isInteger(item.ordinal) || (item.kind === 'reference' ? item.ordinal !== 0
           : item.kind === 'assembly' ? item.ordinal !== item.total
             : !['candidate','accepted','rejected'].includes(item.kind) || item.ordinal < 1 || item.ordinal > item.total)
-          || !Buffer.isBuffer(item.data) || (item.kind==='assembly'?item.data.length!==0:item.data.length<12) || item.data.length > 24_000_000
-          || createHash('sha256').update(item.data).digest('hex') !== item.sha) return
+          || (item.kind==='assembly'?item.data.length!==0:item.data.length<12)) return
         const clipId = item.kind==='reference' || item.kind==='assembly' ? undefined
           : item.revision + ':' + String(item.ordinal) + ':' + item.sha
         const previewId = item.revision + ':' + item.kind + ':' + String(item.ordinal) + ':' + item.sha

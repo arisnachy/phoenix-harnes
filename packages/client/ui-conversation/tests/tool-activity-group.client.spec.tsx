@@ -787,3 +787,14 @@ it('upgrades a preliminar shot in place and retains a distinct failed candidate'
   expect(settled).toMatchObject([{ key:'preview:a',previewLabel:'Toma 1/2 verificada' },
     { key:'preview:b',previewLabel:'Toma 2/2 rechazada' }])
 })
+
+it('keeps the latest measured video phase without replacing the candidate card', () => {
+  const progress=(phase:string,phaseAt:number)=>({ key:phase,kind:'media-preview',
+    data:{ callId:'native',previewId:phase,kind:'progress',ordinal:1,total:2,
+      progress:{ phase,startedAt:1000,phaseAt,scope:'turn' } } })
+  const clip={ key:'clip',kind:'media-preview',data:{ callId:'native',previewId:'take',kind:'candidate',ordinal:1,total:2,
+    content:{ type:'file',attachment:{ attachmentId:AttachmentId('sha256:'+'d'.repeat(64)),bytes:1024,mediaType:'video/mp4' } } } }
+  const items=buildFlow([progress('rendering',2000),clip,progress('review',3000)])
+  expect(items.map(item=>item.kind)).toEqual(['local-video','media-timing'])
+  expect(items[1]).toMatchObject({ preview:{ progress:{ phase:'review',startedAt:1000,phaseAt:3000 } },live:false })
+})

@@ -291,8 +291,15 @@ export interface SessionEventMap {
   'tool/media-preview': {
     callId: CallId
     previewId: string
-    kind: 'reference' | 'candidate' | 'accepted' | 'rejected' | 'assembly'
+    kind: 'reference' | 'candidate' | 'accepted' | 'rejected' | 'assembly' | 'progress'
     clipId?: string
+    progress?: {
+      phase: 'references' | 'rendering' | 'review' | 'assembly' | 'done'
+      startedAt: number
+      phaseAt: number
+      scope?: 'turn' | 'production'
+      estimate?: { activeSeconds:number; renderSeconds:number; samples:number }
+    }
     ordinal: number
     total: number
     content?: Extract<ContentBlock,{ type: 'image' | 'file' }>

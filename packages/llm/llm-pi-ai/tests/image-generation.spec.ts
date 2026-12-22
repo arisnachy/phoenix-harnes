@@ -1290,7 +1290,9 @@ it('publishes owned reference previews, then completes a short standalone video 
     const mp4=Buffer.concat([box('ftyp',Buffer.from('isom')),box('mdat',Buffer.alloc(4)),
       box('moov',box('trak',box('mdia',handler)))])
     const png=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.alloc(24)])
-    const events:{ type:string;data:unknown }[]=[{ type:'tool/call',data:{ callId:'owned' } }]
+    const startedAt=Date.now()-5000
+    const events:{ type:string;data:unknown;time?:number }[]=[{ type:'turn/start',data:{ turn:1 },time:startedAt },
+      { type:'tool/call',data:{ callId:'owned',turn:1 } }]
     const append=vi.fn((type:string,data:unknown)=>{events.push({ type,data })})
     const registered=new Map<string,CapturedImageTool>()
     const saveImage=vi.fn(async()=>({ attachmentId:'reference',mediaType:'image/png' }))
@@ -1301,7 +1303,13 @@ it('publishes owned reference previews, then completes a short standalone video 
       const shot={ revision:'a'.repeat(64),sha:createHash('sha256').update(mp4).digest('hex'),ordinal:1,total:2,data:mp4 }
       await publish?.({ ...shot,kind:'candidate' })
       await publish?.({ ...shot,kind:'accepted' })
-      if(generate.mock.calls.length===1)return { completed:1,total:2 }
+      if(generate.mock.calls.length===1){
+        const data=Buffer.alloc(0)
+        await publish?.({ ...shot,kind:'progress',data,sha:createHash('sha256').update(data).digest('hex'),
+          progress:{ phase:'rendering',startedAt:Date.now()-500,phaseAt:Date.now(),
+            estimate:{ activeSeconds:65,renderSeconds:124,samples:3 } } })
+        return { completed:1,total:2 }
+      }
       return mp4
     })
     const ctx={
@@ -1321,10 +1329,12 @@ it('publishes owned reference previews, then completes a short standalone video 
     expect(result).toHaveProperty('path')
     expect(generate).toHaveBeenCalledTimes(2)
     expect(generate.mock.calls[0]?.[0]).toBe(generate.mock.calls[1]?.[0])
-    expect(append).toHaveBeenCalledTimes(3)
-    expect(events[2]?.data).toMatchObject({ kind:'candidate',content:{ type:'file' } })
-    expect(events[3]?.data).toMatchObject({ kind:'accepted' })
-    expect(events[3]?.data).not.toHaveProperty('content')
+    expect(append).toHaveBeenCalledTimes(4)
+    expect(events[3]?.data).toMatchObject({ kind:'candidate',content:{ type:'file' } })
+    expect(events[4]?.data).toMatchObject({ kind:'accepted' })
+    expect(events[4]?.data).not.toHaveProperty('content')
+    expect(events[5]?.data).toMatchObject({ kind:'progress',progress:{ startedAt,scope:'turn',
+      estimate:{ activeSeconds:65,renderSeconds:124,samples:3 } } })
     expect(append).toHaveBeenCalledWith('tool/media-preview',expect.objectContaining({ callId:'owned',kind:'reference',
       content:{ type:'image',attachment:{ attachmentId:'reference',mediaType:'image/png' } } }))
     expect(saveImage).toHaveBeenCalledOnce()

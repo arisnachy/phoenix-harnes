@@ -109,6 +109,7 @@ type FlowItem =
     readonly previewLabel?: string
   }
   | { readonly kind: 'local-video'; readonly key: string; readonly attachment: FileAttachmentRef; readonly previewLabel?: string }
+  | { readonly kind: 'media-timing'; readonly key: string; readonly preview: MediaPreviewData; readonly live: boolean }
   | { readonly kind: 'media-status'; readonly key: string; readonly text: string }
   | { readonly kind: 'local-image'; readonly key: string; readonly markdown: string }
   | { readonly kind: 'sports'; readonly key: string; readonly blocks: readonly GenerativeUiBlock[] }
@@ -527,6 +528,16 @@ function repeatedImageArtifact(
 
 export function buildFlow(nodes: readonly OrderedChatNode[], t?: ChatViewSlotProps['t']): FlowItem[] {
   const statuses = new Map<string, 'accepted' | 'rejected'>()
+  const lastProgress=new Map<string,string>(), runningCalls=new Set<string>()
+  for(const node of nodes){
+    if(node.kind==='media-preview'){
+      const preview=node.data as MediaPreviewData
+      if(preview.kind==='progress'&&preview.progress)lastProgress.set(preview.callId,preview.previewId)
+    }else if(node.kind==='tool-call'){
+      const root=(node.data as ToolChatData).root
+      if(root&&isRunningTool(root))runningCalls.add(root.callId)
+    }
+  }
   for (const node of nodes) {
     if (node.kind !== 'media-preview') continue
     const item = node.data as MediaPreviewData
@@ -580,7 +591,10 @@ export function buildFlow(nodes: readonly OrderedChatNode[], t?: ChatViewSlotPro
     if (node.kind === 'media-preview') {
       const preview=node.data as MediaPreviewData
       const block=preview.content
-      if (preview.kind==='reference' && block?.type==='image') {
+      if(preview.kind==='progress' && preview.progress && lastProgress.get(preview.callId)===preview.previewId){
+        flush()
+        flow.push({ kind:'media-timing',key:'timing:'+preview.callId,preview,live:runningCalls.has(preview.callId) })
+      }else if (preview.kind==='reference' && block?.type==='image') {
         flush()
         flow.push({ kind:'images',key:'reference:'+preview.previewId,images:[{ attachment:block.attachment }],
           previewLabel:'Imagen de referencia generada' })
@@ -1115,6 +1129,31 @@ function ToolActivityGroup({
 }
 
 /** Turn-level model activity label retained across first-token, tool, and streaming phases. */
+function VideoTiming({ preview,live,t }:{ preview:MediaPreviewData; live:boolean; t:ChatViewSlotProps['t'] }){
+  const [now,setNow]=useState(Date.now)
+  const row=preview.progress
+  const running=live && row?.phase!=='done'
+  useEffect(()=>{
+    if(!running)return
+    setNow(Date.now())
+    const timer=setInterval(()=>setNow(Date.now()),1000)
+    return ()=>clearInterval(timer)
+  },[running])
+  if(!row)return null
+  const shot=preview.ordinal+'/'+preview.total
+  const phase=t('video.timing.'+row.phase).replace('{shot}',shot)
+  const elapsed=formatRunDuration(Math.max(0,(running?now:row.phaseAt)-row.startedAt),t)
+  const phaseSeconds=Math.max(0,(now-row.phaseAt)/1000)
+  const estimate=running&&row.phase==='rendering'&&row.estimate&&phaseSeconds<row.estimate.activeSeconds
+    ? formatRunDuration((row.estimate.renderSeconds-phaseSeconds)*1000,t):undefined
+  const prefix=!running&&row.phase!=='done'?t('video.timing.lastPhase')+' ':''
+  return <div role="status">
+    <div>{prefix}{phase}</div>
+    <div>{t(row.scope==='turn'?'video.timing.elapsed':'video.timing.elapsedProduction')}: {elapsed}</div>
+    {estimate && <div>{t('video.timing.eta')}: {estimate}</div>}
+  </div>
+}
+
 function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, observedUrl }: {
   /** The running turn's logged `turn/start` time; null falls back to mount
    *  time when that boundary is outside the window. */
@@ -1442,22 +1481,24 @@ function BrowserWorkspace({
                           ? (seatProps.loadImage === undefined ? null
                             : <div>{item.previewLabel && <div>{item.previewLabel}</div>}
                               <GeneratedVideo attachment={item.attachment} load={seatProps.loadImage} /></div>)
-                          : item.kind === 'media-status'
-                            ? <div role='status'>{item.text}</div>
-                            : item.kind === 'local-image'
-                              ? <div data-chat-flow-kind="generated-image"><MarkdownText text={item.markdown} /></div>
-                              : item.kind === 'images'
-                                ? <div data-chat-flow-kind="generated-image">
-                                  {item.previewLabel && <div>{item.previewLabel}</div>}
-                                  {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
-                                </div>
-                                : item.kind === 'optimistic'
-                                  ? <PendingSteeringBubble
-                                    content={[{ type: 'text', text: item.text }]}
-                                    renderMessageImages={seatProps.renderMessageImages}
-                                    t={seatProps.t}
-                                  />
-                                  : null}
+                          : item.kind === 'media-timing'
+                            ? <VideoTiming preview={item.preview} live={item.live} t={seatProps.t} />
+                            : item.kind === 'media-status'
+                              ? <div role='status'>{item.text}</div>
+                              : item.kind === 'local-image'
+                                ? <div data-chat-flow-kind="generated-image"><MarkdownText text={item.markdown} /></div>
+                                : item.kind === 'images'
+                                  ? <div data-chat-flow-kind="generated-image">
+                                    {item.previewLabel && <div>{item.previewLabel}</div>}
+                                    {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
+                                  </div>
+                                  : item.kind === 'optimistic'
+                                    ? <PendingSteeringBubble
+                                      content={[{ type: 'text', text: item.text }]}
+                                      renderMessageImages={seatProps.renderMessageImages}
+                                      t={seatProps.t}
+                                    />
+                                    : null}
             </Fragment>
           ))}
         </div>
@@ -1699,24 +1740,26 @@ export function ToolActivityFlow({
                           ? (seatProps.loadImage === undefined ? null
                             : <div>{item.previewLabel && <div>{item.previewLabel}</div>}
                               <GeneratedVideo attachment={item.attachment} load={seatProps.loadImage} /></div>)
-                          : item.kind === 'media-status'
-                            ? <div role='status'>{item.text}</div>
-                            : item.kind === 'local-image'
-                              ? <div data-chat-flow-kind="generated-image"><MarkdownText text={item.markdown} /></div>
-                              : item.kind === 'images'
-                                ? (
-                                  <div data-chat-flow-kind="generated-image">
-                                    {item.previewLabel && <div>{item.previewLabel}</div>}
-                                    {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
-                                  </div>
-                                )
-                                : (
-                                  <ToolActivityGroup
-                                    items={item.items}
-                                    anchorKey={item.anchorKey}
-                                    {...seatProps}
-                                  />
-                                )}
+                          : item.kind === 'media-timing'
+                            ? <VideoTiming preview={item.preview} live={item.live} t={seatProps.t} />
+                            : item.kind === 'media-status'
+                              ? <div role='status'>{item.text}</div>
+                              : item.kind === 'local-image'
+                                ? <div data-chat-flow-kind="generated-image"><MarkdownText text={item.markdown} /></div>
+                                : item.kind === 'images'
+                                  ? (
+                                    <div data-chat-flow-kind="generated-image">
+                                      {item.previewLabel && <div>{item.previewLabel}</div>}
+                                      {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
+                                    </div>
+                                  )
+                                  : (
+                                    <ToolActivityGroup
+                                      items={item.items}
+                                      anchorKey={item.anchorKey}
+                                      {...seatProps}
+                                    />
+                                  )}
         </Fragment>
       ))}
       {secureRequest !== null && secureRequest.browserKey === visibleBrowserKey && (

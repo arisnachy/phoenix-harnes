@@ -1,4 +1,5 @@
 import { HarnessError } from '@phoenix-ai/dsh-llm'
+import { createNikoTiming, nikoRenderClass } from './local-h3-niko-timing.js'
 import { compileNikoTimeline, nikoSpeechDeadline, type NikoShotClock } from './local-h3-niko-timeline.js'
 import { prepareNikoAnchors, type AnchorDeps, type IdentityRef } from './local-h3-niko-anchors.js'
 import { createHash, randomUUID } from 'node:crypto'
@@ -48,6 +49,7 @@ interface Candidate {
   deliveredFrames: number
   audioSampleRate: number
   audioSamples: number
+  wallSeconds?: number
 }
 interface RenderInput {
   attemptId: string
@@ -80,9 +82,15 @@ export type NikoPreview = {
   readonly revision: string
   readonly sha: string
   readonly data: Buffer
-  readonly kind: 'reference' | 'candidate' | 'accepted' | 'rejected' | 'assembly'
+  readonly kind: 'reference' | 'candidate' | 'accepted' | 'rejected' | 'assembly' | 'progress'
   readonly ordinal: number
   readonly total: number
+  readonly progress?: {
+    readonly phase: 'references' | 'rendering' | 'review' | 'assembly' | 'done'
+    readonly startedAt: number
+    readonly phaseAt: number
+    readonly estimate?: { readonly activeSeconds:number; readonly renderSeconds:number; readonly samples:number }
+  }
 }
 export type NikoPreviewSink = (preview: NikoPreview) => Promise<void>
 export interface NikoProductionDeps extends AnchorDeps {
@@ -166,10 +174,21 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
   const lock = folder.toLowerCase()
   if (active.has(lock)) throw Error('Este episodio ya se está produciendo.')
   active.add(lock)
+  const startedAt=Date.now()
+  const timing=createNikoTiming(root,hash(JSON.stringify(deps.pin)))
+  const progress=async (phase:NonNullable<NikoPreview['progress']>['phase'],ordinal:number,
+    estimate?:NonNullable<NikoPreview['progress']>['estimate'])=>{
+    if(!deps.preview || signal.aborted)return
+    const data=Buffer.alloc(0)
+    try { await deps.preview({ kind:'progress',revision:planSha,sha:hash(data),data,ordinal,total,
+      progress:{ phase,startedAt,phaseAt:Date.now(),...(estimate?{ estimate }:{}) } }) }
+    catch { signal.throwIfAborted() }
+  }
   try {
     signal.throwIfAborted()
     await mkdir(folder, { recursive:true })
     const store = createH3ReceiptStore(folder)
+    await progress('references',0)
     const anchors=await prepareNikoAnchors(folder,plan,timeline,deps,signal)
     const first=anchors.get(1)
     if(!first)throw Error('Falta referencia inicial.')
@@ -285,6 +304,9 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
             +(clock.keepFrames<clock.deliveredFrames?'\nComplete the action before the final second; hold the final pose.':'')
           let renderFailure:{ error:unknown }|undefined
           try{
+            const remaining=timeline.shots.slice(ordinal-1)
+              .map((shot,index)=>nikoRenderClass(shot.continuation,!!plan.dialogue?.[ordinal-1+index]?.trim()))
+            await progress('rendering',ordinal,deps.preview?await timing.estimate(remaining):undefined)
             candidate=await deps.lease(()=>deps.render({ attemptId,
               attemptRoot:renderRoot,episodeId,shotId,planRevisionSha:revision,prompt,seed:retryOf?43:42,
               group,speaker:speakerPng,predecessor }).catch((error:unknown)=>{
@@ -323,6 +345,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           latent:{ sha:candidate.latent.sha,bytes:candidate.latent.bytes },
           ...(previous?{ parent:{ ordinal:ordinal-1,acceptanceSha:previous.acceptanceSha } }:{}) }
         const recorded=await store.recordCandidate(receipt)
+        await timing.record(nikoRenderClass(clock.continuation,!!line),attemptId,candidate.wallSeconds)
         const previewBytes=deps.preview && candidate.video.bytes<=24_000_000 ? await readFile(join(dir,'video.mp4')) : undefined
         if(previewBytes)await preview('candidate',ordinal,previewBytes,candidate.video.sha)
         const verdictPath=join(dir,'confirmed-mismatch.json')
@@ -332,6 +355,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         const stored=priorVerdict ? JSON.parse(priorVerdict.toString()) as Record<string,unknown> : undefined
         if(stored && (stored.status!=='confirmed-mismatch'
           || !Object.entries(verdictId).every(([key,value])=>stored[key]===value)))throw Error('Veredicto previo inválido.')
+        await progress('review',ordinal)
         const check=stored ? { picture:false,voice:false,tailSpeechFree:false,confirmedMismatch:true,reason:undefined }
           : await deps.verify({ candidate:{ ...candidate,video:{ ...candidate.video,path:join(dir,'video.mp4') } },
             scene,line,speaker,group,speakerPng,language:plan.nativeAudio.language,
@@ -381,8 +405,10 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
     if(!await optional(output)) {
       const empty=Buffer.alloc(0)
       await preview('assembly',total,empty,hash(empty))
+      await progress('assembly',total)
       await deps.assemble(paths,output,timeline.targetFrames,timeline.shots)
     }
+    await progress('done',total)
     return { completed:total,total,master:output,...(timeline.finishWarning?{ finishWarning:timeline.finishWarning }:{}) }
   } finally { active.delete(lock) }
 }
