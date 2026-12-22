@@ -41,6 +41,12 @@ export const localH3PreflightGuide = [
     + 'props, mirada, cámara, tono, ritmo y audio. Elige continuidad física o corte deliberado que sigue la misma acción '
     + 'desde otro ángulo; '
     + 'no reinicies la acción en el corte. Marca [cut] si hay desplazamiento de escena, elipsis o cambio intencional de luz.',
+  'Al usar el director local con [cut], añade [cast: nombres visibles] en TODAS las tomas (none si no hay actores; máximo dos). '
+    + 'Cada [cut] empieza también con [anchor: composición inmóvil del fotograma inicial de ese plano, estado real de personajes y objetos]. '
+    + 'La primera toma usa imagePrompt. Se reutiliza el retrato físico de quien reaparece; máximo una identidad que regresa por plano nuevo. '
+    + 'No pongas acciones futuras ni personajes ausentes en anchor; después de las marcas, escribe la acción y cámara de esa toma.',
+  'Un corte base vuelve a abrir 158 fotogramas; una continuidad conserva 136. No recortes un predecesor del latente. '
+    + 'Distribuye el tiempo en finales de planos independientes con margen de voz y pose final, no aceleres o inventes fotogramas.',
   'Corrige contradicciones antes de llamar a local_video_generation: revisa quién está dónde, qué sabe y qué está haciendo, '
     + 'qué existe en cada instante, qué se oye y quién habla. Ajusta encuadres y reparto de tiempos sin cambiar la intención del usuario. '
     + 'Si la historia requiere un golpe de efecto, deja que los planos preparatorios lo ganen sin revelarlo antes.',

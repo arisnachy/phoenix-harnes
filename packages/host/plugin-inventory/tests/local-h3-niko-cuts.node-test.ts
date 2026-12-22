@@ -1,0 +1,112 @@
+import { mkdtemp,mkdir,writeFile,rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { produceNikoDirector, type NikoProductionDeps } from '../src/local-h3-niko-production.ts'
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { compileNikoTimeline } from '../src/local-h3-niko-timeline.ts'
+
+const plan={ workspace:'unused',imagePrompt:'A female traveler stands still at a railway platform.',
+  videoPrompt:'A journey',visualStyle:'Hand-drawn anime',
+  scenes:['[cast: Aitana] Aitana watches the tracks.',
+    '[cut] [cast: Braulio] [anchor: Braulio stands in his office by a closed window.] Braulio gets up.',
+    '[cut] [cast: Aitana, Vidal] [anchor: Aitana and Vidal stand at the railway platform.] They speak.'],
+  dialogue:['','',''],nativeAudio:{ language:'Spanish',voice:'none',soundscape:'wind',music:'N/A' },durationSeconds:18 }
+
+test('three deliberately cut shots are fresh bases; fit the clock by trimming only independent silent tails',()=>{
+  const timeline=compileNikoTimeline(plan)
+  assert.equal(timeline.cutAware,true)
+  assert.deepEqual(timeline.shots.map(s=>s.deliveredFrames),[158,158,158])
+  assert.deepEqual(timeline.shots.map(s=>s.keepFrames),[144,144,144])
+  assert.deepEqual(timeline.shots.map(s=>s.baseOrdinal),[1,2,3])
+  assert.deepEqual(timeline.shots[2]?.returning,['Aitana'])
+  assert.equal(timeline.shots[1]?.anchor,'Braulio stands in his office by a closed window.')
+  assert.equal(timeline.targetFrames,432)
+})
+
+test('fails before any generation with ambiguous anchors/cast or impossible duration',()=>{
+  assert.throws(()=>compileNikoTimeline({ ...plan,scenes:['[cast: Aitana] watches','[cut] Braulio speaks','[cut] other'] }),/anchor|ancla|cast|reparto/u)
+  assert.throws(()=>compileNikoTimeline({ ...plan,durationSeconds:12 }),/duración/u)
+})
+
+test('continuous predecessor never trimmed; after cut a base feeds exact next continuation',()=>{
+  const timeline=compileNikoTimeline({ ...plan,scenes:['[cast: Aitana] waits','[cut] [cast: Braulio] [anchor: Braulio is seated.] Braulio rises',
+    '[cast: Braulio] Braulio walks'],durationSeconds:18 })
+  assert.deepEqual(timeline.shots.map(s=>s.deliveredFrames),[158,158,136])
+  assert.deepEqual(timeline.shots.map(s=>s.keepFrames),[148,158,126])
+  assert.deepEqual(timeline.shots.map(s=>s.baseOrdinal),[1,2,2])
+  assert.deepEqual(timeline.shots.map(s=>s.continuation),[false,false,true])
+})
+
+test('new cut anchors persist and returning identity is supplied before render; exact accepted AV joins without latent reuse',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'phoenix-cut-'))
+  const hash=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex')
+  try{
+    const pin={ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:hash('model'),graphSha:hash('graph'),workerSha:hash('worker') }
+    const draws:number[]=[],verified:number[]=[],renders:number[]=[]
+    let inside=false
+    const deps:NikoProductionDeps={
+      pin,drawGroup:async()=>{throw Error('Legacy draw must not run with cuts.')},
+      lease:async<T>(fn:()=>Promise<T>)=>{assert.ok(!inside);inside=true;try{return await fn()}finally{inside=false}},
+      drawScene:async (input)=>{
+        assert.ok(inside);draws.push(input.ordinal)
+        if(input.ordinal===3)assert.equal(input.references[0]?.png.toString(),'portrait-Aitana')
+        assert.ok(!input.prompt.includes('Braulio gets up.'))
+        return Buffer.from('group-'+input.ordinal)
+      },
+      verifyAnchor:async (input)=>{
+        assert.ok(!inside);verified.push(input.ordinal)
+        return { status:'match' }
+      },
+      resolveSpeaker:async name=>Buffer.from('portrait-'+name),
+      render:async (input)=>{
+        assert.ok(inside);assert.equal(verified.length,3);assert.equal(input.predecessor,undefined)
+        const ordinal=Number(input.shotId.split('-')[1]);renders.push(ordinal)
+        assert.equal(input.group.toString(),'group-'+ordinal)
+        await mkdir(input.attemptRoot,{ recursive:true });const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir)
+        const v=join(dir,'take.mp4'),l=join(dir,'sidecar.safetensors'),vb=Buffer.from('take-'+ordinal),lb=Buffer.from('av-'+ordinal)
+        await writeFile(v,vb);await writeFile(l,lb)
+        return { attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
+          graphSha:hash('graph'),modelSha:pin.checkpointSha,runtimeSha:pin.workerSha,previousAcceptedLatentSha:null,
+          status:'candidate',video:{ path:v,sha:hash(vb),bytes:vb.length },latent:{ path:l,sha:hash(lb),bytes:lb.length,format:'niko-h3-av-safetensors' },
+          fps:24,rawFrames:158,trimHeadFrames:0,trimTailFrames:0,deliveredFrames:158,
+          audioSampleRate:32000,audioSamples:Math.round(158*32000/24) }
+      },
+      verify:async (input)=>{
+        assert.ok(!inside);assert.equal(input.prior,undefined);assert.equal(input.trimTailFrames,14)
+        if(input.timeline.ordinal===3)assert.equal(input.identityRefs?.[0]?.name,'Aitana')
+        return { picture:true,voice:true,tailSpeechFree:true }
+      },
+      assemble:async(paths,out,target,clocks)=>{
+        assert.equal(paths.length,3);assert.equal(target,432);assert.deepEqual(clocks.map(c=>c.keepFrames),[144,144,144])
+        await writeFile(out,'master')
+      },
+    }
+    const signal=new AbortController().signal
+    assert.deepEqual(await produceNikoDirector(root,plan,signal,deps),{ completed:1,total:3 })
+    assert.deepEqual(await produceNikoDirector(root,plan,signal,deps),{ completed:2,total:3 })
+    assert.ok((await produceNikoDirector(root,plan,signal,deps)).master)
+    assert.deepEqual(draws,[1,2,3]);assert.deepEqual(verified,[1,2,3]);assert.deepEqual(renders,[1,2,3])
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
+
+test('scope a visual correction before rendering, and preserve uncertainty',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'phoenix-anchor-'))
+  try{
+    let draw=0,verify=0,render=0
+    const deps:NikoProductionDeps={
+      pin:{ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:'a'.repeat(64),graphSha:'b'.repeat(64),workerSha:'c'.repeat(64) },
+      drawGroup:async()=>Buffer.from('legacy'),
+      drawScene:async()=>Buffer.from('anchor-'+(++draw)),
+      lease:async fn=>fn(),
+      verifyAnchor:async()=>({ status:++verify===1?'mismatch':'unclear',reason:'Prop not certified' }),
+      resolveSpeaker:async name=>Buffer.from(name),
+      render:async()=>{render++;throw Error('Must not render unverified image')},
+      verify:async()=>({ picture:false,voice:false,tailSpeechFree:false }),
+      assemble:async()=>{},
+    }
+    await assert.rejects(produceNikoDirector(root,plan,new AbortController().signal,deps),/no certificado/u)
+    assert.equal(draw,2);assert.equal(render,0)
+  }finally{await rm(root,{ recursive:true,force:true })}
+})

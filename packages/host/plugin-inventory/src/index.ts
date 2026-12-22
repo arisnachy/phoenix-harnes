@@ -1,3 +1,4 @@
+import type { DrawSceneInput } from './local-h3-niko-anchors.js'
 import type { NikoPreviewSink } from './local-h3-niko-production.js'
 import { generateLocalNiko, localNikoDirectorEnabled } from './local-h3-niko-host.js'
 import { h3SpeakerVisualDirection, produce, type Plan } from './local-h3-production.js'
@@ -1332,7 +1333,17 @@ export class PluginInventoryGateway extends TypertRemoteService {
     const media = await ref.verifyRef2va(ref2vaRoot, signal, profile)
     if ('scenes' in brief && await localNikoDirectorEnabled()) {
       if (profile.id !== singularityH3Profile) throw Error('El director activo requiere Singularity validado.')
-      return await generateLocalNiko(media, brief, local, signal, draw, preview)
+      const hasCuts=brief.scenes.slice(1).some(scene=>/^\s*\[(?:cut|scene change)\]/iu.test(scene))
+      const editingFiles=hasCuts?await worker.verifyQwenTrial(root,signal,true):files
+      const drawScene=async(input:DrawSceneInput)=>{
+        if(input.references.length>1)throw Error('Este modelo de edición local admite una referencia individual.')
+        const reference=input.references[0]?.png
+        return await worker.runQwenTrial(root,editingFiles,{
+          prompt:input.prompt,width:1536,height:1024,seed:input.seed,
+          ...(reference?{ reference:new Blob([Uint8Array.from(reference)],{ type:'image/png' }) }:{}),
+        },signal)
+      }
+      return await generateLocalNiko(media, brief, local, signal, draw, preview, drawScene)
     }
     if ('scenes' in brief && brief.guideWav !== undefined) {
       const input = await readRef2vaGuide(brief.workspace, brief.guideWav, signal)

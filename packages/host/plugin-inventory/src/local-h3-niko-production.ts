@@ -1,3 +1,5 @@
+import { compileNikoTimeline, type NikoShotClock } from './local-h3-niko-timeline.js'
+import { prepareNikoAnchors, type AnchorDeps, type IdentityRef } from './local-h3-niko-anchors.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { mkdir, readFile, writeFile, copyFile, rename, rm, lstat } from 'node:fs/promises'
@@ -66,7 +68,9 @@ interface VerifyInput {
   group: Buffer
   speakerPng?: Buffer | undefined
   language: string
-  prior?: Asset | undefined
+  prior?: (Asset & { frames:number }) | undefined
+  identityRefs?:readonly IdentityRef[]
+  trimTailFrames?:number
   /** Nearby story beats for QA only, never sent to H3. */
   timeline: { ordinal:number; previousScene?:string | undefined; futureScenes:readonly string[]; visualStyle?:string | undefined }
 }
@@ -79,11 +83,9 @@ export type NikoPreview = {
   readonly total: number
 }
 export type NikoPreviewSink = (preview: NikoPreview) => Promise<void>
-export interface NikoProductionDeps {
+export interface NikoProductionDeps extends AnchorDeps {
   preview?: NikoPreviewSink
   pin: DirectorInput['pin']
-  drawGroup: () => Promise<Buffer>
-  lease: <T>(fn: () => Promise<T>) => Promise<T>
   render: (input: RenderInput) => Promise<Candidate>
   verify: (input: VerifyInput) => Promise<{
     picture:boolean
@@ -92,8 +94,7 @@ export interface NikoProductionDeps {
     confirmedMismatch?:boolean
     reason?:string
   }>
-  resolveSpeaker?: (name: string, group: Buffer) => Promise<Buffer>
-  assemble: (paths: string[], output: string, targetFrames: number) => Promise<void>
+  assemble: (paths: string[], output: string, targetFrames: number, clocks: readonly NikoShotClock[]) => Promise<void>
 }
 /** A marker is emitted only after the isolated worker closed without beginning POST /prompt. */
 export function verifiedNikoPrequeueFailure(value:unknown, expected:Record<string,string|null>):boolean {
@@ -134,7 +135,7 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
 
 /** One resumable director step: no accepted artifact can be regenerated on resume. */
 export async function produceNikoDirector(root: string, plan: Plan, signal: AbortSignal,
-  deps: NikoProductionDeps): Promise<{ completed: number; total: number; master?: string }> {
+  deps: NikoProductionDeps): Promise<{ completed: number; total: number; master?: string; finishWarning?:string }> {
   const total = plan.scenes.length
   if (!total
         || total > 240
@@ -143,9 +144,10 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         || (plan.dialogue && plan.dialogue.length !== total))
     throw Error('Plan del director incompatible.')
   if(plan.nativeAudio.shotAudio && plan.nativeAudio.shotAudio.length!==total)throw Error('Indica un bloque de audio por toma.')
+  const timeline=compileNikoTimeline(plan)
   const { characterReferences: refs = [], ...plain } = plan
   const planSha = hash(JSON.stringify({ plain, refs: refs.map(r => ({ name:r.name,sha:hash(r.png) })), pin:deps.pin,
-    profile:'niko-pinned22-v1' }))
+    profile:timeline.cutAware?'niko-pinned22-cuts-v1':'niko-pinned22-v1' }))
   const episodeId = planSha.slice(0, 32), folder = join(root, episodeId)
   const lock = folder.toLowerCase()
   if (active.has(lock)) throw Error('Este episodio ya se está produciendo.')
@@ -154,18 +156,19 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
     signal.throwIfAborted()
     await mkdir(folder, { recursive:true })
     const store = createH3ReceiptStore(folder)
-    const groupPath = join(folder, 'group.png')
-    let group: Buffer = await optional(groupPath) ?? Buffer.alloc(0)
-    if (!group.length) { group = await deps.lease(deps.drawGroup); await writeFile(groupPath, group, { flag:'wx' }) }
-    const groupSha = hash(group)
-    const revision = hash(JSON.stringify({ planSha,groupSha }))
+    const anchors=await prepareNikoAnchors(folder,plan,timeline,deps,signal)
+    const first=anchors.get(1)
+    if(!first)throw Error('Falta referencia inicial.')
+    const revision = timeline.cutAware
+      ? hash(JSON.stringify({ planSha,anchors:[...anchors].map(([ordinal,a])=>({ ordinal,sha:a.sha,
+        identities:[...a.identities].map(([name,png])=>({ name,sha:hash(png) })) })) }))
+      : hash(JSON.stringify({ planSha,groupSha:first.sha }))
     const preview = async (kind: NikoPreview['kind'], ordinal: number, data: Buffer, sha: string) => {
       if (!deps.preview || signal.aborted || data.length > 24_000_000 || hash(data) !== sha) return
       try { await deps.preview({ kind,ordinal,total,revision,sha,data }) }
       catch { signal.throwIfAborted() /* preview transport failure cannot invalidate accepted work */ }
     }
-    await preview('reference',0,group,groupSha)
-    const state = { location:'planned-scene',castSha:groupSha,objectsSha:hash(plan.imagePrompt),styleSha:hash(plan.videoPrompt) }
+    for(const anchor of anchors.values())await preview('reference',0,anchor.png,anchor.sha)
     const paths: string[] = []
     let previous: Awaited<ReturnType<typeof store.accepted>> = undefined
     for(let ordinal=1;ordinal<=total;ordinal++) {
@@ -178,22 +181,29 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         }
         continue
       }
-      const shotId=`shot-${ordinal}`, scene=plan.scenes[ordinal-1] ?? '', line=plan.dialogue?.[ordinal-1]?.trim() ?? ''
+      const clock=timeline.shots[ordinal-1]
+      if(!clock)throw Error('Reloj de toma ausente.')
+      const anchor=anchors.get(clock.baseOrdinal)
+      if(!anchor)throw Error('Referencia de toma ausente.')
+      const group=anchor.png,groupSha=anchor.sha
+      const state={ location:'base-'+clock.baseOrdinal,castSha:groupSha,objectsSha:hash(anchor.prompt),
+        styleSha:hash(plan.visualStyle??plan.videoPrompt) }
+      const shotId=`shot-${ordinal}`, scene=clock.scene, line=plan.dialogue?.[ordinal-1]?.trim() ?? ''
       const speaker=line ? /\[speaker:\s*([^\]]+)\]/iu.exec(scene)?.[1]?.trim() : undefined
       if(line&&!speaker) throw Error('Falta nombre del hablante en el plan de dirección.')
       const voice = speaker ? resolveH3SpeakerVoice(plan.speakerVoices,speaker,!!plan.speakerVoices) : undefined
       let speakerPng:Buffer|undefined
-      if(speaker){ speakerPng=refs.find(r=>r.name.trim().toLowerCase()===speaker.toLowerCase())?.png
-        ?? await deps.resolveSpeaker?.(speaker,group)
+      if(speaker){ speakerPng=timeline.cutAware?anchor.identities.get(speaker.normalize('NFKC').trim().toLowerCase())
+        : refs.find(r=>r.name.trim().toLowerCase()===speaker.toLowerCase())?.png ?? await deps.resolveSpeaker?.(speaker,group,anchor.prompt)
       if(!speakerPng
         ||hash(speakerPng)===groupSha) throw Error('No hay referencia individual verificada para '+speaker) }
       const previo = previous?.candidate
       const prevDir = previo && join(folder,'h3-receipts-v1','attempts',previo.attemptId)
-      const predecessor: Previous|undefined = previo && prevDir ? { accepted:true,tailSpeechFree:true,mode:'pinned22',
+      const predecessor: Previous|undefined = clock.continuation && previo && prevDir ? { accepted:true,tailSpeechFree:true,mode:'pinned22',
         episodeId,shotId:previo.shotId,planRevisionSha:revision,runtimeSha:deps.pin.workerSha,
         latent:{ ...previo.latent,path:join(prevDir,'av.safetensors') },
-        videoSha:previo.video.sha,trimHeadFrames:ordinal===2?0:22,rawFrames:158 } : undefined
-      const admission=selectH3Director({ planRevisionSha:revision,join:previous?'continue':'cut',start:state,
+        videoSha:previo.video.sha,trimHeadFrames:timeline.shots[ordinal-2]?.continuation?22:0,rawFrames:158 } : undefined
+      const admission=selectH3Director({ planRevisionSha:revision,join:clock.continuation?'continue':'cut',start:state,
         ...(previo&&predecessor?{ predecessor:{ shotId:previo.shotId,accepted:true,sha:previo.video.sha,end:state,
           latent:{ mode:'pinned22',format:'niko-h3-av-safetensors',path:'av.safetensors',sha:previo.latent.sha,
             verifiedBytesSha:previo.latent.sha,
@@ -202,7 +212,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         references:[{ label:'group',role:'group',sha:groupSha },
           ...(speakerPng&&speaker?[{ label:speaker,role:'speaker' as const,sha:hash(speakerPng) }]:[])],
         ...(speaker?{ speech:{ speaker,voiceId:voice?.voice??plan.nativeAudio.voice,
-          literal:line,startFrame:previous?30:8,endFrame:134 } }:{}),
+          literal:line,startFrame:clock.continuation?30:8,endFrame:134 } }:{}),
         fps:24,sampleRate:48000,pin:deps.pin,
         proofs:[{ mode:'pinned22',installed:true,available:true,evidence:'approved',pin:deps.pin,maxImageRefs:2 }] })
       if(admission.kind!=='render') throw Error(admission.detail)
@@ -247,6 +257,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         if(recovered){candidate=JSON.parse(recovered.toString()) as Candidate}
         else {
           const prompt=buildNikoShotPrompt(plan,ordinal,scene,line,speaker,voice?.voice)
+            +(clock.keepFrames<clock.deliveredFrames?'\nComplete the action and all speech before the final second; hold the final pose.':'')
           candidate=await deps.lease(()=>deps.render({ attemptId,
             attemptRoot:renderRoot,episodeId,shotId,planRevisionSha:revision,prompt,seed:retryOf?43:42,
             group,speaker:speakerPng,predecessor }))
@@ -285,9 +296,13 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         const check=stored ? { picture:false,voice:false,tailSpeechFree:false,confirmedMismatch:true,reason:undefined }
           : await deps.verify({ candidate:{ ...candidate,video:{ ...candidate.video,path:join(dir,'video.mp4') } },
             scene,line,speaker,group,speakerPng,language:plan.nativeAudio.language,
-            timeline:{ ordinal,previousScene:plan.scenes[ordinal-2],futureScenes:plan.scenes.slice(ordinal,ordinal+3),
+            trimTailFrames:clock.deliveredFrames-clock.keepFrames,
+            timeline:{ ordinal,previousScene:clock.continuation?timeline.shots[ordinal-2]?.scene:undefined,
+              futureScenes:timeline.shots.slice(ordinal,ordinal+3).map(s=>s.scene),
               visualStyle:plan.visualStyle },
-            prior:previo&&prevDir?{ ...previo.video,path:join(prevDir,'video.mp4') }:undefined })
+            ...(anchor.returning.length?{ identityRefs:anchor.returning }:{}),
+            prior:clock.continuation&&previo&&prevDir?{ ...previo.video,path:join(prevDir,'video.mp4'),
+              frames:timeline.shots[ordinal-2]?.deliveredFrames??158 }:undefined })
         if(!check.picture || !check.voice || !check.tailSpeechFree){
           if(check.confirmedMismatch!==true)throw Error('Candidato conservado; verificación audiovisual o margen de voz no concluyente.')
           if(!stored){
@@ -312,14 +327,12 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
       }
       if(ordinal<total) return { completed:ordinal,total }
     }
-    const output=join(folder,'master.mp4'), rawFrames=158+(total-1)*136, target=Math.round(plan.durationSeconds*24)
-    if(target<rawFrames-12
-        || target>rawFrames+12) throw Error('La duración pide replanificar tomas; no se recortará contenido arbitrariamente.')
+    const output=join(folder,'master.mp4')
     if(!await optional(output)) {
       const empty=Buffer.alloc(0)
       await preview('assembly',total,empty,hash(empty))
-      await deps.assemble(paths,output,Math.min(rawFrames,target))
+      await deps.assemble(paths,output,timeline.targetFrames,timeline.shots)
     }
-    return { completed:total,total,master:output }
+    return { completed:total,total,master:output,...(timeline.finishWarning?{ finishWarning:timeline.finishWarning }:{}) }
   } finally { active.delete(lock) }
 }

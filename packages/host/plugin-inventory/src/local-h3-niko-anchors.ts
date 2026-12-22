@@ -1,0 +1,116 @@
+import { createHash } from 'node:crypto'
+import { readFile,writeFile,lstat } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { Plan } from './local-h3-production.js'
+import type { NikoTimeline } from './local-h3-niko-timeline.js'
+
+const sha=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex')
+const key=(name:string)=>name.normalize('NFKC').trim().toLowerCase()
+async function optional(path:string):Promise<Buffer|undefined>{
+  const info=await lstat(path).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
+  if(!info)return undefined
+  if(!info.isFile()||info.isSymbolicLink()||info.nlink!==1||info.size>24_000_000)throw Error('Referencia de escena insegura.')
+  return await readFile(path)
+}
+export type IdentityRef={ name:string;png:Buffer }
+export type DrawSceneInput={ prompt:string;references:readonly IdentityRef[];ordinal:number;seed:number }
+export type VerifyAnchorInput={ png:Buffer;prompt:string;references:readonly IdentityRef[];ordinal:number }
+export interface AnchorDeps{
+  drawGroup:()=>Promise<Buffer>
+  drawScene?:(input:DrawSceneInput)=>Promise<Buffer>
+  verifyAnchor?:(input:VerifyAnchorInput)=>Promise<{ status:'match'|'mismatch'|'unclear';reason?:string }>
+  lease:<T>(fn:()=>Promise<T>)=>Promise<T>
+  resolveSpeaker?:(name:string,group:Buffer,traits?:string)=>Promise<Buffer>
+}
+export interface SceneAnchor {
+  readonly png:Buffer
+  readonly sha:string
+  readonly identities:ReadonlyMap<string,Buffer>
+  readonly returning:readonly IdentityRef[]
+  readonly prompt:string
+}
+
+const matchRecord=async(path:string,expected:object)=>{
+  const data=await optional(path)
+  if(!data)return undefined
+  const mark=JSON.parse(data.toString()) as Record<string,unknown>
+  if(!Object.entries(expected).every(([k,v])=>mark[k]===v))throw Error('Recibo de referencia alterado.')
+  return mark.status
+}
+
+/** All cut anchors are prepared as immutable assets before any video take.
+ * A mismatch may be repaired once, uncertainty never triggers more generation.
+ */
+export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTimeline,deps:AnchorDeps,
+  signal:AbortSignal):Promise<Map<number,SceneAnchor>>{
+  const result=new Map<number,SceneAnchor>()
+  if(timeline.cutAware&&(!deps.drawScene||!deps.verifyAnchor||!deps.resolveSpeaker)) {
+    throw Error('Cortes requieren generador de referencia y verificador locales; no se utilizará un grupo ajeno.')
+  }
+  const refs=new Map<string,IdentityRef>((plan.characterReferences??[]).map(ref=>[key(ref.name),ref]))
+  for(const shot of timeline.shots.filter(s=>!s.continuation)){
+    signal.throwIfAborted()
+    const returning=shot.returning.map((name)=>{
+      const ref=refs.get(key(name));if(!ref)throw Error('Falta identidad guardada de '+name)
+      return ref
+    })
+    const prompt=timeline.cutAware?[shot.anchor,plan.visualStyle,
+      'Still opening frame only. Visible cast: '+(shot.cast.join(', ')||'none')+'.',
+      ...(returning.length?['Keep exact appearance of the supplied portrait of '+returning.map(r=>r.name).join(', ')+'.']:[])].filter(Boolean).join(' ')
+      : [plan.imagePrompt,plan.visualStyle].filter(Boolean).join(' ')
+    const base=timeline.cutAware?join(folder,'anchor-'+shot.ordinal):join(folder,'group')
+    const exposureHash=sha(JSON.stringify({ prompt,refs:returning.map(r=>({ name:r.name,sha:sha(r.png) })) }))
+    let group:Buffer|undefined
+    for(let attempt=0;attempt<2;attempt++){
+      const suffix=attempt===0?'':'-retry'
+      const path=base+suffix+'.png'
+      group=await optional(path)
+      if(!group){
+        const drawScene=deps.drawScene
+        const draw=drawScene && (timeline.cutAware||attempt>0) ? ()=>drawScene({ prompt,references:returning,
+          ordinal:shot.ordinal,seed:42+attempt }) : deps.drawGroup
+        group=await deps.lease(draw)
+        if(!group.length||group.length>24_000_000)throw Error('Referencia de escena inválida.')
+        await writeFile(path,group,{ flag:'wx' })
+      }
+      if(!deps.verifyAnchor)break
+      const identity={ exposureHash,sha:sha(group),ordinal:shot.ordinal }
+      const marker=base+suffix+'.verdict.json'
+      const prior=await matchRecord(marker,identity)
+      if(prior==='match')break
+      const check=prior==='mismatch'?{ status:'mismatch' as const }:await deps.verifyAnchor({
+        png:group,prompt,references:returning,ordinal:shot.ordinal,
+      })
+      if(check.status==='unclear')throw Error('Referencia conservada; estado inicial no certificado: '+(check.reason??'sin evidencia'))
+      if(!prior)await writeFile(marker,JSON.stringify({ ...identity,status:check.status }),{ flag:'wx' })
+      if(check.status==='match')break
+      if(attempt===1||!deps.drawScene)throw Error('Referencia inicial incorrecta tras el reintento permitido.')
+      // Existing legacy attempt may already own this group hash. Do not relink
+      // it to a revised reference and thereby regenerate an accepted lineage.
+      if(!timeline.cutAware&&await optional(join(folder,'shot-1.json'))) {
+        throw Error('La referencia usada en un intento anterior no coincide; conserva ese intento y replantea el plano.')
+      }
+    }
+    if(!group)throw Error('Referencia inicial ausente.')
+    const identities=new Map<string,Buffer>()
+    if(timeline.cutAware){
+      // A crop is actual pixels from this exact scene, never invented identity.
+      for(const name of shot.cast){
+        const label=key(name),cropPath=base+'-actor-'+sha(label).slice(0,16)+'.png'
+        let png=await optional(cropPath)
+        if(!png){
+          png=await deps.resolveSpeaker?.(name,group,prompt)
+          if(!png||!png.length||sha(png)===sha(group))throw Error('No se pudo identificar '+name+' en el plano inicial.')
+          await writeFile(cropPath,png,{ flag:'wx' })
+        }
+        const record={ groupSha:sha(group),sha:sha(png),ordinal:shot.ordinal }
+        const cropMarker=cropPath+'.json'
+        if(!await matchRecord(cropMarker,record))await writeFile(cropMarker,JSON.stringify({ ...record,status:'match' }),{ flag:'wx' })
+        identities.set(label,png)
+        if(!refs.has(label))refs.set(label,{ name,png })
+      }
+    }
+    result.set(shot.ordinal,{ png:group,sha:sha(group),identities,returning,prompt })
+  }
+  return result
+}

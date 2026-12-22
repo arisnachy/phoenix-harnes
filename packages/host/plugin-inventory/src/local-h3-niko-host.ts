@@ -1,3 +1,4 @@
+import type { DrawSceneInput } from './local-h3-niko-anchors.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
@@ -6,7 +7,7 @@ import { promisify } from 'node:util'
 import type { Plan } from './local-h3-production.js'
 import { produceNikoDirector, type NikoProductionDeps, type NikoPreviewSink } from './local-h3-niko-production.js'
 import { verifyLocalH3Dialogue, type NativeH3SpeechBounds } from './local-h3-dialogue.js'
-import { createH3LocalVisionVerifier, findH3SpeakerCrop } from './local-h3-local-vision.js'
+import { createH3LocalVisionVerifier, findH3SpeakerCrop, verifyH3Anchor } from './local-h3-local-vision.js'
 import { extractH3VisualFrames } from './local-h3-visual-review.js'
 import type { LocalModelRuntimeManager } from './local-model/manager.js'
 import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
@@ -54,11 +55,12 @@ x,y,w,h=map(int,sys.argv[3:])
 with Image.open(sys.argv[1]) as im:
  im.crop((x,y,x+w,y+h)).save(sys.argv[2],format='PNG')
 `
-// Keep all interior clocks; the final shot can be cropped only within the already verified speech-free tail.
-const assembleScript = `import av,sys
+// Independent-cut boundaries and the final shot may be trimmed in the verified speech-free tail.
+const assembleScript = `import av,sys,json
 from fractions import Fraction
-out,target,*files=sys.argv[1:]
-target=int(target); fps=24; sr=48000
+out,target,clocks,*files=sys.argv[1:]
+target=int(target); clocks=json.loads(clocks); fps=24; sr=48000
+if len(files)!=len(clocks):raise RuntimeError('Clock count mismatch')
 pos=ap=0
 with av.open(files[0]) as first,av.open(out,'w') as dst:
  ref=first.streams.video[0]
@@ -66,8 +68,8 @@ with av.open(files[0]) as first,av.open(out,'w') as dst:
  v.width=ref.width;v.height=ref.height;v.pix_fmt='yuv420p';v.options={'crf':'12','preset':'veryfast','threads':'2'}
  a=dst.add_stream('aac',rate=sr);a.layout='stereo';a.bit_rate=192000
  for i,file in enumerate(files):
-  n=158 if i==0 else 136
-  keep=min(n,target-pos)
+  n=clocks[i]['deliveredFrames'];keep=clocks[i]['keepFrames']
+  if not (1<=keep<=n and 0<=n-keep<=18):raise RuntimeError('Unsafe retained clock')
   with av.open(file) as src:
    sv=src.streams.video[0]
    if sv.average_rate!=fps or (sv.width,sv.height)!=(ref.width,ref.height):raise RuntimeError('Video clocks differ')
@@ -101,7 +103,7 @@ with av.open(out) as q:
 
 /** Host-only experiment with the approved external runtime; no auto-install or cloud fallback. */
 export async function generateLocalNiko(media: { root: string;python: string }, plan: Plan, local: LocalModelRuntimeManager,
-  signal: AbortSignal, draw: () => Promise<Buffer>, preview?: NikoPreviewSink) {
+  signal: AbortSignal, draw: () => Promise<Buffer>, preview?: NikoPreviewSink, drawScene?: (input: DrawSceneInput) => Promise<Buffer>) {
   const comfyDir = 'E:\\PHOENIX-VideoLab\\motion-context-comparison\\comfy'
   const url = new URL('../../../../scripts/phoenix-niko-av-worker.mjs', import.meta.url)
   const worker = await import(url.href) as Worker
@@ -111,7 +113,8 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
   let released=true
   const options = { baseURL:PHOENIX_LOCAL_PROXY_BASE_URL,manager:local,mediaLeaseReleased:()=>released }
   const deps:NikoProductionDeps = {
-    pin,drawGroup:draw,...(preview ? { preview } : {}),
+    pin,drawGroup:draw,...(preview ? { preview } : {}),...(drawScene ? { drawScene }:{}),
+    verifyAnchor: input=>verifyH3Anchor(input,options,signal),
     lease:async<T>(fn:()=>Promise<T>)=>{
       if(!local.withImageGpuTurn)throw Error('No hay relevo seguro de GPU.')
       released=false
@@ -119,8 +122,8 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       finally{released=true}
     },
     render:async input=>worker.renderNikoPinned22Candidate({ ...input,mediaRoot:media.root,comfyDir,runtime,signal }),
-    resolveSpeaker:async(name,group)=>{
-      const crop=await findH3SpeakerCrop({ png:group,sha:hash(group),speaker:name,traits:plan.imagePrompt.slice(0,500) },{
+    resolveSpeaker:async(name,group,traits)=>{
+      const crop=await findH3SpeakerCrop({ png:group,sha:hash(group),speaker:name,traits:(traits??plan.imagePrompt).slice(0,500) },{
         ...options,cropPng:async(png,rect,turn)=>{
           const source=join(root,randomUUID()+'.png'),output=join(root,randomUUID()+'.png')
           try{
@@ -143,16 +146,21 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       const refs=[{ label:'group',png:input.group,sha:hash(input.group) },
         ...(input.speakerPng&&input.speaker?[{ label:input.speaker,png:input.speakerPng,sha:hash(input.speakerPng) }]:[])]
       if(input.prior){
-        const frames=input.timeline.ordinal===2?158:136
+        const frames=input.prior.frames
         const priorFrame=(await extractH3VisualFrames(media.python,root,input.prior.path,frames,[frames-1],signal))[0]
         if(!priorFrame) return { picture:false,voice:voice===true,tailSpeechFree:false,reason:'Falta fotograma previo.' }
         refs.push({ label:'Final real de toma anterior aprobada',png:priorFrame.png,sha:hash(priorFrame.png) })
+      }
+      // Independent cuts use canonical returning identity, not the previous
+      // scene's end frame. The group and current speaker stay local.
+      for(const ref of input.identityRefs??[]){
+        if(!refs.some(r=>r.sha===hash(ref.png)))refs.push({ label:'Identidad aprobada: '+ref.name,png:ref.png,sha:hash(ref.png) })
       }
       const check=createH3LocalVisionVerifier({ ...options,
         extract:(ordinals,s)=>extractH3VisualFrames(media.python,root,c.video.path,c.deliveredFrames,ordinals,s) })
       const visual=await check({ candidateSha:c.video.sha,storyBoard:input.scene,timeline:input.timeline,
         references:refs,
-        rawFrames:c.deliveredFrames,trimHead:0,trimTail:0,
+        rawFrames:c.deliveredFrames,trimHead:0,trimTail:input.trimTailFrames??0,
         ...(bounds&&input.speaker?{ speech:{ speaker:input.speaker,startFrame:Math.floor(bounds.start*24),
           endFrame:Math.ceil(bounds.end*24) } }:{}) },signal)
       const reason=visual.status==='visual-mismatch' && 'findings' in visual
@@ -163,10 +171,11 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         confirmedMismatch:visual.status==='visual-mismatch'||voice===false,
         reason:[reason,voice===false?'Diálogo incorrecto corroborado.':voice==='review'?'Audio no concluyente.':''].filter(Boolean).join(' ').slice(0,500) }
     },
-    assemble:async(paths,output,targetFrames)=>{
+    assemble:async(paths,output,targetFrames,clocks)=>{
       const tmp=output+'.'+randomUUID()+'.mp4'
-      try {await run(media.python,['-I','-c',assembleScript,tmp,String(targetFrames),...paths],
-        { signal,windowsHide:true,timeout:15*60_000 });await rename(tmp,output)}
+      try {await run(media.python,['-I','-c',assembleScript,tmp,String(targetFrames),JSON.stringify(clocks.map(c=>({ deliveredFrames:c.deliveredFrames,
+        keepFrames:c.keepFrames }))),...paths],
+      { signal,windowsHide:true,timeout:15*60_000 });await rename(tmp,output)}
       finally{await unlink(tmp).catch(()=>{})}
     },
   }
