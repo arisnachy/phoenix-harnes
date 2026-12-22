@@ -87,3 +87,28 @@ test('autonomous last-cut repair selects the current request with terminal QA an
   assert.equal(findLocalH3StandaloneResume([human('Haz un corto'),call('a',original),rejected,result('a','PHOENIX_H3_QA_TERMINAL'),
     call('repair',repair)],'repair',true).kind,'unavailable')
 })
+
+test('a natural defect-recovery request resumes the delivered plan instead of creating a default 15-second plan',()=>{
+  const lab={ ...original,scenes:['One','Two'],durationSeconds:12 }
+  const accepted={ type:'tool/media-preview',data:{ callId:'actual',kind:'accepted',ordinal:1,
+    previewId:'a'.repeat(64)+':accepted:1:'+'b'.repeat(64) } }
+  const candidate={ type:'tool/media-preview',data:{ callId:'actual',kind:'candidate',ordinal:2,
+    previewId:'a'.repeat(64)+':candidate:2:'+'c'.repeat(64) } }
+  const request=human('Contin\u00faa el mismo corto del laboratorio desde las tomas guardadas y corrige cualquier defecto que encuentres, sin empezar de cero.')
+  const events=[human('Haz un corto de doce segundos'),call('early',original),preview('early'),
+    call('actual',lab),accepted,candidate,result('actual','PHOENIX_H3_QA_TERMINAL'),
+    request,call('resume',{})]
+  assert.deepEqual(findLocalH3StandaloneResume(events,'resume'),{ kind:'resume',args:lab })
+  assert.deepEqual(findLocalH3StandaloneResume([...events.slice(0,-2),
+    human('Continua el mismo corto y cambia el final para que ella escape.'),call('changed',changed)],'changed'),{ kind:'normal' })
+})
+
+test('within the same originating request prefer real rendered evidence over later references only',()=>{
+  const lab={ ...original,scenes:['One','Two'],durationSeconds:12 }
+  const accepted={ type:'tool/media-preview',data:{ callId:'actual',kind:'accepted',ordinal:1,
+    previewId:'a'.repeat(64)+':accepted:1:'+'b'.repeat(64) } }
+  const events=[human('Haz un corto'),call('actual',lab),accepted,result('actual','PHOENIX_H3_QA_TERMINAL'),
+    call('wrong',changed),preview('wrong'),result('wrong','PHOENIX_H3_REFERENCE_REVIEW'),
+    resume,call('again',{})]
+  assert.deepEqual(findLocalH3StandaloneResume(events,'again'),{ kind:'resume',args:lab })
+})

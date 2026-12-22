@@ -16,8 +16,15 @@ function sameVideoRequest(text:string):boolean {
   const sameWork = /\b(?:mismo|ese|este|dicho|anterior|same|existing|previous)\s+(?:corto|video|clip|short|film)\b/u.test(request)
     || /\b(?:corto|video|clip)\s+anterior\b/u.test(request)
   const negated = /\b(?:no (?:continua|continues|sigas|reanudes|retomes)|not continue|do not resume)\b/u.test(request)
-  const changes = /\b(?:pero|but|cambi\w*|modific\w*|ajust\w*|corrig\w*|agreg\w*|edit\w*|corta\w*)\b/u.test(request)
-    || /\b(?:reemplaz\w*|sustitu\w*|change\w*|replace\w*|add)\b/u.test(request)
+  // A generic request to fix discovered defects is quality recovery, not a
+  // replacement brief. Explicit story, camera, or dialogue edits still differ.
+  const genericSpanish=new RegExp(
+    '\\b(?:corrige|repara|arregla|soluciona)\\s+(?:cualquier|los|las|todos los|todas las)\\s+'
+    +'(?:defectos?|errores?|fallos?|problemas?|incoherencias)(?:\\s+que\\s+(?:encuentres|detectes|identifiques))?\\b','gu')
+  const creativeRequest=request.replace(genericSpanish,'')
+    .replace(/\b(?:fix|repair|correct)\s+(?:any|all|the)\s+(?:defects?|errors?|issues?|problems?)(?:\s+you\s+(?:find|detect))?\b/gu,'')
+  const changes = /\b(?:pero|but|cambi\w*|modific\w*|ajust\w*|corrig\w*|agreg\w*|edit\w*|corta\w*)\b/u.test(creativeRequest)
+    || /\b(?:reemplaz\w*|sustitu\w*|change\w*|replace\w*|add|repar\w*|arregl\w*|solucion\w*|fix|repair|correct)\b/u.test(creativeRequest)
   return follows && sameWork && !negated && !changes
 }
 
@@ -44,6 +51,15 @@ function isEditorialRevision(raw:unknown):boolean {
   if(typeof raw!=='string')return false
   try{return Object.hasOwn(record(JSON.parse(raw))??{},'standaloneRepair')}catch{return false}
 }
+function standaloneArguments(raw:unknown):Record<string,unknown>|undefined {
+  if(typeof raw!=='string'||raw.length>2_000_000)return undefined
+  let args:Record<string,unknown>|undefined
+  try{args=record(JSON.parse(raw))}catch{return undefined}
+  if(!args || ['seriesId','episode','cast','characters','guideWav','repairShots'].some(key=>Object.hasOwn(args,key))
+    || args.resume===true||typeof args.imagePrompt!=='string'||!args.imagePrompt.trim()
+    || (typeof args.videoPrompt!=='string'&&!Array.isArray(args.scenes)))return undefined
+  return args
+}
 export function findLocalH3StandaloneResume(events:readonly Event[], currentCallId:string, repair=false):Selection {
   let request=0
   let continuation=false
@@ -58,6 +74,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     evidence:boolean
     denied:boolean
     terminal:boolean
+    rendered:boolean
     accepted:Set<number>
     rejected:Set<number>
   }
@@ -81,7 +98,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
         continue
       }
       calls.set(data.callId,{ request,continuation,editorial,args:data.arguments,
-        evidence:false,denied:false,terminal:false,accepted:new Set(),rejected:new Set() })
+        evidence:false,denied:false,terminal:false,rendered:false,accepted:new Set(),rejected:new Set() })
     }
     if(event.type==='tool/media-preview'&&typeof data?.callId==='string'&&typeof data.previewId==='string'
       && /^[a-f0-9]{64}:(?:reference|accepted|candidate|rejected|assembly):\d+:[a-f0-9]{64}$/u.test(data.previewId)){
@@ -89,6 +106,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
       if(call){
         call.evidence=true
         const ordinal=Number(data.previewId.split(':')[2])
+        if(data.kind==='candidate'||data.kind==='accepted'||data.kind==='rejected'||data.kind==='assembly')call.rendered=true
         if(data.kind==='accepted')call.accepted.add(ordinal)
         if(data.kind==='rejected')call.rejected.add(ordinal)
       }
@@ -101,6 +119,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
       if(!call)continue
       if(code==='TOOL_NOT_OFFERED'||code==='ABORTED_BEFORE_DISPATCH')call.denied=true
       if(code==='PHOENIX_H3_QA_TERMINAL')call.terminal=true
+      if(hasDeliveredEvidence(message))call.rendered=true
       if(code==='PHOENIX_H3_QA_TERMINAL'||code==='PHOENIX_H3_REFERENCE_REVIEW'
         ||hasSavedReferenceEvidence(message)||!code&&hasDeliveredEvidence(message))call.evidence=true
     }
@@ -118,13 +137,15 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     return { kind:'unavailable' }
   if(repair&&!currentTerminal&&previous.some(call=>call.request===currentRequest&&call.terminal&&!call.denied))
     return { kind:'unavailable' }
-  const source=currentTerminal??previous.find(call=>call.request<currentRequest&&eligible(call))
-  if(typeof source?.args!=='string'||source.args.length>2_000_000)return { kind:'unavailable' }
-  let args:Record<string,unknown>|undefined
-  try{args=record(JSON.parse(source.args))}catch{return { kind:'unavailable' }}
-  if(!args || ['seriesId','episode','cast','characters','guideWav','repairShots'].some(key=>Object.hasOwn(args,key))
-    || args.resume===true||typeof args.imagePrompt!=='string'||!args.imagePrompt.trim()
-    || (typeof args.videoPrompt!=='string'&&!Array.isArray(args.scenes)))return { kind:'unavailable' }
+  const prior=previous.filter(call=>call.request<currentRequest&&eligible(call))
+  const recentRequest=prior[0]?.request
+  const originating=prior.filter(call=>call.request===recentRequest)
+  // A later reference-only attempt cannot shadow the already rendered production
+  // from the same request. Do not cross into a different human request to rank.
+  if(!currentTerminal&&originating[0]&&!standaloneArguments(originating[0].args))return { kind:'unavailable' }
+  const source=currentTerminal??originating.find(call=>call.rendered||call.terminal)??originating[0]
+  const args=standaloneArguments(source?.args)
+  if(!args)return { kind:'unavailable' }
   return { kind:'resume',args }
 }
 
