@@ -78,6 +78,46 @@ export function assertNikoSockets(graph, info) {
   }
 }
 
+
+/** Content-address the external code and custom-node pack, never the model directory.
+ * Explicitly resolve only the two pinned top-level node junctions; nested reparse points fail.
+ */
+export async function fingerprintNikoRuntime(comfyDir,signal) {
+  const root=await realpath(comfyDir), digest=createHash('sha256')
+  let count=0
+  const code=/\.(?:py|json|toml|yaml|yml|dll|pyd|so|cu|cpp|c|h|hpp|txt)$/iu
+  async function file(path,label) {
+    signal.throwIfAborted()
+    const stat=await lstat(path)
+    if(!stat.isFile()||stat.isSymbolicLink()||stat.size>512*1024*1024)throw Error('Unsafe runtime code file')
+    const h=createHash('sha256')
+    for await(const chunk of createReadStream(path,{signal}))h.update(chunk)
+    digest.update(JSON.stringify([label,stat.size,h.digest('hex')])+'\n')
+    if(++count>20000)throw Error('Runtime code exceeds fingerprint limit')
+  }
+  async function walk(dir,label) {
+    signal.throwIfAborted()
+    for(const e of (await readdir(dir,{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name,'en'))) {
+      if(e.name.startsWith('.')||e.name==='__pycache__'||e.name==='node_modules')continue
+      const p=join(dir,e.name),l=label+'/'+e.name
+      if(e.isSymbolicLink())throw Error('Nested runtime code link')
+      if(e.isDirectory())await walk(p,l)
+      else if(code.test(e.name))await file(p,l)
+    }
+  }
+  for(const e of (await readdir(root,{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name,'en'))) {
+    if(!e.name.startsWith('.')&&!e.isDirectory()&&code.test(e.name))await file(join(root,e.name),e.name)
+  }
+  for(const dir of ['comfy','comfy_extras','comfy_api','comfy_execution','comfy_config','app','utils'])
+    await walk(join(root,dir),dir)
+  const custom=join(root,'custom_nodes')
+  const expected=['ComfyUI-Spark-H3','NikoMotionContext']
+  const customNames=(await readdir(custom)).filter(n=>!n.startsWith('.')&&n!=='__pycache__').sort()
+  if(JSON.stringify(customNames)!==JSON.stringify(expected))throw Error('Unexpected external custom nodes')
+  for(const name of expected)await walk(await realpath(join(custom,name)),'custom_nodes/'+name)
+  return digest.digest('hex')
+}
+
 /** The newly spawned local worker must advertise its unique input/output pair. */
 export function assertNikoOwnership(stats,output,input) {
   const args=stats?.system?.argv
@@ -154,9 +194,9 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
     ||!validSha(planRevisionSha)||!png(group)||(speaker!==undefined&&!png(speaker))
     ||runtime?.approved!==true||runtime?.mode!=='pinned22'||runtime?.nikoCommit!==NIKO_COMMIT
     ||runtime?.graphPolicySha!==NIKO_PINNED22_GRAPH_POLICY_SHA||runtime?.modelSha!==MODEL_SHA
-    ||!validSha(runtime.runtimeSha)||typeof runtime.verify!=='function') throw Error('Unqualified Niko runtime or input')
+    ||!validSha(runtime.runtimeSha)) throw Error('Unqualified Niko runtime or input')
   signal.throwIfAborted()
-  const actual=await runtime.verify(comfyDir,signal)
+  const actual=await fingerprintNikoRuntime(comfyDir,signal)
   if(actual!==runtime.runtimeSha) throw Error('Niko runtime fingerprint changed')
   const media=await verifyRef2va(mediaRoot,signal,{id:H3_SINGULARITY_PROFILE})
   const graph=buildNikoPinned22Graph({prompt,seed,continuation:!!predecessor,speakerRef:!!speaker})

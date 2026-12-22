@@ -62,3 +62,19 @@ test('rejects renamed video or another local worker claiming the port',async()=>
   assert.doesNotThrow(()=>assertNikoOwnership(stats,'C:/test/ours','C:/test/in'))
   assert.throws(()=>assertNikoOwnership(stats,'C:/test/theirs','C:/test/in'),/owner/i)
 })
+
+test('runtime fingerprint changes with external pack content',async()=>{
+  const { fingerprintNikoRuntime }=await import('./phoenix-niko-av-worker.mjs')
+  const { mkdir,mkdtemp,writeFile,rm }=await import('node:fs/promises')
+  const { join }=await import('node:path')
+  const { tmpdir }=await import('node:os')
+  const root=await mkdtemp(join(tmpdir(),'niko-fingerprint-'))
+  try {
+    for(const x of ['comfy','comfy_extras','comfy_api','comfy_execution','comfy_config','app','utils','custom_nodes/NikoMotionContext','custom_nodes/ComfyUI-Spark-H3'])await mkdir(join(root,x),{recursive:true})
+    await writeFile(join(root,'main.py'),'main')
+    await writeFile(join(root,'custom_nodes/NikoMotionContext','nodes.py'),'original')
+    const a=await fingerprintNikoRuntime(root,new AbortController().signal)
+    await writeFile(join(root,'custom_nodes/NikoMotionContext','nodes.py'),'modified')
+    assert.notEqual(await fingerprintNikoRuntime(root,new AbortController().signal),a)
+  } finally { await rm(root,{recursive:true,force:true}) }
+})
