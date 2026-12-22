@@ -150,6 +150,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       const sameLocation=samePlace && !/\b(?:reverse|contraplano|opposite side|lado contrario)\b/iu.test(input.prompt)
       const priorFrame=(samePlace||input.editorialDirection)?(await extractH3VisualFrames(media.python,root,input.prior.path,
         input.prior.frames,[input.prior.lastKeptFrame],signal,true))[0]?.png:undefined
+      let editFinding:{ png:Buffer;reason:string }|undefined
       const candidate=async(source:Buffer,stage:NikoGuideReview['stage'],scale=1,center?:{ x:number;y:number })=>{
         if(source.length<24||source.toString('hex',0,8)!=='89504e470d0a1a0a')return undefined
         const W=source.readUInt32BE(16),H=source.readUInt32BE(20)
@@ -162,6 +163,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         const check=await verifyH3Anchor({ png,prompt:input.prompt,references:input.references,ordinal:input.ordinal,
           ...(priorFrame?{ priorFrame }:{}),
           ...(input.editorialDirection?{ editorialDirection:input.editorialDirection }:{}) },options,signal)
+        if(stage==='reference-edit')editFinding=check.status==='mismatch'&&check.reason?{ png,reason:check.reason }:undefined
         await input.onCandidate?.({ png,stage,status:check.status,...(check.reason?{ reason:check.reason }:{}) })
         return check.status==='match'?png:undefined
       }
@@ -195,7 +197,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       if(cropped||!drawScene)return cropped
       return await recoverH3OpeningGuide({ ...input,...(samePlace&&priorFrame?{ previousFrame:priorFrame }:{}),
         ...(subjectContext?{ subjectContext }:{}) },
-      drawScene,deps.lease,edited=>candidate(edited,'reference-edit'))
+      drawScene,deps.lease,edited=>candidate(edited,'reference-edit'),()=>editFinding)
     },
     render:async input=>worker.renderNikoPinned22Candidate({ ...input,mediaRoot:media.root,comfyDir,
       runtime:input.openingGuide?{ ...runtime,graphPolicySha:worker.NIKO_GUIDED_GRAPH_POLICY_SHA }:runtime,signal }),

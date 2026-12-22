@@ -362,3 +362,17 @@ test('isolates a proven single subject while carrying the full-height physical c
   assert.ok(left&&left.left===0&&left.height===480)
   assert.equal(h3SubjectContextRect(864,480,{ left:-1,top:0,width:100,height:200 }),undefined)
 })
+
+
+test('reference edit corrects the evidenced local defect once rather than redrawing the entire composition',async()=>{
+  const { recoverH3OpeningGuide }=await import('../src/local-h3-niko-anchors.ts')
+  const original=Buffer.from('original'),first=Buffer.from('correct cast but hands are holding cup'),second=Buffer.from('correct hands')
+  const calls:Array<{ references:readonly { name:string;png:Buffer }[];prompt:string }>=[]
+  const result=await recoverH3OpeningGuide({ group:original,prompt:'Actor seated; hands rest beside cup.',ordinal:2 },
+    async (input)=>{calls.push(input);return calls.length===1?first:second},async fn=>fn(),
+    async candidate=>candidate===second?candidate:undefined,
+    ()=>({ png:first,reason:'Hands are touching cup, instead of resting on the table.' }))
+  assert.equal(result,second);assert.equal(calls.length,2)
+  assert.equal(calls[1]?.references[0]?.png,first)
+  assert.match(calls[1]?.prompt??'',/Hands are touching cup/)
+})
