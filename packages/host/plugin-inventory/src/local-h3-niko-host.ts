@@ -1,3 +1,4 @@
+import { nikoSpeechDeadline } from './local-h3-niko-timeline.js'
 import type { DrawSceneInput } from './local-h3-niko-anchors.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
@@ -139,7 +140,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
     },
     verify:async (input)=>{
       const c=input.candidate
-      const tailEnd=c.deliveredFrames/24-.9
+      const tailEnd=nikoSpeechDeadline(c.deliveredFrames,input.trimTailFrames??0,input.followingContinuation)
       let bounds:NativeH3SpeechBounds|undefined
       const voice=await verifyLocalH3Dialogue(await readFile(c.video.path),input.line,input.language,signal,input.speaker,
         (b)=>{bounds=b},tailEnd).catch(() => { signal.throwIfAborted(); return 'review' as const })

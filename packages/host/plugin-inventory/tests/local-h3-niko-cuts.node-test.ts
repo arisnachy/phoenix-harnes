@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { produceNikoDirector, type NikoProductionDeps } from '../src/local-h3-niko-production.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { compileNikoTimeline } from '../src/local-h3-niko-timeline.ts'
+import { compileNikoTimeline, nikoSpeechDeadline } from '../src/local-h3-niko-timeline.ts'
 
 const plan={ workspace:'unused',imagePrompt:'A female traveler stands still at a railway platform.',
   videoPrompt:'A journey',visualStyle:'Hand-drawn anime',
@@ -109,4 +109,11 @@ test('scope a visual correction before rendering, and preserve uncertainty',asyn
     await assert.rejects(produceNikoDirector(root,plan,new AbortController().signal,deps),/no certificado/u)
     assert.equal(draw,2);assert.equal(render,0)
   }finally{await rm(root,{ recursive:true,force:true })}
+})
+
+test('independent cuts require only the real retained audio margin, not a latent overlap',()=>{
+  const spokenEnd=6.2
+  assert.ok(nikoSpeechDeadline(158,0,false)>spokenEnd)
+  assert.ok(nikoSpeechDeadline(158,0,true)<spokenEnd)
+  assert.ok(nikoSpeechDeadline(158,14,false)<spokenEnd)
 })

@@ -18,6 +18,12 @@ export interface NikoTimeline {
   targetFrames: number
   finishWarning?: string
 }
+/** Require speech-free overlap only for a real latent continuation. */
+export function nikoSpeechDeadline(deliveredFrames:number,trimTailFrames:number,followingContinuation:boolean):number {
+  const delivered=deliveredFrames/24
+  return Math.max(0,Math.min(delivered-(followingContinuation?22/24:0),
+    (deliveredFrames-trimTailFrames)/24-.08))
+}
 const actorKey = (name:string) => name.normalize('NFKC').toLowerCase().trim()
 const cut = /^\s*\[(?:cut|scene change)\]\s*/iu
 

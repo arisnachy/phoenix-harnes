@@ -71,6 +71,7 @@ interface VerifyInput {
   prior?: (Asset & { frames:number }) | undefined
   identityRefs?:readonly IdentityRef[]
   trimTailFrames?:number
+  followingContinuation:boolean
   /** Nearby story beats for QA only, never sent to H3. */
   timeline: { ordinal:number; previousScene?:string | undefined; futureScenes:readonly string[]; visualStyle?:string | undefined }
 }
@@ -297,6 +298,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           : await deps.verify({ candidate:{ ...candidate,video:{ ...candidate.video,path:join(dir,'video.mp4') } },
             scene,line,speaker,group,speakerPng,language:plan.nativeAudio.language,
             trimTailFrames:clock.deliveredFrames-clock.keepFrames,
+            followingContinuation:timeline.shots[ordinal]?.continuation===true,
             timeline:{ ordinal,previousScene:clock.continuation?timeline.shots[ordinal-2]?.scene:undefined,
               futureScenes:timeline.shots.slice(ordinal,ordinal+3).map(s=>s.scene),
               visualStyle:plan.visualStyle },
