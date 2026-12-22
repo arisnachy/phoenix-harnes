@@ -25,7 +25,7 @@ export function nikoSpeechDeadline(deliveredFrames:number,trimTailFrames:number,
     (deliveredFrames-trimTailFrames)/24-.08))
 }
 const actorKey = (name:string) => name.normalize('NFKC').toLowerCase().trim()
-const cut = /^\s*\[(?:cut|scene change)\]\s*/iu
+const cut = /^\s*(?:\[(?:cut|scene change)\]\s*|(?:cut\s+to|corte\s+a|cambio\s+de\s+escena)\b\s*[:–—-]?\s*)/iu
 
 /** Parse explicit first-frame anchors and schedule independent tails before allocating GPU. */
 export function compileNikoTimeline(plan: Plan): NikoTimeline {

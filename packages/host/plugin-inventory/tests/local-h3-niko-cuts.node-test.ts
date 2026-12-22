@@ -117,3 +117,8 @@ test('independent cuts require only the real retained audio margin, not a latent
   assert.ok(nikoSpeechDeadline(158,0,true)<spokenEnd)
   assert.ok(nikoSpeechDeadline(158,14,false)<spokenEnd)
 })
+
+test('detects natural-language cuts instead of silently treating them as latent continuations',()=>{
+  const natural={ ...plan,scenes:['Renata waits by the tracks.','Cut to Damián on a bench.','Corte a Solís en la oficina.'] }
+  assert.throws(()=>compileNikoTimeline(natural),/indica \[cast:/u)
+})
