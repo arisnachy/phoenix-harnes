@@ -9,10 +9,11 @@ const signal = new AbortController().signal
 const shot: VisualInput = {
   candidateSha: 'a'.repeat(64), storyBoard: 'Ana abre la puerta azul. La luz ámbar y el reloj no cambian.',
   references: [{ label: 'Escenario', ...ref }], rawFrames: 158, trimHead: 22, trimTail: 0,
-  speech: { startFrame: 48, endFrame: 90 },
+  speech: { speaker: 'Ana', startFrame: 48, endFrame: 90 },
 }
-const evidence = (frame: number) => (['cast', 'props', 'continuity', 'mouth'] as const)
-  .map(check => ({ check, decision: 'match' as const, frames: check === 'continuity' || check === 'props' ? [22, frame, 157] : [frame], reason: 'Visible en este fotograma.' }))
+const evidence = (frame: number) => (['cast', 'props', 'style', 'continuity', 'mouth'] as const)
+  .map(check => ({ check, decision: 'match' as const, frames: check === 'continuity' || check === 'props' || check === 'style' ? [22, frame, 157] : [frame],
+    reason: 'Visible en este fotograma.', ...(check === 'mouth' ? { speaker: 'Ana' } : {}) }))
 
 test('waits for restored local vision, then inspects exact retained frames with the reference bytes', async () => {
   const steps: string[] = []
@@ -28,7 +29,8 @@ test('waits for restored local vision, then inspects exact retained frames with 
       steps.push('review')
       assert.equal(input.references[0]?.png, tinyPng)
       assert.match(input.storyBoard, /puerta azul/u)
-      assert.match(input.instructions, /no sincronización/u)
+      assert.match(input.instructions, /No verifiques sincronización/u)
+      assert.deepEqual(input.speech, { speaker: 'Ana', startFrame: 48, endFrame: 90 })
       return { findings: evidence(68) }
     },
   }, signal)
@@ -57,4 +59,9 @@ test('fails closed on missing vision, missing selected frame or fabricated evide
   }, signal)
   assert.equal(bug.status, 'visual-mismatch')
   assert.equal(bug.lipSyncVerified, false)
+  const wrongSubject = await inspectH3CandidateVisual(shot, {
+    ...deps, reviewLocal: async () => ({ findings: evidence(68).map(x => x.check === 'mouth' ? { ...x, speaker: 'Luis' } : x) }),
+  }, signal)
+  assert.equal(wrongSubject.status, 'not-certified')
+
 })

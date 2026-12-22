@@ -28,7 +28,7 @@ test('asks the exact local Strata route with inline image bytes and does not cla
     assert.equal(body.stream, false)
     assert.equal(body.messages[1].content.filter((part: { type: string }) => part.type === 'image_url').length, 4)
     assert.ok(JSON.stringify(body).includes(pixel.toString('base64')))
-    const findings = ['cast', 'props', 'continuity'].map(check => ({
+    const findings = ['cast', 'props', 'style', 'continuity'].map(check => ({
       check, decision: 'match', frames: [22, 157], reason: 'Visible.',
     }))
     return Response.json({ choices: [{ message: { content: JSON.stringify({ findings }) } }] })
