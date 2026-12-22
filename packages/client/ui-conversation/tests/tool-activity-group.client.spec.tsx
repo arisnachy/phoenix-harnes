@@ -837,3 +837,41 @@ it('keeps video phase and numbers in a compact accessible status, with ETA only 
   expect(screen.queryByRole('note')).toBeNull()
   expect(screen.getByRole('timer').textContent).toBe('1m 15s')
 })
+
+it('shows only recovered, evidenced MiniMax adjustments as neutral in the same turn', () => {
+  const location=(turn:number)=>({ kind:'turn' as const,turn:{ turn } }) as unknown as
+    import('@phoenix-ai/dsh-client-runtime/client').ConversationLocation
+  const good={ imagePrompt:'Ana at the railway',videoPrompt:'Watch the train pull away',durationSeconds:6,
+    scenes:['Ana looks at the clock. [speaker: Ana]'] }
+  const settled=(id:string,turn:number,message:string,params:unknown,tool='local_video_generation')=>({
+    key:id,kind:'tool-call',location:location(turn),data:{ root:{ ...settledTool(id),isError:true,
+      call:{ name:tool,argsRaw:JSON.stringify(params) },content:[{ type:'text',text:message }] } },
+  })
+  const successor={ key:'retry',kind:'tool-call',location:location(3),data:{
+    root:{ ...runningTool('retry'),time:3000,name:'local_video_generation',argsRaw:JSON.stringify(good) },
+  } }
+  const progress={ key:'video-phase',kind:'media-preview',data:{ callId:'retry',kind:'progress',
+    previewId:'rendering',ordinal:1,total:1,progress:{ phase:'rendering',phaseAt:1000,startedAt:900 } } }
+  const action=settled('action',3,'Cada toma necesita una acción literal y distinta.',{ ...good,scenes:[' '] })
+  const brief=settled('brief',3,'El guion y la imagen de referencia deben tener entre 3 y 2500 caracteres.',{ ...good,videoPrompt:'' })
+  const speaker=settled('speaker',3,'No se pudo localizar el hablante en la referencia grupal. Uncertain.',good)
+  const foreign=settled('foreign',2,'No se pudo localizar el hablante en la referencia grupal.',good)
+  const unknown=settled('unknown',3,'Falla definitiva de GPU.',good)
+  const other=settled('other',3,'Cada toma necesita una acción literal y distinta.',good,'web_search')
+  const receipts=(nodes:Parameters<typeof buildFlow>[0])=>buildFlow(nodes).flatMap(item=>item.kind==='activity'
+    ? item.items.flatMap(entry=>entry.kind==='node'&&entry.receipt?[[entry.key,entry.receipt]]:[]):[])
+  const rows=Object.fromEntries(receipts([foreign,action,brief,speaker,unknown,other,successor,progress]))
+  expect(rows.action).toMatchObject({ failed:false,recovery:{ category:'action',resolved:true } })
+  expect(rows.brief).toMatchObject({ failed:false,recovery:{ category:'brief',resolved:true } })
+  expect(rows.speaker).toMatchObject({ failed:false,recovery:{ category:'speaker',speaker:'Ana',resolved:true } })
+  for (const key of ['foreign','unknown','other']) expect(rows[key]).toMatchObject({ failed:true })
+  expect(Object.fromEntries(receipts([action,successor])).action)
+    .toMatchObject({ failed:false,recovery:{ category:'action',resolved:false } })
+  expect(Object.fromEntries(receipts([speaker,successor])).speaker).toMatchObject({ failed:true })
+  const concurrent={ ...successor,data:{ root:{ ...successor.data.root,time:1000 } } }
+  expect(Object.fromEntries(receipts([action,concurrent,progress])).action).toMatchObject({ failed:true })
+  const partial={ ...progress,data:{ ...progress.data,total:3 } }
+  expect(Object.fromEntries(receipts([speaker,successor,partial])).speaker).toMatchObject({ failed:true })
+  const unrelated={ ...successor,data:{ root:{ ...successor.data.root,argsRaw:JSON.stringify({ ...good,durationSeconds:12 }) } } }
+  expect(Object.fromEntries(receipts([speaker,unrelated,progress])).speaker).toMatchObject({ failed:true })
+})

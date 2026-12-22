@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentProps } from 'react'
 import type { FileAttachmentRef, ImageAttachmentRef } from '@phoenix-ai/dsh-attachment'
-import type { ToolCallBlock } from '@phoenix-ai/dsh-client-runtime/client'
+import type { ConversationLocation, ToolCallBlock } from '@phoenix-ai/dsh-client-runtime/client'
 import { MarkdownText } from '@phoenix-ai/dsh-client-ui-primitives'
 import type { MediaPreviewData } from '../conversation-nodes/media-preview.ts'
 import type { AssistantChatData, ToolChatData } from '../contract/chat-nodes.ts'
@@ -28,6 +28,7 @@ import { LivingMascot, mascotPose } from './LivingMascot.tsx'
 import { FinixSummaryDisclosure } from './FinixSummaryDisclosure.tsx'
 import chatCss from './ChatView.module.css'
 import css from './ToolActivityFlow.module.css'
+import { videoRecovery, type VideoRecovery } from './video-recovery.ts'
 
 function GeneratedVideo({ attachment, load }: {
   readonly attachment: FileAttachmentRef
@@ -53,6 +54,7 @@ function GeneratedVideo({ attachment, load }: {
 type SeatProps = Omit<ComponentProps<typeof ChatNodeSeat>, 'nodeKey'>
 
 interface OrderedChatNode {
+  readonly location?: ConversationLocation
   readonly key: string
   readonly kind: string
   readonly data: unknown
@@ -81,7 +83,18 @@ interface ToolActivityFlowProps extends SeatProps {
 }
 
 type ActivityItem =
-  | { readonly kind: 'node'; readonly key: string; readonly liveTool: boolean; readonly receipt?: { readonly activity: TurnActivity; readonly failed: boolean; readonly toolName: string; readonly proof?: Proof | undefined } }
+  | {
+    readonly kind: 'node'
+    readonly key: string
+    readonly liveTool: boolean
+    readonly receipt?: {
+      readonly activity: TurnActivity
+      readonly failed: boolean
+      readonly toolName: string
+      readonly recovery?: VideoRecovery
+      readonly proof?: Proof | undefined
+    }
+  }
   | {
     readonly kind: 'reasoning'
     readonly key: string
@@ -223,7 +236,7 @@ function toolProof(root: ToolCallBlock): Proof | undefined {
   } catch { /* Unstructured content cannot substantiate delivery. */ }
 }
 
-function activityNode(node: OrderedChatNode): ActivityItem {
+function activityNode(node: OrderedChatNode, recovery?: VideoRecovery): ActivityItem {
   if (node.kind !== 'tool-call') return { kind: 'node', key: node.key, liveTool: false }
   const root = (node.data as ToolChatData).root
   if (isRunningTool(root)) return { kind: 'node', key: node.key, liveTool: true }
@@ -232,7 +245,8 @@ function activityNode(node: OrderedChatNode): ActivityItem {
     ...(isSettledTool(root) ? { receipt: {
       activity: toolActivity(root.call?.name ?? '', root.call?.argsRaw),
       toolName: root.call?.name ?? '',
-      failed: root.isError,
+      failed: root.isError && !recovery,
+      ...(recovery?{ recovery }:{}),
       proof: toolProof(root),
     } } : {}),
   }
@@ -532,8 +546,48 @@ function repeatedImageArtifact(
   return typeof attachmentId === 'string' && toolImageIds.get(artifact.callId)?.has(attachmentId) === true
 }
 
+function observedVideoRecoveries(nodes:readonly OrderedChatNode[]) {
+  const rendered = new Map<string,number>()
+  const recovered = new Map<string,VideoRecovery>()
+  const later = new Map<number,{ name:string; args:string|undefined; resolved:boolean; allShots:boolean; startedAt:number }[]>()
+  for (const node of nodes) {
+    if (node.kind!=='media-preview') continue
+    const event=node.data as MediaPreviewData
+    if(event.kind==='candidate'||event.kind==='accepted'||(event.kind==='progress'&&event.progress?.phase==='rendering')){
+      rendered.set(event.callId,Math.max(rendered.get(event.callId)??0,event.ordinal===event.total?2:1))
+    }
+  }
+  for (let i=nodes.length-1;i>=0;i--) {
+    const node=nodes[i]
+    if (!node || node.kind!=='tool-call'||(node.location?.kind!=='step'&&node.location?.kind!=='turn')) continue
+    const turn=node.location.turn.turn
+    const root=(node.data as ToolChatData).root
+    const call=isSettledTool(root)?root.call:root
+    if (!call || call.name!=='local_video_generation') continue
+    const choices=later.get(turn)??[]
+    if (isSettledTool(root)&&root.isError) {
+      for (const successor of [...choices].sort((a,b)=>Number(b.resolved)-Number(a.resolved))) {
+        if(successor.startedAt<root.time)continue
+        const candidate=videoRecovery(root,successor.name,successor.args,successor.resolved)
+        const adjustment=candidate?.category==='speaker'&&!successor.allShots
+          ?videoRecovery(root,successor.name,successor.args,false):candidate
+        if (adjustment) { recovered.set(node.key,adjustment);break }
+      }
+    }
+    const final=isSettledTool(root)&&!root.isError&&root.content.some(block=>block.type==='file'&&block.attachment.mediaType==='video/mp4')
+    const resolved=rendered.has(root.callId)||final
+    const startedAt=isSettledTool(root)?root.callTime:root.time
+    if ((resolved||isRunningTool(root)) && startedAt!==null && Number.isSafeInteger(startedAt)) {
+      choices.unshift({ name:call.name,args:call.argsRaw,resolved,allShots:final||rendered.get(root.callId)===2,startedAt })
+      later.set(turn,choices.slice(0,16))
+    }
+  }
+  return recovered
+}
+
 export function buildFlow(nodes: readonly OrderedChatNode[], t?: ChatViewSlotProps['t']): FlowItem[] {
   const statuses = new Map<string, 'accepted' | 'rejected'>()
+  const recoveries=observedVideoRecoveries(nodes)
   const lastProgress=new Map<string,string>(), runningCalls=new Set<string>(), terminalCalls=new Map<string,number>()
   for(const node of nodes){
     if(node.kind==='media-preview'){
@@ -701,7 +755,7 @@ export function buildFlow(nodes: readonly OrderedChatNode[], t?: ChatViewSlotPro
         flush()
         flow.push({ kind: 'images', key: `images:${node.key}`, images })
       } else {
-        pending.push(activityNode(node))
+        pending.push(activityNode(node,recoveries.get(node.key)))
         pendingAnchorKey ??= node.key
       }
       continue
@@ -1039,11 +1093,22 @@ function precedingActivitySummary(items: readonly ActivityItem[], index: number,
     item.kind === 'node' && item.receipt !== undefined ? [item.receipt] : [])
   const latest = receipts.at(-1)
   if (latest === undefined) return undefined
-  const action = t(activityReceiptKey(latest.activity))
+  const action = latest.recovery?recoveryLabel(latest.recovery,t):t(activityReceiptKey(latest.activity))
   const summary = receipts.length === 1
     ? t('activity.latestOne', { action })
     : t('activity.latest', { count: receipts.length, action })
   return latest.failed ? `${summary} · ${t('activity.failed')}` : summary
+}
+
+const recoveryKey=(recovery:VideoRecovery)=>recovery.category+':'+(recovery.speaker??'')+':'+String(recovery.resolved)
+
+function recoveryLabel(recovery:VideoRecovery,t:ChatViewSlotProps['t']):string {
+  if(recovery.category==='speaker'&&recovery.speaker) {
+    return t(recovery.resolved?'video.recovery.namedSpeaker':'video.recovery.pendingNamedSpeaker').replace('{speaker}',recovery.speaker)
+  }
+  if(!recovery.resolved)return t(recovery.category==='action'?'video.recovery.pendingAction':
+    recovery.category==='brief'?'video.recovery.pendingBrief':'video.recovery.pendingSpeaker')
+  return t('video.recovery.'+recovery.category as 'video.recovery.action'|'video.recovery.brief'|'video.recovery.speaker')
 }
 
 function ToolActivityGroup({
@@ -1066,10 +1131,21 @@ function ToolActivityGroup({
     item.kind === 'node' && item.receipt !== undefined ? [item.receipt] : [])
   const latest = receipts.at(-1)
   const previousErrors = receipts.slice(0, -1).filter(item => item.failed).length
+  const recovered = new Map<string,string[]>()
+  for (const item of history) {
+    if (item.kind!=='node'||!item.receipt?.recovery) continue
+    const key=recoveryKey(item.receipt.recovery)
+    const items=recovered.get(key)??[]
+    items.push(item.key)
+    recovered.set(key,items)
+  }
   const uncertain = receipts.slice(0, -1).some(item => item.proof === 'activity.unconfirmed')
+  const resolvedCount = new Set(receipts.flatMap(item=>item.recovery?.resolved?[recoveryKey(item.recovery)]:[])).size
   const groupTitle = t(history.every(item => item.kind === 'reasoning') ? 'context.analysis' : 'context.tools')
   const connector = latest === undefined ? null : connectorReceipt(latest.toolName)
-  const activityKey = activityReceiptKey(latest?.activity)
+  const latestLabel = latest?.recovery?recoveryLabel(latest.recovery,t):t(activityReceiptKey(latest?.activity))
+  const recoveryCountLabel=resolvedCount>0
+    ?t(resolvedCount===1?'video.recovery.one':'video.recovery.count').replace('{count}',String(resolvedCount)):undefined
 
   return (
     <div
@@ -1100,8 +1176,9 @@ function ToolActivityGroup({
             <span className={css.receipt} data-testid="tool-activity-receipt">
               {connector ? <>{connector.provider} · {connector.action}{receipts.length > 1 && <> · {receipts.length}</>}</>
                 : receipts.length === 1
-                  ? t('activity.latestOne', { action: t(activityKey) })
-                  : t('activity.latest', { count: receipts.length, action: t(activityKey) })}
+                  ? t('activity.latestOne', { action: latestLabel })
+                  : t('activity.latest', { count: receipts.length, action: latestLabel })}
+              {recoveryCountLabel && <> · {recoveryCountLabel}</>}
               {latest.proof ? <> · {t(latest.proof)}</> : latest.failed && <> · {t('activity.failed')}</>}
               {uncertain ? <> · {t('activity.priorUnknown')}</>
                 : previousErrors > 0 && <> · {t('activity.priorErrors', { count: previousErrors })}</>}
@@ -1113,7 +1190,22 @@ function ToolActivityGroup({
       {open && hasHistory && (
         <div className={css.body}>
           {history.map((item, index) => item.kind === 'node'
-            ? (
+            ? item.receipt?.recovery ? recovered.get(recoveryKey(item.receipt.recovery))?.[0]===item.key && (
+              <div key={item.key} className={css.videoRecovery} data-chat-anchor-key={item.key}>
+                <div className={css.videoRecoveryHeading}>
+                  <span className={css.videoRecoveryLabel}>{t('video.recovery.label')}</span>
+                  {item.receipt.recovery.resolved && <span className={css.videoRecoveryResolved}>
+                    <span aria-hidden="true">✓</span> {t('video.recovery.resolved')}
+                  </span>}
+                </div>
+                <span>{recoveryLabel(item.receipt.recovery,t)}</span>
+                <details>
+                  <summary>{t('video.recovery.details')}</summary>
+                  {recovered.get(recoveryKey(item.receipt.recovery))?.map(key=>
+                    <ChatNodeSeat key={key} nodeKey={key} t={t} {...seatProps} />)}
+                </details>
+              </div>
+            ) : (
               <ChatNodeSeat
                 key={item.key}
                 nodeKey={item.key}

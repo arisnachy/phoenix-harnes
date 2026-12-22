@@ -401,3 +401,38 @@
 .videoTimingEstimate {
   color: var(--dsw-alias-label-secondary);
 }
+
+.videoRecovery {
+  display: grid;
+  gap: 4px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xs-13);
+}
+
+.videoRecoveryLabel,
+.videoRecovery summary {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.videoRecovery summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.videoRecoveryHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
+}
+
+.videoRecoveryResolved {
+  color: var(--dsw-alias-state-success-primary);
+  font-weight: 600;
+}
