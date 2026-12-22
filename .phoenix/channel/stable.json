@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "a19227fa71f6dc7c59872322668876755956666d",
-  "publishedAt": "2026-12-22T01:47:43Z",
+  "sourceCommit": "d3c488ddfc73ed68d3c9fc725269587cd212af02",
+  "publishedAt": "2026-12-22T08:01:45Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,22 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "d3c488ddfc73ed68d3c9fc725269587cd212af02",
+      "publishedAt": "2026-12-22T08:01:45Z",
+      "summary": "Merge pull request #2765 from arisnachy/fix/qwen-image-bible-intent-20261221",
+      "prNumber": 2765,
+      "changes": [
+        "fix(tools): recover authorized schemas and break discovery loops after rejection",
+        "fix(tools): preserve explicit discovery order and resume image corrections",
+        "fix(tools): narrow restored calls before checking their results",
+        "fix(chat): keep language guidance out of tool followups",
+        "fix(tools): recover scoped schema selection without changing permissions",
+        "fix(tools): validate recovery field before use",
+        "fix(tools): retain local image intent in series chat"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "a19227fa71f6dc7c59872322668876755956666d",
       "publishedAt": "2026-12-22T01:47:43Z",
