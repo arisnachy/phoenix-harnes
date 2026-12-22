@@ -255,12 +255,16 @@ export function prepareRef2vaWav(input, seconds) {
   return output;
 }
 
-export function buildRef2vaGraph(prompt, seed, seconds=5, continuation=false, guide=false, namedRefs=0, resolution='480p', profile='hybrid-anyflow4') {
+export function buildRef2vaGraph(prompt, seed, seconds=5, continuation=false, guide=false, namedRefs=0, resolution='480p', profile='hybrid-anyflow4', promptBudget='legacy') {
   if (profile !== 'hybrid-anyflow4' && profile !== H3_SINGULARITY_PROFILE) throw Error('Unknown H3 profile');
   const singularity = profile === H3_SINGULARITY_PROFILE;
   if (singularity && (seconds > 6 || resolution !== '480p')) throw Error('Singularity profile supports up to six seconds per 480p shot on RTX 3060');
   if(!Number.isInteger(seconds)||seconds<5||seconds>15) throw Error('Invalid shot duration');
-  if (typeof prompt!=='string' || prompt.trim().length<3 || prompt.length>2500 || prompt.includes('\0')
+  // The director emits an English six-section shot contract, not a legacy short prompt.
+  if (promptBudget !== 'legacy' && (promptBudget !== 'niko-structured' || !singularity)) throw Error('Invalid prompt budget');
+  const promptLimit = promptBudget === 'niko-structured' ? 8192 : 2500;
+  if (typeof prompt==='string' && prompt.length>promptLimit) throw Error('Prompt exceeds '+promptLimit+' characters');
+  if (typeof prompt!=='string' || prompt.trim().length<3 || prompt.includes('\0')
     || !Number.isSafeInteger(seed) || seed<0) throw new Error('Prompt or seed invalid');
   const g=structuredClone(TEMPLATE);
   if (resolution === '768p') {

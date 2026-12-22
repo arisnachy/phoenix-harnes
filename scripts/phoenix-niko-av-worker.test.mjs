@@ -176,3 +176,17 @@ test('guided independent cut locks the approved opening without replacing ordere
   assert.deepEqual(graph['5'].inputs['ref_images.ref_image_1'],['36',0])
   assert.throws(()=>buildNikoPinned22Graph({prompt:'Continue.',seed:42,continuation:true,speakerRef:true,openingGuide:true}),/guide/i)
 })
+test('accepts the full six-section director prompt beyond the legacy 2500-character cap', () => {
+  const prompt = [
+    'subject_definitions:\n<Picture 1>: cast, costumes and position.',
+    'summary:\nContinuous cinematic two-shot at night.',
+    'retention_analysis:\n' + 'Preserve the approved wardrobe, lighting, scene, and objects. '.repeat(21),
+    'detailed_description:\n[Shot 1] ' + 'The actors face each other and remain in the same camera axis. '.repeat(20) + '<d>[Spanish] Se apagó la luz.</d>',
+    'overall_soundscape:\nNight breeze and crickets.',
+    'non_diegetic_music:\nN/A',
+  ].join('\n\n')
+  assert.ok(prompt.length > 2500 && prompt.length < 4096)
+  const graph = buildNikoPinned22Graph({prompt, seed:42, continuation:false, speakerRef:true})
+  assert.equal(graph['5'].inputs.prompt, prompt)
+  assert.throws(() => buildNikoPinned22Graph({prompt:'a'.repeat(8193),seed:42,continuation:false,speakerRef:true}),/prompt/i)
+})

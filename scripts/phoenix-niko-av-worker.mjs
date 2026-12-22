@@ -21,7 +21,7 @@ const png = b => Buffer.isBuffer(b) && b.length >= 24 && b.length <= 24 * 1024 *
 export function buildNikoPinned22Graph({prompt, seed, continuation, speakerRef, openingGuide=false}) {
   if (typeof continuation !== 'boolean' || typeof speakerRef !== 'boolean') throw Error('Invalid Niko input')
   if(typeof openingGuide!=='boolean'||(openingGuide&&continuation))throw Error('Invalid opening guide for latent continuation')
-  const g = buildRef2vaGraph(prompt, seed, 6, false, false, 0, '480p', H3_SINGULARITY_PROFILE)
+  const g = buildRef2vaGraph(prompt, seed, 6, false, false, 0, '480p', H3_SINGULARITY_PROFILE, 'niko-structured')
   const node = (class_type,inputs) => ({class_type, inputs})
   g['5'].inputs.length = 158
   g['16'].inputs.image = 'cast-group.png'
