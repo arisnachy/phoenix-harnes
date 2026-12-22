@@ -30,9 +30,13 @@ import chatCss from './ChatView.module.css'
 import css from './ToolActivityFlow.module.css'
 import { videoRecovery, type VideoRecovery } from './video-recovery.ts'
 
-function GeneratedVideo({ attachment, load }: {
+type VideoShotPreview = { readonly shot: string; readonly status: 'candidate' | 'accepted' | 'rejected' }
+
+export function GeneratedVideo({ attachment, load, preview, t }: {
   readonly attachment: FileAttachmentRef
   readonly load: (attachment: FileAttachmentRef) => Promise<string>
+  readonly preview?: VideoShotPreview | undefined
+  readonly t: ChatViewSlotProps['t']
 }) {
   const [state, setState] = useState<{ url?: string; failed?: boolean }>({})
   useEffect(() => {
@@ -42,11 +46,23 @@ function GeneratedVideo({ attachment, load }: {
     }, () => { if (alive) setState({ failed: true }) })
     return () => { alive = false }
   }, [attachment, load])
-  return <figure data-chat-flow-kind="generated-video" style={{ margin: '12px 0', width: 'min(100%, 640px)' }}>
-    <figcaption>Video local · MiniMax H3</figcaption>
-    {state.failed ? <p role="status">No se pudo reproducir el video.</p>
-      : state.url === undefined ? <p role="status">Cargando video…</p>
-        : <video aria-label="Video generado por MiniMax H3" controls playsInline preload="metadata" src={state.url}
+  const title = preview ? t('video.card.shot').replace('{shot}',preview.shot) : t('video.card.video')
+  const badge = preview?.status==='accepted'?'video.card.accepted':preview?.status==='rejected'?'video.card.rejected':'video.card.candidate'
+  return <figure data-chat-flow-kind="generated-video" className={css.videoPreviewCard}>
+    <figcaption className={css.videoPreviewHeader}>
+      <span className={css.videoPreviewIcon}><VideoTimingGlyph kind="rendering" /></span>
+      <span className={css.videoPreviewInfo}>
+        <strong>{title}</strong>
+        <span>{t('video.card.engine')}</span>
+      </span>
+      {preview && <span className={css.videoPreviewState} data-status={preview.status}>
+        {preview.status==='accepted' && <VideoTimingGlyph kind="done" />}
+        {t(badge)}
+      </span>}
+    </figcaption>
+    {state.failed ? <p role="status" className={css.videoPreviewMessage}>{t('video.card.failed')}</p>
+      : state.url === undefined ? <p role="status" className={css.videoPreviewMessage}>{t('video.card.loading')}</p>
+        : <video aria-label={t('video.card.player')} controls playsInline preload="metadata" src={state.url}
           onError={() =>{  setState({ failed: true }) }} style={{ width: '100%', borderRadius: 12 }} />}
   </figure>
 }
@@ -121,7 +137,7 @@ type FlowItem =
     readonly images: readonly { readonly attachment: ImageAttachmentRef }[]
     readonly previewLabel?: string
   }
-  | { readonly kind: 'local-video'; readonly key: string; readonly attachment: FileAttachmentRef; readonly previewLabel?: string }
+  | { readonly kind: 'local-video'; readonly key: string; readonly attachment: FileAttachmentRef; readonly preview?: VideoShotPreview }
   | {
     readonly kind: 'media-timing'
     readonly key: string
@@ -585,7 +601,7 @@ function observedVideoRecoveries(nodes:readonly OrderedChatNode[]) {
   return recovered
 }
 
-export function buildFlow(nodes: readonly OrderedChatNode[], t?: ChatViewSlotProps['t']): FlowItem[] {
+export function buildFlow(nodes: readonly OrderedChatNode[]): FlowItem[] {
   const statuses = new Map<string, 'accepted' | 'rejected'>()
   const recoveries=observedVideoRecoveries(nodes)
   const lastProgress=new Map<string,string>(), runningCalls=new Set<string>(), terminalCalls=new Map<string,number>()
@@ -668,11 +684,8 @@ export function buildFlow(nodes: readonly OrderedChatNode[], t?: ChatViewSlotPro
         flush()
         const status = (preview.clipId && statuses.get(preview.clipId)) || preview.kind
         const shot = preview.ordinal+'/'+preview.total
-        const key = status==='accepted' ? 'video.previewAccepted' : status==='rejected' ? 'video.previewRejected' : 'video.previewCandidate'
-        const fallback = status==='accepted' ? 'Toma {shot} verificada' : status==='rejected'
-          ? 'Toma {shot} rechazada' : 'Toma {shot} preliminar'
         flow.push({ kind:'local-video',key:'preview:'+(preview.clipId ?? preview.previewId),attachment:block.attachment,
-          previewLabel:(t?.(key) ?? fallback).replace('{shot}',shot) })
+          preview:{ shot,status } })
       }
       else if (preview.kind==='assembly') {
         flush()
@@ -840,9 +853,8 @@ export function buildFlow(nodes: readonly OrderedChatNode[], t?: ChatViewSlotPro
 function buildAnchoredFlow(
   nodes: readonly OrderedChatNode[],
   optimisticSubmit: ToolActivityFlowProps['optimisticSubmit'],
-  t: ChatViewSlotProps['t'],
 ): FlowItem[] {
-  if (optimisticSubmit === undefined || optimisticSubmit.text === '') return buildFlow(nodes,t)
+  if (optimisticSubmit === undefined || optimisticSubmit.text === '') return buildFlow(nodes)
   const anchorIndex = optimisticSubmit.afterNodeKey === null
     ? -1
     : nodes.findIndex(node => node.key === optimisticSubmit.afterNodeKey)
@@ -850,13 +862,13 @@ function buildAnchoredFlow(
     ? (optimisticSubmit.afterNodeKey === null ? 0 : nodes.length)
     : anchorIndex + 1
   return [
-    ...buildFlow(nodes.slice(0, splitAt),t),
+    ...buildFlow(nodes.slice(0, splitAt)),
     {
       kind: 'optimistic',
       key: `optimistic-user:${optimisticSubmit.startedAt}`,
       text: optimisticSubmit.text,
     },
-    ...buildFlow(nodes.slice(splitAt),t),
+    ...buildFlow(nodes.slice(splitAt)),
   ]
 }
 
@@ -1625,8 +1637,8 @@ function BrowserWorkspace({
                         ? <ToolActivityGroup items={item.items} anchorKey={item.anchorKey} {...seatProps} />
                         : item.kind === 'local-video'
                           ? (seatProps.loadImage === undefined ? null
-                            : <div>{item.previewLabel && <div>{item.previewLabel}</div>}
-                              <GeneratedVideo attachment={item.attachment} load={seatProps.loadImage} /></div>)
+                            : <GeneratedVideo attachment={item.attachment} load={seatProps.loadImage}
+                              preview={item.preview} t={seatProps.t} />)
                           : item.kind === 'media-timing'
                             ? <VideoTiming preview={item.preview} live={item.live} terminalAt={item.terminalAt} t={seatProps.t} />
                             : item.kind === 'media-status'
@@ -1678,8 +1690,8 @@ export function ToolActivityFlow({
   nodes, optimisticSubmit, turnStatus, browserTurnOpen, sessionId, inputActions, stopDesktopTurn, ...seatProps
 }: ToolActivityFlowProps) {
   const ordinaryFlow = useMemo(
-    () => addDesktopCards(addBrowserCards(buildAnchoredFlow(nodes, optimisticSubmit, seatProps.t), nodes), nodes),
-    [nodes, optimisticSubmit, seatProps.t],
+    () => addDesktopCards(addBrowserCards(buildAnchoredFlow(nodes, optimisticSubmit), nodes), nodes),
+    [nodes, optimisticSubmit],
   )
   const browserKeys = ordinaryFlow.filter(item => item.kind === 'browser').map(item => item.userKey)
   const [selectedBrowserKey, setSelectedBrowserKey] = useState<string | undefined>()
@@ -1887,8 +1899,8 @@ export function ToolActivityFlow({
                         )
                         : item.kind === 'local-video'
                           ? (seatProps.loadImage === undefined ? null
-                            : <div>{item.previewLabel && <div>{item.previewLabel}</div>}
-                              <GeneratedVideo attachment={item.attachment} load={seatProps.loadImage} /></div>)
+                            : <GeneratedVideo attachment={item.attachment} load={seatProps.loadImage}
+                              preview={item.preview} t={seatProps.t} />)
                           : item.kind === 'media-timing'
                             ? <VideoTiming preview={item.preview} live={item.live} terminalAt={item.terminalAt} t={seatProps.t} />
                             : item.kind === 'media-status'

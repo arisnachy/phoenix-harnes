@@ -12,7 +12,7 @@ import type { ChatNodeOwnerProps, ChatViewSlotProps, RenderMessageImages } from 
 import type { InputState } from '../src/client/input/contract.ts'
 import { createChatStore } from '../src/client/stores.ts'
 import { ChatView } from '../src/client/chat/ChatView.tsx'
-import { buildFlow, VideoTiming, videoTimingElapsedMs } from '../src/client/chat/ToolActivityFlow.tsx'
+import { buildFlow, GeneratedVideo, VideoTiming, videoTimingElapsedMs } from '../src/client/chat/ToolActivityFlow.tsx'
 import { chatSnapshotFixture } from './chat-snapshot-fixture.client.ts'
 
 vi.mock('../src/client/chat/MiniBrowser.tsx', async importOriginal => ({
@@ -773,7 +773,7 @@ it('shows trusted reference and accepted take while the tool itself is still run
   const items=buildFlow([ref,take,assembly])
   expect(items.map(item=>item.kind)).toEqual(['images','local-video','media-status'])
   expect(items[0]).toMatchObject({ previewLabel:'Imagen de referencia generada' })
-  expect(items[1]).toMatchObject({ previewLabel:'Toma 1/2 verificada' })
+  expect(items[1]).toMatchObject({ preview:{ shot:'1/2',status:'accepted' } })
 })
 
 it('upgrades a preliminar shot in place and retains a distinct failed candidate', () => {
@@ -782,10 +782,10 @@ it('upgrades a preliminar shot in place and retains a distinct failed candidate'
       attachment:{ attachmentId:AttachmentId('sha256:'+clipId.repeat(64)),bytes:1024,mediaType:'video/mp4' } } }:{}) } })
   const first=make('a','candidate',1,true),second=make('b','candidate',2,true)
   const prelim=buildFlow([first,second])
-  expect(prelim).toMatchObject([{ previewLabel:'Toma 1/2 preliminar' },{ previewLabel:'Toma 2/2 preliminar' }])
+  expect(prelim).toMatchObject([{ preview:{ shot:'1/2',status:'candidate' } },{ preview:{ shot:'2/2',status:'candidate' } }])
   const settled=buildFlow([first,make('a','accepted',1,false),second,make('b','rejected',2,false)])
-  expect(settled).toMatchObject([{ key:'preview:a',previewLabel:'Toma 1/2 verificada' },
-    { key:'preview:b',previewLabel:'Toma 2/2 rechazada' }])
+  expect(settled).toMatchObject([{ key:'preview:a',preview:{ shot:'1/2',status:'accepted' } },
+    { key:'preview:b',preview:{ shot:'2/2',status:'rejected' } }])
 })
 
 it('keeps the latest measured video phase without replacing the candidate card', () => {
@@ -875,4 +875,25 @@ it('shows only recovered, evidenced MiniMax adjustments as neutral in the same t
   expect(Object.fromEntries(receipts([speaker,successor,partial])).speaker).toMatchObject({ failed:true })
   const unrelated={ ...successor,data:{ root:{ ...successor.data.root,argsRaw:JSON.stringify({ ...good,durationSeconds:12 }) } } }
   expect(Object.fromEntries(receipts([speaker,unrelated,progress])).speaker).toMatchObject({ failed:true })
+})
+
+it('shows a single localized video header and changes the badge without changing the player', async () => {
+  const labels:Record<string,string>={ 'video.card.shot':'Toma {shot}', 'video.card.engine':'MiniMax H3 · Local',
+    'video.card.player':'Reproductor MiniMax', 'video.card.candidate':'Preliminar',
+    'video.card.accepted':'Verificada', 'video.card.rejected':'Rechazada' }
+  const t=((key:string)=>labels[key]??key) as ChatViewSlotProps['t']
+  const load=vi.fn(async()=> 'blob:verified-test')
+  const attachment={ attachmentId:AttachmentId('sha256:'+'a'.repeat(64)),mediaType:'video/mp4' as const,bytes:42,name:'toma.mp4' }
+  const ui=render(<GeneratedVideo attachment={attachment} load={load} t={t} preview={{ shot:'1/1',status:'candidate' }} />)
+  const video=await screen.findByLabelText('Reproductor MiniMax') as HTMLVideoElement
+  expect(video.controls).toBe(true)
+  expect(video.preload).toBe('metadata')
+  expect(screen.getAllByText('Toma 1/1')).toHaveLength(1)
+  expect(screen.getAllByText('MiniMax H3 · Local')).toHaveLength(1)
+  expect(screen.getByText('Preliminar').dataset.status).toBe('candidate')
+  expect(screen.queryByText('Verificada')).toBeNull()
+  ui.rerender(<GeneratedVideo attachment={attachment} load={load} t={t} preview={{ shot:'1/1',status:'accepted' }} />)
+  expect(screen.getByText('Verificada').dataset.status).toBe('accepted')
+  expect(screen.getByLabelText('Reproductor MiniMax')).toBe(video)
+  expect(load).toHaveBeenCalledOnce()
 })
