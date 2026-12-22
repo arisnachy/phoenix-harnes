@@ -22,9 +22,10 @@ const localDirectorGuide = [
     + '158 fotogramas crudos a 24 fps, base sin solape y 22 recortados al continuar desde el latente aceptado.',
   'No recortes intermedios que rompan el latente; aproxima la duración del usuario o recorta solo la toma final si conserva el habla. '
     + 'No inventes relojes: el Host valida fotogramas, muestras y cortes antes de aceptar.',
-  'Antes del montaje inspecciona fotogramas reales: imagen, objetos, identidad y continuidad. Verifica frase, voz, labios y reloj AV. '
-    + 'Si falta inspección local, no afirmes aprobado. Reencuadra o repite solo la toma fallida, con intentos acotados; '
-    + 'reanuda desde el último recibo aceptado.',
+  'Renderiza un candidato; libera MiniMax y restaura el modelo visual local antes de inspeccionar fotogramas reales: '
+    + 'imagen, objetos, identidad y continuidad. Verifica frase, voz, labios y reloj AV antes de aceptar.',
+  'ASR no certifica la imagen. Si falta inspección local, no afirmes aprobado: reporta el candidato sin certificar, no lo uses de predecesor. '
+    + 'Reencuadra o repite solo la toma fallida con intentos acotados; reanuda desde el último recibo aceptado.',
 ]
 
 interface Inventory {
