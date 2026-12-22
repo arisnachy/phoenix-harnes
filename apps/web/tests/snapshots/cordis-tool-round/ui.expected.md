@@ -20,18 +20,18 @@
   - img
   - img
   - text: Context injection skill-catalog
-- button "Reasoning Internal reasoning hidden":
+- button "Reasoning Reasoning phase ended":
   - img
   - img
-  - text: Reasoning Internal reasoning hidden
+  - text: Reasoning Reasoning phase ended
 - 'button "cordis_inspect_self {}"':
   - img
   - img
   - text: "cordis_inspect_self {}"
-- button "Reasoning Internal reasoning hidden":
+- button "Reasoning Reasoning phase ended":
   - img
   - img
-  - text: Reasoning Internal reasoning hidden
+  - text: Reasoning Reasoning phase ended
 - button "Register Cordis Plugin snapshot noop does nothing, for the snapshot Ready" [expanded]:
   - img
   - text: Register Cordis Plugin snapshot noop does nothing, for the snapshot Ready
@@ -44,18 +44,18 @@
   - code: "return { name: \"snapshot-noop\", apply(ctx) {} }"
 - text: Result Defined snap-1/pkg-1 (snapshot noop); it is not running yet. Use cordis_run to activate this Package. Run controls live in the Cordis panel above Settings
 - button "Inspect"
-- button "Reasoning Internal reasoning hidden":
+- button "Reasoning Reasoning phase ended":
   - img
   - img
-  - text: Reasoning Internal reasoning hidden
+  - text: Reasoning Reasoning phase ended
 - img
 - text: Run Cordis Plugin snap-1 · pkg-1 Ready
 - button "Inspect"
 - text: snap-1/pkg-1 is starting asynchronously (run-1).
-- button "Reasoning Internal reasoning hidden":
+- button "Reasoning Reasoning phase ended":
   - img
   - img
-  - text: Reasoning Internal reasoning hidden
+  - text: Reasoning Reasoning phase ended
 - strong: Kira
 - text: ϟ deepseek-v4-flash ·For you
 - paragraph: The Cordis Plugin is running.
