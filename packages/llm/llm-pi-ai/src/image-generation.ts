@@ -1,3 +1,4 @@
+import { localH3RequestHasTerminalQa } from './local-h3-qa-terminal.ts'
 import { mediaProof, recordMediaProof } from './media-generation-proof.ts'
 import { recallSeriesCharacter, rememberSeriesCharacter } from './series-character-refs.ts'
 import { hybridName, baseName, localH3PreflightGuide, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './media-routing.ts'
@@ -1985,6 +1986,10 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         }
         if(exec.signal.aborted)return
         session.append('tool/media-preview',{ callId,previewId,kind:item.kind,ordinal:item.ordinal,total:item.total,content })
+      }
+      const localCallId = exec.callId ?? exec.rootCallId
+      if (session?.events && localCallId && localH3RequestHasTerminalQa(session.events, localCallId)) {
+        throw Error('Ya se conservó un candidato de este pedido. No se inició otro video ni se cambió de plan. Informa qué quedó pendiente y espera otra indicación del usuario.')
       }
       const generateHost = gateway.generateLocalH3.bind(gateway)
       const generate = (plan: Parameters<NonNullable<typeof gateway.generateLocalH3>>[0], signal: AbortSignal) =>

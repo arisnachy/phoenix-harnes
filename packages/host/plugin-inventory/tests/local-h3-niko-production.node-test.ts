@@ -203,7 +203,8 @@ for(const mode of ['confirmed','uncertain','exhausted','restart'] as const){
         assert.deepEqual(rendered.map(r=>r.seed),[42])
       }
       if(mode==='uncertain'||mode==='exhausted'){
-        const expected=mode==='uncertain'?/no concluyente/u:/único reintento/u
+        const expected={ code:'PHOENIX_H3_QA_TERMINAL',
+          message:mode==='uncertain'?/No se pudo confirmar/u:/único reintento/u }
         await assert.rejects(run(),expected)
         await assert.rejects(run(),expected)
         assert.deepEqual(rendered.map(r=>r.seed),mode==='uncertain'?[42]:[42,43])

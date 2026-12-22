@@ -1,3 +1,4 @@
+import { HarnessError } from '@phoenix-ai/dsh-llm'
 import { compileNikoTimeline, type NikoShotClock } from './local-h3-niko-timeline.js'
 import { prepareNikoAnchors, type AnchorDeps, type IdentityRef } from './local-h3-niko-anchors.js'
 import { createHash, randomUUID } from 'node:crypto'
@@ -306,7 +307,15 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
             prior:clock.continuation&&previo&&prevDir?{ ...previo.video,path:join(prevDir,'video.mp4'),
               frames:timeline.shots[ordinal-2]?.deliveredFrames??158 }:undefined })
         if(!check.picture || !check.voice || !check.tailSpeechFree){
-          if(check.confirmedMismatch!==true)throw Error('Candidato conservado; verificación audiovisual o margen de voz no concluyente.')
+          if(check.confirmedMismatch!==true){
+            const pending=[
+              !check.picture?'comprobación visual':'', !check.voice?'verificación del diálogo':'',
+              !check.tailSpeechFree?'margen de audio antes del corte':'',
+            ].filter(Boolean).join(', ')
+            throw new HarnessError('Toma '+ordinal+': se conservó el candidato. No se pudo confirmar '+pending
+              +'. Esto no implica que la toma esté mal. No iniciar otro plan; informar al usuario.',
+            'PHOENIX_H3_QA_TERMINAL')
+          }
           if(!stored){
             const temp=verdictPath+'.'+randomUUID()+'.tmp'
             try{
@@ -315,7 +324,9 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
               await rename(temp,verdictPath)
             }finally{await rm(temp,{ force:true }).catch(()=>{})}
           }
-          if(retryOf)throw Error('Defecto confirmado después del único reintento; se conservaron ambos candidatos.')
+          if(retryOf)throw new HarnessError('Toma '+ordinal+': defecto confirmado tras el único reintento. '
+            +'Se conservaron ambos candidatos. No iniciar otro plan; informar al usuario.',
+          'PHOENIX_H3_QA_TERMINAL')
           await replaceNikoPointer(pointer,randomUUID(),attemptId)
           continue
         }

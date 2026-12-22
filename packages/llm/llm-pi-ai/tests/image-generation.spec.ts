@@ -1338,3 +1338,29 @@ it('exposes the pre-render production plan in the native tool guidance', () => {
   expect(description).toContain('reserva los eventos futuros')
   expect(description).toContain('Corrige contradicciones antes de llamar')
 })
+
+it('does not dispatch a different local video plan after a real terminal QA result in the request', async () => {
+  if(process.platform!=='win32')return
+  const generateLocalH3=vi.fn(async()=>{throw Error('reached Host')})
+  const registered=new Map<string,CapturedImageTool>()
+  installCodexImageGeneration({
+    tools:{ register:(tool:CapturedImageTool & { name:string })=>{registered.set(tool.name,tool)} },
+    attachments:{},get:()=>({ hybridVideoAvailable:()=>true,generateLocalH3 }),
+  } as unknown as Context)
+  const tool=registered.get('local_video_generation')
+  if(!tool)throw Error('Video tool unavailable')
+  const user={ type:'user/message',data:{ source:{ kind:'user' } } }
+  const call=(callId:string)=>({ type:'tool/call',data:{ callId,name:'local_video_generation' } })
+  const events=[user,call('first'),{ type:'tool/result',data:{
+    message:{ source:{ kind:'tool',callId:'first' } },error:{ code:'PHOENIX_H3_QA_TERMINAL' },
+  } },call('changed')]
+  const ctx=(callId:string)=>({ callId,signal:new AbortController().signal,agent:{
+    options:{ provider:'phoenix-local' },session:{ header:{ cwd:tmpdir() },events },
+  } })
+  const changed={ imagePrompt:'A different railway',videoPrompt:'A different scene',durationSeconds:5 }
+  await expect(tool.execute(changed,ctx('changed'))).rejects.toThrow(/No se inició otro video/u)
+  expect(generateLocalH3).not.toHaveBeenCalled()
+  events.push(user,call('next'))
+  await expect(tool.execute(changed,ctx('next'))).rejects.toThrow('reached Host')
+  expect(generateLocalH3).toHaveBeenCalledOnce()
+})
