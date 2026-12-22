@@ -122,3 +122,11 @@ test('detects natural-language cuts instead of silently treating them as latent 
   const natural={ ...plan,scenes:['Renata waits by the tracks.','Cut to Damián on a bench.','Corte a Solís en la oficina.'] }
   assert.throws(()=>compileNikoTimeline(natural),/indica \[cast:/u)
 })
+
+test('a slow camera move does not imply a slow speaking voice',()=>{
+  const basic={ ...plan,durationSeconds:6,scenes:['Camera slowly pushes toward Renata. [speaker: Renata] She speaks calmly.'],
+    dialogue:['El tren de las once llegó vacío y nadie bajó.'],
+    speakerVoices:[{ speaker:'Renata',voice:'A calm adult woman Spanish voice' }] }
+  assert.doesNotThrow(()=>compileNikoTimeline(basic))
+  assert.throws(()=>compileNikoTimeline({ ...basic,speakerVoices:[{ speaker:'Renata',voice:'A slow whisper' }] }),/Replanifica/u)
+})

@@ -83,17 +83,20 @@ export function compileNikoTimeline(plan: Plan): NikoTimeline {
   const raw=shots.reduce((sum,s)=>sum+s.deliveredFrames,0)
   const surplus=raw-requested
   const boundaries=shots.filter((shot,i)=>i===shots.length-1 || (!shots[i+1]?.continuation && shot.ordinal===i+1))
-  const maxTail=cutAware?18:12
+  const maxTail=18
   if(surplus>boundaries.length*maxTail || surplus < -2)throw Error('La duración pide replanificar tomas antes de renderizar; no se recortará una unión activa ni diálogo.')
   const crop=Math.max(0,surplus)
   boundaries.forEach((shot,i)=>{shot.keepFrames-=Math.floor(crop/boundaries.length)+(i<crop%boundaries.length?1:0)})
   for(const shot of shots){
     const dialogue=plan.dialogue?.[shot.ordinal-1]?.trim()??''
     if(!dialogue)continue
-    const name=/\[speaker:\s*([^\]]+)\]/iu.exec(shot.scene)?.[1]?.trim()
+    const marker=/\[speaker:\s*([^\]]+)\]/iu.exec(shot.scene)
+    const name=marker?.[1]?.trim()
+    const spokenDirection=marker ? shot.scene.slice(marker.index+marker[0].length).split(/[.!?;]/u)[0]??'' : ''
+    const speechClause=/\b(?:speaks?|whispers?|talks?|says?|habla|susurra|dice)\b/iu.test(spokenDirection) ? spokenDirection : ''
     const specific=resolveH3SpeakerVoice(plan.speakerVoices,name,!!plan.speakerVoices)
     const budget=assessLocalH3SpeechBudget({ dialogue,durationSeconds:shot.keepFrames/24,
-      language:plan.nativeAudio.language,delivery:shot.scene+' '+(specific?.voice??plan.nativeAudio.voice) })
+      language:plan.nativeAudio.language,delivery:speechClause+' '+(specific?.voice??plan.nativeAudio.voice) })
     if(budget.status==='replan')throw Error('Replanifica la toma '+shot.ordinal+' antes de generar: '
       +budget.words+' palabras para un máximo de '+budget.maxWords+' en '+budget.availableSeconds.toFixed(2)
       +' segundos útiles. Conserva palabras y voz; divide la acción o amplía la duración.')
