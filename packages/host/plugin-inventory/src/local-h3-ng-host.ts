@@ -21,6 +21,7 @@ import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
 import { readQualifiedNgRuntime } from './local-h3-ng-runtime.js'
 import { readNgStream16Maintenance,qualifyCachedNgStream16 } from './local-h3-ng-stream16.js'
 import { readNgSplit4Maintenance,qualifySplitNgNative4 } from './local-h3-ng-split4-maintenance.js'
+import { readNgSplit24,split24WorkerEnv,claimSplit24,verifySplit24Receipt } from './local-h3-ng-scale24.js'
 import { readNgRetake4Maintenance,qualifyRetakeNgNative4,resolveNgSavedRetakeCandidate } from './local-h3-ng-retake4-maintenance.js'
 import { ngPreviewJobId, readNgCandidatePreview } from './local-h3-ng-preview.js'
 import { observeH3WorldSamples } from './local-h3-local-vision.js'
@@ -46,7 +47,7 @@ export function ngReferenceName(plan:Plan,cast:readonly string[]):string {
   return 'Protagonista'
 }
 export function ngQualificationEligible(plan: Plan): boolean {
-  return (plan.durationSeconds === 8 || plan.durationSeconds === 12 || plan.durationSeconds === 16)
+  return (plan.durationSeconds === 8 || plan.durationSeconds === 12 || plan.durationSeconds === 16 || plan.durationSeconds === 24)
     && plan.scenes.length === plan.durationSeconds / 4 && !plan.series
     && !plan.standaloneRepair && !plan.guideWav && !!plan.nativeAudio
 }
@@ -72,6 +73,7 @@ export async function ngSavedRetakeEligible(plan:Plan):Promise<boolean>{
 /** Host-owned enablement; model arguments never select executable paths. */
 export async function localNgDirectorEnabled(durationSeconds?:number): Promise<boolean> {
   const runtime=await readRuntime()
+  if(durationSeconds===24)return !!runtime&&!!await readNgSplit24(runtime.root,join(resolvePhoenixHome(),'video-ng-split24-qualification.json'))
   return !!runtime&&(durationSeconds!==16||runtime.scale16===true)
 }
 
@@ -98,12 +100,13 @@ function readNgProgress(value:unknown,total:number,prior:NgProgress|undefined):N
   return { ordinal:r.ordinal,total,step:r.step,steps:r.steps,phase,...(estimate?{ estimate }:{}) }
 }
 async function worker(root:string,entry:string,request: string, signal: AbortSignal,total:number,
-  onProgress:(p:NgProgress)=>Promise<void>,onCandidate:(ordinal:number,data:Buffer)=>Promise<void>): Promise<unknown> {
+  onProgress:(p:NgProgress)=>Promise<void>,onCandidate:(ordinal:number,data:Buffer)=>Promise<void>,
+  extraEnv?:Record<string,string>): Promise<unknown> {
   signal.throwIfAborted()
   return new Promise((resolve, reject) => {
     const p = spawn(process.execPath, [entry,'--render',request], {
       cwd:root, windowsHide:true, stdio:['ignore','pipe','pipe','ipc'],
-      env:{ ...process.env, PHOENIX_NG_GPU_LEASE:'held-by-phoenix',PHOENIX_NG_SCALE16_QUALIFIED:total===4?'host-opt-in':'' },
+      env:{ ...process.env, PHOENIX_NG_GPU_LEASE:'held-by-phoenix',PHOENIX_NG_SCALE16_QUALIFIED:total===4?'host-opt-in':'',...extraEnv },
     })
     let stdout = '', stderr = '', aborted = false
     let prior:NgProgress|undefined, pending=Promise.resolve()
@@ -216,6 +219,9 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     return await generateLocalNg({ ...original,scenes,characterReferences:refs },local,signal,
       async()=>{throw Error('No se puede redibujar la referencia conservada.')},media,preview)
   }
+  const scale24=plan.durationSeconds===24?await readNgSplit24(root,join(resolvePhoenixHome(),'video-ng-split24-qualification.json')):undefined
+  if(plan.durationSeconds===24&&(!scale24||reviewOnly||plan.standaloneRepair))
+    throw Error('La prueba de 24s requiere calificacion explicita; la revision completa de 24s es independiente.')
   if(!ngQualificationEligible(plan)||!local.withImageGpuTurn||(plan.durationSeconds===16&&runtime.scale16!==true))
     throw Error('Prueba NG requiere tomas de cuatro segundos y un perfil local calificado para la duración.')
   assertNikoPlanPreflight(plan)
@@ -232,6 +238,16 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
       progress:{ phase,startedAt,phaseAt:Date.now() } })
   }
   const reviewed=join(folder,'result-reviewed-v5.json')
+  if(scale24){
+    const prior=await lstat(saved).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
+    if(prior){
+      const raw=JSON.parse(await readFile(join(folder,'worker-receipt.json'),'utf8')) as unknown
+      await verifySplit24Receipt(root,raw,scale24)
+      const out=JSON.parse(await readFile(saved,'utf8')) as NgResult
+      if(out.master!==await receipt(root,raw,total)||out.completed!==total||out.total!==total)throw Error('Candidato de 24s alterado.')
+      return out
+    }
+  }
   const reviewExisting=async(result:string,referenceRequest:string,retakeRawMaster?:string):Promise<NgResult>=>{
     signal.throwIfAborted()
     await emit('progress',total,Buffer.alloc(0),'review')
@@ -461,6 +477,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
   }
   await writeFile(join(folder,'continuity-preflight-'+Date.now()+'.json'),JSON.stringify({ requestId,authoredStates,...continuity }),{ flag:'wx',signal })
   const result=await local.withImageGpuTurn(async()=>{
+    if(scale24)await claimSplit24(root,scale24,requestId,signal)
     const approvedReferences:{ path:string;id:string;name:string;description:string }[]=[]
     const assets=characterReferences?.length?characterReferences:[{ name:ngReferenceName(plan,timeline.shots[0]?.cast??[]),
       png:preserved??await draw() }]
@@ -474,14 +491,23 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     const request=join(folder,preserved?'request-retry.json':'request.json')
     await writeFile(request,JSON.stringify({ plan:{ ...clean,scenes:buildNgWorkerScenes(timeline.shots,timeline.cutAware),approvedReferences } }),{ flag:'wx',signal })
     await emit('progress',1,Buffer.alloc(0),'rendering')
-    const raw=await worker(root,entry,request,signal,total,async (p)=>{
+    const raw=await worker(root,scale24?join(root,'ng-split24-worker.mjs'):entry,request,signal,total,async (p)=>{
       await preview?.({ revision:requestId,sha:sha(Buffer.alloc(0)),data:Buffer.alloc(0),kind:'progress',ordinal:p.ordinal,total,
         progress:{ phase:p.phase,startedAt,phaseAt:Date.now(),...(p.phase==='rendering'?{ step:p.step,steps:p.steps }:{}),...(p.estimate?{ estimate:p.estimate }:{}) } })
-    },async(ordinal,data)=>emit('candidate',ordinal,data,'rendering'))
+    },async(ordinal,data)=>emit('candidate',ordinal,data,'rendering'),scale24?split24WorkerEnv(scale24,media.python):undefined)
+    if(scale24)await verifySplit24Receipt(root,raw,scale24)
     const master=await receipt(root,raw,total)
     await writeFile(join(folder,'worker-receipt.json'),JSON.stringify(raw),{ flag:'wx',signal })
     return master
   },signal)
+  if(scale24){
+    const out:NgResult={ completed:6,total:6,master:result,
+      finishWarning:'Prueba local Director NG: 24 segundos exactos, seis partes nativas y procesos aislados. '
+        +'Candidato conservado: no es entrega aprobada. Pendiente certificar visual, voces, labios, cortes, cola y deriva de audio; no publicar.' }
+    await writeFile(saved,JSON.stringify(out),{ flag:'wx',signal })
+    await emit('assembly',total,Buffer.alloc(0),'assembly')
+    return out
+  }
   const out=await reviewExisting(result,join(folder,preserved?'request-retry.json':'request.json'))
   await writeFile(saved,JSON.stringify(out),{ flag:'wx',signal })
   return out
