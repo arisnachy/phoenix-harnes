@@ -51,7 +51,7 @@ export const localH3PreflightGuide = [
     + 'No teletransportes de exterior a interior ni cambies la escalera o geometría; muestra el paso físico o marca una elipsis motivada. '
     + 'Si hay un cambio de lugar, termina una acción antes de iniciar la siguiente y conserva las referencias del escenario. '
     + 'El orden de marcas de corte es [cut] [cast: nombres] [anchor: estado inicial]. Mantén una frase breve, natural y pronunciable por toma.',
-  'Para el Director NG de 8 o 12 segundos, escribe en cada scene [state-in: estado fisico completo] y [state-out: estado fisico completo] de actores, extras, objetos, contacto de manos, apoyo corporal, mirada, ropa, lugar y ambiente. '
+  'Para el Director NG de tomas de cuatro segundos (incluido el perfil local calificado de 16 s), escribe en cada scene [state-in: estado fisico completo] y [state-out: estado fisico completo] de actores, extras, objetos, contacto de manos, apoyo corporal, mirada, ropa, lugar y ambiente. '
     + 'Copia state-out literalmente como state-in de la toma siguiente para continuidad y corte de camara. Describe en la accion como alcanza de verdad el estado final. '
     + 'No avances a la pose final si aun falta una accion; el siguiente plano debe mostrar esa accion. Solo [scene change] con [transition: elipsis narrativa o traslado motivado] permite estados distintos. '
     + 'Cada estado admite 4 a 700 caracteres; apunta a 250-450 y evita repetir identidad completa ya descrita. Usa [cut] [cast: ...] [anchor: ...] en ese orden, luego accion clara sin etiquetas adicionales. Los estados son metadatos de direccion, nunca palabras que hablan los personajes.',
@@ -61,7 +61,7 @@ export const localH3PreflightGuide = [
     + 'no reinicies la acción en el corte. Marca [cut] si hay un contraplano, cambio de cámara independiente, desplazamiento de escena, elipsis o cambio intencional de luz. Una conversación necesita la frase literal por cada hablante, incluso si el usuario no ha escrito las palabras.',
   'Al usar el director local con [cut], añade [cast: nombres visibles] en TODAS las tomas (none si no hay personajes principales; máximo dos sujetos de referencia). '
     + 'Cada [cut] empieza también con [anchor: composición inmóvil del fotograma inicial de ese plano, estado real de personajes y objetos]. '
-    + 'La primera toma usa imagePrompt. Se reutiliza el retrato físico de quien reaparece; máximo una identidad que regresa por plano nuevo. '
+    + 'La primera toma usa imagePrompt. Se reutilizan las referencias de quienes reaparecen: NG acepta hasta dos identidades visibles; legado Niko solo una por plano nuevo. '
     + 'No pongas acciones futuras ni personajes ausentes en anchor; después de las marcas, escribe la acción y cámara de esa toma.',
   'Planifica también los extras ambientales que llenan el espacio: asigna descriptores visuales estables, posición física, actividad, trayectoria, ritmo, destino, '
     + 'mirada cuando corresponda y entradas/salidas. No son sujetos de referencia ni hablantes; descríbelos en scenes y anchor si son visibles. '
