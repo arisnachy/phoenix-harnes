@@ -386,7 +386,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
       speaker:/\[speaker:\s*([^\]]+)\]/iu.exec(shot.scene)?.[1]?.trim()??'',
       line:plan.dialogue?.[i]??'',firstFrame:requireDefined(shotWindows[i]).first,lastExclusive:requireDefined(shotWindows[i]).endExclusive,
     })),speechEvidence.current?.first,speechEvidence.current?.second,
-    requireDefined(plan.nativeAudio).language,speechEvidence.current?.third,total===6?24:16):[]
+    requireDefined(plan.nativeAudio).language,speechEvidence.current?.third,total===6?24:16,speechEvidence.current?.thirdTokenClock):[]
     const plannedSound=plan.nativeAudio
     const voiceWindows=shotWindows?.map((window,i)=>{
       const bounds=speechBounds[i]

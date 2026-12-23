@@ -91,6 +91,40 @@ export interface H3SpeechEvidence {
 }
 const tokens = (value: string): string[] => value.normalize('NFKC').toLocaleLowerCase('es').match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
 
+/** Reconstruct actual lexical words from the independent subword clock.
+ * No word-time allocation from transcript text, punctuation, or multiword tokens. */
+export function independentH3WordTrace(
+  text:string,clock:readonly H3IndependentTokenEvidence[]|undefined,maxSeconds:number,
+):Transcript|undefined{
+  if(!clock?.length||clock.length>320||!Number.isFinite(maxSeconds)||maxSeconds<=0||maxSeconds>24.5)return undefined
+  const words:H3WordEvidence[]=[]
+  let pending:H3WordEvidence|undefined
+  const flush=()=>{if(pending){words.push(pending);pending=undefined}}
+  for(const [i,t] of clock.entries()){
+    if(typeof t.token!=='string'||!Number.isFinite(t.start)||!Number.isFinite(t.end)||t.start<0||t.end<t.start||t.end>maxSeconds
+      ||(i>0&&t.start<(clock[i-1]?.start??Infinity)))return undefined
+    const token=t.token.replace(/^▁/u,' ')
+    const matches=[...token.matchAll(/[\p{L}\p{M}\p{N}]+/gu)]
+    if(matches.length>1)return undefined
+    const m=matches[0]
+    if(!m){flush();continue}
+    const value=m[0]
+    const offset=m.index??0
+    if(offset>0)flush()
+    if(!pending)pending={ word:value,start:t.start,end:t.end }
+    else{
+      if(t.start>pending.end+.35||t.end<pending.end-.025)return undefined
+      pending={ word:pending.word+value,start:pending.start,end:Math.max(pending.end,t.end) }
+    }
+    if(offset+value.length<token.length)flush()
+  }
+  flush()
+  const first=words[0],last=words.at(-1),literal=tokens(text)
+  if(!first||!last||words.length>120||last.end<=first.start||words.length!==literal.length
+    ||words.some((w,i)=>tokens(w.word).length!==1||tokens(w.word)[0]!==literal[i]))return undefined
+  return { text,words,bounds:{ start:first.start,end:last.end } }
+}
+
 /** A discrepancy in a spoken phoneme is evidence for review, not proof of bad speech. */
 export function h3PronunciationAgreement(expected:string, first:string, second:string, language:string):boolean {
   const wanted=tokens(expected), a=tokens(first), b=tokens(second)
@@ -109,11 +143,27 @@ export function h3PronunciationAgreement(expected:string, first:string, second:s
  * bounded; independent untimed text never becomes a word timestamp. */
 export function resolveStrictH3Speech(
   expected:string,first:Transcript,second:Transcript|null,third:string|null|undefined,language:string,maxEvidenceSeconds=16,
+  thirdClock?:readonly H3IndependentTokenEvidence[],
 ){
   const agree=(read:string)=>h3PronunciationAgreement(expected,read,read,language)
   const a=agree(first.text),b=!!second&&agree(second.text),c=third!==null&&third!==undefined&&agree(third)
   const textVerified=Number(a)+Number(b)+Number(c)>=2
   if(!textVerified||!tokens(expected).length)return { textVerified }
+  // If one recognizer mis-segmented a word, the independent lexical and timestamped
+  // pair can still establish real bounds; never rely on a single timed transcript.
+  if(c&&(!a||!b)&&third!==null&&third!==undefined){
+    const t=independentH3WordTrace(third,thirdClock,maxEvidenceSeconds)
+    const exact=a?first:b?second:undefined
+    const left=exact?.bounds,right=t?.bounds
+    const timed=exact?.words
+    if(left&&right&&timed?.length&&h3PronunciationAgreement(expected,timed.map(w=>w.word).join(' '),t?.text??'',language)
+      &&timed.every((w,i)=>Number.isFinite(w.start)&&Number.isFinite(w.end)&&w.start>=0&&w.end>=w.start&&w.end<=maxEvidenceSeconds
+        &&(i===0||w.start>=(timed[i-1]?.start??Infinity)))
+      &&Math.abs(left.start-(timed[0]?.start??-1))<.05&&Math.abs(left.end-(timed.at(-1)?.end??-1))<.05
+      &&Math.abs(left.start-right.start)<=.75&&Math.abs(left.end-right.end)<=.75
+      &&Math.max(left.start,right.start)<Math.min(left.end,right.end))
+      return { textVerified,bounds:{ start:Math.min(left.start,right.start),end:Math.max(left.end,right.end) } }
+  }
   if(!first.bounds||!second?.bounds)return { textVerified }
   const l=first.bounds,r=second.bounds
   if(!(l.start>=0&&l.end>l.start&&l.end<=maxEvidenceSeconds&&r.start>=0&&r.end>r.start&&r.end<=maxEvidenceSeconds))return { textVerified }
@@ -187,7 +237,7 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
     const third=independent?.text??(independent===null?null:undefined)
     onSpeechEvidence?.({ first:primary,second,...(third!==undefined?{ third }:{}),
       ...(independent?.tokenClock?{ thirdTokenClock:independent.tokenClock }:{}) })
-    const agreement=resolveStrictH3Speech(expected,primary,second,third,language,maxEvidenceSeconds)
+    const agreement=resolveStrictH3Speech(expected,primary,second,third,language,maxEvidenceSeconds,independent?.tokenClock)
     if(!agreement.textVerified)return 'review'
     if(wanted.length===0)return true
     if(retainedEnd!==undefined&&(!agreement.bounds||agreement.bounds.end>retainedEnd))return 'review'
