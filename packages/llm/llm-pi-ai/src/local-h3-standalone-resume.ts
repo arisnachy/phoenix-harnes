@@ -72,6 +72,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     editorial:boolean
     args:unknown
     referencePhase:boolean
+    preflightOnly:boolean
     evidence:boolean
     denied:boolean
     terminal:boolean
@@ -92,6 +93,21 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
         if(!continuation&&!repair){
           // A retry in the same human request must not fall through to a default
           // duration or silently expand the already admitted editorial clock.
+          // Typed schema-only failure proves local Host structural admission,
+          // not a reference/candidate or approved shot. Re-run precisely that brief.
+          const preflights=[...calls.values()].filter(call=>call.request===request&&call.preflightOnly&&!call.denied)
+          const laterMedia=[...calls.values()].some(call=>call.request===request&&!call.denied
+            &&(call.evidence||call.rendered||call.terminal))
+          if(preflights.length&&!laterMedia){
+            if(preflights.length>1)return { kind:'unavailable' }
+            const prior=standaloneArguments(preflights[0]?.args)
+            if(prior&&!isEditorialRevision(data.arguments)){
+              let requested:Record<string,unknown>|undefined
+              try{if(typeof data.arguments==='string')requested=record(JSON.parse(data.arguments))}catch{ /* normal validation */ }
+              if(requested&&(Object.keys(requested).length===0||standaloneArguments(data.arguments)))
+                return { kind:'resume',args:prior }
+            }
+          }
           const admitted=[...calls.values()].reverse().filter(call=>
             call.request===request&&call.evidence&&!call.denied&&!isEditorialRevision(call.args))
           const source=admitted.find(call=>call.rendered||call.terminal)??admitted[0]
@@ -115,7 +131,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
         continue
       }
       calls.set(data.callId,{ request,continuation,editorial,args:data.arguments,
-        referencePhase:false,evidence:false,denied:false,terminal:false,rendered:false,byRevision:new Map() })
+        referencePhase:false,preflightOnly:false,evidence:false,denied:false,terminal:false,rendered:false,byRevision:new Map() })
     }
     // Old hosts recorded the reference phase before a saved anchor's portrait review stopped.
     // This is NOT an accepted shot; the host must revalidate the original anchor on resume.
@@ -147,6 +163,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
       if(!call)continue
       if(code==='TOOL_NOT_OFFERED'||code==='ABORTED_BEFORE_DISPATCH')call.denied=true
       if(code==='PHOENIX_H3_QA_TERMINAL')call.terminal=true
+      if(code==='PHOENIX_H3_PREFLIGHT_INCOMPLETE'&&!call.rendered&&!call.referencePhase)call.preflightOnly=true
       if(hasDeliveredEvidence(message))call.rendered=true
       // Compatibility for the prior untyped portrait rejection, only with this same call's host phase.
       if(call.referencePhase && Array.isArray(message?.content) && message.content.map(record).some(block=>

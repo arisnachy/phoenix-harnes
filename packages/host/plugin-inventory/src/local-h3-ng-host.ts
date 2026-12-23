@@ -1,3 +1,4 @@
+import { HarnessError } from '@phoenix-ai/dsh-llm'
 import { createHash } from 'node:crypto'
 import { spawn,execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -13,7 +14,7 @@ import { type inspectH3SpeechEvidence, verifyLocalH3Dialogue } from './local-h3-
 import { alignNgShotSpeech, findNgVerifiedSeamGap } from './local-h3-ng-speech.js'
 import { buildNgRetakeScenes, formatNgCandidateStatus } from './local-h3-ng-retake.js'
 import { reviewNgVisualMaster } from './local-h3-ng-visual-qa.js'
-import { assessNgBoundaryPlan, validateNgStateContract, buildNgWorkerScenes } from './local-h3-ng-continuity.js'
+import { assessNgBoundaryPlan, validateNgStateContract, buildNgWorkerScenes, NgBoundaryPreflightIncomplete } from './local-h3-ng-continuity.js'
 import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
 
 import { readQualifiedNgRuntime } from './local-h3-ng-runtime.js'
@@ -337,7 +338,14 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
   }catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e}
   // Fresh production only: check semantic causal continuity before any GPU lease or new reference.
   const authoredStates=validateNgStateContract(plan.scenes)
-  const continuity=await assessNgBoundaryPlan(plan,{ baseURL:PHOENIX_LOCAL_PROXY_BASE_URL,manager:local },signal)
+  const continuity=await assessNgBoundaryPlan(plan,{ baseURL:PHOENIX_LOCAL_PROXY_BASE_URL,manager:local },signal).catch((error:unknown)=>{
+    if(error instanceof NgBoundaryPreflightIncomplete){
+      throw new HarnessError('El plan validado se conserva en la llamada original. Sin GPU, sin referencia y sin candidato. '
+        +'La comprobacion preventiva no termino: '+error.message+' Reanuda el mismo plan con local_video_generation({}) sin reescribirlo. '
+        +'Se vuelve a comprobar la continuidad antes de generar.', 'PHOENIX_H3_PREFLIGHT_INCOMPLETE', { cause:error })
+    }
+    throw error
+  })
   let preserved:Buffer|undefined
   try{await mkdir(folder)}catch(e){
     if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e

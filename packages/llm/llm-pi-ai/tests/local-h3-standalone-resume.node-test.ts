@@ -169,3 +169,16 @@ test('a complete NG candidate blocks an automatic full-plan retry, preserving th
   assert.equal(findDeliveredH3Artifact([...base,human('Haz otro video'),call('different',changed)],'different',true),undefined)
   assert.equal(findDeliveredH3Artifact([human('Haz un corto'),call('ng',original),receipt('ng',false),call('new-plan',changed)],'new-plan',true),undefined)
 })
+
+test('typed incomplete structural preflight preserves exact admitted standalone brief within same user request only',()=>{
+  const sixteen={ ...original,durationSeconds:16,scenes:['One','Two','Three','Four'] }
+  const revised={ ...sixteen,imagePrompt:'Wrong new reference',scenes:['Different','Two','Three','Four'] }
+  const events=[human('Haz un corto de dieciseis segundos'),call('a',sixteen),result('a','PHOENIX_H3_PREFLIGHT_INCOMPLETE')]
+  assert.deepEqual(findLocalH3StandaloneResume([...events,call('b',{})],'b'),{ kind:'resume',args:sixteen })
+  assert.deepEqual(findLocalH3StandaloneResume([...events,call('b',revised)],'b'),{ kind:'resume',args:sixteen })
+  assert.deepEqual(findLocalH3StandaloneResume([...events,human('Haz otro corto con otra ropa'),call('b',revised)],'b'),{ kind:'normal' })
+  assert.equal(findLocalH3StandaloneResume([...events,human('Continua el mismo corto'),call('b',{})],'b').kind,'unavailable')
+  assert.equal(findLocalH3StandaloneResume([...events,call('b',{ standaloneRepair:{ ordinal:2,direction:'Change camera' } })],'b',true).kind,'unavailable')
+  assert.equal(findLocalH3StandaloneResume([...events,call('b',{}),result('b','PHOENIX_H3_PREFLIGHT_INCOMPLETE'),call('c',{})],'c').kind,'unavailable')
+  assert.equal(findLocalH3StandaloneResume([human('Haz un corto'),call('a',sixteen),result('a','UNKNOWN'),call('b',{})],'b').kind,'normal')
+})

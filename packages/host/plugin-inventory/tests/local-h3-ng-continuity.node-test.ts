@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { assessNgBoundaryPlan, buildNgSpeechSchedule, collectNgAffectedShots, validateNgStateContract, buildNgWorkerScenes } from '../src/local-h3-ng-continuity.ts'
+import { NgBoundaryPreflightIncomplete, assessNgBoundaryPlan, buildNgSpeechSchedule, collectNgAffectedShots, validateNgStateContract, buildNgWorkerScenes } from '../src/local-h3-ng-continuity.ts'
 const plan = { imagePrompt:'Mira in observatory',visualStyle:'anime',durationSeconds:8,scenes:['Mira climbs and ends with both hands on ladder.','Mira starts with hand on eyepiece.'],dialogue:['','No esta en el mapa'] }
 const valid={ boundaries:[{ from:1,to:2,previousEnd:'both hands on ladder',nextStart:'hand on eyepiece',bridge:'missing transition from ladder to eyepiece',actorStates:[{ id:'Mira',role:'primary',previousEnd:'both hands on ladder',nextStart:'hand on eyepiece' }],propStates:[{ id:'ladder',previousEnd:'Mira gripping it',nextStart:'out of frame' }],environment:{ previousEnd:'observatory, same night',nextStart:'observatory, same night' },narrativeDependencies:[1],visualDependencies:[1],decision:'gap',reason:'Show her reaching the eyepiece while remaining on the ladder.' }] }
 const signal=new AbortController().signal
@@ -147,4 +147,9 @@ test('malformed optional simulator remains separately inconclusive without losin
   assert.equal(receipt.boundaries.length,1)
   assert.equal(receipt.adaptive.modelCalls,1)
   assert.equal(receipt.simulation.status,'needs-review')
+})
+
+test('structural exhaustion carries a typed preflight-only error',async()=>{
+  await assert.rejects(assessNgBoundaryPlan(plan,options({ boundaries:[] }),signal),NgBoundaryPreflightIncomplete)
+  await assert.rejects(assessNgBoundaryPlan(plan,options(valid),signal),error=>!(error instanceof NgBoundaryPreflightIncomplete))
 })

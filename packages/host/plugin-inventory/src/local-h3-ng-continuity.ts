@@ -116,6 +116,8 @@ const str=(v:unknown):v is string=>typeof v==='string'&&!!v.trim()&&v.length<=70
 const physical=(v:unknown):v is PhysicalState=>str(v)||(!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length>0&&JSON.stringify(v).length<=2000)
 type NgPreflightAttempt={ maxTokens:number;contentChars:number;category:'ok'|'cutoff'|'response-json'|'missing-content'|'finish-other'|'schema'|'content-json'|'too-large' }
 type ParsedBoundaryReply={ boundaries:Boundary[];simulation:unknown;diagnostic:NgPreflightAttempt }
+/** Only malformed/length-exhausted evidence, never a semantic gap or render failure. */
+export class NgBoundaryPreflightIncomplete extends Error {}
 class NgBoundarySchemaError extends Error {
   constructor(public readonly diagnostic:NgPreflightAttempt){super('Evidencia preventiva incompleta: '+diagnostic.category+' ('+diagnostic.contentChars+' caracteres).')}
 }
@@ -221,10 +223,10 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
       if(!(error instanceof NgBoundarySchemaError))throw error
       attempts.push(error.diagnostic)
       if(retry||deadline.aborted||error.diagnostic.category==='finish-other')
-        throw publicError('Falta evidencia estructurada de continuidad. '+attempts.map(a=>a.category+' ('+a.contentChars+' caracteres)').join(' / '))
+        throw new NgBoundaryPreflightIncomplete('Falta evidencia estructurada de continuidad. '+attempts.map(a=>a.category+' ('+a.contentChars+' caracteres)').join(' / '))
     }
   }
-  if(!parsed)throw publicError('Falta evidencia estructurada de continuidad.')
+  if(!parsed)throw new NgBoundaryPreflightIncomplete('Falta evidencia estructurada de continuidad.')
   const { boundaries,simulation:simulationDraft }=parsed
   const adaptive:AdaptiveReceipt={ source:'planned-not-observed',roles:brief.roles,invariantSha:brief.invariantSha,
     modelCalls:attempts.length===2?2:1,preflightAttempts:attempts }
