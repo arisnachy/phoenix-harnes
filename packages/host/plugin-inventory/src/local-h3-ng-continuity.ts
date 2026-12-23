@@ -139,7 +139,9 @@ type AdaptiveReceipt={ source:'planned-not-observed';roles:readonly CinemaRole[]
  * omissions do not prove impossibility. Hard claims need literal source proof. */
 function groundedOptionalIssue(plan:Plan,spec:H3CinematicSimulation,issue:H3SimulationResult['issues'][number]):boolean{
   if(['unknown-movement-path','unknown-node','invalid-path','disconnected-trajectory','invalid-clock','invalid-prop','unknown-holder'].includes(issue.code))return false
-  if(['missing-dialogue','speech-overrun','dialogue-overlap'].includes(issue.code))return true
+  // A derived optional voice event's schedule cannot override the literal authored
+  // line, explicit speaker or independent native speech budget.
+  if(['missing-dialogue','speech-overrun','dialogue-overlap'].includes(issue.code))return false
   const shot=spec.shots[issue.shot-1],scene=plan.scenes[issue.shot-1]
   if(!shot||!scene)return false
   const has=(value:string|undefined,text:string,ids:readonly string[])=>typeof value==='string'&&value.length>=8&&value.length<=240&&text.includes(value)
@@ -184,20 +186,26 @@ function simulateBoundaryDraft(plan:Plan,draft:unknown,optionalGraphRecovery=fal
   if(contradictions.length&&contradictions.every(i=>['invalid-shape','invalid-shot','invalid-stage','identity-duplicate','invalid-fantasy-rules'].includes(i.code)))return unavailable()
   const grounded=optionalGraphRecovery?contradictions.filter(i=>groundedOptionalIssue(plan,spec,i)):contradictions
   if(grounded.length)throw publicError(grounded.slice(0,3).map(i=>'Toma '+i.shot+': '+i.detail).join(' / '))
+  const extractionIssues:H3SimulationResult['issues'][number][]=[]
   for(const shot of spec.shots??[]){
     const literal=plan.dialogue?.[shot.ordinal-1]??''
     const events=shot.events?.filter(e=>e.kind==='speak')??[]
     const speaker=/\[speaker:\s*([^\]]+)\]/iu.exec(plan.scenes[shot.ordinal-1]??'')?.[1]?.trim()
+    const derivedFailure=(code:string,detail:string)=>{
+      if(!optionalGraphRecovery)throw publicError('Toma '+shot.ordinal+': '+detail)
+      extractionIssues.push({ severity:'unclear',shot:shot.ordinal,time:0,code:'unverified-optional-graph',entity:'director',
+        detail:code+': '+detail+' Reextrae solo el testigo opcional copiando exactamente duracion, linea y hablante del guion; no cambies el guion.' })
+    }
     if(Math.abs(shot.durationSeconds-plan.durationSeconds/plan.scenes.length)>.001)
-      throw publicError('Toma '+shot.ordinal+': la simulacion cambio la duracion del plan.')
+      derivedFailure('derived-duration','la simulacion cambio la duracion del plan.')
     const spoken=events[0]
     if(literal.trim()?events.length!==1||spoken?.text!==literal
-      ||(speaker&&spoken?.actor.toLowerCase()!==speaker.toLowerCase()):events.length!==0)
-      throw publicError('Toma '+shot.ordinal+': la simulacion cambio el dialogo literal o el interlocutor.')
+      ||(speaker&&(typeof spoken?.actor!=='string'||spoken.actor.toLowerCase()!==speaker.toLowerCase())):events.length!==0)
+      derivedFailure('derived-dialogue','la simulacion cambio el dialogo literal o el interlocutor.')
   }
-  if(optionalGraphRecovery&&contradictions.length){
-    return { ...result,status:'needs-review',shots:[],issues:result.issues.map(i=>i.severity==='invalid'
-      ?{ ...i,severity:'unclear' as const,code:'unverified-optional-graph',detail:i.code+': '+i.detail+' No hay prueba literal suficiente de esta contradiccion en el guion; corrige la extraccion, no la historia.' }:i) }
+  if(optionalGraphRecovery&&(contradictions.length||extractionIssues.length)){
+    return { ...result,status:'needs-review',shots:[],issues:[...extractionIssues,...result.issues.map(i=>i.severity==='invalid'
+      ?{ ...i,severity:'unclear' as const,code:'unverified-optional-graph',detail:i.code+': '+i.detail+' No hay prueba literal suficiente de esta contradiccion en el guion; corrige la extraccion, no la historia.' }:i)] }
   }
   return result
 }
@@ -331,7 +339,7 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
     narrative:b.narrativeDependencies,visual:b.visualDependencies }))]
   for(const d of differences)verifiedEndpoint(d,requireDefined(boundaries.find(b=>b.from===d.from&&b.to===d.to)))
   let simulation=simulateBoundaryDraft(plan,simulationDraft,options.optionalGraphRecovery===true)
-  const graphIssues=simulation.issues.filter(i=>i.code==='unverified-optional-graph')
+  const graphIssues=simulation.issues.filter(i=>i.code==='unverified-optional-graph'||i.code==='invalid-simulation-schema')
   if(options.optionalGraphRecovery===true&&graphIssues.length&&attempts.length===1&&!deadline.aborted){
     let corrected:ParsedBoundaryReply|undefined
     try{
@@ -346,7 +354,7 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
       const repair=simulateBoundaryDraft(plan,corrected.simulation,true)
       if(!repair.issues.some(i=>i.code==='unverified-optional-graph'||i.code==='invalid-simulation-schema'))simulation=repair
     }
-    if(simulation.issues.some(i=>i.code==='unverified-optional-graph'))simulation={ ...simulation,issues:[...simulation.issues,{ severity:'unclear',shot:0,time:0,code:'optional-graph-retry-exhausted',entity:'director',detail:'La segunda extraccion no resolvio el testigo opcional; no se certifica simulacion.' }] }
+    if(simulation.issues.some(i=>i.code==='unverified-optional-graph'||i.code==='invalid-simulation-schema'))simulation={ ...simulation,issues:[...simulation.issues,{ severity:'unclear',shot:0,time:0,code:'optional-graph-retry-exhausted',entity:'director',detail:'La segunda extraccion no resolvio el testigo opcional; no se certifica simulacion.' }] }
   }
   const adaptive:AdaptiveReceipt={ source:'planned-not-observed',roles:brief.roles,invariantSha:brief.invariantSha,
     modelCalls:attempts.length===2?2:1,preflightAttempts:attempts }

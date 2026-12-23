@@ -218,9 +218,12 @@ test('60-second batches retry optional malformed graph once without losing manda
   assert.ok(output.simulation.issues.some(i=>i.detail.includes('unknown-movement-path')))
   assert.ok(output.simulation.issues.some(i=>i.detail.includes('wrong-prop-owner')))
   assert.ok(output.simulation.issues.some(i=>i.code==='optional-graph-retry-exhausted'))
-  const literalBad={ ...draft,dialogue:['','','Voy a abrirlo.',''] }
-  await assert.rejects(assessNgBoundaryPlan(literalBad,
-    { ...options({ boundaries,simulation }),optionalGraphRecovery:true },signal),/dialogo literal/)
+  const literalBad={ ...draft,scenes:[...scenes.slice(0,2),'[speaker: Elena] '+scenes[2],scenes[3]!],dialogue:['','','Voy a abrirlo.',''] }
+  await assert.rejects(assessNgBoundaryPlan(literalBad,options({ boundaries,simulation }),signal),/dialogo literal|named graph nodes/)
+  const incompleteLiteral=await assessNgBoundaryPlan(literalBad,{ ...options({ boundaries,simulation }),optionalGraphRecovery:true },signal)
+  assert.equal(incompleteLiteral.simulation.status,'needs-review')
+  assert.ok(incompleteLiteral.simulation.issues.some(i=>i.detail.includes('derived-dialogue')))
+  assert.equal(incompleteLiteral.speechSchedule[0]?.literal,'Voy a abrirlo.')
   const gap=[{ ...boundaries[0],decision:'gap' },...boundaries.slice(1)]
   await assert.rejects(assessNgBoundaryPlan(draft,
     { ...options({ boundaries:gap,simulation }),optionalGraphRecovery:true },signal),/Toma 1 a 2/)
@@ -228,4 +231,24 @@ test('60-second batches retry optional malformed graph once without losing manda
   const grounded={ ...simulation,actors:[{ ...simulation.actors[0],evidence:'Elena stands at the table' },{ id:'Tomas',role:'principal',location:'table',visibility:'visible',evidence:'Tomas holds the key' }],props:[{ ...simulation.props[0],holder:'Tomas',evidence:'Tomas holds the key' }],shots:simulation.shots.map((shot,i)=>({ ...shot,events:i===3?[{ kind:'putdown',actor:'Elena',start:0,end:1,prop:'key',evidence:'Tomas holds the key while Elena puts down the key.',ownerEvidence:'Tomas holds the key while Elena puts down the key.' }]:[] })) }
   await assert.rejects(assessNgBoundaryPlan({ ...draft,scenes:groundedScenes },
     { ...options({ boundaries,simulation:grounded }),optionalGraphRecovery:true },signal),/current holder/)
+})
+
+test('derived graph cannot replace authored Tomas dialogue or speaker in 60s recovery',async()=>{
+  const authored={ ...plan,scenes:['Elena holds the key.','[speaker: Tomas] Tomas points at the cabinet.'],dialogue:['','Esa llave abre el armario.'] }
+  const b={ ...valid.boundaries[0],decision:'continuous',nextStart:'both hands on ladder' }
+  const simulation={ nodes:[{ id:'table',space:'room',zone:'table' }],edges:[],actors:[{ id:'Tomas',role:'principal',location:'table',visibility:'visible' }],props:[],shots:[
+    { ordinal:1,durationSeconds:4,camera:{ axis:'front',transition:'cut' },events:[] },
+    { ordinal:2,durationSeconds:4,camera:{ axis:'front',transition:'cut' },events:[{ kind:'speak',actor:'Tomas',start:0,end:4,text:'Abre el armario.' }] }] }
+  let calls=0
+  const result=await assessNgBoundaryPlan(authored,{ ...options({}),optionalGraphRecovery:true,fetcher:async()=>{
+    calls++;return new Response(JSON.stringify({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ boundaries:[b],simulation }) } }] }))
+  } },signal)
+  assert.equal(calls,2)
+  assert.equal(result.simulation.status,'needs-review')
+  assert.equal(result.simulation.shots.length,0)
+  assert.equal(result.speechSchedule[0]?.literal,'Esa llave abre el armario.')
+  assert.equal(result.speechSchedule[0]?.speaker,'Tomas')
+  assert.ok(result.simulation.issues.some(i=>i.detail.includes('derived-dialogue')))
+  assert.deepEqual(authored.dialogue,['','Esa llave abre el armario.'])
+  await assert.rejects(assessNgBoundaryPlan(authored,options({ boundaries:[b],simulation }),signal),/dialogo literal/)
 })
