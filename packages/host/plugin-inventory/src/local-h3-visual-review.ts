@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 export interface H3ReviewTimeline {
   readonly ordinal: number
   readonly previousScene?: string | undefined
+  readonly previousObservation?: string
   readonly futureScenes: readonly string[]
   readonly visualStyle?: string | undefined
   readonly visibleCast?:readonly string[]
@@ -187,6 +188,7 @@ export async function inspectH3CandidateVisual(input: VisualInput, deps: VisualD
     || (input.timeline && (!Number.isSafeInteger(input.timeline.ordinal) || input.timeline.ordinal < 1
       || input.timeline.ordinal > 240 || input.timeline.futureScenes.length > 239
       || input.timeline.futureScenes.some(scene => typeof scene !== 'string' || scene.length > 1600)
+      || (input.timeline.previousObservation?.length??0)>4000
       || (input.timeline.previousScene?.length ?? 0) > 1600 || (input.timeline.visualStyle?.length ?? 0) > 1600
       || (input.timeline.openingAnchor?.length??0)>2000 || (input.timeline.visibleCast?.length??0)>2
       || input.timeline.visibleCast?.some(name=>!name.trim()||name.length>80)))

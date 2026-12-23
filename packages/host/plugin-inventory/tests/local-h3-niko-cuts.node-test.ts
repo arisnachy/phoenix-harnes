@@ -66,6 +66,7 @@ for(const unfinished of [false,true]) test('new cut anchors preserve accepted AV
         assert.equal(input.prior.lastKeptFrame,143)
         assert.match(input.prompt,/Accepted predecessor evidence:/)
         assert.match(input.prompt,/The blue cup is stationary/)
+        assert.match(input.prompt,/Background diner eats at frame 72/)
         return Buffer.from('guide-'+input.ordinal)
       },
       render:async (input)=>{
@@ -94,12 +95,13 @@ for(const unfinished of [false,true]) test('new cut anchors preserve accepted AV
           assert.equal(input.prior?.frames,158)
           assert.equal(input.prior?.lastKeptFrame,143)
           assert.equal(input.timeline.previousScene,compileNikoTimeline(plan).shots[input.timeline.ordinal-2]?.scene)
+          assert.match(input.timeline.previousObservation??'',/Background diner eats at frame 72/)
         }
         if(input.timeline.ordinal===3){
           assert.equal(input.identityRefs?.[0]?.name,'Aitana')
           if(unfinished)return { picture:false,voice:true,tailSpeechFree:true,confirmedMismatch:true,reason:'Wrong camera' }
         }
-        return { picture:true,voice:true,tailSpeechFree:true,continuityFindings:[{ check:'props',frames:[143],reason:'The blue cup is stationary' }] }
+        return { picture:true,voice:true,tailSpeechFree:true,continuityFindings:[{ check:'props',frames:[143],reason:'The blue cup is stationary' },{ check:'continuity',frames:[0,72,143],reason:'Background diner eats at frame 72; same seat throughout' }] }
       },
       assemble:async(paths,out,target,clocks)=>{
         assert.equal(paths.length,3);assert.equal(target,432);assert.deepEqual(clocks.map(c=>c.keepFrames),[144,144,144])
@@ -114,6 +116,8 @@ for(const unfinished of [false,true]) test('new cut anchors preserve accepted AV
     assert.equal(memory.observed.lastKeptFrame,143)
     assert.equal(memory.exitEvidenceStatus,'observed-samples')
     assert.equal(memory.exitEvidence[0].reason,'The blue cup is stationary')
+    assert.equal(memory.observedSamples[1].frames[1],72)
+    assert.match(memory.observedSamples[1].reason,/Background diner/)
     assert.equal(memory.planned.current.action,'Aitana watches the tracks.')
     assert.match(memory.planned.future[0].action,/Braulio gets up/)
     assert.equal(memory.planned.future[0].status,'planned')
@@ -160,7 +164,7 @@ for(const unfinished of [false,true]) test('new cut anchors preserve accepted AV
       },
       verify:async (input)=>{
         assert.equal(input.prior?.sha,hash('take-2'));assert.equal(input.timeline.ordinal,3)
-        return { picture:true,voice:true,tailSpeechFree:true,continuityFindings:[{ check:'props',frames:[143],reason:'The blue cup is stationary' }] }
+        return { picture:true,voice:true,tailSpeechFree:true,continuityFindings:[{ check:'props',frames:[143],reason:'The blue cup is stationary' },{ check:'continuity',frames:[0,72,143],reason:'Background diner eats at frame 72; same seat throughout' }] }
       },
       assemble:async(paths,out,target,clocks)=>{
         assert.deepEqual(await Promise.all(paths.map(async p=>(await readFile(p)).toString())),['take-1','take-2','repaired-three'])

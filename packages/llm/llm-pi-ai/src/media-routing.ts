@@ -41,10 +41,14 @@ export const localH3PreflightGuide = [
     + 'props, mirada, cámara, tono, ritmo y audio. Elige continuidad física o corte deliberado que sigue la misma acción '
     + 'desde otro ángulo; '
     + 'no reinicies la acción en el corte. Marca [cut] si hay un contraplano, cambio de cámara independiente, desplazamiento de escena, elipsis o cambio intencional de luz. Una conversación necesita la frase literal por cada hablante, incluso si el usuario no ha escrito las palabras.',
-  'Al usar el director local con [cut], añade [cast: nombres visibles] en TODAS las tomas (none si no hay actores; máximo dos). '
+  'Al usar el director local con [cut], añade [cast: nombres visibles] en TODAS las tomas (none si no hay personajes principales; máximo dos sujetos de referencia). '
     + 'Cada [cut] empieza también con [anchor: composición inmóvil del fotograma inicial de ese plano, estado real de personajes y objetos]. '
     + 'La primera toma usa imagePrompt. Se reutiliza el retrato físico de quien reaparece; máximo una identidad que regresa por plano nuevo. '
     + 'No pongas acciones futuras ni personajes ausentes en anchor; después de las marcas, escribe la acción y cámara de esa toma.',
+  'Planifica también los extras ambientales que llenan el espacio: asigna descriptores visuales estables, posición física, actividad, trayectoria, ritmo, destino, '
+    + 'mirada cuando corresponda y entradas/salidas. No son sujetos de referencia ni hablantes; descríbelos en scenes y anchor si son visibles. '
+    + 'Conserva su número y acciones dentro del mismo espacio salvo desplazamiento motivado, oclusión o cambio de encuadre. '
+    + 'No congeles a quien camina ni reinicies a quien come; una trayectoria continúa desde su posición real de salida. No inventes voces ni personas.',
   'Cada toma sigue tres estados: anterior aprobado (estado real de salida), presente (una acción principal, cámara simple y un hablante), '
     + 'futuro planeado (postura, orientación, manos/objetos y sonido exactos de salida). Mantén los secundarios anclados, '
     + 'callados con labios cerrados si no hablan; registra también los personajes fuera de cuadro. Respeta la línea de 180 grados '

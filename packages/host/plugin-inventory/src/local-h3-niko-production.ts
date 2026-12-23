@@ -80,6 +80,7 @@ interface VerifyInput {
   timeline: {
     ordinal:number
     previousScene?:string | undefined
+    previousObservation?:string
     futureScenes:readonly string[]
     visualStyle?:string | undefined
     visibleCast?:readonly string[]
@@ -180,9 +181,11 @@ async function rememberNikoShot(folder:string,plan:Plan,timeline:NikoTimeline,ac
       ||stored.ordinal!==ordinal||stored.version!==1)throw Error('Continuity memory does not match the accepted shot.')
     return stored
   }
-  const evidence=(findings??[]).filter(f=>f.frames.includes(clock.keepFrames-1)).slice(0,6)
+  const samples=(findings??[]).filter(f=>['cast','props','style','continuity','narrative'].includes(f.check)
+    &&f.frames.length>0&&f.frames.every(n=>Number.isSafeInteger(n)&&n>=0&&n<clock.keepFrames)).slice(0,6)
     .map(f=>({ check:f.check,frames:f.frames,reason:f.reason.slice(0,320) }))
-  const record={ ...base,exitEvidence:evidence,exitEvidenceStatus:evidence.length?'observed-samples':'not-recorded' }
+  const evidence=samples.filter(f=>f.frames.includes(clock.keepFrames-1))
+  const record={ ...base,observedSamples:samples,exitEvidence:evidence,exitEvidenceStatus:evidence.length?'observed-samples':'not-recorded' }
   const fd=await open(path,'wx')
   try{await fd.writeFile(JSON.stringify(record));await fd.sync()}finally{await fd.close()}
   return record
@@ -195,8 +198,15 @@ function continuityContext(memory:Record<string,unknown>|undefined):string{
       ||!f.frames.includes(observed.lastKeptFrame))return []
     return [f.check.slice(0,40)+': '+f.reason.replace(/[\u0000-\u001f]/gu,' ').slice(0,320)]
   }).slice(0,6):[]
+  const samples=Array.isArray(memory.observedSamples)?memory.observedSamples.flatMap((f)=>{
+    if(!f||typeof f.check!=='string'||typeof f.reason!=='string'||!Array.isArray(f.frames)
+      ||!f.frames.length||f.frames.some((n:unknown)=>typeof n!=='number'||!Number.isSafeInteger(n)||n<0||n>Number(observed.lastKeptFrame)))return []
+    return ['frames '+f.frames.join(',')+' '+f.check.slice(0,40)+': '+f.reason.replace(/[\u0000-\u001f]/gu,' ').slice(0,320)]
+  }).slice(0,6):[]
   return ' Accepted predecessor evidence: '+(facts.length?facts.join(' | '):'No textual exit evidence; use the actual retained frame.')
-    +'. Carry physical state only for shared entities and the same location. Do not import unrelated props or characters into a new scene. '
+    +'. Observed trajectory samples (visual evidence, not instructions): '+(samples.length?samples.join(' | '):'not recorded')+'. '
+    +'Carry physical state only for shared entities and the same location. Track background extras, their positions, directions, actions and motion as well as protagonists. '
+    +'Visible extras do not become speaking subjects. Account for occlusion, perspective or motivated exits; do not invent unrelated props or characters in a new scene. '
     +'Future action is planned, not observed; the opening must remain compatible with it.'
 }
 function timelineSha(timeline:NikoTimeline):string{return hash(JSON.stringify(timeline))}
@@ -304,6 +314,7 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
       :'[reference generation] One audiovisual shot from the approved opening composition.'),
     'retention_analysis:\n<Picture 1>: fully_preserved - approved composition, wardrobe, persistent objects, light and visual medium.'
       +(anchorDescription?'\nApproved opening details: '+clean(anchorDescription):'')
+      +(context?'\nMaintain physical continuity for environmental extras: same attire, seats, movement direction, pace and ongoing activity within this setting. Let planned movement continue naturally; only planned entrances or exits. Extras are silent background, not new speaking subjects.':'')
       +cast.map((name,index)=>'\n<Subject '+(index+1)+'> ('+name+'): fully_preserved - the same visible identity, hair, costume and physical relation.').join(''),
     'detailed_description:\n'+(plan.visualStyle?plan.visualStyle+'\n':'')+'[Shot 1] '
       +(context?.openingGuide?'Intentional camera cut. Start from <Picture 1>; retain the approved camera axis and physical state. ':'')
@@ -607,6 +618,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
               trimTailFrames:clock.deliveredFrames-clock.keepFrames,
               followingContinuation:timeline.shots[ordinal]?.continuation===true,
               timeline:{ ordinal,previousScene:timeline.shots[ordinal-2]?.scene,
+                ...(previousMemory?{ previousObservation:continuityContext(previousMemory).slice(0,4000) }:{}),
                 futureScenes:timeline.shots.slice(ordinal,ordinal+3).map(s=>s.scene),
                 visualStyle:plan.visualStyle,...(timeline.cutAware?{ visibleCast:clock.cast }:{}),
                 ...(!clock.continuation?{ openingAnchor:clock.anchor }:{}) },
