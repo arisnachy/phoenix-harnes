@@ -33,6 +33,46 @@ function requireDefined<T>(value:T|undefined|null):T {
   return value
 }
 
+/** CPU-only six-cut inspection; same conservative mixture evidence, never edits media. */
+const split24SeamInspection=`import sys,json,hashlib
+import av,numpy as np
+def digest(path):
+ h=hashlib.sha256()
+ with open(path,'rb') as f:
+  for b in iter(lambda:f.read(1048576),b''):h.update(b)
+ return h.hexdigest()
+def load(path,seams):
+ needed=set(i for s in seams for i in range(s-2,s+5))
+ frames={}
+ with av.open(str(path)) as c:
+  for i,f in enumerate(c.decode(c.streams.video[0])):
+   if i in needed:frames[i]=f.to_ndarray(format='rgb24')
+ return frames
+def measure(frames,s):
+ lo=frames[s-1][::4,::4].astype(np.float32)/255.;hi=frames[s+3][::4,::4].astype(np.float32)/255.;d=hi-lo
+ rms=lambda v:float(np.sqrt(np.mean(v*v)))
+ endpoint=rms(d);den=float(np.mean(d*d));rows=[]
+ for i in range(s,s+4):
+  x=frames[i][::4,::4].astype(np.float32)/255.;w=float(np.mean((x-lo)*d)/den) if den else 0.;best=min(rms(x-lo),rms(x-hi));res=rms(x-(lo+min(1,max(0,w))*d));ratio=res/max(best,1e-8)
+  rows.append(dict(frame=i,weight=round(w,5),ratio=round(ratio,5),best=round(best,5),mixed=endpoint>=.12 and .20<=w<=.82 and ratio<=.84 and best>=.035))
+ n=0
+ for r in rows:
+  if r['mixed']:n+=1
+  else:break
+ accepted=n in (1,2) and rows[n]['weight']>=.82 and rows[n]['ratio']>=.90 and all(rows[i]['weight']<rows[i+1]['weight'] for i in range(n))
+ return dict(seam=s,endpointRms=endpoint,frames=rows,mixedFrames=list(range(s,s+n)) if accepted else [])
+
+path=sys.argv[1];seams=json.loads(sys.argv[2])
+if not isinstance(seams,list) or len(seams)!=5 or any(type(s)!=int or s<2 or s+4>=576 for s in seams) or sorted(set(seams))!=seams or any(b-a<8 for a,b in zip(seams,seams[1:])):raise ValueError('invalid six-cut boundaries')
+with av.open(path) as c:
+ if len(c.streams.video)!=1 or len(c.streams.audio)!=1:raise ValueError('invalid media streams')
+ v=c.streams.video[0]
+ if float(v.average_rate or 0)!=24 or v.width>1920 or v.height>1080:raise ValueError('invalid media shape')
+ count=sum(1 for _ in c.decode(v))
+if count!=576:raise ValueError('invalid six-cut delivered clock')
+frames=load(path,seams)
+print(json.dumps({'sourceSha256':digest(path),'videoFrames':count,'seams':[measure(frames,s) for s in seams]}))
+`
 const readRuntime=()=>readQualifiedNgRuntime(join(resolvePhoenixHome(), 'video-ng-director-local.json'))
 const sha = (v: Buffer|string) => createHash('sha256').update(v).digest('hex')
 const pinnedModel = '2299f7312f8e639581881c02a4579d3a1270f1540dacb264a4a39dd2e33f7d0e'
@@ -183,6 +223,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     return { completed:4,total:4,...qualified }
   }
   if(plan.standaloneRepair){
+    if(plan.durationSeconds===24)throw Error('La retoma selectiva de seis partes aun no esta calificada. Se conserva el candidato, sin render nuevo.')
     if(!await ngSavedRetakeEligible(plan))throw Error('Falta el candidato NG original revisado. No se inicia otro video.')
     const { standaloneRepair:edit,...original }=plan
     const requestId=ngRequestIdentity(original),folder=join(root,'host-requests',requestId)
@@ -220,7 +261,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
       async()=>{throw Error('No se puede redibujar la referencia conservada.')},media,preview)
   }
   const scale24=plan.durationSeconds===24?await readNgSplit24(root,join(resolvePhoenixHome(),'video-ng-split24-qualification.json')):undefined
-  if(plan.durationSeconds===24&&(!scale24||reviewOnly||plan.standaloneRepair))
+  if(plan.durationSeconds===24&&(!scale24||plan.standaloneRepair))
     throw Error('La prueba de 24s requiere calificacion explicita; la revision completa de 24s es independiente.')
   if(!ngQualificationEligible(plan)||!local.withImageGpuTurn||(plan.durationSeconds===16&&runtime.scale16!==true))
     throw Error('Prueba NG requiere tomas de cuatro segundos y un perfil local calificado para la duración.')
@@ -238,7 +279,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
       progress:{ phase,startedAt,phaseAt:Date.now() } })
   }
   const reviewed=join(folder,'result-reviewed-v5.json')
-  if(scale24){
+  if(scale24&&!reviewOnly){
     const prior=await lstat(saved).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
     if(prior){
       const raw=JSON.parse(await readFile(join(folder,'worker-receipt.json'),'utf8')) as unknown
@@ -257,7 +298,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     const speechEvidence:{ current?:Awaited<ReturnType<typeof inspectH3SpeechEvidence>>
       raw?:Awaited<ReturnType<typeof inspectH3SpeechEvidence>> }={}
     const verify=async(bytes:Buffer,limit?:number,capture:false|true|'raw'=false)=>await verifyLocalH3Dialogue(bytes,expected,requireDefined(plan.nativeAudio).language,signal,
-      undefined,undefined,limit,undefined,'strict-pronunciation',capture?(e)=>{if(capture===true)speechEvidence.current=e;else speechEvidence.raw=e}:undefined,total===4&&capture==='raw'?16.5:16)
+      undefined,undefined,limit,undefined,'strict-pronunciation',capture?(e)=>{if(capture===true)speechEvidence.current=e;else speechEvidence.raw=e}:undefined,total===6?(capture==='raw'?24.5:24):total===4&&capture==='raw'?16.5:16)
       .catch(()=>{signal.throwIfAborted();return 'review' as const})
     const currentVoice=await verify(video,undefined,true)
     let voice=currentVoice
@@ -266,24 +307,25 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     // The original native grid is longer than the requested editorial duration.
     // Preserve it, and independently verify that speech was not discarded.
     let rawOriginal:string|undefined
-    if(total===3||total===4){
+    if(total===3||total===4||total===6){
       const raw=JSON.parse(await readFile(join(folder,'worker-receipt.json'),'utf8')) as {
         rawMaster?:string
         trimmedTailFrames?:number
         rawTechnical?:{ videoFrames?:number } }
-      const tail=total===3?6:12
+      const tail=total===6?7:total===3?6:12
       if(raw.trimmedTailFrames!==tail||raw.rawTechnical?.videoFrames!==total*96+tail||!raw.rawMaster)
         throw Error('Falta evidencia del recorte de la cuadrícula nativa.')
       const original=await checkedOutput(root,retakeRawMaster??raw.rawMaster)
       rawOriginal=original
       const rawSpeechBytes=await readFile(original)
       rawSpeechSha=sha(rawSpeechBytes)
-      rawVoice=await verify(rawSpeechBytes,total===3?11.92:15.92,'raw')
+      rawVoice=await verify(rawSpeechBytes,total===6?23.92:total===3?11.92:15.92,'raw')
       if(rawVoice!==true)voice='review'
     }
     const receiptData=JSON.parse(await readFile(join(folder,'worker-receipt.json'),'utf8')) as { chunks:{ start:number;end:number }[] }
     const seamFrames=receiptData.chunks.slice(1).map(c=>Math.round(c.start*24))
-    const inspected=await promisify(execFile)(media.python,['-B',runtime.seamEntry??join(root,'ng-seam-gate.py'),'--inspect',result,JSON.stringify(seamFrames)],
+    const seamArgs=total===6?['-I','-B','-c',split24SeamInspection,result,JSON.stringify(seamFrames)]:['-B',runtime.seamEntry??join(root,'ng-seam-gate.py'),'--inspect',result,JSON.stringify(seamFrames)]
+    const inspected=await promisify(execFile)(media.python,seamArgs,
       { signal,windowsHide:true,timeout:120000,maxBuffer:65536 })
     const seamEvidence=JSON.parse(inspected.stdout) as { sourceSha256:string
       videoFrames:number
@@ -329,6 +371,11 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     }
     const planned=JSON.parse(await readFile(referenceRequest,'utf8')) as { plan:{ approvedReferences:{ path:string;name:string }[] } }
     const refs=await Promise.all(planned.plan.approvedReferences.map(async (r)=>{
+      if(total===6){
+        const reference=join(await realpath(folder),'reference-'+planned.plan.approvedReferences.indexOf(r)+'.png')
+        const stat=await lstat(reference)
+        if((await realpath(r.path)).toLowerCase()!==reference.toLowerCase()||!stat.isFile()||stat.isSymbolicLink()||stat.size>20*1024*1024)throw Error('Referencia de seis tomas no autorizada.')
+      }
       const png=await readFile(r.path,{ signal })
       return { label:r.name,png,sha:sha(png) }
     }))
@@ -339,7 +386,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
       speaker:/\[speaker:\s*([^\]]+)\]/iu.exec(shot.scene)?.[1]?.trim()??'',
       line:plan.dialogue?.[i]??'',firstFrame:requireDefined(shotWindows[i]).first,lastExclusive:requireDefined(shotWindows[i]).endExclusive,
     })),speechEvidence.current?.first,speechEvidence.current?.second,
-    requireDefined(plan.nativeAudio).language,speechEvidence.current?.third):[]
+    requireDefined(plan.nativeAudio).language,speechEvidence.current?.third,total===6?24:16):[]
     const plannedSound=plan.nativeAudio
     const voiceWindows=shotWindows?.map((window,i)=>{
       const bounds=speechBounds[i]
@@ -404,7 +451,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     }
     const finishWarning=formatNgCandidateStatus({ total,voice:voice===true,
       voiceReview,...(extraSpeechNotice?{ extraSpeechNotice }:{}),visualStatus:visual.status,
-      mouthStatus:visual.mouthStatus,mixedFrames:mixed,...(retakeRawMaster?{ lineage:'verified-retake4' as const }:{}) })
+      mouthStatus:visual.mouthStatus,mixedFrames:mixed,...(total===6?{ lineage:'verified-split24-review' as const }:retakeRawMaster?{ lineage:'verified-retake4' as const }:{}) })
     +repairMessage+' Memoria observada de candidato: '+observedCount+'/'+total+' tomas, sin promover a canon.'
     +formatNgVisualFindingNotice(visual.records)
     const out:NgResult={ completed:total,total,master:result,finishWarning }
@@ -415,7 +462,14 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
   const streamMaintenance=reviewOnly?undefined:await readNgStream16Maintenance(join(resolvePhoenixHome(),'video-ng-stream16-maintenance.json'),requestId)
   try{
     const result=JSON.parse(await readFile(saved,'utf8')) as NgResult
-    const master=await receipt(root,JSON.parse(await readFile(join(folder,'worker-receipt.json'),'utf8')),total)
+    const workerReceipt:unknown=JSON.parse(await readFile(join(folder,'worker-receipt.json'),'utf8'))
+    if(scale24){
+      if(!reviewOnly)throw Error('La calificacion de 24s no autoriza un nuevo render.')
+      const claim=JSON.parse(await readFile(join(root,'host-requests','split24-attempt-'+scale24.qualificationId+'.json'),'utf8')) as { requestId?:string;qualificationId?:string }
+      if(claim.requestId!==requestId||claim.qualificationId!==scale24.qualificationId)throw Error('La calificacion no corresponde al candidato exacto.')
+      await verifySplit24Receipt(root,workerReceipt,scale24)
+    }
+    const master=await receipt(root,workerReceipt,total)
     if(result.master!==master||result.completed!==total||result.total!==total)throw Error('Recibo guardado no coincide.')
     if(streamMaintenance){
       if(total!==4)throw Error('El mantenimiento de streaming requiere el candidato de 16 segundos ya conservado.')

@@ -74,7 +74,7 @@ function pictureState(v:Verdict):NgVisualState {
 }
 export interface NgShotWindow { readonly first:number;readonly endExclusive:number }
 export function ngShotWindows(input:Pick<NgVisualReviewInput,'shots'|'frames'|'chunks'>):NgShotWindow[]|undefined {
-  if(![2,3,4].includes(input.shots.length)||input.frames!==input.shots.length*96
+  if(![2,3,4,6].includes(input.shots.length)||input.frames!==input.shots.length*96
     ||input.chunks.length!==input.shots.length||input.shots.some((s,i)=>s.ordinal!==i+1))return undefined
   const starts=input.chunks.map(c=>Math.round(c.start*24))
   const ends=input.chunks.map(c=>Math.round(c.end*24))

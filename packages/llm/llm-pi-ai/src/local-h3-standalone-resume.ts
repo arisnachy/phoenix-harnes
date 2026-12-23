@@ -298,7 +298,8 @@ export function findH3SavedOperation(events:readonly Event[],currentCallId:strin
         const verified=!!args&&Array.isArray(args.scenes)&&(!duration||Number(duration)===args.durationSeconds)
         return { kind,quote,...(verified&&selected?{ args,path:selected.path }:{}) }
       }
-      const args=standaloneArguments(d.arguments)
+      const recovered=findExplicitSplit24Draft(events,d.callId)
+      const args=recovered?closeSingleTerminalStateOut(recovered):standaloneArguments(d.arguments)
       calls.set(d.callId,{ ...(args?{ args }:{}),...(original?{ prior:original }:{}),...(kind?{ kind }:{}) })
     }
     if(event.type!=='tool/result')continue

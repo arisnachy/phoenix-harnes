@@ -44,7 +44,9 @@ const independentScript = 'import av, io, json, math, numpy as np, pathlib, sher
   'print(json.dumps({"text":r.text,"tokenClock":clock},ensure_ascii=False,allow_nan=False))\n'
 
 /** Optional locally provisioned independent hearing check; never assigns a fabricated time. */
-async function transcribeIndependent(video:Buffer,modelDir:string,signal:AbortSignal):Promise<H3IndependentSpeech|null> {
+async function transcribeIndependent(
+  video:Buffer,modelDir:string,signal:AbortSignal,maxEvidenceSeconds=16.5,
+):Promise<H3IndependentSpeech|null> {
   return new Promise((resolve,reject)=>{
     const child=execFile('uv',['run','--offline','--no-project','--with','sherpa-onnx==2.0.4','--with','faster-whisper',
       'python','-I','-X','utf8','-c',independentScript,'parakeet',modelDir],{
@@ -58,7 +60,7 @@ async function transcribeIndependent(video:Buffer,modelDir:string,signal:AbortSi
         if(!value||typeof value!=='object'||!('text' in value)||typeof value.text!=='string'){resolve(null);return}
         const raw='tokenClock' in value&&Array.isArray(value.tokenClock)?value.tokenClock:undefined
         const tokenClock=raw&&raw.length<=320&&raw.every(t=>t&&typeof t.token==='string'&&typeof t.start==='number'&&typeof t.end==='number'
-          &&Number.isFinite(t.start)&&Number.isFinite(t.end)&&t.start>=0&&t.end>=t.start&&t.end<=16.5)
+          &&Number.isFinite(t.start)&&Number.isFinite(t.end)&&t.start>=0&&t.end>=t.start&&t.end<=maxEvidenceSeconds)
           ?raw as H3IndependentTokenEvidence[]:undefined
         resolve({ text:value.text,...(tokenClock?{ tokenClock }:{}) })
       }catch{resolve(null)}
@@ -105,14 +107,16 @@ export function h3PronunciationAgreement(expected:string, first:string, second:s
 
 /** Two independent exact reads are necessary. Pronunciation equivalences stay
  * bounded; independent untimed text never becomes a word timestamp. */
-export function resolveStrictH3Speech(expected:string,first:Transcript,second:Transcript|null,third:string|null|undefined,language:string){
+export function resolveStrictH3Speech(
+  expected:string,first:Transcript,second:Transcript|null,third:string|null|undefined,language:string,maxEvidenceSeconds=16,
+){
   const agree=(read:string)=>h3PronunciationAgreement(expected,read,read,language)
   const a=agree(first.text),b=!!second&&agree(second.text),c=third!==null&&third!==undefined&&agree(third)
   const textVerified=Number(a)+Number(b)+Number(c)>=2
   if(!textVerified||!tokens(expected).length)return { textVerified }
   if(!first.bounds||!second?.bounds)return { textVerified }
   const l=first.bounds,r=second.bounds
-  if(!(l.start>=0&&l.end>l.start&&l.end<=16&&r.start>=0&&r.end>r.start&&r.end<=16))return { textVerified }
+  if(!(l.start>=0&&l.end>l.start&&l.end<=maxEvidenceSeconds&&r.start>=0&&r.end>r.start&&r.end<=maxEvidenceSeconds))return { textVerified }
   if(!a||!b){
     const literal=tokens(expected),left=literal[0],right=literal.at(-1)
     const endpoint=(trace:Transcript)=>!!left&&!!right&&!!trace.words?.length
@@ -140,7 +144,7 @@ export function resolveStrictH3Speech(expected:string,first:Transcript,second:Tr
 export async function verifyLocalH3Dialogue(video: Buffer, expected: string, language: string, signal: AbortSignal,
   _speaker?: string, onVerifiedSpeech?: (bounds: NativeH3SpeechBounds) => void, retainedEnd?: number,
   onConfirmedLateSpeech?: (bounds: NativeH3SpeechBounds) => void, policy?: 'strict-pronunciation',
-  onSpeechEvidence?: (evidence:H3SpeechEvidence)=>void, maxEvidenceSeconds:16|16.5=16): Promise<boolean | 'review'> {
+  onSpeechEvidence?: (evidence:H3SpeechEvidence)=>void, maxEvidenceSeconds:16|16.5|24|24.5=16): Promise<boolean | 'review'> {
   signal.throwIfAborted()
   if (video.length < 12 || video.length > 25 * 1024 * 1024 || video.toString('ascii', 4, 8) !== 'ftyp') {
     throw Error('No se pudo verificar la voz: el video local no es válido.')
@@ -177,13 +181,13 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
     if(second&&((wanted.length>0&&!h3PronunciationAgreement(expected,primary.text,second.text,language))
       ||(wanted.length===0&&heard.length>0&&checked.length>0))){
       const independentDir=await resolveH3IndependentAsrDirectory(signal)
-      if(independentDir)independent=await transcribeIndependent(video,independentDir,signal)
+      if(independentDir)independent=await transcribeIndependent(video,independentDir,signal,maxEvidenceSeconds)
     }
     signal.throwIfAborted()
     const third=independent?.text??(independent===null?null:undefined)
     onSpeechEvidence?.({ first:primary,second,...(third!==undefined?{ third }:{}),
       ...(independent?.tokenClock?{ thirdTokenClock:independent.tokenClock }:{}) })
-    const agreement=resolveStrictH3Speech(expected,primary,second,third,language)
+    const agreement=resolveStrictH3Speech(expected,primary,second,third,language,maxEvidenceSeconds)
     if(!agreement.textVerified)return 'review'
     if(wanted.length===0)return true
     if(retainedEnd!==undefined&&(!agreement.bounds||agreement.bounds.end>retainedEnd))return 'review'
@@ -222,7 +226,7 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   if(wanted.length>0&&second!==null&&checked.length>wanted.length
     &&hasLine(checked)&&!naturalReaction(checked)){
     const independentDir=await resolveH3IndependentAsrDirectory(signal)
-    const third=independentDir?await transcribeIndependent(video,independentDir,signal):null
+    const third=independentDir?await transcribeIndependent(video,independentDir,signal,maxEvidenceSeconds):null
     signal.throwIfAborted()
     if(third!==null){
       const independent=tokens(third.text)
@@ -276,7 +280,7 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
 }
 
 async function transcribe(video: Buffer, language: string, mode: string, model: 'tiny' | 'large-v3',
-  signal: AbortSignal,maxEvidenceSeconds:16|16.5=16): Promise<Transcript | null> {
+  signal: AbortSignal,maxEvidenceSeconds:16|16.5|24|24.5=16): Promise<Transcript | null> {
   return new Promise<Transcript | null>((resolve, reject) => {
     const child = execFile('uv', ['run', '--offline', '--no-project', '--with', 'faster-whisper', 'python',
       '-I', '-X', 'utf8', '-c', script, language, mode, model], {

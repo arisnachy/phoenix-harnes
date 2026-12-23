@@ -2242,7 +2242,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       }
       const wantsSplit24=durationSeconds===24&&scenes.length===6
       const qualifiedShape=wantsSplit24&&hybrid&&singularity&&!!nativeAudio&&guideWav===undefined
-        &&(explicitSplit24||!!split24Draft)&&!savedOperation
+        &&((explicitSplit24||!!split24Draft)&&!savedOperation||savedOperation?.kind==='review')
       if(wantsSplit24&&!qualifiedShape)throw Error('Seis tomas de 4s solo se admiten para una solicitud explicita de 24s standalone y perfil local calificado.')
       const unsupported = singularity ? singularityShotPlanIssue(durationSeconds, scenes.length,qualifiedShape) : undefined
       if (unsupported) throw Error(unsupported)

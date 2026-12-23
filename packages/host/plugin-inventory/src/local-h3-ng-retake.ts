@@ -45,11 +45,13 @@ export function formatNgCandidateStatus(input:{ total:number
   visualStatus:string
   mouthStatus:string
   mixedFrames:readonly number[]
-  lineage?:'verified-retake4' }):string{
+  lineage?:'verified-retake4'|'verified-split24-review' }):string{
   const approved=input.voice&&!input.extraSpeechNotice&&input.visualStatus==='consistent-samples'&&!input.mixedFrames.length&&['consistent-samples','not-applicable'].includes(input.mouthStatus)
-  const production=input.lineage==='verified-retake4'&&input.total===4
-    ?'Prueba local Director NG: revision del montaje de 4 tomas. El recibo verificado confirma que se reutilizaron los tres latentes nativos originales y solo se remuestreo la cuarta parte. No certifica igualdad exacta de fotogramas. '
-    :'Prueba local Director NG: montaje conjunto de '+input.total+' tomas; no se ha demostrado que el motor renderizara solo una toma. '
+  const production=input.lineage==='verified-split24-review'&&input.total===6
+    ?'Prueba local Director NG: revision de solo lectura del candidato exacto de 24 segundos y seis partes nativas; no se regenero ninguna toma. '
+    :input.lineage==='verified-retake4'&&input.total===4
+      ?'Prueba local Director NG: revision del montaje de 4 tomas. El recibo verificado confirma que se reutilizaron los tres latentes nativos originales y solo se remuestreo la cuarta parte. No certifica igualdad exacta de fotogramas. '
+      :'Prueba local Director NG: montaje conjunto de '+input.total+' tomas; no se ha demostrado que el motor renderizara solo una toma. '
   return production
     +(input.extraSpeechNotice||voiceNotice(input.voice,input.voiceReview))
     +(input.mixedFrames.length?'Area de mejora: fotogramas superpuestos '+input.mixedFrames.join(',')+' en empalme. ':'')

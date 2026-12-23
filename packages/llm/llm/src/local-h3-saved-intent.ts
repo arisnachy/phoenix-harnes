@@ -13,14 +13,15 @@ export function classifyH3SavedIntent(text:string|undefined):'review'|'last-repa
   if(last.test(request)&&!/(?:\b(?:nuevo|otra|todo el video|all shots|cambia|cambie|modifica|reemplaza|agrega|anade|different)\b)/u.test(request))return 'last-repair'
   if(!/^(?:revisa|verifica|inspecciona|evalua|analiza|review|verify|inspect|check)\b/u.test(request))return undefined
   const retained=new RegExp(String.raw`\b(?:(?:mismo)\s+(?:corto|video|clip)|`
-    +String.raw`(?:corto|video|clip|candidato)\s+(?:guardado|conservado|original|corregido|reparado)|(?:same|saved|retained|original|latest)\s+(?:video|clip|candidate))\b`,'u')
+    +String.raw`(?:corto|video|clip|candidato)\s+(?:guardado|conservado|original|corregido|reparado)|(?:el\s+)?(?:corto|video|clip)\s+que\s+acabas\s+de\s+(?:entregar|generar)|(?:same|saved|retained|original|latest)\s+(?:video|clip|candidate))\b`,'u')
   if(!retained.test(request))return undefined
   // Protect the user's negative generation clauses; they authorize review,
   // never a replacement. An affirmative creative instruction still excludes this route.
   const forbidden=new RegExp(String.raw`\b(?:no|sin|ni|nor|without|do not)\s+`
-    +String.raw`(?:generes?|generar|crees?|crear|renderices?|renderizar|generate|create|render|cambies?|cambiar|change|modifiques?|modificar)\b`,'gu')
+    +String.raw`(?:generes?|generar(?:lo)?|regeneres?|regenerar(?:lo)?|crees?|crear(?:lo)?|renderices?|renderizar(?:lo)?|generate|create|render|cambies?|cambiar|change|modifiques?|modificar)\b`,'gu')
   const rest=request.replace(forbidden,'')
-  if(/\b(?:corrige|repara|arregla|rehaz|genera|crea|renderiza|cambia|modifica|fix|repair|redo|generate|create|render|change)\b/u.test(rest))
+  if(/\b(?:corrige|repara|arregla|rehaz|genera|regenera|crea|renderiza|cambia|modifica|fix|repair|redo|generate|create|render|change)\b/u
+    .test(rest))
     return undefined
   return 'review'
 }

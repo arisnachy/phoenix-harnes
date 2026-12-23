@@ -253,3 +253,12 @@ test('closes exactly one unclosed terminal state-out without altering the source
     assert.equal(closeSingleTerminalStateOut(candidate),candidate)
   }
 })
+
+test('native review of just delivered 24s recovers the effective six-scene replay, not its empty arguments',()=>{
+  const exact={ ...original,durationSeconds:24,scenes:['One','Two','Three','Four','Five','Six'],dialogue:['','','','','',''],nativeAudio:{ language:'Spanish' } }
+  const legacy={ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:'first' },content:[{ type:'tool-result',isError:true,content:[{ type:'text',text:'Error: Se requiere un plan con hasta 240 tomas equilibradas de 5 a 15 segundos.' }] }] } } }
+  const path='C:/workspace/.artifacts/generated-videos/minimax-h3-22222222-2222-4222-8222-222222222222.mp4'
+  const delivery={ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:'done' },content:[{ type:'tool-result',isError:false,content:[{ type:'text',text:'Video local generado: '+path+' MP4 de 123 bytes. Prueba local Director NG: 24 segundos exactos.' }] }] } } }
+  const quote='Revisa el video que acabas de entregar, sin regenerarlo'
+  assert.deepEqual(findH3SavedOperation([human('Haz un corto de 24 segundos, seis tomas'),call('first',exact),legacy,human('Continua el mismo corto de 24 segundos, seis tomas'),call('done',{}),delivery,human(quote),call('review',{})],'review'),{ kind:'review',args:exact,path,quote })
+})

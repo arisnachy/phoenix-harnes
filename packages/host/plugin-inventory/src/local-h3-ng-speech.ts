@@ -17,7 +17,8 @@ const words=(s:string)=>s.normalize('NFKC').match(/[\p{L}\p{M}\p{N}]+/gu)??[]
 /** Only unique independently matched literal utterances on the actual master timeline.
  * Never project the expected text into invented time bounds or infer speaker identity. */
 export function alignNgShotSpeech(shots:readonly NgSpeechShot[],first:NgSpeechTrace|null|undefined,
-  second:NgSpeechTrace|null|undefined,language:string,third?:string|null):readonly (NgCorroboratedSpeech|undefined)[]{
+  second:NgSpeechTrace|null|undefined,language:string,third?:string|null,maxEvidenceSeconds:16|24=16,
+):readonly (NgCorroboratedSpeech|undefined)[]{
   function locate(shot:NgSpeechShot,trace:NgSpeechTrace|null|undefined){
     const data=trace?.words
     const wanted=words(shot.line).length
@@ -28,7 +29,7 @@ export function alignNgShotSpeech(shots:readonly NgSpeechShot[],first:NgSpeechTr
       let count=0
       for(let j=i;j<data.length&&count<wanted;j++){
         const w=requireDefined(data[j])
-        if(!Number.isFinite(w.start)||!Number.isFinite(w.end)||w.end<w.start||w.start<0||w.end>16)break
+        if(!Number.isFinite(w.start)||!Number.isFinite(w.end)||w.end<w.start||w.start<0||w.end>maxEvidenceSeconds)break
         if(selected.length&&w.start<requireDefined(selected[selected.length-1]).start)break
         selected.push(w);count+=words(w.word).length
       }
@@ -55,7 +56,7 @@ export function alignNgShotSpeech(shots:readonly NgSpeechShot[],first:NgSpeechTr
     if(!firstWord||!lastWord||wanted.length<2||!data||data.length>120)return undefined
     const match=(token:string,word:string)=>h3PronunciationAgreement(token,word,word,language)
     if(data.some((word,i)=>!Number.isFinite(word.start)||!Number.isFinite(word.end)||word.start<0||word.end<word.start
-      ||word.end>16||(i>0&&word.start<requireDefined(data[i-1]).start)))return undefined
+      ||word.end>maxEvidenceSeconds||(i>0&&word.start<requireDefined(data[i-1]).start)))return undefined
     const candidates:{ start:number;end:number }[]=[]
     for(let i=0;i<data.length;i++)for(let j=i+1;j<data.length;j++){
       const a=requireDefined(data[i]),b=requireDefined(data[j])

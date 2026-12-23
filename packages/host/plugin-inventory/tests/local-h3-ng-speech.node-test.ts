@@ -47,3 +47,13 @@ test('independent third exact reading resolves token splitting without guessing 
   assert.equal(alignNgShotSpeech([shot],{},large,'Spanish',text)[0],undefined)
   assert.equal(alignNgShotSpeech([shot],tiny,large,'Spanish',text+' '+text)[0],undefined)
 })
+
+test('six-shot qualified clock permits independently matched late speech but ordinary 16s clock does not',()=>{
+  const a=trace([['Hasta',21.1,21.4],['luego',21.5,22]])
+  const last={ speaker:'Mira',line:'Hasta luego',firstFrame:481,lastExclusive:576 }
+  assert.equal(alignNgShotSpeech([last],a,a,'Spanish')[0],undefined)
+  assert.ok(alignNgShotSpeech([last],a,a,'Spanish',undefined,24)[0])
+  const t={ text:'Hasta luego',bounds:{ start:21.1,end:22 },words:a.words??[] }
+  assert.equal(resolveStrictH3Speech('Hasta luego',t,t,null,'Spanish').bounds,undefined)
+  assert.deepEqual(resolveStrictH3Speech('Hasta luego',t,t,null,'Spanish',24).bounds,{ start:21.1,end:22 })
+})

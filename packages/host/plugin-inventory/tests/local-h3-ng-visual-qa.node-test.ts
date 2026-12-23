@@ -255,3 +255,23 @@ test('actual windows bind independent words beyond nominal boundary and world-st
   assert.equal(alignNgShotSpeech([{ speaker:'Mira',line:'Hola Mira',firstFrame:192,lastExclusive:288 }],
     trace,trace,'Spanish')[0],undefined)
 })
+
+test('six physical windows review only exact delivered 576 frames and all five actual seams',async()=>{
+  const shots=Array.from({ length:6 },(_,i)=>({ ordinal:i+1,scene:'Scene '+(i+1),anchor:'Opening',cast:['Mira'] }))
+  const clock=[0,4.458,8.708,12.25,16.5,20.042,24.292]
+  const long:NgVisualReviewInput={ ...input,frames:576,shots,dialogue:['','','','','',''],chunks:clock.slice(0,-1).map((start,i)=>({ start,end:clock[i+1]! })) }
+  assert.deepEqual(ngShotWindows(long),[
+    { first:0,endExclusive:107 },{ first:107,endExclusive:209 },{ first:209,endExclusive:294 },
+    { first:294,endExclusive:396 },{ first:396,endExclusive:481 },{ first:481,endExclusive:576 },
+  ])
+  const { deps }=setup()
+  const physical:number[]=[]
+  const result=await reviewNgVisualEvidence(long,{ ...deps,check:async(review,turn)=>{
+    if(review.storyBoard.startsWith('Empalme seam'))physical.push(review.boundaryFrame!)
+    return deps.check(review,turn)
+  } },signal)
+  assert.deepEqual(physical,[107,209,294,396,481])
+  assert.equal(result.records.filter(r=>r.kind==='shot').length,6)
+  assert.equal(result.lipSyncVerified,false)
+  assert.equal(ngShotWindows({ ...long,frames:583 }),undefined)
+})
