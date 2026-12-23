@@ -1,3 +1,5 @@
+import { assertOfficialH3PromptSkill,readOfficialH3PromptSkill } from './local-h3-official-skill.ts'
+import { extractSingle15RequiredLiterals,parseSingle15DialogueTurns } from './local-h3-single15-turns.js'
 import { deriveLocalH3VideoPrompt } from './local-h3-brief.js'
 import { normalizeStandaloneSplit60 } from './local-h3-split60-normalize.js'
 import { explicitTwoShotPreservation, findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation, findExplicitSplit24Draft, closeSingleTerminalStateOut } from './local-h3-standalone-resume.ts'
@@ -29,7 +31,7 @@ import type { AttachmentStore, FileAttachmentRef, ImageAttachmentRef, ImageMedia
 import { credentialRef } from '@phoenix-ai/dsh-credentials'
 import { deadline,timeoutOf } from '@phoenix-ai/dsh-timeout'
 import { LOCAL_H3_QUALIFIED_TIMEOUT_MS,localH3ExecutionBudgetMs } from './local-h3-tool-budget.js'
-import { H3_PRODUCTION_LIMITS, explicitStandaloneSplit24Request, explicitStandaloneSplit60Request, explicitStandaloneSingle15Request, assertLocalH3Split60VoiceContract, HarnessError, type CallId, type ContentBlock } from '@phoenix-ai/dsh-llm'
+import { H3_PRODUCTION_LIMITS, explicitStandaloneSplit24Request, explicitStandaloneSplit60Request, explicitStandaloneSingle15Request, explicitStandaloneSingle15Conversation, assertLocalH3Split60VoiceContract, HarnessError, type CallId, type ContentBlock } from '@phoenix-ai/dsh-llm'
 
 /** Stable failure classes used by the image bridge's diagnostics and tests. */
 export type CodexImageFailureKind = 'quota' | 'auth' | 'capability' | 'runtime'
@@ -1862,6 +1864,9 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       standaloneReview?:{ candidateSha:string }
       standaloneMemoryQualification?:{ candidateSha:string }
       standaloneSingle15?:true
+      standaloneSingle15Multi?:true
+      dialogueTurns?:readonly { speakerId:string;text:string;delivery?:string }[]
+      requiredDialogueLiterals?:readonly string[]
       standalonePreencoderResume?:{ requestId:string;referenceSha:string } },
       signal: AbortSignal, preview?: (item: LocalH3Preview) => Promise<void>): Promise<Buffer | {
         completed: number
@@ -1903,6 +1908,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Antes de renderizar, planifica cada unión: para acción continua mantén vestuario, lugar, luz, ritmo y ambiente de la toma anterior; si cambia el lugar, la hora o la luz intencionalmente, empieza scenes con [cut] y describe la transición.',
       'Ejemplo: Ken turns toward camera. [speaker: Ken] He smiles. En dialogue escribe solo la frase. Para una risa describe la acción.',
       'Usa nativeAudio y dialogue por toma, incluso para silencio verbal (cadena vacía). Mantén una sola boca visible al hablar.',
+      'Conversacion single15: solo si el usuario solicita expresamente una toma continua de 15s con intercambio entre personajes. Usa dialogueTurns ordenados (2–3 frases, cada speakerId exacto en speakerVoices), una scene visual sin marcas de hablante ni palabras habladas. Respeta las frases literales del usuario; el director calcula los tiempos antes de generar. Si no caben, acorta solo dialogo creativo, nunca las frases exigidas. ',
       'Prueba single15: solo si el usuario pide explicitamente una sola toma continua de 15 segundos, usa durationSeconds=15, una scene con [cast: nombres exactos de la referencia aprobada], audio nativo y sin serie/WAV; no dividas. Requiere calificacion local separada y se entrega candidato sin certificar.',
       'Prueba standalone de 60s: solo si el usuario pide explicitamente un minuto y quince tomas de 4s, usa durationSeconds=60 y 15 scenes, sin seriesId ni WAV. Mantén 100-180 caracteres por estado (copia literalmente state-out como siguiente state-in). Una sola frase breve o silencio por toma; para dos personas usa [cast: nombres] inicial y speakerVoices con nombre exacto y voz individual distinta para cada hablante. Ambiente único y continuo; omite música si no pedida. No dividas ni cambies el número de tomas.',
       'Prueba local calificada de 24 segundos: solo si el usuario pide explicitamente 24 segundos y seis tomas, usa durationSeconds=24 y seis scenes de 4s; no uses seriesId ni WAV.',
@@ -1917,6 +1923,11 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           description: 'Híbrido: frase literal e idioma solicitado por toma. Una línea vacía indica personajes en silencio y conserva ambiente, música y efectos. MiniMax genera la voz nativa.' },
         scenes: { type: 'array', items: { type: 'string' }, maxItems: 240,
           description: 'Dirección visual interna en inglés (diálogo literal exclusivamente en dialogue). Una descripción distinta por toma: reparte la duración total de forma equilibrada en tomas de 5 a 15 s (máximo 240). Con Singularity en RTX 3060, salvo prueba explicita single15 autorizada, usa tomas de 5–6 s a 480p y 50 tomas para 300 s. De 6 a 12 s se admiten dos tomas cortas. En el director local NG, para 8 s en dos cortes o 12 s en tres cortes solicitados, usa cuatro segundos útiles por toma. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
+        dialogueTurns:{ type:'array',minItems:2,maxItems:3,
+          description:'Solo conversacion single15 explicitamente solicitada. Frases literales en orden, sin tiempos inventados; no combines dialogue.',
+          items:{ type:'object',additionalProperties:false,required:['speakerId','text'],properties:{
+            speakerId:{ type:'string',maxLength:80 },text:{ type:'string',maxLength:500 },delivery:{ type:'string',maxLength:120 },
+          } } },
         visualStyle: { type: 'string', maxLength: H3_PRODUCTION_LIMITS.visualStyle,
           description: 'Estilo visual fijo para todos los planos de la producción: medio, líneas, paleta y técnica. Resume normalmente en 240 caracteres; conserva detalles esenciales, máximo 800. No describe la acción.' },
         speakerVoices: { type: 'array', minItems: 1, maxItems: 12,
@@ -2102,7 +2113,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       const savedOperation=session?.events&&localCallId?findH3SavedOperation(session.events,localCallId):undefined
       if(savedOperation&&!savedOperation.args)throw Error('No se encontro el candidato NG exacto de este pedido. No se inicia otro video.')
       const requested=localH3Arguments(raw)
-      if(Object.hasOwn(requested,'standaloneSingle15'))throw Error('La prueba de toma nativa requiere peticion humana explicita; no acepta banderas del modelo.')
+      if(['standaloneSingle15','standaloneSingle15Multi','requiredDialogueLiterals'].some(k=>Object.hasOwn(requested,k)))throw Error('La prueba de toma nativa requiere peticion humana explicita; no acepta banderas del modelo.')
       if(Object.hasOwn(requested,'standalonePreencoderResume'))
         throw Error('La recuperacion previa al codificador requiere evidencia del Host; no admite argumentos del modelo.')
       if(requested.standaloneMemoryQualification!==undefined)throw Error('La calificacion de memoria solo admite una solicitud humana explicita y el candidato guardado.')
@@ -2157,6 +2168,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       const explicitSplit24=explicitStandaloneSplit24Request(humanQuote)
       const explicitSplit60=explicitStandaloneSplit60Request(humanQuote)
       const explicitSingle15=explicitStandaloneSingle15Request(humanQuote)
+      const explicitSingle15Multi=explicitStandaloneSingle15Conversation(humanQuote)
       const selected=localH3Arguments(existing?.kind === 'resume' ? existing.args : raw)
       const selectedArgs=singularity&&hybrid&&!savedOperation&&!standaloneRepair
         ?normalizeStandaloneSplit60(selected,humanQuote,explicitSplit60):selected
@@ -2170,6 +2182,9 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       using operationDeadline=deadline(exec.signal,Math.max(1,budget-(performance.now()-toolStartedAt)),'LOCAL_H3_TIMEOUT')
       exec={ ...exec,signal:operationDeadline.signal }
       try {
+        if(args.dialogueTurns!==undefined&&!explicitSingle15Multi||explicitSingle15Multi&&(!Array.isArray(args.dialogueTurns)
+          ||args.dialogueTurns.length<2||args.dialogueTurns.length>3||args.dialogue!==undefined))
+          throw Error('Usa 2–3 dialogueTurns solo para la conversacion de una toma de 15 segundos explicitamente solicitada, sin dialogue.')
         if(explicitSingle15&&(!hybrid||!singularity||savedOperation||standaloneRepair||preencoderResume||existing?.kind==='resume'
           ||args.durationSeconds!==15||!Array.isArray(args.scenes)||args.scenes.length!==1||!args.nativeAudio
           ||args.resume===true||args.seriesId!==undefined||args.episode!==undefined||args.cast!==undefined||args.guideWav!==undefined
@@ -2197,7 +2212,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
               ...(args.repairShots === undefined ? {} : { repairShots: args.repairShots }),
             }))
         }
-        const { durationSeconds = hybrid ? 15 : 5, scenes = [''], dialogue, guideWav, resume, characters, visualStyle, speakerVoices, nativeAudio: rawAudio, ...script } = args
+        const { durationSeconds = hybrid ? 15 : 5, scenes = [''], dialogue, dialogueTurns, guideWav, resume, characters, visualStyle, speakerVoices, nativeAudio: rawAudio, ...script } = args
         if (script.repairShots !== undefined) throw Error('Usa repairShots con resume=true, seriesId y episode.')
         const nativeAudio = parseNativeVideoAudio(rawAudio)
         const production = parseH3ProductionDirections({ visualStyle, speakerVoices,
@@ -2257,6 +2272,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           }
         }
         if (script.seriesId !== undefined || script.episode !== undefined || script.cast !== undefined) {
+          if(!savedOperation&&!standaloneRepair)assertOfficialH3PromptSkill(readOfficialH3PromptSkill(hybrid?'ref2va':'base'),false)
           const { seriesId, episode, cast, ...prompts } = script
           if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
           || (cast !== undefined && typeof cast !== 'string')) throw Error('Un episodio requiere MiniMax híbrido, seriesId y episode. Para video suelto omite seriesId, episode, cast y characters; describe el reparto en imagePrompt y scenes.')
@@ -2294,11 +2310,15 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           if(!st.isFile()||st.isSymbolicLink()||st.size>64*1024*1024)throw Error('El candidato guardado no es valido.')
           reviewTarget={ candidateSha:createHash('sha256').update(await readFile(path,{ signal:exec.signal })).digest('hex') }
         }
+        const typedTurns=explicitSingle15Multi?parseSingle15DialogueTurns(dialogueTurns):undefined
+        const requiredDialogueLiterals=explicitSingle15Multi?extractSingle15RequiredLiterals(humanQuote):undefined
         const plan = {
           ...localH3Brief(script, scenes, hybrid), ...production, durationSeconds, scenes, workspace: cwd,
           ...(standaloneRepair?{ standaloneRepair }:{}),
           ...(preencoderResume?{ standalonePreencoderResume:preencoderResume }:{}),
           ...(qualifiedSingle15?{ standaloneSingle15:true as const }:{}),
+          ...(typedTurns?{ standaloneSingle15Multi:true as const,dialogueTurns:typedTurns,
+            requiredDialogueLiterals:requiredDialogueLiterals??[] }:{}),
           ...(reviewTarget?(savedOperation?.kind==='memory-proof'?{ standaloneMemoryQualification:reviewTarget }:{ standaloneReview:reviewTarget }):{}),
           ...(Array.isArray(dialogue) ? { dialogue } : {}),
           ...(typeof guideWav === 'string' ? { guideWav } : {}),
@@ -2307,6 +2327,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         // The Host derives the loose production's durable identity from this
         // exact plan, and each dispatch advances at most one verified shot.
         const deadline = hybrid && durationSeconds > 60 ? performance.now() + LOCAL_H3_EPISODE_LEASE_MS : undefined
+        if(!savedOperation&&!standaloneRepair)assertOfficialH3PromptSkill(readOfficialH3PromptSkill(hybrid?'ref2va':'base'),explicitSingle15||explicitSingle15Multi)
         let result = await generate(plan, exec.signal)
         exec.signal.throwIfAborted()
         let previous = 0

@@ -997,25 +997,26 @@ it('keeps the latest workspace baseline and skill instructions, never their supe
 })
 
 
-it('prioritizes the newly discovered schema over an older completed tool within the local input budget', () => {
-  const task = createUserMessage({ content: [{ type: 'text', text: 'continúa' }], source: { kind: 'user' } })
-  const oldId = CallId('prior-operation')
-  const discoverId = CallId('discover-next-operation')
-  const priorCall = history('assistant', [{ type: 'tool-call', id: oldId, name: 'old_operation', arguments: '{}' }])
-  const priorResult = user([{ type: 'tool-result', toolCallId: oldId, content: [{ type: 'text', text: 'Completed.' }] }])
-  const discover = history('assistant', [{ type: 'tool-call', id: discoverId, name: 'tool_search', arguments: '{"names":["next_operation"]}' }])
-  const receipt = user([{ type: 'tool-result', toolCallId: discoverId, content: [{ type: 'text', text: '{"enabled":true,"tools":[{"name":"next_operation","schemaDeferred":true}]}' }] }])
-  const makeTool = (name: string) => ({ name, description: 'Operation', parameters: { type: 'object',
-    properties: { selector: { type: 'string', enum: ['x'.repeat(5200)] } } } })
-  const options: GenerateOptions = { provider: 'phoenix-local', model: 'phoenix-local',
-    system: 'p'.repeat(27000), messages: [task, priorCall, priorResult, discover, receipt],
-    tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: { type: 'object' } },
-      makeTool('old_operation'), makeTool('next_operation')] }
-  const fitted = fitPhoenixLocalTextTurn(options, 16384, 2048)
-  expect(fitted.estimatedTokens).toBeLessThanOrEqual(fitted.inputBudgetTokens)
-  expect(fitted.options.tools?.map(tool => tool.name)).toEqual(['tool_search','next_operation'])
-  expect(fitted.options.messages).toEqual(options.messages)
-})
+it.each(['old_operation','local_video_generation','image_generation'])(
+  'prioritizes the newly discovered schema over an older completed %s within the local input budget', (olderTool) => {
+    const task = createUserMessage({ content: [{ type: 'text', text: 'continúa' }], source: { kind: 'user' } })
+    const oldId = CallId('prior-operation')
+    const discoverId = CallId('discover-next-operation')
+    const priorCall = history('assistant', [{ type: 'tool-call', id: oldId, name: olderTool, arguments: '{}' }])
+    const priorResult = user([{ type: 'tool-result', toolCallId: oldId, content: [{ type: 'text', text: 'Completed.' }] }])
+    const discover = history('assistant', [{ type: 'tool-call', id: discoverId, name: 'tool_search', arguments: '{"names":["next_operation"]}' }])
+    const receipt = user([{ type: 'tool-result', toolCallId: discoverId, content: [{ type: 'text', text: '{"enabled":true,"tools":[{"name":"next_operation","schemaDeferred":true}]}' }] }])
+    const makeTool = (name: string) => ({ name, description: 'Operation', parameters: { type: 'object',
+      properties: { selector: { type: 'string', enum: ['x'.repeat(5200)] } } } })
+    const options: GenerateOptions = { provider: 'phoenix-local', model: 'phoenix-local',
+      system: 'p'.repeat(27000), messages: [task, priorCall, priorResult, discover, receipt],
+      tools: [{ name: 'tool_search', description: 'Discover authorized tools', parameters: { type: 'object' } },
+        makeTool(olderTool), makeTool('next_operation')] }
+    const fitted = fitPhoenixLocalTextTurn(options, 16384, 2048)
+    expect(fitted.estimatedTokens).toBeLessThanOrEqual(fitted.inputBudgetTokens)
+    expect(fitted.options.tools?.map(tool => tool.name)).toEqual(['tool_search','next_operation'])
+    expect(fitted.options.messages).toEqual(options.messages)
+  })
 
 
 it('retains fitting runtime observations and tool catalogs even below 32K', () => {
@@ -1320,4 +1321,56 @@ it('uses current image and hybrid video routes even when previous answers name s
   expect(result.messages).toBe(options.messages)
   expect(withMediaRoute({ ...options, messages: [] }, resolve).system).toBe(options.system)
   expect(withMediaRoute(options, () => mediaRoute(undefined))).toBe(options)
+})
+
+
+it.each([
+  ['local_video_generation','Haz una sola toma continua de 15 segundos con una conversación entre dos personajes'],
+  ['image_generation','Crea una imagen fiel a la referencia del personaje'],
+] as const)('preserves admitted %s under local context pressure before unrelated historical schemas',(name,request)=>{
+  const task=createUserMessage({ content:[{ type:'text',text:request }],source:{ kind:'user' } })
+  const oldId=CallId('old-irrelevant')
+  const previous=createUserMessage({ content:[{ type:'text',text:'Check old data' }],source:{ kind:'user' } })
+  const priorCall=history('assistant',[{ type:'tool-call',id:oldId,name:'old_operation',arguments:'{}' }])
+  const priorResult=user([{ type:'tool-result',toolCallId:oldId,content:[{ type:'text',text:'Completed.' }] }])
+  const makeTool=(name:string)=>({ name,description:'Operation',parameters:{ type:'object',
+    properties:{ selector:{ type:'string',enum:['x'.repeat(5200)] } } } })
+  const options:GenerateOptions={ provider:'phoenix-local',model:'phoenix-local',system:'p'.repeat(27000),
+    messages:[previous,priorCall,priorResult,task],tools:[
+      { name:'tool_search',description:'Discover authorized tools',parameters:{ type:'object' } },
+      makeTool('old_operation'),makeTool(name)] }
+  const fitted=fitPhoenixLocalTextTurn(options,16384,2048)
+  expect(fitted.estimatedTokens).toBeLessThanOrEqual(fitted.inputBudgetTokens)
+  expect(fitted.options.tools?.map(tool=>tool.name)).toEqual(['tool_search',name])
+  expect(fitted.options.messages).toEqual(options.messages)
+})
+
+
+it('retains the complete synthetic 38744-character native video guide in real local wire measurement and pressure fitting',()=>{
+  const start='<official-h3-guide>\nBEGIN_EXACT_GUIDE\n'
+  const end='\nEND_EXACT_GUIDE\n</official-h3-guide>'
+  const guide=start+'g'.repeat(38_744-start.length-end.length)+end
+  const system='Native audio, no paid route.\n\n'+guide+'\n\nPreserve all instructions and current user intent.'
+  const task=createUserMessage({
+    content:[{ type:'text',text:'Haz una sola toma continua de 15 segundos con una conversación entre dos personajes' }],
+    source:{ kind:'user' },
+  })
+  const tools=['tool_search','skill_search','local_video_generation'].map(name=>({
+    name,description:'Native authorized operation',parameters:{ type:'object',properties:{ scenes:{ type:'array',items:{ type:'string' } } } },
+  }))
+  const options:GenerateOptions={ provider:'phoenix-local',model:'phoenix-local',system,messages:[task],tools }
+  for(const fit of [fitPhoenixLocalTextTurn,measurePhoenixLocalTextTurn]){
+    const sufficient=fit(options,131_072,2048,0.65)
+    expect(sufficient.options.system).toBe(system)
+    expect(sufficient.estimatedTokens).toBeLessThanOrEqual(sufficient.inputBudgetTokens)
+    expect(sufficient.options.tools).toEqual(tools)
+    const pressure=fit(options,8192,2048,0.65)
+    expect(pressure.options.system).toBe(system)
+    expect(toPiContext(pressure.options).systemPrompt).toBe(system)
+    expect(pressure.estimatedTokens).toBeGreaterThan(pressure.inputBudgetTokens)
+    expect(minimumPhoenixLocalWorkingContext(pressure.estimatedTokens,2048,8192)).toBeUndefined()
+  }
+  // Production uses measurement, not lossy pressure fitting: retain full
+  // admitted schemas even when a larger context must be negotiated first.
+  expect(measurePhoenixLocalTextTurn(options,8192,2048,0.65).options.tools).toEqual(tools)
 })

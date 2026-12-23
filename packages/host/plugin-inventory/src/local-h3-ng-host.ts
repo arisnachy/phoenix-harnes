@@ -2,6 +2,7 @@ import { assertLocalH3Split60VoiceContract,HarnessError } from '@phoenix-ai/dsh-
 import { createHash } from 'node:crypto'
 import { spawn,execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { pathToFileURL } from 'node:url'
 import { lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import { resolvePhoenixHome } from './local-model/node-runtime.js'
@@ -216,12 +217,28 @@ export async function generateLocalNgSingle15(plan:Plan,local:LocalModelRuntimeM
   assertNikoPlanPreflight(plan)
   if(assessLocalH3SpeechBudget({ dialogue:plan.dialogue?.[0]??'',durationSeconds:15,language:plan.nativeAudio?.language,delivery:plan.scenes[0] }).status!=='ok')
     throw Error('El dialogo excede el margen seguro de la toma nativa de 15 segundos.')
-  const { marker,png,reference }=await readSingle15(root,join(resolvePhoenixHome(),'video-ng-single15-qualification.json'),plan)
-  const { standaloneSingle15:_qualification,...clean }=plan
-  const requestId=sha(JSON.stringify({ purpose:'single15',plan:clean,referenceSha:marker.referenceSha,qualificationId:marker.qualificationId }))
+  const multi=plan.standaloneSingle15Multi===true
+  const markerFile=multi?'video-ng-single15-multi-qualification.json':'video-ng-single15-qualification.json'
+  const { marker,png,reference }=await readSingle15(root,join(resolvePhoenixHome(),markerFile),plan)
+  const { standaloneSingle15:_qualification,standaloneSingle15Multi:_multi,...clean }=plan
+  const requestId=sha(JSON.stringify({ purpose:multi?'single15-multi':'single15',plan:clean,referenceSha:marker.referenceSha,qualificationId:marker.qualificationId }))
   const folder=join(root,'host-requests',requestId),request=join(folder,'request.json'),referencePath=join(folder,'reference-0.png')
   const requestBytes=JSON.stringify({ plan:{ ...clean,approvedReferences:[{ ...reference,path:referencePath }] } })
-  const requestSha=sha(requestBytes),claimPath=join(root,'host-requests','single15-attempt-'+marker.qualificationId+'.json')
+  const requestSha=sha(requestBytes),claimPath=join(root,'host-requests',(multi?'single15-multi-attempt-':'single15-attempt-')+marker.qualificationId+'.json')
+  // Fail on the exact pure converter before GPU release, claim, or writing a new reference.
+  const converter=pathToFileURL(join(root,multi?'single15-multi-adapter.mjs':'single15-fresh-plan.mjs')).href
+  const code='try{const m=await import(process.argv[1]);const p=JSON.parse(process.argv[2]).plan;'
+    +(multi?'m.compileMultiDialogueFixture({plan:p,requiredLiterals:p.requiredDialogueLiterals});':'m.convert(p);')
+    +"console.log('ok')}"
+    +"catch(e){console.error(e instanceof Error?e.message:'Invalid plan');process.exitCode=2}"
+  const validation=await promisify(execFile)(process.execPath,['--input-type=module','-e',code,converter,requestBytes],{
+    signal,windowsHide:true,timeout:10000,maxBuffer:8192,
+  }).catch((error:unknown)=>{
+    signal.throwIfAborted()
+    const e=error as { stderr?:string }
+    throw Error('Replanifica la accion visual y conserva la frase literal; no se inicio ningun render. '+String(e.stderr??'Plan no valido').slice(0,500))
+  })
+  if(validation.stdout.trim()!=='ok')throw Error('No se valido el plan single15 antes de iniciar el render.')
   const startedAt=Date.now(),emit=async(kind:'reference'|'progress'|'assembly',ordinal:number,data:Buffer,phase:'references'|'rendering'|'assembly')=>{
     await preview?.({ revision:requestId,sha:sha(data),data,kind,ordinal,total:1,progress:{ phase,startedAt,phaseAt:Date.now() } })
   }
@@ -237,11 +254,11 @@ export async function generateLocalNgSingle15(plan:Plan,local:LocalModelRuntimeM
     await writeFile(request,requestBytes,{ flag:'wx',signal })
     await emit('reference',0,png,'references')
     await emit('progress',1,Buffer.alloc(0),'rendering')
-    const raw=await worker(root,join(root,'ng-single15-worker.mjs'),request,signal,1,async(p)=>{
+    const raw=await worker(root,join(root,multi?'ng-single15-multi-worker.mjs':'ng-single15-worker.mjs'),request,signal,1,async(p)=>{
       await preview?.({ revision:requestId,sha:sha(Buffer.alloc(0)),data:Buffer.alloc(0),kind:'progress',ordinal:p.ordinal,total:1,
         progress:{ phase:p.phase,startedAt,phaseAt:Date.now(),...(p.phase==='rendering'?{ step:p.step,steps:p.steps }:{}) } })
     },async()=>{},single15Env(marker,media.python,requestSha,sha(claim)))
-    const result=await verifySingle15Receipt(root,raw,marker,requestId,requestSha,sha(claim))
+    const result=await verifySingle15Receipt(root,raw,marker,requestId,requestSha,sha(claim),plan.dialogueTurns?.length)
     await writeFile(join(folder,'worker-receipt.json'),JSON.stringify(raw),{ flag:'wx',signal })
     return result
   },signal)

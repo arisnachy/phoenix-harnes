@@ -52,3 +52,11 @@ export function explicitStandaloneSingle15Request(text:string):boolean{
     &&!/\b(?:episodio|episode|serie|series|minuto|minute|reanuda|resume|retoma|regenera)\b/u.test(q)
     &&!/\b(?:[2-9]|[1-9][0-9]+|dos|tres|cuatro|cinco|two|three|four|five)\s+(?:tomas?|cortes?|shots?|takes?)\b/u.test(q)
 }
+
+/** Explicit one-take conversation rather than a model-selected dialog mode. */
+export function explicitStandaloneSingle15Conversation(text:string):boolean{
+  const q=text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+  return explicitStandaloneSingle15Request(text)&&/\b(?:dialogo|conversacion|conversation|dialogue|conversan|intercambio)\b/u.test(q)
+    &&/\b(?:entre|between|dos|two|interlocutores|personajes|characters)\b/u.test(q)
+    &&!/\b(?:sin dialogo|sin voces|no dialogue|without dialogue)\b/u.test(q)
+}

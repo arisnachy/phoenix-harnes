@@ -11,9 +11,11 @@ export const single15Files=['ng-single15-worker.mjs','single15-phase-runner.mjs'
   'exact_media15.py','model-assets-sha256-v1.json','models.yaml','scale60-split16-proof.json','scale60-review16.json',
   'scale60-split24-proof.json','scale60-review24.json','scale60-review24-evidence.json','single15-cpu-proof.json',
   ...['__init__.py','condition_graph.py','condition_nodes.py','condition_packet.py','single15_plan_node.py','window_graph.py'].map(f=>'comfy/custom_nodes/PHOENIX-NG-Single15/'+f)]
+export const single15MultiFiles=[...single15Files.filter(f=>!['ng-single15-worker.mjs','single15-fresh-plan.mjs','single15-cpu-proof.json'].includes(f)),
+  'ng-single15-multi-worker.mjs','single15-multi-adapter.mjs','single15-multi-cpu-proof.json','single15-multi-preview.json']
 export interface Single15Marker {
   version:1
-  purpose:'single15-candidate-only'
+  purpose:'single15-candidate-only'|'single15-multi-candidate-only'
   qualificationId:string
   profileSha:string
   assetProofSha:string
@@ -28,11 +30,11 @@ export async function checkedSingle15(path:string,max:number):Promise<Buffer>{
   if(!s.isFile()||s.isSymbolicLink()||s.size>max||!same(await realpath(path),path))throw Error('Archivo single15 fuera de la autorizacion.')
   return await readFile(path)
 }
-export function parseSingle15Marker(raw:unknown):Single15Marker{
-  const m=raw as Single15Marker
-  if(!m||m.version!==1||m.purpose!=='single15-candidate-only'||!uuid.test(m.qualificationId)
+export function parseSingle15Marker(raw:unknown,multi=false):Single15Marker{
+  const m=raw as Single15Marker,files=multi?single15MultiFiles:single15Files
+  if(!m||m.version!==1||m.purpose!==(multi?'single15-multi-candidate-only':'single15-candidate-only')||!uuid.test(m.qualificationId)
     ||![m.profileSha,m.assetProofSha,m.modelConfigSha,m.sourceRequestId,m.sourceRequestSha,m.referenceSha].every(digest)
-    ||!m.files||Object.keys(m.files).length!==single15Files.length||!single15Files.every(f=>digest(m.files[f]))
+    ||!m.files||Object.keys(m.files).length!==files.length||!files.every(f=>digest(m.files[f]))
     ||m.files['model-assets-sha256-v1.json']!==m.assetProofSha||m.files['models.yaml']!==m.modelConfigSha)
     throw Error('Marcador single15 incompleto.')
   return m
@@ -42,6 +44,10 @@ export function assertSingle15Plan(plan:Plan):void{
     ||!plan.nativeAudio||!plan.nativeAudio.language.trim()||plan.series||plan.guideWav||plan.standaloneRepair||plan.standaloneReview
     ||plan.standaloneMemoryQualification||plan.standalonePreencoderResume||plan.characterReferences?.length
     ||plan.dialogue&&plan.dialogue.length!==1)throw Error('La toma single15 requiere forma exacta independiente y audio nativo.')
+  if(plan.standaloneSingle15Multi===true){
+    if(plan.dialogue!==undefined||!Array.isArray(plan.dialogueTurns)||plan.dialogueTurns.length<2||plan.dialogueTurns.length>3
+      ||!Array.isArray(plan.requiredDialogueLiterals))throw Error('La conversacion single15 requiere intervenciones tipadas y literales preservados.')
+  }else if(plan.dialogueTurns!==undefined||plan.requiredDialogueLiterals!==undefined)throw Error('No hay autorizacion para dialogo multiple single15.')
 }
 const identity=(n:string)=>n.normalize('NFKC').trim().toLowerCase()
 /** A preserved reference cannot silently be reinterpreted as a different medium. */
@@ -56,9 +62,10 @@ export function assertSingle15ReferenceStyle(oldStyle:string|undefined,nextStyle
 
 export async function readSingle15(root:string,marker:string,plan:Plan){
   assertSingle15Plan(plan)
-  const m=parseSingle15Marker(JSON.parse((await checkedSingle15(marker,16384)).toString('utf8')))
-  for(const f of single15Files)if(sha(await checkedSingle15(join(root,f),2*1024*1024))!==m.files[f])throw Error('Version single15 cambio.')
-  const cpu=JSON.parse((await checkedSingle15(join(root,'single15-cpu-proof.json'),2*1024*1024)).toString('utf8')) as {
+  const multi=plan.standaloneSingle15Multi===true
+  const m=parseSingle15Marker(JSON.parse((await checkedSingle15(marker,16384)).toString('utf8')),multi)
+  for(const f of (multi?single15MultiFiles:single15Files))if(sha(await checkedSingle15(join(root,f),2*1024*1024))!==m.files[f])throw Error('Version single15 cambio.')
+  const cpu=JSON.parse((await checkedSingle15(join(root,multi?'single15-multi-cpu-proof.json':'single15-cpu-proof.json'),2*1024*1024)).toString('utf8')) as {
     state:string
     records:{ index:number;sampledFrames:number;storyStartFrame:number;storyEndFrame:number;headFrames:number;upstreamKey:string }[]
     graphProof:{ encoderClasses:string[];samplerClasses:string[];collectorClasses:string[] }
@@ -68,6 +75,18 @@ export async function readSingle15(root:string,marker:string,plan:Plan){
     ||r.headFrames!==0||!(/^[a-f0-9]{32}$/u.test(r.upstreamKey))||!cpu.graphProof?.encoderClasses.includes('PHOENIXNG15ConditionExport')
     ||!cpu.graphProof?.samplerClasses.includes('PHOENIXNG15ConditionImport')||!cpu.graphProof?.collectorClasses.includes('NGCollectVideo'))
     throw Error('Falta prueba CPU de expansion single15.')
+  if(multi){
+    const native=JSON.parse((await checkedSingle15(join(root,'single15-multi-preview.json'),2*1024*1024)).toString('utf8')) as {
+      ok:boolean
+      total_frames:number
+      chunks:{ sampled_frames:number;head_frames:number;mode:string;shots:{ spoken:{ text:string;voice:string }[] }[];prompt:string }[]
+    }
+    const c=native.chunks?.[0],spoken=c?.shots?.[0]?.spoken
+    if(native.ok!==true||native.total_frames!==362||native.chunks?.length!==1||c?.sampled_frames!==362||c.head_frames!==0
+      ||c.mode!=='ref2va'||!spoken||spoken.length<2||spoken.length>3||new Set(spoken.map(x=>x.voice)).size<2
+      ||spoken.some(x=>!x.text||!x.voice||c.prompt.split(x.text).length!==2||!c.prompt.includes(x.voice)))
+      throw Error('Falta prueba CPU nativa de intervenciones ordenadas single15.')
+  }
   const source=join(root,'host-requests',m.sourceRequestId),sourcePath=join(source,'request.json'),pngPath=join(source,'reference-0.png')
   const old=await checkedSingle15(sourcePath,2*1024*1024),png=await checkedSingle15(pngPath,32*1024*1024)
   if(sha(old)!==m.sourceRequestSha||sha(png)!==m.referenceSha||png.toString('hex',0,8)!=='89504e470d0a1a0a')throw Error('Referencia original single15 cambio.')
@@ -87,6 +106,9 @@ export async function readSingle15(root:string,marker:string,plan:Plan){
   if(plan.dialogue?.[0]?.trim()&&(!speaker||!cast.includes(identity(speaker))
     ||members.length>1&&!plan.speakerVoices?.some(v=>identity(v.speaker)===identity(speaker)&&v.voice.trim())))
     throw Error('La voz debe pertenecer al reparto visible y a su ficha exacta.')
+  if(multi&&(!ref.groupMembers||!plan.dialogueTurns?.every(t=>cast.includes(identity(t.speakerId))
+    &&plan.speakerVoices?.some(v=>identity(v.speaker)===identity(t.speakerId)&&v.voice.trim()))))
+    throw Error('Cada interlocutor debe coincidir con el reparto original y su voz exacta.')
   return { marker:m,png,reference:ref }
 }
 export function single15Env(m:Single15Marker,python:string,requestSha:string,claimSha:string):Record<string,string>{
@@ -100,7 +122,7 @@ export function single15Env(m:Single15Marker,python:string,requestSha:string,cla
     PHOENIX_NG_SINGLE15_REQUEST_SHA:requestSha,PHOENIX_NG_SINGLE15_REFERENCE_SHA:m.referenceSha,PHOENIX_NG_SINGLE15_CLAIM_SHA:claimSha }
 }
 export async function verifySingle15Receipt(root:string,raw:unknown,m:Single15Marker,requestId:string,requestSha:string,
-  claimSha:string):Promise<string>{
+  claimSha:string,utteranceCount?:number):Promise<string>{
   const r=raw as {
     state:string
     verifiedMaster:boolean
@@ -119,6 +141,8 @@ export async function verifySingle15Receipt(root:string,raw:unknown,m:Single15Ma
     fullReceiptSha:string
     master:string
     rawMaster:string
+    dialogueMode?:string
+    utteranceCount?:number
     exactMasterSha:string
     rawMasterSha:string
     plannedFrames:number
@@ -133,6 +157,8 @@ export async function verifySingle15Receipt(root:string,raw:unknown,m:Single15Ma
     ||r.technical?.videoFrames!==360||r.technical.fps!==24||r.technical.audioSamples!==480000||!(r.technical.audioRms>0)
     ||r.rawTechnical?.videoFrames!==362||r.rawTechnical.audioSamples!==482667
     ||!uuid.test(relative(join(root,'jobs'),r.job))||!same(await realpath(r.job),r.job))throw Error('Recibo single15 invalido.')
+  if(m.purpose==='single15-multi-candidate-only'&&(r.dialogueMode!=='ordered-turns'||r.utteranceCount!==utteranceCount
+    ||!utteranceCount||utteranceCount<2||utteranceCount>3))throw Error('Recibo de intervenciones multi invalido.')
   const full=await checkedSingle15(join(r.job,'receipt.json'),2*1024*1024)
   if(sha(full)!==r.fullReceiptSha)throw Error('Recibo detallado cambio.')
   const p=JSON.parse(full.toString('utf8')) as typeof r & {

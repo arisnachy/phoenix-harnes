@@ -30,6 +30,7 @@ function cleanSpeechDirection(raw,literal){
  }
  // Remove only unambiguous generic cues to the already-authored line, preserving action and subject.
  s=s.replace(/,?\s+and\s+(?:then\s+)?(?:asks|poses|speaks|says|utters|whispers|delivers)\s+(?:the|a|this|that|her|his)\s+(?:question|line|utterance|dialogue|phrase)\b/giu,'');
+ if(literal)s=s.replace(/\s+and\s+(?:then\s+)?(?:asks|speaks|says|utters|whispers)(?=\s*[,.;])/giu,'');
  s=s.replace(/\b(?:no one|nobody|none of them)\s+(?:speaks|talks)\b/giu,'everyone remains quiet');
  s=s.replace(/\b(?:asks|poses)\s+(?:the|a|this|that|her|his)\s+question\b/giu,'looks inquisitively');
  s=s.replace(/\b(?:speaks|says|utters|whispers|delivers)\s+(?:the|this|that|her|his)\s+(?:line|utterance|dialogue|phrase)\b/giu,'remains visibly present');

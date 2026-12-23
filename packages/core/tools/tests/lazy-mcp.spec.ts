@@ -1188,6 +1188,7 @@ it.each([
   ['[Finix Team]\nhay que crear la imgane del personaje de todos sus lados para la biblia de la serie', 'image_generation', true],
   ['[Finix Team]\ncrame un video de 12 segundo dividios en 2 bloques de 6segundo de un anime', 'local_video_generation', true],
   ['Hazme un corto anime de misterio de unos 18 segundos en una estación, con tres personas hablando.', 'local_video_generation', true],
+  ['Haz una sola toma continua de 15 segundos con una conversación entre dos personajes', 'local_video_generation', true],
   ['[Finix Team]\nHazme un corto anime de misterio de unos 18 segundos en una estación, con tres personas hablando.', 'local_video_generation', true],
   ['Crea un corto animado de misterio', 'local_video_generation', true],
   ['El cambio de cámara del corto de la cafetería quedó raro: Lucía cambia de ropa. Corrige únicamente la segunda toma para que el empalme sea natural. Conserva la primera toma exactamente como está y entrégame el video completo corregido.', 'local_video_generation', true],
@@ -1605,5 +1606,50 @@ it('native saved-candidate receipt leaves a final answer-only step, not redundan
     agent.followup(message('Consulta otro archivo de video',{ kind:'user' }))
     await later
     expect(adapter.requests[1]?.tools?.map(t=>t.name)).toContain('tool_search')
+  }finally{await ctx.fiber.dispose()}
+})
+
+
+it('keeps the native media capability executable across repeated low-budget local requests without paid fallback',async()=>{
+  const { ctx,agent }=await mount()
+  await ctx.plugin(SessionStore)
+  Object.assign(agent,{ options:{ provider:'phoenix-local' },session:ctx.sessions.create() })
+  const calls:string[]=[]
+  const video='local_video_generation',image='image_generation'
+  const paid='mcp__heygen__create_video',paidImage='mcp__canva__generate_image'
+  for(const name of [video,image,paid,paidImage,'local_image_status','local_video_status']){
+    ctx.tools.register({ ...tool(name),execute:async()=>{calls.push(name);return 'local receipt'} })
+  }
+  // A long existing conversation does not become the latest request when the
+  // active human message is compacted out of the model-facing assembly input.
+  for(let i=0;i<550;i++){
+    agent.session.append('user/message',message('Previous unrelated turn '+String(i),{ kind:'user' }),{ surfaceOp:'append' })
+  }
+  try{
+    const budget={ maxTools:1,maxSchemaChars:1 }
+    for(const [index,request,name,alternative] of [
+      [1,'Haz una sola toma continua de 15 segundos con una conversación entre dos personajes',video,paid],
+      [2,'Crea una imagen de la protagonista de esa escena',image,paidImage],
+    ] as const){
+      emitAgentEvent(ctx,agent,'agent/inbox/claimed',{ message:message(request,{ kind:'user' }),turn:index })
+      for(let revision=0;revision<8;revision++){
+        const offer=await ctx.systemPrompt.assemble({ scope:agent,requestProvider:'phoenix-local',localToolBudget:budget })
+        expect(offer.tools.map(t=>t.name)).toContain(name)
+        expect(offer.tools.map(t=>t.name)).not.toContain(alternative)
+      }
+      const search=await ctx.tools.execute({
+        signal,callId:CallId('native-keep-'+String(index)),name:'tool_search',agent,arguments:{ names:[name] },
+      })
+      // Image-first can hide the discovery gateway; its direct native schema
+      // is already present and must remain callable.
+      if(name===video)expect(JSON.stringify(search.value)).toContain(name)
+      const denied=await ctx.tools.execute({
+        signal,callId:CallId('paid-denied-'+String(index)),name:alternative,agent,arguments:{},
+      })
+      expect(denied.isError).toBe(true)
+      const result=await ctx.tools.execute({ signal,callId:CallId('native-run-'+String(index)),name,agent,arguments:{} })
+      expect(result.isError).toBe(false)
+    }
+    expect(calls).toEqual([video,image])
   }finally{await ctx.fiber.dispose()}
 })

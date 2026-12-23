@@ -81,3 +81,52 @@ test('grounds informal production requests, not requests to explain how a model 
     assert.doesNotMatch(withMediaRoute(request(inquiry),local).system ?? '', /ANTES DE LA PRIMERA GENERACIÓN/u)
   }
 })
+
+test('injects exact full official relevant skill only on local video production, before host guide', () => {
+  let calls=0
+  const loader=(mode:'ref2va'|'base')=>{
+    calls++
+    return { status:'verified' as const,skill:'FULL SKILL CONTENT\nEND OF SKILL',guide:'FULL '+mode+' GUIDE\nEND OF GUIDE' }
+  }
+  const result=withMediaRoute(request(normal),local,loader)
+  assert.equal(calls,1)
+  assert.ok(result.system?.includes('FULL SKILL CONTENT\nEND OF SKILL'))
+  assert.ok(result.system?.includes('FULL ref2va GUIDE\nEND OF GUIDE'))
+  assert.ok((result.system??'').indexOf('END OF GUIDE')<(result.system??'').indexOf('DIRECTOR LOCAL'))
+  assert.match(result.system??'',/dialogueTurns/u)
+  const base=()=>mediaRoute({ localH3Configured:()=>true })
+  assert.ok(withMediaRoute(request(normal),base,loader).system?.includes('FULL base GUIDE'))
+  for(const q of ['¿Cómo se genera un video?','Edita la imagen de referencia.','¿Cómo va el capítulo guardado?'])
+    assert.doesNotMatch(withMediaRoute(request(q),local,loader).system??'',/FULL SKILL CONTENT/u)
+  assert.equal(withMediaRoute(request(normal,'openai'),local,loader).system,'BASE')
+  assert.equal(calls,2)
+})
+
+test('when the official skill is unavailable the prompt never claims it was loaded', () => {
+  const invalid=withMediaRoute(request(normal),local,()=>({ status:'invalid' }))
+  assert.match(invalid.system??'',/no generes video hasta instalar/u)
+  const absent=withMediaRoute(request(normal),local,()=>({ status:'not-configured' }))
+  assert.match(absent.system??'',/no afirmes que fue leída/u)
+  assert.match(absent.system??'',/no inicies la prueba nativa/u)
+})
+
+test('official source is complete and integrity-pinned; missing or modified files cannot authorize native generation', async () => {
+  const { H3_OFFICIAL_SKILL_FILES,readOfficialH3PromptSkill,assertOfficialH3PromptSkill }=await import('../src/local-h3-official-skill.ts')
+  const { mkdtemp,mkdir,writeFile,rm }=await import('node:fs/promises')
+  const { join }=await import('node:path')
+  const { tmpdir }=await import('node:os')
+  const dir=await mkdtemp(join(tmpdir(),'phoenix-skill-'))
+  try{
+    assert.deepEqual(readOfficialH3PromptSkill('ref2va',{},dir),{ status:'not-configured' })
+    assert.throws(()=>assertOfficialH3PromptSkill({ status:'not-configured' },true),/no se inició un render/u)
+    assert.doesNotThrow(()=>assertOfficialH3PromptSkill({ status:'not-configured' },false))
+    const env={ PHOENIX_H3_OFFICIAL_SKILL_DIR:dir }
+    assert.deepEqual(readOfficialH3PromptSkill('ref2va',env),{ status:'invalid' })
+    await mkdir(join(dir,'references'))
+    for(const [file,proof] of Object.entries(H3_OFFICIAL_SKILL_FILES))
+      await writeFile(join(dir,file),Buffer.alloc(proof.size,0x61))
+    assert.deepEqual(readOfficialH3PromptSkill('ref2va',env),{ status:'invalid' })
+    assert.deepEqual(readOfficialH3PromptSkill('base',env),{ status:'invalid' })
+    assert.throws(()=>assertOfficialH3PromptSkill({ status:'invalid' },false),/no se inició un render/u)
+  }finally{await rm(dir,{ recursive:true,force:true })}
+})
