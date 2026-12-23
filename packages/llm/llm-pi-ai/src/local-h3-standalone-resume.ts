@@ -1,4 +1,4 @@
-import { classifyH3SavedIntent, explicitStandaloneSplit24Request } from '@phoenix-ai/dsh-llm'
+import { classifyH3SavedIntent, explicitStandaloneSplit24Request, H3_PRODUCTION_LIMITS } from '@phoenix-ai/dsh-llm'
 /** Native tool calls and their Host evidence are durable conversation events. */
 type Event = { readonly type: string; readonly data: unknown }
 type Selection = { kind:'normal' } | { kind:'unavailable' } | { kind:'resume'; args:Record<string,unknown> }
@@ -371,4 +371,33 @@ export function findExplicitSplit24Draft(events:readonly Event[],currentCallId:s
     else if(hasDeliveredEvidence(m)){prior=undefined;eligible=false}
   }
   return undefined
+}
+
+
+/** Syntax-only recovery for a single unfinished terminal endpoint. Never infer
+ * a missing endpoint, edit a spoken line, or repair ambiguous bracket nesting. */
+export function closeSingleTerminalStateOut(args:Record<string,unknown>):Record<string,unknown>{
+  const scenes=args.scenes
+  if(!Array.isArray(scenes)||scenes.length<2||!scenes.every(s=>typeof s==='string'))return args
+  const last=scenes.length-1
+  let pending=-1
+  for(let i=0;i<scenes.length;i++){
+    const scene=scenes[i] as string
+    let opening=-1
+    for(let j=0;j<scene.length;j++){
+      if(scene[j]==='['){if(opening>=0)return args;opening=j}
+      else if(scene[j]===']'){if(opening<0)return args;opening=-1}
+    }
+    if(opening>=0){if(i!==last)return args;pending=opening}
+  }
+  if(pending<0)return args
+  const tail=scenes[last] as string
+  const match=/^\[state-out:\s*([^\[\]\r\n]+)$/iu.exec(tail.slice(pending))
+  const value=match?.[1]?.trim()
+  if(!value||value.length<4||value.length>H3_PRODUCTION_LIMITS.state
+    ||tail.length>=H3_PRODUCTION_LIMITS.scene
+    ||(tail.match(/\[state-out:/giu)??[]).length!==1
+    ||(tail.match(/\[state-in:\s*[^\[\]\r\n]+\]/giu)??[]).length!==1
+    ||/[\u0000-\u001f\u007f]/u.test(value))return args
+  return { ...args,scenes:scenes.map((scene,i)=>i===last?scene+']':scene) }
 }

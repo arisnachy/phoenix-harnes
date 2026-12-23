@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation, findExplicitSplit24Draft } from '../src/local-h3-standalone-resume.ts'
+import { findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation, findExplicitSplit24Draft, closeSingleTerminalStateOut } from '../src/local-h3-standalone-resume.ts'
 
 const human=(text:string)=>({ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',text }] } })
 const call=(callId:string,args:unknown)=>({ type:'tool/call',data:{
@@ -231,4 +231,25 @@ test('recovers original rejected six-cut 24s request but never four-shot rewrite
   assert.equal(findExplicitSplit24Draft([...prior,human('Haz otro corto de 24 segundos, seis tomas'),call('next',{})],'next'),undefined)
   assert.equal(findExplicitSplit24Draft([...prior,human('Continua el mismo corto pero cambia el final de 24 segundos, seis tomas'),call('next',{})],'next'),undefined)
   assert.equal(findExplicitSplit24Draft([...prior,preview('second'),call('next',{})],'next'),undefined)
+})
+
+
+test('closes exactly one unclosed terminal state-out without altering the source or creative fields',()=>{
+  const originalScene='[state-in: Maya sits] She stands. [state-out: Maya stands'
+  const args={ durationSeconds:24,scenes:['[state-in: Maya enters] [state-out: Maya sits]',originalScene],dialogue:['Hola',''],imagePrompt:'Maya',nativeAudio:{ language:'Spanish' } }
+  const repaired=closeSingleTerminalStateOut(args)
+  assert.deepEqual(repaired,{ ...args,scenes:[args.scenes[0],originalScene+']'] })
+  assert.equal(args.scenes[1],originalScene)
+  assert.equal(closeSingleTerminalStateOut(repaired),repaired)
+  for(const bad of [
+    ['[state-in: Maya enters','[state-in: Maya sits] [state-out: Maya stands'],
+    ['[state-in: Maya enters] [state-out: Maya sits]','[state-in: Maya sits] [state-out: Maya stands [speaker: Maya'],
+    ['[state-in: Maya enters] [state-out: Maya sits]','[state-in: Maya sits] [state-out: Maya stands] [state-out: Maya stands'],
+    ['[state-in: Maya enters] [state-out: Maya sits]','[state-in: Maya sits] [state-out: x'],
+    ['[state-in: Maya enters] [state-out: Maya sits]','[state-in: Maya sits] She stands.'],
+    ['[state-in: Maya enters] [state-out: Maya sits]','[state-in: Maya sits] [state-out: Maya stands\nSpoken dialogue'],
+  ]){
+    const candidate={ ...args,scenes:bad }
+    assert.equal(closeSingleTerminalStateOut(candidate),candidate)
+  }
 })

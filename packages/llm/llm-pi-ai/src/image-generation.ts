@@ -1,4 +1,4 @@
-import { explicitTwoShotPreservation, findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation, findExplicitSplit24Draft } from './local-h3-standalone-resume.ts'
+import { explicitTwoShotPreservation, findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation, findExplicitSplit24Draft, closeSingleTerminalStateOut } from './local-h3-standalone-resume.ts'
 import { localH3RequestHasTerminalQa } from './local-h3-qa-terminal.ts'
 import { mediaProof, recordMediaProof } from './media-generation-proof.ts'
 import { recallSeriesCharacter, rememberSeriesCharacter } from './series-character-refs.ts'
@@ -2147,7 +2147,9 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       if (existing?.kind === 'unavailable') {
         throw Error('No pude verificar un plan previo de este video suelto en este chat. No inicié otro video ni sustituí referencias.')
       }
-      const args = localH3Arguments(existing?.kind === 'resume' ? existing.args : raw)
+      const selectedArgs = localH3Arguments(existing?.kind === 'resume' ? existing.args : raw)
+      const args = singularity&&!savedOperation&&!standaloneRepair&&selectedArgs.seriesId===undefined
+        ?closeSingleTerminalStateOut(selectedArgs):selectedArgs
       if(!Object.keys(args).length)throw Error('No hay un plan de video previo verificable para reanudar. No se iniciara una generacion con duracion por defecto. Si el video ya fue entregado, inspecciona el archivo exacto con video_media_inspect.')
       const explicitSplit24=!!session?.events&&explicitStandaloneSplit24Request(latestUserText(session.events))
       if(explicitSplit24&&!savedOperation&&(args.durationSeconds!==24||!Array.isArray(args.scenes)||args.scenes.length!==6
