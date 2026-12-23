@@ -312,3 +312,14 @@ test('an exact legacy simulator dialogue mismatch preserves the original minute 
   assert.deepEqual(findExplicitSplit60Draft([...prior,continue60,call('next',{})],'next'),draft60)
   assert.equal(findExplicitSplit60Draft([...prior,preview('r91'),continue60,call('next',{})],'next'),undefined)
 })
+
+test('keeps an evidenced unchanged empty replay after a trusted adjacent boundary rejection without treating it as approval',()=>{
+  const cause='Toma 1 a 2: A later action was incorrectly projected into the current anchor.'
+  const original=[creation60,call('a',draft60),result('a','PHOENIX_H3_PREFLIGHT_INCOMPLETE')]
+  const prior=[...original,continue60,call('r92',{}),simulatorFailure('r92',cause)]
+  assert.deepEqual(findExplicitSplit60Draft([...prior,continue60,call('next',{})],'next'),draft60)
+  assert.equal(findExplicitSplit60Draft([creation60,call('a',draft60),simulatorFailure('a',cause),continue60,call('next',{})],'next'),undefined)
+  assert.equal(findExplicitSplit60Draft([...original,continue60,call('bad',{}),simulatorFailure('bad','Toma 1 a 4: gap'),continue60,call('next',{})],'next'),undefined)
+  assert.equal(findExplicitSplit60Draft([...prior,preview('r92'),continue60,call('next',{})],'next'),undefined)
+  assert.deepEqual(findExplicitSplit60Draft([creation60,call('a',draft60),result('a','PHOENIX_H3_PREFLIGHT_SEMANTIC'),continue60,call('next',{})],'next'),draft60)
+})

@@ -430,6 +430,25 @@ function exactLegacyMinuteSimulatorFailure(message:Record<string,unknown>|undefi
   })
 }
 
+/** Legacy semantic evidence is sufficient only for a previously established
+ * exact draft's empty replay. A fresh authored plan cannot use this route.
+ */
+function legacyMinuteBoundaryFailure(message:Record<string,unknown>|undefined):boolean {
+  if(!Array.isArray(message?.content))return false
+  const prefix='Area de mejora antes de generar: '
+  const suffix=' Corrige el plan de las tomas sin cambiar la historia, referencias ni dialogo literal; vuelve a llamar a la herramienta, sin preguntarle al usuario.'
+  return message.content.map(record).some((block)=>{
+    if(block?.type!=='tool-result'||block.isError!==true)return false
+    const text=textBlocks(block.content).trim().replace(/^Error:\s*/u,'')
+    if(text.length>2400||!text.startsWith(prefix)||!text.endsWith(suffix))return false
+    const details=text.slice(prefix.length,-suffix.length).split(' / ')
+    return details.length>=1&&details.length<=14&&details.every((detail)=>{
+      const pair=/^Toma ([1-9]|1[0-4]) a ([2-9]|1[0-5]): [^\r\n]{1,700}$/u.exec(detail)
+      return !!pair&&Number(pair[2])===Number(pair[1])+1
+    })
+  })
+}
+
 /** A minute rejected during known preventive work is still only an authored
  * draft. The latest exact original is revalidated; no media evidence or
  * approval is manufactured, and no unrelated human request is crossed.
@@ -437,7 +456,7 @@ function exactLegacyMinuteSimulatorFailure(message:Record<string,unknown>|undefi
 export function findExplicitSplit60Draft(events:readonly Event[],currentCallId:string):Record<string,unknown>|undefined {
   let quote='',generation=0,origin=0,ordinal=0,blocked=false
   let prior:{ args:Record<string,unknown>;ordinal:number }|undefined
-  const calls=new Map<string,{ generation:number;ordinal:number;args?:Record<string,unknown> }>()
+  const calls=new Map<string,{ generation:number;ordinal:number;args?:Record<string,unknown>;emptyEstablishedReplay:boolean }>()
   for(const event of events){
     const d=record(event.data)
     if(event.type==='user/message'&&record(d?.source)?.kind==='user'){
@@ -454,7 +473,8 @@ export function findExplicitSplit60Draft(events:readonly Event[],currentCallId:s
       const empty=d.arguments==='{}'
       const args=(!blocked&&prior&&sameExplicitMinute(quote)?prior.args:supplied)
         ??(!blocked&&prior&&empty?prior.args:undefined)
-      calls.set(d.callId,{ generation,ordinal,...(args?{ args }:{}) })
+      const emptyEstablishedReplay=!!prior&&!blocked&&empty&&sameExplicitMinute(quote)
+      calls.set(d.callId,{ generation,ordinal,emptyEstablishedReplay,...(args?{ args }:{}) })
     }
     if(event.type==='tool/media-preview'&&typeof d?.callId==='string'){
       const call=calls.get(d.callId)
@@ -474,7 +494,8 @@ export function findExplicitSplit60Draft(events:readonly Event[],currentCallId:s
       ||code==='PHOENIX_H3_QA_TERMINAL'||code==='PHOENIX_H3_REFERENCE_REVIEW'){
       prior=undefined;blocked=true;continue
     }
-    if(code==='PHOENIX_H3_PREFLIGHT_INCOMPLETE'||exactLegacyMinuteSimulatorFailure(message)){
+    if(code==='PHOENIX_H3_PREFLIGHT_INCOMPLETE'||code==='PHOENIX_H3_PREFLIGHT_SEMANTIC'||exactLegacyMinuteSimulatorFailure(message)
+      ||(!code&&call.emptyEstablishedReplay&&legacyMinuteBoundaryFailure(message))){
       if(call.args&&(!prior||call.ordinal>prior.ordinal))prior={ args:call.args,ordinal:call.ordinal }
     }else if(code!=='TOOL_NOT_OFFERED'&&code!=='ABORTED_BEFORE_DISPATCH'&&prior&&call.ordinal>=prior.ordinal){
       // Unknown later failures do not prove there was no render.
