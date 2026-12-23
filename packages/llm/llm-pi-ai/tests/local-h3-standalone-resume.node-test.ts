@@ -193,6 +193,8 @@ test('saved candidate review resolves negated generation to exact NG production,
   assert.deepEqual(findH3SavedOperation([...prior,human(quote),call('check',changed)],'check'),{ kind:'review',args:sixteen,path,quote })
   assert.equal(findH3SavedOperation([...prior,human('Revisa el archivo de video de C:/otros'),call('check',{})],'check'),undefined)
   assert.equal(findH3SavedOperation([...prior,human('Revisa el mismo corto y genera otro'),call('check',{})],'check'),undefined)
+  assert.equal(findH3SavedOperation([...prior,human('Revisa el mismo corto, no generes otro pero cambia el final'),call('check',{})],'check'),undefined)
+  assert.equal(findH3SavedOperation([...prior,human('Corrige únicamente la última toma y cambia la ropa'),call('check',{})],'check'),undefined)
   assert.equal(findH3SavedOperation([...prior,human('Revisa el mismo corto de 12 segundos'),call('check',{})],'check')?.args,undefined)
   const fix='Corrige únicamente la última toma'
   assert.deepEqual(findH3SavedOperation([...prior,human(fix),call('check',changed)],'check'),{ kind:'last-repair',args:sixteen,path,quote:fix })

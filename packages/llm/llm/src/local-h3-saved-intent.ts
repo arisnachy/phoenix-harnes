@@ -8,7 +8,7 @@ export function classifyH3SavedIntent(text:string|undefined):'review'|'last-repa
   if(/^(?:no|nunca|not|don't)\b/u.test(request))return undefined
   const last=new RegExp(String.raw`^(?:corrige|repara|arregla|rehaz|fix|repair|redo)\s+(?:solo|solamente|unicamente|only)\s+`
     +String.raw`(?:la |el |the )?(?:ultima toma|ultimo corte|last shot)\b`,'u')
-  if(last.test(request)&&!/(?:\b(?:nuevo|otra|todo el video|all shots)\b)/u.test(request))return 'last-repair'
+  if(last.test(request)&&!/(?:\b(?:nuevo|otra|todo el video|all shots|cambia|cambie|modifica|reemplaza|agrega|anade|different)\b)/u.test(request))return 'last-repair'
   if(!/^(?:revisa|verifica|inspecciona|evalua|analiza|review|verify|inspect|check)\b/u.test(request))return undefined
   const retained=new RegExp(String.raw`\b(?:(?:mismo)\s+(?:corto|video|clip)|`
     +String.raw`(?:corto|video|clip|candidato)\s+(?:guardado|conservado)|(?:same|saved|retained)\s+(?:video|clip|candidate))\b`,'u')

@@ -1562,3 +1562,24 @@ it('recovers the exact previously used native video capability from the model se
     expect(calls).toBe(2)
   }finally{await ctx.fiber.dispose()}
 })
+
+it('directly dispatches retained native review with a negative generation clause and scoped last-cut repair, without discovering inspectors',async()=>{
+  const review='Revisa de nuevo el mismo corto de 16 segundos usando el candidato guardado. No generes un video nuevo ni cambies el guion.'
+  const repair='Corrige únicamente la última toma.'
+  const adapter=new NavigationAdapter([{ text:'Revisado' },{ text:'Retoma' },{ text:'Otro archivo' },{ text:'Sin cambio' }])
+  const ctx=await mountAgentLoop(adapter),calls:unknown[]=[]
+  ctx.tools.register({ ...tool('local_video_generation'),execute:async(args)=>{calls.push(args);return 'fixture retained candidate'} })
+  const agent=ctx.agentLoop.create(SessionId('saved-local-video-review-focus'),{ provider:'phoenix-local',model:'navigation-test' })
+  try{
+    for(const text of [review,repair,'Revisa el archivo de video externo','No corrijas la ultima toma']){
+      const idle=waitForIdle(ctx,agent)
+      agent.followup(message(text,{ kind:'user' }))
+      await idle
+    }
+    expect(calls).toEqual([{},{}])
+    expect(JSON.stringify(adapter.requests[0]?.messages)).toContain('fixture retained candidate')
+    expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('fixture retained candidate')
+    expect(adapter.requests[2]?.tools?.map(t=>t.name)).toContain('tool_search')
+    expect(adapter.requests[3]?.tools?.map(t=>t.name)).not.toContain('local_video_generation')
+  }finally{await ctx.fiber.dispose()}
+})
