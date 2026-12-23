@@ -10,7 +10,7 @@ type Prop={ id:string;holder:string|null|'unknown';location:string|null;observed
 type EventBase={ actor:string;start:number;end:number;minSeconds?:number }
 type Event=EventBase&(
   { kind:'move';path:readonly string[];mode?:Edge['mode'] }
-  |{ kind:'act';action:string }
+  |{ kind:'act';action:string;channel?:'body'|'expression'|'gaze'|'hands';evidence?:string }
   |{ kind:'speak';text:string;language?:string;delivery?:string;offscreen?:boolean;intentionalOverlap?:boolean }
   |{ kind:'pickup'|'putdown';prop:string }
   |{ kind:'handoff';prop:string;recipient:string }
@@ -46,30 +46,83 @@ export interface H3SimulationIssue {
 }
 type SimActor={ id:string;location:string|null;visibility:Visibility;certainty:'observed'|'planned'|'unknown' }
 type SimProp={ id:string;holder:string|null|'unknown';location:string|null;certainty:'observed'|'planned'|'unknown' }
+export type H3GraphNormalization={ code:'unique-node-alias'|'duplicate-event';shot:number;entity:string;from:string;to:string }
 export interface H3SimulationResult {
   readonly status:'valid-plan'|'needs-review'|'replan'
   readonly source:'simulation-only'
   readonly issues:readonly H3SimulationIssue[]
+  readonly normalization?:readonly H3GraphNormalization[]
   readonly shots:readonly { ordinal:number;sourcePrompt:string;endActors:readonly SimActor[];endProps:readonly SimProp[] }[]
 }
 const named=(s:unknown):s is string=>typeof s==='string'&&s.trim().length>0&&s.length<=160
 const finite=(n:unknown):n is number=>typeof n==='number'&&Number.isFinite(n)
 const key=(s:string)=>s.trim().normalize('NFKC').toLowerCase()
-const channel=(e:Event)=>e.kind==='speak'?'voice':e.kind==='visibility'?'visibility':
-  ['pickup','putdown','handoff'].includes(e.kind)?'hands':'body'
+const channel=(e:Event,scene:string)=>{
+  if(e.kind==='speak')return 'voice'
+  if(e.kind==='visibility')return 'visibility'
+  if(['pickup','putdown','handoff'].includes(e.kind))return 'hands'
+  // Only a separate, explicitly staged action with a literal source excerpt
+  // may run in a distinct channel. An unproven label stays the body channel.
+  if(e.kind==='act'&&e.channel&&['expression','gaze','hands'].includes(e.channel)&&named(e.evidence)&&named(e.action)
+    &&scene.includes(e.evidence)&&key(e.evidence).includes(key(e.action)))return e.channel
+  return 'body'
+}
 const propOf=(e:Event)=>'prop'in e?e.prop:undefined
 const overlaps=(a:Event,b:Event)=>a.start<b.end&&b.start<a.end
 const clone=<T extends object>(items:Iterable<T>):T[]=>[...items].map(v=>({ ...v }))
+
+/** Canonicalize only unambiguous node references and byte-identical duplicate
+ * act/move scheduling entries. Never add a location, edge, object or action. */
+function normalizeGraph(spec:H3CinematicSimulation){
+  const normalization:H3GraphNormalization[]=[]
+  const record=(entry:H3GraphNormalization)=>{if(normalization.length<256)normalization.push(entry)}
+  const nodeRef=(value:string|null,shot:number,entity:string):string|null=>{
+    if(!named(value)||spec.nodes.some(n=>n.id===value))return value
+    const idMatches=spec.nodes.filter(n=>named(n.id)&&key(n.id)===key(value))
+    const zones=spec.nodes.filter(n=>named(n.zone)&&key(n.zone)===key(value))
+    const matches=idMatches.length?idMatches:zones
+    if(matches.length!==1||!named(matches[0]?.id))return value
+    const canonical=matches[0].id
+    record({ code:'unique-node-alias',shot,entity,from:value,to:canonical })
+    return canonical
+  }
+  const normalized:H3CinematicSimulation={ ...spec,
+    edges:spec.edges.map(e=>({ ...e,from:nodeRef(e.from,0,'edge')??e.from,to:nodeRef(e.to,0,'edge')??e.to })),
+    actors:spec.actors.map(a=>({ ...a,location:nodeRef(a.location,0,a.id) })),
+    props:spec.props.map(p=>({ ...p,location:nodeRef(p.location,0,p.id) })),
+    shots:spec.shots.map((shot)=>{
+      if(!Array.isArray(shot.events)||shot.events.some(e=>!e||typeof e!=='object'))return shot
+      const seen=new Set<string>()
+      const events=shot.events.flatMap((e:Event):Event[]=>{
+        if(e.kind==='act'||e.kind==='move'){
+          const encoded=JSON.stringify(e)
+          if(seen.has(encoded)){
+            record({ code:'duplicate-event',shot:shot.ordinal,entity:e.actor,from:e.kind,to:'identical-entry-removed' })
+            return []
+          }
+          seen.add(encoded)
+        }
+        if(e.kind==='move'&&Array.isArray(e.path))
+          return [{ ...e,path:e.path.map((part:string)=>nodeRef(part,shot.ordinal,e.actor)??part) }]
+        if(e.kind==='teleport')return [{ ...e,destination:nodeRef(e.destination,shot.ordinal,e.actor)??e.destination }]
+        return [e]
+      })
+      return { ...shot,events }
+    }),
+  }
+  return { spec:normalized,normalization }
+}
 
 /** A deterministic plan check; never a reconstruction of the actual video. No
  * inferred metric coordinates, screen-space motion, or natural-language keyword gates. */
 export function simulateH3CinematicPlan(scenePrompts:readonly string[],spec?:H3CinematicSimulation,
   prior?:H3WorldReceipt):H3SimulationResult {
   const issues:H3SimulationIssue[]=[],shots:H3SimulationResult['shots'][number][]=[]
+  let normalization:readonly H3GraphNormalization[]=[]
   const add=(severity:H3SimulationIssue['severity'],shot:number,time:number,code:string,entity:string,detail:string)=>
     issues.push({ severity,shot,time,code,entity,detail })
   const result=():H3SimulationResult=>({ source:'simulation-only',status:issues.some(i=>i.severity==='invalid')?'replan':
-    issues.length?'needs-review':'valid-plan',issues,shots })
+    issues.length?'needs-review':'valid-plan',issues,shots,...(normalization.length?{ normalization }:{}) })
   if(prior){const { receiptSha,...draft }=prior
     if(receiptSha!==createHash('sha256').update(JSON.stringify(draft)).digest('hex')){
       add('unclear',0,0,'unverified-observed-state','director','Prior observation receipt integrity is invalid.');return result()
@@ -84,6 +137,8 @@ export function simulateH3CinematicPlan(scenePrompts:readonly string[],spec?:H3C
     ||spec.shots.length!==scenePrompts.length||spec.shots.length>240){
     add('invalid',0,0,'invalid-shape','director','Plan exceeds bounded graph or does not match the original shots.');return result()
   }
+  const normalized=normalizeGraph(spec)
+  spec=normalized.spec;normalization=normalized.normalization
   const nodes=new Map(spec.nodes.map(n=>[n.id,n])),actors=new Map<string,SimActor>(),props=new Map<string,SimProp>()
   if(nodes.size!==spec.nodes.length||spec.nodes.some(n=>!named(n.id)||!named(n.space)||!named(n.zone)
     ||(n.position!==undefined&&(!Array.isArray(n.position)||n.position.length!==3||n.position.some((v:unknown)=>!finite(v)))))){
@@ -138,6 +193,7 @@ export function simulateH3CinematicPlan(scenePrompts:readonly string[],spec?:H3C
   }
   const rules=new Map(fantasy.map(r=>[r.id,r.description]))
   let priorAxis:string|null=null
+  const uncertainActorLocation=new Set<string>()
   const stageEdge=(from:string,to:string,mode:Edge['mode']|undefined)=>spec.edges.find(e=>(!mode||e.mode===mode)
     &&((e.from===from&&e.to===to)||(e.bidirectional&&e.to===from&&e.from===to)))
   const location=(id:string)=>actors.get(id)?.location??null
@@ -164,6 +220,7 @@ export function simulateH3CinematicPlan(scenePrompts:readonly string[],spec?:H3C
     }
     const invalid=new Set<Event>()
     const fail=(event:Event,code:string,detail:string)=>{
+      if(event.kind==='move'||event.kind==='teleport')uncertainActorLocation.add(event.actor)
       invalid.add(event);add('invalid',ord,event.start,code,event.actor,detail)
     }
     const doubt=(event:Event,code:string,detail:string)=>add('unclear',ord,event.start,code,event.actor,detail)
@@ -188,7 +245,7 @@ export function simulateH3CinematicPlan(scenePrompts:readonly string[],spec?:H3C
       if(a.kind==='speak'&&b.kind==='speak'){
         if(a.actor===b.actor||!a.intentionalOverlap||!b.intentionalOverlap)
           fail(b,'dialogue-overlap','Unplanned or same-speaker overlapping lines.')
-      }else if(a.actor===b.actor&&channel(a)===channel(b))
+      }else if(a.actor===b.actor&&channel(a,scenePrompts[index]??'')===channel(b,scenePrompts[index]??''))
         fail(b,'actor-action-overlap','Actor is assigned incompatible simultaneous actions in the same channel.')
       if(propOf(a)&&propOf(a)===propOf(b))fail(b,'prop-action-overlap','Same prop has overlapping ownership actions.')
     }
@@ -262,7 +319,11 @@ export function simulateH3CinematicPlan(scenePrompts:readonly string[],spec?:H3C
         if(e.kind==='pickup'){
           if(prop.holder&&prop.holder!=='unknown'){fail(e,'pickup-owned-prop','Prop is already held by another actor.');continue}
           if(!node||!prop.location||prop.holder==='unknown'){doubt(e,'pickup-unproved','Prop/actor co-location or ownership unknown.');continue}
-          if(prop.location!==node){fail(e,'pickup-location-conflict','Actor and prop are in different world locations.');continue}
+          if(prop.location!==node){
+            if(uncertainActorLocation.has(actor.id))doubt(e,'pickup-location-after-invalid-movement','Earlier invalid movement prevents independent location proof.')
+            else fail(e,'pickup-location-conflict','Actor and prop are in different world locations.')
+            continue
+          }
           projected.set(e,()=>{prop.holder=actor.id;prop.location=null;prop.certainty='planned'})
         }else{
           if(prop.holder==='unknown'){doubt(e,'holder-unproved','Current holder is unknown.');continue}

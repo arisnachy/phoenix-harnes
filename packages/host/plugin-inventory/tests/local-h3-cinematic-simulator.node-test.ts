@@ -92,3 +92,41 @@ test('actual observed state outranks authored opening position and prop holder, 
   assert.equal(result.shots[0]?.endProps[0]?.holder,'lucia')
   assert.equal(JSON.stringify(receipt),before)
 })
+
+test('canonical graph fixes only unique node aliases and duplicate scheduling, and preserves concurrent authored expression',()=>{
+  const scenes=['Mira walks and smiles.','Mira picks up the book.']
+  const spec:H3CinematicSimulation={
+    nodes:[{ id:'Door',space:'room',zone:'entrance' },{ id:'Desk',space:'room',zone:'workstation' }],
+    edges:[{ from:'Door',to:'Desk',mode:'walk',minSeconds:1 }],
+    actors:[{ id:'Mira',role:'principal',location:' door ',visibility:'visible' }],
+    props:[{ id:'book',holder:null,location:'workstation' }],
+    shots:[
+      { ordinal:1,durationSeconds:4,camera:{ axis:'side',transition:'continuous' },events:[
+        { kind:'move',actor:'Mira',start:0,end:2,path:['entrance','desk'] },
+        { kind:'move',actor:'Mira',start:0,end:2,path:['entrance','desk'] },
+        { kind:'act',actor:'Mira',start:0,end:2,action:'smiles',channel:'expression',evidence:'Mira walks and smiles.' },
+      ] },
+      { ordinal:2,durationSeconds:4,camera:{ axis:'side',transition:'cut' },events:[
+        { kind:'pickup',actor:'Mira',start:0,end:1,prop:'book' },
+      ] },
+    ],
+  }
+  const before=JSON.stringify(spec)
+  const result=simulateH3CinematicPlan(scenes,spec)
+  assert.equal(result.status,'valid-plan')
+  assert.equal(JSON.stringify(spec),before)
+  assert.ok(result.normalization?.some(n=>n.code==='unique-node-alias'))
+  assert.ok(result.normalization?.some(n=>n.code==='duplicate-event'))
+  assert.equal(result.shots[1]?.endProps[0]?.holder,'Mira')
+  const noEvidence={ ...spec,shots:[{ ...spec.shots[0]!,events:spec.shots[0]!.events.map(e=>
+    e.kind==='act'?{ ...e,evidence:'invented evidence' }:e) },spec.shots[1]!] }
+  assert.ok(simulateH3CinematicPlan(scenes,noEvidence).issues.some(i=>i.code==='actor-action-overlap'))
+  const otherLocation={ ...spec,props:[{ id:'book',holder:null,location:'Door' }] }
+  assert.ok(simulateH3CinematicPlan(scenes,otherLocation).issues.some(i=>i.code==='pickup-location-conflict'))
+  const ambiguous={ ...spec,nodes:[...spec.nodes,{ id:'OtherDoor',space:'room',zone:'entrance' }] }
+  const uncertain=simulateH3CinematicPlan(scenes,ambiguous)
+  assert.equal(uncertain.status,'replan')
+  assert.ok(uncertain.issues.some(i=>i.code==='unknown-movement-path'))
+  assert.ok(uncertain.issues.some(i=>i.code==='pickup-location-after-invalid-movement'))
+  assert.ok(!uncertain.issues.some(i=>i.code==='pickup-location-conflict'))
+})
