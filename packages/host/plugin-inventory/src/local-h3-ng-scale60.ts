@@ -79,7 +79,12 @@ export async function readNgSplit60(root:string,marker:string):Promise<Split60Ma
     reviewedCandidatePath:string
     identicalVideoStream:boolean
     sourceSpeechPreserved:boolean
-    ambientContinuityVerified:boolean }
+    ambientContinuityVerified:boolean
+    ambientVerdict:string
+    scopedAmbientUncertainty:boolean
+    noConfirmedPersistentAmbientDeterioration:boolean
+    assessorReplayPath:string
+    assessorReplaySha:string }
   if(p.state!=='split24-candidate'||p.profileSha!==m.profileSha||p.assetProofSha!==m.assetProofSha
     ||p.technical?.videoFrames!==576||p.technical.audioSamples!==768000||p.rawTechnical?.videoFrames!==583
     ||p.rawTechnical.audioSamples!==777333||!uuid.test(relative(join(root,'jobs'),p.job))||!same(await realpath(p.job),p.job)
@@ -87,12 +92,18 @@ export async function readNgSplit60(root:string,marker:string):Promise<Split60Ma
     ||q.schemaVersion!==1||q.proof24Sha!==m.files['scale60-split24-proof.json']||q.candidateSha!==p.exactMasterSha
     ||q.rawCandidateSha!==p.rawMasterSha||q.receiptSha!==m.files['scale60-review24-evidence.json']
     ||q.qualificationEligible!==true||q.artisticApproved!==false||q.independentAudio!==true||q.independentVisual!==true
-    ||q.exactSpeechVerified!==true||q.audioVerdict!=='approved'
+    ||q.exactSpeechVerified!==true
     ||!(q.visualVerdict==='approved'||q.visualVerdict==='not-certified'&&q.scopedLipUncertainty===true)
     ||q.confirmedVisualMismatch!==false||q.confirmedLipMismatch!==false||q.confirmedSeamMismatch!==false
     ||q.noUnplannedVoice!==true||q.seamsVerified!==true||q.tailSpeechSafe!==true||q.audioDullingReviewed!==true
-    ||q.ambientContinuityVerified!==true||q.sourceSpeechPreserved!==true||q.identicalVideoStream!==true)
+    ||q.sourceSpeechPreserved!==true||q.identicalVideoStream!==true
+    ||q.noConfirmedPersistentAmbientDeterioration!==true||!digest(q.assessorReplaySha)||q.reviewedCandidateSha===p.exactMasterSha
+    ||!(q.audioVerdict==='approved'&&q.ambientVerdict==='approved'&&q.ambientContinuityVerified===true
+      ||q.audioVerdict==='speech-approved-ambient-review'&&q.ambientVerdict==='not-certified'
+        &&q.ambientContinuityVerified===false&&q.scopedAmbientUncertainty===true))
     throw Error('Falta evidencia independiente de 24s, incluida continuidad sonora.')
+  if(!validRelative(join(p.job,'review'),q.assessorReplayPath)
+    ||sha(await checked(q.assessorReplayPath,2*1024*1024))!==q.assessorReplaySha)throw Error('Reevaluacion ambiental ausente o alterada.')
   for(const [path,hash] of [[p.master,p.exactMasterSha],[p.rawMaster,p.rawMasterSha],
     [q.reviewedCandidatePath,q.reviewedCandidateSha]] as const){
     if(!digest(hash)||!(validRelative(join(p.job,'output'),path)
