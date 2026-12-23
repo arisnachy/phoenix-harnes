@@ -195,5 +195,6 @@ test('unavailable, partial, wrong SHA and malformed probe evidence cannot certif
     assert.notEqual(result.visibleCutCoverage,'measured')
   }
   const { deps }=setup(108)
-  assert.equal((await reviewNgVisualEvidence(input,{ ...deps,visibleCuts:undefined } as typeof deps,signal)).status,'visual-mismatch')
+  const { visibleCuts:_ignored,...withoutVisibleCuts }=deps
+  assert.equal((await reviewNgVisualEvidence(input,withoutVisibleCuts,signal)).status,'visual-mismatch')
 })

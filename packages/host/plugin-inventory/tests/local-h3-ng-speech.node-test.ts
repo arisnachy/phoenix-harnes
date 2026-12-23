@@ -43,7 +43,7 @@ test('independent third exact reading resolves token splitting without guessing 
   assert.equal(alignNgShotSpeech([shot],tiny,large,'Spanish')[0],undefined)
   assert.deepEqual(alignNgShotSpeech([shot],tiny,large,'Spanish',text)[0],
     { speaker:'Lucia',startFrame:139,endFrame:176,latestEndFrame:182,evidence:'independent-text-and-timed-endpoints' })
-  assert.deepEqual(resolveStrictH3Speech(text,{ ...tiny,words:undefined },large,text,'Spanish'),{ textVerified:true })
-  assert.equal(alignNgShotSpeech([shot],{ words:undefined },large,'Spanish',text)[0],undefined)
+  assert.deepEqual(resolveStrictH3Speech(text,{ text:tiny.text,bounds:tiny.bounds },large,text,'Spanish'),{ textVerified:true })
+  assert.equal(alignNgShotSpeech([shot],{},large,'Spanish',text)[0],undefined)
   assert.equal(alignNgShotSpeech([shot],tiny,large,'Spanish',text+' '+text)[0],undefined)
 })
