@@ -276,8 +276,10 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
   assertNikoPlanPreflight(plan)
   const timeline=compileNikoTimeline(plan,{ exactEditorialFrames:96,...(scale60?{ qualifiedSplit60:true as const }:{}) })
   const total=plan.scenes.length
-  const { characterReferences,...clean }=plan
+  const { characterReferences,standalonePreencoderResume:preencoderResume,...clean }=plan
   const requestId=sha(JSON.stringify({ ...clean, refs:characterReferences?.map(r=>({ name:r.name,sha:sha(r.png) })) }))
+  if(preencoderResume&&(!scale60||preencoderResume.requestId!==requestId))
+    throw Error('La reanudacion no corresponde al minuto original. No se genera otra referencia.')
   const folder=join(root,'host-requests',requestId)
   await mkdir(dirname(folder),{ recursive:true })
   const saved=join(folder,'result.json')
@@ -521,9 +523,11 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
   }catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e
     if(reviewOnly||streamMaintenance)throw Error('El candidato guardado no existe o no tiene recibo; no se inicia otro render.')
   }
-  if(scale60){
+  if(scale60&&preencoderResume){
     const recovery=await readSplit60PreencoderResume(root,join(resolvePhoenixHome(),'video-ng-split60-preencoder-resume.json'),scale60,requestId)
-    if(recovery){
+    if(!recovery||sha(await readFile(join(folder,'reference-0.png'),{ signal }))!==preencoderResume.referenceSha)
+      throw Error('Falta la autorizacion exacta de reanudacion o cambio la referencia. No se inicia otro render.')
+    {
       const request=join(folder,'request.json')
       const result=await local.withImageGpuTurn(async()=>{
         await emit('reference',0,await readFile(join(folder,'reference-0.png'),{ signal }),'references')
