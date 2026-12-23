@@ -22,7 +22,7 @@ import { readQualifiedNgRuntime } from './local-h3-ng-runtime.js'
 import { readNgStream16Maintenance,qualifyCachedNgStream16 } from './local-h3-ng-stream16.js'
 import { readNgSplit4Maintenance,qualifySplitNgNative4 } from './local-h3-ng-split4-maintenance.js'
 import { readNgSplit24,split24WorkerEnv,claimSplit24,verifySplit24Receipt } from './local-h3-ng-scale24.js'
-import { readNgSplit60,split60WorkerEnv,claimSplit60,verifySplit60Receipt } from './local-h3-ng-scale60.js'
+import { readNgSplit60,split60WorkerEnv,claimSplit60,verifySplit60Receipt,readSplit60PreencoderResume } from './local-h3-ng-scale60.js'
 import { assessNgBoundaryPlan60 } from './local-h3-ng-batched60.js'
 import { readNgRetake4Maintenance,qualifyRetakeNgNative4,resolveNgSavedRetakeCandidate } from './local-h3-ng-retake4-maintenance.js'
 import { ngPreviewJobId, readNgCandidatePreview } from './local-h3-ng-preview.js'
@@ -520,6 +520,28 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     return await reviewExisting(master,referenceRequest)
   }catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e
     if(reviewOnly||streamMaintenance)throw Error('El candidato guardado no existe o no tiene recibo; no se inicia otro render.')
+  }
+  if(scale60){
+    const recovery=await readSplit60PreencoderResume(root,join(resolvePhoenixHome(),'video-ng-split60-preencoder-resume.json'),scale60,requestId)
+    if(recovery){
+      const request=join(folder,'request.json')
+      const result=await local.withImageGpuTurn(async()=>{
+        await emit('reference',0,await readFile(join(folder,'reference-0.png'),{ signal }),'references')
+        await emit('progress',1,Buffer.alloc(0),'rendering')
+        const raw=await worker(root,recovery.entry,request,signal,total,async(p)=>{
+          await preview?.({ revision:requestId,sha:sha(Buffer.alloc(0)),data:Buffer.alloc(0),kind:'progress',ordinal:p.ordinal,total,
+            progress:{ phase:p.phase,startedAt,phaseAt:Date.now(),...(p.phase==='rendering'?{ step:p.step,steps:p.steps }:{}),...(p.estimate?{ estimate:p.estimate }:{}) } })
+        },async(ordinal,data)=>emit('candidate',ordinal,data,'rendering'),{ ...split60WorkerEnv(scale60,media.python),...recovery.env })
+        await verifySplit60Receipt(root,raw,scale60)
+        const master=await receipt(root,raw,total)
+        await writeFile(join(folder,'worker-receipt.json'),JSON.stringify(raw),{ flag:'wx',signal })
+        return master
+      },signal)
+      const out:NgResult={ completed:total,total,master:result,finishWarning:'Candidato de 60 segundos conservado: no es entrega aprobada. Pendiente revisar visual, voces, labios, cortes, cola y deriva de audio; no publicar.' }
+      await writeFile(saved,JSON.stringify(out),{ flag:'wx',signal })
+      await emit('assembly',total,Buffer.alloc(0),'assembly')
+      return out
+    }
   }
   // Fresh production only: check semantic causal continuity before any GPU lease or new reference.
   const authoredStates=validateNgStateContract(plan.scenes,!(scale24||scale60))

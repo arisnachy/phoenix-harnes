@@ -179,3 +179,18 @@ export async function verifySplit60Receipt(root:string,value:unknown,m:Split60Ma
   for(const [path,hash] of [[r.master,r.exactMasterSha],[r.rawMaster,r.rawMasterSha]] as const)
     if(!validRelative(join(r.job,'output'),path)||sha(await checked(path,128*1024*1024))!==hash)throw Error('Salida de 60s alterada.')
 }
+
+/** Separate, explicit resume pin: the original one-shot qualification stays immutable. */
+export async function readSplit60PreencoderResume(root:string,pointer:string,m:Split60Marker,requestId:string):
+Promise<{ entry:string;env:Record<string,string> }|undefined>{
+  const st=await lstat(pointer).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
+  if(!st)return undefined
+  const p=JSON.parse((await checked(pointer,8192)).toString('utf8')) as { version:number;requestId:string;qualificationId:string;manifestSha:string;workerSha:string;helperSha:string }
+  if(p.requestId!==requestId)return undefined
+  if(p.version!==1||p.qualificationId!==m.qualificationId||![p.manifestSha,p.workerSha,p.helperSha].every(digest))throw Error('Autorizacion de reanudacion exacta invalida.')
+  const folder=join(root,'host-requests',requestId),manifest=join(folder,'preencoder-resume.json'),entry=join(root,'ng-split60-resume-worker.mjs')
+  if(sha(await checked(manifest,8192))!==p.manifestSha||sha(await checked(entry,2*1024*1024))!==p.workerSha||sha(await checked(join(root,'preencoder-resume.mjs'),2*1024*1024))!==p.helperSha)throw Error('Huella de reanudacion alterada.')
+  const claim=JSON.parse((await checked(join(root,'host-requests','split60-attempt-'+m.qualificationId+'.json'),8192)).toString('utf8')) as { requestId:string;qualificationId:string }
+  if(claim.requestId!==requestId||claim.qualificationId!==m.qualificationId)throw Error('El intento consumido no corresponde.')
+  return { entry,env:{ PHOENIX_NG_SCALE60_RESUME_PATH:manifest,PHOENIX_NG_SCALE60_RESUME_SHA:p.manifestSha } }
+}
