@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto'
-import { assessNgBoundaryPlan, buildNgSpeechSchedule, validateNgStateContract } from './local-h3-ng-continuity.js'
+import { assessNgBoundaryPlan, buildNgSpeechSchedule, canonicalizeNgAuthoredEndpoints, validateNgStateContract } from './local-h3-ng-continuity.js'
 type Plan=Parameters<typeof assessNgBoundaryPlan>[0]
 type Options=Parameters<typeof assessNgBoundaryPlan>[1]
 type Assessment=Awaited<ReturnType<typeof assessNgBoundaryPlan>>
 /** Five bounded semantic requests, overlap one immutable shot; every global
- * boundary belongs to exactly one batch and all authored endpoints are exact. */
+ * boundary belongs to exactly one batch; canonicalization needs verified endpoint evidence. */
 export async function assessNgBoundaryPlan60(plan:Plan,options:Options,signal:AbortSignal,
   assess=assessNgBoundaryPlan){
   if(plan.durationSeconds!==60||plan.scenes.length!==15)throw Error('Se requieren quince tomas de cuatro segundos.')
-  validateNgStateContract(plan.scenes)
+  validateNgStateContract(plan.scenes,false)
   const original=JSON.stringify(plan),sceneSha=createHash('sha256').update(original).digest('hex')
   const batches: { offset:number;assessment:Assessment }[]=[]
   const boundaries:Assessment['boundaries']=[]
@@ -29,7 +29,9 @@ export async function assessNgBoundaryPlan60(plan:Plan,options:Options,signal:Ab
   }
   if(boundaries.length!==14||boundaries.some((b,i)=>b.from!==i+1||b.to!==i+2))
     throw Error('Falta continuidad global de las quince tomas.')
-  return { boundaries,memory:{ source:'planned-not-observed' as const,boundaries },
+  const canonicalScenes=canonicalizeNgAuthoredEndpoints(plan.scenes,boundaries)
+  validateNgStateContract(canonicalScenes)
+  return { canonicalScenes,boundaries,memory:{ source:'planned-not-observed' as const,boundaries },
     dependencies:[{ ordinal:1,narrative:[],visual:[] },...boundaries.map(b=>({
       ordinal:b.to,narrative:b.narrativeDependencies,visual:b.visualDependencies }))],
     speechSchedule:buildNgSpeechSchedule(plan),batches,sceneSha }

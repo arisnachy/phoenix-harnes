@@ -521,7 +521,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     if(reviewOnly||streamMaintenance)throw Error('El candidato guardado no existe o no tiene recibo; no se inicia otro render.')
   }
   // Fresh production only: check semantic causal continuity before any GPU lease or new reference.
-  const authoredStates=validateNgStateContract(plan.scenes,!scale24)
+  const authoredStates=validateNgStateContract(plan.scenes,!(scale24||scale60))
   const continuity=await (scale60?assessNgBoundaryPlan60:assessNgBoundaryPlan)(plan,{ baseURL:PHOENIX_LOCAL_PROXY_BASE_URL,manager:local,
     ...(scale24?{ qualifiedSplit24:true as const,inspectAuthoredEndpoints:true as const }:{}) },signal).catch((error:unknown)=>{
     if(error instanceof NgBoundaryPreflightIncomplete){
@@ -531,8 +531,9 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     }
     throw error
   })
-  const canonicalScenes=scale24?canonicalizeNgAuthoredEndpoints(plan.scenes,continuity.boundaries):plan.scenes
-  const workerTimeline=scale24?compileNikoTimeline({ ...plan,scenes:canonicalScenes },{ exactEditorialFrames:96 }):timeline
+  const canonicalScenes=scale24||scale60?canonicalizeNgAuthoredEndpoints(plan.scenes,continuity.boundaries):plan.scenes
+  const workerTimeline=scale24||scale60?compileNikoTimeline({ ...plan,scenes:canonicalScenes },
+    { exactEditorialFrames:96,...(scale60?{ qualifiedSplit60:true as const }:{}) }):timeline
   let preserved:Buffer|undefined
   try{await mkdir(folder)}catch(e){
     if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e
@@ -552,7 +553,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     await writeFile(join(folder,'retry-claimed'),requestId,{ flag:'wx',signal })
     preserved=png
   }
-  await writeFile(join(folder,'continuity-preflight-'+Date.now()+'.json'),JSON.stringify({ requestId,authoredStates,...(scale24?{ canonicalStates:validateNgStateContract(canonicalScenes) }:{}),...continuity }),{ flag:'wx',signal })
+  await writeFile(join(folder,'continuity-preflight-'+Date.now()+'.json'),JSON.stringify({ requestId,authoredStates,...(scale24||scale60?{ canonicalStates:validateNgStateContract(canonicalScenes) }:{}),...continuity }),{ flag:'wx',signal })
   const result=await local.withImageGpuTurn(async()=>{
     if(scale60)await claimSplit60(root,scale60,requestId,signal)
     if(scale24)await claimSplit24(root,scale24,requestId,signal)

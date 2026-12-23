@@ -41,5 +41,27 @@ test('review all fourteen boundaries exactly once using five bounded immutable w
   const broken={ ...plan,scenes:[...plan.scenes] }
   broken.scenes[8]=(broken.scenes[8]??'').replace('state-in: Ana holding a cup at table','state-in: Ana outside the cafe')
   await assert.rejects(assessNgBoundaryPlan60(broken,options,new AbortController().signal,fake))
-  assert.equal(lengths.length,5)
+  assert.equal(lengths.length,10)
+})
+
+test('verified abbreviated endpoint in a later batch canonicalizes globally without changing original scenes',async()=>{
+  const changed={ ...plan,scenes:[...plan.scenes] }
+  changed.scenes[8]=(changed.scenes[8]??'').replace('state-in: Ana holding a cup at table','state-in: Ana holding a cup')
+  const old=JSON.stringify(changed)
+  const options={ baseURL:'http://127.0.0.1:1/v1',manager:{ snapshot:()=>({ phase:'running',selectedModelId:'local' }) } }
+  const check:typeof assessNgBoundaryPlan=async(p)=>{
+    const boundaries=p.scenes.slice(1).map((scene,i)=>({
+      from:i+1,to:i+2,decision:'continuous',narrativeDependencies:[i+1],visualDependencies:[i+1],
+      ...(scene.includes('[state-in: Ana holding a cup]')?{ authoredEndpointCheck:{
+        relation:'next-subset',previousQuote:'Ana holding a cup at table',nextQuote:'Ana holding a cup',
+        reason:'The same actor remains at the counter; entry omits only location.',
+      } }:{}),
+    }))
+    return { boundaries } as Awaited<ReturnType<typeof assessNgBoundaryPlan>>
+  }
+  const out=await assessNgBoundaryPlan60(changed,options,new AbortController().signal,check)
+  assert.equal(out.boundaries[7]?.from,8)
+  assert.equal(out.boundaries[7]?.to,9)
+  assert.match(out.canonicalScenes[8]??'',/\[state-in: Ana holding a cup at table\]/)
+  assert.equal(JSON.stringify(changed),old)
 })
