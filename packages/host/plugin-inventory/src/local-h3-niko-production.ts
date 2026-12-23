@@ -666,6 +666,7 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
   // A terminal unfinished shot is eligible only after both original attempts were explicitly rejected.
   // Re-read the sealed candidate receipts and exact bytes; never repair an unconfirmed or active take.
   let replaces=replaced?.acceptanceSha
+  const confirmedFindings:string[]=[]
   if(!replaces){
     const pending=await optional(join(folder,'shot-'+total+'.json'))
     const pointer=pending?JSON.parse(pending.toString()) as { attemptId?:string;retryOf?:string }:undefined
@@ -685,6 +686,7 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
       const sealed=await store.recordCandidate(raw.candidate)
       if(sealed.candidateSha!==raw.candidateSha)throw Error('Candidato final alterado.')
       candidates.push(sealed.candidateSha)
+      if(typeof marker.reason==='string'&&marker.reason.trim())confirmedFindings.push(marker.reason.trim())
     }
     replaces='rejected:'+hash(JSON.stringify(candidates))
   }
@@ -693,9 +695,19 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
   const priorPath=paths[total-2]
   if(!priorPath)throw Error('Falta el archivo de la toma anterior.')
   const prior={ ...prev.candidate.video,path:priorPath,frames:prevClock.deliveredFrames,lastKeptFrame:prevClock.keepFrames-1 }
-  const identity={ version:3,originalRevision:revision,replaces,previous:prev.acceptanceSha,
-    ordinal:total,direction:repair.direction,anchorSha:anchor.sha,
-    ...(repair.replacementScene?{ replacementScene:repair.replacementScene }:{}) }
+  // An unfinished automatic repair is not a creative rewrite. The sealed original
+  // script and corroborated findings outrank a model's potentially stale memory.
+  const recoveryOnly=!replaced
+  const replacementScene=recoveryOnly?undefined:repair.replacementScene
+  const direction=recoveryOnly
+    ? 'Correct only the confirmed defects in the original shot. Preserve its cast, narrative action, camera, and exact speaker and dialogue. Evidence: '+confirmedFindings.join(' | ')
+    : repair.direction
+  const openingDirection=recoveryOnly
+    ? 'Use the original opening composition and cast; no later action or speech belongs in the still. Check only visible initial details; preserve the prior state. '+direction
+    : direction
+  const identity={ version:recoveryOnly?4:3,originalRevision:revision,replaces,previous:prev.acceptanceSha,
+    ordinal:total,direction,anchorSha:anchor.sha,
+    ...(replacementScene?{ replacementScene }:{}) }
   const repairRoot=join(root,'repair-v1-'+hash(JSON.stringify(identity)).slice(0,32))
   const lock=repairRoot.toLowerCase()
   if(active.has(lock))throw Error('Esta revisión ya está en curso.')
@@ -704,11 +716,11 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
     await mkdir(repairRoot,{ recursive:true })
     const guidePath=join(repairRoot,'verified-opening.png'),receiptPath=guidePath+'.json'
     let guide:Buffer|undefined=await optional(guidePath);const receipt=await optional(receiptPath)
-    const prompt=repair.replacementScene
-      ? 'Compose the opening only, from this corrected shot: '+repair.replacementScene
+    const prompt=replacementScene
+      ? 'Compose the opening only, from this corrected shot: '+replacementScene
         +'. Visible cast: '+(clock.cast.join(', ')||'none')+'. Visual style: '+(plan.visualStyle??'original')
-        +'. Editorial continuity: '+repair.direction
-      : anchor.prompt+' Corrección solicitada del encuadre: '+repair.direction
+        +'. Editorial continuity: '+direction
+      : anchor.prompt+' Editorial continuity: '+openingDirection
     if(guide||receipt){
       if(!guide||!receipt||receipt.toString()!==JSON.stringify({ ...identity,guideSha:hash(guide) }))
         throw Error('Recibo de revisión alterado.')
@@ -716,7 +728,7 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
       let lastFinding=''
       const reviewRoot=join(repairRoot,'guide-review-v1')
       guide=await deps.prepareOpeningGuide({ ordinal:total,group:anchor.png,prompt,cast:clock.cast,prior,
-        references:anchor.returning,editorialDirection:repair.direction,onCandidate:async (review)=>{
+        references:anchor.returning,editorialDirection:openingDirection,onCandidate:async (review)=>{
           if(!review.png.length||review.png.length>4*1024*1024)throw Error('Invalid guide review image.')
           const sha=hash(review.png),reason=review.reason?.slice(0,500)
           const record={ version:1,sha,stage:review.stage,status:review.status,reason }
@@ -740,10 +752,10 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
     const line=plan.dialogue?.[total-1]??''
     const speakerMatch=/\[speaker:\s*([^\]]+)\]/iu.exec(clock.scene)
     const speakerMarker=speakerMatch?.[0]
-    const scene=repair.replacementScene
-      ? repair.replacementScene+' Start from the locked opening frame; keep the camera axis and physical state.'
+    const scene=replacementScene
+      ? replacementScene+' Start from the locked opening frame; keep the camera axis and physical state.'
         +(line&&speakerMarker?' '+speakerMarker+' '+line:'')
-      : clock.scene+' Editorial repair: '+repair.direction+' Start from the locked opening frame; keep the camera axis and physical state.'
+      : clock.scene+' Editorial repair: '+direction+' Start from the locked opening frame; keep the camera axis and physical state.'
     const { shotAudio,...audio }=plan.nativeAudio
     const selectedAudio=shotAudio?.[total-1]
     const preview=deps.preview

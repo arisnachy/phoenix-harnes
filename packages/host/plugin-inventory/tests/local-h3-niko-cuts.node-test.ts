@@ -125,8 +125,14 @@ for(const unfinished of [false,true]) test('new cut anchors preserve accepted AV
       },
       render:async (input)=>{
         repairedRender.push(input.shotId)
-        assert.match(input.prompt,/Aitana and Vidal sit facing each other/)
-        assert.doesNotMatch(input.prompt,/They speak\./)
+        if(unfinished){
+          assert.match(input.prompt,/They speak\./)
+          assert.match(input.prompt,/Wrong camera/)
+          assert.doesNotMatch(input.prompt,/Aitana and Vidal sit facing each other/)
+        }else{
+          assert.match(input.prompt,/Aitana and Vidal sit facing each other/)
+          assert.doesNotMatch(input.prompt,/They speak\./)
+        }
         assert.match(input.prompt,/<Picture 1>.*approved opening composition/)
         assert.match(input.prompt,/Aitana, Vidal/)
         assert.equal(input.predecessor,undefined)
