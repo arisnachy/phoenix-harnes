@@ -32,18 +32,19 @@ export function visualReviewWindows(manifest,evidence,budget=MAX_CANDIDATE_REVIE
 /** Host-owned adapter. All paths originate from the authenticated local runtime,
  * not a model/user string. Spawns no shell, downloads nothing, forces CPU.
  * Abort is propagated; optional missing/bad evidence never becomes approval. */
-export async function collectVisibleCuts({python,allowedRoot,candidatePath,manifest,signal}){
+export async function collectVisibleCuts({python,allowedRoot,candidatePath,manifest,signal,timeoutMs=120000,reviewBudget=MAX_CANDIDATE_REVIEWS}){
  signal?.throwIfAborted();
  planPerceptionEvidence(manifest); // validate timing, contiguous ranges and status schema
  try{
+  if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1000||timeoutMs>120000||!Number.isSafeInteger(reviewBudget)||reviewBudget<1||reviewBudget>MAX_CANDIDATE_REVIEWS)throw Error('Invalid CPU evidence bound');
   if(![python,allowedRoot,candidatePath].every(p=>typeof p==='string'&&isAbsolute(p)))throw Error('Expected absolute trusted paths');
   const [root,candidate,pythonPath]=await Promise.all([realpath(allowedRoot),realpath(candidatePath),realpath(python)]);
   const rel=relative(root,candidate);
   if(!rel||rel==='..'||rel.startsWith('..'+sep)||isAbsolute(rel))throw Error('Candidate outside owned root');
   const args=['-I','-B',script,'--root',root,'--path',candidate,'--sha',manifest.candidateSha,'--frames',String(manifest.totalFrames),'--fps',String(manifest.fps),'--boundaries',JSON.stringify(manifest.expectedBoundaries)];
-  const {stdout}=await exec(pythonPath,args,{signal,windowsHide:true,timeout:120000,maxBuffer:2097152,env:{...process.env,CUDA_VISIBLE_DEVICES:'',OMP_NUM_THREADS:'1',OPENBLAS_NUM_THREADS:'1'}});
+  const {stdout}=await exec(pythonPath,args,{signal,windowsHide:true,timeout:timeoutMs,maxBuffer:2097152,env:{...process.env,CUDA_VISIBLE_DEVICES:'',OMP_NUM_THREADS:'1',OPENBLAS_NUM_THREADS:'1'}});
   signal?.throwIfAborted();
-  const probe=JSON.parse(stdout),bound=bindCpuEvidence(manifest,probe),review=visualReviewWindows(manifest,probe);
+  const probe=JSON.parse(stdout),bound=bindCpuEvidence(manifest,probe),review=visualReviewWindows(manifest,probe,reviewBudget);
   return {status:'measured',...review,boundaryMetrics:bound.boundaryMetrics};
  }catch(e){
   signal?.throwIfAborted();

@@ -10,6 +10,8 @@ const input:NgVisualReviewInput={ candidateSha:'a'.repeat(64),frames:288,
   chunks:[{ start:0,end:107/24 },{ start:107/24,end:8 },{ start:8,end:12.25 }] }
 const signal=new AbortController().signal
 const extract=async(frames:readonly number[])=>frames.map(frame=>({ frame,png }))
+const visibleCuts={ status:'measured' as const,schema:1,candidateSha:input.candidateSha,approval:'not-issued' as const,windows:[],candidateCount:0,unreviewedCandidateFrames:[] }
+const cut=(frame:number)=>({ frame,first:frame-2,last:frame+2,samples:[frame-2,frame-1,frame,frame+1,frame+2] })
 function setup(defect?:number,invalid?:boolean,wrongSpeaker=false){
   const sent:number[][]=[]
   const check=createH3LocalVisionVerifier({
@@ -33,7 +35,7 @@ function setup(defect?:number,invalid?:boolean,wrongSpeaker=false){
       return new Response(JSON.stringify({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(invalid?{}:{ findings }) } }] }))
     },
   })
-  return { sent,deps:{ check,extract } }
+  return { sent,deps:{ check,extract,visibleCuts } }
 }
 test('checks every shot, physical and editorial seam and the exact final assembly',async()=>{
   const { sent,deps }=setup()
@@ -153,11 +155,45 @@ test('topology review checks object parts despite matching style, and permits le
         return new Response(JSON.stringify({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings }) } }] }))
       },
     })
-    return reviewNgVisualEvidence(input,{ check,extract },signal)
+    return reviewNgVisualEvidence(input,{ check,extract,visibleCuts },signal)
   }
   assert.equal((await evaluate('mismatch','Same hinge acquires duplicated disconnected component')).status,'visual-mismatch')
   assert.equal((await evaluate('match','Other face seen from reverse angle; identical connections')).status,'consistent-samples')
   assert.equal((await evaluate('unclear','Component occluded; cannot confirm quantity')).status,'not-certified')
   assert.ok(prompts.every(p=>p.includes('cantidad de piezas')&&p.includes('conexiones')&&p.includes('relaciones espaciales')))
   assert.ok(prompts.every(p=>p.includes('reflejo, perspectiva')&&p.includes('caras distintas')&&p.includes('diseno desconocido')))
+})
+
+test('actual edit earlier than nominal or cache seam is checked, and a causal defect is not certified',async()=>{
+  const { deps,sent }=setup(90)
+  const boards:string[]=[]
+  const result=await reviewNgVisualEvidence(input,{ ...deps,
+    visibleCuts:{ ...visibleCuts,candidateCount:1,windows:[cut(90)] },check:async(review,turn)=>{
+      if(review.storyBoard.startsWith('Corte visual candidato'))boards.push(review.storyBoard)
+      return deps.check(review,turn)
+    } },signal)
+  assert.equal(result.status,'visual-mismatch')
+  assert.equal(result.visibleCutCoverage,'measured')
+  assert.ok(sent.some(frames=>JSON.stringify(frames)===JSON.stringify([88,89,90,91,92])))
+  assert.ok(result.records.some(r=>r.kind==='visible-cut-candidate'&&r.verdict.status==='visual-mismatch'))
+  assert.ok(boards[0]?.includes('Mira action 1')&&boards[0]?.includes('Mira action 2'))
+})
+test('an intentional measured cut still needs semantics, and near-nominal cuts get exact samples',async()=>{
+  const { deps,sent }=setup()
+  const result=await reviewNgVisualEvidence(input,{ ...deps,visibleCuts:{ ...visibleCuts,candidateCount:1,windows:[cut(93)] } },signal)
+  assert.equal(result.status,'consistent-samples')
+  assert.ok(sent.some(frames=>JSON.stringify(frames)===JSON.stringify([91,92,93,94,95])))
+  assert.equal(result.lipSyncVerified,false)
+})
+test('unavailable, partial, wrong SHA and malformed probe evidence cannot certify even if primary QA matches',async()=>{
+  for(const evidence of [undefined,{ ...visibleCuts,candidateSha:'b'.repeat(64) },{ ...visibleCuts,candidateCount:1,windows:[{ ...cut(90),samples:[90] }] },
+    { ...visibleCuts,candidateCount:2,windows:[cut(90)],unreviewedCandidateFrames:[91] }]){
+    const { deps }=setup()
+    const result=await reviewNgVisualEvidence(input,{ ...deps,visibleCuts:evidence } as typeof deps,signal)
+    assert.equal(result.status,'not-certified')
+    assert.ok(result.records.some(r=>r.kind==='assembly'))
+    assert.notEqual(result.visibleCutCoverage,'measured')
+  }
+  const { deps }=setup(108)
+  assert.equal((await reviewNgVisualEvidence(input,{ ...deps,visibleCuts:undefined } as typeof deps,signal)).status,'visual-mismatch')
 })

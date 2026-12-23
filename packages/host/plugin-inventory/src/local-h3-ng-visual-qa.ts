@@ -16,7 +16,18 @@ type Check = ReturnType<typeof createH3LocalVisionVerifier>
 type Verdict = Awaited<ReturnType<Check>>
 type Route = Parameters<typeof createH3LocalVisionVerifier>[0]
 type Shot = { ordinal:number; scene:string; anchor:string; cast:readonly string[] }
-type Kind = 'shot'|'seam'|'editorial'|'assembly'
+type Kind = 'shot'|'seam'|'editorial'|'assembly'|'visible-cut-candidate'
+interface VisibleCutWindow { readonly frame:number; readonly first:number; readonly last:number; readonly samples:readonly number[] }
+interface VisibleCutEvidence {
+  readonly candidateSha:string
+  readonly status:'measured'|'unavailable'
+  readonly approval:'not-issued'
+  readonly schema?:number
+  readonly windows:readonly VisibleCutWindow[]
+  readonly candidateCount?:number
+  readonly unreviewedCandidateFrames?:readonly number[]
+}
+type VisibleCutCoverage='measured'|'unavailable'|'partial'
 export interface NgVisualReviewInput {
   readonly candidateSha:string
   readonly frames:number
@@ -41,11 +52,13 @@ export interface NgVisualReviewReceipt {
   readonly lipSyncVerified:false
   readonly mouthStatus:'not-applicable'|'pending'|'consistent-samples'|'speaker-mismatch'
   readonly records:readonly NgVisualReviewRecord[]
+  readonly visibleCutCoverage?:VisibleCutCoverage
   readonly reason?:string
 }
 type ReviewDeps = {
   check:Check
   extract:(frames:readonly number[],signal:AbortSignal)=>Promise<readonly VisualFrame[]>
+  visibleCuts?:VisibleCutEvidence
   progress?:(kind:Kind,ordinal:number)=>Promise<void>
 }
 
@@ -76,6 +89,7 @@ export function ngPhysicalSeams(input:NgVisualReviewInput):number[]|undefined {
 export async function reviewNgVisualEvidence(input:NgVisualReviewInput,deps:ReviewDeps,signal:AbortSignal):Promise<NgVisualReviewReceipt>{
   signal.throwIfAborted()
   const records:NgVisualReviewRecord[]=[]
+  let visibleCutCoverage:VisibleCutCoverage='unavailable'
   const base={ candidateSha:input.candidateSha,lipSyncVerified:false as const }
   const mouthStatus=():NgVisualReviewReceipt['mouthStatus']=>{
     const speaking=input.shots.filter((_s,i)=>!!input.dialogue?.[i]?.trim())
@@ -87,7 +101,7 @@ export async function reviewNgVisualEvidence(input:NgVisualReviewInput,deps:Revi
     if(mouths.some(m=>m?.decision==='mismatch'))return 'speaker-mismatch'
     return mouths.every(m=>m?.decision==='match')?'consistent-samples':'pending'
   }
-  const unavailable=(reason:string):NgVisualReviewReceipt=>({ ...base,status:records.some(r=>r.verdict.status==='visual-mismatch')?'visual-mismatch':'not-certified',records,mouthStatus:mouthStatus(),reason })
+  const unavailable=(reason:string):NgVisualReviewReceipt=>({ ...base,status:records.some(r=>r.verdict.status==='visual-mismatch')?'visual-mismatch':'not-certified',records,mouthStatus:mouthStatus(),visibleCutCoverage,reason })
   const seams=ngPhysicalSeams(input)
   if(!seams||!input.references.length||input.references.length>3)return unavailable('Falta evidencia autorizada de tomas, empalmes o referencias.')
   const check=async(kind:Kind,ordinal:number,storyBoard:string,first:number,last:number,
@@ -147,6 +161,41 @@ export async function reviewNgVisualEvidence(input:NgVisualReviewInput,deps:Revi
         ...(input.visualStyle?{ visualStyle:input.visualStyle }:{}) },input.references,
       !!input.dialogue?.some(line=>line.trim()),[start,seam-1,seam,seam+1,end])
     }
+    // Visible scene changes may precede or follow both nominal and latent seams.
+    // The CPU probe only proposes measurement locations; visual semantics decide.
+    const visible=deps.visibleCuts
+    if(visible?.status==='measured'&&visible.schema===1&&visible.candidateSha===input.candidateSha&&visible.approval==='not-issued'
+      &&Array.isArray(visible.windows)&&visible.windows.length<=6&&Array.isArray(visible.unreviewedCandidateFrames)
+      &&visible.candidateCount===visible.windows.length+visible.unreviewedCandidateFrames.length){
+      const expected=new Set(boundaries.map(b=>b.seam))
+      const allFrames=[...visible.windows.map(w=>w.frame),...visible.unreviewedCandidateFrames]
+      const validFrame=(f:number)=>Number.isSafeInteger(f)&&f>0&&f<input.frames&&!expected.has(f)
+      const valid=allFrames.every(validFrame)&&new Set(allFrames).size===allFrames.length&&visible.windows.every(w=>
+        w.first===Math.max(0,w.frame-2)&&w.last===Math.min(input.frames-1,w.frame+2)&&Array.isArray(w.samples)
+        &&w.samples.length===w.last-w.first+1&&w.samples.every((sample:number,i:number)=>sample===w.first+i))
+      if(valid){
+        visibleCutCoverage=visible.unreviewedCandidateFrames.length?'partial':'measured'
+        for(const [index,w] of visible.windows.entries()){
+          // Use the nearest editorial boundary within one second to supply both planned contexts,
+          // even when the actual edit falls within the previous nominal time range.
+          const editorial=input.shots.slice(1).map((_s,i)=>({ frame:(i+1)*96,index:i+1 }))
+            .sort((a,b)=>Math.abs(a.frame-w.frame)-Math.abs(b.frame-w.frame))[0]
+          const shot=Math.min(input.shots.length-1,Math.floor(w.frame/96))
+          const transition=editorial&&Math.abs(editorial.frame-w.frame)<=24?editorial.index:undefined
+          const before=requireDefined(input.shots[transition===undefined?shot:transition-1])
+          const after=requireDefined(input.shots[transition??shot])
+          const board='Corte visual candidato entre fotogramas reales '+(w.frame-1)+' y '+w.frame
+            +'. No es un defecto por si solo. Contrasta exactamente postura, posicion, mirada, manos, apoyo corporal, objetos, vestuario, fondo y estilo antes y despues. '
+            +'Busca una accion causal faltante, salto espacial o sustitucion injustificada; no inferir acciones del guion. '
+            +'Un corte deliberado coherente es valido. Si las muestras no permiten decidir, marca unclear. '
+            +'Contexto previsto anterior: '+before.scene.slice(0,400)+' / Contexto previsto siguiente: '+after.scene.slice(0,400)
+          await check('visible-cut-candidate',index+1,board,w.first,w.last,{ ordinal:after.ordinal,
+            previousScene:before.scene.slice(0,1600),futureScenes:[after.scene.slice(0,1600)],
+            ...(after.anchor?{ openingAnchor:after.anchor }:{}),...(input.visualStyle?{ visualStyle:input.visualStyle }:{}) },
+          input.references,!!input.dialogue?.some(line=>line.trim()),w.samples)
+        }
+      }
+    }
     await check('assembly',1,('Montaje completo. Orden de acciones: '+input.shots.map(s=>s.ordinal+': '+s.scene).join(' / ')).slice(0,1600),
       0,input.frames-1,{ ordinal:1,futureScenes:[],...(input.visualStyle?{ visualStyle:input.visualStyle }:{}) },
       input.references,!!input.dialogue?.some(line=>line.trim()),[0,Math.floor(input.frames/2),input.frames-1])
@@ -156,8 +205,8 @@ export async function reviewNgVisualEvidence(input:NgVisualReviewInput,deps:Revi
   }
   const states=records.map(r=>pictureState(r.verdict))
   const status:NgVisualState=states.includes('visual-mismatch')?'visual-mismatch':
-    states.every(s=>s==='consistent-samples')?'consistent-samples':'not-certified'
-  return { ...base,status,records,mouthStatus:mouthStatus(),...(status==='not-certified'?{ reason:'Una o mas revisiones no tienen evidencia visual concluyente.' }:{}) }
+    visibleCutCoverage==='measured'&&states.every(s=>s==='consistent-samples')?'consistent-samples':'not-certified'
+  return { ...base,status,records,mouthStatus:mouthStatus(),visibleCutCoverage,...(status==='not-certified'?{ reason:visibleCutCoverage==='measured'?'Una o mas revisiones no tienen evidencia visual concluyente.':'Revision de cortes visibles no disponible o parcial; se conserva el candidato sin certificar.' }:{}) }
 }
 
 /** Production adapter binds existing Host extractor and existing pinned local-only verifier. */
@@ -171,7 +220,7 @@ export async function reviewNgVisualMaster(input:NgVisualReviewInput,options:{
   progress?:ReviewDeps['progress']
 },signal:AbortSignal):Promise<NgVisualReviewReceipt>{
   const unbound=():NgVisualReviewReceipt=>({ candidateSha:input.candidateSha,status:'not-certified',lipSyncVerified:false,
-    records:[],mouthStatus:input.dialogue?.some(l=>l.trim())?'pending':'not-applicable',reason:'El archivo revisado no coincide con el candidato guardado.' })
+    records:[],visibleCutCoverage:'unavailable',mouthStatus:input.dialogue?.some(l=>l.trim())?'pending':'not-applicable',reason:'El archivo revisado no coincide con el candidato guardado.' })
   if(digest(await readFile(options.path,{ signal }))!==input.candidateSha)return unbound()
   const extract=(frames:readonly number[],s:AbortSignal)=>extractH3VisualFrames(options.python,options.workspace,
     options.path,input.frames,frames,s)
@@ -203,10 +252,26 @@ export async function reviewNgVisualMaster(input:NgVisualReviewInput,options:{
       if(crop)reviewInput={ ...input,references:[{ ...single,label:'group' },{ label:single.label,png:crop.png,sha:crop.sha }] }
     }
   }
+  let visibleCuts:VisibleCutEvidence|undefined
+  const seams=ngPhysicalSeams(input)
+  if(seams){
+    try{
+      // Fixed NG qualification enforces 4-second editorial shots at 24fps in ngPhysicalSeams.
+      // Do not derive visible edits from those ranges: the exact MP4 is probed separately.
+      const url=new URL('../../../../scripts/phoenix-cinema/perception/host-adapter.mjs',import.meta.url)
+      const adapter=await import(url.href) as { collectVisibleCuts:(options:unknown)=>Promise<VisibleCutEvidence> }
+      const expectedBoundaries=[...new Set([...seams,...input.shots.slice(1).map((_s,i)=>(i+1)*96)])].sort((a,b)=>a-b)
+      visibleCuts=await adapter.collectVisibleCuts({ python:options.python,allowedRoot:options.workspace,
+        candidatePath:options.path,signal,timeoutMs:30000,reviewBudget:6,
+        manifest:{ candidateSha:input.candidateSha,totalFrames:input.frames,fps:24,
+          shots:input.shots.map((s,i)=>({ ordinal:s.ordinal,startFrame:i*96,endFrame:(i+1)*96,dialogue:!!input.dialogue?.[i]?.trim() })),
+          expectedBoundaries,existing:{},providers:{} } })
+    }catch{signal.throwIfAborted()}
+  }
   const review=await reviewNgVisualEvidence(reviewInput,{ check:createH3LocalVisionVerifier({ baseURL:options.baseURL,
     manager:options.manager,mediaLeaseReleased:options.mediaLeaseReleased,extract,corroborateSceneMismatch:true,
     extractDetail:(frames,turn)=>extractH3VisualFrames(options.python,options.workspace,options.path,input.frames,frames,turn,true),
     cropPng,resizePng,composeContactSheet:(panels,turn)=>composeH3FaceContactSheet(options.python,panels,turn) }),extract,
-  ...(options.progress?{ progress:options.progress }:{}) },signal)
+  ...(visibleCuts?{ visibleCuts }:{}),...(options.progress?{ progress:options.progress }:{}) },signal)
   return digest(await readFile(options.path,{ signal }))===input.candidateSha?review:unbound()
 }
