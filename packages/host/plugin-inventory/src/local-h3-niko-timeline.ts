@@ -97,7 +97,10 @@ export function compileNikoTimeline(plan: Plan): NikoTimeline {
   const raw=shots.reduce((sum,s)=>sum+s.deliveredFrames,0)
   const surplus=raw-requested
   const boundaries=shots.filter((shot,i)=>i===shots.length-1 || (!shots[i+1]?.continuation && shot.ordinal===i+1))
-  const maxTail=18
+  // Short editorial cuts may retain four verified seconds of the fixed 158-frame worker.
+  // Never discard the tail of a clip that feeds an AV latent continuation.
+  const shortEditorial=total<=2&&shots.every(shot=>!shot.continuation)&&requested>=total*96
+  const maxTail=shortEditorial?62:18
   if(surplus>boundaries.length*maxTail || surplus < -2)throw Error('La duración pide replanificar tomas antes de renderizar; no se recortará una unión activa ni diálogo.')
   const crop=Math.max(0,surplus)
   boundaries.forEach((shot,i)=>{shot.keepFrames-=Math.floor(crop/boundaries.length)+(i<crop%boundaries.length?1:0)})

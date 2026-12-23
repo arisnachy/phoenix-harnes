@@ -45,6 +45,13 @@ export const localH3PreflightGuide = [
     + 'Cada [cut] empieza también con [anchor: composición inmóvil del fotograma inicial de ese plano, estado real de personajes y objetos]. '
     + 'La primera toma usa imagePrompt. Se reutiliza el retrato físico de quien reaparece; máximo una identidad que regresa por plano nuevo. '
     + 'No pongas acciones futuras ni personajes ausentes en anchor; después de las marcas, escribe la acción y cámara de esa toma.',
+  'Cada toma sigue tres estados: anterior aprobado (estado real de salida), presente (una acción principal, cámara simple y un hablante), '
+    + 'futuro planeado (postura, orientación, manos/objetos y sonido exactos de salida). Mantén los secundarios anclados, '
+    + 'callados con labios cerrados si no hablan; registra también los personajes fuera de cuadro. Respeta la línea de 180 grados '
+    + 'en el mismo espacio, posiciones físicas y miradas; un nuevo encuadre no cambia la geometría del mundo. '
+    + 'En español calcula aproximadamente 2–2,5 palabras por segundo útil y deja margen al final. La salida planificada nunca sustituye la evidencia real aprobada.',
+  'Si piden un video de ocho segundos en dos cortes de cuatro segundos, el director local permite dos bases independientes '
+    + 'de cuatro segundos útiles, [cut] en la segunda; completa cada acción y frase antes del segundo cuatro. No uses una prolongación latente para esta modalidad.',
   'Un corte base vuelve a abrir 158 fotogramas; una continuidad conserva 136. No recortes un predecesor del latente. '
     + 'Distribuye el tiempo en finales de planos independientes con margen de voz y pose final, no aceleres o inventes fotogramas.',
   'Corrige contradicciones antes de llamar a local_video_generation: revisa quién está dónde, qué sabe y qué está haciendo, '

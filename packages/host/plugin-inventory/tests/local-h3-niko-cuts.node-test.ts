@@ -2,7 +2,7 @@ import { mkdtemp,mkdir,writeFile,readFile,readdir,rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { produceNikoDirector, repairNikoLastIndependent, type NikoProductionDeps } from '../src/local-h3-niko-production.ts'
+import { produceNikoDirector, repairNikoLastIndependent, buildNikoShotPrompt, type NikoProductionDeps } from '../src/local-h3-niko-production.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { adaptNikoLateTail, compileNikoTimeline, nikoSpeechDeadline } from '../src/local-h3-niko-timeline.ts'
@@ -64,6 +64,8 @@ for(const unfinished of [false,true]) test('new cut anchors preserve accepted AV
         assert.ok(!inside)
         assert.equal(input.prior.sha,hash('take-'+(input.ordinal-1)))
         assert.equal(input.prior.lastKeptFrame,143)
+        assert.match(input.prompt,/Accepted predecessor evidence:/)
+        assert.match(input.prompt,/The blue cup is stationary/)
         return Buffer.from('guide-'+input.ordinal)
       },
       render:async (input)=>{
@@ -97,7 +99,7 @@ for(const unfinished of [false,true]) test('new cut anchors preserve accepted AV
           assert.equal(input.identityRefs?.[0]?.name,'Aitana')
           if(unfinished)return { picture:false,voice:true,tailSpeechFree:true,confirmedMismatch:true,reason:'Wrong camera' }
         }
-        return { picture:true,voice:true,tailSpeechFree:true }
+        return { picture:true,voice:true,tailSpeechFree:true,continuityFindings:[{ check:'props',frames:[143],reason:'The blue cup is stationary' }] }
       },
       assemble:async(paths,out,target,clocks)=>{
         assert.equal(paths.length,3);assert.equal(target,432);assert.deepEqual(clocks.map(c=>c.keepFrames),[144,144,144])
@@ -106,6 +108,15 @@ for(const unfinished of [false,true]) test('new cut anchors preserve accepted AV
     }
     const signal=new AbortController().signal
     assert.deepEqual(await produceNikoDirector(root,plan,signal,deps),{ completed:1,total:3 })
+    const episode=(await readdir(root)).find(name=>/^[a-f0-9]{32}$/u.test(name))!
+    const memory=JSON.parse(await readFile(join(root,episode,'shot-1-continuity-v1.json'),'utf8'))
+    assert.equal(memory.observed.videoSha,hash('take-1'))
+    assert.equal(memory.observed.lastKeptFrame,143)
+    assert.equal(memory.exitEvidenceStatus,'observed-samples')
+    assert.equal(memory.exitEvidence[0].reason,'The blue cup is stationary')
+    assert.equal(memory.planned.current.action,'Aitana watches the tracks.')
+    assert.match(memory.planned.future[0].action,/Braulio gets up/)
+    assert.equal(memory.planned.future[0].status,'planned')
     assert.deepEqual(await produceNikoDirector(root,plan,signal,deps),{ completed:2,total:3 })
     if(unfinished)await assert.rejects(produceNikoDirector(root,plan,signal,deps),/defecto confirmado/u)
     else assert.ok((await produceNikoDirector(root,plan,signal,deps)).master)
@@ -149,7 +160,7 @@ for(const unfinished of [false,true]) test('new cut anchors preserve accepted AV
       },
       verify:async (input)=>{
         assert.equal(input.prior?.sha,hash('take-2'));assert.equal(input.timeline.ordinal,3)
-        return { picture:true,voice:true,tailSpeechFree:true }
+        return { picture:true,voice:true,tailSpeechFree:true,continuityFindings:[{ check:'props',frames:[143],reason:'The blue cup is stationary' }] }
       },
       assemble:async(paths,out,target,clocks)=>{
         assert.deepEqual(await Promise.all(paths.map(async p=>(await readFile(p)).toString())),['take-1','take-2','repaired-three'])
@@ -387,4 +398,20 @@ test('reference edit corrects the evidenced local defect once rather than redraw
   assert.equal(result,second);assert.equal(calls.length,2)
   assert.equal(calls[1]?.references[0]?.png,first)
   assert.match(calls[1]?.prompt??'',/Hands are touching cup/)
+})
+
+test('two explicit four-second editorial cuts retain exact 96 frames each without latent overlap',()=>{
+  const short={ ...plan,durationSeconds:8,scenes:plan.scenes.slice(0,2),dialogue:['',''] }
+  const t=compileNikoTimeline(short)
+  assert.equal(t.targetFrames,192)
+  assert.deepEqual(t.shots.map(s=>s.keepFrames),[96,96])
+  assert.deepEqual(t.shots.map(s=>s.continuation),[false,false])
+  assert.throws(()=>compileNikoTimeline({ ...short,scenes:['Aitana waits.','Aitana walks.'] }),/replanificar/u)
+})
+test('short editorial prompt completes the action before the retained endpoint',()=>{
+  const prompt=buildNikoShotPrompt({ ...plan,scenes:['Aitana turns.'],dialogue:[''],durationSeconds:4 },1,'Aitana turns.','',undefined,undefined,{
+    cast:['Aitana'],speakerReference:false,continuation:false,deliveredFrames:158,keepFrames:96,followingContinuation:false,
+  })
+  assert.match(prompt,/Complete the planned action before 4\.00s/)
+  assert.match(prompt,/Hold the final physical state through the remaining generated tail/)
 })

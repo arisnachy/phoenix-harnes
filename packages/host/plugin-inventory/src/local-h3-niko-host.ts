@@ -73,7 +73,9 @@ with av.open(files[0]) as first,av.open(out,'w') as dst:
  a=dst.add_stream('aac',rate=sr);a.layout='stereo';a.bit_rate=192000
  for i,file in enumerate(files):
   n=clocks[i]['deliveredFrames'];keep=clocks[i]['keepFrames']
-  if not (1<=keep<=n and 0<=n-keep<=18):raise RuntimeError('Unsafe retained clock')
+  independent=not clocks[i]['continuation'] and (i==len(clocks)-1 or not clocks[i+1]['continuation'])
+  limit=62 if independent and keep>=96 else 18
+  if not (1<=keep<=n and 0<=n-keep<=limit):raise RuntimeError('Unsafe retained clock')
   with av.open(file) as src:
    sv=src.streams.video[0]
    if sv.average_rate!=fps or (sv.width,sv.height)!=(ref.width,ref.height):raise RuntimeError('Video clocks differ')
@@ -246,7 +248,9 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       const reason='findings' in visual
         ? visual.findings.filter(f=>f.decision!=='match').map(f=>f.check+': '+f.reason).join('; ').slice(0,360)
         : 'reason' in visual ? visual.reason : undefined
-      return { picture:visual.status==='consistent-samples',voice:voice===true||!!lateSpeech,
+      const continuityFindings='findings' in visual?visual.findings.filter(f=>f.decision==='match')
+        .map(f=>({ check:f.check,frames:f.frames,reason:f.reason })):[]
+      return { picture:visual.status==='consistent-samples',voice:voice===true||!!lateSpeech,continuityFindings,
         tailSpeechFree:!input.line||!!bounds&&bounds.end<=tailEnd,
         ...(visual.status==='consistent-samples'&&lateSpeech&&input.followingContinuation?{ lateOverlap:{ start:lateSpeech.start,end:lateSpeech.end } }:{}),
         ...(visual.status==='consistent-samples'&&lateTail?{ lateTail:{ start:lateTail.start,end:lateTail.end } }:{}),
@@ -258,7 +262,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
     assemble:async(paths,output,targetFrames,clocks)=>{
       const tmp=output+'.'+randomUUID()+'.mp4'
       try {await run(media.python,['-I','-c',assembleScript,tmp,String(targetFrames),JSON.stringify(clocks.map(c=>({ deliveredFrames:c.deliveredFrames,
-        keepFrames:c.keepFrames }))),...paths],
+        keepFrames:c.keepFrames,continuation:c.continuation }))),...paths],
       { signal,windowsHide:true,timeout:15*60_000 });await rename(tmp,output)}
       finally{await unlink(tmp).catch(()=>{})}
     },

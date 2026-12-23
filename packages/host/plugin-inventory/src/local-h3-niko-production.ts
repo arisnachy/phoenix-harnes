@@ -121,6 +121,7 @@ export interface NikoProductionDeps extends AnchorDeps {
     tailSpeechFree:boolean
     lateOverlap?:{ start:number;end:number }
     lateTail?:{ start:number;end:number }
+    continuityFindings?:readonly ContinuityFinding[]
     confirmedMismatch?:boolean
     reason?:string
   }>
@@ -156,6 +157,47 @@ async function writeJoinOverride(path:string,record:object):Promise<void>{
   if(prior){if(JSON.stringify(prior)!==body)throw Error('Recibo de unión distinto.');return}
   const fd=await open(path,'wx')
   try{await fd.writeFile(body);await fd.sync()}finally{await fd.close()}
+}
+interface ContinuityFinding { check:string;frames:readonly number[];reason:string }
+type AcceptedShot={ candidate:H3Candidate;acceptanceSha:string }
+async function rememberNikoShot(folder:string,plan:Plan,timeline:NikoTimeline,accepted:AcceptedShot,
+  findings?:readonly ContinuityFinding[]){
+  const ordinal=accepted.candidate.ordinal,clock=timeline.shots[ordinal-1]
+  if(!clock)throw Error('Missing continuity clock.')
+  const next=timeline.shots.slice(ordinal,ordinal+2).map(shot=>({ status:'planned',ordinal:shot.ordinal,
+    action:shot.scene,opening:shot.anchor,cast:shot.cast,dialogue:plan.dialogue?.[shot.ordinal-1]??'' }))
+  const current={ status:'planned',ordinal,action:clock.scene,opening:clock.anchor,cast:clock.cast,
+    dialogue:plan.dialogue?.[ordinal-1]??'',audio:plan.nativeAudio?.shotAudio?.[ordinal-1]??plan.nativeAudio?.soundscape,
+    visualStyle:plan.visualStyle??'' }
+  const observed={ videoSha:accepted.candidate.video.sha,acceptanceSha:accepted.acceptanceSha,
+    latentSha:accepted.candidate.latent.sha,lastKeptFrame:clock.keepFrames-1,fps:24,verified:true }
+  const path=join(folder,'shot-'+ordinal+'-continuity-v1.json')
+  const base={ version:1,revision:accepted.candidate.planSha,ordinal,observed,planned:{ current,future:next } }
+  const prior=await optional(path)
+  if(prior){
+    const stored=JSON.parse(prior.toString()) as Record<string,unknown>
+    if(JSON.stringify(stored.observed)!==JSON.stringify(observed)||stored.revision!==base.revision
+      ||stored.ordinal!==ordinal||stored.version!==1)throw Error('Continuity memory does not match the accepted shot.')
+    return stored
+  }
+  const evidence=(findings??[]).filter(f=>f.frames.includes(clock.keepFrames-1)).slice(0,6)
+    .map(f=>({ check:f.check,frames:f.frames,reason:f.reason.slice(0,320) }))
+  const record={ ...base,exitEvidence:evidence,exitEvidenceStatus:evidence.length?'observed-samples':'not-recorded' }
+  const fd=await open(path,'wx')
+  try{await fd.writeFile(JSON.stringify(record));await fd.sync()}finally{await fd.close()}
+  return record
+}
+function continuityContext(memory:Record<string,unknown>|undefined):string{
+  if(!memory)return ''
+  const observed=memory.observed as { lastKeptFrame?:unknown }
+  const facts=Array.isArray(memory.exitEvidence)?memory.exitEvidence.flatMap((f)=>{
+    if(!f||typeof f.check!=='string'||typeof f.reason!=='string'||!Array.isArray(f.frames)
+      ||!f.frames.includes(observed.lastKeptFrame))return []
+    return [f.check.slice(0,40)+': '+f.reason.replace(/[\u0000-\u001f]/gu,' ').slice(0,320)]
+  }).slice(0,6):[]
+  return ' Accepted predecessor evidence: '+(facts.length?facts.join(' | '):'No textual exit evidence; use the actual retained frame.')
+    +'. Carry physical state only for shared entities and the same location. Do not import unrelated props or characters into a new scene. '
+    +'Future action is planned, not observed; the opening must remain compatible with it.'
 }
 function timelineSha(timeline:NikoTimeline):string{return hash(JSON.stringify(timeline))}
 function applyJoinOverride(plan:Plan,timeline:NikoTimeline,ordinal:number,record:Record<string,unknown>,
@@ -251,6 +293,10 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
       +'['+startRaw+'s-'+finishRaw+'s] '+utterance+' The speaker mouth is visible. '
       +'['+finishRaw+'s-'+t(raw)+'s] '+afterSpeech+' The speaker settles with lips closed; physical ambience continues.'
   }
+  if(context&&!context.continuation&&context.deliveredFrames-context.keepFrames>18){
+    detail+=' Complete the planned action before '+(context.keepFrames/24).toFixed(2)+'s. '
+      +'Hold the final physical state through the remaining generated tail; closed lips and continuous ambience.'
+  }
   const definitions=nikoReferenceDirective(cast,(context?.speakerReference??!!speaker)?speaker:undefined)
   return [
     'subject_definitions:\n'+definitions,
@@ -332,6 +378,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
     for(const anchor of anchors.values())await preview('reference',0,anchor.png,anchor.sha)
     const paths: string[] = []
     let previous: Awaited<ReturnType<typeof store.accepted>> = undefined
+    let previousMemory:Record<string,unknown>|undefined
     for(let ordinal=1;ordinal<=total;ordinal++) {
       const overridePath=join(folder,'join-override-'+ordinal+'.json')
       const override=await readJoinOverride(overridePath)
@@ -339,6 +386,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
       if(saved){
         const path = join(folder,'h3-receipts-v1','attempts',saved.candidate.attemptId,'video.mp4')
         if(override)timeline=applyJoinOverride(plan,timeline,ordinal,override,saved)
+        previousMemory=await rememberNikoShot(folder,plan,timeline,saved)
         paths.push(path); previous=saved
         if (deps.preview && saved.candidate.video.bytes <= 24_000_000) {
           await preview('accepted',ordinal,await readFile(path),saved.candidate.video.sha)
@@ -368,8 +416,13 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         episodeId,shotId:previo.shotId,planRevisionSha:revision,runtimeSha:deps.pin.workerSha,
         latent:{ ...previo.latent,path:join(prevDir,'av.safetensors') },
         videoSha:previo.video.sha,trimHeadFrames:timeline.shots[ordinal-2]?.continuation?22:0,rawFrames:158 } : undefined
+      const priorClock=timeline.shots[ordinal-2]
+      const priorAnchor=priorClock?anchors.get(priorClock.baseOrdinal):undefined
+      const priorState=priorClock&&priorAnchor?{ location:'base-'+priorClock.baseOrdinal,castSha:priorAnchor.sha,
+        objectsSha:hash(priorAnchor.prompt),styleSha:hash(plan.visualStyle??plan.videoPrompt) }:undefined
+      if(predecessor&&!priorState)throw Error('Missing accepted predecessor retention state.')
       const admission=selectH3Director({ planRevisionSha:revision,join:clock.continuation?'continue':'cut',start:state,
-        ...(previo&&predecessor?{ predecessor:{ shotId:previo.shotId,accepted:true,sha:previo.video.sha,end:state,
+        ...(previo&&predecessor&&priorState?{ predecessor:{ shotId:previo.shotId,accepted:true,sha:previo.video.sha,end:priorState,
           latent:{ mode:'pinned22',format:'niko-h3-av-safetensors',path:'av.safetensors',sha:previo.latent.sha,
             verifiedBytesSha:previo.latent.sha,
             clipSha:previo.video.sha,shotId:previo.shotId,planRevisionSha:revision,
@@ -395,7 +448,8 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           const expected=openingGuide?JSON.stringify({ ...identity,guideSha:hash(openingGuide) }):''
           if(!receipt||!openingGuide||receipt.toString()!==expected)throw Error('Recibo de ancla inicial alterado.')
         }else{
-          openingGuide=await deps.prepareOpeningGuide({ ordinal,group,prompt:anchor.prompt,cast:clock.cast,
+          openingGuide=await deps.prepareOpeningGuide({ ordinal,group,prompt:anchor.prompt+continuityContext(previousMemory),
+            cast:clock.cast,
             prior,references:anchor.returning })
           if(!openingGuide?.length||openingGuide.length>4*1024*1024)throw new HarnessError(
             'No se confirmó una composición inicial fiel al corte anterior. Se conservó el avance.',
@@ -609,6 +663,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           continue
         }
         previous=await store.accept(recorded,async()=>({ decision:'verified',picture:true,voice:true,clocks:true }))
+        await rememberNikoShot(folder,plan,timeline,previous,'continuityFindings' in check?check.continuityFindings:undefined)
         const acceptedPath=join(dir,'video.mp4')
         paths.push(acceptedPath)
         if (previewBytes) await preview('accepted',ordinal,previewBytes,previous.candidate.video.sha)
@@ -695,6 +750,7 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
   const priorPath=paths[total-2]
   if(!priorPath)throw Error('Falta el archivo de la toma anterior.')
   const prior={ ...prev.candidate.video,path:priorPath,frames:prevClock.deliveredFrames,lastKeptFrame:prevClock.keepFrames-1 }
+  const previousMemory=await rememberNikoShot(folder,plan,timeline,prev)
   // An unfinished automatic repair is not a creative rewrite. The sealed original
   // script and corroborated findings outrank a model's potentially stale memory.
   const recoveryOnly=!replaced
@@ -721,13 +777,14 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
         +'. Visible cast: '+(clock.cast.join(', ')||'none')+'. Visual style: '+(plan.visualStyle??'original')
         +'. Editorial continuity: '+direction
       : anchor.prompt+' Editorial continuity: '+openingDirection
+    const guidePrompt=prompt+continuityContext(previousMemory)
     if(guide||receipt){
       if(!guide||!receipt||receipt.toString()!==JSON.stringify({ ...identity,guideSha:hash(guide) }))
         throw Error('Recibo de revisión alterado.')
     }else{
       let lastFinding=''
       const reviewRoot=join(repairRoot,'guide-review-v1')
-      guide=await deps.prepareOpeningGuide({ ordinal:total,group:anchor.png,prompt,cast:clock.cast,prior,
+      guide=await deps.prepareOpeningGuide({ ordinal:total,group:anchor.png,prompt:guidePrompt,cast:clock.cast,prior,
         references:anchor.returning,editorialDirection:openingDirection,onCandidate:async (review)=>{
           if(!review.png.length||review.png.length>4*1024*1024)throw Error('Invalid guide review image.')
           const sha=hash(review.png),reason=review.reason?.slice(0,500)
