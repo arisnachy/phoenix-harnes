@@ -1,4 +1,4 @@
-import { classifyH3SavedIntent, explicitStandaloneSplit24Request, H3_PRODUCTION_LIMITS } from '@phoenix-ai/dsh-llm'
+import { classifyH3SavedIntent, explicitStandaloneSplit24Request, explicitStandaloneSplit60Request, H3_PRODUCTION_LIMITS } from '@phoenix-ai/dsh-llm'
 /** Native tool calls and their Host evidence are durable conversation events. */
 type Event = { readonly type: string; readonly data: unknown }
 type Selection = { kind:'normal' } | { kind:'unavailable' } | { kind:'resume'; args:Record<string,unknown> }
@@ -62,6 +62,10 @@ function standaloneArguments(raw:unknown):Record<string,unknown>|undefined {
   return args
 }
 export function findLocalH3StandaloneResume(events:readonly Event[], currentCallId:string, repair=false):Selection {
+  if (!repair) {
+    const exactMinute=findExplicitSplit60Draft(events,currentCallId)
+    if(exactMinute)return { kind:'resume',args:exactMinute }
+  }
   let request=0
   let continuation=false
   let editorial=false
@@ -298,7 +302,7 @@ export function findH3SavedOperation(events:readonly Event[],currentCallId:strin
         const verified=!!args&&Array.isArray(args.scenes)&&(!duration||Number(duration)===args.durationSeconds)
         return { kind,quote,...(verified&&selected?{ args,path:selected.path }:{}) }
       }
-      const recovered=findExplicitSplit24Draft(events,d.callId)
+      const recovered=findExplicitSplit60Draft(events,d.callId)??findExplicitSplit24Draft(events,d.callId)
       const args=recovered?closeSingleTerminalStateOut(recovered):standaloneArguments(d.arguments)
       calls.set(d.callId,{ ...(args?{ args }:{}),...(original?{ prior:original }:{}),...(kind?{ kind }:{}) })
     }
@@ -374,6 +378,110 @@ export function findExplicitSplit24Draft(events:readonly Event[],currentCallId:s
   return undefined
 }
 
+
+/** Do not interpret a new story or an edited brief as an unchanged minute. */
+function sameExplicitMinute(text:string):boolean {
+  const q=text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim()
+  const exact=new RegExp(
+    String.raw`^(?:(?:por favor|fenix|finix|phoenix)\s*[,\s]*)*(?:continua|reanuda|retoma|sigue con|prosigue con)\s+`
+      +String.raw`(?:(?:el|ese|este)\s+)?(?:mismo|ese|este)\s+(?:corto|video|clip)\s+(?:de\s+)?`
+      +String.raw`(?:(?:60|sesenta)\s*(?:segundos?|s)|(?:1|un)\s*(?:minuto|min))[,\s]+(?:de\s+)?`
+      +String.raw`(?:15|quince)\s+(?:tomas?|cortes?)(?:\s+de\s+(?:4|cuatro)\s+segundos?)?`
+      +String.raw`(?:[,\s]+(?:sin cambios|sin cambiar nada|no cambies nada|tal cual))?[.!?\s]*$`, 'u')
+  return explicitStandaloneSplit60Request(q)&&exact.test(q)
+}
+
+function completeMinuteDraft(raw:unknown):Record<string,unknown>|undefined {
+  const args=standaloneArguments(raw)
+  if(!args||args.durationSeconds!==60||Object.hasOwn(args,'standaloneRepair')
+    ||!Array.isArray(args.scenes)||args.scenes.length!==15
+    ||!args.scenes.every(s=>typeof s==='string'&&s.trim()&&s.length<=H3_PRODUCTION_LIMITS.scene&&!s.includes('\0'))
+    ||!Array.isArray(args.dialogue)||args.dialogue.length!==15||!args.dialogue.every(s=>typeof s==='string')
+    ||!record(args.nativeAudio))return undefined
+  if(args.speakerVoices!==undefined){
+    if(!Array.isArray(args.speakerVoices)||!args.speakerVoices.length||args.speakerVoices.length>12)return undefined
+    const seen=new Set<string>()
+    for(const item of args.speakerVoices){
+      const voice=record(item)
+      if(typeof voice?.speaker!=='string'||!voice.speaker.trim()||typeof voice.voice!=='string'||!voice.voice.trim())return undefined
+      const name=voice.speaker.normalize('NFKC').trim().toLowerCase()
+      if(seen.has(name))return undefined
+      seen.add(name)
+    }
+  }
+  return args
+}
+
+function exactLegacyMinuteSimulatorFailure(message:Record<string,unknown>|undefined):boolean {
+  if(!Array.isArray(message?.content))return false
+  const prefix='Area de mejora antes de generar: '
+  const suffix=' Corrige el plan de las tomas sin cambiar la historia, referencias ni dialogo literal; vuelve a llamar a la herramienta, sin preguntarle al usuario.'
+  return message.content.map(record).some((block)=>{
+    if(block?.type!=='tool-result'||block.isError!==true)return false
+    const text=textBlocks(block.content).trim().replace(/^Error:\s*/u,'')
+    if(text.length>1200||!text.startsWith(prefix)||!text.endsWith(suffix))return false
+    const details=text.slice(prefix.length,-suffix.length).split(' / ')
+    return details.length>=1&&details.length<=3&&details.every(detail=>
+      new RegExp(
+        String.raw`^Toma (?:[1-9]|1[0-5]): (?:Movement route must consist of named graph nodes\.|`
+        +String.raw`Only the current holder can release or transfer this prop\.|Actor or explicit event interval is outside the shot\.)$`, 'u',
+      ).test(detail))
+  })
+}
+
+/** A minute rejected during known preventive work is still only an authored
+ * draft. The latest exact original is revalidated; no media evidence or
+ * approval is manufactured, and no unrelated human request is crossed.
+ */
+export function findExplicitSplit60Draft(events:readonly Event[],currentCallId:string):Record<string,unknown>|undefined {
+  let quote='',generation=0,origin=0,ordinal=0,blocked=false
+  let prior:{ args:Record<string,unknown>;ordinal:number }|undefined
+  const calls=new Map<string,{ generation:number;ordinal:number;args?:Record<string,unknown> }>()
+  for(const event of events){
+    const d=record(event.data)
+    if(event.type==='user/message'&&record(d?.source)?.kind==='user'){
+      quote=textBlocks(d?.content);generation++
+      if(!sameExplicitMinute(quote)){origin=generation;prior=undefined;blocked=false}
+    }
+    if(event.type==='tool/call'&&d?.name==='local_video_generation'&&typeof d.callId==='string'){
+      if(d.callId===currentCallId)return !blocked&&explicitStandaloneSplit60Request(quote)?prior?.args:undefined
+      ordinal++
+      if(!explicitStandaloneSplit60Request(quote))continue
+      // An empty retry is resolved by this same Host selector. Record the
+      // actual effective draft (not a model-supplied replacement or slug).
+      const supplied=completeMinuteDraft(d.arguments)
+      const empty=d.arguments==='{}'
+      const args=(!blocked&&prior&&sameExplicitMinute(quote)?prior.args:supplied)
+        ??(!blocked&&prior&&empty?prior.args:undefined)
+      calls.set(d.callId,{ generation,ordinal,...(args?{ args }:{}) })
+    }
+    if(event.type==='tool/media-preview'&&typeof d?.callId==='string'){
+      const call=calls.get(d.callId)
+      if(!call||call.generation<origin)continue
+      if(['reference','candidate','accepted','rejected','assembly'].includes(String(d.kind))
+        ||(d.kind==='progress'&&['references','rendering','review','assembly','done'].includes(String(record(d.progress)?.phase)))){
+        prior=undefined;blocked=true
+      }
+    }
+    if(event.type!=='tool/result')continue
+    const message=record(d?.message),source=record(message?.source)
+    if(source?.kind!=='tool'||typeof source.callId!=='string')continue
+    const call=calls.get(source.callId)
+    if(!call||call.generation<origin||blocked)continue
+    const code=record(d?.error)?.code
+    if(hasDeliveredEvidence(message)||hasSavedReferenceEvidence(message)
+      ||code==='PHOENIX_H3_QA_TERMINAL'||code==='PHOENIX_H3_REFERENCE_REVIEW'){
+      prior=undefined;blocked=true;continue
+    }
+    if(code==='PHOENIX_H3_PREFLIGHT_INCOMPLETE'||exactLegacyMinuteSimulatorFailure(message)){
+      if(call.args&&(!prior||call.ordinal>prior.ordinal))prior={ args:call.args,ordinal:call.ordinal }
+    }else if(code!=='TOOL_NOT_OFFERED'&&code!=='ABORTED_BEFORE_DISPATCH'&&prior&&call.ordinal>=prior.ordinal){
+      // Unknown later failures do not prove there was no render.
+      prior=undefined;blocked=true
+    }
+  }
+  return undefined
+}
 
 /** Syntax-only recovery for a single unfinished terminal endpoint. Never infer
  * a missing endpoint, edit a spoken line, or repair ambiguous bracket nesting. */

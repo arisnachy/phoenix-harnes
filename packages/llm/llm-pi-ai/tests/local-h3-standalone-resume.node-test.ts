@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation, findExplicitSplit24Draft, closeSingleTerminalStateOut } from '../src/local-h3-standalone-resume.ts'
+import { findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation, findExplicitSplit24Draft, findExplicitSplit60Draft, closeSingleTerminalStateOut } from '../src/local-h3-standalone-resume.ts'
 
 const human=(text:string)=>({ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',text }] } })
 const call=(callId:string,args:unknown)=>({ type:'tool/call',data:{
@@ -261,4 +261,47 @@ test('native review of just delivered 24s recovers the effective six-scene repla
   const delivery={ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:'done' },content:[{ type:'tool-result',isError:false,content:[{ type:'text',text:'Video local generado: '+path+' MP4 de 123 bytes. Prueba local Director NG: 24 segundos exactos.' }] }] } } }
   const quote='Revisa el video que acabas de entregar, sin regenerarlo'
   assert.deepEqual(findH3SavedOperation([human('Haz un corto de 24 segundos, seis tomas'),call('first',exact),legacy,human('Continua el mismo corto de 24 segundos, seis tomas'),call('done',{}),delivery,human(quote),call('review',{})],'review'),{ kind:'review',args:exact,path,quote })
+})
+
+const draft60={ imagePrompt:'Same courtyard',videoPrompt:'Same mystery',durationSeconds:60,
+  scenes:Array.from({ length:15 },(_,i)=>'[state-in: Actor at mark '+i+'] Action '+i+'. [state-out: Actor at mark '+(i+1)+']'),
+  dialogue:Array.from({ length:15 },(_,i)=>i===3?'¿Qué ocurrió?':i===8?'No lo sé.':''),
+  nativeAudio:{ language:'Spanish',voice:'Natural',soundscape:'Rain',music:'N/A' },
+  speakerVoices:[{ speaker:'Luz',voice:'Young woman' },{ speaker:'Luis',voice:'Young man' }] }
+const creation60=human('Haz un corto de 60 segundos, 15 tomas de 4 segundos')
+const continue60=human('Continúa el mismo corto de 60 segundos, quince tomas de cuatro segundos, sin cambios')
+function simulatorFailure(id:string,detail:string){
+  return { type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:id },content:[{ type:'tool-result',isError:true,
+    content:[{ type:'text',text:'Error: Area de mejora antes de generar: '+detail+' Corrige el plan de las tomas sin cambiar la historia, referencias ni dialogo literal; vuelve a llamar a la herramienta, sin preguntarle al usuario.' }] }] } } }
+}
+
+test('recovers the latest exact failed-minute draft without reauthoring, including both voices and literal dialogue',()=>{
+  const newer={ ...draft60,videoPrompt:'Same mystery with exact framing' }
+  const prior=[creation60,call('step3',draft60),simulatorFailure('step3','Toma 3: Movement route must consist of named graph nodes. / Toma 4: Only the current holder can release or transfer this prop.'),
+    call('step4',newer),simulatorFailure('step4','Toma 1: Actor or explicit event interval is outside the shot. / Toma 1: Actor or explicit event interval is outside the shot. / Toma 1: Actor or explicit event interval is outside the shot.')]
+  assert.deepEqual(findExplicitSplit60Draft([...prior,continue60,call('resume',{})],'resume'),newer)
+  assert.deepEqual(findExplicitSplit60Draft([...prior,call('retry',draft60)],'retry'),newer)
+  assert.deepEqual(findLocalH3StandaloneResume([...prior,continue60,call('resume',{})],'resume'),{ kind:'resume',args:newer })
+})
+
+test('only replays the same explicitly authorized minute before any actual media, never a slug or ambiguous brief',()=>{
+  const prior=[creation60,call('a',draft60),result('a','PHOENIX_H3_PREFLIGHT_INCOMPLETE')]
+  assert.deepEqual(findExplicitSplit60Draft([...prior,continue60,call('resume',{})],'resume'),draft60)
+  for(const changed of ['Haz otro corto de 60 segundos quince tomas', 'Continúa el mismo corto de 60 segundos quince tomas pero cambia el final',
+    'Continúa el mismo corto de 60 segundos quince tomas con un dragón', 'Continúa el mismo corto']) {
+    assert.equal(findExplicitSplit60Draft([...prior,human(changed),call('resume',{})],'resume'),undefined)
+  }
+  for(const invalid of [{ ...draft60,seriesId:'invented' },{ ...draft60,dialogue:['x'] },{ ...draft60,scenes:draft60.scenes.slice(0,14) }]){
+    assert.equal(findExplicitSplit60Draft([creation60,call('bad',invalid),result('bad','PHOENIX_H3_PREFLIGHT_INCOMPLETE'),continue60,call('resume',{})],'resume'),undefined)
+  }
+  assert.equal(findExplicitSplit60Draft([...prior,preview('a'),continue60,call('resume',{})],'resume'),undefined)
+  assert.equal(findExplicitSplit60Draft([...prior,result('a','PHOENIX_H3_QA_TERMINAL'),continue60,call('resume',{})],'resume'),undefined)
+  assert.equal(findExplicitSplit60Draft([creation60,call('a',draft60),simulatorFailure('a','Toma 3: genuine story contradiction.'),continue60,call('resume',{})],'resume'),undefined)
+})
+
+test('a resumed minute keeps its effective original across a repeated preventive failure, and cannot replay after reference generation',()=>{
+  const changed={ ...draft60,videoPrompt:'Unwanted new scene' }
+  const prior=[creation60,call('a',draft60),result('a','PHOENIX_H3_PREFLIGHT_INCOMPLETE'),continue60,call('b',changed),result('b','PHOENIX_H3_PREFLIGHT_INCOMPLETE')]
+  assert.deepEqual(findExplicitSplit60Draft([...prior,continue60,call('c',{})],'c'),draft60)
+  assert.equal(findExplicitSplit60Draft([...prior,{ type:'tool/media-preview',data:{ callId:'b',kind:'progress',progress:{ phase:'references' } } },continue60,call('c',{})],'c'),undefined)
 })
