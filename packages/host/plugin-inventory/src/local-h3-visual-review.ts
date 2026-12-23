@@ -29,6 +29,7 @@ export interface VisualInput {
   readonly trimHead: number
   readonly trimTail: number
   readonly sampleOrdinals?: readonly number[]
+  readonly boundaryFrame?: number
   readonly visualOnly?: boolean
   readonly speechExpected?: boolean
   readonly speech?: { readonly speaker: string; readonly startFrame: number; readonly endFrame: number }
@@ -74,6 +75,7 @@ interface VisualDeps {
     readonly timeline?: H3ReviewTimeline
     readonly references: readonly VisualReference[]
     readonly frames: readonly VisualFrame[]
+    readonly boundaryFrame?: number
     readonly visualOnly?: boolean
     readonly speechExpected?: boolean
     readonly speech?: VisualInput['speech']
@@ -201,6 +203,9 @@ export async function inspectH3CandidateVisual(input: VisualInput, deps: VisualD
   const unavailable = (reason: string) => ({ ...base, status: 'not-certified' as const, reason })
   signal.throwIfAborted()
   const frames = framePlan(input)
+  const boundary=input.boundaryFrame
+  if(boundary!==undefined&&(!Number.isSafeInteger(boundary)||!frames?.includes(boundary-1)||!frames.includes(boundary)))
+    return unavailable('Falta el par exacto de fotogramas del empalme.')
   if ((input.visualOnly && (input.speech || input.speechExpected)) || !sha.test(input.candidateSha) || !frames
     || !input.storyBoard.trim() || input.storyBoard.length > 1600
     || (input.timeline && (!Number.isSafeInteger(input.timeline.ordinal) || input.timeline.ordinal < 1
@@ -231,6 +236,7 @@ export async function inspectH3CandidateVisual(input: VisualInput, deps: VisualD
           + 'Los cambios previstos son válidos. Si la evidencia no basta, usa unclear; no inventes lo que no se ve.' : ''),
       storyBoard: input.storyBoard, references: input.references, frames: sampled,
       ...(input.timeline ? { timeline: input.timeline } : {}),
+      ...(input.boundaryFrame!==undefined ? { boundaryFrame:input.boundaryFrame } : {}),
       ...(input.visualOnly ? { visualOnly:true } : {}),
       ...(input.speechExpected ? { speechExpected:true } : {}),
       ...(input.speech ? { speech: input.speech } : {}),

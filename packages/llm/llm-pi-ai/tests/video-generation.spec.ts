@@ -37,9 +37,9 @@ it('records a generated MP4 in the private host registry with exact hash and byt
   const old=process.env.DSH_HOME;process.env.DSH_HOME=home
   try{
     const bytes=Buffer.alloc(256);bytes.writeUInt32BE(12,0);bytes.write('ftyp',4)
-    const path=await saveWorkspaceVideo(root,bytes)
+    const path=await saveWorkspaceVideo(root,bytes,'Spanish')
     const receipt=JSON.parse(await readFile(join(home,'generated-media-receipts',basename(path)+'.json'),'utf8'))
-    expect(receipt).toMatchObject({ kind:'phoenix-generated-video-v1',path,bytes:256,sha256:createHash('sha256').update(bytes).digest('hex') })
+    expect(receipt).toMatchObject({ kind:'phoenix-generated-video-v1',path,bytes:256,sha256:createHash('sha256').update(bytes).digest('hex'),spokenLanguage:'Spanish' })
   }finally{if(old===undefined)delete process.env.DSH_HOME;else process.env.DSH_HOME=old;await rm(root,{ recursive:true,force:true })}
 })
 

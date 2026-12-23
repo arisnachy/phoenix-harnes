@@ -49,6 +49,12 @@ describe('User-authorized media analysis', () => {
       await expect(videoMediaInput(path)).rejects.toThrow('VIDEO_ALLOWED_DIRS_NOT_CONFIGURED')
       writeFileSync(join(registry,name+'.json'),JSON.stringify({ kind:'phoenix-generated-video-v1',path,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex') }))
       await expect(videoMediaInput(path)).resolves.toMatchObject({ source:'approved-local-file' })
+      const digest=createHash('sha256').update(bytes).digest('hex')
+      const legacy=join(registry,name+'.language.json')
+      writeFileSync(legacy,JSON.stringify({ kind:'phoenix-generated-video-language-v1',path,sha256:digest,spokenLanguage:'Spanish' }))
+      await expect(videoMediaInput(path)).resolves.toMatchObject({ spokenLanguage:'Spanish' })
+      writeFileSync(legacy,JSON.stringify({ kind:'phoenix-generated-video-language-v1',path,sha256:'a'.repeat(64),spokenLanguage:'Japanese' }))
+      await expect(videoMediaInput(path)).resolves.not.toHaveProperty('spokenLanguage')
       writeFileSync(path,Buffer.alloc(256,8))
       await expect(videoMediaInput(path)).rejects.toThrow('VIDEO_ALLOWED_DIRS_NOT_CONFIGURED')
     }finally{rmSync(project,{ recursive:true,force:true })}

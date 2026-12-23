@@ -12,6 +12,7 @@ import { assertNikoPlanPreflight } from './local-h3-niko-preflight.js'
 import { compileNikoTimeline } from './local-h3-niko-timeline.js'
 import { type inspectH3SpeechEvidence, verifyLocalH3Dialogue } from './local-h3-dialogue.js'
 import { alignNgShotSpeech, findNgVerifiedSeamGap } from './local-h3-ng-speech.js'
+import { detectNgExtraSpeech, ngAmbientVoicePolicy, ngExtraSpeechNotice } from './local-h3-ng-unplanned-speech.js'
 import { buildNgRetakeScenes, classifyNgVoiceReview, formatNgCandidateStatus } from './local-h3-ng-retake.js'
 import { ngShotWindows, ngShotWindowSamples, reviewNgVisualMaster } from './local-h3-ng-visual-qa.js'
 import { assessNgBoundaryPlan, validateNgStateContract, buildNgWorkerScenes, NgBoundaryPreflightIncomplete } from './local-h3-ng-continuity.js'
@@ -309,8 +310,37 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
       line:plan.dialogue?.[i]??'',firstFrame:requireDefined(shotWindows[i]).first,lastExclusive:requireDefined(shotWindows[i]).endExclusive,
     })),speechEvidence.current?.first,speechEvidence.current?.second,
     requireDefined(plan.nativeAudio).language,speechEvidence.current?.third):[]
+    const plannedSound=plan.nativeAudio
+    const voiceWindows=shotWindows?.map((window,i)=>{
+      const bounds=speechBounds[i]
+      // Keep both measured endpoints and a generous margin outside any repair
+      // localization. alignNgShotSpeech.startFrame is consensus intersection,
+      // not an earliest speech onset, so use a conservative 0.5s guard.
+      const protectedSpeech=bounds?{ firstFrame:Math.max(window.first,bounds.startFrame-12),
+        endExclusive:Math.min(window.endExclusive,bounds.latestEndFrame+12) }:undefined
+      return { ordinal:i+1,firstFrame:window.first,endExclusive:window.endExclusive,
+        dialogue:plan.dialogue?.[i]??'',ambientVoices:ngAmbientVoicePolicy(plannedSound?.shotAudio?.[i]??plannedSound),...(protectedSpeech?{ protectedSpeech }:{}) }
+    })??[]
+    const currentExtraSpeech=detectNgExtraSpeech(voiceWindows,speechEvidence.current)
+    const rawLast=receiptData.chunks.at(-1)?.end
+    const rawVoiceWindows=rawSpeechSha&&voiceWindows.length&&rawLast!==undefined
+      ?voiceWindows.map((w,i)=>{
+        const { protectedSpeech:_finalOnly,...raw }=w
+        return i===voiceWindows.length-1?{ ...raw,endExclusive:Math.round(rawLast*24) }:raw
+      }):[]
+    const rawExtraSpeech=detectNgExtraSpeech(rawVoiceWindows,speechEvidence.raw)
+    const hasCurrentUnexpected=currentExtraSpeech.some(f=>f.status==='corroborated-unplanned-speech-like')
+    const hasRawUnexpected=rawExtraSpeech.some(f=>f.status==='corroborated-unplanned-speech-like')
+    const hasAmbientEvidence=currentExtraSpeech.some(f=>f.status==='ambient-voice-evidence')
+    if(hasCurrentUnexpected||hasRawUnexpected)voice='review'
+    const voiceReview=hasCurrentUnexpected?'current-unplanned-speech' as const:hasRawUnexpected?'raw-unplanned-speech' as const:
+      hasAmbientEvidence&&voice!==true?'ambient-voice-review' as const:classifyNgVoiceReview(currentVoice,rawVoice)
+    const scriptedLines=plan.dialogue?.filter(line=>line.trim()).length??0
+    const scriptedLinesCorroborated=scriptedLines>0&&speechBounds.filter(Boolean).length===scriptedLines
+    const extraSpeechNotice=ngExtraSpeechNotice(currentExtraSpeech,scriptedLinesCorroborated)
+      ||(hasRawUnexpected?'En el audio previo al recorte, '+ngExtraSpeechNotice(rawExtraSpeech,false):'')
     await writeFile(join(folder,'speech-review-'+Date.now()+'.json'),JSON.stringify({ candidateSha:sha(video),speechBounds,currentVoice,rawVoice,rawSpeechSha,
-      voiceReview:classifyNgVoiceReview(currentVoice,rawVoice),speechEvidence }),{ flag:'wx',signal })
+      voiceReview,speechEvidence,currentExtraSpeech,rawExtraSpeech,scriptedLinesCorroborated }),{ flag:'wx',signal })
     const visual=await reviewNgVisualMaster({ candidateSha:sha(video),frames:total*96,shots:timeline.shots,speechBounds,
       ...(plan.dialogue?{ dialogue:plan.dialogue }:{}),...(plan.visualStyle?{ visualStyle:plan.visualStyle }:{}),
       references:refs,chunks:receiptData.chunks },{
@@ -345,7 +375,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     const mismatches=visual.records.flatMap(record=>'findings' in record.verdict
       ? record.verdict.findings.filter(f=>f.decision==='mismatch').map(f=>record.kind+' '+record.ordinal+': '+f.check+' '+f.reason):[]).slice(0,4)
     const finishWarning=formatNgCandidateStatus({ total,voice:voice===true,
-      voiceReview:classifyNgVoiceReview(currentVoice,rawVoice),visualStatus:visual.status,
+      voiceReview,...(extraSpeechNotice?{ extraSpeechNotice }:{}),visualStatus:visual.status,
       mouthStatus:visual.mouthStatus,mixedFrames:mixed })
     +repairMessage+' Memoria observada de candidato: '+observedCount+'/'+total+' tomas, sin promover a canon. '+(mismatches.length?' Hallazgos: '+mismatches.join('; ').slice(0,900):'')
     const out:NgResult={ completed:total,total,master:result,finishWarning }

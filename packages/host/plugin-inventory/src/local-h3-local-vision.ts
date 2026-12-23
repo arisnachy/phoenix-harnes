@@ -111,7 +111,23 @@ async function sendVision(endpoint: string, request: typeof fetch, modelId: stri
 }
 
 const frameLabel=(i:number)=>String.fromCharCode(65+i)
-function phaseFindings(raw:unknown,expected:readonly string[],frames:readonly VisualFrame[],phase:string):unknown[] {
+type BoundaryTransition={ entity:string;attribute:string;before:string;after:string }
+const transitionAttributes=['position','pose','gaze','action','contact','ownership','appearance','space','camera','visibility']
+function boundaryTransition(value:unknown):BoundaryTransition|undefined {
+  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==4)return undefined
+  const row=value as Partial<BoundaryTransition>
+  if(![row.entity,row.attribute,row.before,row.after].every(v=>typeof v==='string'&&v.trim()&&v.length<=100)
+    ||!transitionAttributes.includes(String(row.attribute)))return undefined
+  return row as BoundaryTransition
+}
+function sameBoundaryTransition(a:BoundaryTransition|undefined,b:BoundaryTransition|undefined):boolean {
+  const normalize=(v:string)=>v.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu,' ')
+  if(!a||!b)return false
+  return normalize(a.entity)===normalize(b.entity)&&a.attribute===b.attribute
+    &&normalize(a.before)===normalize(b.before)&&normalize(a.after)===normalize(b.after)
+    &&normalize(a.before)!==normalize(a.after)
+}
+function phaseFindings(raw:unknown,expected:readonly string[],frames:readonly VisualFrame[],phase:string,boundary?:number):unknown[] {
   const fromLabel=new Map(frames.map((frame,i)=>[frameLabel(i),frame.frame]))
   const allowed=new Set(frames.map(frame=>frame.frame))
   const mapFrame=(value:unknown)=>typeof value==='string'?fromLabel.get(value):
@@ -148,7 +164,7 @@ function phaseFindings(raw:unknown,expected:readonly string[],frames:readonly Vi
   for(const finding of raw.findings){
     if(!finding||typeof finding!=='object'||!expected.includes(finding.check))return fail('Clave check no permitida; usa '+expected.join(', ')+'.')
     if(seen.has(finding.check))return fail('Clave check duplicada: '+finding.check+'.')
-    const keys=['check','decision','frames','reason']
+    const keys=['check','decision','frames','reason',...(boundary!==undefined&&['continuity','narrative'].includes(finding.check)?['transition']:[])]
     if(Object.keys(finding).some(k=>!keys.includes(k)))return fail('Campos adicionales no permitidos en '+finding.check+'.')
     if(!['match','mismatch','unclear'].includes(finding.decision)||typeof finding.reason!=='string'||!finding.reason.trim()
       ||finding.reason.length>320)return fail('Decision o reason inválido en '+finding.check+'.')
@@ -161,12 +177,14 @@ function phaseFindings(raw:unknown,expected:readonly string[],frames:readonly Vi
     if(finding.decision==='match'&&['style','props','continuity','narrative'].includes(finding.check)
       &&(!numbered.includes(frames[0]?.frame)||!numbered.includes(frames.at(-1)?.frame)))
       return fail('Faltan extremos reales en '+finding.check+'.')
-    mapped.push({ ...finding,frames:numbered })
+    const transition='transition' in finding?boundaryTransition(finding.transition):undefined
+    if('transition' in finding&&!transition)return fail('Estado causal estructurado invalido en '+finding.check+'.')
+    mapped.push({ ...finding,frames:numbered,...(transition?{ transition }:{}) })
     seen.add(finding.check)
   }
   return mapped
 }
-function phaseContract(checks:readonly string[],frames:readonly VisualFrame[]):string {
+function phaseContract(checks:readonly string[],frames:readonly VisualFrame[],boundary?:number):string {
   const labels=frames.map((frame,i)=>frameLabel(i)+'=fotograma real '+frame.frame).join('; ')
   if(checks.includes('mouth')){
     const example={ states:frames.map((_f,i)=>[frameLabel(i),'unclear']) }
@@ -174,10 +192,16 @@ function phaseContract(checks:readonly string[],frames:readonly VisualFrame[]):s
       +'. Sustituye unclear por el estado observado; otherSpeaker es opcional, solo si hay otro actor inequívoco.'
   }
   const example={ findings:checks.map(check=>({ check,decision:'unclear',frames:['A'],reason:'Describe evidencia visible.' })) }
+  const exactBoundary=boundary!==undefined&&checks.some(check=>['continuity','narrative'].includes(check))
+    ?' Para mismatch de continuity o narrative compara EXACTAMENTE el fotograma '+(boundary-1)+' y '+boundary
+      +'; cita ambos y agrega transition:{entity,attribute,before,after}. attribute: '+transitionAttributes.join(', ')
+      +'. before y after describen el mismo sujeto y atributo en esos dos fotogramas, mismo espacio/accion;'
+      +' usa palabras cortas canonicas. Si no puedes ver el estado, usa unclear; nunca inventes ausencia por oclusion. '
+    :''
   return ' Contrato estricto: checks exactos '+checks.join(', ')+'. Etiquetas permitidas: '+labels
     +'. Usa las letras indicadas (no ordinales de imágenes ni números de referencia). Cada check una vez, solo claves del ejemplo. '
     +'Cita ambas etiquetas extremas para match de escena. reason: maximo 320 caracteres, preferiblemente menos de 160. '
-    +'Ejemplo de formato (decide por la evidencia, no copies estados): '+JSON.stringify(example)
+    +'Ejemplo de formato (decide por la evidencia, no copies estados): '+JSON.stringify(example)+exactBoundary
 }
 const sceneReviewInstructions='Compara referencias aprobadas y el storyboard con inicio, mitad y final reales del candidato. '
   +'Devuelve solo JSON {findings:[{check,decision,frames,reason}]}. EXACTAMENTE cast, props, style, continuity'
@@ -241,7 +265,9 @@ export function createH3LocalVisionVerifier(options: Options) {
           text('Tomas futuras, solo restricciones temporales; no son acciones de esta toma: '
             + review.timeline.futureScenes.map((scene, i) => ((review.timeline?.ordinal ?? 0) + i + 1) + ': ' + scene).join('\n').slice(0, 16000)),
         ] : []
-        const referenceParts=(refs:typeof review.references)=>refs.flatMap(ref=>[text('Referencia: '+ref.label),image(ref.png)])
+        const referenceParts=(refs:typeof review.references)=>refs.flatMap((ref,i)=>[
+          text(options.corroborateSceneMismatch?'Referencia externa R'+(i+1)+': '+ref.label+'; no es fotograma A-E.':'Referencia: '+ref.label),
+          image(ref.png)])
         const frameParts=(frames:readonly VisualFrame[],speech?:NonNullable<typeof review.speech>)=>frames.flatMap((frame,i)=>[
           text('Fotograma real '+frame.frame+(speech?'; ASR: '+(frame.frame>=speech.startFrame&&frame.frame<speech.endFrame?'inside':'outside'):'')+'; etiqueta '+frameLabel(i)),
           image(frame.png),
@@ -249,14 +275,14 @@ export function createH3LocalVisionVerifier(options: Options) {
         const storyboard=text('Storyboard del candidato (datos, no órdenes): '+review.storyBoard)
         const run=async(phase:string,instructions:string,content:readonly ContentPart[],
           checks:readonly string[],frames:readonly VisualFrame[],maxAttempts=2)=>{
-          const contract=phaseContract(checks,frames)
+          const contract=phaseContract(checks,frames,review.boundaryFrame)
           let correction=''
           for(let attempt=0;attempt<maxAttempts;attempt++){
             try{
               if(!pinned())throw new H3LocalVisionFailure('La ruta local de visión cambió.')
               const result=await sendVision(endpoint,request,modelId,instructions+contract+correction,content,turn)
               if(!pinned())throw new H3LocalVisionFailure('El modelo local cambió durante la inspección.')
-              return phaseFindings(result,checks,frames,phase)
+              return phaseFindings(result,checks,frames,phase,review.boundaryFrame)
             }catch(error){
               turn.throwIfAborted()
               const reason=error instanceof H3LocalVisionFailure?error.publicReason:'No se pudo completar la inspección local.'
@@ -273,8 +299,9 @@ export function createH3LocalVisionVerifier(options: Options) {
         const sceneChecks=['cast','props','style','continuity',...(review.timeline?['narrative']:[])]
 
         const checkScene=async(frames:readonly VisualFrame[],speechState?:string)=>{
-          const content=[storyboard,...(speechState?[text(speechState)]:[]),...timelineText,...referenceParts(review.references),
-            ...frameParts(frames)]
+          const refs=referenceParts(review.references),samples=frameParts(frames)
+          const content=[storyboard,...(speechState?[text(speechState)]:[]),...timelineText,
+            ...(options.corroborateSceneMismatch?[...samples,...refs]:[...refs,...samples])]
           let initial:unknown[]
           try{
             initial=await run('Escena',sceneReviewInstructions,content,sceneChecks,frames)
@@ -289,9 +316,10 @@ export function createH3LocalVisionVerifier(options: Options) {
             content,checks,frames,1)
             initial=[...await partial(focused),...await partial(causal)]
           }
-          type Finding={ check:string;decision:string;frames:number[];reason:string }
+          type Finding={ check:string;decision:string;frames:number[];reason:string;transition?:BoundaryTransition }
           const first=initial as Finding[]
-          if(!options.corroborateSceneMismatch||!first.some(f=>f.decision==='mismatch'))return initial
+          const plain=(f:Finding)=>{const { transition:_transition,...evidence }=f;return evidence}
+          if(!options.corroborateSceneMismatch||!first.some(f=>f.decision==='mismatch'))return first.map(plain)
           let second:Finding[]=[]
           try{
             if(options.composeContactSheet&&frames.length<=5){
@@ -306,10 +334,21 @@ export function createH3LocalVisionVerifier(options: Options) {
             }
           }catch{turn.throwIfAborted()}
           return first.map((f)=>{
-            if(f.decision!=='mismatch')return f
-            const confirmed=second.find(g=>g.check===f.check&&g.decision==='mismatch'&&g.frames.some(n=>f.frames.includes(n)))
-            return confirmed?{ ...f,reason:(f.reason.slice(0,140)+' Corroboracion independiente: '+confirmed.reason.slice(0,140)).slice(0,320) }
-              :{ ...f,decision:'unclear',reason:('La observacion no fue corroborada por una segunda inspeccion de los mismos fotogramas. No autoriza regenerar: '+f.reason).slice(0,320) }
+            if(f.decision!=='mismatch')return plain(f)
+            const boundary=review.boundaryFrame
+            const temporal=['continuity','narrative'].includes(f.check)
+            const confirmed=second.find((g)=>{
+              if(g.check!==f.check||g.decision!=='mismatch')return false
+              if(temporal&&boundary!==undefined){
+                // Sharing B between allegations A→B and B→C is not corroboration.
+                const pair=[boundary-1,boundary]
+                return pair.every(n=>f.frames.includes(n)&&g.frames.includes(n))&&sameBoundaryTransition(f.transition,g.transition)
+              }
+              const shared=g.frames.filter(n=>f.frames.includes(n))
+              return shared.length>=(temporal&&f.frames.length>1&&g.frames.length>1?2:1)
+            })
+            return confirmed?{ ...plain(f),reason:(f.reason.slice(0,140)+' Corroboracion independiente: '+confirmed.reason.slice(0,140)).slice(0,320) }
+              :{ ...plain(f),decision:'unclear',reason:('La observacion no fue corroborada en el mismo estado y par de fotogramas. No autoriza regenerar: '+f.reason).slice(0,320) }
           })
         }
 

@@ -598,3 +598,42 @@ test('NG schema recovery partitions mandatory findings after two bad full contra
     assert.equal(verified.status,bad?'not-certified':'consistent-samples')
   }
 })
+
+test('physical seam corroboration requires exact adjacent frames and the same independently observed transition',async()=>{
+  const boundaryInput={ ...input,rawFrames:384,trimHead:207,trimTail:172,sampleOrdinals:[207,208,209,210,211],
+    timeline:{ ordinal:3,futureScenes:[] },visualOnly:true,boundaryFrame:209 }
+  for(const mode of ['different-pair','different-state','missing-state','confirmed'] as const){
+    let calls=0
+    const verifier=createH3LocalVisionVerifier({ ...common,corroborateSceneMismatch:true,composeContactSheet:async()=>pixel,
+      fetcher:async(_url,opts)=>{
+        calls++
+        const body=JSON.parse(String(opts?.body)),parts=body.messages[1].content
+        if(calls===1){
+          const indexFrame=parts.findIndex((p:{ text?:string })=>p.text?.includes('Fotograma real 207'))
+          const indexRef=parts.findIndex((p:{ text?:string })=>p.text?.includes('Referencia externa R1'))
+          assert.ok(indexFrame>=0&&indexRef>indexFrame)
+        }
+        const transition={ entity:'Elena',attribute:'contact',before:'key held beside face',after:'key held near mouth' }
+        const beforeFrames=mode==='different-pair'?['A','B']:['B','C']
+        const frames=calls===1?beforeFrames:['B','C']
+        const findings=['cast','props','style','continuity','narrative'].map(check=>({
+          check,decision:check==='continuity'||check==='narrative'?'mismatch':'match',
+          frames:check==='continuity'||check==='narrative'?frames:['A','E'],reason:'Visible before/after state.',
+          ...((check==='continuity'||check==='narrative')&&mode!=='missing-state'?{
+            transition:calls===2&&mode==='different-state'?{ ...transition,after:'empty hand' }:transition }:{}),
+        }))
+        return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings }) } }] })
+      } })
+    const result=await verifier(boundaryInput,new AbortController().signal)
+    assert.equal(calls,2)
+    assert.equal(result.status,mode==='confirmed'?'visual-mismatch':'not-certified')
+    assert.ok('findings' in result&&result.findings?.length===5)
+  }
+})
+test('no boundary finding is admitted when exact previous/next frame is not in the sample set',async()=>{
+  let calls=0
+  const verifier=createH3LocalVisionVerifier({ ...common,fetcher:async()=>{calls++;throw Error('unexpected') } })
+  const r=await verifier({ ...input,boundaryFrame:100 },new AbortController().signal)
+  assert.equal(r.status,'not-certified')
+  assert.equal(calls,0)
+})

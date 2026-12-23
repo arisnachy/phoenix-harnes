@@ -217,6 +217,7 @@ test('four take receipt fixes actual scopes, silent boundaries, and previous/nex
   assert.deepEqual(reviews.slice(0,4).map(r=>r.speechExpected),[false,false,true,false])
   const physical=reviews.filter(r=>r.storyBoard.startsWith('Empalme seam'))
   assert.equal(physical.length,3)
+  assert.deepEqual(physical.map(r=>r.boundaryFrame),[107,209,294])
   assert.ok(physical[0]?.storyBoard.includes('Scene 1')&&physical[0]?.storyBoard.includes('Scene 2'))
   assert.ok(physical[1]?.storyBoard.includes('Scene 2')&&physical[1]?.storyBoard.includes('Scene 3'))
   assert.ok(physical[2]?.storyBoard.includes('Scene 3')&&physical[2]?.storyBoard.includes('Scene 4'))

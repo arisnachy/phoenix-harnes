@@ -117,13 +117,14 @@ export async function reviewNgVisualEvidence(input:NgVisualReviewInput,deps:Revi
   const seams=windows.slice(1).map(w=>w.first)
   const check=async(kind:Kind,ordinal:number,storyBoard:string,first:number,last:number,
     timeline:NonNullable<VisualInput['timeline']>,refs:VisualInput['references'],
-    speechExpected:boolean,sampleOrdinals?:readonly number[],speech?:VisualInput['speech'])=>{
+    speechExpected:boolean,sampleOrdinals?:readonly number[],speech?:VisualInput['speech'],boundaryFrame?:number)=>{
     await deps.progress?.(kind,ordinal)
     signal.throwIfAborted()
     const review:VisualInput={ candidateSha:input.candidateSha,storyBoard,timeline,references:refs,
       rawFrames:input.frames,trimHead:first,trimTail:input.frames-last-1,
       ...(kind==='shot'?{ speechExpected }:{ visualOnly:true }),
-      ...(sampleOrdinals?{ sampleOrdinals }:{}),...(speech?{ speech }:{}) }
+      ...(sampleOrdinals?{ sampleOrdinals }:{}),...(speech?{ speech }:{}),
+      ...(boundaryFrame!==undefined?{ boundaryFrame }:{}) }
     let verdict:Verdict
     try{
       verdict=await deps.check(review,signal)
@@ -189,7 +190,7 @@ export async function reviewNgVisualEvidence(input:NgVisualReviewInput,deps:Revi
       await check(kind,ordinal,board,start,end,{ ordinal:after.ordinal,futureScenes:[],
         previousScene:before.scene.slice(0,1600),
         ...(input.visualStyle?{ visualStyle:input.visualStyle }:{}) },input.references,
-      false,[start,seam-1,seam,seam+1,end])
+      false,[start,seam-1,seam,seam+1,end],undefined,seam)
     }
     // Visible scene changes may precede or follow both nominal and latent seams.
     // The CPU probe only proposes measurement locations; visual semantics decide.
@@ -221,7 +222,7 @@ export async function reviewNgVisualEvidence(input:NgVisualReviewInput,deps:Revi
           await check('visible-cut-candidate',index+1,board,w.first,w.last,{ ordinal:after.ordinal,
             previousScene:before.scene.slice(0,1600),futureScenes:[],
             ...(input.visualStyle?{ visualStyle:input.visualStyle }:{}) },
-          input.references,false,w.samples)
+          input.references,false,w.samples,undefined,w.frame)
         }
       }
     }

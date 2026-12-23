@@ -19,8 +19,8 @@ except (OSError, ValueError):
     print("null")
     sys.exit(0)
 segments, _ = model.transcribe(audio, language=language, beam_size=5 if sys.argv[3] == "large-v3" else 4,
-    vad_filter=sys.argv[2] == "ambience",
-    vad_parameters=dict(min_silence_duration_ms=320, speech_pad_ms=180), condition_on_previous_text=False, word_timestamps=sys.argv[2] == "speech")
+    vad_filter=sys.argv[2] in ("ambience", "ambience-timed"),
+    vad_parameters=dict(min_silence_duration_ms=320, speech_pad_ms=180), condition_on_previous_text=False, word_timestamps=sys.argv[2] in ("speech", "ambience-timed"))
 segments = list(s for s in segments if s.text.strip())
 words = [w for s in segments for w in (s.words or []) if w.word.strip() and any(c.isalnum() for c in w.word)]
 print(json.dumps({"text": " ".join(s.text.strip() for s in segments),
@@ -28,7 +28,7 @@ print(json.dumps({"text": " ".join(s.text.strip() for s in segments),
     "end": max((w.end for w in words), default=None) if words else max((s.end for s in segments), default=None), "words":[{"word":w.word.strip(),"start":w.start,"end":w.end} for w in words]}, ensure_ascii=False))
 `
 
-const independentScript = 'import av, io, json, numpy as np, pathlib, sherpa_onnx, sys\n' +
+const independentScript = 'import av, io, json, math, numpy as np, pathlib, sherpa_onnx, sys\n' +
   'root=pathlib.Path(sys.argv[2])\n' +
   'with av.open(io.BytesIO(sys.stdin.buffer.read())) as c:\n' +
   '    res=av.AudioResampler(format="fltp",layout="mono",rate=16000)\n' +
@@ -39,10 +39,12 @@ const independentScript = 'import av, io, json, numpy as np, pathlib, sherpa_onn
   'decoder=str(root/"decoder.int8.onnx"),joiner=str(root/"joiner.int8.onnx"),num_threads=2,sample_rate=16000,' +
   'feature_dim=80,model_type="nemo_transducer",provider="cpu")\n' +
   'stream=rec.create_stream(); stream.accept_waveform(16000,pcm); rec.decode_stream(stream)\n' +
-  'print(json.dumps({"text":stream.result.text},ensure_ascii=False))\n'
+  'r=stream.result; ts=getattr(r,"timestamps",None); ds=getattr(r,"durations",None); toks=getattr(r,"tokens",None); ts=list(ts) if ts is not None else []; ds=list(ds) if ds is not None else []; toks=list(toks) if toks is not None else []\n' +
+  'clock=[{"token":str(t),"start":float(s),"end":float(s)+float(d)} for t,s,d in zip(toks,ts,ds)] if len(toks)==len(ts)==len(ds) and 0<len(toks)<=320 and all(math.isfinite(float(s)) and math.isfinite(float(d)) and float(s)>=0 and float(d)>=0 for s,d in zip(ts,ds)) else None\n' +
+  'print(json.dumps({"text":r.text,"tokenClock":clock},ensure_ascii=False,allow_nan=False))\n'
 
 /** Optional locally provisioned independent hearing check; never assigns a fabricated time. */
-async function transcribeIndependent(video:Buffer,modelDir:string,signal:AbortSignal):Promise<string|null> {
+async function transcribeIndependent(video:Buffer,modelDir:string,signal:AbortSignal):Promise<H3IndependentSpeech|null> {
   return new Promise((resolve,reject)=>{
     const child=execFile('uv',['run','--offline','--no-project','--with','sherpa-onnx==2.0.4','--with','faster-whisper',
       'python','-I','-X','utf8','-c',independentScript,'parakeet',modelDir],{
@@ -52,8 +54,13 @@ async function transcribeIndependent(video:Buffer,modelDir:string,signal:AbortSi
       if(error){resolve(null);return}
       try{
         const value:unknown=JSON.parse(stdout)
-        if(typeof value==='string'){resolve(value);return}
-        resolve(value&&typeof value==='object'&&'text' in value&&typeof value.text==='string'?value.text:null)
+        if(typeof value==='string'){resolve({ text:value });return}
+        if(!value||typeof value!=='object'||!('text' in value)||typeof value.text!=='string'){resolve(null);return}
+        const raw='tokenClock' in value&&Array.isArray(value.tokenClock)?value.tokenClock:undefined
+        const tokenClock=raw&&raw.length<=320&&raw.every(t=>t&&typeof t.token==='string'&&typeof t.start==='number'&&typeof t.end==='number'
+          &&Number.isFinite(t.start)&&Number.isFinite(t.end)&&t.start>=0&&t.end>=t.start&&t.end<=16.5)
+          ?raw as H3IndependentTokenEvidence[]:undefined
+        resolve({ text:value.text,...(tokenClock?{ tokenClock }:{}) })
       }catch{resolve(null)}
     })
     const input=child.stdin
@@ -72,7 +79,14 @@ export interface Transcript {
   bounds?: NativeH3SpeechBounds
   words?: readonly H3WordEvidence[]
 }
-export interface H3SpeechEvidence { first:Transcript|null;second:Transcript|null;third?:string|null }
+export interface H3IndependentTokenEvidence { token:string;start:number;end:number }
+interface H3IndependentSpeech { text:string;tokenClock?:readonly H3IndependentTokenEvidence[] }
+export interface H3SpeechEvidence {
+  first:Transcript|null
+  second:Transcript|null
+  third?:string|null
+  thirdTokenClock?:readonly H3IndependentTokenEvidence[]
+}
 const tokens = (value: string): string[] => value.normalize('NFKC').toLocaleLowerCase('es').match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
 
 /** A discrepancy in a spoken phoneme is evidence for review, not proof of bad speech. */
@@ -132,7 +146,7 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
     throw Error('No se pudo verificar la voz: el video local no es válido.')
   }
   // VAD can split syllables in music-backed speech. Preserve the full take for literal dialogue.
-  const mode = expected.trim() ? 'speech' : 'ambience'
+  const mode = expected.trim() ? 'speech' : policy==='strict-pronunciation'?'ambience-timed':'ambience'
   const wanted = tokens(expected)
   const primary = await transcribe(video, language, mode, 'tiny', signal,maxEvidenceSeconds)
   if (primary === null) throw Error('No se pudo verificar la voz: falta la transcripción local.')
@@ -159,13 +173,16 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   signal.throwIfAborted()
   const checked = second === null ? [] : tokens(second.text)
   if(policy==='strict-pronunciation'){
-    let third:string|null|undefined
-    if(wanted.length>0&&second&&!h3PronunciationAgreement(expected,primary.text,second.text,language)){
+    let independent:H3IndependentSpeech|null|undefined
+    if(second&&((wanted.length>0&&!h3PronunciationAgreement(expected,primary.text,second.text,language))
+      ||(wanted.length===0&&heard.length>0&&checked.length>0))){
       const independentDir=await resolveH3IndependentAsrDirectory(signal)
-      if(independentDir)third=await transcribeIndependent(video,independentDir,signal)
+      if(independentDir)independent=await transcribeIndependent(video,independentDir,signal)
     }
     signal.throwIfAborted()
-    onSpeechEvidence?.({ first:primary,second,...(third!==undefined?{ third }:{}) })
+    const third=independent?.text??(independent===null?null:undefined)
+    onSpeechEvidence?.({ first:primary,second,...(third!==undefined?{ third }:{}),
+      ...(independent?.tokenClock?{ thirdTokenClock:independent.tokenClock }:{}) })
     const agreement=resolveStrictH3Speech(expected,primary,second,third,language)
     if(!agreement.textVerified)return 'review'
     if(wanted.length===0)return true
@@ -208,7 +225,7 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
     const third=independentDir?await transcribeIndependent(video,independentDir,signal):null
     signal.throwIfAborted()
     if(third!==null){
-      const independent=tokens(third)
+      const independent=tokens(third.text)
       if(independent.length===checked.length
         &&checked.every((word,i)=>unaccent(word)===unaccent(independent[i]??''))
         &&hasLine(independent))return false

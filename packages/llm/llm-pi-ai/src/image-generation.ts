@@ -15,7 +15,7 @@ import { hybridName, baseName, localH3PreflightGuide, qwenName as LOCAL_QWEN_IMA
  * @module dsh-llm-pi-ai/image-generation
  */
 
-import { H3_SPEAKER_APPEARANCES, sampleVideo, inspectVideoTracks, parseH3ProductionDirections, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, type H3ProductionDirections, type NativeVideoAudio } from './video-generation.ts'
+import { H3_SPEAKER_APPEARANCES, sampleVideo, inspectVideoTracks, parseH3ProductionDirections, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, recordWorkspaceVideoLanguage, type H3ProductionDirections, type NativeVideoAudio } from './video-generation.ts'
 import { advanceStoredEpisode, currentEpisode, readStoredEpisodeStatus, singularityShotPlanIssue, type EpisodeStatus } from './video-episode-ledger.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
@@ -2066,7 +2066,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       const singularity = gateway.videoModelProfile?.() === singularityVideoId
       const videoName = singularity ? singularityVideoName : hybrid ? hybridName : baseName
       const model = videoName + ' + ' + LOCAL_QWEN_IMAGE_MODEL
-      const deliver = async (path: string) => {
+      const deliver = async (path: string,nativeReview=false) => {
         exec.signal.throwIfAborted()
         const tracks = await inspectVideoTracks(path)
         const sample = await sampleVideo(path, tracks.audio, exec.signal)
@@ -2074,7 +2074,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         const receipt = 'MP4 de ' + tracks.bytes + ' bytes. Pista de video presente. '
           + (tracks.audio ? 'Pista de audio presente.' : 'Sin pista de audio.')
           + ' ' + sample
-          + ' Sin comprobar diálogo, sincronía ni reproducción en altavoces.'
+          + (nativeReview?' Muestreo tecnico. Consulta la revision nativa adjunta; no equivale a una certificacion de labios.'
+            :' Sin comprobar diálogo, sincronía ni reproducción en altavoces.')
         if (tracks.bytes > 24_000_000) return { path, model, receipt }
         const data = await readFile(path)
         const attachment = await services.attachments.saveFile({ data, mediaType: 'video/mp4', name: basename(path) })
@@ -2267,9 +2268,12 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         const original=await readFile(path,{ signal:exec.signal })
         const reviewedBytes=Buffer.isBuffer(source)?source:await readFile(source,{ signal:exec.signal })
         if(!original.equals(reviewedBytes))throw Error('El resultado revisado no coincide con el candidato original; no se entregara otra copia.')
-        output=await deliver(path)
-      }else output = await deliver(await saveWorkspaceVideo(cwd, source))
-      return !Buffer.isBuffer(result) && result.finishWarning ? { ...output, finishWarning: result.finishWarning } : output
+        await recordWorkspaceVideoLanguage(path,nativeAudio?.language)
+        output=await deliver(path,true)
+      }else output = await deliver(await saveWorkspaceVideo(cwd, source,nativeAudio?.language))
+      return !Buffer.isBuffer(result) && result.finishWarning ? { ...output,finishWarning:result.finishWarning
+        +(savedOperation?.kind==='review'?' Revision nativa finalizada sobre el candidato exacto; comunica estos hallazgos y las limitaciones. '
+          +'No sustituyas la evidencia por otra transcripcion automatica sin solicitud explicita.':'') } : output
     },
   })
 }

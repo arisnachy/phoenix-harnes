@@ -25,7 +25,7 @@ const TRANSCRIBE_SCRIPT = [
   '    model = WhisperModel(sys.argv[2], device="cpu", compute_type="int8", local_files_only=True, cpu_threads=2, num_workers=1)',
   'except Exception:',
   '    model = WhisperModel("tiny", device="cpu", compute_type="int8", local_files_only=True, cpu_threads=2, num_workers=1)',
-  'segments, info = model.transcribe(sys.argv[1], beam_size=1, vad_filter=True, condition_on_previous_text=False)',
+  'segments, info = model.transcribe(sys.argv[1], language=sys.argv[3] or None, beam_size=1, vad_filter=True, condition_on_previous_text=False)',
   'cues = [{"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()} for s in segments if s.text.strip()]',
   'print(json.dumps({"language": info.language, "cues": cues}, ensure_ascii=False))',
 ].join('\n')
@@ -113,15 +113,39 @@ export function parseCapturedVideoAudio(value: unknown): CapturedVideoAudio {
  * @param path - Caller-owned local WebM/WAV/media file to transcribe.
  * @returns Recognized timecoded speech segments and detected language.
  */
-export async function transcribeLocalMediaFile(path: string): Promise<AudioTranscript> {
+const languageAliases:Record<string,string>={
+  spanish:'es',espanol:'es',castellano:'es',english:'en',ingles:'en',french:'fr',frances:'fr',
+  german:'de',aleman:'de',italian:'it',italiano:'it',portuguese:'pt',portugues:'pt',japanese:'ja',japones:'ja',
+  chinese:'zh',chino:'zh',korean:'ko',coreano:'ko',arabic:'ar',arabe:'ar',russian:'ru',ruso:'ru',
+}
+const whisperCodes=new Set('af am ar as az ba be bg bn bo br bs ca cs cy da de el en es et eu fa fi fo fr gl gu ha haw he hi hr ht hu hy id is it ja jw ka kk km kn ko la lb ln lo lt lv mg mi mk ml mn mr ms mt my ne nl nn no oc pa pl ps pt ro ru sa sd si sk sl sn so sq sr su sv sw ta te tg th tk tl tr tt uk ur uz vi yi yo zh'.split(' '))
+export function normalizeVideoSpeechLanguage(raw:string|undefined):string|undefined{
+  if(!raw)return undefined
+  const q=raw.trim().normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+  const code=languageAliases[q]??q.split(/[-_]/u)[0]
+  return code&&whisperCodes.has(code)?code:undefined
+}
+export function selectVideoSpeechLanguage(explicit:string|undefined,planned:string|undefined){
+  if(explicit!==undefined){
+    if(explicit.trim().toLowerCase()==='auto')return { source:'auto' as const }
+    const hint=normalizeVideoSpeechLanguage(explicit)
+    if(!hint)throw Error('VIDEO_AUDIO_LANGUAGE_INVALID')
+    return { hint,source:'explicit' as const }
+  }
+  const hint=normalizeVideoSpeechLanguage(planned)
+  return hint?{ hint,source:'production-plan' as const }:{ source:'auto' as const }
+}
+export async function transcribeLocalMediaFile(path: string,language?:string): Promise<AudioTranscript> {
+  const hint=language===undefined?'':normalizeVideoSpeechLanguage(language)
+  if(hint===undefined)throw Error('VIDEO_AUDIO_LANGUAGE_INVALID')
   const configuredModel=process.env.PHOENIX_VIDEO_WHISPER_MODEL
   const model=typeof configuredModel==='string' && ['tiny','base','small','large-v3'].includes(configuredModel)
     ? configuredModel : 'large-v3'
   const configuredPython=process.env.PHOENIX_VIDEO_PYTHON?.trim()
   const program=configuredPython || 'uv'
   const args=configuredPython
-    ? ['-c',TRANSCRIBE_SCRIPT,path,model]
-    : ['run','--offline','--no-project','--with','faster-whisper','python','-c',TRANSCRIBE_SCRIPT,path,model]
+    ? ['-c',TRANSCRIBE_SCRIPT,path,model,hint]
+    : ['run','--offline','--no-project','--with','faster-whisper','python','-c',TRANSCRIBE_SCRIPT,path,model,hint]
   const output=await new Promise<string>((resolve,reject)=>{
     let stdout='',settled=false
     const child=spawn(program,args,{ stdio:['ignore','pipe','pipe'],windowsHide:true,shell:false,

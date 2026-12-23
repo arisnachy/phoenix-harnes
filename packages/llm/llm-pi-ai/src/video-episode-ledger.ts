@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { copyFile, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { isVideoMp4, parseH3ProductionDirections, parseNativeVideoAudio, parseVideoBrief, prepareEpisode, type H3ProductionDirections, type NativeVideoAudio } from './video-generation.js'
+import { isVideoMp4, recordWorkspaceVideoReceipt, recordWorkspaceVideoLanguage, parseH3ProductionDirections, parseNativeVideoAudio, parseVideoBrief, prepareEpisode, type H3ProductionDirections, type NativeVideoAudio } from './video-generation.js'
 import { recallSeriesCharacter } from './series-character-refs.js'
 
 export interface EpisodeKey {
@@ -334,7 +334,10 @@ async function publish(root: string, value: StoredEpisode, source: Buffer | stri
   const folder = await childFolder(root, ['.artifacts', 'generated-videos'], true)
   if (folder === undefined) throw Error('No se encontró una carpeta de videos válida.')
   const target = join(folder, value.artifact)
-  if (await validMaster(target)) return
+  if (await validMaster(target)) {
+    await recordWorkspaceVideoLanguage(target,value.draft.nativeAudio?.language)
+    return
+  }
   const temp = join(folder, randomUUID() + '.tmp')
   try {
     if (typeof source === 'string') {
@@ -346,6 +349,7 @@ async function publish(root: string, value: StoredEpisode, source: Buffer | stri
     }
     signal.throwIfAborted()
     await rename(temp, target)
+    await recordWorkspaceVideoReceipt(target,value.draft.nativeAudio?.language).catch(()=>{})
   } finally {
     await rm(temp, { force: true })
   }

@@ -15,7 +15,7 @@ export function buildNgRetakeScenes(scenes:readonly string[],dialogue:readonly s
     return revised
   })
 }
-export type NgVoiceReview = 'corroborated'|'current-unverified'|'raw-tail-unverified'|'current-discrepancy'|'raw-tail-discrepancy'
+export type NgVoiceReview = 'corroborated'|'current-unverified'|'raw-tail-unverified'|'current-discrepancy'|'raw-tail-discrepancy'|'current-unplanned-speech'|'raw-unplanned-speech'|'ambient-voice-review'
 /** Keep the final-current and pre-trim raw verdicts separate. Failure to
  * certify a raw tail is not evidence of mispronounced dialogue. */
 export function classifyNgVoiceReview(current:boolean|'review',raw?:boolean|'review'):NgVoiceReview {
@@ -30,6 +30,9 @@ function voiceNotice(voice:boolean,review?:NgVoiceReview):string {
   switch(review){
     case 'raw-tail-unverified':return 'Dialogo corroborado en el video final; aun verifico que no se perdiera voz al ajustar la duracion. '
     case 'raw-tail-discrepancy':return 'Dialogo corroborado en el video final; detecte una discrepancia en el audio previo al recorte. '
+    case 'current-unplanned-speech':return 'Detecte habla no prevista corroborada; aun falta comprobar su origen visual y ambiente. '
+    case 'raw-unplanned-speech':return 'Detecte habla no prevista antes del ajuste de duracion; aun debo comprobar el video final. '
+    case 'ambient-voice-review':return 'Hay voces de ambiente permitidas; aun falta comprobar su mezcla y origen. '
     case 'current-discrepancy':return 'Area de mejora: discrepancia de pronunciacion o audio confirmada en el video final. '
     default:return 'Area de mejora: la revision de pronunciacion o audio aun no es concluyente. '
   }
@@ -38,12 +41,13 @@ function voiceNotice(voice:boolean,review?:NgVoiceReview):string {
 export function formatNgCandidateStatus(input:{ total:number
   voice:boolean
   voiceReview?:NgVoiceReview
+  extraSpeechNotice?:string
   visualStatus:string
   mouthStatus:string
   mixedFrames:readonly number[] }):string{
-  const approved=input.voice&&input.visualStatus==='consistent-samples'&&!input.mixedFrames.length&&['consistent-samples','not-applicable'].includes(input.mouthStatus)
+  const approved=input.voice&&!input.extraSpeechNotice&&input.visualStatus==='consistent-samples'&&!input.mixedFrames.length&&['consistent-samples','not-applicable'].includes(input.mouthStatus)
   return 'Prueba local Director NG: montaje conjunto de '+input.total+' tomas; no se ha demostrado que el motor renderizara solo una toma. '
-    +voiceNotice(input.voice,input.voiceReview)
+    +(input.extraSpeechNotice||voiceNotice(input.voice,input.voiceReview))
     +(input.mixedFrames.length?'Area de mejora: fotogramas superpuestos '+input.mixedFrames.join(',')+' en empalme. ':'')
     +(input.visualStatus==='consistent-samples'&&!input.mixedFrames.length?'Muestras de tomas y uniones coherentes. ':input.visualStatus==='visual-mismatch'?'Area de mejora visual confirmada. ':'Revision visual no concluyente. ')
     +(approved?'Candidato con muestras corroboradas. ':'Candidato conservado: no es entrega aprobada. ')

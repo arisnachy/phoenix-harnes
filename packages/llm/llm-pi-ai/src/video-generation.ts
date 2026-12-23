@@ -25,7 +25,7 @@ export function isVideoMp4(bytes: Buffer): boolean {
 }
 
 /** Record only a generated result in the Host's private receipt registry. */
-export async function recordWorkspaceVideoReceipt(path:string):Promise<void>{
+export async function recordWorkspaceVideoReceipt(path:string,spokenLanguage?:string):Promise<void>{
   const actual=await realpath(path),filename=basename(actual),folder=dirname(actual)
   if(!/^minimax-h3-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.mp4$/iu.test(filename)||basename(folder)!=='generated-videos'||basename(dirname(folder))!=='.artifacts')throw Error('Ruta de resultado de video no valida.')
   const info=await lstat(actual)
@@ -37,10 +37,36 @@ export async function recordWorkspaceVideoReceipt(path:string):Promise<void>{
   await mkdir(registry).catch((error:unknown)=>{if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error})
   const dir=await lstat(registry)
   if(!dir.isDirectory()||dir.isSymbolicLink()||(await realpath(registry)).toLowerCase()!==registry.toLowerCase())throw Error('Registro de medios no seguro.')
-  const receipt=JSON.stringify({ kind:'phoenix-generated-video-v1',path:actual,bytes:data.length,sha256:createHash('sha256').update(data).digest('hex') })
+  const sha256=createHash('sha256').update(data).digest('hex')
+  const language=typeof spokenLanguage==='string'&&/^[A-Za-z][A-Za-z -]{1,30}[A-Za-z]$/u.test(spokenLanguage.trim())
+    ?spokenLanguage.trim():undefined
+  const receipt=JSON.stringify({ kind:'phoenix-generated-video-v1',path:actual,bytes:data.length,sha256,...(language?{ spokenLanguage:language }:{}) })
   await writeFile(join(registry,filename+'.json'),receipt,{ flag:'wx' })
 }
-export async function saveWorkspaceVideo(cwd: string, data: Buffer | string): Promise<string> {
+/** Attach planned spoken language to an older, already hash-bound output.
+ * Never overwrite the original media receipt, authorize another path or imply actual speech. */
+export async function recordWorkspaceVideoLanguage(path:string,spokenLanguage:string|undefined):Promise<void>{
+  if(!spokenLanguage||!/^[A-Za-z][A-Za-z -]{1,30}[A-Za-z]$/u.test(spokenLanguage.trim()))return
+  try{
+    const actual=await realpath(path),filename=basename(actual),folder=dirname(actual)
+    if(!/^minimax-h3-[0-9a-f-]{36}\.mp4$/iu.test(filename)||basename(folder)!=='generated-videos'||basename(dirname(folder))!=='.artifacts')return
+    const registry=join(await realpath(resolveDshHome()),'generated-media-receipts')
+    const dir=await lstat(registry),file=join(registry,filename+'.json'),info=await lstat(file)
+    if(!dir.isDirectory()||dir.isSymbolicLink()||(await realpath(registry)).toLowerCase()!==registry.toLowerCase()
+      ||!info.isFile()||info.isSymbolicLink()||info.nlink!==1||info.size>4096)return
+    const receipt=JSON.parse(await readFile(file,'utf8')) as { kind?:string;path?:string;bytes?:number;sha256?:string;spokenLanguage?:string }
+    const videoInfo=await lstat(actual)
+    if(!videoInfo.isFile()||videoInfo.isSymbolicLink()||videoInfo.nlink!==1
+      ||videoInfo.size>64*1024*1024||videoInfo.size!==receipt.bytes)return
+    const data=await readFile(actual)
+    if(receipt.kind!=='phoenix-generated-video-v1'||receipt.path!==actual||receipt.bytes!==data.length||data.length>64*1024*1024
+      ||receipt.sha256!==createHash('sha256').update(data).digest('hex')||receipt.spokenLanguage)return
+    await writeFile(join(registry,filename+'.language.json'),JSON.stringify({
+      kind:'phoenix-generated-video-language-v1',path:actual,sha256:receipt.sha256,spokenLanguage:spokenLanguage.trim(),
+    }),{ flag:'wx' })
+  }catch{ /* A missing or conflicting sidecar never prevents a verified review. */ }
+}
+export async function saveWorkspaceVideo(cwd: string, data: Buffer | string, spokenLanguage?:string): Promise<string> {
   if (typeof data !== 'string' && (!isVideoMp4(data) || data.length > 30_000_000)) throw new Error('MiniMax H3 no devolvió un MP4 válido.')
   let folder = await realpath(resolve(cwd))
   for (const part of ['.artifacts', 'generated-videos']) {
@@ -55,11 +81,11 @@ export async function saveWorkspaceVideo(cwd: string, data: Buffer | string): Pr
   const path = join(folder, 'minimax-h3-' + randomUUID() + '.mp4')
   if (typeof data === 'string') {
     await copyFile(data, path, 1)
-    await recordWorkspaceVideoReceipt(path)
+    await recordWorkspaceVideoReceipt(path,spokenLanguage)
     return path
   }
   await writeFile(path, data, { flag: 'wx' })
-  await recordWorkspaceVideoReceipt(path)
+  await recordWorkspaceVideoReceipt(path,spokenLanguage)
   return path
 }
 
