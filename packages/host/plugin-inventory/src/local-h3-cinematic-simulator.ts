@@ -57,14 +57,19 @@ export interface H3SimulationResult {
 const named=(s:unknown):s is string=>typeof s==='string'&&s.trim().length>0&&s.length<=160
 const finite=(n:unknown):n is number=>typeof n==='number'&&Number.isFinite(n)
 const key=(s:string)=>s.trim().normalize('NFKC').toLowerCase()
+/** An opaque prose action is not a measured exclusive motor operation.
+ * Only an explicit channel and literal authored action/excerpt prove exclusivity.
+ * Structured graph motion and ownership operations have intrinsic channels. */
+const groundedActionChannel=(e:Event,scene:string):boolean=>e.kind!=='act'||(
+  !!e.channel&&['body','expression','gaze','hands'].includes(e.channel)&&named(e.evidence)&&named(e.action)
+    &&scene.includes(e.evidence)&&key(e.evidence).includes(key(e.action)))
 const channel=(e:Event,scene:string)=>{
   if(e.kind==='speak')return 'voice'
   if(e.kind==='visibility')return 'visibility'
   if(['pickup','putdown','handoff'].includes(e.kind))return 'hands'
   // Only a separate, explicitly staged action with a literal source excerpt
   // may run in a distinct channel. An unproven label stays the body channel.
-  if(e.kind==='act'&&e.channel&&['expression','gaze','hands'].includes(e.channel)&&named(e.evidence)&&named(e.action)
-    &&scene.includes(e.evidence)&&key(e.evidence).includes(key(e.action)))return e.channel
+  if(e.kind==='act'&&e.channel&&['expression','gaze','hands'].includes(e.channel)&&groundedActionChannel(e,scene))return e.channel
   return 'body'
 }
 const propOf=(e:Event)=>'prop'in e?e.prop:undefined
@@ -245,8 +250,17 @@ export function simulateH3CinematicPlan(scenePrompts:readonly string[],spec?:H3C
       if(a.kind==='speak'&&b.kind==='speak'){
         if(a.actor===b.actor||!a.intentionalOverlap||!b.intentionalOverlap)
           fail(b,'dialogue-overlap','Unplanned or same-speaker overlapping lines.')
-      }else if(a.actor===b.actor&&channel(a,scenePrompts[index]??'')===channel(b,scenePrompts[index]??''))
-        fail(b,'actor-action-overlap','Actor is assigned incompatible simultaneous actions in the same channel.')
+      }else if(a.actor===b.actor&&channel(a,scenePrompts[index]??'')===channel(b,scenePrompts[index]??'')){
+        const scene=scenePrompts[index]??''
+        // Do not turn an ungrounded supplemental annotation into a proved
+        // physical conflict. Explicit graph moves and grounded exclusive
+        // action channels remain hard constraints; uncertain plans are never
+        // marked valid or treated as observations.
+        if(groundedActionChannel(a,scene)&&groundedActionChannel(b,scene))
+          fail(b,'actor-action-overlap','Actor is assigned incompatible simultaneous actions in the same grounded channel ('+channel(a,scene)+').')
+        else
+          doubt(b,'actor-action-overlap','Overlapping action annotations ('+a.kind+'/'+b.kind+') lack literal channel evidence; cannot establish physical incompatibility. Distinguish gaze, expression, posture and movement or schedule separate intervals.')
+      }
       if(propOf(a)&&propOf(a)===propOf(b))fail(b,'prop-action-overlap','Same prop has overlapping ownership actions.')
     }
     type TimedEvent={ time:number;phase:'start'|'end';event:Event }

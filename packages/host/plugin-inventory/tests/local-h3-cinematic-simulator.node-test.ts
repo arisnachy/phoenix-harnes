@@ -130,3 +130,23 @@ test('canonical graph fixes only unique node aliases and duplicate scheduling, a
   assert.ok(uncertain.issues.some(i=>i.code==='pickup-location-after-invalid-movement'))
   assert.ok(!uncertain.issues.some(i=>i.code==='pickup-location-conflict'))
 })
+
+test('opaque overlapping look/lean annotations remain unconfirmed, exact gaze/body/voice can coexist, true conflicts block',()=>{
+  const scene='Lucia looks down at the key; she leans slightly over the table and speaks.'
+  const authored={ kind:'act',actor:'lucia',start:0,end:3,action:'leans slightly over the table',channel:'body',evidence:'she leans slightly over the table and speaks.' } as const
+  const ambiguous={ kind:'act',actor:'lucia',start:0,end:2,action:'looks at the key',channel:'gaze',evidence:'Lucia looks down at the key' } as const
+  const voice={ kind:'speak',actor:'lucia',start:1,end:2,text:'Una llave' } as const
+  const unclear=simulateH3CinematicPlan([prompts[0]!,scene],plan([],[ambiguous,authored,voice]))
+  assert.equal(unclear.status,'needs-review')
+  assert.ok(unclear.issues.some(i=>i.code==='actor-action-overlap'&&i.severity==='unclear'))
+  const grounded={ ...ambiguous,action:'looks down at the key' }
+  assert.equal(simulateH3CinematicPlan([prompts[0]!,scene],plan([],[grounded,authored,voice])).status,'valid-plan')
+  const conflictScene='Lucia leans slightly over the table; simultaneously jumps away from the table.'
+  const conflicting={ kind:'act',actor:'lucia',start:1,end:2,action:'jumps away from the table',channel:'body',evidence:'simultaneously jumps away from the table' } as const
+  const conflict=simulateH3CinematicPlan([prompts[0]!,conflictScene],plan([],[{ ...authored,evidence:'Lucia leans slightly over the table' },conflicting]))
+  assert.equal(conflict.status,'replan')
+  assert.ok(conflict.issues.some(i=>i.code==='actor-action-overlap'&&i.severity==='invalid'))
+  const moves=simulateH3CinematicPlan(prompts,plan([{ kind:'move',actor:'lucia',start:0,end:2,path:['table','door'] },{ kind:'move',actor:'lucia',start:1,end:3,path:['table','door','patio'] }]))
+  assert.equal(moves.status,'replan')
+  assert.ok(moves.issues.some(i=>i.code==='actor-action-overlap'&&i.severity==='invalid'))
+})
