@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { visibleLanguage, localToolFormatRepair } from '../src/visible-language.ts'
+import { visibleLanguage, localToolFormatRepair, checkSpanishStream } from '../src/visible-language.ts'
 
 describe('Finix visible language across tool continuation', () => {
   it('keeps the configured Spanish over stale English team narration', () => {
@@ -23,3 +23,33 @@ it.each(['renderiza el intro', 'sigue+', 'reanuda el episodio 1'])(
     expect(visibleLanguage(undefined, 'Team conversational language: English (en).', message)).toBe('es')
   },
 )
+
+describe('non-destructive local language guard', () => {
+  async function check(parts: string[]) {
+    async function* source() {
+      yield { type: 'block-start', index: 0, blockType: 'text' } as const
+      for (const text of parts) yield { type: 'text-delta', index: 0, text } as const
+    }
+    const result = []
+    for await (const item of checkSpanishStream(source(), 'Explica la situación en español.')) result.push(item)
+    return result
+  }
+
+  it('retries an English opening before showing any answer', async () => {
+    expect(await check(['I will ', 'explain the situation.'])).toEqual([null])
+  })
+
+  it('never erases already visible Spanish prose after a stray foreign word or paragraph', async () => {
+    const parts = ['Podemos comenzar por identificar las necesidades. ', 'The situation is complicated. ', 'Después evaluamos alternativas.']
+    const result = await check(parts)
+    expect(result).not.toContain(null)
+    expect(result.filter(item => item?.type === 'text-delta').map(item => item?.text)).toEqual(parts)
+  })
+
+  it('preserves specialized terminology and a late non-Latin character without restarting', async () => {
+    const parts = ['Primero se establece un objetivo común. ', 'El término self-concept puede aparecer en una referencia. ', 'La cita contiene 漢.']
+    const result = await check(parts)
+    expect(result).not.toContain(null)
+    expect(result.filter(item => item?.type === 'text-delta').map(item => item?.text)).toEqual(parts)
+  })
+})

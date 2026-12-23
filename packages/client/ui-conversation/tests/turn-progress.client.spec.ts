@@ -213,3 +213,12 @@ it('keeps task intent out of greetings', () => {
   expect(taskIntent('investiga las noticias')).toBe('status.researchPlan')
   expect(taskIntent('hola')).toBeUndefined()
 })
+
+it('uses only a public section in the current reasoning phase and gives active tools priority', () => {
+  const thought = assistantNode(4, 'running', 'reasoning')
+  const section = { title: 'Revisando los recuentos', paragraph: 'Contrasta la definicion usada por las dos fuentes.' }
+  const assistant = { ...thought, data: { ...(thought.data as object), publicReasoningSummary: section } }
+  expect(turnProgress(openTimeline(4), [assistant])).toEqual({ phase: 'thinking', activity: 'thinking', publicReasoningSummary: section })
+  expect(turnProgress(openTimeline(4), [assistant, toolNode(4, { running: true, name: 'web_search' })])?.publicReasoningSummary).toBeUndefined()
+  expect(turnProgress(closedTimeline(4), [assistant])).toBeNull()
+})

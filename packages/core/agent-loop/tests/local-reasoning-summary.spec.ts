@@ -1,0 +1,120 @@
+import { describe, expect, it, vi } from 'vitest'
+import { LocalReasoningSummary } from '../src/local-reasoning-summary.ts'
+
+const chunk = 'Compare the collection dates and the geographic scope. The reports cover different weeks. '.repeat(5)
+const wait = () => new Promise(resolve => setTimeout(resolve, 0))
+
+describe('local public reasoning summary', () => {
+  it('emits only the structured result, and forces loopback CPU inference in the configured language', async () => {
+    const output = { title: 'Comparando fechas', paragraph: 'Contrasta las semanas cubiertas por los dos informes.' }
+    const fetcher = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+      Response.json({ message: { content: JSON.stringify(output) } }))
+    const emit = vi.fn()
+    const tap = new LocalReasoningSummary('es', emit, fetcher, async () => true)
+    tap.push(0, chunk)
+    await wait()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    const [url, init] = fetcher.mock.calls[0]!
+    expect(String(url)).toBe('http://127.0.0.1:11449/api/chat')
+    expect(init?.redirect).toBe('error')
+    expect(JSON.parse(String(init?.body)).options.num_gpu).toBe(0)
+    expect(String(init?.body)).toContain('espa\u00f1ol')
+    expect(emit).toHaveBeenCalledWith(0, output)
+    tap.close()
+  })
+
+  it('derives a Spanish title from the structured sentence without a second generation', async () => {
+    const paragraph = 'Compruebo si ambas escenas mantienen la misma luz.'
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({
+      message: { content: JSON.stringify({ paragraph }) },
+    }))
+    const emit = vi.fn()
+    const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+    try {
+      tap.push(0, chunk)
+      await wait()
+      expect(emit).toHaveBeenCalledWith(0, { title: paragraph, paragraph })
+      expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)).format.required).toEqual(['paragraph'])
+    } finally { tap.close() }
+  })
+
+  it('refreshes the paragraph when a new focus has the same title', async () => {
+    const initial = { title: 'Revisando el rodaje', paragraph: 'Compara la luz de ambos planos.' }
+    const changed = { title: initial.title, paragraph: 'Comprueba la reacción del personaje.' }
+    const make = (section: typeof initial) => Response.json({ message: { content: JSON.stringify(section) } })
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(make(initial)).mockResolvedValueOnce(make(changed)).mockResolvedValueOnce(make(changed))
+    let time = 75_000
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => time)
+    const emit = vi.fn()
+    const tap = new LocalReasoningSummary('es', emit, fetcher, async () => true)
+    try {
+      for (let batch = 0; batch < 3; batch++) {
+        tap.push(0, chunk)
+        await wait()
+        time += 8_000
+      }
+      expect(emit.mock.calls).toEqual([[0, initial], [0, changed]])
+    } finally {
+      tap.close()
+      clock.mockRestore()
+    }
+  })
+
+  it('does not send even a bounded excerpt if the local model is unavailable', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+    const emit = vi.fn()
+    const tap = new LocalReasoningSummary('es', emit, fetcher, async () => false)
+    try {
+      tap.push(0, chunk)
+      await wait()
+      expect(fetcher).not.toHaveBeenCalled()
+      expect(emit).not.toHaveBeenCalled()
+    } finally { tap.close() }
+  })
+
+  it.each([
+    'Estoy actualizando los documentos del proyecto.',
+    'Estoy revisando el diagnóstico de un paciente.',
+    'Estoy revisando el correo privado ejemplo@example.com.',
+    'Comparo la luz de la cafetería con la luz de la cafetería para elegir un plano.',
+  ])('rejects public claims of external actions or private details', async (paragraph) => {
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({
+      message: { content: JSON.stringify({ paragraph }) },
+    }))
+    const emit = vi.fn()
+    const tap = new LocalReasoningSummary('es', emit, fetcher, async () => true)
+    try {
+      tap.push(0, chunk)
+      await wait()
+      expect(emit).not.toHaveBeenCalled()
+    } finally { tap.close() }
+  })
+
+  it('does not publish after cancellation, even if a response arrives late', async () => {
+    const fetcher = vi.fn(async () => {
+      await wait()
+      return Response.json({ message: { content: JSON.stringify({ title: 'Checking dates', paragraph: 'The reports cover different weeks.' }) } })
+    })
+    const emit = vi.fn()
+    const tap = new LocalReasoningSummary('en', emit, fetcher, async () => true)
+    tap.push(0, chunk)
+    tap.close()
+    await wait()
+    expect(emit).not.toHaveBeenCalled()
+  })
+
+  it('rejects raw echoes and deduplicates while an inference is in flight', async () => {
+    const fetcher = vi.fn(async () => Response.json({
+      message: { content: JSON.stringify({ title: 'Collection dates', paragraph: 'Compare the collection dates and the geographic scope.' }) },
+    }))
+    const emit = vi.fn()
+    const tap = new LocalReasoningSummary('en', emit, fetcher, async () => true)
+    tap.push(0, chunk)
+    tap.push(0, chunk)
+    await wait()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(emit).not.toHaveBeenCalled()
+    tap.close()
+  })
+})

@@ -1,0 +1,26 @@
+.section {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 64ch;
+}
+.title {
+  display: inline-flex;
+  align-items: center;
+  gap: .4em;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.chevron { opacity: .65; flex: none; }
+.paragraph { color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; font-weight: 400; line-height: 1.4; opacity: .90; margin-block-start: .3em; white-space: normal; overflow-wrap: anywhere; }

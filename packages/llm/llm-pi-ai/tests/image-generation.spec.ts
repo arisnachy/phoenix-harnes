@@ -1055,7 +1055,10 @@ it.skipIf(process.platform !== 'win32')('resumes a MiniMax episode through the r
 
 describe('local series character image workflow', () => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/gqkAAAAASUVORK5CYII=', 'base64')
-  const attach = { attachmentId: 'sha256:series-test-output', mediaType: 'image/png', bytes: png.length, width: 1, height: 1, name: 'qwen.png' } as const
+  const attach = {
+    attachmentId: 'sha256:series-test-output' as StoredImageAttachment['ref']['attachmentId'],
+    mediaType: 'image/png', bytes: png.length, width: 1, height: 1, name: 'qwen.png',
+  } as const
   const save = { prompt: 'Anime portrait', seriesCharacter: { mode: 'save', seriesId: 'neon-city', name: 'Aika' } }
   const reuse = { prompt: 'Anime portrait at a neon station', seriesCharacter: { ...save.seriesCharacter, mode: 'reuse' } }
 
@@ -1111,6 +1114,20 @@ describe('local series character image workflow', () => {
     }
   })
 
+  it('reports a successful reference input without exposing the source path', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'phoenix-qwen-source-receipt-'))
+    try {
+      const mock = setup(workspace)
+      const result = await mock.invoke({ prompt: 'Ken, four-angle model sheet', backend: 'qwen-image' },
+        'Crea a Ken como la imagen de frente, perfil y espalda.', 'phoenix-local', attach)
+      expect(result).toMatchObject({ provider: 'local', referenceSupplied: true })
+      expect(Object.keys(result as object)).not.toContain('sourcePath')
+      expect(Object.keys(result as object)).not.toContain('sourceAttachment')
+      expect(mock.render.mock.calls[0]?.[0].prompt).toContain('same character identity')
+    } finally {
+      await rm(workspace, { recursive: true, force: true })
+    }
+  })
   it('does not dispatch when the model invents intent, chooses cloud, or supplies a photo', async () => {
     const workspace = await mkdtemp(join(tmpdir(), 'phoenix-series-image-deny-'))
     const remote = vi.fn(async () => { throw new Error('Remote image call is forbidden') })

@@ -100,6 +100,8 @@ export interface Config {
   autoContinueMaxSegments?: AgentLoopConfig['autoContinueMaxSegments']
   /** Provider route IDs eligible for automatic output-limit continuation. */
   autoContinueProviders?: AgentLoopConfig['autoContinueProviders']
+  /** Opt-in local CPU progress summaries. */
+  localReasoningSummary?: AgentLoopConfig['localReasoningSummary']
   /** Allow the same user-requested conversation style as the system prompt. */
   matureConversation?: SystemPromptConfig['matureConversation']
   /** Whether the system prompt includes the fixed Harness identity (default true). */
@@ -190,6 +192,7 @@ export const Config = z.intersect([
 export function pickSpineConfig(config: Omit<Config, 'agents'>): Omit<Config, 'agents'> {
   return {
     ...config.maxParallelToolCalls !== undefined ? { maxParallelToolCalls: config.maxParallelToolCalls } : {},
+    ...config.localReasoningSummary !== undefined ? { localReasoningSummary: config.localReasoningSummary } : {},
     ...config.maxStepsPerTurn !== undefined ? { maxStepsPerTurn: config.maxStepsPerTurn } : {},
     ...config.includeHarnessIdentity !== undefined ? { includeHarnessIdentity: config.includeHarnessIdentity } : {},
     ...config.includeRuntimeContext !== undefined ? { includeRuntimeContext: config.includeRuntimeContext } : {},
@@ -270,5 +273,6 @@ export function apply(ctx: Context, config: Config): void {
   ctx.plugin(AgentLoop, {
     agents: config.agents ?? [],
     ...config.maxParallelToolCalls !== undefined ? { maxParallelToolCalls: config.maxParallelToolCalls } : {},
+    ...config.localReasoningSummary !== undefined ? { localReasoningSummary: config.localReasoningSummary } : {},
   })
 }

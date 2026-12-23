@@ -59,7 +59,8 @@ const englishGrammar = [
 
 /**
  * Inspect local Spanish prose across deltas without inspecting tool arguments or private reasoning.
- * Null requests a fresh completion before any tool call can be dispatched.
+ * Null requests a fresh completion only before visible prose is committed. Once
+ * the reader has seen useful text, preserve that response instead of erasing it.
  * @param stream - Provider chunks, including possibly fragmented text.
  * @param human - Actual request, for deliberate translation and source language exceptions.
  * @returns Original chunks in order or a single retry signal.
@@ -98,15 +99,20 @@ export async function* checkSpanishStream(stream: AsyncIterable<StreamChunk>, hu
   }
   let prefix = ''
   let checking = true
+  let publishedText = false
   for await (const chunk of stream) {
     if (chunk.type === 'tool-call-delta' || (chunk.type === 'block-start' && chunk.blockType === 'tool-call')) inspect = false
-    if (inspect && chunk.type === 'text-delta') {
+    if (inspect && !publishedText && chunk.type === 'text-delta') {
       if (drifts(chunk.text) || foreignSentence()) {
         yield null
         return
       }
     }
-    if (!checking) { yield chunk; continue }
+    if (!checking) {
+      if (chunk.type === 'text-delta' && chunk.text.trim()) publishedText = true
+      yield chunk
+      continue
+    }
     if (chunk.type === 'block-start' && chunk.blockType === 'text') { held.push(chunk); continue }
     if (chunk.type === 'text-delta' || (chunk.type === 'block-end' && chunk.block.type === 'text')) {
       held.push(chunk)
@@ -127,6 +133,7 @@ export async function* checkSpanishStream(stream: AsyncIterable<StreamChunk>, hu
       continue
     } else held.push(chunk)
     checking = false
+    if (held.some(item => item.type === 'text-delta' && item.text.trim())) publishedText = true
     yield* held
     held.length = 0
   }
