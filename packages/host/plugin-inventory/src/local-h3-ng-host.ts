@@ -15,7 +15,7 @@ import { alignNgShotSpeech, findNgVerifiedSeamGap } from './local-h3-ng-speech.j
 import { detectNgExtraSpeech, ngAmbientVoicePolicy, ngExtraSpeechNotice } from './local-h3-ng-unplanned-speech.js'
 import { buildNgRetakeScenes, classifyNgVoiceReview, formatNgCandidateStatus, formatNgVisualFindingNotice } from './local-h3-ng-retake.js'
 import { ngShotWindows, ngShotWindowSamples, reviewNgVisualMaster } from './local-h3-ng-visual-qa.js'
-import { assessNgBoundaryPlan, validateNgStateContract, buildNgWorkerScenes, NgBoundaryPreflightIncomplete } from './local-h3-ng-continuity.js'
+import { assessNgBoundaryPlan, validateNgStateContract, canonicalizeNgAuthoredEndpoints, buildNgWorkerScenes, NgBoundaryPreflightIncomplete } from './local-h3-ng-continuity.js'
 import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
 
 import { readQualifiedNgRuntime } from './local-h3-ng-runtime.js'
@@ -447,9 +447,9 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     if(reviewOnly||streamMaintenance)throw Error('El candidato guardado no existe o no tiene recibo; no se inicia otro render.')
   }
   // Fresh production only: check semantic causal continuity before any GPU lease or new reference.
-  const authoredStates=validateNgStateContract(plan.scenes)
+  const authoredStates=validateNgStateContract(plan.scenes,!scale24)
   const continuity=await assessNgBoundaryPlan(plan,{ baseURL:PHOENIX_LOCAL_PROXY_BASE_URL,manager:local,
-    ...(scale24?{ qualifiedSplit24:true as const }:{}) },signal).catch((error:unknown)=>{
+    ...(scale24?{ qualifiedSplit24:true as const,inspectAuthoredEndpoints:true as const }:{}) },signal).catch((error:unknown)=>{
     if(error instanceof NgBoundaryPreflightIncomplete){
       throw new HarnessError('El plan validado se conserva en la llamada original. Sin GPU, sin referencia y sin candidato. '
         +'La comprobacion preventiva no termino: '+error.message+' Reanuda el mismo plan con local_video_generation({}) sin reescribirlo. '
@@ -457,6 +457,8 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     }
     throw error
   })
+  const canonicalScenes=scale24?canonicalizeNgAuthoredEndpoints(plan.scenes,continuity.boundaries):plan.scenes
+  const workerTimeline=scale24?compileNikoTimeline({ ...plan,scenes:canonicalScenes },{ exactEditorialFrames:96 }):timeline
   let preserved:Buffer|undefined
   try{await mkdir(folder)}catch(e){
     if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e
@@ -476,7 +478,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     await writeFile(join(folder,'retry-claimed'),requestId,{ flag:'wx',signal })
     preserved=png
   }
-  await writeFile(join(folder,'continuity-preflight-'+Date.now()+'.json'),JSON.stringify({ requestId,authoredStates,...continuity }),{ flag:'wx',signal })
+  await writeFile(join(folder,'continuity-preflight-'+Date.now()+'.json'),JSON.stringify({ requestId,authoredStates,...(scale24?{ canonicalStates:validateNgStateContract(canonicalScenes) }:{}),...continuity }),{ flag:'wx',signal })
   const result=await local.withImageGpuTurn(async()=>{
     if(scale24)await claimSplit24(root,scale24,requestId,signal)
     const approvedReferences:{ path:string;id:string;name:string;description:string }[]=[]
@@ -490,7 +492,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
       await emit('reference',0,asset.png,'references')
     }
     const request=join(folder,preserved?'request-retry.json':'request.json')
-    await writeFile(request,JSON.stringify({ plan:{ ...clean,scenes:buildNgWorkerScenes(timeline.shots,timeline.cutAware),approvedReferences } }),{ flag:'wx',signal })
+    await writeFile(request,JSON.stringify({ plan:{ ...clean,scenes:buildNgWorkerScenes(workerTimeline.shots,workerTimeline.cutAware),approvedReferences } }),{ flag:'wx',signal })
     await emit('progress',1,Buffer.alloc(0),'rendering')
     const raw=await worker(root,scale24?join(root,'ng-split24-worker.mjs'):entry,request,signal,total,async (p)=>{
       await preview?.({ revision:requestId,sha:sha(Buffer.alloc(0)),data:Buffer.alloc(0),kind:'progress',ordinal:p.ordinal,total,

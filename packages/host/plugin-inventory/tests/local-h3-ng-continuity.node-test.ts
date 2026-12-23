@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { NgBoundaryPreflightIncomplete, assessNgBoundaryPlan, buildNgSpeechSchedule, collectNgAffectedShots, validateNgStateContract, buildNgWorkerScenes } from '../src/local-h3-ng-continuity.ts'
+import { NgBoundaryPreflightIncomplete, assessNgBoundaryPlan, buildNgSpeechSchedule, collectNgAffectedShots, validateNgStateContract, canonicalizeNgAuthoredEndpoints, ngEndpointDifferences, buildNgWorkerScenes } from '../src/local-h3-ng-continuity.ts'
 const plan = { imagePrompt:'Mira in observatory',visualStyle:'anime',durationSeconds:8,scenes:['Mira climbs and ends with both hands on ladder.','Mira starts with hand on eyepiece.'],dialogue:['','No esta en el mapa'] }
 const valid={ boundaries:[{ from:1,to:2,previousEnd:'both hands on ladder',nextStart:'hand on eyepiece',bridge:'missing transition from ladder to eyepiece',actorStates:[{ id:'Mira',role:'primary',previousEnd:'both hands on ladder',nextStart:'hand on eyepiece' }],propStates:[{ id:'ladder',previousEnd:'Mira gripping it',nextStart:'out of frame' }],environment:{ previousEnd:'observatory, same night',nextStart:'observatory, same night' },narrativeDependencies:[1],visualDependencies:[1],decision:'gap',reason:'Show her reaching the eyepiece while remaining on the ladder.' }] }
 const signal=new AbortController().signal
@@ -177,4 +177,25 @@ test('qualified 24-second standalone preflight checks all five boundaries and pr
   assert.equal(calls,1)
   await assert.rejects(assessNgBoundaryPlan({ ...six,durationSeconds:25 },{ ...config,qualifiedSplit24:true },signal),/tomas completas/i)
   assert.equal(calls,1)
+})
+
+test('requires semantic evidence before restoring omitted endpoint details; never accepts an actual mismatch by similarity',async()=>{
+  const scenes=['[state-in: Maya sits by door] Stand. [state-out: Maya stands by door holding red bag]',
+    '[state-in: Maya stands by door] She opens it. [state-out: Maya at open door holding red bag]']
+  const draft={ ...plan,scenes }
+  const opts={ ...options(valid),inspectAuthoredEndpoints:true as const }
+  const base={ ...valid.boundaries[0],decision:'continuous',previousEnd:'Maya stands by door holding red bag',nextStart:'Maya stands by door' }
+  assert.equal(ngEndpointDifferences(scenes).length,1)
+  await assert.rejects(assessNgBoundaryPlan(draft,{ ...opts,...options({ boundaries:[base] }) },signal),/equivalencia/)
+  const falseProof={ relation:'next-subset',previousQuote:'blue bag',nextQuote:'Maya stands by door',reason:'She has no change in location or pose.' }
+  await assert.rejects(assessNgBoundaryPlan(draft,{ ...opts,...options({
+    boundaries:[{ ...base,authoredEndpointCheck:falseProof }],
+  }) },signal),/equivalencia/)
+  const proof={ ...falseProof,previousQuote:'holding red bag' }
+  const receipt=await assessNgBoundaryPlan(draft,{ ...opts,...options({ boundaries:[{ ...base,authoredEndpointCheck:proof }] }) },signal)
+  const canonical=canonicalizeNgAuthoredEndpoints(scenes,receipt.boundaries)
+  assert.equal(canonical[1],'[state-in: Maya stands by door holding red bag] She opens it. [state-out: Maya at open door holding red bag]')
+  assert.equal(scenes[1],'[state-in: Maya stands by door] She opens it. [state-out: Maya at open door holding red bag]')
+  assert.doesNotThrow(()=>validateNgStateContract(canonical))
+  await assert.rejects(assessNgBoundaryPlan(draft,{ ...opts,...options({ boundaries:[{ ...base,decision:'gap',authoredEndpointCheck:proof }] }) },signal),/Toma 1 a 2/)
 })

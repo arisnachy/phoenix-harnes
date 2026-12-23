@@ -17,11 +17,11 @@ type Plan = { imagePrompt:string
   nativeAudio?:{ language:string;voice:string }
   speakerVoices?:readonly { speaker:string;voice:string }[] }
 type Route = { snapshot:()=>{ phase:string;selectedModelId:string };selectedModelMetadata?:()=>{ id:string;backend:string }|undefined }
-type Options = { baseURL:string;manager:Route;fetcher?:typeof fetch;qualifiedSplit24?:true }
+type Options = { baseURL:string;manager:Route;fetcher?:typeof fetch;qualifiedSplit24?:true; inspectAuthoredEndpoints?:true }
 type PhysicalState=string|Record<string,unknown>
 type EntityState={ id:string;role?:'primary'|'secondary';previousEnd:PhysicalState;nextStart:PhysicalState }
 type EnvironmentState={ previousEnd:PhysicalState;nextStart:PhysicalState }
-type Boundary = { from:number;to:number;actorStates:EntityState[];propStates:EntityState[];environment:EnvironmentState;narrativeDependencies:number[];visualDependencies:number[];previousEnd:PhysicalState;nextStart:PhysicalState;bridge:string;decision:'continuous'|'motivated-cut'|'gap'|'unclear';reason:string }
+type Boundary = { from:number;to:number;actorStates:EntityState[];propStates:EntityState[];environment:EnvironmentState;narrativeDependencies:number[];visualDependencies:number[];previousEnd:PhysicalState;nextStart:PhysicalState;bridge:string;decision:'continuous'|'motivated-cut'|'gap'|'unclear';reason:string;authoredEndpointCheck?:NgEndpointCheck }
 /** Predicted speaking time is separate from the later measured ASR clock. */
 export function buildNgSpeechSchedule(plan:Plan){
   return plan.scenes.flatMap((scene,i)=>{
@@ -44,14 +44,14 @@ export function collectNgAffectedShots(failed:number,dependencies:readonly NgDep
 }
 const publicError = (detail:string)=>Error('Area de mejora antes de generar: '+detail+' Corrige el plan de las tomas sin cambiar la historia, referencias ni dialogo literal; vuelve a llamar a la herramienta, sin preguntarle al usuario.')
 /** Explicit authored endpoint contracts; camera composition is separate from world state. */
-export function validateNgStateContract(scenes:readonly string[]){
+export function validateNgStateContract(scenes:readonly string[],checkEquality=true){
   const normalize=(s:string)=>s.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase()
   const states=scenes.map((scene,i)=>{
     if(scene.length>H3_PRODUCTION_LIMITS.scene)throw publicError('Toma '+(i+1)+': descripcion completa de '+scene.length
       +' caracteres; maximo '+H3_PRODUCTION_LIMITS.scene+'. Mueve detalles globales repetidos a visualStyle e imagePrompt.')
     const get=(tag:string,required:boolean)=>{
       const matches=[...scene.matchAll(new RegExp('\\['+tag+':\\s*([^\\]\\r\\n]+)\\]','giu'))]
-      if(matches.length>1||(required&&matches.length!==1))throw publicError('Toma '+(i+1)+': incluye exactamente una marca ['+tag+': estado fisico completo].')
+      if(matches.length>1||(required&&matches.length!==1)||(!checkEquality&&[...scene.matchAll(new RegExp('\\['+tag+':','giu'))].length!==matches.length))throw publicError('Toma '+(i+1)+': incluye exactamente una marca ['+tag+': estado fisico completo].')
       const value=matches[0]?.[1]?.trim()??''
       if(value.length>H3_PRODUCTION_LIMITS.state||(required&&value.length<4))throw publicError('Toma '+(i+1)+': ['+tag+'] tiene '+value.length
         +' caracteres; entre 4 y '+H3_PRODUCTION_LIMITS.state+'. Resume solo detalles fisicos redundantes.')
@@ -64,9 +64,45 @@ export function validateNgStateContract(scenes:readonly string[]){
   })
   for(let i=1;i<states.length;i++){
     const before=requireDefined(states[i-1]),after=requireDefined(states[i])
-    if(!after.sceneChange&&normalize(before.end)!==normalize(after.start))throw publicError('Toma '+before.ordinal+' a '+after.ordinal+': el estado de salida no coincide con el de entrada. Incluye la accion intermedia de forma visible antes de cambiar de plano.')
+    if(checkEquality&&!after.sceneChange&&normalize(before.end)!==normalize(after.start))throw publicError('Toma '+before.ordinal+' a '+after.ordinal+': el estado de salida no coincide con el de entrada. Incluye la accion intermedia de forma visible antes de cambiar de plano.')
   }
   return states
+}
+/** Compare explicit endpoints before any proposed normalization. */
+export type NgEndpointDifference={ from:number;to:number;previousEnd:string;nextStart:string }
+type NgEndpointCheck={ relation:'equivalent'|'next-subset';previousQuote:string;nextQuote:string;reason:string }
+export function ngEndpointDifferences(scenes:readonly string[]):NgEndpointDifference[]{
+  const states=validateNgStateContract(scenes,false)
+  const normalize=(s:string)=>s.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase()
+  return states.slice(1).flatMap((next,i)=>{
+    const prior=requireDefined(states[i])
+    return !next.sceneChange&&normalize(prior.end)!==normalize(next.start)
+      ?[{ from:prior.ordinal,to:next.ordinal,previousEnd:prior.end,nextStart:next.start }]:[]
+  })
+}
+function verifiedEndpoint(d:NgEndpointDifference,b:Boundary):NgEndpointCheck{
+  const evidence=b.authoredEndpointCheck
+  if(b.decision!=='continuous'||!evidence
+    ||!['equivalent','next-subset'].includes(evidence.relation)
+    ||typeof evidence.previousQuote!=='string'||evidence.previousQuote.trim().length<8
+    ||typeof evidence.nextQuote!=='string'||evidence.nextQuote.trim().length<8
+    ||!d.previousEnd.includes(evidence.previousQuote)||!d.nextStart.includes(evidence.nextQuote)
+    ||typeof evidence.reason!=='string'||evidence.reason.trim().length<12)
+    throw publicError('Toma '+d.from+' a '+d.to+': falta prueba de equivalencia de estados fisicos escritos. Conserva el movimiento causal y corrige los marcadores incompatibles.')
+  return evidence
+}
+/** Only approved restatements; all original scene actions and creative text remain. */
+export function canonicalizeNgAuthoredEndpoints(scenes:readonly string[],boundaries:readonly Boundary[]):string[]{
+  const differences=ngEndpointDifferences(scenes)
+  const out=[...scenes]
+  for(const d of differences){
+    const boundary=boundaries.find(b=>b.from===d.from&&b.to===d.to)
+    if(!boundary)throw publicError('Falta evidencia de la transicion '+d.from+' a '+d.to+'.')
+    verifiedEndpoint(d,boundary)
+    out[d.to-1]=requireDefined(out[d.to-1]).replace(/\[state-in:\s*[^\]\r\n]+\]/iu,()=> '[state-in: '+d.previousEnd+']')
+  }
+  validateNgStateContract(out)
+  return out
 }
 /** Translate only our own metadata into positive motion conditioning, retaining every creative field. */
 export function renderNgStateDirections(scene:string):string{
@@ -167,6 +203,7 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
   if(!pinned())throw publicError('No hay revisor local Strata disponible para verificar la continuidad.')
   const split24=options.qualifiedSplit24===true&&plan.durationSeconds===24&&plan.scenes.length===6
   if(plan.scenes.length<2||(!split24&&plan.scenes.length>4)||plan.scenes.some(s=>!s.trim()||s.length>H3_PRODUCTION_LIMITS.scene))throw publicError('El guion no contiene tomas completas para comparar.')
+  const differences=options.inspectAuthoredEndpoints===true?ngEndpointDifferences(plan.scenes):[]
   const speechSchedule=buildNgSpeechSchedule(plan)
   const brief=buildAdaptiveCinemaBrief({ imagePrompt:plan.imagePrompt,videoPrompt:plan.videoPrompt??'',
     ...(plan.visualStyle!==undefined?{ visualStyle:plan.visualStyle }:{}),durationSeconds:plan.durationSeconds,scenes:plan.scenes,
@@ -176,18 +213,20 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
     multipleSpeakers:new Set(speechSchedule.map(s=>s.speaker.toLowerCase()).filter(Boolean)).size>1,
   })
   const attempts:NgPreflightAttempt[]=[]
-  const input={ speechSchedule,imagePrompt:plan.imagePrompt,videoPrompt:plan.videoPrompt,nativeAudio:plan.nativeAudio,speakerVoices:plan.speakerVoices,visualStyle:plan.visualStyle,durationSeconds:plan.durationSeconds,scenes:plan.scenes.map((scene,i)=>({ ordinal:i+1,seconds:plan.durationSeconds/plan.scenes.length,scene,dialogue:plan.dialogue?.[i]??'' })) }
+  const input={ ...(differences.length?{ authoredEndpointDifferences:differences }:{}),speechSchedule,imagePrompt:plan.imagePrompt,videoPrompt:plan.videoPrompt,nativeAudio:plan.nativeAudio,speakerVoices:plan.speakerVoices,visualStyle:plan.visualStyle,durationSeconds:plan.durationSeconds,scenes:plan.scenes.map((scene,i)=>({ ordinal:i+1,seconds:plan.durationSeconds/plan.scenes.length,scene,dialogue:plan.dialogue?.[i]??'' })) }
   // More boundaries require more output, but a compact single response remains
   // the normal path. Retry only malformed/schema-cut replies, without simulator.
-  const initialTokens=2600+1200*(plan.scenes.length-1)
+  const initialTokens=Math.min(split24?10_000:8000,2600+1200*(plan.scenes.length-1)+280*differences.length)
   const deadline=AbortSignal.timeout(split24?240_000:180_000)
   const combined=AbortSignal.any([signal,deadline])
   const request=async(retry:boolean):Promise<ParsedBoundaryReply>=>{
     const maxTokens=retry?Math.min(split24?10_000:8000,initialTokens+1400):initialTokens
     const suffix=retry
-      ?' Repite solamente el JSON obligatorio boundaries; no incluyas simulation, markdown, prosa ni campos extra.'
-      :' '+simulationRules+' La simulacion es opcional: completa primero todos los boundaries; si no cabe omite simulation.'
-    const prompt=rules+' '+H3_STYLE_PLAN_CONTRACT+H3_PROP_TOPOLOGY_PLAN_CONTRACT
+      ?' Repite solamente el JSON obligatorio boundaries; no incluyas simulation, markdown, prosa ni campos extra. Incluye authoredEndpointCheck cuando se exige.'
+      :differences.length>=4?' Devuelve solamente boundaries con authoredEndpointCheck cuando se exige; omite simulation para preservar toda la evidencia.'
+        :' '+simulationRules+' La simulacion es opcional: completa primero todos los boundaries; si no cabe omite simulation.'
+    const endpointRules=differences.length?' Para cada authoredEndpointDifferences exige authoredEndpointCheck en el boundary correspondiente, con relation equivalent, next-subset, conflict o unclear, previousQuote y nextQuote como fragmentos literales de cada marcador, y reason concreto. Equivalent significa dos descripciones del mismo estado completo; next-subset significa que la entrada omite detalles del estado anterior sin contradecirlo ni introducir otros cambios, y la accion del plano los conserva. Revisa cada persona, ropa, ubicacion, mirada, pose, objeto, contacto, extras, luz y sonido; no clasifiques como equivalente si falta o cambia una accion visible o si la entrada agrega un estado nuevo. Una camara distinta no es traslado. En conflict o unclear usa decision gap o unclear. No apruebes por simple similitud de palabras. ':''
+    const prompt=rules+' '+endpointRules+H3_STYLE_PLAN_CONTRACT+H3_PROP_TOPOLOGY_PLAN_CONTRACT
       +' Aplica los siguientes aspectos de revision en la misma respuesta; no cambies ningun literal ni formato exigido y no generes revisiones del guion. '
       +brief.roleLenses+' Resume cada campo en una frase concreta; preserva entidades y estados necesarios. '+suffix
       +' Ejemplo de formato obligatorio (no copies su contenido ni su decision): '+example
@@ -243,6 +282,7 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
   if(gaps.length)throw publicError(gaps.map(b=>'Toma '+b.from+' a '+b.to+': '+b.reason).join(' / '))
   const dependencies:NgDependencies[]=[{ ordinal:1,narrative:[],visual:[] },...boundaries.map(b=>({ ordinal:b.to,
     narrative:b.narrativeDependencies,visual:b.visualDependencies }))]
+  for(const d of differences)verifiedEndpoint(d,requireDefined(boundaries.find(b=>b.from===d.from&&b.to===d.to)))
   const simulation=simulateBoundaryDraft(plan,simulationDraft)
   return { boundaries,memory:{ source:'planned-not-observed',boundaries },dependencies,speechSchedule,adaptive,simulation }
 }
