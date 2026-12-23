@@ -29,11 +29,11 @@ const actorKey = nikoIdentityKey
 const cut = /^\s*(?:\[(?:cut|scene change)\]\s*|(?:cut\s+to|corte\s+a|cambio\s+de\s+escena)\b\s*[:–—-]?\s*)/iu
 
 /** Parse explicit first-frame anchors and schedule independent tails before allocating GPU. */
-export function compileNikoTimeline(plan: Plan, options?:{ exactEditorialFrames:96 }): NikoTimeline {
+export function compileNikoTimeline(plan: Plan, options?:{ exactEditorialFrames:96;qualifiedSplit60?:true }): NikoTimeline {
   const total=plan.scenes.length
   if(!total || total>240 || !Number.isFinite(plan.durationSeconds) || plan.durationSeconds<=0
     || !plan.nativeAudio || (plan.dialogue && plan.dialogue.length!==total))throw Error('Plan del director incompatible.')
-  if(options && (plan.durationSeconds!==total*4 || total<2 || (total>4&&total!==6)))throw Error('El director NG requiere tomas editoriales exactas de cuatro segundos.')
+  if(options && (plan.durationSeconds!==total*4 || total<2 || (total>4&&total!==6&&!(options.qualifiedSplit60===true&&total===15))))throw Error('El director NG requiere tomas editoriales exactas de cuatro segundos.')
   assertNikoPlanPreflight(plan)
   const cutAware=plan.scenes.slice(1).some(scene=>cut.test(scene))
   const known=new Set<string>()

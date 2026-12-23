@@ -22,6 +22,8 @@ import { readQualifiedNgRuntime } from './local-h3-ng-runtime.js'
 import { readNgStream16Maintenance,qualifyCachedNgStream16 } from './local-h3-ng-stream16.js'
 import { readNgSplit4Maintenance,qualifySplitNgNative4 } from './local-h3-ng-split4-maintenance.js'
 import { readNgSplit24,split24WorkerEnv,claimSplit24,verifySplit24Receipt } from './local-h3-ng-scale24.js'
+import { readNgSplit60,split60WorkerEnv,claimSplit60,verifySplit60Receipt } from './local-h3-ng-scale60.js'
+import { assessNgBoundaryPlan60 } from './local-h3-ng-batched60.js'
 import { readNgRetake4Maintenance,qualifyRetakeNgNative4,resolveNgSavedRetakeCandidate } from './local-h3-ng-retake4-maintenance.js'
 import { ngPreviewJobId, readNgCandidatePreview } from './local-h3-ng-preview.js'
 import { observeH3WorldSamples, type H3WorldAttemptDiagnostic } from './local-h3-local-vision.js'
@@ -87,7 +89,8 @@ export function ngReferenceName(plan:Plan,cast:readonly string[]):string {
   return 'Protagonista'
 }
 export function ngQualificationEligible(plan: Plan): boolean {
-  return (plan.durationSeconds === 8 || plan.durationSeconds === 12 || plan.durationSeconds === 16 || plan.durationSeconds === 24)
+  return (plan.durationSeconds === 8 || plan.durationSeconds === 12 || plan.durationSeconds === 16 || plan.durationSeconds === 24
+    || plan.durationSeconds === 60)
     && plan.scenes.length === plan.durationSeconds / 4 && !plan.series
     && !plan.standaloneRepair && !plan.guideWav && !!plan.nativeAudio
 }
@@ -113,6 +116,7 @@ export async function ngSavedRetakeEligible(plan:Plan):Promise<boolean>{
 /** Host-owned enablement; model arguments never select executable paths. */
 export async function localNgDirectorEnabled(durationSeconds?:number): Promise<boolean> {
   const runtime=await readRuntime()
+  if(durationSeconds===60)return !!runtime&&!!await readNgSplit60(runtime.root,join(resolvePhoenixHome(),'video-ng-split60-qualification.json'))
   if(durationSeconds===24)return !!runtime&&!!await readNgSplit24(runtime.root,join(resolvePhoenixHome(),'video-ng-split24-qualification.json'))
   return !!runtime&&(durationSeconds!==16||runtime.scale16===true)
 }
@@ -223,6 +227,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     return { completed:4,total:4,...qualified }
   }
   if(plan.standaloneRepair){
+    if(plan.durationSeconds===60)throw Error('La retoma de quince partes aun no esta calificada. No se inicia otro render.')
     if(plan.durationSeconds===24)throw Error('La retoma selectiva de seis partes aun no esta calificada. Se conserva el candidato, sin render nuevo.')
     if(!await ngSavedRetakeEligible(plan))throw Error('Falta el candidato NG original revisado. No se inicia otro video.')
     const { standaloneRepair:edit,...original }=plan
@@ -260,13 +265,15 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     return await generateLocalNg({ ...original,scenes,characterReferences:refs },local,signal,
       async()=>{throw Error('No se puede redibujar la referencia conservada.')},media,preview)
   }
+  const scale60=plan.durationSeconds===60?await readNgSplit60(root,join(resolvePhoenixHome(),'video-ng-split60-qualification.json')):undefined
+  if(plan.durationSeconds===60&&(!scale60||plan.standaloneRepair||reviewOnly))throw Error('La prueba de 60s requiere calificacion explicita; la revision independiente es aparte.')
   const scale24=plan.durationSeconds===24?await readNgSplit24(root,join(resolvePhoenixHome(),'video-ng-split24-qualification.json')):undefined
   if(plan.durationSeconds===24&&(!scale24||plan.standaloneRepair))
     throw Error('La prueba de 24s requiere calificacion explicita; la revision completa de 24s es independiente.')
   if(!ngQualificationEligible(plan)||!local.withImageGpuTurn||(plan.durationSeconds===16&&runtime.scale16!==true))
     throw Error('Prueba NG requiere tomas de cuatro segundos y un perfil local calificado para la duración.')
   assertNikoPlanPreflight(plan)
-  const timeline=compileNikoTimeline(plan,{ exactEditorialFrames:96 })
+  const timeline=compileNikoTimeline(plan,{ exactEditorialFrames:96,...(scale60?{ qualifiedSplit60:true as const }:{}) })
   const total=plan.scenes.length
   const { characterReferences,...clean }=plan
   const requestId=sha(JSON.stringify({ ...clean, refs:characterReferences?.map(r=>({ name:r.name,sha:sha(r.png) })) }))
@@ -279,11 +286,12 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
       progress:{ phase,startedAt,phaseAt:Date.now() } })
   }
   const reviewed=join(folder,'result-reviewed-v5.json')
-  if(scale24&&!reviewOnly){
+  if((scale24||scale60)&&!reviewOnly){
     const prior=await lstat(saved).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
     if(prior){
       const raw=JSON.parse(await readFile(join(folder,'worker-receipt.json'),'utf8')) as unknown
-      await verifySplit24Receipt(root,raw,scale24)
+      if(scale60)await verifySplit60Receipt(root,raw,scale60)
+      else if(scale24)await verifySplit24Receipt(root,raw,scale24)
       const out=JSON.parse(await readFile(saved,'utf8')) as NgResult
       if(out.master!==await receipt(root,raw,total)||out.completed!==total||out.total!==total)throw Error('Candidato de 24s alterado.')
       return out
@@ -514,7 +522,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
   }
   // Fresh production only: check semantic causal continuity before any GPU lease or new reference.
   const authoredStates=validateNgStateContract(plan.scenes,!scale24)
-  const continuity=await assessNgBoundaryPlan(plan,{ baseURL:PHOENIX_LOCAL_PROXY_BASE_URL,manager:local,
+  const continuity=await (scale60?assessNgBoundaryPlan60:assessNgBoundaryPlan)(plan,{ baseURL:PHOENIX_LOCAL_PROXY_BASE_URL,manager:local,
     ...(scale24?{ qualifiedSplit24:true as const,inspectAuthoredEndpoints:true as const }:{}) },signal).catch((error:unknown)=>{
     if(error instanceof NgBoundaryPreflightIncomplete){
       throw new HarnessError('El plan validado se conserva en la llamada original. Sin GPU, sin referencia y sin candidato. '
@@ -546,6 +554,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
   }
   await writeFile(join(folder,'continuity-preflight-'+Date.now()+'.json'),JSON.stringify({ requestId,authoredStates,...(scale24?{ canonicalStates:validateNgStateContract(canonicalScenes) }:{}),...continuity }),{ flag:'wx',signal })
   const result=await local.withImageGpuTurn(async()=>{
+    if(scale60)await claimSplit60(root,scale60,requestId,signal)
     if(scale24)await claimSplit24(root,scale24,requestId,signal)
     const approvedReferences:{ path:string;id:string;name:string;description:string;groupMembers?:readonly string[] }[]=[]
     const assets=characterReferences?.length?characterReferences:[{ name:ngReferenceName(plan,timeline.shots[0]?.cast??[]),
@@ -554,7 +563,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
       signal.throwIfAborted()
       const path=join(folder,'reference-'+i+'.png')
       if(!preserved)await writeFile(path,asset.png,{ flag:'wx',signal })
-      const groupMembers=scale24&&!characterReferences?.length&&(timeline.shots[0]?.cast.length??0)>1
+      const groupMembers=(scale24||scale60)&&!characterReferences?.length&&(timeline.shots[0]?.cast.length??0)>1
         ?timeline.shots[0]?.cast:undefined
       approvedReferences.push({ path,id:'ref'+i,name:groupMembers?'Scene composition':asset.name,
         description:groupMembers?'Preserve the visible group identities, outfits, placement and environment.':
@@ -564,18 +573,19 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     const request=join(folder,preserved?'request-retry.json':'request.json')
     await writeFile(request,JSON.stringify({ plan:{ ...clean,scenes:buildNgWorkerScenes(workerTimeline.shots,workerTimeline.cutAware),approvedReferences } }),{ flag:'wx',signal })
     await emit('progress',1,Buffer.alloc(0),'rendering')
-    const raw=await worker(root,scale24?join(root,'ng-split24-worker.mjs'):entry,request,signal,total,async (p)=>{
+    const raw=await worker(root,scale60?join(root,'ng-split60-worker.mjs'):scale24?join(root,'ng-split24-worker.mjs'):entry,request,signal,total,async (p)=>{
       await preview?.({ revision:requestId,sha:sha(Buffer.alloc(0)),data:Buffer.alloc(0),kind:'progress',ordinal:p.ordinal,total,
         progress:{ phase:p.phase,startedAt,phaseAt:Date.now(),...(p.phase==='rendering'?{ step:p.step,steps:p.steps }:{}),...(p.estimate?{ estimate:p.estimate }:{}) } })
-    },async(ordinal,data)=>emit('candidate',ordinal,data,'rendering'),scale24?split24WorkerEnv(scale24,media.python):undefined)
-    if(scale24)await verifySplit24Receipt(root,raw,scale24)
+    },async(ordinal,data)=>emit('candidate',ordinal,data,'rendering'),scale60?split60WorkerEnv(scale60,media.python):scale24?split24WorkerEnv(scale24,media.python):undefined)
+    if(scale60)await verifySplit60Receipt(root,raw,scale60)
+    else if(scale24)await verifySplit24Receipt(root,raw,scale24)
     const master=await receipt(root,raw,total)
     await writeFile(join(folder,'worker-receipt.json'),JSON.stringify(raw),{ flag:'wx',signal })
     return master
   },signal)
-  if(scale24){
-    const out:NgResult={ completed:6,total:6,master:result,
-      finishWarning:'Prueba local Director NG: 24 segundos exactos, seis partes nativas y procesos aislados. '
+  if(scale24||scale60){
+    const out:NgResult={ completed:total,total,master:result,
+      finishWarning:'Prueba local Director NG: '+plan.durationSeconds+' segundos exactos, '+total+' partes nativas y procesos aislados. '
         +'Candidato conservado: no es entrega aprobada. Pendiente certificar visual, voces, labios, cortes, cola y deriva de audio; no publicar.' }
     await writeFile(saved,JSON.stringify(out),{ flag:'wx',signal })
     await emit('assembly',total,Buffer.alloc(0),'assembly')

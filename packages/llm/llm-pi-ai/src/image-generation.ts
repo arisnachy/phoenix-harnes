@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url'
 import type { Context } from '@phoenix-ai/cordis'
 import type { AttachmentStore, FileAttachmentRef, ImageAttachmentRef, ImageMediaType, StoredImageAttachment } from '@phoenix-ai/dsh-attachment'
 import { credentialRef } from '@phoenix-ai/dsh-credentials'
-import { H3_PRODUCTION_LIMITS, explicitStandaloneSplit24Request, HarnessError, type CallId, type ContentBlock } from '@phoenix-ai/dsh-llm'
+import { H3_PRODUCTION_LIMITS, explicitStandaloneSplit24Request, explicitStandaloneSplit60Request, HarnessError, type CallId, type ContentBlock } from '@phoenix-ai/dsh-llm'
 
 /** Stable failure classes used by the image bridge's diagnostics and tests. */
 export type CodexImageFailureKind = 'quota' | 'auth' | 'capability' | 'runtime'
@@ -1904,6 +1904,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Antes de renderizar, planifica cada unión: para acción continua mantén vestuario, lugar, luz, ritmo y ambiente de la toma anterior; si cambia el lugar, la hora o la luz intencionalmente, empieza scenes con [cut] y describe la transición.',
       'Ejemplo: Ken turns toward camera. [speaker: Ken] He smiles. En dialogue escribe solo la frase. Para una risa describe la acción.',
       'Usa nativeAudio y dialogue por toma, incluso para silencio verbal (cadena vacía). Mantén una sola boca visible al hablar.',
+      'Prueba standalone de 60s: solo si el usuario pide explicitamente un minuto y quince tomas de 4s, usa durationSeconds=60 y 15 scenes, sin seriesId ni WAV. Mantén 100-180 caracteres por estado (copia literalmente state-out como siguiente state-in). Una sola frase breve o silencio por toma, ambiente único y continuo; omite música si no pedida. No dividas ni cambies el número de tomas.',
       'Prueba local calificada de 24 segundos: solo si el usuario pide explicitamente 24 segundos y seis tomas, usa durationSeconds=24 y seis scenes de 4s; no uses seriesId ni WAV.',
     ].join(' '),
     parameters: {
@@ -2152,6 +2153,10 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         ?closeSingleTerminalStateOut(selectedArgs):selectedArgs
       if(!Object.keys(args).length)throw Error('No hay un plan de video previo verificable para reanudar. No se iniciara una generacion con duracion por defecto. Si el video ya fue entregado, inspecciona el archivo exacto con video_media_inspect.')
       const explicitSplit24=!!session?.events&&explicitStandaloneSplit24Request(latestUserText(session.events))
+      const explicitSplit60=!!session?.events&&explicitStandaloneSplit60Request(latestUserText(session.events))
+      if(explicitSplit60&&!savedOperation&&(args.durationSeconds!==60||!Array.isArray(args.scenes)||args.scenes.length!==15
+        ||args.resume===true||args.seriesId!==undefined||args.episode!==undefined||args.cast!==undefined||args.guideWav!==undefined))
+        throw new HarnessError('Conserva exactamente 60 segundos y quince tomas de cuatro segundos; no cambies el encargo.', 'PHOENIX_H3_SPLIT60_PLAN_REQUIRED')
       if(explicitSplit24&&!savedOperation&&(args.durationSeconds!==24||!Array.isArray(args.scenes)||args.scenes.length!==6
         ||args.resume===true||args.seriesId!==undefined||args.episode!==undefined||args.cast!==undefined||args.guideWav!==undefined))
         throw new HarnessError('Conserva exactamente 24 segundos y seis tomas de cuatro segundos; reutiliza el plan original sin cambiarlo a cuatro tomas.',
@@ -2244,7 +2249,12 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       const qualifiedShape=wantsSplit24&&hybrid&&singularity&&!!nativeAudio&&guideWav===undefined
         &&((explicitSplit24||!!split24Draft)&&!savedOperation||savedOperation?.kind==='review')
       if(wantsSplit24&&!qualifiedShape)throw Error('Seis tomas de 4s solo se admiten para una solicitud explicita de 24s standalone y perfil local calificado.')
-      const unsupported = singularity ? singularityShotPlanIssue(durationSeconds, scenes.length,qualifiedShape) : undefined
+      const wantsSplit60=durationSeconds===60&&scenes.length===15
+      const qualified60=wantsSplit60&&hybrid&&singularity&&!!nativeAudio&&guideWav===undefined&&explicitSplit60
+        &&!savedOperation&&!standaloneRepair
+      if(wantsSplit60&&!qualified60)
+        throw Error('Quince tomas de 4s requieren solicitud explicita de 60s y perfil local calificado.')
+      const unsupported = singularity ? singularityShotPlanIssue(durationSeconds, scenes.length,qualifiedShape,qualified60) : undefined
       if (unsupported) throw Error(unsupported)
       let reviewTarget:{ candidateSha:string }|undefined
       if(savedOperation?.kind==='review'||savedOperation?.kind==='memory-proof'){

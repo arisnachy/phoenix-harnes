@@ -9,6 +9,7 @@ interface EditorialClock {
 function requiresNgEditorialClock(plan: EditorialClock): boolean {
   return (plan.durationSeconds === 12 && plan.scenes.length === 3)
     || (plan.durationSeconds === 16 && plan.scenes.length === 4)
+    || (plan.durationSeconds === 60 && plan.scenes.length === 15)
 }
 
 function unavailable(plan: EditorialClock): Error {
