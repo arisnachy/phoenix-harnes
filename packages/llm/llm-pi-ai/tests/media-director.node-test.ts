@@ -130,3 +130,10 @@ test('official source is complete and integrity-pinned; missing or modified file
     assert.throws(()=>assertOfficialH3PromptSkill({ status:'invalid' },false),/no se inició un render/u)
   }finally{await rm(dir,{ recursive:true,force:true })}
 })
+
+test('production plans express dramatic beats, acting and motivated cinematography without speaking metadata or forced artificial cuts',()=>{
+  const guide=withMediaRoute(request('Haz un video de una toma de 15 segundos con conversación'),local,()=>({ status:'verified',skill:'original',guide:'official' }),()=>[]).system??''
+  for(const requirement of [/objetivo dramatico/u,/microgestos concretos/u,/eje de 180 grados/u,
+    /historia determina la duracion adaptativa/u,/descripcion tecnica, voz, actuacion, acotaciones y ambiente deben redactarse en ingles/u,
+    /no exige cuerpos inmoviles/u])assert.match(guide,requirement)
+})

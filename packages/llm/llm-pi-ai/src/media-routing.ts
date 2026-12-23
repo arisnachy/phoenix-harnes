@@ -174,6 +174,18 @@ export function withMediaRoute(options: GenerateOptions, resolve?: () => ReturnT
     production && 'Alcance: la regla de una frase y un hablante por toma pertenece a perfiles cortos legacy/NG actuales. '
       +'Solo cuando el Host habilite y califique explícitamente la toma nativa continua de 15 segundos y el esquema real exponga dialogueTurns, admite múltiples turnos literales temporizados en dicha toma; '
       +'usa exclusivamente ese campo tipado y voces de los hablantes previstos, sin duplicar el diálogo en scenes. Sin ambas condiciones no inventes dialogueTurns, no fuerces esta ruta ni rebajes las reglas legacy.',
+    production && 'Direccion artistica ANTES de GPU: determina objetivo dramatico, obstaculo, informacion que sabe cada personaje y cambio emocional entre principio y final. '
+      +'Cada beat tiene accion observable y reaccion: informacion nueva, gesto util, desplazamiento, mirada, tension, pausa o decision; no rellenes segundos con inmovilidad sin intencion.',
+    production && 'Actuacion: convierte motivacion, emociones y subtexto en microgestos concretos, postura, manos, cambio de mirada, ritmo y respuesta del interlocutor. '
+      +'El silencio lengua y boca en reposo no exige cuerpos inmoviles: sigue la accion, respiracion, reacciones y trayectoria. Evita repetir la misma accion o palabras para llenar tiempo.',
+    production && 'Fotografia y lenguaje: elige plano, encuadre, foco, lente y movimiento de camara que revelen el beat, no por rellenar. '
+      +'Respeta eje de 180 grados, mapa espacial, raccord y la intencion de plano largo o corte; si el usuario pide toma continua, usa una camara motivada sin cortes ni saltos. '
+      +'Si no fijo duracion o cortes, la historia determina la duracion adaptativa dentro del perfil calificado. No impongas cortes artificiales.',
+    production && 'Guion MiniMax: toda descripcion tecnica, voz, actuacion, acotaciones y ambiente deben redactarse en ingles segun el modo oficial. '
+      +'Conserva unicamente las palabras dichas dentro de los campos de dialogo literal. Nunca copies instrucciones de configuracion ni acotaciones junto a la frase. '
+      +'En dialogueTurns el campo delivery es intencion no hablada; el compilador lo transforma a descriptores acusticos controlados, no lo concatena al texto pronunciado.',
+    production && 'Revisa calidad artistica, no solo existencia: identifica cambios emocionales visibles, movimiento con motivo, composicion, reaccion, silencio y props; evita un plano estatico por omision. '
+      +'La verificacion es un segundo seguro, no una licencia para improvisar el guion.',
     production && 'Los recibos de calificacion, marcadores, caches y archivos internos del Host son de solo lectura para el modelo. Nunca los renombres, borres ni manipules para habilitar un reintento. Usa solo la recuperacion autorizada por el Host; si el recurso fisico no alcanza, conserva el plan y reporta la causa.',
     production && 'Si es un video suelto, omite seriesId, episode, cast y characters aunque tenga varias tomas. Describe el reparto en imagePrompt y scenes.',
     production && 'Para una serie conserva seriesId y episode. Para seguir consulta local_video_status(seriesId) y reanuda con '
