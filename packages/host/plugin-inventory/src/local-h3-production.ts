@@ -78,6 +78,7 @@ export type Plan = {
   standaloneSingle15?:true
   standaloneSingle15Multi?:true
   dialogueTurns?:readonly { speakerId:string;text:string;delivery?:string }[]
+  dialogueBeats?:readonly string[]
   requiredDialogueLiterals?:readonly string[]
   standalonePreencoderResume?:{ requestId:string;referenceSha:string }
   visualStyle?: string

@@ -1,6 +1,6 @@
 import { H3_LIBRARY_RULES,readH3LibraryFile,searchH3Library } from './local-h3-reference-library.ts'
 import { assertOfficialH3PromptSkill,readOfficialH3PromptSkill } from './local-h3-official-skill.ts'
-import { extractSingle15RequiredLiterals,parseSingle15DialogueTurns } from './local-h3-single15-turns.js'
+import { extractSingle15RequiredLiterals,parseSingle15DialogueTurns,parseSingle15DialogueBeats } from './local-h3-single15-turns.js'
 import { deriveLocalH3VideoPrompt } from './local-h3-brief.js'
 import { normalizeStandaloneSplit60 } from './local-h3-split60-normalize.js'
 import { explicitTwoShotPreservation, findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation, findExplicitSplit24Draft, closeSingleTerminalStateOut } from './local-h3-standalone-resume.ts'
@@ -1869,6 +1869,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       standaloneSingle15?:true
       standaloneSingle15Multi?:true
       dialogueTurns?:readonly { speakerId:string;text:string;delivery?:string }[]
+      dialogueBeats?:readonly string[]
       requiredDialogueLiterals?:readonly string[]
       standalonePreencoderResume?:{ requestId:string;referenceSha:string } },
       signal: AbortSignal, preview?: (item: LocalH3Preview) => Promise<void>): Promise<Buffer | {
@@ -1942,6 +1943,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           description: 'Híbrido: frase literal e idioma solicitado por toma. Una línea vacía indica personajes en silencio y conserva ambiente, música y efectos. MiniMax genera la voz nativa.' },
         scenes: { type: 'array', items: { type: 'string' }, maxItems: 240,
           description: 'Dirección visual interna en inglés (diálogo literal exclusivamente en dialogue). Una descripción distinta por toma: reparte la duración total de forma equilibrada en tomas de 5 a 15 s (máximo 240). Con Singularity en RTX 3060, salvo prueba explicita single15 autorizada, usa tomas de 5–6 s a 480p y 50 tomas para 300 s. De 6 a 12 s se admiten dos tomas cortas. En el director local NG, para 8 s en dos cortes o 12 s en tres cortes solicitados, usa cuatro segundos útiles por toma. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
+        dialogueBeats:{ type:'array',minItems:5,maxItems:7,items:{ type:'string',maxLength:800 },description:'Solo single15 con dialogueTurns: N*2+1 acciones en inglés, apertura antes de voz, acción durante primera frase, reacción durante pausa, acción durante segunda frase, cierre silencioso; con tres turnos añade pausa y acción. scenes describe solo composición, vestuario, posiciones iniciales, luz y cámara; no repitas la acción futura ni frases en scenes, videoPrompt o dialogueBeats.' },
         dialogueTurns:{ type:'array',minItems:2,maxItems:3,
           description:'Solo conversacion single15 explicitamente solicitada. Frases literales en orden, sin tiempos inventados; no combines dialogue.',
           items:{ type:'object',additionalProperties:false,required:['speakerId','text'],properties:{
@@ -2220,7 +2222,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       using operationDeadline=deadline(exec.signal,Math.max(1,budget-(performance.now()-toolStartedAt)),'LOCAL_H3_TIMEOUT')
       exec={ ...exec,signal:operationDeadline.signal }
       try {
-        if(args.dialogueTurns!==undefined&&!explicitSingle15Multi||explicitSingle15Multi&&(!Array.isArray(args.dialogueTurns)
+        if((args.dialogueTurns!==undefined||args.dialogueBeats!==undefined)&&!explicitSingle15Multi
+          ||explicitSingle15Multi&&(!Array.isArray(args.dialogueTurns)
           ||args.dialogueTurns.length<2||args.dialogueTurns.length>3||args.dialogue!==undefined))
           throw Error('Usa 2–3 dialogueTurns solo para la conversacion de una toma de 15 segundos explicitamente solicitada, sin dialogue.')
         if(explicitSingle15&&(!hybrid||!singularity||savedOperation||standaloneRepair||preencoderResume||existing?.kind==='resume'
@@ -2250,7 +2253,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
               ...(args.repairShots === undefined ? {} : { repairShots: args.repairShots }),
             }))
         }
-        const { durationSeconds = hybrid ? 15 : 5, scenes = [''], dialogue, dialogueTurns, guideWav, resume, characters, visualStyle, speakerVoices, storyDraft, nativeAudio: rawAudio, ...script } = args
+        const { durationSeconds = hybrid ? 15 : 5, scenes = [''], dialogue, dialogueTurns, dialogueBeats, guideWav, resume, characters, visualStyle, speakerVoices, storyDraft, nativeAudio: rawAudio, ...script } = args
         if (storyDraft !== undefined && script.seriesId === undefined) throw Error('storyDraft solo se usa para un episodio de una serie real.')
         if (script.repairShots !== undefined) throw Error('Usa repairShots con resume=true, seriesId y episode.')
         const nativeAudio = parseNativeVideoAudio(rawAudio)
@@ -2352,13 +2355,14 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           reviewTarget={ candidateSha:createHash('sha256').update(await readFile(path,{ signal:exec.signal })).digest('hex') }
         }
         const typedTurns=explicitSingle15Multi?parseSingle15DialogueTurns(dialogueTurns):undefined
+        const typedBeats=typedTurns?parseSingle15DialogueBeats(dialogueBeats,typedTurns):undefined
         const requiredDialogueLiterals=explicitSingle15Multi?extractSingle15RequiredLiterals(humanQuote):undefined
         const plan = {
           ...localH3Brief(script, scenes, hybrid), ...production, durationSeconds, scenes, workspace: cwd,
           ...(standaloneRepair?{ standaloneRepair }:{}),
           ...(preencoderResume?{ standalonePreencoderResume:preencoderResume }:{}),
           ...(qualifiedSingle15?{ standaloneSingle15:true as const }:{}),
-          ...(typedTurns?{ standaloneSingle15Multi:true as const,dialogueTurns:typedTurns,
+          ...(typedTurns?{ standaloneSingle15Multi:true as const,dialogueTurns:typedTurns,dialogueBeats:typedBeats??[],
             requiredDialogueLiterals:requiredDialogueLiterals??[] }:{}),
           ...(reviewTarget?(savedOperation?.kind==='memory-proof'?{ standaloneMemoryQualification:reviewTarget }:{ standaloneReview:reviewTarget }):{}),
           ...(Array.isArray(dialogue) ? { dialogue } : {}),

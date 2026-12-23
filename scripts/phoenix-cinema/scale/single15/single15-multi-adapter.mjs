@@ -66,28 +66,46 @@ export function compileMultiDialogueFixture({plan,requiredLiterals=[]}){
  const idea=text(plan.videoPrompt)||text(plan.imagePrompt);
  requireThat(!hasSpeechCue(visual)&&!hasSpeechCue(idea)&&allocation.slots.every(t=>!visual.includes(t.text)&&!idea.includes(t.text)),'Authored visual/summary must describe physical action only; typed turns own the only literals');
  const lang=/espa|spanish|castellano/i.test(plan.nativeAudio.language)?'Spanish':plan.nativeAudio.language;
+ // The upstream structured spoken[] compiler appends voices after shot.text.
+ // In a native one-shot conversation this puts them AFTER the closing silence.
+ // Use its supported inline @voice grammar, generated only by this host from
+ // typed turns, so the upstream event parser retains playback order.
+ const beats=plan.dialogueBeats;
+ requireThat(Array.isArray(beats)&&beats.length===allocation.slots.length*2+1&&beats.every(b=>typeof b==='string'&&b.trim()&&b.length<=800&&!/[<>@\[\]\r\n]/u.test(b)&&!hasSpeechCue(b)&&allocation.slots.every(t=>!b.includes(t.text))),'Provide ordered non-spoken physical beats: lead, each speaker action, each pause, and closing');
+ requireThat(!/[<>@\[\]\r\n]/u.test(visual)&&!/[\r\n\[\]():]/u.test(lang)&&cast.every(n=>!/[\r\n\[\]():@]/u.test(n)),'Unsafe native dialogue syntax delimiter');
  const time=n=>String(Number(n.toFixed(2)));
- const direction=['The camera remains continuous and the actors keep their planned physical actions. Until second '+time(allocation.leadSeconds)+', the visible people act quietly with relaxed closed lips.'];
- for(const t of allocation.slots){
-  direction.push('During seconds '+time(t.start)+' to '+time(t.end)+', '+t.speakerId+' articulates the specified utterance '+(t.index+1)+' with natural synchronized mouth movement. Other visible people carry on their own planned movements with resting closed lips.');
-  const next=allocation.slots[t.index+1];if(next)direction.push('From second '+time(t.end)+' to '+time(next.start)+', the people continue the scene with a quiet natural reaction and closed relaxed lips.');
- }
- direction.push('After second '+time(allocation.slots.at(-1).end)+', all visible people continue the scene silently with resting closed mouths and stable physical ambience through the final frame.');
  const spoken=allocation.slots.map(t=>({schema_version:1,text:t.text,speaker_id:'',voice:'Visible character '+t.speakerId+', '+t.nativeVoice,language:lang,delivery:t.nativeDelivery}));
  requireThat(new Map(allocation.slots.map(t=>[identity(t.speakerId),t.nativeVoice])).size===new Set(allocation.slots.map(t=>t.nativeVoice)).size,'Voice identities need distinguishable controlled acoustic descriptions');
- const doc={format:'h3-director-shots',schema_version:1,shots:[{id:'shot_1',start:0,end:15,text:visual+' '+direction.join(' '),spoken,media:[{schema_version:1,context_id:'ref0',role:'context'}]}]};
- const fixture={director:{idea,shots:JSON.stringify(doc),project_seconds:15,chunk_seconds:15,width:864,height:480,mode:'ref2va',continuity:'video_audio',pin_frames:'22',soundscape:text(plan.nativeAudio.soundscape)||'Continuous matching ambience',music:text(plan.nativeAudio.music)||'N/A',style:['Anime','Cinematic','Documentary','Photorealistic'].includes(plan.visualStyle)?plan.visualStyle:'None',output:'video'},contexts:[{media:'image',widgets:{image:basename(ref.path),name:'Scene composition',description:text(ref.description)||'Preserve the approved group identities and outfits',content:'composition',usage:'reference',preserve:'high',context_id:'ref0'}}]};
- return {fixture,allocation,spoken,candidateOnly:true};
+ const lead='Until second '+time(allocation.leadSeconds)+', '+beats[0].trim()+' Visible people have resting closed lips.';
+ const direction=[visual,'The camera remains continuous.',lead], anchors=[];
+ for(const t of allocation.slots){
+  const cue='During seconds '+time(t.start)+' to '+time(t.end)+',',line=spoken[t.index];
+  direction.push(cue+' '+beats[2*t.index+1].trim()+' The listening people have resting closed lips.');
+  direction.push('@voice('+line.voice+') ['+line.language+'] '+line.delivery+': '+line.text);
+  anchors.push(cue);
+  const next=allocation.slots[t.index+1];if(next)direction.push('From second '+time(t.end)+' to '+time(next.start)+', '+beats[2*t.index+2].trim()+' A quiet natural reaction, lips resting closed.');
+ }
+ const closing='After second '+time(allocation.slots.at(-1).end)+',';
+ direction.push(closing+' '+beats.at(-1).trim()+' All visible people have resting closed mouths and stable physical ambience through the final frame.');
+ const shotText=direction.join('\n');
+ const doc={format:'h3-director-shots',schema_version:1,shots:[{id:'shot_1',start:0,end:15,text:shotText,spoken:[],media:[{schema_version:1,context_id:'ref0',role:'context'}]}]};
+ const fixture={director:{idea:visual,shots:JSON.stringify(doc),project_seconds:15,chunk_seconds:15,width:864,height:480,mode:'ref2va',continuity:'video_audio',pin_frames:'22',soundscape:text(plan.nativeAudio.soundscape)||'Continuous matching ambience',music:text(plan.nativeAudio.music)||'N/A',style:['Anime','Cinematic','Documentary','Photorealistic'].includes(plan.visualStyle)?plan.visualStyle:'None',output:'video'},contexts:[{media:'image',widgets:{image:basename(ref.path),name:'Scene composition',description:text(ref.description)||'Preserve the approved group identities and outfits',content:'composition',usage:'reference',preserve:'high',context_id:'ref0'}}]};
+ return {fixture,allocation,spoken,shotText,anchors,closing,candidateOnly:true};
 }
 /** Native planner evidence: fail if upstream cannot carry ordered multiple spoken blocks. */
 export function confirmMultiDialoguePreview(compiled,preview){
  const c=preview?.chunks?.[0];requireThat(preview?.ok===true&&preview.fps===24&&preview.width===864&&preview.height===480&&preview.requested_frames===362&&preview.total_frames===362&&preview.chunks.length===1&&c.index===0&&c.mode==='ref2va'&&c.story_start_f===0&&c.story_end_f===362&&c.sampled_frames===362&&c.head_frames===0&&preview.issues?.length===0&&c.refs?.some(r=>r.ctx_id==='ref0'),'Native CPU planner did not retain one continuous 362-frame take and group reference');
  requireThat(c.shots?.length===1&&c.shots[0].shot_id==='shot_1'&&c.shots[0].shot_start_f===0&&c.shots[0].shot_end_f===360,'Editorial shot identity changed');
- const out=c.shots[0].spoken;requireThat(Array.isArray(out)&&out.length===compiled.spoken.length,'Native planner dropped or combined authored turns');
- let last=-1;
+ const out=c.shots[0];requireThat(Array.isArray(out.spoken)&&out.spoken.length===0&&out.text===compiled.shotText,'Native planner changed or duplicated inline dialogue events');
+ let last=-1;const speakerIds=new Map();
  for(const [i,s] of compiled.spoken.entries()){
-  const actual=out[i],position=c.prompt.indexOf(s.text);
-  requireThat(actual?.text===s.text&&actual.voice===s.voice&&actual.delivery===s.delivery&&actual.language===s.language&&position>last&&c.prompt.split(s.text).length===2&&c.prompt.includes(s.voice)&&c.prompt.includes('['+s.language+']'),'Native compiled utterance/voice/order changed');last=position;
+  if(!speakerIds.has(s.voice))speakerIds.set(s.voice,speakerIds.size+1);
+  const voiceEvent=s.voice+' (S'+speakerIds.get(s.voice)+') '+s.delivery+', <d>['+s.language+'] '+s.text+'</d>';
+  const position=c.prompt.indexOf(voiceEvent),anchor=c.prompt.indexOf(compiled.anchors[i]);
+  const next=c.prompt.indexOf(compiled.anchors[i+1]??compiled.closing);
+  requireThat(anchor>last&&position>anchor&&next>position&&c.prompt.split(s.text).length===2&&c.prompt.includes(s.voice),'Native dialogue is not interleaved with its playback action and closing silence');
+  last=position;
  }
- return {plannedOnly:true,utteranceCount:out.length,nativeSingleChunk:true,renderReady:false};
+ requireThat((c.prompt.match(/<d>/g)??[]).length===compiled.spoken.length,'Unexpected native vocal event');
+ return {plannedOnly:true,utteranceCount:compiled.spoken.length,nativeSingleChunk:true,renderReady:false};
 }

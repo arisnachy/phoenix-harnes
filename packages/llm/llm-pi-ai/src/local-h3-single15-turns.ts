@@ -18,3 +18,10 @@ export function parseSingle15DialogueTurns(raw:unknown):Single15DialogueTurn[]{
     return { speakerId:t.speakerId,text:t.text,...(typeof t.delivery==='string'?{ delivery:t.delivery }:{}) }
   })
 }
+
+/** Physical actions between/while native vocal events, in exact playback order. */
+export function parseSingle15DialogueBeats(raw:unknown,turns:readonly Single15DialogueTurn[]):string[]{
+  if(!Array.isArray(raw)||raw.length!==turns.length*2+1||raw.some(v=>typeof v!=='string'||!v.trim()||v.length>800
+    ||/[<>@\[\]\r\n]/u.test(v)||turns.some(t=>v.includes(t.text))))throw Error('Escribe dialogueBeats en orden: apertura, acción durante frase, pausa/reacción, acción durante la siguiente frase y cierre, sin diálogo ni marcas internas.')
+  return raw.map(v=>v.trim())
+}

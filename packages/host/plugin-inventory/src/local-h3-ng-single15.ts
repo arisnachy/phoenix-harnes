@@ -46,8 +46,8 @@ export function assertSingle15Plan(plan:Plan):void{
     ||plan.dialogue&&plan.dialogue.length!==1)throw Error('La toma single15 requiere forma exacta independiente y audio nativo.')
   if(plan.standaloneSingle15Multi===true){
     if(plan.dialogue!==undefined||!Array.isArray(plan.dialogueTurns)||plan.dialogueTurns.length<2||plan.dialogueTurns.length>3
-      ||!Array.isArray(plan.requiredDialogueLiterals))throw Error('La conversacion single15 requiere intervenciones tipadas y literales preservados.')
-  }else if(plan.dialogueTurns!==undefined||plan.requiredDialogueLiterals!==undefined)throw Error('No hay autorizacion para dialogo multiple single15.')
+      ||!Array.isArray(plan.requiredDialogueLiterals)||!Array.isArray(plan.dialogueBeats)||plan.dialogueBeats.length!==plan.dialogueTurns.length*2+1)throw Error('La conversacion single15 requiere intervenciones tipadas y literales preservados.')
+  }else if(plan.dialogueTurns!==undefined||plan.dialogueBeats!==undefined||plan.requiredDialogueLiterals!==undefined)throw Error('No hay autorizacion para dialogo multiple single15.')
 }
 const identity=(n:string)=>n.normalize('NFKC').trim().toLowerCase()
 /** A preserved reference cannot silently be reinterpreted as a different medium. */

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { explicitStandaloneSingle15Conversation } from '../../../llm/llm/src/local-video-shot-lengths.ts'
-import { extractSingle15RequiredLiterals,parseSingle15DialogueTurns } from '../../../llm/llm-pi-ai/src/local-h3-single15-turns.ts'
+import { extractSingle15RequiredLiterals,parseSingle15DialogueTurns,parseSingle15DialogueBeats } from '../../../llm/llm-pi-ai/src/local-h3-single15-turns.ts'
 import { assessSingle15MultiDialogue } from '../src/local-h3-single15-multi-review.ts'
 import { assertSingle15Plan,parseSingle15Marker,single15MultiFiles } from '../src/local-h3-ng-single15.ts'
 const H='a'.repeat(64),J='b'.repeat(64),K='c'.repeat(64)
@@ -26,7 +26,12 @@ test('separate marker and no untrusted dialogueTurns on ordinary one-line reques
   const plan={ standaloneSingle15:true as const,durationSeconds:15,scenes:['[cast: Elena, Tomás] One camera.'],workspace:'test',
     imagePrompt:'reference',videoPrompt:'scene',nativeAudio:{ language:'Spanish',voice:'natural',soundscape:'rain',music:'N/A' },dialogueTurns:turns }
   assert.throws(()=>assertSingle15Plan(plan))
-  assert.doesNotThrow(()=>assertSingle15Plan({ ...plan,standaloneSingle15Multi:true,requiredDialogueLiterals:[] }))
+  const beats=['Elena looks up.','Elena holds the book.','Tomás turns.','Tomás looks back.','Both breathe.']
+  assert.throws(()=>assertSingle15Plan({ ...plan,standaloneSingle15Multi:true,requiredDialogueLiterals:[] }))
+  assert.doesNotThrow(()=>assertSingle15Plan({ ...plan,standaloneSingle15Multi:true,requiredDialogueLiterals:[],dialogueBeats:beats }))
+  assert.deepEqual(parseSingle15DialogueBeats(beats,turns),beats)
+  assert.throws(()=>parseSingle15DialogueBeats(beats.slice(1),turns))
+  assert.throws(()=>parseSingle15DialogueBeats([...beats.slice(0,4),first.text],turns))
 })
 test('independent exact ordered word/timing AND actual mouth owner evidence are needed',()=>{
   const segments=[{ text:turns[0]?.text??'',start:3.1,end:4.3 },{ text:turns[1]?.text??'',start:5.4,end:7.1 }]
