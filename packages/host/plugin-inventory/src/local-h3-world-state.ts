@@ -150,7 +150,7 @@ function compare(a:Sample,b:Sample):Draft['findings'] {
 export function buildH3WorldReceipt(input:H3WorldObservationInput,raw:unknown):H3WorldReceipt|undefined {
   const { candidateSha,ordinal,startFrame,endFrame,decodedFrames,frames,previous }=input
   if(!hex.test(candidateSha)||![ordinal,startFrame,endFrame,decodedFrames].every(Number.isSafeInteger)
-    ||ordinal<1||startFrame<0||endFrame-startFrame<3||endFrame>decodedFrames||decodedFrames>362
+    ||ordinal<1||startFrame<0||endFrame-startFrame<3||endFrame>decodedFrames||(decodedFrames>362&&decodedFrames!==384)
     ||!validPrevious(previous,ordinal)||!record(raw)||typeof raw.complete!=='boolean'||!Array.isArray(raw.samples)
     ||raw.samples.length!==3||frames.length!==3)return undefined
   const wanted=sampleOrdinals(startFrame,endFrame)

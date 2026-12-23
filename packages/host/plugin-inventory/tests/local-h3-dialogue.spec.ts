@@ -201,3 +201,33 @@ it('uses a distinct recognizer to confirm unsolicited words even with a three-wo
     speech.independent=undefined
   }
 })
+
+it('strict mode uses a configured independent voice reader only to break a disagreement, never assigns its timestamps',async()=>{
+  vi.stubEnv('PHOENIX_H3_PARAKEET_DIR','test-model-dir')
+  const clip=Buffer.from('0000ftypisom'), bounds=vi.fn(), evidence=vi.fn()
+  const check=(limit?:number)=>verifyLocalH3Dialogue(clip,'Gracias, don Ramos, hasta luego','Spanish',AbortSignal.timeout(5000),
+    'Lucia',bounds,limit,undefined,'strict-pronunciation',evidence)
+  try {
+    speech.calls.length=0
+    speech.receipt={ text:'Gracias de un Ramos hasta luego',start:5.72,end:7.56 }
+    speech.fallback={ text:'Gracias Don Ramos hasta luego',start:5.78,end:7.34 }
+    speech.independent='Gracias, don Ramos, hasta luego'
+    expect(await check()).toBe(true)
+    expect(speech.calls).toEqual([75_000,90_000,45_000])
+    expect(bounds).not.toHaveBeenCalled()
+    expect(evidence).toHaveBeenLastCalledWith(expect.objectContaining({ third:speech.independent }))
+    expect(await check(8)).toBe('review')
+    speech.independent='Gracias, don Ramos, hasta mañana'
+    expect(await check()).toBe('review')
+    speech.calls.length=0
+    speech.receipt=speech.fallback
+    expect(await check(8)).toBe(true)
+    expect(speech.calls).toEqual([75_000,90_000])
+  }finally{
+    vi.unstubAllEnvs()
+    speech.receipt=undefined
+    speech.fallback=undefined
+    speech.independent=undefined
+    speech.calls.length=0
+  }
+})

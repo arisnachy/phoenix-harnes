@@ -282,7 +282,8 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     const speechBounds=alignNgShotSpeech(timeline.shots.map((shot,i)=>({
       speaker:/\[speaker:\s*([^\]]+)\]/iu.exec(shot.scene)?.[1]?.trim()??'',
       line:plan.dialogue?.[i]??'',firstFrame:i*96,lastExclusive:(i+1)*96,
-    })),speechEvidence.current?.first,speechEvidence.current?.second,requireDefined(plan.nativeAudio).language)
+    })),speechEvidence.current?.first,speechEvidence.current?.second,
+    requireDefined(plan.nativeAudio).language,speechEvidence.current?.third)
     await writeFile(join(folder,'speech-review-'+Date.now()+'.json'),JSON.stringify({ candidateSha:sha(video),speechBounds }),{ flag:'wx',signal })
     const visual=await reviewNgVisualMaster({ candidateSha:sha(video),frames:total*96,shots:timeline.shots,speechBounds,
       ...(plan.dialogue?{ dialogue:plan.dialogue }:{}),...(plan.visualStyle?{ visualStyle:plan.visualStyle }:{}),

@@ -1,3 +1,4 @@
+import { resolveStrictH3Speech } from '../src/local-h3-dialogue.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { alignNgShotSpeech, findNgVerifiedSeamGap, type NgSpeechTrace } from '../src/local-h3-ng-speech.ts'
@@ -27,4 +28,22 @@ test('repair requires both independent speech-free windows and 25ms guard',()=>{
   assert.equal(findNgVerifiedSeamGap([107,108],a,trace([['last',4,4.47],['next',5,6]])),undefined)
   assert.equal(findNgVerifiedSeamGap([107,109],a,b),undefined)
   assert.equal(findNgVerifiedSeamGap([107,108],a,undefined),undefined)
+})
+
+test('independent third exact reading resolves token splitting without guessing timestamps',()=>{
+  const text='Gracias, don Ramos, hasta luego'
+  const tiny={ text:'Gracias de un ramos hasta luego',bounds:{ start:5.72,end:7.56 },
+    ...trace([['Gracias',5.72,5.9],['de',5.91,6],['un',6,6.1],['ramos',6.11,6.4],['hasta',6.5,6.8],['luego',7,7.56]]) }
+  const large={ text:'Gracias Don Ramos, hasta luego',bounds:{ start:5.78,end:7.34 },
+    ...trace([['Gracias',5.78,5.95],['Don',6,6.1],['Ramos',6.11,6.4],['hasta',6.5,6.8],['luego',7,7.34]]) }
+  assert.equal(resolveStrictH3Speech(text,tiny,large,null,'Spanish').textVerified,false)
+  assert.equal(resolveStrictH3Speech(text,tiny,large,'Gracias, don Ramos, hasta mañana','Spanish').textVerified,false)
+  assert.deepEqual(resolveStrictH3Speech(text,tiny,large,text,'Spanish'),{ textVerified:true,bounds:{ start:5.72,end:7.56 } })
+  const shot={ speaker:'Lucia',line:text,firstFrame:96,lastExclusive:192 }
+  assert.equal(alignNgShotSpeech([shot],tiny,large,'Spanish')[0],undefined)
+  assert.deepEqual(alignNgShotSpeech([shot],tiny,large,'Spanish',text)[0],
+    { speaker:'Lucia',startFrame:139,endFrame:176,latestEndFrame:182,evidence:'independent-text-and-timed-endpoints' })
+  assert.deepEqual(resolveStrictH3Speech(text,{ ...tiny,words:undefined },large,text,'Spanish'),{ textVerified:true })
+  assert.equal(alignNgShotSpeech([shot],{ words:undefined },large,'Spanish',text)[0],undefined)
+  assert.equal(alignNgShotSpeech([shot],tiny,large,'Spanish',text+' '+text)[0],undefined)
 })

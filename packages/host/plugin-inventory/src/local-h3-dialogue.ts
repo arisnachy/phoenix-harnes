@@ -66,11 +66,12 @@ export interface NativeH3SpeechBounds {
   end: number
 }
 export interface H3WordEvidence { word:string; start:number; end:number }
-interface Transcript {
+export interface Transcript {
   text: string
   bounds?: NativeH3SpeechBounds
   words?: readonly H3WordEvidence[]
 }
+export interface H3SpeechEvidence { first:Transcript|null;second:Transcript|null;third?:string|null }
 const tokens = (value: string): string[] => value.normalize('NFKC').toLocaleLowerCase('es').match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
 
 /** A discrepancy in a spoken phoneme is evidence for review, not proof of bad speech. */
@@ -87,6 +88,29 @@ export function h3PronunciationAgreement(expected:string, first:string, second:s
   return [a,b].every(read=>read.length===wanted.length&&wanted.every((word,i)=>same(word,read[i])))
 }
 
+/** Two independent exact reads are necessary. Pronunciation equivalences stay
+ * bounded; independent untimed text never becomes a word timestamp. */
+export function resolveStrictH3Speech(expected:string,first:Transcript,second:Transcript|null,third:string|null|undefined,language:string){
+  const agree=(read:string)=>h3PronunciationAgreement(expected,read,read,language)
+  const a=agree(first.text),b=!!second&&agree(second.text),c=third!==null&&third!==undefined&&agree(third)
+  const textVerified=Number(a)+Number(b)+Number(c)>=2
+  if(!textVerified||!tokens(expected).length)return { textVerified }
+  if(!first.bounds||!second?.bounds)return { textVerified }
+  const l=first.bounds,r=second.bounds
+  if(!(l.start>=0&&l.end>l.start&&l.end<=16&&r.start>=0&&r.end>r.start&&r.end<=16))return { textVerified }
+  if(!a||!b){
+    const literal=tokens(expected),left=literal[0],right=literal.at(-1)
+    const endpoint=(trace:Transcript)=>!!left&&!!right&&!!trace.words?.length
+      &&h3PronunciationAgreement(left,trace.words[0]?.word??'',trace.words[0]?.word??'',language)
+      &&h3PronunciationAgreement(right,trace.words.at(-1)?.word??'',trace.words.at(-1)?.word??'',language)
+      &&Math.abs((trace.words[0]?.start??-1)-(trace.bounds?.start??-2))<.05
+      &&Math.abs((trace.words.at(-1)?.end??-1)-(trace.bounds?.end??-2))<.05
+    if(!endpoint(first)||!endpoint(second)||Math.abs(l.start-r.start)>.35||Math.abs(l.end-r.end)>.35
+      ||Math.min(l.end,r.end)<=Math.max(l.start,r.start))return { textVerified }
+  }
+  return { textVerified,bounds:{ start:Math.min(l.start,r.start),end:Math.max(l.end,r.end) } }
+}
+
 /**
  * Verify one generated take against the complete script without ignoring extra words.
  * @param video - MiniMax output bytes, not a user-supplied filename.
@@ -101,7 +125,7 @@ export function h3PronunciationAgreement(expected:string, first:string, second:s
 export async function verifyLocalH3Dialogue(video: Buffer, expected: string, language: string, signal: AbortSignal,
   _speaker?: string, onVerifiedSpeech?: (bounds: NativeH3SpeechBounds) => void, retainedEnd?: number,
   onConfirmedLateSpeech?: (bounds: NativeH3SpeechBounds) => void, policy?: 'strict-pronunciation',
-  onSpeechEvidence?: (evidence:{ first:Transcript;second:Transcript|null })=>void, maxEvidenceSeconds:16|16.5=16): Promise<boolean | 'review'> {
+  onSpeechEvidence?: (evidence:H3SpeechEvidence)=>void, maxEvidenceSeconds:16|16.5=16): Promise<boolean | 'review'> {
   signal.throwIfAborted()
   if (video.length < 12 || video.length > 25 * 1024 * 1024 || video.toString('ascii', 4, 8) !== 'ftyp') {
     throw Error('No se pudo verificar la voz: el video local no es válido.')
@@ -132,17 +156,22 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
     return null
   })
   signal.throwIfAborted()
-  onSpeechEvidence?.({ first:primary,second })
   const checked = second === null ? [] : tokens(second.text)
   if(policy==='strict-pronunciation'){
-    if(!second||!h3PronunciationAgreement(expected,primary.text,second.text,language))return 'review'
+    const independentDir=process.env.PHOENIX_H3_PARAKEET_DIR?.trim()
+    let third:string|null|undefined
+    if(independentDir&&wanted.length>0&&second&&!h3PronunciationAgreement(expected,primary.text,second.text,language))
+      third=await transcribeIndependent(video,independentDir,signal)
+    signal.throwIfAborted()
+    onSpeechEvidence?.({ first:primary,second,third })
+    const agreement=resolveStrictH3Speech(expected,primary,second,third,language)
+    if(!agreement.textVerified)return 'review'
     if(wanted.length===0)return true
-    if(!primary.bounds||!second.bounds)return 'review'
-    const union={ start:Math.min(primary.bounds.start,second.bounds.start),end:Math.max(primary.bounds.end,second.bounds.end) }
-    if(retainedEnd!==undefined&&union.end>retainedEnd)return 'review'
-    onVerifiedSpeech?.(union)
+    if(retainedEnd!==undefined&&(!agreement.bounds||agreement.bounds.end>retainedEnd))return 'review'
+    if(agreement.bounds)onVerifiedSpeech?.(agreement.bounds)
     return true
   }
+  onSpeechEvidence?.({ first:primary,second })
   // A single leading Spanish vocal reaction does not change the scripted line.
   // Require two independent matching reads, and preserve the whole audible reaction.
   const naturalReaction = (words: string[]) => spanish && wanted.length >= 2
@@ -265,7 +294,7 @@ async function transcribe(video: Buffer, language: string, mode: string, model: 
 }
 
 /** Preserve two real local word-timing traces, not a normalized final transcript. */
-export async function inspectH3SpeechEvidence(video:Buffer,language:string,signal:AbortSignal) {
+export async function inspectH3SpeechEvidence(video:Buffer,language:string,signal:AbortSignal):Promise<H3SpeechEvidence> {
   const first=await transcribe(video,language,'speech','tiny',signal)
   const second=await transcribe(video,language,'speech','large-v3',signal)
   return { first,second }
