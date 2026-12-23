@@ -118,11 +118,12 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
   const id=options.manager.snapshot().selectedModelId
   const pinned=()=>{const s=options.manager.snapshot(),m=options.manager.selectedModelMetadata?.();return !!id&&s.phase==='running'&&s.selectedModelId===id&&m?.id===id&&m.backend==='strata'}
   if(!pinned())throw publicError('No hay revisor local Strata disponible para verificar la continuidad.')
-  if(plan.scenes.length<2||plan.scenes.length>3||plan.scenes.some(s=>!s.trim()||s.length>2000))throw publicError('El guion no contiene tomas completas para comparar.')
+  if(plan.scenes.length<2||plan.scenes.length>4||plan.scenes.some(s=>!s.trim()||s.length>2000))throw publicError('El guion no contiene tomas completas para comparar.')
   const speechSchedule=buildNgSpeechSchedule(plan)
-  const brief=buildAdaptiveCinemaBrief({ imagePrompt:plan.imagePrompt,videoPrompt:plan.videoPrompt??'',visualStyle:plan.visualStyle,
-    durationSeconds:plan.durationSeconds,scenes:plan.scenes,dialogue:plan.dialogue,
-    nativeAudio:plan.nativeAudio,speakerVoices:plan.speakerVoices },{
+  const brief=buildAdaptiveCinemaBrief({ imagePrompt:plan.imagePrompt,videoPrompt:plan.videoPrompt??'',
+    ...(plan.visualStyle!==undefined?{ visualStyle:plan.visualStyle }:{}),durationSeconds:plan.durationSeconds,scenes:plan.scenes,
+    ...(plan.dialogue!==undefined?{ dialogue:plan.dialogue }:{}),...(plan.nativeAudio!==undefined?{ nativeAudio:plan.nativeAudio }:{}),
+    ...(plan.speakerVoices!==undefined?{ speakerVoices:plan.speakerVoices }:{}) },{
     multishotEdit:plan.scenes.length>2||plan.scenes.some(s=>/\[cut\]/iu.test(s)),
     multipleSpeakers:new Set(speechSchedule.map(s=>s.speaker.toLowerCase()).filter(Boolean)).size>1,
   })

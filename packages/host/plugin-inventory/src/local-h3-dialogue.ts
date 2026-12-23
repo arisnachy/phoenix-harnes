@@ -163,7 +163,7 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
     if(independentDir&&wanted.length>0&&second&&!h3PronunciationAgreement(expected,primary.text,second.text,language))
       third=await transcribeIndependent(video,independentDir,signal)
     signal.throwIfAborted()
-    onSpeechEvidence?.({ first:primary,second,third })
+    onSpeechEvidence?.({ first:primary,second,...(third!==undefined?{ third }:{}) })
     const agreement=resolveStrictH3Speech(expected,primary,second,third,language)
     if(!agreement.textVerified)return 'review'
     if(wanted.length===0)return true
