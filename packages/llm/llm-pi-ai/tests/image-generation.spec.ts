@@ -1030,25 +1030,37 @@ it.skipIf(process.platform !== 'win32')('resumes a MiniMax episode through the r
     installCodexImageGeneration(ctx)
     const render = registered.get('local_video_generation')!
     const status = registered.get('local_video_status')!
-    const exec = { signal: new AbortController().signal, agent: {
+    const controller = new AbortController()
+    const exec = { signal: controller.signal, agent: {
       options: { provider: 'phoenix-local' }, session: { header: { cwd: root } },
     } }
     const key = { seriesId: 'cuento', episode: 1 }
+    const storyDraft = {
+      entities:[{ id:'girl',kind:'character',name:'Niña' }],
+      beats:[{ id:'departure',shot:1,storyTime:1,presentation:1 },{ id:'return',shot:2,storyTime:2,presentation:2 }],
+      versions:[],facts:[],obligations:[],
+    }
     expect(await status.execute(key, exec)).toMatchObject({ episodeStatus: { state: 'not_found' } })
     await expect(render.execute({
-      ...key, cast: 'Una niña de abrigo violeta',
+      ...key, storyDraft, cast: 'Una niña de abrigo violeta',
       imagePrompt: 'Una tarde en el campo', videoPrompt: 'Paseo bajo el sol',
       nativeAudio: { language: 'Spanish', voice: 'Adult', soundscape: 'Wind', music: 'N/A' },
       durationSeconds: 20, scenes: ['Sale de casa', 'Regresa'], dialogue: ['Hasta luego', 'Ya volví'],
     }, exec)).rejects.toThrow(/Tomas guardadas: 1/u)
-    expect(await status.execute(key, exec)).toMatchObject({ episodeStatus: { state: 'pending', completed: 1, total: 2 } })
+    expect(await status.execute(key, exec)).toMatchObject({ episodeStatus: { state: 'pending', completed: 1, total: 2,
+      storyContext:{ source:'planned-not-observed',story:storyDraft,status:'rendering' } } })
     const result = await render.execute({ ...key, resume: true }, exec) as { path: string }
     expect(generate).toHaveBeenNthCalledWith(3, expect.objectContaining({
       durationSeconds: 20, scenes: ['Sale de casa', 'Regresa'], dialogue: ['Hasta luego', 'Ya volví'],
-    }), exec.signal)
+    }), expect.any(AbortSignal))
+    const renderSignal = generate.mock.calls[2]?.[1] as AbortSignal
+    expect(renderSignal.aborted).toBe(false)
     expect(await render.execute({ ...key, resume: true }, exec)).toMatchObject({ path: result.path })
     expect(await status.execute(key, exec)).toMatchObject({ episodeStatus: { state: 'complete', completed: 2, path: result.path } })
     expect(generate).toHaveBeenCalledTimes(3)
+    controller.abort('user-cancellation')
+    expect(renderSignal.aborted).toBe(true)
+    expect(renderSignal.reason).toBe('user-cancellation')
   } finally {
     await rm(root, { recursive: true, force: true })
   }

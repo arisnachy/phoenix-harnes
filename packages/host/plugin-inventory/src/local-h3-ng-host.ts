@@ -17,7 +17,7 @@ import { alignNgShotSpeech, findNgVerifiedSeamGap } from './local-h3-ng-speech.j
 import { detectNgExtraSpeech, ngAmbientVoicePolicy, ngExtraSpeechNotice } from './local-h3-ng-unplanned-speech.js'
 import { buildNgRetakeScenes, classifyNgVoiceReview, formatNgCandidateStatus, formatNgVisualFindingNotice } from './local-h3-ng-retake.js'
 import { ngShotWindows, ngShotWindowSamples, reviewNgVisualMaster } from './local-h3-ng-visual-qa.js'
-import { assessNgBoundaryPlan, validateNgStateContract, canonicalizeNgAuthoredEndpoints, buildNgWorkerScenes, NgBoundaryPreflightIncomplete } from './local-h3-ng-continuity.js'
+import { assessNgBoundaryPlan, formatNgCriticalReviewNotice, validateNgStateContract, canonicalizeNgAuthoredEndpoints, buildNgWorkerScenes, NgBoundaryPreflightIncomplete } from './local-h3-ng-continuity.js'
 import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
 
 import { readQualifiedNgRuntime } from './local-h3-ng-runtime.js'
@@ -633,6 +633,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     }
     throw error
   })
+  const criticalNotice='adaptive' in continuity?formatNgCriticalReviewNotice(continuity.adaptive.criticalReview):''
   const canonicalScenes=scale24||scale60?canonicalizeNgAuthoredEndpoints(plan.scenes,continuity.boundaries):plan.scenes
   const workerTimeline=scale24||scale60?compileNikoTimeline({ ...plan,scenes:canonicalScenes },
     { exactEditorialFrames:96,...(scale60?{ qualifiedSplit60:true as const }:{}) }):timeline
@@ -691,12 +692,13 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
       finishWarning:'Prueba local Director NG: '+plan.durationSeconds+' segundos exactos, '+total+' partes nativas y procesos aislados. '
         +('pendingSemanticBoundaries' in continuity&&continuity.pendingSemanticBoundaries.length
           ?'Continuidad semantica pendiente en '+continuity.pendingSemanticBoundaries.map(b=>b.from+'→'+b.to).join(', ')+'; solo coincide el estado escrito. ':'')
-        +'Candidato conservado: no es entrega aprobada. Pendiente certificar visual, voces, labios, cortes, cola y deriva de audio; no publicar.' }
+        +'Candidato conservado: no es entrega aprobada. Pendiente certificar visual, voces, labios, cortes, cola y deriva de audio; no publicar.'+criticalNotice }
     await writeFile(saved,JSON.stringify(out),{ flag:'wx',signal })
     await emit('assembly',total,Buffer.alloc(0),'assembly')
     return out
   }
-  const out=await reviewExisting(result,join(folder,preserved?'request-retry.json':'request.json'))
+  const reviewedOut=await reviewExisting(result,join(folder,preserved?'request-retry.json':'request.json'))
+  const out={ ...reviewedOut,finishWarning:reviewedOut.finishWarning+criticalNotice }
   await writeFile(saved,JSON.stringify(out),{ flag:'wx',signal })
   return out
 }

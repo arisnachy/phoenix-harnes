@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { NgBoundaryPreflightIncomplete, assessNgBoundaryPlan, buildNgSpeechSchedule, collectNgAffectedShots, validateNgStateContract, canonicalizeNgAuthoredEndpoints, ngEndpointDifferences, buildNgWorkerScenes } from '../src/local-h3-ng-continuity.ts'
+import { NgBoundaryPreflightIncomplete, assessNgBoundaryPlan, buildNgSpeechSchedule, collectNgAffectedShots,
+  validateNgStateContract, canonicalizeNgAuthoredEndpoints, ngEndpointDifferences, buildNgWorkerScenes,
+  formatNgCriticalReviewNotice } from '../src/local-h3-ng-continuity.ts'
 const plan = { imagePrompt:'Mira in observatory',visualStyle:'anime',durationSeconds:8,scenes:['Mira climbs and ends with both hands on ladder.','Mira starts with hand on eyepiece.'],dialogue:['','No esta en el mapa'] }
 const valid={ boundaries:[{ from:1,to:2,previousEnd:'both hands on ladder',nextStart:'hand on eyepiece',bridge:'missing transition from ladder to eyepiece',actorStates:[{ id:'Mira',role:'primary',previousEnd:'both hands on ladder',nextStart:'hand on eyepiece' }],propStates:[{ id:'ladder',previousEnd:'Mira gripping it',nextStart:'out of frame' }],environment:{ previousEnd:'observatory, same night',nextStart:'observatory, same night' },narrativeDependencies:[1],visualDependencies:[1],decision:'gap',reason:'Show her reaching the eyepiece while remaining on the ladder.' }] }
 const signal=new AbortController().signal
@@ -287,4 +289,91 @@ test('60s unsupported future-shot negative gets exact pair-only retry and stays 
   const changed={ ...draft,scenes:[scenes[0]!,scenes[1]!.replace('[state-in: '+same+']','[state-in: Tomas outside]'),scenes[2]!] }
   await assert.rejects(assessNgBoundaryPlan(changed,{ ...options({ boundaries:[first,second] }),
     inspectAuthoredEndpoints:true,optionalGraphRecovery:true },signal),/estados escritos distintos/)
+})
+
+test('high-risk screenplay receives exactly one fresh local advisory critic; its proposed rewrite cannot mutate approved inputs',async()=>{
+  const current={ ...plan,durationSeconds:12,scenes:['Mira walks.','Mira recalls a secret.','Mira reaches the telescope.'],
+    dialogue:['','No esta en el mapa',''],characterReferences:[{ name:'Mira',png:Buffer.from([1,2,3]) }] }
+  const before=JSON.stringify(current)
+  const boundaries=[1,2].map(from=>({ ...valid.boundaries[0],from,to:from+1,decision:'continuous',
+    nextStart:'both hands on ladder',narrativeDependencies:[from],visualDependencies:[from] }))
+  let calls=0
+  const receipt=await assessNgBoundaryPlan(current,{ ...options({ boundaries }),fetcher:async(_url,init)=>{
+    calls++
+    const body=JSON.parse(String(init?.body))
+    if(calls===1)return options({ boundaries }).fetcher()
+    assert.equal(body.messages.length,2)
+    assert.equal(body.model,'qwen4')
+    assert.match(body.messages[0].content,/contexto fresco/)
+    const data=JSON.parse(body.messages[1].content)
+    assert.equal(data.invariants.dialogue[1],'No esta en el mapa')
+    assert.equal(data.invariants.references[0].identity,'Mira')
+    assert.match(data.invariants.references[0].sha,/^[a-f0-9]{64}$/)
+    assert.equal(data.invariants.durationSeconds,12)
+    return options({ invariantSha:data.invariantSha,decision:'revise',
+      findings:[{ role:'narrative-critic',shot:2,reason:'Change the story',evidence:'Mira recalls a secret.' }],
+      revisedScenes:['Mira walks.','Mira changes her identity.','Mira reaches the telescope.'] }).fetcher()
+  } },signal)
+  assert.equal(calls,2)
+  assert.equal(receipt.adaptive.modelCalls,2)
+  assert.equal(receipt.adaptive.criticalReview?.status,'unresolved')
+  assert.equal(receipt.adaptive.criticalReview?.findings.length,1)
+  assert.equal(receipt.memory.source,'planned-not-observed')
+  assert.equal(JSON.stringify(current),before)
+})
+test('fresh critical review shares the one retry budget and never expands all long-video batches',async()=>{
+  const current={ ...plan,durationSeconds:12,scenes:['Mira walks.','Mira recalls a secret.','Mira reaches the telescope.'] }
+  const boundaries=[1,2].map(from=>({ ...valid.boundaries[0],from,to:from+1,decision:'continuous',
+    nextStart:'both hands on ladder',narrativeDependencies:[from],visualDependencies:[from] }))
+  let calls=0
+  const receipt=await assessNgBoundaryPlan(current,{ ...options({ boundaries }),optionalGraphRecovery:true,fetcher:async()=>{
+    calls++
+    return options({ boundaries }).fetcher()
+  } },signal)
+  assert.equal(calls,1)
+  assert.equal(receipt.adaptive.criticalReview?.status,'not-run')
+})
+
+test('fresh critic can request safe replan only for simulator-proved exact exclusive ownership contradiction',async()=>{
+  const affirmed='Tomas alone holds the key while Elena puts down the key.'
+  const own='Tomas holds the key; Elena stands at the table.'
+  const run=async(clause:string,witnessQuote=clause)=>{
+    const scenes=[own,'Elena recalls a secret.',clause]
+    const draft={ ...plan,durationSeconds:12,scenes,dialogue:['','',''] }
+    const boundaries=[1,2].map(from=>({ ...valid.boundaries[0],from,to:from+1,decision:'continuous',
+      nextStart:'both hands on ladder',narrativeDependencies:[from],visualDependencies:[from] }))
+    const criticalSimulation={ nodes:[{ id:'table',space:'room',zone:'table' }],edges:[],
+      actors:[{ id:'Elena',role:'principal',location:'table',visibility:'visible',evidence:'Elena stands at the table' },
+        { id:'Tomas',role:'principal',location:'table',visibility:'visible',evidence:'Tomas holds the key' }],
+      props:[{ id:'key',holder:'Tomas',location:'table',evidence:'Tomas holds the key' }],
+      shots:scenes.map((_s,i)=>({ ordinal:i+1,durationSeconds:4,camera:{ axis:'front',transition:'cut' },
+        events:i===2?[{ kind:'putdown',actor:'Elena',start:0,end:1,prop:'key',
+          evidence:witnessQuote,ownerEvidence:witnessQuote }]:[] })) }
+    let calls=0
+    try{
+      return await assessNgBoundaryPlan(draft,{ ...options({ boundaries }),fetcher:async(_url,init)=>{
+        if(++calls===1)return options({ boundaries }).fetcher()
+        const data=JSON.parse(JSON.parse(String(init?.body)).messages[1].content)
+        return options({ invariantSha:data.invariantSha,decision:'unclear',criticalSimulation,
+          findings:[{ role:'continuity',shot:3,evidence:witnessQuote,reason:'Possible conflicting holder.' }] }).fetcher()
+      } },signal)
+    }finally{
+      assert.equal(calls,2)
+      assert.deepEqual(draft.scenes,scenes)
+      assert.deepEqual(draft.dialogue,['','',''])
+    }
+  }
+  await assert.rejects(run(affirmed),{ code:'PHOENIX_H3_PREFLIGHT_SEMANTIC',message:/Toma 3: propiedad exclusiva/ })
+  for(const [clause,quote] of [
+    ['Tomas holds the key while Elena puts down the key.',undefined],
+    ['Not '+affirmed,affirmed],
+    ['Elena imagines '+affirmed,affirmed],
+    ['Elena holds and carries the key.',affirmed],
+  ] as const){
+    const receipt=await run(clause,quote)
+    assert.equal(receipt.adaptive.criticalReview?.status,'unresolved')
+    const notice=formatNgCriticalReviewNotice(receipt.adaptive.criticalReview)
+    assert.match(notice,/no verificada|no concluyente/)
+    assert.doesNotMatch(notice,/entrega aprobada/)
+  }
 })

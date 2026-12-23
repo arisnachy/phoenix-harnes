@@ -14,6 +14,21 @@ function capacity(literal,language,delivery){
   /^(?:es(?:[-_]|$)|spanish\b|espanol\b|castellano\b)/u.test(l)?2.5:/^(?:en(?:[-_]|$)|english\b|ingles\b)/u.test(l)?2.7:2.4;
  requireThat(units>0,'Utterance must contain actual words');return {units,rate,reservedSeconds:Math.max(1.25,quarter(units/rate+.5))};
 }
+// Native voice metadata is controlled English; raw model annotations are not
+// allowed to become acoustic conditioning text. Only the literal is speakable.
+function voiceDescriptor(card){
+ const v=norm(card.voice),a=norm(card.speakerAppearance);
+ const has=(p)=>p.test(v),female=/woman|female|mujer|femenin|girl|nina/.test(a+' '+v),male=/\b(?:man|male|hombre|masculin|boy|nino)\b/.test(a+' '+v);
+ const age=/child|kid|boy|girl|nino|nina/.test(a+' '+v)?'child':/elder|senior|older|ancian|mayor/.test(a+' '+v)?'older adult':'adult';
+ const sex=female&&!male?'female':male&&!female?'male':'neutral';
+ const pitch=has(/\b(?:low|deep|grave|baja|bajo)\b/)?'low-register':has(/\b(?:high|bright|aguda|agudo)\b/)?'high-register':'mid-register';
+ const character=has(/\b(?:warm|calid[oa])\b/)?'warm':has(/\b(?:calm|steady|calmad[oa]|tranquil[oa])\b/)?'calm':'clear';
+ const softness=has(/\b(?:soft|gentle|suave|whisper\w*|susurr\w*)\b/)?'soft':'natural';
+ const pace=has(/\b(?:slow\w*|unhurried|despacio|pausad\w*|lent\w*|whisper\w*|susurr\w*)\b/)?'measured':'conversational';
+ const accent=/dominican|dominican[oa]/.test(v)?'Dominican Spanish':/latin american|latinoamerican|spanish|espanol/.test(v)?'Latin American Spanish':'native speech';
+ return [age,sex,pitch,character,softness,pace,accent].join(', ');
+}
+function nativeDelivery(literal,delivery){const d=norm(delivery);if(/\b(?:whisper\w*|susurr\w*)\b/.test(d))return 'whispers';if(/\b(?:shout\w*|grit\w*)\b/.test(d))return 'shouts';return /[?？]$/.test(literal.trim())?'asks':'says';}
 /** requiredLiterals is trusted extracted user speech (never model-supplied). */
 export function allocateDialogueTurns({turns,cast,voices,language,requiredLiterals=[],durationSeconds=15}){
  requireThat(durationSeconds===15&&Array.isArray(turns)&&turns.length>=2&&turns.length<=3&&Array.isArray(cast)&&cast.length>=2&&cast.length<=6&&new Set(cast.map(identity)).size===cast.length&&cast.every(x=>identity(x)&&x.length<=80&&!/[<>\[\]\r\n]/u.test(x)),'Explicit 2–3 turns and a visible named cast required');
@@ -23,7 +38,7 @@ export function allocateDialogueTurns({turns,cast,voices,language,requiredLitera
   requireThat(t&&typeof t==='object'&&Object.keys(t).every(k=>['speakerId','text','delivery'].includes(k))&&typeof t.speakerId==='string'&&typeof t.text==='string'&&t.text.trim()&&t.text.length<=500&&!/[<>\[\]\r\n]/u.test(t.text)&&(!Object.hasOwn(t,'delivery')||typeof t.delivery==='string'&&t.delivery.length<=120),'Invalid typed dialogue turn; no caller timing or extra fields');
   const speaker=cast.find(n=>identity(n)===identity(t.speakerId)),card=voices.find(v=>identity(v.speaker)===identity(t.speakerId));
   requireThat(!!speaker&&!!card,'Utterance speaker is not an exact visible cast identity');
-  return {speakerId:speaker,text:t.text,voice:card.voice,delivery:text(t.delivery),...capacity(t.text,language,card.voice+' '+text(t.delivery))};
+  return {speakerId:speaker,text:t.text,voice:card.voice,delivery:text(t.delivery),nativeVoice:voiceDescriptor(card),nativeDelivery:nativeDelivery(t.text,t.delivery),...capacity(t.text,language,card.voice+' '+text(t.delivery))};
  });
  requireThat(new Set(normalized.map(t=>identity(t.speakerId))).size>=2,'At least two distinct speakers required');
  // Repeated literal requires a separate occurrence-aware qualification; don't silently alter user words.
@@ -58,7 +73,8 @@ export function compileMultiDialogueFixture({plan,requiredLiterals=[]}){
   const next=allocation.slots[t.index+1];if(next)direction.push('From second '+time(t.end)+' to '+time(next.start)+', the people continue the scene with a quiet natural reaction and closed relaxed lips.');
  }
  direction.push('After second '+time(allocation.slots.at(-1).end)+', all visible people continue the scene silently with resting closed mouths and stable physical ambience through the final frame.');
- const spoken=allocation.slots.map(t=>({schema_version:1,text:t.text,speaker_id:'',voice:'The visible on-screen character '+t.speakerId+', '+t.voice+(t.delivery?', '+t.delivery:''),language:lang,delivery:'says'}));
+ const spoken=allocation.slots.map(t=>({schema_version:1,text:t.text,speaker_id:'',voice:'Visible character '+t.speakerId+', '+t.nativeVoice,language:lang,delivery:t.nativeDelivery}));
+ requireThat(new Map(allocation.slots.map(t=>[identity(t.speakerId),t.nativeVoice])).size===new Set(allocation.slots.map(t=>t.nativeVoice)).size,'Voice identities need distinguishable controlled acoustic descriptions');
  const doc={format:'h3-director-shots',schema_version:1,shots:[{id:'shot_1',start:0,end:15,text:visual+' '+direction.join(' '),spoken,media:[{schema_version:1,context_id:'ref0',role:'context'}]}]};
  const fixture={director:{idea,shots:JSON.stringify(doc),project_seconds:15,chunk_seconds:15,width:864,height:480,mode:'ref2va',continuity:'video_audio',pin_frames:'22',soundscape:text(plan.nativeAudio.soundscape)||'Continuous matching ambience',music:text(plan.nativeAudio.music)||'N/A',style:['Anime','Cinematic','Documentary','Photorealistic'].includes(plan.visualStyle)?plan.visualStyle:'None',output:'video'},contexts:[{media:'image',widgets:{image:basename(ref.path),name:'Scene composition',description:text(ref.description)||'Preserve the approved group identities and outfits',content:'composition',usage:'reference',preserve:'high',context_id:'ref0'}}]};
  return {fixture,allocation,spoken,candidateOnly:true};
@@ -71,7 +87,7 @@ export function confirmMultiDialoguePreview(compiled,preview){
  let last=-1;
  for(const [i,s] of compiled.spoken.entries()){
   const actual=out[i],position=c.prompt.indexOf(s.text);
-  requireThat(actual?.text===s.text&&actual.voice===s.voice&&actual.language===s.language&&position>last&&c.prompt.split(s.text).length===2&&c.prompt.includes(s.voice)&&c.prompt.includes('['+s.language+']'),'Native compiled utterance/voice/order changed');last=position;
+  requireThat(actual?.text===s.text&&actual.voice===s.voice&&actual.delivery===s.delivery&&actual.language===s.language&&position>last&&c.prompt.split(s.text).length===2&&c.prompt.includes(s.voice)&&c.prompt.includes('['+s.language+']'),'Native compiled utterance/voice/order changed');last=position;
  }
  return {plannedOnly:true,utteranceCount:out.length,nativeSingleChunk:true,renderReady:false};
 }

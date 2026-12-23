@@ -21,6 +21,7 @@ import { hybridName, baseName, localH3PreflightGuide, qwenName as LOCAL_QWEN_IMA
  */
 
 import { H3_SPEAKER_APPEARANCES, sampleVideo, inspectVideoTracks, parseH3ProductionDirections, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, recordWorkspaceVideoLanguage, type H3ProductionDirections, type NativeVideoAudio } from './video-generation.ts'
+import { parseStoryDraft } from './story-bible-sqlite.js'
 import { advanceStoredEpisode, currentEpisode, readStoredEpisodeStatus, singularityShotPlanIssue, type EpisodeStatus } from './video-episode-ledger.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
@@ -1748,7 +1749,7 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
   services.tools.register({
     name: 'local_video_status',
     description: 'Consulta de solo lectura de MiniMax H3. Úsala cuando pregunten si hay MiniMax o video local. '
-      + 'Con seriesId devuelve el primer capítulo pendiente o el último terminado. Añade episode para buscar uno concreto.',
+      + 'Con seriesId devuelve el primer capítulo pendiente o el último terminado, con memoria planificada si existe. Añade episode para buscar uno concreto.',
     parameters: {
       type: 'object', additionalProperties: false,
       properties: { seriesId: { type: 'string' }, episode: { type: 'integer', minimum: 1 } },
@@ -1768,6 +1769,7 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
             seriesId: { type: 'string' }, episode: { type: 'integer' }, cast: { type: 'string' },
             completed: { type: 'integer' }, total: { type: 'integer' }, durationSeconds: { type: 'integer' },
             lastCompletedScene: { type: 'string' }, nextScene: { type: 'string' },
+            storyContext: { type: 'object', description: 'Contexto acotado del guion guardado, no observación ni canon aprobado.' },
             path: { type: 'string' }, requiresNativeAudio: { type: 'boolean', const: true }, blockedShot: { type: 'string' }, finishWarning: { type: 'string' },
           } },
         },
@@ -1982,6 +1984,25 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           properties: {
             scenes: { type: 'array', items: { type: 'string', maxLength: 2000 }, minItems: 1, maxItems: 240 },
             dialogue: { type: 'array', items: { type: 'string', maxLength: 500 }, minItems: 1, maxItems: 240 },
+          },
+        },
+        storyDraft: {
+          type: 'object', additionalProperties: false, required: ['entities','beats','versions','facts','obligations'],
+          description: 'Solo para series: memoria planificada. Consulta local_video_status primero. Mantén IDs estables, cronología narrativa separada del orden de presentación, vestuario/voz/objetos y obligaciones. Nunca implica revisión aprobada.',
+          properties: {
+            entities: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id','kind','name'],
+              properties: { id:{ type:'string' }, kind:{ type:'string',enum:['character','extra','prop','location'] }, name:{ type:'string' } } } },
+            beats: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id','shot','storyTime','presentation'],
+              properties:{ id:{ type:'string' },shot:{ type:'integer',minimum:1 },storyTime:{ type:'integer',minimum:0 },
+                presentation:{ type:'integer',minimum:1 } } } },
+            versions:{ type:'array',items:{ type:'object',additionalProperties:false,required:['entityId','attribute','storyTime','value'],
+              properties:{ entityId:{ type:'string' },attribute:{ type:'string',enum:['wardrobe','voice','appearance','position','holder','state'] },
+                storyTime:{ type:'integer',minimum:0 },value:{ type:'string' } } } },
+            facts:{ type:'array',items:{ type:'object',additionalProperties:false,required:['id','text','knownBy','storyTime'],
+              properties:{ id:{ type:'string' },text:{ type:'string' },knownBy:{ type:'array',items:{ type:'string' } },
+                storyTime:{ type:'integer',minimum:0 } } } },
+            obligations:{ type:'array',items:{ type:'object',additionalProperties:false,required:['id','setup','resolution'],
+              properties:{ id:{ type:'string' },setup:{ type:'string' },resolution:{ anyOf:[{ type:'string' },{ type:'null' }] } } } },
           },
         },
         seriesId: { type: 'string', description: 'Slug estable de la serie, reutilizado en todos sus episodios.' },
@@ -2229,7 +2250,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
               ...(args.repairShots === undefined ? {} : { repairShots: args.repairShots }),
             }))
         }
-        const { durationSeconds = hybrid ? 15 : 5, scenes = [''], dialogue, dialogueTurns, guideWav, resume, characters, visualStyle, speakerVoices, nativeAudio: rawAudio, ...script } = args
+        const { durationSeconds = hybrid ? 15 : 5, scenes = [''], dialogue, dialogueTurns, guideWav, resume, characters, visualStyle, speakerVoices, storyDraft, nativeAudio: rawAudio, ...script } = args
+        if (storyDraft !== undefined && script.seriesId === undefined) throw Error('storyDraft solo se usa para un episodio de una serie real.')
         if (script.repairShots !== undefined) throw Error('Usa repairShots con resume=true, seriesId y episode.')
         const nativeAudio = parseNativeVideoAudio(rawAudio)
         const production = parseH3ProductionDirections({ visualStyle, speakerVoices,
@@ -2293,8 +2315,10 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           const { seriesId, episode, cast, ...prompts } = script
           if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
           || (cast !== undefined && typeof cast !== 'string')) throw Error('Un episodio requiere MiniMax híbrido, seriesId y episode. Para video suelto omite seriesId, episode, cast y characters; describe el reparto en imagePrompt y scenes.')
+          const plannedStory = storyDraft === undefined ? undefined : parseStoryDraft(storyDraft,scenes.length)
           return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, {
             ...localH3Brief(prompts, scenes, hybrid), ...production, durationSeconds, scenes,
+            ...(plannedStory === undefined ? {} : { storyDraft: plannedStory }),
             ...(cast === undefined ? {} : { cast }),
             ...(Array.isArray(characters) ? { characters } : {}),
             ...(Array.isArray(dialogue) ? { dialogue } : {}),

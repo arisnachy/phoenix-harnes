@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isVideoMp4, recordWorkspaceVideoReceipt, recordWorkspaceVideoLanguage, parseH3ProductionDirections, parseNativeVideoAudio, parseVideoBrief, prepareEpisode, type H3ProductionDirections, type NativeVideoAudio } from './video-generation.js'
 import { recallSeriesCharacter } from './series-character-refs.js'
+import { parseStoryDraft, readStoryContext, recordStoryCheckpoint, storyCheckpointRevisionSha, type StoryDraft } from './story-bible-sqlite.js'
 
 export interface EpisodeKey {
   seriesId: string
@@ -20,9 +21,10 @@ export interface EpisodeDraft extends H3ProductionDirections {
   dialogue?: string[]
   nativeAudio?: NativeVideoAudio
   durationSeconds: number
+  storyDraft?: StoryDraft
 }
 
-export interface EpisodeRenderJob extends Omit<EpisodeDraft, 'cast' | 'characters'> {
+export interface EpisodeRenderJob extends Omit<EpisodeDraft, 'cast' | 'characters' | 'storyDraft'> {
   characterReferences?: readonly { name: string; png: Buffer }[]
   workspace: string
   series: { id: string; episode: number; cast: string }
@@ -40,6 +42,7 @@ export interface EpisodeStatus extends EpisodeKey {
   requiresNativeAudio?: true
   blockedShot?: string
   finishWarning?: string
+  storyContext?: NonNullable<Awaited<ReturnType<typeof readStoryContext>>>
   /** This call stopped safely at a durable checkpoint; storage status has no transient marker. */
   leaseYielded?: true
 }
@@ -116,7 +119,9 @@ function checkDraft(draft: EpisodeDraft): Omit<EpisodeDraft, 'cast'> {
     || characters.some(name => typeof name !== 'string' || !name.trim() || name.length > 64))) {
     throw Error('Indica uno o dos nombres o alias de personajes de la serie.')
   }
+  const storyDraft = draft.storyDraft === undefined ? undefined : parseStoryDraft(draft.storyDraft,total)
   return { ...parseVideoBrief({ imagePrompt, videoPrompt }), ...production, durationSeconds, scenes,
+    ...(storyDraft === undefined ? {} : { storyDraft }),
     ...(dialogue === undefined ? {} : { dialogue }), ...(characters === undefined ? {} : { characters }),
     ...(nativeAudio === undefined ? {} : { nativeAudio }) }
 }
@@ -172,7 +177,8 @@ function repairShotDraft(value: StoredEpisode, raw: unknown, singularity: boolea
   const needsRepartition = singularity
     && singularityShotPlanIssue(value.draft.durationSeconds, value.draft.scenes.length) !== undefined
   if (!needsRepartition && raw.scenes.length !== value.draft.scenes.length) throw Error('Conserva el número de tomas del episodio al reparar.')
-  const next = checkDraft({ ...value.draft, scenes: raw.scenes, dialogue: raw.dialogue })
+  const { storyDraft: _previousStory, ...previousDraft } = value.draft
+  const next = checkDraft({ ...previousDraft, scenes: raw.scenes, dialogue: raw.dialogue })
   if (needsRepartition) {
     const spoken = (lines?: string[]) => (lines ?? []).map(line => line.trim()).filter(Boolean).join(' ')
     if (spoken(next.dialogue) !== spoken(value.draft.dialogue)) {
@@ -248,7 +254,8 @@ function reframeSingularityDraft(value: StoredEpisode): StoredEpisode['draft'] {
       speech.push(part === talk ? line : '')
     }
   }
-  const plan = checkDraft({ ...value.draft, scenes: reframed, ...(dialogue === undefined ? {} : { dialogue: speech }) })
+  const { storyDraft: _previousStory, ...previousDraft } = value.draft
+  const plan = checkDraft({ ...previousDraft, scenes: reframed, ...(dialogue === undefined ? {} : { dialogue: speech }) })
   const issue = singularityShotPlanIssue(plan.durationSeconds, plan.scenes.length) ?? shotPlanIssue(plan)
   if (issue) throw Error(issue)
   return plan
@@ -311,6 +318,9 @@ async function writeEpisode(folder: string, value: StoredEpisode): Promise<void>
   try {
     await writeFile(temp, JSON.stringify(value), { flag: 'wx', mode: 0o600 })
     await rename(temp, file)
+    // The legacy episode JSON remains the authoritative operational checkpoint.
+    // Reconcile its SQLite story index immediately, before another render.
+    await recordStoryCheckpoint(folder, value)
   } finally {
     await rm(temp, { force: true })
   }
@@ -367,9 +377,14 @@ async function view(root: string, value: StoredEpisode): Promise<EpisodeStatus> 
     durationSeconds: draft.durationSeconds, state: 'pending', requiresNativeAudio: true,
     ...(draft.scenes[0] === undefined ? {} : { nextScene: draft.scenes[0] }),
   }
+  const series = await childFolder(root, ['.artifacts', 'series', 'show-' + seriesId], false)
+  const storyContext = series === undefined ? undefined
+    : await readStoryContext(series, seriesId, episode, { revisionSha:storyCheckpointRevisionSha(value),
+      completed:value.completed,published:value.published })
   const status: EpisodeStatus = {
     seriesId, episode, cast, completed, total: draft.scenes.length,
     durationSeconds: draft.durationSeconds, state: value.published ? 'complete' : 'pending',
+    ...(storyContext === undefined ? {} : { storyContext }),
     ...(completed > 0 ? { lastCompletedScene: draft.scenes[completed - 1] } : {}),
     ...(completed < draft.scenes.length ? { nextScene: draft.scenes[completed] } : {}),
   }
@@ -476,6 +491,9 @@ export async function advanceStoredEpisode(
     const folder = await childFolder(root, parts, checked !== undefined)
     if (folder === undefined) throw Error('No hay plan guardado para este episodio.')
     let value = await readEpisode(folder, key)
+    // Recover an interrupted JSON-to-index projection only on the authorized
+    // advance path. Status queries remain read-only and never create a Bible.
+    if (value !== undefined) await recordStoryCheckpoint(folder, value)
     let references
     if (value === undefined) {
       if (checked === undefined) throw Error('No hay plan guardado para este episodio.')
@@ -533,7 +551,7 @@ export async function advanceStoredEpisode(
       videoPrompt: value.cast + '\n' + value.draft.videoPrompt,
     })
     references ??= await namedReferences(root, key.seriesId, value.draft.characters)
-    const { characters: _characters, ...renderDraft } = value.draft
+    const { characters: _characters, storyDraft: _storyDraft, ...renderDraft } = value.draft
     const job = {
       ...renderDraft, ...brief, workspace: root,
       ...(references === undefined ? {} : { characterReferences: references }),

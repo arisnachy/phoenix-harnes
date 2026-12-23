@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { lstat, readFile, realpath } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { lstat, readFile, realpath, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, resolve } from 'node:path'
 import { freemem } from 'node:os'
+import type { LocalModelRuntimeManager } from './local-model/manager.js'
 import { verifyLocalH3Dialogue } from './local-h3-dialogue.js'
 export const sha=(v:Buffer)=>createHash('sha256').update(v).digest('hex')
 export const hex=/^[a-f0-9]{64}$/u
@@ -88,4 +89,58 @@ export async function readMaintenanceCandidate<C>(proofPath:string,validate:(can
   const prior=JSON.parse((await checked(proofPath,2*1024*1024)).toString('utf8')) as { candidate:C;voice:boolean|'review' }
   await validate(prior.candidate)
   return prior
+}
+
+/** Resolve the same preserved job and independently pin every file required by
+ * the selected maintenance operation. No new media or lease is created. */
+export async function prepareMaintenancePaths(
+  input:{ root:string;requestFolder:string;originalMaster:string;marker:MaintenanceMarker&{ streamNodeSha?:string } },
+  operation:'stream16'|'retake4',
+):Promise<{ job:string;worker:string;request:string;originalReceiptSha:string;proofPath:string }>{
+  const { root,requestFolder,originalMaster,marker }=input
+  const job=join(root,'jobs',marker.jobId)
+  if(!same(resolve(job),await realpath(job))||!same(dirname(originalMaster),join(job,'output')))
+    throw Error('Mantenimiento no corresponde al proyecto guardado.')
+  const worker=join(root,operation==='stream16'?'ng-stream16-cache-worker.mjs':'ng-retake4-worker.mjs')
+  const request=join(job,operation+'-request.json')
+  const plugin=join(root,'comfy','custom_nodes','PHOENIX-NG-Streaming')
+  const nodeFiles:readonly (readonly [string,string|undefined])[]=operation==='stream16'
+    ?[[join(plugin,'__init__.py'),marker.nodeSha]]
+    :[[join(root,'comfy','custom_nodes','PHOENIX-NG-Retake4','__init__.py'),marker.nodeSha],
+      [join(plugin,'__init__.py'),marker.streamNodeSha]]
+  for(const [path,digest] of [[worker,marker.workerSha],...nodeFiles,[join(plugin,'stream_graph.py'),marker.graphSha],
+    [join(root,'model-assets-sha256-v1.json'),marker.assetProofSha],[request,marker.requestSha]] as const){
+    if(sha(await checked(path,2*1024*1024))!==digest)throw Error('Calificacion de streaming NG no validada.')
+  }
+  return { job,worker,request,originalReceiptSha:sha(await checked(join(job,'receipt.json'),65536)),
+    proofPath:join(requestFolder,operation+'-candidate-'+marker.requestSha+'.json') }
+}
+
+/** Reuse the exact saved candidate, or hold the manager-owned GPU lease
+ * through the child exit and optional CPU ASR before saving a new receipt. */
+export async function finishMaintenance<C extends MaintenanceMedia>(input:{
+  root:string
+  python:string
+  marker:MaintenanceMarker
+  expectedDialogue:string
+  language:string
+  worker:string
+  request:string
+  proofPath:string
+  operation:'STREAM16'|'RETAKE4'
+  failure:string
+  validate:(candidate:C)=>Promise<void>
+  summary:(candidate:C,voice:boolean|'review')=>{ master:string;finishWarning:string }
+},local:LocalModelRuntimeManager,signal:AbortSignal):Promise<{ master:string;finishWarning:string }>{
+  const { root,worker,request,python,marker,proofPath,operation,failure,expectedDialogue,language,validate,summary }=input
+  const prior=await readMaintenanceCandidate<C>(proofPath,validate)
+  if(prior)return summary(prior.candidate,prior.voice)
+  if(!local.withImageGpuTurn)throw Error('Falta el relevo de GPU del Host.')
+  return await local.withImageGpuTurn(async()=>{
+    const candidate=await runMaintenance<C>(root,worker,request,python,marker,operation,failure,signal)
+    await validate(candidate)
+    const voice=await verifyMaintenanceAudio(candidate,expectedDialogue,language,signal)
+    await writeFile(proofPath,JSON.stringify({ candidate,voice,requiresVisualQA:true }),{ flag:'wx',signal })
+    return summary(candidate,voice)
+  },signal)
 }

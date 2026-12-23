@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { expect, it } from 'vitest'
 
 import { advanceStoredEpisode, currentEpisode, readStoredEpisodeStatus } from '../src/video-episode-ledger.ts'
+import { readStoryBible } from '../src/story-bible-sqlite.ts'
 import { rememberSeriesCharacter } from '../src/series-character-refs.ts'
 
 const key = { seriesId: 'aventura', episode: 1 }
@@ -35,6 +36,10 @@ it('restores the complete plan by episode ID and publishes one finished file', a
     })
     expect(incomplete).toMatchObject({ state: 'pending', completed: 1, total: 2, durationSeconds: 25,
       lastCompletedScene: draft.scenes[0], nextScene: draft.scenes[1] })
+    const seriesFolder = join(root, '.artifacts', 'series', 'show-' + key.seriesId)
+    expect((await readStoryBible(seriesFolder,key.seriesId))?.episodes[0]).toMatchObject({
+      completed: 1, revision: 1, status: 'rendering',
+    })
     expect(await readStoredEpisodeStatus(root, key)).toEqual(incomplete)
     await expect(advanceStoredEpisode(root, key, { ...draft, videoPrompt: 'Otro guion' }, stop, fail)).rejects.toThrow(/plan/)
     const complete = await advanceStoredEpisode(root, key, undefined, stop, async (plan) => {
@@ -45,6 +50,10 @@ it('restores the complete plan by episode ID and publishes one finished file', a
     })
     expect(complete).toMatchObject({ state: 'complete', completed: 2, total: 2, lastCompletedScene: draft.scenes[1] })
     expect(complete).not.toHaveProperty('nextScene')
+    const story = await readStoryBible(seriesFolder,key.seriesId)
+    expect(story?.episodes[0]).toMatchObject({ completed: 2, revision: 1, status: 'rendered-unreviewed' })
+    expect(story?.approvedObservations).toEqual([])
+    expect(story?.history).toHaveLength(3)
     expect(await readFile(complete.path!)).toEqual(mp4)
     expect(await advanceStoredEpisode(root, key, undefined, stop, fail)).toEqual(complete)
     expect(await readStoredEpisodeStatus(root, key)).toEqual(complete)
@@ -416,4 +425,30 @@ it('keeps style and exact speaker voices across a strict series resume', async (
       return mp4
     })
   } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it('stores actual typed series story and returns bounded planned context without mutating status reads', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-story-context-'))
+  try {
+    const storyDraft = {
+      entities: [{ id:'ana',kind:'character' as const,name:'Ana' }],
+      beats: [{ id:'beat-one',shot:1,storyTime:20,presentation:1 },{ id:'beat-two',shot:2,storyTime:10,presentation:2 }],
+      versions: [{ entityId:'ana',attribute:'wardrobe' as const,storyTime:10,value:'violeta' }],
+      facts: [{ id:'fact-one',text:'Ana conoce la casa',knownBy:['ana'],storyTime:20 }],
+      obligations: [{ id:'mystery',setup:'La casa está vacía',resolution:null }],
+    }
+    await advanceStoredEpisode(root,key,{ ...draft,storyDraft },stop,async (plan) => {
+      expect(plan).not.toHaveProperty('storyDraft')
+      return { completed:1,total:2 }
+    })
+    const folder = join(root,'.artifacts','series','show-'+key.seriesId)
+    const db = join(folder,'story-bible.sqlite')
+    const before = await readFile(db)
+    const saved = await readStoredEpisodeStatus(root,key)
+    expect(saved?.storyContext).toMatchObject({ source:'planned-not-observed',status:'rendering',completed:1,story:storyDraft,truncated:false })
+    expect(await readFile(db)).toEqual(before)
+    expect((await currentEpisode(root,key.seriesId))?.storyContext).toEqual(saved?.storyContext)
+    expect(await readFile(db)).toEqual(before)
+    expect((await readStoryBible(folder,key.seriesId))?.approvedObservations).toEqual([])
+  } finally { await rm(root,{ recursive:true,force:true }) }
 })

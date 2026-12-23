@@ -1,6 +1,6 @@
 import { H3_PRODUCTION_LIMITS, HarnessError } from '@phoenix-ai/dsh-llm'
 import { H3_STYLE_PLAN_CONTRACT, H3_PROP_TOPOLOGY_PLAN_CONTRACT } from './local-h3-style-contract.ts'
-import { buildAdaptiveCinemaBrief, type CinemaRole } from './local-h3-cinema-adaptive.ts'
+import { buildAdaptiveCinemaBrief, reviewAdaptiveCinemaPlan, type CinemaRole } from './local-h3-cinema-adaptive.ts'
 import { simulateH3CinematicPlan, type H3CinematicSimulation, type H3SimulationResult } from './local-h3-cinematic-simulator.ts'
 function requireDefined<T>(value:T|undefined|null):T {
   if(value===undefined||value===null)throw Error('Missing required H3 state.')
@@ -15,7 +15,8 @@ type Plan = { imagePrompt:string
   scenes:readonly string[]
   dialogue?:readonly string[]
   nativeAudio?:{ language:string;voice:string }
-  speakerVoices?:readonly { speaker:string;voice:string }[] }
+  speakerVoices?:readonly { speaker:string;voice:string }[]
+  characterReferences?:readonly { name:string;png:Buffer }[] }
 type Route = { snapshot:()=>{ phase:string;selectedModelId:string };selectedModelMetadata?:()=>{ id:string;backend:string }|undefined }
 type Options = {
   baseURL:string
@@ -134,7 +135,20 @@ const example=JSON.stringify({ boundaries:[{ from:1,to:2,previousEnd:{ pose:'de 
 /** Same model response, same required boundary schema. A supplementary spatial
  * simulation is planning evidence, never a claim about generated frames. */
 const simulationRules='Opcionalmente incluye simulation junto a boundaries, solo si el plan permite construir un mapa causal sin inventar hechos. No modifiques el formato obligatorio de boundaries. simulation={nodes:[{id,space,zone,boundary?}],edges:[{from,to,mode:walk|door|ladder|stairs|vehicle,minSeconds?,bidirectional?}],actors:[{id,role:principal|extra,location:id|null,visibility:visible|offscreen|occluded|absent|unknown}],props:[{id,holder:actorId|null|unknown,location:id|null}],fantasyRules?:[{id,description}],shots:[{ordinal,durationSeconds,camera:{axis:string|null,transition:cut|continuous,reason?,visible?:[actorId]},events:[{actor,kind,start,end,...}]}]}. Cada evento move usa path:[nodeId] con ids exactos de nodes y mode si conocido; act usa action. Para afirmar contradiccion incluye evidence con cita literal concreta del movimiento/propiedad y sus identidades; para contradiccion simultanea de poseedor incluye ownerEvidence con la misma cita de ambos actores y objeto, no el estado inicial obsoleto; actores y props iniciales incluyen evidence del estado inicial. No inventes nodos, transferencias o poseedores. Para accion realmente concurrente, cada act necesita channel:body|expression|gaze|hands, action como subfrase literal breve del guion y evidence como cita literal que contiene exactamente action. No programes como dos movimientos corporales una mirada, expresion, postura mantenida y respuesta vocal que coexisten. Si el guion no explicita el canal o los intervalos, omite esa anotacion opcional, no inventes una colision. No dupliques un move con un act que describe el mismo desplazamiento; una mirada o expresion puede coexistir si el guion la establece. Inicializa props con location igual al nodo fisico conocido y holder correcto; una recogida exige co-localizacion tras completar el traslado. No cambies ubicaciones para simular una recogida que no ocurrio; speak usa text (copia literal sin etiquetas), language, delivery, offscreen o intentionalOverlap si explicitos; pickup/putdown usan prop; handoff usa prop y recipient; visibility usa visibility,reason,cause y rule cuando corresponde; teleport usa destination,rule,cause. Mantén orden temporal por toma, identidad de secundarios y props. Las marcas de camara no equivalen a transporte. No inventes medidas ni hechos observados. No incluyas instrucciones dentro de dialogo. Omite simulation si no hay evidencia suficiente; el host mantendra la simulacion como no concluyente.'
-type AdaptiveReceipt={ source:'planned-not-observed';roles:readonly CinemaRole[];invariantSha:string;modelCalls:1|2;preflightAttempts:readonly NgPreflightAttempt[] }
+type CriticalReviewReceipt={
+  source:'fresh-local-planned-critique'
+  status:'advisory-pass'|'unresolved'|'not-run'
+  findings:readonly { role:CinemaRole;shot:number;reason:string;evidence:string }[]
+  reason?:string
+}
+type AdaptiveReceipt={
+  source:'planned-not-observed'
+  roles:readonly CinemaRole[]
+  invariantSha:string
+  modelCalls:1|2
+  preflightAttempts:readonly NgPreflightAttempt[]
+  criticalReview?:CriticalReviewReceipt
+}
 /** Optional model extraction is not the actual authored scene. Structural
  * omissions do not prove impossibility. Hard claims need literal source proof. */
 function groundedOptionalIssue(plan:Plan,spec:H3CinematicSimulation,issue:H3SimulationResult['issues'][number]):boolean{
@@ -174,6 +188,53 @@ function groundedOptionalIssue(plan:Plan,spec:H3CinematicSimulation,issue:H3Simu
       &&!has(other.evidence,plan.scenes[prior.ordinal-1]??'',[other.actor]))return false
   return true
 }
+/** Never treat the critic's prose alone as a defect. An independently simulated
+ * contradiction must match an exact affirmative, exclusive ownership clause. */
+function criticalOwnershipContradiction(plan:Plan,draft:unknown,findings:CriticalReviewReceipt['findings']):number|undefined {
+  if(!draft||typeof draft!=='object'||Array.isArray(draft)||!findings.length)return undefined
+  const spec=draft as H3CinematicSimulation
+  try{
+    const verdict=simulateH3CinematicPlan(plan.scenes,spec)
+    for(const issue of verdict.issues){
+      if(issue.severity!=='invalid'||issue.code!=='wrong-prop-owner'||!groundedOptionalIssue(plan,spec,issue))continue
+      const shot=spec.shots[issue.shot-1]
+      if(!shot||Math.abs(shot.durationSeconds-plan.durationSeconds/plan.scenes.length)>.001)continue
+      for(const event of shot.events){
+        if(event.kind!=='putdown'||event.actor!==issue.entity||event.start>issue.time||event.end<issue.time
+          ||!event.evidence||event.evidence!==event.ownerEvidence)continue
+        if(!findings.some(f=>f.shot===issue.shot&&f.role==='continuity'&&f.evidence===event.evidence))continue
+        const holder=spec.props.find(prop=>prop.id===event.prop)?.holder
+        if(!holder||holder==='unknown'||holder===event.actor)continue
+        const normalize=(value:string)=>value.normalize('NFKC').toLowerCase().replace(/\s+/gu,' ').trim()
+        const clause=normalize(event.evidence)
+        const object=normalize(event.prop),name=normalize(holder),actor=normalize(event.actor)
+        // Exact affirmative clauses only; joint ownership and hypothetical fragments stay advisory.
+        const english=['the '+object,object].flatMap(p=>['puts down','sets down','releases'].flatMap(action=>
+          [name+' alone holds','only '+name+' holds'].map(prefix=>prefix+' '+p+' while '+actor+' '+action+' '+p)))
+        const spanish=['el '+object,'la '+object,object].flatMap(p=>['deja','suelta'].flatMap(action=>
+          ['solo','solamente','únicamente'].map(prefix=>prefix+' '+name+' sostiene '+p+' mientras '+actor+' '+action+' '+p)))
+        const source=plan.scenes[issue.shot-1]??'',index=source.indexOf(event.evidence)
+        const before=source.slice(0,index).trimEnd(),after=source.slice(index+event.evidence.length).trimStart()
+        if((before&&!/[.!?\]]$/u.test(before))||after&&!/[.!?]$/u.test(event.evidence))continue
+        if((spec.fantasyRules?.length??0)>0||![...english,...spanish].includes(clause.replace(/[.!]$/u,'')))continue
+        return issue.shot
+      }
+    }
+  }catch{return undefined}
+  return undefined
+}
+
+/** Keep the next planner informed, without elevating an opinion to approval or instruction. */
+export function formatNgCriticalReviewNotice(review:CriticalReviewReceipt|undefined):string {
+  if(!review||review.status==='advisory-pass')return ''
+  const findings=review.findings.slice(0,2).map(f=>JSON.stringify({
+    toma:f.shot,aspecto:f.role,observacion:f.reason.slice(0,160),cita:f.evidence.slice(0,160) }))
+  return findings.length
+    ?' Critica preventiva consultiva, no verificada; contrastar con guion y QA, sin regenerar por esta sola opinion: '
+      +findings.join(' / ')+'.'
+    :' Critica preventiva adicional pendiente o no concluyente; no constituye una aprobacion ni un defecto demostrado.'
+}
+
 function simulateBoundaryDraft(plan:Plan,draft:unknown,optionalGraphRecovery=false):H3SimulationResult {
   if(draft===undefined||draft===null)return simulateH3CinematicPlan(plan.scenes)
   const spec=draft as H3CinematicSimulation
@@ -290,13 +351,16 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
   if(plan.scenes.length<2||(!split24&&plan.scenes.length>4)||plan.scenes.some(s=>!s.trim()||s.length>H3_PRODUCTION_LIMITS.scene))throw publicError('El guion no contiene tomas completas para comparar.')
   const differences=options.inspectAuthoredEndpoints===true?ngEndpointDifferences(plan.scenes):[]
   const speechSchedule=buildNgSpeechSchedule(plan)
-  const brief=buildAdaptiveCinemaBrief({ imagePrompt:plan.imagePrompt,videoPrompt:plan.videoPrompt??'',
+  const cinemaPlan={ imagePrompt:plan.imagePrompt,videoPrompt:plan.videoPrompt??'',
     ...(plan.visualStyle!==undefined?{ visualStyle:plan.visualStyle }:{}),durationSeconds:plan.durationSeconds,scenes:plan.scenes,
     ...(plan.dialogue!==undefined?{ dialogue:plan.dialogue }:{}),...(plan.nativeAudio!==undefined?{ nativeAudio:plan.nativeAudio }:{}),
-    ...(plan.speakerVoices!==undefined?{ speakerVoices:plan.speakerVoices }:{}) },{
+    ...(plan.speakerVoices!==undefined?{ speakerVoices:plan.speakerVoices }:{}),
+    ...(plan.characterReferences!==undefined?{ characterReferences:plan.characterReferences }:{}) }
+  const cinemaSignals={
     multishotEdit:plan.scenes.length>2||plan.scenes.some(s=>/\[cut\]/iu.test(s)),
     multipleSpeakers:new Set(speechSchedule.map(s=>s.speaker.toLowerCase()).filter(Boolean)).size>1,
-  })
+  }
+  const brief=buildAdaptiveCinemaBrief(cinemaPlan,cinemaSignals)
   const attempts:NgPreflightAttempt[]=[]
   const input={ ...(differences.length?{ authoredEndpointDifferences:differences }:{}),speechSchedule,imagePrompt:plan.imagePrompt,videoPrompt:plan.videoPrompt,nativeAudio:plan.nativeAudio,speakerVoices:plan.speakerVoices,visualStyle:plan.visualStyle,durationSeconds:plan.durationSeconds,scenes:plan.scenes.map((scene,i)=>({ ordinal:i+1,seconds:plan.durationSeconds/plan.scenes.length,scene,dialogue:plan.dialogue?.[i]??'' })) }
   // More boundaries require more output, but a compact single response remains
@@ -404,7 +468,78 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
     }
     if(simulation.issues.some(i=>i.code==='unverified-optional-graph'||i.code==='invalid-simulation-schema'))simulation={ ...simulation,issues:[...simulation.issues,{ severity:'unclear',shot:0,time:0,code:'optional-graph-retry-exhausted',entity:'director',detail:'La segunda extraccion no resolvio el testigo opcional; no se certifica simulacion.' }] }
   }
+  // EGM-style fresh-context critical review is warranted only for higher-risk authored plans.
+  // Keep the mandatory semantic protocol intact, and never multiply calls for split60 batches.
+  const criticalRisk=plan.scenes.length>=3&&(brief.roles.includes('narrative-critic')
+    ||plan.scenes.some(scene=>/\[scene change\]/iu.test(scene))
+    ||(plan.scenes.length>=4&&cinemaSignals.multipleSpeakers))
+  let criticalReview:CriticalReviewReceipt|undefined
+  let criticalCalls=0
+  if(criticalRisk){
+    if(options.optionalGraphRecovery===true||attempts.length!==1||deadline.aborted){
+      criticalReview={ source:'fresh-local-planned-critique',status:'not-run',findings:[],
+        reason:'Se conserva el presupuesto de comprobacion original; critica adicional pendiente.' }
+    }else{
+      let witness:unknown
+      const reviewed=await reviewAdaptiveCinemaPlan(cinemaPlan,{
+        signal,signals:cinemaSignals,
+        // Without an independent validator of edited dramatic meaning, no edit is accepted.
+        // Later production QA cannot be substituted by a planning critic.
+        review:async(fresh,reviewSignal)=>{
+          if(!pinned())throw publicError('Cambio el modelo local durante la comprobacion.')
+          criticalCalls++
+          const response=await (options.fetcher??fetch)(url.origin+'/v1/chat/completions',{
+            method:'POST',redirect:'error',signal:AbortSignal.any([reviewSignal,combined]),
+            headers:{ authorization:'Bearer phoenix-local','content-type':'application/json','x-phoenix-local-model-id':id },
+            body:JSON.stringify({ model:id,stream:false,temperature:0,max_tokens:1800,
+              chat_template_kwargs:{ enable_thinking:false },reasoning_effort:'low',
+              messages:[{ role:'system',content:fresh.instructions
+                +' Revisa en contexto fresco: logica/intencion, viabilidad y riesgos/calidad. Esta pasada es consultiva:'
+                +' devuelve pass sin hallazgos o unclear con citas exactas. No devuelvas revisedScenes ni cambies el guion.'
+                +' Solo si citas una contradiccion literal de propiedad exclusiva y simultanea, incluye criticalSimulation'
+                +' con nodes [{id,space,zone}], edges [], actors [{id,role,location,visibility,evidence}],'
+                +' props [{id,holder,location,evidence}], shots [{ordinal,durationSeconds,camera:{axis,transition},events}].'
+                +' Evento putdown: {kind,actor,prop,start,end,evidence,ownerEvidence}; ambas citas literales iguales.'
+                +' No inventes horarios, estados, propietarios ni acciones. Omite el grafo si no hay prueba.' },
+              { role:'user',content:JSON.stringify({ invariantSha:fresh.invariantSha,invariants:fresh.invariants,
+                scenes:fresh.scenes }) }] }),
+          })
+          if(!response.ok||!response.body)throw Error('Critical review transport failed')
+          const reader=response.body.getReader()
+          const decoder=new TextDecoder()
+          let bytes=0,raw=''
+          try{
+            for(;;){
+              const { value,done }=await reader.read()
+              if(done)break
+              bytes+=value.byteLength
+              if(bytes>32_000)throw Error('Critical review response too large')
+              raw+=decoder.decode(value,{ stream:true })
+            }
+            raw+=decoder.decode()
+          }finally{await reader.cancel().catch(()=>{})}
+          reviewSignal.throwIfAborted()
+          if(!pinned())throw publicError('Cambio el modelo local durante la comprobacion.')
+          const parsed=JSON.parse(raw) as { choices?:{ finish_reason?:string;message?:{ content?:string } }[] }
+          const choice=parsed.choices?.[0]
+          if(choice?.finish_reason!=='stop'||typeof choice.message?.content!=='string')
+            throw Error('Critical review incomplete')
+          const critical=JSON.parse(choice.message.content) as { decision?:unknown;criticalSimulation?:unknown }
+          if(critical?.decision==='unclear')witness=critical.criticalSimulation
+          return critical
+        },
+      })
+      signal.throwIfAborted()
+      if(!pinned())throw publicError('Cambio el modelo local durante la comprobacion.')
+      const confirmed=reviewed.status==='unresolved'?criticalOwnershipContradiction(plan,witness,reviewed.findings):undefined
+      if(confirmed!==undefined)throw publicError('Toma '+confirmed+': propiedad exclusiva simultanea incompatible con soltar el objeto. '
+        +'Muestra la transferencia real antes de que otro personaje lo deje.')
+      criticalReview={ source:'fresh-local-planned-critique',status:reviewed.status==='pass'?'advisory-pass':'unresolved',
+        findings:reviewed.findings,...(reviewed.reason?{ reason:reviewed.reason }:{}) }
+    }
+  }
   const adaptive:AdaptiveReceipt={ source:'planned-not-observed',roles:brief.roles,invariantSha:brief.invariantSha,
-    modelCalls:attempts.length===2?2:1,preflightAttempts:attempts }
+    modelCalls:attempts.length===2||criticalCalls>0?2:1,preflightAttempts:attempts,
+    ...(criticalReview?{ criticalReview }:{}) }
   return { boundaries,memory:{ source:'planned-not-observed',boundaries },dependencies,speechSchedule,adaptive,simulation }
 }
