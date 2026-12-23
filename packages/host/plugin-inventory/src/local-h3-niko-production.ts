@@ -374,7 +374,13 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
     if(guideEnabled&&!guidePolicy)await writeFile(guidePolicyPath,'{"version":1}',{ flag:'wx' })
     const store = createH3ReceiptStore(folder)
     await progress('references',0)
-    const anchors=await prepareNikoAnchors(folder,plan,timeline,deps,signal)
+    // Publish saved reference candidates immediately, using the immutable plan
+    // identity rather than the final render revision (which needs all anchors).
+    const anchors=await prepareNikoAnchors(folder,plan,timeline,{ ...deps,previewReference:async(png)=>{
+      if(!deps.preview||signal.aborted||!png.length||png.length>24_000_000)return
+      try{await deps.preview({ kind:'reference',ordinal:0,total,revision:planSha,sha:hash(png),data:png })}
+      catch{signal.throwIfAborted()}
+    } },signal)
     const first=anchors.get(1)
     if(!first)throw Error('Falta referencia inicial.')
     const revision = timeline.cutAware
@@ -386,7 +392,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
       try { await deps.preview({ kind,ordinal,total,revision,sha,data }) }
       catch { signal.throwIfAborted() /* preview transport failure cannot invalidate accepted work */ }
     }
-    for(const anchor of anchors.values())await preview('reference',0,anchor.png,anchor.sha)
+    // Reference previews are emitted during preparation, never duplicated after approval.
     const paths: string[] = []
     let previous: Awaited<ReturnType<typeof store.accepted>> = undefined
     let previousMemory:Record<string,unknown>|undefined

@@ -21,6 +21,7 @@ export interface AnchorDeps{
   drawScene?:(input:DrawSceneInput)=>Promise<Buffer>
   reframeScene?:(input:{ group:Buffer;portrait:Buffer;ordinal:number;prompt:string })=>Promise<Buffer|undefined>
   verifyAnchor?:(input:VerifyAnchorInput)=>Promise<{ status:'match'|'mismatch'|'unclear';reason?:string }>
+  previewReference?:(png:Buffer)=>Promise<void>
   lease:<T>(fn:()=>Promise<T>)=>Promise<T>
   resolveSpeaker?:(name:string,group:Buffer,traits?:string,canonical?:Buffer)=>Promise<Buffer>
 }
@@ -115,6 +116,7 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
       })
       if(candidate&&candidate.length&&candidate.length<=24_000_000){
         if(!await optional(path))await writeFile(path,candidate,{ flag:'wx' })
+        await deps.previewReference?.(candidate)
         const identity={ exposureHash,sha:sha(candidate),ordinal:shot.ordinal,sourceSha:previous.sha,portraitSha:sha(previousPortrait) }
         const marker=reframeBase+'.verdict.json'
         const prior=await matchRecord(marker,identity)
@@ -140,6 +142,8 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
         if(!group.length||group.length>24_000_000)throw Error('Referencia de escena inválida.')
         await writeFile(path,group,{ flag:'wx' })
       }
+      // The image is a saved reference candidate, not an accepted video take.
+      await deps.previewReference?.(group)
       if(!deps.verifyAnchor)break
       const identity={ exposureHash,sha:sha(group),ordinal:shot.ordinal }
       const marker=base+suffix+'.verdict.json'

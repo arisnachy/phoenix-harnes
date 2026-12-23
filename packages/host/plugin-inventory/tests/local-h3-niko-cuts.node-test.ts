@@ -419,3 +419,27 @@ test('short editorial prompt completes the action before the retained endpoint',
   assert.match(prompt,/Complete the planned action before 4\.00s/)
   assert.match(prompt,/Hold the final physical state through the remaining generated tail/)
 })
+
+test('publishes each saved reference immediately even when a later anchor cannot be verified',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'phoenix-early-preview-'))
+  const hash=(v:string)=>createHash('sha256').update(v).digest('hex')
+  try{
+    const trace:string[]=[]
+    const two={ ...plan,durationSeconds:8,scenes:['[cast: Aitana] Aitana looks around.',
+      '[cut] [cast: Aitana] [anchor: Aitana looks at a table.] Aitana looks down.'],dialogue:['',''] }
+    const deps:NikoProductionDeps={
+      pin:{ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:hash('model'),graphSha:hash('graph'),workerSha:hash('worker') },
+      drawGroup:async()=>{throw Error('unexpected legacy image')},
+      drawScene:async({ ordinal })=>{trace.push('draw-'+ordinal);return Buffer.from('image-'+ordinal)},
+      verifyAnchor:async({ ordinal })=>{trace.push('verify-'+ordinal);return { status:ordinal===1?'match':'unclear' }},
+      resolveSpeaker:async()=>Buffer.from('portrait'),
+      lease:async<T>(fn:()=>Promise<T>)=>fn(),
+      render:async()=>{throw Error('must not render without verified anchors')},
+      verify:async()=>{throw Error('must not review video')},
+      assemble:async()=>{throw Error('must not assemble')},
+      preview:async(item)=>{if(item.kind==='reference')trace.push('preview-'+item.data.toString())},
+    }
+    await assert.rejects(produceNikoDirector(root,two,new AbortController().signal,deps),/Referencia conservada/u)
+    assert.deepEqual(trace,['draw-1','preview-image-1','verify-1','draw-2','preview-image-2','verify-2'])
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
