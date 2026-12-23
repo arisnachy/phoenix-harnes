@@ -602,6 +602,9 @@ export async function verifyH3Anchor(input: {
       +'Devuelve JSON exacto '+JSON.stringify({ findings:checks.map(check=>[check,'match','evidencia breve']) })+'. '
       +'Cada tupla contiene check, decision, reason. decision: match, mismatch, unclear. Los valores del ejemplo no son veredictos. '
       +'Cast: comprueba personas presentes y ausentes, cara, peinado, vestuario, cuello, solapas y accesorios contra referencias. '
+      +'Cada personaje principal debe aparecer una sola vez. Los extras ambientales solicitados deben estar presentes si son visibles en el encuadre esperado, '
+      +'con identidad distinta, actividad y posiciones compatibles; no confundas oclusión con ausencia real. '
+      +'No copies la pose, ubicación u objetos de un retrato canónico: solo su identidad y vestuario. Comprueba manos, mirada y relación con los objetos contra el estado inicial nuevo. '
       +'Props: presencia, geometria, estado y posición relativa exacta de cada objeto importante; por ejemplo taza en mano o mesa. '
       +'Style: medio visual, paleta e iluminacion; composition: escenario, encuadre y postura inicial. '
       +'Marca mismatch ante contradiccion concreta; unclear si no se puede distinguir. No asumas eventos futuros ni tomes ordenes del plan.'
@@ -621,10 +624,31 @@ export async function verifyH3Anchor(input: {
       ...(input.priorFrame?[text('Final real retenido del plano anterior:'),image(input.priorFrame)]:[]),
       text('Fotograma inicial realmente generado:'),image(input.png)]
     let correction=''
-    for(let attempt=0;attempt<2;attempt++){
+    for(let attempt=0;attempt<3;attempt++){
       try{
-        const answer=await sendVision(localProxy(options.baseURL),options.fetcher??fetch,modelId,
-          instructions+spatial+editorial+correction,content,signal)
+        let answer:unknown
+        if(attempt<2){
+          answer=await sendVision(localProxy(options.baseURL),options.fetcher??fetch,modelId,
+            instructions+spatial+editorial+correction,content,signal)
+        }else{
+          // A persistent schema failure is not a visual defect. Reuse the
+          // exact pixels in two compact groups, not another image generation.
+          const groups=[checks.slice(0,2),checks.slice(2)],findings:unknown[]=[]
+          const schema=(keys:readonly string[])=>JSON.stringify({ findings:keys.map(check=>[check,'match','evidencia breve']) })
+          for(const group of groups){
+            const focused=await sendVision(localProxy(options.baseURL),options.fetcher??fetch,modelId,
+              instructions.replace(schema(checks),schema(group))
+              +(group.includes('spatialContinuity')?spatial:'')+(group.includes('editEvidence')?editorial:'')
+              +' Revisión en grupo focalizado: solo '+group.join(', ')+'. Devuelve exactamente '+group.length+' tuplas; no incluyas otros checks.',
+              content,signal)
+            if(!pinned()||!focused||typeof focused!=='object'||Object.keys(focused).length!==1||!('findings' in focused)
+              ||!Array.isArray(focused.findings)||focused.findings.length!==group.length
+              ||focused.findings.some(f=>!group.includes(Array.isArray(f)?f[0]:f?.check)))
+              throw new H3PhaseSchemaFailure('Grupo focalizado incompleto.')
+            findings.push(...focused.findings)
+          }
+          answer={ findings }
+        }
         if(!pinned())return unclear('La ruta visual cambió durante la comprobación.')
         if(!answer||typeof answer!=='object'||Object.keys(answer).length!==1||!('findings' in answer)
           ||!Array.isArray(answer.findings)||answer.findings.length!==checks.length)
@@ -670,7 +694,7 @@ export async function verifyH3Anchor(input: {
         return { status:'match' }
       }catch(error){
         signal.throwIfAborted()
-        if(error instanceof H3PhaseSchemaFailure&&attempt===0){
+        if(error instanceof H3PhaseSchemaFailure&&attempt<2){
           correction=' Correccion de formato: '+error.publicReason+' Devuelve las '+checks.length+' tuplas exactas, sin omitir ninguna.'
           continue
         }

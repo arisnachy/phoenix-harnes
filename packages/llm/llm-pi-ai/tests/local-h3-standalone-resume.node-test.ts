@@ -142,3 +142,13 @@ test('recovers exact pre-render plan when the host saved references but individu
   assert.equal(findLocalH3StandaloneResume([...base,progress,request,call('b',changed)],'b').kind,'unavailable')
   assert.equal(findLocalH3StandaloneResume([...base,stopped,request,call('b',changed)],'b').kind,'unavailable')
 })
+
+test('an empty retry within the original human request recovers the admitted eight-second brief, never defaults to fifteen seconds',()=>{
+  const eight={ ...original,durationSeconds:8,scenes:['One','Two'] }
+  const fifteen={ ...original,durationSeconds:15,scenes:['One','Two','Three'] }
+  const events=[human('Haz un corto de ocho segundos'),call('a',eight),result('a','PHOENIX_H3_REFERENCE_REVIEW')]
+  assert.deepEqual(findLocalH3StandaloneResume([...events,call('b',{})],'b'),{ kind:'resume',args:eight })
+  assert.deepEqual(findLocalH3StandaloneResume([...events,call('b',fifteen)],'b'),{ kind:'resume',args:eight })
+  assert.deepEqual(findLocalH3StandaloneResume([...events,human('Haz otro de quince segundos'),call('b',fifteen)],'b'),{ kind:'normal' })
+  assert.deepEqual(findLocalH3StandaloneResume([...events,call('b',{ ...eight,imagePrompt:'Corrected composition' })],'b'),{ kind:'normal' })
+})

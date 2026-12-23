@@ -518,3 +518,19 @@ test('rechecks a disputed opening composition from the same pixels against expli
     assert.equal(result.status,mode==='fabricated'||mode==='contradictory'?'unclear':mode)
   }
 })
+
+test('after two malformed anchor verdicts, focused groups inspect the same pixels and detect a duplicated principal',async()=>{
+  let calls=0
+  const fetcher:typeof fetch=async(_url,opts)=>{
+    calls++
+    const body=JSON.parse(String(opts?.body))
+    if(calls<=2)return Response.json({ choices:[{ finish_reason:'stop',message:{ content:'no structured response' } }] })
+    assert.match(body.messages[0].content,/grupo focalizado/u)
+    const subset=calls===3?['cast','props']:['style','composition']
+    return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:subset.map(check=>
+      [check,check==='cast'?'mismatch':'match',check==='cast'?'Protagonista duplicada al fondo':'Compatible con el plano']) }) } }] })
+  }
+  const result=await verifyH3Anchor({ png:pixel,prompt:'Una mujer junto a la mesa; dos extras distintos al fondo.',
+    references:[],ordinal:2 },{ ...common,fetcher },new AbortController().signal)
+  assert.equal(result.status,'mismatch');assert.match(result.reason??'',/duplicada/u);assert.equal(calls,4)
+})

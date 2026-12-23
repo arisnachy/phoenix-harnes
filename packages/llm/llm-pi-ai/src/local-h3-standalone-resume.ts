@@ -89,7 +89,24 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     }
     if(event.type==='tool/call'&&data?.name==='local_video_generation'&&typeof data.callId==='string'){
       if(data.callId===currentCallId){
-        if(!continuation&&!repair)return { kind:'normal' }
+        if(!continuation&&!repair){
+          // A retry in the same human request must not fall through to a default
+          // duration or silently expand the already admitted editorial clock.
+          const admitted=[...calls.values()].reverse().filter(call=>
+            call.request===request&&call.evidence&&!call.denied&&!isEditorialRevision(call.args))
+          const source=admitted.find(call=>call.rendered||call.terminal)??admitted[0]
+          const original=standaloneArguments(source?.args)
+          let next:Record<string,unknown>|undefined
+          if(typeof data.arguments==='string'){try{next=record(JSON.parse(data.arguments))}catch{ /* normal validation */ }}
+          if(original&&next){
+            const empty=Object.keys(next).length===0
+            const proposed=standaloneArguments(data.arguments)
+            const changedClock=!!proposed&&(proposed.durationSeconds!==original.durationSeconds
+              ||Array.isArray(original.scenes)&&Array.isArray(proposed.scenes)&&original.scenes.length!==proposed.scenes.length)
+            if(empty||changedClock)return { kind:'resume',args:original }
+          }
+          return { kind:'normal' }
+        }
         currentRequest=request
         if(repair&&typeof data.arguments==='string'){try{
           const edit=record(record(JSON.parse(data.arguments))?.standaloneRepair)
