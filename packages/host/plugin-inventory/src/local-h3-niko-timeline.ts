@@ -72,6 +72,25 @@ export function compileNikoTimeline(plan: Plan): NikoTimeline {
     }
     if(!scene)throw Error('Cada toma necesita una acción literal y distinta.')
     const line=plan.dialogue?.[index]?.trim()??''
+    // A standalone one-voice shot has an unambiguous speaker if the explicitly
+    // named visible actor is also the sole declared voice and performs speech.
+    // Restore only the missing structural marker; do not invent a dialogue or
+    // guess among actors, off-screen voices or unnamed background speakers.
+    const named=cast.length===1?cast[0]:undefined
+    const soleVoice=plan.speakerVoices?.length===1?plan.speakerVoices[0]?.speaker:undefined
+    if(cutAware&&line&&named&&soleVoice
+      &&actorKey(soleVoice)===actorKey(named)
+      &&!/\[speaker\s*:/iu.test(scene)
+      &&!/\b(?:voice[- ]?over|off[- ]screen|voz en off|fuera de cuadro|radio|narrador|narrator)\b/iu.test(scene)){
+      const clauses=[...scene.matchAll(/[^.!?]+[.!?]?/gu)].filter(m=>
+        actorKey(m[0]).startsWith(actorKey(named)+' ')
+        &&/\b(?:speaks?|whispers?|talks?|says?|answers?|replies?|asks?|habla|susurra|dice|responde|pregunta)\b/iu.test(m[0]))
+      const clause=clauses.length===1?clauses[0]:undefined
+      if(clause&&clause.index!==undefined){
+        const index=clause.index+clause[0].length-clause[0].trimStart().length
+        scene=scene.slice(0,index)+'[speaker: '+named+'] '+scene.slice(index)
+      }
+    }
     const speakers=[...scene.matchAll(/\[speaker:\s*([^\]]+)\]/giu)]
     if(/\[speaker\s*:/iu.test(scene)&&(!line||speakers.length!==1||!speakers[0]?.[1]?.trim()))
       throw Error('Toma '+ordinal+': escribe la frase literal en dialogue; elimina la marca de hablante si no habla.')

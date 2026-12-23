@@ -58,6 +58,10 @@ export const localH3PreflightGuide = [
     + 'de cuatro segundos útiles, [cut] en la segunda; completa cada acción y frase antes del segundo cuatro. No uses una prolongación latente para esta modalidad.',
   'Un corte base vuelve a abrir 158 fotogramas; una continuidad conserva 136. No recortes un predecesor del latente. '
     + 'Distribuye el tiempo en finales de planos independientes con margen de voz y pose final, no aceleres o inventes fotogramas.',
+  'Lista de control final antes de usar la herramienta: confirma duración exacta del usuario, cantidad de tomas y segundos útiles; '
+    + 'cada escena con diálogo tiene una sola etiqueta [speaker: Nombre] que coincide con el cast y speakerVoices; las escenas sin diálogo no llevan esa etiqueta. '
+    + 'El primer fotograma de cada corte empieza en la posición alcanzada, no reinicia la acción del anterior. Revisa también extras, puertas, objetos y dirección de cámara. '
+    + 'Una consulta de estado no es una nueva producción. Si hay una referencia conservada, recupera el plan admitido y no uses los valores predeterminados.',
   'Corrige contradicciones antes de llamar a local_video_generation: revisa quién está dónde, qué sabe y qué está haciendo, '
     + 'qué existe en cada instante, qué se oye y quién habla. Ajusta encuadres y reparto de tiempos sin cambiar la intención del usuario. '
     + 'Si la historia requiere un golpe de efecto, deja que los planos preparatorios lo ganen sin revelarlo antes.',

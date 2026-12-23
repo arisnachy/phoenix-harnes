@@ -443,3 +443,16 @@ test('publishes each saved reference immediately even when a later anchor cannot
     assert.deepEqual(trace,['draw-1','preview-image-1','verify-1','draw-2','preview-image-2','verify-2'])
   }finally{await rm(root,{ recursive:true,force:true })}
 })
+
+test('preflight adds a missing speaker marker only for a uniquely declared visible voice with an explicit speech action',()=>{
+  const two={ ...plan,durationSeconds:8,scenes:['[cast: Aitana] Aitana waits. [speaker: Aitana] She speaks.',
+    '[cut] [cast: Aitana] [anchor: Aitana stands beside the desk.] Aitana leans closer and whispers, then watches the desk.'],
+  dialogue:['Hola.','Qué extraño.'],speakerVoices:[{ speaker:'Aitana',voice:'Young woman speaking Spanish' }] }
+  const timeline=compileNikoTimeline(two)
+  assert.match(timeline.shots[1]?.scene??'',/\[speaker: Aitana\]/u)
+  assert.deepEqual(timeline.shots.map(s=>s.keepFrames),[96,96])
+  assert.throws(()=>compileNikoTimeline({ ...two,scenes:[two.scenes[0]!,
+    '[cut] [cast: Aitana, Leo] [anchor: Aitana stands beside Leo.] Leo whispers.'] }),/hablante/u)
+  assert.throws(()=>compileNikoTimeline({ ...two,scenes:[two.scenes[0]!,
+    '[cut] [cast: Aitana] [anchor: Aitana stands beside the desk.] Aitana listens to a voice over the radio.'] }),/hablante/u)
+})
