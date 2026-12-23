@@ -24,7 +24,7 @@ import { readNgSplit4Maintenance,qualifySplitNgNative4 } from './local-h3-ng-spl
 import { readNgSplit24,split24WorkerEnv,claimSplit24,verifySplit24Receipt } from './local-h3-ng-scale24.js'
 import { readNgRetake4Maintenance,qualifyRetakeNgNative4,resolveNgSavedRetakeCandidate } from './local-h3-ng-retake4-maintenance.js'
 import { ngPreviewJobId, readNgCandidatePreview } from './local-h3-ng-preview.js'
-import { observeH3WorldSamples } from './local-h3-local-vision.js'
+import { observeH3WorldSamples, type H3WorldAttemptDiagnostic } from './local-h3-local-vision.js'
 import { extractH3VisualFrames } from './local-h3-visual-review.js'
 import { saveH3WorldReceipt, type H3WorldReceipt } from './local-h3-world-state.js'
 
@@ -369,7 +369,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
         }catch{signal.throwIfAborted();repairMessage=' La reparacion automatica no tuvo evidencia suficiente; se conserva el original.'}
       }
     }
-    const planned=JSON.parse(await readFile(referenceRequest,'utf8')) as { plan:{ approvedReferences:{ path:string;name:string }[] } }
+    const planned=JSON.parse(await readFile(referenceRequest,'utf8')) as { plan:{ approvedReferences:{ path:string;name:string;groupMembers?:readonly string[] }[] } }
     const refs=await Promise.all(planned.plan.approvedReferences.map(async (r)=>{
       if(total===6){
         const reference=join(await realpath(folder),'reference-'+planned.plan.approvedReferences.indexOf(r)+'.png')
@@ -377,7 +377,13 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
         if((await realpath(r.path)).toLowerCase()!==reference.toLowerCase()||!stat.isFile()||stat.isSymbolicLink()||stat.size>20*1024*1024)throw Error('Referencia de seis tomas no autorizada.')
       }
       const png=await readFile(r.path,{ signal })
-      return { label:r.name,png,sha:sha(png) }
+      const cast=timeline.shots[0]?.cast??[]
+      // Only retain the host-authored group roster when it still matches the exact first-shot cast.
+      // This is provenance, not proof that any face is visible or independently identified.
+      const groupMembers=r.name==='Scene composition'&&Array.isArray(r.groupMembers)&&r.groupMembers.length>1
+        &&r.groupMembers.length===cast.length&&new Set(r.groupMembers).size===cast.length
+        &&r.groupMembers.every((name:string)=>typeof name==='string'&&cast.includes(name))?r.groupMembers:undefined
+      return { label:r.name,png,sha:sha(png),...(groupMembers?{ groupMembers }:{} ) }
     }))
     // Reuse the two local transcribers to recover real per-take bounds, even if another line failed.
 
@@ -386,7 +392,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
       speaker:/\[speaker:\s*([^\]]+)\]/iu.exec(shot.scene)?.[1]?.trim()??'',
       line:plan.dialogue?.[i]??'',firstFrame:requireDefined(shotWindows[i]).first,lastExclusive:requireDefined(shotWindows[i]).endExclusive,
     })),speechEvidence.current?.first,speechEvidence.current?.second,
-    requireDefined(plan.nativeAudio).language,speechEvidence.current?.third,total===6?24:16):[]
+    requireDefined(plan.nativeAudio).language,speechEvidence.current?.third,total===6?24:16,speechEvidence.current?.thirdTokenClock):[]
     const plannedSound=plan.nativeAudio
     const voiceWindows=shotWindows?.map((window,i)=>{
       const bounds=speechBounds[i]
@@ -432,27 +438,33 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     let previousWorld:H3WorldReceipt|undefined
     const worldStamp=Date.now()
     let observedCount=0
+    const worldDiagnostics:{ ordinal:number;attempts:H3WorldAttemptDiagnostic[];saved:boolean;chainStartOrdinal?:number }[]=[]
     for(const [i,shot] of timeline.shots.entries()){
       const window=shotWindows?.[i]
-      if(!window)break
+      if(!window){previousWorld=undefined;continue}
       const first=window.first,end=window.endExclusive
       signal.throwIfAborted()
+      const attempts:H3WorldAttemptDiagnostic[]=[]
+      let saved=false,chainStartOrdinal:number|undefined
       try{
         const frames=await extractH3VisualFrames(media.python,join(root,'jobs'),result,total*96,ngShotWindowSamples(window),signal)
         const observed=await observeH3WorldSamples({ candidateSha:sha(video),ordinal:shot.ordinal,startFrame:first,endFrame:end,
           decodedFrames:total*96,frames,
-          ...(previousWorld?{ previous:previousWorld }:{}) },{ baseURL:PHOENIX_LOCAL_PROXY_BASE_URL,manager:local,
-          mediaLeaseReleased:()=>true },signal)
-        if(!observed)break
+          ...(previousWorld?{ previous:previousWorld }:shot.ordinal>1?{ allowIndependentObservation:true as const }:{}) },
+        { baseURL:PHOENIX_LOCAL_PROXY_BASE_URL,manager:local,
+          mediaLeaseReleased:()=>true,onDiagnostic:d=>attempts.push(d) },signal)
+        if(!observed){previousWorld=undefined;continue}
         await saveH3WorldReceipt(join(folder,'world-candidate-'+worldStamp+'-'+shot.ordinal+'.json'),result,observed,signal)
         previousWorld=observed
-        observedCount++
-      }catch{signal.throwIfAborted();break}
+        observedCount++;saved=true;chainStartOrdinal=observed.chainStartOrdinal??1
+      }catch{signal.throwIfAborted();previousWorld=undefined;attempts.push({ attempt:0,category:'transport',reason:'No se pudo extraer o guardar la evidencia local.' })}
+      finally{worldDiagnostics.push({ ordinal:shot.ordinal,attempts,saved,...(chainStartOrdinal===undefined?{}:{ chainStartOrdinal }) })}
     }
+    await writeFile(join(folder,'world-diagnostics-'+worldStamp+'.json'),JSON.stringify({ candidateSha:sha(video),diagnostics:worldDiagnostics }),{ flag:'wx',signal })
     const finishWarning=formatNgCandidateStatus({ total,voice:voice===true,
       voiceReview,...(extraSpeechNotice?{ extraSpeechNotice }:{}),visualStatus:visual.status,
       mouthStatus:visual.mouthStatus,mixedFrames:mixed,...(total===6?{ lineage:'verified-split24-review' as const }:retakeRawMaster?{ lineage:'verified-retake4' as const }:{}) })
-    +repairMessage+' Memoria observada de candidato: '+observedCount+'/'+total+' tomas, sin promover a canon.'
+    +repairMessage+' Memoria observada de candidato: '+observedCount+'/'+total+' tomas, sin promover a canon. '+(worldDiagnostics.some(d=>!d.saved||d.chainStartOrdinal!==1)?'La cadena de memoria tiene ventanas pendientes o independientes; no representa continuidad completa.':'')
     +formatNgVisualFindingNotice(visual.records)
     const out:NgResult={ completed:total,total,master:result,finishWarning }
     const reviewPath=reviewOnly&&(retakeRawMaster||await lstat(reviewed).catch(()=>undefined))?join(folder,'review-only-'+Date.now()+'.json'):reviewed

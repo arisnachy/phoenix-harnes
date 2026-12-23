@@ -19,7 +19,7 @@ export interface H3ReviewTimeline {
   readonly visibleCast?:readonly string[]
   readonly openingAnchor?:string
 }
-interface VisualReference { readonly label: string; readonly png: Buffer; readonly sha: string }
+interface VisualReference { readonly label: string; readonly png: Buffer; readonly sha: string; readonly groupMembers?: readonly string[] }
 export interface VisualInput {
   readonly candidateSha: string
   readonly storyBoard: string
@@ -32,6 +32,8 @@ export interface VisualInput {
   readonly boundaryFrame?: number
   readonly visualOnly?: boolean
   readonly speechExpected?: boolean
+  /** Host independently verified ASR timing; canonical individual portrait is not yet established. */
+  readonly speechIdentityPending?: true
   readonly speech?: { readonly speaker: string; readonly startFrame: number; readonly endFrame: number }
 }
 export interface VisualFrame { readonly frame: number; readonly png: Buffer }
@@ -248,7 +250,7 @@ export async function inspectH3CandidateVisual(input: VisualInput, deps: VisualD
     const status = findings.some(item => item.decision === 'mismatch') ? 'visual-mismatch' as const
       : missingSpeechBounds||findings.some(item => item.decision === 'unclear') ? 'not-certified' as const : 'consistent-samples' as const
     return { ...base, status, frames, findings, ...(status==='not-certified'?{
-      reason:[...(missingSpeechBounds?['Boca: falta intervalo ASR verificado para el diálogo esperado.']:[]),
+      reason:[...(missingSpeechBounds?[input.speechIdentityPending?'Boca: intervalo ASR verificado; falta retrato individual canónico confirmado para identificar al hablante.':'Boca: falta intervalo ASR verificado para el diálogo esperado.']:[]),
         ...findings.filter(f=>f.decision==='unclear').map(f=>(f.check==='mouth'?'Boca':f.check)+': '+f.reason)].join('; ').slice(0,500),
     }:{}) }
   } catch (error) {

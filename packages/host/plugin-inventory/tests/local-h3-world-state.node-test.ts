@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdtemp,writeFile,unlink,rmdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildH3WorldReceipt,h3WorldContinuityContext,loadH3WorldReceipt,saveH3WorldReceipt,type H3WorldObservationInput } from '../src/local-h3-world-state.ts'
+import { buildH3WorldReceipt,diagnoseH3WorldEntity,h3WorldSchemaCorrection,h3WorldContinuityContext,loadH3WorldReceipt,saveH3WorldReceipt,type H3WorldObservationInput } from '../src/local-h3-world-state.ts'
 import { observeH3WorldSamples } from '../src/local-h3-local-vision.ts'
 const pixel=Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489','hex')
 const input=(ordinal:number,startFrame:number,previous?:H3WorldObservationInput['previous']):H3WorldObservationInput=>({
@@ -101,4 +101,53 @@ test('persistent checkpoint is immutable and bound to exact media, shot range an
     await writeFile(master,Buffer.from('different candidate'))
     await assert.rejects(loadH3WorldReceipt(path,master,expected,signal))
   }finally{await unlink(path).catch(()=>{});await unlink(master).catch(()=>{});await rmdir(dir)}
+})
+
+test('reports exact safe schema issue and retries only once without inventing a chain',async()=>{
+  const a=input(1,0)
+  const opts={ baseURL:'http://127.0.0.1:17842/v1',manager:{ snapshot:()=>({ phase:'running',selectedModelId:'local' }),selectedModelMetadata:()=>({ id:'local',backend:'strata',vision:true }),waitForMediaRestore:async()=>{} },mediaLeaseReleased:()=>true }
+  const diagnostics:unknown[]=[]
+  let calls=0
+  const receipt=await observeH3WorldSamples(a,{ ...opts,onDiagnostic:d=>diagnostics.push(d),fetcher:async(_url,init)=>{
+    calls++
+    const body=JSON.parse(String(init?.body))
+    if(calls===2)assert.match(body.messages[0].content,/Muestra 1, entidad 1/)
+    if(calls===2)assert.match(body.messages[0].content,/screen:.*normalizados/)
+    const raw=calls===1?observed(a,[[entity('new-1',{ screen:null })],[],[]]):observed(a,[[entity('new-1')],[],[]])
+    return new Response(JSON.stringify({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(raw) } }] }))
+  } },new AbortController().signal)
+  assert.ok(receipt)
+  assert.deepEqual(diagnostics,[{ attempt:1,category:'schema',issue:{ code:'invalid-entity',sample:0,entity:0,details:[{ field:'screen',violation:'visible-requires-screen' }] } },{ attempt:2,category:'observed' }])
+  assert.equal(calls,2)
+})
+test('an independent later observation preserves its explicit chain gap and cannot bridge another candidate',()=>{
+  const b=input(2,96)
+  const data=observed(b,[[entity('new-1')],[],[]])
+  assert.equal(buildH3WorldReceipt(b,data),undefined)
+  const receipt=buildH3WorldReceipt({ ...b,allowIndependentObservation:true },data)!
+  assert.ok(receipt)
+  assert.equal(receipt.chainStartOrdinal,2)
+  assert.equal(receipt.previousReceiptSha,null)
+  const c={ ...input(3,192,receipt),decodedFrames:288 }
+  assert.equal(buildH3WorldReceipt(c,observed(c,[[],[],[]])),undefined)
+  assert.match(h3WorldContinuityContext(receipt),/"chainStartOrdinal":2/)
+  const wrong={ ...input(3,192,receipt),candidateSha:'b'.repeat(64),decodedFrames:288 }
+  assert.equal(buildH3WorldReceipt(wrong,observed(wrong,[[],[],[]])),undefined)
+})
+
+test('entity schema diagnostics name exact fields, never values, and do not normalize observations',()=>{
+  const a=input(1,0)
+  const invalid=entity('new-1',{ visibility:'occluded',screen:[22,30],holder:'unrecognized secret',appearance:'untrusted raw detail',location:{ space:'unknown',zone:'cafe',landmark:'unknown',grid:[.5,.3] } })
+  const issues=diagnoseH3WorldEntity(invalid)
+  assert.ok(issues.some(x=>x.field==='screen'&&x.violation==='invalid-coordinate-pair'))
+  assert.ok(issues.some(x=>x.field==='screen'&&x.violation==='hidden-must-be-null'))
+  assert.ok(issues.some(x=>x.field==='location.grid'&&x.violation==='invalid-coordinate-triple'))
+  assert.ok(issues.some(x=>x.field==='holder'&&x.violation==='invalid-holder-id'))
+  assert.ok(issues.some(x=>x.field==='appearance'&&x.violation==='hidden-must-be-unknown'))
+  const correction=h3WorldSchemaCorrection({ code:'invalid-entity',sample:2,entity:3,details:issues })
+  assert.match(correction,/Muestra 3, entidad 4/)
+  assert.ok(!correction.includes('unrecognized secret')&&!correction.includes('untrusted raw detail'))
+  assert.equal(buildH3WorldReceipt(a,observed(a,[[invalid],[],[]])),undefined)
+  const unclear=entity('new-1',{ location:{ space:'unknown',zone:'cafe',landmark:'unknown',grid:[.1,.2,.3] } })
+  assert.deepEqual(diagnoseH3WorldEntity(unclear),[{ field:'location.grid',violation:'grid-without-landmarks' }])
 })

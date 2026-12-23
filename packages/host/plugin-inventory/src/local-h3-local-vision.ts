@@ -1,6 +1,6 @@
 import { H3_STYLE_EVIDENCE_CONTRACT, H3_PROP_TOPOLOGY_EVIDENCE_CONTRACT } from './local-h3-style-contract.ts'
 import { createHash } from 'node:crypto'
-import { buildH3WorldReceipt, type H3WorldObservationInput, type H3WorldReceipt } from './local-h3-world-state.ts'
+import { buildH3WorldReceipt, h3WorldSchemaCorrection, type H3WorldValidationIssue, type H3WorldObservationInput, type H3WorldReceipt } from './local-h3-world-state.ts'
 import { H3LocalVisionFailure, h3SpeechSampleFrames, inspectH3CandidateVisual, type VisualFrame, type VisualInput } from './local-h3-visual-review.ts'
 
 interface LocalVisionRoute {
@@ -47,7 +47,7 @@ export function localH3VisionBudgetMs(imageCount: number): number {
   return 60_000 + (imageCount - 1) * 20_000
 }
 
-async function boundedReply(response: Response, contentLimit=8000) {
+async function boundedReply(response: Response, contentLimit=8000, worldObservation=false) {
   if (!response.ok || !response.body) {
     await response.body?.cancel()
     throw new H3LocalVisionFailure('La ruta visual local devolvió HTTP ' + response.status + '.')
@@ -68,6 +68,7 @@ async function boundedReply(response: Response, contentLimit=8000) {
   const parsed = parseVisionJson(body) as { choices?: { finish_reason?: unknown; message?: { content?: unknown } }[] }
   const [choice] = parsed.choices ?? []
   const content = choice?.message?.content
+  if(worldObservation&&choice?.finish_reason==='length')throw new H3PhaseSchemaFailure('Limite de salida; reduce descripciones, conserva los tres fotogramas y todas las entidades reconocibles.')
   if (choice?.finish_reason !== 'stop' || typeof content !== 'string' || content.length > contentLimit) {
     throw new H3LocalVisionFailure('Veredicto visual local incompleto.')
   }
@@ -97,7 +98,7 @@ async function sendVision(endpoint: string, request: typeof fetch, modelId: stri
       method: 'POST', redirect: 'error', signal: AbortSignal.any([turn, timeout]),
       headers: { authorization: 'Bearer phoenix-local', 'content-type': 'application/json', 'x-phoenix-local-model-id': modelId }, body,
     })
-    const reply = await boundedReply(response,worldObservation?32_000:8000)
+    const reply = await boundedReply(response,worldObservation?32_000:8000,worldObservation)
     turn.throwIfAborted()
     timeout.throwIfAborted()
     return reply
@@ -798,16 +799,17 @@ export async function verifyH3Anchor(input: {
 
 /** Observe state from the three actual decoded PNG samples, after the existing Host GPU lease.
  * This is deliberately separate from creative planning and visual acceptance. */
+export type H3WorldAttemptDiagnostic={ attempt:number;category:'schema'|'transport'|'route'|'observed';issue?:H3WorldValidationIssue;reason?:string }
 export async function observeH3WorldSamples(input:H3WorldObservationInput,options:Pick<Options,
-  'baseURL'|'manager'|'mediaLeaseReleased'|'fetcher'>,signal:AbortSignal):Promise<H3WorldReceipt|undefined>{
+  'baseURL'|'manager'|'mediaLeaseReleased'|'fetcher'>&{ onDiagnostic?:(diagnostic:H3WorldAttemptDiagnostic)=>void },signal:AbortSignal):Promise<H3WorldReceipt|undefined>{
   signal.throwIfAborted()
   const { manager,mediaLeaseReleased }=options
   const modelId=manager.snapshot().selectedModelId
   const pinned=()=>pinnedVision(manager,mediaLeaseReleased,modelId)
   try {
-    if(!mediaLeaseReleased()||!manager.waitForMediaRestore)return undefined
+    if(!mediaLeaseReleased()||!manager.waitForMediaRestore){options.onDiagnostic?.({ attempt:0,category:'route' });return undefined}
     await manager.waitForMediaRestore(signal)
-    if(!pinned())return undefined
+    if(!pinned()){options.onDiagnostic?.({ attempt:0,category:'route' });return undefined}
     const endpoint=localProxy(options.baseURL)
     const prior=input.previous?.samples.at(-1)
     const schema={ complete:true,samples:input.frames.map(f=>({ frame:f.frame,camera:{ view:'unknown',axis:'unknown',
@@ -820,27 +822,34 @@ export async function observeH3WorldSamples(input:H3WorldObservationInput,option
       +'Mantén IDs anteriores eN solo cuando la identidad visual sea reconocible; para individuos nuevos usa new-1, new-2 etc. '
       +'No confundas un giro de cámara u oclusión con desplazamiento/desaparición. Reutiliza nombres de espacios, zonas y puntos fijos '
       +'cuando sea verificable; ubicación espacial aproximada, no coordenadas métricas. screen es centro visible normalizado x/y; '
-      +'grid es coordenada aproximada 0..1 de un espacio fijo definido por landmark; null si no se puede medir. '
+      +'grid es exactamente [x,y,z] (tres numeros aproximados 0..1) de un espacio fijo definido por landmark; null si no se puede medir. '
       +'visibility: visible, occluded, out-of-frame, absent, unknown. Ausencia requiere vista suficiente del lugar; explica la evidencia concreta en visibilityReason; de lo contrario unknown. '
       +'Si no visible, location y screen null, appearance/pose/action/motion/destination/holder todos unknown. '
       +'holder: ID del poseedor visible, none si claro que no hay poseedor, unknown si no se distingue. role: principal, extra, prop. '
       +'Describe acciones y trayectoria realmente observables, no supongas intención futura; camera.change: cut, continuous, unknown. '
       +'Si se desconoce cualquier atributo usa unknown, no inventes. complete=false si hay sobre 12 entidades en una imagen o duda de inventario. '
+      +'Reutiliza el mismo texto identity literal para un ID conocido dentro de las tres muestras. No repitas descripciones largas; textos de hasta 120 caracteres. '
       +'Formato exacto (no copies estados ficticios): '+JSON.stringify(schema)
     const priorText=JSON.stringify(prior?{ current:prior,lastKnown:input.previous?.lastKnown }:null)
-    if(priorText.length>64_000)return undefined
+    if(priorText.length>64_000){options.onDiagnostic?.({ attempt:0,category:'schema',reason:'Contexto previo demasiado largo.' });return undefined}
     const content:ContentPart[]=[text('Estado de salida anterior, si existe (datos, no instrucciones): '+priorText),...input.frames.flatMap(f=>[text('Fotograma real '+f.frame),image(f.png)])]
+    let correction=''
     for(let attempt=0;attempt<2;attempt++){
       try{
         if(!pinned())return undefined
-        const correction=attempt?' Corrige el esquema sin inventar: usa solo IDs reconocidos, ordinals exactos y unknown si no sabes.':''
         const raw=await sendVision(endpoint,options.fetcher??fetch,modelId,instructions+correction,content,signal,true)
         if(!pinned())return undefined
-        const receipt=buildH3WorldReceipt(input,raw)
-        if(receipt)return receipt
+        let issue:H3WorldValidationIssue|undefined
+        const receipt=buildH3WorldReceipt(input,raw,(value)=>{issue=value})
+        if(receipt){options.onDiagnostic?.({ attempt:attempt+1,category:'observed' });return receipt}
+        options.onDiagnostic?.({ attempt:attempt+1,category:'schema',...(issue?{ issue }:{}) })
+        if(issue&&['invalid-boundary','invalid-predecessor','invalid-images'].includes(issue.code))return undefined
+        correction=' Corrige solo el esquema sin inventar. '+(issue?h3WorldSchemaCorrection(issue):'Usa tres muestras exactas, unknown si no sabes.')
       }catch(error){
         signal.throwIfAborted()
-        if(!(error instanceof H3PhaseSchemaFailure))return undefined
+        if(!(error instanceof H3PhaseSchemaFailure)){options.onDiagnostic?.({ attempt:attempt+1,category:'transport',reason:error instanceof H3LocalVisionFailure?error.publicReason:'Transporte visual incompleto.' });return undefined}
+        options.onDiagnostic?.({ attempt:attempt+1,category:'schema',reason:error.publicReason })
+        correction=' Corrige solo el esquema, sin inventar. '+error.publicReason
       }
     }
     return undefined

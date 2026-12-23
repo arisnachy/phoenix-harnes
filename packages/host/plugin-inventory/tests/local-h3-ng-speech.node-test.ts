@@ -1,4 +1,4 @@
-import { resolveStrictH3Speech } from '../src/local-h3-dialogue.ts'
+import { resolveStrictH3Speech, independentH3WordTrace } from '../src/local-h3-dialogue.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { alignNgShotSpeech, findNgVerifiedSeamGap, type NgSpeechTrace } from '../src/local-h3-ng-speech.ts'
@@ -56,4 +56,25 @@ test('six-shot qualified clock permits independently matched late speech but ord
   const t={ text:'Hasta luego',bounds:{ start:21.1,end:22 },words:a.words??[] }
   assert.equal(resolveStrictH3Speech('Hasta luego',t,t,null,'Spanish').bounds,undefined)
   assert.deepEqual(resolveStrictH3Speech('Hasta luego',t,t,null,'Spanish',24).bounds,{ start:21.1,end:22 })
+})
+
+test('two exact real timed readers recover merged word and physical seam uncertainty without guessing',()=>{
+  const a={ text:'Estudio? No, abrelo.',bounds:{ start:8.46,end:14.44 },words:[{ word:'Estudio?',start:8.46,end:9.86 },{ word:'No',start:11.98,end:13.38 },{ word:'abrelo',start:13.88,end:14.44 }] }
+  const b={ text:'Es tuyo? No, ábrelo.',bounds:{ start:8.36,end:14.10 },words:[{ word:'Es',start:8.36,end:9.32 },{ word:'tuyo',start:9.32,end:9.66 },{ word:'No',start:12.18,end:13.14 },{ word:'ábrelo',start:13.32,end:14.10 }] }
+  const third='Es tuyo, no, ábrelo.'
+  const clock=[[' Es',8.96,9.20],[' tu',9.44,9.68],['y',9.68,9.92],['o',9.92,10.24],[',',10.24,10.56],[' no',12.96,13.28],[',',13.44,13.68],[' á',13.68,13.84],['br',13.84,14],['elo',14.16,14.48],['.',15.12,15.44]].map(([token,start,end])=>({ token:String(token),start:Number(start),end:Number(end) }))
+  const expected='¿Es tuyo? No, ábrelo.'
+  assert.deepEqual(independentH3WordTrace(third,clock,24)?.bounds,{ start:8.96,end:14.48 })
+  assert.deepEqual(resolveStrictH3Speech(expected,a,b,third,'Spanish',24.5,clock),{ textVerified:true,bounds:{ start:8.36,end:14.48 } })
+  const shots=[{ speaker:'Julia',line:'¿Es tuyo?',firstFrame:209,lastExclusive:294 },{ speaker:'Hombre',line:'No, ábrelo.',firstFrame:294,lastExclusive:396 }]
+  assert.equal(alignNgShotSpeech(shots,a,b,'Spanish',third,24)[0],undefined)
+  const current={ ...b,words:[...b.words.slice(0,2),{ word:'No',start:12.5,end:13.3 },{ word:'ábrelo',start:13.3,end:14.1 }] }
+  const aligned=alignNgShotSpeech(shots,a,current,'Spanish',third,24,clock)
+  assert.equal(aligned[0]?.evidence,'independent-exact-timed-pair')
+  assert.equal(aligned[0]?.startFrame,216)
+  assert.ok(aligned[1])
+  assert.equal(independentH3WordTrace('No es tuyo',clock,24),undefined)
+  assert.equal(independentH3WordTrace(third,[...clock.slice(0,1),{ token:'tu yo',start:9.44,end:10.24 }],24),undefined)
+  assert.equal(alignNgShotSpeech([shots[0]!],a,b,'Spanish',third,24,clock.map(t=>({ ...t,start:t.start+2,end:t.end+2 })))[0],undefined)
+  assert.equal(alignNgShotSpeech([{ ...shots[0]!,firstFrame:240 }],a,b,'Spanish',third,24,clock)[0],undefined)
 })

@@ -275,3 +275,19 @@ test('six physical windows review only exact delivered 576 frames and all five a
   assert.equal(result.lipSyncVerified,false)
   assert.equal(ngShotWindows({ ...long,frames:583 }),undefined)
 })
+
+test('approved group composition retains corroborated timing while individual speaker identity stays pending',async()=>{
+  const group={ ...input.references[0]!,label:'Scene composition',groupMembers:['Mira','Other'] }
+  const result=await reviewNgVisualEvidence({ ...withSpeech,references:[group] },setup().deps,signal)
+  assert.equal(result.mouthStatus,'pending')
+  assert.equal(result.lipSyncVerified,false)
+  assert.ok(result.speechTiming?.some(record=>record.status==='identity-pending'&&record.bounds?.speaker==='Mira'))
+  const first=result.records.find(r=>r.kind==='shot'&&r.ordinal===1)?.verdict
+  assert.ok(first&&'reason' in first&&first.reason.includes('intervalo ASR verificado; falta retrato individual'))
+})
+test('truly absent timing remains missing ASR instead of missing portrait',async()=>{
+  const result=await reviewNgVisualEvidence({ ...input,speechBounds:[] },setup().deps,signal)
+  assert.equal(result.speechTiming?.[0]?.status,'missing-bounds')
+  const first=result.records.find(r=>r.kind==='shot'&&r.ordinal===1)?.verdict
+  assert.ok(first&&'reason' in first&&first.reason.includes('falta intervalo ASR verificado'))
+})
