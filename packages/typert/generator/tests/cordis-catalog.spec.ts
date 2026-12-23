@@ -85,6 +85,16 @@ describe('Typert-backed Cordis catalog', () => {
     )
   })
 
+  it('retains referenced runtime types after a long declaration is truncated for display', { timeout: 480_000 }, () => {
+    const { projector, model } = projection()
+    const catalog = projector.renderRuntimeApi(model)
+    // Media preview fields grow SessionEventMap beyond the display bound, but
+    // callers must still be able to resolve the original session event types.
+    for (const name of ['RequestContext', 'RequestHeaderReason', 'TodoItem', 'ToolResultMessage']) {
+      expect(catalog).toContain(`name: '${name}'`)
+    }
+  })
+
   it('resolves each key to the declaration a caller meets, and drops keys no plugin provides', { timeout: 480_000 }, () => {
     const byKey = new Map(projection().model.services.map(service => [service.key, service]))
     // An interface-typed key is described by its Service Definition: that is where

@@ -90,7 +90,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }[T]
 ```
 
-Sources: [`packages/core/session/src/types.ts:355`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:362`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:391`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:423`](../packages/core/session/src/types.ts)
+Sources: [`packages/core/session/src/types.ts:365`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:372`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:401`](../packages/core/session/src/types.ts) · [`packages/core/session/src/types.ts:433`](../packages/core/session/src/types.ts)
 
 ## Events
 
@@ -685,7 +685,7 @@ Source: [`packages/plan/plan-mode/src/index.ts:54`](../packages/plan/plan-mode/s
 'request/context': RequestContext
 ```
 
-Source: [`packages/core/session/src/types.ts:328`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:338`](../packages/core/session/src/types.ts)
 
 <a id="requestheader--log-only"></a>
 
@@ -699,7 +699,7 @@ Source: [`packages/core/session/src/types.ts:328`](../packages/core/session/src/
 'request/header': { header: EpochHeader; reason: RequestHeaderReason }
 ```
 
-Source: [`packages/core/session/src/types.ts:323`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:333`](../packages/core/session/src/types.ts)
 
 ### `sandbox/*`
 
@@ -774,7 +774,7 @@ Source: [`packages/schedule/schedule/src/types.ts:219`](../packages/schedule/sch
 'session/end-seed': Record<string, never>
 ```
 
-Source: [`packages/core/session/src/types.ts:351`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:361`](../packages/core/session/src/types.ts)
 
 <a id="sessiontitle--log-only"></a>
 
@@ -1004,7 +1004,7 @@ Source: [`packages/subagent/agent-team/src/types.ts:262`](../packages/subagent/a
 
 Types: [TodoItem](subsystems/session.md)
 
-Source: [`packages/core/session/src/types.ts:318`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:328`](../packages/core/session/src/types.ts)
 
 ### `tool/*`
 
@@ -1082,10 +1082,20 @@ Source: [`packages/core/tools/src/types.ts:42`](../packages/core/tools/src/types
 'tool/media-preview': {
   callId: CallId
   previewId: string
-  kind: 'reference' | 'accepted' | 'assembly'
+  kind: 'reference' | 'candidate' | 'accepted' | 'rejected' | 'assembly' | 'progress'
+  clipId?: string
+  progress?: {
+    phase: 'references' | 'rendering' | 'review' | 'assembly' | 'done'
+    startedAt: number
+    phaseAt: number
+    scope?: 'turn' | 'production'
+    step?:number
+    steps?:number
+    estimate?: { activeSeconds:number; renderSeconds:number; samples:number }
+  }
   ordinal: number
   total: number
-  content?: Extract<ContentBlock,{type: 'image' | 'file'}>
+  content?: Extract<ContentBlock,{ type: 'image' | 'file' }>
 }
 ```
 
@@ -1118,7 +1128,7 @@ Source: [`packages/core/session/src/types.ts:291`](../packages/core/session/src/
 }
 ```
 
-Source: [`packages/core/session/src/types.ts:310`](../packages/core/session/src/types.ts)
+Source: [`packages/core/session/src/types.ts:320`](../packages/core/session/src/types.ts)
 
 ### `tool-workflow/*`
 

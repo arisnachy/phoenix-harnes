@@ -3603,12 +3603,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface AdapterRegistrationHandle {\n    (): void;\n    replace(providers: string[]): void;\n}',
   },
   {
+    name: 'AddForgeAuditRequest',
+    declaration: 'export interface AddForgeAuditRequest {\n    readonly stage: \'pre-reuse\' | \'post-modification\';\n    readonly sourceId?: string;\n    readonly license: ForgeSourceAuditStatus;\n    readonly dependencies: ForgeSourceAuditStatus;\n    readonly secrets: ForgeSourceAuditStatus;\n    readonly vulnerabilities: ForgeSourceAuditStatus;\n    readonly findings?: readonly string[];\n    readonly evidence?: readonly string[];\n}',
+  },
+  {
     name: 'AddForgeDeliverableRequest',
     declaration: 'export interface AddForgeDeliverableRequest {\n    readonly name: string;\n    readonly kind: ForgeDeliverableKind;\n    readonly artifactRef: string;\n}',
   },
   {
     name: 'AddForgeResearchRequest',
     declaration: 'export interface AddForgeResearchRequest {\n    readonly kind: ForgeResearchKind;\n    readonly title: string;\n    readonly locator: string;\n    readonly summary: string;\n    readonly relevance: string;\n    readonly evidence?: readonly string[];\n}',
+  },
+  {
+    name: 'AddForgeSourceRequest',
+    declaration: 'export interface AddForgeSourceRequest {\n    readonly title: string;\n    readonly locator: string;\n    readonly license: string;\n}',
   },
   {
     name: 'AddForgeWorkRequest',
@@ -5288,7 +5296,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionEventMap',
-    declaration: 'export interface SessionEventMap {\n    \'turn/start\': {\n        turn: number;\n    };\n    \'turn/end\': {\n        turn: number;\n        reason: TurnEndReason;\n    };\n    \'step/start\': {\n        turn: number;\n        step: number;\n        historyProjection?: {\n            kind: \'conversational-tail\';\n            maxMessages: number;\n            maxChars: number;\n        };\n    };\n    \'step/end\': {\n        turn: number;\n        step: number;\n    };\n    \'user/message\': UserMessage;\n    \'assistant/chunk\': {\n        turn: number;\n        step: number;\n        chunk: StreamChunk;\n    };\n    \'assistant/message\': {\n        turn: number;\n        step: number;\n        message: AssistantMessage;\n        usage?: TokenUsage;\n        interrupted?: true;\n    };\n    \'tool/call\': {\n        turn: number;\n        step: number;\n        callId: CallId;\n        name: string;\n        arguments: string;\n    };\n    \'tool/result\': {\n        turn: number;\n        step: number;\n        message: ToolResultMessage;\n        error?: {\n            name: string;\n            code: string;\n        };\n        meta?: JsonValue;\n    };\n    \'todo/write\': {\n        todos: TodoItem[];\n    };\n    \'request/header\': {\n        header: EpochHeader;\n        reason: RequestHeaderReason;\n    };\n    \'request/context\': RequestContext;\n    \'session/end-seed\': Record<string, never>;\n}',
+    declaration: 'export interface SessionEventMap {\n    \'turn/start\': {\n        turn: number;\n    };\n    \'turn/end\': {\n        turn: number;\n        reason: TurnEndReason;\n    };\n    \'step/start\': {\n        turn: number;\n        step: number;\n        historyProjection?: {\n            kind: \'conversational-tail\';\n            maxMessages: number;\n            maxChars: number;\n        };\n    };\n    \'step/end\': {\n        turn: number;\n        step: number;\n    };\n    \'user/message\': UserMessage;\n    \'assistant/chunk\': {\n        turn: number;\n        step: number;\n        chunk: StreamChunk;\n    };\n    \'assistant/message\': {\n        turn: number;\n        step: number;\n        message: AssistantMessage;\n        usage?: TokenUsage;\n        interrupted?: true;\n    };\n    \'tool/call\': {\n        turn: number;\n        step: number;\n        callId: CallId;\n        name: string;\n        arguments: string;\n    };\n    \'tool/media-preview\': {\n        callId: CallId;\n        previewId: string;\n        kind: \'reference\' | \'candidate\' | \'accepted\' | \'rejected\' | \'assembly\' | \'progress\';\n        clipId?: string;\n        progress?: {\n            phase: \'references\' | \'rendering\' | \'review\' | \'assembly\' | \'done\';\n            startedAt: number;\n            phaseAt: number;\n            scope?: \'turn\' | \'production\';\n            step?: number;\n            steps?: number;\n            estimate?: {\n                activeSeconds: number;\n                renderSeconds: number;\n                samples: number;\n             /* …truncated — full shape in source */',
   },
   {
     name: 'SessionEventMetadataFilter',

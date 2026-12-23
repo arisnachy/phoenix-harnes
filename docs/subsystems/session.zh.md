@@ -77,6 +77,25 @@ interface SessionEventMap {
    * call with its `tool/result`.
    */
   'tool/call': { turn: number; step: number; callId: CallId; name: string; arguments: string }
+  /** Display-only local production evidence; never interpreted as a tool result. */
+  'tool/media-preview': {
+    callId: CallId
+    previewId: string
+    kind: 'reference' | 'candidate' | 'accepted' | 'rejected' | 'assembly' | 'progress'
+    clipId?: string
+    progress?: {
+      phase: 'references' | 'rendering' | 'review' | 'assembly' | 'done'
+      startedAt: number
+      phaseAt: number
+      scope?: 'turn' | 'production'
+      step?:number
+      steps?:number
+      estimate?: { activeSeconds:number; renderSeconds:number; samples:number }
+    }
+    ordinal: number
+    total: number
+    content?: Extract<ContentBlock,{ type: 'image' | 'file' }>
+  }
   /**
    * A completed tool call's model-facing result, optional internal failure
    * identity, and optional tool-private `meta` presentation payload. `meta` is

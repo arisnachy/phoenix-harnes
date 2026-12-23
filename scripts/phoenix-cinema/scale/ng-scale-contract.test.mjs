@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {prepareScale,confirmScalePreview,gateSixteen} from './ng-scale-contract.mjs';
 const fixtures=JSON.parse(fs.readFileSync(new URL('synthetic-cpu-plan-fixtures.json',import.meta.url)));
 const expected={16:[396,4,12],20:[481,5,1],24:[583,6,7],60:[1450,15,10]};
@@ -27,3 +29,13 @@ test('reject short raw, unknown shot id, discontinuous native part and wrong sam
   p=>p.chunks[2].head_frames=0
  ]){const p=structuredClone(row.preview);change(p);assert.throws(()=>confirmScalePreview(contract,p));}
 });
+
+for (const duration of [24, 60]) {
+ test(`source-tree split${duration} worker resolves its shared contract and rejects unqualified invocation`, () => {
+  const worker = fileURLToPath(new URL(`split${duration}/ng-split${duration}-worker.mjs`, import.meta.url));
+  const run = spawnSync(process.execPath, [worker], {encoding:'utf8', timeout:10_000});
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /Explicit host-owned qualification required/);
+  assert.doesNotMatch(run.stderr, /ERR_MODULE_NOT_FOUND/);
+ });
+}
