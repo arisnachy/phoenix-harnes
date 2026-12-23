@@ -199,3 +199,33 @@ test('requires semantic evidence before restoring omitted endpoint details; neve
   assert.doesNotThrow(()=>validateNgStateContract(canonical))
   await assert.rejects(assessNgBoundaryPlan(draft,{ ...opts,...options({ boundaries:[{ ...base,decision:'gap',authoredEndpointCheck:proof }] }) },signal),/Toma 1 a 2/)
 })
+
+test('60-second batches retry optional malformed graph once without losing mandatory boundary or literal evidence',async()=>{
+  const scenes=['Elena stands at the table with key on table.','Tomas points at cabinet.','Elena picks up the key from table.','Elena walks from table to cabinet, key in right hand.']
+  const draft={ ...plan,durationSeconds:16,scenes,dialogue:['','','',''] }
+  const boundaries=[1,2,3].map(from=>({ ...valid.boundaries[0],from,to:from+1,decision:'continuous',narrativeDependencies:[from],visualDependencies:[from] }))
+  const simulation={ nodes:[{ id:'table',space:'room',zone:'table' },{ id:'cabinet',space:'room',zone:'cabinet' }],edges:[],actors:[{ id:'Elena',role:'principal',location:'table',visibility:'visible' }],props:[{ id:'key',holder:null,location:'table' }],shots:scenes.map((_s,i)=>({ ordinal:i+1,durationSeconds:4,camera:{ axis:'front',transition:'cut' },events:i===2?[{ kind:'move',actor:'Elena',start:0,end:1,path:['table','unknown node'] }]:i===3?[{ kind:'putdown',actor:'Elena',start:0,end:1,prop:'key' }]:[] })) }
+  let calls=0
+  const output=await assessNgBoundaryPlan(draft,{ ...options({}),optionalGraphRecovery:true,fetcher:async(_u,init)=>{
+    calls++
+    if(calls===2)assert.match(JSON.parse(String(init?.body)).messages[0].content,/Segunda comprobacion solo de la extraccion opcional/)
+    return new Response(JSON.stringify({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ boundaries,simulation }) } }] }))
+  } },signal)
+  assert.equal(calls,2)
+  assert.equal(output.boundaries.length,3)
+  assert.equal(output.simulation.status,'needs-review')
+  assert.equal(output.simulation.shots.length,0)
+  assert.ok(output.simulation.issues.some(i=>i.detail.includes('unknown-movement-path')))
+  assert.ok(output.simulation.issues.some(i=>i.detail.includes('wrong-prop-owner')))
+  assert.ok(output.simulation.issues.some(i=>i.code==='optional-graph-retry-exhausted'))
+  const literalBad={ ...draft,dialogue:['','','Voy a abrirlo.',''] }
+  await assert.rejects(assessNgBoundaryPlan(literalBad,
+    { ...options({ boundaries,simulation }),optionalGraphRecovery:true },signal),/dialogo literal/)
+  const gap=[{ ...boundaries[0],decision:'gap' },...boundaries.slice(1)]
+  await assert.rejects(assessNgBoundaryPlan(draft,
+    { ...options({ boundaries:gap,simulation }),optionalGraphRecovery:true },signal),/Toma 1 a 2/)
+  const groundedScenes=['Tomas holds the key; Elena stands at the table.',...scenes.slice(1,3),'Tomas holds the key while Elena puts down the key.']
+  const grounded={ ...simulation,actors:[{ ...simulation.actors[0],evidence:'Elena stands at the table' },{ id:'Tomas',role:'principal',location:'table',visibility:'visible',evidence:'Tomas holds the key' }],props:[{ ...simulation.props[0],holder:'Tomas',evidence:'Tomas holds the key' }],shots:simulation.shots.map((shot,i)=>({ ...shot,events:i===3?[{ kind:'putdown',actor:'Elena',start:0,end:1,prop:'key',evidence:'Tomas holds the key while Elena puts down the key.',ownerEvidence:'Tomas holds the key while Elena puts down the key.' }]:[] })) }
+  await assert.rejects(assessNgBoundaryPlan({ ...draft,scenes:groundedScenes },
+    { ...options({ boundaries,simulation:grounded }),optionalGraphRecovery:true },signal),/current holder/)
+})

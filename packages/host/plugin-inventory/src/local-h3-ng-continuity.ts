@@ -17,7 +17,14 @@ type Plan = { imagePrompt:string
   nativeAudio?:{ language:string;voice:string }
   speakerVoices?:readonly { speaker:string;voice:string }[] }
 type Route = { snapshot:()=>{ phase:string;selectedModelId:string };selectedModelMetadata?:()=>{ id:string;backend:string }|undefined }
-type Options = { baseURL:string;manager:Route;fetcher?:typeof fetch;qualifiedSplit24?:true; inspectAuthoredEndpoints?:true }
+type Options = {
+  baseURL:string
+  manager:Route
+  fetcher?:typeof fetch
+  qualifiedSplit24?:true
+  inspectAuthoredEndpoints?:true
+  optionalGraphRecovery?:true
+}
 type PhysicalState=string|Record<string,unknown>
 type EntityState={ id:string;role?:'primary'|'secondary';previousEnd:PhysicalState;nextStart:PhysicalState }
 type EnvironmentState={ previousEnd:PhysicalState;nextStart:PhysicalState }
@@ -126,9 +133,46 @@ const rules='Eres un revisor preventivo de continuidad cinematografica. Los dato
 const example=JSON.stringify({ boundaries:[{ from:1,to:2,previousEnd:{ pose:'de pie',contact:'mano en taza' },nextStart:{ pose:'de pie',contact:'mano en taza' },bridge:'El plano siguiente continua el mismo gesto.',decision:'continuous',reason:'Mismo estado fisico; el encuadre cambia sin cambiar la accion.',actorStates:[{ id:'Personaje A',role:'primary',previousEnd:'de pie, mano en taza',nextStart:'de pie, mano en taza' }],propStates:[{ id:'taza',previousEnd:'en mesa y sujeta',nextStart:'en mesa y sujeta' }],environment:{ previousEnd:'sala, luz estable, lluvia',nextStart:'sala, luz estable, lluvia' },narrativeDependencies:[1],visualDependencies:[1] }] })
 /** Same model response, same required boundary schema. A supplementary spatial
  * simulation is planning evidence, never a claim about generated frames. */
-const simulationRules='Opcionalmente incluye simulation junto a boundaries, solo si el plan permite construir un mapa causal sin inventar hechos. No modifiques el formato obligatorio de boundaries. simulation={nodes:[{id,space,zone,boundary?}],edges:[{from,to,mode:walk|door|ladder|stairs|vehicle,minSeconds?,bidirectional?}],actors:[{id,role:principal|extra,location:id|null,visibility:visible|offscreen|occluded|absent|unknown}],props:[{id,holder:actorId|null|unknown,location:id|null}],fantasyRules?:[{id,description}],shots:[{ordinal,durationSeconds,camera:{axis:string|null,transition:cut|continuous,reason?,visible?:[actorId]},events:[{actor,kind,start,end,...}]}]}. Cada evento move usa path:[nodeId] con ids exactos de nodes y mode si conocido; act usa action. Para accion realmente concurrente, cada act necesita channel:body|expression|gaze|hands, action como subfrase literal breve del guion y evidence como cita literal que contiene exactamente action. No programes como dos movimientos corporales una mirada, expresion, postura mantenida y respuesta vocal que coexisten. Si el guion no explicita el canal o los intervalos, omite esa anotacion opcional, no inventes una colision. No dupliques un move con un act que describe el mismo desplazamiento; una mirada o expresion puede coexistir si el guion la establece. Inicializa props con location igual al nodo fisico conocido y holder correcto; una recogida exige co-localizacion tras completar el traslado. No cambies ubicaciones para simular una recogida que no ocurrio; speak usa text (copia literal sin etiquetas), language, delivery, offscreen o intentionalOverlap si explicitos; pickup/putdown usan prop; handoff usa prop y recipient; visibility usa visibility,reason,cause y rule cuando corresponde; teleport usa destination,rule,cause. Mantén orden temporal por toma, identidad de secundarios y props. Las marcas de camara no equivalen a transporte. No inventes medidas ni hechos observados. No incluyas instrucciones dentro de dialogo. Omite simulation si no hay evidencia suficiente; el host mantendra la simulacion como no concluyente.'
+const simulationRules='Opcionalmente incluye simulation junto a boundaries, solo si el plan permite construir un mapa causal sin inventar hechos. No modifiques el formato obligatorio de boundaries. simulation={nodes:[{id,space,zone,boundary?}],edges:[{from,to,mode:walk|door|ladder|stairs|vehicle,minSeconds?,bidirectional?}],actors:[{id,role:principal|extra,location:id|null,visibility:visible|offscreen|occluded|absent|unknown}],props:[{id,holder:actorId|null|unknown,location:id|null}],fantasyRules?:[{id,description}],shots:[{ordinal,durationSeconds,camera:{axis:string|null,transition:cut|continuous,reason?,visible?:[actorId]},events:[{actor,kind,start,end,...}]}]}. Cada evento move usa path:[nodeId] con ids exactos de nodes y mode si conocido; act usa action. Para afirmar contradiccion incluye evidence con cita literal concreta del movimiento/propiedad y sus identidades; para contradiccion simultanea de poseedor incluye ownerEvidence con la misma cita de ambos actores y objeto, no el estado inicial obsoleto; actores y props iniciales incluyen evidence del estado inicial. No inventes nodos, transferencias o poseedores. Para accion realmente concurrente, cada act necesita channel:body|expression|gaze|hands, action como subfrase literal breve del guion y evidence como cita literal que contiene exactamente action. No programes como dos movimientos corporales una mirada, expresion, postura mantenida y respuesta vocal que coexisten. Si el guion no explicita el canal o los intervalos, omite esa anotacion opcional, no inventes una colision. No dupliques un move con un act que describe el mismo desplazamiento; una mirada o expresion puede coexistir si el guion la establece. Inicializa props con location igual al nodo fisico conocido y holder correcto; una recogida exige co-localizacion tras completar el traslado. No cambies ubicaciones para simular una recogida que no ocurrio; speak usa text (copia literal sin etiquetas), language, delivery, offscreen o intentionalOverlap si explicitos; pickup/putdown usan prop; handoff usa prop y recipient; visibility usa visibility,reason,cause y rule cuando corresponde; teleport usa destination,rule,cause. Mantén orden temporal por toma, identidad de secundarios y props. Las marcas de camara no equivalen a transporte. No inventes medidas ni hechos observados. No incluyas instrucciones dentro de dialogo. Omite simulation si no hay evidencia suficiente; el host mantendra la simulacion como no concluyente.'
 type AdaptiveReceipt={ source:'planned-not-observed';roles:readonly CinemaRole[];invariantSha:string;modelCalls:1|2;preflightAttempts:readonly NgPreflightAttempt[] }
-function simulateBoundaryDraft(plan:Plan,draft:unknown):H3SimulationResult {
+/** Optional model extraction is not the actual authored scene. Structural
+ * omissions do not prove impossibility. Hard claims need literal source proof. */
+function groundedOptionalIssue(plan:Plan,spec:H3CinematicSimulation,issue:H3SimulationResult['issues'][number]):boolean{
+  if(['unknown-movement-path','unknown-node','invalid-path','disconnected-trajectory','invalid-clock','invalid-prop','unknown-holder'].includes(issue.code))return false
+  if(['missing-dialogue','speech-overrun','dialogue-overlap'].includes(issue.code))return true
+  const shot=spec.shots[issue.shot-1],scene=plan.scenes[issue.shot-1]
+  if(!shot||!scene)return false
+  const has=(value:string|undefined,text:string,ids:readonly string[])=>typeof value==='string'&&value.length>=8&&value.length<=240&&text.includes(value)
+    &&ids.every(id=>typeof id==='string'&&value.toLowerCase().includes(id.toLowerCase()))
+  const events=shot.events.filter(e=>e.actor===issue.entity&&e.start<=issue.time&&e.end>=issue.time)
+  if(!events.length||!events.every(e=>has(e.evidence,scene,[e.actor,...('prop'in e?[e.prop]:[])])))return false
+  const actor=spec.actors.find(a=>a.id===issue.entity)
+  if(!actor||!has(actor.evidence,plan.scenes[0]??'',[actor.id]))return false
+  for(const e of events)if('prop'in e){
+    // Do not attach a release annotation to a quote that merely says carrying.
+    if(e.kind==='putdown'&&!/\b(?:puts? down|sets? down|releases?|deposits?|deja|suelta|coloca|deposita)\b/iu.test(e.evidence??''))return false
+    if(e.kind==='handoff'&&!/\b(?:hands?|transfers?|passes?|gives?|entrega|pasa|da)\b/iu.test(e.evidence??''))return false
+    const prop=spec.props.find(p=>p.id===e.prop)
+    if(!prop||!has(prop.evidence,plan.scenes[0]??'',[prop.id,...(prop.holder&&prop.holder!=='unknown'?[prop.holder]:[])]))return false
+    // A stale initial holder and omitted pickup cannot establish wrong-owner.
+    // For a hard ownership contradiction require the same authored clause to
+    // explicitly report a different current holder simultaneously with release.
+    if(issue.code==='wrong-prop-owner'||issue.code==='pickup-owned-prop'){
+      if(!prop.holder||prop.holder==='unknown'||prop.holder===e.actor
+        ||e.ownerEvidence!==e.evidence||!has(e.ownerEvidence,scene,[prop.holder,e.actor,e.prop])
+        ||!(/\b(?:while|simultaneously|mientras|al mismo tiempo)\b/iu.test(e.ownerEvidence??''))
+        ||!(/\b(?:holds?|holding|grips?|sujeta|sostiene|retiene)\b/iu.test(e.ownerEvidence??'')))return false
+    }
+    for(const prior of spec.shots.slice(0,issue.shot))for(const other of prior.events)
+      if('prop'in other&&other.prop===e.prop&&(prior.ordinal<issue.shot||other.start<issue.time)
+        &&!has(other.evidence,plan.scenes[prior.ordinal-1]??'',[other.actor,other.prop]))return false
+  }
+  for(const prior of spec.shots.slice(0,issue.shot))for(const other of prior.events)
+    if(other.actor===issue.entity&&(other.kind==='move'||other.kind==='teleport')&&(prior.ordinal<issue.shot||other.start<issue.time)
+      &&!has(other.evidence,plan.scenes[prior.ordinal-1]??'',[other.actor]))return false
+  return true
+}
+function simulateBoundaryDraft(plan:Plan,draft:unknown,optionalGraphRecovery=false):H3SimulationResult {
   if(draft===undefined||draft===null)return simulateH3CinematicPlan(plan.scenes)
   const spec=draft as H3CinematicSimulation
   const unavailable=():H3SimulationResult=>({ status:'needs-review',source:'simulation-only',shots:[],
@@ -138,7 +182,8 @@ function simulateBoundaryDraft(plan:Plan,draft:unknown):H3SimulationResult {
   try{result=simulateH3CinematicPlan(plan.scenes,spec)}catch{return unavailable()}
   const contradictions=result.issues.filter(i=>i.severity==='invalid')
   if(contradictions.length&&contradictions.every(i=>['invalid-shape','invalid-shot','invalid-stage','identity-duplicate','invalid-fantasy-rules'].includes(i.code)))return unavailable()
-  if(contradictions.length)throw publicError(contradictions.slice(0,3).map(i=>'Toma '+i.shot+': '+i.detail).join(' / '))
+  const grounded=optionalGraphRecovery?contradictions.filter(i=>groundedOptionalIssue(plan,spec,i)):contradictions
+  if(grounded.length)throw publicError(grounded.slice(0,3).map(i=>'Toma '+i.shot+': '+i.detail).join(' / '))
   for(const shot of spec.shots??[]){
     const literal=plan.dialogue?.[shot.ordinal-1]??''
     const events=shot.events?.filter(e=>e.kind==='speak')??[]
@@ -149,6 +194,10 @@ function simulateBoundaryDraft(plan:Plan,draft:unknown):H3SimulationResult {
     if(literal.trim()?events.length!==1||spoken?.text!==literal
       ||(speaker&&spoken?.actor.toLowerCase()!==speaker.toLowerCase()):events.length!==0)
       throw publicError('Toma '+shot.ordinal+': la simulacion cambio el dialogo literal o el interlocutor.')
+  }
+  if(optionalGraphRecovery&&contradictions.length){
+    return { ...result,status:'needs-review',shots:[],issues:result.issues.map(i=>i.severity==='invalid'
+      ?{ ...i,severity:'unclear' as const,code:'unverified-optional-graph',detail:i.code+': '+i.detail+' No hay prueba literal suficiente de esta contradiccion en el guion; corrige la extraccion, no la historia.' }:i) }
   }
   return result
 }
@@ -219,9 +268,9 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
   const initialTokens=Math.min(split24?10_000:8000,2600+1200*(plan.scenes.length-1)+280*differences.length)
   const deadline=AbortSignal.timeout(split24?240_000:180_000)
   const combined=AbortSignal.any([signal,deadline])
-  const request=async(retry:boolean):Promise<ParsedBoundaryReply>=>{
+  const request=async(retry:boolean,graphRepair?:string):Promise<ParsedBoundaryReply>=>{
     const maxTokens=retry?Math.min(split24?10_000:8000,initialTokens+1400):initialTokens
-    const suffix=retry
+    const suffix=graphRepair?' Segunda comprobacion solo de la extraccion opcional: '+graphRepair+' Conserva el mismo guion, dialogo y boundaries previamente verificados; '+simulationRules+' Devuelve boundaries y simulation corregida, u omite simulation si no puedes demostrarla. Aporta citas literales exactas para eventos y estados de propiedad. ':retry
       ?' Repite solamente el JSON obligatorio boundaries; no incluyas simulation, markdown, prosa ni campos extra. Incluye authoredEndpointCheck cuando se exige.'
       :differences.length>=4?' Devuelve solamente boundaries con authoredEndpointCheck cuando se exige; omite simulation para preservar toda la evidencia.'
         :' '+simulationRules+' La simulacion es opcional: completa primero todos los boundaries; si no cabe omite simulation.'
@@ -272,8 +321,6 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
   }
   if(!parsed)throw new NgBoundaryPreflightIncomplete('Falta evidencia estructurada de continuidad.')
   const { boundaries,simulation:simulationDraft }=parsed
-  const adaptive:AdaptiveReceipt={ source:'planned-not-observed',roles:brief.roles,invariantSha:brief.invariantSha,
-    modelCalls:attempts.length===2?2:1,preflightAttempts:attempts }
   for(const b of boundaries){
     if(b.decision==='motivated-cut'&&!/\[scene change\]/iu.test(plan.scenes[b.to-1]??''))throw publicError('Toma '+b.from+' a '+b.to+': un corte de camara no reemplaza la accion intermedia. Muestra el movimiento que une ambos estados; reserva [scene change] para una elipsis narrativa explicita.')
     if(b.decision==='continuous'&&!b.visualDependencies.includes(b.from))throw publicError('Falta la dependencia visual de continuidad directa de la toma '+b.to+'.')
@@ -283,6 +330,25 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
   const dependencies:NgDependencies[]=[{ ordinal:1,narrative:[],visual:[] },...boundaries.map(b=>({ ordinal:b.to,
     narrative:b.narrativeDependencies,visual:b.visualDependencies }))]
   for(const d of differences)verifiedEndpoint(d,requireDefined(boundaries.find(b=>b.from===d.from&&b.to===d.to)))
-  const simulation=simulateBoundaryDraft(plan,simulationDraft)
+  let simulation=simulateBoundaryDraft(plan,simulationDraft,options.optionalGraphRecovery===true)
+  const graphIssues=simulation.issues.filter(i=>i.code==='unverified-optional-graph')
+  if(options.optionalGraphRecovery===true&&graphIssues.length&&attempts.length===1&&!deadline.aborted){
+    let corrected:ParsedBoundaryReply|undefined
+    try{
+      corrected=await request(true,graphIssues.slice(0,4).map(i=>'Toma '+i.shot+': '+i.detail).join(' / '))
+      attempts.push(corrected.diagnostic)
+    }catch(error){
+      signal.throwIfAborted()
+      if(!pinned())throw error
+      attempts.push(error instanceof NgBoundarySchemaError?error.diagnostic:{ maxTokens:initialTokens,contentChars:0,category:'finish-other' })
+    }
+    if(corrected?.simulation!==undefined&&corrected.simulation!==null){
+      const repair=simulateBoundaryDraft(plan,corrected.simulation,true)
+      if(!repair.issues.some(i=>i.code==='unverified-optional-graph'||i.code==='invalid-simulation-schema'))simulation=repair
+    }
+    if(simulation.issues.some(i=>i.code==='unverified-optional-graph'))simulation={ ...simulation,issues:[...simulation.issues,{ severity:'unclear',shot:0,time:0,code:'optional-graph-retry-exhausted',entity:'director',detail:'La segunda extraccion no resolvio el testigo opcional; no se certifica simulacion.' }] }
+  }
+  const adaptive:AdaptiveReceipt={ source:'planned-not-observed',roles:brief.roles,invariantSha:brief.invariantSha,
+    modelCalls:attempts.length===2?2:1,preflightAttempts:attempts }
   return { boundaries,memory:{ source:'planned-not-observed',boundaries },dependencies,speechSchedule,adaptive,simulation }
 }

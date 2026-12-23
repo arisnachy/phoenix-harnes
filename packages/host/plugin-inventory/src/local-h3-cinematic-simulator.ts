@@ -5,9 +5,9 @@ import { assessLocalH3SpeechBudget } from './local-h3-director.ts'
 type Visibility='visible'|'offscreen'|'occluded'|'absent'|'unknown'
 type Node={ id:string;space:string;zone:string;position?:readonly [number,number,number];boundary?:'entrance'|'exit'|'both' }
 type Edge={ from:string;to:string;mode:'walk'|'door'|'ladder'|'stairs'|'vehicle';minSeconds?:number;bidirectional?:boolean }
-type Actor={ id:string;role:'principal'|'extra';location:string|null;observedId?:string;visibility:Visibility }
-type Prop={ id:string;holder:string|null|'unknown';location:string|null;observedId?:string }
-type EventBase={ actor:string;start:number;end:number;minSeconds?:number }
+type Actor={ id:string;role:'principal'|'extra';location:string|null;observedId?:string;visibility:Visibility;evidence?:string }
+type Prop={ id:string;holder:string|null|'unknown';location:string|null;observedId?:string;evidence?:string }
+type EventBase={ actor:string;start:number;end:number;minSeconds?:number;evidence?:string;ownerEvidence?:string }
 type Event=EventBase&(
   { kind:'move';path:readonly string[];mode?:Edge['mode'] }
   |{ kind:'act';action:string;channel?:'body'|'expression'|'gaze'|'hands';evidence?:string }

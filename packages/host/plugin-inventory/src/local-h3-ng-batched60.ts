@@ -17,7 +17,7 @@ export async function assessNgBoundaryPlan60(plan:Plan,options:Options,signal:Ab
     const scenes=plan.scenes.slice(offset,offset+4)
     const local:Plan={ ...plan,scenes,durationSeconds:scenes.length*4,
       ...(plan.dialogue?{ dialogue:plan.dialogue.slice(offset,offset+4) }:{}) }
-    const assessment=await assess(local,{ ...options,inspectAuthoredEndpoints:true },signal)
+    const assessment=await assess(local,{ ...options,inspectAuthoredEndpoints:true,optionalGraphRecovery:true },signal)
     if(assessment.boundaries.length!==scenes.length-1)throw Error('Faltan transiciones en el lote.')
     for(const [i,b] of assessment.boundaries.entries()){
       if(b.from!==i+1||b.to!==i+2)throw Error('Indices de transicion alterados.')
