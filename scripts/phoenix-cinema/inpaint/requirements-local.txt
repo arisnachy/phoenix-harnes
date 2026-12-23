@@ -1,0 +1,8 @@
+# Installed local validation stack (no automatic install).
+# CPU compositor: numpy 2.5.5, imageio-ffmpeg 0.8.2
+# Mask core: torch installed CPU path; explicitly set CUDA_VISIBLE_DEVICES="".
+# Optional SAM2.1: isolated existing vendored stack inspected on disk:
+# torch 2.14.1+cu130, torchvision 0.29.1+cu130,
+# transformers 5.21.0, safetensors 0.8.0, numpy 2.5.4,
+# pillow 13.0.0, av 19.0.2, huggingface_hub 2.3.0.
+# No new runtime deps, installs, remote code, or model download triggered by this manifest.

@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import { mkdir, mkdtemp, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { buildRef2vaGraph, prepareRef2vaWav, ref2vaOutput, H3_DESKTOP_CHECKPOINT } from './phoenix-ref2va-workflow.mjs';
+import { buildRef2vaGraph, prepareRef2vaWav, ref2vaOutput, H3_DESKTOP_CHECKPOINT, H3_SINGULARITY_CHECKPOINT, H3_SINGULARITY_PROFILE } from './phoenix-ref2va-workflow.mjs';
 
 export { prepareRef2vaWav }
 
@@ -18,18 +18,25 @@ const assets = [
  ['vae','minimax_h3_sol_vae_int8_convrot.safetensors',1988306504,'a742069ba173bc3aba64cf8d8289d073e0818f2753f2fc2768f0342645089682'],
  ['loras','AnyFlow2-H3-Ref2VA-33B-4step.pt',2781319449,'e5ece99e7dfafa23cffa0cb87f5361f60b48ba6cde1504331901546d08f22e09'],
 ];
-export async function verifyRef2va(root, signal) {
+export async function verifyRef2va(root, signal, preference) {
+ const profile = preference?.id || process.env.PHOENIX_H3_PROFILE || 'hybrid-anyflow4';
+ if (profile !== 'hybrid-anyflow4' && profile !== H3_SINGULARITY_PROFILE) throw Error('Perfil Ref2VA desconocido.');
+ const singularity = profile === H3_SINGULARITY_PROFILE;
+ const selected = singularity ? [
+  ['diffusion_models', H3_SINGULARITY_CHECKPOINT, 21054892728, '2299f7312f8e639581881c02a4579d3a1270f1540dacb264a4a39dd2e33f7d0e'],
+  ...assets.filter(([kind]) => kind !== 'diffusion_models' && kind !== 'loras'),
+ ] : assets;
  if(!isAbsolute(root)) throw new Error('La carpeta Ref2VA no es válida.');
  root=await realpath(root);
  const runtime=join(root,'runtime','ComfyUI_windows_portable');
  const python=join(runtime,'python_embeded','python.exe');
- for(const file of [python,join(runtime,'ComfyUI','main.py'),join(runtime,'ComfyUI','custom_nodes','AnyFlow2','__init__.py'),
+ for(const file of [python,join(runtime,'ComfyUI','main.py'),...(!singularity ? [join(runtime,'ComfyUI','custom_nodes','AnyFlow2','__init__.py')] : []),
   join(runtime,'ComfyUI','custom_nodes','ComfyUI-Spark-H3','h3_sparse_attention','__init__.py')]){
   if(!(await stat(file)).isFile()) throw new Error('La instalación Ref2VA no está completa.');
  }
- const result=await verifyAssets(assets.map(([kind,name,size,expected])=>({file:join(root,'models',kind,name),size,expected})),
-  join(root,'.phoenix-ref2va-verified-v1.json'),signal);
- return {root,runtime,python,verification:result};
+ const result=await verifyAssets(selected.map(([kind,name,size,expected])=>({file:join(root,'models',kind,name),size,expected})),
+  join(root, singularity ? '.phoenix-ref2va-singularity-verified-v1.json' : '.phoenix-ref2va-verified-v1.json'),signal);
+ return {root,runtime,python,profile,verification:result};
 }
 async function freePort(){
  const s=createServer();
@@ -49,23 +56,33 @@ export async function renderRef2va(...args) {
 }
 
 // Keep graph nodes warm only for the two seeds of one shot, inside its GPU lease.
-export async function* renderRef2vaTakes(media, reference, prompt, signal, seconds=5, previous, guide, namedRefs=[], seed=42) {
+export async function* renderRef2vaTakes(media, reference, prompt, signal, seconds=5, previous, guide, namedRefs=[], seed=42, previousTail) {
  if(!isPng(reference)) throw new Error('Ref2VA requiere una referencia PNG válida.');
  const wav = guide === undefined ? undefined : prepareRef2vaWav(guide, seconds);
  if (!Array.isArray(namedRefs) || namedRefs.length>2 || namedRefs.some(img=>!isPng(img) || img.length>10*1024*1024)) {
   throw new Error('Ref2VA requiere hasta dos referencias PNG de personaje válidas.');
  }
- const graph = buildRef2vaGraph(prompt, seed, seconds, Boolean(previous), wav !== undefined, namedRefs.length, process.env.PHOENIX_H3_RESOLUTION || '480p');
+ const singularity=media.profile===H3_SINGULARITY_PROFILE;
+ if (singularity && previous && (!isPng(previous) || !Buffer.isBuffer(previousTail)
+  || previousTail.length<100 || previousTail.length>5*1024*1024
+  || previousTail.toString('ascii',4,8)!=='ftyp')) {
+  throw Error('Singularity requiere los 22 fotogramas previos del corte local, sin pista de audio.');
+ }
+ if (previousTail && (!previous || !singularity)) throw Error('Referencia temporal inesperada.');
+ const graph = buildRef2vaGraph(prompt, seed, seconds, Boolean(previous), wav !== undefined, namedRefs.length, process.env.PHOENIX_H3_RESOLUTION || '480p', media.profile);
  const work=await mkdtemp(join(media.root,'phoenix-ref2va-'));
  await mkdir(join(work,'input')); await mkdir(join(work,'output'));
- if(previous) await writeFile(join(work,'input','previous.png'),previous,{signal,flag:'wx'});
+ if(previous && !singularity) await writeFile(join(work,'input','previous.png'),previous,{signal,flag:'wx'});
+ if(previousTail) await writeFile(join(work,'input','previous.mp4'),previousTail,{signal,flag:'wx'});
  for(const [i,image] of namedRefs.entries()) {
   await writeFile(join(work,'input','character-ref-'+i+'.png'),image,{signal,flag:'wx'});
  }
- await writeFile(join(work,'input','reference.png'),reference,{signal,flag:'wx'});
+ await writeFile(join(work,'input','reference.png'),singularity && previous ? previous : reference,{signal,flag:'wx'});
  if (wav !== undefined) await writeFile(join(work, 'input', 'guide.wav'), wav, { signal, flag: 'wx' });
- const modelPaths={ref2va:{base_path:join(media.root,'models'),diffusion_models:'diffusion_models',
-  text_encoders:'text_encoders',vae:'vae',loras:'loras'}};
+ const modelPaths={ref2va:{base_path:join(media.root,'models'),
+  ...(media.checkpoint ? {} : {diffusion_models:'diffusion_models'}),
+  text_encoders:'text_encoders',vae:'vae',loras:'loras'},
+  ...(media.checkpoint ? {verifiedCheckpoint:{base_path:dirname(media.checkpoint),diffusion_models:'.'}} : {})};
  await writeFile(join(work,'models.yaml'),JSON.stringify(modelPaths),{flag:'wx',signal});
  const port=await freePort();
  const url='http://127.0.0.1:'+port;

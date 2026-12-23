@@ -1,8 +1,9 @@
+import { localVideoShotLengths } from '@phoenix-ai/dsh-llm'
 import { randomUUID } from 'node:crypto'
 import { copyFile, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { isVideoMp4, parseNativeVideoAudio, parseVideoBrief, prepareEpisode, type NativeVideoAudio } from './video-generation.js'
+import { isVideoMp4, recordWorkspaceVideoReceipt, recordWorkspaceVideoLanguage, parseH3ProductionDirections, parseNativeVideoAudio, parseVideoBrief, prepareEpisode, type H3ProductionDirections, type NativeVideoAudio } from './video-generation.js'
 import { recallSeriesCharacter } from './series-character-refs.js'
 
 export interface EpisodeKey {
@@ -10,7 +11,7 @@ export interface EpisodeKey {
   episode: number
 }
 
-export interface EpisodeDraft {
+export interface EpisodeDraft extends H3ProductionDirections {
   cast?: string
   characters?: string[]
   imagePrompt: string
@@ -39,6 +40,8 @@ export interface EpisodeStatus extends EpisodeKey {
   requiresNativeAudio?: true
   blockedShot?: string
   finishWarning?: string
+  /** This call stopped safely at a durable checkpoint; storage status has no transient marker. */
+  leaseYielded?: true
 }
 
 type StoredEpisode = EpisodeKey & {
@@ -96,12 +99,12 @@ function checkedCast(cast: unknown): string {
 function checkDraft(draft: EpisodeDraft): Omit<EpisodeDraft, 'cast'> {
   const { durationSeconds, scenes, dialogue, imagePrompt, videoPrompt, characters } = draft
   const nativeAudio = parseNativeVideoAudio(draft.nativeAudio)
+  const production = parseH3ProductionDirections(draft)
+  if (production.speechQuality && !nativeAudio) throw Error('La serie verificada requiere audio nativo.')
   if (!Number.isInteger(durationSeconds) || durationSeconds < 5 || durationSeconds > 3600) {
     throw Error('Duración de episodio inválida.')
   }
-  // Match the Host's explicit two-shot option without changing standard episode splits.
-  const shortPair = durationSeconds >= 6 && durationSeconds <= 15 && Array.isArray(scenes) && scenes.length === 2
-  const total = shortPair ? 2 : Math.ceil(durationSeconds / 15)
+  const total = localVideoShotLengths(durationSeconds, Array.isArray(scenes) ? scenes.length : undefined).length
   if (!Array.isArray(scenes) || scenes.length !== total || scenes.some(s => typeof s !== 'string' || s.length > 2000
     || s.includes('\0') || (total > 1 && !s.trim()))) throw Error('Se requiere una descripción por toma.')
   if (dialogue !== undefined && (!Array.isArray(dialogue) || dialogue.length !== total
@@ -113,7 +116,7 @@ function checkDraft(draft: EpisodeDraft): Omit<EpisodeDraft, 'cast'> {
     || characters.some(name => typeof name !== 'string' || !name.trim() || name.length > 64))) {
     throw Error('Indica uno o dos nombres o alias de personajes de la serie.')
   }
-  return { ...parseVideoBrief({ imagePrompt, videoPrompt }), durationSeconds, scenes,
+  return { ...parseVideoBrief({ imagePrompt, videoPrompt }), ...production, durationSeconds, scenes,
     ...(dialogue === undefined ? {} : { dialogue }), ...(characters === undefined ? {} : { characters }),
     ...(nativeAudio === undefined ? {} : { nativeAudio }) }
 }
@@ -133,6 +136,12 @@ function shotPlanIssue(draft: StoredEpisode['draft']): string | undefined {
     if (/<\s*\/?\s*d\b/iu.test(direction) || (line && /<\s*\/?\s*d\b/iu.test(line))) {
       return label + 'separa la frase literal de las acotaciones y no incluyas marcas <d>.'
     }
+    if (line && (draft.speechQuality === 'verified-series' || draft.speakerVoices !== undefined)) {
+      const speaker = marks[0]?.[1]?.trim().normalize('NFKC').toLowerCase()
+      if (!speaker || !draft.speakerVoices?.some(voice => voice.speaker.normalize('NFKC').toLowerCase() === speaker)) {
+        return label + 'la voz debe corresponder a un hablante registrado de la serie.'
+      }
+    }
     const action = direction.toLowerCase()
     if (seen.has(action)) return label + 'describe una acción distinta para esta toma.'
     seen.add(action)
@@ -140,14 +149,35 @@ function shotPlanIssue(draft: StoredEpisode['draft']): string | undefined {
   return undefined
 }
 
-function repairShotDraft(value: StoredEpisode, raw: unknown): StoredEpisode['draft'] {
+/** Reject an unsupported Singularity timeline before saving or dispatching it. */
+export function singularityShotPlanIssue(seconds: number, count: number, allowStandaloneSplit24=false): string | undefined {
+  if (localVideoShotLengths(seconds, count,allowStandaloneSplit24).every(length => length <= 6)) return undefined
+  const required = Math.ceil(seconds / 6)
+  if (required > 240 || Math.floor(seconds / required) < 5) {
+    return 'SINGULARITY_SHOT_LIMIT: el perfil admite 5–6 s por toma, hasta 240 tomas; la duración de '
+      + seconds + ' s no cabe en una sola producción con este perfil.'
+  }
+  return 'SINGULARITY_SHOT_LIMIT: conserva durationSeconds=' + seconds + ' y el mismo guion. Envía scenes con '
+    + required + (seconds % 6 === 0 ? ' tomas de 6 s' : ' tomas de 5–6 s') + ' y dialogue con ' + required + ' entradas (usa "" en tomas sin habla). '
+    + 'Distribuye las acciones y frases literales en el nuevo plan; no repitas el plan de ' + count + ' tomas.'
+}
+
+function repairShotDraft(value: StoredEpisode, raw: unknown, singularity: boolean): StoredEpisode['draft'] {
   if (value.completed !== 0 || value.published) throw Error('No se puede reemplazar un plan con tomas verificadas.')
   if (value.draft.nativeAudio === undefined) throw Error('Repara primero el audio nativo del plan guardado.')
   if (!raw || typeof raw !== 'object' || !('scenes' in raw) || !('dialogue' in raw)
     || Object.keys(raw).some(k => k !== 'scenes' && k !== 'dialogue')
     || !Array.isArray(raw.scenes) || !Array.isArray(raw.dialogue)) throw Error('repairShots requiere scenes y dialogue.')
-  if (raw.scenes.length !== value.draft.scenes.length) throw Error('Conserva el número de tomas del episodio al reparar.')
+  const needsRepartition = singularity
+    && singularityShotPlanIssue(value.draft.durationSeconds, value.draft.scenes.length) !== undefined
+  if (!needsRepartition && raw.scenes.length !== value.draft.scenes.length) throw Error('Conserva el número de tomas del episodio al reparar.')
   const next = checkDraft({ ...value.draft, scenes: raw.scenes, dialogue: raw.dialogue })
+  if (needsRepartition) {
+    const spoken = (lines?: string[]) => (lines ?? []).map(line => line.trim()).filter(Boolean).join(' ')
+    if (spoken(next.dialogue) !== spoken(value.draft.dialogue)) {
+      throw Error('Conserva el diálogo literal y su orden al repartir el mismo episodio en más tomas.')
+    }
+  }
   if (value.draft.dialogue?.some(line => line.trim()) && !next.dialogue?.some(line => line.trim())) {
     throw Error('Conserva el diálogo nativo en el guion corregido.')
   }
@@ -155,9 +185,72 @@ function repairShotDraft(value: StoredEpisode, raw: unknown): StoredEpisode['dra
     && JSON.stringify(next.dialogue) === JSON.stringify(value.draft.dialogue)) {
     throw Error('Corrige la toma antes de reenviar el plan; no repitas los mismos argumentos.')
   }
-  const issue = shotPlanIssue(next)
+  const issue = (singularity ? singularityShotPlanIssue(next.durationSeconds, next.scenes.length) : undefined)
+    ?? shotPlanIssue(next)
   if (issue) throw Error(issue)
   return next
+}
+
+/** Reframe existing beats without changing story events or spoken text. */
+function reframeSingularityDraft(value: StoredEpisode): StoredEpisode['draft'] {
+  const { durationSeconds, scenes, dialogue, videoPrompt } = value.draft
+  const wanted = Math.ceil(durationSeconds / 6)
+  const baseIssue = shotPlanIssue(value.draft)
+  if (baseIssue) throw Error(baseIssue)
+  if (wanted > 240 || Math.floor(durationSeconds / wanted) < 5) {
+    throw Error(singularityShotPlanIssue(durationSeconds, scenes.length))
+  }
+  const lengths = localVideoShotLengths(durationSeconds, wanted)
+  const reframed: string[] = []
+  const speech: string[] = []
+  const marker = /\[speaker:\s*[^\[\]\r\n<>]{1,80}\]/giu
+  for (const [beat, original] of scenes.entries()) {
+    const from = Math.floor(beat * wanted / scenes.length)
+    const until = Math.floor((beat + 1) * wanted / scenes.length)
+    const count = until - from
+    const direction = original.trim() || videoPrompt
+    const cut = direction.match(/^\[(?:cut|scene change)\]\s*/iu)?.[0].trim()
+    const speakers = Array.from(direction.matchAll(marker), match => match[0])
+    const line = dialogue?.[beat] ?? ''
+    if (speakers.length > 1 || (speakers.length && !line.trim())) {
+      throw Error('SINGULARITY_REFRAME_REVIEW: corrige manualmente el hablante de la toma ' + (beat + 1) + '.')
+    }
+    const action = direction.replace(/^\[(?:cut|scene change)\]\s*/iu, '').replace(marker, '').trim()
+    const talk = Math.floor(count / 2)
+    const speechSeconds = lengths[from + talk]
+    if (speechSeconds === undefined) throw Error('SINGULARITY_REFRAME_REVIEW: encuadre fuera del plan.')
+    const words = line.match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu)?.length ?? 0
+    const letters = line.match(/[\p{L}\p{N}]/gu)?.length ?? 0
+    // A conservative planning heuristic, not a claim about decoded speech duration.
+    if (words > Math.floor(2.4 * speechSeconds) || letters > 9 * speechSeconds) {
+      throw Error('SINGULARITY_REFRAME_REVIEW: la frase literal de la toma ' + (beat + 1)
+        + ' no cabe con margen en ' + speechSeconds + ' s. Revisa con repairShots sin truncar ni duplicar el diálogo.')
+    }
+    if (count === 1) {
+      reframed.push(original)
+      speech.push(line)
+      continue
+    }
+    for (let part = 0; part < count; part++) {
+      const framing = part === talk
+        ? 'Frame the central action of this beat once.'
+        : part < talk ? 'Frame the setup immediately before the central action; do not perform it yet.'
+          : 'Hold on the immediate aftermath or an existing detail; do not repeat the central action.'
+      const prefix = part === 0 && cut ? cut + ' ' : ''
+      const label = 'Beat ' + (beat + 1) + ', framing ' + (part + 1) + '/' + count + '. '
+      const suffix = part === talk && speakers[0] ? ' ' + speakers[0] : ''
+      const shot = prefix + label + framing + ' Keep the same continuity; add no event or character. Existing beat: ' + action + suffix
+      if (shot.length > 2000) {
+        throw Error('SINGULARITY_REFRAME_REVIEW: la toma ' + (beat + 1) + ' requiere un encuadre manual para no truncarla.')
+      }
+      reframed.push(shot)
+      speech.push(part === talk ? line : '')
+    }
+  }
+  const plan = checkDraft({ ...value.draft, scenes: reframed, ...(dialogue === undefined ? {} : { dialogue: speech }) })
+  const issue = singularityShotPlanIssue(plan.durationSeconds, plan.scenes.length) ?? shotPlanIssue(plan)
+  if (issue) throw Error(issue)
+  return plan
 }
 
 async function namedReferences(root: string, seriesId: string, selectors: string[] | undefined) {
@@ -241,7 +334,10 @@ async function publish(root: string, value: StoredEpisode, source: Buffer | stri
   const folder = await childFolder(root, ['.artifacts', 'generated-videos'], true)
   if (folder === undefined) throw Error('No se encontró una carpeta de videos válida.')
   const target = join(folder, value.artifact)
-  if (await validMaster(target)) return
+  if (await validMaster(target)) {
+    await recordWorkspaceVideoLanguage(target,value.draft.nativeAudio?.language)
+    return
+  }
   const temp = join(folder, randomUUID() + '.tmp')
   try {
     if (typeof source === 'string') {
@@ -253,6 +349,7 @@ async function publish(root: string, value: StoredEpisode, source: Buffer | stri
     }
     signal.throwIfAborted()
     await rename(temp, target)
+    await recordWorkspaceVideoReceipt(target,value.draft.nativeAudio?.language).catch(()=>{})
   } finally {
     await rm(temp, { force: true })
   }
@@ -334,10 +431,23 @@ export async function readStoredEpisodeStatus(cwd: string, key: EpisodeKey): Pro
  */
 export async function advanceStoredEpisode(
   cwd: string, key: EpisodeKey, input: EpisodeDraft | undefined, signal: AbortSignal, render: Render,
-  options: { finish?: boolean; legacyAudio?: NativeVideoAudio; repairShots?: unknown } = {},
+  options: {
+    finish?: boolean
+    legacyAudio?: NativeVideoAudio
+    repairShots?: unknown
+    singularity?: boolean
+    /** Soft admission budget; an already dispatched shot may finish and persist. */
+    leaseBudgetMs?: number
+    /** Host/test clock, never a model-provided tool argument. */
+    monotonicNow?: () => number
+  } = {},
 ): Promise<EpisodeStatus> {
   validateKey(key)
   signal.throwIfAborted()
+  const { leaseBudgetMs, monotonicNow = () => performance.now() } = options
+  if (leaseBudgetMs !== undefined && (!Number.isSafeInteger(leaseBudgetMs) || leaseBudgetMs <= 0)) {
+    throw Error('Presupuesto de render inválido.')
+  }
   const checked = input === undefined ? undefined : checkDraft(input)
   const legacyAudio = parseNativeVideoAudio(options.legacyAudio)
   if (legacyAudio !== undefined && checked !== undefined) {
@@ -350,7 +460,10 @@ export async function advanceStoredEpisode(
   if (repair !== undefined && (checked !== undefined || legacyAudio !== undefined)) {
     throw Error('Usa repairShots solo al reanudar, sin reemplazar el reparto ni el audio nativo.')
   }
-  const preflight = checked === undefined ? undefined : shotPlanIssue(checked)
+  const singularity = options.singularity === true
+  const preflight = checked === undefined ? undefined
+    : (singularity ? singularityShotPlanIssue(checked.durationSeconds, checked.scenes.length) : undefined)
+      ?? shotPlanIssue(checked)
   if (preflight !== undefined) throw Error(preflight)
   const root = await realpath(resolve(cwd))
   const parts = ['.artifacts', 'series', 'show-' + key.seriesId]
@@ -378,7 +491,7 @@ export async function advanceStoredEpisode(
     } else if (checked !== undefined && (JSON.stringify(checked) !== JSON.stringify(value.draft)
       || (input?.cast !== undefined && input.cast !== value.cast))) throw Error('Este episodio ya tiene otro plan guardado.')
     if (repair !== undefined) {
-      const draft = repairShotDraft(value, repair)
+      const draft = repairShotDraft(value, repair, singularity)
       signal.throwIfAborted()
       value = { ...value, draft, artifact: 'minimax-h3-' + randomUUID() + '.mp4' }
       await writeEpisode(folder, value)
@@ -398,10 +511,22 @@ export async function advanceStoredEpisode(
     } else if (legacyAudio !== undefined) {
       throw Error('El episodio ya tiene audio nativo o no contiene diálogo; reanuda sin nativeAudio.')
     }
+    if (singularity && checked === undefined && repair === undefined && legacyAudio === undefined
+      && !value.published && value.completed === 0
+      && singularityShotPlanIssue(value.draft.durationSeconds, value.draft.scenes.length) !== undefined) {
+      const draft = reframeSingularityDraft(value)
+      signal.throwIfAborted()
+      value = { ...value, draft, artifact: 'minimax-h3-' + randomUUID() + '.mp4' }
+      await writeEpisode(folder, value)
+    }
     const total = value.draft.scenes.length
     if (value.published) return await view(root, value)
-    const blocked = shotPlanIssue(value.draft)
-    if (blocked) throw Error(blocked + (value.completed === 0 ? ' Reanuda este episodio con repairShots corregido.' : ' Conserva las tomas verificadas.'))
+    const blocked = (singularity ? singularityShotPlanIssue(value.draft.durationSeconds, total) : undefined)
+      ?? shotPlanIssue(value.draft)
+    if (blocked) throw Error(blocked + (value.completed === 0
+      ? ' Reanuda el mismo episodio con resume=true, seriesId=' + key.seriesId + ', episode=' + key.episode
+        + ' y repairShots={scenes, dialogue}. No vuelvas a crear la serie.'
+      : ' Conserva las tomas verificadas; no reemplaces el plan guardado.'))
     const brief = parseVideoBrief({
       imagePrompt: value.cast + '\n' + value.draft.imagePrompt,
       videoPrompt: value.cast + '\n' + value.draft.videoPrompt,
@@ -413,6 +538,9 @@ export async function advanceStoredEpisode(
       ...(references === undefined ? {} : { characterReferences: references }),
       series: { id: key.seriesId, episode: key.episode, cast: value.cast },
     }
+    // The first shot always starts. Yield only between verified checkpoints,
+    // never abort a good take just because this tool lease is almost spent.
+    const deadline = options.finish && leaseBudgetMs !== undefined ? monotonicNow() + leaseBudgetMs : undefined
     do {
       const result = await renderEpisodeStep(render, job, signal, options.finish === true, value.completed, total)
       signal.throwIfAborted()
@@ -432,6 +560,10 @@ export async function advanceStoredEpisode(
         value = { ...value, completed: result.completed }
       }
       await writeEpisode(folder, value)
+      signal.throwIfAborted()
+      if (!value.published && deadline !== undefined && monotonicNow() >= deadline) {
+        return { ...await view(root, value), leaseYielded: true }
+      }
     } while (options.finish && !value.published)
     return await view(root, value)
   } finally {

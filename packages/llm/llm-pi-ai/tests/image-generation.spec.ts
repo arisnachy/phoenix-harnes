@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -1053,6 +1054,156 @@ it.skipIf(process.platform !== 'win32')('resumes a MiniMax episode through the r
   }
 })
 
+it('exposes a bounded episode checkpoint and the exact native continuation in the video tool', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'phoenix-video-lease-'))
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  try {
+    const registered = new Map<string, CapturedImageTool>()
+    const generate = vi.fn(async () => {
+      now += 12 * 60_000
+      return { completed: 1, total: 20 }
+    })
+    const ctx = {
+      tools: { register: (tool: CapturedImageTool & { name: string }) => { registered.set(tool.name, tool) } },
+      get: () => ({ localH3Configured: () => true, hybridVideoAvailable: () => true, generateLocalH3: generate }),
+    } as unknown as Context
+    installCodexImageGeneration(ctx)
+    const tool = registered.get('local_video_generation')!
+    const args = { seriesId: 'cuento', episode: 1 }
+    const result = await tool.execute({
+      ...args, cast: 'Una exploradora de capa violeta',
+      imagePrompt: 'Una exploradora al amanecer', videoPrompt: 'Cuaderno de viaje',
+      durationSeconds: 300, scenes: Array.from({ length: 20 }, (_, i) => 'Camina por el pueblo, plano ' + i),
+    }, { signal: new AbortController().signal, agent: {
+      options: { provider: 'phoenix-local' }, session: { header: { cwd: root } },
+    } })
+    expect(tool.timeoutMs).toBe(60 * 60_000)
+    expect(generate).toHaveBeenCalledTimes(1)
+    expect(result).not.toHaveProperty('path')
+    expect(result).toHaveProperty('progress', expect.stringContaining('Tomas listas 1/20.'))
+    expect(result).toHaveProperty('progress', expect.stringContaining(
+      'PHOENIX_H3_CONTINUATION ' + JSON.stringify({ resume: true, ...args }),
+    ))
+  } finally {
+    clock.mockRestore()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+it.each(['lease', 'stall', 'cancel'] as const)('advances an unchanged standalone plan only while useful (%s)', async (mode) => {
+  const root = await mkdtemp(join(tmpdir(), 'phoenix-standalone-lease-'))
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  try {
+    const registered = new Map<string, CapturedImageTool>()
+    const controller = new AbortController()
+    let dispatch = 0
+    const generate = vi.fn(async (_plan: unknown, signal: AbortSignal) => {
+      expect(signal).toBe(controller.signal)
+      dispatch += 1
+      if (mode === 'cancel' && dispatch === 2) controller.abort(new Error('detenido'))
+      now += 4 * 60_000
+      return { completed: mode === 'stall' ? 1 : dispatch, total: 20 }
+    })
+    const ctx = {
+      tools: { register: (tool: CapturedImageTool & { name: string }) => { registered.set(tool.name, tool) } },
+      get: () => ({ localH3Configured: () => true, hybridVideoAvailable: () => true, generateLocalH3: generate }),
+    } as unknown as Context
+    installCodexImageGeneration(ctx)
+    const tool = registered.get('local_video_generation')!
+    const result = tool.execute({
+      imagePrompt: 'Una exploradora al amanecer', videoPrompt: 'Cuaderno de viaje',
+      durationSeconds: 300, scenes: Array.from({ length: 20 }, (_, i) => 'Camina por el pueblo, plano ' + i),
+    }, { signal: controller.signal, agent: {
+      options: { provider: 'phoenix-local' }, session: { header: { cwd: root } },
+    } })
+    if (mode === 'lease') {
+      await expect(result).resolves.toHaveProperty('progress', expect.stringMatching(/Tomas listas 3\/20.*\bPHOENIX_H3_STANDALONE_CONTINUATION\b/isu))
+      expect(generate).toHaveBeenCalledTimes(3)
+    } else {
+      await expect(result).rejects.toThrow(mode === 'cancel' ? 'detenido' : /progreso inv[aá]lido/u)
+      expect(generate).toHaveBeenCalledTimes(2)
+    }
+    const firstPlan = generate.mock.calls[0]?.[0]
+    expect(firstPlan).not.toHaveProperty('series')
+    for (const [plan] of generate.mock.calls) expect(plan).toBe(firstPlan)
+  } finally {
+    clock.mockRestore()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+it('recovers the omitted multishot brief and exact nativeAudio alias without changing shots, words or retry identity', async () => {
+  const generate = vi.fn(async (_plan: unknown) => { throw Error('plan captured') })
+  const tool = nativeVideoToolForTest(generate)
+  const scenes = [' [speaker: Ana] Ana points west. ', '[speaker: Juan] Juan turns east.']
+  const dialogue = ['Mira allá.', 'Aquí voy.']
+  const nativeAudio = { language: 'Spanish', voice: 'Dominican narrator', soundscape: 'Wind', music: 'N/A' }
+  const plan = { imagePrompt: 'Ana and Juan, standing in the valley', durationSeconds: 12, scenes, dialogue }
+  const exec = videoToolExecutionForTest()
+  const raw = { ...plan, '/nativeAudio': nativeAudio }
+  await expect(tool.execute(raw, exec)).rejects.toThrow('plan captured')
+  await expect(tool.execute({ ...plan, nativeAudio }, exec)).rejects.toThrow('plan captured')
+  const first = generate.mock.calls[0]?.[0]
+  expect(first).toMatchObject({ videoPrompt: scenes[0]?.trim(), durationSeconds: 12, scenes, dialogue, nativeAudio })
+  expect(first).not.toHaveProperty('/nativeAudio')
+  expect(raw).not.toHaveProperty('nativeAudio')
+  expect(first).toEqual(generate.mock.calls[1]?.[0])
+})
+
+it.each([
+  ['both keys', { nativeAudio: { language: 'Spanish', voice: 'Narrator', soundscape: 'Wind', music: 'N/A' },
+    '/nativeAudio': { language: 'Spanish', voice: 'Narrator', soundscape: 'Wind', music: 'N/A' } }, /nativeAudio/u],
+  ['other alias', { '/audio': { language: 'Spanish' } }, /argumento/i],
+  ['invalid alias value', { '/nativeAudio': { language: 'Esp' } }, /audio nativo/u],
+  ['missing single-scene prompt', { scenes: ['Ana camina.'] }, /guion/i],
+  ['blank second scene', { scenes: ['Ana camina.', '  '] }, /tomas/i],
+  ['overlong source', { scenes: ['x'.repeat(2501), 'Ana llega.'] }, /guion|tomas/i],
+  ['malformed explicit prompt', { videoPrompt: ' ' }, /guion/i],
+] as const)('does not guess or dispatch an invalid native video plan: %s', async (_name, fields, error) => {
+  const generate = vi.fn(async (_plan: unknown) => ({ completed: 1, total: 2 }))
+  const tool = nativeVideoToolForTest(generate)
+  await expect(tool.execute({ imagePrompt: 'Ana in the valley', durationSeconds: 12,
+    scenes: ['Ana walks west.', 'Ana turns east.'], ...fields }, videoToolExecutionForTest())).rejects.toThrow(error)
+  expect(generate).not.toHaveBeenCalled()
+})
+
+it('replans an incomplete conversational short before dispatching its GPU job', async () => {
+  const generate = vi.fn(async (_plan: unknown) => { throw Error('plan captured') })
+  const tool = nativeVideoToolForTest(generate)
+  const fields = {
+    imagePrompt: 'Maya and Leo in a café', durationSeconds: 12,
+    nativeAudio: { language: 'Spanish', voice: 'Dominican voices', soundscape: 'Café', music: 'N/A' },
+    scenes: ['Maya [speaker: Maya] greets Leo. Leo listens.',
+      'Same moment, now from a reverse over-the-shoulder angle: [speaker: Leo] answers.'],
+  }
+  await expect(tool.execute(fields, videoToolExecutionForTest())).rejects.toThrow(/frase literal.*corte/isu)
+  expect(generate).not.toHaveBeenCalled()
+  await expect(tool.execute({ ...fields, dialogue: ['Hola, Leo.', 'Qué gusto verte.'] },
+    videoToolExecutionForTest())).rejects.toThrow(/corte/iu)
+  expect(generate).not.toHaveBeenCalled()
+  await expect(tool.execute({ ...fields, scenes: ['[cast: Maya, Leo] Maya [speaker: Maya] speaks. Leo listens.',
+    '[cut] [cast: Leo] [anchor: Leo looks towards Maya with cup at chest.] [speaker: Leo] answers.'],
+  dialogue: ['Hola, Leo.', 'Qué gusto verte.'] }, videoToolExecutionForTest())).rejects.toThrow('plan captured')
+  await expect(tool.execute({ ...fields, scenes: ['Maya [speaker: Maya] greets Leo. Leo begins to answer as the shot ends.',
+    '[speaker: Leo] answers.'], dialogue: ['Hola, Leo.', 'Qué gusto verte.'],
+  speakerVoices: [{ speaker: 'Maya', voice: 'Woman' }, { speaker: 'Leo', voice: 'Man' }] },
+  videoToolExecutionForTest())).rejects.toThrow(/otra voz/iu)
+  expect(generate).toHaveBeenCalledTimes(1)
+})
+function nativeVideoToolForTest(generateLocalH3: (plan: unknown) => Promise<unknown>): CapturedImageTool {
+  const registered = new Map<string, CapturedImageTool>()
+  const ctx = {
+    tools: { register: (tool: CapturedImageTool & { name: string }) => { registered.set(tool.name, tool) } },
+    get: () => ({ hybridVideoAvailable: () => true, generateLocalH3 }),
+  } as unknown as Context
+  installCodexImageGeneration(ctx)
+  return registered.get('local_video_generation')!
+}
+
+function videoToolExecutionForTest(): Parameters<CapturedImageTool['execute']>[1] {
+  return { signal: new AbortController().signal,
+    agent: { options: { provider: 'phoenix-local' }, session: { header: { cwd: tmpdir() } } } }
+}
 describe('local series character image workflow', () => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/gqkAAAAASUVORK5CYII=', 'base64')
   const attach = {
@@ -1119,7 +1270,7 @@ describe('local series character image workflow', () => {
     try {
       const mock = setup(workspace)
       const result = await mock.invoke({ prompt: 'Ken, four-angle model sheet', backend: 'qwen-image' },
-        'Crea a Ken como la imagen de frente, perfil y espalda.', 'phoenix-local', attach)
+        'Crea a Ken como la imagen de frente, perfil y espalda.', 'phoenix-local', attach as ImageAttachmentRef)
       expect(result).toMatchObject({ provider: 'local', referenceSupplied: true })
       expect(Object.keys(result as object)).not.toContain('sourcePath')
       expect(Object.keys(result as object)).not.toContain('sourceAttachment')
@@ -1152,4 +1303,187 @@ describe('local series character image workflow', () => {
       await rm(workspace, { recursive: true, force: true })
     }
   })
+})
+
+it('publishes owned reference previews, then completes a short standalone video in one immutable tool invocation', async () => {
+  const root=await mkdtemp(join(tmpdir(),'phoenix-standalone-preview-'))
+  try {
+    const box=(name:string,body:Buffer)=>{
+      const header=Buffer.alloc(8);header.writeUInt32BE(body.length+8);header.write(name,4)
+      return Buffer.concat([header,body])
+    }
+    const handler=box('hdlr',Buffer.concat([Buffer.alloc(8),Buffer.from('vide')]))
+    const mp4=Buffer.concat([box('ftyp',Buffer.from('isom')),box('mdat',Buffer.alloc(4)),
+      box('moov',box('trak',box('mdia',handler)))])
+    const png=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.alloc(24)])
+    const startedAt=Date.now()-5000
+    const events:{ type:string;data:unknown;time?:number }[]=[{ type:'turn/start',data:{ turn:1 },time:startedAt },
+      { type:'tool/call',data:{ callId:'owned',turn:1 } }]
+    const append=vi.fn((type:string,data:unknown)=>{events.push({ type,data })})
+    const registered=new Map<string,CapturedImageTool>()
+    const saveImage=vi.fn(async()=>({ attachmentId:'reference',mediaType:'image/png' }))
+    const saveFile=vi.fn(async()=>({ attachmentId:'clip',mediaType:'video/mp4' }))
+    const generate=vi.fn(async(_plan:unknown,_signal:AbortSignal,publish?:(item:unknown)=>Promise<void>)=>{
+      await publish?.({ revision:'a'.repeat(64),sha:createHash('sha256').update(png).digest('hex'),
+        kind:'reference',ordinal:0,total:2,data:png })
+      const shot={ revision:'a'.repeat(64),sha:createHash('sha256').update(mp4).digest('hex'),ordinal:1,total:2,data:mp4 }
+      await publish?.({ ...shot,kind:'candidate' })
+      await publish?.({ ...shot,kind:'accepted' })
+      if(generate.mock.calls.length===1){
+        const data=Buffer.alloc(0)
+        await publish?.({ ...shot,kind:'progress',data,sha:createHash('sha256').update(data).digest('hex'),
+          progress:{ phase:'rendering',startedAt:Date.now()-500,phaseAt:Date.now(),
+            estimate:{ activeSeconds:65,renderSeconds:124,samples:3 } } })
+        return { completed:1,total:2 }
+      }
+      return mp4
+    })
+    const ctx={
+      tools:{ register:(tool:CapturedImageTool & { name:string })=>{registered.set(tool.name,tool)} },
+      attachments:{ saveImage,saveFile },
+      get:()=>({ hybridVideoAvailable:()=>true,generateLocalH3:generate }),
+    } as unknown as Context
+    installCodexImageGeneration(ctx)
+    const tool=registered.get('local_video_generation')
+    if(!tool)throw Error('Video tool unavailable')
+    const exec={ callId:'owned',signal:new AbortController().signal,agent:{
+      options:{ provider:'phoenix-local' },session:{ header:{ cwd:root },events,append },
+    } }
+    const result=await tool.execute({ imagePrompt:'A railway at dusk',videoPrompt:'Observe the train',
+      durationSeconds:12,scenes:['Look west','Look east'] },exec)
+    expect(result).not.toHaveProperty('progress')
+    expect(result).toHaveProperty('path')
+    expect(generate).toHaveBeenCalledTimes(2)
+    expect(generate.mock.calls[0]?.[0]).toBe(generate.mock.calls[1]?.[0])
+    expect(append).toHaveBeenCalledTimes(4)
+    expect(events[3]?.data).toMatchObject({ kind:'candidate',content:{ type:'file' } })
+    expect(events[4]?.data).toMatchObject({ kind:'accepted' })
+    expect(events[4]?.data).not.toHaveProperty('content')
+    expect(events[5]?.data).toMatchObject({ kind:'progress',progress:{ startedAt,scope:'turn',
+      estimate:{ activeSeconds:65,renderSeconds:124,samples:3 } } })
+    expect(append).toHaveBeenCalledWith('tool/media-preview',expect.objectContaining({ callId:'owned',kind:'reference',
+      content:{ type:'image',attachment:{ attachmentId:'reference',mediaType:'image/png' } } }))
+    expect(saveImage).toHaveBeenCalledOnce()
+    expect(saveFile).toHaveBeenCalledTimes(2)
+  } finally {await rm(root,{ recursive:true,force:true })}
+})
+
+it('exposes the pre-render production plan in the native tool guidance', () => {
+  const descriptions=new Map<string,string>()
+  const ctx={
+    tools:{ register(tool:{ name:string;description:string }){descriptions.set(tool.name,tool.description);return()=>{}} },
+    subprocess:{},attachments:{},get:()=>undefined,
+  } as unknown as Context
+  installCodexImageGeneration(ctx)
+  const description=descriptions.get('local_video_generation')
+  expect(description).toContain('ANTES DE LA PRIMERA GENERACIÓN')
+  expect(description).toContain('reserva los eventos futuros')
+  expect(description).toContain('Corrige contradicciones antes de llamar')
+})
+
+it('does not dispatch a different local video plan after a real terminal QA result in the request', async () => {
+  if(process.platform!=='win32')return
+  const generateLocalH3=vi.fn(async()=>{throw Error('reached Host')})
+  const registered=new Map<string,CapturedImageTool>()
+  installCodexImageGeneration({
+    tools:{ register:(tool:CapturedImageTool & { name:string })=>{registered.set(tool.name,tool)} },
+    attachments:{},get:()=>({ hybridVideoAvailable:()=>true,generateLocalH3 }),
+  } as unknown as Context)
+  const tool=registered.get('local_video_generation')
+  if(!tool)throw Error('Video tool unavailable')
+  const user={ type:'user/message',data:{ source:{ kind:'user' } } }
+  const call=(callId:string)=>({ type:'tool/call',data:{ callId,name:'local_video_generation' } })
+  const events=[user,call('first'),{ type:'tool/result',data:{
+    message:{ source:{ kind:'tool',callId:'first' } },error:{ code:'PHOENIX_H3_QA_TERMINAL' },
+  } },call('changed')]
+  const ctx=(callId:string)=>({ callId,signal:new AbortController().signal,agent:{
+    options:{ provider:'phoenix-local' },session:{ header:{ cwd:tmpdir() },events },
+  } })
+  const changed={ imagePrompt:'A different railway',videoPrompt:'A different scene',durationSeconds:5 }
+  await expect(tool.execute(changed,ctx('changed'))).rejects.toThrow(/No se inició otro video/u)
+  expect(generateLocalH3).not.toHaveBeenCalled()
+  events.push(user,call('next'))
+  await expect(tool.execute(changed,ctx('next'))).rejects.toThrow('reached Host')
+  expect(generateLocalH3).toHaveBeenCalledOnce()
+})
+
+it('dispatches the historical standalone plan rather than replacement arguments on a human resume', async () => {
+  if(process.platform!=='win32')return
+  const generateLocalH3=vi.fn(async(_plan:unknown)=>{throw Error('Host reached')})
+  const registered=new Map<string,CapturedImageTool>()
+  installCodexImageGeneration({
+    tools:{ register:(tool:CapturedImageTool & { name:string })=>{registered.set(tool.name,tool)} },
+    attachments:{},get:()=>({ hybridVideoAvailable:()=>true,generateLocalH3 }),
+  } as unknown as Context)
+  const tool=registered.get('local_video_generation')
+  if(!tool)throw Error('Video tool unavailable')
+  const human=(text:string)=>({ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',text }] } })
+  const call=(callId:string,args:unknown)=>({ type:'tool/call',data:{
+    callId,name:'local_video_generation',arguments:JSON.stringify(args),
+  } })
+  const plan={ imagePrompt:'A railway at dawn',durationSeconds:12,scenes:['Look west','Look east'] }
+  const retry={ ...plan,scenes:['Look west','Leave the railway'] }
+  const events=[human('Haz el corto'),call('first',plan),{ type:'tool/media-preview',data:{
+    callId:'first',kind:'reference',previewId:'a'.repeat(64)+':reference:0:'+'b'.repeat(64),
+  } },human('Continúa el mismo corto, reutiliza la referencia que ya preparaste y aprobaste'),call('resumed',retry)]
+  const exec={ callId:'resumed', signal:new AbortController().signal, agent:{
+    options:{ provider:'phoenix-local' },session:{ header:{ cwd:tmpdir() },events },
+  } }
+  await expect(tool.execute(retry,exec)).rejects.toThrow('Host reached')
+  expect(generateLocalH3).toHaveBeenCalledOnce()
+  expect(generateLocalH3.mock.calls[0]?.[0]).toMatchObject({ ...plan, videoPrompt:plan.scenes[0] })
+})
+
+it('dispatches a standalone editorial repair using the original authorized plan and only the specified cut', async()=>{
+  const generate=vi.fn(async(_plan:unknown)=>{throw Error('Host repair reached')})
+  const tool=nativeVideoToolForTest(generate)
+  const human=(text:string)=>({ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',text }] } })
+  const call=(callId:string,args:unknown)=>({ type:'tool/call',data:{ callId,name:'local_video_generation',arguments:JSON.stringify(args) } })
+  const plan={ imagePrompt:'Railway at dusk',durationSeconds:12,scenes:['Aitana waits','Aitana turns'] }
+  const repair={ standaloneRepair:{ ordinal:2,direction:'Keep the prior camera axis.',replacementScene:'Aitana waits, facing west in a fixed medium shot.' } }
+  const events=[human('Haz el corto'),call('original',plan),{ type:'tool/media-preview',data:{
+    callId:'original',kind:'reference',previewId:'a'.repeat(64)+':reference:0:'+'b'.repeat(64) } },
+  human('Corrige el segundo corte; conserva el primero'),call('repair',repair)]
+  const exec={ callId:'repair',signal:new AbortController().signal,agent:{ options:{ provider:'phoenix-local' },
+    session:{ header:{ cwd:tmpdir() },events } } }
+  await expect(tool.execute({ ...repair,imagePrompt:'wrong new plan' },exec)).rejects.toThrow('Revisión inválida')
+  expect(generate).not.toHaveBeenCalled()
+  await expect(tool.execute(repair,exec)).rejects.toThrow('Host repair reached')
+  expect(generate).toHaveBeenCalledOnce()
+  expect(generate.mock.calls[0]?.[0]).toMatchObject({ ...plan,videoPrompt:plan.scenes[0],standaloneRepair:repair.standaloneRepair })
+})
+it('does not dispatch a fresh whole plan when the user explicitly preserved the first shot', async()=>{
+  const generate=vi.fn(async(_plan:unknown)=>{throw Error('Host repair reached')})
+  const tool=nativeVideoToolForTest(generate)
+  const human=(text:string)=>({ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',text }] } })
+  const call=(callId:string,args:unknown)=>({ type:'tool/call',data:{ callId,name:'local_video_generation',arguments:JSON.stringify(args) } })
+  const plan={ imagePrompt:'Railway at dusk',durationSeconds:12,scenes:['Aitana waits','[cut] Aitana turns'] }
+  const changed={ ...plan,scenes:['Aitana waits with her hands down','[cut] Aitana turns without changing her coat'] }
+  const request='Ahora deja el corto con la primera toma intacta y solo la segunda bien empalmada, sin cambiar la ropa.'
+  const events=[human('Haz el corto'),call('original',plan),{ type:'tool/media-preview',data:{
+    callId:'original',kind:'reference',previewId:'a'.repeat(64)+':reference:0:'+'b'.repeat(64) } },
+  human(request),call('repair',changed)]
+  const exec={ callId:'repair',signal:new AbortController().signal,agent:{ options:{ provider:'phoenix-local' },
+    session:{ header:{ cwd:tmpdir() },events } } }
+  await expect(tool.execute(changed,exec)).rejects.toThrow('Host repair reached')
+  expect(generate).toHaveBeenCalledOnce()
+  expect(generate.mock.calls[0]?.[0]).toMatchObject({ ...plan,standaloneRepair:{ ordinal:2,direction:request } })
+})
+
+it('dispatches one autonomous final cut repair after terminal QA without a new human message',async()=>{
+  const generate=vi.fn(async(_plan:unknown)=>{throw Error('Host repair reached')})
+  const tool=nativeVideoToolForTest(generate)
+  const plan={ imagePrompt:'Railway',durationSeconds:12,scenes:['A woman waits','A man answers'] }
+  const repair={ standaloneRepair:{ ordinal:2,direction:'Correct only the final shot',replacementScene:'A man alone looks left.' } }
+  const call=(callId:string,args:unknown)=>({ type:'tool/call',data:{ callId,name:'local_video_generation',arguments:JSON.stringify(args) } })
+  const preview=(kind:string,ordinal:number)=>({ type:'tool/media-preview',data:{ callId:'original',kind,ordinal,
+    previewId:'a'.repeat(64)+':'+kind+':'+ordinal+':'+'b'.repeat(64) } })
+  const events=[{ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',text:'Hazme un video' }] } },
+    call('original',plan),preview('accepted',1),preview('rejected',2),{ type:'tool/result',data:{
+      message:{ source:{ kind:'tool',callId:'original' } },error:{ code:'PHOENIX_H3_QA_TERMINAL' } } },call('repair',repair)]
+  const exec={ callId:'repair',signal:new AbortController().signal,agent:{ options:{ provider:'phoenix-local' },
+    session:{ header:{ cwd:tmpdir() },events } } }
+  await expect(tool.execute(repair,exec)).rejects.toThrow('Host repair reached')
+  expect(generate).toHaveBeenCalledOnce()
+  expect(generate.mock.calls[0]?.[0]).toMatchObject({ ...plan,standaloneRepair:repair.standaloneRepair })
 })

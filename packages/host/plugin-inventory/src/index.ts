@@ -1,8 +1,13 @@
+import type { DrawSceneInput } from './local-h3-niko-anchors.js'
+import type { NikoPreviewSink } from './local-h3-niko-production.js'
+import { generateLocalNg, localNgDirectorEnabled, ngQualificationEligible, ngSavedRetakeEligible } from './local-h3-ng-host.js'
+import { generateLocalNiko, localNikoDirectorEnabled } from './local-h3-niko-host.js'
+import { assertNgEditorialClock, assertNgEditorialClockBeforeFallback } from './local-h3-ng-clock-admission.js'
 import { h3SpeakerVisualDirection, produce, type Plan } from './local-h3-production.js'
 import { resolveLocalH3FinishProfile, provisionLocalH3FinishProfile } from './local-h3-finish-runtime.js'
 import { verifyLocalH3Dialogue } from './local-h3-dialogue.js'
 import { localMediaJobState, localVideoMediaReady, setupMissingMediaForVideo, startLocalMediaJob } from './local-media-job.js'
-import { configuredRef2vaRoot, loadRef2vaWorker, readRef2vaGuide } from './local-h3-ref2va.js'
+import { configuredRef2vaProfile, configuredRef2vaRoot, loadRef2vaWorker, readRef2vaGuide, singularityH3Profile } from './local-h3-ref2va.js'
 import { verifyLocalH3, renderLocalH3 } from './local-h3-video.js'
 import { configuredQwenTrialRoot, loadQwenTrialWorker, qwenImagePreferred, qwenImageTrialStatus } from './qwen-image-trial.js'
 import { configuredFluxRoot, loadFluxWorker, type FluxImageInput } from './flux-image.js'
@@ -1279,9 +1284,62 @@ export class PluginInventoryGateway extends TypertRemoteService {
 
   hybridVideoAvailable(): boolean { return configuredRef2vaRoot() !== undefined }
 
-  localH3Configured(): boolean { return localVideoMediaReady() }
+  videoModelProfile(): string | undefined {
+    try {
+      const requested = configuredRef2vaProfile().id
+      return requested === singularityH3Profile || configuredRef2vaRoot() ? requested : undefined
+    } catch { return undefined }
+  }
 
-  async generateLocalH3(brief: { imagePrompt: string; videoPrompt: string } | Plan, signal: AbortSignal) {
+  localH3Configured(): boolean {
+    if (this.videoModelProfile() === singularityH3Profile && !configuredRef2vaRoot()) return false
+    return localVideoMediaReady()
+  }
+
+  async generateLocalH3(brief: { imagePrompt: string; videoPrompt: string } | Plan, signal: AbortSignal, preview?: NikoPreviewSink) {
+    const profile = configuredRef2vaProfile()
+    const requestedRef2va = configuredRef2vaRoot()
+    if('scenes' in brief&&brief.standaloneMemoryQualification){
+      if(brief.standaloneReview||brief.standaloneRepair||brief.durationSeconds!==16||profile.id!==singularityH3Profile
+        ||!requestedRef2va||!await localNgDirectorEnabled(16))
+        throw Error('La calificacion local de memoria no esta disponible. No se inicia otro render.')
+      const local=await this.localModel,ref=await loadRef2vaWorker()
+      const media=await ref.verifyRef2va(requestedRef2va,signal,profile)
+      return await generateLocalNg(brief,local,signal,async()=>{throw Error('Calificacion de memoria: no se permite regenerar referencias.')},media,preview)
+    }
+    if('scenes' in brief&&brief.standaloneRepair&&brief.durationSeconds===16){
+      if(profile.id!==singularityH3Profile||!requestedRef2va||!await localNgDirectorEnabled(16)||!await ngSavedRetakeEligible(brief))
+        throw Error('La ultima toma de 16 segundos no tiene calificacion local para retoma selectiva; no se inicia otro video.')
+      const local=await this.localModel,ref=await loadRef2vaWorker()
+      const media=await ref.verifyRef2va(requestedRef2va,signal,profile)
+      return await generateLocalNg(brief,local,signal,async()=>{throw Error('No se permite regenerar la referencia original.')},media,preview)
+    }
+    if('scenes' in brief&&brief.standaloneRepair&&(profile.id!==singularityH3Profile||!requestedRef2va||!await localNikoDirectorEnabled()))
+      throw Error('El director local de revisión está indisponible; no se regenerarán tomas.')
+    if (profile.id === singularityH3Profile && requestedRef2va === undefined) {
+      throw Error('Singularity está seleccionado pero no se encontró su instalación; no se sustituyó el modelo.')
+    }
+    if('scenes' in brief&&brief.standaloneReview){
+      if(profile.id!==singularityH3Profile||!requestedRef2va||!await localNgDirectorEnabled(brief.durationSeconds))
+        throw Error('No esta disponible el revisor del candidato NG. No se inicia otro render.')
+      const local=await this.localModel,ref=await loadRef2vaWorker()
+      const media=await ref.verifyRef2va(requestedRef2va,signal,profile)
+      return await generateLocalNg(brief,local,signal,async()=>{throw Error('Revision de solo lectura: no se permite generar referencias.')},media,preview)
+    }
+    // The 12/3 and 16/4 four-second clocks are NG-only. Ordinary shot plans
+    // retain the existing route; a special clock must qualify before setup.
+    if ('scenes' in brief) await assertNgEditorialClock(brief, {
+      singularity: profile.id === singularityH3Profile,
+      ref2vaAvailable: requestedRef2va !== undefined,
+      eligible: async () => ngQualificationEligible(brief) || await ngSavedRetakeEligible(brief),
+      enabled: localNgDirectorEnabled,
+    })
+    // Never let the experimental six-cut clock fall through to Niko/legacy.
+    // The Host, not model arguments, owns and revalidates the exact qualification.
+    if('scenes' in brief&&brief.durationSeconds===24&&brief.scenes.length===6){
+      if(profile.id!==singularityH3Profile||!requestedRef2va||!ngQualificationEligible(brief)||!await localNgDirectorEnabled(24))
+        throw Error('El perfil local calificado de 24 segundos y seis tomas no esta disponible. No se inicia otro render.')
+    }
     const root = configuredQwenTrialRoot()
     if (root === undefined || !this.localH3Configured()) {
       const setup = setupMissingMediaForVideo()
@@ -1297,7 +1355,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
     if (!local.withImageGpuTurn) throw new Error('Strata no puede ceder la GPU de manera segura.')
     const worker = await loadQwenTrialWorker()
     const files = await worker.verifyQwenTrial(root, signal)
-    const ref2vaRoot = configuredRef2vaRoot()
+    const ref2vaRoot = requestedRef2va
     if ('scenes' in brief && brief.guideWav !== undefined && (
       ref2vaRoot === undefined || brief.dialogue !== undefined || brief.series !== undefined
       || brief.scenes.length !== 1 || brief.durationSeconds < 5 || brief.durationSeconds > 15
@@ -1312,7 +1370,27 @@ export class PluginInventoryGateway extends TypertRemoteService {
       return local.withImageGpuTurn(async () => renderLocalH3(video, await draw(), brief.videoPrompt, signal), signal)
     }
     const ref = await loadRef2vaWorker()
-    const media = await ref.verifyRef2va(ref2vaRoot, signal)
+    const media = await ref.verifyRef2va(ref2vaRoot, signal, profile)
+    if ('scenes' in brief && profile.id === singularityH3Profile && (ngQualificationEligible(brief)||await ngSavedRetakeEligible(brief)) && await localNgDirectorEnabled(brief.durationSeconds)) {
+      return await generateLocalNg(brief, local, signal, draw, media, preview)
+    }
+    if('scenes' in brief&&brief.durationSeconds===24&&brief.scenes.length===6)
+      throw Error('La calificacion de seis tomas cambio antes de la generacion. No se usara otro director.')
+    if ('scenes' in brief) assertNgEditorialClockBeforeFallback(brief)
+    if ('scenes' in brief && await localNikoDirectorEnabled()) {
+      if (profile.id !== singularityH3Profile) throw Error('El director activo requiere Singularity validado.')
+      const hasCuts=brief.scenes.slice(1).some(scene=>/^\s*\[(?:cut|scene change)\]/iu.test(scene))
+      const editingFiles=hasCuts?await worker.verifyQwenTrial(root,signal,true):files
+      const drawScene=async(input:DrawSceneInput)=>{
+        if(input.references.length>1)throw Error('Este modelo de edición local admite una referencia individual.')
+        const reference=input.references[0]?.png
+        return await worker.runQwenTrial(root,editingFiles,{
+          prompt:input.prompt,width:input.width??1536,height:input.height??1024,seed:input.seed,
+          ...(reference?{ reference:new Blob([Uint8Array.from(reference)],{ type:'image/png' }) }:{}),
+        },signal)
+      }
+      return await generateLocalNiko(media, brief, local, signal, draw, preview, drawScene)
+    }
     if ('scenes' in brief && brief.guideWav !== undefined) {
       const input = await readRef2vaGuide(brief.workspace, brief.guideWav, signal)
       const wav = ref.prepareRef2vaWav(input, brief.durationSeconds)
@@ -1335,8 +1413,8 @@ export class PluginInventoryGateway extends TypertRemoteService {
       } catch { signal.throwIfAborted() }
     }
     return local.withImageGpuTurn(() => produce(media, brief, signal, draw,
-      (image, prompt, seconds, previous, namedRefs, seed) =>
-        ref.renderRef2vaTakes(media, image, prompt, signal, seconds, previous, undefined, namedRefs, seed),
+      (image, prompt, seconds, previous, namedRefs, seed, previousTail) =>
+        ref.renderRef2vaTakes(media, image, prompt, signal, seconds, previous, undefined, namedRefs, seed, previousTail),
       verifyLocalH3Dialogue, finishProfile), signal)
   }
 

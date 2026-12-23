@@ -1,0 +1,476 @@
+import { mkdtemp,mkdir,writeFile,readFile,readdir,rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { produceNikoDirector, repairNikoLastIndependent, buildNikoShotPrompt, type NikoProductionDeps } from '../src/local-h3-niko-production.ts'
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { adaptNikoLateTail, compileNikoTimeline, nikoSpeechDeadline } from '../src/local-h3-niko-timeline.ts'
+
+const plan={ workspace:'unused',imagePrompt:'A female traveler stands still at a railway platform.',
+  videoPrompt:'A journey',visualStyle:'Hand-drawn anime',
+  scenes:['[cast: Aitana] Aitana watches the tracks.',
+    '[cut] [cast: Braulio] [anchor: Braulio stands in his office by a closed window.] Braulio gets up.',
+    '[cut] [cast: Aitana, Vidal] [anchor: Aitana and Vidal stand at the railway platform.] They speak.'],
+  dialogue:['','',''],nativeAudio:{ language:'Spanish',voice:'none',soundscape:'wind',music:'N/A' },durationSeconds:18 }
+
+test('three deliberately cut shots are fresh bases; fit the clock by trimming only independent silent tails',()=>{
+  const timeline=compileNikoTimeline(plan)
+  assert.equal(timeline.cutAware,true)
+  assert.deepEqual(timeline.shots.map(s=>s.deliveredFrames),[158,158,158])
+  assert.deepEqual(timeline.shots.map(s=>s.keepFrames),[144,144,144])
+  assert.deepEqual(timeline.shots.map(s=>s.baseOrdinal),[1,2,3])
+  assert.deepEqual(timeline.shots[2]?.returning,['Aitana'])
+  assert.equal(timeline.shots[1]?.anchor,'Braulio stands in his office by a closed window.')
+  assert.equal(timeline.targetFrames,432)
+})
+
+test('fails before any generation with ambiguous anchors/cast or impossible duration',()=>{
+  assert.throws(()=>compileNikoTimeline({ ...plan,scenes:['[cast: Aitana] watches','[cut] Braulio speaks','[cut] other'] }),/anchor|ancla|cast|reparto/u)
+  assert.throws(()=>compileNikoTimeline({ ...plan,durationSeconds:12 }),/duración/u)
+})
+
+test('continuous predecessor never trimmed; after cut a base feeds exact next continuation',()=>{
+  const timeline=compileNikoTimeline({ ...plan,scenes:['[cast: Aitana] waits','[cut] [cast: Braulio] [anchor: Braulio is seated.] Braulio rises',
+    '[cast: Braulio] Braulio walks'],durationSeconds:18 })
+  assert.deepEqual(timeline.shots.map(s=>s.deliveredFrames),[158,158,136])
+  assert.deepEqual(timeline.shots.map(s=>s.keepFrames),[148,158,126])
+  assert.deepEqual(timeline.shots.map(s=>s.baseOrdinal),[1,2,2])
+  assert.deepEqual(timeline.shots.map(s=>s.continuation),[false,false,true])
+})
+
+for(const unfinished of [false,true]) test('new cut anchors preserve accepted AV during '+(unfinished?'unfinished final cut recovery':'delivered final cut repair'),async()=>{
+  const root=await mkdtemp(join(tmpdir(),'phoenix-cut-'))
+  const hash=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex')
+  try{
+    const pin={ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:hash('model'),graphSha:hash('graph'),workerSha:hash('worker') }
+    const draws:number[]=[],verified:number[]=[],renders:number[]=[]
+    let inside=false
+    const deps:NikoProductionDeps={
+      pin,drawGroup:async()=>{throw Error('Legacy draw must not run with cuts.')},
+      lease:async<T>(fn:()=>Promise<T>)=>{assert.ok(!inside);inside=true;try{return await fn()}finally{inside=false}},
+      drawScene:async (input)=>{
+        assert.ok(inside);draws.push(input.ordinal)
+        if(input.ordinal===3)assert.equal(input.references[0]?.png.toString(),'portrait-Aitana')
+        assert.ok(!input.prompt.includes('Braulio gets up.'))
+        return Buffer.from('group-'+input.ordinal)
+      },
+      verifyAnchor:async (input)=>{
+        assert.ok(!inside);verified.push(input.ordinal)
+        return { status:'match' }
+      },
+      resolveSpeaker:async name=>Buffer.from('portrait-'+name),
+      prepareOpeningGuide:async (input)=>{
+        assert.ok(!inside)
+        assert.equal(input.prior.sha,hash('take-'+(input.ordinal-1)))
+        assert.equal(input.prior.lastKeptFrame,143)
+        assert.match(input.prompt,/Accepted predecessor evidence:/)
+        assert.match(input.prompt,/The blue cup is stationary/)
+        assert.match(input.prompt,/Background diner eats at frame 72/)
+        return Buffer.from('guide-'+input.ordinal)
+      },
+      render:async (input)=>{
+        assert.ok(inside);assert.equal(verified.length,3);assert.equal(input.predecessor,undefined)
+        const ordinal=Number(input.shotId.split('-')[1]);renders.push(ordinal)
+        assert.equal(input.group.toString(),'group-'+ordinal)
+        assert.equal(input.openingGuide?.toString(),ordinal===1?undefined:'guide-'+ordinal)
+        await mkdir(input.attemptRoot,{ recursive:true });const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir)
+        const v=join(dir,'take.mp4'),l=join(dir,'sidecar.safetensors'),vb=Buffer.from('take-'+ordinal),lb=Buffer.from('av-'+ordinal)
+        await writeFile(v,vb);await writeFile(l,lb)
+        return { attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
+          graphSha:hash('graph'),modelSha:pin.checkpointSha,runtimeSha:pin.workerSha,previousAcceptedLatentSha:null,
+          status:'candidate',video:{ path:v,sha:hash(vb),bytes:vb.length },latent:{ path:l,sha:hash(lb),bytes:lb.length,format:'niko-h3-av-safetensors' },
+          fps:24,rawFrames:158,trimHeadFrames:0,trimTailFrames:0,deliveredFrames:158,
+          audioSampleRate:32000,audioSamples:Math.round(158*32000/24) }
+      },
+      verify:async (input)=>{
+        assert.ok(!inside);assert.equal(input.trimTailFrames,14)
+        const clock=compileNikoTimeline(plan).shots[input.timeline.ordinal-1]
+        assert.deepEqual(input.timeline.visibleCast,clock?.cast)
+        assert.equal(input.group.toString(),input.timeline.ordinal===1?'group-1':'guide-'+input.timeline.ordinal)
+        assert.equal(input.timeline.openingAnchor,clock?.anchor)
+        if(input.timeline.ordinal===1)assert.equal(input.prior,undefined)
+        else{
+          assert.equal(input.prior?.sha,hash('take-'+(input.timeline.ordinal-1)))
+          assert.equal(input.prior?.frames,158)
+          assert.equal(input.prior?.lastKeptFrame,143)
+          assert.equal(input.timeline.previousScene,compileNikoTimeline(plan).shots[input.timeline.ordinal-2]?.scene)
+          assert.match(input.timeline.previousObservation??'',/Background diner eats at frame 72/)
+        }
+        if(input.timeline.ordinal===3){
+          assert.equal(input.identityRefs?.[0]?.name,'Aitana')
+          if(unfinished)return { picture:false,voice:true,tailSpeechFree:true,confirmedMismatch:true,reason:'Wrong camera' }
+        }
+        return { picture:true,voice:true,tailSpeechFree:true,continuityFindings:[{ check:'props',frames:[143],reason:'The blue cup is stationary' },{ check:'continuity',frames:[0,72,143],reason:'Background diner eats at frame 72; same seat throughout' }] }
+      },
+      assemble:async(paths,out,target,clocks)=>{
+        assert.equal(paths.length,3);assert.equal(target,432);assert.deepEqual(clocks.map(c=>c.keepFrames),[144,144,144])
+        await writeFile(out,'master')
+      },
+    }
+    const signal=new AbortController().signal
+    assert.deepEqual(await produceNikoDirector(root,plan,signal,deps),{ completed:1,total:3 })
+    const episode=(await readdir(root)).find(name=>/^[a-f0-9]{32}$/u.test(name))!
+    const memory=JSON.parse(await readFile(join(root,episode,'shot-1-continuity-v1.json'),'utf8'))
+    assert.equal(memory.observed.videoSha,hash('take-1'))
+    assert.equal(memory.observed.lastKeptFrame,143)
+    assert.equal(memory.exitEvidenceStatus,'observed-samples')
+    assert.equal(memory.exitEvidence[0].reason,'The blue cup is stationary')
+    assert.equal(memory.observedSamples[1].frames[1],72)
+    assert.match(memory.observedSamples[1].reason,/Background diner/)
+    assert.equal(memory.planned.current.action,'Aitana watches the tracks.')
+    assert.match(memory.planned.future[0].action,/Braulio gets up/)
+    assert.equal(memory.planned.future[0].status,'planned')
+    assert.deepEqual(await produceNikoDirector(root,plan,signal,deps),{ completed:2,total:3 })
+    if(unfinished)await assert.rejects(produceNikoDirector(root,plan,signal,deps),/defecto confirmado/u)
+    else assert.ok((await produceNikoDirector(root,plan,signal,deps)).master)
+    assert.deepEqual(draws,[1,2,3]);assert.deepEqual(verified,[1,2,3]);assert.deepEqual(renders,unfinished?[1,2,3,3]:[1,2,3])
+    const originalFinal=unfinished?{ master:undefined }:await produceNikoDirector(root,plan,signal,deps)
+    const originalBytes=originalFinal.master?await readFile(originalFinal.master):undefined
+    const repairedRender:string[]=[]
+    const rejectedGuide=Buffer.from('rejected-guide')
+    const repaired=await repairNikoLastIndependent(root,plan,{ ordinal:3,direction:'Keep the same axis and wardrobe.',replacementScene:'Aitana and Vidal sit facing each other in a fixed medium shot.' },signal,{
+      ...deps,drawGroup:async()=>{throw Error('no drawing original references')},
+      drawScene:async()=>{throw Error('no drawing original references')},
+      resolveSpeaker:async()=>{throw Error('no re-resolving original')},
+      prepareOpeningGuide:async (input)=>{
+        await input.onCandidate?.({ png:rejectedGuide,stage:'prior-crop',status:'unclear',reason:'Hands hidden.' })
+        await input.onCandidate?.({ png:Buffer.from('guide-3'),stage:'reference-edit',status:'match' })
+        return Buffer.from('guide-3')
+      },
+      render:async (input)=>{
+        repairedRender.push(input.shotId)
+        if(unfinished){
+          assert.match(input.prompt,/They speak\./)
+          assert.match(input.prompt,/Wrong camera/)
+          assert.doesNotMatch(input.prompt,/Aitana and Vidal sit facing each other/)
+        }else{
+          assert.match(input.prompt,/Aitana and Vidal sit facing each other/)
+          assert.doesNotMatch(input.prompt,/They speak\./)
+        }
+        assert.match(input.prompt,/<Picture 1>.*approved opening composition/)
+        assert.match(input.prompt,/Aitana, Vidal/)
+        assert.equal(input.predecessor,undefined)
+        assert.equal(input.openingGuide?.toString(),'guide-3')
+        assert.equal(input.group.toString(),'guide-3')
+        await mkdir(input.attemptRoot,{ recursive:true });const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir)
+        const v=join(dir,'take.mp4'),l=join(dir,'sidecar.safetensors'),vb=Buffer.from('repaired-three'),lb=Buffer.from('repaired-av')
+        await writeFile(v,vb);await writeFile(l,lb)
+        return { attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
+          graphSha:hash('graph'),modelSha:pin.checkpointSha,runtimeSha:pin.workerSha,previousAcceptedLatentSha:null,
+          status:'candidate',video:{ path:v,sha:hash(vb),bytes:vb.length },latent:{ path:l,sha:hash(lb),bytes:lb.length,format:'niko-h3-av-safetensors' },
+          fps:24,rawFrames:158,trimHeadFrames:0,trimTailFrames:0,deliveredFrames:158,
+          audioSampleRate:32000,audioSamples:Math.round(158*32000/24) }
+      },
+      verify:async (input)=>{
+        assert.equal(input.prior?.sha,hash('take-2'));assert.equal(input.timeline.ordinal,3)
+        return { picture:true,voice:true,tailSpeechFree:true,continuityFindings:[{ check:'props',frames:[143],reason:'The blue cup is stationary' },{ check:'continuity',frames:[0,72,143],reason:'Background diner eats at frame 72; same seat throughout' }] }
+      },
+      assemble:async(paths,out,target,clocks)=>{
+        assert.deepEqual(await Promise.all(paths.map(async p=>(await readFile(p)).toString())),['take-1','take-2','repaired-three'])
+        assert.equal(target,432);assert.equal(clocks.length,3);await writeFile(out,'repair-master')
+      },
+    })
+    assert.deepEqual(repairedRender,['shot-1'])
+    const repairFolder=(await readdir(root)).find(n=>n.startsWith('repair-v1-'))!
+    const reviewFolder=join(root,repairFolder,'guide-review-v1')
+    const reports=await Promise.all((await readdir(reviewFolder)).filter(n=>n.endsWith('.json')).map(async n=>JSON.parse(await readFile(join(reviewFolder,n),'utf8'))))
+    assert.equal(reports.length,2)
+    const rejected=reports.find(r=>r.status==='unclear')
+    assert.equal(rejected.reason,'Hands hidden.')
+    assert.deepEqual(await readFile(join(reviewFolder,rejected.sha+'.png')),rejectedGuide)
+    assert.notEqual(repaired.master,originalFinal.master)
+    if(originalFinal.master)assert.deepEqual(await readFile(originalFinal.master),originalBytes)
+    assert.equal(await readFile(repaired.master!,'utf8'),'repair-master')
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
+
+test('scope a visual correction before rendering, and preserve uncertainty',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'phoenix-anchor-'))
+  try{
+    let draw=0,verify=0,render=0
+    const deps:NikoProductionDeps={
+      pin:{ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:'a'.repeat(64),graphSha:'b'.repeat(64),workerSha:'c'.repeat(64) },
+      drawGroup:async()=>Buffer.from('legacy'),
+      drawScene:async()=>Buffer.from('anchor-'+(++draw)),
+      lease:async fn=>fn(),
+      verifyAnchor:async()=>({ status:++verify===1?'mismatch':'unclear',reason:'Prop not certified' }),
+      resolveSpeaker:async name=>Buffer.from(name),
+      render:async()=>{render++;throw Error('Must not render unverified image')},
+      verify:async()=>({ picture:false,voice:false,tailSpeechFree:false }),
+      assemble:async()=>{},
+    }
+    await assert.rejects(produceNikoDirector(root,plan,new AbortController().signal,deps),/no certificado/u)
+    assert.equal(draw,2);assert.equal(render,0)
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
+
+test('independent cuts require only the real retained audio margin, not a latent overlap',()=>{
+  const spokenEnd=6.2
+  assert.ok(nikoSpeechDeadline(158,0,false)>spokenEnd)
+  assert.ok(nikoSpeechDeadline(158,0,true)<spokenEnd)
+  assert.ok(nikoSpeechDeadline(158,14,false)<spokenEnd)
+})
+
+test('detects natural-language cuts instead of silently treating them as latent continuations',()=>{
+  const natural={ ...plan,scenes:['Renata waits by the tracks.','Cut to Damián on a bench.','Corte a Solís en la oficina.'] }
+  assert.throws(()=>compileNikoTimeline(natural),/indica \[cast:/u)
+})
+
+test('a slow camera move does not imply a slow speaking voice',()=>{
+  const basic={ ...plan,durationSeconds:6,scenes:['Camera slowly pushes toward Renata. [speaker: Renata] She speaks calmly.'],
+    dialogue:['El tren de las once llegó vacío y nadie bajó.'],
+    speakerVoices:[{ speaker:'Renata',voice:'A calm adult woman Spanish voice' }] }
+  assert.doesNotThrow(()=>compileNikoTimeline(basic))
+  assert.throws(()=>compileNikoTimeline({ ...basic,speakerVoices:[{ speaker:'Renata',voice:'A slow whisper' }] }),/Replanifica/u)
+})
+
+test('late verified full dialogue can preserve prefix and replace only following latent join with independent cut',async()=>{
+  const { adaptNikoLateOverlap }=await import('../src/local-h3-niko-timeline.ts')
+  const continuous={ ...plan,scenes:['Aitana waits.','Aitana speaks. [speaker: Aitana] Hola.','Aitana walks.'],dialogue:['','Hola.',''] }
+  const baseline=compileNikoTimeline(continuous)
+  const adapted=adaptNikoLateOverlap(continuous,baseline,2,{ start:1.25,end:5.12 })
+  assert.ok(adapted)
+  assert.deepEqual(adapted.shots.map(s=>s.deliveredFrames),[158,136,158])
+  assert.deepEqual(adapted.shots.map(s=>s.keepFrames),[158,136,140])
+  assert.deepEqual(adapted.shots.map(s=>s.continuation),[false,true,false])
+  assert.deepEqual(adapted.shots.map(s=>s.baseOrdinal),[1,1,1])
+  assert.equal(adapted.targetFrames,434)
+  assert.ok(adapted.finishWarning)
+  assert.equal(adaptNikoLateOverlap(continuous,baseline,2,{ start:1.25,end:5.64 }),undefined)
+  assert.equal(adaptNikoLateOverlap(continuous,baseline,2,{ start:1.25,end:4.2 }),undefined)
+  assert.equal(adaptNikoLateOverlap(continuous,baseline,3,{ start:1.25,end:5.12 }),undefined)
+})
+
+test('a verified final line may retain existing frames to avoid cutting words',()=>{
+  const plan={ workspace:'x',imagePrompt:'Mira opens a book',videoPrompt:'Mira opens a book',scenes:['Mira opens a book [speaker: Mira] Qué extraño.'],dialogue:['Qué extraño'],durationSeconds:6,
+    nativeAudio:{ language:'Spanish',voice:'young female',soundscape:'library',music:'N/A' } }
+  const timeline=compileNikoTimeline(plan)
+  assert.equal(timeline.targetFrames,144)
+  const extended=adaptNikoLateTail(plan,timeline,1,{ start:3.78,end:6.22 })
+  assert.equal(extended?.targetFrames,152)
+  assert.equal(extended?.shots[0]?.keepFrames,152)
+  assert.match(extended?.finishWarning??'',/6\.333/u)
+  assert.equal(adaptNikoLateTail(plan,timeline,1,{ start:3.78,end:6.6 }),undefined)
+  assert.equal(adaptNikoLateTail(plan,timeline,1,{ start:3.78,end:5.5 }),undefined)
+})
+
+test('rejects missing literal dialogue and unmarked reverse camera cuts before rendering',()=>{
+  const conversational={ ...plan,durationSeconds:12,scenes:['Maya [speaker: Maya] greets Leo.',
+    'Same conversation, now from a reverse over-the-shoulder angle: [speaker: Leo] answers.'] }
+  const { dialogue: _omittedDialogue,...withoutDialogue }=conversational
+  assert.throws(()=>compileNikoTimeline(withoutDialogue),/frase literal/u)
+  assert.throws(()=>compileNikoTimeline({ ...conversational,dialogue:['Hola.','Qué gusto.'] }),/corte/u)
+  assert.throws(()=>compileNikoTimeline({ ...conversational,scenes:['Maya [speaker: Maya] speaks. Leo begins to answer as the shot ends.',
+    '[speaker: Leo] answers.'],dialogue:['Hola.','Qué gusto.'],
+  speakerVoices:[{ speaker:'Maya',voice:'Woman' },{ speaker:'Leo',voice:'Man' }] }),/otra voz/u)
+  assert.doesNotThrow(()=>compileNikoTimeline({ ...conversational,scenes:[
+    '[cast: Maya, Leo] Maya [speaker: Maya] greets Leo.',
+    '[cut] [cast: Leo] [anchor: Leo holds his cup facing Maya.] [speaker: Leo] answers.' ],
+  dialogue:['Hola.','Qué gusto.'] }))
+})
+
+test('upgrades unfinished cut identity crops without trusting old bad crops or replacing an approved base',async()=>{
+  const { prepareNikoAnchors }=await import('../src/local-h3-niko-anchors.ts')
+  const root=await mkdtemp(join(tmpdir(),'phoenix-anchor-migration-'))
+  const hash=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex')
+  try{
+    const two={ ...plan,durationSeconds:12,scenes:['[cast: Aitana] Aitana waits.',
+      '[cut] [cast: Aitana] [anchor: Aitana sits by the window.] She looks outside.'],dialogue:['',''] }
+    const timeline=compileNikoTimeline(two)
+    const oldCrop=join(root,'anchor-1-actor-'+hash('aitana').slice(0,16)+'.png')
+    const first=Buffer.from('old-good-group')
+    await writeFile(join(root,'anchor-1.png'),first)
+    await writeFile(oldCrop,'bogus background')
+    await writeFile(join(root,'anchor-2.png'),'old wrong identity')
+    const draws:number[]=[],crops:string[]=[]
+    const deps={
+      drawGroup:async()=>{throw Error('No legacy draw')},
+      drawScene:async(input: { ordinal:number;prompt:string;references:readonly { name:string;png:Buffer }[] })=>{
+        draws.push(input.ordinal)
+        assert.equal(input.references[0]?.png.toString(),'valid-portrait')
+        assert.match(input.prompt,/female traveler/u)
+        return Buffer.from('corrected-anchor')
+      },
+      verifyAnchor:async()=>({ status:'match' as const }),
+      lease:async<T>(fn:()=>Promise<T>)=>fn(),
+      resolveSpeaker:async(_name:string,group:Buffer)=>{crops.push(group.toString());return Buffer.from('valid-portrait')},
+    }
+    const signal=new AbortController().signal
+    const result=await prepareNikoAnchors(root,two,timeline,deps,signal)
+    assert.equal(result.get(1)?.png.toString(),'old-good-group')
+    assert.equal(result.get(1)?.identityPolicy,2)
+    assert.equal(result.get(2)?.png.toString(),'corrected-anchor')
+    assert.deepEqual(draws,[2])
+    assert.equal(await readFile(oldCrop,'utf8'),'bogus background')
+    await writeFile(join(root,'shot-1.json'),'{"attemptId":"active"}')
+    await prepareNikoAnchors(root,two,timeline,deps,signal)
+    assert.deepEqual(draws,[2]);assert.equal(crops.length,2)
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
+test('binds independent reference roles to actual image sockets without blending identities',async()=>{
+  const { nikoReferenceDirective }=await import('../src/local-h3-niko-production.ts')
+  const spoken=nikoReferenceDirective(['Lucía','Marco'],'Lucía')
+  assert.match(spoken,/<Picture 1>.*opening composition/u)
+  assert.match(spoken,/<Subject 1> is Lucía.*<Picture 2>/u)
+  assert.match(spoken,/identity remains distinct/u)
+  assert.doesNotMatch(nikoReferenceDirective(['Marco']),/<Picture 2>/u)
+})
+
+test('a stable same-location single-character cut tries exact approved pixels before drawing a new image',async()=>{
+  const { prepareNikoAnchors }=await import('../src/local-h3-niko-anchors.ts')
+  const root=await mkdtemp(join(tmpdir(),'phoenix-reframe-'))
+  try{
+    const two={ ...plan,durationSeconds:12,scenes:['[cast: Aitana] Aitana sits.',
+      '[cut] [cast: Aitana] [anchor: Medium single shot of Aitana at the same table.] She looks up.'],dialogue:['',''] }
+    const timeline=compileNikoTimeline(two)
+    let draws=0,reframes=0
+    const deps={
+      drawGroup:async()=>{throw Error('Legacy draw not allowed')},
+      drawScene:async()=>{draws++;return Buffer.from('approved-group')},
+      reframeScene:async(input:{ group:Buffer;portrait:Buffer;ordinal:number;prompt:string })=>{
+        reframes++;assert.equal(input.group.toString(),'approved-group')
+        assert.equal(input.portrait.toString(),'approved-portrait')
+        assert.equal(input.ordinal,2)
+        return Buffer.from('real-reframed-pixels')
+      },
+      verifyAnchor:async()=>({ status:'match' as const }),
+      lease:async<T>(fn:()=>Promise<T>)=>fn(),
+      resolveSpeaker:async()=>Buffer.from('approved-portrait'),
+    }
+    const signal=new AbortController().signal
+    const result=await prepareNikoAnchors(root,two,timeline,deps,signal)
+    assert.equal(result.get(2)?.png.toString(),'real-reframed-pixels')
+    assert.equal(draws,1);assert.equal(reframes,1)
+    await writeFile(join(root,'shot-1.json'),'{"attemptId":"active"}')
+    await prepareNikoAnchors(root,two,timeline,deps,signal)
+    assert.equal(draws,1);assert.equal(reframes,1)
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
+
+test('an uncertified crop recovers by editing the exact approved source once, and never accepts an unverified guide',async()=>{
+  const module=await import('../src/local-h3-niko-anchors.ts')
+  const original=Buffer.from('approved reference')
+  const edited=Buffer.from('edited reference')
+  const verified=Buffer.from('verified landscape')
+  const calls:unknown[]=[]
+  const request={ group:original,prompt:'Marco is seated at the same table; cup stays on the table.',ordinal:2 }
+  const draw=async(input:unknown)=>{calls.push(input);return edited}
+  const lease=async<T>(fn:()=>Promise<T>)=>fn()
+  const recover=module.recoverH3OpeningGuide
+  assert.equal(typeof recover,'function')
+  assert.equal(await recover(request,draw,lease,async b=>b===edited?verified:undefined),verified)
+  assert.deepEqual((calls[0] as { references:unknown }).references,[{ name:'Approved scene',png:original }])
+  assert.equal(calls.length,1)
+  assert.equal((calls[0] as { width:number }).width,1536)
+  assert.equal((calls[0] as { height:number }).height,1024)
+  assert.equal(await recover(request,draw,lease,async()=>undefined),undefined)
+  assert.equal(calls.length,2)
+  const previousFrame=Buffer.from('actual prior final frame')
+  assert.equal(await recover({ ...request,previousFrame },draw,lease,async()=>verified),verified)
+  assert.deepEqual((calls[2] as { references:unknown }).references,[{ name:'Previous retained frame',png:previousFrame }])
+  assert.match((calls[2] as { prompt:string }).prompt,/eyeline/)
+  const subjectContext=Buffer.from('subject and actual table')
+  assert.equal(await recover({ ...request,previousFrame,subjectContext },draw,lease,async()=>verified),verified)
+  assert.deepEqual((calls[3] as { references:unknown }).references,[{ name:'Previous retained subject context',png:subjectContext }])
+  assert.equal(await recover({ ...request,previousFrame,singleSubject:true },draw,lease,async()=>verified),verified)
+  assert.deepEqual((calls[4] as { references:unknown }).references,[{ name:'Approved scene',png:original }])
+})
+
+
+test('isolates a proven single subject while carrying the full-height physical context into an edit',async()=>{
+  const { h3SubjectContextRect }=await import('../src/local-h3-niko-anchors.ts')
+  const right=h3SubjectContextRect(864,480,{ left:520,top:20,width:190,height:200 })
+  assert.ok(right)
+  assert.equal(right.top,0);assert.equal(right.height,480)
+  assert.ok(right.left>=340);assert.ok(right.left+right.width<=864)
+  assert.ok(right.left<=520&&right.left+right.width>=710)
+  const left=h3SubjectContextRect(864,480,{ left:70,top:20,width:190,height:200 })
+  assert.ok(left&&left.left===0&&left.height===480)
+  assert.equal(h3SubjectContextRect(864,480,{ left:-1,top:0,width:100,height:200 }),undefined)
+})
+
+
+test('reference edit corrects the evidenced local defect once rather than redrawing the entire composition',async()=>{
+  const { recoverH3OpeningGuide }=await import('../src/local-h3-niko-anchors.ts')
+  const original=Buffer.from('original'),first=Buffer.from('correct cast but hands are holding cup'),second=Buffer.from('correct hands')
+  const calls:Array<{ references:readonly { name:string;png:Buffer }[];prompt:string }>=[]
+  const result=await recoverH3OpeningGuide({ group:original,prompt:'Actor seated; hands rest beside cup.',ordinal:2 },
+    async (input)=>{calls.push(input);return calls.length===1?first:second},async fn=>fn(),
+    async candidate=>candidate===second?candidate:undefined,
+    ()=>({ png:first,reason:'Hands are touching cup, instead of resting on the table.' }))
+  assert.equal(result,second);assert.equal(calls.length,2)
+  assert.equal(calls[1]?.references[0]?.png,first)
+  assert.match(calls[1]?.prompt??'',/Hands are touching cup/)
+})
+
+test('two explicit four-second editorial cuts retain exact 96 frames each without latent overlap',()=>{
+  const short={ ...plan,durationSeconds:8,scenes:plan.scenes.slice(0,2),dialogue:['',''] }
+  const t=compileNikoTimeline(short)
+  assert.equal(t.targetFrames,192)
+  assert.deepEqual(t.shots.map(s=>s.keepFrames),[96,96])
+  assert.deepEqual(t.shots.map(s=>s.continuation),[false,false])
+  assert.throws(()=>compileNikoTimeline({ ...short,scenes:['Aitana waits.','Aitana walks.'] }),/replanificar/u)
+})
+test('short editorial prompt completes the action before the retained endpoint',()=>{
+  const prompt=buildNikoShotPrompt({ ...plan,scenes:['Aitana turns.'],dialogue:[''],durationSeconds:4 },1,'Aitana turns.','',undefined,undefined,{
+    cast:['Aitana'],speakerReference:false,continuation:false,deliveredFrames:158,keepFrames:96,followingContinuation:false,
+  })
+  assert.match(prompt,/Complete the planned action before 4\.00s/)
+  assert.match(prompt,/Hold the final physical state through the remaining generated tail/)
+})
+
+test('publishes each saved reference immediately even when a later anchor cannot be verified',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'phoenix-early-preview-'))
+  const hash=(v:string)=>createHash('sha256').update(v).digest('hex')
+  try{
+    const trace:string[]=[]
+    const two={ ...plan,durationSeconds:8,scenes:['[cast: Aitana] Aitana looks around.',
+      '[cut] [cast: Aitana] [anchor: Aitana looks at a table.] Aitana looks down.'],dialogue:['',''] }
+    const deps:NikoProductionDeps={
+      pin:{ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:hash('model'),graphSha:hash('graph'),workerSha:hash('worker') },
+      drawGroup:async()=>{throw Error('unexpected legacy image')},
+      drawScene:async({ ordinal })=>{trace.push('draw-'+ordinal);return Buffer.from('image-'+ordinal)},
+      verifyAnchor:async({ ordinal })=>{trace.push('verify-'+ordinal);return { status:ordinal===1?'match':'unclear' }},
+      resolveSpeaker:async()=>Buffer.from('portrait'),
+      lease:async<T>(fn:()=>Promise<T>)=>fn(),
+      render:async()=>{throw Error('must not render without verified anchors')},
+      verify:async()=>{throw Error('must not review video')},
+      assemble:async()=>{throw Error('must not assemble')},
+      preview:async(item)=>{if(item.kind==='reference')trace.push('preview-'+item.data.toString())},
+    }
+    await assert.rejects(produceNikoDirector(root,two,new AbortController().signal,deps),/Referencia conservada/u)
+    assert.deepEqual(trace,['draw-1','preview-image-1','verify-1','draw-2','preview-image-2','verify-2'])
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
+
+test('preflight adds a missing speaker marker only for a uniquely declared visible voice with an explicit speech action',()=>{
+  const two={ ...plan,durationSeconds:8,scenes:['[cast: Aitana] Aitana waits. [speaker: Aitana] She speaks.',
+    '[cut] [cast: Aitana] [anchor: Aitana stands beside the desk.] Aitana leans closer and whispers, then watches the desk.'],
+  dialogue:['Hola.','Qué extraño.'],speakerVoices:[{ speaker:'Aitana',voice:'Young woman speaking Spanish' }] }
+  const timeline=compileNikoTimeline(two)
+  assert.match(timeline.shots[1]?.scene??'',/\[speaker: Aitana\]/u)
+  assert.deepEqual(timeline.shots.map(s=>s.keepFrames),[96,96])
+  assert.throws(()=>compileNikoTimeline({ ...two,scenes:[two.scenes[0]!,
+    '[cut] [cast: Aitana, Leo] [anchor: Aitana stands beside Leo.] Leo whispers.'] }),/hablante/u)
+  assert.throws(()=>compileNikoTimeline({ ...two,scenes:[two.scenes[0]!,
+    '[cut] [cast: Aitana] [anchor: Aitana stands beside the desk.] Aitana listens to a voice over the radio.'] }),/hablante/u)
+})
+
+test('NG editorial clock supports three exact four-second cuts without relaxing legacy worker constraints',()=>{
+  const next=compileNikoTimeline({ ...plan,durationSeconds:12 },{ exactEditorialFrames:96 })
+  assert.deepEqual(next.shots.map(s=>s.keepFrames),[96,96,96])
+  assert.equal(next.targetFrames,288)
+  assert.throws(()=>compileNikoTimeline({ ...plan,durationSeconds:11 },{ exactEditorialFrames:96 }),/exactas/u)
+  assert.throws(()=>compileNikoTimeline({ ...plan,durationSeconds:12 }),/duración/u)
+})
+test('NG combined reference retains two visible people across a cut without applying legacy individual-anchor restriction',()=>{
+  const two={ ...plan,durationSeconds:8,dialogue:['',''],scenes:[
+    '[cast: Lucia, Tomas] Lucia lifts a paper bag. Tomas keeps stacking bread.',
+    '[cut] [cast: Lucia, Tomas] [anchor: Lucia holds the bag, Tomas stands at the shelf.] Lucia walks toward the door while Tomas stacks bread.',
+  ] }
+  assert.throws(()=>compileNikoTimeline({ ...two,durationSeconds:12 }),/referencia individual persistente/)
+  const result=compileNikoTimeline(two,{ exactEditorialFrames:96 })
+  assert.deepEqual(result.shots[1]?.returning,['Lucia','Tomas'])
+  assert.equal(result.targetFrames,192)
+})

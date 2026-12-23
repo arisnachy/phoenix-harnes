@@ -1,0 +1,446 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp,writeFile,mkdir,readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { buildNikoShotPrompt, buildNikoSpeechTimingDirective, produceNikoDirector, type NikoProductionDeps } from '../src/local-h3-niko-production.ts'
+const sha=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex')
+test('one lease per take, visual verdict follows lease, resume reuses accepted AV',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'phoenix-niko-'))
+  try{
+    const group=Buffer.from('group'), pin={ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:sha('model'),
+      graphSha:sha('graph'),workerSha:sha('worker') }
+    const plan={ workspace:root,imagePrompt:'Anime railway at dusk',
+      videoPrompt:'Observe railway',scenes:['Look at the railway','Continue looking'],dialogue:['',''],
+      nativeAudio:{ language:'Spanish',voice:'none',soundscape:'wind',music:'N/A' },durationSeconds:12 }
+    const trace:string[]=[];let inside=false
+    const media:string[]=[], phases:string[]=[]
+    const deps:NikoProductionDeps={
+      pin,
+      drawGroup:async()=>group,
+      preview:async (item)=>{
+        assert.equal(inside,false)
+        assert.equal(sha(item.data),item.sha)
+        if(item.kind==='progress'){ phases.push(item.progress?.phase??'missing');return }
+        if(item.kind==='candidate')trace.push('candidate-'+item.ordinal)
+        media.push(item.kind==='accepted' || item.kind==='candidate' ? item.kind+'-'+item.ordinal : item.kind)
+      },
+      lease:async<T>(fn:()=>Promise<T>)=>{assert.ok(!inside);inside=true;try{return await fn()}finally{inside=false}},
+      render:async(input)=>{
+        assert.equal(inside,true)
+        trace.push('render'+input.shotId)
+        if(input.shotId==='shot-2'){assert.equal(input.predecessor?.accepted,true);assert.ok(input.predecessor?.latent.sha)}
+        await mkdir(input.attemptRoot,{ recursive:true })
+        const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir)
+        const v=join(dir,'take.mp4'),l=join(dir,'clip.safetensors'),
+          vb=Buffer.from('video '+input.shotId),lb=Buffer.from('latent '+input.shotId)
+        await writeFile(v,vb);await writeFile(l,lb)
+        return { attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
+          graphSha:sha('actual graph'),modelSha:pin.checkpointSha,runtimeSha:pin.workerSha,
+          previousAcceptedLatentSha:input.predecessor?.latent.sha??null,status:'candidate' as const,
+          video:{ path:v,sha:sha(vb),bytes:vb.length },
+          latent:{ path:l,sha:sha(lb),bytes:lb.length,format:'niko-h3-av-safetensors' as const },
+          fps:24,rawFrames:158,trimHeadFrames:input.predecessor?22:0,trimTailFrames:0,
+          deliveredFrames:input.predecessor?136:158,audioSampleRate:32000,
+          audioSamples:Math.round((input.predecessor?136:158)*32000/24) }
+      },
+      verify:async()=>{assert.equal(inside,false);trace.push('verify');return { picture:true,voice:true,tailSpeechFree:true }},
+      assemble:async(paths,out)=>{assert.equal(inside,false);assert.equal(paths.length,2);await writeFile(out,'master')},
+    }
+    const signal=new AbortController().signal
+    assert.deepEqual(await produceNikoDirector(root,plan,signal,deps),{ completed:1,total:2 })
+    const final=await produceNikoDirector(root,plan,signal,deps);assert.equal(final.completed,2);assert.ok(final.master)
+    assert.deepEqual(trace,['rendershot-1','candidate-1','verify','rendershot-2','candidate-2','verify'])
+    assert.deepEqual(media,['reference','candidate-1','accepted-1','reference','accepted-1','candidate-2','accepted-2','assembly'])
+    assert.deepEqual(phases,['references','rendering','review','references','rendering','review','assembly','done'])
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
+for(const mode of ['normal','prequeue','persistent','ambiguous','queued','foreign','candidate'] as const){
+  test('Niko resume: '+mode,async()=>{
+    const root=await mkdtemp(join(tmpdir(),'phoenix-niko-'))
+    try{
+      const group=Buffer.from('group'), pin={ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:sha('model'),
+        graphSha:sha('graph'),workerSha:sha('worker') }
+      const plan={ workspace:root,imagePrompt:'Anime railway at dusk',
+        videoPrompt:'Observe railway',scenes:['Look at the railway','Continue looking'],dialogue:['',''],
+        nativeAudio:{ language:'Spanish',voice:'none',soundscape:'wind',music:'N/A' },durationSeconds:12 }
+      const trace:string[]=[];let inside=false, priorAttempt:string|undefined, drawCount=0, failures=0
+      const deps:NikoProductionDeps={
+        pin,
+        drawGroup:async()=>{drawCount++;return group},
+        lease:async<T>(fn:()=>Promise<T>)=>{assert.ok(!inside);inside=true;try{return await fn()}finally{inside=false}},
+        render:async(input)=>{
+          assert.equal(inside,true)
+          if(mode!=='normal'&&(!priorAttempt||mode==='persistent')){
+            if(failures++>0)assert.notEqual(priorAttempt,input.attemptId)
+            assert.equal(input.seed,42)
+            assert.equal(input.shotId,'shot-1')
+            priorAttempt=input.attemptId
+            const attemptDir=join(input.attemptRoot,input.attemptId)
+            await mkdir(attemptDir,{ recursive:true })
+            if(mode!=='ambiguous')await writeFile(join(attemptDir,'prequeue-failure.json'),JSON.stringify({
+              attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
+              runtimeSha:mode==='foreign'?sha('foreign'):pin.workerSha,modelSha:pin.checkpointSha,
+              previousAcceptedLatentSha:null,status:'prequeue-failed',postStarted:false,workerClosed:true,
+            }))
+            if(mode==='queued')await writeFile(join(attemptDir,'queued.json'),'{}')
+            if(mode==='candidate')await writeFile(join(attemptDir,'candidate.json'),'{}')
+            throw Error('preflight failed')
+          }
+          assert.notEqual(input.attemptId,priorAttempt)
+          trace.push('render'+input.shotId)
+          if(input.shotId==='shot-2'){assert.equal(input.predecessor?.accepted,true);assert.ok(input.predecessor?.latent.sha)}
+          await mkdir(input.attemptRoot,{ recursive:true })
+          const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir)
+          const v=join(dir,'take.mp4'),l=join(dir,'clip.safetensors'),
+            vb=Buffer.from('video '+input.shotId),lb=Buffer.from('latent '+input.shotId)
+          await writeFile(v,vb);await writeFile(l,lb)
+          return { attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
+            graphSha:sha('actual graph'),modelSha:pin.checkpointSha,runtimeSha:pin.workerSha,
+            previousAcceptedLatentSha:input.predecessor?.latent.sha??null,status:'candidate' as const,
+            video:{ path:v,sha:sha(vb),bytes:vb.length },
+            latent:{ path:l,sha:sha(lb),bytes:lb.length,format:'niko-h3-av-safetensors' as const },
+            fps:24,rawFrames:158,trimHeadFrames:input.predecessor?22:0,trimTailFrames:0,
+            deliveredFrames:input.predecessor?136:158,audioSampleRate:32000,
+            audioSamples:Math.round((input.predecessor?136:158)*32000/24) }
+        },
+        verify:async()=>{assert.equal(inside,false);trace.push('verify');return { picture:true,voice:true,tailSpeechFree:true }},
+        assemble:async(paths,out)=>{assert.equal(inside,false);assert.equal(paths.length,2);await writeFile(out,'master')},
+      }
+      const signal=new AbortController().signal
+      if(mode!=='normal'&&mode!=='prequeue')await assert.rejects(produceNikoDirector(root,plan,signal,deps),
+        mode==='persistent' ? /reintento de arranque/u : /preflight failed/u)
+      if(mode==='persistent'){
+        await assert.rejects(produceNikoDirector(root,plan,signal,deps),/reintento de arranque/u)
+        assert.equal(failures,2)
+        assert.equal(drawCount,1)
+        return
+      }
+      if(mode==='candidate'){
+        await assert.rejects(produceNikoDirector(root,plan,signal,deps),/Recibo o reloj/u)
+        assert.equal(failures,1)
+        return
+      }
+      if(mode==='ambiguous'||mode==='queued'||mode==='foreign'){
+        await assert.rejects(produceNikoDirector(root,plan,signal,deps),/Intento previo incompleto/u)
+        assert.equal(drawCount,1)
+        assert.deepEqual(trace,[])
+        return
+      }
+      assert.deepEqual(await produceNikoDirector(root,plan,signal,deps),{ completed:1,total:2 })
+      const final=await produceNikoDirector(root,plan,signal,deps);assert.equal(final.completed,2);assert.ok(final.master)
+      assert.deepEqual(trace,['rendershot-1','verify','rendershot-2','verify'])
+      assert.equal(drawCount,1)
+    }finally{await rm(root,{ recursive:true,force:true })}
+  })
+
+}
+
+for(const sample of [
+  { style:'2-D inked anime', past:'Ana, in her established green coat, watches the empty tracks.',
+    present:'Ana waits, listening to soft rain.', future:'A silver train arrives with an air horn.',
+    effect:'air horn', prop:'silver train', voice:'quiet warm voice' },
+  { style:'stop-motion clay', past:'Milo, with the same yellow scarf, kneads by the cold oven.',
+    present:'Milo closes the bakery door.', future:'A neon spaceship lands with a rocket hiss.',
+    effect:'rocket hiss', prop:'neon spaceship', voice:'deep soft voice' },
+]){
+  test('shot compiler contains only the incident and sound assigned to the current take: '+sample.style,()=>{
+    const speaker=sample.past.split(',')[0]!
+    const plan={
+      workspace:'test',imagePrompt:sample.past,videoPrompt:sample.past+' '+sample.future,
+      scenes:[sample.past,sample.present,sample.future],dialogue:['Hola.','','Adiós.'],durationSeconds:18,
+      visualStyle:sample.style,nativeAudio:{
+        language:'Spanish',voice:'irrelevant ensemble voice',soundscape:'Rain, then '+sample.effect,music:'Reveal orchestra',
+        shotAudio:[
+          { soundscape:'quiet room tone',music:'N/A' }, { soundscape:'steady rain',music:'N/A' },
+          { soundscape:sample.effect,music:'Reveal orchestra' },
+        ],
+      },
+    }
+    const first=buildNikoShotPrompt(plan,1,sample.past,'Hola.',speaker,sample.voice)
+    assert.ok(first.includes(sample.style))
+    assert.ok(first.includes(sample.past))
+    assert.ok(first.includes(sample.voice))
+    assert.ok(first.includes('quiet room tone'))
+    assert.ok(!first.includes(sample.prop) && !first.includes(sample.effect) && !first.includes('Reveal orchestra'))
+    assert.ok(!first.includes('Adiós.') && !first.includes('irrelevant ensemble voice'))
+    const second=buildNikoShotPrompt(plan,2,sample.present,'')
+    assert.ok(second.includes('steady rain') && second.includes('No spoken dialogue'))
+    assert.ok(!second.includes(sample.past) && !second.includes(sample.effect) && !second.includes('<d>'))
+    const third=buildNikoShotPrompt(plan,3,sample.future,'Adiós.',speaker,sample.voice)
+    assert.ok(third.includes(sample.prop) && third.includes(sample.effect) && third.includes('Reveal orchestra'))
+    const { shotAudio,...legacy }=plan.nativeAudio
+    const old=buildNikoShotPrompt({ ...plan,nativeAudio:legacy },1,sample.past,'Hola.',speaker,sample.voice)
+    assert.ok(!old.includes(sample.effect) && !old.includes('Reveal orchestra') && old.includes(sample.style))
+    assert.throws(()=>buildNikoShotPrompt({ ...plan,nativeAudio:{ ...legacy,shotAudio:shotAudio.slice(0,1) } },1,sample.past,'Hola.'),
+      /bloque de audio por toma/u)
+  })
+}
+
+for(const mode of ['confirmed','uncertain','exhausted','restart'] as const){
+  test('bounded Niko quality retry: '+mode, async()=>{
+    const root=await mkdtemp(join(tmpdir(),'niko-quality-'))
+    const pin={ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:sha('model'),graphSha:sha('graph'),workerSha:sha('worker') }
+    const plan={ workspace:root,imagePrompt:'An animated character in a dark room',videoPrompt:'End event with lightning',
+      scenes:['Character looks to the doorway.','Lightning outside.'],dialogue:['',''],durationSeconds:12,
+      nativeAudio:{ language:'Spanish',voice:'none',soundscape:'eventual thunder',music:'N/A' } }
+    const draws:number[]=[]
+    const rendered:Array<{ seed:number;prompt:string;shotId:string;attemptId:string }>=[]
+    const ctl=new AbortController()
+    const deps:NikoProductionDeps={
+      pin,drawGroup:async()=>{draws.push(1);return Buffer.from('shared group')},
+      lease:async fn=>fn(),
+      render:async (input)=>{
+        rendered.push(input)
+        const dir=join(input.attemptRoot,input.attemptId)
+        await mkdir(dir)
+        const video=Buffer.from('video '+input.attemptId), latent=Buffer.from('latent '+input.attemptId)
+        const videoPath=join(dir,'take.mp4'), latentPath=join(dir,'clip.safetensors')
+        await writeFile(videoPath,video);await writeFile(latentPath,latent)
+        const frames=input.predecessor?136:158
+        const candidate={ attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,
+          planRevisionSha:input.planRevisionSha,runtimeSha:pin.workerSha,modelSha:pin.checkpointSha,
+          previousAcceptedLatentSha:input.predecessor?.latent.sha??null,status:'candidate' as const,graphSha:sha('graph real'),
+          video:{ path:videoPath,sha:sha(video),bytes:video.length },
+          latent:{ path:latentPath,sha:sha(latent),bytes:latent.length,format:'niko-h3-av-safetensors' as const },
+          fps:24,rawFrames:158,trimHeadFrames:158-frames,trimTailFrames:0,deliveredFrames:frames,
+          audioSampleRate:32000,audioSamples:Math.round(frames*32000/24) }
+        await writeFile(join(dir,'candidate.json'),JSON.stringify(candidate))
+        return candidate
+      },
+      verify:async ({ candidate })=>{
+        if(candidate.shotId==='shot-2' || (rendered.length===2 && mode!=='exhausted')){
+          return { picture:true,voice:true,tailSpeechFree:true }
+        }
+        if(mode==='restart')ctl.abort(new Error('checkpoint interruption'))
+        return { picture:false,voice:true,tailSpeechFree:true,confirmedMismatch:mode!=='uncertain',
+          reason:'Never put this reason or future lightning into the render.' }
+      },
+      assemble:async (_paths,out)=>{await writeFile(out,'master')},
+    }
+    const run=(signal=new AbortController().signal)=>produceNikoDirector(root,plan,signal,deps)
+    try{
+      if(mode==='restart'){
+        await assert.rejects(run(ctl.signal),/checkpoint interruption/u)
+        assert.deepEqual(rendered.map(r=>r.seed),[42])
+      }
+      if(mode==='uncertain'||mode==='exhausted'){
+        const expected={ code:'PHOENIX_H3_QA_TERMINAL',
+          message:mode==='uncertain'?/No se pudo confirmar/u:/único reintento/u }
+        await assert.rejects(run(),expected)
+        await assert.rejects(run(),expected)
+        assert.deepEqual(rendered.map(r=>r.seed),mode==='uncertain'?[42]:[42,43])
+      }else{
+        assert.equal((await run()).completed,1)
+        assert.equal((await run()).completed,2)
+        assert.deepEqual(rendered.map(r=>[r.shotId,r.seed]),[['shot-1',42],['shot-1',43],['shot-2',42]])
+      }
+      if(rendered[1]){
+        assert.equal(rendered[0]!.prompt,rendered[1].prompt)
+        assert.notEqual(rendered[0]!.attemptId,rendered[1].attemptId)
+      }
+      assert.ok(!rendered[0]!.prompt.includes('lightning'))
+      assert.equal(draws.length,1)
+    }finally{await rm(root,{ recursive:true,force:true })}
+  })
+}
+
+test('adds a concrete speech deadline to every continuing spoken take, not only trimmed tails',()=>{
+  const line='Nadie sube a las once. Solo baja.'
+  const directive=buildNikoSpeechTimingDirective(136,136,true,line)
+  assert.match(directive,/4\.25 seconds/u)
+  assert.match(directive,/1\.42 seconds/u)
+  assert.match(directive,/visible/u)
+  assert.equal(buildNikoSpeechTimingDirective(136,136,true,''),'')
+  assert.match(buildNikoSpeechTimingDirective(158,142,false,line),/5\.34 seconds/u)
+})
+
+for(const mode of ['fresh','legacy','legacy-started','tampered','uncertain'] as const){
+  test('adaptive overlap: '+mode+' preserves accepted video and exact join across turns',async()=>{
+    const root=await mkdtemp(join(tmpdir(),'niko-adaptive-'))
+    try{
+      const pin={ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:sha('model'),graphSha:sha('graph'),workerSha:sha('worker') }
+      const plan={ workspace:root,imagePrompt:'Ana stands on the platform.',videoPrompt:'Ana waits and walks.',
+        scenes:['Ana waits.','Ana smiles [speaker: Ana] Hola.','Ana walks toward the stairs.'],
+        dialogue:['','Hola.',''],durationSeconds:18,
+        nativeAudio:{ language:'Spanish',voice:'adult female',soundscape:'rain',music:'N/A' } }
+      const trace:string[]=[];let old=mode==='legacy'||mode==='legacy-started';let revision:string|undefined;let episodeId:string|undefined
+      const deps:NikoProductionDeps={ pin,drawGroup:async()=>Buffer.from('group'),resolveSpeaker:async()=>Buffer.from('portrait'),
+        lease:async fn=>fn(),
+        render:async (input)=>{
+          trace.push(input.shotId)
+          revision=input.planRevisionSha;episodeId=input.episodeId
+          if(input.shotId==='shot-2')assert.ok(input.predecessor)
+          if(input.shotId==='shot-3'){assert.equal(input.predecessor,undefined);assert.match(input.prompt,/Intentional camera cut/u)}
+          const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir)
+          const v=join(dir,'take.mp4'),l=join(dir,'av.safetensors'),vb=Buffer.from('video'+input.attemptId),lb=Buffer.from('latent'+input.attemptId)
+          await writeFile(v,vb);await writeFile(l,lb)
+          const frames=input.predecessor?136:158
+          const candidate={ attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
+            graphSha:sha('graph'),modelSha:pin.checkpointSha,runtimeSha:pin.workerSha,previousAcceptedLatentSha:input.predecessor?.latent.sha??null,
+            status:'candidate' as const,video:{ path:v,sha:sha(vb),bytes:vb.length },latent:{ path:l,sha:sha(lb),bytes:lb.length,format:'niko-h3-av-safetensors' as const },
+            fps:24,rawFrames:158,trimHeadFrames:158-frames,trimTailFrames:0,deliveredFrames:frames,
+            audioSampleRate:32000,audioSamples:Math.round(frames*32000/24) }
+          await writeFile(join(dir,'candidate.json'),JSON.stringify(candidate));return candidate
+        },
+        verify:async ({ candidate,followingContinuation,prior })=>{
+          if(candidate.shotId==='shot-2'){
+            assert.equal(followingContinuation,true)
+            if(old)return { picture:true,voice:true,tailSpeechFree:false,confirmedMismatch:true,
+              reason:'Voz correcta, pero cruza el margen de continuidad: 5.12s > 4.75s.' }
+            return { picture:mode!=='uncertain',voice:true,tailSpeechFree:false,confirmedMismatch:mode!=='uncertain',
+              lateOverlap:{ start:1.25,end:5.12 } }
+          }
+          if(candidate.shotId==='shot-3')assert.ok(prior)
+          return { picture:true,voice:true,tailSpeechFree:true }
+        },
+        assemble:async(paths,out,frames,clocks)=>{
+          assert.equal(paths.length,3);assert.equal(frames,434);assert.deepEqual(clocks.map(c=>c.keepFrames),[158,136,140])
+          await writeFile(out,'master')
+        },
+      }
+      const run=()=>produceNikoDirector(root,plan,new AbortController().signal,deps)
+      assert.deepEqual(await run(),{ completed:1,total:3 })
+      if(mode==='uncertain'){
+        await assert.rejects(run(),/No se pudo confirmar/u)
+        assert.deepEqual(trace,['shot-1','shot-2']);return
+      }
+      if(old){
+        await assert.rejects(run(),/único reintento/u);old=false
+        assert.deepEqual(trace,['shot-1','shot-2','shot-2'])
+        if(mode==='legacy-started'){
+          const dir=join(root,episodeId!)
+          const pointer=JSON.parse(await readFile(join(dir,'shot-2.json'),'utf8')) as { attemptId:string }
+          const attemptDir=join(dir,'h3-receipts-v1','attempts',pointer.attemptId)
+          const oldVerdict=JSON.parse(await readFile(join(attemptDir,'confirmed-mismatch.json'),'utf8')) as Record<string,unknown>
+          const { reason:_, ...identity }=oldVerdict
+          await writeFile(join(attemptDir,'late-overlap-reverification.json'),JSON.stringify({ ...identity,status:'reverification-started' }))
+          await writeFile(join(attemptDir,'late-overlap-reverification-v2.json'),JSON.stringify({ ...identity,verifier:'focused-visual-v2',status:'reverification-started' }))
+          await writeFile(join(attemptDir,'late-overlap-reverification-v2-result.json'),JSON.stringify({ ...identity,verifier:'focused-visual-v2',status:'reverification-result',check:{ picture:false,voice:true,tailSpeechFree:false,confirmedMismatch:true,reason:'Escena: evidencia no válida.' } }))
+        }
+      }
+      assert.deepEqual(await run(),{ completed:2,total:3 })
+      assert.ok(revision&&episodeId)
+      const marker=join(root,episodeId,'join-override-2.json')
+      if(mode==='tampered'){
+        await writeFile(marker,JSON.stringify({ version:1,ordinal:2,planRevisionSha:revision }))
+        await assert.rejects(run(),/Recibo de unión alterado/u);return
+      }
+      const final=await run();assert.ok(final.master);assert.ok(final.finishWarning)
+      assert.deepEqual(trace,(mode==='legacy'||mode==='legacy-started')?['shot-1','shot-2','shot-2','shot-3']:['shot-1','shot-2','shot-3'])
+      await run();assert.equal(trace.at(-1),'shot-3')
+    }finally{await rm(root,{ recursive:true,force:true })}
+  })
+}
+
+test('final verified short phrase preserves actual rendered tail and master on restart',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'niko-tail-'))
+  try{
+    const pin={ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:sha('model'),graphSha:sha('graph'),workerSha:sha('worker') }
+    const plan={ workspace:root,imagePrompt:'Mira opens a book',videoPrompt:'Mira opens a book',scenes:['Mira opens a book [speaker: Mira] Qué extraño.'],dialogue:['Qué extraño'],durationSeconds:6,
+      nativeAudio:{ language:'Spanish',voice:'young female',soundscape:'library',music:'N/A' } }
+    let renders=0,verifies=0,assemblies=0
+    const deps:NikoProductionDeps={ pin,drawGroup:async()=>Buffer.from('group'),resolveSpeaker:async()=>Buffer.from('portrait'),lease:async f=>f(),
+      render:async (input)=>{
+        renders++; const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir)
+        const v=join(dir,'take.mp4'),l=join(dir,'av.safetensors'),vb=Buffer.from('video'),lb=Buffer.from('latent')
+        await writeFile(v,vb);await writeFile(l,lb)
+        const c={ attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
+          graphSha:sha('graph'),modelSha:pin.checkpointSha,runtimeSha:pin.workerSha,previousAcceptedLatentSha:null,status:'candidate' as const,
+          video:{ path:v,sha:sha(vb),bytes:vb.length },latent:{ path:l,sha:sha(lb),bytes:lb.length,format:'niko-h3-av-safetensors' as const },
+          fps:24,rawFrames:158,trimHeadFrames:0,trimTailFrames:0,deliveredFrames:158,audioSampleRate:32000,audioSamples:210667 }
+        await writeFile(join(dir,'candidate.json'),JSON.stringify(c)); return c
+      },
+      verify:async()=>{verifies++;return { picture:true,voice:true,tailSpeechFree:false,confirmedMismatch:true,
+        lateTail:{ start:3.78,end:6.22 } }},
+      assemble:async(_paths,out,frames,clocks)=>{assemblies++;assert.equal(frames,152);assert.equal(clocks[0]?.keepFrames,152);await writeFile(out,'master')},
+    }
+    const run=()=>produceNikoDirector(root,plan,new AbortController().signal,deps)
+    const final=await run();assert.ok(final.master);assert.match(final.finishWarning??'',/6\.333/u)
+    assert.equal(renders,1);assert.equal(verifies,1);assert.equal(assemblies,1)
+    const replay=await run();assert.equal(replay.master,final.master);assert.match(replay.finishWarning??'',/6\.333/u)
+    assert.equal(renders,1);assert.equal(verifies,1);assert.equal(assemblies,1)
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
+
+test('a one-shot editorial repair emits its action and literal line once, without speaker metadata leaking',()=>{
+  const line='Entonces deberíamos venir más seguido.'
+  const scene='Marco smiles and speaks: [speaker: Marco] Editorial repair: keep the cup on the table.'
+  const plan={ workspace:'unused',imagePrompt:'Cafe',videoPrompt:scene,scenes:[scene],dialogue:[line],durationSeconds:6,
+    nativeAudio:{ language:'Spanish',voice:'warm adult male',soundscape:'quiet café',music:'N/A' } }
+  const prompt=buildNikoShotPrompt(plan,1,scene,line,'Marco')
+  assert.equal(prompt.match(/Editorial repair:/gu)?.length,1)
+  assert.equal(prompt.includes('[speaker:'),false)
+  assert.equal(prompt.match(/Entonces deberíamos venir más seguido\./gu)?.length,1)
+  assert.ok(prompt.includes('<d>[Spanish] '+line+'</d>'))
+})
+
+test('short speech has a single utterance and a physical quiet tail instead of filling all available time',()=>{
+  const line='El último tren se fue.'
+  const directive=buildNikoSpeechTimingDirective(158,142,false,line)
+  assert.match(directive,/single utterance/u)
+  assert.match(directive,/approximately [0-9.]+ seconds/u)
+  assert.match(directive,/quiet breathing/u)
+  assert.match(directive,/5\.34 seconds/u)
+  assert.equal(directive.includes(line),false)
+  const long=buildNikoSpeechTimingDirective(158,142,false,'Esta es una frase extensa que requiere respirar y hablar con naturalidad.')
+  assert.match(long,/5\.34 seconds/u)
+  assert.match(long,/single utterance/u)
+})
+
+test('native Ref2VA director uses the six-section proven workflow with stable speaker and exact audio windows',()=>{
+  const line='Mira la puerta.'
+  const plan={ workspace:'test',imagePrompt:'Ana left, Luis center, Vera right',videoPrompt:'A quiet station',
+    scenes:['Ana glances at the clock.','Luis looks at the door. [speaker: Luis] He lowers his gaze.'],dialogue:['Se apagó la luz.',line],
+    durationSeconds:12,visualStyle:'Hand-drawn anime',speakerVoices:[{ speaker:'Ana',voice:'adult female' },{ speaker:'Luis',voice:'adult male' }],
+    nativeAudio:{ language:'Spanish',voice:'adult male',soundscape:'quiet wind room tone',music:'N/A',
+      shotAudio:[{ soundscape:'quiet wind',music:'N/A' },{ soundscape:'quiet wind',music:'N/A' }] } }
+  const prompt=buildNikoShotPrompt(plan,2,plan.scenes[1]!,line,'Luis','adult male',{
+    cast:['Ana','Luis','Vera'],speakerReference:true,continuation:true,deliveredFrames:136,keepFrames:136,followingContinuation:true,anchorDescription:'Ana green coat, Luis brown coat and round glasses, Vera purple coat.' })
+  const sections=['subject_definitions','summary','retention_analysis','detailed_description','overall_soundscape','non_diegetic_music']
+  assert.deepEqual([...prompt.matchAll(/^([a-z_]+):$/gmu)].map(m=>m[1]),sections)
+  assert.match(prompt,/<Subject 2>.*Luis.*<Picture 2>/u)
+  assert.match(prompt,/<Subject 2> \(S2\).*<d>\[Spanish\] Mira la puerta\.<\/d>/u)
+  assert.match(prompt,/\[0s-2\.92s\]/u)
+  assert.match(prompt,/Ana green coat, Luis brown coat and round glasses, Vera purple coat\./u)
+  assert.match(prompt,/\[2\.92s-[0-9.]+s\]/u)
+  assert.equal(prompt.split(line).length-1,1)
+  assert.ok(prompt.indexOf('He lowers his gaze.')>prompt.indexOf('</d>'))
+  assert.ok(!prompt.includes('Se apagó la luz.'))
+})
+
+test('speech direction after the speaker marker belongs inside the spoken window, not the silent tail',()=>{
+  const scene='Two travelers face each other. [speaker: Ella] She lifts her eyes to him and speaks softly; he listens silently. She folds her arms afterward.'
+  const line='Se apagó la luz'
+  const plan={ workspace:'test',imagePrompt:'Two travelers face each other.',videoPrompt:'Night station',
+    scenes:[scene,'He looks at the door.'],dialogue:[line,''],durationSeconds:12,
+    nativeAudio:{ language:'Spanish',voice:'adult female',soundscape:'quiet wind',music:'N/A' } }
+  const prompt=buildNikoShotPrompt(plan,1,scene,line,'Ella','adult female',{
+    cast:['Ella','El'],speakerReference:true,continuation:false,deliveredFrames:158,keepFrames:158,followingContinuation:true })
+  const speechStart=prompt.indexOf('[2.00s-3.67s]')
+  const tailStart=prompt.indexOf('[3.67s-6.58s]')
+  assert.ok(speechStart>=0&&tailStart>speechStart)
+  assert.ok(prompt.indexOf('speaks softly')>speechStart&&prompt.indexOf('speaks softly')<tailStart)
+  assert.ok(prompt.indexOf('She folds her arms afterward.')>tailStart)
+  assert.equal(prompt.split(line).length-1,1)
+})
+
+test('director-only cast and anchor syntax never enters H3 spoken directions',()=>{
+  const name='Cient\u00edfico',line='No lo toques.'
+  const scene='[cut][anchor: Man waits by microscope][cast: '+name+'] He stops her wrist. [speaker: '+name+']'
+  const plan={ workspace:'test',imagePrompt:'Lab',videoPrompt:'Lab story',scenes:['She looks.',scene],
+    dialogue:['Est\u00e1 vivo.',line],durationSeconds:12,
+    speakerVoices:[{ speaker:name,voice:'adult male' }],
+    nativeAudio:{ language:'Spanish',voice:'adult male',soundscape:'equipment hum',music:'N/A' } }
+  const prompt=buildNikoShotPrompt(plan,2,scene,line,name,'adult male',{
+    cast:[name],speakerReference:true,continuation:false,deliveredFrames:158,keepFrames:144,
+    followingContinuation:false,openingGuide:true,anchorDescription:'Man waits by microscope' })
+  const detail=prompt.split('detailed_description:\n')[1]!.split('\n\noverall_soundscape:')[0]!
+  assert.doesNotMatch(detail,/\[(?:cast:|anchor:|cut\]|speaker:)/iu)
+  assert.doesNotMatch(detail,new RegExp(name,'u'))
+  assert.match(detail,/<Subject 1> \(S1\).*<d>\[Spanish\] No lo toques\.<\/d>/u)
+  assert.match(detail,/He stops her wrist\./u)
+  assert.match(prompt,/Approved opening details: Man waits by microscope/u)
+  assert.equal(prompt.split(line).length-1,1)
+})

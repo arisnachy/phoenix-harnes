@@ -1,6 +1,8 @@
+import { explicitTwoShotPreservation, findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation, findExplicitSplit24Draft, closeSingleTerminalStateOut } from './local-h3-standalone-resume.ts'
+import { localH3RequestHasTerminalQa } from './local-h3-qa-terminal.ts'
 import { mediaProof, recordMediaProof } from './media-generation-proof.ts'
 import { recallSeriesCharacter, rememberSeriesCharacter } from './series-character-refs.ts'
-import { hybridName, baseName, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './media-routing.ts'
+import { hybridName, baseName, localH3PreflightGuide, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './media-routing.ts'
 /**
  * Provider-aware real-raster image-generation bridge.
  *
@@ -13,17 +15,17 @@ import { hybridName, baseName, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './medi
  * @module dsh-llm-pi-ai/image-generation
  */
 
-import { H3_SPEAKER_APPEARANCES, sampleVideo, inspectVideoTracks, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, type NativeVideoAudio } from './video-generation.ts'
-import { advanceStoredEpisode, currentEpisode, readStoredEpisodeStatus, type EpisodeStatus } from './video-episode-ledger.ts'
-import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { H3_SPEAKER_APPEARANCES, sampleVideo, inspectVideoTracks, parseH3ProductionDirections, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, recordWorkspaceVideoLanguage, type H3ProductionDirections, type NativeVideoAudio } from './video-generation.ts'
+import { advanceStoredEpisode, currentEpisode, readStoredEpisodeStatus, singularityShotPlanIssue, type EpisodeStatus } from './video-episode-ledger.ts'
+import { createHash, randomUUID } from 'node:crypto'
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@phoenix-ai/cordis'
 import type { AttachmentStore, FileAttachmentRef, ImageAttachmentRef, ImageMediaType, StoredImageAttachment } from '@phoenix-ai/dsh-attachment'
 import { credentialRef } from '@phoenix-ai/dsh-credentials'
-import type { ContentBlock } from '@phoenix-ai/dsh-llm'
+import { H3_PRODUCTION_LIMITS, explicitStandaloneSplit24Request, HarnessError, type CallId, type ContentBlock } from '@phoenix-ai/dsh-llm'
 
 /** Stable failure classes used by the image bridge's diagnostics and tests. */
 export type CodexImageFailureKind = 'quota' | 'auth' | 'capability' | 'runtime'
@@ -76,7 +78,27 @@ interface ImageSubprocessService {
   }): ImageSubprocessHandle
 }
 
+interface LocalH3PreviewPublication {
+  readonly callId: CallId
+  readonly previewId: string
+  readonly clipId?: string
+  readonly progress?: {
+    phase: 'references' | 'rendering' | 'review' | 'assembly' | 'done'
+    startedAt: number
+    phaseAt: number
+    scope?: 'turn' | 'production'
+    step?:number
+    steps?:number
+    estimate?: { activeSeconds:number; renderSeconds:number; samples:number }
+  }
+  readonly kind: 'reference' | 'candidate' | 'accepted' | 'rejected' | 'assembly' | 'progress'
+  readonly ordinal: number
+  readonly total: number
+  readonly content?: Extract<ContentBlock,{ type: 'image' | 'file' }>
+}
 interface ImageExecutionContext {
+  readonly callId?: CallId
+  readonly rootCallId?: CallId
   readonly signal: AbortSignal
   readonly agent?: {
     readonly options: {
@@ -86,7 +108,8 @@ interface ImageExecutionContext {
       readonly header: {
         readonly cwd?: string
       }
-      readonly events?: readonly { readonly type: string; readonly data: unknown }[]
+      readonly events?: readonly { readonly type: string; readonly data: unknown; readonly time?: number }[]
+      append?(type: 'tool/media-preview', data: LocalH3PreviewPublication): unknown
       requestContext?(): { readonly provider?: string } | undefined
     }
   }
@@ -1711,6 +1734,9 @@ export function installCodexAvatarTransform(ctx: Context): void {
  * @param ctx - Context whose image-related services were already injected.
  */
 
+const singularityVideoId = 'singularity-v3-turbofusion8'
+const singularityVideoName = 'MiniMax H3 SingularityV3 TurboFusion 8'
+
 function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): void {
   services.tools.register({
     name: 'local_video_status',
@@ -1725,7 +1751,8 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
         type: 'object',
         required: ['model', 'availability', 'generationVerified'],
         properties: {
-          model: { type: 'string', enum: ['MiniMax H3', hybridName, baseName] },
+          model: { type: 'string', enum: ['MiniMax H3', hybridName, baseName, singularityVideoName] },
+          modelId: { type: 'string' },
           availability: { type: 'string', enum: ['host_unavailable', 'no_listo', 'archivos_presentes'] },
           generationVerified: { type: 'boolean' },
           lastVerifiedAt: { type: 'string', description: 'Última salida comprobada en este proyecto. No garantiza disponibilidad actual.' },
@@ -1744,9 +1771,16 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
     async execute(raw, exec) {
       exec.signal.throwIfAborted()
       const inventory = typeof ctx.get === 'function'
-        ? (ctx.get as (name: string) => unknown)('pluginInventory') as { localH3Configured?: () => boolean; hybridVideoAvailable?: () => boolean } | undefined
+        ? (ctx.get as (name: string) => unknown)('pluginInventory') as {
+          localH3Configured?: () => boolean
+          hybridVideoAvailable?: () => boolean
+          videoModelProfile?: () => string | undefined
+        } | undefined
         : undefined
       const configured = inventory?.localH3Configured?.()
+      const modelId = inventory?.videoModelProfile?.()
+      const hybrid = inventory?.hybridVideoAvailable?.() === true
+      const proofModel = modelId === singularityVideoId ? singularityVideoName : hybrid ? hybridName : baseName
       const { seriesId, episode } = (raw ?? {}) as { seriesId?: string; episode?: number }
       let episodeStatus: EpisodeStatus | { state: 'not_found'; seriesId: string; episode: number } | undefined
       if (seriesId !== undefined || episode !== undefined) {
@@ -1759,11 +1793,12 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
           : await readStoredEpisodeStatus(cwd, { seriesId, episode }) ?? { state: 'not_found', seriesId, episode }
       }
       return {
-        model: inventory?.hybridVideoAvailable?.() ? hybridName : 'MiniMax H3',
+        model: hybrid || modelId === singularityVideoId ? proofModel : 'MiniMax H3',
+        ...(modelId ? { modelId } : {}),
         availability: configured === undefined ? 'host_unavailable' : configured ? 'archivos_presentes' : 'no_listo',
         ...(!configured || (episodeStatus !== undefined && !('path' in episodeStatus && episodeStatus.path))
           ? { generationVerified: false }
-          : await mediaProof(exec.agent?.session?.header.cwd, inventory?.hybridVideoAvailable?.() ? hybridName : baseName,
+          : await mediaProof(exec.agent?.session?.header.cwd, proofModel,
             episodeStatus && 'path' in episodeStatus ? episodeStatus.path : undefined)),
         ...(episodeStatus === undefined ? {} : { episodeStatus }),
       }
@@ -1771,53 +1806,124 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
   })
 }
 
+// A single native shot may need the two provider attempts, reference setup and
+// finishing. The soft checkpoint lease below keeps additional admissions bounded.
+const LOCAL_H3_TOOL_TIMEOUT_MS = 60 * 60_000
+const LOCAL_H3_EPISODE_LEASE_MS = 12 * 60_000
+
+/** Recover only the exact malformed alias observed in local model tool calls. */
+function localH3Arguments(raw: unknown): Record<string, unknown> {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw Error('Falta el guion del video.')
+  const args = raw as Record<string, unknown>
+  if (!Object.hasOwn(args, '/nativeAudio')) return args
+  if (Object.hasOwn(args, 'nativeAudio')) throw Error('No combines nativeAudio con /nativeAudio.')
+  const { '/nativeAudio': nativeAudio, ...rest } = args
+  return { ...rest, nativeAudio }
+}
+
+/** Multishot MiniMax reads each scene directly; the base brief need not repeat all scenes. */
+function localH3Brief(script: Record<string, unknown>, scenes: readonly string[], hybrid: boolean): ReturnType<typeof parseVideoBrief> {
+  if (hybrid && !Object.hasOwn(script, 'videoPrompt') && scenes.length > 1
+    && scenes.every(scene => scene.trim().length >= 3 && scene.length <= 2500 && !scene.includes('\0'))) {
+    // Use literal source text, not a synthesis or a truncation. Per-shot
+    // scenes and dialogue remain separate and in their original order.
+    return parseVideoBrief({ ...script, videoPrompt: scenes[0] })
+  }
+  return parseVideoBrief(script)
+}
+
+interface LocalH3Preview {
+  revision: string
+  sha: string
+  kind: 'reference' | 'candidate' | 'accepted' | 'rejected' | 'assembly' | 'progress'
+  ordinal: number
+  total: number
+  data: Buffer
+  progress?: {
+    phase: 'references' | 'rendering' | 'review' | 'assembly' | 'done'
+    startedAt: number
+    phaseAt: number
+    scope?: 'turn' | 'production'
+    step?:number
+    steps?:number
+    estimate?: { activeSeconds:number; renderSeconds:number; samples:number }
+  }
+}
 function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeContext): void {
   const host = (): {
     hybridVideoAvailable?(): boolean
-    generateLocalH3?(brief: ReturnType<typeof parseVideoBrief> & { scenes?: string[]
+    videoModelProfile?(): string | undefined
+    generateLocalH3?(brief: ReturnType<typeof parseVideoBrief> & H3ProductionDirections & { scenes?: string[]
       dialogue?: string[]
       guideWav?: string
       nativeAudio?: NativeVideoAudio
       characterReferences?: readonly { name: string; png: Buffer }[]
       durationSeconds?: number
       workspace?: string
-      series?: { id: string; episode: number; cast: string } },
-      signal: AbortSignal): Promise<Buffer | { completed: number; total: number; master?: string; finishWarning?: string }>
+      series?: { id: string; episode: number; cast: string }
+      standaloneRepair?:{ ordinal:number;direction:string;replacementScene?:string }
+      standaloneReview?:{ candidateSha:string }
+      standaloneMemoryQualification?:{ candidateSha:string } },
+      signal: AbortSignal, preview?: (item: LocalH3Preview) => Promise<void>): Promise<Buffer | {
+        completed: number
+        total: number
+        master?: string
+        finishWarning?: string
+      }>
   } | undefined => (ctx.get as (name: string) => unknown)('pluginInventory') as ReturnType<typeof host>
   if (process.platform !== 'win32') return
   installLocalVideoStatus(ctx, services)
   services.tools.register({
     name: 'local_video_generation',
     description: [
+      'Si el candidato anterior del Director NG rechazado conserva sus referencias y el usuario pide rehacer o corregir el mismo video, llama standaloneRepair con el ordinal de la toma visual afectada, direction en ingles que corrija los hallazgos y replacementScene fiel al guion original. El Host comprueba si existen tomas aprobadas y permite solo el alcance seguro; no inventes otro plan ni pidas otra confirmacion si el usuario ya autorizo la reparacion.',
+      'REVISA UNA TOMA GUARDADA: si el usuario pide conservar las anteriores, o el Host confirma dos defectos en el corte final independiente con prefijo aprobado, usa exclusivamente standaloneRepair {ordinal,direction,replacementScene}; nunca envíes otro guion completo.',
       'Usa MiniMax H3 primero para crear video. Para verificar disponibilidad sin renderizar usa local_video_status.',
       'Si falla, informa por qué y pide permiso antes de ofrecer otro motor. Primero planifica el guion y el reparto.',
+      ...localH3PreflightGuide,
       'Qwen Image dibuja la referencia fija. MiniMax H3 híbrido usa también el último fotograma de cada toma.',
       'Escribe en positivo. Para una serie, envía el plan completo una vez: el Host guardará cada toma hasta entregar el MP4.',
+      'Un progreso con PHOENIX_H3_CONTINUATION no es el resultado final ni un error. Invoca inmediatamente local_video_generation con solo los argumentos del bloque para continuar el mismo episodio sin pedir intervención; no lo repitas si el usuario cancela.',
       'Reanuda con resume=true, seriesId y episode. Solo si el estado indica requiresNativeAudio, añade nativeAudio.',
+      'Para un episodio guardado de Singularity sin tomas verificadas, reanuda solo con resume=true, seriesId y episode. '
+        + 'PHOENIX reencuadra un plan incompatible sin regenerar el guion; usa repairShots solo si indica que no puede hacerlo. ',
       'Si blockedShot indica un guion inválido y hay cero tomas verificadas, reanuda el mismo episodio con repairShots: scenes corregidas y dialogue literal por toma. Conserva reparto y voz. No crees otro episodio para esquivar un error.',
-      'Si el verificador agota sus dos intentos, no repitas el mismo plan automáticamente. Informa qué toma falló y conserva las tomas verificadas.',
+      'Si el verificador agota sus dos intentos, conserva las tomas verificadas. Si el Host permite revisión del corte final independiente, usa una vez standaloneRepair con corrección concreta y sin esperar otro mensaje; si no hay evidencia suficiente, informa sin volver a iniciar un plan.',
+      'Para corregir únicamente la última toma independiente de un video suelto entregado o del final rechazado dos veces con prefijo aprobado, llama solo con standaloneRepair (ordinal y dirección concreta de la corrección). El Host recupera el plan original, conserva los segmentos aprobados y entrega una revisión separada. Incluye replacementScene: descripción positiva completa de la toma corregida, con posición física, mirada y cámara coherentes, manteniendo el reparto visible original (un interlocutor fuera de cuadro no se añade al encuadre), sin instrucciones contradictorias; el host conserva diálogo y hablante. Nunca envíes un plan nuevo para esa solicitud.',
       'Para un video suelto, aunque tenga varias tomas o personajes, omite seriesId, episode, cast y characters. Describe el reparto en imagePrompt y scenes; no inventes una serie ni referencias guardadas.',
-      'En un video suelto, repite los mismos argumentos solo si avanza el contador de tomas guardadas. Si falla o se estanca, consulta local_video_status antes de reintentar; si rechazó campos del plan, corrige los que señaló.',
+      'Si el usuario pide seguir el mismo video suelto sin cambios, revisar una toma guardada, conservar lo que está bien o terminar sin volver a generar, llama a local_video_generation sin argumentos. Esa llamada recupera el plan y reevalúa los candidatos guardados sin regenerar por defecto. No busques un inspector aparte ni solicites permisos de carpetas: la revisión se realiza dentro del Host con sus archivos ya autorizados. No reescribas el plan.',
+      'Para un video suelto, PHOENIX_H3_STANDALONE_CONTINUATION significa que la producción avanzó y falta el MP4. Repite de inmediato la llamada con sus argumentos idénticos, sin inventar una serie ni pedir al usuario, salvo si canceló. Si falla o no avanza, no repitas a ciegas.',
       'Para un capítulo nuevo, consulta local_video_status del episodio anterior y conserva lo que pasó y el reparto; no vuelvas a generar el episodio anterior.',
-      'Informa del avance en el idioma del usuario. Planifica acciones distintas y un desenlace solo en la última toma.',
+      'Informa del avance en el idioma del usuario. Planifica acciones distintas y revela cada acontecimiento cuando corresponda.',
       'Usa nativeAudio al planificar audio nativo. En los parámetros internos de MiniMax, redacta acción, ambiente y voz en inglés; conserva el diálogo literal y el texto visible en su idioma original.',
       'Para un solo hablante, conserva el mismo personaje en imagePrompt, scenes y nativeAudio; declara speakerAppearance y elige una voz acorde cuando el guion especifique edad y género.',
+      'Para todo video con varias tomas, incluida cada serie nueva, declara visualStyle fijo y speakerVoices por identidad, una sola voz por toma; no enumeres voces juntas en nativeAudio.voice.',
       'No escribas locuciones ni diálogo en las descripciones. Una sola persona habla por toma.',
       'MiniMax genera la voz nativa. Mantén ambientes físicos y música de fondo en sus respectivos campos de nativeAudio; no repitas la música en scenes. Si no se pidió música, usa music: N/A.',
+      'Para tomas múltiples, declara el ambiente y música de cada toma en nativeAudio.shotAudio. No adelantes el desenlace, efectos ni voces.',
       'Antes de renderizar, planifica cada unión: para acción continua mantén vestuario, lugar, luz, ritmo y ambiente de la toma anterior; si cambia el lugar, la hora o la luz intencionalmente, empieza scenes con [cut] y describe la transición.',
       'Ejemplo: Ken turns toward camera. [speaker: Ken] He smiles. En dialogue escribe solo la frase. Para una risa describe la acción.',
       'Usa nativeAudio y dialogue por toma, incluso para silencio verbal (cadena vacía). Mantén una sola boca visible al hablar.',
+      'Prueba local calificada de 24 segundos: solo si el usuario pide explicitamente 24 segundos y seis tomas, usa durationSeconds=24 y seis scenes de 4s; no uses seriesId ni WAV.',
     ].join(' '),
     parameters: {
       type: 'object', additionalProperties: false,
       properties: {
-        durationSeconds: { type: 'integer', minimum: 5, maximum: 3600, description: 'Duración total. Por defecto 15 segundos.' },
+        durationSeconds: { type: 'integer', minimum: 5, maximum: 3600, description: 'Duración total. Por defecto 15 segundos. Solo una solicitud explícita de 24 s y seis tomas habilita probar el perfil standalone local calificado.' },
         guideWav: { type: 'string', maxLength: 124,
           description: 'Opcional: nombre del WAV PCM 16-bit en la raíz del espacio de trabajo, indicado por el usuario en este turno. Una toma híbrida de 5 a 15 s. El WAV guía la boca desde el inicio y es el audio final; no combines con dialogue.' },
         dialogue: { type: 'array', items: { type: 'string', maxLength: 500 }, maxItems: 240,
           description: 'Híbrido: frase literal e idioma solicitado por toma. Una línea vacía indica personajes en silencio y conserva ambiente, música y efectos. MiniMax genera la voz nativa.' },
         scenes: { type: 'array', items: { type: 'string' }, maxItems: 240,
-          description: 'Una descripción distinta por toma: normalmente cantidad = ceil(duración total / 15); de 6 a 15 s puedes pedir dos tomas cortas para probar un empalme. 30 s requiere dos. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
+          description: 'Dirección visual interna en inglés (diálogo literal exclusivamente en dialogue). Una descripción distinta por toma: reparte la duración total de forma equilibrada en tomas de 5 a 15 s (máximo 240). Con Singularity en RTX 3060, usa tomas de 5–6 s a 480p y 50 tomas para 300 s. De 6 a 12 s se admiten dos tomas cortas. En el director local NG, para 8 s en dos cortes o 12 s en tres cortes solicitados, usa cuatro segundos útiles por toma. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
+        visualStyle: { type: 'string', maxLength: H3_PRODUCTION_LIMITS.visualStyle,
+          description: 'Estilo visual fijo para todos los planos de la producción: medio, líneas, paleta y técnica. Resume normalmente en 240 caracteres; conserva detalles esenciales, máximo 800. No describe la acción.' },
+        speakerVoices: { type: 'array', minItems: 1, maxItems: 12,
+          description: 'Una ficha de voz por personaje; el nombre coincide con su marca [speaker: Nombre]. Describe timbre, acento y entrega; máximo 480 caracteres.',
+          items: { type: 'object', additionalProperties: false, required: ['speaker', 'voice'], properties: {
+            speaker: { type: 'string', maxLength: H3_PRODUCTION_LIMITS.speaker }, voice: { type: 'string', maxLength: H3_PRODUCTION_LIMITS.voice },
+            speakerAppearance: { type: 'string', enum: [...H3_SPEAKER_APPEARANCES] },
+          } } },
         nativeAudio: {
           type: 'object', additionalProperties: false, required: ['language', 'voice', 'soundscape', 'music'],
           description: 'Audio nativo de MiniMax. Obligatorio para un plan nuevo con diálogo. No se usa con un WAV.',
@@ -1826,12 +1932,21 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
             speakerAppearance: { type: 'string', enum: [...H3_SPEAKER_APPEARANCES],
               description: 'Solo si el guion especifica un solo hablante: mujer adulta, hombre adulto, niña o niño. No deduzcas identidad de fotos.' },
             voice: { type: 'string', maxLength: 160, description: 'Identidad y acento vocal en inglés, sin palabras habladas. Ejemplo: a relaxed adult Dominican Spanish voice.' },
+            shotAudio: { type:'array', minItems:1, maxItems:240,
+              description:'Director: ambiente y música por toma, en orden. No adelantes sonidos, voces ni música de tomas futuras.',
+              items:{ type:'object',additionalProperties:false,required:['soundscape','music'],properties:{
+                soundscape:{ type:'string',maxLength:240 }, music:{ type:'string',maxLength:240 },
+              } } },
             soundscape: { type: 'string', maxLength: 240, description: 'Ambiente y efectos físicos en inglés, sin diálogo ni locución.' },
             music: { type: 'string', maxLength: 240, description: 'Música de fondo en inglés, sin voces. Usa N/A cuando no se quiere música.' },
           },
         },
         resume: { type: 'boolean',
           description: 'Con true, pasa seriesId y episode; añade nativeAudio solo si el plan antiguo lo necesita.' },
+        standaloneRepair: { type:'object',additionalProperties:false,required:['ordinal','direction','replacementScene'],
+          description:'Revisión de la última toma independiente entregada o fallida con prefijo verificado en este chat, sin regenerar el resto. No se combina con otros parámetros.',
+          properties:{ ordinal:{ type:'integer',minimum:2,maximum:240 },direction:{ type:'string',minLength:1,maxLength:1000 },
+            replacementScene:{ type:'string',minLength:8,maxLength:1400,description:'Descripción positiva INTEGRAL en inglés de la toma corregida, sin marcas de diálogo ni de reparto. Conserva la acción narrativa y el reparto visible de la toma original; los interlocutores fuera de cuadro se representan por la mirada. Identifica posiciones, objetos, cámara y evita instrucciones contradictorias.' } } },
         repairShots: {
           type: 'object', additionalProperties: false, required: ['scenes', 'dialogue'],
           description: 'Solo con resume=true y cero tomas verificadas. Corrige las tomas del mismo episodio sin cambiar personajes, duración ni voz.',
@@ -1845,12 +1960,12 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         characters: { type: 'array', items: { type: 'string', maxLength: 64 }, minItems: 1, maxItems: 2,
           description: 'Nombres o alias de uno o dos personajes guardados de esta serie; reutiliza sus referencias Qwen-Image.' },
         cast: { type: 'string', maxLength: 800, description: 'Solo al crear la serie. Nombres, rasgos, vestuario, voces y acentos.' },
-        imagePrompt: { type: 'string', description: 'Plano inicial coherente: personajes, encuadre y ambiente, sin instrucciones de movimiento.' },
-        videoPrompt: { type: 'string', description: 'Acción, cámara y sonidos de una toma única. Para varias tomas, usa scenes para acción y cámara, dialogue para frases exactas y nativeAudio para ambiente y música.' },
+        imagePrompt: { type: 'string', description: 'Descripción interna en inglés. Plano inicial coherente: personajes, encuadre y ambiente, sin instrucciones de movimiento.' },
+        videoPrompt: { type: 'string', description: 'Dirección técnica en inglés: acción, cámara y sonidos; requerido para una toma única. Para varias tomas híbridas con scenes explícitas puede omitirse. Mantén las frases exactas en dialogue y el ambiente y la música en nativeAudio.' },
       },
     },
     output: {
-      schema: { type: 'object', required: ['model'], properties: { receipt: { type: 'string' }, progress: { type: 'string' }, path: { type: 'string' }, model: { type: 'string' }, attachment: { type: 'object' }, finishWarning: { type: 'string' } } },
+      schema: { type: 'object', required: ['model'], properties: { receipt: { type: 'string' }, progress: { type: 'string' }, path: { type: 'string' }, model: { type: 'string' }, attachment: { type: 'object' }, finishWarning: { type: 'string' }, reviewComplete:{ type:'boolean',const:true } } },
       render(_args, value) {
         const video = value as { path: string; progress?: string; receipt?: string; attachment?: FileAttachmentRef; finishWarning?: string }
         if (video.progress) return [{ type: 'text', text: video.progress }]
@@ -1859,7 +1974,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         return [{ type: 'text', text: 'Video local generado: ' + video.path + warning }, { type: 'file', attachment: video.attachment }]
       },
     },
-    timeoutMs: 30 * 60_000,
+    timeoutMs: LOCAL_H3_TOOL_TIMEOUT_MS,
     async execute(raw, exec) {
       const cwd = exec.agent?.session?.header.cwd
       const gateway = host()
@@ -1867,18 +1982,102 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         throw new Error('Usa un chat de PHOENIX Local con espacio de trabajo y Strata activo.')
       }
       exec.signal.throwIfAborted()
-      const generate = gateway.generateLocalH3.bind(gateway)
+      const session = exec.agent?.session
+      const callId = exec.rootCallId ?? exec.callId
+      // This is trusted local-host callback evidence, not a model-supplied tool
+      // argument or a model-facing result. Never expose latent or private paths.
+      const publish = async (item: LocalH3Preview) => {
+        // Only the actual tool execution's own session and existing call may
+        // publish. Headless/mocked execution contexts simply skip previews.
+        if (!session?.append || !session.events || typeof callId !== 'string' || !callId) return
+        const owner = session.events.find(event => event.type === 'tool/call' && typeof event.data === 'object'
+          && event.data !== null && 'callId' in event.data && event.data.callId === callId)
+        if (!owner) return
+        if(exec.signal.aborted || !/^[0-9a-f]{64}$/u.test(item.revision) || !/^[0-9a-f]{64}$/u.test(item.sha)
+          || !Number.isInteger(item.total) || item.total < 1 || item.total > 240
+          || !Buffer.isBuffer(item.data) || item.data.length>24_000_000
+          || createHash('sha256').update(item.data).digest('hex') !== item.sha) return
+        if (item.kind === 'progress') {
+          const row=item.progress
+          if (item.data.length || !row || !['references','rendering','review','assembly','done'].includes(row.phase)
+            || !Number.isSafeInteger(row.startedAt) || !Number.isSafeInteger(row.phaseAt) || row.startedAt<=0
+            || row.phaseAt<row.startedAt || row.phaseAt>Date.now()+1000
+            || !Number.isInteger(item.ordinal) || item.ordinal<0 || item.ordinal>item.total) return
+          const turn = owner.data && typeof owner.data==='object' && 'turn' in owner.data ? owner.data.turn : undefined
+          const at = session.events.find(event=>event.type==='turn/start' && event.data && typeof event.data==='object'
+            && 'turn' in event.data && event.data.turn===turn)?.time
+          const hasTurn = typeof turn==='number' && typeof at==='number' && Number.isSafeInteger(at) && at>0 && at<=row.startedAt
+          const previous = session.events.find(event=>event.type==='tool/media-preview' && event.data && typeof event.data==='object'
+            && 'callId' in event.data && event.data.callId===callId && 'kind' in event.data && event.data.kind==='progress')
+            ?.data as LocalH3PreviewPublication | undefined
+          const startedAt=hasTurn?at:previous?.progress?.startedAt??row.startedAt
+          const estimate=row.estimate && row.phase==='rendering' && Number.isFinite(row.estimate.activeSeconds)
+            && row.estimate.activeSeconds>0 && Number.isFinite(row.estimate.renderSeconds)
+            && row.estimate.renderSeconds>=row.estimate.activeSeconds && row.estimate.renderSeconds<=7200*item.total
+            && Number.isSafeInteger(row.estimate.samples) && row.estimate.samples>0 && row.estimate.samples<=32 ? row.estimate : undefined
+          const validStep=row.phase==='rendering'&&typeof row.step==='number'&&typeof row.steps==='number'
+            &&Number.isInteger(row.step)&&Number.isInteger(row.steps)
+            && row.step >= 0 && row.steps >= 1 && row.steps <= 100 && row.step <= row.steps
+          const previewId=item.revision+':progress:'+row.phase+':'+item.ordinal+':'+row.phaseAt+(validStep?':'+row.step:'')
+          session.append('tool/media-preview',{ callId,previewId,kind:item.kind,ordinal:item.ordinal,total:item.total,
+            progress:{ phase:row.phase,startedAt,phaseAt:row.phaseAt,scope:hasTurn?'turn':'production',...(validStep?{ step:row.step,steps:row.steps }:{}),...(estimate?{ estimate }:{}) } })
+          return
+        }
+        if (!Number.isInteger(item.ordinal) || (item.kind === 'reference' ? item.ordinal !== 0
+          : item.kind === 'assembly' ? item.ordinal !== item.total
+            : !['candidate','accepted','rejected'].includes(item.kind) || item.ordinal < 1 || item.ordinal > item.total)
+          || (item.kind==='assembly'?item.data.length!==0:item.data.length<12)) return
+        const clipId = item.kind==='reference' || item.kind==='assembly' ? undefined
+          : item.revision + ':' + String(item.ordinal) + ':' + item.sha
+        const previewId = item.revision + ':' + item.kind + ':' + String(item.ordinal) + ':' + item.sha
+        if (session.events.some(event=>event.type==='tool/media-preview' && typeof event.data==='object'
+          && event.data!==null && 'previewId' in event.data && event.data.previewId===previewId)) return
+        if(item.kind==='assembly'){
+          session.append('tool/media-preview',{ callId,previewId,kind:item.kind,ordinal:item.ordinal,total:item.total })
+          return
+        }
+        if (clipId && item.kind !== 'candidate') {
+          const hasPreliminary = session.events.some(event => event.type === 'tool/media-preview' && typeof event.data === 'object'
+            && event.data !== null && 'clipId' in event.data && event.data.clipId === clipId
+            && 'kind' in event.data && event.data.kind === 'candidate' && 'content' in event.data)
+          if (hasPreliminary) {
+            session.append('tool/media-preview',{ callId,previewId,kind:item.kind,ordinal:item.ordinal,total:item.total,clipId })
+            return
+          }
+          if (item.kind === 'rejected') return
+        }
+        let content: Extract<ContentBlock,{ type: 'image' | 'file' }>
+        if(item.kind==='reference'){
+          if(item.data.toString('hex',0,8)!=='89504e470d0a1a0a')return
+          const attachment=await services.attachments.saveImage({ data:item.data,mediaType:'image/png',name:'referencia.png' })
+          content={ type:'image',attachment }
+        }else{
+          if(item.data.toString('ascii',4,8)!=='ftyp')return
+          const attachment=await services.attachments.saveFile({ data:item.data,mediaType:'video/mp4',name:'toma-'+item.ordinal+'.mp4' })
+          content={ type:'file',attachment }
+        }
+        if(exec.signal.aborted)return
+        session.append('tool/media-preview',{ callId,previewId,kind:item.kind,ordinal:item.ordinal,total:item.total,...(clipId?{ clipId }:{}),content })
+      }
+      const localCallId = exec.callId ?? exec.rootCallId
+      const generateHost = gateway.generateLocalH3.bind(gateway)
+      const generate = (plan: Parameters<NonNullable<typeof gateway.generateLocalH3>>[0], signal: AbortSignal) =>
+        session?.append && session.events && typeof callId === 'string' && callId
+          ? generateHost(plan,signal,publish) : generateHost(plan,signal)
       const hybrid = gateway.hybridVideoAvailable?.() === true
-      const model = (hybrid ? hybridName : baseName) + ' + ' + LOCAL_QWEN_IMAGE_MODEL
-      const deliver = async (path: string) => {
+      const singularity = gateway.videoModelProfile?.() === singularityVideoId
+      const videoName = singularity ? singularityVideoName : hybrid ? hybridName : baseName
+      const model = videoName + ' + ' + LOCAL_QWEN_IMAGE_MODEL
+      const deliver = async (path: string,nativeReview=false) => {
         exec.signal.throwIfAborted()
         const tracks = await inspectVideoTracks(path)
         const sample = await sampleVideo(path, tracks.audio, exec.signal)
-        if (sample.startsWith('Inicio decodificado')) await recordMediaProof(cwd, hybrid ? hybridName : baseName, path)
+        if (sample.startsWith('Inicio decodificado')) await recordMediaProof(cwd, videoName, path)
         const receipt = 'MP4 de ' + tracks.bytes + ' bytes. Pista de video presente. '
           + (tracks.audio ? 'Pista de audio presente.' : 'Sin pista de audio.')
           + ' ' + sample
-          + ' Sin comprobar diálogo, sincronía ni reproducción en altavoces.'
+          + (nativeReview?' Muestreo tecnico. Consulta la revision nativa adjunta; no equivale a una certificacion de labios.'
+            :' Sin comprobar diálogo, sincronía ni reproducción en altavoces.')
         if (tracks.bytes > 24_000_000) return { path, model, receipt }
         const data = await readFile(path)
         const attachment = await services.attachments.saveFile({ data, mediaType: 'video/mp4', name: basename(path) })
@@ -1889,10 +2088,74 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           const output = await deliver(value.path)
           return value.finishWarning ? { ...output, finishWarning: value.finishWarning } : output
         }
-        return { model, progress: 'Tomas listas ' + value.completed + '/' + value.total
-          + '. Reanuda con resume=true, seriesId=' + value.seriesId + ' y episode=' + value.episode + '.' }
+        const continuation = { resume: true, seriesId: value.seriesId, episode: value.episode }
+        const progress = 'Tomas listas ' + value.completed + '/' + value.total + '.'
+        if (value.leaseYielded === true) {
+          return { model, progress: progress + ' Punto de control guardado. Continúa ahora sin pedir confirmación.'
+            + '\nPHOENIX_H3_CONTINUATION ' + JSON.stringify(continuation) }
+        }
+        return { model, progress: progress
+          + ' Reanuda con resume=true, seriesId=' + value.seriesId + ' y episode=' + value.episode + '.' }
       }
-      const args = raw as Record<string, unknown>
+      const savedOperation=session?.events&&localCallId?findH3SavedOperation(session.events,localCallId):undefined
+      if(savedOperation&&!savedOperation.args)throw Error('No se encontro el candidato NG exacto de este pedido. No se inicia otro video.')
+      const requested=localH3Arguments(raw)
+      if(requested.standaloneMemoryQualification!==undefined)throw Error('La calificacion de memoria solo admite una solicitud humana explicita y el candidato guardado.')
+      if(!savedOperation&&!requested.standaloneRepair&&session?.events&&localCallId){
+        const artifact=findDeliveredH3Artifact(session.events,localCallId,Object.keys(requested).length>0)
+        if(artifact)return { model,progress:'Revision del candidato ya guardado: '+artifact+'. No se inicio ningun render ni se modifico la duracion. Usa video_media_inspect con este path exacto; el host registro el archivo generado. Verifica la evidencia, no inventes un guion ni pidas otra carpeta.' }
+      }
+      let standaloneRepair:{ ordinal:number;direction:string;replacementScene?:string }|undefined
+      if(requested.standaloneRepair!==undefined&&savedOperation?.kind!=='review'&&savedOperation?.kind!=='memory-proof'){
+        const edit=requested.standaloneRepair as Record<string,unknown>
+        if(!edit||typeof edit!=='object'||Array.isArray(edit)||Object.keys(requested).length!==1
+          ||Object.keys(edit).some(key=>!['ordinal','direction','replacementScene'].includes(key))||typeof edit.ordinal!=='number'
+          ||!Number.isSafeInteger(edit.ordinal)||edit.ordinal<2||edit.ordinal>240||typeof edit.direction!=='string'
+          ||!edit.direction.trim()||edit.direction.length>1000
+          ||(edit.replacementScene!==undefined&&(typeof edit.replacementScene!=='string'||edit.replacementScene.trim().length<8
+            ||edit.replacementScene.length>1400||/\[(?:speaker|cast|anchor|cut)\b/iu.test(edit.replacementScene))))throw Error('Revisión inválida. No se inició otro plan.')
+        standaloneRepair={ ordinal:edit.ordinal,direction:edit.direction,
+          ...(typeof edit.replacementScene==='string'?{ replacementScene:edit.replacementScene }:{}) }
+      }
+      if(savedOperation?.kind==='review'||savedOperation?.kind==='memory-proof')standaloneRepair=undefined
+      if(savedOperation?.kind==='last-repair'){
+        const ordinal=(savedOperation.args?.scenes as unknown[]).length
+        if(standaloneRepair&&standaloneRepair.ordinal!==ordinal)
+          throw Error('La solicitud autoriza solamente la ultima toma. No se inicio otro video.')
+        standaloneRepair??={ ordinal,direction:savedOperation.quote }
+      }
+      if (!savedOperation && !standaloneRepair && session?.events && localCallId
+        && localH3RequestHasTerminalQa(session.events, localCallId)) {
+        throw Error('Ya se conservó un candidato de este pedido. No se inició otro video ni se cambió de plan. Informa qué quedó pendiente y espera otra indicación del usuario.')
+      }
+      // An explicit preserve-only request is a host invariant, not just a prompting suggestion.
+      // Recover the original exact brief even if the model mistakenly sent every shot again.
+      if(!savedOperation&&!standaloneRepair&&session?.events&&localCallId){
+        const direction=explicitTwoShotPreservation(session.events,localCallId)
+        if(direction){
+          const prior=findLocalH3StandaloneResume(session.events,localCallId,true)
+          if(prior.kind!=='resume'||!Array.isArray(prior.args.scenes)||prior.args.scenes.length!==2)
+            throw Error('No se pudo confirmar la producción original de dos tomas; no se regenerará el video completo.')
+          standaloneRepair={ ordinal:2,direction }
+        }
+      }
+      const split24Draft=!savedOperation&&!standaloneRepair&&session?.events&&localCallId
+        ?findExplicitSplit24Draft(session.events,localCallId):undefined
+      const existing = split24Draft?{ kind:'resume' as const,args:split24Draft }:savedOperation?.args ? { kind:'resume' as const,args:savedOperation.args } : session?.events && localCallId
+        ? findLocalH3StandaloneResume(session.events, localCallId,Boolean(standaloneRepair)) : undefined
+      if(standaloneRepair&&existing?.kind!=='resume')throw Error('No se pudo recuperar el plan original. No se inició otro video.')
+      if (existing?.kind === 'unavailable') {
+        throw Error('No pude verificar un plan previo de este video suelto en este chat. No inicié otro video ni sustituí referencias.')
+      }
+      const selectedArgs = localH3Arguments(existing?.kind === 'resume' ? existing.args : raw)
+      const args = singularity&&!savedOperation&&!standaloneRepair&&selectedArgs.seriesId===undefined
+        ?closeSingleTerminalStateOut(selectedArgs):selectedArgs
+      if(!Object.keys(args).length)throw Error('No hay un plan de video previo verificable para reanudar. No se iniciara una generacion con duracion por defecto. Si el video ya fue entregado, inspecciona el archivo exacto con video_media_inspect.')
+      const explicitSplit24=!!session?.events&&explicitStandaloneSplit24Request(latestUserText(session.events))
+      if(explicitSplit24&&!savedOperation&&(args.durationSeconds!==24||!Array.isArray(args.scenes)||args.scenes.length!==6
+        ||args.resume===true||args.seriesId!==undefined||args.episode!==undefined||args.cast!==undefined||args.guideWav!==undefined))
+        throw new HarnessError('Conserva exactamente 24 segundos y seis tomas de cuatro segundos; reutiliza el plan original sin cambiarlo a cuatro tomas.',
+          'PHOENIX_H3_SPLIT24_PLAN_REQUIRED')
       if (args.resume === true) {
         const { seriesId, episode } = args
         if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
@@ -1902,13 +2165,16 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         const legacyAudio = parseNativeVideoAudio(args.nativeAudio)
         return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, undefined,
           exec.signal, plan => generate(plan, exec.signal), {
-            finish: true, ...(legacyAudio === undefined ? {} : { legacyAudio }),
+            finish: true, leaseBudgetMs: LOCAL_H3_EPISODE_LEASE_MS, singularity, ...(legacyAudio === undefined ? {} : { legacyAudio }),
             ...(args.repairShots === undefined ? {} : { repairShots: args.repairShots }),
           }))
       }
-      const { durationSeconds = hybrid ? 15 : 5, scenes = [''], dialogue, guideWav, resume, characters, nativeAudio: rawAudio, ...script } = args
+      const { durationSeconds = hybrid ? 15 : 5, scenes = [''], dialogue, guideWav, resume, characters, visualStyle, speakerVoices, nativeAudio: rawAudio, ...script } = args
       if (script.repairShots !== undefined) throw Error('Usa repairShots con resume=true, seriesId y episode.')
       const nativeAudio = parseNativeVideoAudio(rawAudio)
+      const production = parseH3ProductionDirections({ visualStyle, speakerVoices,
+        ...(script.seriesId !== undefined && visualStyle !== undefined && speakerVoices !== undefined && nativeAudio !== undefined
+          ? { speechQuality: 'verified-series' } : {}) })
       if (nativeAudio !== undefined && (!hybrid || guideWav !== undefined)) {
         throw Error('Las direcciones de voz nativa requieren MiniMax híbrido sin WAV.')
       }
@@ -1927,6 +2193,32 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       if (Array.isArray(dialogue) && dialogue.some(line => typeof line === 'string' && line.trim()) && nativeAudio === undefined) {
         throw Error('Para diálogo nativo nuevo indica nativeAudio (idioma, voz, ambiente y música); conserva la frase literal en dialogue.')
       }
+      if (hybrid && guideWav === undefined) {
+        const issues: string[] = []
+        for (const [i, scene] of scenes.entries()) {
+          const line = dialogue?.[i]?.trim()
+          if (/\[speaker\s*:/iu.test(scene) && !line) {
+            issues.push('Toma ' + (i+1) + ': escribe la frase literal en dialogue, o elimina la marca de hablante si no habla.')
+          }
+          const speaker = /\[speaker:\s*([^\]]+)\]/iu.exec(scene)?.[1]?.trim().normalize('NFKC').toLowerCase()
+          const direction = ' ' + scene.normalize('NFKC').toLowerCase()
+          if (speaker && production.speakerVoices?.some(({ speaker: name }) => {
+            const other = name.normalize('NFKC').toLowerCase().trim()
+            return other !== speaker && direction.split(' ' + other).slice(1)
+              .some(tail =>
+                /^\s+(?:begins|starts)\s+to\s+(?:speak|answer|respond|talk)\b/u.test(tail)
+                || /^\s+(?:empieza|comienza)\s+a\s+(?:hablar|responder|contestar)\b/u.test(tail))
+          })) issues.push('Toma ' + (i+1) + ': no anticipes otra voz; reserva su respuesta a su propia toma.')
+          // A reverse-angle shot changes the camera, not the action/world. It must open a new base.
+          if (i > 0 && /\b(?:reverse (?:over[- ]the[- ]shoulder )?(?:angle|shot)|shot[- ]reverse[- ]shot|contraplano)\b/iu.test(scene)
+            && !/^\s*(?:\[(?:cut|scene change)\]|(?:cut\s+to|corte\s+a|cambio\s+de\s+escena)\b)/iu.test(scene)) {
+            issues.push('Toma ' + (i+1) + ': marca el corte de cámara con [cut], [cast: nombres] y [anchor: composición inicial];'
+              + ' conserva la misma acción y luz.')
+          }
+        }
+        if (issues.length) throw Error('El plan necesita una mejora antes de renderizar. ' + issues.join(' ')
+          + ' Corrige el guion y vuelve a llamar a la herramienta ahora, sin consultar al usuario ni cambiar el encargo.')
+      }
       if (guideWav !== undefined) {
         const events = exec.agent?.session?.events
         const request = events === undefined ? '' : latestUserText(events)
@@ -1941,27 +2233,73 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
           || (cast !== undefined && typeof cast !== 'string')) throw Error('Un episodio requiere MiniMax híbrido, seriesId y episode. Para video suelto omite seriesId, episode, cast y characters; describe el reparto en imagePrompt y scenes.')
         return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, {
-          ...parseVideoBrief(prompts), durationSeconds, scenes,
+          ...localH3Brief(prompts, scenes, hybrid), ...production, durationSeconds, scenes,
           ...(cast === undefined ? {} : { cast }),
           ...(Array.isArray(characters) ? { characters } : {}),
           ...(Array.isArray(dialogue) ? { dialogue } : {}),
           ...(nativeAudio === undefined ? {} : { nativeAudio }),
-        }, exec.signal, plan => generate(plan, exec.signal), { finish: true }))
+        }, exec.signal, plan => generate(plan, exec.signal), { finish: true, leaseBudgetMs: LOCAL_H3_EPISODE_LEASE_MS, singularity }))
       }
-      const result = await generate({
-        ...parseVideoBrief(script), durationSeconds, scenes, workspace: cwd,
+      const wantsSplit24=durationSeconds===24&&scenes.length===6
+      const qualifiedShape=wantsSplit24&&hybrid&&singularity&&!!nativeAudio&&guideWav===undefined
+        &&((explicitSplit24||!!split24Draft)&&!savedOperation||savedOperation?.kind==='review')
+      if(wantsSplit24&&!qualifiedShape)throw Error('Seis tomas de 4s solo se admiten para una solicitud explicita de 24s standalone y perfil local calificado.')
+      const unsupported = singularity ? singularityShotPlanIssue(durationSeconds, scenes.length,qualifiedShape) : undefined
+      if (unsupported) throw Error(unsupported)
+      let reviewTarget:{ candidateSha:string }|undefined
+      if(savedOperation?.kind==='review'||savedOperation?.kind==='memory-proof'){
+        const path=savedOperation.path,expected=path&&resolve(cwd,'.artifacts','generated-videos',basename(path))
+        if(!path||!expected||resolve(path)!==expected||await realpath(path)!==expected)
+          throw Error('La ruta del candidato guardado no coincide con el espacio autorizado.')
+        const st=await lstat(path)
+        if(!st.isFile()||st.isSymbolicLink()||st.size>64*1024*1024)throw Error('El candidato guardado no es valido.')
+        reviewTarget={ candidateSha:createHash('sha256').update(await readFile(path,{ signal:exec.signal })).digest('hex') }
+      }
+      const plan = {
+        ...localH3Brief(script, scenes, hybrid), ...production, durationSeconds, scenes, workspace: cwd,
+        ...(standaloneRepair?{ standaloneRepair }:{}),
+        ...(reviewTarget?(savedOperation?.kind==='memory-proof'?{ standaloneMemoryQualification:reviewTarget }:{ standaloneReview:reviewTarget }):{}),
         ...(Array.isArray(dialogue) ? { dialogue } : {}),
         ...(typeof guideWav === 'string' ? { guideWav } : {}),
         ...(nativeAudio === undefined ? {} : { nativeAudio }),
-      }, exec.signal)
+      }
+      // The Host derives the loose production's durable identity from this
+      // exact plan, and each dispatch advances at most one verified shot.
+      const deadline = hybrid && durationSeconds > 60 ? performance.now() + LOCAL_H3_EPISODE_LEASE_MS : undefined
+      let result = await generate(plan, exec.signal)
       exec.signal.throwIfAborted()
-      if (!Buffer.isBuffer(result) && !result.master) {
-        return { model, progress: 'Tomas listas ' + result.completed + '/' + result.total + '. Continúa con los mismos argumentos.' }
+      let previous = 0
+      while (!Buffer.isBuffer(result) && !result.master) {
+        if (!Number.isSafeInteger(result.completed) || result.completed <= previous
+          || result.total !== scenes.length || result.completed >= result.total) {
+          throw Error('MiniMax no avanzó en el video suelto: progreso inválido. Se conservaron las tomas verificadas.')
+        }
+        if (deadline !== undefined && performance.now() >= deadline) {
+          return { model, progress: 'Tomas listas ' + result.completed + '/' + result.total
+            + '. PHOENIX_H3_STANDALONE_CONTINUATION: continúa ahora con los mismos argumentos, sin cambiar el plan.' }
+        }
+        previous = result.completed
+        result = await generate(plan, exec.signal)
+        exec.signal.throwIfAborted()
       }
       const source = Buffer.isBuffer(result) ? result : result.master
       if (!source) throw Error('Falta el montaje.')
-      const output = await deliver(await saveWorkspaceVideo(cwd, source))
-      return !Buffer.isBuffer(result) && result.finishWarning ? { ...output, finishWarning: result.finishWarning } : output
+      let output
+      if(savedOperation?.kind==='review'){
+        const path=savedOperation.path
+        const expected=path&&resolve(cwd,'.artifacts','generated-videos',basename(path))
+        if(!path||!expected||resolve(path)!==expected||await realpath(path)!==expected)
+          throw Error('La ruta del candidato guardado no coincide con el espacio autorizado.')
+        const original=await readFile(path,{ signal:exec.signal })
+        const reviewedBytes=Buffer.isBuffer(source)?source:await readFile(source,{ signal:exec.signal })
+        if(!original.equals(reviewedBytes))throw Error('El resultado revisado no coincide con el candidato original; no se entregara otra copia.')
+        await recordWorkspaceVideoLanguage(path,nativeAudio?.language)
+        output=await deliver(path,true)
+      }else output = await deliver(await saveWorkspaceVideo(cwd, source,nativeAudio?.language))
+      return !Buffer.isBuffer(result) && result.finishWarning ? { ...output,
+        ...(savedOperation?.kind==='review'?{ reviewComplete:true as const }:{}),finishWarning:result.finishWarning
+        +(savedOperation?.kind==='review'?' Revision nativa finalizada sobre el candidato exacto; comunica estos hallazgos y las limitaciones. '
+          +'No sustituyas la evidencia por otra transcripcion automatica sin solicitud explicita.':'') } : output
     },
   })
 }

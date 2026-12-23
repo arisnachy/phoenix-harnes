@@ -6,9 +6,12 @@ import { promisify } from 'node:util'
 
 type Receipt = readonly [string, number, number, number, string, string | null, boolean | null]
 const run = promisify(execFile)
-const maxReceipts = 32
+const maxArchivedReceipts = 128
+const maxOwnerProcesses = maxArchivedReceipts + 1
 const isPort = (port: unknown): port is number => typeof port === 'number' && Number.isInteger(port) && port > 0 && port <= 65535
 const isPid = (pid: unknown): pid is number => typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0
+const record = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** Read only the exact identity format written by Phoenix after a successful Strata claim. */
 export function parseStrataOwnerReceipt(value: unknown): Receipt | undefined {
@@ -53,13 +56,18 @@ export async function readStrataOwnerReceipts(root: string): Promise<Receipt[]> 
   const items = new Map<number, Receipt>()
   const current = await readReceipt(join(root, '.strata-mcp', 'phoenix-owner.json'))
   if (current) items.set(current[2], current)
+  let names: string[]
   try {
-    const names = (await readdir(dir)).filter(name => /^\d+\.json$/u.test(name)).slice(0, maxReceipts)
-    for (const name of names) {
-      const value = await readReceipt(join(dir, name))
-      if (value && name === String(value[2]) + '.json' && !items.has(value[2])) items.set(value[2], value)
-    }
-  } catch { /* No previous owner receipts on an older installation. */ }
+    names = (await readdir(dir)).filter(name => /^\d+\.json$/u.test(name))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [...items.values()]
+    throw error
+  }
+  if (names.length > maxArchivedReceipts) throw new Error('Strata ownership ledger exceeds the safe inventory limit')
+  for (const name of names) {
+    const value = await readReceipt(join(dir, name))
+    if (value && name === String(value[2]) + '.json' && !items.has(value[2])) items.set(value[2], value)
+  }
   return [...items.values()]
 }
 
@@ -124,7 +132,7 @@ async function getJson<T>(port: number, path: string, method = 'GET'): Promise<T
 /** Windows uses process creation time from Get-Process, the same identity as Strata. */
 export async function windowsStrataListeners(pids: readonly number[]): Promise<Listener[]> {
   if (process.platform !== 'win32' || pids.length === 0) return []
-  if (pids.length > maxReceipts || !pids.every(isPid)) throw new Error('Invalid Strata process inventory')
+  if (pids.length > maxOwnerProcesses || !pids.every(isPid)) throw new Error('Invalid Strata process inventory')
   const script = [
     '$ErrorActionPreference = "Stop"',
     '$ids = $env:PHOENIX_STRATA_OWNER_PIDS.Split(",") | ForEach-Object { [int]$_ }',
@@ -184,10 +192,76 @@ export async function assertNoUntrackedStrata(root: string, knownPorts: readonly
   }
 }
 
+interface OwnerPresence {
+  pids: ReadonlySet<number>
+  ports: ReadonlySet<number>
+}
+
+async function windowsOwnerPresence(): Promise<OwnerPresence> {
+  // Obtain complete snapshots. Failure to list either inventory is not absence.
+  const script = [
+    '$ErrorActionPreference = "Stop"',
+    '$pids = @(Get-Process | ForEach-Object { $_.Id })',
+    '$ports = @(Get-NetTCPConnection -ErrorAction Stop | Where-Object { $_.State -eq "Listen" } | ForEach-Object { $_.LocalPort })',
+    'ConvertTo-Json -InputObject @{ pids = $pids; ports = $ports } -Compress',
+  ].join('; ')
+  const exe = join(process.env.SystemRoot ?? 'C:\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  const { stdout } = await run(exe, ['-NoProfile', '-NonInteractive', '-Command', script], {
+    windowsHide: true, timeout: 10_000, maxBuffer: 128_000,
+  })
+  const result: unknown = JSON.parse(stdout)
+  if (!record(result) || !Array.isArray(result.pids) || !Array.isArray(result.ports)
+    || !result.pids.every(value => value === 0 || isPid(value)) || !result.ports.every(isPort)) {
+    throw new Error('Could not verify Strata receipt liveness')
+  }
+  return { pids: new Set(result.pids), ports: new Set(result.ports) }
+}
+
+/** Archive exact bytes only when neither the PID nor its TCP port exists. */
+export async function archiveInactiveStrataReceipts(root: string, presence: () => Promise<OwnerPresence>): Promise<number> {
+  const dir = ledger(root)
+  let names: string[]
+  try {
+    const info = await lstat(dir)
+    if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('Unsafe Strata ownership ledger')
+    names = (await readdir(dir)).filter(name => /^\d+\.json$/u.test(name))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0
+    throw error
+  }
+  // Compact before admission can hit the reader's safety limit.
+  if (names.length < 32) return 0
+  const control = dirname(dir)
+  const currentPath = join(control, 'phoenix-owner.json')
+  const original = await readReceipt(currentPath)
+  if (!original) return 0
+  const seen = await presence()
+  const archive = join(control, 'phoenix-archived-servers')
+  let archived = 0
+  for (const name of names) {
+    const src = join(dir, name)
+    const receipt = await readReceipt(src)
+    if (!receipt || name !== String(receipt[2]) + '.json' || receipt[2] === original[2]
+      || seen.pids.has(receipt[3]) || seen.ports.has(receipt[2])) continue
+    const current = await readReceipt(currentPath)
+    if (!current || JSON.stringify(current) !== JSON.stringify(original)) break
+    if (archived === 0) {
+      await mkdir(archive, { recursive: true, mode: 0o700 })
+      const info = await lstat(archive)
+      if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('Unsafe Strata ownership archive')
+    }
+    const latest = await readReceipt(src)
+    if (JSON.stringify(latest) !== JSON.stringify(receipt)) continue
+    await rename(src, join(archive, name + '.' + randomUUID()))
+    archived += 1
+  }
+  return archived
+}
 /** Free only older same-profile Phoenix-owned idle servers, never a foreign instance. */
 export async function recoverPreviousOwnedStrata(root: string, retainedPort: number | undefined,
   model: { id: string; modelName: string; context: number; profileHash?: string }): Promise<number[]> {
   if (process.platform !== 'win32') return []
+  await archiveInactiveStrataReceipts(root, windowsOwnerPresence)
   return releaseOwnedStrataDuplicates(await readStrataOwnerReceipts(root), retainedPort, model, root, {
     listeners: windowsStrataListeners,
     health: port => getJson<Health>(port, '/health'),

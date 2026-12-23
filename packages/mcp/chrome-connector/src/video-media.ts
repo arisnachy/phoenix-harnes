@@ -1,9 +1,11 @@
 /** Local, user-authorized video evidence: never fetches or downloads YouTube media. */
 import { spawn } from 'node:child_process'
-import { readFile, realpath, stat, mkdtemp, rm } from 'node:fs/promises'
+import { readFile, realpath, stat, lstat, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { transcribeLocalMediaFile } from './video-audio.ts'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { createHash } from 'node:crypto'
+import { resolveDshHome } from '@phoenix-ai/dsh-home-paths'
+import { transcribeLocalMediaFile, selectVideoSpeechLanguage } from './video-audio.ts'
 
 const CAPTURE_ROOT = join(tmpdir(), 'phoenix-video-captures')
 const MAX_BYTES = 64 * 1024 * 1024
@@ -16,7 +18,7 @@ export type VideoMediaEvidence = {
   source: 'authorized-browser-capture' | 'approved-local-file'
   durationSeconds: number
   frames: FrameEvidence[]
-  audio: { status: 'ok' | 'unavailable'; language?: string; transcript?: string; reason?: string; cueCount?: number }
+  audio: { status: 'ok' | 'unavailable'; language?: string; transcript?: string; reason?: string; cueCount?: number;languageHint?:string;languageSource?:'explicit'|'production-plan'|'auto' }
 }
 
 /** Even distribution across a decoded clip, including very short recordings.
@@ -36,14 +38,42 @@ export function videoFrameTimes(duration: number, count: number): number[] {
  * @param path - Explicit, allowlisted local video; omitted means latest authorized recording.
  * @returns Verified media path and source classification.
  */
-export async function videoMediaInput(path?: string): Promise<{ path: string; source: VideoMediaEvidence['source'] }> {
+/** Only host-registered outputs, not arbitrary files or receipts from the workspace. */
+async function registeredGeneratedVideo(actual:string):Promise<{ spokenLanguage?:string }|undefined>{
+  try{
+    const filename=basename(actual),folder=dirname(actual),parent=dirname(folder)
+    if(!/^minimax-h3-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.mp4$/iu.test(filename)||basename(folder)!=='generated-videos'||basename(parent)!=='.artifacts')return undefined
+    const registry=join(await realpath(resolveDshHome()),'generated-media-receipts')
+    const dir=await lstat(registry)
+    if(!dir.isDirectory()||dir.isSymbolicLink()||(await realpath(registry)).toLowerCase()!==registry.toLowerCase())return undefined
+    const entry=join(registry,filename+'.json'),info=await lstat(entry)
+    if(!info.isFile()||info.isSymbolicLink()||info.nlink!==1||info.size>4096)return undefined
+    const r=JSON.parse(await readFile(entry,'utf8')) as { kind?:string;path?:string;bytes?:number;sha256?:string;spokenLanguage?:string }
+    const file=await lstat(actual)
+    if(r.kind!=='phoenix-generated-video-v1'||r.path!==actual||!file.isFile()||file.isSymbolicLink()||file.nlink!==1||file.size<128||file.size>MAX_BYTES||r.bytes!==file.size||typeof r.sha256!=='string')return undefined
+    if(createHash('sha256').update(await readFile(actual)).digest('hex')!==r.sha256)return undefined
+    if(typeof r.spokenLanguage==='string')return { spokenLanguage:r.spokenLanguage }
+    // Sidecars supplement old immutable receipts only when path and digest match.
+    try{
+      const side=join(registry,filename+'.language.json'),st=await lstat(side)
+      if(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1&&st.size<=4096){
+        const extra=JSON.parse(await readFile(side,'utf8')) as { kind?:string;path?:string;sha256?:string;spokenLanguage?:string }
+        if(extra.kind==='phoenix-generated-video-language-v1'&&extra.path===actual&&extra.sha256===r.sha256
+          &&typeof extra.spokenLanguage==='string')return { spokenLanguage:extra.spokenLanguage }
+      }
+    }catch{ /* Missing language metadata does not change media authorization. */ }
+    return {}
+  }catch{return undefined}
+}
+export async function videoMediaInput(path?: string): Promise<{ path: string; source: VideoMediaEvidence['source'];spokenLanguage?:string }> {
   if (path !== undefined) {
     if (!isAbsolute(path) || !MEDIA_SUFFIXES.has(extname(path).toLowerCase())) throw new Error('VIDEO_FILE_NOT_APPROVED')
     const roots = (process.env.PHOENIX_VIDEO_ALLOWED_DIRS ?? '').split(process.platform === 'win32' ? ';' : ':')
       .map(value => value.trim()).filter(Boolean)
-    if (roots.length === 0) throw new Error('VIDEO_ALLOWED_DIRS_NOT_CONFIGURED')
     const actual = await realpath(path)
-    let approved = false
+    const own=await registeredGeneratedVideo(actual)
+    if (roots.length === 0 && !own) throw new Error('VIDEO_ALLOWED_DIRS_NOT_CONFIGURED')
+    let approved = !!own
     for (const root of roots) {
       try {
         const rootPath = await realpath(root)
@@ -57,7 +87,7 @@ export async function videoMediaInput(path?: string): Promise<{ path: string; so
     if (!approved) throw new Error('VIDEO_FILE_NOT_APPROVED')
     const details = await stat(actual)
     if (!details.isFile() || details.size < 128 || details.size > MAX_BYTES) throw new Error('VIDEO_FILE_SIZE_INVALID')
-    return { path: actual, source: 'approved-local-file' }
+    return { path: actual, source: 'approved-local-file',...(own?.spokenLanguage?{ spokenLanguage:own.spokenLanguage }:{}) }
   }
   let marker: unknown
   try { marker = JSON.parse(await readFile(join(CAPTURE_ROOT, 'latest.json'), 'utf8')) } catch {
@@ -112,7 +142,12 @@ export async function resolveVideoDecoder(): Promise<string> {
       const result = await execute(configured, ['-version'], 7000, 5000)
       if (result.code === 0) return configured
     } catch { /* Try an isolated cached uv FFmpeg binary. */ }
-    const provision = await execute('uv', ['run', '--no-project', '--with', 'imageio-ffmpeg', 'python', '-c',
+    try {
+      const installed=await execute('python',['-c','import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())'],7000,10000)
+      const path=installed.output.toString('utf8').trim()
+      if(installed.code===0&&isAbsolute(path)&&(await execute(path,['-version'],7000,5000)).code===0)return path
+    } catch { /* No existing Python decoder; use the offline uv cache below. */ }
+    const provision = await execute('uv', ['run', '--offline', '--no-project', '--with', 'imageio-ffmpeg', 'python', '-c',
       'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())'], 120_000, 10000)
     const path = provision.output.toString('utf8').trim()
     if (provision.code !== 0 || !isAbsolute(path)) throw new Error('VIDEO_FFMPEG_UNAVAILABLE: install ffmpeg or uv')
@@ -127,8 +162,12 @@ export async function resolveVideoDecoder(): Promise<string> {
  * @param input - Approved source, frame limit and audio seconds to inspect.
  * @returns Real JPEG frames and a bounded local speech transcription.
  */
-export async function inspectVideoMedia(input: { path?: string; frames: number; audioSeconds: number }): Promise<VideoMediaEvidence> {
+export async function inspectVideoMedia(input: { path?: string
+  frames: number
+  audioSeconds: number
+  language?:string }): Promise<VideoMediaEvidence> {
   const selected = await videoMediaInput(input.path)
+  const language=selectVideoSpeechLanguage(input.language,selected.spokenLanguage)
   const decoder = await resolveVideoDecoder()
   const info = await execute(decoder, ['-hide_banner', '-i', selected.path], 15_000, 50000)
   const match = /Duration:\s*(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)/.exec(info.stderr)
@@ -158,7 +197,7 @@ export async function inspectVideoMedia(input: { path?: string; frames: number; 
         '-i', selected.path, '-vn', '-ac', '1', '-ar', '16000',
         '-t', String(length), destination], 90_000, 10000)
       if (wav.code !== 0) throw new Error('VIDEO_AUDIO_STREAM_UNAVAILABLE')
-      const transcript = await transcribeLocalMediaFile(destination)
+      const transcript = await transcribeLocalMediaFile(destination,language.hint)
       const cues = transcript.cues.slice(0, 200)
       const text = cues.map(cue => '[' + cue.start.toFixed(2) + 's] ' + cue.text).join('\n').slice(0, 24000)
       audio = text
@@ -171,5 +210,6 @@ export async function inspectVideoMedia(input: { path?: string; frames: number; 
       await rm(dir, { recursive:true,force:true })
     }
   }
+  audio={ ...audio,languageSource:language.source,...(language.hint?{ languageHint:language.hint }:{}) }
   return { source:selected.source,durationSeconds:duration,frames,audio }
 }

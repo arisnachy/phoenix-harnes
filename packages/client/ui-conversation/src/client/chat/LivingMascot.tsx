@@ -5,6 +5,8 @@ import type { TurnActivity, TurnProgress } from './turn-progress.ts'
 import css from './ChatView.module.css'
 import { AmbientHat, useAmbientSeason } from '../skeleton/AmbientLiving.tsx'
 
+export type FinixMediaPhase = 'video' | 'references' | 'rendering' | 'review' | 'assembly'
+
 export type MascotPose = 'ready' | 'thinking' | 'search' | 'browse' | 'read' | 'code' | 'tools' | 'verify' | 'paint' | 'calculate' | 'plan' | 'listen' | 'talk' | 'settled' | 'welcome' | 'idea' | 'coffee' | 'sleep' | 'celebrate' | 'respectful'
 
 /** Use only the observed activity and tool identity, never prompt or reasoning text. */
@@ -76,24 +78,59 @@ function useGalleryScene(gallery: FinixGallery): GalleryScene {
   return selection.gallery === gallery ? selection.scene : opening
 }
 
+/** Small props drawn on the avatar's own stage, independent of the SVG/WebGL body. */
+function FinixMediaProps({ phase }:{ phase: FinixMediaPhase }) {
+  return <g data-finix-media-prop={phase} className={css.finixMediaProps} pointerEvents="none">
+    {phase==='references' && <>
+      <rect x="54" y="71" width="46" height="26" rx="4" transform="rotate(8 77 84)" fill="#f49c4f" stroke="#a54823" strokeWidth="1.8" />
+      <rect x="39" y="68" width="48" height="32" rx="4" fill="#fff5df" stroke="#aa673f" strokeWidth="1.8" />
+      <path d="M44 93l12-10 7 5 7-8 12 13z" fill="#548c7a" />
+      <circle cx="55" cy="76" r="3.5" fill="#f7a448" />
+      <path className={css.finixMediaGlint} d="M44 71h28" stroke="#f4bd62" strokeWidth="2" strokeLinecap="round" />
+    </>}
+    {phase==='rendering' && <>
+      <path d="M76 77l20-10v27l-20-8z" fill="#697a8b" stroke="#374656" strokeWidth="2" />
+      <rect x="32" y="72" width="50" height="28" rx="6" fill="#425466" stroke="#273747" strokeWidth="2" />
+      <path d="M43 71v-6h21v6" fill="none" stroke="#526779" strokeWidth="3" />
+      <circle cx="43" cy="81" r="3.5" fill="#f5a951" className={css.finixMediaGlint} />
+      <circle cx="61" cy="86" r="8" fill="#7393a8" />
+      <circle cx="61" cy="86" r="4" fill="#30465c" />
+    </>}
+    {phase==='review' && <>
+      <rect x="31" y="69" width="57" height="31" rx="4" fill="#526779" stroke="#314455" strokeWidth="2" />
+      <rect x="35" y="73" width="49" height="22" rx="2" fill="#c1dedb" />
+      <path d="M42 84q17-14 34 0-17 14-34 0Z" fill="#f8f3df" stroke="#558776" strokeWidth="2" />
+      <circle cx="59" cy="84" r="5" fill="#548174" />
+      <path className={css.finixMediaGlint} d="M42 92h33" stroke="#e7a747" strokeWidth="2" strokeLinecap="round" />
+    </>}
+    {(phase==='assembly'||phase==='video') && <>
+      <rect x="27" y="74" width="67" height="25" rx="4" fill="#596a7c" stroke="#314355" strokeWidth="2" />
+      <path d="M33 79h54m-54 15h54" stroke="#dce2e9" strokeWidth="2" strokeDasharray="4 4" />
+      <path d="M35 83h16v7H35zm19 0h13v7H54zm16 0h15v7H70z" fill="#efae62" />
+      {phase==='assembly' && <path className={css.finixMediaGlint} d="M65 76v21" stroke="#fff1cf" strokeWidth="2" />}
+    </>}
+  </g>
+}
+
 /** Local SVG rig: fixed canvas and independent eyes, head, wings, tail and props. */
-export function LivingMascot({ pose: observedPose, large = false, hour, activity, toolName, observedUrl }: {
+export function LivingMascot({ pose: observedPose, large = false, hour, activity, toolName, observedUrl, mediaPhase }: {
   readonly pose: MascotPose
   readonly large?: boolean
   readonly hour?: number
   readonly activity?: TurnActivity | undefined
   readonly toolName?: string | undefined
   readonly observedUrl?: string | undefined
+  readonly mediaPhase?: FinixMediaPhase | undefined
 }) {
-  const gallery = galleryFor(observedPose, activity, toolName)
+  const gallery = mediaPhase ? 'idle' : galleryFor(observedPose, activity, toolName)
   const scene = useGalleryScene(gallery)
   const screenScene = isScreenScene(scene) ? scene : undefined
   const gesture: ThinkingGesture = isScreenScene(scene) ? 'ponder' : scene
-  const pose: MascotPose = screenScene !== undefined ? 'browse' : gesture !== 'ponder' ? 'thinking' : observedPose
+  const pose: MascotPose = mediaPhase ? 'tools' : screenScene !== undefined ? 'browse' : gesture !== 'ponder' ? 'thinking' : observedPose
   const ambient = useAmbientSeason()
   const id = useId().replace(/:/gu, '')
   const paint = (key: string): string => `url(#finix-${id}-${key})`
-  const motion = observedPose === 'settled' || observedPose === 'celebrate' ? 'dance'
+  const motion = mediaPhase ? 'craft' : observedPose === 'settled' || observedPose === 'celebrate' ? 'dance'
     : observedPose === 'welcome' || observedPose === 'idea' ? 'twirl'
       : observedPose === 'sleep' || observedPose === 'respectful' ? 'rest'
         : screenScene !== undefined || observedPose === 'code' || observedPose === 'read' ? 'scan'
@@ -142,7 +179,7 @@ export function LivingMascot({ pose: observedPose, large = false, hour, activity
   return (
     <svg viewBox="0 0 120 108" className={css.livingMascot} data-mascot-pose={pose} data-observed-pose={observedPose} data-finix-gallery={gallery} data-finix-scene={scene}
       data-thinking-gesture={pose === 'thinking' ? gesture : undefined}
-      data-large={large ? 'true' : undefined} aria-hidden="true" focusable="false">
+      data-large={large ? 'true' : undefined} data-finix-media-phase={mediaPhase} aria-hidden="true" focusable="false">
       <defs>
         {[
           ['fire','#fff39a','#ffae35','#fa611c','#a92a30'],
@@ -269,7 +306,8 @@ export function LivingMascot({ pose: observedPose, large = false, hour, activity
             <circle cx="31" cy="81" r="3" fill="#dd6869"/><circle cx="40" cy="77" r="3" fill="#75b1db"/><circle cx="49" cy="83" r="3" fill="#73ad80"/>
             <g className={css.mascotProp}><path d="M83 92l20-34" stroke="#9c6847" strokeWidth="4" strokeLinecap="round"/><path d="M101 62q-5-10 7-15 2 9-7 15" fill="#669ed5"/></g>
           </g>}
-          {pose === 'tools' && <g>
+          {mediaPhase && <FinixMediaProps key={mediaPhase} phase={mediaPhase} />}
+          {pose === 'tools' && !mediaPhase && <g>
             <rect x="26" y="82" width="31" height="17" rx="3" fill="#b86447"/><path d="M35 82v-6h13v6" fill="none" stroke="#90523d" strokeWidth="3"/>
             <g className={css.mascotProp}><path d="M80 91l20-31" stroke="#8494a3" strokeWidth="7" strokeLinecap="round"/><path d="M94 63q-9-9 0-17l3 9 7 3 7-8q4 15-11 17Z" fill="#a6b1be"/></g>
           </g>}

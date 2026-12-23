@@ -12,6 +12,7 @@ import { unknownFallbackDefinition } from '../src/client/conversation-nodes/fall
 import { nextStepInboxDefinition, nextTurnInboxDefinition } from '../src/client/conversation-nodes/inbox.ts'
 import { messageDefinition } from '../src/client/conversation-nodes/message.ts'
 import { retryDefinition } from '../src/client/conversation-nodes/retry.ts'
+import { mediaPreviewDefinition } from '../src/client/conversation-nodes/media-preview.ts'
 import { toolDefinition } from '../src/client/conversation-nodes/tool.ts'
 import { turnErrorDefinition } from '../src/client/conversation-nodes/turn-error.ts'
 import { turnMaxTokensDefinition } from '../src/client/conversation-nodes/turn-max-tokens.ts'
@@ -27,6 +28,7 @@ const DEFINITIONS: readonly ConversationNodeDefinition[] = [
   assistantRequestModelDefinition,
   assistantDefinition,
   toolDefinition,
+  mediaPreviewDefinition,
   commandDefinition,
   compactionDefinition,
   retryDefinition,
@@ -1154,4 +1156,14 @@ describe('built-in conversation node Definitions', () => {
       compaction: { summary: 'manual summary', summaryEventSeq: 20 },
     })
   })
+})
+
+it('projects a media progress event before tool result and without a surface append', () => {
+  const a=assembler([at(0,'turn/start',{ turn:1 }),at(1,'step/start',{ turn:1,step:1 }),
+    at(2,'tool/call',{ turn:1,step:1,callId:'native-video',name:'local_video_generation',arguments:'{}' }),
+    at(3,'tool/media-preview',{ callId:'native-video',previewId:'assembly',kind:'assembly',ordinal:2,total:2 },{ ignorable:true })])
+  expect(node(snapshot(a),'media-preview')?.data).toMatchObject({ kind:'assembly',ordinal:2,total:2 })
+  // The definition itself consumes a non-surface event; the flow test verifies actual inline card projection.
+  expect(mediaPreviewDefinition.match(at(3,'tool/media-preview',{ previewId:'assembly' }).event))
+    .toEqual({ id:'assembly',role:'start' })
 })

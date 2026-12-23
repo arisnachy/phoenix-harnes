@@ -1085,12 +1085,13 @@ server.registerTool('video_media_inspect', {
     path: z.string().optional(),
     frames: z.number().int().min(0).max(8).default(6),
     audioSeconds: z.number().int().min(0).max(90).default(45),
+    language:z.string().min(1).max(32).optional().describe('Idioma hablado esperado solo si lo especifica el usuario; auto permite deteccion automatica. Los videos propios heredan el idioma del plan registrado.'),
   },
-}, async ({ path,frames,audioSeconds }) => {
+}, async ({ path,frames,audioSeconds,language }) => {
   try {
     const media = await inspectVideoMedia({
       ...(path === undefined ? {} : { path }),
-      frames, audioSeconds,
+      frames, audioSeconds,...(language===undefined?{}:{ language }),
     })
     const content: Array<
       | { type:'text';text:string }
@@ -1102,7 +1103,7 @@ server.registerTool('video_media_inspect', {
         durationSeconds: media.durationSeconds,
         evidenceFrames: media.frames.length,
         audio: media.audio,
-        note: 'Solo se analizó el audio solicitado y los fotogramas adjuntos. No inferir partes no examinadas. No descargar videos de terceros.',
+        note: 'Solo se analizó el audio solicitado y los fotogramas adjuntos. Un idioma indicado es una pista, no una detección independiente; la transcripción no certifica guion ni sincronía. No inferir partes no examinadas. No descargar videos de terceros.',
       }),
     }]
     for (const image of media.frames) {

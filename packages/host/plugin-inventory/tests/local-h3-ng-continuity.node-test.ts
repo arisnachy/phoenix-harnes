@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { NgBoundaryPreflightIncomplete, assessNgBoundaryPlan, buildNgSpeechSchedule, collectNgAffectedShots, validateNgStateContract, canonicalizeNgAuthoredEndpoints, ngEndpointDifferences, buildNgWorkerScenes } from '../src/local-h3-ng-continuity.ts'
+const plan = { imagePrompt:'Mira in observatory',visualStyle:'anime',durationSeconds:8,scenes:['Mira climbs and ends with both hands on ladder.','Mira starts with hand on eyepiece.'],dialogue:['','No esta en el mapa'] }
+const valid={ boundaries:[{ from:1,to:2,previousEnd:'both hands on ladder',nextStart:'hand on eyepiece',bridge:'missing transition from ladder to eyepiece',actorStates:[{ id:'Mira',role:'primary',previousEnd:'both hands on ladder',nextStart:'hand on eyepiece' }],propStates:[{ id:'ladder',previousEnd:'Mira gripping it',nextStart:'out of frame' }],environment:{ previousEnd:'observatory, same night',nextStart:'observatory, same night' },narrativeDependencies:[1],visualDependencies:[1],decision:'gap',reason:'Show her reaching the eyepiece while remaining on the ladder.' }] }
+const signal=new AbortController().signal
+const manager={ snapshot:()=>({ phase:'running',selectedModelId:'qwen4' }),selectedModelMetadata:()=>({ id:'qwen4',backend:'strata' }) }
+function options(reply:unknown){return { baseURL:'http://127.0.0.1:17842/v1',manager,fetcher:async()=>new Response(JSON.stringify({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(reply) } }] })) }}
+test('blocks missing causal action before GPU; keeps the original plan unchanged',async()=>{
+  const before=JSON.stringify(plan)
+  await assert.rejects(assessNgBoundaryPlan(plan,options(valid),signal),/toma 1.*2.*reaching the eyepiece/i)
+  assert.equal(JSON.stringify(plan),before)
+})
+test('preserves intentional match on action and checks every pair exactly',async()=>{
+  const match={ boundaries:[{ ...valid.boundaries[0],nextStart:'both hands on ladder',bridge:'continues climbing in next angle',decision:'continuous',reason:'Same support and ongoing action' }] }
+  const receipt=await assessNgBoundaryPlan({ ...plan,scenes:[plan.scenes[0]!, 'Mira starts with both hands on ladder and continues to eyepiece.'] },options(match),signal)
+  assert.equal(receipt.boundaries.length,1)
+  assert.equal(receipt.memory.source,'planned-not-observed')
+  assert.equal(receipt.memory.boundaries[0]?.actorStates[0]?.id,'Mira')
+  assert.deepEqual(receipt.dependencies,[{ ordinal:1,narrative:[],visual:[] },{ ordinal:2,narrative:[1],visual:[1] }])
+  await assert.rejects(assessNgBoundaryPlan(plan,options({ boundaries:[] }),signal),/evidence|evidencia/i)
+})
+test('never uses network other than the pinned local provider',async()=>{
+  let called=false
+  await assert.rejects(assessNgBoundaryPlan(plan,{ ...options(valid),baseURL:'https://example.test/v1',fetcher:async()=>{called=true;throw Error('called')} },signal),/local/i)
+  assert.equal(called,false)
+})
+
+test('speech clocks retain every line and estimate each interlocutor from their delivery',()=>{
+  const s=buildNgSpeechSchedule({ ...plan,scenes:['[speaker: Mira] Looks up','[speaker: Leo] Responds'],dialogue:['Hola, espera','Hola, espera'],nativeAudio:{ language:'Spanish',voice:'normal' },speakerVoices:[{ speaker:'Mira',voice:'slow whisper' },{ speaker:'Leo',voice:'natural conversational voice' }] })
+  assert.deepEqual(s.map(x=>x.speaker),['Mira','Leo'])
+  assert.equal(s[0]?.literal,'Hola, espera')
+  assert.ok(s[0]!.estimatedSeconds>s[1]!.estimatedSeconds)
+})
+test('propagates only real narrative and visual dependencies, not unrelated later shots',()=>{
+  assert.deepEqual(collectNgAffectedShots(1,[{ ordinal:1,narrative:[],visual:[] },{ ordinal:2,narrative:[],visual:[] },
+    { ordinal:3,narrative:[2],visual:[2] }]),[1])
+  assert.deepEqual(collectNgAffectedShots(1,[{ ordinal:1,narrative:[],visual:[] },{ ordinal:2,narrative:[1],visual:[] },
+    { ordinal:3,narrative:[],visual:[2] }]),[1,2,3])
+})
+test('a camera cut alone never authenticates a missing action even if reviewer calls it motivated',async()=>{
+  const b={ ...valid.boundaries[0],decision:'motivated-cut',previousEnd:{ contact:'ladder' },nextStart:{ contact:'eyepiece' },bridge:'camera changes',reason:'Cut hides the change' }
+  await assert.rejects(assessNgBoundaryPlan({ ...plan,scenes:[plan.scenes[0]!, '[cut] Mira starts with hand on eyepiece.'] },options({ boundaries:[b] }),signal),/corte de camara.*accion intermedia/i)
+  await assert.doesNotReject(assessNgBoundaryPlan({ ...plan,scenes:[plan.scenes[0]!, '[scene change] Next morning, Mira prepares a telescope in a new observatory.'] },options({ boundaries:[b] }),signal))
+})
+test('state contract prevents a hidden jump even when semantic judge approves it',()=>{
+  assert.throws(()=>validateNgStateContract(['Mira climbs. [state-in: Mira at ladder base] [state-out: Mira gripping ladder]', '[cut] [state-in: Mira hand on eyepiece] Mira looks upward. [state-out: Mira looks upward]']),/Toma 1 a 2/)
+  const valid=validateNgStateContract(['Mira climbs. [state-in: Mira at base] [state-out: Mira grasping eyepiece]', '[cut] [state-in: Mira grasping eyepiece] Mira looks at lens. [state-out: Mira looking at lens]'])
+  assert.equal(valid[0]?.end,valid[1]?.start)
+  assert.throws(()=>validateNgStateContract(['Mira climbs','Mira looks at lens']),/state-in/)
+  assert.throws(()=>validateNgStateContract(['Mira climbs. [state-in: base] [state-out: ladder]','[scene change] [state-in: observatory] [state-out: platform]']),/transition/)
+})
+test('worker conditioning retains the approved anchor, cast, shot action and both state endpoints',()=>{
+  const rendered=buildNgWorkerScenes([{ ordinal:2,continuation:false,cast:['Mira'],anchor:'Close view of Mira at telescope',scene:'[state-in: right hand on telescope] She leans forward. [state-out: face close to eyepiece] [speaker: Mira]' }],true)[0]!
+  assert.match(rendered,/\[cut\].*\[cast: Mira\].*\[anchor: Close view of Mira at telescope\]/)
+  assert.match(rendered,/Initial physical state: right hand on telescope/)
+  assert.match(rendered,/She leans forward/)
+  assert.match(rendered,/End state to reach visibly before the cut: face close to eyepiece/)
+  assert.match(rendered,/\[speaker: Mira\]/)
+})
+test('a complete two-person state may exceed the old arbitrary 480-char budget; invalid length names the tag',()=>{
+  const detailed='Lucia holds a bag at the counter, Tomas works at shelf, same lighting and wardrobe. '.repeat(7).trim()
+  assert.ok(detailed.length>480&&detailed.length<700)
+  const s=validateNgStateContract(['[state-in: '+detailed+'] Walk toward door. [state-out: At door, holding bag]', '[state-in: At door, holding bag] Open door. [state-out: Outside]'])
+  assert.equal(s[0]?.start,detailed)
+  const multi='Elena at counter holds small tool, others remain by door. '.repeat(14).trim()
+  assert.ok(multi.length>700&&multi.length<1000)
+  assert.equal(validateNgStateContract(['[state-in: '+multi+'] [state-out: At door]',
+    '[state-in: At door] [state-out: Outside]'])[0]?.start,multi)
+  assert.throws(()=>validateNgStateContract(['[state-in: '+('x'.repeat(1001))+'] [state-out: At door]','[state-in: At door] [state-out: Outside]']),/state-in.*1001.*1000/)
+})
+test('adaptive lenses stay in the original one-call boundary protocol and record planned-only roles',async()=>{
+  let calls=0
+  const continuous={ ...valid.boundaries[0],decision:'continuous',nextStart:'both hands on ladder' }
+  const exact='No esta en el mapa'
+  const current={ ...plan,videoPrompt:'Do not change Mira',scenes:['Mira climbs on ladder.','[cut] [speaker: Mira] Mira continues on ladder.'],dialogue:['',exact] }
+  const reply=options({ boundaries:[continuous] })
+  const receipt=await assessNgBoundaryPlan(current,{ ...reply,fetcher:async(_url,init)=>{
+    calls++
+    const request=JSON.parse(init?.body as string)
+    assert.match(request.messages[0].content,/camera: Check camera geography/)
+    assert.match(request.messages[0].content,/sound: Check literal dialogue/)
+    assert.match(request.messages[0].content,/TOD[AO] la imagen: primer plano, fondo, extras, objetos, vehiculos/i)
+    assert.match(request.messages[0].content,/estetica hibrida es valida solo cuando/)
+    assert.match(request.messages[0].content,/topologia estable de objetos relevantes/)
+    assert.match(request.messages[0].content,/cantidades ni lados no especificados/)
+    assert.match(request.messages[0].content,/Devuelve solo JSON \{boundaries:/)
+    assert.doesNotMatch(request.messages[0].content,/optional revisedScenes/)
+    assert.equal(JSON.parse(request.messages[1].content).scenes[1].dialogue,exact)
+    return reply.fetcher()
+  } },signal)
+  assert.equal(calls,1)
+  assert.equal(receipt.adaptive.modelCalls,1)
+  assert.equal(receipt.adaptive.source,'planned-not-observed')
+  assert.ok(receipt.adaptive.roles.includes('camera'))
+  assert.match(receipt.adaptive.invariantSha,/^[a-f0-9]{64}$/)
+  assert.equal(receipt.simulation.status,'needs-review')
+})
+test('simulation in same response remains separate and rejects concrete causal or literal contradictions',async()=>{
+  const current={ ...plan,scenes:['Mira climbs on ladder.','[speaker: Mira] Mira continues on ladder.'] }
+  const b={ ...valid.boundaries[0],decision:'continuous',nextStart:'both hands on ladder' }
+  const simulation={ nodes:[{ id:'ladder',space:'observatory',zone:'ladder' },{ id:'telescope',space:'observatory',zone:'telescope' }],edges:[],actors:[{ id:'Mira',role:'principal',location:'ladder',visibility:'visible' }],props:[],shots:[
+    { ordinal:1,durationSeconds:4,camera:{ axis:'front',transition:'continuous' },events:[] },
+    { ordinal:2,durationSeconds:4,camera:{ axis:'front',transition:'cut' },events:[{ actor:'Mira',kind:'speak',start:0,end:4,text:current.dialogue[1] }] },
+  ] }
+  const receipt=await assessNgBoundaryPlan(current,options({ boundaries:[b],simulation }),signal)
+  assert.equal(receipt.simulation.source,'simulation-only')
+  assert.equal(receipt.simulation.status,'valid-plan')
+  const corrupt=structuredClone(simulation)
+  corrupt.shots[1]!.events[0]!.text='Una frase inventada'
+  await assert.rejects(assessNgBoundaryPlan(current,options({ boundaries:[b],simulation:corrupt }),signal),/dialogo literal/)
+  const impossible=structuredClone(simulation)
+  impossible.shots[0]!.events=[{ actor:'Mira',kind:'move',start:0,end:2,path:['ladder','telescope'] }] as never
+  await assert.rejects(assessNgBoundaryPlan(current,options({ boundaries:[b],simulation:impossible }),signal),/No physical connection/)
+})
+
+test('four shots use a larger bounded response and retry only malformed schema, never semantic gaps',async()=>{
+  const four={ ...plan,durationSeconds:16,scenes:['Mira walks','Mira waits','Mira turns','Mira smiles'],dialogue:[] }
+  const boundaries=[1,2,3].map(from=>({ ...valid.boundaries[0],from,to:from+1,decision:'continuous',
+    narrativeDependencies:[from],visualDependencies:[from] }))
+  const budgets:number[]=[],prompts:string[]=[]
+  const out=await assessNgBoundaryPlan(four,{ ...options({}),fetcher:async(_url,init)=>{
+    const body=JSON.parse(init?.body as string)
+    budgets.push(body.max_tokens)
+    prompts.push(body.messages[0].content)
+    return new Response(JSON.stringify({ choices:[budgets.length===1
+      ?{ finish_reason:'length',message:{ content:'{"boundaries":[' } }
+      :{ finish_reason:'stop',message:{ content:JSON.stringify({ boundaries }) } }] }))
+  } },signal)
+  assert.equal(out.boundaries.length,3)
+  assert.deepEqual(budgets,[6200,7600])
+  assert.equal(out.adaptive.modelCalls,2)
+  assert.deepEqual(out.adaptive.preflightAttempts.map(a=>a.category),['cutoff','ok'])
+  assert.match(prompts[1]??'',/no incluyas simulation/)
+  let calls=0
+  await assert.rejects(assessNgBoundaryPlan(four,{ ...options({}),fetcher:async()=>{
+    calls++
+    return new Response(JSON.stringify({ choices:[{ finish_reason:'stop',message:{ content:'not json' } }] }))
+  } },signal),/content-json.*content-json/)
+  assert.equal(calls,2)
+  calls=0
+  await assert.rejects(assessNgBoundaryPlan(plan,{ ...options(valid),fetcher:async()=>{
+    calls++
+    return options(valid).fetcher()
+  } },signal),/reaching the eyepiece/i)
+  assert.equal(calls,1)
+})
+test('malformed optional simulator remains separately inconclusive without losing valid boundary evidence',async()=>{
+  const b={ ...valid.boundaries[0],decision:'continuous',nextStart:'both hands on ladder' }
+  const receipt=await assessNgBoundaryPlan(plan,options({ boundaries:[b],simulation:{ nonsense:true } }),signal)
+  assert.equal(receipt.boundaries.length,1)
+  assert.equal(receipt.adaptive.modelCalls,1)
+  assert.equal(receipt.simulation.status,'needs-review')
+})
+
+test('structural exhaustion carries a typed preflight-only error',async()=>{
+  await assert.rejects(assessNgBoundaryPlan(plan,options({ boundaries:[] }),signal),NgBoundaryPreflightIncomplete)
+  await assert.rejects(assessNgBoundaryPlan(plan,options(valid),signal),error=>!(error instanceof NgBoundaryPreflightIncomplete))
+})
+
+test('qualified 24-second standalone preflight checks all five boundaries and preserves six exact shots',async()=>{
+  const six={ ...plan,durationSeconds:24,scenes:['One','Two','Three','Four','Five','Six'],dialogue:[] }
+  const boundaries=[1,2,3,4,5].map(from=>({ ...valid.boundaries[0],from,to:from+1,decision:'continuous',
+    narrativeDependencies:[from],visualDependencies:[from] }))
+  let calls=0
+  const config={ ...options({ boundaries }),fetcher:async(_url:unknown,init?:RequestInit)=>{
+    calls++
+    const body=JSON.parse(init?.body as string)
+    assert.equal(body.max_tokens,8600)
+    return options({ boundaries }).fetcher()
+  } }
+  await assert.rejects(assessNgBoundaryPlan(six,config,signal),/tomas completas/i)
+  assert.equal(calls,0)
+  const result=await assessNgBoundaryPlan(six,{ ...config,qualifiedSplit24:true },signal)
+  assert.equal(result.boundaries.length,5)
+  assert.equal(result.dependencies.length,6)
+  assert.equal(calls,1)
+  await assert.rejects(assessNgBoundaryPlan({ ...six,durationSeconds:25 },{ ...config,qualifiedSplit24:true },signal),/tomas completas/i)
+  assert.equal(calls,1)
+})
+
+test('requires semantic evidence before restoring omitted endpoint details; never accepts an actual mismatch by similarity',async()=>{
+  const scenes=['[state-in: Maya sits by door] Stand. [state-out: Maya stands by door holding red bag]',
+    '[state-in: Maya stands by door] She opens it. [state-out: Maya at open door holding red bag]']
+  const draft={ ...plan,scenes }
+  const opts={ ...options(valid),inspectAuthoredEndpoints:true as const }
+  const base={ ...valid.boundaries[0],decision:'continuous',previousEnd:'Maya stands by door holding red bag',nextStart:'Maya stands by door' }
+  assert.equal(ngEndpointDifferences(scenes).length,1)
+  await assert.rejects(assessNgBoundaryPlan(draft,{ ...opts,...options({ boundaries:[base] }) },signal),/equivalencia/)
+  const falseProof={ relation:'next-subset',previousQuote:'blue bag',nextQuote:'Maya stands by door',reason:'She has no change in location or pose.' }
+  await assert.rejects(assessNgBoundaryPlan(draft,{ ...opts,...options({
+    boundaries:[{ ...base,authoredEndpointCheck:falseProof }],
+  }) },signal),/equivalencia/)
+  const proof={ ...falseProof,previousQuote:'holding red bag' }
+  const receipt=await assessNgBoundaryPlan(draft,{ ...opts,...options({ boundaries:[{ ...base,authoredEndpointCheck:proof }] }) },signal)
+  const canonical=canonicalizeNgAuthoredEndpoints(scenes,receipt.boundaries)
+  assert.equal(canonical[1],'[state-in: Maya stands by door holding red bag] She opens it. [state-out: Maya at open door holding red bag]')
+  assert.equal(scenes[1],'[state-in: Maya stands by door] She opens it. [state-out: Maya at open door holding red bag]')
+  assert.doesNotThrow(()=>validateNgStateContract(canonical))
+  await assert.rejects(assessNgBoundaryPlan(draft,{ ...opts,...options({ boundaries:[{ ...base,decision:'gap',authoredEndpointCheck:proof }] }) },signal),/Toma 1 a 2/)
+})

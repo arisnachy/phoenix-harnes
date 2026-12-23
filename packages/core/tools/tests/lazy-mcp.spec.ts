@@ -1187,6 +1187,40 @@ it.each([
   ['excelenmte entonces has una imagen con qwen imagen', 'image_generation', true],
   ['[Finix Team]\nhay que crear la imgane del personaje de todos sus lados para la biblia de la serie', 'image_generation', true],
   ['[Finix Team]\ncrame un video de 12 segundo dividios en 2 bloques de 6segundo de un anime', 'local_video_generation', true],
+  ['Hazme un corto anime de misterio de unos 18 segundos en una estación, con tres personas hablando.', 'local_video_generation', true],
+  ['[Finix Team]\nHazme un corto anime de misterio de unos 18 segundos en una estación, con tres personas hablando.', 'local_video_generation', true],
+  ['Crea un corto animado de misterio', 'local_video_generation', true],
+  ['El cambio de cámara del corto de la cafetería quedó raro: Lucía cambia de ropa. Corrige únicamente la segunda toma para que el empalme sea natural. Conserva la primera toma exactamente como está y entrégame el video completo corregido.', 'local_video_generation', true],
+  ['Arregla el empalme del video y conserva el resto.', 'local_video_generation', true],
+
+  ['Corrige la frase que describe la imagen.', 'image_generation', false],
+  ['No mejores la foto todavía.', 'image_generation', false],
+  ['Repara solo el corte defectuoso del corto.', 'local_video_generation', true],
+  ['No corrijas la segunda toma todavía.', 'local_video_generation', false],
+  ['Corrige la frase sobre el video, no lo generes.', 'local_video_generation', false],
+  ['Quiero un video de misterio de 18 segundos', 'local_video_generation', true],
+  ['Podrías hacerme un corto anime de misterio?', 'local_video_generation', true],
+  ['Fénix, hazme un anime de cinco minutos', 'local_video_generation', true],
+  ['Hazme una escena anime de seis segundos', 'local_video_generation', true],
+  ['Haz un opening de anime de 15 segundos', 'local_video_generation', true],
+  ['Continúa el corto que acabas de preparar, reutiliza lo que ya tienes.', 'local_video_generation', true],
+  ['Continúa el mismo corto, reutiliza la referencia que ya preparaste y aprobaste.', 'local_video_generation', true],
+  ['Retoma ese mismo corto, conserva lo que ya hizo.', 'local_video_generation', true],
+  ['Continúa el mismo corto, revisa la toma que ya guardaste y termina el video sin volver a generarla si está bien.', 'local_video_generation', true],
+  ['Continúa el mismo corto, conserva las tomas guardadas y termínalo sin generar otra vez.', 'local_video_generation', true],
+  ['Continúa el mismo corto, pero no lo generes todavía.', 'local_video_generation', false],
+  ['No continúes el mismo corto todavía.', 'local_video_generation', false],
+  ['Retoma el corto, conserva la referencia guardada.', 'local_video_generation', true],
+  ['Sigue con el corto que estábamos haciendo', 'local_video_generation', true],
+  ['No continúes el corto todavía', 'local_video_generation', false],
+  ['Retoma el guion corto de la novela', 'local_video_generation', false],
+  ['Quiero aprender a hacer videos', 'local_video_generation', false],
+  ['Quiero un guion corto de anime', 'local_video_generation', false],
+  ['Hazme una escena de mi novela', 'local_video_generation', false],
+  ['No hagas un corto, solo escribe el guion', 'local_video_generation', false],
+  ['Haz un resumen corto del anime', 'local_video_generation', false],
+  ['No hagas un corto anime', 'local_video_generation', false],
+  ['Que es un corto anime?', 'local_video_generation', false],
   ['No crame un video', 'local_video_generation', false],
   ['Corrige la frase «crame un video»', 'local_video_generation', false],
   ['Crame un video, pero no lo generes todavía', 'local_video_generation', false],
@@ -1194,6 +1228,15 @@ it.each([
   ['Repite la prueba como video suelto con MiniMax, no como serie.', 'local_video_generation', true],
   ['No repitas el video hasta que lo revise.', 'local_video_generation', false],
   ['Reanuda la serie aventura donde quedó', 'local_video_generation', true],
+  ['Continúa la producción de Ecos de Aurora desde el capítulo uno que está guardado. Usa la recuperación automática; '
+    + 'no vuelvas a redactar el guion. Entrégame el capítulo completo de cinco minutos.', 'local_video_generation', true],
+  ['Genera el video local del capítulo guardado sin crear otro guion, pero no lo generes todavía', 'local_video_generation', false],
+  ['Reanuda la producción del capítulo guardado sin crear otra serie', 'local_video_generation', true],
+  ['Continúa la producción del capítulo guardado sin generar el video', 'local_video_generation', false],
+  ['No continúes la producción del capítulo guardado', 'local_video_generation', false],
+  ['¿Cómo va la producción del capítulo guardado?', 'local_video_generation', false],
+  ['Retoma el capítulo guardado de mi novela', 'local_video_generation', false],
+
   ['Crea el próximo capítulo de la serie aventura', 'local_video_generation', true],
   ['¿En qué capítulo quedó la serie aventura?', 'local_video_generation', false],
   ['Reanuda la serie aventura, episodio 2', 'local_video_generation', true],
@@ -1202,6 +1245,10 @@ it.each([
   ['¿En qué va el intro?', 'local_video_generation', false],
   ['Repite la prueba como VIDEO SUELTO, no como serie.', 'local_video_generation', true],
   ['No repitas el video', 'local_video_generation', false],
+  ['Rehaz el mismo corto de doce segundos y corrige los fallos que encontraste. Conserva la referencia de Mira, el guion original, las mismas tres tomas de cuatro segundos y el diálogo correcto. Revisa el resultado antes de entregarlo.', 'local_video_generation', true],
+  ['Corrige el mismo video que ya generaste.', 'local_video_generation', true],
+  ['Vuelve a generar el mismo corto.', 'local_video_generation', true],
+  ['No rehagas el mismo corto.', 'local_video_generation', false],
   ['sigue+', 'local_video_generation', false],
   ['Continúa el capítulo número 12 de la serie aventura', 'local_video_generation', true],
   ['No reanudes la serie aventura, episodio 2', 'local_video_generation', false],
@@ -1223,6 +1270,12 @@ it.each([
       localToolBudget: { maxTools: 100, maxSchemaChars: 100_000 },
     })
     expect(result.tools.some(item => item.name === name)).toBe(admitted)
+    if (name === 'local_video_generation') {
+      const found = await ctx.tools.execute({
+        signal, callId: CallId('find-authorized-video'), name: 'tool_search', agent, arguments: { names: [name] },
+      })
+      expect(JSON.stringify(found.value).includes(name)).toBe(admitted)
+    }
     await ctx.tools.execute({ signal, callId: CallId('local-media-intent'), name, agent, arguments: {} })
     expect(calls).toEqual(admitted ? [name] : [])
   } finally {
@@ -1311,4 +1364,246 @@ it('repairs only a visible schema and keeps prior selections on a blocked repair
     expect((await ctx.systemPrompt.assemble({ scope: agent, requestProvider: 'phoenix-local' })).tools.map(t => t.name)).toContain(name)
     expect(calls).toBe(0)
   } finally { await ctx.fiber.dispose() }
+})
+
+
+it('eagerly reoffers video for a saved chapter of this session, but not for a novel', async () => {
+  const name = 'local_video_generation'
+  const adapter = new NavigationAdapter([
+    { tool: { name, arguments: {} } }, { text: 'Plan saved' },
+    { tool: { name, arguments: {} } }, { text: 'Continued' },
+    { text: 'Novel response' },
+  ])
+  const ctx = await mountAgentLoop(adapter)
+  let calls = 0
+  ctx.tools.register({ ...tool(name), execute: async () => { calls++; return 'fixture receipt' } })
+  const agent = ctx.agentLoop.create(SessionId('saved-native-video'), { provider: 'phoenix-local', model: 'navigation-test' })
+  const run = async (text: string) => {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message(text, { kind: 'user' }))
+    await idle
+  }
+  try {
+    await run('Crea un video de prueba')
+    await run('Retoma el capítulo guardado donde quedó')
+    await run('Retoma el capítulo guardado de mi novela')
+    expect(calls).toBe(2)
+    expect(adapter.requests[2]?.tools?.map(item => item.name)).toContain(name)
+    expect(adapter.requests[4]?.tools?.map(item => item.name)).not.toContain(name)
+  } finally { await ctx.fiber.dispose() }
+})
+
+
+it('offers the native execution schema when the saved-screenplay constraint forbids only replacement', async () => {
+  const name = 'local_video_generation'
+  const args = { resume: true, seriesId: 'ecos-de-aurora', episode: 1 }
+  const adapter = new NavigationAdapter([
+    { tool: { name: 'local_video_status', arguments: { seriesId: 'ecos-de-aurora', episode: 1 } } },
+    { tool: { name: 'tool_search', arguments: { names: [name] } } },
+    { tool: { name, arguments: args } },
+    { text: 'Continued' },
+  ])
+  const ctx = await mountAgentLoop(adapter)
+  const calls: unknown[] = []
+  ctx.tools.register({ ...tool('local_video_status'), execute: async () => 'fixture status' })
+  ctx.tools.register({ ...tool(name), execute: async (actual) => { calls.push(actual); return 'fixture video' } })
+  const agent = ctx.agentLoop.create(SessionId('saved-screenplay-resume'), { provider: 'phoenix-local', model: 'navigation-test' })
+  try {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message('Genera el video local de cinco minutos del capítulo 1 de Ecos de Aurora, que ya está guardado. '
+      + 'Reanúdalo con la recuperación automática, sin crear otro guion ni otra serie. Entrégamelo completo.', { kind: 'user' }))
+    await idle
+    for (const request of adapter.requests.slice(0, 3)) {
+      expect(request.tools?.some(item => item.name === name && item.parameters)).toBe(true)
+    }
+    expect(calls).toEqual([args])
+  } finally { await ctx.fiber.dispose() }
+})
+
+it('automatically dispatches a local same-video resume once before the model responds', async () => {
+  const name = 'local_video_generation'
+  const request = 'Continúa el mismo corto, conserva la toma guardada y termina el video.'
+  const adapter = new NavigationAdapter([
+    { text: 'Continuado' },
+    { text: 'Cambio de plan' }, { text: 'Pausado' }, { text: 'Consulta' },
+  ])
+  const ctx = await mountAgentLoop(adapter)
+  const calls: unknown[] = []
+  ctx.tools.register({ ...tool(name), execute: async (args) => { calls.push(args); return 'fixture video' } })
+  const agent = ctx.agentLoop.create(SessionId('saved-local-video-focus'), { provider: 'phoenix-local', model: 'navigation-test' })
+  const run = (text: string) => {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message(text, { kind: 'user' }))
+    return idle
+  }
+  try {
+    await run(request)
+    await run('Continúa el mismo corto pero cambia el final.')
+    await run('No continúes el mismo corto; cancela el render.')
+    await run('Te pregunto qué significa «continúa el mismo corto».')
+    expect(calls).toEqual([{}])
+    const routed = agent.session.events.filter(event => event.type === 'assistant/message'
+      && event.data.message.source.provider === 'phoenix-host' && event.data.message.source.model === 'video-resume')
+    expect(routed).toHaveLength(1)
+    expect(adapter.requests).toHaveLength(4)
+    expect(JSON.stringify(adapter.requests[0]?.messages)).toContain('fixture video')
+    for (const later of adapter.requests) {
+      expect(later.tools?.map(item => item.name)).toContain('tool_search')
+      expect(later.system).not.toContain('local_video_generation {}')
+    }
+  } finally { await ctx.fiber.dispose() }
+})
+
+it('does not synthesize native video guidance or offer when the capability is absent', async () => {
+  const adapter = new NavigationAdapter([{ text: 'Sin herramienta' }])
+  const ctx = await mountAgentLoop(adapter)
+  const agent = ctx.agentLoop.create(SessionId('standalone-resume-no-native-tool'), { provider: 'phoenix-local', model: 'navigation-test' })
+  try {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message('Continúa el mismo corto, conserva la toma guardada y termina el video.', { kind:'user' }))
+    await idle
+    expect(adapter.requests[0]?.tools?.map(item=>item.name)).toContain('tool_search')
+    expect(adapter.requests[0]?.tools?.map(item=>item.name)).not.toContain('local_video_generation')
+    expect(adapter.requests[0]?.system).not.toContain('local_video_generation {}')
+  } finally { await ctx.fiber.dispose() }
+})
+
+it.each(['cloud override', 'abort during request'] as const)('does not route video automatically after %s', async (scenario) => {
+  const name = 'local_video_generation'
+  const adapter = new NavigationAdapter([{ text: 'No se ejecutó' }])
+  const ctx = await mountAgentLoop(adapter)
+  ctx.llm.registerAdapter(['fixture-cloud'], adapter)
+  let calls = 0
+  ctx.tools.register({ ...tool(name), execute: async () => { calls++; return 'fixture video' } })
+  const agent = ctx.agentLoop.create(SessionId('resume-boundary-'+scenario), { provider: 'phoenix-local', model: 'navigation-test' })
+  ctx.on('agent/request', async ({ agent:subject }, next) => {
+    const config = await next()
+    if (subject !== agent) return config
+    if (scenario === 'cloud override') return { ...config, provider:'fixture-cloud' }
+    agent.cancel({ kind:'user' })
+    return config
+  })
+  try {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message('Continúa el mismo corto, conserva la toma guardada y termina el video.', { kind:'user' }))
+    await idle
+    expect(calls).toBe(0)
+    expect(agent.session.events.some(event => event.type==='tool/call' && event.data.name===name)).toBe(false)
+    if(scenario === 'cloud override')expect(adapter.requests[0]?.provider).toBe('fixture-cloud')
+    else expect(adapter.requests).toHaveLength(0)
+  } finally { await ctx.fiber.dispose() }
+})
+
+it.each([
+  ['Que el empalme no se note y deja la toma anterior como está.', 'local_video_generation',true],
+  ['Corrige el audio del video, sin tocar la toma buena.', 'local_video_generation',true],
+  ['Mejora esta foto para que se vea más nítida.', 'image_generation',true],
+  ['Arregla la iluminación de la imagen original.', 'image_generation',true],
+  ['No hagas otro video todavía.', 'local_video_generation',false],
+  ['No mejores la foto todavía.', 'image_generation',false],
+] as const)('recovers a native capability using grounded semantic selection: %s', async(request,name,admitted)=>{
+  const { ctx,agent }=await mount()
+  Object.assign(agent,{ options:{ provider:'phoenix-local' } })
+  const calls:string[]=[]
+  ctx.tools.register({ ...tool(name),execute:async()=>{calls.push(name);return 'fixture receipt'} })
+  try{
+    emitAgentEvent(ctx,agent,'agent/inbox/claimed',{ message:message(request,{ kind:'user' }),turn:1 })
+    const invalid=await ctx.tools.execute({ signal,callId:CallId('ungrounded-recovery'),name:'tool_search',agent,
+      arguments:{ repair:name,intent:{ userQuote:'unrelated invented instruction',action:'perform the requested correction' } } })
+    expect(JSON.stringify(invalid.value).includes('Schema selected only')).toBe(false)
+    const selected=await ctx.tools.execute({ signal,callId:CallId('semantic-recovery'),name:'tool_search',agent,
+      arguments:{ repair:name,intent:{ userQuote:request,action:'perform the requested correction' } } })
+    expect(JSON.stringify(selected.value).includes('Schema selected only')).toBe(admitted)
+    const result=await ctx.systemPrompt.assemble({ scope:agent,requestProvider:'phoenix-local',incomingUserText:request,
+      localToolBudget:{ maxTools:100,maxSchemaChars:100_000 } })
+    expect(result.tools.some(t=>t.name===name)).toBe(admitted)
+    await ctx.tools.execute({ signal,callId:CallId('semantic-run'),name,agent,arguments:{} })
+    expect(calls).toEqual(admitted?[name]:[])
+    emitAgentEvent(ctx,agent,'agent/inbox/claimed',{ message:message('Cuéntame un chiste.',{ kind:'user' }),turn:2 })
+    await ctx.tools.execute({ signal,callId:CallId('later-run'),name,agent,arguments:{} })
+    expect(calls).toEqual(admitted?[name]:[])
+  }finally{await ctx.fiber.dispose()}
+})
+it.each([{ request:'Que el empalme no se note y deja la toma anterior como está.',admitted:true },
+  { request:'No hagas otro video todavía.',admitted:false }])('ordinary semantic search shares repair admission: $request',async({ request,admitted })=>{
+  const { ctx,agent }=await mount()
+  Object.assign(agent,{ options:{ provider:'phoenix-local' } })
+  const name='local_video_generation',status='local_video_status'
+  let calls=0
+  ctx.tools.register({ ...tool(name),execute:async()=>{calls++;return 'fixture receipt'} })
+  ctx.tools.register(tool(status))
+  try{
+    emitAgentEvent(ctx,agent,'agent/inbox/claimed',{ message:message(request,{ kind:'user' }),turn:1 })
+    const search=await ctx.tools.execute({ signal,callId:CallId('media-both'),name:'tool_search',agent,arguments:{ names:[status,name] } })
+    expect(JSON.stringify(search.value)).toContain('repair')
+    const result=await ctx.tools.execute({ signal,callId:CallId('normal-semantic'),name:'tool_search',agent,arguments:{ names:[name],intent:{ userQuote:request,action:'perform the requested video correction' } } })
+    expect(JSON.stringify(result.value).includes('Schema selected only')).toBe(admitted)
+    await ctx.tools.execute({ signal,callId:CallId('normal-semantic-run'),name,agent,arguments:{} })
+    expect(calls).toBe(admitted?1:0)
+  }finally{await ctx.fiber.dispose()}
+})
+it('recovers the exact previously used native video capability from the model selection without keyword matching',async()=>{
+  const name='local_video_generation'
+  const adapter=new NavigationAdapter([
+    { tool:{ name,arguments:{} } },{ text:'Video saved' },
+    { tool:{ name:'tool_search',arguments:{ query:name } } },{ tool:{ name,arguments:{} } },{ text:'Revised' },
+    { tool:{ name:'tool_search',arguments:{ query:name } } },{ text:'Not requested now' },
+  ])
+  const ctx=await mountAgentLoop(adapter)
+  let calls=0
+  ctx.tools.register({ ...tool(name),execute:async()=>{calls++;return 'fixture receipt'} })
+  const agent=ctx.agentLoop.create(SessionId('semantic-continuity-native-video'),{ provider:'phoenix-local',model:'navigation-test' })
+  const run=async(text:string)=>{const idle=waitForIdle(ctx,agent);agent.followup(message(text,{ kind:'user' }));await idle}
+  try{
+    await run('Crea un video de prueba')
+    await run('Deja la primera toma exactamente igual. En la segunda, que no se note el giro de cámara. Entrégame el corto completo ya arreglado, solo esa parte nueva.')
+    expect(calls).toBe(2)
+    await run('No hagas otro video todavía.')
+    expect(calls).toBe(2)
+  }finally{await ctx.fiber.dispose()}
+})
+
+it('directly dispatches retained native review with a negative generation clause and scoped last-cut repair, without discovering inspectors',async()=>{
+  const review='Revisa de nuevo el mismo corto de 16 segundos usando el candidato guardado. No generes un video nuevo ni cambies el guion.'
+  const repair='Corrige únicamente la última toma.'
+  const adapter=new NavigationAdapter([{ text:'Revisado' },{ text:'Retoma' },{ text:'Otro archivo' },{ text:'Sin cambio' }])
+  const ctx=await mountAgentLoop(adapter),calls:unknown[]=[]
+  ctx.tools.register({ ...tool('local_video_generation'),execute:async(args)=>{calls.push(args);return 'fixture retained candidate'} })
+  const agent=ctx.agentLoop.create(SessionId('saved-local-video-review-focus'),{ provider:'phoenix-local',model:'navigation-test' })
+  try{
+    for(const text of [review,repair,'Revisa el archivo de video externo','No corrijas la ultima toma']){
+      const idle=waitForIdle(ctx,agent)
+      agent.followup(message(text,{ kind:'user' }))
+      await idle
+    }
+    expect(calls).toEqual([{},{}])
+    expect(JSON.stringify(adapter.requests[0]?.messages)).toContain('fixture retained candidate')
+    expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('fixture retained candidate')
+    expect(adapter.requests[2]?.tools?.map(t=>t.name)).toContain('tool_search')
+    expect(adapter.requests[3]?.tools?.map(t=>t.name)).not.toContain('local_video_generation')
+  }finally{await ctx.fiber.dispose()}
+})
+
+it('native saved-candidate receipt leaves a final answer-only step, not redundant tool discovery',async()=>{
+  const review='Revisa el mismo corto guardado sin generar otro video.'
+  const adapter=new NavigationAdapter([{ text:'Informe final' },{ text:'Nueva consulta' }])
+  const ctx=await mountAgentLoop(adapter),calls:unknown[]=[]
+  const name='local_video_generation'
+  ctx.tools.register({ ...tool(name),output:{
+    schema:{ type:'object',required:['reviewComplete'],properties:{ reviewComplete:{ type:'boolean',const:true } } },
+    render:()=>[{ type:'text',text:'Informe nativo: area pendiente en empalme.' }],
+  },execute:async(args)=>{calls.push(args);return { reviewComplete:true }} })
+  const agent=ctx.agentLoop.create(SessionId('native-review-complete'),{ provider:'phoenix-local',model:'navigation-test' })
+  try{
+    const idle=waitForIdle(ctx,agent)
+    agent.followup(message(review,{ kind:'user' }))
+    await idle
+    expect(calls).toEqual([{}])
+    expect(adapter.requests[0]?.tools??[]).toHaveLength(0)
+    expect(adapter.requests[0]?.system).toContain('areas pendientes')
+    const later=waitForIdle(ctx,agent)
+    agent.followup(message('Consulta otro archivo de video',{ kind:'user' }))
+    await later
+    expect(adapter.requests[1]?.tools?.map(t=>t.name)).toContain('tool_search')
+  }finally{await ctx.fiber.dispose()}
 })

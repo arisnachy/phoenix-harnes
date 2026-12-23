@@ -12,7 +12,8 @@ import type { ChatNodeOwnerProps, ChatViewSlotProps, RenderMessageImages } from 
 import type { InputState } from '../src/client/input/contract.ts'
 import { createChatStore } from '../src/client/stores.ts'
 import { ChatView } from '../src/client/chat/ChatView.tsx'
-import { buildFlow } from '../src/client/chat/ToolActivityFlow.tsx'
+import { activeVideoMascotPhase, buildFlow, GeneratedVideo, VideoPendingReviewRow, VideoTiming, videoTimingElapsedMs } from '../src/client/chat/ToolActivityFlow.tsx'
+import { LivingMascot, type FinixMediaPhase } from '../src/client/chat/LivingMascot.tsx'
 import { chatSnapshotFixture } from './chat-snapshot-fixture.client.ts'
 
 vi.mock('../src/client/chat/MiniBrowser.tsx', async importOriginal => ({
@@ -762,4 +763,211 @@ describe('HealthIA transcript cards are independent of model prose',()=>{
     }])
     expect(screen.queryByText('HealthIA · Perfil creado')).toBeNull()
   })
+})
+
+it('shows trusted reference and accepted take while the tool itself is still running', () => {
+  const ref={ key:'preview-ref',kind:'media-preview',data:{ previewId:'ref',kind:'reference',ordinal:0,total:2,
+    content:{ type:'image',attachment:generatedAttachment } } }
+  const take={ key:'preview-take',kind:'media-preview',data:{ previewId:'take',kind:'accepted',ordinal:1,total:2,
+    content:{ type:'file',attachment:{ attachmentId:AttachmentId('sha256:'+'d'.repeat(64)),bytes:1024,mediaType:'video/mp4' } } } }
+  const assembly={ key:'assembly',kind:'media-preview',data:{ previewId:'assembly',kind:'assembly',ordinal:2,total:2 } }
+  const items=buildFlow([ref,take,assembly])
+  expect(items.map(item=>item.kind)).toEqual(['images','local-video','media-status'])
+  expect(items[0]).toMatchObject({ previewLabel:'Imagen de referencia generada' })
+  expect(items[1]).toMatchObject({ preview:{ shot:'1/2',status:'accepted' } })
+})
+
+it('upgrades a preliminar shot in place and retains a distinct failed candidate', () => {
+  const make=(clipId:string,kind:string,ordinal:number,content:boolean)=>({ key:clipId+kind,kind:'media-preview',
+    data:{ previewId:clipId+kind,clipId,kind,ordinal,total:2,...(content?{ content:{ type:'file',
+      attachment:{ attachmentId:AttachmentId('sha256:'+clipId.repeat(64)),bytes:1024,mediaType:'video/mp4' } } }:{}) } })
+  const first=make('a','candidate',1,true),second=make('b','candidate',2,true)
+  const prelim=buildFlow([first,second])
+  expect(prelim).toMatchObject([{ preview:{ shot:'1/2',status:'candidate' } },{ preview:{ shot:'2/2',status:'candidate' } }])
+  const settled=buildFlow([first,make('a','accepted',1,false),second,make('b','rejected',2,false)])
+  expect(settled).toMatchObject([{ key:'preview:a',preview:{ shot:'1/2',status:'accepted' } },
+    { key:'preview:b',preview:{ shot:'2/2',status:'rejected' } }])
+})
+
+it('keeps the latest measured video phase without replacing the candidate card', () => {
+  const progress=(phase:string,phaseAt:number)=>({ key:phase,kind:'media-preview',
+    data:{ callId:'native',previewId:phase,kind:'progress',ordinal:1,total:2,
+      progress:{ phase,startedAt:1000,phaseAt,scope:'turn' } } })
+  const clip={ key:'clip',kind:'media-preview',data:{ callId:'native',previewId:'take',kind:'candidate',ordinal:1,total:2,
+    content:{ type:'file',attachment:{ attachmentId:AttachmentId('sha256:'+'d'.repeat(64)),bytes:1024,mediaType:'video/mp4' } } } }
+  const items=buildFlow([progress('rendering',2000),clip,progress('review',3000)])
+  expect(items.map(item=>item.kind)).toEqual(['local-video','media-timing'])
+  expect(items[1]).toMatchObject({ preview:{ progress:{ phase:'review',startedAt:1000,phaseAt:3000 } },live:false })
+})
+
+it.each(['success','failure','cancelled'] as const)('stops the video clock on the owning %s timestamp, not QA start', (mode) => {
+  const row={ phase:'review' as const,startedAt:10_000,phaseAt:79_000,scope:'turn' as const }
+  const phase={ key:'preview',kind:'media-preview',data:{ callId:'niko',previewId:'review',kind:'progress',
+    ordinal:2,total:3,progress:row } }
+  const sibling={ key:'other',kind:'tool-call',data:{ root:{ ...settledTool('other'),time:99_000 } } }
+  const live={ key:'own',kind:'tool-call',data:{ root:runningTool('niko') } }
+  const during=buildFlow([live,sibling,phase]).find(item=>item.kind==='media-timing')
+  expect(during).toMatchObject({ live:true,terminalAt:undefined })
+  expect(videoTimingElapsedMs(row,true,120_000)).toBe(110_000)
+  const root={ ...settledTool('niko'),time:310_000,isError:mode!=='success',
+    ...(mode==='cancelled'?{ error:{ name:'Interrupted',code:'interrupted' } }:{}) }
+  const after=buildFlow([{ ...live,data:{ root } },sibling,phase]).find(item=>item.kind==='media-timing')
+  expect(after).toMatchObject({ live:false,terminalAt:310_000,preview:{ progress:{ phase:'review' } } })
+  expect(videoTimingElapsedMs(row,false,999_000,after?.terminalAt)).toBe(300_000)
+  expect(videoTimingElapsedMs(row,false,999_000)).toBeUndefined()
+  expect(videoTimingElapsedMs({ ...row,phase:'done' },false,999_000)).toBe(69_000)
+})
+
+it('keeps video phase and numbers in a compact accessible status, with ETA only while rendering', () => {
+  const now=Date.now()
+  const labelValues:Record<string,string>={ 'video.timing.rendering':'Renderizando toma {shot}',
+    'video.timing.review':'Revisando toma {shot}', 'video.timing.lastPhase':'Última fase:',
+    'video.timing.elapsed':'Tiempo transcurrido', 'video.timing.eta':'Tiempo aproximado de render restante',
+    'video.timing.elapsedShort':'Transcurrido', 'video.timing.remainingShort':'Render restante','video.timing.step':'paso {step}/{steps}' }
+  const t=((key:string,value?:{ minutes:number;seconds:string })=>labelValues[key]
+    ?? (value?.minutes ? value.minutes+'m '+value.seconds+'s' : value?.seconds+'s')) as ChatViewSlotProps['t']
+  const preview={ callId:'niko' as never,previewId:'p',kind:'progress' as const,ordinal:1,total:3,
+    progress:{ phase:'rendering' as const,startedAt:now-15_000,phaseAt:now-5000,scope:'turn' as const,
+      estimate:{ activeSeconds:30,renderSeconds:90,samples:2 } } }
+  const view=render(<VideoTiming preview={preview} live t={t} />)
+  expect(screen.getByRole('status').textContent).toBe('Renderizando toma 1/3')
+  view.rerender(<VideoTiming preview={{ ...preview,ordinal:2,progress:{ ...preview.progress,step:4,steps:8 } }} live t={t}/>)
+  expect(screen.getByRole('status').textContent).toBe('Renderizando toma 2/3 · paso 4/8')
+  expect(screen.getByRole('timer',{ name:'Tiempo transcurrido' }).textContent).toBe('Transcurrido15s')
+  expect(screen.getByRole('note',{ name:'Tiempo aproximado de render restante' }).textContent).toMatch(/Render restante≈ 1m /u)
+  view.rerender(<VideoTiming preview={{ ...preview,progress:{ ...preview.progress,phase:'review' } }}
+    live={false} terminalAt={now+60_000} t={t} />)
+  expect(screen.getByRole('status').textContent).toBe('Última fase: Revisando toma 1/3')
+  expect(screen.queryByRole('note')).toBeNull()
+  expect(screen.getByRole('timer').textContent).toBe('Transcurrido1m 15s')
+})
+
+it('shows only recovered, evidenced MiniMax adjustments as neutral in the same turn', () => {
+  const location=(turn:number)=>({ kind:'turn' as const,turn:{ turn } }) as unknown as
+    import('@phoenix-ai/dsh-client-runtime/client').ConversationLocation
+  const good={ imagePrompt:'Ana at the railway',videoPrompt:'Watch the train pull away',durationSeconds:6,
+    scenes:['Ana looks at the clock. [speaker: Ana]'] }
+  const settled=(id:string,turn:number,message:string,params:unknown,tool='local_video_generation')=>({
+    key:id,kind:'tool-call',location:location(turn),data:{ root:{ ...settledTool(id),isError:true,
+      call:{ name:tool,argsRaw:JSON.stringify(params) },content:[{ type:'text',text:message }] } },
+  })
+  const successor={ key:'retry',kind:'tool-call',location:location(3),data:{
+    root:{ ...runningTool('retry'),time:3000,name:'local_video_generation',argsRaw:JSON.stringify(good) },
+  } }
+  const progress={ key:'video-phase',kind:'media-preview',data:{ callId:'retry',kind:'progress',
+    previewId:'rendering',ordinal:1,total:1,progress:{ phase:'rendering',phaseAt:1000,startedAt:900 } } }
+  const action=settled('action',3,'Cada toma necesita una acción literal y distinta.',{ ...good,scenes:[' '] })
+  const brief=settled('brief',3,'El guion y la imagen de referencia deben tener entre 3 y 2500 caracteres.',{ ...good,videoPrompt:'' })
+  const speaker=settled('speaker',3,'No se pudo localizar el hablante en la referencia grupal. Uncertain.',good)
+  const foreign=settled('foreign',2,'No se pudo localizar el hablante en la referencia grupal.',good)
+  const unknown=settled('unknown',3,'Falla definitiva de GPU.',good)
+  const other=settled('other',3,'Cada toma necesita una acción literal y distinta.',good,'web_search')
+  const receipts=(nodes:Parameters<typeof buildFlow>[0])=>buildFlow(nodes).flatMap(item=>item.kind==='activity'
+    ? item.items.flatMap(entry=>entry.kind==='node'&&entry.receipt?[[entry.key,entry.receipt]]:[]):[])
+  const old={ ...good,scenes:['Ana speaks.','[cut] Ana looks.'],dialogue:['[speaker: Ana] Hola','[speaker: Ana] Adiós'] }
+  const fixed={ ...good,scenes:['[cast: Ana] Ana speaks. [speaker: Ana]','[cut] [cast: Ana] [anchor: Ana stands still.] Ana looks. [speaker: Ana]'],dialogue:['Hola','Adiós'] }
+  const tagged=settled('tagged',3,'Replanifica antes de generar. Toma 1 dialogue: conserva solo las palabras pronunciadas, sin etiquetas de dirección.',old)
+  const missing=settled('cast-missing',3,'Antes de renderizar, indica [cast: nombres visibles] en cada toma y [anchor: estado inmóvil inicial] en cada [cut].',{ ...old,dialogue:fixed.dialogue })
+  const repaired={ ...successor,data:{ root:{ ...successor.data.root,argsRaw:JSON.stringify(fixed) } } }
+  const validated=Object.fromEntries(receipts([tagged,missing,repaired,progress]))
+  expect(validated.tagged).toMatchObject({ failed:false,recovery:{ category:'dialogue',resolved:true } })
+  expect(validated['cast-missing']).toMatchObject({ failed:false,recovery:{ category:'cast',resolved:true } })
+  const changed={ ...repaired,data:{ root:{ ...repaired.data.root,argsRaw:JSON.stringify({ ...fixed,dialogue:['Alterado','Adiós'] }) } } }
+  expect(Object.fromEntries(receipts([tagged,changed,progress])).tagged).toMatchObject({ failed:true })
+  const rows=Object.fromEntries(receipts([foreign,action,brief,speaker,unknown,other,successor,progress]))
+  expect(rows.action).toMatchObject({ failed:false,recovery:{ category:'action',resolved:true } })
+  expect(rows.brief).toMatchObject({ failed:false,recovery:{ category:'brief',resolved:true } })
+  expect(rows.speaker).toMatchObject({ failed:false,recovery:{ category:'speaker',speaker:'Ana',resolved:true } })
+  for (const key of ['foreign','unknown','other']) expect(rows[key]).toMatchObject({ failed:true })
+  expect(Object.fromEntries(receipts([action,successor])).action)
+    .toMatchObject({ failed:false,recovery:{ category:'action',resolved:false } })
+  expect(Object.fromEntries(receipts([speaker,successor])).speaker).toMatchObject({ failed:true })
+  const concurrent={ ...successor,data:{ root:{ ...successor.data.root,time:1000 } } }
+  expect(Object.fromEntries(receipts([action,concurrent,progress])).action).toMatchObject({ failed:true })
+  const partial={ ...progress,data:{ ...progress.data,total:3 } }
+  expect(Object.fromEntries(receipts([speaker,successor,partial])).speaker).toMatchObject({ failed:true })
+  const unrelated={ ...successor,data:{ root:{ ...successor.data.root,argsRaw:JSON.stringify({ ...good,durationSeconds:12 }) } } }
+  expect(Object.fromEntries(receipts([speaker,unrelated,progress])).speaker).toMatchObject({ failed:true })
+})
+
+it('shows a single localized video header and changes the badge without changing the player', async () => {
+  const labels:Record<string,string>={ 'video.card.shot':'Toma {shot}', 'video.card.engine':'MiniMax H3 · Local',
+    'video.card.player':'Reproductor MiniMax', 'video.card.candidate':'Preliminar',
+    'video.card.accepted':'Verificada', 'video.card.rejected':'Rechazada' }
+  const t=((key:string)=>labels[key]??key) as ChatViewSlotProps['t']
+  const load=vi.fn(async()=> 'blob:verified-test')
+  const attachment={ attachmentId:AttachmentId('sha256:'+'a'.repeat(64)),mediaType:'video/mp4' as const,bytes:42,name:'toma.mp4' }
+  const ui=render(<GeneratedVideo attachment={attachment} load={load} t={t} preview={{ shot:'1/1',status:'candidate' }} />)
+  const video=await screen.findByLabelText('Reproductor MiniMax') as HTMLVideoElement
+  expect(video.controls).toBe(true)
+  expect(video.preload).toBe('metadata')
+  expect(screen.getAllByText('Toma 1/1')).toHaveLength(1)
+  expect(screen.getAllByText('MiniMax H3 · Local')).toHaveLength(1)
+  expect(screen.getByText('Preliminar').dataset.status).toBe('candidate')
+  expect(screen.queryByText('Verificada')).toBeNull()
+  ui.rerender(<GeneratedVideo attachment={attachment} load={load} t={t} preview={{ shot:'1/1',status:'accepted' }} />)
+  expect(screen.getByText('Verificada').dataset.status).toBe('accepted')
+  expect(screen.getByLabelText('Reproductor MiniMax')).toBe(video)
+  expect(load).toHaveBeenCalledOnce()
+})
+
+it('treats a retained inconclusive MiniMax shot as review pending, not as a successful or failed QA verdict', () => {
+  const pending='Error: Toma 1: se conservó el candidato. No se pudo confirmar comprobación visual, verificación del diálogo, '
+    +'margen de audio antes del corte. Audio no concluyente. Esto no implica que la toma esté mal. No iniciar otro plan; informar al usuario.'
+  const confirmed='Toma 1: defecto confirmado tras el único reintento. Se conservaron ambos candidatos. '
+    +'No iniciar otro plan; informar al usuario.'
+  const record=(key:string,text:string,name='local_video_generation',code='PHOENIX_H3_QA_TERMINAL')=>({
+    key,kind:'tool-call',data:{ root:{ ...settledTool(key),isError:true,
+      call:{ name,argsRaw:'{}' },content:[{ type:'text',text }],error:{ name:'HarnessError',code } } },
+  })
+  const rows=buildFlow([record('pending',pending),record('defect',confirmed),record('backend','GPU driver disconnected'),
+    record('other',pending,'web_search'),record('wrong-code',pending,'local_video_generation','BACKEND_CRASH')])
+    .flatMap(item=>item.kind==='activity'?item.items:[])
+  const receipt=rows.find(item=>item.kind==='node'&&item.key==='pending')
+  expect(receipt).toMatchObject({ receipt:{ failed:false,pendingReview:{ shot:1,checks:['picture','speech','margin'],evidence:pending } } })
+  for (const key of ['defect','backend','other','wrong-code']) {
+    expect(rows.find(item=>item.kind==='node'&&item.key===key)).toMatchObject({ receipt:{ failed:true } })
+  }
+  if(receipt?.kind!=='node'||!receipt.receipt?.pendingReview)throw Error('Expected retained candidate')
+  const values:Record<string,string>={ 'video.reviewPending.label':'Encontré un área de mejora',
+    'video.reviewPending.shot':'Se conservó la toma {shot}', 'video.reviewPending.findings':'Falta confirmar',
+    'video.reviewPending.picture':'revisión visual', 'video.reviewPending.speech':'diálogo',
+    'video.reviewPending.margin':'margen de audio antes del corte', 'video.recovery.details':'Detalles técnicos' }
+  const t=((key:string)=>values[key]??key) as ChatViewSlotProps['t']
+  const view=render(<VideoPendingReviewRow review={receipt.receipt.pendingReview} nodeKey="pending" t={t} />)
+  expect(screen.getByText('Encontré un área de mejora')).toBeTruthy()
+  expect(screen.getByText('Se conservó la toma 1')).toBeTruthy()
+  expect(screen.queryByText('Resuelto')).toBeNull()
+  const detail=view.container.querySelector('details')
+  expect(detail?.open).toBe(false)
+  expect(detail?.firstElementChild?.tagName).toBe('SUMMARY')
+  expect(detail?.firstElementChild?.querySelector('[data-tool-activity-chevron]')).not.toBeNull()
+  expect(detail?.textContent).toContain(pending.slice('Error: '.length))
+  expect(detail?.textContent).not.toContain('Error:')
+})
+
+it('uses Finix film props only for the current observed local media phase, without replacing its body', () => {
+  const running={ key:'owner',kind:'tool-call',data:{ root:{ ...runningTool('niko'),name:'local_video_generation' } } }
+  const row=(phase:FinixMediaPhase|'done')=>({ key:'phase',kind:'media-preview',data:{
+    kind:'progress',callId:'niko',previewId:phase,ordinal:1,total:1,
+    progress:{ phase,startedAt:1000,phaseAt:2000 },
+  } })
+  const ui=render(<LivingMascot pose="tools" mediaPhase="references" />)
+  const body=ui.container.querySelector('[data-observed-pose]')
+  expect(body).not.toBeNull()
+  expect(body?.querySelector('[data-finix-media-prop="references"]')).not.toBeNull()
+  const phases:readonly FinixMediaPhase[]=['references','rendering','review','assembly']
+  for(const phase of phases){
+    const observed=activeVideoMascotPhase(buildFlow([running,row(phase)]))
+    expect(observed).toBe(phase)
+    ui.rerender(<LivingMascot pose="tools" mediaPhase={observed} />)
+    expect(ui.container.querySelector('[data-observed-pose]')).toBe(body)
+    expect(body?.querySelector('[data-finix-media-prop="'+phase+'"]')).not.toBeNull()
+  }
+  expect(activeVideoMascotPhase(buildFlow([running,row('done')]))).toBeUndefined()
+  expect(activeVideoMascotPhase(buildFlow([row('review')]))).toBeUndefined()
+  ui.rerender(<LivingMascot pose="tools" mediaPhase="video" />)
+  expect(body?.querySelector('[data-finix-media-prop="video"]')).not.toBeNull()
+  ui.rerender(<LivingMascot pose="tools" />)
+  expect(body?.querySelector('[data-finix-media-prop]')).toBeNull()
 })

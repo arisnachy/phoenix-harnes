@@ -1,0 +1,404 @@
+import { classifyH3SavedIntent, explicitStandaloneSplit24Request, H3_PRODUCTION_LIMITS } from '@phoenix-ai/dsh-llm'
+/** Native tool calls and their Host evidence are durable conversation events. */
+type Event = { readonly type: string; readonly data: unknown }
+type Selection = { kind:'normal' } | { kind:'unavailable' } | { kind:'resume'; args:Record<string,unknown> }
+const record=(v:unknown):Record<string,unknown>|undefined =>
+  v!==null && typeof v==='object' && !Array.isArray(v) ? v as Record<string,unknown> : undefined
+
+function textBlocks(blocks:unknown):string {
+  return Array.isArray(blocks) ? blocks.map(record).filter(b=>b?.type==='text'&&typeof b.text==='string')
+    .map(b=>b?.text).join(' ') : ''
+}
+
+function sameVideoRequest(text:string):boolean {
+  const normalized=text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+  const request=normalized.replace(/\b(?:sin cambiar(?: nada)?|sin cambios|no (?:cambies|modifiques) nada|without changes|unchanged)\b/gu,'')
+  const follows = /\b(?:continua(?:r|mos)?|sigue|retoma(?:r)?|reanuda(?:r)?|prosigue|continue|resume)\b/u.test(request)
+  const sameWork = /\b(?:mismo|ese|este|dicho|anterior|same|existing|previous)\s+(?:corto|video|clip|short|film)\b/u.test(request)
+    || /\b(?:corto|video|clip)\s+anterior\b/u.test(request)
+  const negated = /\b(?:no (?:continua|continues|sigas|reanudes|retomes)|not continue|do not resume)\b/u.test(request)
+  // A generic request to fix discovered defects is quality recovery, not a
+  // replacement brief. Explicit story, camera, or dialogue edits still differ.
+  const genericSpanish=new RegExp(
+    '\\b(?:corrige|repara|arregla|soluciona)\\s+(?:cualquier|los|las|todos los|todas las)\\s+'
+    +'(?:defectos?|errores?|fallos?|problemas?|incoherencias)(?:\\s+que\\s+(?:encuentres|detectes|identifiques))?\\b','gu')
+  const creativeRequest=request.replace(genericSpanish,'')
+    .replace(/\b(?:fix|repair|correct)\s+(?:any|all|the)\s+(?:defects?|errors?|issues?|problems?)(?:\s+you\s+(?:find|detect))?\b/gu,'')
+  const changes = /\b(?:pero|but|cambi\w*|modific\w*|ajust\w*|corrig\w*|agreg\w*|edit\w*|corta\w*)\b/u.test(creativeRequest)
+    || /\b(?:reemplaz\w*|sustitu\w*|change\w*|replace\w*|add|repar\w*|arregl\w*|solucion\w*|fix|repair|correct)\b/u.test(creativeRequest)
+  return follows && sameWork && !negated && !changes
+}
+
+function hasDeliveredEvidence(message:Record<string,unknown>|undefined):boolean {
+  if(!Array.isArray(message?.content))return false
+  return message.content.map(record).some((block)=>{
+    if(block?.type!=='tool-result'||block.isError===true)return false
+    const text=textBlocks(block.content)
+    return (text.startsWith('Tomas listas ') && text.includes('PHOENIX_H3_STANDALONE_CONTINUATION:'))
+      || text.startsWith('Video local generado: ') || text.startsWith('Montaje local guardado en ')
+  })
+}
+
+// Compatibility for already persisted Host evidence before the typed reference-review result.
+function hasSavedReferenceEvidence(message:Record<string,unknown>|undefined):boolean {
+  if(!Array.isArray(message?.content))return false
+  return message.content.map(record).some((block)=>{
+    if(block?.type!=='tool-result'||block.isError!==true)return false
+    const value=textBlocks(block.content).trim()
+    return value.length<=800 && /^(?:Error:\s*)?Referencia conservada; estado inicial no certificado: .+$/u.test(value)
+  })
+}
+function isEditorialRevision(raw:unknown):boolean {
+  if(typeof raw!=='string')return false
+  try{return Object.hasOwn(record(JSON.parse(raw))??{},'standaloneRepair')}catch{return false}
+}
+function standaloneArguments(raw:unknown):Record<string,unknown>|undefined {
+  if(typeof raw!=='string'||raw.length>2_000_000)return undefined
+  let args:Record<string,unknown>|undefined
+  try{args=record(JSON.parse(raw))}catch{return undefined}
+  if(!args || ['seriesId','episode','cast','characters','guideWav','repairShots'].some(key=>Object.hasOwn(args,key))
+    || args.resume===true||typeof args.imagePrompt!=='string'||!args.imagePrompt.trim()
+    || (typeof args.videoPrompt!=='string'&&!Array.isArray(args.scenes)))return undefined
+  return args
+}
+export function findLocalH3StandaloneResume(events:readonly Event[], currentCallId:string, repair=false):Selection {
+  let request=0
+  let continuation=false
+  let editorial=false
+  let currentRequest:number|undefined
+  let currentOrdinal:number|undefined
+  type CallEvidence={
+    request:number
+    continuation:boolean
+    editorial:boolean
+    args:unknown
+    referencePhase:boolean
+    preflightOnly:boolean
+    evidence:boolean
+    denied:boolean
+    terminal:boolean
+    rendered:boolean
+    byRevision:Map<string,{ accepted:Set<number>; rejected:Set<number> }>
+  }
+  const calls=new Map<string,CallEvidence>()
+  for(const event of events){
+    const data=record(event.data)
+    if(event.type==='user/message'&&record(data?.source)?.kind==='user'){
+      request++
+      const quote=textBlocks(data?.content)
+      continuation=sameVideoRequest(quote)
+      editorial=hasExplicitPreservationQuote(quote)
+    }
+    if(event.type==='tool/call'&&data?.name==='local_video_generation'&&typeof data.callId==='string'){
+      if(data.callId===currentCallId){
+        if(!continuation&&!repair){
+          // A retry in the same human request must not fall through to a default
+          // duration or silently expand the already admitted editorial clock.
+          // Typed schema-only failure proves local Host structural admission,
+          // not a reference/candidate or approved shot. Re-run precisely that brief.
+          const preflights=[...calls.values()].filter(call=>call.request===request&&call.preflightOnly&&!call.denied)
+          const laterMedia=[...calls.values()].some(call=>call.request===request&&!call.denied
+            &&(call.evidence||call.rendered||call.terminal))
+          if(preflights.length&&!laterMedia){
+            if(preflights.length>1)return { kind:'unavailable' }
+            const prior=standaloneArguments(preflights[0]?.args)
+            if(prior&&!isEditorialRevision(data.arguments)){
+              let requested:Record<string,unknown>|undefined
+              try{if(typeof data.arguments==='string')requested=record(JSON.parse(data.arguments))}catch{ /* normal validation */ }
+              if(requested&&(Object.keys(requested).length===0||standaloneArguments(data.arguments)))
+                return { kind:'resume',args:prior }
+            }
+          }
+          const admitted=[...calls.values()].reverse().filter(call=>
+            call.request===request&&call.evidence&&!call.denied&&!isEditorialRevision(call.args))
+          const source=admitted.find(call=>call.rendered||call.terminal)??admitted[0]
+          const original=standaloneArguments(source?.args)
+          let next:Record<string,unknown>|undefined
+          if(typeof data.arguments==='string'){try{next=record(JSON.parse(data.arguments))}catch{ /* normal validation */ }}
+          if(original&&next){
+            const empty=Object.keys(next).length===0
+            const proposed=standaloneArguments(data.arguments)
+            const changedClock=!!proposed&&(proposed.durationSeconds!==original.durationSeconds
+              ||Array.isArray(original.scenes)&&Array.isArray(proposed.scenes)&&original.scenes.length!==proposed.scenes.length)
+            if(empty||changedClock)return { kind:'resume',args:original }
+          }
+          return { kind:'normal' }
+        }
+        currentRequest=request
+        if(repair&&typeof data.arguments==='string'){try{
+          const edit=record(record(JSON.parse(data.arguments))?.standaloneRepair)
+          if(typeof edit?.ordinal==='number')currentOrdinal=edit.ordinal
+        }catch{ /* invalid repair arguments remain unavailable */ }}
+        continue
+      }
+      calls.set(data.callId,{ request,continuation,editorial,args:data.arguments,
+        referencePhase:false,preflightOnly:false,evidence:false,denied:false,terminal:false,rendered:false,byRevision:new Map() })
+    }
+    // Old hosts recorded the reference phase before a saved anchor's portrait review stopped.
+    // This is NOT an accepted shot; the host must revalidate the original anchor on resume.
+    if(event.type==='tool/media-preview'&&typeof data?.callId==='string'&&data.kind==='progress'
+      &&typeof data.previewId==='string'&&/^[a-f0-9]{64}:progress:references:0:\d+$/u.test(data.previewId)){
+      const call=calls.get(data.callId)
+      if(call)call.referencePhase=true
+    }
+    if(event.type==='tool/media-preview'&&typeof data?.callId==='string'&&typeof data.previewId==='string'
+      && /^[a-f0-9]{64}:(?:reference|accepted|candidate|rejected|assembly):\d+:[a-f0-9]{64}$/u.test(data.previewId)){
+      const call=calls.get(data.callId)
+      if(call){
+        call.evidence=true
+        const [revision,kind,rawOrdinal]=data.previewId.split(':')
+        const ordinal=Number(rawOrdinal)
+        if(!revision||data.kind!==kind||!Number.isSafeInteger(ordinal)||ordinal<0||ordinal>240)continue
+        const proof=call.byRevision.get(revision)??{ accepted:new Set<number>(),rejected:new Set<number>() }
+        call.byRevision.set(revision,proof)
+        if(kind==='candidate'||kind==='accepted'||kind==='rejected'||kind==='assembly')call.rendered=true
+        if(kind==='accepted')proof.accepted.add(ordinal)
+        if(kind==='rejected')proof.rejected.add(ordinal)
+      }
+    }
+    if(event.type==='tool/result'){
+      const message=record(data?.message)
+      const source=record(message?.source)
+      const call=source?.kind==='tool'&&typeof source.callId==='string' ? calls.get(source.callId) : undefined
+      const code=record(data?.error)?.code
+      if(!call)continue
+      if(code==='TOOL_NOT_OFFERED'||code==='ABORTED_BEFORE_DISPATCH')call.denied=true
+      if(code==='PHOENIX_H3_QA_TERMINAL')call.terminal=true
+      if(code==='PHOENIX_H3_PREFLIGHT_INCOMPLETE'&&!call.rendered&&!call.referencePhase)call.preflightOnly=true
+      if(hasDeliveredEvidence(message))call.rendered=true
+      // Compatibility for the prior untyped portrait rejection, only with this same call's host phase.
+      if(call.referencePhase && Array.isArray(message?.content) && message.content.map(record).some(block=>
+        block?.type==='tool-result'&&block.isError===true
+        && /^(?:Error:\s*)?No se pudo localizar el hablante en la referencia grupal\. .{1,600}$/u.test(textBlocks(block.content).trim())))
+        call.evidence=true
+      if(code==='PHOENIX_H3_QA_TERMINAL'||code==='PHOENIX_H3_REFERENCE_REVIEW'
+        ||hasSavedReferenceEvidence(message)||!code&&hasDeliveredEvidence(message))call.evidence=true
+    }
+  }
+  if(currentRequest===undefined)return { kind:'normal' }
+  const eligible=(call:CallEvidence)=>
+    !call.continuation&&!call.editorial&&call.evidence&&!call.denied&&!isEditorialRevision(call.args)
+  const previous=[...calls.values()].reverse()
+  const currentTerminal=repair?previous.find(call=>call.request===currentRequest&&call.terminal
+    &&!call.denied&&!call.editorial&&!isEditorialRevision(call.args)):undefined
+  const prior=previous.filter(call=>call.request<currentRequest&&eligible(call))
+  const recentRequest=prior[0]?.request
+  const originating=prior.filter(call=>call.request===recentRequest)
+  if(currentTerminal){
+    const terminalIndex=previous.indexOf(currentTerminal)
+    if(currentOrdinal===undefined||!Number.isSafeInteger(currentOrdinal)||currentOrdinal<2||currentOrdinal>240
+      ||previous.slice(0,terminalIndex).some(call=>call.request===currentRequest&&!call.denied&&isEditorialRevision(call.args)))
+      return { kind:'unavailable' }
+    const ordinal=currentOrdinal
+    const revisions=[...currentTerminal.byRevision.entries()].filter(([,proof])=>proof.rejected.has(ordinal))
+    if(revisions.length!==1)return { kind:'unavailable' }
+    const revision=revisions[0]?.[0]
+    if(!revision)return { kind:'unavailable' }
+    // A continuation call can carry empty or changed arguments. Match its actual
+    // rejected receipt to the same production's original admitted brief.
+    const origin=currentTerminal.continuation
+      ?originating.find(call=>call.byRevision.has(revision)):currentTerminal
+    const originalArgs=standaloneArguments(origin?.args)
+    if(!origin||!originalArgs)return { kind:'unavailable' }
+    const verified=new Set<number>()
+    for(const call of previous.slice(terminalIndex)){
+      if(call.request<origin.request||call.denied||isEditorialRevision(call.args))continue
+      for(const accepted of call.byRevision.get(revision)?.accepted??[])verified.add(accepted)
+    }
+    if(Array.from({ length:ordinal-1 },(_,i)=>i+1).some(i=>!verified.has(i)))
+      return { kind:'unavailable' }
+    return { kind:'resume',args:originalArgs }
+  }
+  if(repair&&previous.some(call=>call.request===currentRequest&&call.terminal&&!call.denied))
+    return { kind:'unavailable' }
+  // A later reference-only attempt cannot shadow the already rendered production
+  // from the same request. Do not cross into a different human request to rank.
+  if(originating[0]&&!standaloneArguments(originating[0].args))return { kind:'unavailable' }
+  const source=originating.find(call=>call.rendered||call.terminal)??originating[0]
+  const args=standaloneArguments(source?.args)
+  if(!args)return { kind:'unavailable' }
+  return { kind:'resume',args }
+}
+
+function hasExplicitPreservationQuote(quote:string):boolean {
+  const words=quote.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+  const first=/\b(?:primera toma|primer corte|first shot|first cut|toma 1|shot 1)\b/u
+  const preserve=/\b(?:intact[ao]|intact|igual|conserv\w*|preserv\w*|unchanged|keep|sin tocar|no tocar)\b/u
+  const second=/\b(?:segunda toma|segundo corte|segunda|second shot|second cut|toma 2|shot 2|ultima toma|last shot)\b/u
+  const only=/\b(?:solo|solamente|unicamente|only|just)\b/u
+  return quote.length<=1000&&first.test(words)&&preserve.test(words)&&second.test(words)&&only.test(words)
+}
+
+/** Guard for an explicit preservation contract when the model mistakenly submits a whole brief.
+ *  The normal semantic route is standaloneRepair. Never silently replace an approved prefix.
+ */
+export function explicitTwoShotPreservation(events:readonly Event[],currentCallId:string):string|undefined {
+  let quote=''
+  for(const event of events){
+    const data=record(event.data)
+    if(event.type==='user/message'&&record(data?.source)?.kind==='user')quote=textBlocks(data?.content)
+    if(event.type==='tool/call'&&data?.callId===currentCallId){
+      if(hasExplicitPreservationQuote(quote))return quote.trim()
+      return undefined
+    }
+  }
+}
+
+/** Recover the latest *delivered* artifact for read-only verification, including a repair that has no standalone brief. */
+export function findDeliveredH3Artifact(events:readonly Event[],currentCallId:string,ngOnly=false):string|undefined{
+  let request=0,review=false
+  const calls=new Map<string,number>();let last:{ request:number;path:string }|undefined
+  for(const event of events){
+    const d=record(event.data)
+    if(event.type==='user/message'&&record(d?.source)?.kind==='user'){
+      request++;const q=textBlocks(d?.content).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+      review=/\b(?:revisa|verifica|inspecciona|evalua|review|verify|inspect)\b/u.test(q)
+        &&/\b(?:video|corto|clip|resultado|archivo|toma)\b/u.test(q)
+        &&!/(?:\b(?:otro|nuevo|nueva|new)\b|\b(?:haz|crea|genera|renderiza)\b)/u.test(q)
+    }
+    if(event.type==='tool/call'&&d?.name==='local_video_generation'&&typeof d.callId==='string'){
+      if(d.callId===currentCallId){return last&&(last.request===request||review)?last.path:undefined}
+      calls.set(d.callId,request)
+    }
+    if(event.type==='tool/result'){
+      const m=record(d?.message),src=record(m?.source)
+      if(src?.kind!=='tool'||typeof src.callId!=='string'||!calls.has(src.callId)||!Array.isArray(m?.content))continue
+      for(const b of m.content.map(record)){
+        if(b?.type!=='tool-result'||b.isError===true)continue
+        const text=textBlocks(b.content)
+        if(ngOnly&&!text.includes('Prueba local Director NG:'))continue
+        const match=
+          /^(?:Video local generado: |Montaje local guardado en )(.+?[\\/]minimax-h3-[0-9a-f-]{36}\.mp4) MP4 de \d+ bytes\./iu.exec(text)
+        const sourceRequest=calls.get(src.callId)
+        if(sourceRequest!==undefined&&match?.[1]&&match[1].length<1024)last={ request:sourceRequest,path:match[1] }
+      }
+    }
+  }
+  return undefined
+}
+
+/** The original call and successful NG artifact must belong to the same
+ * conversation. A review or correction never trusts model-supplied new args. */
+export function findH3SavedOperation(events:readonly Event[],currentCallId:string):
+  { kind:'review'|'last-repair'|'memory-proof';args?:Record<string,unknown>;path?:string;quote:string }|undefined{
+  type Candidate={ args:Record<string,unknown>;path:string }
+  let quote='',latest:Candidate|undefined,original:Candidate|undefined
+  const calls=new Map<string,{ args?:Record<string,unknown>;prior?:Candidate;kind?:ReturnType<typeof classifyH3SavedIntent> }>()
+  for(const event of events){
+    const d=record(event.data)
+    if(event.type==='user/message'&&record(d?.source)?.kind==='user')quote=textBlocks(d?.content)
+    if(event.type==='tool/call'&&d?.name==='local_video_generation'&&typeof d.callId==='string'){
+      const kind=classifyH3SavedIntent(quote)
+      if(d.callId===currentCallId){
+        if(!kind)return undefined
+        const duration=/\b(\d+)\s*(?:segundos?|seconds?)\b/iu.exec(quote)?.[1]
+        const explicitOriginal=kind==='review'&&/\b(?:(?:video|corto|clip|candidato)\s+original|original\s+(?:video|clip|candidate))\b/iu.test(quote)
+        const selected=explicitOriginal?original:latest
+        const args=selected?.args
+        const verified=!!args&&Array.isArray(args.scenes)&&(!duration||Number(duration)===args.durationSeconds)
+        return { kind,quote,...(verified&&selected?{ args,path:selected.path }:{}) }
+      }
+      const recovered=findExplicitSplit24Draft(events,d.callId)
+      const args=recovered?closeSingleTerminalStateOut(recovered):standaloneArguments(d.arguments)
+      calls.set(d.callId,{ ...(args?{ args }:{}),...(original?{ prior:original }:{}),...(kind?{ kind }:{}) })
+    }
+    if(event.type!=='tool/result')continue
+    const m=record(d?.message),src=record(m?.source)
+    if(src?.kind!=='tool'||typeof src.callId!=='string'||!calls.has(src.callId)||!Array.isArray(m?.content)||d?.error)continue
+    for(const b of m.content.map(record)){
+      if(b?.type!=='tool-result'||b.isError===true)continue
+      const text=textBlocks(b.content)
+      const delivered=/^(?:Video local generado: |Montaje local guardado en )(.+?[\\/]minimax-h3-[a-f0-9-]{36}\.mp4) MP4 de \d+ bytes\./iu
+      const match=delivered.exec(text)
+      if(!match?.[1])continue
+      const call=calls.get(src.callId),path=match[1]
+      // A qualification artifact is never the active production candidate.
+      if(call?.kind==='memory-proof')continue
+      // Read-only review of either branch must not change the active candidate.
+      if(call?.kind==='review'&&(latest?.path===path||original?.path===path))continue
+      const retake=text.includes('Se conservaron los tres latentes originales y solo se remuestreo la ultima parte nativa.')
+      if(retake&&call?.kind==='last-repair'&&call.prior&&original?.path===call.prior.path
+        &&call.prior.args.durationSeconds===16&&Array.isArray(call.prior.args.scenes)&&call.prior.args.scenes.length===4){
+        latest={ path,args:call.prior.args }
+        continue
+      }
+      if(text.includes('Prueba local Director NG:')&&call?.args){
+        original={ path,args:call.args }
+        latest=original
+        continue
+      }
+      if(latest?.path===path||original?.path===path)continue
+      latest=undefined;original=undefined
+    }
+  }
+  return undefined
+}
+
+/** Recover only the exact complete 24/6 draft rejected by the old generic
+ * duration gate, never its model-authored four-shot rewrite. No replay after
+ * a candidate/reference or a changed human request. */
+export function findExplicitSplit24Draft(events:readonly Event[],currentCallId:string):Record<string,unknown>|undefined{
+  let quote='',generation=0,origin=0
+  let prior:Record<string,unknown>|undefined,eligible=false
+  const calls=new Map<string,{ generation:number;args:Record<string,unknown> }>()
+  for(const event of events){
+    const d=record(event.data)
+    if(event.type==='user/message'&&record(d?.source)?.kind==='user'){
+      quote=textBlocks(d?.content);generation++
+      const exact=explicitStandaloneSplit24Request(quote),continuation=sameVideoRequest(quote)
+      if(!exact||!continuation){prior=undefined;eligible=false;origin=generation}
+    }
+    if(event.type==='tool/call'&&d?.name==='local_video_generation'&&typeof d.callId==='string'){
+      if(d.callId===currentCallId)return explicitStandaloneSplit24Request(quote)&&eligible&&generation>=origin?prior:undefined
+      const args=standaloneArguments(d.arguments)
+      if(explicitStandaloneSplit24Request(quote)&&args?.durationSeconds===24&&Array.isArray(args.scenes)&&args.scenes.length===6
+        &&args.scenes.every(v=>typeof v==='string'&&v.trim().length&&v.length<=2000)
+        &&Array.isArray(args.dialogue)&&args.dialogue.length===6&&args.dialogue.every(v=>typeof v==='string')
+        &&record(args.nativeAudio))calls.set(d.callId,{ generation,args })
+    }
+    if(event.type==='tool/media-preview'&&typeof d?.callId==='string'){
+      const kind=d.kind
+      if(['reference','candidate','accepted','rejected','assembly'].includes(String(kind))){eligible=false;prior=undefined}
+    }
+    if(event.type!=='tool/result')continue
+    const m=record(d?.message),src=record(m?.source)
+    if(src?.kind!=='tool'||typeof src.callId!=='string')continue
+    const call=calls.get(src.callId)
+    if(!call||call.generation<origin||!Array.isArray(m?.content))continue
+    const code=record(d?.error)?.code
+    const legacy=m.content.map(record).some(b=>b?.type==='tool-result'&&b.isError===true
+      &&/^Error:\s*Se requiere un plan con hasta 240 tomas equilibradas de 5 a 15 segundos\.$/u.test(textBlocks(b.content).trim()))
+    if(code==='PHOENIX_H3_SPLIT24_PLAN_REQUIRED'||legacy){prior??=call.args;eligible=true}
+    else if(hasDeliveredEvidence(m)){prior=undefined;eligible=false}
+  }
+  return undefined
+}
+
+
+/** Syntax-only recovery for a single unfinished terminal endpoint. Never infer
+ * a missing endpoint, edit a spoken line, or repair ambiguous bracket nesting. */
+export function closeSingleTerminalStateOut(args:Record<string,unknown>):Record<string,unknown>{
+  const scenes=args.scenes
+  if(!Array.isArray(scenes)||scenes.length<2||!scenes.every(s=>typeof s==='string'))return args
+  const last=scenes.length-1
+  let pending=-1
+  for(let i=0;i<scenes.length;i++){
+    const scene=scenes[i] as string
+    let opening=-1
+    for(let j=0;j<scene.length;j++){
+      if(scene[j]==='['){if(opening>=0)return args;opening=j}
+      else if(scene[j]===']'){if(opening<0)return args;opening=-1}
+    }
+    if(opening>=0){if(i!==last)return args;pending=opening}
+  }
+  if(pending<0)return args
+  const tail=scenes[last] as string
+  const match=/^\[state-out:\s*([^\[\]\r\n]+)$/iu.exec(tail.slice(pending))
+  const value=match?.[1]?.trim()
+  if(!value||value.length<4||value.length>H3_PRODUCTION_LIMITS.state
+    ||tail.length>=H3_PRODUCTION_LIMITS.scene
+    ||(tail.match(/\[state-out:/giu)??[]).length!==1
+    ||(tail.match(/\[state-in:\s*[^\[\]\r\n]+\]/giu)??[]).length!==1
+    ||/[\u0000-\u001f\u007f]/u.test(value))return args
+  return { ...args,scenes:scenes.map((scene,i)=>i===last?scene+']':scene) }
+}

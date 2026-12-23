@@ -85,3 +85,30 @@ test('native high detail keeps joint audio and 24 fps without changing preview d
   assert.equal(g['14'].inputs.fps, 24);
   assert.throws(() => buildRef2vaGraph('Quiet room', 43, 5, false, false, 0, '8k'));
 });
+
+test('selects the pinned baked TurboFusion checkpoint without AnyFlow LoRA or scheduler', () => {
+  const graph = buildRef2vaGraph('A roof at sunset', 42, 6, false, false, 0, '480p', 'singularity-v3-turbofusion8');
+  assert.match(graph['1'].inputs.unet_name, /SingularityV3.*TurboFusion8s.*int8/);
+  assert.equal(graph['9'].class_type, 'BasicScheduler');
+  assert.equal(graph['9'].inputs.steps, 8);
+  assert.equal(graph['9'].inputs.scheduler, 'simple');
+  assert.equal(graph['20'].inputs.steps, 8);
+  assert.equal(graph['7'].inputs.shift_video, 12);
+  assert.equal(graph['7'].inputs.shift_audio, 3);
+  assert.equal(graph['10'].inputs.sampler_name, 'euler');
+  assert.equal(Object.values(graph).some(node => /lora/i.test(node.class_type)), false);
+});
+
+test('Singularity uses the previous silent video frames for continuity and retains native audio', () => {
+  const graph = buildRef2vaGraph('Continue the motion', 42, 6, true, false, 0, '480p', 'singularity-v3-turbofusion8');
+  const [components] = graph['5'].inputs['ref_videos.ref_video_0'];
+  const [load] = graph[components].inputs.video;
+  assert.equal(graph[components].class_type, 'GetVideoComponents');
+  assert.deepEqual(graph[load], { class_type: 'LoadVideo', inputs: { file: 'previous.mp4' } });
+  assert.equal(graph['5'].inputs['ref_video_audios.ref_video_audio_0'], undefined);
+  assert.equal(graph['14'].inputs.audio[0], '13');
+});
+
+test('rejects accidental selection of an unknown renderer profile', () => {
+  assert.throws(() => buildRef2vaGraph('A roof at sunset', 42, 6, false, false, 0, '480p', 'unknown'), /profile/i);
+});

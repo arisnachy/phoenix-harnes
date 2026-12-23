@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { verifyLocalH3Dialogue } from '../src/local-h3-dialogue.js'
 
-const speech = vi.hoisted(() => ({ primary: 'La Luna ilumina el jardín.', fallback: undefined as string | undefined, receipt: undefined as unknown, calls: [] as number[] }))
+const speech = vi.hoisted(() => ({ primary: 'La Luna ilumina el jardín.', fallback: undefined as string | { text: string; start: number; end: number } | undefined, receipt: undefined as unknown, independent: undefined as string | undefined, calls: [] as number[] }))
 
 vi.mock('node:child_process', () => ({
   execFile: (_cmd: string, args: string[], opts: { timeout: number }, done: (error: null, result: string) => void) => {
@@ -9,7 +9,7 @@ vi.mock('node:child_process', () => ({
     return {
       stdin: {
         on: vi.fn(),
-        end: () => done(null, JSON.stringify(args.includes('large-v3') ? speech.fallback ?? null : args.includes('speech') ? speech.receipt ?? speech.primary : 'la Luna y Lumina el jardín.')),
+        end: () => done(null, JSON.stringify(args.includes('parakeet') ? speech.independent ?? null : args.includes('large-v3') ? speech.fallback ?? null : args.includes('speech') ? speech.receipt ?? speech.primary : 'la Luna y Lumina el jardín.')),
       },
     }
   },
@@ -20,7 +20,7 @@ it('checks continuous speech without VAD splits and holds uncertain extra words 
   const check = (line: string) => verifyLocalH3Dialogue(clip, line, 'Spanish', new AbortController().signal)
   expect(await check('La luna ilumina el jardín.')).toBe(true)
   expect(await check('La luna ilumina.')).toBe('review')
-  expect(await check('')).toBe(false)
+  expect(await check('')).toBe('review')
 })
 
 
@@ -31,7 +31,7 @@ it('uses the second model for an unresolved discrepancy and holds extra words', 
     speech.calls.length = 0
     speech.primary = 'Bienvenidos al Show de King.'
     expect(await check()).toBe('review')
-    expect(speech.calls).toEqual([75_000, 45_000])
+    expect(speech.calls).toEqual([75_000, 90_000])
     speech.fallback = 'Bienvenidos al show de Ken.'
     expect(await check()).toBe(true)
     speech.fallback = undefined
@@ -88,4 +88,146 @@ it('reports real speech bounds only on an accepted native line', async () => {
       AbortSignal.timeout(5000), undefined, bounds)).toBe(true)
     expect(bounds).toHaveBeenCalledTimes(1)
   } finally { speech.receipt = undefined }
+})
+
+
+it('uses only the exact recognizer bounds and does not approve a disputed tail', async () => {
+  const clip = Buffer.from('0000ftypisom')
+  const bounds = vi.fn()
+  const check = () => verifyLocalH3Dialogue(clip, 'La señal ya volvió.', 'es-DO', AbortSignal.timeout(5000), undefined, bounds)
+  try {
+    speech.receipt = { text: 'La señal ya volteó.', start: 0, end: 6.18 }
+    speech.fallback = { text: 'La señal ya volvió.', start: 0.31, end: 5.4 }
+    expect(await check()).toBe(true)
+    expect(bounds).toHaveBeenCalledExactlyOnceWith({ start: 0.31, end: 5.4 })
+    speech.fallback = { text: 'La señal ya volvió. Todavía falta una cosa.', start: 0, end: 6.18 }
+    expect(await check()).toBe('review')
+    expect(bounds).toHaveBeenCalledTimes(1)
+  } finally { speech.receipt = undefined; speech.fallback = undefined }
+})
+
+
+it('uses an exact second timing only when the exact first transcript touches the retained cut', async () => {
+  const clip = Buffer.from('0000ftypisom')
+  const spoken = 'Le falta la lengua y las marcas están frescas.'
+  const onVerified = vi.fn()
+  const verify = () => verifyLocalH3Dialogue(clip, spoken, 'Spanish', AbortSignal.timeout(5000), 'Elena', onVerified, 5.92)
+  try {
+    speech.receipt = { text: spoken, start: 0, end: 6 }
+    speech.fallback = { text: spoken, start: 0, end: 5.7 }
+    expect(await verify()).toBe(true)
+    expect(onVerified).toHaveBeenCalledExactlyOnceWith({ start: 0, end: 5.7 })
+    speech.fallback = { text: spoken + ' Habla alguien más.', start: 0, end: 5.7 }
+    expect(await verify()).toBe('review')
+    speech.fallback = { text: spoken, start: 0, end: 6 }
+    expect(await verify()).toBe('review')
+    expect(onVerified).toHaveBeenCalledTimes(1)
+  } finally { speech.receipt = undefined; speech.fallback = undefined }
+})
+
+it('distinguishes independently corroborated late speech from bad dialogue', async () => {
+  const clip = Buffer.from('0000ftypisom')
+  const late = vi.fn()
+  const bounds = vi.fn()
+  try {
+    speech.receipt = { text: 'Nadie sube a la sonse, solo baja.', start: 1.48, end: 5.32 }
+    speech.fallback = { text: 'Nadie sube a las once. Solo baja.', start: 1.28, end: 5.12 }
+    const check = () => verifyLocalH3Dialogue(clip, 'Nadie sube a las once. Solo baja.', 'Spanish', AbortSignal.timeout(5000), 'Tomás', bounds, 4.75, late)
+    expect(await check()).toBe(true)
+    expect(late).toHaveBeenCalledExactlyOnceWith({ start: 1.28, end: 5.12 })
+    late.mockClear()
+    speech.receipt = { text: 'Nadie sube a la sonse, solo baja.', start: 1.48, end: 4.6 }
+    expect(await check()).toBe(true)
+    expect(late).not.toHaveBeenCalled()
+    speech.receipt = { text: 'Nadie sube a la sonse, solo baja.', start: 1.48, end: 5.32 }
+    speech.fallback = { text: 'Nadie sube a las once. Solo baja.', start: 1.28, end: 4.4 }
+    expect(await check()).toBe(true)
+    expect(late).not.toHaveBeenCalled()
+  } finally { speech.receipt = undefined; speech.fallback = undefined }
+})
+
+it('confirms a two-word literal that crosses the requested trim using both exact word clocks',async()=>{
+  const late=vi.fn()
+  try{
+    speech.receipt={ text:'¿Qué extraño?',start:4.04,end:6.22 }
+    speech.fallback={ text:'¡Qué extraño!',start:3.78,end:6.02 }
+    await verifyLocalH3Dialogue(Buffer.from('0000ftypisom'),'Qué extraño','Spanish',AbortSignal.timeout(5000),'Mira',undefined,5.92,late)
+    expect(late).toHaveBeenCalledExactlyOnceWith({ start:3.78,end:6.22 })
+    late.mockClear()
+    speech.fallback={ text:'Qué extraño',start:3.78,end:5.82 }
+    expect(await verifyLocalH3Dialogue(Buffer.from('0000ftypisom'),'Qué extraño','Spanish',AbortSignal.timeout(5000),'Mira',undefined,5.92,late)).toBe(true)
+    expect(late).not.toHaveBeenCalled()
+  }finally{speech.receipt=undefined;speech.fallback=undefined}
+})
+
+it('preserves a corroborated natural interjection and full speech tail, but not other added words', async () => {
+  const clip = Buffer.from('0000ftypisom')
+  const late = vi.fn(), bounds = vi.fn()
+  const verify = () => verifyLocalH3Dialogue(clip, 'Qué extraño', 'es', AbortSignal.timeout(5000), 'Mira', bounds, 5.92, late)
+  try {
+    speech.receipt = { text: 'Ah, que extraño.', start: 3.88, end: 6.4 }
+    speech.fallback = { text: 'Ah, qué extraño.', start: 3.1, end: 6.14 }
+    expect(await verify()).toBe('review')
+    expect(late).toHaveBeenCalledExactlyOnceWith({ start: 3.1, end: 6.4 })
+    expect(bounds).not.toHaveBeenCalled()
+    speech.receipt = { text: 'Ah, qué extraño.', start: 2, end: 4.5 }
+    speech.fallback = { text: 'Qué extraño.', start: 2.1, end: 4.35 }
+    expect(await verify()).toBe(true)
+    expect(bounds).toHaveBeenCalledExactlyOnceWith({ start: 2, end: 4.5 })
+    speech.receipt = { text: 'Yo, qué extraño.', start: 2, end: 4.5 }
+    speech.fallback = { text: 'Yo, qué extraño.', start: 2.1, end: 4.35 }
+    expect(await verify()).toBe('review')
+    expect(bounds).toHaveBeenCalledTimes(1)
+  } finally { speech.receipt = undefined; speech.fallback = undefined }
+})
+
+it('uses a distinct recognizer to confirm unsolicited words even with a three-word script', async () => {
+  vi.stubEnv('PHOENIX_H3_PARAKEET_DIR','test-model-dir')
+  const clip=Buffer.from('0000ftypisom')
+  const check=()=>verifyLocalH3Dialogue(clip,'No lo toques','Spanish',AbortSignal.timeout(5000),'Cientifico')
+  try {
+    speech.primary='Scientifico? No lo toques.'
+    speech.fallback='Cientifico, no lo toques.'
+    speech.independent='Cientifico. No lo toques.'
+    expect(await check()).toBe(false)
+    speech.independent='No lo toques.'
+    expect(await check()).toBe('review')
+    speech.independent=undefined
+    expect(await check()).toBe('review')
+  } finally {
+    vi.unstubAllEnvs()
+    speech.primary='La Luna ilumina el jardin.'
+    speech.fallback=undefined
+    speech.independent=undefined
+  }
+})
+
+it('strict mode uses a configured independent voice reader only to break a disagreement, never assigns its timestamps',async()=>{
+  vi.stubEnv('PHOENIX_H3_PARAKEET_DIR','test-model-dir')
+  const clip=Buffer.from('0000ftypisom'), bounds=vi.fn(), evidence=vi.fn()
+  const check=(limit?:number)=>verifyLocalH3Dialogue(clip,'Gracias, don Ramos, hasta luego','Spanish',AbortSignal.timeout(5000),
+    'Lucia',bounds,limit,undefined,'strict-pronunciation',evidence)
+  try {
+    speech.calls.length=0
+    speech.receipt={ text:'Gracias de un Ramos hasta luego',start:5.72,end:7.56 }
+    speech.fallback={ text:'Gracias Don Ramos hasta luego',start:5.78,end:7.34 }
+    speech.independent='Gracias, don Ramos, hasta luego'
+    expect(await check()).toBe(true)
+    expect(speech.calls).toEqual([75_000,90_000,45_000])
+    expect(bounds).not.toHaveBeenCalled()
+    expect(evidence).toHaveBeenLastCalledWith(expect.objectContaining({ third:speech.independent }))
+    expect(await check(8)).toBe('review')
+    speech.independent='Gracias, don Ramos, hasta mañana'
+    expect(await check()).toBe('review')
+    speech.calls.length=0
+    speech.receipt=speech.fallback
+    expect(await check(8)).toBe(true)
+    expect(speech.calls).toEqual([75_000,90_000])
+  }finally{
+    vi.unstubAllEnvs()
+    speech.receipt=undefined
+    speech.fallback=undefined
+    speech.independent=undefined
+    speech.calls.length=0
+  }
 })

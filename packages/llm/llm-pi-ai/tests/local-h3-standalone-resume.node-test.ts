@@ -1,0 +1,264 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation, findExplicitSplit24Draft, closeSingleTerminalStateOut } from '../src/local-h3-standalone-resume.ts'
+
+const human=(text:string)=>({ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',text }] } })
+const call=(callId:string,args:unknown)=>({ type:'tool/call',data:{
+  name:'local_video_generation',callId,arguments:JSON.stringify(args),
+} })
+const preview=(callId:string)=>({ type:'tool/media-preview',data:{
+  callId,kind:'reference',previewId:'a'.repeat(64)+':reference:0:'+'b'.repeat(64),
+} })
+const result=(callId:string,code:string)=>({ type:'tool/result',data:{
+  message:{ source:{ kind:'tool',callId } },error:{ code },
+} })
+const original={ imagePrompt:'Bridge at dusk',scenes:['One','Two','Three'],durationSeconds:18 }
+const changed={ ...original,scenes:['One','Two','A new ending'] }
+const resume=human('Continúa el mismo corto, reutiliza la referencia que ya preparaste y aprobaste')
+
+test('reuses executed whole plan across more than one resume, excluding failed or altered arguments',()=>{
+  const events=[human('Hazme un corto de suspenso'),call('a',original),preview('a'),
+    call('d',changed),result('d','TOOL_NOT_OFFERED'),call('p',changed),result('p','INVALID_ARGS'),
+    resume,call('old-resume',changed),preview('old-resume'),resume,call('b',changed)]
+  assert.deepEqual(findLocalH3StandaloneResume(events,'b'),{ kind:'resume',args:original })
+  assert.deepEqual(findLocalH3StandaloneResume(structuredClone(events),'b'),{ kind:'resume',args:original })
+})
+
+test('only intervenes on same-video human continuity, and never reuses a series or WAV authorization',()=>{
+  const start=[human('Haz un corto'),call('a',original),result('a','PHOENIX_H3_QA_TERMINAL')]
+  assert.deepEqual(findLocalH3StandaloneResume([...start,human('Continúa el mismo corto pero cambia el final'),call('b',changed)],'b'),{ kind:'normal' })
+  assert.deepEqual(findLocalH3StandaloneResume([...start,human('Haz otro video'),call('b',changed)],'b'),{ kind:'normal' })
+  assert.deepEqual(findLocalH3StandaloneResume([...start,call('s',{ ...original,seriesId:'my-series',episode:2 }),preview('s'),
+    resume,call('b',changed)],'b'),{ kind:'unavailable' })
+  assert.deepEqual(findLocalH3StandaloneResume([...start,call('w',{ ...original,guideWav:'vo.wav' }),preview('w'),
+    resume,call('b',changed)],'b'),{ kind:'unavailable' })
+  assert.deepEqual(findLocalH3StandaloneResume([human('Haz un corto'),call('a',original),result('a','TOOL_NOT_OFFERED'),
+    resume,call('b',changed)],'b'),{ kind:'unavailable' })
+})
+
+test('recovers the exact admitted standalone plan after a saved reference review, not a preflight rejection',()=>{
+  const saved={ type:'tool/result',data:{
+    message:{ source:{ kind:'tool',callId:'b' },content:[{ type:'tool-result',isError:true,
+      content:[{ type:'text',text:'Error: Referencia conservada; estado inicial no certificado: Hallazgos visuales de referencia inválidos.' }] }] },
+    error:{ code:'UNKNOWN' },
+  } }
+  const prior=[human('Haz un corto'),call('a',original),result('a','INVALID_ARGS'),call('b',changed),saved]
+  assert.deepEqual(findLocalH3StandaloneResume([...prior,resume,call('c',{})],'c'),{ kind:'resume',args:changed })
+  assert.deepEqual(findLocalH3StandaloneResume([human('Haz un corto'),call('a',original),
+    result('a','PHOENIX_H3_REFERENCE_REVIEW'),resume,call('c',{})],'c'),{ kind:'resume',args:original })
+})
+
+test('an explicit model-selected revision recovers original arguments, not the changed or denied plan',()=>{
+  const repair={ standaloneRepair:{ ordinal:3,direction:'Correct the camera; preserve other shots.' } }
+  const events=[human('Haz un corto'),call('original',original),preview('original'),call('denied',changed),
+    result('denied','TOOL_NOT_OFFERED'),human('Haz que el último empalme quede natural sin tocar el resto.'),call('repair',repair)]
+  assert.deepEqual(findLocalH3StandaloneResume(events,'repair',true),{ kind:'resume',args:original })
+  assert.deepEqual(findLocalH3StandaloneResume([human('Corrige ese corto'),call('repair',repair)],'repair',true),{ kind:'unavailable' })
+})
+test('failed editorial repair does not replace the immutable original plan on the next repair',()=>{
+  const repair={ standaloneRepair:{ ordinal:3,direction:'Preserve costume and camera.' } }
+  const events=[human('Haz un corto'),call('original',original),preview('original'),
+    human('Corrige el final'),call('failed-repair',repair),result('failed-repair','PHOENIX_H3_REFERENCE_REVIEW'),
+    human('Repara el final sin tocar lo anterior'),call('next-repair',repair)]
+  assert.deepEqual(findLocalH3StandaloneResume(events,'next-repair',true),{ kind:'resume',args:original })
+})
+
+
+test('an editorial retry using empty or whole-plan arguments cannot shadow the original evidence',()=>{
+  const originalTwo={ ...original,scenes:['One','Two'],durationSeconds:12 }
+  const fix=human('Conserva la primera toma intacta y corrige solo la segunda.')
+  const events=[human('Haz un corto'),call('original',originalTwo),preview('original'),
+    fix,call('empty-repair',{}),result('empty-repair','PHOENIX_H3_REFERENCE_REVIEW'),
+    fix,call('mistaken-whole-plan',changed),result('mistaken-whole-plan','PHOENIX_H3_REFERENCE_REVIEW'),
+    fix,call('next-repair',{ standaloneRepair:{ ordinal:2,direction:'Correct camera.' } })]
+  assert.deepEqual(findLocalH3StandaloneResume(events,'next-repair',true),{ kind:'resume',args:originalTwo })
+})
+
+test('autonomous last-cut repair selects the current request with terminal QA and a verified prefix only once',()=>{
+  const repair={ standaloneRepair:{ ordinal:3,direction:'Keep the original line, fix camera.',replacementScene:'Vidal sits alone.' } }
+  const accepted=(id:string,ordinal:number)=>({ type:'tool/media-preview',data:{ callId:id,kind:'accepted',ordinal,
+    previewId:'a'.repeat(64)+':accepted:'+ordinal+':'+'b'.repeat(64) } })
+  const rejected={ type:'tool/media-preview',data:{ callId:'a',kind:'rejected',ordinal:3,
+    previewId:'a'.repeat(64)+':rejected:3:'+'c'.repeat(64) } }
+  const start=[human('Haz un corto'),call('a',original),accepted('a',1),accepted('a',2),rejected,result('a','PHOENIX_H3_QA_TERMINAL')]
+  assert.deepEqual(findLocalH3StandaloneResume([...start,call('repair',repair)],'repair',true),{ kind:'resume',args:original })
+  assert.equal(findLocalH3StandaloneResume([...start,call('repair',repair),result('repair','PHOENIX_H3_QA_TERMINAL'),
+    call('again',repair)],'again',true).kind,'unavailable')
+  assert.equal(findLocalH3StandaloneResume([human('Haz un corto'),call('a',original),rejected,result('a','PHOENIX_H3_QA_TERMINAL'),
+    call('repair',repair)],'repair',true).kind,'unavailable')
+})
+
+test('a natural defect-recovery request resumes the delivered plan instead of creating a default 15-second plan',()=>{
+  const lab={ ...original,scenes:['One','Two'],durationSeconds:12 }
+  const accepted={ type:'tool/media-preview',data:{ callId:'actual',kind:'accepted',ordinal:1,
+    previewId:'a'.repeat(64)+':accepted:1:'+'b'.repeat(64) } }
+  const candidate={ type:'tool/media-preview',data:{ callId:'actual',kind:'candidate',ordinal:2,
+    previewId:'a'.repeat(64)+':candidate:2:'+'c'.repeat(64) } }
+  const request=human('Contin\u00faa el mismo corto del laboratorio desde las tomas guardadas y corrige cualquier defecto que encuentres, sin empezar de cero.')
+  const events=[human('Haz un corto de doce segundos'),call('early',original),preview('early'),
+    call('actual',lab),accepted,candidate,result('actual','PHOENIX_H3_QA_TERMINAL'),
+    request,call('resume',{})]
+  assert.deepEqual(findLocalH3StandaloneResume(events,'resume'),{ kind:'resume',args:lab })
+  assert.deepEqual(findLocalH3StandaloneResume([...events.slice(0,-2),
+    human('Continua el mismo corto y cambia el final para que ella escape.'),call('changed',changed)],'changed'),{ kind:'normal' })
+})
+
+test('within the same originating request prefer real rendered evidence over later references only',()=>{
+  const lab={ ...original,scenes:['One','Two'],durationSeconds:12 }
+  const accepted={ type:'tool/media-preview',data:{ callId:'actual',kind:'accepted',ordinal:1,
+    previewId:'a'.repeat(64)+':accepted:1:'+'b'.repeat(64) } }
+  const events=[human('Haz un corto'),call('actual',lab),accepted,result('actual','PHOENIX_H3_QA_TERMINAL'),
+    call('wrong',changed),preview('wrong'),result('wrong','PHOENIX_H3_REFERENCE_REVIEW'),
+    resume,call('again',{})]
+  assert.deepEqual(findLocalH3StandaloneResume(events,'again'),{ kind:'resume',args:lab })
+})
+
+test('a resumed request repairs the final rejected shot against the original accepted revision, once',()=>{
+  const lab={ ...original,scenes:['One','Two'],durationSeconds:12 }
+  const media=(callId:string,kind:string,ordinal:number,rev='a')=>({ type:'tool/media-preview',data:{
+    callId,kind,ordinal,previewId:rev.repeat(64)+':'+kind+':'+ordinal+':'+'b'.repeat(64) } })
+  const repair={ standaloneRepair:{ ordinal:2,direction:'Keep green sleeve and original dialogue.' } }
+  const start=[human('Haz un corto de doce segundos'),call('actual',lab),media('actual','accepted',1),
+    media('actual','candidate',2),result('actual','PHOENIX_H3_QA_TERMINAL'),
+    human('Continua el mismo corto y corrige cualquier defecto que encuentres sin empezar de cero.'),
+    call('premature',repair),result('premature','INVALID_ARGS'),
+    call('resumed',changed),media('resumed','rejected',2),result('resumed','PHOENIX_H3_QA_TERMINAL')]
+  assert.deepEqual(findLocalH3StandaloneResume([...start,call('repair',repair)],'repair',true),{ kind:'resume',args:lab })
+  assert.deepEqual(findLocalH3StandaloneResume([...start,call('repair',repair),result('repair','INVALID_ARGS'),
+    call('again',repair)],'again',true),{ kind:'unavailable' })
+  const foreign=[...start.slice(0,-2),media('resumed','rejected',2,'c'),result('resumed','PHOENIX_H3_QA_TERMINAL')]
+  assert.deepEqual(findLocalH3StandaloneResume([...foreign,call('repair',repair)],'repair',true),{ kind:'unavailable' })
+})
+
+test('recovers exact pre-render plan when the host saved references but individual portrait review stopped',()=>{
+  const progress={ type:'tool/media-preview',data:{ callId:'a',kind:'progress',
+    previewId:'a'.repeat(64)+':progress:references:0:1797985640819' } }
+  const stopped={ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:'a' },
+    content:[{ type:'tool-result',isError:true,content:[{ type:'text',
+      text:'Error: No se pudo localizar el hablante en la referencia grupal. Retrato demasiado amplio; no hay un recorte individual seguro.' }] }] } } }
+  const request=human('Continúa el mismo corto de ocho segundos en dos cortes de cuatro segundos, conserva las referencias que ya están bien y termina el video.')
+  const base=[human('Hazme un corto'),call('a',original)]
+  assert.deepEqual(findLocalH3StandaloneResume([...base,progress,stopped,request,call('b',changed)],'b'),{ kind:'resume',args:original })
+  assert.equal(findLocalH3StandaloneResume([...base,progress,request,call('b',changed)],'b').kind,'unavailable')
+  assert.equal(findLocalH3StandaloneResume([...base,stopped,request,call('b',changed)],'b').kind,'unavailable')
+})
+
+test('an empty retry within the original human request recovers the admitted eight-second brief, never defaults to fifteen seconds',()=>{
+  const eight={ ...original,durationSeconds:8,scenes:['One','Two'] }
+  const fifteen={ ...original,durationSeconds:15,scenes:['One','Two','Three'] }
+  const events=[human('Haz un corto de ocho segundos'),call('a',eight),result('a','PHOENIX_H3_REFERENCE_REVIEW')]
+  assert.deepEqual(findLocalH3StandaloneResume([...events,call('b',{})],'b'),{ kind:'resume',args:eight })
+  assert.deepEqual(findLocalH3StandaloneResume([...events,call('b',fifteen)],'b'),{ kind:'resume',args:eight })
+  assert.deepEqual(findLocalH3StandaloneResume([...events,human('Haz otro de quince segundos'),call('b',fifteen)],'b'),{ kind:'normal' })
+  assert.deepEqual(findLocalH3StandaloneResume([...events,call('b',{ ...eight,imagePrompt:'Corrected composition' })],'b'),{ kind:'normal' })
+})
+
+test('empty follow-up after a completed standalone repair inspects the repaired artifact, never defaults to 15 seconds',()=>{
+  const path='C:\\workspace\\.artifacts\\generated-videos\\minimax-h3-11111111-1111-4111-8111-111111111111.mp4'
+  const receipt={ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:'repair' },content:[{ type:'tool-result',isError:false,content:[{ type:'text',text:'Video local generado: '+path+' MP4 de 4235986 bytes. Pista de video presente.' }] }] } } }
+  const events=[human('Rehaz el mismo corto'),call('repair',{ standaloneRepair:{ ordinal:2,direction:'Correct ladder' } }),receipt,call('review',{})]
+  assert.equal(findDeliveredH3Artifact(events,'review'),path)
+  assert.equal(findDeliveredH3Artifact([...events,human('Haz otro video'),call('new',{})],'new'),undefined)
+  assert.equal(findDeliveredH3Artifact([...events,human('Revisa este video sin cambios'),call('new-review',{})],'new-review'),path)
+})
+test('a complete NG candidate blocks an automatic full-plan retry, preserving the exact existing video',()=>{
+  const path='C:/workspace/.artifacts/generated-videos/minimax-h3-22222222-2222-4222-8222-222222222222.mp4'
+  const receipt=(id:string,ng:boolean)=>({ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:id },content:[{ type:'tool-result',isError:false,content:[{ type:'text',text:'Video local generado: '+path+' MP4 de 1582913 bytes. '+(ng?'Prueba local Director NG: montaje conjunto de 2 tomas. Candidato conservado: no es entrega aprobada.':'Otro motor.') }] }] } } })
+  const base=[human('Haz un corto'),call('ng',original),receipt('ng',true),call('repair',{ standaloneRepair:{ ordinal:2,direction:'Fix cup' } }),result('repair','INVALID_ARGS'),call('new-plan',changed)]
+  assert.equal(findDeliveredH3Artifact(base,'new-plan',true),path)
+  assert.equal(findDeliveredH3Artifact([...base,human('Haz otro video'),call('different',changed)],'different',true),undefined)
+  assert.equal(findDeliveredH3Artifact([human('Haz un corto'),call('ng',original),receipt('ng',false),call('new-plan',changed)],'new-plan',true),undefined)
+})
+
+test('typed incomplete structural preflight preserves exact admitted standalone brief within same user request only',()=>{
+  const sixteen={ ...original,durationSeconds:16,scenes:['One','Two','Three','Four'] }
+  const revised={ ...sixteen,imagePrompt:'Wrong new reference',scenes:['Different','Two','Three','Four'] }
+  const events=[human('Haz un corto de dieciseis segundos'),call('a',sixteen),result('a','PHOENIX_H3_PREFLIGHT_INCOMPLETE')]
+  assert.deepEqual(findLocalH3StandaloneResume([...events,call('b',{})],'b'),{ kind:'resume',args:sixteen })
+  assert.deepEqual(findLocalH3StandaloneResume([...events,call('b',revised)],'b'),{ kind:'resume',args:sixteen })
+  assert.deepEqual(findLocalH3StandaloneResume([...events,human('Haz otro corto con otra ropa'),call('b',revised)],'b'),{ kind:'normal' })
+  assert.equal(findLocalH3StandaloneResume([...events,human('Continua el mismo corto'),call('b',{})],'b').kind,'unavailable')
+  assert.equal(findLocalH3StandaloneResume([...events,call('b',{ standaloneRepair:{ ordinal:2,direction:'Change camera' } })],'b',true).kind,'unavailable')
+  assert.equal(findLocalH3StandaloneResume([...events,call('b',{}),result('b','PHOENIX_H3_PREFLIGHT_INCOMPLETE'),call('c',{})],'c').kind,'unavailable')
+  assert.equal(findLocalH3StandaloneResume([human('Haz un corto'),call('a',sixteen),result('a','UNKNOWN'),call('b',{})],'b').kind,'normal')
+})
+
+test('saved candidate review resolves negated generation to exact NG production, not unrelated files or another brief',()=>{
+  const sixteen={ ...original,durationSeconds:16,scenes:['One','Two','Three','Four'] }
+  const path='C:/workspace/.artifacts/generated-videos/minimax-h3-22222222-2222-4222-2222-222222222222.mp4'
+  const delivery={ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:'ng' },content:[{ type:'tool-result',isError:false,
+    content:[{ type:'text',text:'Video local generado: '+path+' MP4 de 123 bytes. Prueba local Director NG: Candidato conservado.' }] }] } } }
+  const prior=[human('Haz un corto'),call('ng',sixteen),delivery]
+  const quote='Revisa de nuevo el mismo corto de 16 segundos que acabas de generar, usando el candidato guardado. No generes un video nuevo ni cambies el guion. Localiza problemas de voz y objetos.'
+  assert.deepEqual(findH3SavedOperation([...prior,human(quote),call('check',changed)],'check'),{ kind:'review',args:sixteen,path,quote })
+  assert.equal(findH3SavedOperation([...prior,human('Revisa el archivo de video de C:/otros'),call('check',{})],'check'),undefined)
+  assert.equal(findH3SavedOperation([...prior,human('Revisa el mismo corto y genera otro'),call('check',{})],'check'),undefined)
+  assert.equal(findH3SavedOperation([...prior,human('Revisa el mismo corto, no generes otro pero cambia el final'),call('check',{})],'check'),undefined)
+  assert.equal(findH3SavedOperation([...prior,human('Corrige únicamente la última toma y cambia la ropa'),call('check',{})],'check'),undefined)
+  assert.equal(findH3SavedOperation([...prior,human('Revisa el mismo corto de 12 segundos'),call('check',{})],'check')?.args,undefined)
+  const fix='Corrige únicamente la última toma'
+  assert.deepEqual(findH3SavedOperation([...prior,human(fix),call('check',changed)],'check'),{ kind:'last-repair',args:sixteen,path,quote:fix })
+  assert.equal(findH3SavedOperation([human(fix),call('check',{})],'check')?.args,undefined)
+})
+
+test('latest retake delivery retains exact original plan; explicit original and subsequent read-only review do not switch latest branch',()=>{
+  const sixteen={ ...original,durationSeconds:16,scenes:['One','Two','Three','Four'] }
+  const path='C:/workspace/.artifacts/generated-videos/minimax-h3-22222222-2222-4222-2222-222222222222.mp4'
+  const corrected='C:/workspace/.artifacts/generated-videos/minimax-h3-33333333-3333-4333-8333-333333333333.mp4'
+  const delivery=(id:string,p:string,warning:string)=>({ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:id },
+    content:[{ type:'tool-result',isError:false,content:[{ type:'text',text:'Video local generado: '+p+' MP4 de 123 bytes. '+warning }] }] } } })
+  const prior=[human('Haz un corto'),call('ng',sixteen),delivery('ng',path,'Prueba local Director NG: Candidato conservado.'),
+    human('Corrige solamente la ultima toma'),call('retake',{}),
+    delivery('retake',corrected,'Se conservaron los tres latentes originales y solo se remuestreo la ultima parte nativa.')]
+  const review='Revisa el mismo corto de 16 segundos'
+  assert.deepEqual(findH3SavedOperation([...prior,human(review),call('check',{})],'check'),{ kind:'review',args:sixteen,path:corrected,quote:review })
+  assert.equal(findH3SavedOperation([...prior,human('Revisa el candidato corregido'),call('check',{})],'check')?.path,corrected)
+  const explicit='Revisa el corto original'
+  assert.deepEqual(findH3SavedOperation([...prior,human(explicit),call('check',{})],'check'),{ kind:'review',args:sixteen,path,quote:explicit })
+  const after=[...prior,human(explicit),call('old-review',{}),delivery('old-review',path,'Prueba local Director NG: Revision nativa.')]
+  assert.equal(findH3SavedOperation([...after,human(review),call('check',{})],'check')?.path,corrected)
+})
+
+test('recovers original rejected six-cut 24s request but never four-shot rewrite or changed human project',()=>{
+  const exact={ ...original,durationSeconds:24,scenes:['One','Two','Three','Four','Five','Six'],dialogue:['','','','','',''],
+    nativeAudio:{ language:'Spanish',voice:'Natural',soundscape:'Rain',music:'N/A' } }
+  const four={ ...exact,scenes:['One','Two','Three','Four'],dialogue:['','','',''] }
+  const legacy={ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:'first' },content:[{ type:'tool-result',isError:true,
+    content:[{ type:'text',text:'Error: Se requiere un plan con hasta 240 tomas equilibradas de 5 a 15 segundos.' }] }] } } }
+  const prior=[human('Haz un corto de 24 segundos, seis tomas'),call('first',exact),legacy,call('second',four),result('second','UNKNOWN')]
+  assert.deepEqual(findExplicitSplit24Draft([...prior,call('next',four)],'next'),exact)
+  assert.deepEqual(findExplicitSplit24Draft([...prior,human('Continua el mismo corto de 24 segundos, seis tomas'),call('next',{})],'next'),exact)
+  assert.equal(findExplicitSplit24Draft([...prior,human('Haz otro corto de 24 segundos, seis tomas'),call('next',{})],'next'),undefined)
+  assert.equal(findExplicitSplit24Draft([...prior,human('Continua el mismo corto pero cambia el final de 24 segundos, seis tomas'),call('next',{})],'next'),undefined)
+  assert.equal(findExplicitSplit24Draft([...prior,preview('second'),call('next',{})],'next'),undefined)
+})
+
+
+test('closes exactly one unclosed terminal state-out without altering the source or creative fields',()=>{
+  const originalScene='[state-in: Maya sits] She stands. [state-out: Maya stands'
+  const args={ durationSeconds:24,scenes:['[state-in: Maya enters] [state-out: Maya sits]',originalScene],dialogue:['Hola',''],imagePrompt:'Maya',nativeAudio:{ language:'Spanish' } }
+  const repaired=closeSingleTerminalStateOut(args)
+  assert.deepEqual(repaired,{ ...args,scenes:[args.scenes[0],originalScene+']'] })
+  assert.equal(args.scenes[1],originalScene)
+  assert.equal(closeSingleTerminalStateOut(repaired),repaired)
+  for(const bad of [
+    ['[state-in: Maya enters','[state-in: Maya sits] [state-out: Maya stands'],
+    ['[state-in: Maya enters] [state-out: Maya sits]','[state-in: Maya sits] [state-out: Maya stands [speaker: Maya'],
+    ['[state-in: Maya enters] [state-out: Maya sits]','[state-in: Maya sits] [state-out: Maya stands] [state-out: Maya stands'],
+    ['[state-in: Maya enters] [state-out: Maya sits]','[state-in: Maya sits] [state-out: x'],
+    ['[state-in: Maya enters] [state-out: Maya sits]','[state-in: Maya sits] She stands.'],
+    ['[state-in: Maya enters] [state-out: Maya sits]','[state-in: Maya sits] [state-out: Maya stands\nSpoken dialogue'],
+  ]){
+    const candidate={ ...args,scenes:bad }
+    assert.equal(closeSingleTerminalStateOut(candidate),candidate)
+  }
+})
+
+test('native review of just delivered 24s recovers the effective six-scene replay, not its empty arguments',()=>{
+  const exact={ ...original,durationSeconds:24,scenes:['One','Two','Three','Four','Five','Six'],dialogue:['','','','','',''],nativeAudio:{ language:'Spanish' } }
+  const legacy={ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:'first' },content:[{ type:'tool-result',isError:true,content:[{ type:'text',text:'Error: Se requiere un plan con hasta 240 tomas equilibradas de 5 a 15 segundos.' }] }] } } }
+  const path='C:/workspace/.artifacts/generated-videos/minimax-h3-22222222-2222-4222-8222-222222222222.mp4'
+  const delivery={ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:'done' },content:[{ type:'tool-result',isError:false,content:[{ type:'text',text:'Video local generado: '+path+' MP4 de 123 bytes. Prueba local Director NG: 24 segundos exactos.' }] }] } } }
+  const quote='Revisa el video que acabas de entregar, sin regenerarlo'
+  assert.deepEqual(findH3SavedOperation([human('Haz un corto de 24 segundos, seis tomas'),call('first',exact),legacy,human('Continua el mismo corto de 24 segundos, seis tomas'),call('done',{}),delivery,human(quote),call('review',{})],'review'),{ kind:'review',args:exact,path,quote })
+})

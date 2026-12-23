@@ -6,7 +6,7 @@ const wait = () => new Promise(resolve => setTimeout(resolve, 0))
 
 describe('local public reasoning summary', () => {
   it('emits only the structured result, and forces loopback CPU inference in the configured language', async () => {
-    const output = { title: 'Comparando fechas', paragraph: 'Contrasta las semanas cubiertas por los dos informes.' }
+    const output = { title: 'Reviso las fechas', paragraph: 'Comparo las semanas cubiertas por los dos informes.' }
     const fetcher = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
       Response.json({ message: { content: JSON.stringify(output) } }))
     const emit = vi.fn()
@@ -39,8 +39,8 @@ describe('local public reasoning summary', () => {
   })
 
   it('refreshes the paragraph when a new focus has the same title', async () => {
-    const initial = { title: 'Revisando el rodaje', paragraph: 'Compara la luz de ambos planos.' }
-    const changed = { title: initial.title, paragraph: 'Comprueba la reacción del personaje.' }
+    const initial = { title: 'Reviso el rodaje', paragraph: 'Comparo la luz de ambos planos.' }
+    const changed = { title: initial.title, paragraph: 'Compruebo la reacción del personaje.' }
     const make = (section: typeof initial) => Response.json({ message: { content: JSON.stringify(section) } })
     const fetcher = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(make(initial)).mockResolvedValueOnce(make(changed)).mockResolvedValueOnce(make(changed))
@@ -117,4 +117,58 @@ describe('local public reasoning summary', () => {
     expect(emit).not.toHaveBeenCalled()
     tap.close()
   })
+})
+
+describe('first-person public focus',()=>{
+  it.each([
+    'Continúa con la misma secuencia, verifica los clips que ya has guardado y completa el video sin generar nuevamente.',
+    'Verifica los clips guardados antes de continuar.',
+    'Hay que revisar las tomas anteriores.',
+    'Reviso la secuencia y después descarga el archivo.',
+    'Estoy revisando las tomas y ya terminé el video.',
+    'Voy a descargar e instalar el modelo nuevo.',
+    'Revisando las tomas para completar el corto.',
+  ])('hides imperative, impersonal or unsupported external progress without retry: %s',async (paragraph)=>{
+    const fetcher=vi.fn<typeof fetch>(async()=>Response.json({ message:{ content:JSON.stringify({ paragraph }) } }))
+    const emit=vi.fn()
+    const tap=new LocalReasoningSummary('es-DO',emit,fetcher,async()=>true)
+    try{
+      tap.push(0,chunk)
+      await wait()
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      expect(emit).not.toHaveBeenCalled()
+    }finally{tap.close()}
+  })
+  it.each([
+    'Estoy revisando las tomas para decidir cómo conservarlas.',
+    'Voy a comprobar qué partes conviene conservar.',
+    'Primero comparo el movimiento y la luz de los planos.',
+    'Me pregunto cómo encajan las dos escenas.',
+  ])('shows natural first-person focus without a generated imperative title: %s',async (paragraph)=>{
+    const fetcher=vi.fn<typeof fetch>(async()=>Response.json({ message:{ content:JSON.stringify({ title:'Continúa con el video',paragraph }) } }))
+    const emit=vi.fn()
+    const tap=new LocalReasoningSummary('es-DO',emit,fetcher,async()=>true)
+    try{
+      tap.push(0,chunk)
+      await wait()
+      expect(emit).toHaveBeenCalledWith(0,{ title:paragraph,paragraph })
+      expect(fetcher).toHaveBeenCalledTimes(1)
+    }finally{tap.close()}
+  })
+})
+
+it.each([
+  ['I am checking the timeline of the two scenes.',true],
+  ['Check the timeline of the two scenes.',false],
+  ['I am checking the timeline and have finished the video.',false],
+] as const)('keeps natural English first-person focus and rejects unsupported status',async(paragraph,expected)=>{
+  const fetcher=vi.fn<typeof fetch>(async()=>Response.json({ message:{ content:JSON.stringify({ paragraph }) } }))
+  const emit=vi.fn()
+  const tap=new LocalReasoningSummary('en',emit,fetcher,async()=>true)
+  try{
+    tap.push(0,chunk)
+    await wait()
+    expect(emit.mock.calls.length).toBe(expected?1:0)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  }finally{tap.close()}
 })

@@ -1,0 +1,201 @@
+import { type Plan, resolveH3SpeakerVoice } from './local-h3-production.js'
+import { assessLocalH3SpeechBudget } from './local-h3-director.js'
+import { assertNikoPlanPreflight, nikoIdentityKey } from './local-h3-niko-preflight.js'
+
+export interface NikoShotClock {
+  ordinal: number
+  baseOrdinal: number
+  continuation: boolean
+  deliveredFrames: number
+  keepFrames: number
+  scene: string
+  anchor: string
+  cast: readonly string[]
+  returning: readonly string[]
+}
+export interface NikoTimeline {
+  cutAware: boolean
+  shots: readonly NikoShotClock[]
+  targetFrames: number
+  finishWarning?: string
+}
+/** Require speech-free overlap only for a real latent continuation. */
+export function nikoSpeechDeadline(deliveredFrames:number,trimTailFrames:number,followingContinuation:boolean):number {
+  const delivered=deliveredFrames/24
+  return Math.max(0,Math.min(delivered-(followingContinuation?22/24:0),
+    (deliveredFrames-trimTailFrames)/24-.08))
+}
+const actorKey = nikoIdentityKey
+const cut = /^\s*(?:\[(?:cut|scene change)\]\s*|(?:cut\s+to|corte\s+a|cambio\s+de\s+escena)\b\s*[:–—-]?\s*)/iu
+
+/** Parse explicit first-frame anchors and schedule independent tails before allocating GPU. */
+export function compileNikoTimeline(plan: Plan, options?:{ exactEditorialFrames:96 }): NikoTimeline {
+  const total=plan.scenes.length
+  if(!total || total>240 || !Number.isFinite(plan.durationSeconds) || plan.durationSeconds<=0
+    || !plan.nativeAudio || (plan.dialogue && plan.dialogue.length!==total))throw Error('Plan del director incompatible.')
+  if(options && (plan.durationSeconds!==total*4 || total<2 || (total>4&&total!==6)))throw Error('El director NG requiere tomas editoriales exactas de cuatro segundos.')
+  assertNikoPlanPreflight(plan)
+  const cutAware=plan.scenes.slice(1).some(scene=>cut.test(scene))
+  const known=new Set<string>()
+  let currentCast:readonly string[]=[]
+  let baseOrdinal=1
+  const shots=plan.scenes.map((raw,index):NikoShotClock=>{
+    const ordinal=index+1
+    const continuation=index!==0&&!cut.test(raw)
+    if(!continuation)baseOrdinal=ordinal
+    let scene=raw.replace(cut,'').trim()
+    let anchor=index===0?plan.imagePrompt:''
+    let cast:readonly string[]=[]
+    let returning:readonly string[]=[]
+    if(cutAware){
+      const castMark=/\[cast:\s*([^\]]+)\]/iu.exec(scene)
+      const anchorMark=/\[anchor:\s*([^\]]+)\]/iu.exec(scene)
+      if(!castMark || (!continuation && index!==0 && !anchorMark)) {
+        throw Error('Antes de renderizar, indica [cast: nombres visibles] en cada toma y [anchor: estado inmóvil inicial] en cada [cut].')
+      }
+      const listing=(castMark[1]??'').trim()
+      const names=/^(?:none|ninguno)$/iu.test(listing)?[]:listing.split(',').map(name=>name.trim()).filter(Boolean)
+      if((!names.length&&!/^(?:none|ninguno)$/iu.test(listing)) || names.length>2
+        || names.some(name=>name.length>80 || /[\r\n<>\[\]]/u.test(name))
+        ||new Set(names.map(actorKey)).size!==names.length)throw Error('Reparto de toma inválido: hasta dos identidades explícitas.')
+      cast=names
+      if(continuation){
+        if(cast.some(name=>!currentCast.some(old=>actorKey(old)===actorKey(name)))) {
+          throw Error('Un actor nuevo requiere [cut] y ancla independiente con su referencia; no se inventará en el latente.')
+        }
+      }else{
+        returning=cast.filter(name=>known.has(actorKey(name))||plan.characterReferences?.some(ref=>actorKey(ref.name)===actorKey(name)))
+        // Legacy Niko draws a separate individual anchor. NG retains joint latent and group context instead.
+        if(returning.length>1&&!options)throw Error('Este perfil permite una referencia individual persistente por nuevo plano; replantea el encuadre.')
+        currentCast=cast
+        cast.forEach(name=>known.add(actorKey(name)))
+        if(index!==0) anchor=(anchorMark?.[1]??'').trim()
+        if(anchor.length<8||anchor.length>2000)throw Error('Ancla inicial inválida; describe solo el primer fotograma del plano.')
+      }
+      scene=scene.replace(/\[(?:cast|anchor):[^\]]+\]/giu,'').trim()
+    }
+    if(!scene)throw Error('Cada toma necesita una acción literal y distinta.')
+    const line=plan.dialogue?.[index]?.trim()??''
+    // A standalone one-voice shot has an unambiguous speaker if the explicitly
+    // named visible actor is also the sole declared voice and performs speech.
+    // Restore only the missing structural marker; do not invent a dialogue or
+    // guess among actors, off-screen voices or unnamed background speakers.
+    const named=cast.length===1?cast[0]:undefined
+    const soleVoice=plan.speakerVoices?.length===1?plan.speakerVoices[0]?.speaker:undefined
+    if(cutAware&&line&&named&&soleVoice
+      &&actorKey(soleVoice)===actorKey(named)
+      &&!/\[speaker\s*:/iu.test(scene)
+      &&!/\b(?:voice[- ]?over|off[- ]screen|voz en off|fuera de cuadro|radio|narrador|narrator)\b/iu.test(scene)){
+      const clauses=[...scene.matchAll(/[^.!?]+[.!?]?/gu)].filter(m=>
+        actorKey(m[0]).startsWith(actorKey(named)+' ')
+        &&/\b(?:speaks?|whispers?|talks?|says?|answers?|replies?|asks?|habla|susurra|dice|responde|pregunta)\b/iu.test(m[0]))
+      const clause=clauses.length===1?clauses[0]:undefined
+      if(clause&&clause.index!==undefined){
+        const index=clause.index+clause[0].length-clause[0].trimStart().length
+        scene=scene.slice(0,index)+'[speaker: '+named+'] '+scene.slice(index)
+      }
+    }
+    const speakers=[...scene.matchAll(/\[speaker:\s*([^\]]+)\]/giu)]
+    if(/\[speaker\s*:/iu.test(scene)&&(!line||speakers.length!==1||!speakers[0]?.[1]?.trim()))
+      throw Error('Toma '+ordinal+': escribe la frase literal en dialogue; elimina la marca de hablante si no habla.')
+    const speaker=actorKey(speakers[0]?.[1]??'')
+    const direction=' '+scene.normalize('NFKC').toLowerCase()
+    if(speaker&&plan.speakerVoices?.some(({ speaker:name })=>{
+      const other=actorKey(name)
+      return other!==speaker&&direction.split(' '+other).slice(1)
+        .some(tail=>
+          /^\s+(?:begins|starts)\s+to\s+(?:speak|answer|respond|talk)\b/u.test(tail)
+                || /^\s+(?:empieza|comienza)\s+a\s+(?:hablar|responder|contestar)\b/u.test(tail))
+    }))throw Error('Toma '+ordinal+': no anticipes otra voz; reserva su respuesta a su propia toma.')
+    if(index>0&&continuation
+      &&/\b(?:reverse (?:over[- ]the[- ]shoulder )?(?:angle|shot)|shot[- ]reverse[- ]shot|contraplano)\b/iu.test(scene))
+      throw Error('Toma '+ordinal+': marca el corte de cámara con [cut], [cast: nombres] y [anchor: composición inicial].')
+    if(line&&(speakers.length!==1 || (cutAware&&!cast.some(name=>actorKey(name)===actorKey(speakers[0]?.[1]??''))))) {
+      throw Error('Falta hablante visible inequívoco en toma '+ordinal)
+    }
+    const deliveredFrames=options?.exactEditorialFrames??(continuation?136:158)
+    return { ordinal,baseOrdinal,continuation,deliveredFrames,keepFrames:deliveredFrames,scene,anchor,cast,returning }
+  })
+  const requested=Math.round(plan.durationSeconds*24)
+  const raw=shots.reduce((sum,s)=>sum+s.deliveredFrames,0)
+  const surplus=raw-requested
+  const boundaries=shots.filter((shot,i)=>i===shots.length-1 || (!shots[i+1]?.continuation && shot.ordinal===i+1))
+  // Short editorial cuts may retain four verified seconds of the fixed 158-frame worker.
+  // Never discard the tail of a clip that feeds an AV latent continuation.
+  const shortEditorial=total<=2&&shots.every(shot=>!shot.continuation)&&requested>=total*96
+  const maxTail=shortEditorial?62:18
+  if(surplus>boundaries.length*maxTail || surplus < -2)throw Error('La duración pide replanificar tomas antes de renderizar; no se recortará una unión activa ni diálogo.')
+  const crop=Math.max(0,surplus)
+  boundaries.forEach((shot,i)=>{shot.keepFrames-=Math.floor(crop/boundaries.length)+(i<crop%boundaries.length?1:0)})
+  for(const shot of shots){
+    const dialogue=plan.dialogue?.[shot.ordinal-1]?.trim()??''
+    if(!dialogue)continue
+    const marker=/\[speaker:\s*([^\]]+)\]/iu.exec(shot.scene)
+    const name=marker?.[1]?.trim()
+    const spokenDirection=marker ? shot.scene.slice(marker.index+marker[0].length).split(/[.!?;]/u)[0]??'' : ''
+    const speechClause=/\b(?:speaks?|whispers?|talks?|says?|habla|susurra|dice)\b/iu.test(spokenDirection) ? spokenDirection : ''
+    const specific=resolveH3SpeakerVoice(plan.speakerVoices,name,!!plan.speakerVoices)
+    const budget=assessLocalH3SpeechBudget({ dialogue,durationSeconds:shot.keepFrames/24,
+      language:plan.nativeAudio.language,delivery:speechClause+' '+(specific?.voice??plan.nativeAudio.voice) })
+    if(budget.status==='replan')throw Error('Replanifica la toma '+shot.ordinal+' antes de generar: '
+      +budget.words+' palabras para un máximo de '+budget.maxWords+' en '+budget.availableSeconds.toFixed(2)
+      +' segundos útiles. Conserva palabras y voz; divide la acción o amplía la duración.')
+  }
+  const targetFrames=raw-crop
+  return { cutAware,shots,targetFrames,...(targetFrames!==requested?{
+    finishWarning:'Duración real '+(targetFrames/24).toFixed(3)+' s; el reloj de video no añade fotogramas inventados.' }: {}) }
+}
+
+/** A corroborated late line may require an independent next cut, never shortening accepted speech.
+ * Keep the same scene/cast anchor and immutable episode plan. Changes apply only to future clocks. */
+export function adaptNikoLateOverlap(plan:Plan,timeline:NikoTimeline,ordinal:number,
+  bounds:{ start:number;end:number }):NikoTimeline|undefined {
+  const current=timeline.shots[ordinal-1],next=timeline.shots[ordinal]
+  if(!current||!next?.continuation||!plan.nativeAudio||!plan.dialogue?.[ordinal-1]?.trim()
+    ||!Number.isFinite(bounds.start)||!Number.isFinite(bounds.end)||bounds.start<0||bounds.end<=bounds.start
+    ||bounds.end<=nikoSpeechDeadline(current.deliveredFrames,current.deliveredFrames-current.keepFrames,true)
+    ||bounds.end>nikoSpeechDeadline(current.deliveredFrames,current.deliveredFrames-current.keepFrames,false))return undefined
+  const shots=timeline.shots.map((shot,i)=>i<ordinal?{ ...shot }:{
+    ...shot,continuation:i===ordinal?false:shot.continuation,
+    deliveredFrames:i===ordinal?158:shot.deliveredFrames,
+    keepFrames:i===ordinal?158:shot.deliveredFrames,
+  })
+  const requested=Math.round(plan.durationSeconds*24)
+  const raw=shots.reduce((sum,shot)=>sum+shot.keepFrames,0)
+  const boundaries=shots.filter((_,i)=>i>=ordinal&&(i===shots.length-1||!shots[i+1]?.continuation))
+  const surplus=raw-requested
+  if(surplus< -2||surplus>18*boundaries.length+2)return undefined
+  const crop=Math.max(0,Math.min(surplus,18*boundaries.length))
+  if(boundaries.length)boundaries.forEach((shot,i)=>{
+    shot.keepFrames-=Math.floor(crop/boundaries.length)+(i<crop%boundaries.length?1:0)
+  })
+  for(const shot of shots.slice(ordinal)){
+    const dialogue=plan.dialogue?.[shot.ordinal-1]?.trim()??''
+    if(!dialogue)continue
+    const marker=/\[speaker:\s*([^\]]+)\]/iu.exec(shot.scene)
+    const name=marker?.[1]?.trim()
+    const specific=resolveH3SpeakerVoice(plan.speakerVoices,name,!!plan.speakerVoices)
+    const spokenDirection=marker?shot.scene.slice(marker.index+marker[0].length).split(/[.!?;]/u)[0]??'':''
+    const speechClause=/\b(?:speaks?|whispers?|talks?|says?|habla|susurra|dice)\b/iu.test(spokenDirection)?spokenDirection:''
+    if(assessLocalH3SpeechBudget({ dialogue,durationSeconds:shot.keepFrames/24,
+      language:plan.nativeAudio.language,delivery:speechClause+' '+(specific?.voice??plan.nativeAudio.voice) }).status==='replan')return undefined
+  }
+  const targetFrames=raw-crop
+  return { cutAware:timeline.cutAware,shots,targetFrames,...(targetFrames!==requested?{
+    finishWarning:'Duración real '+(targetFrames/24).toFixed(3)+' s; el reloj de video no añade fotogramas inventados.' }:{}) }
+}
+
+/** Keep measured final speech using already-rendered pixels, within half a second of the request. */
+export function adaptNikoLateTail(plan:Plan,timeline:NikoTimeline,ordinal:number,
+  bounds:{ start:number;end:number }):NikoTimeline|undefined {
+  const current=timeline.shots[ordinal-1]
+  if(!current||ordinal!==timeline.shots.length||!plan.dialogue?.[ordinal-1]?.trim()
+    ||!Number.isFinite(bounds.start)||!Number.isFinite(bounds.end)||bounds.start<0||bounds.end<=bounds.start
+    ||bounds.end<=nikoSpeechDeadline(current.deliveredFrames,current.deliveredFrames-current.keepFrames,false))return undefined
+  const keep=Math.ceil((bounds.end+.08)*24)
+  const targetFrames=timeline.targetFrames+keep-current.keepFrames
+  if(keep<=current.keepFrames||keep>current.deliveredFrames||targetFrames>Math.round(plan.durationSeconds*24)+12)return undefined
+  const shots=timeline.shots.map((shot,i)=>i===ordinal-1?{ ...shot,keepFrames:keep }:{ ...shot })
+  return { cutAware:timeline.cutAware,shots,targetFrames,
+    finishWarning:'Duración real '+(targetFrames/24).toFixed(3)+' s para conservar completa la voz verificada.' }
+}
