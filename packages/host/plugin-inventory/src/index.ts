@@ -2,6 +2,7 @@ import type { DrawSceneInput } from './local-h3-niko-anchors.js'
 import type { NikoPreviewSink } from './local-h3-niko-production.js'
 import { generateLocalNg, localNgDirectorEnabled, ngQualificationEligible, ngSavedRetakeEligible } from './local-h3-ng-host.js'
 import { generateLocalNiko, localNikoDirectorEnabled } from './local-h3-niko-host.js'
+import { assertNgEditorialClock, assertNgEditorialClockBeforeFallback } from './local-h3-ng-clock-admission.js'
 import { h3SpeakerVisualDirection, produce, type Plan } from './local-h3-production.js'
 import { resolveLocalH3FinishProfile, provisionLocalH3FinishProfile } from './local-h3-finish-runtime.js'
 import { verifyLocalH3Dialogue } from './local-h3-dialogue.js'
@@ -1325,6 +1326,14 @@ export class PluginInventoryGateway extends TypertRemoteService {
       const media=await ref.verifyRef2va(requestedRef2va,signal,profile)
       return await generateLocalNg(brief,local,signal,async()=>{throw Error('Revision de solo lectura: no se permite generar referencias.')},media,preview)
     }
+    // The 12/3 and 16/4 four-second clocks are NG-only. Ordinary shot plans
+    // retain the existing route; a special clock must qualify before setup.
+    if ('scenes' in brief) await assertNgEditorialClock(brief, {
+      singularity: profile.id === singularityH3Profile,
+      ref2vaAvailable: requestedRef2va !== undefined,
+      eligible: async () => ngQualificationEligible(brief) || await ngSavedRetakeEligible(brief),
+      enabled: localNgDirectorEnabled,
+    })
     // Never let the experimental six-cut clock fall through to Niko/legacy.
     // The Host, not model arguments, owns and revalidates the exact qualification.
     if('scenes' in brief&&brief.durationSeconds===24&&brief.scenes.length===6){
@@ -1367,6 +1376,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
     }
     if('scenes' in brief&&brief.durationSeconds===24&&brief.scenes.length===6)
       throw Error('La calificacion de seis tomas cambio antes de la generacion. No se usara otro director.')
+    if ('scenes' in brief) assertNgEditorialClockBeforeFallback(brief)
     if ('scenes' in brief && await localNikoDirectorEnabled()) {
       if (profile.id !== singularityH3Profile) throw Error('El director activo requiere Singularity validado.')
       const hasCuts=brief.scenes.slice(1).some(scene=>/^\s*\[(?:cut|scene change)\]/iu.test(scene))
