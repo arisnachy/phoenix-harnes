@@ -148,15 +148,15 @@ it('reports undispatched calls in the language of the actual local video request
 })
 
 it.each([
-  'The form has already been mapped (name, phone, email).',
-  'Schema confirmed. Fill in the simulated order.',
-  'The 8 fields were filled in and verified, but the submission failed.',
-])('repairs streamed English after a tool without replaying it: %s', async (english) => {
+  ['The form has already been mapped (name, phone, email).', ['El formulario ya está identificado (nombre, teléfono y correo).']],
+  ['Schema confirmed. Fill in the simulated order.', ['Esquema confirmado.', 'Completa el pedido simulado.']],
+  ['The 8 fields were filled in and verified, but the submission failed.', ['Se completaron y verificaron los 8 campos, pero el envío falló.']],
+] as const)('repairs streamed English after a tool without replaying it: %s', async (english, corrections) => {
   const adapter = new MockAdapter([
     toolCallResponse('inspect', 'tool_search', { query: 'inspect_page' }),
     toolCallResponse('inspect2', 'inspect_page', {}),
     textResponse(english),
-    textResponse('He revisado el formulario. El botón indica TARGET_NOT_FOUND.'),
+    textResponse(JSON.stringify(corrections.map((text, id) => ({ id, text, disposition: 'corrected' })))),
   ])
   const ctx = await harness(adapter, new MockAdapter([]))
   let calls = 0
@@ -172,14 +172,11 @@ it.each([
   await waitForIdle(ctx, agent)
   expect(calls).toBe(1)
   expect(adapter.requests).toHaveLength(4)
-  for (const request of adapter.requests) {
-    expect(JSON.stringify(request.messages)).not.toContain('Continúa en español')
-  }
+  for (const request of adapter.requests.slice(3)) expect(request.tools ?? []).toEqual([])
   expect(adapter.requests[2]?.system).toContain('Aplica esta preferencia en silencio')
   const visible = JSON.stringify(agent.session.events.filter(e => e.type === 'assistant/chunk' || e.type === 'assistant/message'))
   expect(visible).not.toContain(english)
-  expect(visible).toContain('He revisado el formulario')
-  expect(visible).toContain('TARGET_NOT_FOUND')
+  for (const correction of corrections) expect(visible).toContain(correction)
 })
 
 it.each([
@@ -200,7 +197,9 @@ it.each([
   '¡Me alegra muchísimo escuchar eso! ¿Algún plan, proyecto o简单 tarea?',
   'Voy a comprobarlo. The form has already been mapped.',
 ])('repairs mid-message drift in a first-turn stream: %s', async (mixed) => {
-  const adapter = new MockAdapter([textResponse(mixed), textResponse('¿Algún plan para hoy?')])
+  const adapter = new MockAdapter([textResponse(mixed), textResponse(JSON.stringify([
+    { id: 0, text: '¿Algún plan para hoy?', disposition: 'corrected' },
+  ]))])
   const ctx = await harness(adapter, new MockAdapter([]))
   const agent = ctx.agentLoop.create(SessionId('lang-mid'), { provider: 'phoenix-local', model: 'phoenix-local' })
   send(agent, 'Dime una idea para hoy.')
@@ -209,4 +208,5 @@ it.each([
   const messages = agent.session.events.filter(event => event.type === 'assistant/message')
   expect(messages).toHaveLength(1)
   expect(JSON.stringify(messages)).toContain('¿Algún plan para hoy?')
+  expect(JSON.stringify(messages)).toContain(mixed.split(/[.!]/u)[0])
 })

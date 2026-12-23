@@ -3,7 +3,9 @@ import type { StreamChunk } from '@phoenix-ai/dsh-llm'
 export type VisibleLanguage = 'es' | 'en' | 'zh'
 
 /** A tool result or a teammate's older narration is never an explicit human language change. */
-export function visibleLanguage(preference: unknown, team: string | undefined, human: string): VisibleLanguage | undefined {
+export function visibleLanguage(
+  preference: unknown, team: string | undefined, human: string, priorHuman: readonly string[] = [],
+): VisibleLanguage | undefined {
   const prose = human.slice(0, 6000).replace(/\x60\x60\x60[\s\S]*?\x60\x60\x60|\x60[^\x60]*\x60|https?:\/\/\S+/gu, ' ')
     .normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().trim()
   // oxlint-disable-next-line @stylistic/max-len -- Keep the anchored multilingual request matcher together.
@@ -16,6 +18,20 @@ export function visibleLanguage(preference: unknown, team: string | undefined, h
   if (/^(?:sigue|continua|reanuda)[+!.]*$/u.test(prose)) return 'es'
   if (/\b(?:crea\w*|haz\w*|quiero|necesito|revisa\w*|arregla\w*|renderiza\w*|reanuda\w*|continua\w*|muestrame|dime)\b/u.test(prose)
     && /\b(?:una?|el|la|los|las|con|para|que|del|espanol)\b/u.test(prose)) return 'es'
+  // Use independent grammatical cues, not only command verbs. The newest
+  // actual human text wins; a short ambiguous turn inherits conversation context.
+  const words = prose.match(/[a-z]+/gu) ?? []
+  const spanish = words.filter(word =>
+    /^(?:el|la|los|las|un|una|que|para|pero|por|con|del|como|esto|eso|ahora|dime|puedes|quiero|necesito|hola)$/u.test(word)).length
+  const english = words.filter(word =>
+    /^(?:the|a|an|and|to|of|for|with|what|how|please|you|your|can|would|should|hello|explain)$/u.test(word)).length
+  if (/[¿¡]/u.test(human) || spanish >= 2 && spanish > english) return 'es'
+  if (english >= 2 && english > spanish) return 'en'
+  if (/\p{Script=Han}/u.test(prose) && !/[a-z]{3}/iu.test(prose)) return 'zh'
+  for (const previous of [...priorHuman].reverse()) {
+    const remembered = visibleLanguage(undefined, undefined, previous)
+    if (remembered !== undefined) return remembered
+  }
   if (team?.startsWith('Team conversational language: Spanish (es).')) return 'es'
   if (team?.startsWith('Team conversational language: English (en).')) return 'en'
   return undefined
@@ -42,11 +58,8 @@ export function visibleLanguageInstruction(language: VisibleLanguage | undefined
   return ''
 }
 
+
 // Require grammatical evidence, never isolated field labels, error codes or API names.
-const openings = new Set([
-  'the', 'i', 'we', 'it', 'this', 'that', 'now', 'next', 'before', 'after', 'first', 'let', 'there', 'all', 'here', 'schema',
-  'page', 'form', 'done', 'found', 'checking', 'my', 'your', 'clicking', 'since', 'based', 'looks', 'search', 'browser',
-])
 const englishGrammar = [
   /\b(?:your|my|the|this)\s+(?:request|browser|order|account|search|results?|page|button|form)\s+(?:was|has|is|are|will|can)\b/iu,
   /\b(?:on the|in the|to the|from the|for the|and then|based on|looks like|to check|to verify|to find|to open)\s+[a-z]/iu,
@@ -57,85 +70,264 @@ const englishGrammar = [
   /\b(?:schema|page|form)\s+(?:confirmed|loaded|opened|verified|submitted|mapped)\b/iu,
 ]
 
+type RepairVisibleFragment = (fragment: string, context: string) => Promise<string | undefined>
+export interface VisibleRepairEntry {
+  id: number
+  fragment: string
+  context: string
+  unknownWords: string[]
+}
+type RepairBatch = (entries: readonly VisibleRepairEntry[]) => Promise<ReadonlyMap<number, string>>
+type LexicalCheck = (fragment: string, human: string) => Promise<string[]>
+type TextDelta = Extract<StreamChunk, { type: 'text-delta' }>
+type TextEnd = Extract<StreamChunk, { type: 'block-end' }>
+type Pending = StreamChunk | {
+  type: 'guard-fragment'
+  index: number
+  text: string
+  needsRepair: boolean
+  context: string
+  unknownWords?: string[]
+}
+interface TextState { pending: string; raw: string; accepted: string; closed: boolean }
+
+// Preserve literals exactly, including an opening delimiter whose closing delimiter is still streaming.
+// Masking has the same UTF-16 length as the source so boundaries remain stable.
+function literalRanges(text: string): RegExpMatchArray[] {
+  // oxlint-disable-next-line @stylistic/max-len -- Keep the literal-span expression atomic.
+  return [...text.matchAll(/(?:\x60{3,}[\s\S]*?(?:\x60{3,}|$)|\x60[^\x60]*(?:\x60|$)|«[^»]*(?:»|$)|“[^”]*(?:”|$)|"[^"\n]*(?:"|$)|https?:\/\/[^\s<>]+|\[[^\]\n]+\]\([^\)\n]+\))/gu)]
+}
+
+export function maskLanguageLiterals(text: string, human: string): string {
+  const masked = text.split('')
+  for (const match of literalRanges(text)) {
+    const offset = match.index ?? 0
+    for (let i = offset; i < offset + match[0].length; i++) masked[i] = ' '
+  }
+  // A foreign-script proper name explicitly supplied by the user is also literal evidence.
+  const known = new Set([...human.matchAll(/(?:nombre|se llama|llamado|llamada|name is)\s*[:=]?\s*([\p{L}\p{M}]+)/giu)]
+    .map(match => match[1]))
+  for (const word of text.matchAll(/[\p{L}\p{M}]+/gu)) {
+    if (!known.has(word[0]) || ![...word[0]].some(char => /\p{L}/u.test(char) && !/\p{Script=Latin}/u.test(char))) continue
+    const offset = word.index ?? 0
+    for (let i = offset; i < offset + word[0].length; i++) masked[i] = ' '
+  }
+  return masked.join('')
+}
+
+function multilingualIntent(human: string): boolean {
+  // oxlint-disable-next-line @stylistic/max-len -- Preserve the explicit multilingual request matcher.
+  return /(?:^|\n)\s*(?:por favor[, ]+)?(?:traduce|traducir|traducción|translate|escribe|write|responde|answer)\b.{0,140}\b(?:bilingüe|multilingüe|bilingual|multilingual|al inglés|al chino|en ambos idiomas|into English|into Spanish)\b/iu.test(human)
+    || /^(?:por favor[, ]+)?(?:traduce|traducir|translate)\b/iu.test(human.trim())
+}
+
+export function visibleSpanishIssue(text: string, human: string): boolean {
+  const prose = maskLanguageLiterals(text, human)
+  if (/[\uFFFD\p{Cs}]/u.test(text)) return true
+  if (multilingualIntent(human)) return false
+  if ([...prose].some(char => /\p{L}/u.test(char) && !/\p{Script=Latin}/u.test(char))) return true
+  if (englishGrammar.some(pattern => pattern.test(prose))) return true
+  // High-confidence orthographic class, not an arbitrary unknown-word blacklist:
+  // second-person singular preterites cannot take a written accent on -aste/-iste.
+  // Ask contextual repair rather than guessing a verb or changing a medication/name.
+  return /(?<![\p{L}\p{M}])\p{Ll}{2,}(?:áste|íste)(?![\p{L}\p{M}])/u.test(prose.normalize('NFC'))
+}
+
+function protectedContent(text: string, human: string): string[] {
+  const humanNames = new Set(human.match(/\p{Lu}\p{Ll}+/gu) ?? [])
+  return [
+    ...literalRanges(text).map(match => match[0]),
+    ...(text.match(/\b\d+(?:[.,]\d+)*\b|(?<!\p{L})[A-Z]{2,}(?!\p{L})/gu) ?? []),
+    ...(text.match(/\p{Lu}\p{Ll}+/gu) ?? []).filter(word => humanNames.has(word)),
+    ...[...text.matchAll(/(\p{L}+)\s+\d+(?:[.,]\d+)?\s*(?:mg|mcg|µg|g|ml|mL|UI)\b/giu)].map(match => match[1] ?? ''),
+  ]
+}
+
+// Flush a complete sentence or a bounded clause. A partial word or Unicode
+// surrogate never passes this boundary. Literal spans may contain punctuation.
+function boundary(text: string, human: string, final: boolean): number {
+  if (final) return text.length
+  const masked = maskLanguageLiterals(text, human)
+  for (const match of masked.matchAll(/[.!?](?=\s)|\n/gu)) {
+    const at = match.index ?? 0
+    if (text[at] !== match[0]) continue
+    if (match[0] === '.' && /\b(?:Dr|Dra|Sr|Sra|etc|pág|núm|aprox)$/iu.test(text.slice(0, at))) continue
+    let end = at + 1
+    while (end < text.length && /\s/u.test(text[end] ?? '')) end++
+    return end
+  }
+  // Long prose without sentence punctuation: retain at least 96 characters of
+  // look-ahead and never cut inside a semantic literal. Normal short sentences
+  // flush promptly. Suspicious long clauses remain quarantined.
+  if (text.length > 384 && !visibleSpanishIssue(text, human)) {
+    const limit = Math.min(288, text.length - 96)
+    const space = masked.lastIndexOf(' ', limit)
+    if (space > 128 && /\s/u.test(text[space] ?? '') && !literalRanges(text).some(m =>
+      (m.index ?? 0) <= space && (m.index ?? 0) + m[0].length > space)) return space + 1
+  }
+  return 0
+}
+
 /**
- * Inspect local Spanish prose across deltas without inspecting tool arguments or private reasoning.
- * Null requests a fresh completion only before visible prose is committed. Once
- * the reader has seen useful text, preserve that response instead of erasing it.
- * @param stream - Provider chunks, including possibly fragmented text.
- * @param human - Actual request, for deliberate translation and source language exceptions.
- * @returns Original chunks in order or a single retry signal.
+ * Pre-publication sentence/clause guard. Normal prose streams with a small
+ * look-ahead. If a fragment is suspect, finish draining the provider first,
+ * then repair only quarantined fragments on the same model, never in parallel
+ * with its first generation. Replay the corrected deltas and authoritative
+ * final blocks together, preserving the already-published prefix.
  */
-export async function* checkSpanishStream(stream: AsyncIterable<StreamChunk>, human: string): AsyncGenerator<StreamChunk | null> {
-  const translating = /\b(?:traduc\w*|traducci[oó]n|translate|biling[uü]e|multiling[uü]e)\b/iu.test(human)
-  const allowHan = translating || /\p{Script=Han}|\b(?:chin[oa]|japon[eé]s|mandar[ií]n|kanji|hanzi)\b/iu.test(human)
-  const held: StreamChunk[] = []
-  let literal = ''
-  let tail = ''
-  let inspect = true
-  const foreignSentence = (): boolean => {
-    const sentence = tail.trimStart()
-    return !translating && openings.has(sentence.match(/^[a-z]+/iu)?.[0]?.toLowerCase() ?? '')
-      && englishGrammar.some(pattern => pattern.test(sentence))
+export async function* checkSpanishStream(
+  stream: AsyncIterable<StreamChunk>,
+  human: string,
+  repair?: RepairVisibleFragment,
+  lexical?: LexicalCheck,
+  repairBatch?: RepairBatch,
+): AsyncGenerator<StreamChunk> {
+  const states = new Map<number, TextState>()
+  const deferred: Pending[] = []
+  let quarantine = false
+  let rewritten = false
+  let attempts = 0
+  const maximumAttempts = 3
+  const batchResults = new Map<Pending, string>()
+  const acceptedTerms = new Set<string>()
+  const validRepair = (item: Extract<Pending, { type: 'guard-fragment' }>, candidate: string | undefined): candidate is string =>
+    !!candidate?.trim() && !visibleSpanishIssue(candidate, human)
+      && protectedContent(item.text, human).every(literal => candidate.includes(literal))
+  const validatesLexically = async (item: Extract<Pending, { type: 'guard-fragment' }>, candidate: string): Promise<boolean> => {
+    if (!lexical || multilingualIntent(human)) return true
+    const original = new Set(item.unknownWords ?? [])
+    // Unknown terms preserved from the original may be valid domain words;
+    // a correction must not introduce a NEW unreviewed lexical anomaly.
+    return (await lexical(candidate, human)).every(word => original.has(word))
   }
-  const drifts = (text: string): boolean => {
-    for (const char of text) {
-      if (literal) {
-        if (char === literal) literal = ''
-        continue
-      }
-      if ('«“"\x60'.includes(char)) {
-        literal = char === '«' ? '»' : char === '“' ? '”' : char
-        tail = ''
-        continue
-      }
-      if (!allowHan && /\p{Script=Han}/u.test(char) && !/https?:\/\/\S*$/u.test(tail)) return true
-      tail = (tail + char).slice(-112)
-      if (/[.!?\n]/u.test(char)) {
-        if (foreignSentence()) return true
-        tail = ''
-      }
+  const state = (index: number): TextState => {
+    let value = states.get(index)
+    if (!value) {
+      value = { pending: '', raw: '', accepted: '', closed: false }
+      states.set(index, value)
     }
-    return false
+    return value
   }
-  let prefix = ''
-  let checking = true
-  let publishedText = false
+  const fragments = function* (index: number, final: boolean): Generator<Pending> {
+    const value = state(index)
+    while (value.pending) {
+      const end = boundary(value.pending, human, final)
+      if (!end) break
+      const original = value.pending.slice(0, end)
+      value.pending = value.pending.slice(end)
+      const context = value.raw.slice(0, Math.max(0, value.raw.length - value.pending.length - original.length)).slice(-240)
+      yield { type: 'guard-fragment', text: original, index, needsRepair: visibleSpanishIssue(original, human), context }
+    }
+  }
+  const materialize = async (item: Pending): Promise<StreamChunk> => {
+    if (item.type === 'guard-fragment') {
+      let text = item.text
+      if (item.needsRepair) {
+        const leading = /^\s*/u.exec(text)?.[0] ?? ''
+        const trailing = /\s*$/u.exec(text)?.[0] ?? ''
+        let candidate = batchResults.get(item)
+        let fragmentAttempts = 0
+        while (!validRepair(item, candidate) && repair && attempts < maximumAttempts && fragmentAttempts < 2) {
+          attempts++
+          fragmentAttempts++
+          try { candidate = await repair(text.trim(), item.context) } catch { candidate = undefined }
+          if (validRepair(item, candidate) && await validatesLexically(item, candidate)) break
+          candidate = undefined
+        }
+        // Fail closed visibly rather than fabricate missing meaning or leak the
+        // original defective text. The accepted prefix is never erased.
+        text = leading + (validRepair(item, candidate) ? candidate.trim() : '[Fragmento pendiente de revisión lingüística.]') + trailing
+        // Only accept repeated ambiguous vocabulary after the contextual
+        // reviewer has deliberately preserved it, never after a hard failure.
+        if (validRepair(item, candidate) && candidate.trim() === item.text.trim()) {
+          for (const word of item.unknownWords ?? []) acceptedTerms.add(word)
+        }
+        rewritten ||= text !== item.text
+      }
+      state(item.index).accepted += text
+      return { type: 'text-delta', index: item.index, text } satisfies TextDelta
+    }
+    if (item.type === 'block-end' && item.block.type === 'text') {
+      const accepted = state(item.index).accepted
+      rewritten ||= accepted !== item.block.text
+      return { ...item, block: { ...item.block, text: accepted } } satisfies TextEnd
+    }
+    // Provider replay may contain the original uncorrected text. Never reuse it
+    // after a rewrite; the canonical corrected history is the next request.
+    if (item.type === 'finish' && rewritten && item.replayState !== undefined) return { type: 'finish', reason: item.reason }
+    return item
+  }
+  const emit = async function* (item: Pending): AsyncGenerator<StreamChunk> {
+    if (item.type === 'guard-fragment') {
+      if (lexical && !multilingualIntent(human) && !/[\uFFFD\p{Cs}]/u.test(item.text)) {
+        item.unknownWords = (await lexical(item.text, human)).filter(word => !acceptedTerms.has(word))
+        item.needsRepair ||= item.unknownWords.length > 0
+      }
+      if (item.needsRepair) quarantine = true
+    }
+    if (quarantine) deferred.push(item)
+    else yield await materialize(item)
+  }
+
   for await (const chunk of stream) {
-    if (chunk.type === 'tool-call-delta' || (chunk.type === 'block-start' && chunk.blockType === 'tool-call')) inspect = false
-    if (inspect && !publishedText && chunk.type === 'text-delta') {
-      if (drifts(chunk.text) || foreignSentence()) {
-        yield null
-        return
-      }
-    }
-    if (!checking) {
-      if (chunk.type === 'text-delta' && chunk.text.trim()) publishedText = true
-      yield chunk
+    if (chunk.type === 'text-delta') {
+      const value = state(chunk.index)
+      if (value.closed) continue
+      value.raw += chunk.text
+      value.pending += chunk.text
+      for (const item of fragments(chunk.index, false)) yield* emit(item)
       continue
     }
-    if (chunk.type === 'block-start' && chunk.blockType === 'text') { held.push(chunk); continue }
-    if (chunk.type === 'text-delta' || (chunk.type === 'block-end' && chunk.block.type === 'text')) {
-      held.push(chunk)
-      const complete = chunk.type === 'block-end' && chunk.block.type === 'text' ? chunk.block.text : ''
-      prefix = (chunk.type === 'text-delta' ? prefix + chunk.text : complete).slice(0, 112).trimStart()
-      const prose = prefix.replace(/^(?:\*\*|[-*] )/u, '')
-      const candidate = openings.has(prose.match(/^[a-z]+/iu)?.[0]?.toLowerCase() ?? '')
-      if (inspect && !translating && candidate && englishGrammar.some(pattern => pattern.test(prose))) {
-        yield null
-        return
+    if (chunk.type === 'block-end' && chunk.block.type === 'text') {
+      const value = state(chunk.index)
+      if (value.closed) continue
+      // Some adapters supply only a final block or complete its streamed prefix.
+      // Never re-introduce a divergent final block after publishing valid deltas.
+      if (chunk.block.text.startsWith(value.raw)) {
+        value.pending += chunk.block.text.slice(value.raw.length)
+        value.raw = chunk.block.text
       }
-      if (chunk.type === 'text-delta' && held.length < 112 && prefix.length < 112
-        && (candidate || /^[a-z*]{0,9}$/iu.test(prose))) continue
-    } else if (!held.length && (chunk.type === 'reasoning-delta'
-      || (chunk.type === 'block-start' && chunk.blockType === 'reasoning')
-      || (chunk.type === 'block-end' && chunk.block.type === 'reasoning'))) {
-      yield chunk
+      for (const item of fragments(chunk.index, true)) yield* emit(item)
+      value.closed = true
+      yield* emit(chunk)
       continue
-    } else held.push(chunk)
-    checking = false
-    if (held.some(item => item.type === 'text-delta' && item.text.trim())) publishedText = true
-    yield* held
-    held.length = 0
+    }
+    if (chunk.type === 'finish' || chunk.type === 'block-start' && chunk.blockType !== 'text') {
+      // Close pending visible prose ahead of a tool/reasoning boundary, but keep
+      // the inspector available for subsequent visible blocks.
+      for (const [index, value] of states) {
+        if (!value.closed) for (const item of fragments(index, true)) yield* emit(item)
+      }
+    }
+    yield* emit(chunk)
   }
-  yield* held
+  for (const [index, value] of states) {
+    if (!value.closed) for (const item of fragments(index, true)) yield* emit(item)
+  }
+  if (repairBatch) {
+    const suspect = deferred.filter((item): item is Extract<Pending, { type: 'guard-fragment' }> =>
+      item.type === 'guard-fragment' && item.needsRepair)
+    // One bounded request can review several linguistic fragments without
+    // repeating the original conversation. Retry only unresolved entries.
+    let unresolved = suspect.slice(0, 32)
+    for (let round = 0; round < 2 && unresolved.length; round++) {
+      let characters = 0
+      const selected = unresolved.filter((item) => {
+        characters += item.text.length
+        return characters <= 12_000
+      })
+      if (!selected.length) break
+      const entries = selected.map((item, id) => ({
+        id, fragment: item.text.trim(), context: item.context, unknownWords: item.unknownWords ?? [],
+      }))
+      let reviewed: ReadonlyMap<number, string>
+      try { reviewed = await repairBatch(entries) } catch { reviewed = new Map() }
+      for (const [id, item] of selected.entries()) {
+        const candidate = reviewed.get(id)
+        if (validRepair(item, candidate) && await validatesLexically(item, candidate)) batchResults.set(item, candidate)
+      }
+      unresolved = unresolved.filter(item => !batchResults.has(item))
+    }
+  }
+  for (const item of deferred) yield await materialize(item)
 }
