@@ -418,41 +418,36 @@ function completeMinuteDraft(raw:unknown):Record<string,unknown>|undefined {
   return args
 }
 
-function exactLegacyMinuteSimulatorFailure(message:Record<string,unknown>|undefined):boolean {
+function legacyMinuteFailure(message:Record<string,unknown>|undefined,maxLength:number,predicate:(details:string[])=>boolean):boolean {
   if(!Array.isArray(message?.content))return false
   const prefix='Area de mejora antes de generar: '
   const suffix=' Corrige el plan de las tomas sin cambiar la historia, referencias ni dialogo literal; vuelve a llamar a la herramienta, sin preguntarle al usuario.'
   return message.content.map(record).some((block)=>{
     if(block?.type!=='tool-result'||block.isError!==true)return false
     const text=textBlocks(block.content).trim().replace(/^Error:\s*/u,'')
-    if(text.length>1200||!text.startsWith(prefix)||!text.endsWith(suffix))return false
+    if(text.length>maxLength||!text.startsWith(prefix)||!text.endsWith(suffix))return false
     const details=text.slice(prefix.length,-suffix.length).split(' / ')
-    return details.length>=1&&details.length<=3&&details.every(detail=>
-      new RegExp(
-        String.raw`^Toma (?:[1-9]|1[0-5]): (?:Movement route must consist of named graph nodes\.|`
+    return predicate(details)
+  })
+}
+
+function exactLegacyMinuteSimulatorFailure(message:Record<string,unknown>|undefined):boolean {
+  return legacyMinuteFailure(message,1200,details=>details.length>=1&&details.length<=3&&details.every(detail=>
+    new RegExp(
+      String.raw`^Toma (?:[1-9]|1[0-5]): (?:Movement route must consist of named graph nodes\.|`
         +String.raw`Only the current holder can release or transfer this prop\.|Actor or explicit event interval is outside the shot\.|`
         +String.raw`la simulacion cambio el dialogo literal o el interlocutor\.|la simulacion cambio la duracion del plan\.)$`, 'u',
-      ).test(detail))
-  })
+    ).test(detail)))
 }
 
 /** Legacy semantic evidence is sufficient only for a previously established
  * exact draft's empty replay. A fresh authored plan cannot use this route.
  */
 function legacyMinuteBoundaryFailure(message:Record<string,unknown>|undefined):boolean {
-  if(!Array.isArray(message?.content))return false
-  const prefix='Area de mejora antes de generar: '
-  const suffix=' Corrige el plan de las tomas sin cambiar la historia, referencias ni dialogo literal; vuelve a llamar a la herramienta, sin preguntarle al usuario.'
-  return message.content.map(record).some((block)=>{
-    if(block?.type!=='tool-result'||block.isError!==true)return false
-    const text=textBlocks(block.content).trim().replace(/^Error:\s*/u,'')
-    if(text.length>2400||!text.startsWith(prefix)||!text.endsWith(suffix))return false
-    const details=text.slice(prefix.length,-suffix.length).split(' / ')
-    return details.length>=1&&details.length<=14&&details.every((detail)=>{
-      const pair=/^Toma ([1-9]|1[0-4]) a ([2-9]|1[0-5]): [^\r\n]{1,700}$/u.exec(detail)
-      return !!pair&&Number(pair[2])===Number(pair[1])+1
-    })
-  })
+  return legacyMinuteFailure(message,2400,details=>details.length>=1&&details.length<=14&&details.every((detail)=>{
+    const pair=/^Toma ([1-9]|1[0-4]) a ([2-9]|1[0-5]): [^\r\n]{1,700}$/u.exec(detail)
+    return !!pair&&Number(pair[2])===Number(pair[1])+1
+  }))
 }
 
 /** A minute rejected during known preventive work is still only an authored

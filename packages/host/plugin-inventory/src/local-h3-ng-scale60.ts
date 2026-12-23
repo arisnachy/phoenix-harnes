@@ -1,10 +1,8 @@
 /** Explicit host-owned, candidate-only 15-part qualification; no default routing. */
-import { createHash } from 'node:crypto'
+import type { ScaleCandidateReceipt } from './local-h3-ng-scale-receipt.js'
+import { sha,hex,uuid,same } from './local-h3-ng-scale-receipt.js'
 import { lstat, readFile, realpath, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative } from 'node:path'
-const sha=(b:Buffer)=>createHash('sha256').update(b).digest('hex')
-const hex=/^[a-f0-9]{64}$/u,uuid=/^[a-f0-9-]{36}$/u
-const same=(a:string,b:string)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b
 const files=['ng-split60-worker.mjs','split60-phase-runner.mjs','split60-fresh-plan.mjs','split60-admission.mjs',
   'ng-scale-contract.mjs','exact_media60.py','model-assets-sha256-v1.json','models.yaml',
   'scale60-split16-proof.json','scale60-review16.json','scale60-split24-proof.json','scale60-review24.json',
@@ -128,21 +126,7 @@ export async function claimSplit60(root:string,m:Split60Marker,requestId:string,
     JSON.stringify({ requestId,qualificationId:m.qualificationId,at:Date.now() }),{ flag:'wx',signal })
 }
 export async function verifySplit60Receipt(root:string,value:unknown,m:Split60Marker):Promise<void>{
-  const r=value as {
-    state:string
-    verifiedMaster:boolean
-    requiresIndependentQA:boolean
-    job:string
-    fullReceiptSha:string
-    profileSha:string
-    assetProofSha:string
-    master:string
-    rawMaster:string
-    exactMasterSha:string
-    rawMasterSha:string
-    technical:{ videoFrames:number;audioSamples:number }
-    rawTechnical:{ videoFrames:number;audioSamples:number }
-  }
+  const r=value as ScaleCandidateReceipt
   if(!r||r.state!=='split60-candidate'||r.verifiedMaster!==false||r.requiresIndependentQA!==true
     ||r.profileSha!==m.profileSha||r.assetProofSha!==m.assetProofSha
     ||!digest(r.fullReceiptSha)||r.technical?.videoFrames!==1440||r.technical.audioSamples!==1920000

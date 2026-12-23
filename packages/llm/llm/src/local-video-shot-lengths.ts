@@ -42,3 +42,13 @@ export function explicitStandaloneSplit60Request(text:string):boolean{
   return /\b(?:(?:60|sesenta|sixty)\s*(?:segundos?|seconds?|s)|(?:1|un|one)\s*(?:minuto|minute|min))\b/u.test(q)
     &&/\b(?:15|quince|fifteen)\s+(?:tomas?|cortes?|shots?|cuts?)\b/u.test(q)
 }
+
+/** Only an explicit request for one continuous native fifteen-second take. */
+export function explicitStandaloneSingle15Request(text:string):boolean{
+  const q=text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+  return /\b(?:15|quince|fifteen)\s*(?:segundos?|seconds?|s)\b/u.test(q)
+    &&/\b(?:1|una|un|one|single)\s+(?:sola\s+|single\s+|continuous\s+)?(?:toma|corte|shot|take)\b/u.test(q)
+    &&/\b(?:continua|continuo|continuous|sin cortes|without cuts|una sola|single)\b/u.test(q)
+    &&!/\b(?:episodio|episode|serie|series|minuto|minute|reanuda|resume|retoma|regenera)\b/u.test(q)
+    &&!/\b(?:[2-9]|[1-9][0-9]+|dos|tres|cuatro|cinco|two|three|four|five)\s+(?:tomas?|cortes?|shots?|takes?)\b/u.test(q)
+}

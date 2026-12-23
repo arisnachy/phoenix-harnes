@@ -1,0 +1,18 @@
+# Optional fixed-picture J/L sound cut candidate
+Reference: CineForge (`junwenxiong/cineforge`, Apache-2.0), [continuity.py](https://github.com/junwenxiong/cineforge/blob/main/tools/film/continuity.py), technique of crossfading actual source extensions on an absolute picture-clock timeline. This is an independently authored implementation; no upstream code or model is bundled.
+
+Existing `sound_director.py` mixes global added soundtrack layers; `audio_continuity.py` detects measured acoustic shifts; `speechless_repair.py` addresses corroborated unwanted speech. None of these require the same source-owned pre/post audio handle for actual J/L transitions. The calibrated host assembly path remains untouched.
+
+`audio_source_handles.propose_handle_mix(native, sources, plan)` takes exact native float32 little-endian stereo PCM and source PCM arrays decoded using an identical local sample clock (32/44.1/48kHz). The trusted host supplies:
+- version 1, status `host-authorized-audio-handle-candidate`, fps 24, exact full frames (up to 4320), sampleRate, nativeMasterSha256, nativePcmSha256.
+- Contiguous `shots`: id, firstFrame, endFrameExclusive (absolute picture), sourceInSample (actual decoded source; do not round each shot duration separately).
+- `sourceEvidence[id]`: pcmSha256, sourceMediaSha256, evidenceSha256, nativeRate, nativeChannels=2, commercialSourceVerified=true, speechFreeAndEventFree [[start,end],...] in exact source PCM. The host must check actual independent timed ASR and VAD, protected dialogue/action/music/event windows, scene context, and original licenses before attesting; the helper does not infer semantic permission from spectral metrics or model guesses.
+- `joins`: physicalFrame, mode `j` (negative offset), `l` (positive offset) or `center`, centerOffsetFrames bounded to halfWidthFrames (1–6 frames), intent `same-environment`, identical explicit before/after acoustic environment IDs, masterEvidenceSha256, masterSpeechFreeAndEventFree sample ranges. Unknown/intentional change is excluded; do not normalize or overwrite artistic changes. This initial helper specifically does **not** move or crossfade dialogue.
+- Validate SHA and exact core matching to native mix; require actual in/out extensions (no zeros, repeated tail, or synthetic source handles). The host must not infer handles for an already joined latent-only output. No source handle means no candidate. The full candidate has exact sample count; audio-source indexing follows the original picture clock, and audio mixing happens solely in the bounded crossfade window. Inputs are unchanged; samples outside are exactly preserved. Unity-sum raised cosine, no gain change to whole clip, EQ, limiter, or time stretch.
+- Output is a separate candidate, not approval. Native video is not touched or handled by this pure function; host packaging must stream-copy H264 and independently verify original video packet/timing/decoded-frame parity, exact audio sample count, source receipts, two postmix ASRs, VAD, audio continuity including the crossfade endpoints, protected sound events and listening/visual review. Crossfade source handles may themselves sound different; not a guarantee of acoustic improvement.
+
+No new dependencies, external calls, GPU, or automatic runtime wiring. Unit tests validate genuine source-handle use, J/L direction, absolute nonintegral clock, quiet masks, no padding, no unintended acoustic transition, hash checks, and input preservation. Synthetic sound is not actual speech or artistic verification.
+
+```sh
+python -B -m unittest -v test_audio_source_handles.py test_audio_continuity.py
+```

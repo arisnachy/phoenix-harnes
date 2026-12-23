@@ -11,7 +11,7 @@ import { promisify } from 'node:util'
 import type { Plan } from './local-h3-production.js'
 import { produceNikoDirector, repairNikoLastIndependent, type NikoProductionDeps, type NikoGuideReview, type NikoPreviewSink } from './local-h3-niko-production.js'
 import { verifyLocalH3Dialogue, type NativeH3SpeechBounds } from './local-h3-dialogue.js'
-import { createH3LocalVisionVerifier, findH3SpeakerCrop, verifyH3Anchor } from './local-h3-local-vision.js'
+import { observeH3WorldSamples, createH3LocalVisionVerifier, findH3SpeakerCrop, verifyH3Anchor } from './local-h3-local-vision.js'
 import { composeH3FaceContactSheet, extractH3VisualFrames, h3ConfirmedReviewMismatch } from './local-h3-visual-review.js'
 import type { LocalModelRuntimeManager } from './local-model/manager.js'
 import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
@@ -251,7 +251,22 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         : 'reason' in visual ? visual.reason : undefined
       const continuityFindings='findings' in visual?visual.findings.filter(f=>f.decision==='match')
         .map(f=>({ check:f.check,frames:f.frames,reason:f.reason })):[]
+      // Observe only genuine decoded pixels of a candidate which already passed picture and voice review.
+      // A failed observation is not a failed accepted take; the memory remains unverified.
+      let worldObservation:Awaited<ReturnType<typeof observeH3WorldSamples>>|undefined
+      if(visual.status==='consistent-samples'&&voice===true&&!lateSpeech){
+        try{
+          const end=c.deliveredFrames-visualTrim,ordinal=input.timeline.ordinal
+          if(end>=3&&hash(await readFile(c.video.path,{ signal }))===c.video.sha){
+            const frames=await extractH3VisualFrames(media.python,root,c.video.path,c.deliveredFrames,
+              [0,Math.floor((end-1)/2),end-1],signal)
+            worldObservation=await observeH3WorldSamples({ candidateSha:c.video.sha,ordinal,startFrame:0,endFrame:end,
+              decodedFrames:c.deliveredFrames,frames,...(ordinal>1?{ allowIndependentObservation:true as const }:{}) },options,signal)
+          }
+        }catch{signal.throwIfAborted()}
+      }
       return { picture:visual.status==='consistent-samples',voice:voice===true||!!lateSpeech,continuityFindings,
+        ...(worldObservation?{ worldObservation }:{}),
         tailSpeechFree:!input.line||!!bounds&&bounds.end<=tailEnd,
         ...(visual.status==='consistent-samples'&&lateSpeech&&input.followingContinuation?{ lateOverlap:{ start:lateSpeech.start,end:lateSpeech.end } }:{}),
         ...(visual.status==='consistent-samples'&&lateTail?{ lateTail:{ start:lateTail.start,end:lateTail.end } }:{}),

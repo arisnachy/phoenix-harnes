@@ -1,25 +1,11 @@
-import { createHash } from 'node:crypto'
-import { spawn } from 'node:child_process'
-import { lstat, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import { freemem } from 'node:os'
+import { readdir, realpath, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import type { LocalModelRuntimeManager } from './local-model/manager.js'
-import { verifyLocalH3Dialogue } from './local-h3-dialogue.js'
-const sha=(v:Buffer)=>createHash('sha256').update(v).digest('hex')
-const hex=/^[a-f0-9]{64}$/u, uuid=/^[a-f0-9-]{36}$/u
-const same=(a:string,b:string)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b
-interface RetakeMaintenance {
-  readonly version:1
-  readonly requestId:string
-  readonly jobId:string
-  readonly requestSha:string
-  readonly workerSha:string
-  readonly nodeSha:string
-  readonly graphSha:string
+import { checked,hex,same,sha,runMaintenance,verifyMaintenanceMedia,verifyMaintenanceAudio,readMaintenanceMarker,readMaintenanceCandidate,type MaintenanceMarker,type MaintenanceMedia } from './local-h3-ng-maintenance-common.js'
+interface RetakeMaintenance extends MaintenanceMarker {
   readonly streamNodeSha:string
-  readonly assetProofSha:string
 }
-interface RetakeCandidate {
+interface RetakeCandidate extends MaintenanceMedia {
   sourceGraphSha?:string
   originalMastersPreserved?:readonly { path:string;sha:string }[]
   state:'retake4-stream-candidate'
@@ -29,10 +15,6 @@ interface RetakeCandidate {
   newFourthKey:string
   newFourthLatentSha:string
   oldFourthLatentSha:string
-  rawMaster:string
-  exactMaster:string
-  rawMasterSha:string
-  exactMasterSha:string
   retainedLatentIdentityVerified:boolean
   verifiedMaster:false
   requiresIndependentQA:true
@@ -41,43 +23,9 @@ interface RetakeCandidate {
   exactFrames:384
   collector:'NGCollectVideo'
 }
-async function checked(path:string,maxBytes:number):Promise<Buffer>{
-  const st=await lstat(path)
-  if(!st.isFile()||st.isSymbolicLink()||st.size>maxBytes||!same(await realpath(path),path))throw Error('Archivo de calificacion NG no autorizado.')
-  return await readFile(path)
-}
 /** Separate host-only maintenance marker. Never derived from model parameters. */
 export async function readNgRetake4Maintenance(marker:string,requestId:string):Promise<RetakeMaintenance|undefined>{
-  const st=await lstat(marker).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
-  if(!st)return undefined
-  const raw=JSON.parse((await checked(marker,4096)).toString('utf8')) as Partial<RetakeMaintenance>
-  if(raw.requestId!==requestId)return undefined
-  if(raw.version!==1||typeof raw.jobId!=='string'||!uuid.test(raw.jobId)
-    ||[raw.requestId,raw.requestSha,raw.workerSha,raw.nodeSha,raw.graphSha,raw.streamNodeSha,raw.assetProofSha].some(x=>typeof x!=='string'||!hex.test(x)))throw Error('Marcador de mantenimiento NG invalido.')
-  return raw as RetakeMaintenance
-}
-async function runRetake(root:string,worker:string,request:string,python:string,
-  marker:RetakeMaintenance,signal:AbortSignal):Promise<RetakeCandidate>{
-  signal.throwIfAborted()
-  return await new Promise((resolveRun,reject)=>{
-    const child=spawn(process.execPath,[worker,request,python],{ cwd:root,windowsHide:true,stdio:['ignore','pipe','pipe','ipc'],
-      env:{ ...process.env,PHOENIX_NG_GPU_LEASE:'held-by-phoenix',PHOENIX_NG_RETAKE4_QUALIFIED:'host-opt-in',
-        PHOENIX_NG_RETAKE4_REQUEST_SHA:marker.requestSha,PHOENIX_NG_RETAKE4_ASSET_PROOF_SHA:marker.assetProofSha } })
-    let stdout='',stderr=''
-    child.stdout?.on('data',(b:Buffer)=>{stdout=(stdout+b.toString()).slice(-2_000_000)})
-    child.stderr?.on('data',(b:Buffer)=>{stderr=(stderr+b.toString()).slice(-2048)})
-    const stop=()=>{if(child.connected)child.send({ type:'abort' },()=>{})}
-    signal.addEventListener('abort',stop,{ once:true })
-    if(signal.aborted)stop()
-    child.once('error',(e)=>{signal.removeEventListener('abort',stop);reject(e)})
-    child.once('close',(code)=>{
-      signal.removeEventListener('abort',stop)
-      if(signal.aborted){reject(signal.reason??Error('Cancelado'));return}
-      if(code!==0){reject(Error('Correccion selectiva NG no termino. '+stderr));return}
-      try {resolveRun(JSON.parse(stdout.trim().split(/\r?\n/u).at(-1)??'') as RetakeCandidate)}
-      catch(e){reject(e)}
-    })
-  })
+  return await readMaintenanceMarker(marker,requestId,true) as RetakeMaintenance|undefined
 }
 /** Review the exact delivered retake, without a live marker, sampler or GPU
  * lease. The proof must bind it to the same original receipt and graph. */
@@ -120,10 +68,7 @@ async function validateCandidate(c:RetakeCandidate,job:string,originalReceiptSha
     ||c.newFourthLatentSha===c.oldFourthLatentSha
     ||c.verifiedMaster!==false||c.requiresIndependentQA!==true||c.durationSeconds!==16||c.rawFrames!==396||c.exactFrames!==384||c.collector!=='NGCollectVideo')
     throw Error('Falta prueba exacta de cache NG.')
-  for(const [path,digest,prefix] of [[c.rawMaster,c.rawMasterSha,'retake-proof-'],[c.exactMaster,c.exactMasterSha,'exact-retake-']] as const){
-    if(typeof path!=='string'||!same(dirname(path),join(job,'output'))||!basename(path).startsWith(prefix)||!path.endsWith('.mp4')||typeof digest!=='string'||!hex.test(digest)
-      ||sha(await checked(path,128*1024*1024))!==digest)throw Error('Recodificacion fuera del candidato conservado.')
-  }
+  await verifyMaintenanceMedia(c,job,'retake')
 }
 /** Internal host route only. Caller first proves chat/ASR are idle and the
  * maintenance marker binds the existing saved request. GPU release/restore is
@@ -149,30 +94,19 @@ export async function qualifyRetakeNgNative4(input:{
   }
   const originalReceiptSha=sha(await checked(join(job,'receipt.json'),65536))
   const proofPath=join(requestFolder,'retake4-candidate-'+marker.requestSha+'.json')
-  const present=await lstat(proofPath).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
   const summary=(candidate:RetakeCandidate,voice:boolean|'review')=>({ master:candidate.exactMaster,finishWarning:'Se conservaron los tres latentes originales y solo se remuestreo la ultima parte nativa. '
     +(voice===true?'Dialogo corroborado en la nueva candidata. ':'Revision de audio pendiente. ')
     +'Candidato conservado: no es entrega aprobada. Falta revision visual, continuidad y calidad final.' })
-  if(present){
-    const prior=JSON.parse((await checked(proofPath,2*1024*1024)).toString('utf8')) as { candidate:RetakeCandidate;voice:boolean|'review' }
-    await validateCandidate(prior.candidate,job,originalReceiptSha,signal)
-    return summary(prior.candidate,prior.voice)
-  }
+  const prior=await readMaintenanceCandidate<RetakeCandidate>(proofPath,
+    candidate=>validateCandidate(candidate,job,originalReceiptSha,signal))
+  if(prior)return summary(prior.candidate,prior.voice)
   // This is the same manager-owned reservation used for ordinary native H3.
   // Keep the lease until the child has exited and optional CPU ASR completed;
   // manager restores Qwen in its finally path on success, error, or abort.
   return await local.withImageGpuTurn(async()=>{
-    const candidate=await runRetake(root,worker,request,python,marker,signal)
+    const candidate=await runMaintenance<RetakeCandidate>(root,worker,request,python,marker,'RETAKE4','Correccion selectiva NG no termino. ',signal)
     await validateCandidate(candidate,job,originalReceiptSha,signal)
-    let voice:boolean|'review'='review'
-    if(freemem()>=10*1024**3){
-      const raw=await checked(candidate.rawMaster,128*1024*1024),exact=await checked(candidate.exactMaster,128*1024*1024)
-      const before=await verifyLocalH3Dialogue(raw,expectedDialogue,language,signal,undefined,undefined,15.92,undefined,'strict-pronunciation',undefined,16.5)
-        .catch(()=>{signal.throwIfAborted();return 'review' as const})
-      const after=await verifyLocalH3Dialogue(exact,expectedDialogue,language,signal,undefined,undefined,undefined,undefined,'strict-pronunciation')
-        .catch(()=>{signal.throwIfAborted();return 'review' as const})
-      if(before===true&&after===true)voice=true
-    }
+    const voice=await verifyMaintenanceAudio(candidate,expectedDialogue,language,signal)
     await writeFile(proofPath,JSON.stringify({ candidate,voice,requiresVisualQA:true }),{ flag:'wx',signal })
     return summary(candidate,voice)
   },signal)

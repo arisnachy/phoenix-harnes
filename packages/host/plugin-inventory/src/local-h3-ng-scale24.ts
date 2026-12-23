@@ -1,10 +1,8 @@
 /** Explicit one-shot, host-owned six-part qualification. No production default. */
-import { createHash } from 'node:crypto'
+import type { ScaleCandidateReceipt } from './local-h3-ng-scale-receipt.js'
+import { sha,hex,uuid,same } from './local-h3-ng-scale-receipt.js'
 import { lstat, readFile, realpath, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative } from 'node:path'
-const sha=(b:Buffer)=>createHash('sha256').update(b).digest('hex')
-const hex=/^[a-f0-9]{64}$/u,uuid=/^[a-f0-9-]{36}$/u
-const same=(a:string,b:string)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b
 const paths=['ng-split24-worker.mjs','split24-phase-runner.mjs','split24-fresh-plan.mjs','split24-admission.mjs','ng-scale-contract.mjs','exact_media.py','model-assets-sha256-v1.json','models.yaml','scale24-split16-proof.json','scale24-review16.json',...['__init__.py','window_graph.py','condition_graph.py','condition_nodes.py','condition_packet.py','scale24_plan_node.py'].map(f=>'comfy/custom_nodes/PHOENIX-NG-Split24/'+f)]
 export interface Split24Marker {
   version:1
@@ -75,21 +73,7 @@ export async function claimSplit24(root:string,m:Split24Marker,requestId:string,
 }
 export async function verifySplit24Receipt(root:string,value:unknown,m:Split24Marker):Promise<void>{
   if(!value||typeof value!=='object')throw Error('Falta recibo de 24s.')
-  const r=value as {
-    state:string
-    verifiedMaster:boolean
-    requiresIndependentQA:boolean
-    job:string
-    fullReceiptSha:string
-    profileSha:string
-    assetProofSha:string
-    master:string
-    rawMaster:string
-    exactMasterSha:string
-    rawMasterSha:string
-    technical:{ videoFrames:number;audioSamples:number }
-    rawTechnical:{ videoFrames:number;audioSamples:number }
-  }
+  const r=value as ScaleCandidateReceipt
   if(r.state!=='split24-candidate'||r.verifiedMaster!==false||r.requiresIndependentQA!==true||r.profileSha!==m.profileSha||r.assetProofSha!==m.assetProofSha
     ||!hex.test(r.fullReceiptSha)||r.technical?.videoFrames!==576||r.technical.audioSamples!==768000
     ||r.rawTechnical?.videoFrames!==583||r.rawTechnical.audioSamples!==777333)throw Error('Recibo de 24s no coincide con la prueba candidata.')

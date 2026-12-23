@@ -29,7 +29,7 @@ type Entity={ id:string
   motion:string
   destination:string
   holder:string }
-type Camera={ view:string;axis:string;mapping:string;change:'cut'|'continuous'|'unknown' }
+type Camera={ view:string;axis:string;mapping:string;change:'cut'|'continuous'|'unknown';framing?:'wide'|'medium'|'close'|'unknown';lighting?:string }
 type Sample={ frame:number;camera:Camera;entities:Entity[] }
 export interface H3WorldObservationInput {
   readonly candidateSha:string
@@ -136,7 +136,11 @@ function parseEntity(value:unknown):Entity|undefined {
 function parseCamera(value:unknown):Camera|undefined {
   if(!record(value)||!phrase(value.view)||!phrase(value.axis)||!phrase(value.mapping)
     ||!['cut','continuous','unknown'].includes(String(value.change)))return undefined
-  return { view:value.view,axis:value.axis,mapping:value.mapping,change:value.change as Camera['change'] }
+  if(value.framing!==undefined&&!['wide','medium','close','unknown'].includes(String(value.framing)))return undefined
+  if(value.lighting!==undefined&&!phrase(value.lighting))return undefined
+  return { view:value.view,axis:value.axis,mapping:value.mapping,change:value.change as Camera['change'],
+    ...(value.framing===undefined?{}:{ framing:value.framing as NonNullable<Camera['framing']> }),
+    ...(value.lighting===undefined?{}:{ lighting:value.lighting }) }
 }
 function unknownEntity(entity:Entity):Entity {
   return { ...entity,visibility:'unknown',visibilityReason:'Not identified in these samples',appearance:unknown,location:null,screen:null,pose:unknown,action:unknown,

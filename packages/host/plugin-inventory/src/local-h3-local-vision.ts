@@ -165,7 +165,7 @@ function phaseFindings(raw:unknown,expected:readonly string[],frames:readonly Vi
   for(const finding of raw.findings){
     if(!finding||typeof finding!=='object'||!expected.includes(finding.check))return fail('Clave check no permitida; usa '+expected.join(', ')+'.')
     if(seen.has(finding.check))return fail('Clave check duplicada: '+finding.check+'.')
-    const keys=['check','decision','frames','reason',...(boundary!==undefined&&['continuity','narrative'].includes(finding.check)?['transition']:[])]
+    const keys=['check','decision','frames','reason',...(finding.check==='cast'||(boundary!==undefined&&['continuity','narrative'].includes(finding.check))?['transition']:[])]
     if(Object.keys(finding).some(k=>!keys.includes(k)))return fail('Campos adicionales no permitidos en '+finding.check+'.')
     if(!['match','mismatch','unclear'].includes(finding.decision)||typeof finding.reason!=='string'||!finding.reason.trim()
       ||finding.reason.length>320)return fail('Decision o reason inválido en '+finding.check+'.')
@@ -193,6 +193,11 @@ function phaseContract(checks:readonly string[],frames:readonly VisualFrame[],bo
       +'. Sustituye unclear por el estado observado; otherSpeaker es opcional, solo si hay otro actor inequívoco.'
   }
   const example={ findings:checks.map(check=>({ check,decision:'unclear',frames:['A'],reason:'Describe evidencia visible.' })) }
+  const castEvidence=checks.includes('cast')
+    ?' Para mismatch de cast agrega transition:{entity,attribute,before,after}: entity identifica un solo actor esperado o extra inequívoco; '
+      +'attribute: '+transitionAttributes.join(', ')+'. before es el rasgo visible en la referencia aprobada o estado previo real del extra, '
+      +'after es el rasgo incompatible visible en las muestras actuales. Usa palabras cortas canonicas; si no puedes vincular ambos al mismo sujeto, usa unclear. '
+    :''
   const exactBoundary=boundary!==undefined&&checks.some(check=>['continuity','narrative'].includes(check))
     ?' Para mismatch de continuity o narrative compara EXACTAMENTE el fotograma '+(boundary-1)+' y '+boundary
       +'; cita ambos y agrega transition:{entity,attribute,before,after}. attribute: '+transitionAttributes.join(', ')
@@ -202,7 +207,7 @@ function phaseContract(checks:readonly string[],frames:readonly VisualFrame[],bo
   return ' Contrato estricto: checks exactos '+checks.join(', ')+'. Etiquetas permitidas: '+labels
     +'. Usa las letras indicadas (no ordinales de imágenes ni números de referencia). Cada check una vez, solo claves del ejemplo. '
     +'Cita ambas etiquetas extremas para match de escena. reason: maximo 320 caracteres, preferiblemente menos de 160. '
-    +'Ejemplo de formato (decide por la evidencia, no copies estados): '+JSON.stringify(example)+exactBoundary
+    +'Ejemplo de formato (decide por la evidencia, no copies estados): '+JSON.stringify(example)+castEvidence+exactBoundary
 }
 const sceneReviewInstructions='Compara referencias aprobadas y el storyboard con inicio, mitad y final reales del candidato. '
   +'Devuelve solo JSON {findings:[{check,decision,frames,reason}]}. EXACTAMENTE cast, props, style, continuity'
@@ -218,6 +223,9 @@ const sceneReviewInstructions='Compara referencias aprobadas y el storyboard con
   +'Un cambio de plano o lugar previsto es válido, pero no autoriza alterar el vestuario ni la acción sin que el guion lo indique. '
   +'Verifica en el primer fotograma la composición inicial aprobada, el eje, dirección de mirada, escala y estado de objetos; '
   +'no admitas un giro o contraplano no previsto. Comprueba el reparto visible planificado, también personas parciales; '
+  +'Para cast compara por separado a cada actor visible con su propia referencia canónica, no basta que uno coincida. '
+  +'El final real anterior aporta continuidad temporal y no reemplaza la identidad aprobada. '
+  +'Si un rostro es pequeño, borroso, de espaldas u oculto y no permite identificarlo inequívocamente, usa unclear, no mismatch ni una identidad inventada. '
   +'Los extras ambientales sin diálogo no son protagonistas: identifica visualmente su vestuario, posición física, actividad y trayectoria entre inicio, mitad y final; '
   +'compara su cantidad y desplazamientos con el plano previo cuando sean visibles. No confundas cambios de pantalla por cámara u oclusión con desplazamiento real. '
   +'En los hallazgos cast y continuity describe hechos observados (incluidos extras) y el estado de salida de los actores; en props describe ubicación y acción real de objetos. '
@@ -340,6 +348,9 @@ export function createH3LocalVisionVerifier(options: Options) {
             const temporal=['continuity','narrative'].includes(f.check)
             const confirmed=second.find((g)=>{
               if(g.check!==f.check||g.decision!=='mismatch')return false
+              // The two reviews must identify the same actor and concrete incompatible
+              // trait; a shared frame can contain multiple unrelated cast observations.
+              if(f.check==='cast'&&!sameBoundaryTransition(f.transition,g.transition))return false
               if(temporal&&boundary!==undefined){
                 // Sharing B between allegations A→B and B→C is not corroboration.
                 const pair=[boundary-1,boundary]
@@ -813,7 +824,7 @@ export async function observeH3WorldSamples(input:H3WorldObservationInput,option
     const endpoint=localProxy(options.baseURL)
     const prior=input.previous?.samples.at(-1)
     const schema={ complete:true,samples:input.frames.map(f=>({ frame:f.frame,camera:{ view:'unknown',axis:'unknown',
-      mapping:'unknown',change:'unknown' },entities:[{ id:'new-1',role:'extra',identity:'visible identity or unknown',
+      mapping:'unknown',change:'unknown',framing:'unknown',lighting:'unknown' },entities:[{ id:'new-1',role:'extra',identity:'visible identity or unknown',
       visibility:'visible',visibilityReason:'visible in frame',appearance:'stable clothing and appearance',location:{ space:'room',zone:'doorway',
         landmark:'door A',grid:null },screen:[.5,.5],pose:'standing',action:'walking',motion:'toward door',
       destination:'unknown',holder:'unknown' }] })) }
@@ -826,7 +837,7 @@ export async function observeH3WorldSamples(input:H3WorldObservationInput,option
       +'visibility: visible, occluded, out-of-frame, absent, unknown. Ausencia requiere vista suficiente del lugar; explica la evidencia concreta en visibilityReason; de lo contrario unknown. '
       +'Si no visible, location y screen null, appearance/pose/action/motion/destination/holder todos unknown. '
       +'holder: ID del poseedor visible, none si claro que no hay poseedor, unknown si no se distingue. role: principal, extra, prop. '
-      +'Describe acciones y trayectoria realmente observables, no supongas intención futura; camera.change: cut, continuous, unknown. '
+      +'Describe acciones y trayectoria realmente observables, no supongas intención futura; camera.change: cut, continuous, unknown. camera.framing: wide, medium, close, unknown; camera.lighting describe la iluminación REAL visible o unknown. No confundas una composición planeada con lo observado. '
       +'Si se desconoce cualquier atributo usa unknown, no inventes. complete=false si hay sobre 12 entidades en una imagen o duda de inventario. '
       +'Reutiliza el mismo texto identity literal para un ID conocido dentro de las tres muestras. No repitas descripciones largas; textos de hasta 120 caracteres. '
       +'Formato exacto (no copies estados ficticios): '+JSON.stringify(schema)

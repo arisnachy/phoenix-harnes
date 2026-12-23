@@ -637,3 +637,27 @@ test('no boundary finding is admitted when exact previous/next frame is not in t
   assert.equal(r.status,'not-certified')
   assert.equal(calls,0)
 })
+
+test('cast mismatch needs the same independently observed actor and identity evidence, not just the same frame', async () => {
+  for (const mode of ['missing', 'other-actor', 'other-trait', 'confirmed'] as const) {
+    let calls=0
+    const verifier=createH3LocalVisionVerifier({ ...common,corroborateSceneMismatch:true,
+      composeContactSheet:async()=>pixel,fetcher:async()=>{
+        calls++
+        const first={ entity:'Elena',attribute:'appearance',before:'short black hair',after:'long red hair' }
+        const evidence=calls===1?first:mode==='other-actor'?{ ...first,entity:'Mateo' }
+          :mode==='other-trait'?{ ...first,before:'round face',after:'square face' }:first
+        const findings=['cast','props','style','continuity'].map(check=>({
+          check,decision:check==='cast'?'mismatch':'match',frames:['A','C'],
+          reason:'Observed cast feature.',
+          ...(check==='cast'&&mode!=='missing'?{ transition:evidence }:{}),
+        }))
+        return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings }) } }] })
+      },
+    })
+    const result=await verifier(input,new AbortController().signal)
+    assert.equal(calls,2,mode)
+    assert.equal(result.status,mode==='confirmed'?'visual-mismatch':'not-certified',mode)
+    assert.ok('findings' in result&&result.findings?.some(f=>f.check==='cast'&&f.decision===(mode==='confirmed'?'mismatch':'unclear')),mode)
+  }
+})

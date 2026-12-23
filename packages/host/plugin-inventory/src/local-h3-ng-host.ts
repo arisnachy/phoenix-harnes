@@ -8,6 +8,7 @@ import { resolvePhoenixHome } from './local-model/node-runtime.js'
 import type { LocalModelRuntimeManager } from './local-model/manager.js'
 import type { Plan } from './local-h3-production.js'
 import type { NikoPreviewSink } from './local-h3-niko-production.js'
+import { assessLocalH3SpeechBudget } from './local-h3-director.js'
 import { assertNikoPlanPreflight } from './local-h3-niko-preflight.js'
 import { compileNikoTimeline } from './local-h3-niko-timeline.js'
 import { type inspectH3SpeechEvidence, verifyLocalH3Dialogue } from './local-h3-dialogue.js'
@@ -22,6 +23,7 @@ import { readQualifiedNgRuntime } from './local-h3-ng-runtime.js'
 import { readNgStream16Maintenance,qualifyCachedNgStream16 } from './local-h3-ng-stream16.js'
 import { readNgSplit4Maintenance,qualifySplitNgNative4 } from './local-h3-ng-split4-maintenance.js'
 import { readNgSplit24,split24WorkerEnv,claimSplit24,verifySplit24Receipt } from './local-h3-ng-scale24.js'
+import { readSingle15,single15Env,verifySingle15Receipt } from './local-h3-ng-single15.js'
 import { readNgSplit60,split60WorkerEnv,claimSplit60,verifySplit60Receipt,readSplit60PreencoderResume } from './local-h3-ng-scale60.js'
 import { assessNgBoundaryPlan60 } from './local-h3-ng-batched60.js'
 import { readNgRetake4Maintenance,qualifyRetakeNgNative4,resolveNgSavedRetakeCandidate } from './local-h3-ng-retake4-maintenance.js'
@@ -203,6 +205,50 @@ async function checkedOutput(root:string,path:string):Promise<string> {
   if(!rel||rel.startsWith('..')||isAbsolute(rel)||!file.toLowerCase().endsWith('.mp4')||!(await lstat(file)).isFile())
     throw Error('Salida NG fuera del directorio autorizado.')
   return file
+}
+
+/** Explicit, independently pinned single shot; never use the ordinary 4s routes. */
+export async function generateLocalNgSingle15(plan:Plan,local:LocalModelRuntimeManager,signal:AbortSignal,
+  media:{ python:string },preview?:NikoPreviewSink):Promise<NgResult>{
+  const runtime=await readRuntime()
+  if(!runtime||!local.withImageGpuTurn)throw Error('No se puede asegurar el relevo exclusivo de GPU single15.')
+  const { root }=runtime
+  assertNikoPlanPreflight(plan)
+  if(assessLocalH3SpeechBudget({ dialogue:plan.dialogue?.[0]??'',durationSeconds:15,language:plan.nativeAudio?.language,delivery:plan.scenes[0] }).status!=='ok')
+    throw Error('El dialogo excede el margen seguro de la toma nativa de 15 segundos.')
+  const { marker,png,reference }=await readSingle15(root,join(resolvePhoenixHome(),'video-ng-single15-qualification.json'),plan)
+  const { standaloneSingle15:_qualification,...clean }=plan
+  const requestId=sha(JSON.stringify({ purpose:'single15',plan:clean,referenceSha:marker.referenceSha,qualificationId:marker.qualificationId }))
+  const folder=join(root,'host-requests',requestId),request=join(folder,'request.json'),referencePath=join(folder,'reference-0.png')
+  const requestBytes=JSON.stringify({ plan:{ ...clean,approvedReferences:[{ ...reference,path:referencePath }] } })
+  const requestSha=sha(requestBytes),claimPath=join(root,'host-requests','single15-attempt-'+marker.qualificationId+'.json')
+  const startedAt=Date.now(),emit=async(kind:'reference'|'progress'|'assembly',ordinal:number,data:Buffer,phase:'references'|'rendering'|'assembly')=>{
+    await preview?.({ revision:requestId,sha:sha(data),data,kind,ordinal,total:1,progress:{ phase,startedAt,phaseAt:Date.now() } })
+  }
+  const master=await local.withImageGpuTurn(async()=>{
+    signal.throwIfAborted()
+    // Claim before writing or launching any worker; wx and UUID prevent repeat or concurrent dispatch.
+    const claim=JSON.stringify({ qualificationId:marker.qualificationId,requestId,requestSha,
+      referenceSha:marker.referenceSha,at:Date.now() })
+    await mkdir(dirname(folder),{ recursive:true })
+    await writeFile(claimPath,claim,{ flag:'wx',signal })
+    await mkdir(folder)
+    await writeFile(referencePath,png,{ flag:'wx',signal })
+    await writeFile(request,requestBytes,{ flag:'wx',signal })
+    await emit('reference',0,png,'references')
+    await emit('progress',1,Buffer.alloc(0),'rendering')
+    const raw=await worker(root,join(root,'ng-single15-worker.mjs'),request,signal,1,async(p)=>{
+      await preview?.({ revision:requestId,sha:sha(Buffer.alloc(0)),data:Buffer.alloc(0),kind:'progress',ordinal:p.ordinal,total:1,
+        progress:{ phase:p.phase,startedAt,phaseAt:Date.now(),...(p.phase==='rendering'?{ step:p.step,steps:p.steps }:{}) } })
+    },async()=>{},single15Env(marker,media.python,requestSha,sha(claim)))
+    const result=await verifySingle15Receipt(root,raw,marker,requestId,requestSha,sha(claim))
+    await writeFile(join(folder,'worker-receipt.json'),JSON.stringify(raw),{ flag:'wx',signal })
+    return result
+  },signal)
+  const out:NgResult={ completed:1,total:1,master,finishWarning:'Candidato experimental de una toma nativa de 15 segundos exactos, no entrega aprobada. Pendiente revision independiente de imagen, voz, labios y cola de audio; no publicar.' }
+  await writeFile(join(folder,'result.json'),JSON.stringify(out),{ flag:'wx',signal })
+  await emit('assembly',1,Buffer.alloc(0),'assembly')
+  return out
 }
 
 export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager, signal:AbortSignal,

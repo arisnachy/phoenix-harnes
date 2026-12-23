@@ -1,3 +1,4 @@
+import { deriveLocalH3VideoPrompt } from './local-h3-brief.js'
 import { normalizeStandaloneSplit60 } from './local-h3-split60-normalize.js'
 import { explicitTwoShotPreservation, findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation, findExplicitSplit24Draft, closeSingleTerminalStateOut } from './local-h3-standalone-resume.ts'
 import { localH3RequestHasTerminalQa } from './local-h3-qa-terminal.ts'
@@ -28,7 +29,7 @@ import type { AttachmentStore, FileAttachmentRef, ImageAttachmentRef, ImageMedia
 import { credentialRef } from '@phoenix-ai/dsh-credentials'
 import { deadline,timeoutOf } from '@phoenix-ai/dsh-timeout'
 import { LOCAL_H3_QUALIFIED_TIMEOUT_MS,localH3ExecutionBudgetMs } from './local-h3-tool-budget.js'
-import { H3_PRODUCTION_LIMITS, explicitStandaloneSplit24Request, explicitStandaloneSplit60Request, assertLocalH3Split60VoiceContract, HarnessError, type CallId, type ContentBlock } from '@phoenix-ai/dsh-llm'
+import { H3_PRODUCTION_LIMITS, explicitStandaloneSplit24Request, explicitStandaloneSplit60Request, explicitStandaloneSingle15Request, assertLocalH3Split60VoiceContract, HarnessError, type CallId, type ContentBlock } from '@phoenix-ai/dsh-llm'
 
 /** Stable failure classes used by the image bridge's diagnostics and tests. */
 export type CodexImageFailureKind = 'quota' | 'auth' | 'capability' | 'runtime'
@@ -1823,15 +1824,9 @@ function localH3Arguments(raw: unknown): Record<string, unknown> {
   return { ...rest, nativeAudio }
 }
 
-/** Multishot MiniMax reads each scene directly; the base brief need not repeat all scenes. */
+/** MiniMax reads each authored scene directly, including a single explicit shot. */
 function localH3Brief(script: Record<string, unknown>, scenes: readonly string[], hybrid: boolean): ReturnType<typeof parseVideoBrief> {
-  if (hybrid && !Object.hasOwn(script, 'videoPrompt') && scenes.length > 1
-    && scenes.every(scene => scene.trim().length >= 3 && scene.length <= 2500 && !scene.includes('\0'))) {
-    // Use literal source text, not a synthesis or a truncation. Per-shot
-    // scenes and dialogue remain separate and in their original order.
-    return parseVideoBrief({ ...script, videoPrompt: scenes[0] })
-  }
-  return parseVideoBrief(script)
+  return parseVideoBrief(deriveLocalH3VideoPrompt(script,scenes,hybrid))
 }
 
 interface LocalH3Preview {
@@ -1866,6 +1861,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       standaloneRepair?:{ ordinal:number;direction:string;replacementScene?:string }
       standaloneReview?:{ candidateSha:string }
       standaloneMemoryQualification?:{ candidateSha:string }
+      standaloneSingle15?:true
       standalonePreencoderResume?:{ requestId:string;referenceSha:string } },
       signal: AbortSignal, preview?: (item: LocalH3Preview) => Promise<void>): Promise<Buffer | {
         completed: number
@@ -1907,19 +1903,20 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Antes de renderizar, planifica cada unión: para acción continua mantén vestuario, lugar, luz, ritmo y ambiente de la toma anterior; si cambia el lugar, la hora o la luz intencionalmente, empieza scenes con [cut] y describe la transición.',
       'Ejemplo: Ken turns toward camera. [speaker: Ken] He smiles. En dialogue escribe solo la frase. Para una risa describe la acción.',
       'Usa nativeAudio y dialogue por toma, incluso para silencio verbal (cadena vacía). Mantén una sola boca visible al hablar.',
+      'Prueba single15: solo si el usuario pide explicitamente una sola toma continua de 15 segundos, usa durationSeconds=15, una scene con [cast: nombres exactos de la referencia aprobada], audio nativo y sin serie/WAV; no dividas. Requiere calificacion local separada y se entrega candidato sin certificar.',
       'Prueba standalone de 60s: solo si el usuario pide explicitamente un minuto y quince tomas de 4s, usa durationSeconds=60 y 15 scenes, sin seriesId ni WAV. Mantén 100-180 caracteres por estado (copia literalmente state-out como siguiente state-in). Una sola frase breve o silencio por toma; para dos personas usa [cast: nombres] inicial y speakerVoices con nombre exacto y voz individual distinta para cada hablante. Ambiente único y continuo; omite música si no pedida. No dividas ni cambies el número de tomas.',
       'Prueba local calificada de 24 segundos: solo si el usuario pide explicitamente 24 segundos y seis tomas, usa durationSeconds=24 y seis scenes de 4s; no uses seriesId ni WAV.',
     ].join(' '),
     parameters: {
       type: 'object', additionalProperties: false,
       properties: {
-        durationSeconds: { type: 'integer', minimum: 5, maximum: 3600, description: 'Duración total. Por defecto 15 segundos. Solo una solicitud explícita de 24 s y seis tomas habilita probar el perfil standalone local calificado.' },
+        durationSeconds: { type: 'integer', minimum: 5, maximum: 3600, description: 'Duración total. Por defecto 15 segundos. Las pruebas standalone expandidas requieren petición explícita y perfil local calificado; single15 exige una sola toma continua.' },
         guideWav: { type: 'string', maxLength: 124,
           description: 'Opcional: nombre del WAV PCM 16-bit en la raíz del espacio de trabajo, indicado por el usuario en este turno. Una toma híbrida de 5 a 15 s. El WAV guía la boca desde el inicio y es el audio final; no combines con dialogue.' },
         dialogue: { type: 'array', items: { type: 'string', maxLength: 500 }, maxItems: 240,
           description: 'Híbrido: frase literal e idioma solicitado por toma. Una línea vacía indica personajes en silencio y conserva ambiente, música y efectos. MiniMax genera la voz nativa.' },
         scenes: { type: 'array', items: { type: 'string' }, maxItems: 240,
-          description: 'Dirección visual interna en inglés (diálogo literal exclusivamente en dialogue). Una descripción distinta por toma: reparte la duración total de forma equilibrada en tomas de 5 a 15 s (máximo 240). Con Singularity en RTX 3060, usa tomas de 5–6 s a 480p y 50 tomas para 300 s. De 6 a 12 s se admiten dos tomas cortas. En el director local NG, para 8 s en dos cortes o 12 s en tres cortes solicitados, usa cuatro segundos útiles por toma. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
+          description: 'Dirección visual interna en inglés (diálogo literal exclusivamente en dialogue). Una descripción distinta por toma: reparte la duración total de forma equilibrada en tomas de 5 a 15 s (máximo 240). Con Singularity en RTX 3060, salvo prueba explicita single15 autorizada, usa tomas de 5–6 s a 480p y 50 tomas para 300 s. De 6 a 12 s se admiten dos tomas cortas. En el director local NG, para 8 s en dos cortes o 12 s en tres cortes solicitados, usa cuatro segundos útiles por toma. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
         visualStyle: { type: 'string', maxLength: H3_PRODUCTION_LIMITS.visualStyle,
           description: 'Estilo visual fijo para todos los planos de la producción: medio, líneas, paleta y técnica. Resume normalmente en 240 caracteres; conserva detalles esenciales, máximo 800. No describe la acción.' },
         speakerVoices: { type: 'array', minItems: 1, maxItems: 12,
@@ -2105,6 +2102,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       const savedOperation=session?.events&&localCallId?findH3SavedOperation(session.events,localCallId):undefined
       if(savedOperation&&!savedOperation.args)throw Error('No se encontro el candidato NG exacto de este pedido. No se inicia otro video.')
       const requested=localH3Arguments(raw)
+      if(Object.hasOwn(requested,'standaloneSingle15'))throw Error('La prueba de toma nativa requiere peticion humana explicita; no acepta banderas del modelo.')
       if(Object.hasOwn(requested,'standalonePreencoderResume'))
         throw Error('La recuperacion previa al codificador requiere evidencia del Host; no admite argumentos del modelo.')
       if(requested.standaloneMemoryQualification!==undefined)throw Error('La calificacion de memoria solo admite una solicitud humana explicita y el candidato guardado.')
@@ -2158,6 +2156,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       const humanQuote=session?.events?latestUserText(session.events):''
       const explicitSplit24=explicitStandaloneSplit24Request(humanQuote)
       const explicitSplit60=explicitStandaloneSplit60Request(humanQuote)
+      const explicitSingle15=explicitStandaloneSingle15Request(humanQuote)
       const selected=localH3Arguments(existing?.kind === 'resume' ? existing.args : raw)
       const selectedArgs=singularity&&hybrid&&!savedOperation&&!standaloneRepair
         ?normalizeStandaloneSplit60(selected,humanQuote,explicitSplit60):selected
@@ -2166,11 +2165,16 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       if(!Object.keys(args).length)throw Error('No hay un plan de video previo verificable para reanudar. No se iniciara una generacion con duracion por defecto. Si el video ya fue entregado, inspecciona el archivo exacto con video_media_inspect.')
       // The outer registry cap covers the qualified one-minute standalone route.
       // Ordinary calls retain the 60-minute deadline measured from tool entry.
-      const budget=localH3ExecutionBudgetMs({ explicitSplit60,hybrid,singularity,
+      const budget=localH3ExecutionBudgetMs({ explicitSplit60,explicitSingle15,hybrid,singularity,
         savedOperation:!!savedOperation,standaloneRepair:!!standaloneRepair,args })
       using operationDeadline=deadline(exec.signal,Math.max(1,budget-(performance.now()-toolStartedAt)),'LOCAL_H3_TIMEOUT')
       exec={ ...exec,signal:operationDeadline.signal }
       try {
+        if(explicitSingle15&&(!hybrid||!singularity||savedOperation||standaloneRepair||preencoderResume||existing?.kind==='resume'
+          ||args.durationSeconds!==15||!Array.isArray(args.scenes)||args.scenes.length!==1||!args.nativeAudio
+          ||args.resume===true||args.seriesId!==undefined||args.episode!==undefined||args.cast!==undefined||args.guideWav!==undefined
+          ||args.characters!==undefined||args.repairShots!==undefined))
+          throw Error('La prueba nativa requiere una sola toma continua de 15 segundos, audio nativo y un pedido independiente sin serie o reparacion.')
         if(explicitSplit60&&!savedOperation&&(args.durationSeconds!==60||!Array.isArray(args.scenes)||args.scenes.length!==15
         ||args.resume===true||args.seriesId!==undefined||args.episode!==undefined||args.cast!==undefined||args.guideWav!==undefined
         ||args.characters!==undefined||args.repairShots!==undefined||args.standaloneRepair!==undefined))
@@ -2276,7 +2280,10 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         if(qualified60)assertLocalH3Split60VoiceContract({ durationSeconds,scenes,
           ...(Array.isArray(dialogue)?{ dialogue }:{}),...(nativeAudio?{ nativeAudio }:{}),
           ...(production.speakerVoices?{ speakerVoices:production.speakerVoices }:{}) })
-        const unsupported = singularity ? singularityShotPlanIssue(durationSeconds, scenes.length,qualifiedShape,qualified60) : undefined
+        const qualifiedSingle15=explicitSingle15&&durationSeconds===15&&scenes.length===1&&hybrid&&singularity&&!!nativeAudio
+          &&!savedOperation&&!standaloneRepair
+        const unsupported = singularity&&!qualifiedSingle15
+          ? singularityShotPlanIssue(durationSeconds, scenes.length,qualifiedShape,qualified60) : undefined
         if (unsupported) throw Error(unsupported)
         let reviewTarget:{ candidateSha:string }|undefined
         if(savedOperation?.kind==='review'||savedOperation?.kind==='memory-proof'){
@@ -2291,6 +2298,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           ...localH3Brief(script, scenes, hybrid), ...production, durationSeconds, scenes, workspace: cwd,
           ...(standaloneRepair?{ standaloneRepair }:{}),
           ...(preencoderResume?{ standalonePreencoderResume:preencoderResume }:{}),
+          ...(qualifiedSingle15?{ standaloneSingle15:true as const }:{}),
           ...(reviewTarget?(savedOperation?.kind==='memory-proof'?{ standaloneMemoryQualification:reviewTarget }:{ standaloneReview:reviewTarget }):{}),
           ...(Array.isArray(dialogue) ? { dialogue } : {}),
           ...(typeof guideWav === 'string' ? { guideWav } : {}),

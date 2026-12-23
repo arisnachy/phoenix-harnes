@@ -1,6 +1,6 @@
 import type { DrawSceneInput } from './local-h3-niko-anchors.js'
 import type { NikoPreviewSink } from './local-h3-niko-production.js'
-import { generateLocalNg, localNgDirectorEnabled, ngQualificationEligible, ngSavedRetakeEligible } from './local-h3-ng-host.js'
+import { generateLocalNgSingle15, generateLocalNg, localNgDirectorEnabled, ngQualificationEligible, ngSavedRetakeEligible } from './local-h3-ng-host.js'
 import { generateLocalNiko, localNikoDirectorEnabled } from './local-h3-niko-host.js'
 import { assertNgEditorialClock, assertNgEditorialClockBeforeFallback } from './local-h3-ng-clock-admission.js'
 import { h3SpeakerVisualDirection, produce, type Plan } from './local-h3-production.js'
@@ -1299,6 +1299,12 @@ export class PluginInventoryGateway extends TypertRemoteService {
   async generateLocalH3(brief: { imagePrompt: string; videoPrompt: string } | Plan, signal: AbortSignal, preview?: NikoPreviewSink) {
     const profile = configuredRef2vaProfile()
     const requestedRef2va = configuredRef2vaRoot()
+    if('scenes' in brief&&brief.standaloneSingle15){
+      if(profile.id!==singularityH3Profile||!requestedRef2va)throw Error('La prueba single15 requiere Singularity Ref2VA local; no se inicia otro video.')
+      const local=await this.localModel,ref=await loadRef2vaWorker()
+      const media=await ref.verifyRef2va(requestedRef2va,signal,profile)
+      return await generateLocalNgSingle15(brief,local,signal,media,preview)
+    }
     if('scenes' in brief&&brief.standalonePreencoderResume){
       if(brief.standaloneReview||brief.standaloneRepair||brief.standaloneMemoryQualification||brief.durationSeconds!==60
         ||profile.id!==singularityH3Profile||!requestedRef2va||!await localNgDirectorEnabled(60))

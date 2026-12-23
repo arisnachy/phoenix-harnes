@@ -75,6 +75,7 @@ export type Plan = {
   standaloneRepair?:{ ordinal:number;direction:string;replacementScene?:string }
   standaloneReview?:{ candidateSha:string }
   standaloneMemoryQualification?:{ candidateSha:string }
+  standaloneSingle15?:true
   standalonePreencoderResume?:{ requestId:string;referenceSha:string }
   visualStyle?: string
   imagePrompt: string
