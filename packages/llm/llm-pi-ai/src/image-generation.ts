@@ -1,4 +1,4 @@
-import { explicitTwoShotPreservation, findLocalH3StandaloneResume, findDeliveredH3Artifact } from './local-h3-standalone-resume.ts'
+import { explicitTwoShotPreservation, findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation } from './local-h3-standalone-resume.ts'
 import { localH3RequestHasTerminalQa } from './local-h3-qa-terminal.ts'
 import { mediaProof, recordMediaProof } from './media-generation-proof.ts'
 import { recallSeriesCharacter, rememberSeriesCharacter } from './series-character-refs.ts'
@@ -1861,7 +1861,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       durationSeconds?: number
       workspace?: string
       series?: { id: string; episode: number; cast: string }
-      standaloneRepair?:{ ordinal:number;direction:string;replacementScene?:string } },
+      standaloneRepair?:{ ordinal:number;direction:string;replacementScene?:string }
+      standaloneReview?:true },
       signal: AbortSignal, preview?: (item: LocalH3Preview) => Promise<void>): Promise<Buffer | {
         completed: number
         total: number
@@ -2093,13 +2094,15 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         return { model, progress: progress
           + ' Reanuda con resume=true, seriesId=' + value.seriesId + ' y episode=' + value.episode + '.' }
       }
+      const savedOperation=session?.events&&localCallId?findH3SavedOperation(session.events,localCallId):undefined
+      if(savedOperation&&!savedOperation.args)throw Error('No se encontro el candidato NG exacto de este pedido. No se inicia otro video.')
       const requested=localH3Arguments(raw)
-      if(!requested.standaloneRepair&&session?.events&&localCallId){
+      if(!savedOperation&&!requested.standaloneRepair&&session?.events&&localCallId){
         const artifact=findDeliveredH3Artifact(session.events,localCallId,Object.keys(requested).length>0)
         if(artifact)return { model,progress:'Revision del candidato ya guardado: '+artifact+'. No se inicio ningun render ni se modifico la duracion. Usa video_media_inspect con este path exacto; el host registro el archivo generado. Verifica la evidencia, no inventes un guion ni pidas otra carpeta.' }
       }
       let standaloneRepair:{ ordinal:number;direction:string;replacementScene?:string }|undefined
-      if(requested.standaloneRepair!==undefined){
+      if(requested.standaloneRepair!==undefined&&savedOperation?.kind!=='review'){
         const edit=requested.standaloneRepair as Record<string,unknown>
         if(!edit||typeof edit!=='object'||Array.isArray(edit)||Object.keys(requested).length!==1
           ||Object.keys(edit).some(key=>!['ordinal','direction','replacementScene'].includes(key))||typeof edit.ordinal!=='number'
@@ -2110,12 +2113,20 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         standaloneRepair={ ordinal:edit.ordinal,direction:edit.direction,
           ...(typeof edit.replacementScene==='string'?{ replacementScene:edit.replacementScene }:{}) }
       }
-      if (!standaloneRepair && session?.events && localCallId && localH3RequestHasTerminalQa(session.events, localCallId)) {
+      if(savedOperation?.kind==='review')standaloneRepair=undefined
+      if(savedOperation?.kind==='last-repair'){
+        const ordinal=(savedOperation.args?.scenes as unknown[]).length
+        if(standaloneRepair&&standaloneRepair.ordinal!==ordinal)
+          throw Error('La solicitud autoriza solamente la ultima toma. No se inicio otro video.')
+        standaloneRepair??={ ordinal,direction:savedOperation.quote }
+      }
+      if (!savedOperation && !standaloneRepair && session?.events && localCallId
+        && localH3RequestHasTerminalQa(session.events, localCallId)) {
         throw Error('Ya se conservó un candidato de este pedido. No se inició otro video ni se cambió de plan. Informa qué quedó pendiente y espera otra indicación del usuario.')
       }
       // An explicit preserve-only request is a host invariant, not just a prompting suggestion.
       // Recover the original exact brief even if the model mistakenly sent every shot again.
-      if(!standaloneRepair&&session?.events&&localCallId){
+      if(!savedOperation&&!standaloneRepair&&session?.events&&localCallId){
         const direction=explicitTwoShotPreservation(session.events,localCallId)
         if(direction){
           const prior=findLocalH3StandaloneResume(session.events,localCallId,true)
@@ -2124,7 +2135,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           standaloneRepair={ ordinal:2,direction }
         }
       }
-      const existing = session?.events && localCallId
+      const existing = savedOperation?.args ? { kind:'resume' as const,args:savedOperation.args } : session?.events && localCallId
         ? findLocalH3StandaloneResume(session.events, localCallId,Boolean(standaloneRepair)) : undefined
       if(standaloneRepair&&existing?.kind!=='resume')throw Error('No se pudo recuperar el plan original. No se inició otro video.')
       if (existing?.kind === 'unavailable') {
@@ -2221,6 +2232,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       const plan = {
         ...localH3Brief(script, scenes, hybrid), ...production, durationSeconds, scenes, workspace: cwd,
         ...(standaloneRepair?{ standaloneRepair }:{}),
+        ...(savedOperation?.kind==='review'?{ standaloneReview:true as const }:{}),
         ...(Array.isArray(dialogue) ? { dialogue } : {}),
         ...(typeof guideWav === 'string' ? { guideWav } : {}),
         ...(nativeAudio === undefined ? {} : { nativeAudio }),
@@ -2246,7 +2258,17 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       }
       const source = Buffer.isBuffer(result) ? result : result.master
       if (!source) throw Error('Falta el montaje.')
-      const output = await deliver(await saveWorkspaceVideo(cwd, source))
+      let output
+      if(savedOperation?.kind==='review'){
+        const path=savedOperation.path
+        const expected=path&&resolve(cwd,'.artifacts','generated-videos',basename(path))
+        if(!path||!expected||resolve(path)!==expected||await realpath(path)!==expected)
+          throw Error('La ruta del candidato guardado no coincide con el espacio autorizado.')
+        const original=await readFile(path,{ signal:exec.signal })
+        const reviewedBytes=Buffer.isBuffer(source)?source:await readFile(source,{ signal:exec.signal })
+        if(!original.equals(reviewedBytes))throw Error('El resultado revisado no coincide con el candidato original; no se entregara otra copia.')
+        output=await deliver(path)
+      }else output = await deliver(await saveWorkspaceVideo(cwd, source))
       return !Buffer.isBuffer(result) && result.finishWarning ? { ...output, finishWarning: result.finishWarning } : output
     },
   })

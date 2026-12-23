@@ -1303,6 +1303,13 @@ export class PluginInventoryGateway extends TypertRemoteService {
     if (profile.id === singularityH3Profile && requestedRef2va === undefined) {
       throw Error('Singularity está seleccionado pero no se encontró su instalación; no se sustituyó el modelo.')
     }
+    if('scenes' in brief&&brief.standaloneReview){
+      if(profile.id!==singularityH3Profile||!requestedRef2va||!await localNgDirectorEnabled(brief.durationSeconds))
+        throw Error('No esta disponible el revisor del candidato NG. No se inicia otro render.')
+      const local=await this.localModel,ref=await loadRef2vaWorker()
+      const media=await ref.verifyRef2va(requestedRef2va,signal,profile)
+      return await generateLocalNg(brief,local,signal,async()=>{throw Error('Revision de solo lectura: no se permite generar referencias.')},media,preview)
+    }
     const root = configuredQwenTrialRoot()
     if (root === undefined || !this.localH3Configured()) {
       const setup = setupMissingMediaForVideo()

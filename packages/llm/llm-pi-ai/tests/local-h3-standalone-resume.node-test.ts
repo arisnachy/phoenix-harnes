@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { findLocalH3StandaloneResume, findDeliveredH3Artifact } from '../src/local-h3-standalone-resume.ts'
+import { findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation } from '../src/local-h3-standalone-resume.ts'
 
 const human=(text:string)=>({ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',text }] } })
 const call=(callId:string,args:unknown)=>({ type:'tool/call',data:{
@@ -181,4 +181,20 @@ test('typed incomplete structural preflight preserves exact admitted standalone 
   assert.equal(findLocalH3StandaloneResume([...events,call('b',{ standaloneRepair:{ ordinal:2,direction:'Change camera' } })],'b',true).kind,'unavailable')
   assert.equal(findLocalH3StandaloneResume([...events,call('b',{}),result('b','PHOENIX_H3_PREFLIGHT_INCOMPLETE'),call('c',{})],'c').kind,'unavailable')
   assert.equal(findLocalH3StandaloneResume([human('Haz un corto'),call('a',sixteen),result('a','UNKNOWN'),call('b',{})],'b').kind,'normal')
+})
+
+test('saved candidate review resolves negated generation to exact NG production, not unrelated files or another brief',()=>{
+  const sixteen={ ...original,durationSeconds:16,scenes:['One','Two','Three','Four'] }
+  const path='C:/workspace/.artifacts/generated-videos/minimax-h3-22222222-2222-4222-2222-222222222222.mp4'
+  const delivery={ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:'ng' },content:[{ type:'tool-result',isError:false,
+    content:[{ type:'text',text:'Video local generado: '+path+' MP4 de 123 bytes. Prueba local Director NG: Candidato conservado.' }] }] } } }
+  const prior=[human('Haz un corto'),call('ng',sixteen),delivery]
+  const quote='Revisa de nuevo el mismo corto de 16 segundos que acabas de generar, usando el candidato guardado. No generes un video nuevo ni cambies el guion. Localiza problemas de voz y objetos.'
+  assert.deepEqual(findH3SavedOperation([...prior,human(quote),call('check',changed)],'check'),{ kind:'review',args:sixteen,path,quote })
+  assert.equal(findH3SavedOperation([...prior,human('Revisa el archivo de video de C:/otros'),call('check',{})],'check'),undefined)
+  assert.equal(findH3SavedOperation([...prior,human('Revisa el mismo corto y genera otro'),call('check',{})],'check'),undefined)
+  assert.equal(findH3SavedOperation([...prior,human('Revisa el mismo corto de 12 segundos'),call('check',{})],'check')?.args,undefined)
+  const fix='Corrige únicamente la última toma'
+  assert.deepEqual(findH3SavedOperation([...prior,human(fix),call('check',changed)],'check'),{ kind:'last-repair',args:sixteen,path,quote:fix })
+  assert.equal(findH3SavedOperation([human(fix),call('check',{})],'check')?.args,undefined)
 })

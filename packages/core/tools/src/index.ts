@@ -10,7 +10,7 @@ import z from '@phoenix-ai/schemastery'
 import { AnonymousEntries, NamedEntries, ScopedLayers, scopeOf, scopeTarget } from '@phoenix-ai/dsh-scope'
 import type { ScopeKey, ScopeLayer, Scoped } from '@phoenix-ai/dsh-scope'
 import type { CallId, ContentBlock, ToolSchema } from '@phoenix-ai/dsh-llm'
-import { assertNever, deepFreeze, HarnessError } from '@phoenix-ai/dsh-llm'
+import { assertNever, deepFreeze, HarnessError, classifyH3SavedIntent } from '@phoenix-ai/dsh-llm'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import { isJsonValue, snapshotJsonValue } from '@phoenix-ai/dsh-session'
 import type { JsonValue, UserMessage } from '@phoenix-ai/dsh-session'
@@ -134,6 +134,7 @@ function episodeContinuation(query: string): boolean {
 function localVideoIntent(text: string | undefined): boolean {
   if (text === undefined) return false
   const query = localDiscoveryText(text)
+  if(classifyH3SavedIntent(text))return true
   if (videoNegatedRequest(query)
     || new RegExp(
       String.raw`\b(?:no|nunca)\s+(?:(?:me|nos|lo|la|los|las)\s+){0,2}`
@@ -1373,7 +1374,7 @@ export class ToolRuntime extends Service {
       this.semanticMedia.delete(agent)
       this.videoContinuation.delete(agent)
       this.nativeVideoResume.delete(agent)
-      if (localDiscovery(agent) && sameStandaloneVideoResume(query)) this.nativeVideoResume.add(agent)
+      if (localDiscovery(agent) && (sameStandaloneVideoResume(query)||classifyH3SavedIntent(text))) this.nativeVideoResume.add(agent)
       if (localDiscovery(agent) && episodeContinuation(query)) {
         const prior = agent.session?.events?.slice(-512).reverse() ?? []
         let humanTurns = 0
@@ -1522,6 +1523,11 @@ export class ToolRuntime extends Service {
         if (scope === undefined || !this.nativeVideoResume.has(scope) || !localDiscovery(scope, requestProvider)
           || this.modeFor(scope) === 'code' || !this.videoIntent(scope, this.localHumanText.get(scope))
           || !this.view(scope, requestProvider).visible.has(LOCAL_VIDEO_TOOL)) return ''
+        const savedIntent=classifyH3SavedIntent(this.localHumanText.get(scope))
+        if(savedIntent==='review')return 'Revisa ahora el candidato exacto guardado con local_video_generation {}. '
+          +'El Host revisa voz, boca, objetos y continuidad sin generar ni modificar el video. No busques otros inspectores.'
+        if(savedIntent==='last-repair')return 'Corrige solo la ultima toma guardada con local_video_generation {} '
+          +'o standaloneRepair; el Host recupera el ordinal exacto y las tomas previas. Nunca envies otro guion.'
         return 'Retoma el video guardado llamando ahora una vez a local_video_generation {}. '
           + 'La herramienta recupera el plan y revisa el candidato guardado, sin sustituirlo por un render nuevo. '
           + 'No reescribas el plan ni busques skills, inspectores u otros motores. Sigue el resultado real de la herramienta.'
@@ -1764,7 +1770,7 @@ export class ToolRuntime extends Service {
         ||evidence.action.length>300)return blocked('Semantic selection must quote the current actual user request and state the intended action. No action ran.')
       if(name===LOCAL_VIDEO_TOOL||name===NATIVE_IMAGE_GENERATION_TOOL){
         const query=localDiscoveryText(userText)
-        const negative=name===LOCAL_VIDEO_TOOL?videoNegatedRequest(query):negatedMediaRequest(query)
+        const negative=name===LOCAL_VIDEO_TOOL?videoNegatedRequest(query)&&!classifyH3SavedIntent(userText):negatedMediaRequest(query)
         if(negative
           || /^(?:[¡!¿?\s]*)(?:no|nunca)\s+(?:me\s+)?(?:corrijas|arregles|repares|ajustes|mejores|regeneres|repitas)\b/u.test(query))
           return blocked('User explicitly forbade or deferred the operation. No action ran.')
@@ -1930,7 +1936,7 @@ export class ToolRuntime extends Service {
     const current=this.actualHumanText.get(scope)
     if(!current)return false
     const query=localDiscoveryText(current)
-    if((name===LOCAL_VIDEO_TOOL?videoNegatedRequest(query):negatedMediaRequest(query))
+    if((name===LOCAL_VIDEO_TOOL?videoNegatedRequest(query)&&!classifyH3SavedIntent(current):negatedMediaRequest(query))
       ||/^[¡!¿?\s]*(?:no|nunca)\s+(?:me\s+)?(?:corrijas|arregles|repares|ajustes|mejores|regeneres|repitas)\b/u.test(query))return false
     const agent=scope as Partial<Agent>
     if(!recentCapabilityReceipt(agent.session?.events??[],name))return false

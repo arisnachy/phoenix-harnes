@@ -1,3 +1,4 @@
+import { classifyH3SavedIntent } from '@phoenix-ai/dsh-llm'
 /** Native tool calls and their Host evidence are durable conversation events. */
 type Event = { readonly type: string; readonly data: unknown }
 type Selection = { kind:'normal' } | { kind:'unavailable' } | { kind:'resume'; args:Record<string,unknown> }
@@ -271,6 +272,46 @@ export function findDeliveredH3Artifact(events:readonly Event[],currentCallId:st
         const sourceRequest=calls.get(src.callId)
         if(sourceRequest!==undefined&&match?.[1]&&match[1].length<1024)last={ request:sourceRequest,path:match[1] }
       }
+    }
+  }
+  return undefined
+}
+
+/** The original call and successful NG artifact must belong to the same
+ * conversation. A review or correction never trusts model-supplied new args. */
+export function findH3SavedOperation(events:readonly Event[],currentCallId:string):
+  { kind:'review'|'last-repair';args?:Record<string,unknown>;path?:string;quote:string }|undefined{
+  let quote='',latest:{ args?:Record<string,unknown>;path:string }|undefined
+  const calls=new Map<string,Record<string,unknown>|undefined>()
+  for(const event of events){
+    const d=record(event.data)
+    if(event.type==='user/message'&&record(d?.source)?.kind==='user')quote=textBlocks(d?.content)
+    if(event.type==='tool/call'&&d?.name==='local_video_generation'&&typeof d.callId==='string'){
+      if(d.callId===currentCallId){
+        const kind=classifyH3SavedIntent(quote)
+        if(!kind)return undefined
+        const duration=/\b(\d+)\s*(?:segundos?|seconds?)\b/iu.exec(quote)?.[1]
+        const args=latest?.args
+        const verified=!!args&&Array.isArray(args.scenes)&&(!duration||Number(duration)===args.durationSeconds)
+        return { kind,quote,...(verified&&latest?{ args,path:latest.path }:{}) }
+      }
+      calls.set(d.callId,standaloneArguments(d.arguments))
+    }
+    if(event.type!=='tool/result')continue
+    const m=record(d?.message),src=record(m?.source)
+    if(src?.kind!=='tool'||typeof src.callId!=='string'||!calls.has(src.callId)||!Array.isArray(m?.content)||d?.error)continue
+    for(const b of m.content.map(record)){
+      if(b?.type!=='tool-result'||b.isError===true)continue
+      const text=textBlocks(b.content)
+      const delivered=/^(?:Video local generado: |Montaje local guardado en )(.+?[\\/]minimax-h3-[a-f0-9-]{36}\.mp4) MP4 de \d+ bytes\./iu
+      const match=delivered.exec(text)
+      if(!match?.[1])continue
+      if(!text.includes('Prueba local Director NG:')){latest=undefined;continue}
+      const args=calls.get(src.callId)
+      // A later review of the identical artifact has no new brief. Do not
+      // lose its originating call, but never infer a different repaired master.
+      latest={ path:match[1],
+        ...(args?{ args }:latest?.path===match[1]&&latest.args?{ args:latest.args }:{}) }
     }
   }
   return undefined

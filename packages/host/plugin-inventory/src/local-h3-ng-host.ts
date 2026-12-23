@@ -155,6 +155,9 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
   const runtime=await readRuntime()
   if(!runtime)throw Error('Director NG local no configurado.')
   const { root,entry }=runtime
+  const { standaloneReview:reviewOnly,...originalPlan }=plan
+  plan=originalPlan
+  if(reviewOnly&&plan.standaloneRepair)throw Error('La revision de solo lectura no admite correcciones.')
   if(plan.standaloneRepair){
     if(!await ngSavedRetakeEligible(plan))throw Error('Falta el candidato NG original revisado. No se inicia otro video.')
     const { standaloneRepair:edit,...original }=plan
@@ -333,11 +336,12 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
       mouthStatus:visual.mouthStatus,mixedFrames:mixed })
     +repairMessage+' Memoria observada de candidato: '+observedCount+'/'+total+' tomas, sin promover a canon. '+(mismatches.length?' Hallazgos: '+mismatches.join('; ').slice(0,900):'')
     const out:NgResult={ completed:total,total,master:result,finishWarning }
-    await writeFile(reviewed,JSON.stringify(out),{ flag:'wx',signal })
+    const reviewPath=reviewOnly&&(await lstat(reviewed).catch(()=>undefined))?join(folder,'review-only-'+Date.now()+'.json'):reviewed
+    await writeFile(reviewPath,JSON.stringify(out),{ flag:'wx',signal })
     return out
   }
-  const retakeMaintenance=await readNgRetake4Maintenance(join(resolvePhoenixHome(),'video-ng-retake4-maintenance.json'),requestId)
-  const streamMaintenance=retakeMaintenance?undefined:await readNgStream16Maintenance(join(resolvePhoenixHome(),'video-ng-stream16-maintenance.json'),requestId)
+  const retakeMaintenance=reviewOnly?undefined:await readNgRetake4Maintenance(join(resolvePhoenixHome(),'video-ng-retake4-maintenance.json'),requestId)
+  const streamMaintenance=reviewOnly||retakeMaintenance?undefined:await readNgStream16Maintenance(join(resolvePhoenixHome(),'video-ng-stream16-maintenance.json'),requestId)
   try{
     const result=JSON.parse(await readFile(saved,'utf8')) as NgResult
     const master=await receipt(root,JSON.parse(await readFile(join(folder,'worker-receipt.json'),'utf8')),total)
@@ -356,7 +360,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
         expectedDialogue:(plan.dialogue??[]).filter(Boolean).join(' '),language:requireDefined(plan.nativeAudio).language },local,signal)
       return { completed:total,total,...recollected }
     }
-    try{
+    if(!reviewOnly)try{
       const current=JSON.parse(await readFile(reviewed,'utf8')) as NgResult
       if(current.master!==master||current.total!==total)throw Error('Revision conservada no coincide.')
       return current
@@ -364,7 +368,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     const referenceRequest=await lstat(join(folder,'request-retry.json')).then(()=>join(folder,'request-retry.json')).catch(()=>join(folder,'request.json'))
     return await reviewExisting(master,referenceRequest)
   }catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e
-    if(streamMaintenance||retakeMaintenance)throw Error('El candidato de mantenimiento no existe; no se inicia otro render.')
+    if(reviewOnly||streamMaintenance||retakeMaintenance)throw Error('El candidato guardado no existe o no tiene recibo; no se inicia otro render.')
   }
   // Fresh production only: check semantic causal continuity before any GPU lease or new reference.
   const authoredStates=validateNgStateContract(plan.scenes)
