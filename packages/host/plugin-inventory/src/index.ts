@@ -1334,7 +1334,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
     }
     const ref = await loadRef2vaWorker()
     const media = await ref.verifyRef2va(ref2vaRoot, signal, profile)
-    if ('scenes' in brief && profile.id === singularityH3Profile && (ngQualificationEligible(brief)||await ngSavedRetakeEligible(brief)) && await localNgDirectorEnabled()) {
+    if ('scenes' in brief && profile.id === singularityH3Profile && (ngQualificationEligible(brief)||await ngSavedRetakeEligible(brief)) && await localNgDirectorEnabled(brief.durationSeconds)) {
       return await generateLocalNg(brief, local, signal, draw, media, preview)
     }
     if ('scenes' in brief && await localNikoDirectorEnabled()) {

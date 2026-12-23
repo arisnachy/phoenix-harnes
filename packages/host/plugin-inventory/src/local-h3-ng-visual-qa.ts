@@ -73,7 +73,7 @@ function pictureState(v:Verdict):NgVisualState {
   return 'consistent-samples'
 }
 export function ngPhysicalSeams(input:NgVisualReviewInput):number[]|undefined {
-  if(![2,3].includes(input.shots.length)||input.frames!==input.shots.length*96
+  if(![2,3,4].includes(input.shots.length)||input.frames!==input.shots.length*96
     ||input.chunks.length!==input.shots.length
     ||input.shots.some((s,i)=>s.ordinal!==i+1))return undefined
   const starts=input.chunks.map(c=>Math.round(c.start*24))

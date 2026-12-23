@@ -33,7 +33,7 @@ export function compileNikoTimeline(plan: Plan, options?:{ exactEditorialFrames:
   const total=plan.scenes.length
   if(!total || total>240 || !Number.isFinite(plan.durationSeconds) || plan.durationSeconds<=0
     || !plan.nativeAudio || (plan.dialogue && plan.dialogue.length!==total))throw Error('Plan del director incompatible.')
-  if(options && (plan.durationSeconds!==total*4 || total<2 || total>3))throw Error('El director NG requiere tomas editoriales exactas de cuatro segundos.')
+  if(options && (plan.durationSeconds!==total*4 || total<2 || total>4))throw Error('El director NG requiere tomas editoriales exactas de cuatro segundos.')
   assertNikoPlanPreflight(plan)
   const cutAware=plan.scenes.slice(1).some(scene=>cut.test(scene))
   const known=new Set<string>()

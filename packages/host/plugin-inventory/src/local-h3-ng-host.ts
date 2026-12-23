@@ -41,7 +41,8 @@ export function ngReferenceName(plan:Plan,cast:readonly string[]):string {
   return 'Protagonista'
 }
 export function ngQualificationEligible(plan: Plan): boolean {
-  return (plan.durationSeconds === 8 || plan.durationSeconds === 12) && plan.scenes.length === plan.durationSeconds / 4 && !plan.series
+  return (plan.durationSeconds === 8 || plan.durationSeconds === 12 || plan.durationSeconds === 16)
+    && plan.scenes.length === plan.durationSeconds / 4 && !plan.series
     && !plan.standaloneRepair && !plan.guideWav && !!plan.nativeAudio
 }
 function ngRequestIdentity(plan:Plan){
@@ -50,7 +51,7 @@ function ngRequestIdentity(plan:Plan){
 }
 export async function ngSavedRetakeEligible(plan:Plan):Promise<boolean>{
   const { standaloneRepair,...original }=plan
-  if(!standaloneRepair||!ngQualificationEligible(original))return false
+  if(!standaloneRepair||original.durationSeconds===16||!ngQualificationEligible(original))return false
   const runtime=await readRuntime()
   if(!runtime)return false
   const folder=join(runtime.root,'host-requests',ngRequestIdentity(original))
@@ -58,7 +59,10 @@ export async function ngSavedRetakeEligible(plan:Plan):Promise<boolean>{
   return !!saved?.isFile()&&!saved.isSymbolicLink()
 }
 /** Host-owned enablement; model arguments never select executable paths. */
-export async function localNgDirectorEnabled(): Promise<boolean> { return !!await readRuntime() }
+export async function localNgDirectorEnabled(durationSeconds?:number): Promise<boolean> {
+  const runtime=await readRuntime()
+  return !!runtime&&(durationSeconds!==16||runtime.scale16===true)
+}
 
 type NgProgress = { ordinal:number;total:number;step:number;steps:number;phase:'rendering'|'assembly';estimate?:{ activeSeconds:number;renderSeconds:number;samples:number } }
 /** Accept only real bounded, monotonic events of the owned child; discard unknown payloads. */
@@ -88,7 +92,7 @@ async function worker(root:string,entry:string,request: string, signal: AbortSig
   return new Promise((resolve, reject) => {
     const p = spawn(process.execPath, [entry,'--render',request], {
       cwd:root, windowsHide:true, stdio:['ignore','pipe','pipe','ipc'],
-      env:{ ...process.env, PHOENIX_NG_GPU_LEASE:'held-by-phoenix' },
+      env:{ ...process.env, PHOENIX_NG_GPU_LEASE:'held-by-phoenix',PHOENIX_NG_SCALE16_QUALIFIED:total===4?'host-opt-in':'' },
     })
     let stdout = '', stderr = '', aborted = false
     let prior:NgProgress|undefined, pending=Promise.resolve()
@@ -178,7 +182,8 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     return await generateLocalNg({ ...original,scenes,characterReferences:refs },local,signal,
       async()=>{throw Error('No se puede redibujar la referencia conservada.')},media,preview)
   }
-  if(!ngQualificationEligible(plan)||!local.withImageGpuTurn)throw Error('Prueba NG requiere dos o tres tomas de cuatro segundos y relevo GPU.')
+  if(!ngQualificationEligible(plan)||!local.withImageGpuTurn||(plan.durationSeconds===16&&runtime.scale16!==true))
+    throw Error('Prueba NG requiere tomas de cuatro segundos y un perfil local calificado para la duración.')
   assertNikoPlanPreflight(plan)
   const timeline=compileNikoTimeline(plan,{ exactEditorialFrames:96 })
   const total=plan.scenes.length
@@ -202,27 +207,28 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     const speechEvidence:{ current?:Awaited<ReturnType<typeof inspectH3SpeechEvidence>>
       raw?:Awaited<ReturnType<typeof inspectH3SpeechEvidence>> }={}
     const verify=async(bytes:Buffer,limit?:number,capture:false|true|'raw'=false)=>await verifyLocalH3Dialogue(bytes,expected,requireDefined(plan.nativeAudio).language,signal,
-      undefined,undefined,limit,undefined,'strict-pronunciation',capture?(e)=>{if(capture===true)speechEvidence.current=e;else speechEvidence.raw=e}:undefined)
+      undefined,undefined,limit,undefined,'strict-pronunciation',capture?(e)=>{if(capture===true)speechEvidence.current=e;else speechEvidence.raw=e}:undefined,total===4&&capture==='raw'?16.5:16)
       .catch(()=>{signal.throwIfAborted();return 'review' as const})
     let voice=await verify(video,undefined,true)
-    // H3's native grid can deliver six extra frames at 12s. Keep the original
-    // and require independent proof that trimming did not discard spoken words.
+    // The original native grid is longer than the requested editorial duration.
+    // Preserve it, and independently verify that speech was not discarded.
     let rawOriginal:string|undefined
-    if(total===3){
+    if(total===3||total===4){
       const raw=JSON.parse(await readFile(join(folder,'worker-receipt.json'),'utf8')) as {
         rawMaster?:string
         trimmedTailFrames?:number
         rawTechnical?:{ videoFrames?:number } }
-      if(raw.trimmedTailFrames!==6||raw.rawTechnical?.videoFrames!==294||!raw.rawMaster)
-        throw Error('Falta evidencia del recorte de seis fotogramas.')
+      const tail=total===3?6:12
+      if(raw.trimmedTailFrames!==tail||raw.rawTechnical?.videoFrames!==total*96+tail||!raw.rawMaster)
+        throw Error('Falta evidencia del recorte de la cuadrícula nativa.')
       const original=await checkedOutput(root,raw.rawMaster)
       rawOriginal=original
-      const rawVoice=await verify(await readFile(original),11.92,'raw')
+      const rawVoice=await verify(await readFile(original),total===3?11.92:15.92,'raw')
       if(rawVoice!==true)voice='review'
     }
     const receiptData=JSON.parse(await readFile(join(folder,'worker-receipt.json'),'utf8')) as { chunks:{ start:number;end:number }[] }
     const seamFrames=receiptData.chunks.slice(1).map(c=>Math.round(c.start*24))
-    const inspected=await promisify(execFile)(media.python,['-B',join(root,'ng-seam-gate.py'),'--inspect',result,JSON.stringify(seamFrames)],
+    const inspected=await promisify(execFile)(media.python,['-B',runtime.seamEntry??join(root,'ng-seam-gate.py'),'--inspect',result,JSON.stringify(seamFrames)],
       { signal,windowsHide:true,timeout:120000,maxBuffer:65536 })
     const seamEvidence=JSON.parse(inspected.stdout) as { sourceSha256:string
       videoFrames:number
@@ -236,7 +242,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     // speech clocks enclosing the removal. Keep the original and the repaired candidate.
     let repairMessage=''
     const damaged=seamEvidence.seams.filter(s=>s.mixedFrames.length)
-    if(rawOriginal&&damaged.length===1){
+    if(total<=3&&rawOriginal&&damaged.length===1){
       const seam=requireDefined(damaged[0])
       const ordinal=seamFrames.indexOf(seam.seam)+1
       const declared=ordinal>0&&/^\s*\[(?:cut|scene change)\]/iu.test(plan.scenes[ordinal]??'')

@@ -101,7 +101,7 @@ export function h3PronunciationAgreement(expected:string, first:string, second:s
 export async function verifyLocalH3Dialogue(video: Buffer, expected: string, language: string, signal: AbortSignal,
   _speaker?: string, onVerifiedSpeech?: (bounds: NativeH3SpeechBounds) => void, retainedEnd?: number,
   onConfirmedLateSpeech?: (bounds: NativeH3SpeechBounds) => void, policy?: 'strict-pronunciation',
-  onSpeechEvidence?: (evidence:{ first:Transcript;second:Transcript|null })=>void): Promise<boolean | 'review'> {
+  onSpeechEvidence?: (evidence:{ first:Transcript;second:Transcript|null })=>void, maxEvidenceSeconds:16|16.5=16): Promise<boolean | 'review'> {
   signal.throwIfAborted()
   if (video.length < 12 || video.length > 25 * 1024 * 1024 || video.toString('ascii', 4, 8) !== 'ftyp') {
     throw Error('No se pudo verificar la voz: el video local no es válido.')
@@ -109,7 +109,7 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   // VAD can split syllables in music-backed speech. Preserve the full take for literal dialogue.
   const mode = expected.trim() ? 'speech' : 'ambience'
   const wanted = tokens(expected)
-  const primary = await transcribe(video, language, mode, 'tiny', signal)
+  const primary = await transcribe(video, language, mode, 'tiny', signal,maxEvidenceSeconds)
   if (primary === null) throw Error('No se pudo verificar la voz: falta la transcripción local.')
   const heard = tokens(primary.text)
   if (wanted.length === 0 && heard.length === 0 && policy!=='strict-pronunciation') return true
@@ -127,7 +127,7 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   const hasLine = (words: string[]) => words.some((_, start) => wanted.every((word, i) => match(word, words[start + i])))
   const showsExtraPhrase = (words: string[]) => words.length - wanted.length >= 4 && hasLine(words)
   // A single noisy transcript is not enough to discard a spoken take. Try a second local model.
-  const second = await transcribe(video, language, mode, 'large-v3', signal).catch(() => {
+  const second = await transcribe(video, language, mode, 'large-v3', signal,maxEvidenceSeconds).catch(() => {
     signal.throwIfAborted()
     return null
   })
@@ -228,7 +228,7 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
 }
 
 async function transcribe(video: Buffer, language: string, mode: string, model: 'tiny' | 'large-v3',
-  signal: AbortSignal): Promise<Transcript | null> {
+  signal: AbortSignal,maxEvidenceSeconds:16|16.5=16): Promise<Transcript | null> {
   return new Promise<Transcript | null>((resolve, reject) => {
     const child = execFile('uv', ['run', '--offline', '--no-project', '--with', 'faster-whisper', 'python',
       '-I', '-X', 'utf8', '-c', script, language, mode, model], {
@@ -246,11 +246,11 @@ async function transcribe(video: Buffer, language: string, mode: string, model: 
           const start = 'start' in raw ? raw.start : undefined
           const end = 'end' in raw ? raw.end : undefined
           const bounds = typeof start === 'number' && typeof end === 'number'
-            && start >= 0 && end > start && end <= 16 ? { start, end } : undefined
+            && start >= 0 && end > start && end <= maxEvidenceSeconds ? { start, end } : undefined
           const wordData='words' in raw&&Array.isArray(raw.words)?raw.words:undefined
           const wordEvidence=wordData&&wordData.length<=120&&wordData.every(w=>w&&typeof w.word==='string'&&w.word.trim()
             &&typeof w.start==='number'&&typeof w.end==='number'&&Number.isFinite(w.start)&&Number.isFinite(w.end)
-            &&w.start>=0&&w.end>=w.start&&w.end<=16)?wordData as H3WordEvidence[]:undefined
+            &&w.start>=0&&w.end>=w.start&&w.end<=maxEvidenceSeconds)?wordData as H3WordEvidence[]:undefined
           resolve({ text,...(bounds?{ bounds }:{}),...(wordEvidence?{ words:wordEvidence }:{}) })
         } catch {
           reject(Error('No se pudo verificar la voz: respuesta inválida del transcriptor local.'))
