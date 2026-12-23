@@ -424,7 +424,8 @@ function exactLegacyMinuteSimulatorFailure(message:Record<string,unknown>|undefi
     return details.length>=1&&details.length<=3&&details.every(detail=>
       new RegExp(
         String.raw`^Toma (?:[1-9]|1[0-5]): (?:Movement route must consist of named graph nodes\.|`
-        +String.raw`Only the current holder can release or transfer this prop\.|Actor or explicit event interval is outside the shot\.)$`, 'u',
+        +String.raw`Only the current holder can release or transfer this prop\.|Actor or explicit event interval is outside the shot\.|`
+        +String.raw`la simulacion cambio el dialogo literal o el interlocutor\.|la simulacion cambio la duracion del plan\.)$`, 'u',
       ).test(detail))
   })
 }

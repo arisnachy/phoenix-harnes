@@ -305,3 +305,10 @@ test('a resumed minute keeps its effective original across a repeated preventive
   assert.deepEqual(findExplicitSplit60Draft([...prior,continue60,call('c',{})],'c'),draft60)
   assert.equal(findExplicitSplit60Draft([...prior,{ type:'tool/media-preview',data:{ callId:'b',kind:'progress',progress:{ phase:'references' } } },continue60,call('c',{})],'c'),undefined)
 })
+
+test('an exact legacy simulator dialogue mismatch preserves the original minute for revalidation only',()=>{
+  const prior=[creation60,call('original',draft60),result('original','PHOENIX_H3_PREFLIGHT_INCOMPLETE'),
+    continue60,call('r91',{}),simulatorFailure('r91','Toma 2: la simulacion cambio el dialogo literal o el interlocutor.')]
+  assert.deepEqual(findExplicitSplit60Draft([...prior,continue60,call('next',{})],'next'),draft60)
+  assert.equal(findExplicitSplit60Draft([...prior,preview('r91'),continue60,call('next',{})],'next'),undefined)
+})
