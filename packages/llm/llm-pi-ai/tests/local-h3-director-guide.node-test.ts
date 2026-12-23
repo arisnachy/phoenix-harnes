@@ -1,0 +1,13 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { localH3PreflightGuide } from '../src/media-routing.ts'
+
+test('the offline H3 director guide separates identity, composition and audio roles and discourages repeated planning',()=>{
+  const guide=localH3PreflightGuide.join(' ')
+  assert.match(guide,/una identidad estable por personaje/u)
+  assert.match(guide,/no uses la hoja de contacto como referencia primaria/u)
+  assert.match(guide,/no heredes postura, picaportes ni objetos/u)
+  assert.match(guide,/sin API ni servicios de pago/u)
+  assert.match(guide,/no repitas una llamada que ya agotó/u)
+  assert.match(guide,/validador en CPU/u)
+})

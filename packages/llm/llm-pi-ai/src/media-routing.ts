@@ -21,6 +21,16 @@ const videoAction = new RegExp(
 
 /** Applied both to the native tool schema and only actual video-production turns. */
 export const localH3PreflightGuide = [
+  // Independently expressed local guidance informed by the official H3 skill,
+  // teskor-hub/minimax-h3-skill and seraphinawolfe/minimax-h3-creative-agent-skill.
+  'Ejecuta todo sin API ni servicios de pago. Para un corto, crea un plan breve en una pasada: usa el validador en CPU para comprobar el reloj y las referencias; '
+    + 'llama al generador en cuanto sea válido. No hagas largas explicaciones ni consultes el catálogo repetidamente; no repitas una llamada que ya agotó sus reintentos.',
+  'Asigna una identidad estable por personaje, con vistas individuales de buena resolución; no uses la hoja de contacto como referencia primaria. '
+    + 'Una foto adicional de esa misma identidad no es otro personaje. Conserva cara, cabello y vestuario; no heredes postura, picaportes ni objetos de un retrato de identidad. '
+    + 'Una referencia de composición solo fija el estado del nuevo plano; una referencia de movimiento conserva el tiempo y el audio tiene una función explícita. '
+    + 'Incluye solo recursos que el Host realmente puede conectar.',
+  'Mantén cámara, acción y efectos puntuales en la descripción temporal de su propia toma. La descripción técnica puede ir en inglés, '
+    + 'pero reproduce cada diálogo en el idioma y las palabras solicitadas. Conserva ambiente y música como campos separados, incluso al pedir silencio o ausencia de música.',
   'ANTES DE LA PRIMERA GENERACIÓN: prepara una línea temporal completa por toma con inicio, desarrollo y final; '
     + 'distribuye los acontecimientos y la duración real. No lances un render para averiguar qué ocurrirá después.',
   'Por cada toma define el estado inicial y estado final de cada actor y objeto: identidad, vestuario, '
