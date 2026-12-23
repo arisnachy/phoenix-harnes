@@ -12,7 +12,7 @@ import { assertNikoPlanPreflight } from './local-h3-niko-preflight.js'
 import { compileNikoTimeline } from './local-h3-niko-timeline.js'
 import { type inspectH3SpeechEvidence, verifyLocalH3Dialogue } from './local-h3-dialogue.js'
 import { alignNgShotSpeech, findNgVerifiedSeamGap } from './local-h3-ng-speech.js'
-import { buildNgRetakeScenes, formatNgCandidateStatus } from './local-h3-ng-retake.js'
+import { buildNgRetakeScenes, classifyNgVoiceReview, formatNgCandidateStatus } from './local-h3-ng-retake.js'
 import { reviewNgVisualMaster } from './local-h3-ng-visual-qa.js'
 import { assessNgBoundaryPlan, validateNgStateContract, buildNgWorkerScenes, NgBoundaryPreflightIncomplete } from './local-h3-ng-continuity.js'
 import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
@@ -210,7 +210,10 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     const verify=async(bytes:Buffer,limit?:number,capture:false|true|'raw'=false)=>await verifyLocalH3Dialogue(bytes,expected,requireDefined(plan.nativeAudio).language,signal,
       undefined,undefined,limit,undefined,'strict-pronunciation',capture?(e)=>{if(capture===true)speechEvidence.current=e;else speechEvidence.raw=e}:undefined,total===4&&capture==='raw'?16.5:16)
       .catch(()=>{signal.throwIfAborted();return 'review' as const})
-    let voice=await verify(video,undefined,true)
+    const currentVoice=await verify(video,undefined,true)
+    let voice=currentVoice
+    let rawVoice:Awaited<ReturnType<typeof verify>>|undefined
+    let rawSpeechSha:string|undefined
     // The original native grid is longer than the requested editorial duration.
     // Preserve it, and independently verify that speech was not discarded.
     let rawOriginal:string|undefined
@@ -224,7 +227,9 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
         throw Error('Falta evidencia del recorte de la cuadrícula nativa.')
       const original=await checkedOutput(root,raw.rawMaster)
       rawOriginal=original
-      const rawVoice=await verify(await readFile(original),total===3?11.92:15.92,'raw')
+      const rawSpeechBytes=await readFile(original)
+      rawSpeechSha=sha(rawSpeechBytes)
+      rawVoice=await verify(rawSpeechBytes,total===3?11.92:15.92,'raw')
       if(rawVoice!==true)voice='review'
     }
     const receiptData=JSON.parse(await readFile(join(folder,'worker-receipt.json'),'utf8')) as { chunks:{ start:number;end:number }[] }
@@ -285,7 +290,8 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
       line:plan.dialogue?.[i]??'',firstFrame:i*96,lastExclusive:(i+1)*96,
     })),speechEvidence.current?.first,speechEvidence.current?.second,
     requireDefined(plan.nativeAudio).language,speechEvidence.current?.third)
-    await writeFile(join(folder,'speech-review-'+Date.now()+'.json'),JSON.stringify({ candidateSha:sha(video),speechBounds }),{ flag:'wx',signal })
+    await writeFile(join(folder,'speech-review-'+Date.now()+'.json'),JSON.stringify({ candidateSha:sha(video),speechBounds,currentVoice,rawVoice,rawSpeechSha,
+      voiceReview:classifyNgVoiceReview(currentVoice,rawVoice),speechEvidence }),{ flag:'wx',signal })
     const visual=await reviewNgVisualMaster({ candidateSha:sha(video),frames:total*96,shots:timeline.shots,speechBounds,
       ...(plan.dialogue?{ dialogue:plan.dialogue }:{}),...(plan.visualStyle?{ visualStyle:plan.visualStyle }:{}),
       references:refs,chunks:receiptData.chunks },{
@@ -317,7 +323,8 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     }
     const mismatches=visual.records.flatMap(record=>'findings' in record.verdict
       ? record.verdict.findings.filter(f=>f.decision==='mismatch').map(f=>record.kind+' '+record.ordinal+': '+f.check+' '+f.reason):[]).slice(0,4)
-    const finishWarning=formatNgCandidateStatus({ total,voice:voice===true,visualStatus:visual.status,
+    const finishWarning=formatNgCandidateStatus({ total,voice:voice===true,
+      voiceReview:classifyNgVoiceReview(currentVoice,rawVoice),visualStatus:visual.status,
       mouthStatus:visual.mouthStatus,mixedFrames:mixed })
     +repairMessage+' Memoria observada de candidato: '+observedCount+'/'+total+' tomas, sin promover a canon. '+(mismatches.length?' Hallazgos: '+mismatches.join('; ').slice(0,900):'')
     const out:NgResult={ completed:total,total,master:result,finishWarning }
