@@ -134,3 +134,30 @@ test('style review covers the entire frame, not just the actor, and respects exp
   assert.ok(prompts.every(p=>p.includes('fondo/interior/exterior')&&p.includes('extras, objetos/vehiculos')))
   assert.ok(prompts.every(p=>p.includes('expresamente un estilo hibrido')&&p.includes('referencia hibrida por accidente')))
 })
+
+test('topology review checks object parts despite matching style, and permits legitimate mirror or alternate face',async()=>{
+  const prompts:string[]=[]
+  const evaluate=async(decision:'match'|'mismatch'|'unclear',reason:string)=>{
+    const check=createH3LocalVisionVerifier({
+      baseURL:'http://127.0.0.1:17842/v1',manager:{ snapshot:()=>({ phase:'running',selectedModelId:'qwen4' }),
+        selectedModelMetadata:()=>({ id:'qwen4',backend:'strata',vision:true }),waitForMediaRestore:async()=>{} },
+      mediaLeaseReleased:()=>true,extract,fetcher:async(_url,opts)=>{
+        const body=JSON.parse(String(opts?.body))
+        prompts.push(body.messages[0].content)
+        const frames=body.messages[1].content.filter((c:{ type:string;text?:string })=>
+          c.type==='text'&&c.text?.startsWith('Fotograma real '))
+          .map((c:{ text:string })=>Number(c.text.match(/Fotograma real (\d+)/)?.[1]))
+        const findings=['cast','props','style','continuity','narrative'].map(check=>({ check,
+          decision:check==='props'?decision:'match',frames:[frames[0],frames.at(-1)],
+          reason:check==='props'?reason:'Observed evidence' }))
+        return new Response(JSON.stringify({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings }) } }] }))
+      },
+    })
+    return reviewNgVisualEvidence(input,{ check,extract },signal)
+  }
+  assert.equal((await evaluate('mismatch','Same hinge acquires duplicated disconnected component')).status,'visual-mismatch')
+  assert.equal((await evaluate('match','Other face seen from reverse angle; identical connections')).status,'consistent-samples')
+  assert.equal((await evaluate('unclear','Component occluded; cannot confirm quantity')).status,'not-certified')
+  assert.ok(prompts.every(p=>p.includes('cantidad de piezas')&&p.includes('conexiones')&&p.includes('relaciones espaciales')))
+  assert.ok(prompts.every(p=>p.includes('reflejo, perspectiva')&&p.includes('caras distintas')&&p.includes('diseno desconocido')))
+})

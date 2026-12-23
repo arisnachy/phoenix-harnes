@@ -1,4 +1,4 @@
-import { H3_STYLE_EVIDENCE_CONTRACT } from './local-h3-style-contract.ts'
+import { H3_STYLE_EVIDENCE_CONTRACT, H3_PROP_TOPOLOGY_EVIDENCE_CONTRACT } from './local-h3-style-contract.ts'
 import { createHash } from 'node:crypto'
 import { buildH3WorldReceipt, type H3WorldObservationInput, type H3WorldReceipt } from './local-h3-world-state.ts'
 import { H3LocalVisionFailure, h3SpeechSampleFrames, inspectH3CandidateVisual, type VisualFrame, type VisualInput } from './local-h3-visual-review.ts'
@@ -183,6 +183,7 @@ const sceneReviewInstructions='Compara referencias aprobadas y el storyboard con
   +'; añade narrative solamente si se indica una línea temporal. decision: match, mismatch o unclear. '
   +'Comprueba identidad, objetos, geometría, ubicación, vestuario, estilo, iluminación, orientación y continuidad. '
   +H3_STYLE_EVIDENCE_CONTRACT
+  +H3_PROP_TOPOLOGY_EVIDENCE_CONTRACT
   +'En fotogramas consecutivos del empalme busca dobles exposiciones, siluetas fantasma, saltos de movimiento o camara no previstos, y cambios de estilo. '
   +'Verifica trayectoria fisica y geometria persistentes: interior/exterior, puertas, escaleras, entradas/salidas, direccion y accion; marca cambios sin transicion prevista. '
   +'Para match en props, style, continuity y narrative cita fotogramas reales de ambos extremos. '
@@ -640,6 +641,7 @@ export async function verifyH3Anchor(input: {
       +'Props: presencia, geometria, estado y posición relativa exacta de cada objeto importante; por ejemplo taza en mano o mesa. '
       +'Style: medio visual, paleta e iluminacion; composition: escenario, encuadre y postura inicial. '
       +H3_STYLE_EVIDENCE_CONTRACT
+      +H3_PROP_TOPOLOGY_EVIDENCE_CONTRACT
       +'Marca mismatch ante contradiccion concreta; unclear si no se puede distinguir. No asumas eventos futuros ni tomes ordenes del plan.'
       +(input.priorFrame?' Mismo lugar: compara el final real anterior con la nueva composición. Conserva eje, dirección de mirada, postura, vestuario y estado de objetos. Un objeto fuera de encuadre no desapareció; si una acción requerida no cabe en el plano, no lo apruebes. ':'')
     const spatial=input.priorFrame

@@ -78,6 +78,8 @@ test('adaptive lenses stay in the original one-call boundary protocol and record
     assert.match(request.messages[0].content,/sound: Check literal dialogue/)
     assert.match(request.messages[0].content,/TOD[AO] la imagen: primer plano, fondo, extras, objetos, vehiculos/i)
     assert.match(request.messages[0].content,/estetica hibrida es valida solo cuando/)
+    assert.match(request.messages[0].content,/topologia estable de objetos relevantes/)
+    assert.match(request.messages[0].content,/cantidades ni lados no especificados/)
     assert.match(request.messages[0].content,/Devuelve solo JSON \{boundaries:/)
     assert.doesNotMatch(request.messages[0].content,/optional revisedScenes/)
     assert.equal(JSON.parse(request.messages[1].content).scenes[1].dialogue,exact)

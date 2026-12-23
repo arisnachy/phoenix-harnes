@@ -17,3 +17,23 @@ export const H3_STYLE_EVIDENCE_CONTRACT=
   +'No infieras autorizacion de una referencia hibrida por accidente; evita cambiar un estilo autorizado a otro. '
   +'Marca mismatch solo ante una contradiccion visible y concreta, identifica region, elemento y fotograma en reason. '
   +'Si la region relevante no se ve con suficiente detalle, usa unclear sin inventar defectos. '
+
+/** Track actual object-local structure rather than apparent screen coordinates.
+ * No fabricated counts or conventions for structures that were not specified. */
+export const H3_PROP_TOPOLOGY_PLAN_CONTRACT=
+  'Define en propStates la identidad y topologia estable de objetos relevantes y arquitectura fija: '
+  +'forma, cantidad de piezas visibles/conocidas, puntos de union y relacion espacial en coordenadas del propio objeto. '
+  +'Mantiene las mismas piezas y conexiones al abrir, cerrar, usar o cambiar de encuadre; una accion prevista permite cambios fisicos motivados. '
+  +'No inventes componentes, cantidades ni lados no especificados por el diseno o las referencias aprobadas; registra desconocido cuando corresponda. '
+  +'Un giro de camara, reflejo o cambio de perspectiva puede invertir izquierda/derecha en pantalla sin cambiar el objeto. '
+  +'Marca gap solo cuando una contradiccion del diseno o de la relacion fisica es concreta y sin transicion justificada. '
+
+export const H3_PROP_TOPOLOGY_EVIDENCE_CONTRACT=
+  'En props, compara la topologia del mismo objeto y arquitectura fija durante toda la accion: forma, cantidad de piezas, '
+  +'puntos de union, conexiones, orientacion y relaciones espaciales de sus componentes en el propio objeto. '
+  +'Detecta duplicaciones, piezas que aparecen sin motivo, deformaciones y uniones fisicamente incompatibles, '
+  +'aunque color, identidad general, estilo y empalme sean correctos. Incluye el elemento, pieza, relacion y fotograma concretos en reason. '
+  +'Una inversion izquierda/derecha por contraplano, reflejo, perspectiva o mecanismo de apertura no es por si sola un defecto. '
+  +'Distingue piezas en caras distintas, disenos simetricos, variantes legitimamente construidas y transformaciones previstas. '
+  +'No supongas una cantidad normal universal. Una pieza oculta, no visible, de diseno desconocido o en otra cara requiere evidencia; '
+  +'usa unclear si no se puede confirmar, mismatch solo si la contradiccion es visible y concreta. '
