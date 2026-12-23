@@ -1,3 +1,4 @@
+import { resolveH3IndependentAsrDirectory } from './local-h3-independent-asr.ts'
 import { execFile } from 'node:child_process'
 
 const script = `import io, json, sys
@@ -158,10 +159,11 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   signal.throwIfAborted()
   const checked = second === null ? [] : tokens(second.text)
   if(policy==='strict-pronunciation'){
-    const independentDir=process.env.PHOENIX_H3_PARAKEET_DIR?.trim()
     let third:string|null|undefined
-    if(independentDir&&wanted.length>0&&second&&!h3PronunciationAgreement(expected,primary.text,second.text,language))
-      third=await transcribeIndependent(video,independentDir,signal)
+    if(wanted.length>0&&second&&!h3PronunciationAgreement(expected,primary.text,second.text,language)){
+      const independentDir=await resolveH3IndependentAsrDirectory(signal)
+      if(independentDir)third=await transcribeIndependent(video,independentDir,signal)
+    }
     signal.throwIfAborted()
     onSpeechEvidence?.({ first:primary,second,...(third!==undefined?{ third }:{}) })
     const agreement=resolveStrictH3Speech(expected,primary,second,third,language)
@@ -200,10 +202,10 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   // A short unsolicited word is a real defect only when a different recognizer
   // and the stronger Whisper pass independently agree. A single noisy read,
   // regional spelling, or a natural vocal reaction still cannot force a rerender.
-  const independentDir=process.env.PHOENIX_H3_PARAKEET_DIR?.trim()
-  if(independentDir&&wanted.length>0&&second!==null&&checked.length>wanted.length
+  if(wanted.length>0&&second!==null&&checked.length>wanted.length
     &&hasLine(checked)&&!naturalReaction(checked)){
-    const third=await transcribeIndependent(video,independentDir,signal)
+    const independentDir=await resolveH3IndependentAsrDirectory(signal)
+    const third=independentDir?await transcribeIndependent(video,independentDir,signal):null
     signal.throwIfAborted()
     if(third!==null){
       const independent=tokens(third)
