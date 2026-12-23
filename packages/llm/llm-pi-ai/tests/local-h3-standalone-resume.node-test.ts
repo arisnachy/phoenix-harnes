@@ -129,3 +129,16 @@ test('a resumed request repairs the final rejected shot against the original acc
   const foreign=[...start.slice(0,-2),media('resumed','rejected',2,'c'),result('resumed','PHOENIX_H3_QA_TERMINAL')]
   assert.deepEqual(findLocalH3StandaloneResume([...foreign,call('repair',repair)],'repair',true),{ kind:'unavailable' })
 })
+
+test('recovers exact pre-render plan when the host saved references but individual portrait review stopped',()=>{
+  const progress={ type:'tool/media-preview',data:{ callId:'a',kind:'progress',
+    previewId:'a'.repeat(64)+':progress:references:0:1797985640819' } }
+  const stopped={ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:'a' },
+    content:[{ type:'tool-result',isError:true,content:[{ type:'text',
+      text:'Error: No se pudo localizar el hablante en la referencia grupal. Retrato demasiado amplio; no hay un recorte individual seguro.' }] }] } } }
+  const request=human('Continúa el mismo corto de ocho segundos en dos cortes de cuatro segundos, conserva las referencias que ya están bien y termina el video.')
+  const base=[human('Hazme un corto'),call('a',original)]
+  assert.deepEqual(findLocalH3StandaloneResume([...base,progress,stopped,request,call('b',changed)],'b'),{ kind:'resume',args:original })
+  assert.equal(findLocalH3StandaloneResume([...base,progress,request,call('b',changed)],'b').kind,'unavailable')
+  assert.equal(findLocalH3StandaloneResume([...base,stopped,request,call('b',changed)],'b').kind,'unavailable')
+})

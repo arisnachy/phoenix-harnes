@@ -71,6 +71,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     continuation:boolean
     editorial:boolean
     args:unknown
+    referencePhase:boolean
     evidence:boolean
     denied:boolean
     terminal:boolean
@@ -97,7 +98,14 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
         continue
       }
       calls.set(data.callId,{ request,continuation,editorial,args:data.arguments,
-        evidence:false,denied:false,terminal:false,rendered:false,byRevision:new Map() })
+        referencePhase:false,evidence:false,denied:false,terminal:false,rendered:false,byRevision:new Map() })
+    }
+    // Old hosts recorded the reference phase before a saved anchor's portrait review stopped.
+    // This is NOT an accepted shot; the host must revalidate the original anchor on resume.
+    if(event.type==='tool/media-preview'&&typeof data?.callId==='string'&&data.kind==='progress'
+      &&typeof data.previewId==='string'&&/^[a-f0-9]{64}:progress:references:0:\d+$/u.test(data.previewId)){
+      const call=calls.get(data.callId)
+      if(call)call.referencePhase=true
     }
     if(event.type==='tool/media-preview'&&typeof data?.callId==='string'&&typeof data.previewId==='string'
       && /^[a-f0-9]{64}:(?:reference|accepted|candidate|rejected|assembly):\d+:[a-f0-9]{64}$/u.test(data.previewId)){
@@ -123,6 +131,11 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
       if(code==='TOOL_NOT_OFFERED'||code==='ABORTED_BEFORE_DISPATCH')call.denied=true
       if(code==='PHOENIX_H3_QA_TERMINAL')call.terminal=true
       if(hasDeliveredEvidence(message))call.rendered=true
+      // Compatibility for the prior untyped portrait rejection, only with this same call's host phase.
+      if(call.referencePhase && Array.isArray(message?.content) && message.content.map(record).some(block=>
+        block?.type==='tool-result'&&block.isError===true
+        && /^(?:Error:\s*)?No se pudo localizar el hablante en la referencia grupal\. .{1,600}$/u.test(textBlocks(block.content).trim())))
+        call.evidence=true
       if(code==='PHOENIX_H3_QA_TERMINAL'||code==='PHOENIX_H3_REFERENCE_REVIEW'
         ||hasSavedReferenceEvidence(message)||!code&&hasDeliveredEvidence(message))call.evidence=true
     }

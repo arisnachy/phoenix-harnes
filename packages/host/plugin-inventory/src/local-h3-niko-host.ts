@@ -1,3 +1,4 @@
+import { HarnessError } from '@phoenix-ai/dsh-llm'
 import { recoverH3OpeningGuide, h3SubjectContextRect } from './local-h3-niko-anchors.js'
 import { reframeH3ApprovedPortrait } from './local-h3-reframe.js'
 import { nikoSpeechDeadline } from './local-h3-niko-timeline.js'
@@ -210,7 +211,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         ...options,onDiagnostic:(reason)=>{diagnostic=reason},cropPng,resizePng,
         composeContactSheet:(panels,s)=>composeH3FaceContactSheet(media.python,panels,s),
       },signal)
-      if(!crop) throw Error('No se pudo localizar el hablante en la referencia grupal. '+diagnostic)
+      if(!crop) throw new HarnessError('No se pudo localizar el hablante en la referencia grupal. '+diagnostic,'PHOENIX_H3_REFERENCE_REVIEW')
       return crop.png
     },
     verify:async (input)=>{
