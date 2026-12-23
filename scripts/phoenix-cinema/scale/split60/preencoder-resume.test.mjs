@@ -16,3 +16,5 @@ function fixture(){
 }
 test('returns only the exact completed CPU planner and existing job',()=>{const f=fixture(),r=readPreencoderResume(f.args);assert.equal(r.job,f.job);assert.equal(r.receipt.receiptSha,f.m.files['planner/phase-receipt.json']);assert.equal(r.id,f.m.jobId)});
 test('rejects changed copied reference, phase already created, and mismatched manifest',()=>{let f=fixture();writeFileSync(join(f.job,'input','reference-0.png'),'changed');assert.throws(()=>readPreencoderResume(f.args));f=fixture();mkdirSync(join(f.job,'encoder-0'));assert.throws(()=>readPreencoderResume(f.args));f=fixture();assert.throws(()=>readPreencoderResume({...f.args,manifestSha:'f'.repeat(64)}));});
+
+test('permits only an empty planner-created 3d input directory',()=>{const f=fixture(),d=join(f.job,'input','3d');mkdirSync(d);assert.equal(readPreencoderResume(f.args).id,f.m.jobId);writeFileSync(join(d,'unexpected.bin'),'new');assert.throws(()=>readPreencoderResume(f.args));});
