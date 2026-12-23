@@ -30,6 +30,13 @@ def sampler_graph(source,index,prior,binding,path,witness):
     if index:
         lid,_=one(g,'PHOENIXNGCacheLoad');del g[lid];del start['inputs']['initial_iteration_value']
     for node in g.values():
-        if node.get('class_type') in ('NGH3Preview','NGControlChunk','NGTurboLora'):raise ValueError('Unsupported non-baseline graph')
+        if node.get('class_type') in ('NGControlChunk','NGTurboLora'):raise ValueError('Unsupported non-baseline graph')
+        if node.get('class_type')=='NGH3Preview':
+            # The native Director always inserts its optional preview hook. In
+            # the proven profile there is no bound or installed preview VAE,
+            # hence upstream returns the exact same model without a decode.
+            import folder_paths
+            if node['inputs'].get('vae') is not None or any(n.startswith('taeh3') for n in folder_paths.get_filename_list('vae_approx')):
+                raise ValueError('Active preview VAE is incompatible with DiT-only qualification')
     from comfy_execution.validation import validate_loops
     validate_loops(g,[result[0]],g.keys(),[sid],[eid]);return g,result

@@ -108,7 +108,13 @@ async function runPhase(kind,g,deadlineMs){
   let stats;for(let i=0;i<150;i++){try{stats=await http('/system_stats');break}catch{}if(exit)throw Error('Owned process exited');await delay(800,null,{signal:abort.signal})}
   if(!stats?.devices?.some(d=>/RTX 3060/i.test(d.name)))throw Error('Wrong GPU');const q=await http('/queue');if(q.queue_pending?.length||q.queue_running?.length)throw Error('Foreign queue');const submit=await http('/prompt',{prompt:g,client_id:proofId});
   const deadline=Date.now()+deadlineMs;while(Date.now()<deadline){await delay(2000,null,{signal:abort.signal});const s=await telemetry();samples.push({at:Date.now(),...s});if(s.availableRAMBytes<4*2**30)throw Error('Physical RAM reserve exhausted');const h=await http('/history/'+submit.prompt_id);result=h[submit.prompt_id];if(result?.status?.completed||result?.status?.status_str==='error')break;}
-  if(result?.status?.status_str!=='success'||!result.status.completed)throw Error(kind+' failed');completedAt=Date.now();samples.push({at:Date.now(),...await telemetry()});writeFileSync(join(phase,'history.json'),JSON.stringify(result),{flag:'wx'});
+  if(result){const encoded=JSON.stringify(result);if(Buffer.byteLength(encoded)<=2*2**20)writeFileSync(join(phase,'history.json'),encoded,{flag:'wx'});}
+  if(result?.status?.status_str!=='success'||!result.status.completed){
+   const failure=result?.status?.messages?.find(x=>Array.isArray(x)&&x[0]==='execution_error')?.[1];
+   const node=typeof failure?.node_type==='string'&&/^[A-Za-z0-9_ -]{1,80}$/.test(failure.node_type)?' ('+failure.node_type+')':'';
+   throw Error('Etapa '+kind+' no concluyo'+node+'. Se conservan las etapas anteriores; no se repite automaticamente.');
+  }
+  completedAt=Date.now();samples.push({at:Date.now(),...await telemetry()});
  }finally{
   if(!exit)child.kill();await Promise.race([closed,delay(12000,null,{ref:false})]);if(!exit){child.kill('SIGKILL');await closed;}
  }
