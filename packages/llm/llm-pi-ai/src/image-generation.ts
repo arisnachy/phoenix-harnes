@@ -1862,7 +1862,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       workspace?: string
       series?: { id: string; episode: number; cast: string }
       standaloneRepair?:{ ordinal:number;direction:string;replacementScene?:string }
-      standaloneReview?:{ candidateSha:string } },
+      standaloneReview?:{ candidateSha:string }
+      standaloneMemoryQualification?:{ candidateSha:string } },
       signal: AbortSignal, preview?: (item: LocalH3Preview) => Promise<void>): Promise<Buffer | {
         completed: number
         total: number
@@ -1963,7 +1964,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       },
     },
     output: {
-      schema: { type: 'object', required: ['model'], properties: { receipt: { type: 'string' }, progress: { type: 'string' }, path: { type: 'string' }, model: { type: 'string' }, attachment: { type: 'object' }, finishWarning: { type: 'string' } } },
+      schema: { type: 'object', required: ['model'], properties: { receipt: { type: 'string' }, progress: { type: 'string' }, path: { type: 'string' }, model: { type: 'string' }, attachment: { type: 'object' }, finishWarning: { type: 'string' }, reviewComplete:{ type:'boolean',const:true } } },
       render(_args, value) {
         const video = value as { path: string; progress?: string; receipt?: string; attachment?: FileAttachmentRef; finishWarning?: string }
         if (video.progress) return [{ type: 'text', text: video.progress }]
@@ -2098,12 +2099,13 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       const savedOperation=session?.events&&localCallId?findH3SavedOperation(session.events,localCallId):undefined
       if(savedOperation&&!savedOperation.args)throw Error('No se encontro el candidato NG exacto de este pedido. No se inicia otro video.')
       const requested=localH3Arguments(raw)
+      if(requested.standaloneMemoryQualification!==undefined)throw Error('La calificacion de memoria solo admite una solicitud humana explicita y el candidato guardado.')
       if(!savedOperation&&!requested.standaloneRepair&&session?.events&&localCallId){
         const artifact=findDeliveredH3Artifact(session.events,localCallId,Object.keys(requested).length>0)
         if(artifact)return { model,progress:'Revision del candidato ya guardado: '+artifact+'. No se inicio ningun render ni se modifico la duracion. Usa video_media_inspect con este path exacto; el host registro el archivo generado. Verifica la evidencia, no inventes un guion ni pidas otra carpeta.' }
       }
       let standaloneRepair:{ ordinal:number;direction:string;replacementScene?:string }|undefined
-      if(requested.standaloneRepair!==undefined&&savedOperation?.kind!=='review'){
+      if(requested.standaloneRepair!==undefined&&savedOperation?.kind!=='review'&&savedOperation?.kind!=='memory-proof'){
         const edit=requested.standaloneRepair as Record<string,unknown>
         if(!edit||typeof edit!=='object'||Array.isArray(edit)||Object.keys(requested).length!==1
           ||Object.keys(edit).some(key=>!['ordinal','direction','replacementScene'].includes(key))||typeof edit.ordinal!=='number'
@@ -2114,7 +2116,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         standaloneRepair={ ordinal:edit.ordinal,direction:edit.direction,
           ...(typeof edit.replacementScene==='string'?{ replacementScene:edit.replacementScene }:{}) }
       }
-      if(savedOperation?.kind==='review')standaloneRepair=undefined
+      if(savedOperation?.kind==='review'||savedOperation?.kind==='memory-proof')standaloneRepair=undefined
       if(savedOperation?.kind==='last-repair'){
         const ordinal=(savedOperation.args?.scenes as unknown[]).length
         if(standaloneRepair&&standaloneRepair.ordinal!==ordinal)
@@ -2231,7 +2233,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       const unsupported = singularity ? singularityShotPlanIssue(durationSeconds, scenes.length) : undefined
       if (unsupported) throw Error(unsupported)
       let reviewTarget:{ candidateSha:string }|undefined
-      if(savedOperation?.kind==='review'){
+      if(savedOperation?.kind==='review'||savedOperation?.kind==='memory-proof'){
         const path=savedOperation.path,expected=path&&resolve(cwd,'.artifacts','generated-videos',basename(path))
         if(!path||!expected||resolve(path)!==expected||await realpath(path)!==expected)
           throw Error('La ruta del candidato guardado no coincide con el espacio autorizado.')
@@ -2242,7 +2244,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       const plan = {
         ...localH3Brief(script, scenes, hybrid), ...production, durationSeconds, scenes, workspace: cwd,
         ...(standaloneRepair?{ standaloneRepair }:{}),
-        ...(reviewTarget?{ standaloneReview:reviewTarget }:{}),
+        ...(reviewTarget?(savedOperation?.kind==='memory-proof'?{ standaloneMemoryQualification:reviewTarget }:{ standaloneReview:reviewTarget }):{}),
         ...(Array.isArray(dialogue) ? { dialogue } : {}),
         ...(typeof guideWav === 'string' ? { guideWav } : {}),
         ...(nativeAudio === undefined ? {} : { nativeAudio }),
@@ -2280,7 +2282,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         await recordWorkspaceVideoLanguage(path,nativeAudio?.language)
         output=await deliver(path,true)
       }else output = await deliver(await saveWorkspaceVideo(cwd, source,nativeAudio?.language))
-      return !Buffer.isBuffer(result) && result.finishWarning ? { ...output,finishWarning:result.finishWarning
+      return !Buffer.isBuffer(result) && result.finishWarning ? { ...output,
+        ...(savedOperation?.kind==='review'?{ reviewComplete:true as const }:{}),finishWarning:result.finishWarning
         +(savedOperation?.kind==='review'?' Revision nativa finalizada sobre el candidato exacto; comunica estos hallazgos y las limitaciones. '
           +'No sustituyas la evidencia por otra transcripcion automatica sin solicitud explicita.':'') } : output
     },

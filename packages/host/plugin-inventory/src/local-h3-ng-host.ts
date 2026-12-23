@@ -13,13 +13,14 @@ import { compileNikoTimeline } from './local-h3-niko-timeline.js'
 import { type inspectH3SpeechEvidence, verifyLocalH3Dialogue } from './local-h3-dialogue.js'
 import { alignNgShotSpeech, findNgVerifiedSeamGap } from './local-h3-ng-speech.js'
 import { detectNgExtraSpeech, ngAmbientVoicePolicy, ngExtraSpeechNotice } from './local-h3-ng-unplanned-speech.js'
-import { buildNgRetakeScenes, classifyNgVoiceReview, formatNgCandidateStatus } from './local-h3-ng-retake.js'
+import { buildNgRetakeScenes, classifyNgVoiceReview, formatNgCandidateStatus, formatNgVisualFindingNotice } from './local-h3-ng-retake.js'
 import { ngShotWindows, ngShotWindowSamples, reviewNgVisualMaster } from './local-h3-ng-visual-qa.js'
 import { assessNgBoundaryPlan, validateNgStateContract, buildNgWorkerScenes, NgBoundaryPreflightIncomplete } from './local-h3-ng-continuity.js'
 import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
 
 import { readQualifiedNgRuntime } from './local-h3-ng-runtime.js'
 import { readNgStream16Maintenance,qualifyCachedNgStream16 } from './local-h3-ng-stream16.js'
+import { readNgSplit4Maintenance,qualifySplitNgNative4 } from './local-h3-ng-split4-maintenance.js'
 import { readNgRetake4Maintenance,qualifyRetakeNgNative4,resolveNgSavedRetakeCandidate } from './local-h3-ng-retake4-maintenance.js'
 import { ngPreviewJobId, readNgCandidatePreview } from './local-h3-ng-preview.js'
 import { observeH3WorldSamples } from './local-h3-local-vision.js'
@@ -162,9 +163,22 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
   const runtime=await readRuntime()
   if(!runtime)throw Error('Director NG local no configurado.')
   const { root,entry }=runtime
-  const { standaloneReview:reviewOnly,...originalPlan }=plan
+  const { standaloneReview:reviewOnly,standaloneMemoryQualification:memoryProof,...originalPlan }=plan
   plan=originalPlan
   if(reviewOnly&&plan.standaloneRepair)throw Error('La revision de solo lectura no admite correcciones.')
+  if(memoryProof){
+    if(reviewOnly||plan.standaloneRepair||plan.durationSeconds!==16||!ngQualificationEligible(plan)||runtime.scale16!==true)
+      throw Error('La calificacion de memoria no admite cambios de guion ni otros modos.')
+    const requestId=ngRequestIdentity(plan),folder=join(root,'host-requests',requestId)
+    const marker=await readNgSplit4Maintenance(join(resolvePhoenixHome(),'video-ng-split4-maintenance.json'),requestId,true)
+    if(!marker||marker.baselineExactMasterSha!==memoryProof.candidateSha)throw Error('No hay calificacion explicita del candidato exacto. No se inicia un render.')
+    const master=await receipt(root,JSON.parse(await readFile(join(folder,'worker-receipt.json'),'utf8')),4)
+    // The manager refuses an active inference/selection/GPU turn and owns the
+    // exclusive lease throughout all children. The worker additionally checks RAM.
+    const qualified=await qualifySplitNgNative4({ root,python:media.python,requestFolder:folder,requestId,marker,
+      explicitQualification:true,idleVerified:true,originalMaster:master },local,signal)
+    return { completed:4,total:4,...qualified }
+  }
   if(plan.standaloneRepair){
     if(!await ngSavedRetakeEligible(plan))throw Error('Falta el candidato NG original revisado. No se inicia otro video.')
     const { standaloneRepair:edit,...original }=plan
@@ -372,12 +386,11 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
         observedCount++
       }catch{signal.throwIfAborted();break}
     }
-    const mismatches=visual.records.flatMap(record=>'findings' in record.verdict
-      ? record.verdict.findings.filter(f=>f.decision==='mismatch').map(f=>record.kind+' '+record.ordinal+': '+f.check+' '+f.reason):[]).slice(0,4)
     const finishWarning=formatNgCandidateStatus({ total,voice:voice===true,
       voiceReview,...(extraSpeechNotice?{ extraSpeechNotice }:{}),visualStatus:visual.status,
-      mouthStatus:visual.mouthStatus,mixedFrames:mixed })
-    +repairMessage+' Memoria observada de candidato: '+observedCount+'/'+total+' tomas, sin promover a canon. '+(mismatches.length?' Hallazgos: '+mismatches.join('; ').slice(0,900):'')
+      mouthStatus:visual.mouthStatus,mixedFrames:mixed,...(retakeRawMaster?{ lineage:'verified-retake4' as const }:{}) })
+    +repairMessage+' Memoria observada de candidato: '+observedCount+'/'+total+' tomas, sin promover a canon.'
+    +formatNgVisualFindingNotice(visual.records)
     const out:NgResult={ completed:total,total,master:result,finishWarning }
     const reviewPath=reviewOnly&&(retakeRawMaster||await lstat(reviewed).catch(()=>undefined))?join(folder,'review-only-'+Date.now()+'.json'):reviewed
     await writeFile(reviewPath,JSON.stringify(out),{ flag:'wx',signal })

@@ -74,6 +74,7 @@ export type Plan = {
   series?: { id: string; episode: number; cast: string }
   standaloneRepair?:{ ordinal:number;direction:string;replacementScene?:string }
   standaloneReview?:{ candidateSha:string }
+  standaloneMemoryQualification?:{ candidateSha:string }
   visualStyle?: string
   imagePrompt: string
   videoPrompt: string

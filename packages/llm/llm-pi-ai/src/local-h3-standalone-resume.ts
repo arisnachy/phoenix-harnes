@@ -280,7 +280,7 @@ export function findDeliveredH3Artifact(events:readonly Event[],currentCallId:st
 /** The original call and successful NG artifact must belong to the same
  * conversation. A review or correction never trusts model-supplied new args. */
 export function findH3SavedOperation(events:readonly Event[],currentCallId:string):
-  { kind:'review'|'last-repair';args?:Record<string,unknown>;path?:string;quote:string }|undefined{
+  { kind:'review'|'last-repair'|'memory-proof';args?:Record<string,unknown>;path?:string;quote:string }|undefined{
   type Candidate={ args:Record<string,unknown>;path:string }
   let quote='',latest:Candidate|undefined,original:Candidate|undefined
   const calls=new Map<string,{ args?:Record<string,unknown>;prior?:Candidate;kind?:ReturnType<typeof classifyH3SavedIntent> }>()
@@ -311,6 +311,8 @@ export function findH3SavedOperation(events:readonly Event[],currentCallId:strin
       const match=delivered.exec(text)
       if(!match?.[1])continue
       const call=calls.get(src.callId),path=match[1]
+      // A qualification artifact is never the active production candidate.
+      if(call?.kind==='memory-proof')continue
       // Read-only review of either branch must not change the active candidate.
       if(call?.kind==='review'&&(latest?.path===path||original?.path===path))continue
       const retake=text.includes('Se conservaron los tres latentes originales y solo se remuestreo la ultima parte nativa.')

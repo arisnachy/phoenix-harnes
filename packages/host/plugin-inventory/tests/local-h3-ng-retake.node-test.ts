@@ -42,3 +42,34 @@ test('separate an inconclusive trim audit from true pronunciation discrepancy wi
   assert.equal(classifyNgVoiceReview(true,false),'raw-tail-discrepancy')
   assert.equal(classifyNgVoiceReview(true,true),'corroborated')
 })
+
+test('verified retake4 receipt reports exact native part lineage without certifying pixels or lips',async()=>{
+  const { formatNgCandidateStatus }=await import('../src/local-h3-ng-retake.ts')
+  const text=formatNgCandidateStatus({ total:4,voice:true,voiceReview:'corroborated',visualStatus:'not-certified',
+    mouthStatus:'consistent-samples',mixedFrames:[],lineage:'verified-retake4' })
+  assert.match(text,/tres latentes nativos originales.*solo se remuestreo la cuarta/)
+  assert.doesNotMatch(text,/no se ha demostrado/)
+  assert.match(text,/No certifica igualdad exacta de fotogramas/)
+  assert.match(text,/no es entrega aprobada/)
+  assert.match(text,/labial aun no certificada/)
+  const other=formatNgCandidateStatus({ total:3,voice:true,visualStatus:'consistent-samples',
+    mouthStatus:'not-applicable',mixedFrames:[],lineage:'verified-retake4' })
+  assert.match(other,/no se ha demostrado/)
+})
+test('unclear visual seam details remain pending, while confirmed mismatches are separate',async()=>{
+  const { formatNgVisualFindingNotice }=await import('../src/local-h3-ng-retake.ts')
+  const text=formatNgVisualFindingNotice([
+    { kind:'shot',ordinal:4,verdict:{ status:'consistent-samples',findings:[{ check:'cast',decision:'match',frames:[295,383],reason:'Correct' }] } },
+    { kind:'seam',ordinal:2,verdict:{ status:'not-certified',findings:[{ check:'continuity',decision:'unclear',frames:[208,209],
+      reason:'Insufficient view of the hand during the camera change.' }] } },
+    { kind:'shot',ordinal:3,verdict:{ status:'visual-mismatch',findings:[{ check:'props',decision:'mismatch',frames:[210,256],
+      reason:'Duplicate object part visible.' }] } },
+  ])
+  assert.match(text,/Areas de mejora confirmadas: toma 3 \/ objetos/)
+  assert.match(text,/Areas pendientes de comprobar \(no son defectos confirmados\): empalme fisico 2 \/ continuidad/)
+  assert.match(text,/208, 209/)
+  assert.doesNotMatch(text,/toma 4/)
+  const pending=formatNgVisualFindingNotice([{ kind:'shot',ordinal:2,verdict:{ status:'not-certified',reason:'No speech bounds' } }])
+  assert.match(pending,/Areas pendientes.*toma 2: No speech bounds/)
+  assert.doesNotMatch(pending,/Areas de mejora confirmadas/)
+})

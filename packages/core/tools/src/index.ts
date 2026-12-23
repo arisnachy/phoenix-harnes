@@ -1318,6 +1318,7 @@ export class ToolRuntime extends Service {
 
   private readonly videoContinuation = new WeakSet<ScopeKey>()
   private readonly nativeVideoResume = new WeakSet<ScopeKey>()
+  private readonly nativeVideoReviewComplete = new WeakSet<ScopeKey>()
 
   private videoIntent(scope: ScopeKey | undefined, text: string | undefined): boolean {
     return localVideoIntent(text)
@@ -1374,6 +1375,7 @@ export class ToolRuntime extends Service {
       this.semanticMedia.delete(agent)
       this.videoContinuation.delete(agent)
       this.nativeVideoResume.delete(agent)
+      this.nativeVideoReviewComplete.delete(agent)
       if (localDiscovery(agent) && (sameStandaloneVideoResume(query)||classifyH3SavedIntent(text))) this.nativeVideoResume.add(agent)
       if (localDiscovery(agent) && episodeContinuation(query)) {
         const prior = agent.session?.events?.slice(-512).reverse() ?? []
@@ -1435,7 +1437,15 @@ export class ToolRuntime extends Service {
     // image_generation owns Codex -> local -> free. Once the attempt settles,
     // restore the tools needed to inspect, integrate and publish its result.
     ctx.on('tools/result', (exec, result) => {
-      if (exec.name === LOCAL_VIDEO_TOOL && exec.agent !== undefined) this.nativeVideoResume.delete(exec.agent)
+      if (exec.name === LOCAL_VIDEO_TOOL && exec.agent !== undefined) {
+        this.nativeVideoResume.delete(exec.agent)
+        const human=this.actualHumanText.get(exec.agent),query=localDiscoveryText(human??'')
+        const explicitSecondary=/\b(?:video_media_inspect|inspector (?:generico|externo|independiente))\b/u.test(query)
+          ||/\b(?:otra|segunda) transcripcion\b/u.test(query)
+        if(!result.isError&&classifyH3SavedIntent(human)==='review'&&!explicitSecondary
+          &&result.value&&typeof result.value==='object'&&!Array.isArray(result.value)&&result.value.reviewComplete===true)
+          this.nativeVideoReviewComplete.add(exec.agent)
+      }
       if (
         exec.name === NATIVE_IMAGE_GENERATION_TOOL
         && exec.agent !== undefined
@@ -1486,6 +1496,7 @@ export class ToolRuntime extends Service {
         this.localHumanText.delete(agent)
         this.videoContinuation.delete(agent)
         this.nativeVideoResume.delete(agent)
+        this.nativeVideoReviewComplete.delete(agent)
         this.localInitialSeeded.delete(agent)
         this.localWebReadPending.delete(agent)
         this.discoveredMcpTools.delete(agent)
@@ -1524,6 +1535,7 @@ export class ToolRuntime extends Service {
           || this.modeFor(scope) === 'code' || !this.videoIntent(scope, this.localHumanText.get(scope))
           || !this.view(scope, requestProvider).visible.has(LOCAL_VIDEO_TOOL)) return ''
         const savedIntent=classifyH3SavedIntent(this.localHumanText.get(scope))
+        if(savedIntent==='memory-proof')return 'Ejecuta una sola calificacion de memoria por etapas con local_video_generation {}. El Host exige el marcador exacto y conserva el guion y candidato. No solicites una retoma ordinaria ni publiques nada.'
         if(savedIntent==='review')return 'Revisa ahora el candidato exacto guardado con local_video_generation {}. '
           +'El Host revisa voz, boca, objetos y continuidad sin generar ni modificar el video. No busques otros inspectores.'
         if(savedIntent==='last-repair')return 'Corrige solo la ultima toma guardada con local_video_generation {} '
@@ -1532,6 +1544,15 @@ export class ToolRuntime extends Service {
           + 'La herramienta recupera el plan y revisa el candidato guardado, sin sustituirlo por un render nuevo. '
           + 'No reescribas el plan ni busques skills, inspectores u otros motores. Sigue el resultado real de la herramienta.'
       },
+    })
+    ctx.systemPrompt.section({
+      name:'tools:local-video-review-complete',
+      order:129,
+      interpolateVariables:false,
+      text:({ scope,requestProvider })=>scope!==undefined&&localDiscovery(scope,requestProvider)
+        &&this.nativeVideoReviewComplete.has(scope)
+        ?'La revision nativa del candidato exacto ya termino en esta solicitud. Responde con los hallazgos confirmados y las areas pendientes del recibo; '
+          +'no confundas evidencia inconclusa con un defecto ni declares aprobado lo que no esta certificado. No hacen falta nuevas herramientas.':'',
     })
     ctx.systemPrompt.section({
       name: 'tools:local-public-navigation',
@@ -2313,6 +2334,11 @@ export class ToolRuntime extends Service {
       && this.nativeVideoResume.has(scope) && videoTool !== undefined && definitions.includes(videoTool)) {
       definitions = [videoTool]
     }
+    // Scoped final narration after a successful, exact native review receipt.
+    // A new human message or idle clears the flag; explicit secondary inspection
+    // remains normal and all tool permission checks stay unchanged.
+    if(scope!==undefined&&mode!=='code'&&requestProvider==='phoenix-local'&&this.nativeVideoReviewComplete.has(scope))
+      return { schemas:[],knownNames:[...view.knownNames] }
     const visible = this.modelVisibleDefinitions(definitions, agent)
     // The measured resident catalog is selected afresh from the current scope.
     // Canonical wire order avoids invalidating a native prefix just because

@@ -1298,6 +1298,14 @@ export class PluginInventoryGateway extends TypertRemoteService {
   async generateLocalH3(brief: { imagePrompt: string; videoPrompt: string } | Plan, signal: AbortSignal, preview?: NikoPreviewSink) {
     const profile = configuredRef2vaProfile()
     const requestedRef2va = configuredRef2vaRoot()
+    if('scenes' in brief&&brief.standaloneMemoryQualification){
+      if(brief.standaloneReview||brief.standaloneRepair||brief.durationSeconds!==16||profile.id!==singularityH3Profile
+        ||!requestedRef2va||!await localNgDirectorEnabled(16))
+        throw Error('La calificacion local de memoria no esta disponible. No se inicia otro render.')
+      const local=await this.localModel,ref=await loadRef2vaWorker()
+      const media=await ref.verifyRef2va(requestedRef2va,signal,profile)
+      return await generateLocalNg(brief,local,signal,async()=>{throw Error('Calificacion de memoria: no se permite regenerar referencias.')},media,preview)
+    }
     if('scenes' in brief&&brief.standaloneRepair&&brief.durationSeconds===16){
       if(profile.id!==singularityH3Profile||!requestedRef2va||!await localNgDirectorEnabled(16)||!await ngSavedRetakeEligible(brief))
         throw Error('La ultima toma de 16 segundos no tiene calificacion local para retoma selectiva; no se inicia otro video.')

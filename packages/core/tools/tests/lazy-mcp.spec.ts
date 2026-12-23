@@ -1583,3 +1583,27 @@ it('directly dispatches retained native review with a negative generation clause
     expect(adapter.requests[3]?.tools?.map(t=>t.name)).not.toContain('local_video_generation')
   }finally{await ctx.fiber.dispose()}
 })
+
+it('native saved-candidate receipt leaves a final answer-only step, not redundant tool discovery',async()=>{
+  const review='Revisa el mismo corto guardado sin generar otro video.'
+  const adapter=new NavigationAdapter([{ text:'Informe final' },{ text:'Nueva consulta' }])
+  const ctx=await mountAgentLoop(adapter),calls:unknown[]=[]
+  const name='local_video_generation'
+  ctx.tools.register({ ...tool(name),output:{
+    schema:{ type:'object',required:['reviewComplete'],properties:{ reviewComplete:{ type:'boolean',const:true } } },
+    render:()=>[{ type:'text',text:'Informe nativo: area pendiente en empalme.' }],
+  },execute:async(args)=>{calls.push(args);return { reviewComplete:true }} })
+  const agent=ctx.agentLoop.create(SessionId('native-review-complete'),{ provider:'phoenix-local',model:'navigation-test' })
+  try{
+    const idle=waitForIdle(ctx,agent)
+    agent.followup(message(review,{ kind:'user' }))
+    await idle
+    expect(calls).toEqual([{}])
+    expect(adapter.requests[0]?.tools??[]).toHaveLength(0)
+    expect(adapter.requests[0]?.system).toContain('areas pendientes')
+    const later=waitForIdle(ctx,agent)
+    agent.followup(message('Consulta otro archivo de video',{ kind:'user' }))
+    await later
+    expect(adapter.requests[1]?.tools?.map(t=>t.name)).toContain('tool_search')
+  }finally{await ctx.fiber.dispose()}
+})

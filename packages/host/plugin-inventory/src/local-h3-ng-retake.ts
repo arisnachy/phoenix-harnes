@@ -44,12 +44,57 @@ export function formatNgCandidateStatus(input:{ total:number
   extraSpeechNotice?:string
   visualStatus:string
   mouthStatus:string
-  mixedFrames:readonly number[] }):string{
+  mixedFrames:readonly number[]
+  lineage?:'verified-retake4' }):string{
   const approved=input.voice&&!input.extraSpeechNotice&&input.visualStatus==='consistent-samples'&&!input.mixedFrames.length&&['consistent-samples','not-applicable'].includes(input.mouthStatus)
-  return 'Prueba local Director NG: montaje conjunto de '+input.total+' tomas; no se ha demostrado que el motor renderizara solo una toma. '
+  const production=input.lineage==='verified-retake4'&&input.total===4
+    ?'Prueba local Director NG: revision del montaje de 4 tomas. El recibo verificado confirma que se reutilizaron los tres latentes nativos originales y solo se remuestreo la cuarta parte. No certifica igualdad exacta de fotogramas. '
+    :'Prueba local Director NG: montaje conjunto de '+input.total+' tomas; no se ha demostrado que el motor renderizara solo una toma. '
+  return production
     +(input.extraSpeechNotice||voiceNotice(input.voice,input.voiceReview))
     +(input.mixedFrames.length?'Area de mejora: fotogramas superpuestos '+input.mixedFrames.join(',')+' en empalme. ':'')
     +(input.visualStatus==='consistent-samples'&&!input.mixedFrames.length?'Muestras de tomas y uniones coherentes. ':input.visualStatus==='visual-mismatch'?'Area de mejora visual confirmada. ':'Revision visual no concluyente. ')
     +(approved?'Candidato con muestras corroboradas. ':'Candidato conservado: no es entrega aprobada. ')
     +'Sincronizacion labial aun no certificada.'
+}
+
+/** A not-certified review must disclose the precise remaining evidence, not
+ * promote uncertainty to a confirmed defect or trigger another render. */
+interface NgFindingReportRecord {
+  readonly kind:string
+  readonly ordinal:number
+  readonly verdict:{
+    readonly status:string
+    readonly reason?:string
+    readonly findings?:readonly { readonly check:string
+      readonly decision:string
+      readonly frames:readonly number[]
+      readonly reason:string }[]
+  }
+}
+const findingChecks:Record<string,string>={ cast:'reparto',props:'objetos',style:'estilo',continuity:'continuidad',mouth:'boca',narrative:'narrativa' }
+const findingKinds:Record<string,string>={ shot:'toma',seam:'empalme fisico',editorial:'corte editorial',assembly:'montaje',
+  'visible-cut-candidate':'posible corte interno' }
+const cleanFindingReason=(s:string)=>s.replace(/[\u0000-\u001f\u007f]+/gu,' ').replace(/\s+/gu,' ').trim().slice(0,180)
+export function formatNgVisualFindingNotice(records:readonly NgFindingReportRecord[]):string{
+  const confirmed:string[]=[],pending:string[]=[]
+  for(const record of records){
+    const prefix=(findingKinds[record.kind]??'revision')+' '+record.ordinal
+    let outstanding=false
+    for(const f of record.verdict.findings??[]){
+      if(f.decision!=='mismatch'&&f.decision!=='unclear')continue
+      outstanding=true
+      const frames=f.frames.filter(n=>Number.isSafeInteger(n)&&n>=0).slice(0,5)
+      const label=prefix+' / '+(findingChecks[f.check]??'evidencia')+(frames.length?' (fotogramas '+frames.join(', ')+')':'')
+      const reason=cleanFindingReason(f.reason)
+      const target=f.decision==='mismatch'?confirmed:pending
+      if(target.length<4)target.push(label+(reason?': '+reason:''))
+    }
+    if(!outstanding&&record.verdict.status==='not-certified'&&pending.length<4)
+      pending.push(prefix+': '+(cleanFindingReason(record.verdict.reason??'')||'evidencia insuficiente.'))
+  }
+  const notices:string[]=[]
+  if(confirmed.length)notices.push('Areas de mejora confirmadas: '+confirmed.join('; ').slice(0,800)+'.')
+  if(pending.length)notices.push('Areas pendientes de comprobar (no son defectos confirmados): '+pending.join('; ').slice(0,800)+'.')
+  return notices.length?' '+notices.join(' '):''
 }

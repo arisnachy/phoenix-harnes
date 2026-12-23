@@ -1,11 +1,13 @@
 /** Only an explicit request concerning the retained production, not unrelated
  * video files or a general request for editing. Host still checks exact receipt. */
-export function classifyH3SavedIntent(text:string|undefined):'review'|'last-repair'|undefined{
+export function classifyH3SavedIntent(text:string|undefined):'review'|'last-repair'|'memory-proof'|undefined{
   if(!text)return undefined
   const q=text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim()
   const prefix=/^(?:(?:por favor|finix|fenix|phoenix|please)[,\s]*)*/u
   const request=q.replace(prefix,'')
   if(/^(?:no|nunca|not|don't)\b/u.test(request))return undefined
+  // Deliberate qualification scope only; ordinary review/repair must never enter this path.
+  if(/^(?:haz|realiza) la prueba de memoria por etapas del mismo (?:corto|video) guardado,? sin cambiar (?:el )?guion ni publicar[.!]?$/u.test(request))return 'memory-proof'
   const last=new RegExp(String.raw`^(?:corrige|repara|arregla|rehaz|fix|repair|redo)\s+(?:solo|solamente|unicamente|only)\s+`
     +String.raw`(?:la |el |the )?(?:ultima toma|ultimo corte|last shot)\b`,'u')
   if(last.test(request)&&!/(?:\b(?:nuevo|otra|todo el video|all shots|cambia|cambie|modifica|reemplaza|agrega|anade|different)\b)/u.test(request))return 'last-repair'
