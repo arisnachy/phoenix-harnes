@@ -1055,7 +1055,10 @@ it.skipIf(process.platform !== 'win32')('resumes a MiniMax episode through the r
 
 describe('local series character image workflow', () => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/gqkAAAAASUVORK5CYII=', 'base64')
-  const attach = { attachmentId: 'sha256:series-test-output', mediaType: 'image/png', bytes: png.length, width: 1, height: 1, name: 'qwen.png' } as const
+  const attach = {
+    attachmentId: 'sha256:series-test-output' as StoredImageAttachment['ref']['attachmentId'],
+    mediaType: 'image/png', bytes: png.length, width: 1, height: 1, name: 'qwen.png',
+  } as const
   const save = { prompt: 'Anime portrait', seriesCharacter: { mode: 'save', seriesId: 'neon-city', name: 'Aika' } }
   const reuse = { prompt: 'Anime portrait at a neon station', seriesCharacter: { ...save.seriesCharacter, mode: 'reuse' } }
 
