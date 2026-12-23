@@ -1065,3 +1065,5 @@ export { classifyH3SavedIntent } from './local-h3-saved-intent.js'
 export { H3_PRODUCTION_LIMITS, normalizeH3ProductionText } from './local-h3-production-contract.js'
 
 export default LlmRuntime
+
+export { assertLocalH3Split60VoiceContract } from './local-h3-split60-voice-contract.js'

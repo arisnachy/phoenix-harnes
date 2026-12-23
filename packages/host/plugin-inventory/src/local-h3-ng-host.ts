@@ -1,4 +1,4 @@
-import { HarnessError } from '@phoenix-ai/dsh-llm'
+import { assertLocalH3Split60VoiceContract,HarnessError } from '@phoenix-ai/dsh-llm'
 import { createHash } from 'node:crypto'
 import { spawn,execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -272,6 +272,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     throw Error('La prueba de 24s requiere calificacion explicita; la revision completa de 24s es independiente.')
   if(!ngQualificationEligible(plan)||!local.withImageGpuTurn||(plan.durationSeconds===16&&runtime.scale16!==true))
     throw Error('Prueba NG requiere tomas de cuatro segundos y un perfil local calificado para la duración.')
+  if(scale60)assertLocalH3Split60VoiceContract(plan)
   assertNikoPlanPreflight(plan)
   const timeline=compileNikoTimeline(plan,{ exactEditorialFrames:96,...(scale60?{ qualifiedSplit60:true as const }:{}) })
   const total=plan.scenes.length

@@ -27,7 +27,7 @@ import type { AttachmentStore, FileAttachmentRef, ImageAttachmentRef, ImageMedia
 import { credentialRef } from '@phoenix-ai/dsh-credentials'
 import { deadline,timeoutOf } from '@phoenix-ai/dsh-timeout'
 import { LOCAL_H3_QUALIFIED_TIMEOUT_MS,localH3ExecutionBudgetMs } from './local-h3-tool-budget.js'
-import { H3_PRODUCTION_LIMITS, explicitStandaloneSplit24Request, explicitStandaloneSplit60Request, HarnessError, type CallId, type ContentBlock } from '@phoenix-ai/dsh-llm'
+import { H3_PRODUCTION_LIMITS, explicitStandaloneSplit24Request, explicitStandaloneSplit60Request, assertLocalH3Split60VoiceContract, HarnessError, type CallId, type ContentBlock } from '@phoenix-ai/dsh-llm'
 
 /** Stable failure classes used by the image bridge's diagnostics and tests. */
 export type CodexImageFailureKind = 'quota' | 'auth' | 'capability' | 'runtime'
@@ -1905,7 +1905,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Antes de renderizar, planifica cada unión: para acción continua mantén vestuario, lugar, luz, ritmo y ambiente de la toma anterior; si cambia el lugar, la hora o la luz intencionalmente, empieza scenes con [cut] y describe la transición.',
       'Ejemplo: Ken turns toward camera. [speaker: Ken] He smiles. En dialogue escribe solo la frase. Para una risa describe la acción.',
       'Usa nativeAudio y dialogue por toma, incluso para silencio verbal (cadena vacía). Mantén una sola boca visible al hablar.',
-      'Prueba standalone de 60s: solo si el usuario pide explicitamente un minuto y quince tomas de 4s, usa durationSeconds=60 y 15 scenes, sin seriesId ni WAV. Mantén 100-180 caracteres por estado (copia literalmente state-out como siguiente state-in). Una sola frase breve o silencio por toma, ambiente único y continuo; omite música si no pedida. No dividas ni cambies el número de tomas.',
+      'Prueba standalone de 60s: solo si el usuario pide explicitamente un minuto y quince tomas de 4s, usa durationSeconds=60 y 15 scenes, sin seriesId ni WAV. Mantén 100-180 caracteres por estado (copia literalmente state-out como siguiente state-in). Una sola frase breve o silencio por toma; para dos personas usa [cast: nombres] inicial y speakerVoices con nombre exacto y voz individual distinta para cada hablante. Ambiente único y continuo; omite música si no pedida. No dividas ni cambies el número de tomas.',
       'Prueba local calificada de 24 segundos: solo si el usuario pide explicitamente 24 segundos y seis tomas, usa durationSeconds=24 y seis scenes de 4s; no uses seriesId ni WAV.',
     ].join(' '),
     parameters: {
@@ -2165,7 +2165,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       try {
         if(explicitSplit60&&!savedOperation&&(args.durationSeconds!==60||!Array.isArray(args.scenes)||args.scenes.length!==15
         ||args.resume===true||args.seriesId!==undefined||args.episode!==undefined||args.cast!==undefined||args.guideWav!==undefined))
-          throw new HarnessError('Conserva exactamente 60 segundos y quince tomas de cuatro segundos; no cambies el encargo.', 'PHOENIX_H3_SPLIT60_PLAN_REQUIRED')
+          throw new HarnessError('Conserva exactamente 60 segundos y quince tomas de cuatro segundos; omite seriesId, episode, cast y WAV: es un video suelto, no inventes una serie.',
+            'PHOENIX_H3_SPLIT60_PLAN_REQUIRED')
         if(explicitSplit24&&!savedOperation&&(args.durationSeconds!==24||!Array.isArray(args.scenes)||args.scenes.length!==6
         ||args.resume===true||args.seriesId!==undefined||args.episode!==undefined||args.cast!==undefined||args.guideWav!==undefined))
           throw new HarnessError('Conserva exactamente 24 segundos y seis tomas de cuatro segundos; reutiliza el plan original sin cambiarlo a cuatro tomas.',
@@ -2263,6 +2264,9 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         &&!savedOperation&&!standaloneRepair
         if(wantsSplit60&&!qualified60)
           throw Error('Quince tomas de 4s requieren solicitud explicita de 60s y perfil local calificado.')
+        if(qualified60)assertLocalH3Split60VoiceContract({ durationSeconds,scenes,
+          ...(Array.isArray(dialogue)?{ dialogue }:{}),...(nativeAudio?{ nativeAudio }:{}),
+          ...(production.speakerVoices?{ speakerVoices:production.speakerVoices }:{}) })
         const unsupported = singularity ? singularityShotPlanIssue(durationSeconds, scenes.length,qualifiedShape,qualified60) : undefined
         if (unsupported) throw Error(unsupported)
         let reviewTarget:{ candidateSha:string }|undefined
