@@ -38,7 +38,7 @@ export const localH3PreflightGuide = [
     + 'trayectoria, postura, entradas/salidas, ubicación, geometría y cambios de props; fija hora, iluminación, estilo y voz.',
   'La referencia imagePrompt muestra el primer fotograma y solo elementos presentes entonces, sin adelantar el remate, '
     + 'personajes que todavía no entran, objetos aún ausentes ni transformaciones de tomas posteriores.',
-  'En un multishot usa visualStyle para invariantes globales de medio visual, paleta y técnica; describe identidad y estado en cada toma. '
+  'En un multishot usa visualStyle para invariantes globales de medio visual, paleta y técnica (normalmente 240, máximo 800 caracteres); describe identidad y estado en cada toma. '
     + 'videoPrompt puede omitirse; no metas la sinopsis de acciones futuras. '
     + 'Describe en scenes la acción y cámara específica de cada toma, con movimientos y tiempos compatibles con su duración.',
   'Mantén las reglas del mundo y reserva los eventos futuros: revela cada acción, cambio, aparición o sorpresa '
@@ -54,7 +54,7 @@ export const localH3PreflightGuide = [
   'Para el Director NG de tomas de cuatro segundos (incluido el perfil local calificado de 16 s), escribe en cada scene [state-in: estado fisico completo] y [state-out: estado fisico completo] de actores, extras, objetos, contacto de manos, apoyo corporal, mirada, ropa, lugar y ambiente. '
     + 'Copia state-out literalmente como state-in de la toma siguiente para continuidad y corte de camara. Describe en la accion como alcanza de verdad el estado final. '
     + 'No avances a la pose final si aun falta una accion; el siguiente plano debe mostrar esa accion. Solo [scene change] con [transition: elipsis narrativa o traslado motivado] permite estados distintos. '
-    + 'Cada estado admite 4 a 700 caracteres; apunta a 250-450 y evita repetir identidad completa ya descrita. Usa [cut] [cast: ...] [anchor: ...] en ese orden, luego accion clara sin etiquetas adicionales. Los estados son metadatos de direccion, nunca palabras que hablan los personajes.',
+    + 'Cada estado admite 4 a 1000 caracteres; apunta a 250-450 y evita repetir identidad completa ya descrita. Cada escena completa admite hasta 2000 caracteres; conserva posiciones, apoyos, objetos, acciones y extras. Usa [cut] [cast: ...] [anchor: ...] en ese orden, luego accion clara sin etiquetas adicionales. Los estados son metadatos de direccion, nunca palabras que hablan los personajes.',
   'Compara el final de cada toma con el inicio de la siguiente: dirección del movimiento, posición física, puerta de entrada/salida, '
     + 'props, mirada, cámara, tono, ritmo y audio. Elige continuidad física o corte deliberado que sigue la misma acción '
     + 'desde otro ángulo; '

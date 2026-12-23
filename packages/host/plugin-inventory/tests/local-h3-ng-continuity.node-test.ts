@@ -63,7 +63,11 @@ test('a complete two-person state may exceed the old arbitrary 480-char budget; 
   assert.ok(detailed.length>480&&detailed.length<700)
   const s=validateNgStateContract(['[state-in: '+detailed+'] Walk toward door. [state-out: At door, holding bag]', '[state-in: At door, holding bag] Open door. [state-out: Outside]'])
   assert.equal(s[0]?.start,detailed)
-  assert.throws(()=>validateNgStateContract(['[state-in: '+('x'.repeat(701))+'] [state-out: At door]','[state-in: At door] [state-out: Outside]']),/state-in.*701.*700/)
+  const multi='Elena at counter holds small tool, others remain by door. '.repeat(14).trim()
+  assert.ok(multi.length>700&&multi.length<1000)
+  assert.equal(validateNgStateContract(['[state-in: '+multi+'] [state-out: At door]',
+    '[state-in: At door] [state-out: Outside]'])[0]?.start,multi)
+  assert.throws(()=>validateNgStateContract(['[state-in: '+('x'.repeat(1001))+'] [state-out: At door]','[state-in: At door] [state-out: Outside]']),/state-in.*1001.*1000/)
 })
 test('adaptive lenses stay in the original one-call boundary protocol and record planned-only roles',async()=>{
   let calls=0

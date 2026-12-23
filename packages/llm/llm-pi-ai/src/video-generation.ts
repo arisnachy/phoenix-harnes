@@ -1,3 +1,4 @@
+import { normalizeH3ProductionText } from '@phoenix-ai/dsh-llm'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -168,13 +169,7 @@ export interface H3ProductionDirections {
 export function parseH3ProductionDirections(
   raw: { visualStyle?: unknown; speakerVoices?: unknown; speechQuality?: unknown },
 ): H3ProductionDirections {
-  const text = (value: unknown, max: number): string => {
-    if (typeof value !== 'string' || !value.trim() || value.length > max || /[<>\[\]\u0000-\u001f]/u.test(value)) {
-      throw Error('Estilo visual o ficha de voz de producción inválida.')
-    }
-    return value.trim()
-  }
-  const visualStyle = raw.visualStyle === undefined ? undefined : text(raw.visualStyle, 240)
+  const visualStyle = raw.visualStyle === undefined ? undefined : normalizeH3ProductionText(raw.visualStyle,'visualStyle')
   if (raw.speechQuality !== undefined && raw.speechQuality !== 'verified-series') throw Error('Calidad de voz inválida.')
   let speakerVoices: H3ProductionDirections['speakerVoices']
   if (raw.speakerVoices !== undefined) {
@@ -184,13 +179,13 @@ export function parseH3ProductionDirections(
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)
         || Object.keys(entry).some(k => !['speaker', 'voice', 'speakerAppearance'].includes(k))) throw Error('Ficha de voz inválida.')
       const { speaker, voice, speakerAppearance } = entry as Record<string, unknown>
-      const name = text(speaker, 80)
+      const name = normalizeH3ProductionText(speaker,'speaker')
       const normalized = name.normalize('NFKC').toLowerCase()
       if (names.has(normalized)) throw Error('Ficha de voz duplicada.')
       names.add(normalized)
       const appearance = H3_SPEAKER_APPEARANCES.find(value => value === speakerAppearance)
       if (speakerAppearance !== undefined && appearance === undefined) throw Error('Apariencia de hablante inválida.')
-      return { speaker: name, voice: text(voice, 240), ...(appearance === undefined ? {} : { speakerAppearance: appearance }) }
+      return { speaker: name, voice: normalizeH3ProductionText(voice,'voice'), ...(appearance === undefined ? {} : { speakerAppearance: appearance }) }
     })
   }
   if (raw.speechQuality === 'verified-series' && (!visualStyle || !speakerVoices)) throw Error('La serie verificada requiere estilo y voces individuales.')

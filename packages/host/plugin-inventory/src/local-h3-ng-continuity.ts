@@ -1,3 +1,4 @@
+import { H3_PRODUCTION_LIMITS } from '@phoenix-ai/dsh-llm'
 import { H3_STYLE_PLAN_CONTRACT, H3_PROP_TOPOLOGY_PLAN_CONTRACT } from './local-h3-style-contract.ts'
 import { buildAdaptiveCinemaBrief, type CinemaRole } from './local-h3-cinema-adaptive.ts'
 import { simulateH3CinematicPlan, type H3CinematicSimulation, type H3SimulationResult } from './local-h3-cinematic-simulator.ts'
@@ -46,11 +47,14 @@ const publicError = (detail:string)=>Error('Area de mejora antes de generar: '+d
 export function validateNgStateContract(scenes:readonly string[]){
   const normalize=(s:string)=>s.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase()
   const states=scenes.map((scene,i)=>{
+    if(scene.length>H3_PRODUCTION_LIMITS.scene)throw publicError('Toma '+(i+1)+': descripcion completa de '+scene.length
+      +' caracteres; maximo '+H3_PRODUCTION_LIMITS.scene+'. Mueve detalles globales repetidos a visualStyle e imagePrompt.')
     const get=(tag:string,required:boolean)=>{
       const matches=[...scene.matchAll(new RegExp('\\['+tag+':\\s*([^\\]\\r\\n]+)\\]','giu'))]
       if(matches.length>1||(required&&matches.length!==1))throw publicError('Toma '+(i+1)+': incluye exactamente una marca ['+tag+': estado fisico completo].')
       const value=matches[0]?.[1]?.trim()??''
-      if(value.length>700||(required&&value.length<4))throw publicError('Toma '+(i+1)+': ['+tag+'] tiene '+value.length+' caracteres; entre 4 y 700. Resume solo detalles fisicos redundantes.')
+      if(value.length>H3_PRODUCTION_LIMITS.state||(required&&value.length<4))throw publicError('Toma '+(i+1)+': ['+tag+'] tiene '+value.length
+        +' caracteres; entre 4 y '+H3_PRODUCTION_LIMITS.state+'. Resume solo detalles fisicos redundantes.')
       return value
     }
     const start=get('state-in',true),end=get('state-out',true),transition=get('transition',false)
@@ -113,7 +117,7 @@ function simulateBoundaryDraft(plan:Plan,draft:unknown):H3SimulationResult {
   return result
 }
 const str=(v:unknown):v is string=>typeof v==='string'&&!!v.trim()&&v.length<=700
-const physical=(v:unknown):v is PhysicalState=>str(v)||(!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length>0&&JSON.stringify(v).length<=2000)
+const physical=(v:unknown):v is PhysicalState=>(typeof v==='string'&&!!v.trim()&&v.length<=H3_PRODUCTION_LIMITS.state)||(!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length>0&&JSON.stringify(v).length<=2000)
 type NgPreflightAttempt={ maxTokens:number;contentChars:number;category:'ok'|'cutoff'|'response-json'|'missing-content'|'finish-other'|'schema'|'content-json'|'too-large' }
 type ParsedBoundaryReply={ boundaries:Boundary[];simulation:unknown;diagnostic:NgPreflightAttempt }
 /** Only malformed/length-exhausted evidence, never a semantic gap or render failure. */
@@ -161,7 +165,7 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
   const id=options.manager.snapshot().selectedModelId
   const pinned=()=>{const s=options.manager.snapshot(),m=options.manager.selectedModelMetadata?.();return !!id&&s.phase==='running'&&s.selectedModelId===id&&m?.id===id&&m.backend==='strata'}
   if(!pinned())throw publicError('No hay revisor local Strata disponible para verificar la continuidad.')
-  if(plan.scenes.length<2||plan.scenes.length>4||plan.scenes.some(s=>!s.trim()||s.length>2000))throw publicError('El guion no contiene tomas completas para comparar.')
+  if(plan.scenes.length<2||plan.scenes.length>4||plan.scenes.some(s=>!s.trim()||s.length>H3_PRODUCTION_LIMITS.scene))throw publicError('El guion no contiene tomas completas para comparar.')
   const speechSchedule=buildNgSpeechSchedule(plan)
   const brief=buildAdaptiveCinemaBrief({ imagePrompt:plan.imagePrompt,videoPrompt:plan.videoPrompt??'',
     ...(plan.visualStyle!==undefined?{ visualStyle:plan.visualStyle }:{}),durationSeconds:plan.durationSeconds,scenes:plan.scenes,

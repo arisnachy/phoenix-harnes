@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url'
 import type { Context } from '@phoenix-ai/cordis'
 import type { AttachmentStore, FileAttachmentRef, ImageAttachmentRef, ImageMediaType, StoredImageAttachment } from '@phoenix-ai/dsh-attachment'
 import { credentialRef } from '@phoenix-ai/dsh-credentials'
-import type { CallId, ContentBlock } from '@phoenix-ai/dsh-llm'
+import { H3_PRODUCTION_LIMITS, type CallId, type ContentBlock } from '@phoenix-ai/dsh-llm'
 
 /** Stable failure classes used by the image bridge's diagnostics and tests. */
 export type CodexImageFailureKind = 'quota' | 'auth' | 'capability' | 'runtime'
@@ -1913,12 +1913,12 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           description: 'Híbrido: frase literal e idioma solicitado por toma. Una línea vacía indica personajes en silencio y conserva ambiente, música y efectos. MiniMax genera la voz nativa.' },
         scenes: { type: 'array', items: { type: 'string' }, maxItems: 240,
           description: 'Dirección visual interna en inglés (diálogo literal exclusivamente en dialogue). Una descripción distinta por toma: reparte la duración total de forma equilibrada en tomas de 5 a 15 s (máximo 240). Con Singularity en RTX 3060, usa tomas de 5–6 s a 480p y 50 tomas para 300 s. De 6 a 12 s se admiten dos tomas cortas. En el director local NG, para 8 s en dos cortes o 12 s en tres cortes solicitados, usa cuatro segundos útiles por toma. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
-        visualStyle: { type: 'string', maxLength: 240,
-          description: 'Estilo visual fijo para todos los planos de la producción: medio, líneas, paleta y técnica. No describe la acción.' },
+        visualStyle: { type: 'string', maxLength: H3_PRODUCTION_LIMITS.visualStyle,
+          description: 'Estilo visual fijo para todos los planos de la producción: medio, líneas, paleta y técnica. Resume normalmente en 240 caracteres; conserva detalles esenciales, máximo 800. No describe la acción.' },
         speakerVoices: { type: 'array', minItems: 1, maxItems: 12,
-          description: 'Una ficha de voz por personaje; el nombre coincide con su marca [speaker: Nombre].',
+          description: 'Una ficha de voz por personaje; el nombre coincide con su marca [speaker: Nombre]. Describe timbre, acento y entrega; máximo 480 caracteres.',
           items: { type: 'object', additionalProperties: false, required: ['speaker', 'voice'], properties: {
-            speaker: { type: 'string', maxLength: 80 }, voice: { type: 'string', maxLength: 240 },
+            speaker: { type: 'string', maxLength: H3_PRODUCTION_LIMITS.speaker }, voice: { type: 'string', maxLength: H3_PRODUCTION_LIMITS.voice },
             speakerAppearance: { type: 'string', enum: [...H3_SPEAKER_APPEARANCES] },
           } } },
         nativeAudio: {

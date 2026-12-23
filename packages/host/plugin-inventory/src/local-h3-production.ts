@@ -1,4 +1,4 @@
-import { localVideoShotLengths } from '@phoenix-ai/dsh-llm'
+import { localVideoShotLengths, normalizeH3ProductionText } from '@phoenix-ai/dsh-llm'
 import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -109,14 +109,13 @@ export function resolveH3SpeakerVoice(
   const names = new Set<string>()
   let selected: H3SpeakerVoice | undefined
   for (const entry of entries ?? []) {
-    const label = key(entry.speaker)
-    if (!label || label.length > 80 || names.has(label) || !entry.voice.trim()
-      || entry.voice.length > 240 || /[\r\n<>\[\]]/u.test(entry.voice)
-      || (entry.speakerAppearance !== undefined && !Object.hasOwn(speakerLabels, entry.speakerAppearance))) {
-      throw Error('Ficha de voz de reparto inválida o duplicada.')
-    }
+    const speakerName=normalizeH3ProductionText(entry.speaker,'speaker'),voice=normalizeH3ProductionText(entry.voice,'voice')
+    const label = key(speakerName)
+    if (names.has(label)) throw Error('Ficha de voz de reparto duplicada.')
+    if(entry.speakerAppearance !== undefined && !Object.hasOwn(speakerLabels, entry.speakerAppearance))
+      throw Error('speakerAppearance: apariencia de hablante invalida.')
     names.add(label)
-    if (speaker && key(speaker) === label) selected = entry
+    if (speaker && key(speaker) === label) selected = { ...entry,speaker:speakerName,voice }
   }
   if (!selected) throw Error('La toma hablada necesita una ficha de voz del hablante indicado.')
   return selected
@@ -229,10 +228,7 @@ finishProfile?: string) {
   if (lines && (lines.length !== lengths.length || lines.some(line => typeof line !== 'string' || line.length > 500 || line.includes('\0')))) {
     throw Error('Diálogo inválido. Usa una línea por toma.')
   }
-  const visualStyle = plan.visualStyle?.trim()
-  if (plan.visualStyle !== undefined && (!visualStyle || visualStyle.length > 240 || /[<>\[\]\u0000-\u001f]/u.test(visualStyle))) {
-    throw Error('Define un estilo visual único y válido para toda la producción.')
-  }
+  const visualStyle = plan.visualStyle===undefined?undefined:normalizeH3ProductionText(plan.visualStyle,'visualStyle')
   const styleLock = visualStyle ? 'Locked visual style for every frame of this shot: ' + visualStyle + '. Preserve rendering medium, linework, palette, and identity.' : ''
   const strictSpeech = plan.speechQuality === 'verified-series'
   if (strictSpeech && (!verifyDialogue || !plan.nativeAudio)) throw Error('Falta la verificación local de audio de la serie.')

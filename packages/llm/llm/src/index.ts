@@ -1061,5 +1061,6 @@ interface PreparedDispatch {
 }
 
 export { localVideoShotLengths } from './local-video-shot-lengths.js'
+export { H3_PRODUCTION_LIMITS, normalizeH3ProductionText } from './local-h3-production-contract.js'
 
 export default LlmRuntime
