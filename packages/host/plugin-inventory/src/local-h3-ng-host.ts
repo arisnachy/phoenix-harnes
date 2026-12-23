@@ -24,7 +24,7 @@ import { readNgSplit4Maintenance,qualifySplitNgNative4 } from './local-h3-ng-spl
 import { readNgSplit24,split24WorkerEnv,claimSplit24,verifySplit24Receipt } from './local-h3-ng-scale24.js'
 import { readNgRetake4Maintenance,qualifyRetakeNgNative4,resolveNgSavedRetakeCandidate } from './local-h3-ng-retake4-maintenance.js'
 import { ngPreviewJobId, readNgCandidatePreview } from './local-h3-ng-preview.js'
-import { observeH3WorldSamples } from './local-h3-local-vision.js'
+import { observeH3WorldSamples, type H3WorldAttemptDiagnostic } from './local-h3-local-vision.js'
 import { extractH3VisualFrames } from './local-h3-visual-review.js'
 import { saveH3WorldReceipt, type H3WorldReceipt } from './local-h3-world-state.js'
 
@@ -432,27 +432,33 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     let previousWorld:H3WorldReceipt|undefined
     const worldStamp=Date.now()
     let observedCount=0
+    const worldDiagnostics:{ ordinal:number;attempts:H3WorldAttemptDiagnostic[];saved:boolean;chainStartOrdinal?:number }[]=[]
     for(const [i,shot] of timeline.shots.entries()){
       const window=shotWindows?.[i]
-      if(!window)break
+      if(!window){previousWorld=undefined;continue}
       const first=window.first,end=window.endExclusive
       signal.throwIfAborted()
+      const attempts:H3WorldAttemptDiagnostic[]=[]
+      let saved=false,chainStartOrdinal:number|undefined
       try{
         const frames=await extractH3VisualFrames(media.python,join(root,'jobs'),result,total*96,ngShotWindowSamples(window),signal)
         const observed=await observeH3WorldSamples({ candidateSha:sha(video),ordinal:shot.ordinal,startFrame:first,endFrame:end,
           decodedFrames:total*96,frames,
-          ...(previousWorld?{ previous:previousWorld }:{}) },{ baseURL:PHOENIX_LOCAL_PROXY_BASE_URL,manager:local,
-          mediaLeaseReleased:()=>true },signal)
-        if(!observed)break
+          ...(previousWorld?{ previous:previousWorld }:shot.ordinal>1?{ allowIndependentObservation:true as const }:{}) },
+        { baseURL:PHOENIX_LOCAL_PROXY_BASE_URL,manager:local,
+          mediaLeaseReleased:()=>true,onDiagnostic:d=>attempts.push(d) },signal)
+        if(!observed){previousWorld=undefined;continue}
         await saveH3WorldReceipt(join(folder,'world-candidate-'+worldStamp+'-'+shot.ordinal+'.json'),result,observed,signal)
         previousWorld=observed
-        observedCount++
-      }catch{signal.throwIfAborted();break}
+        observedCount++;saved=true;chainStartOrdinal=observed.chainStartOrdinal??1
+      }catch{signal.throwIfAborted();previousWorld=undefined;attempts.push({ attempt:0,category:'transport',reason:'No se pudo extraer o guardar la evidencia local.' })}
+      finally{worldDiagnostics.push({ ordinal:shot.ordinal,attempts,saved,...(chainStartOrdinal===undefined?{}:{ chainStartOrdinal }) })}
     }
+    await writeFile(join(folder,'world-diagnostics-'+worldStamp+'.json'),JSON.stringify({ candidateSha:sha(video),diagnostics:worldDiagnostics }),{ flag:'wx',signal })
     const finishWarning=formatNgCandidateStatus({ total,voice:voice===true,
       voiceReview,...(extraSpeechNotice?{ extraSpeechNotice }:{}),visualStatus:visual.status,
       mouthStatus:visual.mouthStatus,mixedFrames:mixed,...(total===6?{ lineage:'verified-split24-review' as const }:retakeRawMaster?{ lineage:'verified-retake4' as const }:{}) })
-    +repairMessage+' Memoria observada de candidato: '+observedCount+'/'+total+' tomas, sin promover a canon.'
+    +repairMessage+' Memoria observada de candidato: '+observedCount+'/'+total+' tomas, sin promover a canon. '+(worldDiagnostics.some(d=>!d.saved||d.chainStartOrdinal!==1)?'La cadena de memoria tiene ventanas pendientes o independientes; no representa continuidad completa.':'')
     +formatNgVisualFindingNotice(visual.records)
     const out:NgResult={ completed:total,total,master:result,finishWarning }
     const reviewPath=reviewOnly&&(retakeRawMaster||await lstat(reviewed).catch(()=>undefined))?join(folder,'review-only-'+Date.now()+'.json'):reviewed

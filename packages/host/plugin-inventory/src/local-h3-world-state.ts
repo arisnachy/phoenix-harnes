@@ -39,6 +39,8 @@ export interface H3WorldObservationInput {
   readonly decodedFrames:number
   readonly frames:readonly VisualFrame[]
   readonly previous?:H3WorldReceipt
+  /** Explicit host fallback after an earlier observation failed. Never a continuous chain. */
+  readonly allowIndependentObservation?:true
 }
 export interface H3WorldReceipt {
   readonly version:1
@@ -48,6 +50,8 @@ export interface H3WorldReceipt {
   readonly endFrame:number
   readonly decodedFrames:number
   readonly previousReceiptSha:string|null
+  /** Earliest actually observed ordinal of this uninterrupted segment. Absent for legacy chain from 1. */
+  readonly chainStartOrdinal?:number
   readonly evidence:readonly FrameEvidence[]
   readonly samples:readonly Sample[]
   readonly lastKnown:readonly { candidateSha:string;frame:number;entity:Entity }[]
@@ -102,10 +106,12 @@ function unknownEntity(entity:Entity):Entity {
   return { ...entity,visibility:'unknown',visibilityReason:'Not identified in these samples',appearance:unknown,location:null,screen:null,pose:unknown,action:unknown,
     motion:unknown,destination:unknown,holder:unknown }
 }
-function validPrevious(receipt:H3WorldReceipt|undefined,ordinal:number):boolean {
-  if(!receipt)return ordinal===1
+function validPrevious(receipt:H3WorldReceipt|undefined,input:H3WorldObservationInput):boolean {
+  if(!receipt)return input.ordinal===1||input.allowIndependentObservation===true
   const { receiptSha,...draft }=receipt
-  return receipt.version===1&&receipt.ordinal===ordinal-1&&receiptSha===sha(JSON.stringify(draft))
+  return receipt.version===1&&receipt.ordinal===input.ordinal-1&&receipt.candidateSha===input.candidateSha
+    &&receipt.endFrame===input.startFrame&&receipt.decodedFrames===input.decodedFrames
+    &&receiptSha===sha(JSON.stringify(draft))
 }
 function previousEntities(previous?:H3WorldReceipt):Map<string,Entity> {
   return new Map(previous?.samples.at(-1)?.entities.map(e=>[e.id,e])??[])
@@ -146,53 +152,79 @@ function compare(a:Sample,b:Sample):Draft['findings'] {
   return findings
 }
 
+export type H3WorldFailureCode='invalid-boundary'|'invalid-predecessor'|'invalid-images'|'invalid-shape'|'invalid-sample'|'invalid-camera'|'invalid-entity'|'unrecognized-identity'|'duplicate-identity'|'invalid-holder'|'entity-limit'
+export interface H3WorldValidationIssue { code:H3WorldFailureCode;sample?:number;entity?:number }
+export const h3WorldSchemaCorrection=(issue:H3WorldValidationIssue):string=>{
+  const location=issue.sample===undefined?'': ' Muestra '+(issue.sample+1)+(issue.entity===undefined?'':', entidad '+(issue.entity+1))+'.'
+  const guide:Record<H3WorldFailureCode,string>={
+    'invalid-boundary':'Ventana de origen invalida.',
+    'invalid-predecessor':'El predecesor no pertenece a esta ventana.',
+    'invalid-images':'Las imagenes de entrada no corresponden a la ventana.',
+    'invalid-shape':'complete boolean, samples exactamente tres elementos.',
+    'invalid-sample':'frame debe ser el numero real indicado y entities un array de hasta 12.',
+    'invalid-camera':'camera exige view, axis, mapping (texto o unknown) y change cut/continuous/unknown.',
+    'invalid-entity':'Cada entidad requiere todos los campos; screen visible [x,y], grid null o [x,y,z], coordenadas 0..1; estado oculto exige unknown y null. Usa textos cortos.',
+    'unrecognized-identity':'Usa new-N solo para una identidad nueva realmente visible; conserva el ID y texto identity exactos de entidades ya reconocidas.',
+    'duplicate-identity':'No repitas ID en una muestra.',
+    'invalid-holder':'holder debe ser un ID observado o none/unknown.',
+    'entity-limit':'Maximo 36 identidades observadas en la ventana; no inventes ni dupliques.',
+  }
+  return guide[issue.code]+location
+}
 /** Host-side validation only. Plans are intentionally absent: they can never be evidence. */
-export function buildH3WorldReceipt(input:H3WorldObservationInput,raw:unknown):H3WorldReceipt|undefined {
+export function buildH3WorldReceipt(
+  input:H3WorldObservationInput,raw:unknown,onInvalid?:(issue:H3WorldValidationIssue)=>void,
+):H3WorldReceipt|undefined {
   const { candidateSha,ordinal,startFrame,endFrame,decodedFrames,frames,previous }=input
+  const invalid=(code:H3WorldFailureCode,sample?:number,entity?:number)=>{
+    onInvalid?.({ code,...(sample===undefined?{}:{ sample }),...(entity===undefined?{}:{ entity }) });return undefined
+  }
   if(!hex.test(candidateSha)||![ordinal,startFrame,endFrame,decodedFrames].every(Number.isSafeInteger)
     ||ordinal<1||startFrame<0||endFrame-startFrame<3||endFrame>decodedFrames||(decodedFrames>362&&decodedFrames!==384&&decodedFrames!==576)
-    ||!validPrevious(previous,ordinal)||!record(raw)||typeof raw.complete!=='boolean'||!Array.isArray(raw.samples)
-    ||raw.samples.length!==3||frames.length!==3)return undefined
+  )return invalid('invalid-boundary')
+  if(!validPrevious(previous,input))return invalid('invalid-predecessor')
+  if(frames.length!==3)return invalid('invalid-images')
+  if(!record(raw)||typeof raw.complete!=='boolean'||!Array.isArray(raw.samples)||raw.samples.length!==3)return invalid('invalid-shape')
   const wanted=sampleOrdinals(startFrame,endFrame)
   if(frames.some((f,i)=>f.frame!==wanted[i]||!Buffer.isBuffer(f.png)||f.png.length<24
-    ||f.png.length>300_000||f.png.toString('hex',0,8)!=='89504e470d0a1a0a'))return undefined
+    ||f.png.length>300_000||f.png.toString('hex',0,8)!=='89504e470d0a1a0a'))return invalid('invalid-images')
   const identities=previousEntities(previous)
   let sequence=Math.max(0,...[...identities.keys()].map(id=>Number(id.slice(1))))
   const aliases=new Map<string,string>()
   const samples:Sample[]=[]
   for(const [i,value] of raw.samples.entries()){
-    if(!record(value)||value.frame!==wanted[i]||!Array.isArray(value.entities)||value.entities.length>12)return undefined
+    if(!record(value)||value.frame!==wanted[i]||!Array.isArray(value.entities)||value.entities.length>12)return invalid('invalid-sample',i)
     const camera=parseCamera(value.camera)
-    if(!camera)return undefined
+    if(!camera)return invalid('invalid-camera',i)
     const entities:Entity[]=[]
-    for(const e of value.entities){
+    for(const [j,e] of value.entities.entries()){
       const entity=parseEntity(e)
-      if(!entity)return undefined
+      if(!entity)return invalid('invalid-entity',i,j)
       if(stable.test(entity.id)){
         const knownEntity=identities.get(entity.id)
-        if(!knownEntity||knownEntity.role!==entity.role||key(knownEntity.identity)!==key(entity.identity))return undefined
+        if(!knownEntity||knownEntity.role!==entity.role||key(knownEntity.identity)!==key(entity.identity))return invalid('unrecognized-identity',i,j)
       }else{
         if(!aliases.has(entity.id)){
-          if(entity.visibility!=='visible'||!known(entity.identity))return undefined
+          if(entity.visibility!=='visible'||!known(entity.identity))return invalid('unrecognized-identity',i,j)
           aliases.set(entity.id,'e'+(++sequence))
         }
         entity.id=requireDefined(aliases.get(entity.id))
         const knownEntity=identities.get(entity.id)
         if(knownEntity&&(knownEntity.role!==entity.role||key(knownEntity.identity)!==key(entity.identity)))return undefined
       }
-      if(entities.some(e=>e.id===entity.id))return undefined
+      if(entities.some(e=>e.id===entity.id))return invalid('duplicate-identity',i,j)
       identities.set(entity.id,entity)
       entities.push(entity)
     }
     samples.push({ frame: requireDefined(wanted[i]),camera,entities })
   }
-  if(identities.size>36)return undefined
+  if(identities.size>36)return invalid('entity-limit')
   // Missing IDs are unknown, never absent. Keep them even when not visible after a camera cut.
-  for(const sample of samples){
-    for(const entity of sample.entities){
+  for(const [i,sample] of samples.entries()){
+    for(const [j,entity] of sample.entities.entries()){
       if(entity.holder!=='none'&&entity.holder!=='unknown'){
         entity.holder=aliases.get(entity.holder)??entity.holder
-        if(!identities.has(entity.holder))return undefined
+        if(!identities.has(entity.holder))return invalid('invalid-holder',i,j)
       }
     }
     for(const knownEntity of identities.values()){
@@ -232,7 +264,10 @@ export function buildH3WorldReceipt(input:H3WorldObservationInput,raw:unknown):H
       lastKnown.set(entity.id,{ candidateSha,frame:sample.frame,entity:{ ...entity } })
   }
   const draft:Draft={ version:1,candidateSha,ordinal,startFrame,endFrame,decodedFrames,
-    previousReceiptSha:previous?.receiptSha??null,evidence:frames.map(f=>({ frame:f.frame,sha:sha(f.png) })),
+    previousReceiptSha:previous?.receiptSha??null,
+    ...(previous?.chainStartOrdinal?{ chainStartOrdinal:previous.chainStartOrdinal }
+      :!previous&&ordinal>1?{ chainStartOrdinal:ordinal }:{}),
+    evidence:frames.map(f=>({ frame:f.frame,sha:sha(f.png) })),
     samples,lastKnown:[...lastKnown.values()],complete:raw.complete,transitions,findings }
   return { ...draft,receiptSha:sha(JSON.stringify(draft)) }
 }
@@ -250,7 +285,7 @@ export function h3WorldContinuityContext(receipt:H3WorldReceipt):string {
   const { receiptSha,...draft }=receipt
   if(sha(JSON.stringify(draft))!==receiptSha)throw Error('Observed world receipt integrity failed.')
   const state=receipt.samples.at(-1)
-  return JSON.stringify({ source:'observed',receiptSha,ordinal:receipt.ordinal,complete:receipt.complete,
+  return JSON.stringify({ source:'observed',receiptSha,ordinal:receipt.ordinal,complete:receipt.complete,chainStartOrdinal:receipt.chainStartOrdinal??1,
     lastFrame:state?.frame,camera:state?.camera,entities:state?.entities,lastKnown:receipt.lastKnown,
     transitions:receipt.transitions,findings:receipt.findings })
 }

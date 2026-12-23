@@ -102,3 +102,34 @@ test('persistent checkpoint is immutable and bound to exact media, shot range an
     await assert.rejects(loadH3WorldReceipt(path,master,expected,signal))
   }finally{await unlink(path).catch(()=>{});await unlink(master).catch(()=>{});await rmdir(dir)}
 })
+
+test('reports exact safe schema issue and retries only once without inventing a chain',async()=>{
+  const a=input(1,0)
+  const opts={ baseURL:'http://127.0.0.1:17842/v1',manager:{ snapshot:()=>({ phase:'running',selectedModelId:'local' }),selectedModelMetadata:()=>({ id:'local',backend:'strata',vision:true }),waitForMediaRestore:async()=>{} },mediaLeaseReleased:()=>true }
+  const diagnostics:unknown[]=[]
+  let calls=0
+  const receipt=await observeH3WorldSamples(a,{ ...opts,onDiagnostic:d=>diagnostics.push(d),fetcher:async(_url,init)=>{
+    calls++
+    const body=JSON.parse(String(init?.body))
+    if(calls===2)assert.match(body.messages[0].content,/Muestra 1, entidad 1/)
+    const raw=calls===1?observed(a,[[entity('new-1',{ screen:null })],[],[]]):observed(a,[[entity('new-1')],[],[]])
+    return new Response(JSON.stringify({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(raw) } }] }))
+  } },new AbortController().signal)
+  assert.ok(receipt)
+  assert.deepEqual(diagnostics,[{ attempt:1,category:'schema',issue:{ code:'invalid-entity',sample:0,entity:0 } },{ attempt:2,category:'observed' }])
+  assert.equal(calls,2)
+})
+test('an independent later observation preserves its explicit chain gap and cannot bridge another candidate',()=>{
+  const b=input(2,96)
+  const data=observed(b,[[entity('new-1')],[],[]])
+  assert.equal(buildH3WorldReceipt(b,data),undefined)
+  const receipt=buildH3WorldReceipt({ ...b,allowIndependentObservation:true },data)!
+  assert.ok(receipt)
+  assert.equal(receipt.chainStartOrdinal,2)
+  assert.equal(receipt.previousReceiptSha,null)
+  const c={ ...input(3,192,receipt),decodedFrames:288 }
+  assert.equal(buildH3WorldReceipt(c,observed(c,[[],[],[]])),undefined)
+  assert.match(h3WorldContinuityContext(receipt),/"chainStartOrdinal":2/)
+  const wrong={ ...input(3,192,receipt),candidateSha:'b'.repeat(64),decodedFrames:288 }
+  assert.equal(buildH3WorldReceipt(wrong,observed(wrong,[[],[],[]])),undefined)
+})
