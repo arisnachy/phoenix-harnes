@@ -1,3 +1,4 @@
+import { normalizeStandaloneSplit60 } from './local-h3-split60-normalize.js'
 import { explicitTwoShotPreservation, findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation, findExplicitSplit24Draft, closeSingleTerminalStateOut } from './local-h3-standalone-resume.ts'
 import { localH3RequestHasTerminalQa } from './local-h3-qa-terminal.ts'
 import { mediaProof, recordMediaProof } from './media-generation-proof.ts'
@@ -2150,12 +2151,15 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       if (existing?.kind === 'unavailable') {
         throw Error('No pude verificar un plan previo de este video suelto en este chat. No inicié otro video ni sustituí referencias.')
       }
-      const selectedArgs = localH3Arguments(existing?.kind === 'resume' ? existing.args : raw)
+      const humanQuote=session?.events?latestUserText(session.events):''
+      const explicitSplit24=explicitStandaloneSplit24Request(humanQuote)
+      const explicitSplit60=explicitStandaloneSplit60Request(humanQuote)
+      const selected=localH3Arguments(existing?.kind === 'resume' ? existing.args : raw)
+      const selectedArgs=singularity&&hybrid&&!savedOperation&&!standaloneRepair
+        ?normalizeStandaloneSplit60(selected,humanQuote,explicitSplit60):selected
       const args = singularity&&!savedOperation&&!standaloneRepair&&selectedArgs.seriesId===undefined
         ?closeSingleTerminalStateOut(selectedArgs):selectedArgs
       if(!Object.keys(args).length)throw Error('No hay un plan de video previo verificable para reanudar. No se iniciara una generacion con duracion por defecto. Si el video ya fue entregado, inspecciona el archivo exacto con video_media_inspect.')
-      const explicitSplit24=!!session?.events&&explicitStandaloneSplit24Request(latestUserText(session.events))
-      const explicitSplit60=!!session?.events&&explicitStandaloneSplit60Request(latestUserText(session.events))
       // The outer registry cap covers the qualified one-minute standalone route.
       // Ordinary calls retain the 60-minute deadline measured from tool entry.
       const budget=localH3ExecutionBudgetMs({ explicitSplit60,hybrid,singularity,
@@ -2164,7 +2168,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       exec={ ...exec,signal:operationDeadline.signal }
       try {
         if(explicitSplit60&&!savedOperation&&(args.durationSeconds!==60||!Array.isArray(args.scenes)||args.scenes.length!==15
-        ||args.resume===true||args.seriesId!==undefined||args.episode!==undefined||args.cast!==undefined||args.guideWav!==undefined))
+        ||args.resume===true||args.seriesId!==undefined||args.episode!==undefined||args.cast!==undefined||args.guideWav!==undefined
+        ||args.characters!==undefined||args.repairShots!==undefined||args.standaloneRepair!==undefined))
           throw new HarnessError('Conserva exactamente 60 segundos y quince tomas de cuatro segundos; omite seriesId, episode, cast y WAV: es un video suelto, no inventes una serie.',
             'PHOENIX_H3_SPLIT60_PLAN_REQUIRED')
         if(explicitSplit24&&!savedOperation&&(args.durationSeconds!==24||!Array.isArray(args.scenes)||args.scenes.length!==6
