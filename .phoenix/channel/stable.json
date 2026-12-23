@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "d3c488ddfc73ed68d3c9fc725269587cd212af02",
-  "publishedAt": "2026-12-22T08:01:45Z",
+  "sourceCommit": "dcc066b4e2d4ba1448f23c956efc98e47800e08d",
+  "publishedAt": "2026-12-23T04:36:43Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,20 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "dcc066b4e2d4ba1448f23c956efc98e47800e08d",
+      "publishedAt": "2026-12-23T04:36:43Z",
+      "summary": "Merge pull request #2769 from arisnachy/release/local-foundation-20261223",
+      "prNumber": 2769,
+      "changes": [
+        "feat(finix): show natural opt-in local progress summaries",
+        "fix(local): recover duplicate Strata and preserve response continuity",
+        "docs: refresh generated event graph and streaming catalog",
+        "fix(image): preserve supplied Qwen character reference",
+        "fix(ci): type series image attachment fixture"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "d3c488ddfc73ed68d3c9fc725269587cd212af02",
       "publishedAt": "2026-12-22T08:01:45Z",
