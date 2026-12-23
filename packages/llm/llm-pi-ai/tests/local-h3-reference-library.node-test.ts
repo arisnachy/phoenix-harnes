@@ -8,9 +8,9 @@ import { withMediaRoute,mediaRoute } from '../src/media-routing.ts'
 test('complete original source manifest is queryable, scope is read only',()=>{
   const root=mkdtempSync(join(tmpdir(),'h3-library-test-'))
   try{
-    const all=searchH3Library('',root);assert.equal(all.status,'installed');assert.equal(all.documents.length,905)
+    const all=searchH3Library('',root);assert.equal(all.status,'installed');assert.equal(all.documents.length,909)
     assert.ok(searchH3Library('continuidad',root).documents.some(x=>x.id.includes('long-form-video-workflow')))
-    assert.equal(searchH3Library('inexistente-no-match-zyx999',root).documents.length,905)
+    assert.equal(searchH3Library('inexistente-no-match-zyx999',root).documents.length,909)
     assert.throws(()=>readH3LibraryFile('../secret',root),/desconocido/u)
     assert.throws(()=>readH3LibraryFile('worldbuilder/SKILL.md',root))
     mkdirSync(join(root,'worldbuilder'));writeFileSync(join(root,'worldbuilder','SKILL.md'),'changed')
@@ -54,4 +54,34 @@ test('final wire audit reports only exact source IDs and offered tools; detects 
   assert.deepEqual(result.retained,[id]);assert.deepEqual(result.officialRetained,[official])
   assert.ok(!JSON.stringify(result).includes(original))
   const bad=auditH3ReferenceWire(expected,{ ...wire,messages:[{ role:'system',content:expected.replace(original,'short') } ] },read);assert.equal(bad.allExpectedRetained,false)
+})
+
+test('opening activates complete native identity, music, rhythmic edit and exact-title skills plus pinned arts originals',()=>{
+  const ids=selectH3LibraryDocuments('Haz un opening profesional de anime para la serie','ref2va')
+  for(const name of ['series-audiovisual-identity','music-composition','beat-synced-editing','title-motion-graphics'])
+    assert.ok(ids.includes('phoenix/skills/'+name+'/SKILL.md'),name)
+  for(const id of ['filmmaking/skills/music-composition/SKILL.md','filmmaking/skills/music-direction/SKILL.md',
+    'filmmaking/skills/edit-planning/SKILL.md','alterlab/skills/vcd/alterlab-vcd-motion-graphics/SKILL.md',
+    'alterlab/skills/vcd/alterlab-vcd-typographer/SKILL.md'])assert.ok(ids.includes(id),id)
+  assert.ok(!selectH3LibraryDocuments('Haz un video de una pelota','ref2va').some(id=>id.startsWith('phoenix/skills/')))
+  const id='phoenix/skills/series-audiovisual-identity/SKILL.md'
+  const root=join(tmpdir(),'uninstalled-h3-reference-'+Date.now())
+  assert.match(readH3LibraryFile(id,root),/opening/i)
+  assert.ok(h3LibraryContext('haz un opening', 'ref2va',root).some(s=>s.includes('FUENTE H3 DE REFERENCIA '+id)))
+})
+
+test('human opening request loads video director; standalone theme song is not misrouted to H3 video',()=>{
+  type Request=Parameters<typeof withMediaRoute>[0]
+  const msg=(text:string)=>({ provider:'phoenix-local',system:'BASE',messages:[{ role:'user',source:{ kind:'user' },content:[{ type:'text',text }] }] }) as unknown as Request
+  const route=()=>mediaRoute({ localH3Configured:()=>true,hybridVideoAvailable:()=>true })
+  const official=()=>({ status:'verified' as const,skill:'EXACT OFFICIAL',guide:'EXACT MODE' })
+  const library=()=>['SPECIALIST OPENING']
+  assert.match(withMediaRoute(msg('Hazme un opening profesional'),route,official,library).system??'',/DIRECTOR LOCAL/u)
+  for(const task of ['Haz una canción para el opening','Genera el tema musical del ending de la serie','Crea música para el trailer']){
+    const system=withMediaRoute(msg(task),route,official,library).system??''
+    assert.doesNotMatch(system,/DIRECTOR LOCAL|EXACT OFFICIAL|SPECIALIST OPENING/u,task)
+    assert.match(system,/Solicitud de musica, no de video/u)
+    assert.ok(system.includes(readH3LibraryFile('phoenix/skills/music-composition/SKILL.md')))
+  }
+  assert.match(withMediaRoute(msg('Haz una canción y un video para el opening'),route,official,library).system??'',/DIRECTOR LOCAL/u)
 })

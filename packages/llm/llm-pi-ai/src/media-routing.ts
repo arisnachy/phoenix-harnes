@@ -1,4 +1,4 @@
-import { h3LibraryContext } from './local-h3-reference-library.ts'
+import { h3LibraryContext,readH3LibraryFile } from './local-h3-reference-library.ts'
 import type { GenerateOptions } from '@phoenix-ai/dsh-llm'
 import { H3_OFFICIAL_SKILL_COMMIT,readOfficialH3PromptSkill,type OfficialH3Mode,type OfficialH3SkillResult } from './local-h3-official-skill.ts'
 
@@ -9,7 +9,7 @@ const singularityName = 'MiniMax H3 SingularityV3 TurboFusion 8'
 
 const videoWords = new RegExp(
   String.raw`\b(?:videos?|clips?|cortos?|cortometrajes?|peliculas?|series?|episodios?|capitulos?|anime|`
-  + String.raw`movies?|films?|episodes?|shorts?|animation|(?:toma|take) (?:continua|continuous))\b`, 'u',
+  + String.raw`movies?|films?|episodes?|shorts?|animation|openings?|endings?|intros?|outros?|trailers?|(?:toma|take) (?:continua|continuous))\b`, 'u',
 )
 const videoInquiry = new RegExp(
   String.raw`^\s*[¿?]?(?:(?:quiero|quisiera)\s+saber|como (?:se )?(?:genera|hace|crea)|`
@@ -150,6 +150,22 @@ export function withMediaRoute(options: GenerateOptions, resolve?: () => ReturnT
   const message = options.messages.findLast(m => m.role === 'user' && m.source.kind === 'user')
   const text = message?.content.filter(b => b.type === 'text').map(b => b.text).join(' ') ?? ''
   const query = text.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '')
+  // A song FOR an opening is not a request to generate the opening video.
+  // Keep the original composition skill available without offering H3 as a music generator.
+  const musicRequest=new RegExp(
+    String.raw`\b(?:haz(?:me)?|crea(?:me)?|genera(?:me)?|compone(?:me)?|compon(?:me)?|produce|quiero|make|create|compose|generate)`
+    + String.raw`\s+(?:(?:un|una|el|la|a|an|the)\s+)?(?:cancion|tema musical|musica|banda sonora|song|soundtrack|score)\b`, 'u',
+  )
+  const audioOnly=musicRequest.test(query)
+    &&!/\b(?:video|videos|videoclip|clip|clips|movie|film|storyboard)\b/u.test(query)
+    &&!videoInquiry.test(query)
+  if(audioOnly){
+    const id='phoenix/skills/music-composition/SKILL.md'
+    const system=[options.system,'Solicitud de musica, no de video. No uses local_video_generation para sustituir el compositor. '
+      +'Usa solo una herramienta musical local con capacidad verificada; en su ausencia entrega la partitura/brief y reporta que la generacion de audio sigue pendiente.',
+    'FUENTE H3 DE REFERENCIA '+id+'\n'+readH3LibraryFile(id)+'\nFIN FUENTE '+id].filter(Boolean).join('\n')
+    return { ...options,system }
+  }
   const visual =
     /\b(?:imagen(?:es)?|imag(?:ne|es?)|iamgen|fotos?|videos?|clips?|peliculas?|minima[xz]|heygen|flux|iamage|series?|episodios?)\b/u
   if (!visual.test(query) && !videoWords.test(query)) {
