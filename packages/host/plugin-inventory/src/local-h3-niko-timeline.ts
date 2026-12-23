@@ -1,5 +1,6 @@
 import { type Plan, resolveH3SpeakerVoice } from './local-h3-production.js'
 import { assessLocalH3SpeechBudget } from './local-h3-director.js'
+import { assertNikoPlanPreflight, nikoIdentityKey } from './local-h3-niko-preflight.js'
 
 export interface NikoShotClock {
   ordinal: number
@@ -24,7 +25,7 @@ export function nikoSpeechDeadline(deliveredFrames:number,trimTailFrames:number,
   return Math.max(0,Math.min(delivered-(followingContinuation?22/24:0),
     (deliveredFrames-trimTailFrames)/24-.08))
 }
-const actorKey = (name:string) => name.normalize('NFKC').toLowerCase().trim()
+const actorKey = nikoIdentityKey
 const cut = /^\s*(?:\[(?:cut|scene change)\]\s*|(?:cut\s+to|corte\s+a|cambio\s+de\s+escena)\b\s*[:–—-]?\s*)/iu
 
 /** Parse explicit first-frame anchors and schedule independent tails before allocating GPU. */
@@ -32,6 +33,7 @@ export function compileNikoTimeline(plan: Plan): NikoTimeline {
   const total=plan.scenes.length
   if(!total || total>240 || !Number.isFinite(plan.durationSeconds) || plan.durationSeconds<=0
     || !plan.nativeAudio || (plan.dialogue && plan.dialogue.length!==total))throw Error('Plan del director incompatible.')
+  assertNikoPlanPreflight(plan)
   const cutAware=plan.scenes.slice(1).some(scene=>cut.test(scene))
   const known=new Set<string>()
   let currentCast:readonly string[]=[]

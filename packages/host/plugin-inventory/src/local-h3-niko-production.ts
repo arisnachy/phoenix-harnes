@@ -1,4 +1,5 @@
 import { HarnessError } from '@phoenix-ai/dsh-llm'
+import { nikoIdentityKey } from './local-h3-niko-preflight.js'
 import { createNikoTiming, nikoRenderClass } from './local-h3-niko-timing.js'
 import { adaptNikoLateOverlap, adaptNikoLateTail, compileNikoTimeline, nikoSpeechDeadline, type NikoShotClock, type NikoTimeline } from './local-h3-niko-timeline.js'
 import { prepareNikoAnchors, type AnchorDeps, type IdentityRef } from './local-h3-niko-anchors.js'
@@ -329,7 +330,7 @@ export function nikoReferenceDirective(cast:readonly string[],speaker?:string):s
   return [
     '<Picture 1> is the approved opening composition, scene, clothing and positions for this camera angle.',
     ...cast.map((name,index)=>'<Subject '+(index+1)+'> is '+name+' in <Picture 1>'
-      +(name===speaker?', whose individual face, hair and wardrobe reference is <Picture 2>.':'.')),
+      +(speaker&&nikoIdentityKey(name)===nikoIdentityKey(speaker)?', whose individual face, hair and wardrobe reference is <Picture 2>.':'.')),
     (cast.length?'Keep each visible character distinct: '+cast.join(', ')+'.':'Preserve the visible cast from <Picture 1>.')
       +' Preserve props, ambient light and rendering style.',
     ...(speaker?['Use <Picture 2> for this character only; each identity remains distinct.']:[]),
