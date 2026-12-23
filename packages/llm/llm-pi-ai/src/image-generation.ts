@@ -25,6 +25,8 @@ import { fileURLToPath } from 'node:url'
 import type { Context } from '@phoenix-ai/cordis'
 import type { AttachmentStore, FileAttachmentRef, ImageAttachmentRef, ImageMediaType, StoredImageAttachment } from '@phoenix-ai/dsh-attachment'
 import { credentialRef } from '@phoenix-ai/dsh-credentials'
+import { deadline,timeoutOf } from '@phoenix-ai/dsh-timeout'
+import { LOCAL_H3_QUALIFIED_TIMEOUT_MS,localH3ExecutionBudgetMs } from './local-h3-tool-budget.js'
 import { H3_PRODUCTION_LIMITS, explicitStandaloneSplit24Request, explicitStandaloneSplit60Request, HarnessError, type CallId, type ContentBlock } from '@phoenix-ai/dsh-llm'
 
 /** Stable failure classes used by the image bridge's diagnostics and tests. */
@@ -1808,7 +1810,6 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
 
 // A single native shot may need the two provider attempts, reference setup and
 // finishing. The soft checkpoint lease below keeps additional admissions bounded.
-const LOCAL_H3_TOOL_TIMEOUT_MS = 60 * 60_000
 const LOCAL_H3_EPISODE_LEASE_MS = 12 * 60_000
 
 /** Recover only the exact malformed alias observed in local model tool calls. */
@@ -1975,8 +1976,9 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         return [{ type: 'text', text: 'Video local generado: ' + video.path + warning }, { type: 'file', attachment: video.attachment }]
       },
     },
-    timeoutMs: LOCAL_H3_TOOL_TIMEOUT_MS,
+    timeoutMs: LOCAL_H3_QUALIFIED_TIMEOUT_MS,
     async execute(raw, exec) {
+      const toolStartedAt=performance.now()
       const cwd = exec.agent?.session?.header.cwd
       const gateway = host()
       if (exec.agent?.options.provider !== 'phoenix-local' || !cwd || !gateway?.generateLocalH3) {
@@ -2154,162 +2156,173 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       if(!Object.keys(args).length)throw Error('No hay un plan de video previo verificable para reanudar. No se iniciara una generacion con duracion por defecto. Si el video ya fue entregado, inspecciona el archivo exacto con video_media_inspect.')
       const explicitSplit24=!!session?.events&&explicitStandaloneSplit24Request(latestUserText(session.events))
       const explicitSplit60=!!session?.events&&explicitStandaloneSplit60Request(latestUserText(session.events))
-      if(explicitSplit60&&!savedOperation&&(args.durationSeconds!==60||!Array.isArray(args.scenes)||args.scenes.length!==15
+      // The outer registry cap covers the qualified one-minute standalone route.
+      // Ordinary calls retain the 60-minute deadline measured from tool entry.
+      const budget=localH3ExecutionBudgetMs({ explicitSplit60,hybrid,singularity,
+        savedOperation:!!savedOperation,standaloneRepair:!!standaloneRepair,args })
+      using operationDeadline=deadline(exec.signal,Math.max(1,budget-(performance.now()-toolStartedAt)),'LOCAL_H3_TIMEOUT')
+      exec={ ...exec,signal:operationDeadline.signal }
+      try {
+        if(explicitSplit60&&!savedOperation&&(args.durationSeconds!==60||!Array.isArray(args.scenes)||args.scenes.length!==15
         ||args.resume===true||args.seriesId!==undefined||args.episode!==undefined||args.cast!==undefined||args.guideWav!==undefined))
-        throw new HarnessError('Conserva exactamente 60 segundos y quince tomas de cuatro segundos; no cambies el encargo.', 'PHOENIX_H3_SPLIT60_PLAN_REQUIRED')
-      if(explicitSplit24&&!savedOperation&&(args.durationSeconds!==24||!Array.isArray(args.scenes)||args.scenes.length!==6
+          throw new HarnessError('Conserva exactamente 60 segundos y quince tomas de cuatro segundos; no cambies el encargo.', 'PHOENIX_H3_SPLIT60_PLAN_REQUIRED')
+        if(explicitSplit24&&!savedOperation&&(args.durationSeconds!==24||!Array.isArray(args.scenes)||args.scenes.length!==6
         ||args.resume===true||args.seriesId!==undefined||args.episode!==undefined||args.cast!==undefined||args.guideWav!==undefined))
-        throw new HarnessError('Conserva exactamente 24 segundos y seis tomas de cuatro segundos; reutiliza el plan original sin cambiarlo a cuatro tomas.',
-          'PHOENIX_H3_SPLIT24_PLAN_REQUIRED')
-      if (args.resume === true) {
-        const { seriesId, episode } = args
-        if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
+          throw new HarnessError('Conserva exactamente 24 segundos y seis tomas de cuatro segundos; reutiliza el plan original sin cambiarlo a cuatro tomas.',
+            'PHOENIX_H3_SPLIT24_PLAN_REQUIRED')
+        if (args.resume === true) {
+          const { seriesId, episode } = args
+          if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
           || Object.keys(args).some(k => k !== 'resume' && k !== 'seriesId' && k !== 'episode' && k !== 'nativeAudio' && k !== 'repairShots')) {
-          throw Error('Para reanudar indica resume=true, seriesId y episode; se requiere MiniMax híbrido.')
+            throw Error('Para reanudar indica resume=true, seriesId y episode; se requiere MiniMax híbrido.')
+          }
+          const legacyAudio = parseNativeVideoAudio(args.nativeAudio)
+          return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, undefined,
+            exec.signal, plan => generate(plan, exec.signal), {
+              finish: true, leaseBudgetMs: LOCAL_H3_EPISODE_LEASE_MS, singularity, ...(legacyAudio === undefined ? {} : { legacyAudio }),
+              ...(args.repairShots === undefined ? {} : { repairShots: args.repairShots }),
+            }))
         }
-        const legacyAudio = parseNativeVideoAudio(args.nativeAudio)
-        return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, undefined,
-          exec.signal, plan => generate(plan, exec.signal), {
-            finish: true, leaseBudgetMs: LOCAL_H3_EPISODE_LEASE_MS, singularity, ...(legacyAudio === undefined ? {} : { legacyAudio }),
-            ...(args.repairShots === undefined ? {} : { repairShots: args.repairShots }),
-          }))
-      }
-      const { durationSeconds = hybrid ? 15 : 5, scenes = [''], dialogue, guideWav, resume, characters, visualStyle, speakerVoices, nativeAudio: rawAudio, ...script } = args
-      if (script.repairShots !== undefined) throw Error('Usa repairShots con resume=true, seriesId y episode.')
-      const nativeAudio = parseNativeVideoAudio(rawAudio)
-      const production = parseH3ProductionDirections({ visualStyle, speakerVoices,
-        ...(script.seriesId !== undefined && visualStyle !== undefined && speakerVoices !== undefined && nativeAudio !== undefined
-          ? { speechQuality: 'verified-series' } : {}) })
-      if (nativeAudio !== undefined && (!hybrid || guideWav !== undefined)) {
-        throw Error('Las direcciones de voz nativa requieren MiniMax híbrido sin WAV.')
-      }
-      if (characters !== undefined && (!Array.isArray(characters) || script.seriesId === undefined || guideWav !== undefined)) {
-        throw Error('Para video suelto omite characters, cast, seriesId y episode; describe los personajes en imagePrompt y scenes. Para reutilizar referencias guardadas indica la serie real, sin WAV.')
-      }
-      if (resume !== undefined && resume !== false) throw Error('Valor de resume inválido.')
-      if (typeof durationSeconds !== 'number' || !Array.isArray(scenes) || scenes.length > 240
+        const { durationSeconds = hybrid ? 15 : 5, scenes = [''], dialogue, guideWav, resume, characters, visualStyle, speakerVoices, nativeAudio: rawAudio, ...script } = args
+        if (script.repairShots !== undefined) throw Error('Usa repairShots con resume=true, seriesId y episode.')
+        const nativeAudio = parseNativeVideoAudio(rawAudio)
+        const production = parseH3ProductionDirections({ visualStyle, speakerVoices,
+          ...(script.seriesId !== undefined && visualStyle !== undefined && speakerVoices !== undefined && nativeAudio !== undefined
+            ? { speechQuality: 'verified-series' } : {}) })
+        if (nativeAudio !== undefined && (!hybrid || guideWav !== undefined)) {
+          throw Error('Las direcciones de voz nativa requieren MiniMax híbrido sin WAV.')
+        }
+        if (characters !== undefined && (!Array.isArray(characters) || script.seriesId === undefined || guideWav !== undefined)) {
+          throw Error('Para video suelto omite characters, cast, seriesId y episode; describe los personajes en imagePrompt y scenes. Para reutilizar referencias guardadas indica la serie real, sin WAV.')
+        }
+        if (resume !== undefined && resume !== false) throw Error('Valor de resume inválido.')
+        if (typeof durationSeconds !== 'number' || !Array.isArray(scenes) || scenes.length > 240
         || scenes.some(s => typeof s !== 'string' || s.includes('\0') || (scenes.length > 1 && !s.trim()))) {
-        throw Error('Plan de tomas inválido.')
-      }
-      if (dialogue !== undefined && (!gateway.hybridVideoAvailable?.() || !Array.isArray(dialogue)
-        || dialogue.length !== scenes.length || dialogue.some(line => typeof line !== 'string' || line.length > 500))) {
-        throw Error('El diálogo nativo requiere el perfil híbrido y una línea por toma.')
-      }
-      if (Array.isArray(dialogue) && dialogue.some(line => typeof line === 'string' && line.trim()) && nativeAudio === undefined) {
-        throw Error('Para diálogo nativo nuevo indica nativeAudio (idioma, voz, ambiente y música); conserva la frase literal en dialogue.')
-      }
-      if (hybrid && guideWav === undefined) {
-        const issues: string[] = []
-        for (const [i, scene] of scenes.entries()) {
-          const line = dialogue?.[i]?.trim()
-          if (/\[speaker\s*:/iu.test(scene) && !line) {
-            issues.push('Toma ' + (i+1) + ': escribe la frase literal en dialogue, o elimina la marca de hablante si no habla.')
-          }
-          const speaker = /\[speaker:\s*([^\]]+)\]/iu.exec(scene)?.[1]?.trim().normalize('NFKC').toLowerCase()
-          const direction = ' ' + scene.normalize('NFKC').toLowerCase()
-          if (speaker && production.speakerVoices?.some(({ speaker: name }) => {
-            const other = name.normalize('NFKC').toLowerCase().trim()
-            return other !== speaker && direction.split(' ' + other).slice(1)
-              .some(tail =>
-                /^\s+(?:begins|starts)\s+to\s+(?:speak|answer|respond|talk)\b/u.test(tail)
-                || /^\s+(?:empieza|comienza)\s+a\s+(?:hablar|responder|contestar)\b/u.test(tail))
-          })) issues.push('Toma ' + (i+1) + ': no anticipes otra voz; reserva su respuesta a su propia toma.')
-          // A reverse-angle shot changes the camera, not the action/world. It must open a new base.
-          if (i > 0 && /\b(?:reverse (?:over[- ]the[- ]shoulder )?(?:angle|shot)|shot[- ]reverse[- ]shot|contraplano)\b/iu.test(scene)
-            && !/^\s*(?:\[(?:cut|scene change)\]|(?:cut\s+to|corte\s+a|cambio\s+de\s+escena)\b)/iu.test(scene)) {
-            issues.push('Toma ' + (i+1) + ': marca el corte de cámara con [cut], [cast: nombres] y [anchor: composición inicial];'
-              + ' conserva la misma acción y luz.')
-          }
+          throw Error('Plan de tomas inválido.')
         }
-        if (issues.length) throw Error('El plan necesita una mejora antes de renderizar. ' + issues.join(' ')
+        if (dialogue !== undefined && (!gateway.hybridVideoAvailable?.() || !Array.isArray(dialogue)
+        || dialogue.length !== scenes.length || dialogue.some(line => typeof line !== 'string' || line.length > 500))) {
+          throw Error('El diálogo nativo requiere el perfil híbrido y una línea por toma.')
+        }
+        if (Array.isArray(dialogue) && dialogue.some(line => typeof line === 'string' && line.trim()) && nativeAudio === undefined) {
+          throw Error('Para diálogo nativo nuevo indica nativeAudio (idioma, voz, ambiente y música); conserva la frase literal en dialogue.')
+        }
+        if (hybrid && guideWav === undefined) {
+          const issues: string[] = []
+          for (const [i, scene] of scenes.entries()) {
+            const line = dialogue?.[i]?.trim()
+            if (/\[speaker\s*:/iu.test(scene) && !line) {
+              issues.push('Toma ' + (i+1) + ': escribe la frase literal en dialogue, o elimina la marca de hablante si no habla.')
+            }
+            const speaker = /\[speaker:\s*([^\]]+)\]/iu.exec(scene)?.[1]?.trim().normalize('NFKC').toLowerCase()
+            const direction = ' ' + scene.normalize('NFKC').toLowerCase()
+            if (speaker && production.speakerVoices?.some(({ speaker: name }) => {
+              const other = name.normalize('NFKC').toLowerCase().trim()
+              return other !== speaker && direction.split(' ' + other).slice(1)
+                .some(tail =>
+                  /^\s+(?:begins|starts)\s+to\s+(?:speak|answer|respond|talk)\b/u.test(tail)
+                || /^\s+(?:empieza|comienza)\s+a\s+(?:hablar|responder|contestar)\b/u.test(tail))
+            })) issues.push('Toma ' + (i+1) + ': no anticipes otra voz; reserva su respuesta a su propia toma.')
+            // A reverse-angle shot changes the camera, not the action/world. It must open a new base.
+            if (i > 0 && /\b(?:reverse (?:over[- ]the[- ]shoulder )?(?:angle|shot)|shot[- ]reverse[- ]shot|contraplano)\b/iu.test(scene)
+            && !/^\s*(?:\[(?:cut|scene change)\]|(?:cut\s+to|corte\s+a|cambio\s+de\s+escena)\b)/iu.test(scene)) {
+              issues.push('Toma ' + (i+1) + ': marca el corte de cámara con [cut], [cast: nombres] y [anchor: composición inicial];'
+              + ' conserva la misma acción y luz.')
+            }
+          }
+          if (issues.length) throw Error('El plan necesita una mejora antes de renderizar. ' + issues.join(' ')
           + ' Corrige el guion y vuelve a llamar a la herramienta ahora, sin consultar al usuario ni cambiar el encargo.')
-      }
-      if (guideWav !== undefined) {
-        const events = exec.agent?.session?.events
-        const request = events === undefined ? '' : latestUserText(events)
-        if (typeof guideWav !== 'string' || !guideWav || !request.includes(guideWav)
+        }
+        if (guideWav !== undefined) {
+          const events = exec.agent?.session?.events
+          const request = events === undefined ? '' : latestUserText(events)
+          if (typeof guideWav !== 'string' || !guideWav || !request.includes(guideWav)
           || !gateway.hybridVideoAvailable?.() || dialogue !== undefined || script.seriesId !== undefined
           || scenes.length !== 1 || !Number.isInteger(durationSeconds) || durationSeconds < 5 || durationSeconds > 15) {
-          throw Error('Indica el nombre del WAV en tu mensaje. La guía requiere una toma híbrida de 5 a 15 segundos sin dialogue.')
+            throw Error('Indica el nombre del WAV en tu mensaje. La guía requiere una toma híbrida de 5 a 15 segundos sin dialogue.')
+          }
         }
-      }
-      if (script.seriesId !== undefined || script.episode !== undefined || script.cast !== undefined) {
-        const { seriesId, episode, cast, ...prompts } = script
-        if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
+        if (script.seriesId !== undefined || script.episode !== undefined || script.cast !== undefined) {
+          const { seriesId, episode, cast, ...prompts } = script
+          if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
           || (cast !== undefined && typeof cast !== 'string')) throw Error('Un episodio requiere MiniMax híbrido, seriesId y episode. Para video suelto omite seriesId, episode, cast y characters; describe el reparto en imagePrompt y scenes.')
-        return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, {
-          ...localH3Brief(prompts, scenes, hybrid), ...production, durationSeconds, scenes,
-          ...(cast === undefined ? {} : { cast }),
-          ...(Array.isArray(characters) ? { characters } : {}),
-          ...(Array.isArray(dialogue) ? { dialogue } : {}),
-          ...(nativeAudio === undefined ? {} : { nativeAudio }),
-        }, exec.signal, plan => generate(plan, exec.signal), { finish: true, leaseBudgetMs: LOCAL_H3_EPISODE_LEASE_MS, singularity }))
-      }
-      const wantsSplit24=durationSeconds===24&&scenes.length===6
-      const qualifiedShape=wantsSplit24&&hybrid&&singularity&&!!nativeAudio&&guideWav===undefined
+          return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, {
+            ...localH3Brief(prompts, scenes, hybrid), ...production, durationSeconds, scenes,
+            ...(cast === undefined ? {} : { cast }),
+            ...(Array.isArray(characters) ? { characters } : {}),
+            ...(Array.isArray(dialogue) ? { dialogue } : {}),
+            ...(nativeAudio === undefined ? {} : { nativeAudio }),
+          }, exec.signal, plan => generate(plan, exec.signal), { finish: true, leaseBudgetMs: LOCAL_H3_EPISODE_LEASE_MS, singularity }))
+        }
+        const wantsSplit24=durationSeconds===24&&scenes.length===6
+        const qualifiedShape=wantsSplit24&&hybrid&&singularity&&!!nativeAudio&&guideWav===undefined
         &&((explicitSplit24||!!split24Draft)&&!savedOperation||savedOperation?.kind==='review')
-      if(wantsSplit24&&!qualifiedShape)throw Error('Seis tomas de 4s solo se admiten para una solicitud explicita de 24s standalone y perfil local calificado.')
-      const wantsSplit60=durationSeconds===60&&scenes.length===15
-      const qualified60=wantsSplit60&&hybrid&&singularity&&!!nativeAudio&&guideWav===undefined&&explicitSplit60
+        if(wantsSplit24&&!qualifiedShape)throw Error('Seis tomas de 4s solo se admiten para una solicitud explicita de 24s standalone y perfil local calificado.')
+        const wantsSplit60=durationSeconds===60&&scenes.length===15
+        const qualified60=wantsSplit60&&hybrid&&singularity&&!!nativeAudio&&guideWav===undefined&&explicitSplit60
         &&!savedOperation&&!standaloneRepair
-      if(wantsSplit60&&!qualified60)
-        throw Error('Quince tomas de 4s requieren solicitud explicita de 60s y perfil local calificado.')
-      const unsupported = singularity ? singularityShotPlanIssue(durationSeconds, scenes.length,qualifiedShape,qualified60) : undefined
-      if (unsupported) throw Error(unsupported)
-      let reviewTarget:{ candidateSha:string }|undefined
-      if(savedOperation?.kind==='review'||savedOperation?.kind==='memory-proof'){
-        const path=savedOperation.path,expected=path&&resolve(cwd,'.artifacts','generated-videos',basename(path))
-        if(!path||!expected||resolve(path)!==expected||await realpath(path)!==expected)
-          throw Error('La ruta del candidato guardado no coincide con el espacio autorizado.')
-        const st=await lstat(path)
-        if(!st.isFile()||st.isSymbolicLink()||st.size>64*1024*1024)throw Error('El candidato guardado no es valido.')
-        reviewTarget={ candidateSha:createHash('sha256').update(await readFile(path,{ signal:exec.signal })).digest('hex') }
-      }
-      const plan = {
-        ...localH3Brief(script, scenes, hybrid), ...production, durationSeconds, scenes, workspace: cwd,
-        ...(standaloneRepair?{ standaloneRepair }:{}),
-        ...(reviewTarget?(savedOperation?.kind==='memory-proof'?{ standaloneMemoryQualification:reviewTarget }:{ standaloneReview:reviewTarget }):{}),
-        ...(Array.isArray(dialogue) ? { dialogue } : {}),
-        ...(typeof guideWav === 'string' ? { guideWav } : {}),
-        ...(nativeAudio === undefined ? {} : { nativeAudio }),
-      }
-      // The Host derives the loose production's durable identity from this
-      // exact plan, and each dispatch advances at most one verified shot.
-      const deadline = hybrid && durationSeconds > 60 ? performance.now() + LOCAL_H3_EPISODE_LEASE_MS : undefined
-      let result = await generate(plan, exec.signal)
-      exec.signal.throwIfAborted()
-      let previous = 0
-      while (!Buffer.isBuffer(result) && !result.master) {
-        if (!Number.isSafeInteger(result.completed) || result.completed <= previous
-          || result.total !== scenes.length || result.completed >= result.total) {
-          throw Error('MiniMax no avanzó en el video suelto: progreso inválido. Se conservaron las tomas verificadas.')
+        if(wantsSplit60&&!qualified60)
+          throw Error('Quince tomas de 4s requieren solicitud explicita de 60s y perfil local calificado.')
+        const unsupported = singularity ? singularityShotPlanIssue(durationSeconds, scenes.length,qualifiedShape,qualified60) : undefined
+        if (unsupported) throw Error(unsupported)
+        let reviewTarget:{ candidateSha:string }|undefined
+        if(savedOperation?.kind==='review'||savedOperation?.kind==='memory-proof'){
+          const path=savedOperation.path,expected=path&&resolve(cwd,'.artifacts','generated-videos',basename(path))
+          if(!path||!expected||resolve(path)!==expected||await realpath(path)!==expected)
+            throw Error('La ruta del candidato guardado no coincide con el espacio autorizado.')
+          const st=await lstat(path)
+          if(!st.isFile()||st.isSymbolicLink()||st.size>64*1024*1024)throw Error('El candidato guardado no es valido.')
+          reviewTarget={ candidateSha:createHash('sha256').update(await readFile(path,{ signal:exec.signal })).digest('hex') }
         }
-        if (deadline !== undefined && performance.now() >= deadline) {
-          return { model, progress: 'Tomas listas ' + result.completed + '/' + result.total
-            + '. PHOENIX_H3_STANDALONE_CONTINUATION: continúa ahora con los mismos argumentos, sin cambiar el plan.' }
+        const plan = {
+          ...localH3Brief(script, scenes, hybrid), ...production, durationSeconds, scenes, workspace: cwd,
+          ...(standaloneRepair?{ standaloneRepair }:{}),
+          ...(reviewTarget?(savedOperation?.kind==='memory-proof'?{ standaloneMemoryQualification:reviewTarget }:{ standaloneReview:reviewTarget }):{}),
+          ...(Array.isArray(dialogue) ? { dialogue } : {}),
+          ...(typeof guideWav === 'string' ? { guideWav } : {}),
+          ...(nativeAudio === undefined ? {} : { nativeAudio }),
         }
-        previous = result.completed
-        result = await generate(plan, exec.signal)
+        // The Host derives the loose production's durable identity from this
+        // exact plan, and each dispatch advances at most one verified shot.
+        const deadline = hybrid && durationSeconds > 60 ? performance.now() + LOCAL_H3_EPISODE_LEASE_MS : undefined
+        let result = await generate(plan, exec.signal)
         exec.signal.throwIfAborted()
-      }
-      const source = Buffer.isBuffer(result) ? result : result.master
-      if (!source) throw Error('Falta el montaje.')
-      let output
-      if(savedOperation?.kind==='review'){
-        const path=savedOperation.path
-        const expected=path&&resolve(cwd,'.artifacts','generated-videos',basename(path))
-        if(!path||!expected||resolve(path)!==expected||await realpath(path)!==expected)
-          throw Error('La ruta del candidato guardado no coincide con el espacio autorizado.')
-        const original=await readFile(path,{ signal:exec.signal })
-        const reviewedBytes=Buffer.isBuffer(source)?source:await readFile(source,{ signal:exec.signal })
-        if(!original.equals(reviewedBytes))throw Error('El resultado revisado no coincide con el candidato original; no se entregara otra copia.')
-        await recordWorkspaceVideoLanguage(path,nativeAudio?.language)
-        output=await deliver(path,true)
-      }else output = await deliver(await saveWorkspaceVideo(cwd, source,nativeAudio?.language))
-      return !Buffer.isBuffer(result) && result.finishWarning ? { ...output,
-        ...(savedOperation?.kind==='review'?{ reviewComplete:true as const }:{}),finishWarning:result.finishWarning
+        let previous = 0
+        while (!Buffer.isBuffer(result) && !result.master) {
+          if (!Number.isSafeInteger(result.completed) || result.completed <= previous
+          || result.total !== scenes.length || result.completed >= result.total) {
+            throw Error('MiniMax no avanzó en el video suelto: progreso inválido. Se conservaron las tomas verificadas.')
+          }
+          if (deadline !== undefined && performance.now() >= deadline) {
+            return { model, progress: 'Tomas listas ' + result.completed + '/' + result.total
+            + '. PHOENIX_H3_STANDALONE_CONTINUATION: continúa ahora con los mismos argumentos, sin cambiar el plan.' }
+          }
+          previous = result.completed
+          result = await generate(plan, exec.signal)
+          exec.signal.throwIfAborted()
+        }
+        const source = Buffer.isBuffer(result) ? result : result.master
+        if (!source) throw Error('Falta el montaje.')
+        let output
+        if(savedOperation?.kind==='review'){
+          const path=savedOperation.path
+          const expected=path&&resolve(cwd,'.artifacts','generated-videos',basename(path))
+          if(!path||!expected||resolve(path)!==expected||await realpath(path)!==expected)
+            throw Error('La ruta del candidato guardado no coincide con el espacio autorizado.')
+          const original=await readFile(path,{ signal:exec.signal })
+          const reviewedBytes=Buffer.isBuffer(source)?source:await readFile(source,{ signal:exec.signal })
+          if(!original.equals(reviewedBytes))throw Error('El resultado revisado no coincide con el candidato original; no se entregara otra copia.')
+          await recordWorkspaceVideoLanguage(path,nativeAudio?.language)
+          output=await deliver(path,true)
+        }else output = await deliver(await saveWorkspaceVideo(cwd, source,nativeAudio?.language))
+        return !Buffer.isBuffer(result) && result.finishWarning ? { ...output,
+          ...(savedOperation?.kind==='review'?{ reviewComplete:true as const }:{}),finishWarning:result.finishWarning
         +(savedOperation?.kind==='review'?' Revision nativa finalizada sobre el candidato exacto; comunica estos hallazgos y las limitaciones. '
           +'No sustituyas la evidencia por otra transcripcion automatica sin solicitud explicita.':'') } : output
+      }finally{
+        if(timeoutOf(operationDeadline.signal,'LOCAL_H3_TIMEOUT')!==undefined)
+          throw new HarnessError('tool call timed out after '+budget+'ms','TOOL_TIMEOUT')
+      }
     },
   })
 }

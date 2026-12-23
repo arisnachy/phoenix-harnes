@@ -1078,7 +1078,7 @@ it('exposes a bounded episode checkpoint and the exact native continuation in th
     }, { signal: new AbortController().signal, agent: {
       options: { provider: 'phoenix-local' }, session: { header: { cwd: root } },
     } })
-    expect(tool.timeoutMs).toBe(60 * 60_000)
+    expect(tool.timeoutMs).toBe(120 * 60_000)
     expect(generate).toHaveBeenCalledTimes(1)
     expect(result).not.toHaveProperty('path')
     expect(result).toHaveProperty('progress', expect.stringContaining('Tomas listas 1/20.'))
