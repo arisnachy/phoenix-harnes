@@ -18,6 +18,7 @@ import { assessNgBoundaryPlan, validateNgStateContract, buildNgWorkerScenes, NgB
 import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
 
 import { readQualifiedNgRuntime } from './local-h3-ng-runtime.js'
+import { readNgStream16Maintenance,qualifyCachedNgStream16 } from './local-h3-ng-stream16.js'
 import { ngPreviewJobId, readNgCandidatePreview } from './local-h3-ng-preview.js'
 import { observeH3WorldSamples } from './local-h3-local-vision.js'
 import { extractH3VisualFrames } from './local-h3-visual-review.js'
@@ -331,10 +332,18 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     await writeFile(reviewed,JSON.stringify(out),{ flag:'wx',signal })
     return out
   }
+  const streamMaintenance=await readNgStream16Maintenance(join(resolvePhoenixHome(),'video-ng-stream16-maintenance.json'),requestId)
   try{
     const result=JSON.parse(await readFile(saved,'utf8')) as NgResult
     const master=await receipt(root,JSON.parse(await readFile(join(folder,'worker-receipt.json'),'utf8')),total)
     if(result.master!==master||result.completed!==total||result.total!==total)throw Error('Recibo guardado no coincide.')
+    if(streamMaintenance){
+      if(total!==4)throw Error('El mantenimiento de streaming requiere el candidato de 16 segundos ya conservado.')
+      const recollected=await qualifyCachedNgStream16({ root,python:media.python,marker:streamMaintenance,
+        requestFolder:folder,originalMaster:master,
+        expectedDialogue:(plan.dialogue??[]).filter(Boolean).join(' '),language:requireDefined(plan.nativeAudio).language },local,signal)
+      return { completed:total,total,...recollected }
+    }
     try{
       const current=JSON.parse(await readFile(reviewed,'utf8')) as NgResult
       if(current.master!==master||current.total!==total)throw Error('Revision conservada no coincide.')
@@ -342,7 +351,9 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     }catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e}
     const referenceRequest=await lstat(join(folder,'request-retry.json')).then(()=>join(folder,'request-retry.json')).catch(()=>join(folder,'request.json'))
     return await reviewExisting(master,referenceRequest)
-  }catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e}
+  }catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e
+    if(streamMaintenance)throw Error('El candidato de mantenimiento no existe; no se inicia otro render.')
+  }
   // Fresh production only: check semantic causal continuity before any GPU lease or new reference.
   const authoredStates=validateNgStateContract(plan.scenes)
   const continuity=await assessNgBoundaryPlan(plan,{ baseURL:PHOENIX_LOCAL_PROXY_BASE_URL,manager:local },signal).catch((error:unknown)=>{
