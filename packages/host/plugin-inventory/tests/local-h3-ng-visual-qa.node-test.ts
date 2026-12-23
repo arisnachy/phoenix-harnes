@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
-import { reviewNgVisualEvidence, ngPhysicalSeams, type NgVisualReviewInput } from '../src/local-h3-ng-visual-qa.ts'
+import { reviewNgVisualEvidence, ngPhysicalSeams, ngShotWindows, ngShotWindowSamples, type NgVisualReviewInput } from '../src/local-h3-ng-visual-qa.ts'
+import { alignNgShotSpeech } from '../src/local-h3-ng-speech.ts'
 import { createH3LocalVisionVerifier } from '../src/local-h3-local-vision.ts'
 const png=Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489','hex')
 const input:NgVisualReviewInput={ candidateSha:'a'.repeat(64),frames:288,
@@ -43,7 +44,7 @@ test('checks every shot, physical and editorial seam and the exact final assembl
   assert.equal(result.status,'consistent-samples')
   assert.equal(result.lipSyncVerified,false)
   assert.equal(result.mouthStatus,'pending')
-  assert.deepEqual(sent,[[0,47,95],[96,143,191],[192,239,287],[105,106,107,108,109],[190,191,192,193,194],[94,95,96,97,98],[0,144,287]])
+  assert.deepEqual(sent,[[0,53,106],[107,149,191],[192,239,287],[105,106,107,108,109],[190,191,192,193,194],[94,95,96,97,98],[0,144,287]])
   assert.equal(result.records.length,7)
   assert.deepEqual(ngPhysicalSeams(input),[107,192])
 })
@@ -61,7 +62,7 @@ test('invalid evidence and missing physical information conservatively return ca
 
 const withSpeech:NgVisualReviewInput={ ...input,
   references:[...input.references,{ label:'group',png,sha:createHash('sha256').update(png).digest('hex') }],
-  speechBounds:[{ speaker:'Mira',startFrame:10,endFrame:60 },{ speaker:'Mira',startFrame:106,endFrame:146 },
+  speechBounds:[{ speaker:'Mira',startFrame:10,endFrame:60 },{ speaker:'Mira',startFrame:107,endFrame:146 },
     { speaker:'Mira',startFrame:208,endFrame:248 }] }
 test('uses independent speech bounds and canonical speaker for real mouth evidence, never lipsync certification',async()=>{
   const { deps,sent }=setup()
@@ -70,7 +71,7 @@ test('uses independent speech bounds and canonical speaker for real mouth eviden
   assert.equal(result.mouthStatus,'consistent-samples')
   assert.equal(result.lipSyncVerified,false)
   assert.deepEqual(sent[1],[10,22,34,46,59])
-  assert.deepEqual(sent[3],[106,115,125,135,145])
+  assert.deepEqual(sent[3],[107,116,126,135,145])
   assert.equal(result.records.filter(r=>r.kind==='shot').length,3)
 })
 test('wrong actor speech is a real visual finding, not a passing mouth result',async()=>{
@@ -82,7 +83,7 @@ test('wrong actor speech is a real visual finding, not a passing mouth result',a
 test('missing canonical group and crossed bounds remain pending without guessed mouth evidence',async()=>{
   const result=await reviewNgVisualEvidence({ ...withSpeech,references:input.references },setup().deps,signal)
   assert.equal(result.mouthStatus,'pending')
-  const crossed=await reviewNgVisualEvidence({ ...withSpeech,speechBounds:[{ speaker:'Mira',startFrame:80,endFrame:104 }] },setup().deps,signal)
+  const crossed=await reviewNgVisualEvidence({ ...withSpeech,speechBounds:[{ speaker:'Mira',startFrame:80,endFrame:108 }] },setup().deps,signal)
   assert.equal(crossed.mouthStatus,'pending')
   assert.equal(crossed.status,'consistent-samples')
 })
@@ -197,4 +198,59 @@ test('unavailable, partial, wrong SHA and malformed probe evidence cannot certif
   const { deps }=setup(108)
   const { visibleCuts:_ignored,...withoutVisibleCuts }=deps
   assert.equal((await reviewNgVisualEvidence(input,withoutVisibleCuts,signal)).status,'visual-mismatch')
+})
+
+test('four take receipt fixes actual scopes, silent boundaries, and previous/next seam context',async()=>{
+  const long:NgVisualReviewInput={ ...input,frames:384,
+    shots:[1,2,3,4].map(ordinal=>({ ordinal,scene:'Scene '+ordinal,anchor:'Opening '+ordinal,cast:['Mira'] })),
+    dialogue:['','','A single line',''],
+    chunks:[{ start:0,end:4.458 },{ start:4.458,end:8.708 },{ start:8.708,end:12.25 },{ start:12.25,end:16.5 }] }
+  assert.deepEqual(ngShotWindows(long),[{ first:0,endExclusive:107 },{ first:107,endExclusive:209 },
+    { first:209,endExclusive:294 },{ first:294,endExclusive:384 }])
+  const { deps,sent }=setup()
+  const reviews:Parameters<typeof deps.check>[0][]=[]
+  const result=await reviewNgVisualEvidence(long,{ ...deps,check:async(review,turn)=>{
+    reviews.push(review)
+    return deps.check(review,turn)
+  } },signal)
+  assert.deepEqual(sent.slice(0,4),[[0,53,106],[107,157,208],[209,251,293],[294,338,383]])
+  assert.deepEqual(reviews.slice(0,4).map(r=>r.speechExpected),[false,false,true,false])
+  const physical=reviews.filter(r=>r.storyBoard.startsWith('Empalme seam'))
+  assert.equal(physical.length,3)
+  assert.ok(physical[0]?.storyBoard.includes('Scene 1')&&physical[0]?.storyBoard.includes('Scene 2'))
+  assert.ok(physical[1]?.storyBoard.includes('Scene 2')&&physical[1]?.storyBoard.includes('Scene 3'))
+  assert.ok(physical[2]?.storyBoard.includes('Scene 3')&&physical[2]?.storyBoard.includes('Scene 4'))
+  assert.ok(reviews.slice(4).every(r=>r.visualOnly===true&&!r.speechExpected))
+  assert.equal(result.mouthStatus,'pending')
+  assert.equal(ngShotWindows({ ...long,chunks:[...long.chunks.slice(0,3),{ start:12,end:16.5 }] }),undefined)
+})
+
+test('records fail independently; one missing decoded window retries once without erasing later checks',async()=>{
+  const { deps }=setup()
+  let attempts=0
+  const r=await reviewNgVisualEvidence(input,{ ...deps,check:async(review,turn)=>{
+    if(review.trimHead===107){
+      attempts++
+      return { candidateSha:review.candidateSha,lipSyncVerified:false,status:'not-certified',
+        reason:'Faltan fotogramas reales en la ventana retenida.' }
+    }
+    return deps.check(review,turn)
+  } },signal)
+  assert.equal(attempts,2)
+  assert.equal(r.status,'not-certified')
+  assert.ok(r.records.some(v=>v.kind==='assembly'&&v.verdict.status==='consistent-samples'))
+})
+
+test('actual windows bind independent words beyond nominal boundary and world-state extraction uses identical samples',()=>{
+  const shots=[1,2,3,4].map(ordinal=>({ ordinal,scene:'Scene '+ordinal,anchor:'Opening '+ordinal,cast:['Mira'] }))
+  const chunks=[{ start:0,end:4.458 },{ start:4.458,end:8.708 },{ start:8.708,end:12.25 },{ start:12.25,end:16.5 }]
+  const windows=ngShotWindows({ shots,frames:384,chunks })
+  assert.ok(windows)
+  assert.deepEqual(windows.map(ngShotWindowSamples),[[0,53,106],[107,157,208],[209,251,293],[294,338,383]])
+  const trace={ words:[{ word:'Hola',start:11.7,end:11.9 },{ word:'Mira',start:11.95,end:12.2 }] }
+  const bounds=alignNgShotSpeech(windows.map((w,i)=>({ speaker:'Mira',line:i===2?'Hola Mira':'',
+    firstFrame:w.first,lastExclusive:w.endExclusive })),trace,trace,'Spanish')
+  assert.deepEqual(bounds[2],{ speaker:'Mira',startFrame:281,endFrame:292,latestEndFrame:293 })
+  assert.equal(alignNgShotSpeech([{ speaker:'Mira',line:'Hola Mira',firstFrame:192,lastExclusive:288 }],
+    trace,trace,'Spanish')[0],undefined)
 })

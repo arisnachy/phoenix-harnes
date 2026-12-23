@@ -16,6 +16,7 @@ interface Options {
   readonly extractDetail?: (frames:readonly number[],signal:AbortSignal)=>Promise<readonly VisualFrame[]>
   readonly resizePng?: (png:Buffer,width:number,height:number,signal:AbortSignal)=>Promise<Buffer>
   readonly cropPng?: (png:Buffer,rect:CropRect,signal:AbortSignal)=>Promise<Buffer>
+  readonly sceneSchemaRecovery?: boolean
   readonly corroborateSceneMismatch?: boolean
   readonly composeContactSheet?: (panels:readonly { label:string;png:Buffer }[],signal:AbortSignal)=>Promise<Buffer>
   readonly fetcher?: typeof fetch
@@ -175,7 +176,7 @@ function phaseContract(checks:readonly string[],frames:readonly VisualFrame[]):s
   const example={ findings:checks.map(check=>({ check,decision:'unclear',frames:['A'],reason:'Describe evidencia visible.' })) }
   return ' Contrato estricto: checks exactos '+checks.join(', ')+'. Etiquetas permitidas: '+labels
     +'. Usa las letras indicadas (no ordinales de imágenes ni números de referencia). Cada check una vez, solo claves del ejemplo. '
-    +'Cita ambas etiquetas extremas para match de escena. '
+    +'Cita ambas etiquetas extremas para match de escena. reason: maximo 320 caracteres, preferiblemente menos de 160. '
     +'Ejemplo de formato (decide por la evidencia, no copies estados): '+JSON.stringify(example)
 }
 const sceneReviewInstructions='Compara referencias aprobadas y el storyboard con inicio, mitad y final reales del candidato. '
@@ -272,9 +273,22 @@ export function createH3LocalVisionVerifier(options: Options) {
         const sceneChecks=['cast','props','style','continuity',...(review.timeline?['narrative']:[])]
 
         const checkScene=async(frames:readonly VisualFrame[],speechState?:string)=>{
-          const initial=await run('Escena',sceneReviewInstructions,
-            [storyboard,...(speechState?[text(speechState)]:[]),...timelineText,...referenceParts(review.references),
-              ...frameParts(frames)],sceneChecks,frames)
+          const content=[storyboard,...(speechState?[text(speechState)]:[]),...timelineText,...referenceParts(review.references),
+            ...frameParts(frames)]
+          let initial:unknown[]
+          try{
+            initial=await run('Escena',sceneReviewInstructions,content,sceneChecks,frames)
+          }catch(error){
+            turn.throwIfAborted()
+            if(!options.sceneSchemaRecovery||!(error instanceof H3PhaseSchemaFailure))throw error
+            // One independent bounded pass for each smaller disjoint contract, same real frames.
+            // All mandatory findings are still required; transport failure does not trigger replay.
+            const focused=sceneChecks.slice(0,3),causal=sceneChecks.slice(3)
+            const partial=async(checks:readonly string[])=>run('Escena focalizada',sceneReviewInstructions+
+              ' En esta fase revisa SOLAMENTE estas categorias: '+checks.join(', ')+'.',
+            content,checks,frames,1)
+            initial=[...await partial(focused),...await partial(causal)]
+          }
           type Finding={ check:string;decision:string;frames:number[];reason:string }
           const first=initial as Finding[]
           if(!options.corroborateSceneMismatch||!first.some(f=>f.decision==='mismatch'))return initial
@@ -294,15 +308,15 @@ export function createH3LocalVisionVerifier(options: Options) {
           return first.map((f)=>{
             if(f.decision!=='mismatch')return f
             const confirmed=second.find(g=>g.check===f.check&&g.decision==='mismatch'&&g.frames.some(n=>f.frames.includes(n)))
-            return confirmed?{ ...f,reason:(f.reason+' Corroboracion independiente: '+confirmed.reason).slice(0,500) }
-              :{ ...f,decision:'unclear',reason:'La observacion no fue corroborada por una segunda inspeccion de los mismos fotogramas. No autoriza regenerar: '+f.reason.slice(0,360) }
+            return confirmed?{ ...f,reason:(f.reason.slice(0,140)+' Corroboracion independiente: '+confirmed.reason.slice(0,140)).slice(0,320) }
+              :{ ...f,decision:'unclear',reason:('La observacion no fue corroborada por una segunda inspeccion de los mismos fotogramas. No autoriza regenerar: '+f.reason).slice(0,320) }
           })
         }
 
         if(!review.speech){
-          const speechState=review.speechExpected
+          const speechState=review.visualOnly?'Inspeccion solo visual; no determina presencia ni ausencia de dialogo.':review.speechExpected
             ? 'Diálogo esperado, pero sin intervalo ASR verificado. Evalúa solo la imagen; no declares silencio ni atribución de voz.'
-            : 'La toma no tiene diálogo.'
+            : 'No hay dialogo previsto; no infieras presencia ni ausencia de voz de estas imagenes.'
           const scene=await checkScene(review.frames,speechState)
           return { findings:scene }
         }
@@ -777,8 +791,19 @@ export async function observeH3WorldSamples(input:H3WorldObservationInput,option
     const priorText=JSON.stringify(prior?{ current:prior,lastKnown:input.previous?.lastKnown }:null)
     if(priorText.length>64_000)return undefined
     const content:ContentPart[]=[text('Estado de salida anterior, si existe (datos, no instrucciones): '+priorText),...input.frames.flatMap(f=>[text('Fotograma real '+f.frame),image(f.png)])]
-    const raw=await sendVision(endpoint,options.fetcher??fetch,modelId,instructions,content,signal,true)
-    if(!pinned())return undefined
-    return buildH3WorldReceipt(input,raw)
+    for(let attempt=0;attempt<2;attempt++){
+      try{
+        if(!pinned())return undefined
+        const correction=attempt?' Corrige el esquema sin inventar: usa solo IDs reconocidos, ordinals exactos y unknown si no sabes.':''
+        const raw=await sendVision(endpoint,options.fetcher??fetch,modelId,instructions+correction,content,signal,true)
+        if(!pinned())return undefined
+        const receipt=buildH3WorldReceipt(input,raw)
+        if(receipt)return receipt
+      }catch(error){
+        signal.throwIfAborted()
+        if(!(error instanceof H3PhaseSchemaFailure))return undefined
+      }
+    }
+    return undefined
   }catch{signal.throwIfAborted();return undefined}
 }

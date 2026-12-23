@@ -267,7 +267,7 @@ test('scene-only uses labeled strict schema; missing spoken ASR is never treated
       assert.match(body.messages[0].content,/A.*22/u)
       if(calls===2)assert.match(body.messages[0].content,/Corrección de esquema/u)
       const parts=body.messages[1].content
-      assert.ok(parts.some((p:{ text?:string })=>p.text?.includes(speechExpected?'Diálogo esperado':'no tiene diálogo')))
+      assert.ok(parts.some((p:{ text?:string })=>p.text?.includes(speechExpected?'Diálogo esperado':'No hay dialogo previsto')))
       return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:findings.map((f,i)=>({
         ...f,frames:calls===1&&i===0?[1]:['A','C'],
       })) }) } }] })
@@ -561,5 +561,40 @@ test('NG disputed visual mismatch requires a fresh labelled contact sheet before
     assert.equal(calls,2)
     assert.equal(sheets,1)
     assert.equal(result.status,second==='mismatch'?'visual-mismatch':'not-certified')
+  }
+})
+
+test('long valid reasons survive independent mismatch corroboration without invalidating all evidence',async()=>{
+  for(const confirmed of [true,false]){
+    let calls=0
+    const verifier=createH3LocalVisionVerifier({ ...common,corroborateSceneMismatch:true,
+      composeContactSheet:async()=>pixel,fetcher:async()=>{
+        calls++
+        const findings=['cast','props','style','continuity'].map(check=>({ check,
+          decision:check==='style'&&(calls===1||confirmed)?'mismatch':'match',
+          frames:[22,157],reason:'Concrete visual description. '.repeat(10) }))
+        return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings }) } }] })
+      } })
+    const result=await verifier(input,new AbortController().signal)
+    assert.equal(calls,2)
+    assert.equal(result.status,confirmed?'visual-mismatch':'not-certified')
+    assert.ok('findings' in result&&result.findings?.length===4)
+    if('findings' in result)assert.ok(result.findings?.every(f=>f.reason.length<=320))
+  }
+})
+test('NG schema recovery partitions mandatory findings after two bad full contracts; invalid partial never approves',async()=>{
+  for(const bad of [false,true]){
+    let calls=0
+    const verifier=createH3LocalVisionVerifier({ ...common,sceneSchemaRecovery:true,fetcher:async(_url,opts)=>{
+      calls++
+      const body=JSON.parse(String(opts?.body))
+      const checks=(body.messages[0].content.match(/checks exactos ([^.]+)\./u)?.[1]??'').split(', ')
+      const findings=checks.map((check:string)=>({ check,decision:'match',frames:['A','C'],reason:'Real evidence.' }))
+      const content=calls<=2?{}:bad&&calls===4?{ findings:[] }:{ findings }
+      return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(content) } }] })
+    } })
+    const verified=await verifier(input,new AbortController().signal)
+    assert.equal(calls,4)
+    assert.equal(verified.status,bad?'not-certified':'consistent-samples')
   }
 })

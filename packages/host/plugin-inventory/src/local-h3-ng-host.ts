@@ -13,7 +13,7 @@ import { compileNikoTimeline } from './local-h3-niko-timeline.js'
 import { type inspectH3SpeechEvidence, verifyLocalH3Dialogue } from './local-h3-dialogue.js'
 import { alignNgShotSpeech, findNgVerifiedSeamGap } from './local-h3-ng-speech.js'
 import { buildNgRetakeScenes, classifyNgVoiceReview, formatNgCandidateStatus } from './local-h3-ng-retake.js'
-import { reviewNgVisualMaster } from './local-h3-ng-visual-qa.js'
+import { ngShotWindows, ngShotWindowSamples, reviewNgVisualMaster } from './local-h3-ng-visual-qa.js'
 import { assessNgBoundaryPlan, validateNgStateContract, buildNgWorkerScenes, NgBoundaryPreflightIncomplete } from './local-h3-ng-continuity.js'
 import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
 
@@ -57,7 +57,7 @@ export async function ngSavedRetakeEligible(plan:Plan):Promise<boolean>{
   const runtime=await readRuntime()
   if(!runtime)return false
   const folder=join(runtime.root,'host-requests',ngRequestIdentity(original))
-  const saved=await lstat(join(folder,'result-reviewed-v4.json')).catch(()=>undefined)
+  const saved=await lstat(join(folder,'result-reviewed-v5.json')).catch(()=>undefined)
   return !!saved?.isFile()&&!saved.isSymbolicLink()
 }
 /** Host-owned enablement; model arguments never select executable paths. */
@@ -158,7 +158,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     if(!await ngSavedRetakeEligible(plan))throw Error('Falta el candidato NG original revisado. No se inicia otro video.')
     const { standaloneRepair:edit,...original }=plan
     const folder=join(root,'host-requests',ngRequestIdentity(original))
-    const prior=JSON.parse(await readFile(join(folder,'result-reviewed-v4.json'),'utf8')) as NgResult
+    const prior=JSON.parse(await readFile(join(folder,'result-reviewed-v5.json'),'utf8')) as NgResult
     const master=await receipt(root,JSON.parse(await readFile(join(folder,'worker-receipt.json'),'utf8')),original.scenes.length)
     if(prior.master!==master||!prior.finishWarning.includes('no es entrega aprobada'))throw Error('No hay un rechazo verificable para rehacer.')
     const digest=sha(await readFile(master,{ signal }))
@@ -199,7 +199,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     await preview?.({ revision:requestId, sha:sha(data), data,kind,ordinal,total,
       progress:{ phase,startedAt,phaseAt:Date.now() } })
   }
-  const reviewed=join(folder,'result-reviewed-v4.json')
+  const reviewed=join(folder,'result-reviewed-v5.json')
   const reviewExisting=async(result:string,referenceRequest:string):Promise<NgResult>=>{
     signal.throwIfAborted()
     await emit('progress',total,Buffer.alloc(0),'review')
@@ -286,11 +286,12 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     }))
     // Reuse the two local transcribers to recover real per-take bounds, even if another line failed.
 
-    const speechBounds=alignNgShotSpeech(timeline.shots.map((shot,i)=>({
+    const shotWindows=ngShotWindows({ shots:timeline.shots,frames:total*96,chunks:receiptData.chunks })
+    const speechBounds=shotWindows?alignNgShotSpeech(timeline.shots.map((shot,i)=>({
       speaker:/\[speaker:\s*([^\]]+)\]/iu.exec(shot.scene)?.[1]?.trim()??'',
-      line:plan.dialogue?.[i]??'',firstFrame:i*96,lastExclusive:(i+1)*96,
+      line:plan.dialogue?.[i]??'',firstFrame:requireDefined(shotWindows[i]).first,lastExclusive:requireDefined(shotWindows[i]).endExclusive,
     })),speechEvidence.current?.first,speechEvidence.current?.second,
-    requireDefined(plan.nativeAudio).language,speechEvidence.current?.third)
+    requireDefined(plan.nativeAudio).language,speechEvidence.current?.third):[]
     await writeFile(join(folder,'speech-review-'+Date.now()+'.json'),JSON.stringify({ candidateSha:sha(video),speechBounds,currentVoice,rawVoice,rawSpeechSha,
       voiceReview:classifyNgVoiceReview(currentVoice,rawVoice),speechEvidence }),{ flag:'wx',signal })
     const visual=await reviewNgVisualMaster({ candidateSha:sha(video),frames:total*96,shots:timeline.shots,speechBounds,
@@ -308,10 +309,12 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
     const worldStamp=Date.now()
     let observedCount=0
     for(const [i,shot] of timeline.shots.entries()){
-      const first=i*96,end=(i+1)*96
+      const window=shotWindows?.[i]
+      if(!window)break
+      const first=window.first,end=window.endExclusive
       signal.throwIfAborted()
       try{
-        const frames=await extractH3VisualFrames(media.python,join(root,'jobs'),result,total*96,[first,Math.floor((first+end-1)/2),end-1],signal)
+        const frames=await extractH3VisualFrames(media.python,join(root,'jobs'),result,total*96,ngShotWindowSamples(window),signal)
         const observed=await observeH3WorldSamples({ candidateSha:sha(video),ordinal:shot.ordinal,startFrame:first,endFrame:end,
           decodedFrames:total*96,frames,
           ...(previousWorld?{ previous:previousWorld }:{}) },{ baseURL:PHOENIX_LOCAL_PROXY_BASE_URL,manager:local,

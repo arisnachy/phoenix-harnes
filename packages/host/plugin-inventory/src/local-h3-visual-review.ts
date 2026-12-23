@@ -29,6 +29,7 @@ export interface VisualInput {
   readonly trimHead: number
   readonly trimTail: number
   readonly sampleOrdinals?: readonly number[]
+  readonly visualOnly?: boolean
   readonly speechExpected?: boolean
   readonly speech?: { readonly speaker: string; readonly startFrame: number; readonly endFrame: number }
 }
@@ -73,6 +74,7 @@ interface VisualDeps {
     readonly timeline?: H3ReviewTimeline
     readonly references: readonly VisualReference[]
     readonly frames: readonly VisualFrame[]
+    readonly visualOnly?: boolean
     readonly speechExpected?: boolean
     readonly speech?: VisualInput['speech']
   }, signal: AbortSignal) => Promise<unknown>
@@ -199,7 +201,8 @@ export async function inspectH3CandidateVisual(input: VisualInput, deps: VisualD
   const unavailable = (reason: string) => ({ ...base, status: 'not-certified' as const, reason })
   signal.throwIfAborted()
   const frames = framePlan(input)
-  if (!sha.test(input.candidateSha) || !frames || !input.storyBoard.trim() || input.storyBoard.length > 1600
+  if ((input.visualOnly && (input.speech || input.speechExpected)) || !sha.test(input.candidateSha) || !frames
+    || !input.storyBoard.trim() || input.storyBoard.length > 1600
     || (input.timeline && (!Number.isSafeInteger(input.timeline.ordinal) || input.timeline.ordinal < 1
       || input.timeline.ordinal > 240 || input.timeline.futureScenes.length > 239
       || input.timeline.futureScenes.some(scene => typeof scene !== 'string' || scene.length > 1600)
@@ -228,6 +231,7 @@ export async function inspectH3CandidateVisual(input: VisualInput, deps: VisualD
           + 'Los cambios previstos son válidos. Si la evidencia no basta, usa unclear; no inventes lo que no se ve.' : ''),
       storyBoard: input.storyBoard, references: input.references, frames: sampled,
       ...(input.timeline ? { timeline: input.timeline } : {}),
+      ...(input.visualOnly ? { visualOnly:true } : {}),
       ...(input.speechExpected ? { speechExpected:true } : {}),
       ...(input.speech ? { speech: input.speech } : {}),
     }, signal), frames, input.speech, input.timeline)

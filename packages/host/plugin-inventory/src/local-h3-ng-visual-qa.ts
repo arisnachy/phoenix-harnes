@@ -72,15 +72,25 @@ function pictureState(v:Verdict):NgVisualState {
     ||keys.some(key=>!v.findings.some(f=>f.check===key&&f.decision==='match')))return 'not-certified'
   return 'consistent-samples'
 }
-export function ngPhysicalSeams(input:NgVisualReviewInput):number[]|undefined {
+export interface NgShotWindow { readonly first:number;readonly endExclusive:number }
+export function ngShotWindows(input:Pick<NgVisualReviewInput,'shots'|'frames'|'chunks'>):NgShotWindow[]|undefined {
   if(![2,3,4].includes(input.shots.length)||input.frames!==input.shots.length*96
-    ||input.chunks.length!==input.shots.length
-    ||input.shots.some((s,i)=>s.ordinal!==i+1))return undefined
+    ||input.chunks.length!==input.shots.length||input.shots.some((s,i)=>s.ordinal!==i+1))return undefined
   const starts=input.chunks.map(c=>Math.round(c.start*24))
+  const ends=input.chunks.map(c=>Math.round(c.end*24))
   if(starts[0]!==0||input.chunks.some((c,i)=>!Number.isFinite(c.start)||!Number.isFinite(c.end)
-    ||c.end<=c.start||Math.abs(c.start*24-requireDefined(starts[i]))>.05
-    ||(i>0&&(requireDefined(starts[i])<=requireDefined(starts[i-1])+3||requireDefined(starts[i])>=input.frames-2))))return undefined
-  return starts.slice(1)
+    ||c.end<=c.start||Math.abs(c.start*24-requireDefined(starts[i]))>.05||Math.abs(c.end*24-requireDefined(ends[i]))>.05
+    ||(i>0&&(requireDefined(starts[i])!==ends[i-1]||requireDefined(starts[i])>=input.frames-2))))return undefined
+  const rawEnd=ends.at(-1)
+  if(rawEnd===undefined||rawEnd<input.frames||rawEnd>input.frames+24)return undefined
+  const windows=starts.map((first,i)=>({ first,endExclusive:Math.min(input.frames,requireDefined(ends[i])) }))
+  return windows.every(w=>w.endExclusive-w.first>=5)?windows:undefined
+}
+export function ngShotWindowSamples(window:NgShotWindow):readonly number[] {
+  return [window.first,Math.floor((window.first+window.endExclusive-1)/2),window.endExclusive-1]
+}
+export function ngPhysicalSeams(input:NgVisualReviewInput):number[]|undefined {
+  return ngShotWindows(input)?.slice(1).map(w=>w.first)
 }
 
 /** Recover reviews from the exact delivered master; no new rendering, remote tools,
@@ -102,25 +112,44 @@ export async function reviewNgVisualEvidence(input:NgVisualReviewInput,deps:Revi
     return mouths.every(m=>m?.decision==='match')?'consistent-samples':'pending'
   }
   const unavailable=(reason:string):NgVisualReviewReceipt=>({ ...base,status:records.some(r=>r.verdict.status==='visual-mismatch')?'visual-mismatch':'not-certified',records,mouthStatus:mouthStatus(),visibleCutCoverage,reason })
-  const seams=ngPhysicalSeams(input)
-  if(!seams||!input.references.length||input.references.length>3)return unavailable('Falta evidencia autorizada de tomas, empalmes o referencias.')
+  const windows=ngShotWindows(input)
+  if(!windows||!input.references.length||input.references.length>3)return unavailable('Falta evidencia autorizada de tomas, empalmes o referencias.')
+  const seams=windows.slice(1).map(w=>w.first)
   const check=async(kind:Kind,ordinal:number,storyBoard:string,first:number,last:number,
     timeline:NonNullable<VisualInput['timeline']>,refs:VisualInput['references'],
     speechExpected:boolean,sampleOrdinals?:readonly number[],speech?:VisualInput['speech'])=>{
     await deps.progress?.(kind,ordinal)
     signal.throwIfAborted()
-    const verdict=await deps.check({ candidateSha:input.candidateSha,storyBoard,timeline,references:refs,
-      rawFrames:input.frames,trimHead:first,trimTail:input.frames-last-1,speechExpected,
-      ...(sampleOrdinals?{ sampleOrdinals }:{}),...(speech?{ speech }:{}) },signal)
+    const review:VisualInput={ candidateSha:input.candidateSha,storyBoard,timeline,references:refs,
+      rawFrames:input.frames,trimHead:first,trimTail:input.frames-last-1,
+      ...(kind==='shot'?{ speechExpected }:{ visualOnly:true }),
+      ...(sampleOrdinals?{ sampleOrdinals }:{}),...(speech?{ speech }:{}) }
+    let verdict:Verdict
+    try{
+      verdict=await deps.check(review,signal)
+      // Retry once only if frame decoding/host evidence could not be materialized.
+      if(verdict.status==='not-certified'&&!('findings' in verdict)
+        &&/Faltan fotogramas reales|respuesta visual no incluye evidencia/u.test(verdict.reason))
+        verdict=await deps.check(review,signal)
+    }catch{
+      signal.throwIfAborted()
+      verdict={ candidateSha:input.candidateSha,lipSyncVerified:false,status:'not-certified',
+        reason:'No se obtuvo evidencia valida para esta revision independiente.' }
+    }
     records.push({ kind,ordinal,verdict })
   }
   try {
     for(const [i,shot] of input.shots.entries()){
-      const first=i*96,last=first+95
+      const window=requireDefined(windows[i]),first=window.first,last=window.endExclusive-1
       let refs=input.references
       if(i>0){
-        const frame=(await deps.extract([first-1],signal))[0]
-        if(!frame||frame.frame!==first-1)return unavailable('Falta el final real de la toma anterior.')
+        let frame:VisualFrame|undefined
+        try{frame=(await deps.extract([first-1],signal))[0]}catch{signal.throwIfAborted()}
+        if(!frame||frame.frame!==first-1){
+          records.push({ kind:'shot',ordinal:shot.ordinal,verdict:{ candidateSha:input.candidateSha,lipSyncVerified:false,
+            status:'not-certified',reason:'Falta el final real de la toma anterior.' } })
+          continue
+        }
         refs=[...refs,{ label:'Final real toma anterior (candidato)',png:frame.png,sha:digest(frame.png) }]
       }
       const speechExpected=!!input.dialogue?.[i]?.trim()
@@ -147,19 +176,20 @@ export async function reviewNgVisualEvidence(input:NgVisualReviewInput,deps:Revi
     ]
     for(const { seam,kind,ordinal } of boundaries){
       const start=seam-2,end=seam+2
-      const before=requireDefined(input.shots[Math.min(input.shots.length-2,Math.floor((seam-1)/96))])
-      const after=requireDefined(input.shots[Math.min(input.shots.length-1,Math.floor(seam/96))])
+      const before=requireDefined(input.shots[ordinal-1])
+      const after=requireDefined(input.shots[ordinal])
       const board='Empalme '+kind+' de fotogramas '+(seam-1)+' y '+seam
+        +(kind==='editorial'?'. Limite nominal, no prueba que haya corte real ni exige una accion exacta en este fotograma. ':'')
         +'. PRIMERO contrasta el estado fisico observado: en cada lado separa postura, posicion, mirada, manos, apoyo corporal y objetos que toca cada persona. '
         +'Nombra que accion intermedia se ve realmente y que falta. Un corte de camara no justifica saltar una accion causal: '
         +'si cambia el apoyo, el contacto con un objeto o la posicion sin que se vea la transicion necesaria, marca mismatch en continuidad/narrativa. '
         +'Es obligatorio no inferir una accion porque el guion la pide; si no se puede determinar por los fotogramas, marca unclear. '
         +'Compara el final real anterior con el inicio real siguiente, no solo ropa o identidad. '
-        +'Contexto previsto anterior: '+before.scene.slice(0,380)+' / Contexto previsto siguiente: '+after.scene.slice(0,380)
-      await check(kind,ordinal,board,start,end,{ ordinal,futureScenes:[after.scene.slice(0,1600)],
-        previousScene:before.scene.slice(0,1600),...(after.anchor?{ openingAnchor:after.anchor }:{}),
+        +'Contexto previsto anterior: '+before.scene.slice(0,300)+' / Contexto previsto siguiente: '+after.scene.slice(0,300)
+      await check(kind,ordinal,board,start,end,{ ordinal:after.ordinal,futureScenes:[],
+        previousScene:before.scene.slice(0,1600),
         ...(input.visualStyle?{ visualStyle:input.visualStyle }:{}) },input.references,
-      !!input.dialogue?.some(line=>line.trim()),[start,seam-1,seam,seam+1,end])
+      false,[start,seam-1,seam,seam+1,end])
     }
     // Visible scene changes may precede or follow both nominal and latent seams.
     // The CPU probe only proposes measurement locations; visual semantics decide.
@@ -178,10 +208,9 @@ export async function reviewNgVisualEvidence(input:NgVisualReviewInput,deps:Revi
         for(const [index,w] of visible.windows.entries()){
           // Use the nearest editorial boundary within one second to supply both planned contexts,
           // even when the actual edit falls within the previous nominal time range.
-          const editorial=input.shots.slice(1).map((_s,i)=>({ frame:(i+1)*96,index:i+1 }))
-            .sort((a,b)=>Math.abs(a.frame-w.frame)-Math.abs(b.frame-w.frame))[0]
-          const shot=Math.min(input.shots.length-1,Math.floor(w.frame/96))
-          const transition=editorial&&Math.abs(editorial.frame-w.frame)<=24?editorial.index:undefined
+          const nearest=boundaries.slice().sort((a,b)=>Math.abs(a.seam-w.frame)-Math.abs(b.seam-w.frame))[0]
+          const shot=Math.max(0,windows.findIndex(v=>w.frame>=v.first&&w.frame<v.endExclusive))
+          const transition=nearest&&Math.abs(nearest.seam-w.frame)<=24?nearest.ordinal:undefined
           const before=requireDefined(input.shots[transition===undefined?shot:transition-1])
           const after=requireDefined(input.shots[transition??shot])
           const board='Corte visual candidato entre fotogramas reales '+(w.frame-1)+' y '+w.frame
@@ -190,15 +219,15 @@ export async function reviewNgVisualEvidence(input:NgVisualReviewInput,deps:Revi
             +'Un corte deliberado coherente es valido. Si las muestras no permiten decidir, marca unclear. '
             +'Contexto previsto anterior: '+before.scene.slice(0,400)+' / Contexto previsto siguiente: '+after.scene.slice(0,400)
           await check('visible-cut-candidate',index+1,board,w.first,w.last,{ ordinal:after.ordinal,
-            previousScene:before.scene.slice(0,1600),futureScenes:[after.scene.slice(0,1600)],
-            ...(after.anchor?{ openingAnchor:after.anchor }:{}),...(input.visualStyle?{ visualStyle:input.visualStyle }:{}) },
-          input.references,!!input.dialogue?.some(line=>line.trim()),w.samples)
+            previousScene:before.scene.slice(0,1600),futureScenes:[],
+            ...(input.visualStyle?{ visualStyle:input.visualStyle }:{}) },
+          input.references,false,w.samples)
         }
       }
     }
     await check('assembly',1,('Montaje completo. Orden de acciones: '+input.shots.map(s=>s.ordinal+': '+s.scene).join(' / ')).slice(0,1600),
       0,input.frames-1,{ ordinal:1,futureScenes:[],...(input.visualStyle?{ visualStyle:input.visualStyle }:{}) },
-      input.references,!!input.dialogue?.some(line=>line.trim()),[0,Math.floor(input.frames/2),input.frames-1])
+      input.references,false,[0,Math.floor(input.frames/2),input.frames-1])
   }catch{
     signal.throwIfAborted()
     return unavailable('No se pudo completar la revision visual local.')
@@ -269,7 +298,7 @@ export async function reviewNgVisualMaster(input:NgVisualReviewInput,options:{
     }catch{signal.throwIfAborted()}
   }
   const review=await reviewNgVisualEvidence(reviewInput,{ check:createH3LocalVisionVerifier({ baseURL:options.baseURL,
-    manager:options.manager,mediaLeaseReleased:options.mediaLeaseReleased,extract,corroborateSceneMismatch:true,
+    manager:options.manager,mediaLeaseReleased:options.mediaLeaseReleased,extract,corroborateSceneMismatch:true,sceneSchemaRecovery:true,
     extractDetail:(frames,turn)=>extractH3VisualFrames(options.python,options.workspace,options.path,input.frames,frames,turn,true),
     cropPng,resizePng,composeContactSheet:(panels,turn)=>composeH3FaceContactSheet(options.python,panels,turn) }),extract,
   ...(visibleCuts?{ visibleCuts }:{}),...(options.progress?{ progress:options.progress }:{}) },signal)
