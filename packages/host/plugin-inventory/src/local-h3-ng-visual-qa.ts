@@ -53,6 +53,7 @@ export interface NgVisualReviewReceipt {
   readonly mouthStatus:'not-applicable'|'pending'|'consistent-samples'|'speaker-mismatch'
   readonly records:readonly NgVisualReviewRecord[]
   readonly visibleCutCoverage?:VisibleCutCoverage
+  readonly speechTiming?:readonly { ordinal:number; status:'missing-bounds'|'identity-pending'|'timed'; bounds?:NonNullable<VisualInput['speech']> }[]
   readonly reason?:string
 }
 type ReviewDeps = {
@@ -99,6 +100,7 @@ export function ngPhysicalSeams(input:NgVisualReviewInput):number[]|undefined {
 export async function reviewNgVisualEvidence(input:NgVisualReviewInput,deps:ReviewDeps,signal:AbortSignal):Promise<NgVisualReviewReceipt>{
   signal.throwIfAborted()
   const records:NgVisualReviewRecord[]=[]
+  const speechTiming:NonNullable<NgVisualReviewReceipt['speechTiming']>[number][]=[]
   let visibleCutCoverage:VisibleCutCoverage='unavailable'
   const base={ candidateSha:input.candidateSha,lipSyncVerified:false as const }
   const mouthStatus=():NgVisualReviewReceipt['mouthStatus']=>{
@@ -111,18 +113,18 @@ export async function reviewNgVisualEvidence(input:NgVisualReviewInput,deps:Revi
     if(mouths.some(m=>m?.decision==='mismatch'))return 'speaker-mismatch'
     return mouths.every(m=>m?.decision==='match')?'consistent-samples':'pending'
   }
-  const unavailable=(reason:string):NgVisualReviewReceipt=>({ ...base,status:records.some(r=>r.verdict.status==='visual-mismatch')?'visual-mismatch':'not-certified',records,mouthStatus:mouthStatus(),visibleCutCoverage,reason })
+  const unavailable=(reason:string):NgVisualReviewReceipt=>({ ...base,status:records.some(r=>r.verdict.status==='visual-mismatch')?'visual-mismatch':'not-certified',records,mouthStatus:mouthStatus(),speechTiming,visibleCutCoverage,reason })
   const windows=ngShotWindows(input)
   if(!windows||!input.references.length||input.references.length>3)return unavailable('Falta evidencia autorizada de tomas, empalmes o referencias.')
   const seams=windows.slice(1).map(w=>w.first)
   const check=async(kind:Kind,ordinal:number,storyBoard:string,first:number,last:number,
     timeline:NonNullable<VisualInput['timeline']>,refs:VisualInput['references'],
-    speechExpected:boolean,sampleOrdinals?:readonly number[],speech?:VisualInput['speech'],boundaryFrame?:number)=>{
+    speechExpected:boolean,sampleOrdinals?:readonly number[],speech?:VisualInput['speech'],boundaryFrame?:number,speechIdentityPending?:true)=>{
     await deps.progress?.(kind,ordinal)
     signal.throwIfAborted()
     const review:VisualInput={ candidateSha:input.candidateSha,storyBoard,timeline,references:refs,
       rawFrames:input.frames,trimHead:first,trimTail:input.frames-last-1,
-      ...(kind==='shot'?{ speechExpected }:{ visualOnly:true }),
+      ...(kind==='shot'?{ speechExpected,...(speechIdentityPending?{ speechIdentityPending }:{}) }:{ visualOnly:true }),
       ...(sampleOrdinals?{ sampleOrdinals }:{}),...(speech?{ speech }:{}),
       ...(boundaryFrame!==undefined?{ boundaryFrame }:{}) }
     let verdict:Verdict
@@ -157,18 +159,19 @@ export async function reviewNgVisualEvidence(input:NgVisualReviewInput,deps:Revi
       const measured=input.speechBounds?.[i]
       // No guessed identity or clipped/shifted speech windows. The old verifier requires
       // an actual group reference and an explicitly named canonical speaker.
-      const speech=speechExpected&&measured&&Number.isSafeInteger(measured.startFrame)&&Number.isSafeInteger(measured.endFrame)
+      const timing=speechExpected&&measured&&Number.isSafeInteger(measured.startFrame)&&Number.isSafeInteger(measured.endFrame)
         &&measured.startFrame>=first&&measured.startFrame+1<measured.endFrame&&measured.endFrame<=last+1
         &&(!shot.cast.length||shot.cast.includes(measured.speaker))
-        &&refs.filter(r=>r.label==='group').length===1&&refs.filter(r=>r.label===measured.speaker).length===1
         &&measured.speaker!=='group'?measured:undefined
+      const speech=timing&&refs.filter(r=>r.label==='group').length===1&&refs.filter(r=>r.label===timing.speaker).length===1?timing:undefined
+      if(speechExpected)speechTiming.push({ ordinal:shot.ordinal,status:!timing?'missing-bounds':speech?'timed':'identity-pending',...(timing?{ bounds:timing }:{}) })
       await check('shot',shot.ordinal,shot.scene,first,last,{
         ordinal:shot.ordinal,...(i?{ previousScene:requireDefined(input.shots[i-1]).scene }:{}),
         futureScenes:input.shots.slice(i+1).map(s=>s.scene),
         ...(input.visualStyle?{ visualStyle:input.visualStyle }:{}),
         ...(shot.cast.length?{ visibleCast:shot.cast }:{}),
         ...(shot.anchor?{ openingAnchor:shot.anchor }:{}),
-      },refs,speechExpected,undefined,speech)
+      },refs,speechExpected,undefined,speech,undefined,timing&&!speech?true:undefined)
     }
     const boundaries=[
       ...seams.map((seam,i)=>({ seam,kind:'seam' as const,ordinal:i+1 })),
@@ -236,7 +239,7 @@ export async function reviewNgVisualEvidence(input:NgVisualReviewInput,deps:Revi
   const states=records.map(r=>pictureState(r.verdict))
   const status:NgVisualState=states.includes('visual-mismatch')?'visual-mismatch':
     visibleCutCoverage==='measured'&&states.every(s=>s==='consistent-samples')?'consistent-samples':'not-certified'
-  return { ...base,status,records,mouthStatus:mouthStatus(),visibleCutCoverage,...(status==='not-certified'?{ reason:visibleCutCoverage==='measured'?'Una o mas revisiones no tienen evidencia visual concluyente.':'Revision de cortes visibles no disponible o parcial; se conserva el candidato sin certificar.' }:{}) }
+  return { ...base,status,records,mouthStatus:mouthStatus(),speechTiming,visibleCutCoverage,...(status==='not-certified'?{ reason:visibleCutCoverage==='measured'?'Una o mas revisiones no tienen evidencia visual concluyente.':'Revision de cortes visibles no disponible o parcial; se conserva el candidato sin certificar.' }:{}) }
 }
 
 /** Production adapter binds existing Host extractor and existing pinned local-only verifier. */

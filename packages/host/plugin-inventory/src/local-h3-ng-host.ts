@@ -369,7 +369,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
         }catch{signal.throwIfAborted();repairMessage=' La reparacion automatica no tuvo evidencia suficiente; se conserva el original.'}
       }
     }
-    const planned=JSON.parse(await readFile(referenceRequest,'utf8')) as { plan:{ approvedReferences:{ path:string;name:string }[] } }
+    const planned=JSON.parse(await readFile(referenceRequest,'utf8')) as { plan:{ approvedReferences:{ path:string;name:string;groupMembers?:readonly string[] }[] } }
     const refs=await Promise.all(planned.plan.approvedReferences.map(async (r)=>{
       if(total===6){
         const reference=join(await realpath(folder),'reference-'+planned.plan.approvedReferences.indexOf(r)+'.png')
@@ -377,7 +377,13 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
         if((await realpath(r.path)).toLowerCase()!==reference.toLowerCase()||!stat.isFile()||stat.isSymbolicLink()||stat.size>20*1024*1024)throw Error('Referencia de seis tomas no autorizada.')
       }
       const png=await readFile(r.path,{ signal })
-      return { label:r.name,png,sha:sha(png) }
+      const cast=timeline.shots[0]?.cast??[]
+      // Only retain the host-authored group roster when it still matches the exact first-shot cast.
+      // This is provenance, not proof that any face is visible or independently identified.
+      const groupMembers=r.name==='Scene composition'&&Array.isArray(r.groupMembers)&&r.groupMembers.length>1
+        &&r.groupMembers.length===cast.length&&new Set(r.groupMembers).size===cast.length
+        &&r.groupMembers.every((name:string)=>typeof name==='string'&&cast.includes(name))?r.groupMembers:undefined
+      return { label:r.name,png,sha:sha(png),...(groupMembers?{ groupMembers }:{} ) }
     }))
     // Reuse the two local transcribers to recover real per-take bounds, even if another line failed.
 

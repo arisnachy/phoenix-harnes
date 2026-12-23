@@ -78,6 +78,42 @@ function parseLocation(value:unknown):Location|null|undefined {
   if(value.grid!==null&&(!known(value.space)||!known(value.zone)||!known(value.landmark)))return undefined
   return { space:value.space,zone:value.zone,landmark:value.landmark,grid:value.grid as Location['grid'] }
 }
+type EntitySchemaField='entity'|'id'|'role'|'identity'|'visibility'|'visibilityReason'|'appearance'|'pose'|'action'|'motion'|'destination'|'holder'|'screen'|'location'|'location.space'|'location.zone'|'location.landmark'|'location.grid'
+type EntitySchemaViolation='not-object'|'invalid-id'|'invalid-enum'|'invalid-text'|'invalid-holder-id'|'invalid-coordinate-pair'|'invalid-coordinate-triple'|'grid-without-landmarks'|'hidden-must-be-null'|'hidden-must-be-unknown'|'visible-requires-screen'|'absence-needs-evidence'
+export interface H3WorldEntitySchemaIssue { field:EntitySchemaField;violation:EntitySchemaViolation }
+/** Diagnostic only: never change an observation, guess a coordinate, or persist raw model text. */
+export function diagnoseH3WorldEntity(value:unknown):H3WorldEntitySchemaIssue[]{
+  const issues:H3WorldEntitySchemaIssue[]=[]
+  const add=(field:EntitySchemaField,violation:EntitySchemaViolation)=>{if(issues.length<12)issues.push({ field,violation })}
+  if(!record(value)){add('entity','not-object');return issues}
+  if(!phrase(value.id,16)||!(stable.test(value.id)||fresh.test(value.id)))add('id','invalid-id')
+  if(!['principal','extra','prop'].includes(String(value.role)))add('role','invalid-enum')
+  if(!visibleStates.includes(String(value.visibility)))add('visibility','invalid-enum')
+  const descriptions=['identity','visibilityReason','appearance','pose','action','motion','destination'] as const
+  for(const field of descriptions)if(!phrase(value[field]))add(field,'invalid-text')
+  if(!phrase(value.holder,16)||!(value.holder==='unknown'||value.holder==='none'||stable.test(value.holder)||fresh.test(value.holder)))add('holder','invalid-holder-id')
+  if(value.screen!==null&&!tuple(value.screen,2))add('screen','invalid-coordinate-pair')
+  if(value.location!==null){
+    if(!record(value.location))add('location','not-object')
+    else{
+      const loc=value.location
+      const names=['space','zone','landmark'] as const
+      for(const name of names)if(!phrase(loc[name]))add(('location.'+name) as EntitySchemaField,'invalid-text')
+      if(loc.grid!==null&&!tuple(loc.grid,3))add('location.grid','invalid-coordinate-triple')
+      else if(loc.grid!==null&&names.some((n)=>{ const field=loc[n];return !phrase(field)||!known(field) }))add('location.grid','grid-without-landmarks')
+    }
+  }
+  if(value.visibility!=='visible'&&visibleStates.includes(String(value.visibility))){
+    if(value.screen!==null)add('screen','hidden-must-be-null')
+    if(value.location!==null)add('location','hidden-must-be-null')
+    for(const field of ['appearance','pose','action','motion','destination','holder'] as const)
+      if(value[field]!==unknown)add(field,'hidden-must-be-unknown')
+  }
+  if(value.visibility==='visible'&&value.screen===null)add('screen','visible-requires-screen')
+  if(value.visibility==='absent'&&(!phrase(value.identity)||!known(value.identity)||!phrase(value.visibilityReason)||!known(value.visibilityReason)))
+    add('visibilityReason','absence-needs-evidence')
+  return issues
+}
 function parseEntity(value:unknown):Entity|undefined {
   if(!record(value)||!phrase(value.id,16)||!(stable.test(value.id)||fresh.test(value.id))
     ||!['principal','extra','prop'].includes(String(value.role))||!phrase(value.identity)
@@ -153,7 +189,12 @@ function compare(a:Sample,b:Sample):Draft['findings'] {
 }
 
 export type H3WorldFailureCode='invalid-boundary'|'invalid-predecessor'|'invalid-images'|'invalid-shape'|'invalid-sample'|'invalid-camera'|'invalid-entity'|'unrecognized-identity'|'duplicate-identity'|'invalid-holder'|'entity-limit'
-export interface H3WorldValidationIssue { code:H3WorldFailureCode;sample?:number;entity?:number }
+export interface H3WorldValidationIssue {
+  code:H3WorldFailureCode
+  sample?:number
+  entity?:number
+  details?:readonly H3WorldEntitySchemaIssue[]
+}
 export const h3WorldSchemaCorrection=(issue:H3WorldValidationIssue):string=>{
   const location=issue.sample===undefined?'': ' Muestra '+(issue.sample+1)+(issue.entity===undefined?'':', entidad '+(issue.entity+1))+'.'
   const guide:Record<H3WorldFailureCode,string>={
@@ -169,15 +210,31 @@ export const h3WorldSchemaCorrection=(issue:H3WorldValidationIssue):string=>{
     'invalid-holder':'holder debe ser un ID observado o none/unknown.',
     'entity-limit':'Maximo 36 identidades observadas en la ventana; no inventes ni dupliques.',
   }
-  return guide[issue.code]+location
+  const direction:Record<EntitySchemaViolation,string>={
+    'not-object':'usa un objeto JSON o null solo si permitido',
+    'invalid-id':'usa eN conocido o new-N visible nuevo',
+    'invalid-enum':'usa solo los valores del esquema',
+    'invalid-text':'texto no vacio de hasta 120 caracteres sin saltos; unknown si no se observa',
+    'invalid-holder-id':'usa eN/new-N observado, none o unknown',
+    'invalid-coordinate-pair':'null si no visible; si visible, [x,y] normalizados reales, no pixeles',
+    'invalid-coordinate-triple':'null si no se puede medir; si se mide, exactamente tres numeros 0..1',
+    'grid-without-landmarks':'grid null si espacio, zona o landmark no son reconocibles',
+    'hidden-must-be-null':'null: no hay posicion observable',
+    'hidden-must-be-unknown':'unknown: no atribuyas accion/ropa/pose/propiedad a una figura oculta',
+    'visible-requires-screen':'[x,y] normalizados si se ve realmente; si no puedes localizarlo marca visibilidad incierta',
+    'absence-needs-evidence':'no declares absent sin vista inequívoca; usa out-of-frame/occluded/unknown si corresponde',
+  }
+  const details=issue.details?.map(d=>d.field+': '+direction[d.violation]).join('; ')
+  return guide[issue.code]+location+(details?' Campos concretos: '+details+'.':'')
 }
 /** Host-side validation only. Plans are intentionally absent: they can never be evidence. */
 export function buildH3WorldReceipt(
   input:H3WorldObservationInput,raw:unknown,onInvalid?:(issue:H3WorldValidationIssue)=>void,
 ):H3WorldReceipt|undefined {
   const { candidateSha,ordinal,startFrame,endFrame,decodedFrames,frames,previous }=input
-  const invalid=(code:H3WorldFailureCode,sample?:number,entity?:number)=>{
-    onInvalid?.({ code,...(sample===undefined?{}:{ sample }),...(entity===undefined?{}:{ entity }) });return undefined
+  const invalid=(code:H3WorldFailureCode,sample?:number,entity?:number,details?:readonly H3WorldEntitySchemaIssue[])=>{
+    onInvalid?.({ code,...(sample===undefined?{}:{ sample }),...(entity===undefined?{}:{ entity }),
+      ...(details?.length?{ details }:{}) });return undefined
   }
   if(!hex.test(candidateSha)||![ordinal,startFrame,endFrame,decodedFrames].every(Number.isSafeInteger)
     ||ordinal<1||startFrame<0||endFrame-startFrame<3||endFrame>decodedFrames||(decodedFrames>362&&decodedFrames!==384&&decodedFrames!==576)
@@ -199,7 +256,7 @@ export function buildH3WorldReceipt(
     const entities:Entity[]=[]
     for(const [j,e] of value.entities.entries()){
       const entity=parseEntity(e)
-      if(!entity)return invalid('invalid-entity',i,j)
+      if(!entity)return invalid('invalid-entity',i,j,diagnoseH3WorldEntity(e))
       if(stable.test(entity.id)){
         const knownEntity=identities.get(entity.id)
         if(!knownEntity||knownEntity.role!==entity.role||key(knownEntity.identity)!==key(entity.identity))return invalid('unrecognized-identity',i,j)
