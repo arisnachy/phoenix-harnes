@@ -481,14 +481,18 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
   await writeFile(join(folder,'continuity-preflight-'+Date.now()+'.json'),JSON.stringify({ requestId,authoredStates,...(scale24?{ canonicalStates:validateNgStateContract(canonicalScenes) }:{}),...continuity }),{ flag:'wx',signal })
   const result=await local.withImageGpuTurn(async()=>{
     if(scale24)await claimSplit24(root,scale24,requestId,signal)
-    const approvedReferences:{ path:string;id:string;name:string;description:string }[]=[]
+    const approvedReferences:{ path:string;id:string;name:string;description:string;groupMembers?:readonly string[] }[]=[]
     const assets=characterReferences?.length?characterReferences:[{ name:ngReferenceName(plan,timeline.shots[0]?.cast??[]),
       png:preserved??await draw() }]
     for(const [i,asset] of assets.entries()){
       signal.throwIfAborted()
       const path=join(folder,'reference-'+i+'.png')
       if(!preserved)await writeFile(path,asset.png,{ flag:'wx',signal })
-      approvedReferences.push({ path,id:'ref'+i,name:asset.name,description:'Maintain visual identity and outfit in all shots.' })
+      const groupMembers=scale24&&!characterReferences?.length&&(timeline.shots[0]?.cast.length??0)>1
+        ?timeline.shots[0]?.cast:undefined
+      approvedReferences.push({ path,id:'ref'+i,name:groupMembers?'Scene composition':asset.name,
+        description:groupMembers?'Preserve the visible group identities, outfits, placement and environment.':
+          'Maintain visual identity and outfit in all shots.',...(groupMembers?{ groupMembers }:{}) })
       await emit('reference',0,asset.png,'references')
     }
     const request=join(folder,preserved?'request-retry.json':'request.json')

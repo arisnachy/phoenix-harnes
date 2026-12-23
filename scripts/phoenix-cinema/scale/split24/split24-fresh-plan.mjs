@@ -8,7 +8,16 @@ export function convert(plan){
  const languageTag=/espa|spanish|castellano/i.test(language)?'Spanish':language;
  const dialogue=Array.isArray(plan.dialogue)?plan.dialogue.map(v=>typeof v==='string'?v:text(v.text)):[];
  const refs=Array.isArray(plan.approvedReferences)?plan.approvedReferences:[];
- const contexts=refs.map((r,i)=>({media:'image',widgets:{image:basename(r.path),name:text(r.name)||'Character'+(i+1),description:text(r.description)||'Preserve exact identity and outfit',content:'character',usage:'reference',preserve:'high',context_id:text(r.id)||'ref'+i}}));
+ const identity=x=>text(x).normalize('NFKC').trim().toLowerCase();
+ const groups=refs.filter(r=>r.groupMembers!==undefined);
+ if(groups.length&&(refs.length!==1||groups.length!==1||!Array.isArray(groups[0].groupMembers)
+  ||groups[0].groupMembers.length!==2||new Set(groups[0].groupMembers.map(identity)).size!==2
+  ||groups[0].groupMembers.some(n=>!identity(n)||n.length>80||/[\r\n<>\[\]]/.test(n))))throw Error('Invalid explicit group reference');
+ const groupMembers=groups.length?groups[0].groupMembers.map(identity):[];
+ const contexts=refs.map((r,i)=>({media:'image',widgets:{image:basename(r.path),
+  name:groups.length?'Scene composition':text(r.name)||'Character'+(i+1),
+  description:text(r.description)||'Preserve exact identity and outfit',content:groups.length?'composition':'character',
+  usage:'reference',preserve:'high',context_id:text(r.id)||'ref'+i}}));
  const speakerName=v=>text(v?.speakerId||v?.speaker||v?.name);
  const voiceFor=name=>{
   const values=plan.speakerVoices;
@@ -25,7 +34,11 @@ export function convert(plan){
   let explicit=byScene??(dialogue.length===scenes.length?[dialogue[i]]:dialogue.filter(d=>d&&raw.includes(d)));
   const spoken=explicit.map(normalizeLine).filter(v=>typeof v.text==='string'&&v.text.trim()).map(v=>{
     const speaker=speakerName(v)||marker;
-    const ref=contexts.find(c=>c.widgets.context_id.toLowerCase()===speaker.toLowerCase()||c.widgets.name.toLowerCase()===speaker.toLowerCase())??(contexts.length===1?contexts[0]:null);
+    if(groupMembers.length&&(!speaker||!groupMembers.includes(identity(speaker))
+      ||!Array.isArray(plan.speakerVoices)||!plan.speakerVoices.some(v=>identity(speakerName(v))===identity(speaker)&&text(v.voice).trim())
+      ||!raw.match(/\[cast:\s*([^\]]+)\]/i)?.[1]?.split(',').some(n=>identity(n)===identity(speaker))))
+      throw Error('Group reference requires a named visible cast speaker and explicit individual voice: '+speaker);
+    const ref=groupMembers.length?null:contexts.find(c=>identity(c.widgets.context_id)===identity(speaker)||identity(c.widgets.name)===identity(speaker))??(contexts.length===1?contexts[0]:null);
     const onScreen=speaker||ref?.widgets.name||'the visible speaking character';
     if(speaker&&ref&&contexts.length===1&&speaker.toLowerCase()!==ref.widgets.name.toLowerCase()&&speaker.toLowerCase()!==ref.widgets.context_id.toLowerCase())throw Error('Speaker does not match the only approved character reference: '+speaker);
     const voice=text(v.voice)||voiceFor(onScreen);
