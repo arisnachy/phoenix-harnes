@@ -30,7 +30,7 @@ export function searchH3Library(query='',root=h3LibraryRoot()) {
   if(!rootReady(root))return { status:'not-installed' as const,sources:h3ReferenceManifest.sources,documents:[] }
   const q=normalize(query.trim()).slice(0,120)
   const words=q.split(/[\s/_-]+/u).filter(w=>w.length>2)
-  const aliases:Readonly<Record<string,string>>={ continuidad:'long-form scene-dynamics reference',guion:'prompt-writing director templates',dialogo:'prompting reference-mode',sonido:'prompting reference-mode',camara:'scene-dynamics reference-mode',personajes:'asset reference',reparacion:'troubleshooting validation',errores:'troubleshooting validation',montaje:'long-form reel',flujo:'workflow',planificacion:'director storyboard' }
+  const aliases:Readonly<Record<string,string>>={ continuidad:'long-form scene-dynamics reference',guion:'prompt-writing director templates screenplay',plantillas:'templates',actuacion:'performance-direction blocking cinematography',tension:'narrative-structure scene-craft performance-direction',dialogo:'prompting reference-mode',sonido:'prompting reference-mode',camara:'scene-dynamics reference-mode',personajes:'asset reference',reparacion:'troubleshooting validation',errores:'troubleshooting validation',montaje:'long-form reel',flujo:'workflow',planificacion:'director storyboard' }
   for(const word of [...words]){const alias=aliases[word];if(alias)words.push(...alias.split(' '))}
   const documents=Object.entries(entries).filter(([,e])=>e.readable)
     .map(([id,e])=>({ id,bytes:e.bytes,score:normalize(id)===q?1000:words.reduce((s,w)=>s+(normalize(id).includes(w)?1:0),0) }))
@@ -70,6 +70,8 @@ export function selectH3LibraryDocuments(query:string,mode:OfficialH3Mode):strin
   if(/\b(?:guion|historia|trama|novela|capitulo|episodio|serie)\b/u.test(text)){
     ids.push('terra/skills/screenwriter/SKILL.md','alterlab/skills/cdm/alterlab-cdm-screenwriter/SKILL.md','story/skills/scene-craft/SKILL.md','gonzih/skills/scene-outline/SKILL.md')
   }
+  if(/\b(?:tension|emocion|actuacion|subtexto|microgestos?|reaccion|dramatica|dramatico|blocking)\b/u.test(text))
+    ids.push('filmmaking/skills/performance-direction/SKILL.md','filmmaking/skills/narrative-structure/SKILL.md','story/skills/scene-craft/SKILL.md','filmmaking/skills/scene-blocking/SKILL.md')
   if(/\b(?:camara|fotografia|movimiento|posicion|mirada|empalme|escenografia|continuidad)\b/u.test(text))ids.push('filmmaking/skills/cinematography/SKILL.md','filmmaking/skills/scene-blocking/SKILL.md','filmmaking/skills/continuity-checking/SKILL.md')
   if(/\b(?:sonido|audio|musica|silencio|mezcla|foley|efectos sonoros)\b/u.test(text))ids.push('alterlab/skills/cdm/alterlab-cdm-sound-designer/SKILL.md','filmmaking/skills/final-mix/SKILL.md')
   ids.push(director+'references/scene-dynamics-and-causal-staging.md',director+'references/validation.md')

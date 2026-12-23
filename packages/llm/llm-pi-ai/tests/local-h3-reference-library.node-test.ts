@@ -27,6 +27,7 @@ test('the complete pertinent original documents are selected, not style catalog 
   assert.ok(selectH3LibraryDocuments('Haz una serie anime con guion y diálogo y sonido','ref2va').some(x=>x.startsWith('story/')))
   assert.ok(selectH3LibraryDocuments('Haz una toma con conversación','ref2va').some(x=>x.startsWith('gonzih/')))
   assert.ok(selectH3LibraryDocuments('Haz una toma con sonido','ref2va').some(x=>x.startsWith('alterlab/')))
+  assert.ok(selectH3LibraryDocuments('Haz una toma con tension dramatica y actuacion','ref2va').some(x=>x.endsWith('performance-direction/SKILL.md')))
   assert.ok(selectH3LibraryDocuments('Haz un video con animación 3d','base').some(x=>x.endsWith('3d-animation-short-generator/references/qc-checklist.md')))
 })
 test('actual production routing receives entire read content before local director, not on inquiry or cloud',()=>{

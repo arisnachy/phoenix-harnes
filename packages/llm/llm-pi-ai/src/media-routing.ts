@@ -177,7 +177,7 @@ export function withMediaRoute(options: GenerateOptions, resolve?: () => ReturnT
     production && 'Direccion artistica ANTES de GPU: determina objetivo dramatico, obstaculo, informacion que sabe cada personaje y cambio emocional entre principio y final. '
       +'Cada beat tiene accion observable y reaccion: informacion nueva, gesto util, desplazamiento, mirada, tension, pausa o decision; no rellenes segundos con inmovilidad sin intencion.',
     production && 'Actuacion: convierte motivacion, emociones y subtexto en microgestos concretos, postura, manos, cambio de mirada, ritmo y respuesta del interlocutor. '
-      +'El silencio lengua y boca en reposo no exige cuerpos inmoviles: sigue la accion, respiracion, reacciones y trayectoria. Evita repetir la misma accion o palabras para llenar tiempo.',
+      +'El silencio y la boca en reposo no exige cuerpos inmoviles: sigue la accion, respiracion, reacciones y trayectoria. Evita repetir la misma accion o palabras para llenar tiempo.',
     production && 'Fotografia y lenguaje: elige plano, encuadre, foco, lente y movimiento de camara que revelen el beat, no por rellenar. '
       +'Respeta eje de 180 grados, mapa espacial, raccord y la intencion de plano largo o corte; si el usuario pide toma continua, usa una camara motivada sin cortes ni saltos. '
       +'Si no fijo duracion o cortes, la historia determina la duracion adaptativa dentro del perfil calificado. No impongas cortes artificiales.',
