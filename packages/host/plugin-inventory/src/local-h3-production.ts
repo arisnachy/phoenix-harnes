@@ -73,7 +73,7 @@ if len(sys.argv)>4:
 export type Plan = {
   series?: { id: string; episode: number; cast: string }
   standaloneRepair?:{ ordinal:number;direction:string;replacementScene?:string }
-  standaloneReview?:true
+  standaloneReview?:{ candidateSha:string }
   visualStyle?: string
   imagePrompt: string
   videoPrompt: string

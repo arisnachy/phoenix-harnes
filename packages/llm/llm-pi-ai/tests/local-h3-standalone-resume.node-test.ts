@@ -200,3 +200,20 @@ test('saved candidate review resolves negated generation to exact NG production,
   assert.deepEqual(findH3SavedOperation([...prior,human(fix),call('check',changed)],'check'),{ kind:'last-repair',args:sixteen,path,quote:fix })
   assert.equal(findH3SavedOperation([human(fix),call('check',{})],'check')?.args,undefined)
 })
+
+test('latest retake delivery retains exact original plan; explicit original and subsequent read-only review do not switch latest branch',()=>{
+  const sixteen={ ...original,durationSeconds:16,scenes:['One','Two','Three','Four'] }
+  const path='C:/workspace/.artifacts/generated-videos/minimax-h3-22222222-2222-4222-2222-222222222222.mp4'
+  const corrected='C:/workspace/.artifacts/generated-videos/minimax-h3-33333333-3333-4333-8333-333333333333.mp4'
+  const delivery=(id:string,p:string,warning:string)=>({ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:id },
+    content:[{ type:'tool-result',isError:false,content:[{ type:'text',text:'Video local generado: '+p+' MP4 de 123 bytes. '+warning }] }] } } })
+  const prior=[human('Haz un corto'),call('ng',sixteen),delivery('ng',path,'Prueba local Director NG: Candidato conservado.'),
+    human('Corrige solamente la ultima toma'),call('retake',{}),
+    delivery('retake',corrected,'Se conservaron los tres latentes originales y solo se remuestreo la ultima parte nativa.')]
+  const review='Revisa el mismo corto de 16 segundos'
+  assert.deepEqual(findH3SavedOperation([...prior,human(review),call('check',{})],'check'),{ kind:'review',args:sixteen,path:corrected,quote:review })
+  const explicit='Revisa el corto original'
+  assert.deepEqual(findH3SavedOperation([...prior,human(explicit),call('check',{})],'check'),{ kind:'review',args:sixteen,path,quote:explicit })
+  const after=[...prior,human(explicit),call('old-review',{}),delivery('old-review',path,'Prueba local Director NG: Revision nativa.')]
+  assert.equal(findH3SavedOperation([...after,human(review),call('check',{})],'check')?.path,corrected)
+})

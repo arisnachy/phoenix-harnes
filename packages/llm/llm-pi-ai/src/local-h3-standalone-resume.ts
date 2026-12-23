@@ -281,21 +281,25 @@ export function findDeliveredH3Artifact(events:readonly Event[],currentCallId:st
  * conversation. A review or correction never trusts model-supplied new args. */
 export function findH3SavedOperation(events:readonly Event[],currentCallId:string):
   { kind:'review'|'last-repair';args?:Record<string,unknown>;path?:string;quote:string }|undefined{
-  let quote='',latest:{ args?:Record<string,unknown>;path:string }|undefined
-  const calls=new Map<string,Record<string,unknown>|undefined>()
+  type Candidate={ args:Record<string,unknown>;path:string }
+  let quote='',latest:Candidate|undefined,original:Candidate|undefined
+  const calls=new Map<string,{ args?:Record<string,unknown>;prior?:Candidate;kind?:ReturnType<typeof classifyH3SavedIntent> }>()
   for(const event of events){
     const d=record(event.data)
     if(event.type==='user/message'&&record(d?.source)?.kind==='user')quote=textBlocks(d?.content)
     if(event.type==='tool/call'&&d?.name==='local_video_generation'&&typeof d.callId==='string'){
+      const kind=classifyH3SavedIntent(quote)
       if(d.callId===currentCallId){
-        const kind=classifyH3SavedIntent(quote)
         if(!kind)return undefined
         const duration=/\b(\d+)\s*(?:segundos?|seconds?)\b/iu.exec(quote)?.[1]
-        const args=latest?.args
+        const explicitOriginal=kind==='review'&&/\b(?:(?:video|corto|clip|candidato)\s+original|original\s+(?:video|clip|candidate))\b/iu.test(quote)
+        const selected=explicitOriginal?original:latest
+        const args=selected?.args
         const verified=!!args&&Array.isArray(args.scenes)&&(!duration||Number(duration)===args.durationSeconds)
-        return { kind,quote,...(verified&&latest?{ args,path:latest.path }:{}) }
+        return { kind,quote,...(verified&&selected?{ args,path:selected.path }:{}) }
       }
-      calls.set(d.callId,standaloneArguments(d.arguments))
+      const args=standaloneArguments(d.arguments)
+      calls.set(d.callId,{ ...(args?{ args }:{}),...(original?{ prior:original }:{}),...(kind?{ kind }:{}) })
     }
     if(event.type!=='tool/result')continue
     const m=record(d?.message),src=record(m?.source)
@@ -306,12 +310,22 @@ export function findH3SavedOperation(events:readonly Event[],currentCallId:strin
       const delivered=/^(?:Video local generado: |Montaje local guardado en )(.+?[\\/]minimax-h3-[a-f0-9-]{36}\.mp4) MP4 de \d+ bytes\./iu
       const match=delivered.exec(text)
       if(!match?.[1])continue
-      if(!text.includes('Prueba local Director NG:')){latest=undefined;continue}
-      const args=calls.get(src.callId)
-      // A later review of the identical artifact has no new brief. Do not
-      // lose its originating call, but never infer a different repaired master.
-      latest={ path:match[1],
-        ...(args?{ args }:latest?.path===match[1]&&latest.args?{ args:latest.args }:{}) }
+      const call=calls.get(src.callId),path=match[1]
+      // Read-only review of either branch must not change the active candidate.
+      if(call?.kind==='review'&&(latest?.path===path||original?.path===path))continue
+      const retake=text.includes('Se conservaron los tres latentes originales y solo se remuestreo la ultima parte nativa.')
+      if(retake&&call?.kind==='last-repair'&&call.prior&&original?.path===call.prior.path
+        &&call.prior.args.durationSeconds===16&&Array.isArray(call.prior.args.scenes)&&call.prior.args.scenes.length===4){
+        latest={ path,args:call.prior.args }
+        continue
+      }
+      if(text.includes('Prueba local Director NG:')&&call?.args){
+        original={ path,args:call.args }
+        latest=original
+        continue
+      }
+      if(latest?.path===path||original?.path===path)continue
+      latest=undefined;original=undefined
     }
   }
   return undefined

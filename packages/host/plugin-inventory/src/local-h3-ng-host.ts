@@ -20,7 +20,7 @@ import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
 
 import { readQualifiedNgRuntime } from './local-h3-ng-runtime.js'
 import { readNgStream16Maintenance,qualifyCachedNgStream16 } from './local-h3-ng-stream16.js'
-import { readNgRetake4Maintenance,qualifyRetakeNgNative4 } from './local-h3-ng-retake4-maintenance.js'
+import { readNgRetake4Maintenance,qualifyRetakeNgNative4,resolveNgSavedRetakeCandidate } from './local-h3-ng-retake4-maintenance.js'
 import { ngPreviewJobId, readNgCandidatePreview } from './local-h3-ng-preview.js'
 import { observeH3WorldSamples } from './local-h3-local-vision.js'
 import { extractH3VisualFrames } from './local-h3-visual-review.js'
@@ -218,7 +218,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
       progress:{ phase,startedAt,phaseAt:Date.now() } })
   }
   const reviewed=join(folder,'result-reviewed-v5.json')
-  const reviewExisting=async(result:string,referenceRequest:string):Promise<NgResult>=>{
+  const reviewExisting=async(result:string,referenceRequest:string,retakeRawMaster?:string):Promise<NgResult>=>{
     signal.throwIfAborted()
     await emit('progress',total,Buffer.alloc(0),'review')
     const video=await readFile(result)
@@ -244,7 +244,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
       const tail=total===3?6:12
       if(raw.trimmedTailFrames!==tail||raw.rawTechnical?.videoFrames!==total*96+tail||!raw.rawMaster)
         throw Error('Falta evidencia del recorte de la cuadrícula nativa.')
-      const original=await checkedOutput(root,raw.rawMaster)
+      const original=await checkedOutput(root,retakeRawMaster??raw.rawMaster)
       rawOriginal=original
       const rawSpeechBytes=await readFile(original)
       rawSpeechSha=sha(rawSpeechBytes)
@@ -379,7 +379,7 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
       mouthStatus:visual.mouthStatus,mixedFrames:mixed })
     +repairMessage+' Memoria observada de candidato: '+observedCount+'/'+total+' tomas, sin promover a canon. '+(mismatches.length?' Hallazgos: '+mismatches.join('; ').slice(0,900):'')
     const out:NgResult={ completed:total,total,master:result,finishWarning }
-    const reviewPath=reviewOnly&&(await lstat(reviewed).catch(()=>undefined))?join(folder,'review-only-'+Date.now()+'.json'):reviewed
+    const reviewPath=reviewOnly&&(retakeRawMaster||await lstat(reviewed).catch(()=>undefined))?join(folder,'review-only-'+Date.now()+'.json'):reviewed
     await writeFile(reviewPath,JSON.stringify(out),{ flag:'wx',signal })
     return out
   }
@@ -401,6 +401,18 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
       return current
     }catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e}
     const referenceRequest=await lstat(join(folder,'request-retry.json')).then(()=>join(folder,'request-retry.json')).catch(()=>join(folder,'request.json'))
+    if(reviewOnly){
+      const requested=reviewOnly.candidateSha
+      if(!/^[a-f0-9]{64}$/u.test(requested))throw Error('No hay identidad valida del archivo solicitado.')
+      if(sha(await readFile(master,{ signal }))===requested)return await reviewExisting(master,referenceRequest)
+      if(total!==4)throw Error('El candidato solicitado no coincide con el original recibido.')
+      const source=JSON.parse(await readFile(join(folder,'worker-receipt.json'),'utf8')) as { rawMaster?:string;graphSha?:string }
+      if(!source.rawMaster||!source.graphSha)throw Error('Falta prueba de los cortes de la produccion original.')
+      const retake=await resolveNgSavedRetakeCandidate({ requestFolder:folder,originalMaster:master,
+        originalRawMaster:source.rawMaster,candidateSha:requested,graphSha:source.graphSha },signal)
+      if(!retake)throw Error('No hay recibo de la rama exacta solicitada. No se inicia otro video.')
+      return await reviewExisting(retake.exactMaster,referenceRequest,retake.rawMaster)
+    }
     return await reviewExisting(master,referenceRequest)
   }catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e
     if(reviewOnly||streamMaintenance)throw Error('El candidato guardado no existe o no tiene recibo; no se inicia otro render.')

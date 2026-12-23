@@ -1862,7 +1862,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       workspace?: string
       series?: { id: string; episode: number; cast: string }
       standaloneRepair?:{ ordinal:number;direction:string;replacementScene?:string }
-      standaloneReview?:true },
+      standaloneReview?:{ candidateSha:string } },
       signal: AbortSignal, preview?: (item: LocalH3Preview) => Promise<void>): Promise<Buffer | {
         completed: number
         total: number
@@ -2230,10 +2230,19 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       }
       const unsupported = singularity ? singularityShotPlanIssue(durationSeconds, scenes.length) : undefined
       if (unsupported) throw Error(unsupported)
+      let reviewTarget:{ candidateSha:string }|undefined
+      if(savedOperation?.kind==='review'){
+        const path=savedOperation.path,expected=path&&resolve(cwd,'.artifacts','generated-videos',basename(path))
+        if(!path||!expected||resolve(path)!==expected||await realpath(path)!==expected)
+          throw Error('La ruta del candidato guardado no coincide con el espacio autorizado.')
+        const st=await lstat(path)
+        if(!st.isFile()||st.isSymbolicLink()||st.size>64*1024*1024)throw Error('El candidato guardado no es valido.')
+        reviewTarget={ candidateSha:createHash('sha256').update(await readFile(path,{ signal:exec.signal })).digest('hex') }
+      }
       const plan = {
         ...localH3Brief(script, scenes, hybrid), ...production, durationSeconds, scenes, workspace: cwd,
         ...(standaloneRepair?{ standaloneRepair }:{}),
-        ...(savedOperation?.kind==='review'?{ standaloneReview:true as const }:{}),
+        ...(reviewTarget?{ standaloneReview:reviewTarget }:{}),
         ...(Array.isArray(dialogue) ? { dialogue } : {}),
         ...(typeof guideWav === 'string' ? { guideWav } : {}),
         ...(nativeAudio === undefined ? {} : { nativeAudio }),

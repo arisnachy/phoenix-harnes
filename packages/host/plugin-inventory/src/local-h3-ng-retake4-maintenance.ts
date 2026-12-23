@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { lstat, readFile, realpath, writeFile } from 'node:fs/promises'
+import { lstat, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { freemem } from 'node:os'
 import type { LocalModelRuntimeManager } from './local-model/manager.js'
@@ -20,6 +20,8 @@ interface RetakeMaintenance {
   readonly assetProofSha:string
 }
 interface RetakeCandidate {
+  sourceGraphSha?:string
+  originalMastersPreserved?:readonly { path:string;sha:string }[]
   state:'retake4-stream-candidate'
   sourceReceiptSha:string
   prefixLatentsReused:3
@@ -76,6 +78,39 @@ async function runRetake(root:string,worker:string,request:string,python:string,
       catch(e){reject(e)}
     })
   })
+}
+/** Review the exact delivered retake, without a live marker, sampler or GPU
+ * lease. The proof must bind it to the same original receipt and graph. */
+export async function resolveNgSavedRetakeCandidate(input:{
+  requestFolder:string
+  originalMaster:string
+  originalRawMaster:string
+  candidateSha:string
+  graphSha:string
+},signal:AbortSignal):Promise<RetakeCandidate|undefined>{
+  if(!hex.test(input.candidateSha)||!hex.test(input.graphSha))return undefined
+  const job=dirname(dirname(input.originalMaster)),originalReceiptSha=sha(await checked(join(job,'receipt.json'),65536))
+  const names=(await readdir(input.requestFolder)).filter(n=>/^retake4-candidate-[a-f0-9]{64}\.json$/u.test(n))
+  if(names.length>64)throw Error('Demasiados recibos de retoma; no se puede determinar el candidato exacto.')
+  const hits:RetakeCandidate[]=[]
+  for(const name of names){
+    signal.throwIfAborted()
+    const proof=JSON.parse((await checked(join(input.requestFolder,name),2*1024*1024)).toString('utf8')) as { candidate?:RetakeCandidate;requiresVisualQA?:true }
+    const candidate=proof.candidate
+    if(!candidate||candidate.exactMasterSha!==input.candidateSha)continue
+    if(proof.requiresVisualQA!==true||candidate.sourceGraphSha!==input.graphSha
+      ||!Array.isArray(candidate.originalMastersPreserved)||candidate.originalMastersPreserved.length!==2)
+      throw Error('La retoma no conserva prueba del original y su geometria de cortes.')
+    await validateCandidate(candidate,job,originalReceiptSha,signal)
+    for(const original of [input.originalMaster,input.originalRawMaster]){
+      const entry=candidate.originalMastersPreserved.find(x=>same(x.path,original))
+      if(!entry||entry.sha!==sha(await checked(original,128*1024*1024)))
+        throw Error('El original de la retoma cambio; no se puede revisar esta rama.')
+    }
+    hits.push(candidate)
+  }
+  if(hits.length>1)throw Error('Mas de un recibo coincide con el candidato; no se elige uno a ciegas.')
+  return hits[0]
 }
 async function validateCandidate(c:RetakeCandidate,job:string,originalReceiptSha:string,signal:AbortSignal):Promise<void>{
   signal.throwIfAborted()
