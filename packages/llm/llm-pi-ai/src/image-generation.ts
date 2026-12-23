@@ -1865,7 +1865,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       series?: { id: string; episode: number; cast: string }
       standaloneRepair?:{ ordinal:number;direction:string;replacementScene?:string }
       standaloneReview?:{ candidateSha:string }
-      standaloneMemoryQualification?:{ candidateSha:string } },
+      standaloneMemoryQualification?:{ candidateSha:string }
+      standalonePreencoderResume?:{ requestId:string;referenceSha:string } },
       signal: AbortSignal, preview?: (item: LocalH3Preview) => Promise<void>): Promise<Buffer | {
         completed: number
         total: number
@@ -2104,6 +2105,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       const savedOperation=session?.events&&localCallId?findH3SavedOperation(session.events,localCallId):undefined
       if(savedOperation&&!savedOperation.args)throw Error('No se encontro el candidato NG exacto de este pedido. No se inicia otro video.')
       const requested=localH3Arguments(raw)
+      if(Object.hasOwn(requested,'standalonePreencoderResume'))
+        throw Error('La recuperacion previa al codificador requiere evidencia del Host; no admite argumentos del modelo.')
       if(requested.standaloneMemoryQualification!==undefined)throw Error('La calificacion de memoria solo admite una solicitud humana explicita y el candidato guardado.')
       if(!savedOperation&&!requested.standaloneRepair&&session?.events&&localCallId){
         const artifact=findDeliveredH3Artifact(session.events,localCallId,Object.keys(requested).length>0)
@@ -2145,12 +2148,13 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       }
       const split24Draft=!savedOperation&&!standaloneRepair&&session?.events&&localCallId
         ?findExplicitSplit24Draft(session.events,localCallId):undefined
-      const existing = split24Draft?{ kind:'resume' as const,args:split24Draft }:savedOperation?.args ? { kind:'resume' as const,args:savedOperation.args } : session?.events && localCallId
+      const existing:ReturnType<typeof findLocalH3StandaloneResume>|undefined = split24Draft?{ kind:'resume' as const,args:split24Draft }:savedOperation?.args ? { kind:'resume' as const,args:savedOperation.args } : session?.events && localCallId
         ? findLocalH3StandaloneResume(session.events, localCallId,Boolean(standaloneRepair)) : undefined
       if(standaloneRepair&&existing?.kind!=='resume')throw Error('No se pudo recuperar el plan original. No se inició otro video.')
       if (existing?.kind === 'unavailable') {
         throw Error('No pude verificar un plan previo de este video suelto en este chat. No inicié otro video ni sustituí referencias.')
       }
+      const preencoderResume=existing?.kind==='resume'?existing.preencoderResume:undefined
       const humanQuote=session?.events?latestUserText(session.events):''
       const explicitSplit24=explicitStandaloneSplit24Request(humanQuote)
       const explicitSplit60=explicitStandaloneSplit60Request(humanQuote)
@@ -2286,6 +2290,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         const plan = {
           ...localH3Brief(script, scenes, hybrid), ...production, durationSeconds, scenes, workspace: cwd,
           ...(standaloneRepair?{ standaloneRepair }:{}),
+          ...(preencoderResume?{ standalonePreencoderResume:preencoderResume }:{}),
           ...(reviewTarget?(savedOperation?.kind==='memory-proof'?{ standaloneMemoryQualification:reviewTarget }:{ standaloneReview:reviewTarget }):{}),
           ...(Array.isArray(dialogue) ? { dialogue } : {}),
           ...(typeof guideWav === 'string' ? { guideWav } : {}),

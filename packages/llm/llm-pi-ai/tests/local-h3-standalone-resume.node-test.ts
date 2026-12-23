@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation, findExplicitSplit24Draft, findExplicitSplit60Draft, closeSingleTerminalStateOut } from '../src/local-h3-standalone-resume.ts'
+import { findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation, findExplicitSplit24Draft, findExplicitSplit60Draft, findExplicitSplit60PreencoderResume, closeSingleTerminalStateOut } from '../src/local-h3-standalone-resume.ts'
 
 const human=(text:string)=>({ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',text }] } })
 const call=(callId:string,args:unknown)=>({ type:'tool/call',data:{
@@ -322,4 +322,37 @@ test('keeps an evidenced unchanged empty replay after a trusted adjacent boundar
   assert.equal(findExplicitSplit60Draft([...original,continue60,call('bad',{}),simulatorFailure('bad','Toma 1 a 4: gap'),continue60,call('next',{})],'next'),undefined)
   assert.equal(findExplicitSplit60Draft([...prior,preview('r92'),continue60,call('next',{})],'next'),undefined)
   assert.deepEqual(findExplicitSplit60Draft([creation60,call('a',draft60),result('a','PHOENIX_H3_PREFLIGHT_SEMANTIC'),continue60,call('next',{})],'next'),draft60)
+})
+
+const minuteRequest='a'.repeat(64),minuteReference='b'.repeat(64)
+const preencoderCall='r93'
+const reference60={ type:'tool/media-preview',data:{ callId:preencoderCall,kind:'reference',previewId:minuteRequest+':reference:0:'+minuteReference,ordinal:0,total:15 } }
+const start60={ type:'tool/media-preview',data:{ callId:preencoderCall,kind:'progress',previewId:minuteRequest+':progress:rendering:1:12345',ordinal:1,total:15,progress:{ phase:'rendering' } } }
+const preencoderError={ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:preencoderCall },content:[{ type:'tool-result',isError:true,content:[{ type:'text',
+  text:'Error: Director NG no completo el render. file:///C:/lab/split60-phase-runner.mjs:5\n\nError: Insufficient phase commit headroom\n'
+    +'    at runOwnedPhase (file:///C:/lab/split60-phase-runner.mjs:5:365)\n    at async phase (file:///C:/lab/ng-split60-worker.mjs:25:379)\n'
+    +'    at async file:///C:/lab/ng-split60-worker.mjs:28:488\n' }] }] } } }
+const selectorRefusal={ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:'again' },content:[{ type:'tool-result',isError:true,content:[{ type:'text',
+  text:'Error: No pude verificar un plan previo de este video suelto en este chat. No inicié otro video ni sustituí referencias.' }] }] } } }
+
+test('preencoder headroom failure offers exact preserved reference identity only on a new unchanged human minute continuation',()=>{
+  const prior=[creation60,call('original',draft60),result('original','PHOENIX_H3_PREFLIGHT_INCOMPLETE'),
+    continue60,call(preencoderCall,{}),reference60,start60,preencoderError,call('again',{}),selectorRefusal]
+  assert.equal(findExplicitSplit60PreencoderResume([...prior,call('same-turn',{})],'same-turn'),undefined)
+  const next=[...prior,continue60,call('next',{})]
+  assert.deepEqual(findExplicitSplit60PreencoderResume(next,'next'),{ args:draft60,requestId:minuteRequest,referenceSha:minuteReference })
+  assert.deepEqual(findLocalH3StandaloneResume(next,'next'),{ kind:'resume',args:draft60,preencoderResume:{ requestId:minuteRequest,referenceSha:minuteReference } })
+  assert.equal(findExplicitSplit60Draft(next,'next'),undefined)
+  assert.equal(findExplicitSplit60PreencoderResume([...prior,human('Haz otro corto de 60 segundos 15 tomas'),call('next',{})],'next'),undefined)
+  assert.equal(findExplicitSplit60PreencoderResume([...prior,continue60,call('spent',{}),result('spent','UNKNOWN'),continue60,call('next',{})],'next'),undefined)
+})
+
+test('any sampled evidence or wrong error, reference, or clock forbids preencoder replay',()=>{
+  const start=[creation60,call('original',draft60),result('original','PHOENIX_H3_PREFLIGHT_INCOMPLETE'),continue60,call(preencoderCall,{})]
+  const reject=(events:readonly { type:string;data:unknown }[])=>assert.equal(findExplicitSplit60PreencoderResume([...start,...events,continue60,call('next',{})],'next'),undefined)
+  reject([reference60,start60,{ ...start60,data:{ ...start60.data,progress:{ phase:'rendering',step:1,steps:8 } } },preencoderError])
+  reject([reference60,start60,{ ...reference60,data:{ ...reference60.data,kind:'candidate' } },preencoderError])
+  reject([reference60,start60,result(preencoderCall,'UNKNOWN')])
+  reject([reference60,{ ...start60,data:{ ...start60.data,ordinal:2 } },preencoderError])
+  reject([{ ...reference60,data:{ ...reference60.data,total:6 } },start60,preencoderError])
 })

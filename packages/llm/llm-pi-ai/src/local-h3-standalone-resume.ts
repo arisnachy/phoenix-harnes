@@ -1,7 +1,9 @@
 import { classifyH3SavedIntent, explicitStandaloneSplit24Request, explicitStandaloneSplit60Request, H3_PRODUCTION_LIMITS } from '@phoenix-ai/dsh-llm'
 /** Native tool calls and their Host evidence are durable conversation events. */
 type Event = { readonly type: string; readonly data: unknown }
-type Selection = { kind:'normal' } | { kind:'unavailable' } | { kind:'resume'; args:Record<string,unknown> }
+type PreencoderResume = { requestId:string;referenceSha:string }
+type Selection = { kind:'normal' } | { kind:'unavailable' }
+  | { kind:'resume'; args:Record<string,unknown>;preencoderResume?:PreencoderResume }
 const record=(v:unknown):Record<string,unknown>|undefined =>
   v!==null && typeof v==='object' && !Array.isArray(v) ? v as Record<string,unknown> : undefined
 
@@ -63,6 +65,9 @@ function standaloneArguments(raw:unknown):Record<string,unknown>|undefined {
 }
 export function findLocalH3StandaloneResume(events:readonly Event[], currentCallId:string, repair=false):Selection {
   if (!repair) {
+    const preencoder=findExplicitSplit60PreencoderResume(events,currentCallId)
+    if(preencoder)return { kind:'resume',args:preencoder.args,
+      preencoderResume:{ requestId:preencoder.requestId,referenceSha:preencoder.referenceSha } }
     const exactMinute=findExplicitSplit60Draft(events,currentCallId)
     if(exactMinute)return { kind:'resume',args:exactMinute }
   }
@@ -302,7 +307,8 @@ export function findH3SavedOperation(events:readonly Event[],currentCallId:strin
         const verified=!!args&&Array.isArray(args.scenes)&&(!duration||Number(duration)===args.durationSeconds)
         return { kind,quote,...(verified&&selected?{ args,path:selected.path }:{}) }
       }
-      const recovered=findExplicitSplit60Draft(events,d.callId)??findExplicitSplit24Draft(events,d.callId)
+      const recovered=findExplicitSplit60PreencoderResume(events,d.callId)?.args
+        ??findExplicitSplit60Draft(events,d.callId)??findExplicitSplit24Draft(events,d.callId)
       const args=recovered?closeSingleTerminalStateOut(recovered):standaloneArguments(d.arguments)
       calls.set(d.callId,{ ...(args?{ args }:{}),...(original?{ prior:original }:{}),...(kind?{ kind }:{}) })
     }
@@ -393,7 +399,7 @@ function sameExplicitMinute(text:string):boolean {
 
 function completeMinuteDraft(raw:unknown):Record<string,unknown>|undefined {
   const args=standaloneArguments(raw)
-  if(!args||args.durationSeconds!==60||Object.hasOwn(args,'standaloneRepair')
+  if(!args||args.durationSeconds!==60||Object.hasOwn(args,'standaloneRepair')||Object.hasOwn(args,'standalonePreencoderResume')
     ||!Array.isArray(args.scenes)||args.scenes.length!==15
     ||!args.scenes.every(s=>typeof s==='string'&&s.trim()&&s.length<=H3_PRODUCTION_LIMITS.scene&&!s.includes('\0'))
     ||!Array.isArray(args.dialogue)||args.dialogue.length!==15||!args.dialogue.every(s=>typeof s==='string')
@@ -501,6 +507,103 @@ export function findExplicitSplit60Draft(events:readonly Event[],currentCallId:s
       // Unknown later failures do not prove there was no render.
       prior=undefined;blocked=true
     }
+  }
+  return undefined
+}
+
+/** Historical pre-encoder guard is identifiable by the actual worker stack,
+ * never by a generic memory error or an authored description. Host must still
+ * bind its separate trusted pointer to the original request/job/claim.
+ */
+function legacyPreencoderHeadroom(message:Record<string,unknown>|undefined):boolean {
+  if(!Array.isArray(message?.content))return false
+  return message.content.map(record).some((block)=>{
+    if(block?.type!=='tool-result'||block.isError!==true)return false
+    const text=textBlocks(block.content).trim()
+    return text.length<=6000&&text.startsWith('Error: Director NG no completo el render. ')
+      && new RegExp(
+        String.raw`(?:^|\r?\n)Error: Insufficient phase commit headroom\r?\n\s+at runOwnedPhase `
+          +String.raw`\(file:\/\/\/[^\r\n]+\/split60-phase-runner\.mjs:5:\d+\)`, 'u',
+      ).test(text)
+      && /\r?\n\s+at async phase \(file:\/\/\/[^\r\n]+\/ng-split60-worker\.mjs:25:\d+\)/u.test(text)
+      && /\r?\n\s+at async file:\/\/\/[^\r\n]+\/ng-split60-worker\.mjs:28:\d+/u.test(text)
+  })
+}
+function legacyNoResumeSelection(message:Record<string,unknown>|undefined):boolean {
+  return Array.isArray(message?.content)&&message.content.map(record).some(block=>
+    block?.type==='tool-result'&&block.isError===true
+    &&textBlocks(block.content).trim()===('Error: No pude verificar un plan previo de este video suelto en este chat. '
+      +'No inicié otro video ni sustituí referencias.'))
+}
+
+/** Exact historical R93 replay: this yields only a trusted Host operation
+ * request, never proof that the memory guard or saved PNG is sufficient.
+ * The Host requires the independently pinned pre-encoder resume marker.
+ */
+export function findExplicitSplit60PreencoderResume(events:readonly Event[],currentCallId:string):
+  (PreencoderResume&{ args:Record<string,unknown> })|undefined {
+  let generation=0,quote=''
+  let pending:{
+    callId:string
+    generation:number
+    args:Record<string,unknown>
+    reference?:PreencoderResume
+    started:boolean
+    invalid:boolean
+  }|undefined
+  let ready:(PreencoderResume&{ args:Record<string,unknown>;generation:number })|undefined
+  let diagnosticCall:string|undefined
+  for(const [index,event] of events.entries()){
+    const d=record(event.data)
+    if(event.type==='user/message'&&record(d?.source)?.kind==='user'){
+      quote=textBlocks(d?.content);generation++
+      pending=undefined
+      if(!sameExplicitMinute(quote)){ready=undefined;diagnosticCall=undefined}
+    }
+    if(event.type==='tool/call'&&d?.name==='local_video_generation'&&typeof d.callId==='string'){
+      if(d.callId===currentCallId){
+        if(!ready||generation<=ready.generation||!sameExplicitMinute(quote))return undefined
+        return { args:ready.args,requestId:ready.requestId,referenceSha:ready.referenceSha }
+      }
+      pending=undefined
+      if(ready){
+        if(generation===ready.generation){diagnosticCall=d.callId;continue}
+        // A subsequent explicit attempt consumes this journal replay route.
+        ready=undefined;diagnosticCall=undefined;continue
+      }
+      if(!sameExplicitMinute(quote)||d.arguments!=='{}')continue
+      const args=findExplicitSplit60Draft(events.slice(0,index+1),d.callId)
+      if(args)pending={ callId:d.callId,generation,args,started:false,invalid:false }
+    }
+    if(event.type==='tool/media-preview'&&typeof d?.callId==='string'){
+      if(ready&&d.callId===diagnosticCall){ready=undefined;diagnosticCall=undefined}
+      if(!pending||pending.callId!==d.callId)continue
+      if(d.kind==='reference'){
+        const ref=typeof d.previewId==='string'?/^([a-f0-9]{64}):reference:0:([a-f0-9]{64})$/u.exec(d.previewId):undefined
+        if(pending.reference||pending.started||!ref?.[1]||!ref[2]||d.ordinal!==0||d.total!==15)pending.invalid=true
+        else pending.reference={ requestId:ref[1],referenceSha:ref[2] }
+      }else if(d.kind==='progress'){
+        const progress=record(d.progress)
+        const id=typeof d.previewId==='string'?/^([a-f0-9]{64}):progress:rendering:1:\d+$/u.exec(d.previewId):undefined
+        if(!pending.reference||pending.started||id?.[1]!==pending.reference.requestId
+          ||d.ordinal!==1||d.total!==15||progress?.phase!=='rendering'||Object.hasOwn(progress,'step')||Object.hasOwn(progress,'steps'))
+          pending.invalid=true
+        else pending.started=true
+      }else pending.invalid=true // no candidate/accepted/rejected/assembly or other media
+    }
+    if(event.type!=='tool/result')continue
+    const message=record(d?.message),source=record(message?.source)
+    if(source?.kind!=='tool'||typeof source.callId!=='string')continue
+    const code=record(d?.error)?.code
+    if(ready&&source.callId===diagnosticCall){
+      if(!legacyNoResumeSelection(message)&&code!=='TOOL_NOT_OFFERED'&&code!=='ABORTED_BEFORE_DISPATCH')ready=undefined
+      diagnosticCall=undefined
+    }
+    if(!pending||source.callId!==pending.callId)continue
+    if(!pending.invalid&&pending.reference&&pending.started&&legacyPreencoderHeadroom(message)){
+      ready={ ...pending.reference,args:pending.args,generation:pending.generation }
+    }
+    pending=undefined
   }
   return undefined
 }
