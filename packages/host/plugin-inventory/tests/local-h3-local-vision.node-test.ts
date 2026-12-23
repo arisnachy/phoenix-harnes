@@ -534,3 +534,32 @@ test('after two malformed anchor verdicts, focused groups inspect the same pixel
     references:[],ordinal:2 },{ ...common,fetcher },new AbortController().signal)
   assert.equal(result.status,'mismatch');assert.match(result.reason??'',/duplicada/u);assert.equal(calls,4)
 })
+
+test('NG disputed visual mismatch requires a fresh labelled contact sheet before authorizing repair', async () => {
+  for (const second of ['match','mismatch','unclear'] as const) {
+    let calls=0, sheets=0
+    const verifier=createH3LocalVisionVerifier({ ...common,corroborateSceneMismatch:true,
+      composeContactSheet:async (panels)=>{
+        sheets++
+        assert.deepEqual(panels.map(p=>p.label),['A','B','C'])
+        return pixel
+      },
+      fetcher:async(_url,opts)=>{
+        calls++
+        const body=JSON.parse(String(opts?.body))
+        if(calls===2){
+          assert.ok(body.messages[1].content.some((p:{ text?:string })=>p.text?.includes('Contacto de fotogramas reales')))
+          assert.ok(!JSON.stringify(body).includes('Taza ausente, afirmacion anterior'))
+        }
+        const checks=['cast','props','style','continuity']
+        const findings=checks.map(check=>({ check,decision:check==='props'?(calls===1?'mismatch':second):'match',
+          frames:[22,157],reason:calls===1?'Taza ausente, afirmacion anterior':'Comprobacion independiente.' }))
+        return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings }) } }] })
+      },
+    })
+    const result=await verifier(input,new AbortController().signal)
+    assert.equal(calls,2)
+    assert.equal(sheets,1)
+    assert.equal(result.status,second==='mismatch'?'visual-mismatch':'not-certified')
+  }
+})

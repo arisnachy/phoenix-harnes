@@ -1,8 +1,10 @@
 /** Local, user-authorized video evidence: never fetches or downloads YouTube media. */
 import { spawn } from 'node:child_process'
-import { readFile, realpath, stat, mkdtemp, rm } from 'node:fs/promises'
+import { readFile, realpath, stat, lstat, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { createHash } from 'node:crypto'
+import { resolveDshHome } from '@phoenix-ai/dsh-home-paths'
 import { transcribeLocalMediaFile } from './video-audio.ts'
 
 const CAPTURE_ROOT = join(tmpdir(), 'phoenix-video-captures')
@@ -36,14 +38,31 @@ export function videoFrameTimes(duration: number, count: number): number[] {
  * @param path - Explicit, allowlisted local video; omitted means latest authorized recording.
  * @returns Verified media path and source classification.
  */
+/** Only host-registered outputs, not arbitrary files or receipts from the workspace. */
+async function registeredGeneratedVideo(actual:string):Promise<boolean>{
+  try{
+    const filename=basename(actual),folder=dirname(actual),parent=dirname(folder)
+    if(!/^minimax-h3-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.mp4$/iu.test(filename)||basename(folder)!=='generated-videos'||basename(parent)!=='.artifacts')return false
+    const registry=join(await realpath(resolveDshHome()),'generated-media-receipts')
+    const dir=await lstat(registry)
+    if(!dir.isDirectory()||dir.isSymbolicLink()||(await realpath(registry)).toLowerCase()!==registry.toLowerCase())return false
+    const entry=join(registry,filename+'.json'),info=await lstat(entry)
+    if(!info.isFile()||info.isSymbolicLink()||info.nlink!==1||info.size>4096)return false
+    const r=JSON.parse(await readFile(entry,'utf8')) as { kind?:string;path?:string;bytes?:number;sha256?:string }
+    const file=await lstat(actual)
+    if(r.kind!=='phoenix-generated-video-v1'||r.path!==actual||!file.isFile()||file.isSymbolicLink()||file.nlink!==1||file.size<128||file.size>MAX_BYTES||r.bytes!==file.size||typeof r.sha256!=='string')return false
+    return createHash('sha256').update(await readFile(actual)).digest('hex')===r.sha256
+  }catch{return false}
+}
 export async function videoMediaInput(path?: string): Promise<{ path: string; source: VideoMediaEvidence['source'] }> {
   if (path !== undefined) {
     if (!isAbsolute(path) || !MEDIA_SUFFIXES.has(extname(path).toLowerCase())) throw new Error('VIDEO_FILE_NOT_APPROVED')
     const roots = (process.env.PHOENIX_VIDEO_ALLOWED_DIRS ?? '').split(process.platform === 'win32' ? ';' : ':')
       .map(value => value.trim()).filter(Boolean)
-    if (roots.length === 0) throw new Error('VIDEO_ALLOWED_DIRS_NOT_CONFIGURED')
     const actual = await realpath(path)
-    let approved = false
+    const own=await registeredGeneratedVideo(actual)
+    if (roots.length === 0 && !own) throw new Error('VIDEO_ALLOWED_DIRS_NOT_CONFIGURED')
+    let approved = own
     for (const root of roots) {
       try {
         const rootPath = await realpath(root)
@@ -112,7 +131,12 @@ export async function resolveVideoDecoder(): Promise<string> {
       const result = await execute(configured, ['-version'], 7000, 5000)
       if (result.code === 0) return configured
     } catch { /* Try an isolated cached uv FFmpeg binary. */ }
-    const provision = await execute('uv', ['run', '--no-project', '--with', 'imageio-ffmpeg', 'python', '-c',
+    try {
+      const installed=await execute('python',['-c','import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())'],7000,10000)
+      const path=installed.output.toString('utf8').trim()
+      if(installed.code===0&&isAbsolute(path)&&(await execute(path,['-version'],7000,5000)).code===0)return path
+    } catch { /* No existing Python decoder; use the offline uv cache below. */ }
+    const provision = await execute('uv', ['run', '--offline', '--no-project', '--with', 'imageio-ffmpeg', 'python', '-c',
       'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())'], 120_000, 10000)
     const path = provision.output.toString('utf8').trim()
     if (provision.code !== 0 || !isAbsolute(path)) throw new Error('VIDEO_FFMPEG_UNAVAILABLE: install ffmpeg or uv')

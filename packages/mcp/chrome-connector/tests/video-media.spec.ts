@@ -2,6 +2,8 @@ import { describe, expect, it, vi, afterEach } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { mkdirSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { videoFrameTimes, videoMediaInput } from '../src/video-media.ts'
 
 afterEach(() => vi.unstubAllEnvs())
@@ -26,11 +28,29 @@ describe('User-authorized media analysis', () => {
       vi.stubEnv('PHOENIX_VIDEO_ALLOWED_DIRS',other)
       await expect(videoMediaInput(path)).rejects.toThrow('VIDEO_FILE_NOT_APPROVED')
       vi.stubEnv('PHOENIX_VIDEO_ALLOWED_DIRS',dir)
-      await expect(videoMediaInput(path)).resolves.toMatchObject({source:'approved-local-file'})
+      await expect(videoMediaInput(path)).resolves.toMatchObject({ source:'approved-local-file' })
       await expect(videoMediaInput(join(dir,'private.txt'))).rejects.toThrow('VIDEO_FILE_NOT_APPROVED')
     } finally {
-      rmSync(dir,{recursive:true,force:true})
-      rmSync(other,{recursive:true,force:true})
+      rmSync(dir,{ recursive:true,force:true })
+      rmSync(other,{ recursive:true,force:true })
     }
+  })
+  it('automatically recognizes a hash-bound Phoenix generated artifact but not a modified or unrelated file',async()=>{
+    const project=mkdtempSync(join(tmpdir(),'phoenix-own-output-'))
+    const folder=join(project,'.artifacts','generated-videos')
+    const registry=join(project,'private-host','generated-media-receipts')
+    const name='minimax-h3-314ae2c9-c7b0-4348-929d-bab50e346e25.mp4'
+    const path=join(folder,name)
+    const bytes=Buffer.alloc(256,7)
+    try{
+      mkdirSync(folder,{ recursive:true });mkdirSync(registry,{ recursive:true });writeFileSync(path,bytes)
+      vi.stubEnv('DSH_HOME',join(project,'private-host'))
+      vi.stubEnv('PHOENIX_VIDEO_ALLOWED_DIRS','')
+      await expect(videoMediaInput(path)).rejects.toThrow('VIDEO_ALLOWED_DIRS_NOT_CONFIGURED')
+      writeFileSync(join(registry,name+'.json'),JSON.stringify({ kind:'phoenix-generated-video-v1',path,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex') }))
+      await expect(videoMediaInput(path)).resolves.toMatchObject({ source:'approved-local-file' })
+      writeFileSync(path,Buffer.alloc(256,8))
+      await expect(videoMediaInput(path)).rejects.toThrow('VIDEO_ALLOWED_DIRS_NOT_CONFIGURED')
+    }finally{rmSync(project,{ recursive:true,force:true })}
   })
 })

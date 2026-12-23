@@ -225,3 +225,36 @@ export function explicitTwoShotPreservation(events:readonly Event[],currentCallI
     }
   }
 }
+
+/** Recover the latest *delivered* artifact for read-only verification, including a repair that has no standalone brief. */
+export function findDeliveredH3Artifact(events:readonly Event[],currentCallId:string,ngOnly=false):string|undefined{
+  let request=0,review=false
+  const calls=new Map<string,number>();let last:{ request:number;path:string }|undefined
+  for(const event of events){
+    const d=record(event.data)
+    if(event.type==='user/message'&&record(d?.source)?.kind==='user'){
+      request++;const q=textBlocks(d?.content).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+      review=/\b(?:revisa|verifica|inspecciona|evalua|review|verify|inspect)\b/u.test(q)
+        &&/\b(?:video|corto|clip|resultado|archivo|toma)\b/u.test(q)
+        &&!/(?:\b(?:otro|nuevo|nueva|new)\b|\b(?:haz|crea|genera|renderiza)\b)/u.test(q)
+    }
+    if(event.type==='tool/call'&&d?.name==='local_video_generation'&&typeof d.callId==='string'){
+      if(d.callId===currentCallId){return last&&(last.request===request||review)?last.path:undefined}
+      calls.set(d.callId,request)
+    }
+    if(event.type==='tool/result'){
+      const m=record(d?.message),src=record(m?.source)
+      if(src?.kind!=='tool'||typeof src.callId!=='string'||!calls.has(src.callId)||!Array.isArray(m?.content))continue
+      for(const b of m.content.map(record)){
+        if(b?.type!=='tool-result'||b.isError===true)continue
+        const text=textBlocks(b.content)
+        if(ngOnly&&!text.includes('Prueba local Director NG:'))continue
+        const match=
+          /^(?:Video local generado: |Montaje local guardado en )(.+?[\\/]minimax-h3-[0-9a-f-]{36}\.mp4) MP4 de \d+ bytes\./iu.exec(text)
+        const sourceRequest=calls.get(src.callId)
+        if(sourceRequest!==undefined&&match?.[1]&&match[1].length<1024)last={ request:sourceRequest,path:match[1] }
+      }
+    }
+  }
+  return undefined
+}

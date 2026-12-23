@@ -24,7 +24,7 @@ segments = list(s for s in segments if s.text.strip())
 words = [w for s in segments for w in (s.words or []) if w.word.strip() and any(c.isalnum() for c in w.word)]
 print(json.dumps({"text": " ".join(s.text.strip() for s in segments),
     "start": min((w.start for w in words), default=None) if words else min((s.start for s in segments), default=None),
-    "end": max((w.end for w in words), default=None) if words else max((s.end for s in segments), default=None)}, ensure_ascii=False))
+    "end": max((w.end for w in words), default=None) if words else max((s.end for s in segments), default=None), "words":[{"word":w.word.strip(),"start":w.start,"end":w.end} for w in words]}, ensure_ascii=False))
 `
 
 const independentScript = 'import av, io, json, numpy as np, pathlib, sherpa_onnx, sys\n' +
@@ -65,11 +65,27 @@ export interface NativeH3SpeechBounds {
   start: number
   end: number
 }
+export interface H3WordEvidence { word:string; start:number; end:number }
 interface Transcript {
   text: string
   bounds?: NativeH3SpeechBounds
+  words?: readonly H3WordEvidence[]
 }
 const tokens = (value: string): string[] => value.normalize('NFKC').toLocaleLowerCase('es').match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
+
+/** A discrepancy in a spoken phoneme is evidence for review, not proof of bad speech. */
+export function h3PronunciationAgreement(expected:string, first:string, second:string, language:string):boolean {
+  const wanted=tokens(expected), a=tokens(first), b=tokens(second)
+  const es=/^(es(?:-[a-z0-9]+)*|español|spanish)$/iu.test(language.trim())
+  const normalize=(w:string)=>w.normalize('NFD').replace(/\u0301/gu,'').normalize('NFC')
+  const same=(word:string,read:string|undefined)=>{
+    if(read===undefined)return false
+    const x=normalize(word),y=normalize(read)
+    if(x===y)return true
+    return es&&(x.replace(/v/gu,'b')===y.replace(/v/gu,'b')||(x.length>=3&&x.endsWith('s')&&x.slice(0,-1)===y))
+  }
+  return [a,b].every(read=>read.length===wanted.length&&wanted.every((word,i)=>same(word,read[i])))
+}
 
 /**
  * Verify one generated take against the complete script without ignoring extra words.
@@ -84,7 +100,8 @@ const tokens = (value: string): string[] => value.normalize('NFKC').toLocaleLowe
  */
 export async function verifyLocalH3Dialogue(video: Buffer, expected: string, language: string, signal: AbortSignal,
   _speaker?: string, onVerifiedSpeech?: (bounds: NativeH3SpeechBounds) => void, retainedEnd?: number,
-  onConfirmedLateSpeech?: (bounds: NativeH3SpeechBounds) => void): Promise<boolean | 'review'> {
+  onConfirmedLateSpeech?: (bounds: NativeH3SpeechBounds) => void, policy?: 'strict-pronunciation',
+  onSpeechEvidence?: (evidence:{ first:Transcript;second:Transcript|null })=>void): Promise<boolean | 'review'> {
   signal.throwIfAborted()
   if (video.length < 12 || video.length > 25 * 1024 * 1024 || video.toString('ascii', 4, 8) !== 'ftyp') {
     throw Error('No se pudo verificar la voz: el video local no es válido.')
@@ -95,7 +112,7 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   const primary = await transcribe(video, language, mode, 'tiny', signal)
   if (primary === null) throw Error('No se pudo verificar la voz: falta la transcripción local.')
   const heard = tokens(primary.text)
-  if (wanted.length === 0 && heard.length === 0) return true
+  if (wanted.length === 0 && heard.length === 0 && policy!=='strict-pronunciation') return true
   const spanish = /^(es(?:-[a-z0-9]+)*|español|spanish)$/iu.test(language.trim())
   const match = (expected: string, actual: string | undefined) => expected === actual || (spanish && actual !== undefined
     && (expected.replace(/v/gu, 'b') === actual.replace(/v/gu, 'b')
@@ -103,7 +120,7 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   const exact = (words: string[]) => words.length === wanted.length && wanted.every((word, i) => match(word, words[i]))
   const primaryExact = exact(heard)
   const trimRisk = primaryExact && retainedEnd !== undefined && (!primary.bounds || primary.bounds.end > retainedEnd)
-  if (primaryExact && !trimRisk) {
+  if (primaryExact && !trimRisk && policy!=='strict-pronunciation') {
     if (primary.bounds) onVerifiedSpeech?.(primary.bounds)
     return true
   }
@@ -115,7 +132,17 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
     return null
   })
   signal.throwIfAborted()
+  onSpeechEvidence?.({ first:primary,second })
   const checked = second === null ? [] : tokens(second.text)
+  if(policy==='strict-pronunciation'){
+    if(!second||!h3PronunciationAgreement(expected,primary.text,second.text,language))return 'review'
+    if(wanted.length===0)return true
+    if(!primary.bounds||!second.bounds)return 'review'
+    const union={ start:Math.min(primary.bounds.start,second.bounds.start),end:Math.max(primary.bounds.end,second.bounds.end) }
+    if(retainedEnd!==undefined&&union.end>retainedEnd)return 'review'
+    onVerifiedSpeech?.(union)
+    return true
+  }
   // A single leading Spanish vocal reaction does not change the scripted line.
   // Require two independent matching reads, and preserve the whole audible reaction.
   const naturalReaction = (words: string[]) => spanish && wanted.length >= 2
@@ -220,7 +247,11 @@ async function transcribe(video: Buffer, language: string, mode: string, model: 
           const end = 'end' in raw ? raw.end : undefined
           const bounds = typeof start === 'number' && typeof end === 'number'
             && start >= 0 && end > start && end <= 16 ? { start, end } : undefined
-          resolve(bounds ? { text, bounds } : { text })
+          const wordData='words' in raw&&Array.isArray(raw.words)?raw.words:undefined
+          const wordEvidence=wordData&&wordData.length<=120&&wordData.every(w=>w&&typeof w.word==='string'&&w.word.trim()
+            &&typeof w.start==='number'&&typeof w.end==='number'&&Number.isFinite(w.start)&&Number.isFinite(w.end)
+            &&w.start>=0&&w.end>=w.start&&w.end<=16)?wordData as H3WordEvidence[]:undefined
+          resolve({ text,...(bounds?{ bounds }:{}),...(wordEvidence?{ words:wordEvidence }:{}) })
         } catch {
           reject(Error('No se pudo verificar la voz: respuesta inválida del transcriptor local.'))
         }
@@ -231,4 +262,11 @@ async function transcribe(video: Buffer, language: string, mode: string, model: 
     input.on('error', () => reject(signal.aborted ? signal.reason : Error('No se pudo verificar la pista local.')))
     input.end(video)
   })
+}
+
+/** Preserve two real local word-timing traces, not a normalized final transcript. */
+export async function inspectH3SpeechEvidence(video:Buffer,language:string,signal:AbortSignal) {
+  const first=await transcribe(video,language,'speech','tiny',signal)
+  const second=await transcribe(video,language,'speech','large-v3',signal)
+  return { first,second }
 }

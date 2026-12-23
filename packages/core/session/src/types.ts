@@ -298,6 +298,8 @@ export interface SessionEventMap {
       startedAt: number
       phaseAt: number
       scope?: 'turn' | 'production'
+      step?:number
+      steps?:number
       estimate?: { activeSeconds:number; renderSeconds:number; samples:number }
     }
     ordinal: number

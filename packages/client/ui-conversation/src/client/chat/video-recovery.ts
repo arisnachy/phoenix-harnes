@@ -1,7 +1,7 @@
 import type { ToolResultNode } from '@phoenix-ai/dsh-client-runtime/client'
 
 export type VideoRecovery = {
-  readonly category: 'action' | 'brief' | 'speaker'
+  readonly category: 'action' | 'brief' | 'speaker' | 'dialogue' | 'cast'
   readonly speaker?: string
   readonly resolved: boolean
 }
@@ -11,6 +11,7 @@ type Plan = {
   readonly image: string
   readonly video: string
   readonly scenes: readonly string[]
+  readonly dialogue: readonly string[]
   readonly speaker?: string
 }
 
@@ -25,7 +26,8 @@ function plan(raw: string | undefined): Plan | undefined {
       .map(m=>m[1]?.trim()).filter((name):name is string=>!!name)))
     const speaker=speakers.size===1?[...speakers][0]:undefined
     return { key:JSON.stringify([row.durationSeconds,row.seriesId,row.episode,row.workspace]),
-      image:string(row.imagePrompt),video:string(row.videoPrompt),scenes,...(speaker?{ speaker }:{}) }
+      image:string(row.imagePrompt),video:string(row.videoPrompt),scenes,
+      dialogue:Array.isArray(row.dialogue)?row.dialogue.map(string):[],...(speaker?{ speaker }:{}) }
   } catch { return undefined }
 }
 
@@ -40,6 +42,31 @@ export function videoRecovery(
   const commonImage=!!first.image && first.image===next.image
   const commonVideo=!!first.video && first.video===next.video
   if (!commonImage && !commonVideo) return undefined
+  // Structured plan evidence: only the exact preflight finding and corresponding
+  // repaired fields can turn orange to green. No inference from a generic error.
+  if (/Replanifica antes de generar\./u.test(raw)
+      && /dialogue: conserva solo las palabras pronunciadas, sin etiquetas de dirección\./u.test(raw)
+      && first.dialogue.length===next.dialogue.length && first.scenes.length===next.scenes.length) {
+    const markers=first.dialogue.map(line=>/^\[speaker:\s*([^\]\r\n]+)\]\s*(.+)$/iu.exec(line))
+    const changed=markers.some(Boolean)
+    const valid=first.dialogue.every((line,i)=>{
+      const mark=markers[i]
+      if(!mark)return line===next.dialogue[i]
+      const name=mark[1]?.trim().toLowerCase()
+      const matches=[...(next.scenes[i]??'').matchAll(/\[speaker:\s*([^\]\r\n]+)\]/giu)]
+      return mark[2]?.trim()===next.dialogue[i] && matches.length===1
+        && matches[0]?.[1]?.trim().toLowerCase()===name
+    })
+    if(changed&&valid) return { category:'dialogue',resolved }
+  }
+  if (
+    /Antes de renderizar, indica \[cast: nombres visibles\] en cada toma y \[anchor: estado inmóvil inicial\] en cada \[cut\]\./u.test(raw)
+      && first.scenes.length===next.scenes.length && JSON.stringify(first.dialogue)===JSON.stringify(next.dialogue)
+      && first.scenes.some(scene=>!/\[cast:\s*[^\]]+\]/iu.test(scene)||(/^\s*\[cut\]/iu.test(scene)&&!/\[anchor:\s*[^\]]+\]/iu.test(scene)))
+      && next.scenes.every(scene=>/\[cast:\s*[^\]]+\]/iu.test(scene)
+        &&(!/^\s*\[cut\]/iu.test(scene)||/\[anchor:\s*[^\]]+\]/iu.test(scene)))) {
+    return { category:'cast',resolved }
+  }
   if (/Cada toma necesita una acción literal y distinta\./iu.test(raw)
     && next.scenes.length>0 && next.scenes.every(Boolean) && new Set(next.scenes).size===next.scenes.length
     && JSON.stringify(first.scenes)!==JSON.stringify(next.scenes)) return { category:'action',resolved }

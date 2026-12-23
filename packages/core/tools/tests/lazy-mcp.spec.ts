@@ -1245,6 +1245,10 @@ it.each([
   ['¿En qué va el intro?', 'local_video_generation', false],
   ['Repite la prueba como VIDEO SUELTO, no como serie.', 'local_video_generation', true],
   ['No repitas el video', 'local_video_generation', false],
+  ['Rehaz el mismo corto de doce segundos y corrige los fallos que encontraste. Conserva la referencia de Mira, el guion original, las mismas tres tomas de cuatro segundos y el diálogo correcto. Revisa el resultado antes de entregarlo.', 'local_video_generation', true],
+  ['Corrige el mismo video que ya generaste.', 'local_video_generation', true],
+  ['Vuelve a generar el mismo corto.', 'local_video_generation', true],
+  ['No rehagas el mismo corto.', 'local_video_generation', false],
   ['sigue+', 'local_video_generation', false],
   ['Continúa el capítulo número 12 de la serie aventura', 'local_video_generation', true],
   ['No reanudes la serie aventura, episodio 2', 'local_video_generation', false],
@@ -1503,35 +1507,53 @@ it.each([
   const calls:string[]=[]
   ctx.tools.register({ ...tool(name),execute:async()=>{calls.push(name);return 'fixture receipt'} })
   try{
-    emitAgentEvent(ctx,agent,'agent/inbox/claimed',{ message:message(request,{kind:'user'}),turn:1 })
-    const invalid=await ctx.tools.execute({signal,callId:CallId('ungrounded-recovery'),name:'tool_search',agent,
-      arguments:{repair:name,intent:{userQuote:'unrelated invented instruction',action:'perform the requested correction'}}})
+    emitAgentEvent(ctx,agent,'agent/inbox/claimed',{ message:message(request,{ kind:'user' }),turn:1 })
+    const invalid=await ctx.tools.execute({ signal,callId:CallId('ungrounded-recovery'),name:'tool_search',agent,
+      arguments:{ repair:name,intent:{ userQuote:'unrelated invented instruction',action:'perform the requested correction' } } })
     expect(JSON.stringify(invalid.value).includes('Schema selected only')).toBe(false)
-    const selected=await ctx.tools.execute({signal,callId:CallId('semantic-recovery'),name:'tool_search',agent,
-      arguments:{repair:name,intent:{userQuote:request,action:'perform the requested correction'}}})
+    const selected=await ctx.tools.execute({ signal,callId:CallId('semantic-recovery'),name:'tool_search',agent,
+      arguments:{ repair:name,intent:{ userQuote:request,action:'perform the requested correction' } } })
     expect(JSON.stringify(selected.value).includes('Schema selected only')).toBe(admitted)
-    const result=await ctx.systemPrompt.assemble({scope:agent,requestProvider:'phoenix-local',incomingUserText:request,
-      localToolBudget:{maxTools:100,maxSchemaChars:100_000}})
+    const result=await ctx.systemPrompt.assemble({ scope:agent,requestProvider:'phoenix-local',incomingUserText:request,
+      localToolBudget:{ maxTools:100,maxSchemaChars:100_000 } })
     expect(result.tools.some(t=>t.name===name)).toBe(admitted)
-    await ctx.tools.execute({signal,callId:CallId('semantic-run'),name,agent,arguments:{}})
+    await ctx.tools.execute({ signal,callId:CallId('semantic-run'),name,agent,arguments:{} })
     expect(calls).toEqual(admitted?[name]:[])
-    emitAgentEvent(ctx,agent,'agent/inbox/claimed',{message:message('Cuéntame un chiste.',{kind:'user'}),turn:2})
-    await ctx.tools.execute({signal,callId:CallId('later-run'),name,agent,arguments:{}})
+    emitAgentEvent(ctx,agent,'agent/inbox/claimed',{ message:message('Cuéntame un chiste.',{ kind:'user' }),turn:2 })
+    await ctx.tools.execute({ signal,callId:CallId('later-run'),name,agent,arguments:{} })
     expect(calls).toEqual(admitted?[name]:[])
+  }finally{await ctx.fiber.dispose()}
+})
+it.each([{ request:'Que el empalme no se note y deja la toma anterior como está.',admitted:true },
+  { request:'No hagas otro video todavía.',admitted:false }])('ordinary semantic search shares repair admission: $request',async({ request,admitted })=>{
+  const { ctx,agent }=await mount()
+  Object.assign(agent,{ options:{ provider:'phoenix-local' } })
+  const name='local_video_generation',status='local_video_status'
+  let calls=0
+  ctx.tools.register({ ...tool(name),execute:async()=>{calls++;return 'fixture receipt'} })
+  ctx.tools.register(tool(status))
+  try{
+    emitAgentEvent(ctx,agent,'agent/inbox/claimed',{ message:message(request,{ kind:'user' }),turn:1 })
+    const search=await ctx.tools.execute({ signal,callId:CallId('media-both'),name:'tool_search',agent,arguments:{ names:[status,name] } })
+    expect(JSON.stringify(search.value)).toContain('repair')
+    const result=await ctx.tools.execute({ signal,callId:CallId('normal-semantic'),name:'tool_search',agent,arguments:{ names:[name],intent:{ userQuote:request,action:'perform the requested video correction' } } })
+    expect(JSON.stringify(result.value).includes('Schema selected only')).toBe(admitted)
+    await ctx.tools.execute({ signal,callId:CallId('normal-semantic-run'),name,agent,arguments:{} })
+    expect(calls).toBe(admitted?1:0)
   }finally{await ctx.fiber.dispose()}
 })
 it('recovers the exact previously used native video capability from the model selection without keyword matching',async()=>{
   const name='local_video_generation'
   const adapter=new NavigationAdapter([
-    {tool:{name,arguments:{}}},{text:'Video saved'},
-    {tool:{name:'tool_search',arguments:{query:name}}},{tool:{name,arguments:{}}},{text:'Revised'},
-    {tool:{name:'tool_search',arguments:{query:name}}},{text:'Not requested now'},
+    { tool:{ name,arguments:{} } },{ text:'Video saved' },
+    { tool:{ name:'tool_search',arguments:{ query:name } } },{ tool:{ name,arguments:{} } },{ text:'Revised' },
+    { tool:{ name:'tool_search',arguments:{ query:name } } },{ text:'Not requested now' },
   ])
   const ctx=await mountAgentLoop(adapter)
   let calls=0
-  ctx.tools.register({...tool(name),execute:async()=>{calls++;return 'fixture receipt'}})
-  const agent=ctx.agentLoop.create(SessionId('semantic-continuity-native-video'),{provider:'phoenix-local',model:'navigation-test'})
-  const run=async(text:string)=>{const idle=waitForIdle(ctx,agent);agent.followup(message(text,{kind:'user'}));await idle}
+  ctx.tools.register({ ...tool(name),execute:async()=>{calls++;return 'fixture receipt'} })
+  const agent=ctx.agentLoop.create(SessionId('semantic-continuity-native-video'),{ provider:'phoenix-local',model:'navigation-test' })
+  const run=async(text:string)=>{const idle=waitForIdle(ctx,agent);agent.followup(message(text,{ kind:'user' }));await idle}
   try{
     await run('Crea un video de prueba')
     await run('Deja la primera toma exactamente igual. En la segunda, que no se note el giro de cámara. Entrégame el corto completo ya arreglado, solo esa parte nueva.')

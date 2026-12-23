@@ -456,3 +456,21 @@ test('preflight adds a missing speaker marker only for a uniquely declared visib
   assert.throws(()=>compileNikoTimeline({ ...two,scenes:[two.scenes[0]!,
     '[cut] [cast: Aitana] [anchor: Aitana stands beside the desk.] Aitana listens to a voice over the radio.'] }),/hablante/u)
 })
+
+test('NG editorial clock supports three exact four-second cuts without relaxing legacy worker constraints',()=>{
+  const next=compileNikoTimeline({ ...plan,durationSeconds:12 },{ exactEditorialFrames:96 })
+  assert.deepEqual(next.shots.map(s=>s.keepFrames),[96,96,96])
+  assert.equal(next.targetFrames,288)
+  assert.throws(()=>compileNikoTimeline({ ...plan,durationSeconds:11 },{ exactEditorialFrames:96 }),/exactas/u)
+  assert.throws(()=>compileNikoTimeline({ ...plan,durationSeconds:12 }),/duración/u)
+})
+test('NG combined reference retains two visible people across a cut without applying legacy individual-anchor restriction',()=>{
+  const two={ ...plan,durationSeconds:8,dialogue:['',''],scenes:[
+    '[cast: Lucia, Tomas] Lucia lifts a paper bag. Tomas keeps stacking bread.',
+    '[cut] [cast: Lucia, Tomas] [anchor: Lucia holds the bag, Tomas stands at the shelf.] Lucia walks toward the door while Tomas stacks bread.',
+  ] }
+  assert.throws(()=>compileNikoTimeline({ ...two,durationSeconds:12 }),/referencia individual persistente/)
+  const result=compileNikoTimeline(two,{ exactEditorialFrames:96 })
+  assert.deepEqual(result.shots[1]?.returning,['Lucia','Tomas'])
+  assert.equal(result.targetFrames,192)
+})

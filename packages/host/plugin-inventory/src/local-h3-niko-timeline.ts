@@ -29,10 +29,11 @@ const actorKey = nikoIdentityKey
 const cut = /^\s*(?:\[(?:cut|scene change)\]\s*|(?:cut\s+to|corte\s+a|cambio\s+de\s+escena)\b\s*[:–—-]?\s*)/iu
 
 /** Parse explicit first-frame anchors and schedule independent tails before allocating GPU. */
-export function compileNikoTimeline(plan: Plan): NikoTimeline {
+export function compileNikoTimeline(plan: Plan, options?:{ exactEditorialFrames:96 }): NikoTimeline {
   const total=plan.scenes.length
   if(!total || total>240 || !Number.isFinite(plan.durationSeconds) || plan.durationSeconds<=0
     || !plan.nativeAudio || (plan.dialogue && plan.dialogue.length!==total))throw Error('Plan del director incompatible.')
+  if(options && (plan.durationSeconds!==total*4 || total<2 || total>3))throw Error('El director NG requiere tomas editoriales exactas de cuatro segundos.')
   assertNikoPlanPreflight(plan)
   const cutAware=plan.scenes.slice(1).some(scene=>cut.test(scene))
   const known=new Set<string>()
@@ -64,7 +65,8 @@ export function compileNikoTimeline(plan: Plan): NikoTimeline {
         }
       }else{
         returning=cast.filter(name=>known.has(actorKey(name))||plan.characterReferences?.some(ref=>actorKey(ref.name)===actorKey(name)))
-        if(returning.length>1)throw Error('Este perfil permite una referencia individual persistente por nuevo plano; replantea el encuadre.')
+        // Legacy Niko draws a separate individual anchor. NG retains joint latent and group context instead.
+        if(returning.length>1&&!options)throw Error('Este perfil permite una referencia individual persistente por nuevo plano; replantea el encuadre.')
         currentCast=cast
         cast.forEach(name=>known.add(actorKey(name)))
         if(index!==0) anchor=(anchorMark?.[1]??'').trim()
@@ -111,7 +113,7 @@ export function compileNikoTimeline(plan: Plan): NikoTimeline {
     if(line&&(speakers.length!==1 || (cutAware&&!cast.some(name=>actorKey(name)===actorKey(speakers[0]?.[1]??''))))) {
       throw Error('Falta hablante visible inequívoco en toma '+ordinal)
     }
-    const deliveredFrames=continuation?136:158
+    const deliveredFrames=options?.exactEditorialFrames??(continuation?136:158)
     return { ordinal,baseOrdinal,continuation,deliveredFrames,keepFrames:deliveredFrames,scene,anchor,cast,returning }
   })
   const requested=Math.round(plan.durationSeconds*24)

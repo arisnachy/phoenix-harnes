@@ -823,7 +823,7 @@ it('keeps video phase and numbers in a compact accessible status, with ETA only 
   const labelValues:Record<string,string>={ 'video.timing.rendering':'Renderizando toma {shot}',
     'video.timing.review':'Revisando toma {shot}', 'video.timing.lastPhase':'Última fase:',
     'video.timing.elapsed':'Tiempo transcurrido', 'video.timing.eta':'Tiempo aproximado de render restante',
-    'video.timing.elapsedShort':'Transcurrido', 'video.timing.remainingShort':'Render restante' }
+    'video.timing.elapsedShort':'Transcurrido', 'video.timing.remainingShort':'Render restante','video.timing.step':'paso {step}/{steps}' }
   const t=((key:string,value?:{ minutes:number;seconds:string })=>labelValues[key]
     ?? (value?.minutes ? value.minutes+'m '+value.seconds+'s' : value?.seconds+'s')) as ChatViewSlotProps['t']
   const preview={ callId:'niko' as never,previewId:'p',kind:'progress' as const,ordinal:1,total:3,
@@ -831,6 +831,8 @@ it('keeps video phase and numbers in a compact accessible status, with ETA only 
       estimate:{ activeSeconds:30,renderSeconds:90,samples:2 } } }
   const view=render(<VideoTiming preview={preview} live t={t} />)
   expect(screen.getByRole('status').textContent).toBe('Renderizando toma 1/3')
+  view.rerender(<VideoTiming preview={{ ...preview,ordinal:2,progress:{ ...preview.progress,step:4,steps:8 } }} live t={t}/>)
+  expect(screen.getByRole('status').textContent).toBe('Renderizando toma 2/3 · paso 4/8')
   expect(screen.getByRole('timer',{ name:'Tiempo transcurrido' }).textContent).toBe('Transcurrido15s')
   expect(screen.getByRole('note',{ name:'Tiempo aproximado de render restante' }).textContent).toMatch(/Render restante≈ 1m /u)
   view.rerender(<VideoTiming preview={{ ...preview,progress:{ ...preview.progress,phase:'review' } }}
@@ -862,6 +864,16 @@ it('shows only recovered, evidenced MiniMax adjustments as neutral in the same t
   const other=settled('other',3,'Cada toma necesita una acción literal y distinta.',good,'web_search')
   const receipts=(nodes:Parameters<typeof buildFlow>[0])=>buildFlow(nodes).flatMap(item=>item.kind==='activity'
     ? item.items.flatMap(entry=>entry.kind==='node'&&entry.receipt?[[entry.key,entry.receipt]]:[]):[])
+  const old={ ...good,scenes:['Ana speaks.','[cut] Ana looks.'],dialogue:['[speaker: Ana] Hola','[speaker: Ana] Adiós'] }
+  const fixed={ ...good,scenes:['[cast: Ana] Ana speaks. [speaker: Ana]','[cut] [cast: Ana] [anchor: Ana stands still.] Ana looks. [speaker: Ana]'],dialogue:['Hola','Adiós'] }
+  const tagged=settled('tagged',3,'Replanifica antes de generar. Toma 1 dialogue: conserva solo las palabras pronunciadas, sin etiquetas de dirección.',old)
+  const missing=settled('cast-missing',3,'Antes de renderizar, indica [cast: nombres visibles] en cada toma y [anchor: estado inmóvil inicial] en cada [cut].',{ ...old,dialogue:fixed.dialogue })
+  const repaired={ ...successor,data:{ root:{ ...successor.data.root,argsRaw:JSON.stringify(fixed) } } }
+  const validated=Object.fromEntries(receipts([tagged,missing,repaired,progress]))
+  expect(validated.tagged).toMatchObject({ failed:false,recovery:{ category:'dialogue',resolved:true } })
+  expect(validated['cast-missing']).toMatchObject({ failed:false,recovery:{ category:'cast',resolved:true } })
+  const changed={ ...repaired,data:{ root:{ ...repaired.data.root,argsRaw:JSON.stringify({ ...fixed,dialogue:['Alterado','Adiós'] }) } } }
+  expect(Object.fromEntries(receipts([tagged,changed,progress])).tagged).toMatchObject({ failed:true })
   const rows=Object.fromEntries(receipts([foreign,action,brief,speaker,unknown,other,successor,progress]))
   expect(rows.action).toMatchObject({ failed:false,recovery:{ category:'action',resolved:true } })
   expect(rows.brief).toMatchObject({ failed:false,recovery:{ category:'brief',resolved:true } })

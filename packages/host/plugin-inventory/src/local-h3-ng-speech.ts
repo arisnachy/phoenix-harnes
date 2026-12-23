@@ -1,0 +1,69 @@
+import { h3PronunciationAgreement, type H3WordEvidence } from './local-h3-dialogue.js'
+
+function requireDefined<T>(value:T|undefined|null):T {
+  if(value===undefined||value===null)throw Error('Missing required H3 state.')
+  return value
+}
+
+export interface NgSpeechTrace { readonly words?:readonly H3WordEvidence[] }
+export interface NgSpeechShot { readonly speaker:string;readonly line:string;readonly firstFrame:number;readonly lastExclusive:number }
+export interface NgCorroboratedSpeech { readonly speaker:string
+  readonly startFrame:number
+  readonly endFrame:number
+  readonly latestEndFrame:number }
+const fps=24
+const words=(s:string)=>s.normalize('NFKC').match(/[\p{L}\p{M}\p{N}]+/gu)??[]
+/** Only unique independently matched literal utterances on the actual master timeline.
+ * Never project the expected text into invented time bounds or infer speaker identity. */
+export function alignNgShotSpeech(shots:readonly NgSpeechShot[],first:NgSpeechTrace|null|undefined,
+  second:NgSpeechTrace|null|undefined,language:string):readonly (NgCorroboratedSpeech|undefined)[]{
+  function locate(shot:NgSpeechShot,trace:NgSpeechTrace|null|undefined){
+    const data=trace?.words
+    const wanted=words(shot.line).length
+    if(!data||!wanted||data.length>120)return undefined
+    const matches:{ start:number;end:number }[]=[]
+    for(let i=0;i<data.length;i++){
+      const selected:H3WordEvidence[]=[]
+      let count=0
+      for(let j=i;j<data.length&&count<wanted;j++){
+        const w=requireDefined(data[j])
+        if(!Number.isFinite(w.start)||!Number.isFinite(w.end)||w.end<w.start||w.start<0||w.end>16)break
+        if(selected.length&&w.start<requireDefined(selected[selected.length-1]).start)break
+        selected.push(w);count+=words(w.word).length
+      }
+      if(count!==wanted||!selected.length)continue
+      const start=requireDefined(selected[0]).start,end=requireDefined(selected[selected.length-1]).end
+      if(start*fps<shot.firstFrame||end*fps>shot.lastExclusive||end<=start)continue
+      const text=selected.map(w=>w.word).join(' ')
+      if(h3PronunciationAgreement(shot.line,text,text,language))matches.push({ start,end })
+    }
+    return matches.length===1?matches[0]:undefined
+  }
+  return shots.map((shot)=>{
+    if(!shot.speaker.trim()||shot.speaker.length>80||!Number.isSafeInteger(shot.firstFrame)
+      ||!Number.isSafeInteger(shot.lastExclusive)||shot.firstFrame<0||shot.lastExclusive<=shot.firstFrame)return undefined
+    const a=locate(shot,first),b=locate(shot,second)
+    if(!a||!b)return undefined
+    const startFrame=Math.ceil(Math.max(a.start,b.start)*fps),endFrame=Math.floor(Math.min(a.end,b.end)*fps)
+    if(endFrame<=startFrame+1)return undefined
+    return { speaker:shot.speaker,startFrame,endFrame,latestEndFrame:Math.ceil(Math.max(a.end,b.end)*fps) }
+  })
+}
+/** Intersection of two measured non-speech gaps, with words on both sides.
+ * Silence without valid word evidence is not permission to remove samples. */
+export function findNgVerifiedSeamGap(mixed:readonly number[],first:NgSpeechTrace|null|undefined,
+  second:NgSpeechTrace|null|undefined):[number,number]|undefined{
+  if(![1,2].includes(mixed.length)||mixed.some((f,i)=>!Number.isSafeInteger(f)||f<0||f!==requireDefined(mixed[0])+i))return undefined
+  const start=requireDefined(mixed[0])/fps,end=(requireDefined(mixed[mixed.length-1])+1)/fps
+  function gap(trace:NgSpeechTrace|null|undefined):[number,number]|undefined{
+    const timeline=trace?.words
+    if(!timeline||timeline.length<2||timeline.length>120||timeline.some((w,i)=>!w.word.trim()||!Number.isFinite(w.start)
+      ||!Number.isFinite(w.end)||w.start<0||w.end<w.start||w.end>16||(i>0&&w.start<requireDefined(timeline[i-1]).start)))return undefined
+    if(timeline.some(w=>w.start<end+.025&&w.end>start-.025))return undefined
+    const prev=timeline.filter(w=>w.end<=start-.025).map(w=>w.end)
+    const next=timeline.filter(w=>w.start>=end+.025).map(w=>w.start)
+    return prev.length&&next.length?[Math.max(...prev),Math.min(...next)]:undefined
+  }
+  const a=gap(first),b=gap(second)
+  return a&&b?[Math.max(a[0],b[0]),Math.min(a[1],b[1])]:undefined
+}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { findLocalH3StandaloneResume } from '../src/local-h3-standalone-resume.ts'
+import { findLocalH3StandaloneResume, findDeliveredH3Artifact } from '../src/local-h3-standalone-resume.ts'
 
 const human=(text:string)=>({ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',text }] } })
 const call=(callId:string,args:unknown)=>({ type:'tool/call',data:{
@@ -151,4 +151,21 @@ test('an empty retry within the original human request recovers the admitted eig
   assert.deepEqual(findLocalH3StandaloneResume([...events,call('b',fifteen)],'b'),{ kind:'resume',args:eight })
   assert.deepEqual(findLocalH3StandaloneResume([...events,human('Haz otro de quince segundos'),call('b',fifteen)],'b'),{ kind:'normal' })
   assert.deepEqual(findLocalH3StandaloneResume([...events,call('b',{ ...eight,imagePrompt:'Corrected composition' })],'b'),{ kind:'normal' })
+})
+
+test('empty follow-up after a completed standalone repair inspects the repaired artifact, never defaults to 15 seconds',()=>{
+  const path='C:\\workspace\\.artifacts\\generated-videos\\minimax-h3-11111111-1111-4111-8111-111111111111.mp4'
+  const receipt={ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:'repair' },content:[{ type:'tool-result',isError:false,content:[{ type:'text',text:'Video local generado: '+path+' MP4 de 4235986 bytes. Pista de video presente.' }] }] } } }
+  const events=[human('Rehaz el mismo corto'),call('repair',{ standaloneRepair:{ ordinal:2,direction:'Correct ladder' } }),receipt,call('review',{})]
+  assert.equal(findDeliveredH3Artifact(events,'review'),path)
+  assert.equal(findDeliveredH3Artifact([...events,human('Haz otro video'),call('new',{})],'new'),undefined)
+  assert.equal(findDeliveredH3Artifact([...events,human('Revisa este video sin cambios'),call('new-review',{})],'new-review'),path)
+})
+test('a complete NG candidate blocks an automatic full-plan retry, preserving the exact existing video',()=>{
+  const path='C:/workspace/.artifacts/generated-videos/minimax-h3-22222222-2222-4222-8222-222222222222.mp4'
+  const receipt=(id:string,ng:boolean)=>({ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:id },content:[{ type:'tool-result',isError:false,content:[{ type:'text',text:'Video local generado: '+path+' MP4 de 1582913 bytes. '+(ng?'Prueba local Director NG: montaje conjunto de 2 tomas. Candidato conservado: no es entrega aprobada.':'Otro motor.') }] }] } } })
+  const base=[human('Haz un corto'),call('ng',original),receipt('ng',true),call('repair',{ standaloneRepair:{ ordinal:2,direction:'Fix cup' } }),result('repair','INVALID_ARGS'),call('new-plan',changed)]
+  assert.equal(findDeliveredH3Artifact(base,'new-plan',true),path)
+  assert.equal(findDeliveredH3Artifact([...base,human('Haz otro video'),call('different',changed)],'different',true),undefined)
+  assert.equal(findDeliveredH3Artifact([human('Haz un corto'),call('ng',original),receipt('ng',false),call('new-plan',changed)],'new-plan',true),undefined)
 })

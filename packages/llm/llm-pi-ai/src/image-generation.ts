@@ -1,4 +1,4 @@
-import { explicitTwoShotPreservation, findLocalH3StandaloneResume } from './local-h3-standalone-resume.ts'
+import { explicitTwoShotPreservation, findLocalH3StandaloneResume, findDeliveredH3Artifact } from './local-h3-standalone-resume.ts'
 import { localH3RequestHasTerminalQa } from './local-h3-qa-terminal.ts'
 import { mediaProof, recordMediaProof } from './media-generation-proof.ts'
 import { recallSeriesCharacter, rememberSeriesCharacter } from './series-character-refs.ts'
@@ -87,6 +87,8 @@ interface LocalH3PreviewPublication {
     startedAt: number
     phaseAt: number
     scope?: 'turn' | 'production'
+    step?:number
+    steps?:number
     estimate?: { activeSeconds:number; renderSeconds:number; samples:number }
   }
   readonly kind: 'reference' | 'candidate' | 'accepted' | 'rejected' | 'assembly' | 'progress'
@@ -1842,6 +1844,8 @@ interface LocalH3Preview {
     startedAt: number
     phaseAt: number
     scope?: 'turn' | 'production'
+    step?:number
+    steps?:number
     estimate?: { activeSeconds:number; renderSeconds:number; samples:number }
   }
 }
@@ -1870,6 +1874,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
   services.tools.register({
     name: 'local_video_generation',
     description: [
+      'Si el candidato anterior del Director NG rechazado conserva sus referencias y el usuario pide rehacer o corregir el mismo video, llama standaloneRepair con el ordinal de la toma visual afectada, direction en ingles que corrija los hallazgos y replacementScene fiel al guion original. El Host comprueba si existen tomas aprobadas y permite solo el alcance seguro; no inventes otro plan ni pidas otra confirmacion si el usuario ya autorizo la reparacion.',
       'REVISA UNA TOMA GUARDADA: si el usuario pide conservar las anteriores, o el Host confirma dos defectos en el corte final independiente con prefijo aprobado, usa exclusivamente standaloneRepair {ordinal,direction,replacementScene}; nunca envíes otro guion completo.',
       'Usa MiniMax H3 primero para crear video. Para verificar disponibilidad sin renderizar usa local_video_status.',
       'Si falla, informa por qué y pide permiso antes de ofrecer otro motor. Primero planifica el guion y el reparto.',
@@ -1907,7 +1912,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         dialogue: { type: 'array', items: { type: 'string', maxLength: 500 }, maxItems: 240,
           description: 'Híbrido: frase literal e idioma solicitado por toma. Una línea vacía indica personajes en silencio y conserva ambiente, música y efectos. MiniMax genera la voz nativa.' },
         scenes: { type: 'array', items: { type: 'string' }, maxItems: 240,
-          description: 'Dirección visual interna en inglés (diálogo literal exclusivamente en dialogue). Una descripción distinta por toma: reparte la duración total de forma equilibrada en tomas de 5 a 15 s (máximo 240). Con Singularity en RTX 3060, usa tomas de 5–6 s a 480p y 50 tomas para 300 s. De 6 a 12 s se admiten dos tomas cortas. En el director local, para 8 s en dos cortes independientes usa cuatro segundos útiles por toma. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
+          description: 'Dirección visual interna en inglés (diálogo literal exclusivamente en dialogue). Una descripción distinta por toma: reparte la duración total de forma equilibrada en tomas de 5 a 15 s (máximo 240). Con Singularity en RTX 3060, usa tomas de 5–6 s a 480p y 50 tomas para 300 s. De 6 a 12 s se admiten dos tomas cortas. En el director local NG, para 8 s en dos cortes o 12 s en tres cortes solicitados, usa cuatro segundos útiles por toma. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
         visualStyle: { type: 'string', maxLength: 240,
           description: 'Estilo visual fijo para todos los planos de la producción: medio, líneas, paleta y técnica. No describe la acción.' },
         speakerVoices: { type: 'array', minItems: 1, maxItems: 12,
@@ -2007,9 +2012,12 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
             && row.estimate.activeSeconds>0 && Number.isFinite(row.estimate.renderSeconds)
             && row.estimate.renderSeconds>=row.estimate.activeSeconds && row.estimate.renderSeconds<=7200*item.total
             && Number.isSafeInteger(row.estimate.samples) && row.estimate.samples>0 && row.estimate.samples<=32 ? row.estimate : undefined
-          const previewId=item.revision+':progress:'+row.phase+':'+item.ordinal+':'+row.phaseAt
+          const validStep=row.phase==='rendering'&&typeof row.step==='number'&&typeof row.steps==='number'
+            &&Number.isInteger(row.step)&&Number.isInteger(row.steps)
+            && row.step >= 0 && row.steps >= 1 && row.steps <= 100 && row.step <= row.steps
+          const previewId=item.revision+':progress:'+row.phase+':'+item.ordinal+':'+row.phaseAt+(validStep?':'+row.step:'')
           session.append('tool/media-preview',{ callId,previewId,kind:item.kind,ordinal:item.ordinal,total:item.total,
-            progress:{ phase:row.phase,startedAt,phaseAt:row.phaseAt,scope:hasTurn?'turn':'production',...(estimate?{ estimate }:{}) } })
+            progress:{ phase:row.phase,startedAt,phaseAt:row.phaseAt,scope:hasTurn?'turn':'production',...(validStep?{ step:row.step,steps:row.steps }:{}),...(estimate?{ estimate }:{}) } })
           return
         }
         if (!Number.isInteger(item.ordinal) || (item.kind === 'reference' ? item.ordinal !== 0
@@ -2086,6 +2094,10 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           + ' Reanuda con resume=true, seriesId=' + value.seriesId + ' y episode=' + value.episode + '.' }
       }
       const requested=localH3Arguments(raw)
+      if(!requested.standaloneRepair&&session?.events&&localCallId){
+        const artifact=findDeliveredH3Artifact(session.events,localCallId,Object.keys(requested).length>0)
+        if(artifact)return { model,progress:'Revision del candidato ya guardado: '+artifact+'. No se inicio ningun render ni se modifico la duracion. Usa video_media_inspect con este path exacto; el host registro el archivo generado. Verifica la evidencia, no inventes un guion ni pidas otra carpeta.' }
+      }
       let standaloneRepair:{ ordinal:number;direction:string;replacementScene?:string }|undefined
       if(requested.standaloneRepair!==undefined){
         const edit=requested.standaloneRepair as Record<string,unknown>
@@ -2119,6 +2131,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         throw Error('No pude verificar un plan previo de este video suelto en este chat. No inicié otro video ni sustituí referencias.')
       }
       const args = localH3Arguments(existing?.kind === 'resume' ? existing.args : raw)
+      if(!Object.keys(args).length)throw Error('No hay un plan de video previo verificable para reanudar. No se iniciara una generacion con duracion por defecto. Si el video ya fue entregado, inspecciona el archivo exacto con video_media_inspect.')
       if (args.resume === true) {
         const { seriesId, episode } = args
         if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'

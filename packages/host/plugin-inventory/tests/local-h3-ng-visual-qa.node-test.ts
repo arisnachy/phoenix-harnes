@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { test } from 'node:test'
+import { reviewNgVisualEvidence, ngPhysicalSeams, type NgVisualReviewInput } from '../src/local-h3-ng-visual-qa.ts'
+import { createH3LocalVisionVerifier } from '../src/local-h3-local-vision.ts'
+const png=Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489','hex')
+const input:NgVisualReviewInput={ candidateSha:'a'.repeat(64),frames:288,
+  shots:[1,2,3].map(ordinal=>({ ordinal,scene:'Mira action '+ordinal,anchor:'Mira opening '+ordinal,cast:['Mira'] })),
+  dialogue:['First','Second','Third'],references:[{ label:'Mira',png,sha:createHash('sha256').update(png).digest('hex') }],
+  chunks:[{ start:0,end:107/24 },{ start:107/24,end:8 },{ start:8,end:12.25 }] }
+const signal=new AbortController().signal
+const extract=async(frames:readonly number[])=>frames.map(frame=>({ frame,png }))
+function setup(defect?:number,invalid?:boolean,wrongSpeaker=false){
+  const sent:number[][]=[]
+  const check=createH3LocalVisionVerifier({
+    baseURL:'http://127.0.0.1:17842/v1',manager:{ snapshot:()=>({ phase:'running',selectedModelId:'qwen4' }),
+      selectedModelMetadata:()=>({ id:'qwen4',backend:'strata',vision:true }),waitForMediaRestore:async()=>{} },
+    mediaLeaseReleased:()=>true,
+    extract,fetcher:async(_url,opts)=>{
+      const body=JSON.parse(String(opts?.body))
+      const frames=body.messages[1].content.filter((c:{ type:string;text?:string })=>c.type==='text'&&c.text?.startsWith('Fotograma real '))
+        .map((c:{ text:string })=>Number(c.text.match(/Fotograma real (\d+)/)?.[1]))
+      sent.push(frames)
+      if(body.messages[0].content.includes('states, lista de pares')){
+        const states=frames.map((_f:number,i:number)=>[String.fromCharCode(65+i),
+          wrongSpeaker?(i%2?'other-open':'other-closed'):(i%2?'open':'closed')])
+        return new Response(JSON.stringify({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({
+          states,...(wrongSpeaker?{ otherSpeaker:'Other actor' }:{}) }) } }] }))
+      }
+      const findings=['cast','props','style','continuity','narrative'].map(check=>({ check,
+        decision:check==='continuity'&&defect!==undefined&&frames.includes(defect)?'mismatch':'match',
+        frames:[frames[0],frames.at(-1)],reason:'Observed evidence' }))
+      return new Response(JSON.stringify({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(invalid?{}:{ findings }) } }] }))
+    },
+  })
+  return { sent,deps:{ check,extract } }
+}
+test('checks every shot, physical and editorial seam and the exact final assembly',async()=>{
+  const { sent,deps }=setup()
+  const result=await reviewNgVisualEvidence(input,deps,signal)
+  assert.equal(result.status,'consistent-samples')
+  assert.equal(result.lipSyncVerified,false)
+  assert.equal(result.mouthStatus,'pending')
+  assert.deepEqual(sent,[[0,47,95],[96,143,191],[192,239,287],[105,106,107,108,109],[190,191,192,193,194],[94,95,96,97,98],[0,144,287]])
+  assert.equal(result.records.length,7)
+  assert.deepEqual(ngPhysicalSeams(input),[107,192])
+})
+test('detecting a ghost at frame 108 prevents certification even if every shot and assembly matches',async()=>{
+  const { deps }=setup(108)
+  const result=await reviewNgVisualEvidence(input,deps,signal)
+  assert.equal(result.status,'visual-mismatch')
+  assert.equal(result.records.find(r=>r.kind==='seam')?.verdict.status,'visual-mismatch')
+})
+test('invalid evidence and missing physical information conservatively return candidate needs review',async()=>{
+  const { deps }=setup(undefined,true)
+  assert.equal((await reviewNgVisualEvidence(input,deps,signal)).status,'not-certified')
+  assert.equal((await reviewNgVisualEvidence({ ...input,chunks:[] },deps,signal)).status,'not-certified')
+})
+
+const withSpeech:NgVisualReviewInput={ ...input,
+  references:[...input.references,{ label:'group',png,sha:createHash('sha256').update(png).digest('hex') }],
+  speechBounds:[{ speaker:'Mira',startFrame:10,endFrame:60 },{ speaker:'Mira',startFrame:106,endFrame:146 },
+    { speaker:'Mira',startFrame:208,endFrame:248 }] }
+test('uses independent speech bounds and canonical speaker for real mouth evidence, never lipsync certification',async()=>{
+  const { deps,sent }=setup()
+  const result=await reviewNgVisualEvidence(withSpeech,deps,signal)
+  assert.equal(result.status,'consistent-samples')
+  assert.equal(result.mouthStatus,'consistent-samples')
+  assert.equal(result.lipSyncVerified,false)
+  assert.deepEqual(sent[1],[10,22,34,46,59])
+  assert.deepEqual(sent[3],[106,115,125,135,145])
+  assert.equal(result.records.filter(r=>r.kind==='shot').length,3)
+})
+test('wrong actor speech is a real visual finding, not a passing mouth result',async()=>{
+  const result=await reviewNgVisualEvidence(withSpeech,setup(undefined,false,true).deps,signal)
+  assert.equal(result.mouthStatus,'speaker-mismatch')
+  assert.equal(result.status,'visual-mismatch')
+  assert.equal(result.lipSyncVerified,false)
+})
+test('missing canonical group and crossed bounds remain pending without guessed mouth evidence',async()=>{
+  const result=await reviewNgVisualEvidence({ ...withSpeech,references:input.references },setup().deps,signal)
+  assert.equal(result.mouthStatus,'pending')
+  const crossed=await reviewNgVisualEvidence({ ...withSpeech,speechBounds:[{ speaker:'Mira',startFrame:80,endFrame:104 }] },setup().deps,signal)
+  assert.equal(crossed.mouthStatus,'pending')
+  assert.equal(crossed.status,'consistent-samples')
+})
+
+test('long authored scenes cannot hide boundary-specific evidence requirements or the next action',async()=>{
+  const { deps }=setup()
+  const boards:string[]=[]
+  const longInput={ ...input,shots:[
+    { ordinal:1,scene:'Walk toward the door. '+ 'Extended scene context. '.repeat(110),anchor:'Door exterior',cast:['Mira'] },
+    { ordinal:2,scene:'Climb to the telescope. '+ 'Extended scene context. '.repeat(110),anchor:'At ladder base',cast:['Mira'] },
+    { ordinal:3,scene:'Touch the telescope eyepiece. '+ 'Extended scene context. '.repeat(110),anchor:'Hand on eyepiece',cast:['Mira'] },
+  ] }
+  await reviewNgVisualEvidence(longInput,{ ...deps,check:async(review,signal)=>{
+    if(review.storyBoard.startsWith('Empalme '))boards.push(review.storyBoard)
+    return deps.check(review,signal)
+  } },signal)
+  const seam=boards.find(b=>b.includes('191 y 192'))!
+  assert.ok(seam.includes('Touch the telescope eyepiece'))
+  assert.ok(seam.includes('191')&&seam.includes('192'))
+  assert.ok(seam.includes('estado fisico observado'))
+  assert.ok(seam.includes('accion intermedia'))
+  assert.ok(seam.includes('no inferir'))
+  assert.ok(seam.length<=1600)
+})
+
+test('style review covers the entire frame, not just the actor, and respects explicitly authored hybrid style',async()=>{
+  const prompts:string[]=[]
+  const evaluate=async(style:string,mismatch:boolean)=>{
+    const { deps }=setup()
+    return reviewNgVisualEvidence({ ...input,visualStyle:style },{ ...deps,check:async(review,turn)=>{
+      const check=createH3LocalVisionVerifier({
+        baseURL:'http://127.0.0.1:17842/v1',manager:{ snapshot:()=>({ phase:'running',selectedModelId:'qwen4' }),
+          selectedModelMetadata:()=>({ id:'qwen4',backend:'strata',vision:true }),waitForMediaRestore:async()=>{} },
+        mediaLeaseReleased:()=>true,extract,fetcher:async(_url,opts)=>{
+          const body=JSON.parse(String(opts?.body))
+          prompts.push(body.messages[0].content)
+          const frames=body.messages[1].content.filter((c:{ type:string;text?:string })=>
+            c.type==='text'&&c.text?.startsWith('Fotograma real '))
+            .map((c:{ text:string })=>Number(c.text.match(/Fotograma real (\d+)/)?.[1]))
+          const findings=['cast','props','style','continuity','narrative'].map(check=>({ check,
+            decision:check==='style'&&mismatch?'mismatch':'match',
+            frames:[frames[0],frames.at(-1)],reason:mismatch&&check==='style'?'Live action cars visible in anime exterior':'Observed evidence' }))
+          return new Response(JSON.stringify({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings }) } }] }))
+        },
+      })
+      return check(review,turn)
+    } },signal)
+  }
+  assert.equal((await evaluate('anime entero',true)).status,'visual-mismatch')
+  assert.equal((await evaluate('anime en personajes; exterior y vehiculos live action expresamente elegidos',false)).status,'consistent-samples')
+  assert.ok(prompts.every(p=>p.includes('fondo/interior/exterior')&&p.includes('extras, objetos/vehiculos')))
+  assert.ok(prompts.every(p=>p.includes('expresamente un estilo hibrido')&&p.includes('referencia hibrida por accidente')))
+})

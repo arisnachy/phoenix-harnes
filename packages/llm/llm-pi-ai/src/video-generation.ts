@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { join, resolve } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { basename, dirname, join, resolve } from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
 import { open, copyFile, readFile, lstat, mkdir, realpath, writeFile } from 'node:fs/promises'
+import { resolveDshHome } from '@phoenix-ai/dsh-home-paths'
 
 export function parseVideoBrief(value: unknown): { imagePrompt: string; videoPrompt: string } {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Falta el guion del video.')
@@ -22,6 +23,22 @@ export function isVideoMp4(bytes: Buffer): boolean {
     && bytes.toString('ascii', 4, 8) === 'ftyp'
 }
 
+/** Record only a generated result in the Host's private receipt registry. */
+export async function recordWorkspaceVideoReceipt(path:string):Promise<void>{
+  const actual=await realpath(path),filename=basename(actual),folder=dirname(actual)
+  if(!/^minimax-h3-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.mp4$/iu.test(filename)||basename(folder)!=='generated-videos'||basename(dirname(folder))!=='.artifacts')throw Error('Ruta de resultado de video no valida.')
+  const info=await lstat(actual)
+  if(!info.isFile()||info.isSymbolicLink()||info.nlink!==1||info.size<128||info.size>64*1024*1024)return
+  const data=await readFile(actual)
+  if(!isVideoMp4(data)||data.length!==info.size)throw Error('El resultado no es un MP4 registrado valido.')
+  const home=resolveDshHome();await mkdir(home,{ recursive:true })
+  const registry=join(await realpath(home),'generated-media-receipts')
+  await mkdir(registry).catch((error:unknown)=>{if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error})
+  const dir=await lstat(registry)
+  if(!dir.isDirectory()||dir.isSymbolicLink()||(await realpath(registry)).toLowerCase()!==registry.toLowerCase())throw Error('Registro de medios no seguro.')
+  const receipt=JSON.stringify({ kind:'phoenix-generated-video-v1',path:actual,bytes:data.length,sha256:createHash('sha256').update(data).digest('hex') })
+  await writeFile(join(registry,filename+'.json'),receipt,{ flag:'wx' })
+}
 export async function saveWorkspaceVideo(cwd: string, data: Buffer | string): Promise<string> {
   if (typeof data !== 'string' && (!isVideoMp4(data) || data.length > 30_000_000)) throw new Error('MiniMax H3 no devolvió un MP4 válido.')
   let folder = await realpath(resolve(cwd))
@@ -37,9 +54,11 @@ export async function saveWorkspaceVideo(cwd: string, data: Buffer | string): Pr
   const path = join(folder, 'minimax-h3-' + randomUUID() + '.mp4')
   if (typeof data === 'string') {
     await copyFile(data, path, 1)
+    await recordWorkspaceVideoReceipt(path)
     return path
   }
   await writeFile(path, data, { flag: 'wx' })
+  await recordWorkspaceVideoReceipt(path)
   return path
 }
 

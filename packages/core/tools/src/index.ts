@@ -135,10 +135,20 @@ function localVideoIntent(text: string | undefined): boolean {
   if (text === undefined) return false
   const query = localDiscoveryText(text)
   if (videoNegatedRequest(query)
-    || /\b(?:no|nunca)\s+(?:(?:me|nos|lo|la|los|las)\s+){0,2}(?:generes?|crees?|hagas?|renderices?|produzcas?)\b/u.test(query)) return false
+    || new RegExp(
+      String.raw`\b(?:no|nunca)\s+(?:(?:me|nos|lo|la|los|las)\s+){0,2}`
+        + String.raw`(?:generes?|crees?|hagas?|renderices?|produzcas?|rehagas?|regeneres?|repitas?|corrijas?|repares?)\b`, 'u',
+    ).test(query)) return false
   // Direct editorial repairs must rediscover the same local engine, even when the
   // user describes the defect first and never says "generate".
-  const videoRepair = /(?:^|[.!?;:]\s*)(?:por favor[,\s]+)?(?:corrige|arregla|repara|ajusta|mejora|regenera|repite)\s+(?:(?:solo|solamente|unicamente)\s+)?(?:(?:el|la|este|esta|ese|esa)\s+)?(?:(?:primera|segunda|tercera|ultima|siguiente)\s+)?(?:toma|corte|empalme|video|clip|corto)\b/u
+  const videoRepair = new RegExp(
+    String.raw`(?:^|[.!?;:]\s*)(?:por favor[,\s]+)?`
+      + String.raw`(?:corrige|arregla|repara|ajusta|mejora|regenera|repite|rehaz|rehacer|vuelve a (?:generar|hacer|renderizar))\s+`
+      + String.raw`(?:(?:solo|solamente|unicamente)\s+)?`
+      + String.raw`(?:(?:el|la|este|esta|ese|esa)\s+)?(?:(?:mismo|misma)\s+)?`
+      + String.raw`(?:(?:primera|segunda|tercera|ultima|siguiente)\s+)?(?:toma|corte|empalme|video|clip|corto)\b`,
+    'u',
+  )
   if(videoRepair.test(query.trim()))return true
   // Accept a missing vowel only in a direct creation command, not in a quotation.
   const typedCreation = new RegExp(
@@ -1301,14 +1311,16 @@ export class ToolRuntime extends Service {
   private readonly actualHumanText = new WeakMap<ScopeKey,string>()
 
   private imageIntent(scope: ScopeKey | undefined, text: string): boolean {
-    return localExplicitImageIntent(text) || (scope !== undefined && (this.imageCorrection.has(scope)||this.semanticMedia.get(scope)?.has(NATIVE_IMAGE_GENERATION_TOOL)===true))
+    return localExplicitImageIntent(text)
+      || (scope !== undefined && (this.imageCorrection.has(scope)||this.semanticMedia.get(scope)?.has(NATIVE_IMAGE_GENERATION_TOOL)===true))
   }
 
   private readonly videoContinuation = new WeakSet<ScopeKey>()
   private readonly nativeVideoResume = new WeakSet<ScopeKey>()
 
   private videoIntent(scope: ScopeKey | undefined, text: string | undefined): boolean {
-    return localVideoIntent(text) || (scope !== undefined && (this.videoContinuation.has(scope)||this.semanticMedia.get(scope)?.has(LOCAL_VIDEO_TOOL)===true))
+    return localVideoIntent(text)
+      || (scope !== undefined && (this.videoContinuation.has(scope)||this.semanticMedia.get(scope)?.has(LOCAL_VIDEO_TOOL)===true))
   }
 
   private readonly localHumanText = new WeakMap<ScopeKey, string>()
@@ -1487,7 +1499,7 @@ export class ToolRuntime extends Service {
       name:'tools:local-deferred-capability-catalog',
       order:128,
       interpolateVariables:false,
-      text:({scope,requestProvider})=>{
+      text:({ scope,requestProvider })=>{
         if(!scope||!localDiscovery(scope,requestProvider)||this.modeFor(scope)==='code')return ''
         const visible=this.view(scope,requestProvider).visible
         const catalog=[
@@ -1744,7 +1756,7 @@ export class ToolRuntime extends Service {
     }
     const priorSemantic=this.semanticMedia.get(scope)
     if(intent!==undefined){
-      const evidence=intent as {userQuote?:unknown;action?:unknown}
+      const evidence=intent as { userQuote?:unknown;action?:unknown }
       const userText=this.actualHumanText.get(scope)
       if(!evidence||typeof evidence!=='object'||Array.isArray(evidence)
         ||typeof evidence.userQuote!=='string'||evidence.userQuote.trim().length<6||evidence.userQuote.length>2000
@@ -1753,7 +1765,8 @@ export class ToolRuntime extends Service {
       if(name===LOCAL_VIDEO_TOOL||name===NATIVE_IMAGE_GENERATION_TOOL){
         const query=localDiscoveryText(userText)
         const negative=name===LOCAL_VIDEO_TOOL?videoNegatedRequest(query):negatedMediaRequest(query)
-        if(negative||/^(?:[¡!¿?\s]*)(?:no|nunca)\s+(?:me\s+)?(?:corrijas|arregles|repares|ajustes|mejores|regeneres|repitas)\b/u.test(query))
+        if(negative
+          || /^(?:[¡!¿?\s]*)(?:no|nunca)\s+(?:me\s+)?(?:corrijas|arregles|repares|ajustes|mejores|regeneres|repitas)\b/u.test(query))
           return blocked('User explicitly forbade or deferred the operation. No action ran.')
         this.semanticMedia.set(scope,new Set([...(priorSemantic??[]),name]))
       }
@@ -1794,11 +1807,11 @@ export class ToolRuntime extends Service {
         type: 'object',
         properties: {
           ...(local ? { repair: { type: 'string', description: 'Exact name for scoped rediscovery without execution.' },
-            intent:{type:'object',properties:{
-              userQuote:{type:'string',description:'Verbatim phrase from the current human request authorizing the task.'},
-              action:{type:'string',description:'Brief semantic description of the operation the user wants.'},
+            intent:{ type:'object',properties:{
+              userQuote:{ type:'string',description:'Verbatim phrase from the current human request authorizing the task.' },
+              action:{ type:'string',description:'Brief semantic description of the operation the user wants.' },
             },required:['userQuote','action'],additionalProperties:false,
-            description:'For a requested action not recognized by eager presentation, ground semantic selection in the current user request.'} } : {}),
+            description:'For a requested action not recognized by eager presentation, ground semantic selection in the current user request.' } } : {}),
           query: {
             type: 'string',
             description: local ? 'Short Spanish or English capability keywords or exact tool names.' : 'Case-insensitive text matched against MCP tool names and descriptions.',
@@ -1849,6 +1862,15 @@ export class ToolRuntime extends Service {
       execute: (args, exec) => {
         if (local && exec.agent && args && typeof args === 'object' && 'repair' in args && typeof args.repair === 'string') {
           return Promise.resolve(this.repairSelection(exec.agent, args.repair.trim(), 'intent' in args ? args.intent : undefined))
+        }
+        // A grounded semantic request is the same scoped recovery whether the
+        // model writes repair or the normal exact names/query shape.
+        if(local&&exec.agent&&args&&typeof args==='object'&&'intent' in args){
+          const record=args as { names?:unknown;query?:unknown;intent?:unknown }
+          const exact=Array.isArray(record.names)&&record.names.length===1&&typeof record.names[0]==='string'?record.names[0]
+            :typeof record.query==='string'?record.query.trim():undefined
+          if(exact===LOCAL_VIDEO_TOOL||exact===NATIVE_IMAGE_GENERATION_TOOL)
+            return Promise.resolve(this.repairSelection(exec.agent,exact,record.intent))
         }
         return Promise.resolve(this.searchMcpTools(args, exec.agent))
       },
@@ -1927,7 +1949,8 @@ export class ToolRuntime extends Service {
     const nativeExact=requestedName===LOCAL_VIDEO_TOOL||requestedName===NATIVE_IMAGE_GENERATION_TOOL
     if(local&&scope!==undefined&&nativeExact&&view.visible.has(requestedName)&&view.visible.has(TOOL_SEARCH_NAME)
       &&!unapprovedMediaAlternative(requestedName,currentText,view.visible)){
-      if(requestedName===LOCAL_VIDEO_TOOL?!this.videoIntent(scope,currentText):currentText!==undefined&&!this.imageIntent(scope,currentText))
+      if(requestedName===LOCAL_VIDEO_TOOL?!this.videoIntent(scope,currentText)
+        :currentText!==undefined&&!this.imageIntent(scope,currentText))
         this.recoverRecentMediaSelection(scope,requestedName)
     }
     const candidates = [...view.visible.values()].filter(definition => !local
@@ -1942,8 +1965,8 @@ export class ToolRuntime extends Service {
     }
 
     if(local&&nativeExact&&view.visible.has(requestedName)&&!candidates.some(item=>item.name===requestedName)){
-      return {enabled:true,matched:1,selected:0,tools:[],recovery:
-        'The capability exists in the authorized registry. If the human requested an action, use repair with the exact name and intent containing the verbatim user quote and intended action. If the request is informational or forbids action, use read-only status. No action ran.'}
+      return { enabled:true,matched:1,selected:0,tools:[],recovery:
+        'The capability exists in the authorized registry. If the human requested an action, use repair with the exact name and intent containing the verbatim user quote and intended action. If the request is informational or forbids action, use read-only status. No action ran.' }
     }
     const query = typeof args.query === 'string' ? args.query.trim().toLocaleLowerCase() : ''
     const queryTerms = query.split(/\s+/u).filter(term => term.length > 0)
@@ -2107,11 +2130,16 @@ export class ToolRuntime extends Service {
       if (oldest === undefined) break
       discovered.delete(oldest)
     }
+    // Do not silently drop a native generation capability in a multi-name
+    // lookup merely because a status tool matched. Explain how to recover it.
+    const hiddenNative=local&&names?[...names].filter(name=>(name===LOCAL_VIDEO_TOOL||name===NATIVE_IMAGE_GENERATION_TOOL)
+      &&view.visible.has(name)&&!candidates.some(item=>item.name===name)):[]
     return {
       enabled: true,
       matched: matched.length,
       selected: selectedNames.length,
       tools: selected,
+      ...(hiddenNative.length?{ recovery:'Registered but not offered: '+hiddenNative.join(', ')+'. If the human requests action, use repair with the exact name and grounded intent. Status tools do not perform it. If forbidden or informational, do not execute.' }:{}),
     }
   }
 

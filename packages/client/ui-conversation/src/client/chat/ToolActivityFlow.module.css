@@ -584,3 +584,18 @@
   overflow-wrap: anywhere;
   color: var(--dsw-alias-label-secondary);
 }
+
+.referencePreviewHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 6px;
+  width: fit-content;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+  font-weight: 550;
+}
+.referencePreviewHeader .videoTimingIcon {
+  width: 24px;
+  height: 24px;
+}

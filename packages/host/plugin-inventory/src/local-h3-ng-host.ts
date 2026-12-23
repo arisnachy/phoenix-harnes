@@ -1,0 +1,379 @@
+import { createHash } from 'node:crypto'
+import { spawn,execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative } from 'node:path'
+import { resolvePhoenixHome } from './local-model/node-runtime.js'
+import type { LocalModelRuntimeManager } from './local-model/manager.js'
+import type { Plan } from './local-h3-production.js'
+import type { NikoPreviewSink } from './local-h3-niko-production.js'
+import { assertNikoPlanPreflight } from './local-h3-niko-preflight.js'
+import { compileNikoTimeline } from './local-h3-niko-timeline.js'
+import { type inspectH3SpeechEvidence, verifyLocalH3Dialogue } from './local-h3-dialogue.js'
+import { alignNgShotSpeech, findNgVerifiedSeamGap } from './local-h3-ng-speech.js'
+import { buildNgRetakeScenes, formatNgCandidateStatus } from './local-h3-ng-retake.js'
+import { reviewNgVisualMaster } from './local-h3-ng-visual-qa.js'
+import { assessNgBoundaryPlan, validateNgStateContract, buildNgWorkerScenes } from './local-h3-ng-continuity.js'
+import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
+
+import { readQualifiedNgRuntime } from './local-h3-ng-runtime.js'
+import { ngPreviewJobId, readNgCandidatePreview } from './local-h3-ng-preview.js'
+import { observeH3WorldSamples } from './local-h3-local-vision.js'
+import { extractH3VisualFrames } from './local-h3-visual-review.js'
+import { saveH3WorldReceipt, type H3WorldReceipt } from './local-h3-world-state.js'
+
+function requireDefined<T>(value:T|undefined|null):T {
+  if(value===undefined||value===null)throw Error('Missing required H3 state.')
+  return value
+}
+
+const readRuntime=()=>readQualifiedNgRuntime(join(resolvePhoenixHome(), 'video-ng-director-local.json'))
+const sha = (v: Buffer|string) => createHash('sha256').update(v).digest('hex')
+const pinnedModel = '2299f7312f8e639581881c02a4579d3a1270f1540dacb264a4a39dd2e33f7d0e'
+/** Use only an explicit, unique named speaker; never infer an unrelated face. */
+export function ngReferenceName(plan:Plan,cast:readonly string[]):string {
+  if(cast.length===1)return requireDefined(cast[0])
+  const markers=[...new Set(plan.scenes.flatMap(scene=>[...scene.matchAll(/\[speaker:\s*([^\]\r\n]+)\]/giu)]
+    .map(m=>requireDefined(m[1]).trim())))]
+  if(markers.length===1 && (plan.speakerVoices?.length??0)<=1 && (!plan.speakerVoices?.length
+    ||plan.speakerVoices[0]?.speaker.toLowerCase()===requireDefined(markers[0]).toLowerCase()))return requireDefined(markers[0])
+  if(plan.speakerVoices?.length===1)return requireDefined(plan.speakerVoices[0]).speaker
+  return 'Protagonista'
+}
+export function ngQualificationEligible(plan: Plan): boolean {
+  return (plan.durationSeconds === 8 || plan.durationSeconds === 12) && plan.scenes.length === plan.durationSeconds / 4 && !plan.series
+    && !plan.standaloneRepair && !plan.guideWav && !!plan.nativeAudio
+}
+function ngRequestIdentity(plan:Plan){
+  const { standaloneRepair:_repair,characterReferences,...clean }=plan
+  return sha(JSON.stringify({ ...clean,refs:characterReferences?.map(r=>({ name:r.name,sha:sha(r.png) })) }))
+}
+export async function ngSavedRetakeEligible(plan:Plan):Promise<boolean>{
+  const { standaloneRepair,...original }=plan
+  if(!standaloneRepair||!ngQualificationEligible(original))return false
+  const runtime=await readRuntime()
+  if(!runtime)return false
+  const folder=join(runtime.root,'host-requests',ngRequestIdentity(original))
+  const saved=await lstat(join(folder,'result-reviewed-v4.json')).catch(()=>undefined)
+  return !!saved?.isFile()&&!saved.isSymbolicLink()
+}
+/** Host-owned enablement; model arguments never select executable paths. */
+export async function localNgDirectorEnabled(): Promise<boolean> { return !!await readRuntime() }
+
+type NgProgress = { ordinal:number;total:number;step:number;steps:number;phase:'rendering'|'assembly';estimate?:{ activeSeconds:number;renderSeconds:number;samples:number } }
+/** Accept only real bounded, monotonic events of the owned child; discard unknown payloads. */
+function readNgProgress(value:unknown,total:number,prior:NgProgress|undefined):NgProgress|undefined{
+  if(!value||typeof value!=='object')return undefined
+  const r=value as { type?:string
+    ordinal?:number
+    total?:number
+    step?:number
+    steps?:number
+    phase?:string
+    estimate?:{ remainingSeconds?:number;samplerRemainingSeconds?:number;samples?:number } }
+  if(r.type!=='ng-progress'||r.total!==total||typeof r.ordinal!=='number'||!Number.isInteger(r.ordinal)||r.ordinal<1||r.ordinal>total
+    ||r.steps!==8||typeof r.step!=='number'||!Number.isInteger(r.step)||r.step<0||r.step>r.steps)return undefined
+  if(prior&&(r.ordinal<prior.ordinal||(r.ordinal===prior.ordinal&&r.step<prior.step)))return undefined
+  const phase=r.phase==='rendering'?'rendering':['decoding','prompt-completed','mounting'].includes(r.phase??'')?'assembly':undefined
+  if(!phase||(phase==='assembly'&&(r.ordinal!==total||r.step!==r.steps)))return undefined
+  const seconds=r.estimate?.remainingSeconds??r.estimate?.samplerRemainingSeconds
+  const samples=r.estimate?.samples
+  const estimate=phase==='rendering'&&typeof seconds==='number'&&Number.isFinite(seconds)&&seconds>0&&seconds<=7200*total
+    &&typeof samples==='number'&&Number.isSafeInteger(samples)&&samples>0?{ activeSeconds:seconds,renderSeconds:seconds,samples:Math.min(32,samples) }:undefined
+  return { ordinal:r.ordinal,total,step:r.step,steps:r.steps,phase,...(estimate?{ estimate }:{}) }
+}
+async function worker(root:string,entry:string,request: string, signal: AbortSignal,total:number,
+  onProgress:(p:NgProgress)=>Promise<void>,onCandidate:(ordinal:number,data:Buffer)=>Promise<void>): Promise<unknown> {
+  signal.throwIfAborted()
+  return new Promise((resolve, reject) => {
+    const p = spawn(process.execPath, [entry,'--render',request], {
+      cwd:root, windowsHide:true, stdio:['ignore','pipe','pipe','ipc'],
+      env:{ ...process.env, PHOENIX_NG_GPU_LEASE:'held-by-phoenix' },
+    })
+    let stdout = '', stderr = '', aborted = false
+    let prior:NgProgress|undefined, pending=Promise.resolve()
+    let ownedJob:string|undefined; const seenPreviews=new Set<number>()
+    p.on('message',(m)=>{
+      const job=ngPreviewJobId(m); if(job){if(!ownedJob)ownedJob=job;return}
+      if(ownedJob&&!aborted&&m&&typeof m==='object'&&(m as { type?:unknown }).type==='ng-take-preview'){
+        pending=pending.then(async()=>{const candidate=await readNgCandidatePreview(root,requireDefined(ownedJob),total,m)
+          if(candidate&&!aborted&&!seenPreviews.has(candidate.ordinal)){seenPreviews.add(candidate.ordinal)
+            await onCandidate(candidate.ordinal,candidate.data)}}).catch(()=>{});return
+      }
+      const next=readNgProgress(m,total,prior)
+      if(!next||aborted)return
+      prior=next
+      pending=pending.then(()=>onProgress(next)).catch(()=>{})
+    })
+    p.stdout?.on('data',(x:Buffer)=>{stdout=(stdout+x.toString()).slice(-65536)})
+    p.stderr?.on('data',(x:Buffer)=>{stderr=(stderr+x.toString()).slice(-2048)})
+    const stop=()=>{aborted=true; if(p.connected) p.send({ type:'abort' },()=>{})}
+    signal.addEventListener('abort',stop,{ once:true })
+    if(signal.aborted)stop()
+    p.once('error',(e)=>{signal.removeEventListener('abort',stop); reject(e)})
+    p.once('close',async (code)=>{
+      await pending
+      signal.removeEventListener('abort',stop)
+      if(aborted){reject(signal.reason??Error('Cancelado'));return}
+      if(code!==0){reject(Error('Director NG no completo el render. '+stderr));return}
+      try{resolve(JSON.parse(stdout.trim().split(/\r?\n/u).at(-1)??''))}
+      catch(e){reject(e)}
+    })
+  })
+}
+interface NgResult { completed:number; total:number; master:string; finishWarning:string }
+async function receipt(root:string,value:unknown,total:number):Promise<string> {
+  if(!value || typeof value!=='object')throw Error('Falta recibo NG.')
+  const r=value as { completed?:number
+    total?:number
+    master?:string
+    modelSha?:string
+    plannedFrames?:number
+    technical?:{ videoFrames:number;fps:number;audioSamples:number;audioRms:number } }
+  if(r.completed!==total||r.total!==total||r.modelSha!==pinnedModel||r.plannedFrames!==total*96
+    ||r.technical?.videoFrames!==total*96||r.technical.fps!==24||!(r.technical.audioSamples>0)||!(r.technical.audioRms>0)||!r.master)
+    throw Error('Recibo NG incompleto.')
+  return await checkedOutput(root,r.master)
+}
+async function checkedOutput(root:string,path:string):Promise<string> {
+  const file=await realpath(path), folder=await realpath(join(root,'jobs'))
+  const rel=relative(folder,file)
+  if(!rel||rel.startsWith('..')||isAbsolute(rel)||!file.toLowerCase().endsWith('.mp4')||!(await lstat(file)).isFile())
+    throw Error('Salida NG fuera del directorio autorizado.')
+  return file
+}
+
+export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager, signal:AbortSignal,
+  draw:()=>Promise<Buffer>, media:{ python:string }, preview?:NikoPreviewSink):Promise<NgResult>{
+  const runtime=await readRuntime()
+  if(!runtime)throw Error('Director NG local no configurado.')
+  const { root,entry }=runtime
+  if(plan.standaloneRepair){
+    if(!await ngSavedRetakeEligible(plan))throw Error('Falta el candidato NG original revisado. No se inicia otro video.')
+    const { standaloneRepair:edit,...original }=plan
+    const folder=join(root,'host-requests',ngRequestIdentity(original))
+    const prior=JSON.parse(await readFile(join(folder,'result-reviewed-v4.json'),'utf8')) as NgResult
+    const master=await receipt(root,JSON.parse(await readFile(join(folder,'worker-receipt.json'),'utf8')),original.scenes.length)
+    if(prior.master!==master||!prior.finishWarning.includes('no es entrega aprobada'))throw Error('No hay un rechazo verificable para rehacer.')
+    const digest=sha(await readFile(master,{ signal }))
+    const list=await readdir(folder)
+    const last=(prefix:string)=>list.filter(n=>new RegExp('^'+prefix+'-\\d+\\.json$','u').test(n)).sort().at(-1)
+    const visualFile=last('visual-review'),speechFile=last('speech-review')
+    if(!visualFile||!speechFile)throw Error('Falta evidencia visual o de voz. No se repite a ciegas.')
+    const visual=JSON.parse(await readFile(join(folder,visualFile),'utf8')) as { candidateSha:string;records:{ kind:string;ordinal:number;verdict:{ status:string } }[] }
+    const speech=JSON.parse(await readFile(join(folder,speechFile),'utf8')) as { candidateSha:string;speechBounds:unknown[] }
+    if(visual.candidateSha!==digest||speech.candidateSha!==digest||!Array.isArray(speech.speechBounds))throw Error('La evidencia no corresponde al video original.')
+    const dialogue=original.dialogue??original.scenes.map(()=>'')
+    const approved=original.scenes.map((_scene,i)=>visual.records.some(r=>r.kind==='shot'&&r.ordinal===i+1&&r.verdict.status==='consistent-samples')&&(!dialogue[i]?.trim()||!!speech.speechBounds[i]))
+    const scenes=buildNgRetakeScenes(original.scenes,dialogue,approved,edit.ordinal,edit.direction)
+    const sourceRequest=await lstat(join(folder,'request-retry.json')).then(()=>join(folder,'request-retry.json')).catch(()=>join(folder,'request.json'))
+    const stored=JSON.parse(await readFile(sourceRequest,'utf8')) as { plan:{ approvedReferences:{ path:string;name:string }[] } }
+    const canonical=await realpath(folder)
+    const refs=await Promise.all(stored.plan.approvedReferences.map(async(ref,i)=>{
+      const exact=join(canonical,'reference-'+i+'.png')
+      if((await realpath(ref.path)).toLowerCase()!==exact.toLowerCase()||(await lstat(exact)).isSymbolicLink())throw Error('Referencia original no autorizada.')
+      return { name:ref.name,png:await readFile(exact,{ signal }) }
+    }))
+    if(!refs.length)throw Error('Sin referencia original, no se rehace el corto.')
+    return await generateLocalNg({ ...original,scenes,characterReferences:refs },local,signal,
+      async()=>{throw Error('No se puede redibujar la referencia conservada.')},media,preview)
+  }
+  if(!ngQualificationEligible(plan)||!local.withImageGpuTurn)throw Error('Prueba NG requiere dos o tres tomas de cuatro segundos y relevo GPU.')
+  assertNikoPlanPreflight(plan)
+  const timeline=compileNikoTimeline(plan,{ exactEditorialFrames:96 })
+  const total=plan.scenes.length
+  const { characterReferences,...clean }=plan
+  const requestId=sha(JSON.stringify({ ...clean, refs:characterReferences?.map(r=>({ name:r.name,sha:sha(r.png) })) }))
+  const folder=join(root,'host-requests',requestId)
+  await mkdir(dirname(folder),{ recursive:true })
+  const saved=join(folder,'result.json')
+  const startedAt=Date.now()
+  const emit=async(kind:'reference'|'candidate'|'assembly'|'progress',ordinal:number, data:Buffer, phase:'references'|'rendering'|'review'|'assembly'|'done')=>{
+    await preview?.({ revision:requestId, sha:sha(data), data,kind,ordinal,total,
+      progress:{ phase,startedAt,phaseAt:Date.now() } })
+  }
+  const reviewed=join(folder,'result-reviewed-v4.json')
+  const reviewExisting=async(result:string,referenceRequest:string):Promise<NgResult>=>{
+    signal.throwIfAborted()
+    await emit('progress',total,Buffer.alloc(0),'review')
+    const video=await readFile(result)
+    await emit('assembly',total,Buffer.alloc(0),'assembly')
+    const expected=(plan.dialogue??[]).filter(Boolean).join(' ')
+    const speechEvidence:{ current?:Awaited<ReturnType<typeof inspectH3SpeechEvidence>>
+      raw?:Awaited<ReturnType<typeof inspectH3SpeechEvidence>> }={}
+    const verify=async(bytes:Buffer,limit?:number,capture:false|true|'raw'=false)=>await verifyLocalH3Dialogue(bytes,expected,requireDefined(plan.nativeAudio).language,signal,
+      undefined,undefined,limit,undefined,'strict-pronunciation',capture?(e)=>{if(capture===true)speechEvidence.current=e;else speechEvidence.raw=e}:undefined)
+      .catch(()=>{signal.throwIfAborted();return 'review' as const})
+    let voice=await verify(video,undefined,true)
+    // H3's native grid can deliver six extra frames at 12s. Keep the original
+    // and require independent proof that trimming did not discard spoken words.
+    let rawOriginal:string|undefined
+    if(total===3){
+      const raw=JSON.parse(await readFile(join(folder,'worker-receipt.json'),'utf8')) as {
+        rawMaster?:string
+        trimmedTailFrames?:number
+        rawTechnical?:{ videoFrames?:number } }
+      if(raw.trimmedTailFrames!==6||raw.rawTechnical?.videoFrames!==294||!raw.rawMaster)
+        throw Error('Falta evidencia del recorte de seis fotogramas.')
+      const original=await checkedOutput(root,raw.rawMaster)
+      rawOriginal=original
+      const rawVoice=await verify(await readFile(original),11.92,'raw')
+      if(rawVoice!==true)voice='review'
+    }
+    const receiptData=JSON.parse(await readFile(join(folder,'worker-receipt.json'),'utf8')) as { chunks:{ start:number;end:number }[] }
+    const seamFrames=receiptData.chunks.slice(1).map(c=>Math.round(c.start*24))
+    const inspected=await promisify(execFile)(media.python,['-B',join(root,'ng-seam-gate.py'),'--inspect',result,JSON.stringify(seamFrames)],
+      { signal,windowsHide:true,timeout:120000,maxBuffer:65536 })
+    const seamEvidence=JSON.parse(inspected.stdout) as { sourceSha256:string
+      videoFrames:number
+      seams:{ seam:number
+        mixedFrames:number[] }[] }
+    if(seamEvidence.sourceSha256!==sha(video)||seamEvidence.videoFrames!==total*96||seamEvidence.seams.length!==seamFrames.length)
+      throw Error('Falta revision del empalme real.')
+    const mixed=seamEvidence.seams.flatMap(s=>s.mixedFrames)
+    await writeFile(join(folder,'seam-review-'+Date.now()+'.json'),JSON.stringify(seamEvidence),{ flag:'wx',signal })
+    // Repair only a proven one/two-frame ghost on a declared cut, with two independent
+    // speech clocks enclosing the removal. Keep the original and the repaired candidate.
+    let repairMessage=''
+    const damaged=seamEvidence.seams.filter(s=>s.mixedFrames.length)
+    if(rawOriginal&&damaged.length===1){
+      const seam=requireDefined(damaged[0])
+      const ordinal=seamFrames.indexOf(seam.seam)+1
+      const declared=ordinal>0&&/^\s*\[(?:cut|scene change)\]/iu.test(plan.scenes[ordinal]??'')
+      ||ordinal>0&&/^\s*(?:\[cast:[^\]]+\]\s*)?\[(?:cut|scene change)\]/iu.test(plan.scenes[ordinal]??'')
+      const gap=findNgVerifiedSeamGap(seam.mixedFrames,speechEvidence.raw?.first,speechEvidence.raw?.second)
+      if(declared&&gap&&Math.abs(seam.seam-ordinal*96)<=22){
+        try{
+          const sourceSha256=sha(await readFile(rawOriginal,{ signal }))
+          const target=join(dirname(result),'repaired-seam-'+Date.now()+'.mp4')
+          const proof=await promisify(execFile)(media.python,['-B',join(root,'ng-seam-gate.py'),'--repair',rawOriginal,target,JSON.stringify({
+            sourceSha256,desiredFrames:total*96,hardEditFrame:seam.seam,mixedFrames:seam.mixedFrames,gapSeconds:gap,seams:seamFrames,
+            verifiedSpeechFree:true,declaredHardEdit:true,speechEvidence:'two independent local word timestamp traces' } )],
+          { signal,windowsHide:true,timeout:120000,maxBuffer:65536 })
+          const repaired=JSON.parse(proof.stdout) as { sourceSha256:string
+            master:string
+            candidateSha256:string
+            technical:{ videoFrames:number;fps:number }
+            postInspection:{ seams:{ mixedFrames:number[] }[] } }
+          const checked=await checkedOutput(root,target)
+          const repairedBytes=await readFile(checked,{ signal })
+          if(repaired.sourceSha256!==sourceSha256||repaired.master.toLowerCase()!==checked.toLowerCase()
+            ||repaired.candidateSha256!==sha(repairedBytes)
+          ||repaired.technical.videoFrames!==total*96||repaired.technical.fps!==24||repaired.postInspection.seams.some(s=>s.mixedFrames.length))throw Error('Invalid repaired evidence')
+          const voiceAfter=await verify(repairedBytes)
+          await writeFile(join(folder,'seam-repair-'+Date.now()+'.json'),JSON.stringify({ ...repaired,voiceAfter }),{ flag:'wx',signal })
+          repairMessage=' Se corrigieron los fotogramas mezclados en una copia, sin recortar palabras segun los dos relojes de voz; '+(voiceAfter===true?'dialogo corroborado en la copia. ':'la copia aun necesita revision de voz. ')+'La copia no se aprueba hasta revisar todo su contenido.'
+        }catch{signal.throwIfAborted();repairMessage=' La reparacion automatica no tuvo evidencia suficiente; se conserva el original.'}
+      }
+    }
+    const planned=JSON.parse(await readFile(referenceRequest,'utf8')) as { plan:{ approvedReferences:{ path:string;name:string }[] } }
+    const refs=await Promise.all(planned.plan.approvedReferences.map(async (r)=>{
+      const png=await readFile(r.path,{ signal })
+      return { label:r.name,png,sha:sha(png) }
+    }))
+    // Reuse the two local transcribers to recover real per-take bounds, even if another line failed.
+
+    const speechBounds=alignNgShotSpeech(timeline.shots.map((shot,i)=>({
+      speaker:/\[speaker:\s*([^\]]+)\]/iu.exec(shot.scene)?.[1]?.trim()??'',
+      line:plan.dialogue?.[i]??'',firstFrame:i*96,lastExclusive:(i+1)*96,
+    })),speechEvidence.current?.first,speechEvidence.current?.second,requireDefined(plan.nativeAudio).language)
+    await writeFile(join(folder,'speech-review-'+Date.now()+'.json'),JSON.stringify({ candidateSha:sha(video),speechBounds }),{ flag:'wx',signal })
+    const visual=await reviewNgVisualMaster({ candidateSha:sha(video),frames:total*96,shots:timeline.shots,speechBounds,
+      ...(plan.dialogue?{ dialogue:plan.dialogue }:{}),...(plan.visualStyle?{ visualStyle:plan.visualStyle }:{}),
+      references:refs,chunks:receiptData.chunks },{
+    // The receipt-bound master is in jobs, never in the host request metadata folder.
+      python:media.python,workspace:join(root,'jobs'),path:result,baseURL:PHOENIX_LOCAL_PROXY_BASE_URL,manager:local,
+      mediaLeaseReleased:()=>true,progress:async(kind,ordinal)=>{
+        await emit('progress',kind==='shot'?ordinal:total,Buffer.alloc(0),'review')
+      } },signal)
+    await writeFile(join(folder,'visual-review-'+Date.now()+'.json'),JSON.stringify(visual),{ flag:'wx',signal })
+    // Keep observed memory separate from the planned continuity contract. Do not
+    // promote a candidate to canon merely because an observation was returned.
+    let previousWorld:H3WorldReceipt|undefined
+    const worldStamp=Date.now()
+    let observedCount=0
+    for(const [i,shot] of timeline.shots.entries()){
+      const first=i*96,end=(i+1)*96
+      signal.throwIfAborted()
+      try{
+        const frames=await extractH3VisualFrames(media.python,join(root,'jobs'),result,total*96,[first,Math.floor((first+end-1)/2),end-1],signal)
+        const observed=await observeH3WorldSamples({ candidateSha:sha(video),ordinal:shot.ordinal,startFrame:first,endFrame:end,
+          decodedFrames:total*96,frames,
+          ...(previousWorld?{ previous:previousWorld }:{}) },{ baseURL:PHOENIX_LOCAL_PROXY_BASE_URL,manager:local,
+          mediaLeaseReleased:()=>true },signal)
+        if(!observed)break
+        await saveH3WorldReceipt(join(folder,'world-candidate-'+worldStamp+'-'+shot.ordinal+'.json'),result,observed,signal)
+        previousWorld=observed
+        observedCount++
+      }catch{signal.throwIfAborted();break}
+    }
+    const mismatches=visual.records.flatMap(record=>'findings' in record.verdict
+      ? record.verdict.findings.filter(f=>f.decision==='mismatch').map(f=>record.kind+' '+record.ordinal+': '+f.check+' '+f.reason):[]).slice(0,4)
+    const finishWarning=formatNgCandidateStatus({ total,voice:voice===true,visualStatus:visual.status,
+      mouthStatus:visual.mouthStatus,mixedFrames:mixed })
+    +repairMessage+' Memoria observada de candidato: '+observedCount+'/'+total+' tomas, sin promover a canon. '+(mismatches.length?' Hallazgos: '+mismatches.join('; ').slice(0,900):'')
+    const out:NgResult={ completed:total,total,master:result,finishWarning }
+    await writeFile(reviewed,JSON.stringify(out),{ flag:'wx',signal })
+    return out
+  }
+  try{
+    const result=JSON.parse(await readFile(saved,'utf8')) as NgResult
+    const master=await receipt(root,JSON.parse(await readFile(join(folder,'worker-receipt.json'),'utf8')),total)
+    if(result.master!==master||result.completed!==total||result.total!==total)throw Error('Recibo guardado no coincide.')
+    try{
+      const current=JSON.parse(await readFile(reviewed,'utf8')) as NgResult
+      if(current.master!==master||current.total!==total)throw Error('Revision conservada no coincide.')
+      return current
+    }catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e}
+    const referenceRequest=await lstat(join(folder,'request-retry.json')).then(()=>join(folder,'request-retry.json')).catch(()=>join(folder,'request.json'))
+    return await reviewExisting(master,referenceRequest)
+  }catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e}
+  // Fresh production only: check semantic causal continuity before any GPU lease or new reference.
+  const authoredStates=validateNgStateContract(plan.scenes)
+  const continuity=await assessNgBoundaryPlan(plan,{ baseURL:PHOENIX_LOCAL_PROXY_BASE_URL,manager:local },signal)
+  let preserved:Buffer|undefined
+  try{await mkdir(folder)}catch(e){
+    if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e
+    // The only allowed recovery is an explicit Host-side prequeue receipt for
+    // this exact request and reference. No automatic reuse after a queued job.
+    const proof=JSON.parse(await readFile(join(folder,'prequeue-recovery.json'),'utf8')) as {
+      requestId?:string
+      requestSha?:string
+      referenceSha?:string
+      reason?:string }
+    const oldRequest=await readFile(join(folder,'request.json'))
+    const png=await readFile(join(folder,'reference-0.png'))
+    if(proof.requestId!==requestId||proof.requestSha!==sha(oldRequest)||proof.referenceSha!==sha(png)
+       ||proof.reason!=='sole-generated-reference-name-mismatch-before-queue'||characterReferences?.length
+       ||ngReferenceName(plan,timeline.shots[0]?.cast??[])==='Protagonista')
+      throw Error('El intento NG anterior esta conservado. No se repetira un render a ciegas.')
+    await writeFile(join(folder,'retry-claimed'),requestId,{ flag:'wx',signal })
+    preserved=png
+  }
+  await writeFile(join(folder,'continuity-preflight-'+Date.now()+'.json'),JSON.stringify({ requestId,authoredStates,...continuity }),{ flag:'wx',signal })
+  const result=await local.withImageGpuTurn(async()=>{
+    const approvedReferences:{ path:string;id:string;name:string;description:string }[]=[]
+    const assets=characterReferences?.length?characterReferences:[{ name:ngReferenceName(plan,timeline.shots[0]?.cast??[]),
+      png:preserved??await draw() }]
+    for(const [i,asset] of assets.entries()){
+      signal.throwIfAborted()
+      const path=join(folder,'reference-'+i+'.png')
+      if(!preserved)await writeFile(path,asset.png,{ flag:'wx',signal })
+      approvedReferences.push({ path,id:'ref'+i,name:asset.name,description:'Maintain visual identity and outfit in all shots.' })
+      await emit('reference',0,asset.png,'references')
+    }
+    const request=join(folder,preserved?'request-retry.json':'request.json')
+    await writeFile(request,JSON.stringify({ plan:{ ...clean,scenes:buildNgWorkerScenes(timeline.shots,timeline.cutAware),approvedReferences } }),{ flag:'wx',signal })
+    await emit('progress',1,Buffer.alloc(0),'rendering')
+    const raw=await worker(root,entry,request,signal,total,async (p)=>{
+      await preview?.({ revision:requestId,sha:sha(Buffer.alloc(0)),data:Buffer.alloc(0),kind:'progress',ordinal:p.ordinal,total,
+        progress:{ phase:p.phase,startedAt,phaseAt:Date.now(),...(p.phase==='rendering'?{ step:p.step,steps:p.steps }:{}),...(p.estimate?{ estimate:p.estimate }:{}) } })
+    },async(ordinal,data)=>emit('candidate',ordinal,data,'rendering'))
+    const master=await receipt(root,raw,total)
+    await writeFile(join(folder,'worker-receipt.json'),JSON.stringify(raw),{ flag:'wx',signal })
+    return master
+  },signal)
+  const out=await reviewExisting(result,join(folder,preserved?'request-retry.json':'request.json'))
+  await writeFile(saved,JSON.stringify(out),{ flag:'wx',signal })
+  return out
+}

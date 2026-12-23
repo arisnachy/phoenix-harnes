@@ -4,6 +4,12 @@ import { lstat, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 
+function requireDefined<T>(value:T|undefined|null):T {
+  if(value===undefined||value===null)throw Error('Missing required H3 state.')
+  return value
+}
+
+
 export interface H3ReviewTimeline {
   readonly ordinal: number
   readonly previousScene?: string | undefined
@@ -22,6 +28,7 @@ export interface VisualInput {
   readonly rawFrames: number
   readonly trimHead: number
   readonly trimTail: number
+  readonly sampleOrdinals?: readonly number[]
   readonly speechExpected?: boolean
   readonly speech?: { readonly speaker: string; readonly startFrame: number; readonly endFrame: number }
 }
@@ -95,6 +102,13 @@ function framePlan(input: VisualInput) {
       || ![speech.startFrame, speech.endFrame].every(Number.isSafeInteger)
       || speech.startFrame < trimHead || speech.startFrame + 1 >= speech.endFrame || speech.endFrame > end + 1))) {
     return undefined
+  }
+  if (input.sampleOrdinals) {
+    const ordinals = input.sampleOrdinals
+    if (speech || ordinals.length < 3 || ordinals.length > 5 || ordinals[0] !== trimHead
+      || ordinals.at(-1) !== end || ordinals.some((n, i) => !Number.isSafeInteger(n)
+        || n < trimHead || n > end || (i > 0 && n <= requireDefined(ordinals[i - 1])))) return undefined
+    return [...ordinals]
   }
   return [...new Set([trimHead, input.timeline ? Math.floor((trimHead + end) / 2) : trimHead + 2, end, ...(speech
     ? h3SpeechSampleFrames(speech) : [])])].sort((a, b) => a - b)
@@ -325,8 +339,8 @@ sys.stdout.buffer.write(memory.getvalue())
 export async function composeH3FaceContactSheet(python:string,panels:readonly { label:string;png:Buffer }[],
   signal:AbortSignal):Promise<Buffer>{
   signal.throwIfAborted()
-  if(!isAbsolute(python)||panels.length<1||panels.length>3||new Set(panels.map(p=>p.label)).size!==panels.length
-    ||panels.some(p=>! /^[A-C]$/u.test(p.label)||!png(p.png,4*1024*1024)))throw Error('Panel de contacto inválido.')
+  if(!isAbsolute(python)||panels.length<1||panels.length>5||new Set(panels.map(p=>p.label)).size!==panels.length
+    ||panels.some(p=>! /^[A-E]$/u.test(p.label)||!png(p.png,4*1024*1024)))throw Error('Panel de contacto inválido.')
   const deadline=AbortSignal.any([signal,AbortSignal.timeout(20_000)])
   return await new Promise<Buffer>((resolve,reject)=>{
     const child=spawn(python,['-I','-c',contactSheetScript],{ windowsHide:true,signal:deadline,stdio:['pipe','pipe','ignore'] })

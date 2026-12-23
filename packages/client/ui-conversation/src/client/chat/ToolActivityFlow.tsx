@@ -1122,6 +1122,8 @@ function recoveryLabel(recovery:VideoRecovery,t:ChatViewSlotProps['t']):string {
   if(recovery.category==='speaker'&&recovery.speaker) {
     return t(recovery.resolved?'video.recovery.namedSpeaker':'video.recovery.pendingNamedSpeaker').replace('{speaker}',recovery.speaker)
   }
+  if(recovery.category==='dialogue')return t(recovery.resolved?'video.recovery.dialogue':'video.recovery.pendingDialogue')
+  if(recovery.category==='cast')return t(recovery.resolved?'video.recovery.cast':'video.recovery.pendingCast')
   if(!recovery.resolved)return t(recovery.category==='action'?'video.recovery.pendingAction':
     recovery.category==='brief'?'video.recovery.pendingBrief':'video.recovery.pendingSpeaker')
   return t('video.recovery.'+recovery.category as 'video.recovery.action'|'video.recovery.brief'|'video.recovery.speaker')
@@ -1231,20 +1233,22 @@ function ToolActivityGroup({
             ? item.receipt?.pendingReview ? (
               <VideoPendingReviewRow key={item.key} review={item.receipt.pendingReview} nodeKey={item.key} t={t} />
             ) : item.receipt?.recovery ? recovered.get(recoveryKey(item.receipt.recovery))?.[0]===item.key && (
-              <div key={item.key} className={css.videoRecovery} data-chat-anchor-key={item.key}>
-                <div className={css.videoRecoveryHeading}>
-                  <span className={css.videoRecoveryLabel}>{t('video.recovery.label')}</span>
-                  {item.receipt.recovery.resolved && <span className={css.videoRecoveryResolved}>
-                    <span aria-hidden="true">✓</span> {t('video.recovery.resolved')}
-                  </span>}
-                </div>
-                <span>{recoveryLabel(item.receipt.recovery,t)}</span>
-                <details>
-                  <summary>{t('video.recovery.details')}</summary>
+              <details key={item.key} className={css.videoReviewPendingRow} data-chat-anchor-key={item.key}>
+                <summary className={css.toggle} title={t('video.recovery.details')}>
+                  <ToolActivityIcon />
+                  <span className={css.receipt}>
+                    <span className={item.receipt.recovery.resolved?css.videoRecoveryResolved:css.videoReviewPendingLabel}>
+                      {item.receipt.recovery.resolved?<>✓ {t('video.recovery.resolved')}</>:t('video.reviewPending.label')}
+                    </span>
+                    {' · '}{recoveryLabel(item.receipt.recovery,t)}
+                  </span>
+                  <ToolActivityChevron open={false} />
+                </summary>
+                <div className={css.videoReviewPendingEvidence}>
                   {recovered.get(recoveryKey(item.receipt.recovery))?.map(key=>
                     <ChatNodeSeat key={key} nodeKey={key} t={t} {...seatProps} />)}
-                </details>
-              </div>
+                </div>
+              </details>
             ) : (
               <ChatNodeSeat
                 key={item.key}
@@ -1311,6 +1315,8 @@ export function VideoTiming({ preview,live,t,terminalAt }:{
   if(!row)return null
   const shot=preview.ordinal+'/'+preview.total
   const phase=t(`video.timing.${row.phase}` as const).replace('{shot}',shot)
+  const stepLabel=row.phase==='rendering'&&Number.isInteger(row.step)&&Number.isInteger(row.steps)
+    ?' · '+t('video.timing.step').replace('{step}',String(row.step)).replace('{steps}',String(row.steps)):''
   const elapsedMs=videoTimingElapsedMs(row,running,now,terminalAt)
   const elapsed=elapsedMs===undefined?undefined:formatRunDuration(elapsedMs,t)
   const phaseSeconds=Math.max(0,(now-row.phaseAt)/1000)
@@ -1322,7 +1328,7 @@ export function VideoTiming({ preview,live,t,terminalAt }:{
   return <div className={css.videoTiming} data-phase={row.phase} data-live={running || undefined}>
     <span className={css.videoTimingIdentity}>
       <span className={css.videoTimingIcon}><VideoTimingGlyph kind={row.phase} /></span>
-      <span role="status" className={css.videoTimingPhase}>{prefix}{phase}</span>
+      <span role="status" className={css.videoTimingPhase}>{prefix}{phase}{stepLabel}</span>
     </span>
     {(elapsed !== undefined || estimate) && <span className={css.videoTimingMetrics}>
       {elapsed !== undefined && <span role="timer" className={css.videoTimingElapsed} aria-label={elapsedLabel} title={elapsedLabel}>
@@ -1685,7 +1691,7 @@ function BrowserWorkspace({
                                 ? <div data-chat-flow-kind="generated-image"><MarkdownText text={item.markdown} /></div>
                                 : item.kind === 'images'
                                   ? <div data-chat-flow-kind="generated-image">
-                                    {item.previewLabel && <div>{item.previewLabel}</div>}
+                                    {item.previewLabel && <div className={css.referencePreviewHeader}><span className={css.videoTimingIcon}><VideoTimingGlyph kind="references" /></span><span>{seatProps.t('video.card.reference')}</span></div>}
                                     {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
                                   </div>
                                   : item.kind === 'optimistic'
@@ -1949,7 +1955,7 @@ export function ToolActivityFlow({
                                 : item.kind === 'images'
                                   ? (
                                     <div data-chat-flow-kind="generated-image">
-                                      {item.previewLabel && <div>{item.previewLabel}</div>}
+                                      {item.previewLabel && <div className={css.referencePreviewHeader}><span className={css.videoTimingIcon}><VideoTimingGlyph kind="references" /></span><span>{seatProps.t('video.card.reference')}</span></div>}
                                       {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
                                     </div>
                                   )

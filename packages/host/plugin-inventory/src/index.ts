@@ -1,5 +1,6 @@
 import type { DrawSceneInput } from './local-h3-niko-anchors.js'
 import type { NikoPreviewSink } from './local-h3-niko-production.js'
+import { generateLocalNg, localNgDirectorEnabled, ngQualificationEligible, ngSavedRetakeEligible } from './local-h3-ng-host.js'
 import { generateLocalNiko, localNikoDirectorEnabled } from './local-h3-niko-host.js'
 import { h3SpeakerVisualDirection, produce, type Plan } from './local-h3-production.js'
 import { resolveLocalH3FinishProfile, provisionLocalH3FinishProfile } from './local-h3-finish-runtime.js'
@@ -1333,6 +1334,9 @@ export class PluginInventoryGateway extends TypertRemoteService {
     }
     const ref = await loadRef2vaWorker()
     const media = await ref.verifyRef2va(ref2vaRoot, signal, profile)
+    if ('scenes' in brief && profile.id === singularityH3Profile && (ngQualificationEligible(brief)||await ngSavedRetakeEligible(brief)) && await localNgDirectorEnabled()) {
+      return await generateLocalNg(brief, local, signal, draw, media, preview)
+    }
     if ('scenes' in brief && await localNikoDirectorEnabled()) {
       if (profile.id !== singularityH3Profile) throw Error('El director activo requiere Singularity validado.')
       const hasCuts=brief.scenes.slice(1).some(scene=>/^\s*\[(?:cut|scene change)\]/iu.test(scene))

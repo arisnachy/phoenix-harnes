@@ -99,6 +99,8 @@ export type NikoPreview = {
     readonly phase: 'references' | 'rendering' | 'review' | 'assembly' | 'done'
     readonly startedAt: number
     readonly phaseAt: number
+    readonly step?:number
+    readonly steps?:number
     readonly estimate?: { readonly activeSeconds:number; readonly renderSeconds:number; readonly samples:number }
   }
 }
