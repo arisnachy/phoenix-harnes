@@ -162,3 +162,24 @@ test('tile fallback rejects invalid labels, ambiguity and the wrong selected por
     assert.equal(calls,mode==='wrong-portrait'?4:3)
   }
 })
+
+test('an oversized but uniquely identified face may recover via verified native tiles without redrawing the scene',async()=>{
+  let calls=0,composites=0
+  const rects:unknown[]=[]
+  const sheet=Buffer.from(png);sheet.writeUInt32BE(800,16);sheet.writeUInt32BE(800,20)
+  const result=await findH3SpeakerCrop(input,{ ...common,
+    fetcher:async(_url,opts)=>{
+      calls++
+      const body=JSON.parse(String(opts?.body))
+      if(calls===2){assert.match(body.messages[0].content,/paneles/);return answer({ match:'unique',speaker:'Ana',tile:'A' })('',{})}
+      return answer(calls===1?{ ...unique,visiblePeople:2,box:[120,40,700,1000] }:proof)('',{})
+    },
+    cropPng:async(source,rect)=>{
+      assert.equal(source,png);rects.push(rect)
+      const b=Buffer.from(png);b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);return b
+    },
+    composeContactSheet:async (panels)=>{composites++;assert.deepEqual(panels.map(p=>p.label),['A','B','C']);return sheet},
+  },signal)
+  assert.equal(calls,3);assert.equal(composites,1);assert.equal(rects.length,3)
+  assert.deepEqual(result?.rect,rects[0]);assert.equal(result?.sourceSha,input.sha)
+})

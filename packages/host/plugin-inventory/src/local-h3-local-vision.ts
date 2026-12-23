@@ -476,8 +476,12 @@ export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speak
           visiblePeople=Number(row.visiblePeople)
           sole=visiblePeople===1
           expanded=w>.65||h>.85||w*h>.4
-          if(expanded&&(!sole||w>.95||h>.96||w*h>.85))
+          if(expanded&&(!sole||w>.95||h>.96||w*h>.85)){
+            // Unique identity, but not a safe portrait box. Reuse the native tile
+            // fallback; never crop the broad box or redraw the approved scene.
+            if(options.composeContactSheet)return { retryCrop:true as const,visiblePeople }
             return reject('Retrato demasiado amplio; no hay un recorte individual seguro.')
+          }
           const x0=Math.floor(left*size.width/locSize.width),y0=Math.floor(top*size.height/locSize.height)
           const x1=Math.ceil(right*size.width/locSize.width),y1=Math.ceil(bottom*size.height/locSize.height)
           rect={ left:x0,top:y0,width:x1-x0,height:y1-y0 }
