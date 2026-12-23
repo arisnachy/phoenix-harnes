@@ -2329,6 +2329,8 @@ export class ToolRuntime extends Service {
     const videoTool = view.visible.get(LOCAL_VIDEO_TOOL)
     definitions = definitions.filter(definition => definition.name !== LOCAL_VIDEO_TOOL)
     if (videoTool !== undefined && requestProvider === 'phoenix-local' && this.videoIntent(scope, currentText)) definitions.push(videoTool)
+    const h3Reference = view.visible.get('local_h3_reference_read')
+    if (h3Reference !== undefined && requestProvider === 'phoenix-local' && this.videoIntent(scope, currentText) && !definitions.includes(h3Reference)) definitions.push(h3Reference)
     // Select only a definition already admitted above; this is not an execution grant.
     if (scope !== undefined && mode !== 'code' && requestProvider === 'phoenix-local'
       && this.nativeVideoResume.has(scope) && videoTool !== undefined && definitions.includes(videoTool)) {

@@ -1,0 +1,6 @@
+import assert from 'node:assert/strict';import {test} from 'node:test';import {waitSingle15PhaseAdmission} from './single15-phase-runner.mjs';
+const G=2**30,low={availableRAMBytes:40*G,systemCommitLimitBytes:100*G,systemCommitBytes:34*G},ok={...low,systemCommitBytes:10*G};
+const run=(snapshots,changes={})=>{let clock=0,n=0;return waitSingle15PhaseAdmission({observe:async()=>snapshots[Math.min(n++,snapshots.length-1)],minimumFreeRAM:30*G,maximumAdditionalCommitBytes:80*G,signal:new AbortController().signal,timeoutMs:10,pollMs:1,now:()=>clock,sleep:async ms=>{clock+=ms},...changes})};
+test('transient Windows headroom loss waits with the same exact phase budget; requires two healthy readings',async()=>{assert.deepEqual(await run([low,ok,low,ok,ok]),ok)});
+test('persistent shortage blocks without changing RAM or commit floors',async()=>{await assert.rejects(run([low]),/commit headroom/);await assert.rejects(run([{...ok,availableRAMBytes:2*G}]),/measured RAM/)});
+test('invalid cap and cancellation fail closed',async()=>{await assert.rejects(run([ok],{maximumAdditionalCommitBytes:0}),/Invalid/);const c=new AbortController();c.abort();await assert.rejects(run([ok],{signal:c.signal}),/abort/i)});

@@ -4,7 +4,7 @@ import { spawn,execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { resolvePhoenixHome } from './local-model/node-runtime.js'
 import type { LocalModelRuntimeManager } from './local-model/manager.js'
 import type { Plan } from './local-h3-production.js'
@@ -248,7 +248,14 @@ export async function generateLocalNgSingle15(plan:Plan,local:LocalModelRuntimeM
     const claim=JSON.stringify({ qualificationId:marker.qualificationId,requestId,requestSha,
       referenceSha:marker.referenceSha,at:Date.now() })
     await mkdir(dirname(folder),{ recursive:true })
-    await writeFile(claimPath,claim,{ flag:'wx',signal })
+    const markerName=basename(claimPath)
+    const existingClaims=await readdir(dirname(claimPath))
+    if(existingClaims.some(name=>name===markerName||name.startsWith(markerName+'.')))
+      throw Error('La calificacion de esta toma ya fue consumida. Conserva el plan; solo el Host puede autorizar una recuperacion. Nunca renombres ni borres registros de la prueba.')
+    try{await writeFile(claimPath,claim,{ flag:'wx',signal })}catch(e){
+      if((e as { code?:string }).code==='EEXIST')throw Error('La calificacion de esta toma ya fue consumida. Solo el Host puede autorizar su recuperacion.')
+      throw e
+    }
     await mkdir(folder)
     await writeFile(referencePath,png,{ flag:'wx',signal })
     await writeFile(request,requestBytes,{ flag:'wx',signal })
@@ -257,7 +264,12 @@ export async function generateLocalNgSingle15(plan:Plan,local:LocalModelRuntimeM
     const raw=await worker(root,join(root,multi?'ng-single15-multi-worker.mjs':'ng-single15-worker.mjs'),request,signal,1,async(p)=>{
       await preview?.({ revision:requestId,sha:sha(Buffer.alloc(0)),data:Buffer.alloc(0),kind:'progress',ordinal:p.ordinal,total:1,
         progress:{ phase:p.phase,startedAt,phaseAt:Date.now(),...(p.phase==='rendering'?{ step:p.step,steps:p.steps }:{}) } })
-    },async()=>{},single15Env(marker,media.python,requestSha,sha(claim)))
+    },async()=>{},single15Env(marker,media.python,requestSha,sha(claim))).catch((error:unknown)=>{
+      signal.throwIfAborted()
+      if(error instanceof Error&&/Insufficient (?:phase commit headroom|measured RAM)/u.test(error.message))
+        throw Error('La reserva de RAM o memoria comprometida no alcanzo antes de la fase. El guion y referencia quedan conservados; no se autorizo repetir el trabajo ni modificar registros internos. La recuperacion de esta calificacion es responsabilidad del Host.')
+      throw error
+    })
     const result=await verifySingle15Receipt(root,raw,marker,requestId,requestSha,sha(claim),plan.dialogueTurns?.length)
     await writeFile(join(folder,'worker-receipt.json'),JSON.stringify(raw),{ flag:'wx',signal })
     return result

@@ -1653,3 +1653,13 @@ it('keeps the native media capability executable across repeated low-budget loca
     expect(calls).toEqual([video,image])
   }finally{await ctx.fiber.dispose()}
 })
+
+it('keeps exact original H3 reference reader reachable in natural video production without adding a write capability', async()=>{
+  const { ctx,agent }=await mount()
+  const local=Object.assign(agent,{ options:{ provider:'phoenix-local' } })
+  for(const name of ['local_video_generation','local_video_status','local_h3_reference_read'])ctx.tools.register(tool(name))
+  const result=await ctx.systemPrompt.assemble({ scope:local,requestProvider:'phoenix-local',incomingUserText:'Haz una sola toma continua de 15 segundos en video con una conversacion entre dos personajes',localToolBudget:{ maxTools:100,maxSchemaChars:100_000 } })
+  expect(result.tools.map(t=>t.name)).toEqual(expect.arrayContaining(['local_video_generation','local_h3_reference_read']))
+  const search=await ctx.tools.execute({ signal,callId:CallId('h3-reference'),name:'tool_search',agent:local,arguments:{ query:'local_h3_reference_read',limit:1 } })
+  expect(JSON.stringify(search.value)).toContain('local_h3_reference_read')
+})

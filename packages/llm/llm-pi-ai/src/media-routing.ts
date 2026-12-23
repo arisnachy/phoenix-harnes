@@ -1,3 +1,4 @@
+import { h3LibraryContext } from './local-h3-reference-library.ts'
 import type { GenerateOptions } from '@phoenix-ai/dsh-llm'
 import { H3_OFFICIAL_SKILL_COMMIT,readOfficialH3PromptSkill,type OfficialH3Mode,type OfficialH3SkillResult } from './local-h3-official-skill.ts'
 
@@ -142,7 +143,8 @@ export function mediaRoute(host: Inventory | undefined) {
  * @returns Request with authoritative, read-only media routing guidance.
  */
 export function withMediaRoute(options: GenerateOptions, resolve?: () => ReturnType<typeof mediaRoute>,
-  loadOfficial:(mode:OfficialH3Mode)=>OfficialH3SkillResult=readOfficialH3PromptSkill): GenerateOptions {
+  loadOfficial:(mode:OfficialH3Mode)=>OfficialH3SkillResult=readOfficialH3PromptSkill,
+  loadLibrary:(query:string,mode:OfficialH3Mode)=>string[]=h3LibraryContext): GenerateOptions {
   if (!resolve || options.provider !== 'phoenix-local') return options
   const message = options.messages.findLast(m => m.role === 'user' && m.source.kind === 'user')
   const text = message?.content.filter(b => b.type === 'text').map(b => b.text).join(' ') ?? ''
@@ -168,10 +170,11 @@ export function withMediaRoute(options: GenerateOptions, resolve?: () => ReturnT
   ]:official?[official.status==='invalid'
     ?'Skill oficial local incompleta o modificada; no generes video hasta instalar la revisión fijada. No recuperes de internet ni afirmes que la leíste.'
     :'La skill oficial completa todavía no está instalada; no afirmes que fue leída. Sigue solo la guía local legacy si el usuario no pide la skill oficial, y no inicies la prueba nativa de 15 segundos.']: []
-  const system = [options.system,...officialGuide, ...(production ? localDirectorGuide : []),
+  const system = [options.system,...officialGuide, ...(production ? loadLibrary(query,route.video===baseName?'base':'ref2va') : []), ...(production ? localDirectorGuide : []),
     production && 'Alcance: la regla de una frase y un hablante por toma pertenece a perfiles cortos legacy/NG actuales. '
       +'Solo cuando el Host habilite y califique explícitamente la toma nativa continua de 15 segundos y el esquema real exponga dialogueTurns, admite múltiples turnos literales temporizados en dicha toma; '
       +'usa exclusivamente ese campo tipado y voces de los hablantes previstos, sin duplicar el diálogo en scenes. Sin ambas condiciones no inventes dialogueTurns, no fuerces esta ruta ni rebajes las reglas legacy.',
+    production && 'Los recibos de calificacion, marcadores, caches y archivos internos del Host son de solo lectura para el modelo. Nunca los renombres, borres ni manipules para habilitar un reintento. Usa solo la recuperacion autorizada por el Host; si el recurso fisico no alcanza, conserva el plan y reporta la causa.',
     production && 'Si es un video suelto, omite seriesId, episode, cast y characters aunque tenga varias tomas. Describe el reparto en imagePrompt y scenes.',
     production && 'Para una serie conserva seriesId y episode. Para seguir consulta local_video_status(seriesId) y reanuda con '
       + 'resume=true, seriesId y episode si sigue pendiente.',

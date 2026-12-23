@@ -1,3 +1,4 @@
+import { H3_LIBRARY_RULES,readH3LibraryFile,searchH3Library } from './local-h3-reference-library.ts'
 import { assertOfficialH3PromptSkill,readOfficialH3PromptSkill } from './local-h3-official-skill.ts'
 import { extractSingle15RequiredLiterals,parseSingle15DialogueTurns } from './local-h3-single15-turns.js'
 import { deriveLocalH3VideoPrompt } from './local-h3-brief.js'
@@ -1877,6 +1878,22 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
   } | undefined => (ctx.get as (name: string) => unknown)('pluginInventory') as ReturnType<typeof host>
   if (process.platform !== 'win32') return
   installLocalVideoStatus(ctx, services)
+  services.tools.register({
+    name:'local_h3_reference_read',
+    description:'Biblioteca MiniMax H3 local, solo lectura. Busca documentos oficiales y comunitarios con query o lee contenido original completo por id exacto. Sin red ni ejecución.',
+    parameters:{ type:'object',additionalProperties:false,properties:{ query:{ type:'string' },id:{ type:'string' },offset:{ type:'integer',minimum:0 },limit:{ type:'integer',minimum:1,maximum:100 } } },
+    output:{ schema:{ type:'string' },render:(_args,value)=>[{ type:'text',text:String(value) }] },
+    timeoutMs:5_000,
+    async execute(raw,exec){
+      exec.signal.throwIfAborted()
+      const args=raw as { query?:string;id?:string;offset?:number;limit?:number }
+      if(args.id)return H3_LIBRARY_RULES+'\nDOCUMENTO '+args.id+'\n'+readH3LibraryFile(args.id)
+      const catalog=searchH3Library(args.query),offset=Math.max(0,args.offset??0),limit=Math.min(100,Math.max(1,args.limit??40))
+      const documents=catalog.documents.slice(offset,offset+limit)
+      const nextOffset=offset+documents.length<catalog.documents.length?offset+documents.length:null
+      return JSON.stringify({ ...catalog,documents,total:catalog.documents.length,nextOffset })
+    },
+  })
   services.tools.register({
     name: 'local_video_generation',
     description: [

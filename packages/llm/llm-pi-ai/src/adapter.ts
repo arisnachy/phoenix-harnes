@@ -1,3 +1,4 @@
+import { auditH3ReferenceWire } from './local-h3-reference-library.ts'
 import { withMediaRoute, type mediaRoute } from './media-routing.ts'
 /**
  * Generic pi-ai-backed implementation of the Harness LLM seam.
@@ -776,8 +777,9 @@ export class PiAiAdapter extends LlmAdapter {
       // The dynamic OpenRouter route owns its actual output capacity.
       const providerOwnedOutput = options.provider === 'openrouter'
         && wireModel.api === 'openai-completions' && options.maxTokens === undefined
+      const auditH3Wire=localCompletions&&process.env.PHOENIX_H3_SKILL_WIRE_AUDIT==='1'&&(options.system??'').includes('FUENTE H3 DE REFERENCIA ')
       const needsPayloadProjection = requiresFunctionSchemaProjection || codexWireReasoningEffort !== undefined
-        || auditLocalWire || codexFast || providerOwnedOutput
+        || auditH3Wire || auditLocalWire || codexFast || providerOwnedOutput
       const streamOptions: SimpleStreamOptions = {
         ...profileOptions(profile, reasoning, apiKey),
         ...needsPayloadProjection
@@ -792,6 +794,7 @@ export class PiAiAdapter extends LlmAdapter {
               const accelerated = codexFast && typeof wire === 'object' && wire !== null && !Array.isArray(wire)
                 ? { ...wire, service_tier: 'priority' }
                 : wire
+              if(auditH3Wire)console.info('[PHOENIX H3 WIRE CHECK] '+JSON.stringify(auditH3ReferenceWire(options.system??'',accelerated)))
               if (auditLocalWire) {
                 // Only token counts, never the actual prompt, response or tool schemas.
                 const fields = accelerated as Record<string, unknown>
