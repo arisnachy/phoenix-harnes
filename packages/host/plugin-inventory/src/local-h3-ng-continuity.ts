@@ -1,4 +1,4 @@
-import { H3_PRODUCTION_LIMITS } from '@phoenix-ai/dsh-llm'
+import { H3_PRODUCTION_LIMITS, HarnessError } from '@phoenix-ai/dsh-llm'
 import { H3_STYLE_PLAN_CONTRACT, H3_PROP_TOPOLOGY_PLAN_CONTRACT } from './local-h3-style-contract.ts'
 import { buildAdaptiveCinemaBrief, type CinemaRole } from './local-h3-cinema-adaptive.ts'
 import { simulateH3CinematicPlan, type H3CinematicSimulation, type H3SimulationResult } from './local-h3-cinematic-simulator.ts'
@@ -28,7 +28,7 @@ type Options = {
 type PhysicalState=string|Record<string,unknown>
 type EntityState={ id:string;role?:'primary'|'secondary';previousEnd:PhysicalState;nextStart:PhysicalState }
 type EnvironmentState={ previousEnd:PhysicalState;nextStart:PhysicalState }
-type Boundary = { from:number;to:number;actorStates:EntityState[];propStates:EntityState[];environment:EnvironmentState;narrativeDependencies:number[];visualDependencies:number[];previousEnd:PhysicalState;nextStart:PhysicalState;bridge:string;decision:'continuous'|'motivated-cut'|'gap'|'unclear';reason:string;authoredEndpointCheck?:NgEndpointCheck }
+type Boundary = { from:number;to:number;actorStates:EntityState[];propStates:EntityState[];environment:EnvironmentState;narrativeDependencies:number[];visualDependencies:number[];previousEnd:PhysicalState;nextStart:PhysicalState;bridge:string;decision:'continuous'|'motivated-cut'|'gap'|'unclear';reason:string;authoredEndpointCheck?:NgEndpointCheck;gapEvidence?:{ entity:string;previousQuote:string;nextQuote:string };semanticDisposition?:'authored-contract-only' }
 /** Predicted speaking time is separate from the later measured ASR clock. */
 export function buildNgSpeechSchedule(plan:Plan){
   return plan.scenes.flatMap((scene,i)=>{
@@ -49,7 +49,7 @@ export function collectNgAffectedShots(failed:number,dependencies:readonly NgDep
     &&[...d.narrative,...d.visual].some(n=>affected.has(n)))affected.add(d.ordinal)
   return [...affected].sort((a,b)=>a-b)
 }
-const publicError = (detail:string)=>Error('Area de mejora antes de generar: '+detail+' Corrige el plan de las tomas sin cambiar la historia, referencias ni dialogo literal; vuelve a llamar a la herramienta, sin preguntarle al usuario.')
+const publicError = (detail:string)=>new HarnessError('Area de mejora antes de generar: '+detail+' Corrige el plan de las tomas sin cambiar la historia, referencias ni dialogo literal; vuelve a llamar a la herramienta, sin preguntarle al usuario.', 'PHOENIX_H3_PREFLIGHT_SEMANTIC')
 /** Explicit authored endpoint contracts; camera composition is separate from world state. */
 export function validateNgStateContract(scenes:readonly string[],checkEquality=true){
   const normalize=(s:string)=>s.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase()
@@ -218,7 +218,34 @@ export class NgBoundaryPreflightIncomplete extends Error {}
 class NgBoundarySchemaError extends Error {
   constructor(public readonly diagnostic:NgPreflightAttempt){super('Evidencia preventiva incompleta: '+diagnostic.category+' ('+diagnostic.contentChars+' caracteres).')}
 }
-function parseNgBoundaryReply(raw:string,maxTokens:number,shotCount:number):ParsedBoundaryReply{
+type FocusedPair={ from:number;to:number }
+const gapSourceRules=' Para una decision gap cita gapEvidence:{entity,previousQuote,nextQuote}, identifica el mismo personaje/objeto mencionado literalmente en ambos fragmentos; dos fragmentos literales exactos de las tomas from/to que demuestran la incoherencia; incluye ambos literalmente en reason. No cites tomas previas o futuras fuera de esa pareja, no infieras objetos o estados de otras escenas, no marques gap por una sospecha. Si la prueba no existe, usa unclear. '
+function hasGroundedGap(plan:Plan,b:Boundary):boolean{
+  const evidence=b.gapEvidence
+  return b.decision==='gap'&&!!evidence&&typeof evidence.previousQuote==='string'&&typeof evidence.nextQuote==='string'
+    &&evidence.previousQuote.trim().length>=8&&evidence.nextQuote.trim().length>=8
+    &&evidence.previousQuote!==evidence.nextQuote
+    &&typeof evidence.entity==='string'&&evidence.entity.trim().length>=2
+    &&evidence.previousQuote.toLowerCase().includes(evidence.entity.toLowerCase())
+    &&evidence.nextQuote.toLowerCase().includes(evidence.entity.toLowerCase())
+    &&!!plan.scenes[b.from-1]?.includes(evidence.previousQuote)&&!!plan.scenes[b.to-1]?.includes(evidence.nextQuote)
+    &&b.reason.includes(evidence.previousQuote)&&b.reason.includes(evidence.nextQuote)
+}
+const negativeBoundary=(plan:Plan,b:Boundary)=>b.decision==='gap'||b.decision==='unclear'
+  ||(b.decision==='motivated-cut'&&!/\[scene change\]/iu.test(plan.scenes[b.to-1]??''))
+function authoredOnlyBoundary(plan:Plan,b:Boundary):Boundary{
+  const states=validateNgStateContract(plan.scenes,false),prior=requireDefined(states[b.from-1]),next=requireDefined(states[b.to-1])
+  const normalize=(v:string)=>v.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase()
+  if(next.sceneChange||normalize(prior.end)!==normalize(next.start))
+    throw publicError('Toma '+b.from+' a '+b.to+': no hay evidencia suficiente de una transicion con estados escritos distintos o elipsis. Revisa el guion.')
+  // Do not retain the disputed model's actors, props, claims or hallucinated reason.
+  return { from:b.from,to:b.to,previousEnd:prior.end,nextStart:next.start,actorStates:[],propStates:[],
+    environment:{ previousEnd:'unknown',nextStart:'unknown' },narrativeDependencies:[],visualDependencies:[b.from],
+    bridge:'Solo coincidencia literal de los estados escritos; no es prueba visual ni aprobacion semantica.',
+    decision:'unclear',reason:'El revisor no aporto una contradiccion respaldada por citas de esta pareja. Continuidad semantica pendiente.',
+    semanticDisposition:'authored-contract-only' }
+}
+function parseNgBoundaryReply(raw:string,maxTokens:number,shotCount:number,focus?:readonly FocusedPair[]):ParsedBoundaryReply{
   let diagnostic:NgPreflightAttempt={ maxTokens,contentChars:0,category:'response-json' }
   const invalid=(category:NgPreflightAttempt['category']):never=>{throw new NgBoundarySchemaError({ ...diagnostic,category })}
   let c:unknown
@@ -237,7 +264,7 @@ function parseNgBoundaryReply(raw:string,maxTokens:number,shotCount:number):Pars
   }catch{return invalid('content-json')}
   if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))return invalid('schema')
   const { boundaries:values,simulation }=parsed as { boundaries?:unknown;simulation?:unknown }
-  if(!Array.isArray(values)||values.length!==shotCount-1||values.some((b,i)=>!b||b.from!==i+1||b.to!==i+2||!physical(b.previousEnd)||!physical(b.nextStart)||!str(b.bridge)||!str(b.reason)||!['continuous','motivated-cut','gap','unclear'].includes(b.decision)))return invalid('schema')
+  if(!Array.isArray(values)||values.length!==(focus?.length??shotCount-1)||values.some((b,i)=>!b||b.from!==(focus?.[i]?.from??i+1)||b.to!==(focus?.[i]?.to??i+2)||!physical(b.previousEnd)||!physical(b.nextStart)||!str(b.bridge)||!str(b.reason)||!['continuous','motivated-cut','gap','unclear'].includes(b.decision)))return invalid('schema')
   const entity=(v:unknown,actor:boolean):v is EntityState=>{
     if(!v||typeof v!=='object')return false
     const x=v as EntityState
@@ -245,7 +272,8 @@ function parseNgBoundaryReply(raw:string,maxTokens:number,shotCount:number):Pars
   }
   const priorOrdinals=(v:unknown,to:number):v is number[]=>Array.isArray(v)&&new Set(v).size===v.length
     &&v.every(n=>Number.isSafeInteger(n)&&n>=1&&n<to)
-  const boundaries=values as Boundary[]
+  // semanticDisposition is Host-owned; never trust a model-supplied exemption.
+  const boundaries=(values as Boundary[]).map(({ semanticDisposition:_ignored,...b })=>b)
   for(const b of boundaries){
     if(!Array.isArray(b.actorStates)||b.actorStates.length>24||!b.actorStates.every(x=>entity(x,true))||new Set(b.actorStates.map(x=>x.id.trim().toLowerCase())).size!==b.actorStates.length||!Array.isArray(b.propStates)||b.propStates.length>32||!b.propStates.every(x=>entity(x,false))||!physical(b.environment?.previousEnd)||!physical(b.environment?.nextStart)||!priorOrdinals(b.narrativeDependencies,b.to)||!priorOrdinals(b.visualDependencies,b.to))return invalid('schema')
   }
@@ -276,14 +304,14 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
   const initialTokens=Math.min(split24?10_000:8000,2600+1200*(plan.scenes.length-1)+280*differences.length)
   const deadline=AbortSignal.timeout(split24?240_000:180_000)
   const combined=AbortSignal.any([signal,deadline])
-  const request=async(retry:boolean,graphRepair?:string):Promise<ParsedBoundaryReply>=>{
+  const request=async(retry:boolean,graphRepair?:string,focus?:readonly FocusedPair[]):Promise<ParsedBoundaryReply>=>{
     const maxTokens=retry?Math.min(split24?10_000:8000,initialTokens+1400):initialTokens
-    const suffix=graphRepair?' Segunda comprobacion solo de la extraccion opcional: '+graphRepair+' Conserva el mismo guion, dialogo y boundaries previamente verificados; '+simulationRules+' Devuelve boundaries y simulation corregida, u omite simulation si no puedes demostrarla. Aporta citas literales exactas para eventos y estados de propiedad. ':retry
+    const suffix=focus?' Revisa solo las parejas indicadas en focusedPairs. Devuelve unicamente boundaries para esos from/to exactos, en el orden dado; no incluyas simulation. No hay datos de otras tomas. '+gapSourceRules:graphRepair?' Segunda comprobacion solo de la extraccion opcional: '+graphRepair+' Conserva el mismo guion, dialogo y boundaries previamente verificados; '+simulationRules+' Devuelve boundaries y simulation corregida, u omite simulation si no puedes demostrarla. Aporta citas literales exactas para eventos y estados de propiedad. ':retry
       ?' Repite solamente el JSON obligatorio boundaries; no incluyas simulation, markdown, prosa ni campos extra. Incluye authoredEndpointCheck cuando se exige.'
       :differences.length>=4?' Devuelve solamente boundaries con authoredEndpointCheck cuando se exige; omite simulation para preservar toda la evidencia.'
         :' '+simulationRules+' La simulacion es opcional: completa primero todos los boundaries; si no cabe omite simulation.'
     const endpointRules=differences.length?' Para cada authoredEndpointDifferences exige authoredEndpointCheck en el boundary correspondiente, con relation equivalent, next-subset, conflict o unclear, previousQuote y nextQuote como fragmentos literales de cada marcador, y reason concreto. Equivalent significa dos descripciones del mismo estado completo; next-subset significa que la entrada omite detalles del estado anterior sin contradecirlo ni introducir otros cambios, y la accion del plano los conserva. Revisa cada persona, ropa, ubicacion, mirada, pose, objeto, contacto, extras, luz y sonido; no clasifiques como equivalente si falta o cambia una accion visible o si la entrada agrega un estado nuevo. Una camara distinta no es traslado. En conflict o unclear usa decision gap o unclear. No apruebes por simple similitud de palabras. ':''
-    const prompt=rules+' '+endpointRules+H3_STYLE_PLAN_CONTRACT+H3_PROP_TOPOLOGY_PLAN_CONTRACT
+    const prompt=rules+' '+(options.optionalGraphRecovery===true?gapSourceRules:'')+endpointRules+H3_STYLE_PLAN_CONTRACT+H3_PROP_TOPOLOGY_PLAN_CONTRACT
       +' Aplica los siguientes aspectos de revision en la misma respuesta; no cambies ningun literal ni formato exigido y no generes revisiones del guion. '
       +brief.roleLenses+' Resume cada campo en una frase concreta; preserva entidades y estados necesarios. '+suffix
       +' Ejemplo de formato obligatorio (no copies su contenido ni su decision): '+example
@@ -294,7 +322,7 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
       headers:{ authorization:'Bearer phoenix-local','content-type':'application/json','x-phoenix-local-model-id':id },
       body:JSON.stringify({ model:id,stream:false,temperature:0,max_tokens:maxTokens,
         chat_template_kwargs:{ enable_thinking:false },reasoning_effort:'low',
-        messages:[{ role:'system',content:prompt },{ role:'user',content:JSON.stringify(input) }] }),
+        messages:[{ role:'system',content:prompt },{ role:'user',content:JSON.stringify(focus?{ focusedPairs:focus.map(pair=>({ ...pair,previousScene:plan.scenes[pair.from-1],nextScene:plan.scenes[pair.to-1],previousDialogue:plan.dialogue?.[pair.from-1]??'',nextDialogue:plan.dialogue?.[pair.to-1]??'' })) }:input) }] }),
     })
     if(!reply.ok||!reply.body||!pinned())throw publicError('No se pudo verificar el plan con el modelo local seleccionado.')
     const reader=reply.body.getReader(),decoder=new TextDecoder()
@@ -311,7 +339,7 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
     }finally{await reader.cancel().catch(()=>{})}
     combined.throwIfAborted()
     if(!pinned())throw publicError('Cambio el modelo local durante la comprobacion.')
-    return parseNgBoundaryReply(raw,maxTokens,plan.scenes.length)
+    return parseNgBoundaryReply(raw,maxTokens,plan.scenes.length,focus)
   }
   let parsed:ParsedBoundaryReply|undefined
   for(const retry of [false,true]){
@@ -328,12 +356,32 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
     }
   }
   if(!parsed)throw new NgBoundaryPreflightIncomplete('Falta evidencia estructurada de continuidad.')
-  const { boundaries,simulation:simulationDraft }=parsed
+  let { boundaries }=parsed
+  const { simulation:simulationDraft }=parsed
+  if(options.optionalGraphRecovery===true){
+    const grounded=boundaries.filter(b=>hasGroundedGap(plan,b))
+    if(grounded.length)throw publicError(grounded.map(b=>'Toma '+b.from+' a '+b.to+': '+b.reason).join(' / '))
+    const unsupported=boundaries.filter(b=>negativeBoundary(plan,b))
+    if(unsupported.length&&attempts.length===1&&!deadline.aborted){
+      const focus=unsupported.map(b=>({ from:b.from,to:b.to }))
+      let checked:ParsedBoundaryReply|undefined
+      try{checked=await request(true,undefined,focus);attempts.push(checked.diagnostic)}
+      catch(error){
+        signal.throwIfAborted()
+        if(!pinned())throw error
+        attempts.push(error instanceof NgBoundarySchemaError?error.diagnostic:{ maxTokens:initialTokens,contentChars:0,category:'finish-other' })
+      }
+      if(checked)boundaries=boundaries.map(b=>checked.boundaries.find(v=>v.from===b.from&&v.to===b.to)??b)
+    }
+    const confirmed=boundaries.filter(b=>hasGroundedGap(plan,b))
+    if(confirmed.length)throw publicError(confirmed.map(b=>'Toma '+b.from+' a '+b.to+': '+b.reason).join(' / '))
+    boundaries=boundaries.map(b=>negativeBoundary(plan,b)?authoredOnlyBoundary(plan,b):b)
+  }
   for(const b of boundaries){
     if(b.decision==='motivated-cut'&&!/\[scene change\]/iu.test(plan.scenes[b.to-1]??''))throw publicError('Toma '+b.from+' a '+b.to+': un corte de camara no reemplaza la accion intermedia. Muestra el movimiento que une ambos estados; reserva [scene change] para una elipsis narrativa explicita.')
     if(b.decision==='continuous'&&!b.visualDependencies.includes(b.from))throw publicError('Falta la dependencia visual de continuidad directa de la toma '+b.to+'.')
   }
-  const gaps=boundaries.filter(b=>b.decision==='gap'||b.decision==='unclear')
+  const gaps=boundaries.filter(b=>(b.decision==='gap'||b.decision==='unclear')&&b.semanticDisposition!=='authored-contract-only')
   if(gaps.length)throw publicError(gaps.map(b=>'Toma '+b.from+' a '+b.to+': '+b.reason).join(' / '))
   const dependencies:NgDependencies[]=[{ ordinal:1,narrative:[],visual:[] },...boundaries.map(b=>({ ordinal:b.to,
     narrative:b.narrativeDependencies,visual:b.visualDependencies }))]

@@ -31,7 +31,8 @@ export async function assessNgBoundaryPlan60(plan:Plan,options:Options,signal:Ab
     throw Error('Falta continuidad global de las quince tomas.')
   const canonicalScenes=canonicalizeNgAuthoredEndpoints(plan.scenes,boundaries)
   validateNgStateContract(canonicalScenes)
-  return { canonicalScenes,boundaries,memory:{ source:'planned-not-observed' as const,boundaries },
+  const pendingSemanticBoundaries=boundaries.filter(b=>b.semanticDisposition==='authored-contract-only').map(b=>({ from:b.from,to:b.to }))
+  return { canonicalScenes,boundaries,pendingSemanticBoundaries,semanticCertification:pendingSemanticBoundaries.length?'authored-contract-only' as const:'semantic-plan-checked' as const,memory:{ source:'planned-not-observed' as const,boundaries },
     dependencies:[{ ordinal:1,narrative:[],visual:[] },...boundaries.map(b=>({
       ordinal:b.to,narrative:b.narrativeDependencies,visual:b.visualDependencies }))],
     speechSchedule:buildNgSpeechSchedule(plan),batches,sceneSha }

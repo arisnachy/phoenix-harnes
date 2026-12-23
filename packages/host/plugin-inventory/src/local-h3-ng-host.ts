@@ -588,6 +588,8 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
   if(scale24||scale60){
     const out:NgResult={ completed:total,total,master:result,
       finishWarning:'Prueba local Director NG: '+plan.durationSeconds+' segundos exactos, '+total+' partes nativas y procesos aislados. '
+        +('pendingSemanticBoundaries' in continuity&&continuity.pendingSemanticBoundaries.length
+          ?'Continuidad semantica pendiente en '+continuity.pendingSemanticBoundaries.map(b=>b.from+'→'+b.to).join(', ')+'; solo coincide el estado escrito. ':'')
         +'Candidato conservado: no es entrega aprobada. Pendiente certificar visual, voces, labios, cortes, cola y deriva de audio; no publicar.' }
     await writeFile(saved,JSON.stringify(out),{ flag:'wx',signal })
     await emit('assembly',total,Buffer.alloc(0),'assembly')

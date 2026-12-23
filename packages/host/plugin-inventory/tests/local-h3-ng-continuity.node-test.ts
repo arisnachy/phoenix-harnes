@@ -206,11 +206,12 @@ test('60-second batches retry optional malformed graph once without losing manda
   const boundaries=[1,2,3].map(from=>({ ...valid.boundaries[0],from,to:from+1,decision:'continuous',narrativeDependencies:[from],visualDependencies:[from] }))
   const simulation={ nodes:[{ id:'table',space:'room',zone:'table' },{ id:'cabinet',space:'room',zone:'cabinet' }],edges:[],actors:[{ id:'Elena',role:'principal',location:'table',visibility:'visible' }],props:[{ id:'key',holder:null,location:'table' }],shots:scenes.map((_s,i)=>({ ordinal:i+1,durationSeconds:4,camera:{ axis:'front',transition:'cut' },events:i===2?[{ kind:'move',actor:'Elena',start:0,end:1,path:['table','unknown node'] }]:i===3?[{ kind:'putdown',actor:'Elena',start:0,end:1,prop:'key' }]:[] })) }
   let calls=0
-  const output=await assessNgBoundaryPlan(draft,{ ...options({}),optionalGraphRecovery:true,fetcher:async(_u,init)=>{
-    calls++
-    if(calls===2)assert.match(JSON.parse(String(init?.body)).messages[0].content,/Segunda comprobacion solo de la extraccion opcional/)
-    return new Response(JSON.stringify({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ boundaries,simulation }) } }] }))
-  } },signal)
+  const output=await assessNgBoundaryPlan(draft,{ ...options({}),optionalGraphRecovery:true,
+    fetcher:async(_u,init)=>{
+      calls++
+      if(calls===2)assert.match(JSON.parse(String(init?.body)).messages[0].content,/Segunda comprobacion solo de la extraccion opcional/)
+      return new Response(JSON.stringify({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ boundaries,simulation }) } }] }))
+    } },signal)
   assert.equal(calls,2)
   assert.equal(output.boundaries.length,3)
   assert.equal(output.simulation.status,'needs-review')
@@ -226,7 +227,7 @@ test('60-second batches retry optional malformed graph once without losing manda
   assert.equal(incompleteLiteral.speechSchedule[0]?.literal,'Voy a abrirlo.')
   const gap=[{ ...boundaries[0],decision:'gap' },...boundaries.slice(1)]
   await assert.rejects(assessNgBoundaryPlan(draft,
-    { ...options({ boundaries:gap,simulation }),optionalGraphRecovery:true },signal),/Toma 1 a 2/)
+    { ...options({ boundaries:gap,simulation }),optionalGraphRecovery:true },signal),/Toma 1 a 2|state-in/)
   const groundedScenes=['Tomas holds the key; Elena stands at the table.',...scenes.slice(1,3),'Tomas holds the key while Elena puts down the key.']
   const grounded={ ...simulation,actors:[{ ...simulation.actors[0],evidence:'Elena stands at the table' },{ id:'Tomas',role:'principal',location:'table',visibility:'visible',evidence:'Tomas holds the key' }],props:[{ ...simulation.props[0],holder:'Tomas',evidence:'Tomas holds the key' }],shots:simulation.shots.map((shot,i)=>({ ...shot,events:i===3?[{ kind:'putdown',actor:'Elena',start:0,end:1,prop:'key',evidence:'Tomas holds the key while Elena puts down the key.',ownerEvidence:'Tomas holds the key while Elena puts down the key.' }]:[] })) }
   await assert.rejects(assessNgBoundaryPlan({ ...draft,scenes:groundedScenes },
@@ -251,4 +252,39 @@ test('derived graph cannot replace authored Tomas dialogue or speaker in 60s rec
   assert.ok(result.simulation.issues.some(i=>i.detail.includes('derived-dialogue')))
   assert.deepEqual(authored.dialogue,['','Esa llave abre el armario.'])
   await assert.rejects(assessNgBoundaryPlan(authored,options({ boundaries:[b],simulation }),signal),/dialogo literal/)
+})
+
+test('60s unsupported future-shot negative gets exact pair-only retry and stays explicitly pending, not a fake semantic approval',async()=>{
+  const same='Elena at table, Tomas on stool, key on table'
+  const scenes=['[state-in: '+same+'] Elena looks at key. [state-out: '+same+']','[state-in: '+same+'] Medium two-shot, Tomas watches. [state-out: '+same+']',
+    '[state-in: '+same+'] A map appears in a later scene. [state-out: '+same+']']
+  const draft={ ...plan,durationSeconds:12,scenes,dialogue:['','',''] }
+  const first={ ...valid.boundaries[0],decision:'gap',reason:'Tomas already folds the map in shot2.',propStates:[{ id:'map',previousEnd:'none',nextStart:'folding' }] }
+  const second={ ...valid.boundaries[0],from:2,to:3,decision:'continuous',narrativeDependencies:[2],visualDependencies:[2] }
+  let calls=0
+  const result=await assessNgBoundaryPlan(draft,{ ...options({}),inspectAuthoredEndpoints:true,optionalGraphRecovery:true,
+    fetcher:async(_u,init)=>{
+      calls++
+      if(calls===2){const body=JSON.parse(String(init?.body)),data=JSON.parse(body.messages[1].content)
+        assert.equal(data.focusedPairs.length,1)
+        assert.equal(data.focusedPairs[0].nextScene,scenes[1])
+        assert.ok(!JSON.stringify(data).includes('map appears'))
+      }
+      return new Response(JSON.stringify({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ boundaries:calls===1?[first,second]:[first] }) } }] }))
+    } },signal)
+  assert.equal(calls,2)
+  assert.equal(result.boundaries[0]?.decision,'unclear')
+  assert.equal(result.boundaries[0]?.semanticDisposition,'authored-contract-only')
+  assert.deepEqual(result.boundaries[0]?.propStates,[])
+  assert.equal(result.boundaries[0]?.previousEnd,same)
+  assert.deepEqual(result.boundaries[0]?.visualDependencies,[1])
+  assert.equal(result.boundaries[1]?.decision,'continuous')
+  const realGapDraft={ ...draft,scenes:[scenes[0]!.replace('Elena looks at key.','Elena remains at the table.'),scenes[1]!.replace('Medium two-shot, Tomas watches.','Elena is outside at the lighthouse door.'),scenes[2]!] }
+  const actualGap={ ...first,reason:'Elena remains at the table. contradicts Elena is outside at the lighthouse door.',gapEvidence:{ entity:'Elena',previousQuote:'Elena remains at the table.',nextQuote:'Elena is outside at the lighthouse door.' } }
+  await assert.rejects(assessNgBoundaryPlan(realGapDraft,{ ...options({ boundaries:[actualGap,second] }),
+    inspectAuthoredEndpoints:true,optionalGraphRecovery:true },signal),/contradicts/)
+  await assert.rejects(assessNgBoundaryPlan(draft,options({ boundaries:[{ ...first,semanticDisposition:'authored-contract-only' },second] }),signal),/Toma 1 a 2/)
+  const changed={ ...draft,scenes:[scenes[0]!,scenes[1]!.replace('[state-in: '+same+']','[state-in: Tomas outside]'),scenes[2]!] }
+  await assert.rejects(assessNgBoundaryPlan(changed,{ ...options({ boundaries:[first,second] }),
+    inspectAuthoredEndpoints:true,optionalGraphRecovery:true },signal),/estados escritos distintos/)
 })
