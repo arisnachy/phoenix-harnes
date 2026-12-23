@@ -212,6 +212,7 @@ test('latest retake delivery retains exact original plan; explicit original and 
     delivery('retake',corrected,'Se conservaron los tres latentes originales y solo se remuestreo la ultima parte nativa.')]
   const review='Revisa el mismo corto de 16 segundos'
   assert.deepEqual(findH3SavedOperation([...prior,human(review),call('check',{})],'check'),{ kind:'review',args:sixteen,path:corrected,quote:review })
+  assert.equal(findH3SavedOperation([...prior,human('Revisa el candidato corregido'),call('check',{})],'check')?.path,corrected)
   const explicit='Revisa el corto original'
   assert.deepEqual(findH3SavedOperation([...prior,human(explicit),call('check',{})],'check'),{ kind:'review',args:sixteen,path,quote:explicit })
   const after=[...prior,human(explicit),call('old-review',{}),delivery('old-review',path,'Prueba local Director NG: Revision nativa.')]
