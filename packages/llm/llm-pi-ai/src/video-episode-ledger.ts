@@ -150,8 +150,8 @@ function shotPlanIssue(draft: StoredEpisode['draft']): string | undefined {
 }
 
 /** Reject an unsupported Singularity timeline before saving or dispatching it. */
-export function singularityShotPlanIssue(seconds: number, count: number): string | undefined {
-  if (localVideoShotLengths(seconds, count).every(length => length <= 6)) return undefined
+export function singularityShotPlanIssue(seconds: number, count: number, allowStandaloneSplit24=false): string | undefined {
+  if (localVideoShotLengths(seconds, count,allowStandaloneSplit24).every(length => length <= 6)) return undefined
   const required = Math.ceil(seconds / 6)
   if (required > 240 || Math.floor(seconds / required) < 5) {
     return 'SINGULARITY_SHOT_LIMIT: el perfil admite 5–6 s por toma, hasta 240 tomas; la duración de '

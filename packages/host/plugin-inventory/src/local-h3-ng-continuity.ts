@@ -17,7 +17,7 @@ type Plan = { imagePrompt:string
   nativeAudio?:{ language:string;voice:string }
   speakerVoices?:readonly { speaker:string;voice:string }[] }
 type Route = { snapshot:()=>{ phase:string;selectedModelId:string };selectedModelMetadata?:()=>{ id:string;backend:string }|undefined }
-type Options = { baseURL:string;manager:Route;fetcher?:typeof fetch }
+type Options = { baseURL:string;manager:Route;fetcher?:typeof fetch;qualifiedSplit24?:true }
 type PhysicalState=string|Record<string,unknown>
 type EntityState={ id:string;role?:'primary'|'secondary';previousEnd:PhysicalState;nextStart:PhysicalState }
 type EnvironmentState={ previousEnd:PhysicalState;nextStart:PhysicalState }
@@ -165,7 +165,8 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
   const id=options.manager.snapshot().selectedModelId
   const pinned=()=>{const s=options.manager.snapshot(),m=options.manager.selectedModelMetadata?.();return !!id&&s.phase==='running'&&s.selectedModelId===id&&m?.id===id&&m.backend==='strata'}
   if(!pinned())throw publicError('No hay revisor local Strata disponible para verificar la continuidad.')
-  if(plan.scenes.length<2||plan.scenes.length>4||plan.scenes.some(s=>!s.trim()||s.length>H3_PRODUCTION_LIMITS.scene))throw publicError('El guion no contiene tomas completas para comparar.')
+  const split24=options.qualifiedSplit24===true&&plan.durationSeconds===24&&plan.scenes.length===6
+  if(plan.scenes.length<2||(!split24&&plan.scenes.length>4)||plan.scenes.some(s=>!s.trim()||s.length>H3_PRODUCTION_LIMITS.scene))throw publicError('El guion no contiene tomas completas para comparar.')
   const speechSchedule=buildNgSpeechSchedule(plan)
   const brief=buildAdaptiveCinemaBrief({ imagePrompt:plan.imagePrompt,videoPrompt:plan.videoPrompt??'',
     ...(plan.visualStyle!==undefined?{ visualStyle:plan.visualStyle }:{}),durationSeconds:plan.durationSeconds,scenes:plan.scenes,
@@ -179,10 +180,10 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
   // More boundaries require more output, but a compact single response remains
   // the normal path. Retry only malformed/schema-cut replies, without simulator.
   const initialTokens=2600+1200*(plan.scenes.length-1)
-  const deadline=AbortSignal.timeout(180_000)
+  const deadline=AbortSignal.timeout(split24?240_000:180_000)
   const combined=AbortSignal.any([signal,deadline])
   const request=async(retry:boolean):Promise<ParsedBoundaryReply>=>{
-    const maxTokens=retry?Math.min(8000,initialTokens+1400):initialTokens
+    const maxTokens=retry?Math.min(split24?10_000:8000,initialTokens+1400):initialTokens
     const suffix=retry
       ?' Repite solamente el JSON obligatorio boundaries; no incluyas simulation, markdown, prosa ni campos extra.'
       :' '+simulationRules+' La simulacion es opcional: completa primero todos los boundaries; si no cabe omite simulation.'
@@ -193,7 +194,7 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
     combined.throwIfAborted()
     if(!pinned())throw publicError('Cambio el modelo local durante la comprobacion.')
     const reply=await (options.fetcher??fetch)(url.origin+'/v1/chat/completions',{
-      method:'POST',redirect:'error',signal:AbortSignal.any([combined,AbortSignal.timeout(retry?80_000:120_000)]),
+      method:'POST',redirect:'error',signal:AbortSignal.any([combined,AbortSignal.timeout(split24?(retry?100_000:150_000):(retry?80_000:120_000))]),
       headers:{ authorization:'Bearer phoenix-local','content-type':'application/json','x-phoenix-local-model-id':id },
       body:JSON.stringify({ model:id,stream:false,temperature:0,max_tokens:maxTokens,
         chat_template_kwargs:{ enable_thinking:false },reasoning_effort:'low',

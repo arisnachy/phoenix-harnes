@@ -448,7 +448,8 @@ export async function generateLocalNg(plan:Plan, local:LocalModelRuntimeManager,
   }
   // Fresh production only: check semantic causal continuity before any GPU lease or new reference.
   const authoredStates=validateNgStateContract(plan.scenes)
-  const continuity=await assessNgBoundaryPlan(plan,{ baseURL:PHOENIX_LOCAL_PROXY_BASE_URL,manager:local },signal).catch((error:unknown)=>{
+  const continuity=await assessNgBoundaryPlan(plan,{ baseURL:PHOENIX_LOCAL_PROXY_BASE_URL,manager:local,
+    ...(scale24?{ qualifiedSplit24:true as const }:{}) },signal).catch((error:unknown)=>{
     if(error instanceof NgBoundaryPreflightIncomplete){
       throw new HarnessError('El plan validado se conserva en la llamada original. Sin GPU, sin referencia y sin candidato. '
         +'La comprobacion preventiva no termino: '+error.message+' Reanuda el mismo plan con local_video_generation({}) sin reescribirlo. '

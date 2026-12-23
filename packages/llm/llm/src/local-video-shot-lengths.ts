@@ -1,7 +1,8 @@
 /** Balanced explicit shot counts; the legacy count and short pair retain their old timeline. */
-export function localVideoShotLengths(seconds: number, requestedShots?: number): number[] {
+export function localVideoShotLengths(seconds: number, requestedShots?: number, allowStandaloneSplit24=false): number[] {
   if (!Number.isInteger(seconds) || seconds < 5 || seconds > 3600) throw Error('Duración de 5 a 3600 segundos.')
   if (requestedShots === 3 && seconds === 12) return [4, 4, 4] // exact NG editorial qualification
+  if(allowStandaloneSplit24&&seconds===24&&requestedShots===6)return Array.from({ length:6 },()=>4) // Host still requires the exact marker
   if (requestedShots === 4 && seconds === 16) return [4, 4, 4, 4] // gated NG qualification
   if (requestedShots === 2 && seconds >= 6 && seconds <= 15) {
     return [Math.ceil(seconds / 2), Math.floor(seconds / 2)]
@@ -23,4 +24,12 @@ export function localVideoShotLengths(seconds: number, requestedShots?: number):
     seconds -= n
   }
   return [...lengths, seconds]
+}
+
+/** Narrow authored request: the temporary 24-second profile is not ordinary
+ * episode subdivision, and the model cannot activate it with its own args. */
+export function explicitStandaloneSplit24Request(text:string):boolean{
+  const q=text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+  return /\b(?:24|veinticuatro|twenty-four)\s*(?:segundos?|seconds?|s)\b/u.test(q)
+    &&/\b(?:6|seis|six)\s+(?:tomas?|cortes?|shots?|cuts?)\b/u.test(q)
 }

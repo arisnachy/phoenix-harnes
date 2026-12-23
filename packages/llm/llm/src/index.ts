@@ -1060,7 +1060,7 @@ interface PreparedDispatch {
   readonly dispatch: (options: GenerateOptions) => AsyncIterable<StreamChunk>
 }
 
-export { localVideoShotLengths } from './local-video-shot-lengths.js'
+export { localVideoShotLengths, explicitStandaloneSplit24Request } from './local-video-shot-lengths.js'
 export { classifyH3SavedIntent } from './local-h3-saved-intent.js'
 export { H3_PRODUCTION_LIMITS, normalizeH3ProductionText } from './local-h3-production-contract.js'
 

@@ -1325,6 +1325,12 @@ export class PluginInventoryGateway extends TypertRemoteService {
       const media=await ref.verifyRef2va(requestedRef2va,signal,profile)
       return await generateLocalNg(brief,local,signal,async()=>{throw Error('Revision de solo lectura: no se permite generar referencias.')},media,preview)
     }
+    // Never let the experimental six-cut clock fall through to Niko/legacy.
+    // The Host, not model arguments, owns and revalidates the exact qualification.
+    if('scenes' in brief&&brief.durationSeconds===24&&brief.scenes.length===6){
+      if(profile.id!==singularityH3Profile||!requestedRef2va||!ngQualificationEligible(brief)||!await localNgDirectorEnabled(24))
+        throw Error('El perfil local calificado de 24 segundos y seis tomas no esta disponible. No se inicia otro render.')
+    }
     const root = configuredQwenTrialRoot()
     if (root === undefined || !this.localH3Configured()) {
       const setup = setupMissingMediaForVideo()
@@ -1359,6 +1365,8 @@ export class PluginInventoryGateway extends TypertRemoteService {
     if ('scenes' in brief && profile.id === singularityH3Profile && (ngQualificationEligible(brief)||await ngSavedRetakeEligible(brief)) && await localNgDirectorEnabled(brief.durationSeconds)) {
       return await generateLocalNg(brief, local, signal, draw, media, preview)
     }
+    if('scenes' in brief&&brief.durationSeconds===24&&brief.scenes.length===6)
+      throw Error('La calificacion de seis tomas cambio antes de la generacion. No se usara otro director.')
     if ('scenes' in brief && await localNikoDirectorEnabled()) {
       if (profile.id !== singularityH3Profile) throw Error('El director activo requiere Singularity validado.')
       const hasCuts=brief.scenes.slice(1).some(scene=>/^\s*\[(?:cut|scene change)\]/iu.test(scene))

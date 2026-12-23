@@ -157,3 +157,24 @@ test('structural exhaustion carries a typed preflight-only error',async()=>{
   await assert.rejects(assessNgBoundaryPlan(plan,options({ boundaries:[] }),signal),NgBoundaryPreflightIncomplete)
   await assert.rejects(assessNgBoundaryPlan(plan,options(valid),signal),error=>!(error instanceof NgBoundaryPreflightIncomplete))
 })
+
+test('qualified 24-second standalone preflight checks all five boundaries and preserves six exact shots',async()=>{
+  const six={ ...plan,durationSeconds:24,scenes:['One','Two','Three','Four','Five','Six'],dialogue:[] }
+  const boundaries=[1,2,3,4,5].map(from=>({ ...valid.boundaries[0],from,to:from+1,decision:'continuous',
+    narrativeDependencies:[from],visualDependencies:[from] }))
+  let calls=0
+  const config={ ...options({ boundaries }),fetcher:async(_url:unknown,init?:RequestInit)=>{
+    calls++
+    const body=JSON.parse(init?.body as string)
+    assert.equal(body.max_tokens,8600)
+    return options({ boundaries }).fetcher()
+  } }
+  await assert.rejects(assessNgBoundaryPlan(six,config,signal),/tomas completas/i)
+  assert.equal(calls,0)
+  const result=await assessNgBoundaryPlan(six,{ ...config,qualifiedSplit24:true },signal)
+  assert.equal(result.boundaries.length,5)
+  assert.equal(result.dependencies.length,6)
+  assert.equal(calls,1)
+  await assert.rejects(assessNgBoundaryPlan({ ...six,durationSeconds:25 },{ ...config,qualifiedSplit24:true },signal),/tomas completas/i)
+  assert.equal(calls,1)
+})

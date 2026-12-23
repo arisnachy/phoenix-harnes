@@ -1,4 +1,4 @@
-import { explicitTwoShotPreservation, findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation } from './local-h3-standalone-resume.ts'
+import { explicitTwoShotPreservation, findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation, findExplicitSplit24Draft } from './local-h3-standalone-resume.ts'
 import { localH3RequestHasTerminalQa } from './local-h3-qa-terminal.ts'
 import { mediaProof, recordMediaProof } from './media-generation-proof.ts'
 import { recallSeriesCharacter, rememberSeriesCharacter } from './series-character-refs.ts'
@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url'
 import type { Context } from '@phoenix-ai/cordis'
 import type { AttachmentStore, FileAttachmentRef, ImageAttachmentRef, ImageMediaType, StoredImageAttachment } from '@phoenix-ai/dsh-attachment'
 import { credentialRef } from '@phoenix-ai/dsh-credentials'
-import { H3_PRODUCTION_LIMITS, type CallId, type ContentBlock } from '@phoenix-ai/dsh-llm'
+import { H3_PRODUCTION_LIMITS, explicitStandaloneSplit24Request, HarnessError, type CallId, type ContentBlock } from '@phoenix-ai/dsh-llm'
 
 /** Stable failure classes used by the image bridge's diagnostics and tests. */
 export type CodexImageFailureKind = 'quota' | 'auth' | 'capability' | 'runtime'
@@ -1904,11 +1904,12 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Antes de renderizar, planifica cada unión: para acción continua mantén vestuario, lugar, luz, ritmo y ambiente de la toma anterior; si cambia el lugar, la hora o la luz intencionalmente, empieza scenes con [cut] y describe la transición.',
       'Ejemplo: Ken turns toward camera. [speaker: Ken] He smiles. En dialogue escribe solo la frase. Para una risa describe la acción.',
       'Usa nativeAudio y dialogue por toma, incluso para silencio verbal (cadena vacía). Mantén una sola boca visible al hablar.',
+      'Prueba local calificada de 24 segundos: solo si el usuario pide explicitamente 24 segundos y seis tomas, usa durationSeconds=24 y seis scenes de 4s; no uses seriesId ni WAV.',
     ].join(' '),
     parameters: {
       type: 'object', additionalProperties: false,
       properties: {
-        durationSeconds: { type: 'integer', minimum: 5, maximum: 3600, description: 'Duración total. Por defecto 15 segundos.' },
+        durationSeconds: { type: 'integer', minimum: 5, maximum: 3600, description: 'Duración total. Por defecto 15 segundos. Solo una solicitud explícita de 24 s y seis tomas habilita probar el perfil standalone local calificado.' },
         guideWav: { type: 'string', maxLength: 124,
           description: 'Opcional: nombre del WAV PCM 16-bit en la raíz del espacio de trabajo, indicado por el usuario en este turno. Una toma híbrida de 5 a 15 s. El WAV guía la boca desde el inicio y es el audio final; no combines con dialogue.' },
         dialogue: { type: 'array', items: { type: 'string', maxLength: 500 }, maxItems: 240,
@@ -2138,7 +2139,9 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           standaloneRepair={ ordinal:2,direction }
         }
       }
-      const existing = savedOperation?.args ? { kind:'resume' as const,args:savedOperation.args } : session?.events && localCallId
+      const split24Draft=!savedOperation&&!standaloneRepair&&session?.events&&localCallId
+        ?findExplicitSplit24Draft(session.events,localCallId):undefined
+      const existing = split24Draft?{ kind:'resume' as const,args:split24Draft }:savedOperation?.args ? { kind:'resume' as const,args:savedOperation.args } : session?.events && localCallId
         ? findLocalH3StandaloneResume(session.events, localCallId,Boolean(standaloneRepair)) : undefined
       if(standaloneRepair&&existing?.kind!=='resume')throw Error('No se pudo recuperar el plan original. No se inició otro video.')
       if (existing?.kind === 'unavailable') {
@@ -2146,6 +2149,11 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       }
       const args = localH3Arguments(existing?.kind === 'resume' ? existing.args : raw)
       if(!Object.keys(args).length)throw Error('No hay un plan de video previo verificable para reanudar. No se iniciara una generacion con duracion por defecto. Si el video ya fue entregado, inspecciona el archivo exacto con video_media_inspect.')
+      const explicitSplit24=!!session?.events&&explicitStandaloneSplit24Request(latestUserText(session.events))
+      if(explicitSplit24&&!savedOperation&&(args.durationSeconds!==24||!Array.isArray(args.scenes)||args.scenes.length!==6
+        ||args.resume===true||args.seriesId!==undefined||args.episode!==undefined||args.cast!==undefined||args.guideWav!==undefined))
+        throw new HarnessError('Conserva exactamente 24 segundos y seis tomas de cuatro segundos; reutiliza el plan original sin cambiarlo a cuatro tomas.',
+          'PHOENIX_H3_SPLIT24_PLAN_REQUIRED')
       if (args.resume === true) {
         const { seriesId, episode } = args
         if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
@@ -2230,7 +2238,11 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           ...(nativeAudio === undefined ? {} : { nativeAudio }),
         }, exec.signal, plan => generate(plan, exec.signal), { finish: true, leaseBudgetMs: LOCAL_H3_EPISODE_LEASE_MS, singularity }))
       }
-      const unsupported = singularity ? singularityShotPlanIssue(durationSeconds, scenes.length) : undefined
+      const wantsSplit24=durationSeconds===24&&scenes.length===6
+      const qualifiedShape=wantsSplit24&&hybrid&&singularity&&!!nativeAudio&&guideWav===undefined
+        &&(explicitSplit24||!!split24Draft)&&!savedOperation
+      if(wantsSplit24&&!qualifiedShape)throw Error('Seis tomas de 4s solo se admiten para una solicitud explicita de 24s standalone y perfil local calificado.')
+      const unsupported = singularity ? singularityShotPlanIssue(durationSeconds, scenes.length,qualifiedShape) : undefined
       if (unsupported) throw Error(unsupported)
       let reviewTarget:{ candidateSha:string }|undefined
       if(savedOperation?.kind==='review'||savedOperation?.kind==='memory-proof'){

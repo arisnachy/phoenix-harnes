@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation } from '../src/local-h3-standalone-resume.ts'
+import { findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation, findExplicitSplit24Draft } from '../src/local-h3-standalone-resume.ts'
 
 const human=(text:string)=>({ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',text }] } })
 const call=(callId:string,args:unknown)=>({ type:'tool/call',data:{
@@ -217,4 +217,18 @@ test('latest retake delivery retains exact original plan; explicit original and 
   assert.deepEqual(findH3SavedOperation([...prior,human(explicit),call('check',{})],'check'),{ kind:'review',args:sixteen,path,quote:explicit })
   const after=[...prior,human(explicit),call('old-review',{}),delivery('old-review',path,'Prueba local Director NG: Revision nativa.')]
   assert.equal(findH3SavedOperation([...after,human(review),call('check',{})],'check')?.path,corrected)
+})
+
+test('recovers original rejected six-cut 24s request but never four-shot rewrite or changed human project',()=>{
+  const exact={ ...original,durationSeconds:24,scenes:['One','Two','Three','Four','Five','Six'],dialogue:['','','','','',''],
+    nativeAudio:{ language:'Spanish',voice:'Natural',soundscape:'Rain',music:'N/A' } }
+  const four={ ...exact,scenes:['One','Two','Three','Four'],dialogue:['','','',''] }
+  const legacy={ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:'first' },content:[{ type:'tool-result',isError:true,
+    content:[{ type:'text',text:'Error: Se requiere un plan con hasta 240 tomas equilibradas de 5 a 15 segundos.' }] }] } } }
+  const prior=[human('Haz un corto de 24 segundos, seis tomas'),call('first',exact),legacy,call('second',four),result('second','UNKNOWN')]
+  assert.deepEqual(findExplicitSplit24Draft([...prior,call('next',four)],'next'),exact)
+  assert.deepEqual(findExplicitSplit24Draft([...prior,human('Continua el mismo corto de 24 segundos, seis tomas'),call('next',{})],'next'),exact)
+  assert.equal(findExplicitSplit24Draft([...prior,human('Haz otro corto de 24 segundos, seis tomas'),call('next',{})],'next'),undefined)
+  assert.equal(findExplicitSplit24Draft([...prior,human('Continua el mismo corto pero cambia el final de 24 segundos, seis tomas'),call('next',{})],'next'),undefined)
+  assert.equal(findExplicitSplit24Draft([...prior,preview('second'),call('next',{})],'next'),undefined)
 })

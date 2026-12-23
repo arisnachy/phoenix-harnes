@@ -1,4 +1,4 @@
-import { classifyH3SavedIntent } from '@phoenix-ai/dsh-llm'
+import { classifyH3SavedIntent, explicitStandaloneSplit24Request } from '@phoenix-ai/dsh-llm'
 /** Native tool calls and their Host evidence are durable conversation events. */
 type Event = { readonly type: string; readonly data: unknown }
 type Selection = { kind:'normal' } | { kind:'unavailable' } | { kind:'resume'; args:Record<string,unknown> }
@@ -329,6 +329,46 @@ export function findH3SavedOperation(events:readonly Event[],currentCallId:strin
       if(latest?.path===path||original?.path===path)continue
       latest=undefined;original=undefined
     }
+  }
+  return undefined
+}
+
+/** Recover only the exact complete 24/6 draft rejected by the old generic
+ * duration gate, never its model-authored four-shot rewrite. No replay after
+ * a candidate/reference or a changed human request. */
+export function findExplicitSplit24Draft(events:readonly Event[],currentCallId:string):Record<string,unknown>|undefined{
+  let quote='',generation=0,origin=0
+  let prior:Record<string,unknown>|undefined,eligible=false
+  const calls=new Map<string,{ generation:number;args:Record<string,unknown> }>()
+  for(const event of events){
+    const d=record(event.data)
+    if(event.type==='user/message'&&record(d?.source)?.kind==='user'){
+      quote=textBlocks(d?.content);generation++
+      const exact=explicitStandaloneSplit24Request(quote),continuation=sameVideoRequest(quote)
+      if(!exact||!continuation){prior=undefined;eligible=false;origin=generation}
+    }
+    if(event.type==='tool/call'&&d?.name==='local_video_generation'&&typeof d.callId==='string'){
+      if(d.callId===currentCallId)return explicitStandaloneSplit24Request(quote)&&eligible&&generation>=origin?prior:undefined
+      const args=standaloneArguments(d.arguments)
+      if(explicitStandaloneSplit24Request(quote)&&args?.durationSeconds===24&&Array.isArray(args.scenes)&&args.scenes.length===6
+        &&args.scenes.every(v=>typeof v==='string'&&v.trim().length&&v.length<=2000)
+        &&Array.isArray(args.dialogue)&&args.dialogue.length===6&&args.dialogue.every(v=>typeof v==='string')
+        &&record(args.nativeAudio))calls.set(d.callId,{ generation,args })
+    }
+    if(event.type==='tool/media-preview'&&typeof d?.callId==='string'){
+      const kind=d.kind
+      if(['reference','candidate','accepted','rejected','assembly'].includes(String(kind))){eligible=false;prior=undefined}
+    }
+    if(event.type!=='tool/result')continue
+    const m=record(d?.message),src=record(m?.source)
+    if(src?.kind!=='tool'||typeof src.callId!=='string')continue
+    const call=calls.get(src.callId)
+    if(!call||call.generation<origin||!Array.isArray(m?.content))continue
+    const code=record(d?.error)?.code
+    const legacy=m.content.map(record).some(b=>b?.type==='tool-result'&&b.isError===true
+      &&/^Error:\s*Se requiere un plan con hasta 240 tomas equilibradas de 5 a 15 segundos\.$/u.test(textBlocks(b.content).trim()))
+    if(code==='PHOENIX_H3_SPLIT24_PLAN_REQUIRED'||legacy){prior??=call.args;eligible=true}
+    else if(hasDeliveredEvidence(m)){prior=undefined;eligible=false}
   }
   return undefined
 }
