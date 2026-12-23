@@ -38,7 +38,7 @@ export function assessSingle15MultiDialogue(slots:readonly PlannedDialogueSlot[]
     const turnEvidence=expected.map((phrase,i)=>{
       const first=rows[offset],last=rows[offset+phrase.length-1],slot=slots[i]
       let count=0
-      for(let j=0;j+phrase.length<=rows.length;j++)if(phrase.every((w,k)=>w===rows[j+k]?.word)){count++;j+=phrase.length-1}
+      if(phrase.length)for(let j=0;j+phrase.length<=rows.length;j++)if(phrase.every((w,k)=>w===rows[j+k]?.word)){count++;j+=phrase.length-1}
       const literal=phrase.every((w,k)=>w===rows[offset+k]?.word);offset+=phrase.length
       const start=first?.start??-1,end=last?.end??-1
       return { count,literal,start,end,speakerId:slot?.speakerId??'',withinSlot:!!slot&&start>=slot.start-.75&&end<=slot.end+.75 }
