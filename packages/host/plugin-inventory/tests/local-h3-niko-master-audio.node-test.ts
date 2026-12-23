@@ -1,0 +1,44 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { buildNiko12AudioScope, assessNiko12MasterAudio } from '../src/local-h3-niko-master-audio.ts'
+const clock=(keepFrames:number,continuation:boolean,speaker:string,deliveredFrames:number)=>({ keepFrames,continuation,deliveredFrames,scene:'[speaker: '+speaker+'] speaks' })
+const lines=['¿Es tuyo?','No, ábrelo.']
+test('continuous 2x6 uses actual 158-frame seam; no source handles invented',()=>{
+  const s=buildNiko12AudioScope(12,288,[clock(158,false,'Julia',158),clock(130,true,'Hombre',136)],lines)
+  assert.ok(s)
+  assert.equal(s.seamFrame,158)
+  assert.equal(s.shots[0]?.lastExclusive,158);assert.equal(s.shots[1]?.firstFrame,158)
+  assert.equal(s.handleReview,'not-available')
+})
+test('independent shots have only left tail, missing verified incoming source handle',()=>{
+  const s=buildNiko12AudioScope(12,288,[clock(144,false,'Julia',158),clock(144,false,'Hombre',158)],lines)
+  assert.ok(s);assert.equal(s.seamFrame,144)
+  assert.equal(s.handleReview,'not-available')
+})
+test('reject nonexact clock, missing speech or differently scoped request',()=>{
+  assert.equal(buildNiko12AudioScope(12,289,[clock(158,false,'Julia',158),clock(131,true,'Hombre',136)],lines),undefined)
+  assert.equal(buildNiko12AudioScope(10,240,[clock(120,false,'Julia',158),clock(120,false,'Hombre',158)],lines),undefined)
+  assert.equal(buildNiko12AudioScope(12,288,[clock(158,false,'Julia',158),clock(130,true,'Hombre',136)],['','No']),undefined)
+})
+test('exact same lines in actual windows qualify transcript only; no ambient/lipsync approval',()=>{
+  const s=buildNiko12AudioScope(12,288,[clock(158,false,'Julia',158),clock(130,true,'Hombre',136)],lines)
+  assert.ok(s)
+  const d=assessNiko12MasterAudio(s,true,[{ speaker:'Julia',startFrame:30,endFrame:52,latestEndFrame:55 },
+    { speaker:'Hombre',startFrame:172,endFrame:196,latestEndFrame:200 }])
+  assert.equal(d.status,'dialogue-corroborated');assert.equal(d.ambient,'not-observed');assert.equal(d.approved,false)
+})
+test('missing evidence, boundary overflow, wrong shot speaker or uncertain transcript remains review',()=>{
+  const s=buildNiko12AudioScope(12,288,[clock(158,false,'Julia',158),clock(130,true,'Hombre',136)],lines)
+  assert.ok(s)
+  const a={ speaker:'Julia',startFrame:30,endFrame:52,latestEndFrame:55 },b={ speaker:'Hombre',startFrame:172,endFrame:196,latestEndFrame:200 }
+  for(const bounds of [[a,undefined],[{ ...a,latestEndFrame:158 },b],[{ ...a,speaker:'Hombre' },b],[a,{ ...b,startFrame:157 }]])
+    assert.equal(assessNiko12MasterAudio(s,true,bounds).status,'needs-review')
+  assert.equal(assessNiko12MasterAudio(s,'review',[a,b]).status,'needs-review')
+})
+
+
+test('natural ending audits the actual expanded master rather than skipping final audio review',()=>{
+  const scope=buildNiko12AudioScope(12,302,[clock(144,false,'Julia',158),clock(158,false,'Hombre',158)],lines,true)
+  assert.ok(scope);assert.equal(scope.frames,302);assert.equal(scope.seamFrame,144);assert.equal(scope.shots[1]?.lastExclusive,302)
+  assert.equal(buildNiko12AudioScope(12,302,[clock(144,false,'Julia',158),clock(158,false,'Hombre',158)],lines),undefined)
+})

@@ -311,7 +311,8 @@ function selectToolsForPressureBudget(options: GenerateOptions, inputBudgetToken
       // human intent and scope. Keep that admitted action ahead of old tool
       // receipts and unrelated catalog items in the smaller wire projection.
       else if (tool.name === 'local_video_generation' || tool.name === 'image_generation') score += 65_000
-      else if (tool.name === 'local_h3_reference_read') score += 62_000
+      else if (tool.name === 'local_h3_reference_read' || tool.name === 'local_h3_visual_catalog') score += 62_000
+      else if (tool.name==='video_media_inspect'||tool.name.endsWith('__video_media_inspect')) score += 61_000
       else if (tool.name === 'skill_search') score += 60_000
       else if (tool.name === 'run_code') score += 50_000
     }

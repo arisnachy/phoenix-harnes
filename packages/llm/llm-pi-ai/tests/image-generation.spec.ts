@@ -1111,9 +1111,16 @@ it.each(['lease', 'stall', 'cancel'] as const)('advances an unchanged standalone
     const controller = new AbortController()
     let dispatch = 0
     const generate = vi.fn(async (_plan: unknown, signal: AbortSignal) => {
-      expect(signal).toBe(controller.signal)
+      // Registered tool composes caller cancellation with its own deadline.
+      // Verify actual propagation rather than object identity across the wrapper.
+      expect(signal.aborted).toBe(false)
       dispatch += 1
-      if (mode === 'cancel' && dispatch === 2) controller.abort(new Error('detenido'))
+      if (mode === 'cancel' && dispatch === 2) {
+        const reason=new Error('detenido')
+        controller.abort(reason)
+        expect(signal.aborted).toBe(true)
+        expect(signal.reason).toBe(reason)
+      }
       now += 4 * 60_000
       return { completed: mode === 'stall' ? 1 : dispatch, total: 20 }
     })
@@ -1162,12 +1169,19 @@ it('recovers the omitted multishot brief and exact nativeAudio alias without cha
   expect(first).toEqual(generate.mock.calls[1]?.[0])
 })
 
+it('derives a missing single-shot prompt from the exact authored scene without inventing content',async()=>{
+  const generate=vi.fn(async (_plan:unknown)=>{throw Error('plan captured')})
+  const tool=nativeVideoToolForTest(generate)
+  await expect(tool.execute({ imagePrompt:'Ana in the valley',durationSeconds:5,scenes:['Ana camina.'] },videoToolExecutionForTest())).rejects.toThrow('plan captured')
+  expect(generate.mock.calls[0]?.[0]).toMatchObject({ videoPrompt:'Ana camina.',scenes:['Ana camina.'] })
+})
+
 it.each([
   ['both keys', { nativeAudio: { language: 'Spanish', voice: 'Narrator', soundscape: 'Wind', music: 'N/A' },
     '/nativeAudio': { language: 'Spanish', voice: 'Narrator', soundscape: 'Wind', music: 'N/A' } }, /nativeAudio/u],
   ['other alias', { '/audio': { language: 'Spanish' } }, /argumento/i],
   ['invalid alias value', { '/nativeAudio': { language: 'Esp' } }, /audio nativo/u],
-  ['missing single-scene prompt', { scenes: ['Ana camina.'] }, /guion/i],
+  ['missing valid single-scene prompt', { scenes: ['  '] }, /guion|tomas/i],
   ['blank second scene', { scenes: ['Ana camina.', '  '] }, /tomas/i],
   ['overlong source', { scenes: ['x'.repeat(2501), 'Ana llega.'] }, /guion|tomas/i],
   ['malformed explicit prompt', { videoPrompt: ' ' }, /guion/i],
@@ -1275,6 +1289,39 @@ describe('local series character image workflow', () => {
     } finally {
       await rm(workspace, { recursive: true, force: true })
     }
+  })
+
+
+  it('stages visual sheets and approves exact bytes without GPU; cross-series reuse never approves a new variation', async () => {
+    const workspace=await mkdtemp(join(tmpdir(),'phoenix-visual-sheet-e2e-'))
+    try{
+      const mock=setup(workspace)
+      const key={ seriesId:'neon-city',kind:'character',name:'Aika',version:'v1' }
+      const first=await mock.invoke({ prompt:'Aika character sheet',seriesVisualAsset:{ ...key,mode:'draft' } },
+        'Genera la ficha del personaje Aika versión v1 de neon-city.')
+      expect(first).toMatchObject({ seriesVisualAsset:{ ...key,status:'draft' } })
+      const sha=(first as { seriesVisualAsset:{ sha256:string } }).seriesVisualAsset.sha256
+      const repeat={ prompt:'New framing',seriesVisualAsset:{ ...key,mode:'reuse' } }
+      await expect(mock.invoke(repeat,'Reutiliza Aika v1 de neon-city.')).rejects.toThrow(/aprobada/)
+      expect(mock.render).toHaveBeenCalledTimes(1)
+      const approve={ prompt:'Approve exact sheet',seriesVisualAsset:{ ...key,mode:'approve',candidateSha:sha } }
+      await expect(mock.invoke(approve,'No apruebes Aika v1 de neon-city.')).rejects.toThrow()
+      const accepted=await mock.invoke(approve,'Aprueba Aika v1 de neon-city.')
+      expect(accepted).toMatchObject({ seriesVisualAsset:{ sha256:sha,status:'approved' } })
+      expect(mock.render).toHaveBeenCalledTimes(1)
+      const cross={ prompt:'Aika at the lighthouse',seriesVisualAsset:{ ...key,seriesId:'new-world',
+        sourceSeriesId:'neon-city',mode:'reuse' } }
+      await expect(mock.invoke(cross,'Reutiliza Aika v1 de new-world.')).rejects.toThrow()
+      const output=await mock.invoke(cross,'Reutiliza Aika v1 de neon-city en new-world.')
+      expect(output).toMatchObject({ referenceSupplied:true,seriesVisualAsset:{
+        seriesId:'neon-city',targetSeriesId:'new-world',status:'reference-reused',sha256:sha } })
+      expect(Buffer.from(await mock.render.mock.calls[1]![0].reference!.arrayBuffer())).toEqual(png)
+      expect(mock.render).toHaveBeenCalledTimes(2)
+      const variant=await mock.invoke({ prompt:'Aika in coat',seriesVisualAsset:{ ...key,version:'v2',sourceVersion:'v1',mode:'draft' } },
+        'Genera Aika v2 de neon-city usando v1.')
+      expect(variant).toMatchObject({ seriesVisualAsset:{ version:'v2',status:'draft' } })
+      expect(Buffer.from(await mock.render.mock.calls[2]![0].reference!.arrayBuffer())).toEqual(png)
+    }finally{await rm(workspace,{ recursive:true,force:true })}
   })
 
   it('reports a successful reference input without exposing the source path', async () => {

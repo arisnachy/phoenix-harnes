@@ -474,3 +474,12 @@ test('NG combined reference retains two visible people across a cut without appl
   assert.deepEqual(result.shots[1]?.returning,['Lucia','Tomas'])
   assert.equal(result.targetFrames,192)
 })
+
+
+test('flexible natural ending preserves the complete last native clip without changing earlier cuts',()=>{
+  const p={ ...plan,durationSeconds:18,retainedEventContract:true as const,naturalEnding:true as const }
+  const natural=compileNikoTimeline(p)
+  assert.deepEqual(natural.shots.map(s=>s.keepFrames),[144,144,158])
+  assert.equal(natural.targetFrames,446)
+  assert.match(natural.finishWarning??'',/cierre audiovisual nativo/)
+})

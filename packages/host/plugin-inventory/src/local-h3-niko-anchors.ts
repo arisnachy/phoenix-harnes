@@ -14,8 +14,8 @@ async function optional(path:string):Promise<Buffer|undefined>{
   return await readFile(path)
 }
 export type IdentityRef={ name:string;png:Buffer }
-export type DrawSceneInput={ prompt:string;references:readonly IdentityRef[];ordinal:number;seed:number;width?:number;height?:number }
-export type VerifyAnchorInput={ png:Buffer;prompt:string;references:readonly IdentityRef[];ordinal:number }
+export type DrawSceneInput={ prompt:string;references:readonly IdentityRef[];artReferences?:NonNullable<Plan['artReferences']>;universalCast?:true;ordinal:number;seed:number;width?:number;height?:number }
+export type VerifyAnchorInput={ png:Buffer;prompt:string;references:readonly IdentityRef[];artReferences?:NonNullable<Plan['artReferences']>;ordinal:number }
 export interface AnchorDeps{
   drawGroup:()=>Promise<Buffer>
   drawScene?:(input:DrawSceneInput)=>Promise<Buffer>
@@ -85,7 +85,9 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
       const ref=refs.get(key(name));if(!ref)throw Error('Falta identidad guardada de '+name)
       return ref
     })
-    const prompt=timeline.cutAware?[shot.anchor,plan.visualStyle,
+    const artwork=plan.artReferences?.filter(ref=>ref.ordinal===shot.ordinal)??[]
+    const artDirection=artwork.length?' Approved reference roles: '+artwork.map(r=>r.kind+': '+r.name).join('; ')+'. Preserve the design of visible scenery and objects, not the source composition.':''
+    const prompt=(timeline.cutAware?[shot.anchor,plan.visualStyle,
       'Still opening frame only. Visible cast: '+(shot.cast.join(', ')||'none')+'.',
       ...(returning.length?['Keep exact appearance of the supplied portrait of '+returning.map(r=>r.name).join(', ')+'.',
         ...(identityV2?['Preserve the returning character’s hairstyle, garment cut, colors and persistent props'
@@ -94,10 +96,11 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
           +(reframeV1?'Use the supplied portrait for identity and wardrobe; depict only cast explicitly visible in this shot.'
             :'Original design for wardrobe and persistent objects only: '+plan.imagePrompt.slice(0,1800))]:[])]:[])]
       .filter(Boolean).join(' ')
-      : [plan.imagePrompt,plan.visualStyle].filter(Boolean).join(' ')
+      : [plan.imagePrompt,plan.visualStyle].filter(Boolean).join(' '))+artDirection
     const version=identityV2&&returning.length?(reframeV1?'-identity-v3':'-identity-v2'):''
     let base=timeline.cutAware?join(folder,'anchor-'+shot.ordinal+version):join(folder,'group')
-    const exposureHash=sha(JSON.stringify({ prompt,refs:returning.map(r=>({ name:r.name,sha:sha(r.png) })) }))
+    const exposureHash=sha(JSON.stringify({ prompt,refs:returning.map(r=>({ name:r.name,sha:sha(r.png) })),
+      ...(artwork.length?{ art:artwork.map(({ png,...ref })=>({ ...ref,sha256:sha(png) })) }:{}) }))
     let group:Buffer|undefined
     let reframeAccepted=false
     const previous=[...result.values()].at(-1)
@@ -107,7 +110,7 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
     const sameLocation=/\b(?:same|mismo|misma)\b/iu.test(shot.anchor)
       && !/\b(?:reverse|contraplano|opposite side|lado contrario)\b/iu.test(shot.anchor)
       && /\b(?:single shot|close[- ]up|medium shot|plano medio|primer plano|plano individual)\b/iu.test(shot.anchor)
-    if(reframeV1&&shot.cast.length===1&&returning.length===1&&sameLocation&&previous&&previousPortrait
+    if(!artwork.length&&!plan.universalCast&&reframeV1&&shot.cast.length===1&&returning.length===1&&sameLocation&&previous&&previousPortrait
       &&deps.reframeScene&&deps.verifyAnchor){
       const reframeBase=join(folder,'anchor-'+shot.ordinal+'-reframe-v1')
       const path=reframeBase+'.png'
@@ -137,7 +140,8 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
       if(!group){
         const drawScene=deps.drawScene
         const draw=drawScene && (timeline.cutAware||attempt>0) ? ()=>drawScene({ prompt,references:returning,
-          ordinal:shot.ordinal,seed:42+attempt }) : deps.drawGroup
+          ordinal:shot.ordinal,seed:42+attempt,...(artwork.length?{ artReferences:artwork }:{}),
+          ...(plan.universalCast?{ universalCast:true as const }:{}) }) : deps.drawGroup
         group=await deps.lease(draw)
         if(!group.length||group.length>24_000_000)throw Error('Referencia de escena inválida.')
         await writeFile(path,group,{ flag:'wx' })
@@ -151,7 +155,7 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
       if(prior==='match')break
       const check:Awaited<ReturnType<NonNullable<AnchorDeps['verifyAnchor']>>>=prior==='mismatch'
         ?{ status:'mismatch' as const }:await deps.verifyAnchor({
-          png:group,prompt,references:returning,ordinal:shot.ordinal,
+          png:group,prompt,references:returning,ordinal:shot.ordinal,...(artwork.length?{ artReferences:artwork }:{}),
         })
       if(check.status==='unclear')throw new HarnessError('Referencia conservada; estado inicial no certificado: '
         +(check.reason??'sin evidencia'),'PHOENIX_H3_REFERENCE_REVIEW')

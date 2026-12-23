@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { Plan } from './local-h3-production.js'
 
 /** The reference ordinal belongs to the compiler; an authored Plan names identities. */
@@ -29,6 +30,20 @@ export function lintNikoPlan(plan:Plan):readonly DirectorIssue[] {
     if(refs.has(id))error('identidad de referencia duplicada: '+ref.name)
     else if(!id||!ref.png.length)error('Referencia de identidad vacía: '+ref.name)
     refs.add(id)
+  }
+  const art=plan.artReferences??[]
+  const artKeys=new Set<string>()
+  if(art.length>6||art.reduce((sum,r)=>sum+r.png.length,0)>24_000_000)error('Demasiadas referencias de arte.')
+  for(const ref of art){
+    const id=ref.ordinal+'|'+ref.kind+'|'+nikoIdentityKey(ref.name)
+    if(!Number.isSafeInteger(ref.ordinal)||ref.ordinal<1||ref.ordinal>plan.scenes.length
+      ||!['scene','object'].includes(ref.kind)||!ref.name.trim()||ref.name.length>80
+      ||!ref.seriesId.trim()||!ref.version.trim()||!ref.png.length
+      ||createHash('sha256').update(ref.png).digest('hex')!==ref.sha256
+      ||artKeys.has(id)||art.filter(r=>r.ordinal===ref.ordinal).length>3
+      ||art.filter(r=>r.ordinal===ref.ordinal&&r.kind==='scene').length>1)
+      error('Referencia de arte invalida o alterada: '+ref.name)
+    artKeys.add(id)
   }
   const voices=new Set<string>()
   for(const voice of plan.speakerVoices??[]){

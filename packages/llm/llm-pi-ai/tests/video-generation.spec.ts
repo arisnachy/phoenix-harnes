@@ -1,5 +1,5 @@
 import { describe,expect,it } from 'vitest'
-import { parseVideoBrief, isVideoMp4, parseNativeVideoAudio, parseH3ProductionDirections } from '../src/video-generation.ts'
+import { parseVideoBrief, isVideoMp4, parseNativeVideoAudio, parseH3ProductionDirections, applyH3SpanishVoiceDefault, preferNaturalH3Ending } from '../src/video-generation.ts'
 describe('local H3 video contract',()=>{
   it('requires a storyboard and Spanish production prompt without arbitrary paths',()=>{
     expect(parseVideoBrief({ imagePrompt:'Personaje original',videoPrompt:'Dice hola' })).toEqual({ imagePrompt:'Personaje original',videoPrompt:'Dice hola' })
@@ -58,4 +58,27 @@ it('retains rich cinematic style and voice descriptions across the full shared p
   expect(()=>parseH3ProductionDirections({ speakerVoices:[{ speaker:'Elena',voice:'x'.repeat(481) }] })).toThrow(/voice.*481.*480/)
   expect(()=>parseH3ProductionDirections({ visualStyle:'anime [speaker: Elena]' })).toThrow(/visualStyle.*etiquetas/)
   expect(()=>parseH3ProductionDirections({ speakerVoices:[{ speaker:'Elena\nRamos',voice }] })).toThrow(/speaker.*control/)
+})
+
+
+it('defaults new Spanish voice cards to Latin American pronunciation without changing literal language',()=>{
+  const audio={ language:'Spanish',voice:'Warm adult voice',soundscape:'Rain',music:'N/A' }
+  const production={ speakerVoices:[{ speaker:'Elena',voice:'Clear adult female voice' },{ speaker:'Tomas',voice:'Older Dominican Spanish man' }] }
+  const result=applyH3SpanishVoiceDefault(audio,production,'Haz un video en español')
+  expect(result.nativeAudio?.language).toBe('Spanish')
+  expect(result.nativeAudio?.voice).toContain('Latin American Spanish accent')
+  expect(result.production.speakerVoices?.[0]?.voice).toContain('Latin American Spanish accent')
+  expect(result.production.speakerVoices?.[1]?.voice).toBe('Older Dominican Spanish man')
+  expect(()=>applyH3SpanishVoiceDefault({ ...audio,voice:'Castilian Spanish' },production,'Hazlo en español latino')).toThrow(/latinoamericano/)
+  expect(applyH3SpanishVoiceDefault({ ...audio,voice:'Castilian Spanish' },production,'Quiero acento de España').nativeAudio?.voice).toBe('Castilian Spanish')
+  expect(applyH3SpanishVoiceDefault({ ...audio,language:'French' },production,'En francés').nativeAudio?.voice).toBe(audio.voice)
+})
+
+
+it('natural ending permits flexibility without overriding explicit exact clocks',()=>{
+  expect(preferNaturalH3Ending('Haz un corto de dos tomas',undefined)).toBe(true)
+  expect(preferNaturalH3Ending('Exactamente doce segundos','natural')).toBe(false)
+  expect(preferNaturalH3Ending('Exactamente diez segundos, no importa que se pase por segundos','natural')).toBe(true)
+  expect(preferNaturalH3Ending('Make exactly ten seconds','natural')).toBe(false)
+  expect(preferNaturalH3Ending('Haz un corto','exact')).toBe(false)
 })

@@ -69,6 +69,7 @@ const SDK_RENDERERS: Record<string, (schemas: ToolSdkSchema[]) => string> = {
 
 const NATIVE_IMAGE_GENERATION_TOOL = 'image_generation'
 const LOCAL_VIDEO_TOOL = 'local_video_generation'
+const isVideoEvidenceTool=(name:string)=>name==='video_media_inspect'||/^mcp__[a-z0-9_-]+__video_media_inspect$/iu.test(name)
 const LOCAL_MEDIA_STATUS = ['local_image_status', 'local_video_status'] as const
 
 /** A model-selected provider or old approval must not silently replace local media. */
@@ -131,10 +132,20 @@ function episodeContinuation(query: string): boolean {
     && !/\b(?:novela|libro|audiolibro|podcast)\b/u.test(query)
 }
 
+/** Interpret explicit review as read-only. A past-tense mention of generation
+ * is not authorization to generate another video. Native saved review has its own receipt guard. */
+function videoEvidenceOnly(text:string|undefined):boolean{
+  const q=localDiscoveryText(text??'').trim()
+  return /^(?:por favor[, ]+)?(?:inspecciona|revisa|verifica|analiza|escucha|mira|inspect|review|verify|listen|analyze)\b/u.test(q)
+    &&/\b(?:video|videos|mp4|clip|toma|tomas|empalme|montaje)\b/u.test(q)
+    &&!/\b(?:y|despues|luego|then|and)\s+(?:genera|crea|renderiza|rehaz|repara|corrige|generate|create|render|repair)\b/u.test(q)
+}
+
 function localVideoIntent(text: string | undefined): boolean {
   if (text === undefined) return false
   const query = localDiscoveryText(text)
   if(classifyH3SavedIntent(text))return true
+  if(videoEvidenceOnly(text))return false
   if (videoNegatedRequest(query)
     || new RegExp(
       String.raw`\b(?:no|nunca)\s+(?:(?:me|nos|lo|la|los|las)\s+){0,2}`
@@ -1321,6 +1332,7 @@ export class ToolRuntime extends Service {
   private readonly nativeVideoReviewComplete = new WeakSet<ScopeKey>()
 
   private videoIntent(scope: ScopeKey | undefined, text: string | undefined): boolean {
+    if(videoEvidenceOnly(text)&&!classifyH3SavedIntent(text))return false
     return localVideoIntent(text)
       || (scope !== undefined && (this.videoContinuation.has(scope)||this.semanticMedia.get(scope)?.has(LOCAL_VIDEO_TOOL)===true))
   }
@@ -2331,6 +2343,19 @@ export class ToolRuntime extends Service {
     if (videoTool !== undefined && requestProvider === 'phoenix-local' && this.videoIntent(scope, currentText)) definitions.push(videoTool)
     const h3Reference = view.visible.get('local_h3_reference_read')
     if (h3Reference !== undefined && requestProvider === 'phoenix-local' && this.videoIntent(scope, currentText) && !definitions.includes(h3Reference)) definitions.push(h3Reference)
+    const visualCatalog = view.visible.get('local_h3_visual_catalog')
+    if (visualCatalog !== undefined && requestProvider === 'phoenix-local' && this.videoIntent(scope, currentText)
+      && !definitions.includes(visualCatalog)) definitions.push(visualCatalog)
+    // Read-only, receipt-bound media inspection is available on audiovisual turns.
+    // Keep permission filtering in view.visible and do not turn a review into a render.
+    const evidenceQuery=localDiscoveryText(currentText??'')
+    const mediaTopic=/\b(?:video|videos|mp4|toma|tomas|clip|corto|montaje|empalme)\b/u.test(evidenceQuery)
+    const reviewAction=/\b(?:revis\w*|verific\w*|inspeccion\w*|escuch\w*|analiz\w*|mira|audit\w*|review|inspect|watch|listen|verify)\b/u
+    const evidenceIntent=this.videoIntent(scope,currentText)||(mediaTopic&&reviewAction.test(evidenceQuery))
+    if(scope!==undefined&&mode!=='code'&&requestProvider==='phoenix-local'&&evidenceIntent
+      &&!this.nativeVideoResume.has(scope)){
+      for(const def of view.visible.values())if(isVideoEvidenceTool(def.name)&&!definitions.includes(def))definitions.push(def)
+    }
     // Select only a definition already admitted above; this is not an execution grant.
     if (scope !== undefined && mode !== 'code' && requestProvider === 'phoenix-local'
       && this.nativeVideoResume.has(scope) && videoTool !== undefined && definitions.includes(videoTool)) {
@@ -2342,6 +2367,10 @@ export class ToolRuntime extends Service {
     if(scope!==undefined&&mode!=='code'&&requestProvider==='phoenix-local'&&this.nativeVideoReviewComplete.has(scope))
       return { schemas:[],knownNames:[...view.knownNames] }
     const visible = this.modelVisibleDefinitions(definitions, agent)
+    if(scope!==undefined&&mode!=='code'&&requestProvider==='phoenix-local'){
+      const evidence=visible.filter(def=>isVideoEvidenceTool(def.name)).map(def=>def.name)
+      if(evidence.length)this.eagerLocalTools.set(scope,new Set([...(this.eagerLocalTools.get(scope)??[]),...evidence]))
+    }
     // The measured resident catalog is selected afresh from the current scope.
     // Canonical wire order avoids invalidating a native prefix just because
     // registration or intent ranking returned the same admitted set differently.

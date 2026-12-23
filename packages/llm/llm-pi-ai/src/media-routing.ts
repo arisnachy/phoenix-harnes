@@ -32,7 +32,8 @@ export const localH3PreflightGuide = [
     + 'Una referencia de composición solo fija el estado del nuevo plano; una referencia de movimiento conserva el tiempo y el audio tiene una función explícita. '
     + 'Incluye solo recursos que el Host realmente puede conectar.',
   'Mantén cámara, acción y efectos puntuales en la descripción temporal de su propia toma. La descripción técnica puede ir en inglés, '
-    + 'pero reproduce cada diálogo en el idioma y las palabras solicitadas. Conserva ambiente y música como campos separados, incluso al pedir silencio o ausencia de música.',
+    + 'pero reproduce cada diálogo en el idioma y las palabras solicitadas. El idioma explícito prevalece sobre el idioma configurado; si no existe ninguno, usa el de la solicitud. Para español, acento latinoamericano natural por defecto, con la región específica solo si corresponde a la identidad canónica o petición expresa. No cambies el idioma de otras producciones. Conserva ambiente y música como campos separados, incluso al pedir silencio o ausencia de música.',
+  'Tras generar, inspecciona el MP4 real mediante video_media_inspect si está admitido. Usa la ruta exacta registrada; compara fotogramas y audio con guion, identidades, continuidad y cierre. Un recibo de render no prueba el contenido audiovisual. Si falta evidencia, explica cuál, sin afirmar éxito ni repetir la generación a ciegas.',
   'ANTES DE LA PRIMERA GENERACIÓN: prepara una línea temporal completa por toma con inicio, desarrollo y final; '
     + 'distribuye los acontecimientos y la duración real. No lances un render para averiguar qué ocurrirá después.',
   'Por cada toma define el estado inicial y estado final de cada actor y objeto: identidad, vestuario, '

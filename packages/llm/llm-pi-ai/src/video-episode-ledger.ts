@@ -4,7 +4,8 @@ import { copyFile, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, 
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { isVideoMp4, recordWorkspaceVideoReceipt, recordWorkspaceVideoLanguage, parseH3ProductionDirections, parseNativeVideoAudio, parseVideoBrief, prepareEpisode, type H3ProductionDirections, type NativeVideoAudio } from './video-generation.js'
-import { recallSeriesCharacter } from './series-character-refs.js'
+import { recallSeriesCastReference,parseSeriesCastSelector,parseSeriesArtSelections,resolveSeriesArtReferences,
+  type SeriesArtSelection,type SeriesArtReference } from './series-character-refs.js'
 import { parseStoryDraft, readStoryContext, recordStoryCheckpoint, storyCheckpointRevisionSha, type StoryDraft } from './story-bible-sqlite.js'
 
 export interface EpisodeKey {
@@ -15,6 +16,9 @@ export interface EpisodeKey {
 export interface EpisodeDraft extends H3ProductionDirections {
   cast?: string
   characters?: string[]
+  visualAssets?:SeriesArtSelection[]
+  retainedEventContract?:true
+  naturalEnding?:true
   imagePrompt: string
   videoPrompt: string
   scenes: string[]
@@ -24,8 +28,10 @@ export interface EpisodeDraft extends H3ProductionDirections {
   storyDraft?: StoryDraft
 }
 
-export interface EpisodeRenderJob extends Omit<EpisodeDraft, 'cast' | 'characters' | 'storyDraft'> {
+export interface EpisodeRenderJob extends Omit<EpisodeDraft, 'cast' | 'characters' | 'storyDraft' | 'visualAssets'> {
   characterReferences?: readonly { name: string; png: Buffer }[]
+  artReferences?:readonly SeriesArtReference[]
+  universalCast?:true
   workspace: string
   series: { id: string; episode: number; cast: string }
 }
@@ -116,12 +122,17 @@ function checkDraft(draft: EpisodeDraft): Omit<EpisodeDraft, 'cast'> {
   }
   if (draft.cast !== undefined) checkedCast(draft.cast)
   if (characters !== undefined && (!Array.isArray(characters) || characters.length < 1 || characters.length > 2
-    || characters.some(name => typeof name !== 'string' || !name.trim() || name.length > 64))) {
+    || characters.some(name => typeof name !== 'string' || !name.trim() || name.length > 218))) {
     throw Error('Indica uno o dos nombres o alias de personajes de la serie.')
   }
+  for(const selector of characters??[])parseSeriesCastSelector('local',selector)
+  const visualAssets=parseSeriesArtSelections(draft.visualAssets,total)
   const storyDraft = draft.storyDraft === undefined ? undefined : parseStoryDraft(draft.storyDraft,total)
   return { ...parseVideoBrief({ imagePrompt, videoPrompt }), ...production, durationSeconds, scenes,
     ...(storyDraft === undefined ? {} : { storyDraft }),
+    ...(visualAssets===undefined?{}:{ visualAssets }),
+    ...(draft.retainedEventContract===true?{ retainedEventContract:true as const }:{}),
+    ...(draft.retainedEventContract===true&&draft.naturalEnding===true?{ naturalEnding:true as const }:{}),
     ...(dialogue === undefined ? {} : { dialogue }), ...(characters === undefined ? {} : { characters }),
     ...(nativeAudio === undefined ? {} : { nativeAudio }) }
 }
@@ -264,11 +275,13 @@ function reframeSingularityDraft(value: StoredEpisode): StoredEpisode['draft'] {
 async function namedReferences(root: string, seriesId: string, selectors: string[] | undefined) {
   if (!selectors) return undefined
   const refs = await Promise.all(selectors.map(async (selector) => {
-    const result = await recallSeriesCharacter(root, seriesId, selector)
+    const result = await recallSeriesCastReference(root, seriesId, selector)
     if (!result) throw Error('No hay referencia guardada para el personaje ' + selector + '. Créala primero con Qwen-Image.')
     return result
   }))
-  if (new Set(refs.map(r => r.character.id)).size !== refs.length) throw Error('No repitas un personaje con otro alias.')
+  if (new Set(refs.map(r => r.character.id)).size !== refs.length
+    ||new Set(refs.map(r=>r.character.name.normalize('NFKC').toLowerCase())).size!==refs.length)
+    throw Error('No repitas un personaje con otro alias.')
   return refs.map(r => ({ name: r.character.name, png: r.png }))
 }
 
@@ -495,9 +508,11 @@ export async function advanceStoredEpisode(
     // advance path. Status queries remain read-only and never create a Bible.
     if (value !== undefined) await recordStoryCheckpoint(folder, value)
     let references
+    let artReferences:SeriesArtReference[]|undefined
     if (value === undefined) {
       if (checked === undefined) throw Error('No hay plan guardado para este episodio.')
       references = await namedReferences(root, key.seriesId, checked.characters)
+      artReferences=await resolveSeriesArtReferences(root,checked.visualAssets)
       const seeded = await prepareEpisode(root, {
         ...key, cast: input?.cast, imagePrompt: checked.imagePrompt, videoPrompt: checked.videoPrompt,
       })
@@ -551,10 +566,13 @@ export async function advanceStoredEpisode(
       videoPrompt: value.cast + '\n' + value.draft.videoPrompt,
     })
     references ??= await namedReferences(root, key.seriesId, value.draft.characters)
-    const { characters: _characters, storyDraft: _storyDraft, ...renderDraft } = value.draft
+    artReferences??=await resolveSeriesArtReferences(root,value.draft.visualAssets)
+    const { characters: _characters, storyDraft: _storyDraft, visualAssets:_visualAssets, ...renderDraft } = value.draft
     const job = {
       ...renderDraft, ...brief, workspace: root,
       ...(references === undefined ? {} : { characterReferences: references }),
+      ...(value.draft.characters?.some(name=>name.startsWith('@universal::'))?{ universalCast:true as const }:{}),
+      ...(artReferences===undefined?{}:{ artReferences }),
       series: { id: key.seriesId, episode: key.episode, cast: value.cast },
     }
     // The first shot always starts. Yield only between verified checkpoints,

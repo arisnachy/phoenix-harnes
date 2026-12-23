@@ -98,7 +98,11 @@ export type Plan = {
   speechQuality?: 'verified-series'
   guideWav?: string
   characterReferences?: readonly { name: string; png: Buffer }[]
+  artReferences?: readonly { kind:'scene'|'object'; name:string; png:Buffer; seriesId:string; version:string; sha256:string; ordinal:number }[]
   durationSeconds: number
+  retainedEventContract?:true
+  naturalEnding?:true
+  universalCast?:true
   workspace: string
 }
 const speakerLabels = { 'adult-woman': 'an adult woman', 'adult-man': 'an adult man', girl: 'a girl', boy: 'a boy' } as const

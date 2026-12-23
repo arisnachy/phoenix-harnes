@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { explicitStandaloneSingle15Conversation } from '../../../llm/llm/src/local-video-shot-lengths.ts'
 import { extractSingle15RequiredLiterals,parseSingle15DialogueTurns,parseSingle15DialogueBeats } from '../../../llm/llm-pi-ai/src/local-h3-single15-turns.ts'
 import { assessSingle15MultiDialogue } from '../src/local-h3-single15-multi-review.ts'
-import { assertSingle15Plan,parseSingle15Marker,single15MultiFiles } from '../src/local-h3-ng-single15.ts'
+import { assertSingle15Plan,parseSingle15Marker,single15MultiFiles,assertSingle15MultiNativeProof } from '../src/local-h3-ng-single15.ts'
 const H='a'.repeat(64),J='b'.repeat(64),K='c'.repeat(64)
 const turns=[{ speakerId:'Elena',text:'¿Oíste eso?' },{ speakerId:'Tomás',text:'Sí, vino del libro.' }]
 const [first,second]=turns
@@ -46,4 +46,14 @@ test('independent exact ordered word/timing AND actual mouth owner evidence are 
   assert.equal(assessSingle15MultiDialogue(slots,H,15,repeat,visual).qualificationEligible,false)
   const merged=tracks.map(t=>({ ...t,segments:[{ text:turns.map(x=>x.text).join(' '),start:3,end:7.1 }] }))
   assert.equal(assessSingle15MultiDialogue(slots,H,15,merged,visual).qualificationEligible,false)
+})
+
+test('host preclaim admits pinned chronological inline proof and refuses old appended speech',()=>{
+  const source=['Until second 1, Elena lifts the key.','During seconds 1 to 2, Elena studies the key.','@voice(Visible Elena) [Spanish] asks: ¿Qué abre?','From second 2 to 3, Tomas looks up.','During seconds 3 to 4, Tomas looks back.','@voice(Visible Tomas) [Spanish] says: No lo sé.','After second 4, both rest lips closed.'].join('\n')
+  const prompt=source.replace('@voice(Visible Elena) [Spanish] asks: ¿Qué abre?','Visible Elena (S1) asks, <d>[Spanish] ¿Qué abre?</d>').replace('@voice(Visible Tomas) [Spanish] says: No lo sé.','Visible Tomas (S2) says, <d>[Spanish] No lo sé.</d>')
+  const native={ ok:true,total_frames:362,issues:[],chunks:[{ sampled_frames:362,head_frames:0,mode:'ref2va',shots:[{ text:source,spoken:[] }],prompt }] }
+  assert.doesNotThrow(()=>assertSingle15MultiNativeProof(native,prompt))
+  const old=structuredClone(native);old.chunks[0]!.prompt=prompt.replace('After second 4, both rest lips closed.','')+' extra';assert.throws(()=>assertSingle15MultiNativeProof(old,old.chunks[0]!.prompt))
+  const swapped=structuredClone(native);swapped.chunks[0]!.prompt=prompt.replace('Visible Elena (S1)','Visible Tomas (S1)');assert.throws(()=>assertSingle15MultiNativeProof(swapped,swapped.chunks[0]!.prompt))
+  assert.throws(()=>assertSingle15MultiNativeProof(native,prompt+' mismatch'))
 })

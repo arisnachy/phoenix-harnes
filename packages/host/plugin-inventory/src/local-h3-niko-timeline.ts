@@ -35,13 +35,15 @@ export function compileNikoTimeline(plan: Plan, options?:{ exactEditorialFrames:
     || !plan.nativeAudio || (plan.dialogue && plan.dialogue.length!==total))throw Error('Plan del director incompatible.')
   if(options && (plan.durationSeconds!==total*4 || total<2 || (total>4&&total!==6&&!(options.qualifiedSplit60===true&&total===15))))throw Error('El director NG requiere tomas editoriales exactas de cuatro segundos.')
   assertNikoPlanPreflight(plan)
-  const cutAware=plan.scenes.slice(1).some(scene=>cut.test(scene))
+  const cutAware=!!plan.universalCast||!!plan.artReferences?.length||plan.scenes.slice(1).some(scene=>cut.test(scene))
   const known=new Set<string>()
   let currentCast:readonly string[]=[]
   let baseOrdinal=1
   const shots=plan.scenes.map((raw,index):NikoShotClock=>{
     const ordinal=index+1
     const continuation=index!==0&&!cut.test(raw)
+    const hasArt=plan.artReferences?.some(ref=>ref.ordinal===ordinal)??false
+    if(continuation&&hasArt)throw Error('La referencia de arte nueva requiere corte independiente, no continuación latente.')
     if(!continuation)baseOrdinal=ordinal
     let scene=raw.replace(cut,'').trim()
     let anchor=index===0?plan.imagePrompt:''
@@ -66,7 +68,7 @@ export function compileNikoTimeline(plan: Plan, options?:{ exactEditorialFrames:
       }else{
         returning=cast.filter(name=>known.has(actorKey(name))||plan.characterReferences?.some(ref=>actorKey(ref.name)===actorKey(name)))
         // Legacy Niko draws a separate individual anchor. NG retains joint latent and group context instead.
-        if(returning.length>1&&!options)throw Error('Este perfil permite una referencia individual persistente por nuevo plano; replantea el encuadre.')
+        if(returning.length>1&&!options&&!hasArt&&!plan.universalCast)throw Error('Este perfil permite una referencia individual persistente por nuevo plano; replantea el encuadre.')
         currentCast=cast
         cast.forEach(name=>known.add(actorKey(name)))
         if(index!==0) anchor=(anchorMark?.[1]??'').trim()
@@ -127,6 +129,11 @@ export function compileNikoTimeline(plan: Plan, options?:{ exactEditorialFrames:
   if(surplus>boundaries.length*maxTail || surplus < -2)throw Error('La duración pide replanificar tomas antes de renderizar; no se recortará una unión activa ni diálogo.')
   const crop=Math.max(0,surplus)
   boundaries.forEach((shot,i)=>{shot.keepFrames-=Math.floor(crop/boundaries.length)+(i<crop%boundaries.length?1:0)})
+  // Preserve the complete native ending only for a flexible duration.
+  // Every earlier cut and latent predecessor keeps its original clock.
+  const last=shots.at(-1)
+  const extra=plan.retainedEventContract&&plan.naturalEnding&&!options&&last?last.deliveredFrames-last.keepFrames:0
+  if(last&&extra>0)last.keepFrames=last.deliveredFrames
   for(const shot of shots){
     const dialogue=plan.dialogue?.[shot.ordinal-1]?.trim()??''
     if(!dialogue)continue
@@ -141,9 +148,9 @@ export function compileNikoTimeline(plan: Plan, options?:{ exactEditorialFrames:
       +budget.words+' palabras para un máximo de '+budget.maxWords+' en '+budget.availableSeconds.toFixed(2)
       +' segundos útiles. Conserva palabras y voz; divide la acción o amplía la duración.')
   }
-  const targetFrames=raw-crop
+  const targetFrames=raw-crop+extra
   return { cutAware,shots,targetFrames,...(targetFrames!==requested?{
-    finishWarning:'Duración real '+(targetFrames/24).toFixed(3)+' s; el reloj de video no añade fotogramas inventados.' }: {}) }
+    finishWarning:'Duración real '+(targetFrames/24).toFixed(3)+' s; '+(extra>0?'conservo completo el cierre audiovisual nativo.':'el reloj de video no añade fotogramas inventados.') }: {}) }
 }
 
 /** A corroborated late line may require an independent next cut, never shortening accepted speech.
@@ -188,6 +195,7 @@ export function adaptNikoLateOverlap(plan:Plan,timeline:NikoTimeline,ordinal:num
 /** Keep measured final speech using already-rendered pixels, within half a second of the request. */
 export function adaptNikoLateTail(plan:Plan,timeline:NikoTimeline,ordinal:number,
   bounds:{ start:number;end:number }):NikoTimeline|undefined {
+  if(plan.retainedEventContract&&!plan.naturalEnding)return undefined
   const current=timeline.shots[ordinal-1]
   if(!current||ordinal!==timeline.shots.length||!plan.dialogue?.[ordinal-1]?.trim()
     ||!Number.isFinite(bounds.start)||!Number.isFinite(bounds.end)||bounds.start<0||bounds.end<=bounds.start

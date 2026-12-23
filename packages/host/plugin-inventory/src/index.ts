@@ -1,3 +1,4 @@
+import { composeH3FaceContactSheet } from './local-h3-visual-review.js'
 import type { DrawSceneInput } from './local-h3-niko-anchors.js'
 import type { NikoPreviewSink } from './local-h3-niko-production.js'
 import { generateLocalNgSingle15, generateLocalNg, localNgDirectorEnabled, ngQualificationEligible, ngSavedRetakeEligible } from './local-h3-ng-host.js'
@@ -1385,7 +1386,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
     }
     const ref = await loadRef2vaWorker()
     const media = await ref.verifyRef2va(ref2vaRoot, signal, profile)
-    if ('scenes' in brief && profile.id === singularityH3Profile && (ngQualificationEligible(brief)||await ngSavedRetakeEligible(brief)) && await localNgDirectorEnabled(brief.durationSeconds)) {
+    if ('scenes' in brief && profile.id === singularityH3Profile && !brief.artReferences?.length && !brief.universalCast && (ngQualificationEligible(brief)||await ngSavedRetakeEligible(brief)) && await localNgDirectorEnabled(brief.durationSeconds)) {
       return await generateLocalNg(brief, local, signal, draw, media, preview)
     }
     if('scenes' in brief&&brief.durationSeconds===24&&brief.scenes.length===6)
@@ -1394,17 +1395,24 @@ export class PluginInventoryGateway extends TypertRemoteService {
     if ('scenes' in brief && await localNikoDirectorEnabled()) {
       if (profile.id !== singularityH3Profile) throw Error('El director activo requiere Singularity validado.')
       const hasCuts=brief.scenes.slice(1).some(scene=>/^\s*\[(?:cut|scene change)\]/iu.test(scene))
-      const editingFiles=hasCuts?await worker.verifyQwenTrial(root,signal,true):files
+      const editingFiles=hasCuts||brief.artReferences?.length||brief.universalCast?await worker.verifyQwenTrial(root,signal,true):files
       const drawScene=async(input:DrawSceneInput)=>{
-        if(input.references.length>1)throw Error('Este modelo de edición local admite una referencia individual.')
-        const reference=input.references[0]?.png
+        const art=input.artReferences??[]
+        if(input.references.length>1&&!art.length&&!input.universalCast)throw Error('Este modelo de edición local admite una referencia individual.')
+        const units=[...input.references.map(r=>({ ...r,role:'character' })),...art.map(r=>({ ...r,role:r.kind }))]
+        const labels=units.map((r,i)=>({ label:String.fromCharCode(65+i),png:r.png,name:r.name,role:r.role }))
+        const reference=(art.length||input.universalCast)&&labels.length>1
+          ?await composeH3FaceContactSheet(media.python,labels,signal,576):units[0]?.png
+        const instructions=art.length||input.universalCast?' Reference identity and design by role: '+labels.map(r=>r.label+' '+r.role+' '+r.name).join('; ')
+          +'. Use these references only as visual design evidence. Create one cinematic opening frame, not a collage or labels. Only the requested cast appears.':''
         return await worker.runQwenTrial(root,editingFiles,{
-          prompt:input.prompt,width:input.width??1536,height:input.height??1024,seed:input.seed,
+          prompt:input.prompt+instructions,width:input.width??1536,height:input.height??1024,seed:input.seed,
           ...(reference?{ reference:new Blob([Uint8Array.from(reference)],{ type:'image/png' }) }:{}),
         },signal)
       }
       return await generateLocalNiko(media, brief, local, signal, draw, preview, drawScene)
     }
+    if ('scenes' in brief && (brief.artReferences?.length||brief.universalCast))throw Error('Biblioteca visual requiere el director local Niko activo.')
     if ('scenes' in brief && brief.guideWav !== undefined) {
       const input = await readRef2vaGuide(brief.workspace, brief.guideWav, signal)
       const wav = ref.prepareRef2vaWav(input, brief.durationSeconds)

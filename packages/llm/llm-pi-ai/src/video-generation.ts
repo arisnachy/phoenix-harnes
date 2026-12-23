@@ -218,6 +218,48 @@ export function parseH3ProductionDirections(
   return { ...(visualStyle === undefined ? {} : { visualStyle }), ...(speakerVoices === undefined ? {} : { speakerVoices }),
     ...(raw.speechQuality === undefined ? {} : { speechQuality: raw.speechQuality }) }
 }
+/** Natural closure is preferred for non-exact productions. Explicit user clocks
+ * prevail; a deliberate flexible-closure request permits the final native handle. */
+export function preferNaturalH3Ending(request:string,mode:unknown):boolean{
+  if(mode!==undefined&&mode!=='natural'&&mode!=='exact')throw Error('Política de cierre inválida.')
+  const text=request.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+  const flexible=new RegExp(String.raw`\b(?:no importa.{0,45}(?:pase|segundos|dure)|puede.{0,35}(?:extender|durar|pasarse)|`
+    +String.raw`duracion flexible|allow.{0,35}(?:extra|longer)|flexible duration)\b`,'u').test(text)
+  if(flexible&&mode!=='exact')return true
+  if(/\b(?:exactamente|exact[oa]s?|exactly|precisely|estrictamente|sin exceder|no mas de|no longer than)\b/u.test(text))return false
+  return mode==='natural'||(mode===undefined&&!!text.trim())
+}
+
+/** Default new Spanish productions to Latin American pronunciation. The language
+ * marker stays Spanish; acoustic direction lives only in each voice card.
+ * Do not rewrite saved episodes or explicit regional requests. */
+export function applyH3SpanishVoiceDefault(audio:NativeVideoAudio|undefined,production:H3ProductionDirections,
+  humanRequest:string):{ nativeAudio:NativeVideoAudio|undefined;production:H3ProductionDirections }{
+  const norm=(v:string)=>v.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+  if(!audio||!/\bspanish\b/u.test(norm(audio.language)))return { nativeAudio:audio,production }
+  const latin=new RegExp(String.raw`\b(?:latin[- ]american|latinoamerican[oa]?|latam|dominican[oa]?|mexican[oa]?|colombian[oa]?|`
+    +String.raw`argentin[oa]?|caribbean|cariben[oa]?|puerto rican|chilean|peruvian|venezuelan|cuban[oa]?)\b`,'u')
+  const iberian=/\b(?:castilian|peninsular|iberian|spain|espana|european spanish)\b/u
+  const user=norm(humanRequest)
+  const iberianVoice=new RegExp(String.raw`\b(?:acento|voz|espanol|accent|voice|spanish)\s+(?:de\s+|from\s+)?`
+    +String.raw`(?:espana|spain|peninsular|castilian|iberian)\b`,'u')
+  const explicitIberian=!latin.test(user)&&iberianVoice.test(user)
+    &&!/\b(?:no|sin|evita|excepto|not|avoid|without)\b[^.!?]{0,35}\b(?:espana|spain|peninsular|castilian|iberian)\b/u.test(user)
+  const qualify=(voice:string,max:number)=>{
+    const v=norm(voice)
+    if(explicitIberian)return voice
+    if(iberian.test(v))throw Error('La voz del guion debe usar acento español latinoamericano, no peninsular, salvo petición expresa.')
+    if(latin.test(v))return voice
+    const qualified=voice+'; natural Latin American Spanish accent'
+    if(qualified.length>max)throw Error('Acorta la ficha de voz manteniendo el timbre y acento latinoamericano.')
+    return qualified
+  }
+  return { nativeAudio:{ ...audio,language:'Spanish',voice:qualify(audio.voice,160) },
+    production:{ ...production,...(production.speakerVoices?{
+      speakerVoices:production.speakerVoices.map(card=>({ ...card,voice:qualify(card.voice,480) })),
+    }:{}) } }
+}
+
 /** Read only MP4 box headers and track handlers, including extended sizes. No playback claims. */
 export async function inspectVideoTracks(path: string): Promise<{ bytes: number; audio: boolean }> {
   const file = await open(path, 'r')

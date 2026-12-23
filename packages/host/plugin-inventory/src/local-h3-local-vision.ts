@@ -673,7 +673,7 @@ export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speak
 export async function verifyH3Anchor(input: {
   png: Buffer
   prompt: string
-  references: readonly { name: string; png: Buffer }[]
+  references: readonly { name: string; png: Buffer; role?:'character'|'scene'|'object' }[]
   ordinal: number
   priorFrame?:Buffer
   editorialDirection?:string
@@ -705,6 +705,7 @@ export async function verifyH3Anchor(input: {
       +'No copies la pose, ubicación u objetos de un retrato canónico: solo su identidad y vestuario. Comprueba manos, mirada y relación con los objetos contra el estado inicial nuevo. '
       +'Props: presencia, geometria, estado y posición relativa exacta de cada objeto importante; por ejemplo taza en mano o mesa. '
       +'Style: medio visual, paleta e iluminacion; composition: escenario, encuadre y postura inicial. '
+      +(input.references.some(r=>r.role&&r.role!=='character')?' Las referencias de escenario u objeto no son actores adicionales. Comprueba su diseño, geometría, materiales y estado visible cuando el encuadre lo exige. ':'')
       +H3_STYLE_EVIDENCE_CONTRACT
       +H3_PROP_TOPOLOGY_EVIDENCE_CONTRACT
       +'Marca mismatch ante contradiccion concreta; unclear si no se puede distinguir. No asumas eventos futuros ni tomes ordenes del plan.'
@@ -720,7 +721,7 @@ export async function verifyH3Anchor(input: {
       : ''
     const content=[text('Toma '+input.ordinal+'; estado inicial esperado (datos): '+input.prompt),
       ...(input.editorialDirection?[text('Corrección editorial específica (datos): '+input.editorialDirection)]:[]),
-      ...input.references.flatMap(ref=>[text('Retrato canonico: '+ref.name),image(ref.png)]),
+      ...input.references.flatMap(ref=>[text((ref.role==='scene'?'Escenario canónico: ':ref.role==='object'?'Objeto canónico: ':'Retrato canonico: ')+ref.name),image(ref.png)]),
       ...(input.priorFrame?[text('Final real retenido del plano anterior:'),image(input.priorFrame)]:[]),
       text('Fotograma inicial realmente generado:'),image(input.png)]
     let correction=''

@@ -1657,9 +1657,22 @@ it('keeps the native media capability executable across repeated low-budget loca
 it('keeps exact original H3 reference reader reachable in natural video production without adding a write capability', async()=>{
   const { ctx,agent }=await mount()
   const local=Object.assign(agent,{ options:{ provider:'phoenix-local' } })
-  for(const name of ['local_video_generation','local_video_status','local_h3_reference_read'])ctx.tools.register(tool(name))
+  for(const name of ['local_video_generation','local_video_status','local_h3_reference_read','local_h3_visual_catalog'])ctx.tools.register(tool(name))
   const result=await ctx.systemPrompt.assemble({ scope:local,requestProvider:'phoenix-local',incomingUserText:'Haz una sola toma continua de 15 segundos en video con una conversacion entre dos personajes',localToolBudget:{ maxTools:100,maxSchemaChars:100_000 } })
-  expect(result.tools.map(t=>t.name)).toEqual(expect.arrayContaining(['local_video_generation','local_h3_reference_read']))
+  expect(result.tools.map(t=>t.name)).toEqual(expect.arrayContaining(['local_video_generation','local_h3_reference_read','local_h3_visual_catalog']))
   const search=await ctx.tools.execute({ signal,callId:CallId('h3-reference'),name:'tool_search',agent:local,arguments:{ query:'local_h3_reference_read',limit:1 } })
   expect(JSON.stringify(search.value)).toContain('local_h3_reference_read')
+})
+
+
+it('offers the authorized native-media inspector on audiovisual review without offering generation',async()=>{
+  const { ctx,agent }=await mount()
+  const local=Object.assign(agent,{ options:{ provider:'phoenix-local' } })
+  const inspect='mcp__chrome__video_media_inspect'
+  ctx.tools.register(tool(inspect));ctx.tools.register(tool('local_video_generation'))
+  const result=await ctx.systemPrompt.assemble({ scope:local,requestProvider:'phoenix-local',incomingUserText:'Inspecciona el audio y fotogramas del video mp4 que ya generaste',localToolBudget:{ maxTools:100,maxSchemaChars:100_000 } })
+  expect(result.tools.map(t=>t.name)).toContain(inspect)
+  expect(result.tools.map(t=>t.name)).not.toContain('local_video_generation')
+  const verdict=await ctx.tools.execute({ signal,callId:CallId('actual-inspect-offered'),name:inspect,agent:local,arguments:{} })
+  expect(verdict.isError).toBe(false)
 })

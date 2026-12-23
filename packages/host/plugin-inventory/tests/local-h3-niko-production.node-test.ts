@@ -444,3 +444,16 @@ test('director-only cast and anchor syntax never enters H3 spoken directions',()
   assert.match(prompt,/Approved opening details: Man waits by microscope/u)
   assert.equal(prompt.split(line).length-1,1)
 })
+
+
+test('new retained-event contract schedules dramatic sound in the retained interval, not the discarded handle',()=>{
+  const plan={ workspace:'test',imagePrompt:'A rainy lighthouse',videoPrompt:'The man reacts',durationSeconds:12,
+    scenes:['Elena holds the key.','[speaker: Tomas] Tomas answers quietly. A distant thunderclap rolls away.'],
+    dialogue:['','Open it.'],nativeAudio:{ language:'English',voice:'older male',soundscape:'rain',music:'N/A' },retainedEventContract:true as const }
+  const context={ cast:['Tomas'],speakerReference:true,continuation:false,deliveredFrames:158,keepFrames:144,followingContinuation:false }
+  const prompt=buildNikoShotPrompt(plan,2,plan.scenes[1]!,plan.dialogue[1]!,'Tomas','older male',context)
+  assert.match(prompt,/s-6\.00s\] A distant thunderclap rolls away\./)
+  assert.match(prompt,/natural sound decays resolve by 6\.00s/)
+  assert.match(prompt,/\[6\.00s-6\.58s\] Preserve the resulting still state and steady environmental ambience only/)
+  assert.equal((prompt.match(/<d>/g)??[]).length,1)
+})

@@ -330,10 +330,18 @@ items=json.loads(sys.stdin.read())
 images=[]
 for row in items:
     im=Image.open(io.BytesIO(base64.b64decode(row['png']))).convert('RGB')
+    if row.get('maxPanel'):
+        cap=row['maxPanel']
+        # Enlarge small observed objects using exact nearest pixel replication;
+        # this board is an input composition, never a canonical asset.
+        if max(im.size)<cap//2:
+            scale=max(1,(cap//2)//max(im.size))
+            im=im.resize((im.width*scale,im.height*scale),Image.Resampling.NEAREST)
+        im.thumbnail((cap,cap),Image.Resampling.LANCZOS)
     images.append((row['label'],im))
 w=max(im.width for _,im in images)+16
 h=max(im.height for _,im in images)+48
-cols=min(len(images),max(1,1920//w))
+cols=min((2 if len(images)==4 else len(images)) if items[0].get('maxPanel') else len(images),max(1,1920//w))
 rows=(len(images)+cols-1)//cols
 if w*cols>1920 or h*rows>1440: raise ValueError('contact sheet too large')
 sheet=Image.new('RGB',(w*cols,h*rows),'black')
@@ -352,8 +360,9 @@ if len(memory.getvalue())>4*1024*1024: raise ValueError('contact sheet PNG too l
 sys.stdout.buffer.write(memory.getvalue())
 `
 export async function composeH3FaceContactSheet(python:string,panels:readonly { label:string;png:Buffer }[],
-  signal:AbortSignal):Promise<Buffer>{
+  signal:AbortSignal,maxPanel?:number):Promise<Buffer>{
   signal.throwIfAborted()
+  if(maxPanel!==undefined&&(!Number.isSafeInteger(maxPanel)||maxPanel<128||maxPanel>600))throw Error('Tamaño de panel inválido.')
   if(!isAbsolute(python)||panels.length<1||panels.length>5||new Set(panels.map(p=>p.label)).size!==panels.length
     ||panels.some(p=>! /^[A-E]$/u.test(p.label)||!png(p.png,4*1024*1024)))throw Error('Panel de contacto inválido.')
   const deadline=AbortSignal.any([signal,AbortSignal.timeout(20_000)])
@@ -372,6 +381,6 @@ export async function composeH3FaceContactSheet(python:string,panels:readonly { 
       if(code!==0||deadline.aborted||!png(result,4*1024*1024)||count!==result.length)reject(Error('No se pudo componer el contacto nativo.'))
       else resolve(result)
     })
-    child.stdin.end(JSON.stringify(panels.map(p=>({ label:p.label,png:p.png.toString('base64') }))))
+    child.stdin.end(JSON.stringify(panels.map(p=>({ label:p.label,png:p.png.toString('base64'),...(maxPanel?{ maxPanel }:{}) }))))
   })
 }

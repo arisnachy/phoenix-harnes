@@ -60,6 +60,41 @@ export function assertSingle15ReferenceStyle(oldStyle:string|undefined,nextStyle
   if(a==='conflicting'||b==='conflicting'||a&&b&&a!==b)throw Error('El estilo solicitado contradice la referencia aprobada; conserva su medio o solicita una referencia nueva sin sustituirlo silenciosamente.')
 }
 
+/** Host checks the pinned native CPU witness before permitting a new GPU claim.
+ * Inline grammar is compiled by the adapter, never passed directly by Qwen. */
+export function assertSingle15MultiNativeProof(value:unknown,graphPrompt:unknown):void{
+  const native=value as {
+    ok?:boolean
+    total_frames?:number
+    issues?:unknown[]
+    chunks?:{ sampled_frames:number;head_frames:number;mode:string;shots:{ text:string;spoken:unknown[] }[];prompt:string }[]
+  }|null
+  const c=native?.chunks?.[0],shot=c?.shots?.[0]
+  const fail=()=>{throw Error('Falta prueba CPU nativa de intervenciones ordenadas single15.')}
+  if(native?.ok!==true||native.total_frames!==362||native.chunks?.length!==1||native.issues?.length!==0||!c||!shot
+    ||c.sampled_frames!==362||c.head_frames!==0||c.mode!=='ref2va'||c.shots.length!==1||!Array.isArray(shot.spoken)
+    ||shot.spoken.length!==0||typeof shot.text!=='string'||typeof c.prompt!=='string'||c.prompt!==graphPrompt) return fail()
+  const lines=shot.text.split('\n')
+  const closing=lines.filter(line=>line.startsWith('After second '))
+  const events=lines.flatMap((line,i)=>{
+    const match=/^@voice\(([^()\r\n]+)\) \[([^\]\r\n]+)\] (asks|says|whispers|shouts): (.+)$/u.exec(line)
+    return match?[{ match,anchor:lines[i-1]?.match(/^During seconds [\d.]+ to [\d.]+,/u)?.[0] }]:[]
+  })
+  if(events.length<2||events.length>3||closing.length!==1||new Set(events.map(e=>e.match[1])).size<2
+    ||(c.prompt.match(/<d>/gu)??[]).length!==events.length) return fail()
+  const ids=new Map<string,number>()
+  let last=-1
+  for(const [i,event] of events.entries()){
+    const [,voice,language,delivery,literal]=event.match
+    if(!voice||!language||!delivery||!literal||!event.anchor) return fail()
+    if(!ids.has(voice))ids.set(voice,ids.size+1)
+    const position=c.prompt.indexOf(voice+' (S'+ids.get(voice)+') '+delivery+', <d>['+language+'] '+literal+'</d>')
+    const anchor=c.prompt.indexOf(event.anchor),next=c.prompt.indexOf(events[i+1]?.anchor??'After second ')
+    if(anchor<=last||position<=anchor||next<=position||c.prompt.split(literal).length!==2) return fail()
+    last=position
+  }
+}
+
 export async function readSingle15(root:string,marker:string,plan:Plan){
   assertSingle15Plan(plan)
   const multi=plan.standaloneSingle15Multi===true
@@ -67,7 +102,15 @@ export async function readSingle15(root:string,marker:string,plan:Plan){
   for(const f of (multi?single15MultiFiles:single15Files))if(sha(await checkedSingle15(join(root,f),2*1024*1024))!==m.files[f])throw Error('Version single15 cambio.')
   const cpu=JSON.parse((await checkedSingle15(join(root,multi?'single15-multi-cpu-proof.json':'single15-cpu-proof.json'),2*1024*1024)).toString('utf8')) as {
     state:string
-    records:{ index:number;sampledFrames:number;storyStartFrame:number;storyEndFrame:number;headFrames:number;upstreamKey:string }[]
+    records:{
+      index:number
+      sampledFrames:number
+      storyStartFrame:number
+      storyEndFrame:number
+      headFrames:number
+      upstreamKey:string
+      prompt:string
+    }[]
     graphProof:{ encoderClasses:string[];samplerClasses:string[];collectorClasses:string[] }
   }
   const r=cpu.records?.[0]
@@ -76,16 +119,8 @@ export async function readSingle15(root:string,marker:string,plan:Plan){
     ||!cpu.graphProof?.samplerClasses.includes('PHOENIXNG15ConditionImport')||!cpu.graphProof?.collectorClasses.includes('NGCollectVideo'))
     throw Error('Falta prueba CPU de expansion single15.')
   if(multi){
-    const native=JSON.parse((await checkedSingle15(join(root,'single15-multi-preview.json'),2*1024*1024)).toString('utf8')) as {
-      ok:boolean
-      total_frames:number
-      chunks:{ sampled_frames:number;head_frames:number;mode:string;shots:{ spoken:{ text:string;voice:string }[] }[];prompt:string }[]
-    }
-    const c=native.chunks?.[0],spoken=c?.shots?.[0]?.spoken
-    if(native.ok!==true||native.total_frames!==362||native.chunks?.length!==1||c?.sampled_frames!==362||c.head_frames!==0
-      ||c.mode!=='ref2va'||!spoken||spoken.length<2||spoken.length>3||new Set(spoken.map(x=>x.voice)).size<2
-      ||spoken.some(x=>!x.text||!x.voice||c.prompt.split(x.text).length!==2||!c.prompt.includes(x.voice)))
-      throw Error('Falta prueba CPU nativa de intervenciones ordenadas single15.')
+    const native:unknown=JSON.parse((await checkedSingle15(join(root,'single15-multi-preview.json'),2*1024*1024)).toString('utf8'))
+    assertSingle15MultiNativeProof(native,r.prompt)
   }
   const source=join(root,'host-requests',m.sourceRequestId),sourcePath=join(source,'request.json'),pngPath=join(source,'reference-0.png')
   const old=await checkedSingle15(sourcePath,2*1024*1024),png=await checkedSingle15(pngPath,32*1024*1024)

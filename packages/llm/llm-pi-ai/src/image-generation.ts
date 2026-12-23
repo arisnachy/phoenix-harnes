@@ -6,7 +6,12 @@ import { normalizeStandaloneSplit60 } from './local-h3-split60-normalize.js'
 import { explicitTwoShotPreservation, findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation, findExplicitSplit24Draft, closeSingleTerminalStateOut } from './local-h3-standalone-resume.ts'
 import { localH3RequestHasTerminalQa } from './local-h3-qa-terminal.ts'
 import { mediaProof, recordMediaProof } from './media-generation-proof.ts'
-import { recallSeriesCharacter, rememberSeriesCharacter } from './series-character-refs.ts'
+import { recallSeriesCharacter, rememberSeriesCharacter, stageSeriesVisualAsset, approveSeriesVisualAsset,
+  recallSeriesVisualAsset, parseSeriesCastSelector,parseSeriesArtSelections,resolveSeriesArtReferences,
+  UNIVERSAL_VISUAL_SCOPE,listUniversalVisualAssets,transferApprovedVisualToUniversal,
+  parseUniversalActorSelections,resolveUniversalActorReferences,readSeriesVisualDraft,
+  validateUniversalCreativeActorSelections,
+  type SeriesVisualKey,type SeriesVisualKind,type SeriesArtReference } from './series-character-refs.ts'
 import { hybridName, baseName, localH3PreflightGuide, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './media-routing.ts'
 /**
  * Provider-aware real-raster image-generation bridge.
@@ -20,7 +25,7 @@ import { hybridName, baseName, localH3PreflightGuide, qwenName as LOCAL_QWEN_IMA
  * @module dsh-llm-pi-ai/image-generation
  */
 
-import { H3_SPEAKER_APPEARANCES, sampleVideo, inspectVideoTracks, parseH3ProductionDirections, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, recordWorkspaceVideoLanguage, type H3ProductionDirections, type NativeVideoAudio } from './video-generation.ts'
+import { H3_SPEAKER_APPEARANCES, sampleVideo, inspectVideoTracks, preferNaturalH3Ending, applyH3SpanishVoiceDefault, parseH3ProductionDirections, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, recordWorkspaceVideoLanguage, type H3ProductionDirections, type NativeVideoAudio } from './video-generation.ts'
 import { parseStoryDraft } from './story-bible-sqlite.js'
 import { advanceStoredEpisode, currentEpisode, readStoredEpisodeStatus, singularityShotPlanIssue, type EpisodeStatus } from './video-episode-ledger.ts'
 import { createHash, randomUUID } from 'node:crypto'
@@ -169,6 +174,19 @@ interface ImageGenerationValue {
   readonly path: string
   readonly attachment: ImageAttachmentRef
   readonly seriesCharacter?: SeriesImageRequest & { readonly id: string }
+  readonly seriesVisualAsset?: {
+    seriesId?:string
+    scope?:'universal'
+    entityId?:string
+    kind:SeriesVisualKind
+    name:string
+    version:string
+    id:string
+    sha256:string
+    status:'draft'|'approved'|'reference-reused'
+    sourceSeriesId?:string
+    targetSeriesId?:string
+  }
   readonly referenceSupplied?: true
 }
 
@@ -1327,6 +1345,57 @@ function seriesImageRequest(raw: unknown, requestText: string): SeriesImageReque
   return { mode, seriesId, name: name.trim() }
 }
 
+
+interface SeriesVisualRequest extends SeriesVisualKey {
+  readonly mode:'draft'|'approve'|'reuse'|'transfer'
+  readonly sourceSeriesId?:string
+  readonly sourceVersion?:string
+  readonly candidateSha?:string
+}
+function seriesVisualRequest(raw:unknown,requestText:string):SeriesVisualRequest|undefined {
+  if(typeof raw!=='object'||raw===null||!('seriesVisualAsset'in raw))return undefined
+  const value=raw.seriesVisualAsset
+  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Solicitud visual inválida.')
+  const args=value as Record<string,unknown>
+  const { mode,scope,name,kind,version,sourceSeriesId,sourceVersion,candidateSha }=args
+  const seriesId=scope==='universal'?UNIVERSAL_VISUAL_SCOPE:args.seriesId
+  const slug=(v:unknown):v is string=>typeof v==='string'&&/^[a-z0-9][a-z0-9_-]{0,63}$/u.test(v)
+  if(typeof mode!=='string'||!['draft','approve','reuse','transfer'].includes(mode)
+    ||(scope!==undefined&&(scope!=='universal'||args.seriesId!==undefined))
+    ||(scope===undefined&&!slug(seriesId))||!slug(version)||version.length>32
+    ||typeof name!=='string'||name.length>120||!/^[\p{L}\p{N}][\p{L}\p{M}\p{N} .'_-]*$/u.test(name.trim())
+    ||typeof kind!=='string'||!['character','scene','object'].includes(kind)
+    ||Object.keys(args).some(key=>![
+      'mode','scope','seriesId','name','kind','version','sourceSeriesId','sourceVersion','candidateSha',
+    ].includes(key))
+    ||(mode==='transfer'&&(scope!=='universal'||!slug(sourceSeriesId)||!slug(sourceVersion)))
+    ||(sourceSeriesId!==undefined&&(!slug(sourceSeriesId)
+      ||(mode!=='reuse'&&mode!=='transfer'&&!(mode==='draft'&&sourceVersion!==undefined))))
+    ||(sourceVersion!==undefined&&(!['draft','transfer'].includes(mode)||!slug(sourceVersion)||sourceVersion.length>32
+      ||(mode==='draft'&&sourceVersion===version&&sourceSeriesId===undefined)))
+    ||(mode==='approve'?(typeof candidateSha!=='string'||!/^[a-f0-9]{64}$/u.test(candidateSha)):candidateSha!==undefined))
+    throw Error('Indica tipo, serie, nombre y versión visual; para aprobar, SHA exacto del candidato.')
+  const normalize=(text:string)=>text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+    .replace(/[^\p{L}\p{N}_-]+/gu,' ').trim()
+  const user=' '+normalize(requestText)+' '
+  const mentions=(text:string)=>user.includes(' '+normalize(text)+' ')
+  const verb=mode==='draft'?/\b(?:crea|crear|genera|generar|guarda|guardar|create|generate|save)\b/u
+    :mode==='approve'?/\b(?:aprueba|aprobar|aprobado|confirma|confirmar|approve|confirm)\b/u
+      :mode==='transfer'?/\b(?:traslada|trasladar|transfiere|transferir|importa|importar|guarda|guardar|transfer|import|save)\b/u
+        :/\b(?:usa|usar|reutiliza|reutilizar|use|reuse)\b/u
+  const denied=new RegExp(
+    String.raw`\b(?:no|never|not|sin)\s+(?:lo\s+)?(?:cre\w*|gener\w*|guard\w*|aprob\w*|aprue\w*`
+    +String.raw`|confirm\w*|us\w*|reutiliz\w*|sav\w*|approv\w*|reus\w*)\b`,'u')
+  const required=[...(scope==='universal'?[]:[String(seriesId)]),name,version,
+    ...(sourceSeriesId?[sourceSeriesId]:[]),...(sourceVersion?[sourceVersion]:[])]
+  if(scope==='universal'&&mode!=='reuse'&&!/\b(?:universal|global|biblioteca)\b/u.test(user))
+    throw Error('Solicita explícitamente guardar o aprobar en la biblioteca universal.')
+  if(!verb.test(user)||denied.test(user)||!required.every(mentions))
+    throw Error('La solicitud actual debe nombrar la serie, el recurso y la versión, y pedir esta acción explícitamente.')
+  return { mode:mode as SeriesVisualRequest['mode'],seriesId:String(seriesId),name:name.trim(),kind:kind as SeriesVisualKind,version,
+    ...(typeof sourceSeriesId==='string'?{ sourceSeriesId }:{}),...(typeof sourceVersion==='string'?{ sourceVersion }:{}),
+    ...(typeof candidateSha==='string'?{ candidateSha }:{}) }
+}
 function imageGenerationArgs(args: unknown): ImageGenerationArgs {
   if (typeof args !== 'object' || args === null || Array.isArray(args)) {
     throw new Error('image_generation: arguments must be an object')
@@ -1860,6 +1929,10 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       guideWav?: string
       nativeAudio?: NativeVideoAudio
       characterReferences?: readonly { name: string; png: Buffer }[]
+      artReferences?:readonly SeriesArtReference[]
+      retainedEventContract?:true
+      naturalEnding?:true
+      universalCast?:true
       durationSeconds?: number
       workspace?: string
       series?: { id: string; episode: number; cast: string }
@@ -1881,6 +1954,22 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
   } | undefined => (ctx.get as (name: string) => unknown)('pluginInventory') as ReturnType<typeof host>
   if (process.platform !== 'win32') return
   installLocalVideoStatus(ctx, services)
+  services.tools.register({
+    name:'local_h3_visual_catalog',
+    description:'Biblioteca visual universal local de actores, escenas y objetos. '
+      +'Solo consulta versiones y estados de aprobación; sin GPU.',
+    parameters:{ type:'object',additionalProperties:false,properties:{
+      query:{ type:'string',maxLength:120 },kind:{ type:'string',enum:['character','scene','object'] } } },
+    output:{ schema:{ type:'string' },render:(_args,value)=>[{ type:'text',text:String(value) }] },
+    timeoutMs:10_000,
+    async execute(raw,exec){
+      const workspace=exec.agent?.session?.header.cwd
+      const provider=exec.agent?.session?.requestContext?.()?.provider??exec.agent?.options.provider
+      if(!workspace||provider!=='phoenix-local')throw Error('Catálogo universal requiere espacio de trabajo local.')
+      const args=raw as { query?:string;kind?:SeriesVisualKind }
+      return JSON.stringify(await listUniversalVisualAssets(workspace,args.query??'',args.kind))
+    },
+  })
   services.tools.register({
     name:'local_h3_reference_read',
     description:'Biblioteca MiniMax H3 local, solo lectura. Busca documentos oficiales y comunitarios con query o lee contenido original completo por id exacto. Sin red ni ejecución.',
@@ -1914,6 +2003,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Si blockedShot indica un guion inválido y hay cero tomas verificadas, reanuda el mismo episodio con repairShots: scenes corregidas y dialogue literal por toma. Conserva reparto y voz. No crees otro episodio para esquivar un error.',
       'Si el verificador agota sus dos intentos, conserva las tomas verificadas. Si el Host permite revisión del corte final independiente, usa una vez standaloneRepair con corrección concreta y sin esperar otro mensaje; si no hay evidencia suficiente, informa sin volver a iniciar un plan.',
       'Para corregir únicamente la última toma independiente de un video suelto entregado o del final rechazado dos veces con prefijo aprobado, llama solo con standaloneRepair (ordinal y dirección concreta de la corrección). El Host recupera el plan original, conserva los segmentos aprobados y entrega una revisión separada. Incluye replacementScene: descripción positiva completa de la toma corregida, con posición física, mirada y cámara coherentes, manteniendo el reparto visible original (un interlocutor fuera de cuadro no se añade al encuadre), sin instrucciones contradictorias; el host conserva diálogo y hablante. Nunca envíes un plan nuevo para esa solicitud.',
+      'Antes de planificar el reparto de una producción nueva, consulta local_h3_visual_catalog con kind=character. Si el usuario delega casting, elige actores adecuados ya aprobados por identidad y versión exactas (actorAssets para video suelto; characters para serie). No inventes nombres/versiones de catálogo; respeta todo reparto o aspecto explícito del usuario. No cambies el reparto de una producción guardada. Si no encaja ningún actor, crea uno nuevo sin registrarlo automáticamente.',
       'Para un video suelto, aunque tenga varias tomas o personajes, omite seriesId, episode, cast y characters. Describe el reparto en imagePrompt y scenes; no inventes una serie ni referencias guardadas.',
       'Si el usuario pide seguir el mismo video suelto sin cambios, revisar una toma guardada, conservar lo que está bien o terminar sin volver a generar, llama a local_video_generation sin argumentos. Esa llamada recupera el plan y reevalúa los candidatos guardados sin regenerar por defecto. No busques un inspector aparte ni solicites permisos de carpetas: la revisión se realiza dentro del Host con sus archivos ya autorizados. No reescribas el plan.',
       'Para un video suelto, PHOENIX_H3_STANDALONE_CONTINUATION significa que la producción avanzó y falta el MP4. Repite de inmediato la llamada con sus argumentos idénticos, sin inventar una serie ni pedir al usuario, salvo si canceló. Si falla o no avanza, no repitas a ciegas.',
@@ -1952,7 +2042,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         visualStyle: { type: 'string', maxLength: H3_PRODUCTION_LIMITS.visualStyle,
           description: 'Estilo visual fijo para todos los planos de la producción: medio, líneas, paleta y técnica. Resume normalmente en 240 caracteres; conserva detalles esenciales, máximo 800. No describe la acción.' },
         speakerVoices: { type: 'array', minItems: 1, maxItems: 12,
-          description: 'Una ficha de voz por personaje; el nombre coincide con su marca [speaker: Nombre]. Describe timbre, acento y entrega; máximo 480 caracteres.',
+          description: 'Una ficha de voz por personaje; el nombre coincide con su marca [speaker: Nombre]. Describe timbre, acento y entrega; para español usa latinoamericano salvo petición expresa; máximo 480 caracteres.',
           items: { type: 'object', additionalProperties: false, required: ['speaker', 'voice'], properties: {
             speaker: { type: 'string', maxLength: H3_PRODUCTION_LIMITS.speaker }, voice: { type: 'string', maxLength: H3_PRODUCTION_LIMITS.voice },
             speakerAppearance: { type: 'string', enum: [...H3_SPEAKER_APPEARANCES] },
@@ -1961,10 +2051,10 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           type: 'object', additionalProperties: false, required: ['language', 'voice', 'soundscape', 'music'],
           description: 'Audio nativo de MiniMax. Obligatorio para un plan nuevo con diálogo. No se usa con un WAV.',
           properties: {
-            language: { type: 'string', maxLength: 32, description: 'Nombre del idioma hablado en inglés, por ejemplo Spanish. No es el idioma del chat.' },
+            language: { type: 'string', maxLength: 32, description: 'Nombre del idioma hablado en inglés, por ejemplo Spanish. Prioriza idioma explícito del usuario; si no, su idioma configurado y después el idioma de la solicitud. Para Spanish usa acento latinoamericano salvo petición regional expresa.' },
             speakerAppearance: { type: 'string', enum: [...H3_SPEAKER_APPEARANCES],
               description: 'Solo si el guion especifica un solo hablante: mujer adulta, hombre adulto, niña o niño. No deduzcas identidad de fotos.' },
-            voice: { type: 'string', maxLength: 160, description: 'Identidad y acento vocal en inglés, sin palabras habladas. Ejemplo: a relaxed adult Dominican Spanish voice.' },
+            voice: { type: 'string', maxLength: 160, description: 'Identidad y acento vocal en inglés, sin palabras habladas. Español latinoamericano por defecto. Ejemplo: a relaxed adult Dominican Spanish voice.' },
             shotAudio: { type:'array', minItems:1, maxItems:240,
               description:'Director: ambiente y música por toma, en orden. No adelantes sonidos, voces ni música de tomas futuras.',
               items:{ type:'object',additionalProperties:false,required:['soundscape','music'],properties:{
@@ -2009,9 +2099,26 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         },
         seriesId: { type: 'string', description: 'Slug estable de la serie, reutilizado en todos sus episodios.' },
         episode: { type: 'integer', minimum: 1, description: 'Número de episodio cuando se usa seriesId.' },
-        characters: { type: 'array', items: { type: 'string', maxLength: 64 }, minItems: 1, maxItems: 2,
-          description: 'Nombres o alias de uno o dos personajes guardados de esta serie; reutiliza sus referencias Qwen-Image.' },
+        characters: { type: 'array', items: { type: 'string', maxLength: 218 }, minItems: 1, maxItems: 2,
+          description: 'Personajes guardados de esta serie o referencia explícita origen::Nombre@version aprobada.'
+            +' No uses escenas u objetos como reparto.' },
+        actorAssets:{
+          type:'array',minItems:1,maxItems:2,
+          description:'Actores universales aprobados para un video suelto, sin crear una serie; nombra el reparto visible en [cast: nombres] de cada toma, elige nombre y versión exactos del catálogo.',
+          items:{ type:'object',additionalProperties:false,required:['scope','name','version'],
+            properties:{ scope:{ type:'string',const:'universal' },name:{ type:'string',maxLength:120 },
+              version:{ type:'string',maxLength:32 },entityId:{ type:'string',pattern:'^[a-f0-9]{64}$' } } },
+        },
+        visualAssets:{
+          type:'array',minItems:1,maxItems:6,
+          description:'Referencias visuales de escena/objeto ya aprobadas, por toma ordinal exacta. No son miembros del reparto.',
+          items:{ type:'object',additionalProperties:false,required:['kind','name','version','ordinal'],
+            properties:{ seriesId:{ type:'string',maxLength:64 },scope:{ type:'string',const:'universal' },
+              kind:{ type:'string',enum:['scene','object'] },
+              name:{ type:'string',maxLength:120 },version:{ type:'string',maxLength:32 },ordinal:{ type:'integer',minimum:1,maximum:240 } } },
+        },
         cast: { type: 'string', maxLength: 800, description: 'Solo al crear la serie. Nombres, rasgos, vestuario, voces y acentos.' },
+        endingPolicy:{ type:'string',enum:['natural','exact'],description:'Natural preserves the full final cinematic beat and sound decay if duration can vary; exact only for a strict requested clock.' },
         imagePrompt: { type: 'string', description: 'Descripción interna en inglés. Plano inicial coherente: personajes, encuadre y ambiente, sin instrucciones de movimiento.' },
         videoPrompt: { type: 'string', description: 'Dirección técnica en inglés: acción, cámara y sonidos; requerido para una toma única. Para varias tomas híbridas con scenes explícitas puede omitirse. Mantén las frases exactas en dialogue y el ambiente y la música en nativeAudio.' },
       },
@@ -2253,13 +2360,42 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
               ...(args.repairShots === undefined ? {} : { repairShots: args.repairShots }),
             }))
         }
-        const { durationSeconds = hybrid ? 15 : 5, scenes = [''], dialogue, dialogueTurns, dialogueBeats, guideWav, resume, characters, visualStyle, speakerVoices, storyDraft, nativeAudio: rawAudio, ...script } = args
+        const { durationSeconds = hybrid ? 15 : 5, scenes = [''], dialogue, dialogueTurns, dialogueBeats, guideWav, resume, characters, visualAssets, visualStyle, speakerVoices, storyDraft, endingPolicy, nativeAudio: rawAudio, ...script } = args
         if (storyDraft !== undefined && script.seriesId === undefined) throw Error('storyDraft solo se usa para un episodio de una serie real.')
         if (script.repairShots !== undefined) throw Error('Usa repairShots con resume=true, seriesId y episode.')
-        const nativeAudio = parseNativeVideoAudio(rawAudio)
-        const production = parseH3ProductionDirections({ visualStyle, speakerVoices,
-          ...(script.seriesId !== undefined && visualStyle !== undefined && speakerVoices !== undefined && nativeAudio !== undefined
+        const naturalEnding=preferNaturalH3Ending(humanQuote,endingPolicy)
+        if(Array.isArray(visualAssets)&&visualAssets.some(v=>v?.seriesId===UNIVERSAL_VISUAL_SCOPE))
+          throw Error('Para la biblioteca universal usa scope=universal sin seriesId.')
+        const selectedArt=parseSeriesArtSelections(visualAssets,Array.isArray(scenes)?scenes.length:0)
+        const selectedActors=parseUniversalActorSelections(args.actorAssets)
+        if(selectedActors&&(script.seriesId!==undefined||characters!==undefined||!hybrid||guideWav!==undefined
+          ||explicitSingle15||explicitSingle15Multi||explicitSplit24||explicitSplit60))
+          throw Error('actorAssets se usa en video suelto híbrido ordinario; para series usa characters.')
+        if(selectedActors&&!savedOperation&&!standaloneRepair&&existing?.kind!=='resume')
+          await validateUniversalCreativeActorSelections(cwd,selectedActors)
+        if(selectedArt&&(!hybrid||guideWav!==undefined||explicitSingle15||explicitSingle15Multi||explicitSplit24||explicitSplit60))
+          throw Error('Las referencias artísticas aprobadas requieren producción híbrida ordinaria, sin WAV ni modos calificados.')
+        if(selectedArt&&!savedOperation&&!standaloneRepair&&existing?.kind!=='resume'){
+          const normalize=(v:string)=>v.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+            .replace(/[^\p{L}\p{N}_-]+/gu,' ').trim()
+          const user=' '+normalize(humanQuote)+' '
+          for(const item of selectedArt){
+            if(item.seriesId===UNIVERSAL_VISUAL_SCOPE){
+              const catalogue=await listUniversalVisualAssets(cwd,item.name,item.kind)
+              const matches=catalogue.references.filter(r=>r.status==='approved-record'&&normalize(r.name)===normalize(item.name))
+              if(!user.includes(' '+normalize(item.name)+' ')||(matches.length>1&&!user.includes(' '+item.version+' ')))
+                throw Error('Indica el recurso universal y su versión si existen varias aprobadas.')
+            }else if(item.seriesId!==script.seriesId&&(!user.includes(' '+normalize(item.seriesId)+' ')
+              ||!user.includes(' '+normalize(item.name)+' ')||!user.includes(' '+normalize(item.version)+' ')))
+              throw Error('Para una referencia externa, indica la serie, recurso y versión exactos en tu solicitud.')
+          }
+        }
+        const parsedAudio = parseNativeVideoAudio(rawAudio)
+        const parsedProduction = parseH3ProductionDirections({ visualStyle, speakerVoices,
+          ...(script.seriesId !== undefined && visualStyle !== undefined && speakerVoices !== undefined && parsedAudio !== undefined
             ? { speechQuality: 'verified-series' } : {}) })
+        const { nativeAudio,production }=savedOperation||standaloneRepair||preencoderResume
+          ?{ nativeAudio:parsedAudio,production:parsedProduction }:applyH3SpanishVoiceDefault(parsedAudio,parsedProduction,humanQuote)
         if (nativeAudio !== undefined && (!hybrid || guideWav !== undefined)) {
           throw Error('Las direcciones de voz nativa requieren MiniMax híbrido sin WAV.')
         }
@@ -2318,12 +2454,33 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           const { seriesId, episode, cast, ...prompts } = script
           if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
           || (cast !== undefined && typeof cast !== 'string')) throw Error('Un episodio requiere MiniMax híbrido, seriesId y episode. Para video suelto omite seriesId, episode, cast y characters; describe el reparto en imagePrompt y scenes.')
+          if(Array.isArray(characters)){
+            const normalize=(v:string)=>v.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+              .replace(/[^\p{L}\p{N}_-]+/gu,' ').trim()
+            const user=' '+normalize(session?.events?latestUserText(session.events):'')+' '
+            const mentions=(v:string)=>user.includes(' '+normalize(v)+' ')
+            for(const selector of characters){
+              const ref=parseSeriesCastSelector(seriesId,selector)
+              if(ref.origin===UNIVERSAL_VISUAL_SCOPE){
+                const catalogue=await listUniversalVisualAssets(cwd,ref.name,'character')
+                const matches=catalogue.references.filter(r=>r.status==='approved-record'&&normalize(r.name)===normalize(ref.name))
+                if(!ref.version||!mentions(ref.name)||(matches.length>1&&!mentions(ref.version)))
+                  throw Error('Indica el actor universal y su versión si existen varias aprobadas.')
+              }else if(ref.origin!==seriesId){
+                if(!mentions(ref.origin)||!mentions(ref.name)||!mentions(seriesId)
+                  ||(ref.version!==undefined&&!mentions(ref.version)))
+                  throw Error('Indica explícitamente la serie de origen, destino y personaje (y versión si corresponde).')
+              }
+            }
+          }
           const plannedStory = storyDraft === undefined ? undefined : parseStoryDraft(storyDraft,scenes.length)
           return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, {
             ...localH3Brief(prompts, scenes, hybrid), ...production, durationSeconds, scenes,
             ...(plannedStory === undefined ? {} : { storyDraft: plannedStory }),
             ...(cast === undefined ? {} : { cast }),
             ...(Array.isArray(characters) ? { characters } : {}),
+            ...(selectedArt===undefined?{}:{ visualAssets:selectedArt }),
+            ...(hybrid&&nativeAudio?{ retainedEventContract:true as const,...(naturalEnding?{ naturalEnding:true as const }:{}) }:{}),
             ...(Array.isArray(dialogue) ? { dialogue } : {}),
             ...(nativeAudio === undefined ? {} : { nativeAudio }),
           }, exec.signal, plan => generate(plan, exec.signal), { finish: true, leaseBudgetMs: LOCAL_H3_EPISODE_LEASE_MS, singularity }))
@@ -2357,8 +2514,14 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         const typedTurns=explicitSingle15Multi?parseSingle15DialogueTurns(dialogueTurns):undefined
         const typedBeats=typedTurns?parseSingle15DialogueBeats(dialogueBeats,typedTurns):undefined
         const requiredDialogueLiterals=explicitSingle15Multi?extractSingle15RequiredLiterals(humanQuote):undefined
+        const artReferences=await resolveSeriesArtReferences(cwd,selectedArt)
+        const actorReferences=await resolveUniversalActorReferences(cwd,selectedActors)
         const plan = {
           ...localH3Brief(script, scenes, hybrid), ...production, durationSeconds, scenes, workspace: cwd,
+          ...(artReferences===undefined?{}:{ artReferences }),
+          ...(actorReferences===undefined?{}:{ characterReferences:actorReferences,universalCast:true as const }),
+          ...(hybrid&&nativeAudio&&!savedOperation&&!standaloneRepair&&!preencoderResume&&!qualifiedSingle15&&!qualifiedShape&&!qualified60
+            ?{ retainedEventContract:true as const,...(naturalEnding?{ naturalEnding:true as const }:{}) }:{}),
           ...(standaloneRepair?{ standaloneRepair }:{}),
           ...(preencoderResume?{ standalonePreencoderResume:preencoderResume }:{}),
           ...(qualifiedSingle15?{ standaloneSingle15:true as const }:{}),
@@ -2506,6 +2669,19 @@ export function installCodexImageGeneration(ctx: Context): void {
           enum: ['auto', 'opaque', 'transparent'],
           description: 'Requested background guidance. Omit for auto.',
         },
+        seriesVisualAsset: {
+          type:'object',additionalProperties:false,required:['mode','name','kind','version'],
+          description:'Local Qwen visual sheets. draft saves a candidate, approve uses an exact SHA with explicit human approval.'
+            +' reuse consumes only an approved version. Explicit sourceSeriesId for cross-series reuse.',
+          properties:{
+            mode:{ type:'string',enum:['draft','approve','reuse','transfer'] },
+            scope:{ type:'string',const:'universal' },
+            seriesId:{ type:'string',maxLength:64 },name:{ type:'string',maxLength:120 },
+            kind:{ type:'string',enum:['character','scene','object'] },version:{ type:'string',maxLength:32 },
+            sourceSeriesId:{ type:'string',maxLength:64 },sourceVersion:{ type:'string',maxLength:32 },
+            candidateSha:{ type:'string',pattern:'^[a-f0-9]{64}$' },
+          },
+        },
         seriesCharacter: {
           type: 'object',
           additionalProperties: false,
@@ -2533,6 +2709,13 @@ export function installCodexImageGeneration(ctx: Context): void {
           model: { type: 'string' },
           path: { type: 'string' },
           referenceSupplied: { type: 'boolean', const: true },
+          seriesVisualAsset:{
+            type:'object',additionalProperties:false,required:['kind','name','version','id','sha256','status'],
+            properties:{ seriesId:{ type:'string' },scope:{ type:'string',const:'universal' },entityId:{ type:'string' },
+              kind:{ type:'string' },name:{ type:'string' },version:{ type:'string' },
+              id:{ type:'string' },sha256:{ type:'string' },status:{ type:'string',enum:['draft','approved','reference-reused'] },
+              sourceSeriesId:{ type:'string' },targetSeriesId:{ type:'string' } },
+          },
           seriesCharacter: {
             type: 'object', additionalProperties: false, required: ['mode', 'seriesId', 'name', 'id'],
             properties: {
@@ -2580,16 +2763,19 @@ export function installCodexImageGeneration(ctx: Context): void {
       const events = exec.agent?.session?.events
       const requestText = events === undefined ? '' : latestUserText(events)
       const series = seriesImageRequest(rawArgs, requestText)
+      const visual=seriesVisualRequest(rawArgs,requestText)
+      if(series&&visual)throw Error('Usa una referencia de serie por solicitud.')
+      const seriesRequest=series!==undefined||visual!==undefined
       const workspace = exec.agent?.session?.header.cwd
       const provider = exec.agent?.session?.requestContext?.()?.provider ?? exec.agent?.options.provider
-      if (series !== undefined && (!workspace || provider !== 'phoenix-local'
+      if (seriesRequest && (!workspace || provider !== 'phoenix-local'
         || (args.backend !== undefined && !['qwen-image', 'auto', 'local'].includes(args.backend)))) {
         throw new Error('Los personajes de una serie requieren Qwen-Image local y un espacio de trabajo local.')
       }
-      const rawProfileReference = series !== undefined || events === undefined ? undefined : latestProfileReference(events)
+      const rawProfileReference = seriesRequest || events === undefined ? undefined : latestProfileReference(events)
       const wantsProfile = requestsProfileLikeness(requestText)
       const currentPhoto = events === undefined ? undefined : latestClinicalSourceReference(events)
-      if (series !== undefined && (wantsProfile || currentPhoto !== undefined || requestsMedicalSourceFidelity(requestText, prompt))) {
+      if (seriesRequest && (wantsProfile || currentPhoto !== undefined || requestsMedicalSourceFidelity(requestText, prompt))) {
         throw new Error('Guarda o reutiliza un personaje por separado, sin fotos personales ni imágenes adjuntas.')
       }
       const profileReference = wantsProfile ? currentPhoto ?? rawProfileReference : undefined
@@ -2638,16 +2824,16 @@ export function installCodexImageGeneration(ctx: Context): void {
       const pickedAlternative = /\b(?:con|usando|usa|usar|using|with|use)\s+(flux|fastsd|codex)\b/iu
         .exec(requestText)?.[1]?.toLowerCase()
       const authorizedAlternative = /\b(?:no|not|never|sin)\b/iu.test(requestText) ? undefined : pickedAlternative
-      if (series !== undefined && authorizedAlternative !== undefined) throw new Error('Los personajes requieren Qwen-Image local.')
-      const useQwen = series !== undefined || explicitQwen || ((localFirst || gateway?.qwenImagePreferred?.() === true)
+      if (seriesRequest && authorizedAlternative !== undefined) throw new Error('Los personajes requieren Qwen-Image local.')
+      const useQwen = seriesRequest || explicitQwen || ((localFirst || gateway?.qwenImagePreferred?.() === true)
         && authorizedAlternative === undefined)
       if (useQwen) {
         if (clinicalReference !== undefined) throw new Error('Qwen-Image no est├í validado para editar estudios cl├¡nicos.')
-        if (series === undefined && expectsSource && qwenReference === undefined) {
+        if (!seriesRequest && expectsSource && qwenReference === undefined) {
           throw new Error('Adjunta la foto en este turno para que Qwen-Image pueda usarla.')
         }
         if (args.background === 'transparent') throw new Error('Qwen-Image no ofrece transparencia en este perfil.')
-        if (!gateway?.generateQwenTrialImage) {
+        if (!gateway?.generateQwenTrialImage && visual?.mode!=='approve'&&visual?.mode!=='transfer'&&visual?.mode!=='draft') {
           throw new Error('Qwen-Image no est├í disponible en este equipo. No se us├│ otro motor; pide permiso antes de cambiarlo.')
         }
         exec.signal.throwIfAborted()
@@ -2655,32 +2841,70 @@ export function installCodexImageGeneration(ctx: Context): void {
           ? await recallSeriesCharacter(workspace, series.seriesId, series.name) : undefined
         if (series?.mode === 'reuse' && saved === undefined) throw new Error('No hay una referencia guardada para ese personaje.')
         if (series?.mode === 'save' && saved !== undefined) throw new Error('Ya hay una referencia guardada para ese personaje; usa reutilizar.')
-        const identity = saved === undefined && qwenReference === undefined ? '' : '\nPreserve the same character identity, face, hair and distinctive features from the supplied reference. Change only what the prompt requests.'
+        const needsVisualSource=visual?.mode==='reuse'||(visual?.mode==='draft'&&visual?.sourceVersion!==undefined)
+        const savedVisual=needsVisualSource&&visual&&workspace
+          ?await recallSeriesVisualAsset(workspace,{ ...visual,seriesId:visual.sourceSeriesId??visual.seriesId,
+            version:visual.sourceVersion??visual.version }):undefined
+        if(needsVisualSource&&!savedVisual)throw Error('La versión visual no está aprobada o no existe.')
+        const retainedDraft=visual?.mode==='draft'&&workspace?await readSeriesVisualDraft(workspace,visual):undefined
+        if(retainedDraft&&(retainedDraft.asset.origin?.kind!=='qwen-generated'
+          ||retainedDraft.asset.derivedFrom?.id!==savedVisual?.asset.id
+          ||retainedDraft.asset.derivedFrom?.sha256!==savedVisual?.asset.sha256))
+          throw Error('La versión ya existe con otro origen. Usa una versión nueva; no se repite la generación.')
+        const identity=savedVisual
+          ?'\nPreserve the exact approved '+visual?.kind+' design, proportions, distinctive features and style from the reference.'
+            +' Change only what the prompt requests.'
+          :saved===undefined&&qwenReference===undefined?''
+            :'\nPreserve the same character identity, face, hair and distinctive features from the supplied reference.'
+              +' Change only what the prompt requests.'
         const qualityBrief = prompt + identity
           + '\n\nKeep the requested style. Use clean contours, crisp edges, and clear details on the main subjects; no halos or artificial grain.'
-        const sourcePhoto = series !== undefined || qwenReference === undefined
+        const sourcePhoto = seriesRequest || qwenReference === undefined
           ? undefined : await servicesOf(ctx).attachments.readImage(qwenReference, exec.signal)
-        const referenceImage = saved !== undefined ? new Blob([new Uint8Array(saved.png)], { type: 'image/png' })
-          : sourcePhoto === undefined ? undefined : new Blob([Buffer.from(sourcePhoto.data)], { type: sourcePhoto.ref.mediaType })
+        const referenceImage = savedVisual ? new Blob([new Uint8Array(savedVisual.png)],{ type:'image/png' })
+          : saved !== undefined ? new Blob([new Uint8Array(saved.png)], { type: 'image/png' })
+            : sourcePhoto === undefined ? undefined : new Blob([Buffer.from(sourcePhoto.data)], { type: sourcePhoto.ref.mediaType })
         const dims = args.size === '1536x1024' ? { width: 1536, height: 1024 }
           : args.size === '1024x1536' ? { width: 1024, height: 1536 } : { width: 1024, height: 1024 }
-        const data = await gateway.generateQwenTrialImage({
-          ...dims, prompt: qualityBrief, seed: Math.floor(Math.random() * 0xFFFF_FFFF),
-          ...(referenceImage === undefined ? {} : { reference: referenceImage }),
-        }, exec.signal)
+        const approved=visual?.mode==='approve'&&workspace
+          ?await approveSeriesVisualAsset(workspace,visual,visual.candidateSha??'',exec.signal)
+          :visual?.mode==='transfer'&&workspace
+            ?await transferApprovedVisualToUniversal(workspace,{ ...visual,seriesId:visual.sourceSeriesId??'',
+              version:visual.sourceVersion??'' },visual,exec.signal):undefined
+        const draw=gateway?.generateQwenTrialImage
+        const retained=approved??retainedDraft
+        const data=retained?retained.png:await (async()=>{
+          if(!draw)throw Error('Qwen-Image local no disponible.')
+          return await draw.call(gateway,{
+            ...dims,prompt:qualityBrief,seed:Math.floor(Math.random()*0xFFFF_FFFF),
+            ...(referenceImage===undefined?{}:{ reference:referenceImage }),
+          },exec.signal)
+        })()
         exec.signal.throwIfAborted()
         if (data.length > MAX_FREE_IMAGE_BYTES || imageMediaTypeFromBytes(data) !== 'image/png') {
           throw new Error('Qwen-Image did not return a valid PNG.')
         }
         const character = series?.mode === 'save' && workspace !== undefined
           ? await rememberSeriesCharacter(workspace, series.seriesId, { name: series.name }, data, exec.signal) : saved?.character
-        const { path, attachment } = await persistProviderRaster(ctx, data, 'image/png', 'qwen-image-gpu')
+        const visualAsset=retained?.asset??(visual?.mode==='draft'&&workspace
+          ?await stageSeriesVisualAsset(workspace,visual,data,exec.signal,savedVisual?.asset):savedVisual?.asset)
+        const { path, attachment } = await persistProviderRaster(ctx,data,'image/png',
+          retained?'retained-visual-reference':'qwen-image-gpu')
         const result = await materializeGeneratedImageInWorkspace(
-          servicesOf(ctx).attachments, { provider: 'local', model: LOCAL_QWEN_IMAGE_MODEL, path, attachment,
-            ...(referenceImage === undefined ? {} : { referenceSupplied: true as const }) },
+          servicesOf(ctx).attachments, { provider:'local',model:retained?'local-visual-reference':LOCAL_QWEN_IMAGE_MODEL,path,attachment,
+            ...(referenceImage===undefined||retained?{}:{ referenceSupplied:true as const }) },
           workspace, exec.signal,
         )
-        if (workspace && result.path) await recordMediaProof(workspace, LOCAL_QWEN_IMAGE_MODEL, result.path)
+        if(workspace&&result.path&&!retained)await recordMediaProof(workspace,LOCAL_QWEN_IMAGE_MODEL,result.path)
+        if(visual&&visualAsset)return { ...result,seriesVisualAsset:{
+          ...(visualAsset.seriesId===UNIVERSAL_VISUAL_SCOPE?{ scope:'universal' as const }:{ seriesId:visualAsset.seriesId }),
+          ...(visualAsset.entityId?{ entityId:visualAsset.entityId }:{}),
+          kind:visualAsset.kind,name:visualAsset.name,version:visualAsset.version,id:visualAsset.id,sha256:visualAsset.sha256,
+          status:visual.mode==='draft'?(retainedDraft?.approved?'approved' as const:'draft' as const):visual.mode==='approve'||visual.mode==='transfer'
+            ?'approved' as const:'reference-reused' as const,
+          ...(visual.sourceSeriesId?{ sourceSeriesId:visual.sourceSeriesId }:{}),
+          ...(visual.sourceSeriesId&&visual.seriesId!==UNIVERSAL_VISUAL_SCOPE?{ targetSeriesId:visual.seriesId }:{}),
+        } }
         return series !== undefined && character !== undefined
           ? { ...result, seriesCharacter: { ...series, name: character.name, id: character.id } } : result
       }
