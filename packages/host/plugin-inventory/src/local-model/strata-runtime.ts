@@ -4,6 +4,8 @@ import { readdir, realpath, stat, readFile, writeFile, rename, rm } from 'node:f
 import { basename, resolve, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { callStrataTool, invalidateStrataLibrary } from './strata-library.ts'
+import { assertNoUntrackedStrata, recoverPreviousOwnedStrata, rememberStrataOwnerReceipt } from './strata-duplicate-recovery.ts'
+import { verifyStrataExpertResidency } from './strata-residency.ts'
 import { discoverStrata, ensureStrataControl, holdStrataLifecycle, waitForStrataMaintenance } from './strata-manager.ts'
 import type { LocalModelCatalogEntry } from './types.js'
 
@@ -421,16 +423,41 @@ export async function startInstalledStrata(
       || fresh.strataModelName !== model.strataModelName) {
       throw new Error('Strata compatibility or context changed; select the model again')
     }
-    const running = rows(status.running)
+    let running = rows(status.running)
+    if (!status.loading && obj(status.install).running !== true) {
+      const previous = (await Promise.all(running.map(live => previousStrataServer(live, model)))).find(Boolean)
+      const recovered = await recoverPreviousOwnedStrata(discoverStrata().installRoot, previous?.port, {
+        id: model.id, modelName: model.strataModelName, context: model.contextWindow,
+        ...(model.profileHash === undefined ? {} : { profileHash: model.profileHash }),
+      })
+      running = running.filter(live => !recovered.includes(Number(live.port)))
+      await assertNoUntrackedStrata(discoverStrata().installRoot, running.flatMap(live => positive(live.port) ? [live.port] : []))
+    }
     if (running.length === 1 && !status.loading && obj(status.install).running !== true) {
       const live = running[0]
       const previous = await previousStrataServer(live, model)
       if (live && previous && await restoreStrataReadiness(live, previous.baseUrl, model)) {
-        handedOff = true
-        return { ...previous, releaseIfExited: () => releaseExitedStrata(previous.pid, release), stop: async () => {
+        let degraded = false
+        try {
+          await verifyStrataExpertResidency(discoverStrata().installRoot, model.strataId, model.profileHash)
+        } catch (error) {
+          if (!(error instanceof Error) || !error.message.startsWith('Strata lost its resident RAM expert arena')) throw error
+          degraded = true
+        }
+        if (degraded) {
+          if ((queuedCount(live) ?? 0) > 0) throw new Error('Strata is queued; wait before recovering expert RAM')
+          // The previously verified owner is idle. Stop only this tracked model,
+          // then try the unchanged profile once with the recovered memory.
           await callStrataTool('strata_stop', { port: previous.port, force: false }, 120_000)
-          release()
-        } }
+          running = []
+        } else {
+          await rememberStrataServer(model, previous.port, previous.pid)
+          handedOff = true
+          return { ...previous, releaseIfExited: () => releaseExitedStrata(previous.pid, release), stop: async () => {
+            await callStrataTool('strata_stop', { port: previous.port, force: false }, 120_000)
+            release()
+          } }
+        }
       }
     }
     if (running.length || status.loading || obj(status.install).running === true) {
@@ -450,6 +477,7 @@ export async function startInstalledStrata(
         if (Date.now() >= end) throw new Error('Strata did not report the expected loaded model and context')
         await new Promise(resolve => setTimeout(resolve, 1500))
       }
+      await verifyStrataExpertResidency(discoverStrata().installRoot, model.strataId, model.profileHash)
       const pid = positive(server.pid) ? server.pid : positive(loading.pid) ? loading.pid : undefined
       if (pid !== undefined) await rememberStrataServer(model, port, pid)
       handedOff = true
@@ -531,6 +559,7 @@ async function rememberStrataServer(model: StrataEntry, port: number, pid: numbe
   try {
     const identity = await serverIdentity(model, port, pid)
     if (!identity) return
+    await rememberStrataOwnerReceipt(discoverStrata().installRoot, identity).catch(() => undefined)
     const path = receiptPath()
     const tmp = path + '.' + randomUUID()
     try {

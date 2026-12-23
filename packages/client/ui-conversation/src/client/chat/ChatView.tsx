@@ -18,6 +18,7 @@ import type { ChatViewSlotProps, RenderMessageImages } from '../contract/slots.t
 import { PendingSteeringBubble } from './MessageItem.tsx'
 import { matchesSubmittedUserText } from './team-recipient.ts'
 import { taskIntent, turnProgress } from './turn-progress.ts'
+import type { AssistantChatData } from '../contract/chat-nodes.ts'
 import { ToolActivityFlow } from './ToolActivityFlow.tsx'
 import { LivingMascot } from './LivingMascot.tsx'
 import css from './ChatView.module.css'
@@ -141,6 +142,20 @@ export function ChatView({
     return partial?.blocks.some(block => block.kind === 'text' && block.text.trim() !== '')
       ? String(partial.turn) + '/' + String(partial.step) : null
   })
+  const localPublicSummary = useSession((s) => {
+    const turn = s.chat.timeline.turnOrder.at(-1)
+    if (turn === undefined || s.chat.timeline.turns.get(turn)?.status !== 'open') return null
+    const keys = s.chat.locations.getTurn(turn)
+    for (let i = keys.length - 1; i >= 0; i--) {
+      const key = keys[i]
+      if (key === undefined) continue
+      const node = s.chat.nodes.get(key)
+      if (node?.kind !== 'assistant-step') continue
+      const data = node.data as AssistantChatData
+      return data.status === 'running' ? data.publicReasoningSummary ?? null : null
+    }
+    return null
+  })
   const timeline = useSession(s => s.chat.timeline)
   const inbox = useSession(s => s.queue)
   const pendingSubmit = useInput(s => s.pendingSubmit)
@@ -204,7 +219,7 @@ export function ChatView({
       const node = nodeStore.get(key)
       return node === undefined ? [] : [node]
     }),
-    [nodeStore, order, liveProseKey],
+    [nodeStore, order, liveProseKey, localPublicSummary],
   )
   // Freeze the durable flow position that existed when this local submission
   // appeared. Later assistant/tool nodes must render after the user's bubble,

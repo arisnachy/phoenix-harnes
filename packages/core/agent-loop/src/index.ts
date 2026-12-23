@@ -268,6 +268,8 @@ export interface AgentLoopSettings {
   autoContinueMaxSegments: number
   /** Provider route IDs eligible for output-limit continuation; * matches all. */
   autoContinueProviders: string[]
+  /** Opt-in to public progress summaries using the local CPU sidecar. */
+  localReasoningSummary: boolean
 }
 
 /** Schema of the agent-loop settings section. */
@@ -276,6 +278,7 @@ export const AGENT_LOOP_SETTINGS_SCHEMA: z<AgentLoopSettings> = z.object({
   maxStepsPerTurn: z.number().step(1).min(1).default(DEFAULT_MAX_STEPS_PER_TURN),
   autoContinueMaxSegments: z.number().step(1).min(-1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_AUTO_CONTINUE_MAX_SEGMENTS),
   autoContinueProviders: z.array(z.string().min(1)).default([...DEFAULT_AUTO_CONTINUE_PROVIDERS]),
+  localReasoningSummary: z.boolean().default(false),
 })
 
 /** Agent-loop plugin configuration. */
@@ -291,6 +294,8 @@ export interface Config {
   autoContinueMaxSegments?: number
   /** Provider route IDs eligible for automatic output-limit continuation; * matches all. */
   autoContinueProviders?: string[]
+  /** Enable the loopback-only CPU summarizer when configured. */
+  localReasoningSummary?: boolean
   /** Agents created or resumed at plugin startup. */
   agents: (AgentOptions & {
     /** Stable config label used in logs and as the fresh combined-id prefix. */
@@ -335,6 +340,7 @@ export class AgentLoop extends Service implements AgentFactory {
     maxStepsPerTurn: z.number().step(1).min(1).default(DEFAULT_MAX_STEPS_PER_TURN),
     autoContinueMaxSegments: z.number().step(1).min(-1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_AUTO_CONTINUE_MAX_SEGMENTS),
     autoContinueProviders: z.array(z.string().min(1)).default([...DEFAULT_AUTO_CONTINUE_PROVIDERS]),
+    localReasoningSummary: z.boolean().default(false),
     agents: z.array(z.object({
       id: z.string().required(),
       sessionId: z.string().min(1),
@@ -361,6 +367,7 @@ export class AgentLoop extends Service implements AgentFactory {
       maxStepsPerTurn: resolveMaxStepsPerTurn(config.maxStepsPerTurn),
       autoContinueMaxSegments: resolveAutoContinueMaxSegments(config.autoContinueMaxSegments),
       autoContinueProviders: config.autoContinueProviders ?? [...DEFAULT_AUTO_CONTINUE_PROVIDERS],
+      localReasoningSummary: config.localReasoningSummary ?? false,
     }
     let source: () => AgentLoopSettings = () => entry
     this.config = {
@@ -380,6 +387,9 @@ export class AgentLoop extends Service implements AgentFactory {
       },
       get autoContinueProviders() {
         return source().autoContinueProviders
+      },
+      get localReasoningSummary() {
+        return source().localReasoningSummary
       },
     }
     installSettingsSection(ctx, AGENT_LOOP_SETTINGS_NAMESPACE, AGENT_LOOP_SETTINGS_SCHEMA, entry, {

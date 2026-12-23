@@ -1,4 +1,5 @@
 import { checkSpanishStream, localToolFormatRepair, visibleLanguage, visibleLanguageInstruction } from './visible-language.ts'
+import { LocalReasoningSummary } from './local-reasoning-summary.ts'
 /**
  * Default Agent driver over queued turns and step-boundary input. Every request
  * is derived from the session log.
@@ -929,6 +930,16 @@ export class ReactLoopAgent implements Agent {
       let failureCode: string | undefined
       const assembler = new BlockAssembler()
       const chunkSeqs: number[] = []
+      const locale = this.localePreference()
+      const summarySettings = this.loopCtx.get('settings')?.get(settingsNamespace('agent-loop'))
+      const summaryEnabled = typeof summarySettings === 'object' && summarySettings !== null && 'localReasoningSummary' in summarySettings
+        ? summarySettings.localReasoningSummary === true : process.env.PHOENIX_LOCAL_SUMMARY_CPU === '1'
+      const localSummary = localLatency && summaryEnabled
+        ? new LocalReasoningSummary(typeof locale === 'string' && locale ? locale : language ?? 'en', (index, publicSummary) => {
+          if (signal.aborted) return
+          const chunk = { type: 'reasoning-delta' as const, index, text: '', publicSummary }
+          chunkSeqs.push(this.session.append('assistant/chunk', { turn, step, chunk }).seq)
+        }) : undefined
       this.modelBoundaryActive = true
       try {
         const stream = preparedCall?.stream(request) ?? this.loopCtx.llm.stream(request)
@@ -959,6 +970,9 @@ export class ReactLoopAgent implements Agent {
           }
           chunkSeqs.push(this.session.append('assistant/chunk', { turn, step, chunk }).seq)
           assembler.push(chunk)
+          if (chunk.type === 'reasoning-delta') localSummary?.push(chunk.index, chunk.text)
+          else if (chunk.type === 'block-end' && chunk.block.type === 'reasoning') localSummary?.end(chunk.index)
+          else if (chunk.type === 'finish') localSummary?.close()
         }
         signal.throwIfAborted()
       } catch (error: unknown) {
@@ -981,6 +995,7 @@ export class ReactLoopAgent implements Agent {
         }
         throw error
       } finally {
+        localSummary?.close()
         this.modelBoundaryActive = false
         if (localLatency) {
           (process as EventEmitter).emit('phoenix:telemetry:usage', {

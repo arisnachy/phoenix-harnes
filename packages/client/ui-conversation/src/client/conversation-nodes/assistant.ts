@@ -36,6 +36,7 @@ interface AssistantState {
   readonly hidden: boolean
   readonly final: ConversationMatch | undefined
   readonly usage: unknown
+  readonly publicReasoningSummary?: AssistantChatData['publicReasoningSummary']
 }
 
 function initialState(turn: number, step: number): AssistantState {
@@ -49,6 +50,7 @@ function initialState(turn: number, step: number): AssistantState {
     hidden: false,
     final: undefined,
     usage: undefined,
+    publicReasoningSummary: undefined,
   }
 }
 
@@ -93,6 +95,9 @@ function updateChunk(state: AssistantState, match: ConversationMatch): Assistant
       break
     }
     case 'reasoning-delta': {
+      if (chunk.publicSummary !== undefined && chunk.text === '') {
+        return { ...state, publicReasoningSummary: { ...chunk.publicSummary, receivedAt: match.event.time } }
+      }
       const previous = blocks[chunk.index]
       blocks[chunk.index] = { kind: 'reasoning', text: (previous?.kind === 'reasoning' ? previous.text : '') + chunk.text }
       break
@@ -123,6 +128,7 @@ function updateChunk(state: AssistantState, match: ConversationMatch): Assistant
   return {
     ...state,
     blocks,
+    ...chunk.type === 'block-start' && chunk.blockType === 'reasoning' ? { publicReasoningSummary: undefined } : {},
     hidden: visible ? false : state.hidden,
     ...visible && state.firstVisibleSeq === undefined
       ? { firstVisibleSeq: match.event.seq, firstVisibleTime: match.event.time }
@@ -243,6 +249,8 @@ function projectAssistant(context: ConversationNodeContext<AssistantState>): Ass
       blocks,
       time,
       ...state.usage === undefined ? {} : { usage: state.usage },
+      ...status !== 'running' || state.publicReasoningSummary === undefined
+        ? {} : { publicReasoningSummary: state.publicReasoningSummary },
       ...settled === undefined ? {} : { finalNode: settled },
       ...provenance === undefined ? {} : { provenance },
     },

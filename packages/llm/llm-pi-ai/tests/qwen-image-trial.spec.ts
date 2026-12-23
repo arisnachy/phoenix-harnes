@@ -140,3 +140,46 @@ it('keeps Qwen first for Windows local chat even without a saved preference, and
     Object.defineProperty(process, 'platform', { value: platform })
   }
 })
+
+it.each([
+  ['Ken es un playmobil como la imagen pero su camisa es azul. Hay que crear la imgane de todos sus lados.', true, true],
+  ['Dibujalo basandote en la foto que te mande; conserva la forma de la cabeza.', true, true],
+  ['Make four angles of Ken like the attached image.', true, true],
+  ['Haz a Ken como la imagen pero con la camisa azul.', false, true],
+  ['Hazme una escena nueva de Ken con fondo naranja.', true, false],
+  ['Haz a Ken sin usar la foto adjunta.', true, false],
+] as const)('conditions the current human source without silently switching to text only: %s', async (request, attached, expectsSource) => {
+  const tools = new Map<string, (args: unknown, exec: unknown) => Promise<unknown>>()
+  const ref = { attachmentId: 'ken-source', mediaType: 'image/png', bytes: 8, width: 16, height: 16 }
+  const bytes = Buffer.from('89504e470d0a1a0a', 'hex')
+  const readImage = vi.fn(async () => ({ ref, data: bytes }))
+  const qwen = vi.fn(async (_: { reference?: Blob }) => { throw new Error('local Qwen reached') })
+  const flux = vi.fn(async () => { throw new Error('must not change image engine') })
+  const ctx = {
+    tools: { register(tool: { name: string; execute: (args: unknown, exec: unknown) => Promise<unknown> }) {
+      tools.set(tool.name, tool.execute); return () => {}
+    } },
+    attachments: { readImage },
+    get: () => ({ qwenImagePreferred: () => true, generateQwenTrialImage: qwen, generateFluxImage: flux }),
+  } as unknown as Context
+  installCodexImageGeneration(ctx)
+  const events = [{ type: 'turn/start', data: {} }, { type: 'user/message', data: {
+    source: { kind: 'user' }, content: [{ type: 'text', text: request },
+      ...(attached ? [{ type: 'image', attachment: ref }] : [])],
+  } }]
+  const run = tools.get('image_generation')!({ prompt: 'Ken, four-view model sheet', backend: 'qwen-image' }, {
+    signal: new AbortController().signal,
+    agent: { options: { provider: 'phoenix-local' }, session: { header: {}, events } },
+  })
+  await expect(run).rejects.toThrow(expectsSource && !attached ? 'Adjunta la foto en este turno' : 'local Qwen reached')
+  expect(flux).not.toHaveBeenCalled()
+  expect(readImage).toHaveBeenCalledTimes(expectsSource && attached ? 1 : 0)
+  expect(qwen).toHaveBeenCalledTimes(expectsSource && !attached ? 0 : 1)
+  if (expectsSource && attached) {
+    const blob = qwen.mock.calls[0]?.[0].reference
+    expect(blob?.type).toBe('image/png')
+    expect(Buffer.from(await blob!.arrayBuffer())).toEqual(bytes)
+  } else if (!expectsSource) {
+    expect(qwen.mock.calls[0]?.[0].reference).toBeUndefined()
+  }
+})

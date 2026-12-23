@@ -152,6 +152,8 @@ export interface Config {
   autoContinueMaxSegments?: number
   /** Provider route IDs eligible for automatic output-limit continuation; * matches all. */
   autoContinueProviders?: string[]
+  /** Enable the loopback-only CPU summarizer when configured. */
+  localReasoningSummary?: boolean
   /** Agents created or resumed at plugin startup. */
   agents: (AgentOptions & {
     /** Stable config label used in logs and as the fresh combined-id prefix. */
@@ -168,7 +170,7 @@ export interface Config {
 
 Depends on: [`AgentOptions`](subsystems/core.md) · [`SessionId`](subsystems/core.md)
 
-Source: [`packages/core/agent-loop/src/index.ts:282`](../packages/core/agent-loop/src/index.ts)
+Source: [`packages/core/agent-loop/src/index.ts:285`](../packages/core/agent-loop/src/index.ts)
 
 <a id="phoenix-aidsh-agent-presets"></a>
 
@@ -249,6 +251,8 @@ export interface Config {
   autoContinueMaxSegments?: AgentLoopConfig['autoContinueMaxSegments']
   /** Provider route IDs eligible for automatic output-limit continuation. */
   autoContinueProviders?: AgentLoopConfig['autoContinueProviders']
+  /** Opt-in local CPU progress summaries. */
+  localReasoningSummary?: AgentLoopConfig['localReasoningSummary']
   /** Allow the same user-requested conversation style as the system prompt. */
   matureConversation?: SystemPromptConfig['matureConversation']
   /** Whether the system prompt includes the fixed Harness identity (default true). */
@@ -3424,7 +3428,7 @@ export interface Config {
 export type ToolPresentationMode = 'native' | 'code' | 'both'
 ```
 
-Source: [`packages/core/tools/src/index.ts:1017`](../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:1058`](../packages/core/tools/src/index.ts)
 
 <a id="phoenix-aidsh-typert-loader"></a>
 
