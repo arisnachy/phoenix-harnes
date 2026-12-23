@@ -109,3 +109,42 @@ test('simulation in same response remains separate and rejects concrete causal o
   impossible.shots[0]!.events=[{ actor:'Mira',kind:'move',start:0,end:2,path:['ladder','telescope'] }] as never
   await assert.rejects(assessNgBoundaryPlan(current,options({ boundaries:[b],simulation:impossible }),signal),/No physical connection/)
 })
+
+test('four shots use a larger bounded response and retry only malformed schema, never semantic gaps',async()=>{
+  const four={ ...plan,durationSeconds:16,scenes:['Mira walks','Mira waits','Mira turns','Mira smiles'],dialogue:[] }
+  const boundaries=[1,2,3].map(from=>({ ...valid.boundaries[0],from,to:from+1,decision:'continuous',
+    narrativeDependencies:[from],visualDependencies:[from] }))
+  const budgets:number[]=[],prompts:string[]=[]
+  const out=await assessNgBoundaryPlan(four,{ ...options({}),fetcher:async(_url,init)=>{
+    const body=JSON.parse(init?.body as string)
+    budgets.push(body.max_tokens)
+    prompts.push(body.messages[0].content)
+    return new Response(JSON.stringify({ choices:[budgets.length===1
+      ?{ finish_reason:'length',message:{ content:'{"boundaries":[' } }
+      :{ finish_reason:'stop',message:{ content:JSON.stringify({ boundaries }) } }] }))
+  } },signal)
+  assert.equal(out.boundaries.length,3)
+  assert.deepEqual(budgets,[6200,7600])
+  assert.equal(out.adaptive.modelCalls,2)
+  assert.deepEqual(out.adaptive.preflightAttempts.map(a=>a.category),['cutoff','ok'])
+  assert.match(prompts[1]??'',/no incluyas simulation/)
+  let calls=0
+  await assert.rejects(assessNgBoundaryPlan(four,{ ...options({}),fetcher:async()=>{
+    calls++
+    return new Response(JSON.stringify({ choices:[{ finish_reason:'stop',message:{ content:'not json' } }] }))
+  } },signal),/content-json.*content-json/)
+  assert.equal(calls,2)
+  calls=0
+  await assert.rejects(assessNgBoundaryPlan(plan,{ ...options(valid),fetcher:async()=>{
+    calls++
+    return options(valid).fetcher()
+  } },signal),/reaching the eyepiece/i)
+  assert.equal(calls,1)
+})
+test('malformed optional simulator remains separately inconclusive without losing valid boundary evidence',async()=>{
+  const b={ ...valid.boundaries[0],decision:'continuous',nextStart:'both hands on ladder' }
+  const receipt=await assessNgBoundaryPlan(plan,options({ boundaries:[b],simulation:{ nonsense:true } }),signal)
+  assert.equal(receipt.boundaries.length,1)
+  assert.equal(receipt.adaptive.modelCalls,1)
+  assert.equal(receipt.simulation.status,'needs-review')
+})

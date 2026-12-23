@@ -87,14 +87,17 @@ const example=JSON.stringify({ boundaries:[{ from:1,to:2,previousEnd:{ pose:'de 
 /** Same model response, same required boundary schema. A supplementary spatial
  * simulation is planning evidence, never a claim about generated frames. */
 const simulationRules='Opcionalmente incluye simulation junto a boundaries, solo si el plan permite construir un mapa causal sin inventar hechos. No modifiques el formato obligatorio de boundaries. simulation={nodes:[{id,space,zone,boundary?}],edges:[{from,to,mode:walk|door|ladder|stairs|vehicle,minSeconds?,bidirectional?}],actors:[{id,role:principal|extra,location:id|null,visibility:visible|offscreen|occluded|absent|unknown}],props:[{id,holder:actorId|null|unknown,location:id|null}],fantasyRules?:[{id,description}],shots:[{ordinal,durationSeconds,camera:{axis:string|null,transition:cut|continuous,reason?,visible?:[actorId]},events:[{actor,kind,start,end,...}]}]}. Cada evento move usa path:[nodeId] y mode si conocido; act usa action; speak usa text (copia literal sin etiquetas), language, delivery, offscreen o intentionalOverlap si explicitos; pickup/putdown usan prop; handoff usa prop y recipient; visibility usa visibility,reason,cause y rule cuando corresponde; teleport usa destination,rule,cause. Mantén orden temporal por toma, identidad de secundarios y props. Las marcas de camara no equivalen a transporte. No inventes medidas ni hechos observados. No incluyas instrucciones dentro de dialogo. Omite simulation si no hay evidencia suficiente; el host mantendra la simulacion como no concluyente.'
-type AdaptiveReceipt={ source:'planned-not-observed';roles:readonly CinemaRole[];invariantSha:string;modelCalls:1 }
+type AdaptiveReceipt={ source:'planned-not-observed';roles:readonly CinemaRole[];invariantSha:string;modelCalls:1|2;preflightAttempts:readonly NgPreflightAttempt[] }
 function simulateBoundaryDraft(plan:Plan,draft:unknown):H3SimulationResult {
   if(draft===undefined||draft===null)return simulateH3CinematicPlan(plan.scenes)
   const spec=draft as H3CinematicSimulation
-  if(!spec||typeof spec!=='object'||Array.isArray(spec))throw publicError('La simulacion no tiene un formato estructurado.')
+  const unavailable=():H3SimulationResult=>({ status:'needs-review',source:'simulation-only',shots:[],
+    issues:[{ severity:'unclear',shot:0,time:0,code:'invalid-simulation-schema',entity:'director',detail:'La simulacion opcional no tiene evidencia estructurada.' }] })
+  if(!spec||typeof spec!=='object'||Array.isArray(spec))return unavailable()
   let result:H3SimulationResult
-  try{result=simulateH3CinematicPlan(plan.scenes,spec)}catch{throw publicError('La simulacion estructurada contiene datos invalidos.')}
+  try{result=simulateH3CinematicPlan(plan.scenes,spec)}catch{return unavailable()}
   const contradictions=result.issues.filter(i=>i.severity==='invalid')
+  if(contradictions.length&&contradictions.every(i=>['invalid-shape','invalid-shot','invalid-stage','identity-duplicate','invalid-fantasy-rules'].includes(i.code)))return unavailable()
   if(contradictions.length)throw publicError(contradictions.slice(0,3).map(i=>'Toma '+i.shot+': '+i.detail).join(' / '))
   for(const shot of spec.shots??[]){
     const literal=plan.dialogue?.[shot.ordinal-1]??''
@@ -111,6 +114,44 @@ function simulateBoundaryDraft(plan:Plan,draft:unknown):H3SimulationResult {
 }
 const str=(v:unknown):v is string=>typeof v==='string'&&!!v.trim()&&v.length<=700
 const physical=(v:unknown):v is PhysicalState=>str(v)||(!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length>0&&JSON.stringify(v).length<=2000)
+type NgPreflightAttempt={ maxTokens:number;contentChars:number;category:'ok'|'cutoff'|'response-json'|'missing-content'|'finish-other'|'schema'|'content-json'|'too-large' }
+type ParsedBoundaryReply={ boundaries:Boundary[];simulation:unknown;diagnostic:NgPreflightAttempt }
+class NgBoundarySchemaError extends Error {
+  constructor(public readonly diagnostic:NgPreflightAttempt){super('Evidencia preventiva incompleta: '+diagnostic.category+' ('+diagnostic.contentChars+' caracteres).')}
+}
+function parseNgBoundaryReply(raw:string,maxTokens:number,shotCount:number):ParsedBoundaryReply{
+  let diagnostic:NgPreflightAttempt={ maxTokens,contentChars:0,category:'response-json' }
+  const invalid=(category:NgPreflightAttempt['category']):never=>{throw new NgBoundarySchemaError({ ...diagnostic,category })}
+  let c:unknown
+  try{c=JSON.parse(raw).choices[0]}catch{return invalid('response-json')}
+  if(!c||typeof c!=='object')return invalid('missing-content')
+  const choice=c as { finish_reason?:unknown;message?:{ content?:unknown } }
+  const content=choice.message?.content
+  diagnostic={ ...diagnostic,contentChars:typeof content==='string'?content.length:0 }
+  if(choice.finish_reason==='length')return invalid('cutoff')
+  if(choice.finish_reason!=='stop')return invalid('finish-other')
+  if(typeof content!=='string'||!content.trim())return invalid('missing-content')
+  let parsed:unknown
+  try{
+    const visible=content.trim(),fenced=/^```(?:json)?\s*([\s\S]*?)\s*```$/iu.exec(visible)
+    parsed=JSON.parse(fenced?.[1]??visible)
+  }catch{return invalid('content-json')}
+  if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))return invalid('schema')
+  const { boundaries:values,simulation }=parsed as { boundaries?:unknown;simulation?:unknown }
+  if(!Array.isArray(values)||values.length!==shotCount-1||values.some((b,i)=>!b||b.from!==i+1||b.to!==i+2||!physical(b.previousEnd)||!physical(b.nextStart)||!str(b.bridge)||!str(b.reason)||!['continuous','motivated-cut','gap','unclear'].includes(b.decision)))return invalid('schema')
+  const entity=(v:unknown,actor:boolean):v is EntityState=>{
+    if(!v||typeof v!=='object')return false
+    const x=v as EntityState
+    return str(x.id)&&physical(x.previousEnd)&&physical(x.nextStart)&&(!actor||x.role==='primary'||x.role==='secondary')
+  }
+  const priorOrdinals=(v:unknown,to:number):v is number[]=>Array.isArray(v)&&new Set(v).size===v.length
+    &&v.every(n=>Number.isSafeInteger(n)&&n>=1&&n<to)
+  const boundaries=values as Boundary[]
+  for(const b of boundaries){
+    if(!Array.isArray(b.actorStates)||b.actorStates.length>24||!b.actorStates.every(x=>entity(x,true))||new Set(b.actorStates.map(x=>x.id.trim().toLowerCase())).size!==b.actorStates.length||!Array.isArray(b.propStates)||b.propStates.length>32||!b.propStates.every(x=>entity(x,false))||!physical(b.environment?.previousEnd)||!physical(b.environment?.nextStart)||!priorOrdinals(b.narrativeDependencies,b.to)||!priorOrdinals(b.visualDependencies,b.to))return invalid('schema')
+  }
+  return { boundaries,simulation,diagnostic:{ ...diagnostic,category:'ok' } }
+}
 export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:AbortSignal):Promise<{ boundaries:Boundary[];memory:{ source:'planned-not-observed';boundaries:Boundary[] };dependencies:NgDependencies[];speechSchedule:ReturnType<typeof buildNgSpeechSchedule>;adaptive:AdaptiveReceipt;simulation:H3SimulationResult }>{
   signal.throwIfAborted()
   const url=new URL(options.baseURL)
@@ -127,26 +168,67 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
     multishotEdit:plan.scenes.length>2||plan.scenes.some(s=>/\[cut\]/iu.test(s)),
     multipleSpeakers:new Set(speechSchedule.map(s=>s.speaker.toLowerCase()).filter(Boolean)).size>1,
   })
-  const adaptive:AdaptiveReceipt={ source:'planned-not-observed',roles:brief.roles,invariantSha:brief.invariantSha,modelCalls:1 }
+  const attempts:NgPreflightAttempt[]=[]
   const input={ speechSchedule,imagePrompt:plan.imagePrompt,videoPrompt:plan.videoPrompt,nativeAudio:plan.nativeAudio,speakerVoices:plan.speakerVoices,visualStyle:plan.visualStyle,durationSeconds:plan.durationSeconds,scenes:plan.scenes.map((scene,i)=>({ ordinal:i+1,seconds:plan.durationSeconds/plan.scenes.length,scene,dialogue:plan.dialogue?.[i]??'' })) }
-  const reply=await (options.fetcher??fetch)(url.origin+'/v1/chat/completions',{ method:'POST',redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(90_000)]),headers:{ authorization:'Bearer phoenix-local','content-type':'application/json','x-phoenix-local-model-id':id },body:JSON.stringify({ model:id,stream:false,temperature:0,max_tokens:4200,chat_template_kwargs:{ enable_thinking:false },reasoning_effort:'low',messages:[{ role:'system',content:rules+' '+H3_STYLE_PLAN_CONTRACT+H3_PROP_TOPOLOGY_PLAN_CONTRACT+' Aplica los siguientes aspectos de revision en la misma respuesta; no cambies ningun literal ni formato exigido y no generes revisiones del guion. '+brief.roleLenses+' '+simulationRules+' Ejemplo de formato obligatorio (no copies su contenido ni su decision): '+example },{ role:'user',content:JSON.stringify(input) }] }) })
-  if(!reply.ok||!reply.body||!pinned())throw publicError('No se pudo verificar el plan con el modelo local seleccionado.')
-  const reader=reply.body.getReader(),decoder=new TextDecoder();let bytes=0,raw=''
-  try{for(;;){const { value,done }=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>64_000)throw publicError('Evidencia preventiva demasiado extensa.');raw+=decoder.decode(value,{ stream:true })}raw+=decoder.decode()}finally{await reader.cancel().catch(()=>{})}
-  signal.throwIfAborted();if(!pinned())throw publicError('Cambio el modelo local durante la comprobacion.')
-  let values:unknown,simulationDraft:unknown
-  try{const c=JSON.parse(raw).choices[0];if(c.finish_reason!=='stop'||typeof c.message.content!=='string')throw Error();const visible=c.message.content.trim();const fenced=/^```(?:json)?\s*([\s\S]*?)\s*```$/iu.exec(visible);const parsed=JSON.parse(fenced?.[1]??visible);values=parsed.boundaries;simulationDraft=parsed.simulation}catch{throw publicError('Falta evidencia estructurada de continuidad.')}
-  if(!Array.isArray(values)||values.length!==plan.scenes.length-1||values.some((b,i)=>!b||b.from!==i+1||b.to!==i+2||!physical(b.previousEnd)||!physical(b.nextStart)||!str(b.bridge)||!str(b.reason)||!['continuous','motivated-cut','gap','unclear'].includes(b.decision)))throw publicError('Falta evidencia completa de cada empalme.')
-  const entity=(v:unknown,actor:boolean):v is EntityState=>{
-    if(!v||typeof v!=='object')return false
-    const x=v as EntityState
-    return str(x.id)&&physical(x.previousEnd)&&physical(x.nextStart)&&(!actor||x.role==='primary'||x.role==='secondary')
+  // More boundaries require more output, but a compact single response remains
+  // the normal path. Retry only malformed/schema-cut replies, without simulator.
+  const initialTokens=2600+1200*(plan.scenes.length-1)
+  const deadline=AbortSignal.timeout(180_000)
+  const combined=AbortSignal.any([signal,deadline])
+  const request=async(retry:boolean):Promise<ParsedBoundaryReply>=>{
+    const maxTokens=retry?Math.min(8000,initialTokens+1400):initialTokens
+    const suffix=retry
+      ?' Repite solamente el JSON obligatorio boundaries; no incluyas simulation, markdown, prosa ni campos extra.'
+      :' '+simulationRules+' La simulacion es opcional: completa primero todos los boundaries; si no cabe omite simulation.'
+    const prompt=rules+' '+H3_STYLE_PLAN_CONTRACT+H3_PROP_TOPOLOGY_PLAN_CONTRACT
+      +' Aplica los siguientes aspectos de revision en la misma respuesta; no cambies ningun literal ni formato exigido y no generes revisiones del guion. '
+      +brief.roleLenses+' Resume cada campo en una frase concreta; preserva entidades y estados necesarios. '+suffix
+      +' Ejemplo de formato obligatorio (no copies su contenido ni su decision): '+example
+    combined.throwIfAborted()
+    if(!pinned())throw publicError('Cambio el modelo local durante la comprobacion.')
+    const reply=await (options.fetcher??fetch)(url.origin+'/v1/chat/completions',{
+      method:'POST',redirect:'error',signal:AbortSignal.any([combined,AbortSignal.timeout(retry?80_000:120_000)]),
+      headers:{ authorization:'Bearer phoenix-local','content-type':'application/json','x-phoenix-local-model-id':id },
+      body:JSON.stringify({ model:id,stream:false,temperature:0,max_tokens:maxTokens,
+        chat_template_kwargs:{ enable_thinking:false },reasoning_effort:'low',
+        messages:[{ role:'system',content:prompt },{ role:'user',content:JSON.stringify(input) }] }),
+    })
+    if(!reply.ok||!reply.body||!pinned())throw publicError('No se pudo verificar el plan con el modelo local seleccionado.')
+    const reader=reply.body.getReader(),decoder=new TextDecoder()
+    let bytes=0,raw=''
+    try{
+      for(;;){
+        const { value,done }=await reader.read()
+        if(done)break
+        bytes+=value.byteLength
+        if(bytes>128_000)throw new NgBoundarySchemaError({ maxTokens,contentChars:raw.length,category:'too-large' })
+        raw+=decoder.decode(value,{ stream:true })
+      }
+      raw+=decoder.decode()
+    }finally{await reader.cancel().catch(()=>{})}
+    combined.throwIfAborted()
+    if(!pinned())throw publicError('Cambio el modelo local durante la comprobacion.')
+    return parseNgBoundaryReply(raw,maxTokens,plan.scenes.length)
   }
-  const priorOrdinals=(v:unknown,to:number):v is number[]=>Array.isArray(v)&&new Set(v).size===v.length
-    &&v.every(n=>Number.isSafeInteger(n)&&n>=1&&n<to)
-  const boundaries=values as Boundary[]
+  let parsed:ParsedBoundaryReply|undefined
+  for(const retry of [false,true]){
+    try{
+      parsed=await request(retry)
+      attempts.push(parsed.diagnostic)
+      break
+    }catch(error){
+      signal.throwIfAborted()
+      if(!(error instanceof NgBoundarySchemaError))throw error
+      attempts.push(error.diagnostic)
+      if(retry||deadline.aborted||error.diagnostic.category==='finish-other')
+        throw publicError('Falta evidencia estructurada de continuidad. '+attempts.map(a=>a.category+' ('+a.contentChars+' caracteres)').join(' / '))
+    }
+  }
+  if(!parsed)throw publicError('Falta evidencia estructurada de continuidad.')
+  const { boundaries,simulation:simulationDraft }=parsed
+  const adaptive:AdaptiveReceipt={ source:'planned-not-observed',roles:brief.roles,invariantSha:brief.invariantSha,
+    modelCalls:attempts.length===2?2:1,preflightAttempts:attempts }
   for(const b of boundaries){
-    if(!Array.isArray(b.actorStates)||b.actorStates.length>24||!b.actorStates.every(x=>entity(x,true))||new Set(b.actorStates.map(x=>x.id.trim().toLowerCase())).size!==b.actorStates.length||!Array.isArray(b.propStates)||b.propStates.length>32||!b.propStates.every(x=>entity(x,false))||!physical(b.environment?.previousEnd)||!physical(b.environment?.nextStart)||!priorOrdinals(b.narrativeDependencies,b.to)||!priorOrdinals(b.visualDependencies,b.to))throw publicError('Falta evidencia estructurada de entidades, entorno o dependencias en la toma '+b.to+'.')
     if(b.decision==='motivated-cut'&&!/\[scene change\]/iu.test(plan.scenes[b.to-1]??''))throw publicError('Toma '+b.from+' a '+b.to+': un corte de camara no reemplaza la accion intermedia. Muestra el movimiento que une ambos estados; reserva [scene change] para una elipsis narrativa explicita.')
     if(b.decision==='continuous'&&!b.visualDependencies.includes(b.from))throw publicError('Falta la dependencia visual de continuidad directa de la toma '+b.to+'.')
   }
