@@ -1352,6 +1352,7 @@ export class ToolRuntime extends Service {
   /** MCP schemas selected by one exact agent scope; never process-global. */
   private readonly discoveredMcpTools = new WeakMap<ScopeKey, Set<string>>()
   private readonly internalCheckpoint = new WeakMap<ScopeKey, number>()
+  private readonly lastHumanClaimTurn = new WeakMap<ScopeKey, number>()
   /** Exact-step eager schemas; never a permission grant and never global. */
   private readonly eagerLocalTools = new WeakMap<ScopeKey, Set<string>>()
   /**
@@ -1381,6 +1382,7 @@ export class ToolRuntime extends Service {
       else if (message.source.kind === 'user') this.nativeImageFirst.delete(agent)
       if (message.source.kind !== 'user') {
         if (message.source.kind === 'plugin' && message.source.plugin === 'agent-loop'
+          && this.lastHumanClaimTurn.get(agent) !== turn
           && message.content.length === 1 && message.content[0]?.type === 'text'
           && message.content[0].text === 'Continue the current task from the latest verified tool result. Reuse fresh evidence, skip repetitive planning and narration, and finish when the outcome is verified or genuinely blocked. Do not begin work without an outstanding requirement.') {
           this.internalCheckpoint.set(agent, turn)
@@ -1388,6 +1390,7 @@ export class ToolRuntime extends Service {
         return
       }
       this.internalCheckpoint.delete(agent)
+      this.lastHumanClaimTurn.set(agent, turn)
       this.eagerLocalTools.delete(agent)
       const text = message.content
         .flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
@@ -1523,6 +1526,7 @@ export class ToolRuntime extends Service {
         this.discoveredMcpTools.delete(agent)
         this.eagerLocalTools.delete(agent)
         this.internalCheckpoint.delete(agent)
+        this.lastHumanClaimTurn.delete(agent)
         this.publicNavigationByScope.delete(agent)
       }
     })
@@ -2240,6 +2244,8 @@ export class ToolRuntime extends Service {
       let checkpointStart = this.internalCheckpoint.has(scope)
         && this.internalCheckpoint.get(scope) === events?.findLast(event => event.type === 'turn/start')?.data.turn
       let checkpointEnd = false
+      let completedCheckpoint = false
+      let verifiedCall: string | undefined
       for (let i = (events?.length ?? 0) - 1; i >= 0; i--) {
         const event = events?.[i]
         if (event?.type === 'user/message' && event.data.source.kind === 'user') break
@@ -2252,15 +2258,26 @@ export class ToolRuntime extends Service {
         if (event?.type === 'turn/end') {
           if (!checkpointEnd || event.data.reason.kind !== 'completed') break
           checkpointEnd = false
+          completedCheckpoint = true
           continue
         }
         if (event?.type === 'tool/result') {
           if (event.data.error?.code === 'TOOL_NOT_OFFERED') {
             denied = event.data.message.source.callId
-          } else if (event.data.error) break
+          } else if (event.data.error || event.data.message.content.some(block => block.isError)) break
+          else if (completedCheckpoint) verifiedCall ??= event.data.message.source.callId
         }
         if (event?.type !== 'tool/call') continue
         const { name } = event.data
+        // A reloaded agent has no WeakMap selection state. Restore at most
+        // the last verified tool's schema across the exact queued checkpoint;
+        // current registry/scope and the normal admission checks still bind it.
+        if (completedCheckpoint && !this.discoveredMcpTools.has(scope)
+          && event.data.callId === verifiedCall && name !== TOOL_SEARCH_NAME
+          && view.visible.has(name)) {
+          this.repairSelection(scope, name)
+          break
+        }
         if (event.data.callId === denied) {
           // A successful call in the current human mission is durable evidence
           // that this schema was offered before eviction. Re-admit the schema

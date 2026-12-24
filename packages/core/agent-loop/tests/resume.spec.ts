@@ -13,7 +13,7 @@ import AgentRegistry, { type Agent } from '@phoenix-ai/dsh-agent'
 
 import JsonlSessionPersistence from '@phoenix-ai/dsh-session-persistence-jsonl'
 import AgentLoop from '@phoenix-ai/dsh-agent-loop'
-import { MockAdapter, textResponse } from './mock-adapter.ts'
+import { MockAdapter, textResponse, toolCallResponse } from './mock-adapter.ts'
 
 const dirs: string[] = []
 afterEach(async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true }) })
@@ -24,14 +24,14 @@ async function persistentHarness(adapter: MockAdapter): Promise<{ ctx: Context; 
   return { ctx: await mountPersistentHarness(root, adapter), root }
 }
 
-async function mountPersistentHarness(root: string, adapter: MockAdapter): Promise<Context> {
+async function mountPersistentHarness(root: string, adapter: MockAdapter, maxStepsPerTurn?: number): Promise<Context> {
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, { agents: [], maxStepsPerTurn })
   await ctx.plugin(JsonlSessionPersistence, { root })
   ctx.llm.registerAdapter(['mock'], adapter)
   return ctx
@@ -601,6 +601,91 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
     await ctx2.fiber.dispose()
   })
 
+  it.each(['verified', 'revoked', 'canceled', 'aborted', 'interrupted', 'unknown', 'wrong-marker', 'no-effect'] as const)(
+    'reloads only an exact pending local checkpoint with verified effects: %s', async (mode) => {
+      const sourceRoot = await mkdtemp(join(tmpdir(), 'dsh-checkpoint-source-'))
+      const targetRoot = await mkdtemp(join(tmpdir(), 'dsh-checkpoint-target-'))
+      dirs.push(sourceRoot, targetRoot)
+      const adapter1 = new MockAdapter([
+        toolCallResponse('discovery-1', 'tool_search', { names: ['pwsh'] }),
+        toolCallResponse('receipt-1', 'pwsh', {}),
+        textResponse('Result received.'),
+      ])
+      const ctx1 = await mountPersistentHarness(sourceRoot, adapter1, 2)
+      ctx1.llm.registerAdapter(['phoenix-local'], adapter1)
+      let initialCalls = 0
+      ctx1.tools.register({
+        name: 'pwsh', description: 'Read a fixture receipt',
+        parameters: { type: 'object', properties: {} },
+        output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
+        execute: async () => { initialCalls++; return 'verified fixture receipt' },
+      })
+      const id = SessionId('checkpoint-resume')
+      const a1 = (await ctx1.agents.create({ sessionId: id, agentOptions: { provider: 'phoenix-local', model: 'mock' } })).agent
+      try {
+        const idle = waitForIdle(ctx1, a1)
+        a1.followup(createUserMessage({ content: [{ type: 'text', text: 'Check the receipt and finish.' }], source: { kind: 'user' } }))
+        await idle
+        expect(initialCalls).toBe(1)
+        // Snapshot the actual durable boundary, before the live loop claims
+        // its next-turn checkpoint. This is the journal a crash would leave.
+        const boundary = a1.session.events.findIndex(event => event.type === 'turn/end' && event.data.turn === 1)
+        expect(boundary).toBeGreaterThan(0)
+        const prefix = structuredClone(a1.session.events.slice(0, boundary + 1)) as SessionEvent[]
+        const splice = prefix.findLast(event => event.type === 'agent/inbox/spliced' && event.data.target === 'next-turn' && event.data.inserted.length > 0)
+        expect(splice?.type).toBe('agent/inbox/spliced')
+        if (splice?.type !== 'agent/inbox/spliced') throw new Error('checkpoint not durably queued')
+        const marker = splice.data.inserted[0]
+        if (!marker) throw new Error('missing checkpoint')
+        expect(marker.source).toEqual({ kind: 'plugin', plugin: 'agent-loop' })
+        const outcome = prefix.findLast(event => event.type === 'tool/result')
+        if (outcome?.type !== 'tool/result') throw new Error('missing tool receipt')
+        const ending = prefix.at(-1)
+        if (ending?.type !== 'turn/end') throw new Error('missing turn ending')
+        if (mode === 'canceled') {
+          prefix.push({ type: 'agent/inbox/spliced', seq: ending.seq + 1, time: ending.time + 1,
+            data: { target: 'next-turn', start: 0, removedCount: 1, inserted: [], outcome: 'canceled' } })
+        } else if (mode === 'aborted') {
+          ending.data.reason = { kind: 'aborted', reason: { kind: 'user' } }
+        } else if (mode === 'interrupted') {
+          ending.data.reason = { kind: 'interrupted' }
+        } else if (mode === 'unknown') {
+          outcome.data.error = { name: 'ToolError', code: 'TOOL_OUTCOME_UNKNOWN' }
+        } else if (mode === 'wrong-marker') {
+          marker.content = [{ type: 'text', text: 'An unrelated passive plugin message.' }]
+        } else if (mode === 'no-effect') {
+          const call = prefix.findLast(event => event.type === 'tool/call')
+          if (call?.type !== 'tool/call') throw new Error('missing tool call')
+          call.data.name = 'tool_search'
+        }
+        const adapter2 = new MockAdapter([textResponse('Finished from the saved receipt.')])
+        const ctx2 = await mountPersistentHarness(targetRoot, adapter2)
+        ctx2.llm.registerAdapter(['phoenix-local'], adapter2)
+        let repeatedCalls = 0
+        ctx2.tools.register({
+          name: 'pwsh', description: 'Do not repeat this receipt',
+          parameters: { type: 'object', properties: {} },
+          output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
+          execute: async () => { repeatedCalls++; return 'unexpected duplicate' },
+        })
+        try {
+          await ctx2.sessionPersistence.create(a1.session.header)
+          await ctx2.sessionPersistence.append(id, prefix)
+          const a2 = (await ctx2.agents.resume({ resumeSessionId: id, agentOptions: { provider: 'phoenix-local', model: 'mock' },
+            setup: async (inner) => { if (mode === 'revoked') inner.tools.restrict({ deny: ['pwsh'] }) },
+          })).agent
+          await a2.whenIdle()
+          expect(adapter2.requests).toHaveLength(mode === 'verified' || mode === 'revoked' ? 1 : 0)
+          expect(repeatedCalls).toBe(0)
+          if (mode === 'verified' || mode === 'revoked') {
+            expect(adapter2.requests[0]?.tools?.some(tool => tool.name === 'pwsh')).toBe(mode === 'verified')
+            expect(JSON.stringify(adapter2.requests[0]?.messages)).toContain('verified fixture receipt')
+            expect(a2.inbox.nextTurn).toEqual([])
+          }
+        } finally { await ctx2.fiber.dispose() }
+      } finally { await ctx1.fiber.dispose() }
+    },
+  )
   it('a pending idle inject() survives persist + resume without a synthetic turn', async () => {
     const adapter1 = new MockAdapter([textResponse('answer')])
     const { ctx: ctx1, root } = await persistentHarness(adapter1)

@@ -393,6 +393,58 @@ export class ReactLoopAgent implements Agent {
     if (this.phase.kind !== 'idle') this.phase.abort.abort(cause)
   }
 
+  /**
+   * Wake only a durable, unclaimed internal checkpoint with proven work.
+   * Reload alone is not a new instruction. Passive injections, old human
+   * messages and orphaned/unknown effects must remain idle.
+   */
+  resumeVerifiedQueuedCheckpoint(): boolean {
+    if (this.phase.kind !== 'idle'
+      || (this.session.requestContext()?.provider ?? this.options.provider) !== 'phoenix-local'
+      || this.inbox.nextTurn.length !== 1 || this.inbox.nextStep.length !== 0) return false
+    const checkpoint = this.inbox.nextTurn[0]
+    if (checkpoint?.source.kind !== 'plugin' || checkpoint.source.plugin !== 'agent-loop'
+      || checkpoint.content.length !== 1 || checkpoint.content[0]?.type !== 'text'
+      || checkpoint.content[0].text !== AUTOMATIC_CONTINUATION_PROMPT) return false
+
+    // Inherited/fork seed history belongs to another mission. Inspect only
+    // effects recorded in this live session before its persistence reload.
+    const events = this.session.events.slice(this.session.header.seedLength ?? 0)
+    const humanIndex = events.findLastIndex(event => event.type === 'user/message' && event.data.source.kind === 'user')
+    const lastStart = events.findLastIndex(event => event.type === 'turn/start')
+    const lastEnd = events.findLastIndex(event => event.type === 'turn/end')
+    const insertion = events.findLastIndex(event => event.type === 'agent/inbox/spliced'
+      && event.data.target === 'next-turn' && event.data.inserted.some(message => message.id === checkpoint.id))
+    const end = events[lastEnd]
+    const start = events[lastStart]
+    if (humanIndex < 0 || lastStart < 0 || insertion <= lastStart || insertion <= humanIndex
+      || lastEnd <= insertion || end?.type !== 'turn/end' || end.data.reason.kind !== 'completed'
+      || start?.type !== 'turn/start' || start.data.turn !== end.data.turn) return false
+
+    // Only successful, paired receipts in the current human mission qualify.
+    // The replayed inbox is the source of outstanding work; receipts are
+    // evidence, never permission or commands to execute a second time.
+    const pending = new Map<string, string>()
+    let verifiedEffect = false
+    for (let index = humanIndex + 1; index < lastEnd; index++) {
+      const event = events[index]
+      if (event?.type === 'turn/end' && event.data.reason.kind !== 'completed') return false
+      if (event?.type === 'tool/call') {
+        if (pending.has(event.data.callId)) return false
+        pending.set(event.data.callId, event.data.name)
+      } else if (event?.type === 'tool/result') {
+        const id = event.data.message.source.callId
+        const name = pending.get(id)
+        if (!name || event.data.error || event.data.message.content.some(block => block.isError)) return false
+        pending.delete(id)
+        if (index > lastStart && index < insertion && name !== 'tool_search'
+          && event.data.message.content.some(block => block.content.length > 0)) verifiedEffect = true
+      }
+    }
+    if (!verifiedEffect || pending.size > 0) return false
+    this.wakeDriver()
+    return true
+  }
   runMaintenance<T>(job: (signal: AbortSignal) => Promise<T>): Promise<T> {
     if (this.phase.kind !== 'idle') throw new Error(`agent "${this.id}" already has active work`)
     const done = Promise.withResolvers<void>()

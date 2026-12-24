@@ -1424,14 +1424,17 @@ it.each([false, true])('restores a previously executed local tool after schema-b
   } finally { await ctx.fiber.dispose() }
 })
 
-it.each([false, true])('restores a previously executed local tool after checkpoint-boundary eviction unless revoked: %s', async (revoked) => {
+it.each(['allowed', 'revoked', 'new-human'] as const)('restores a previously executed local tool after checkpoint-boundary eviction only for the same mission: %s', async (mode) => {
   const name = 'pwsh'
   const large = 'fixture_large_schema'
   const adapter = new NavigationAdapter([
     { tool: { name: 'tool_search', arguments: { names: [name] } } },
     { tool: { name, arguments: {} } },
     { tool: { name: 'tool_search', arguments: { names: [large] } } },
-    { tool: { name, arguments: {} }, before: () => { if (revoked) agent.ctx.tools.restrict({ deny: [name] }) } },
+    { tool: { name, arguments: {} }, before: () => {
+      if (mode === 'revoked') agent.ctx.tools.restrict({ deny: [name] })
+      if (mode === 'new-human') agent.inject(message('Please answer this unrelated question.', { kind: 'user' }))
+    } },
     { tool: { name, arguments: {} } },
     { text: 'Done.' },
   ])
@@ -1446,8 +1449,8 @@ it.each([false, true])('restores a previously executed local tool after checkpoi
     await idle
     expect(adapter.requests[1]?.tools?.map(item => item.name)).toContain(name)
     expect(adapter.requests[3]?.tools?.map(item => item.name)).not.toContain(name)
-    expect(adapter.requests[4]?.tools?.map(item => item.name)?.includes(name)).toBe(!revoked)
-    expect(calls).toBe(revoked ? 1 : 2)
+    expect(adapter.requests[4]?.tools?.map(item => item.name)?.includes(name)).toBe(mode === 'allowed')
+    expect(calls).toBe(mode === 'allowed' ? 2 : 1)
     expect(agent.session.events.filter(event => event.type === 'turn/start')).toHaveLength(2)
   } finally { await ctx.fiber.dispose() }
 })
