@@ -176,8 +176,9 @@ function phaseFindings(raw:unknown,expected:readonly string[],frames:readonly Vi
       return fail('Referencia frame no enviada en '+finding.check+'; usa etiquetas '+[...fromLabel.keys()].join(', ')+'.')
     if(new Set(numbered).size!==numbered.length)return fail('Frame duplicado en '+finding.check+'.')
     if(finding.decision==='match'&&['style','props','continuity','narrative'].includes(finding.check)
-      &&(!numbered.includes(frames[0]?.frame)||!numbered.includes(frames.at(-1)?.frame)))
-      return fail('Faltan extremos reales en '+finding.check+'.')
+      &&(boundary===undefined?(!numbered.includes(frames[0]?.frame)||!numbered.includes(frames.at(-1)?.frame))
+        :(!numbered.includes(boundary-1)||!numbered.includes(boundary))))
+      return fail((boundary===undefined?'Faltan extremos reales en ':'Falta el par fisico adyacente en ')+finding.check+'.')
     const transition='transition' in finding?boundaryTransition(finding.transition):undefined
     if('transition' in finding&&!transition)return fail('Estado causal estructurado invalido en '+finding.check+'.')
     mapped.push({ ...finding,frames:numbered,...(transition?{ transition }:{}) })
@@ -206,7 +207,10 @@ function phaseContract(checks:readonly string[],frames:readonly VisualFrame[],bo
     :''
   return ' Contrato estricto: checks exactos '+checks.join(', ')+'. Etiquetas permitidas: '+labels
     +'. Usa las letras indicadas (no ordinales de imágenes ni números de referencia). Cada check una vez, solo claves del ejemplo. '
-    +'Cita ambas etiquetas extremas para match de escena. reason: maximo 320 caracteres, preferiblemente menos de 160. '
+    +(boundary===undefined?'Cita ambas etiquetas extremas para match de escena. ':
+      'Para match de props, style, continuity y narrative cita las etiquetas de los fotogramas reales '
+      +(boundary-1)+' y '+boundary+' (no solo el contexto). ')
+    +'reason: maximo 320 caracteres, preferiblemente menos de 160. '
     +'Ejemplo de formato (decide por la evidencia, no copies estados): '+JSON.stringify(example)+castEvidence+exactBoundary
 }
 const sceneReviewInstructions='Compara referencias aprobadas y el storyboard con inicio, mitad y final reales del candidato. '

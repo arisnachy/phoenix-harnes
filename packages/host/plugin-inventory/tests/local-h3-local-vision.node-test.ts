@@ -620,7 +620,7 @@ test('physical seam corroboration requires exact adjacent frames and the same in
         const frames=calls===1?beforeFrames:['B','C']
         const findings=['cast','props','style','continuity','narrative'].map(check=>({
           check,decision:check==='continuity'||check==='narrative'?'mismatch':'match',
-          frames:check==='continuity'||check==='narrative'?frames:['A','E'],reason:'Visible before/after state.',
+          frames:check==='continuity'||check==='narrative'?frames:['B','C'],reason:'Visible before/after state.',
           ...((check==='continuity'||check==='narrative')&&mode!=='missing-state'?{
             transition:calls===2&&mode==='different-state'?{ ...transition,after:'empty hand' }:transition }:{}),
         }))
@@ -681,4 +681,19 @@ test('a complete bounded observed-endpoint context must reach the opening verifi
   assert.equal(calls,1)
   assert.equal((await verifyH3Anchor({ ...input,prompt:'x'.repeat(12001) },{ ...common,fetcher },new AbortController().signal)).status,'unclear')
   assert.equal(calls,1)
+})
+
+test('a physical seam match cites the exact adjacent frames rather than context extremes',async()=>{
+  const boundaryInput={ ...input,rawFrames:302,trimHead:138,trimTail:151,sampleOrdinals:[138,143,144,145,150],
+    timeline:{ ordinal:2,futureScenes:[] },visualOnly:true,boundaryFrame:144 }
+  for(const labels of [['B','C'],['A','E']] as const){
+    const verifier=createH3LocalVisionVerifier({ ...common,fetcher:async()=>{
+      const findings=['cast','props','style','continuity','narrative'].map(check=>({
+        check,decision:'match',frames:labels,reason:'Observed state across the physical cut.',
+      }))
+      return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings }) } }] })
+    } })
+    const result=await verifier(boundaryInput,new AbortController().signal)
+    assert.equal(result.status,labels[0]==='B'?'consistent-samples':'not-certified')
+  }
 })

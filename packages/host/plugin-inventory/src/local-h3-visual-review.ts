@@ -159,7 +159,8 @@ export function assessH3MouthSampleStates(raw:unknown,frames:readonly number[],s
   }
   return { ...base,decision:'unclear',reason:'Contraste o identidad insuficiente en ASR: '+summary+'. No se verifica sincronía.' }
 }
-function asFindings(raw: unknown, frames: readonly number[], speech: VisualInput['speech'], timeline?: H3ReviewTimeline): Evidence[] | undefined {
+function asFindings(raw: unknown, frames: readonly number[], speech: VisualInput['speech'],
+  timeline?: H3ReviewTimeline, boundary?:number): Evidence[] | undefined {
   if (!raw || typeof raw !== 'object' || Object.keys(raw).length !== 1 || !('findings' in raw)
     || !Array.isArray(raw.findings) || raw.findings.length !== (speech ? 5 : 4) + (timeline ? 1 : 0)) return undefined
   const seen = new Set<string>()
@@ -175,7 +176,8 @@ function asFindings(raw: unknown, frames: readonly number[], speech: VisualInput
       || !Array.isArray(item.frames) || item.frames.length < 1 || item.frames.length > frames.length
       || item.frames.some((frame: unknown) => typeof frame !== 'number' || !frames.includes(frame))) return undefined
     if ((item.check === 'continuity' || item.check === 'props' || item.check === 'style' || item.check === 'narrative') && item.decision === 'match'
-      && (!item.frames.includes(frames[0]) || !item.frames.includes(frames[frames.length - 1]))) return undefined
+      && (boundary===undefined?(!item.frames.includes(frames[0]) || !item.frames.includes(frames[frames.length - 1]))
+        :(!item.frames.includes(boundary-1)||!item.frames.includes(boundary)))) return undefined
     if (item.check === 'mouth' && speech) {
       seen.add(item.check)
       const assessed=assessH3MouthSampleStates(item.mouthStates,item.frames,speech)
@@ -244,7 +246,7 @@ export async function inspectH3CandidateVisual(input: VisualInput, deps: VisualD
       ...(input.visualOnly ? { visualOnly:true } : {}),
       ...(input.speechExpected ? { speechExpected:true } : {}),
       ...(input.speech ? { speech: input.speech } : {}),
-    }, signal), frames, input.speech, input.timeline)
+    }, signal), frames, input.speech, input.timeline,boundary)
     signal.throwIfAborted()
     if (!findings) return unavailable('La respuesta visual no incluye evidencia válida de los fotogramas.')
     const missingSpeechBounds=input.speechExpected===true&&!input.speech

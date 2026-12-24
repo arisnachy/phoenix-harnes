@@ -508,8 +508,8 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
           results.push({ window,verdict })
         }
         if(hash(await readFile(master,{ signal }))!==candidateSha)return unavailable
-        const report={ version:1,candidateSha,approval:'not-issued',measured,results,remaining:review.remaining }
-        const receipt=master+'.seam-review-v2-'+candidateSha+'.json'
+        const report={ version:3,candidateSha,approval:'not-issued',measured,results,remaining:review.remaining }
+        const receipt=master+'.seam-review-v3-'+candidateSha+'.json'
         await writeFile(receipt,JSON.stringify(report),{ flag:'wx',signal }).catch((e)=>{if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e})
         const decision=assessNikoMasterVisualReview(report,review.windows)
         if(decision.status==='consistent-samples'&&originalPlan.series&&targetFrames===288){

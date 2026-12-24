@@ -112,7 +112,7 @@ test('a bounded visual-only master seam can use true frame numbers beyond a sing
   const result=await inspectH3CandidateVisual(input,{
     waitForMediaRestore:async()=>true,localVisionAvailable:async()=>true,
     extract:async(numbers)=>{actual=numbers;return numbers.map(frame=>({ frame,png:tinyPng }))},
-    reviewLocal:async()=>({ findings:['cast','props','style','continuity'].map(check=>({ check,decision:'match',frames:[714,726],
+    reviewLocal:async()=>({ findings:['cast','props','style','continuity'].map(check=>({ check,decision:'match',frames:[719,720],
       reason:'Same observed identity and physical state.' })) }),
   },signal)
   assert.deepEqual(actual,frames);assert.equal(result.status,'consistent-samples')
