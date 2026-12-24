@@ -6,6 +6,8 @@
  */
 
 import type {
+  LspCallEdge,
+  LspCallNode,
   LspHover,
   LspLocation,
   LspOperation,
@@ -36,6 +38,8 @@ export function requestMethod(operation: LspOperation): string {
     case 'findReferences': return 'textDocument/references'
     case 'goToImplementation': return 'textDocument/implementation'
     case 'hover': return 'textDocument/hover'
+    case 'incomingCalls':
+    case 'outgoingCalls': return 'textDocument/prepareCallHierarchy'
     case 'readSymbol': return 'textDocument/documentSymbol'
     /* v8 ignore next -- exhaustive over the closed LspOperation union; unreachable. */
     default: return assertNever(operation, 'requestMethod')
@@ -49,6 +53,8 @@ function capabilityValue(capabilities: WireServerCapabilities, operation: LspOpe
     case 'findReferences': return capabilities.referencesProvider
     case 'goToImplementation': return capabilities.implementationProvider
     case 'hover': return capabilities.hoverProvider
+    case 'incomingCalls':
+    case 'outgoingCalls': return capabilities.callHierarchyProvider
     case 'readSymbol': return capabilities.documentSymbolProvider
     /* v8 ignore next -- exhaustive over the closed LspOperation union; unreachable. */
     default: return assertNever(operation, 'capabilityValue')
@@ -288,6 +294,46 @@ function isMarkedString(value: unknown): value is WireMarkedString {
   if (value === null || typeof value !== 'object') return false
   const record = value as Record<string, unknown>
   return typeof record.language === 'string' && typeof record.value === 'string'
+}
+
+/** Validate a hierarchy item while retaining its opaque server data only for the matching protocol call. */
+function callItem(value: unknown): { wire: Record<string, unknown>; node: LspCallNode } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw malformedResponse('Invalid call hierarchy item')
+  const wire = value as Record<string, unknown>
+  if (typeof wire.name !== 'string' || typeof wire.uri !== 'string' || !isRange(wire.range)
+    || !isRange(wire.selectionRange) || !isProtocolCoordinate(wire.kind)) {
+    throw malformedResponse('Invalid call hierarchy item fields')
+  }
+  return { wire, node: { name: wire.name, uri: wire.uri, range: toRange(wire.selectionRange) } }
+}
+
+export function prepareCallItems(payload: unknown): ReturnType<typeof callItem>[] {
+  if (payload === null) return []
+  if (!Array.isArray(payload)) throw malformedResponse('Invalid prepareCallHierarchy response')
+  if (payload.length > 16) throw new LspError('Too many call hierarchy targets; query an exact declaration', 'LSP_CALL_HIERARCHY_LIMIT')
+  return payload.map(callItem)
+}
+
+/** Normalize direct LSP edges; do not infer calls from references or text matches. */
+export function normalizeCallEdges(
+  payload: unknown, target: LspCallNode, incoming: boolean,
+): LspCallEdge[] {
+  if (payload === null) return []
+  if (!Array.isArray(payload)) throw malformedResponse('Invalid call hierarchy response')
+  if (payload.length > 5000) throw new LspError('Call hierarchy result exceeds the edge limit', 'LSP_CALL_HIERARCHY_LIMIT')
+  return payload.map((value: unknown) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw malformedResponse('Invalid call hierarchy edge')
+    const record = value as Record<string, unknown>
+    const other = callItem(incoming ? record.from : record.to).node
+    if (!Array.isArray(record.fromRanges) || !record.fromRanges.every(isRange)) {
+      throw malformedResponse('Invalid call hierarchy call-site ranges')
+    }
+    return {
+      from: incoming ? other : target,
+      to: incoming ? target : other,
+      fromRanges: record.fromRanges.map(toRange),
+    }
+  })
 }
 
 /** Create the stable structured error used for malformed server result payloads. */

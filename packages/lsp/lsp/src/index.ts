@@ -7,7 +7,7 @@
  * {@link Lsp.registerProvider} validates and conflict-checks everything before mutating, so an
  * invalid or conflicting registration publishes nothing, and its disposer releases every
  * reservation together. Selection routes a query by the file's final extension; it never depends on
- * registration order. The seam exposes exactly the four operations and no JSON-RPC escape hatch.
+ * registration order. The seam exposes only the declared semantic operations and no JSON-RPC escape hatch.
  * @module @phoenix-ai/dsh-lsp
  */
 
@@ -23,6 +23,8 @@ import type {
 
 export { LspProviderId } from './brand.ts'
 export type {
+  LspCallEdge,
+  LspCallNode,
   LspHover,
   LspLocation,
   LspOperation,
