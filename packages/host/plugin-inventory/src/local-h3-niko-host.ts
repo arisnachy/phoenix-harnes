@@ -233,7 +233,15 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
           ...(candidate.dialogue?{ dialogue:candidate.dialogue.slice(from,to) }:{}),
           ...(candidate.nativeAudio?{ nativeAudio:{ ...candidate.nativeAudio,
             ...(candidate.nativeAudio.shotAudio?{ shotAudio:candidate.nativeAudio.shotAudio.slice(from,to) }:{}) } }:{}) }
-        const result=await assessNgBoundaryPlan(batch,options,turn)
+        let result:Awaited<ReturnType<typeof assessNgBoundaryPlan>>
+        try{
+          result=await assessNgBoundaryPlan(batch,{ ...options,recoverDerivedGraph:true,batchStartOrdinal:from+1 },turn)
+        }catch(error){
+          turn.throwIfAborted()
+          if(from>0&&error instanceof HarnessError&&error.code==='PHOENIX_H3_PREFLIGHT_SEMANTIC')
+            throw new HarnessError('Lote global tomas '+(from+1)+' a '+to+'; indices locales 1 a '+scenes.length+'. '+error.message,error.code)
+          throw error
+        }
         if(result.boundaries.length!==scenes.length-1
           ||result.boundaries.some(b=>b.decision==='gap'||b.decision==='unclear'))
           throw new HarnessError('Area de mejora: faltan acciones causales entre tomas antes de reservar GPU.','PHOENIX_H3_PREFLIGHT_SEMANTIC')

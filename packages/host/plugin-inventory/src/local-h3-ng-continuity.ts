@@ -25,6 +25,8 @@ type Options = {
   qualifiedSplit24?:true
   inspectAuthoredEndpoints?:true
   optionalGraphRecovery?:true
+  recoverDerivedGraph?:true
+  batchStartOrdinal?:number
 }
 type PhysicalState=string|Record<string,unknown>
 type EntityState={ id:string;role?:'primary'|'secondary';previousEnd:PhysicalState;nextStart:PhysicalState }
@@ -362,7 +364,9 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
   }
   const brief=buildAdaptiveCinemaBrief(cinemaPlan,cinemaSignals)
   const attempts:NgPreflightAttempt[]=[]
-  const input={ ...(differences.length?{ authoredEndpointDifferences:differences }:{}),speechSchedule,imagePrompt:plan.imagePrompt,videoPrompt:plan.videoPrompt,nativeAudio:plan.nativeAudio,speakerVoices:plan.speakerVoices,visualStyle:plan.visualStyle,durationSeconds:plan.durationSeconds,scenes:plan.scenes.map((scene,i)=>({ ordinal:i+1,seconds:plan.durationSeconds/plan.scenes.length,scene,dialogue:plan.dialogue?.[i]??'' })) }
+  const input={ ...(options.batchStartOrdinal&&options.batchStartOrdinal>1?{ globalStartOrdinal:options.batchStartOrdinal,
+    initialStateRule:'imagePrompt is the original opening, not the current batch start. Infer its entry only from the first local scene and anchor.' }:{}),
+  ...(differences.length?{ authoredEndpointDifferences:differences }:{}),speechSchedule,imagePrompt:plan.imagePrompt,videoPrompt:plan.videoPrompt,nativeAudio:plan.nativeAudio,speakerVoices:plan.speakerVoices,visualStyle:plan.visualStyle,durationSeconds:plan.durationSeconds,scenes:plan.scenes.map((scene,i)=>({ ordinal:i+1,seconds:plan.durationSeconds/plan.scenes.length,scene,dialogue:plan.dialogue?.[i]??'' })) }
   // More boundaries require more output, but a compact single response remains
   // the normal path. Retry only malformed/schema-cut replies, without simulator.
   const initialTokens=Math.min(split24?10_000:8000,2600+1200*(plan.scenes.length-1)+280*differences.length)
@@ -377,7 +381,9 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
     const endpointRules=differences.length?' Para cada authoredEndpointDifferences exige authoredEndpointCheck en el boundary correspondiente, con relation equivalent, next-subset, conflict o unclear, previousQuote y nextQuote como fragmentos literales de cada marcador, y reason concreto. Equivalent significa dos descripciones del mismo estado completo; next-subset significa que la entrada omite detalles del estado anterior sin contradecirlo ni introducir otros cambios, y la accion del plano los conserva. Revisa cada persona, ropa, ubicacion, mirada, pose, objeto, contacto, extras, luz y sonido; no clasifiques como equivalente si falta o cambia una accion visible o si la entrada agrega un estado nuevo. Una camara distinta no es traslado. En conflict o unclear usa decision gap o unclear. No apruebes por simple similitud de palabras. ':''
     const prompt=rules+' En cualquier interaccion fisica pedida por la historia (traspaso, recogida, liberacion, apertura, sentarse, abrazo, manipulacion), exige precondiciones, fase visible y resultado causal. Un objeto unico no cambia de poseedor al cambiar de camara: planifica contacto, agarre del receptor, liberacion del emisor y nuevo poseedor. Un intento de entrega o brazo extendido no es una entrega completada. Si la interaccion continua al cambiar de angulo, el inicio siguiente conserva la misma fase y contacto; si no es viable, replantea como una toma continua. No presupongas la accion omitida para resolver una referencia de personaje. Mantener la historia completa tiene prioridad sobre simplificar el encuadre. '+(options.optionalGraphRecovery===true?gapSourceRules:'')+endpointRules+H3_STYLE_PLAN_CONTRACT+H3_PROP_TOPOLOGY_PLAN_CONTRACT
       +' Aplica los siguientes aspectos de revision en la misma respuesta; no cambies ningun literal ni formato exigido y no generes revisiones del guion. '
-      +brief.roleLenses+' Resume cada campo en una frase concreta; preserva entidades y estados necesarios. '+suffix
+      +brief.roleLenses+' Resume cada campo en una frase concreta; preserva entidades y estados necesarios. '
+      +(options.batchStartOrdinal&&options.batchStartOrdinal>1?'Lote posterior: imagePrompt describe el inicio original, no el estado actual. '
+        +'Usa exclusivamente la primera escena local y su ancla para inicializar estado y grafo; indices y tiempos locales. ':'')+suffix
       +' Ejemplo de formato obligatorio (no copies su contenido ni su decision): '+example
     combined.throwIfAborted()
     if(!pinned())throw publicError('Cambio el modelo local durante la comprobacion.')
@@ -450,9 +456,10 @@ export async function assessNgBoundaryPlan(plan:Plan,options:Options,signal:Abor
   const dependencies:NgDependencies[]=[{ ordinal:1,narrative:[],visual:[] },...boundaries.map(b=>({ ordinal:b.to,
     narrative:b.narrativeDependencies,visual:b.visualDependencies }))]
   for(const d of differences)verifiedEndpoint(d,requireDefined(boundaries.find(b=>b.from===d.from&&b.to===d.to)))
-  let simulation=simulateBoundaryDraft(plan,simulationDraft,options.optionalGraphRecovery===true)
+  const recoverGraph=options.optionalGraphRecovery===true||options.recoverDerivedGraph===true
+  let simulation=simulateBoundaryDraft(plan,simulationDraft,recoverGraph)
   const graphIssues=simulation.issues.filter(i=>i.code==='unverified-optional-graph'||i.code==='invalid-simulation-schema')
-  if(options.optionalGraphRecovery===true&&graphIssues.length&&attempts.length===1&&!deadline.aborted){
+  if(recoverGraph&&graphIssues.length&&attempts.length===1&&!deadline.aborted){
     let corrected:ParsedBoundaryReply|undefined
     try{
       corrected=await request(true,graphIssues.slice(0,4).map(i=>'Toma '+i.shot+': '+i.detail).join(' / '))

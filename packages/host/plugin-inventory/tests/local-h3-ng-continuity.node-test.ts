@@ -221,6 +221,24 @@ test('60-second batches retry optional malformed graph once without losing manda
   assert.ok(output.simulation.issues.some(i=>i.detail.includes('unknown-movement-path')))
   assert.ok(output.simulation.issues.some(i=>i.detail.includes('wrong-prop-owner')))
   assert.ok(output.simulation.issues.some(i=>i.code==='optional-graph-retry-exhausted'))
+  // The Niko path must use the same derived-graph recovery without relaxing its mandatory boundaries.
+  let nikoCalls=0
+  const niko=await assessNgBoundaryPlan(draft,{ ...options({ boundaries,simulation }),recoverDerivedGraph:true,batchStartOrdinal:4,
+    fetcher:async(_u,init)=>{
+      nikoCalls++
+      const body=JSON.parse(String(init?.body))
+      assert.match(body.messages[0].content,/Lote posterior/)
+      assert.equal(JSON.parse(body.messages[1].content).globalStartOrdinal,4)
+      return new Response(JSON.stringify({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ boundaries,simulation }) } }] }))
+    },
+  },signal)
+  assert.equal(nikoCalls,2)
+  assert.equal(niko.boundaries.length,3)
+  assert.equal(niko.simulation.status,'needs-review')
+  assert.ok(niko.simulation.issues.some(i=>i.code==='unverified-optional-graph'))
+  const unverified=[{ ...boundaries[0],decision:'unclear' },...boundaries.slice(1)]
+  await assert.rejects(assessNgBoundaryPlan(draft,{ ...options({ boundaries:unverified,simulation }),
+    recoverDerivedGraph:true },signal),/Toma 1 a 2/)
   const literalBad={ ...draft,scenes:[...scenes.slice(0,2),'[speaker: Elena] '+scenes[2],scenes[3]!],dialogue:['','','Voy a abrirlo.',''] }
   await assert.rejects(assessNgBoundaryPlan(literalBad,options({ boundaries,simulation }),signal),/dialogo literal|named graph nodes/)
   const incompleteLiteral=await assessNgBoundaryPlan(literalBad,{ ...options({ boundaries,simulation }),optionalGraphRecovery:true },signal)
@@ -234,6 +252,8 @@ test('60-second batches retry optional malformed graph once without losing manda
   const grounded={ ...simulation,actors:[{ ...simulation.actors[0],evidence:'Elena stands at the table' },{ id:'Tomas',role:'principal',location:'table',visibility:'visible',evidence:'Tomas holds the key' }],props:[{ ...simulation.props[0],holder:'Tomas',evidence:'Tomas holds the key' }],shots:simulation.shots.map((shot,i)=>({ ...shot,events:i===3?[{ kind:'putdown',actor:'Elena',start:0,end:1,prop:'key',evidence:'Tomas holds the key while Elena puts down the key.',ownerEvidence:'Tomas holds the key while Elena puts down the key.' }]:[] })) }
   await assert.rejects(assessNgBoundaryPlan({ ...draft,scenes:groundedScenes },
     { ...options({ boundaries,simulation:grounded }),optionalGraphRecovery:true },signal),/current holder/)
+  await assert.rejects(assessNgBoundaryPlan({ ...draft,scenes:groundedScenes },
+    { ...options({ boundaries,simulation:grounded }),recoverDerivedGraph:true },signal),/current holder/)
 })
 
 test('derived graph cannot replace authored Tomas dialogue or speaker in 60s recovery',async()=>{
