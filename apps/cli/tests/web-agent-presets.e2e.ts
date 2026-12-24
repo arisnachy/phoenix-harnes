@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, stat, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -191,6 +191,12 @@ function enablePresetTool(composition: string, id: string): string {
 }
 
 let ctx: Context
+const lspFixtureRoots: string[] = []
+afterAll(async () => {
+  // The host owns lazy workspace servers; dispose before removing their process cwd on Windows.
+  if (ctx) await ctx.fiber.dispose()
+  for (const root of lspFixtureRoots) await rm(root, { recursive: true, force: true })
+})
 beforeAll(async () => {
   const settingsFile = join(await mkdtemp(join(tmpdir(), 'dsh-web-presets-')), 'settings.yaml')
   await writeFile(settingsFile, '{}\n')
@@ -237,7 +243,7 @@ describe('the shipped Web composition', () => {
   it('supplies all five shipped presets from the system root', async () => {
     const listed = await ctx.agentPresets.list()
 
-    expect(listed.map(preset => preset.id).sort()).toEqual(["code","cordis","creative-design","data-science","healthia-clinical","kira-instant","kira-max","kira-research","local-intelligence","minimal","persistent-autonomy","server-infrastructure","software-engineering","standard"])
+    expect(listed.map(preset => preset.id).sort()).toEqual(['code','cordis','creative-design','data-science','healthia-clinical','kira-instant','kira-max','kira-research','local-intelligence','minimal','persistent-autonomy','server-infrastructure','software-engineering','standard'])
     expect(listed.every(preset => preset.trust === 'system')).toBe(true)
     expect(ctx.agentPresets.defaultId).toBe('standard')
   })
@@ -275,6 +281,7 @@ describe('the shipped Web composition', () => {
       const tools = toolNames(ctx, handle.agent)
       expect(tools).toEqual(expect.arrayContaining(FULL_AGENT_TOOLS))
       expect(tools).toEqual(expect.arrayContaining(['hardness_workflow', 'spawn_teammate', 'followup_task', 'memory_search']))
+      expect(tools).toContain('lsp')
       expect(tools.some(name => name.startsWith('cordis_'))).toBe(true)
       const assembly = await ctx.systemPrompt.assemble({ scope: handle.agent })
       const persona = assembly.sections.find(section => section.name === 'deployment:persona')?.text ?? ''
@@ -289,6 +296,37 @@ describe('the shipped Web composition', () => {
       await handle.dispose()
     }
   })
+
+  it('Kira Max invokes its packaged local LSP on the authorized workspace', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'phoenix-kira-lsp-'))
+    lspFixtureRoots.push(root)
+    const cwd = join(root, 'project')
+    await mkdir(cwd)
+    await writeFile(join(cwd, 'tsconfig.json'), '{}')
+    await writeFile(join(cwd, 'source.ts'), 'export function answer() { return 42 }\n')
+    await writeFile(join(root, 'private.ts'), 'export function answer() { return -1 }\n')
+    const handle = await ctx.agents.create({
+      sessionId: SessionId('preset-kira-local-lsp-' + randomUUID()),
+      meta: { cwd },
+      setup: agentCtx => ctx.agentPresets.mount(agentCtx, 'kira-max').then(() => undefined),
+    })
+    const execute = (path: string) => ctx.tools.execute({
+      callId: CallId('preset-kira-lsp-' + path),
+      name: 'lsp',
+      arguments: { operation: 'readSymbol', file_path: path, symbol: 'answer' },
+      signal: new AbortController().signal,
+      agent: handle.agent,
+    })
+    try {
+      const result = await execute('source.ts')
+      expect(result.isError, JSON.stringify(result.error)).toBe(false)
+      expect(result.content.some(block => block.type === 'text' && block.text.includes('export function answer() { return 42 }'))).toBe(true)
+      const refused = await execute('../private.ts')
+      expect(refused.isError).toBe(true)
+    } finally {
+      await handle.dispose()
+    }
+  }, 60_000)
 
   it('mounts Creator and Kira Max together without duplicate Host inspect providers', async () => {
     const creator = await ctx.agents.create({

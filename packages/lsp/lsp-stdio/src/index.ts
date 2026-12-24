@@ -12,6 +12,7 @@
  */
 
 import type { Context } from '@phoenix-ai/cordis'
+import { createRequire } from 'node:module'
 import z from '@phoenix-ai/schemastery'
 import { LspError, LspProviderId } from '@phoenix-ai/dsh-lsp'
 import type {
@@ -82,6 +83,8 @@ export interface LspLocalServerConfig {
 export interface Config {
   /** Non-empty table of stable provider ids to independent local server configurations. */
   servers: Record<string, LspLocalServerConfig>
+  /** Load the shipped pinned TypeScript server locally; no PATH/NPM discovery. */
+  bundledTypeScript?: boolean
 }
 
 /** One server config after schemastery fills every default. */
@@ -104,7 +107,33 @@ const LspLocalServerConfig: z<LspLocalServerConfig> = z.object({
 
 export const Config: z<Config> = z.object({
   servers: z.dict(LspLocalServerConfig).required(),
+  bundledTypeScript: z.boolean().default(false),
 })
+
+/** Resolve the exact runtime dependency from this trusted package, never from the workspace.
+ * The server is not spawned here; first real query starts it. Disable automatic typing downloads
+ * and do not permit project-supplied plugin loading or server replacements.
+ */
+export function bundledTypeScriptServer(): ResolvedServerConfig {
+  const require = createRequire(import.meta.url)
+  return {
+    command: process.execPath,
+    args: [require.resolve('typescript-language-server/lib/cli.mjs'), '--stdio'],
+    extensionToLanguage: { '.ts': 'typescript', '.tsx': 'typescriptreact', '.mts': 'typescript', '.cts': 'typescript', '.js': 'javascript', '.jsx': 'javascriptreact', '.mjs': 'javascript', '.cjs': 'javascript' },
+    env: { NODE_OPTIONS: '', NODE_PATH: '', TSS_LOG: '' },
+    initializationOptions: {
+      tsserver: { path: require.resolve('typescript/lib/tsserver.js') },
+      disableAutomaticTypingAcquisition: true,
+      plugins: [],
+    },
+    configuration: null,
+    maxMessageBytes: DEFAULT_MAX_MESSAGE_BYTES,
+    maxStderrBytes: DEFAULT_MAX_STDERR_BYTES,
+    maxDocumentBytes: DEFAULT_MAX_DOCUMENT_BYTES,
+    shutdownTimeoutMs: DEFAULT_SHUTDOWN_TIMEOUT_MS,
+    killGraceMs: DEFAULT_KILL_GRACE_MS,
+  }
+}
 
 /** Propagate teardown failures only after every sibling has settled. */
 function throwTeardownFailures(results: readonly PromiseSettledResult<void>[], message: string): void {
@@ -125,6 +154,10 @@ function throwTeardownFailures(results: readonly PromiseSettledResult<void>[], m
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const entries = Object.entries(config.servers)
+  if (config.bundledTypeScript) {
+    if ('phoenix-typescript' in config.servers) throw new Error('Reserved provider id phoenix-typescript')
+    entries.push(['phoenix-typescript', bundledTypeScriptServer()])
+  }
   if (entries.length === 0) throw new Error('lsp-stdio: servers must contain at least one server')
 
   const setupAbort = new AbortController()

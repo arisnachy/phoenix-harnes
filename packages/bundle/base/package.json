@@ -77,6 +77,8 @@
     "@phoenix-ai/dsh-llm-deepseek": "workspace:^",
     "@phoenix-ai/dsh-llm-pi-ai": "workspace:^",
     "@phoenix-ai/dsh-llm-retry": "workspace:^",
+    "@phoenix-ai/dsh-lsp": "workspace:^",
+    "@phoenix-ai/dsh-lsp-stdio": "workspace:^",
     "@phoenix-ai/dsh-mcp-client": "workspace:^",
     "@phoenix-ai/dsh-mcp-connector-registry": "workspace:^",
     "@phoenix-ai/dsh-permission-presets": "workspace:^",

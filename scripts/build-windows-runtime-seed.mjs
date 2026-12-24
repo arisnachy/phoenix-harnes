@@ -10,6 +10,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
 import {
   appendFileSync,
   cpSync,
@@ -228,6 +229,22 @@ function deployRuntimeApp() {
 
   const entry = join(runtimeApp, 'lib', 'bin.js')
   if (!existsSync(entry)) throw new Error(`deployed Phoenix CLI entrypoint is missing: ${entry}`)
+
+  // Resolve the actual packed provider and its pinned offline engines, not a developer's
+  // PATH or a global npm package. Missing dependencies fail the installer build.
+  const require = createRequire(entry)
+  for (const name of ['@phoenix-ai/dsh-lsp', '@phoenix-ai/dsh-tool-lsp']) require.resolve(name)
+  const fromLsp = createRequire(require.resolve('@phoenix-ai/dsh-lsp-stdio'))
+  for (const [name, version, entrypoint] of [
+    ['typescript', '6.0.3', 'lib/tsserver.js'],
+    ['typescript-language-server', '5.3.0', 'lib/cli.mjs'],
+  ]) {
+    const manifestPath = fromLsp.resolve(name + '/package.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    if (manifest.version !== version) throw new Error(`Offline LSP runtime version mismatch: ${name}`)
+    const bundledEntry = realpathSync(fromLsp.resolve(name + '/' + entrypoint))
+    if (!bundledEntry.startsWith(realpathSync(runtimeApp) + sep)) throw new Error(`Offline LSP dependency escaped runtime seed: ${name}`)
+  }
 
   run(process.execPath, [entry, '--version'], { cwd: runtimeApp })
   run(process.execPath, [entry, 'web', '--dump-config'], {

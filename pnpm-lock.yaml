@@ -207,6 +207,12 @@ importers:
       '@phoenix-ai/dsh-launch-environment':
         specifier: workspace:^
         version: link:../../packages/util/launch-environment
+      '@phoenix-ai/dsh-lsp':
+        specifier: workspace:^
+        version: link:../../packages/lsp/lsp
+      '@phoenix-ai/dsh-lsp-stdio':
+        specifier: workspace:^
+        version: link:../../packages/lsp/lsp-stdio
       '@phoenix-ai/dsh-mcp-client':
         specifier: workspace:^
         version: link:../../packages/mcp/mcp-client
@@ -279,6 +285,9 @@ importers:
       '@phoenix-ai/dsh-tool-jobs':
         specifier: workspace:^
         version: link:../../packages/jobs/tool-jobs
+      '@phoenix-ai/dsh-tool-lsp':
+        specifier: workspace:^
+        version: link:../../packages/lsp/tool-lsp
       '@phoenix-ai/dsh-tool-pwsh':
         specifier: workspace:^
         version: link:../../packages/shell/tool-pwsh
@@ -1162,6 +1171,12 @@ importers:
       '@phoenix-ai/dsh-llm-retry':
         specifier: workspace:^
         version: link:../../llm/llm-retry
+      '@phoenix-ai/dsh-lsp':
+        specifier: workspace:^
+        version: link:../../lsp/lsp
+      '@phoenix-ai/dsh-lsp-stdio':
+        specifier: workspace:^
+        version: link:../../lsp/lsp-stdio
       '@phoenix-ai/dsh-mcp-client':
         specifier: workspace:^
         version: link:../../mcp/mcp-client
@@ -6258,6 +6273,12 @@ importers:
       '@phoenix-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      typescript-language-server:
+        specifier: 5.3.0
+        version: 5.3.0
     devDependencies:
       '@phoenix-ai/cordis':
         specifier: workspace:^
@@ -6289,12 +6310,6 @@ importers:
       '@phoenix-ai/dsh-timeout':
         specifier: workspace:^
         version: link:../../util/timeout
-      typescript:
-        specifier: ^6.0.3
-        version: 6.0.3
-      typescript-language-server:
-        specifier: ^5.0.0
-        version: 5.3.0
 
   packages/lsp/tool-lsp:
     dependencies:

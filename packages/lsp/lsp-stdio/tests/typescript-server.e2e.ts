@@ -1,7 +1,7 @@
 /**
  * Keyless real-server e2e: drives the real `typescript-language-server` through the full
  * `ctx.lsp` â†’ `dsh-lsp-stdio` stack over the base protocol, exercising all four operations. No API
- * key needed â€” the server is a local dev dependency. This establishes one compatibility floor
+ * key needed â€” the server is the pinned local runtime dependency. This establishes one compatibility floor
  * (TypeScript), not a cross-language claim.
  */
 
@@ -9,16 +9,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { mkdtemp, mkdir, rm, writeFile, realpath, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createRequire } from 'node:module'
 import { Context } from '@phoenix-ai/cordis'
 import LocalSubprocessRuntime from '@phoenix-ai/dsh-subprocess-local'
 import LocalFileSystem from '@phoenix-ai/dsh-fs-local'
 import Lsp, { type LspQueryRequest, type LspQueryResult } from '@phoenix-ai/dsh-lsp'
 import * as LspLocal from '@phoenix-ai/dsh-lsp-stdio'
-
-// Invoke the installed server's Node entrypoint directly, avoiding platform-specific .bin shell shims.
-const require = createRequire(import.meta.url)
-const serverBin = require.resolve('typescript-language-server/lib/cli.mjs')
 
 let root: string
 let ws: string
@@ -55,15 +50,7 @@ beforeAll(async () => {
   await ctx.plugin(Lsp)
   await ctx.plugin(LocalSubprocessRuntime)
   await ctx.plugin(LocalFileSystem, { cwd: process.cwd() })
-  await ctx.plugin(LspLocal, {
-    servers: {
-      typescript: {
-        command: process.execPath,
-        args: [serverBin, '--stdio'],
-        extensionToLanguage: { '.ts': 'typescript', '.tsx': 'typescriptreact' },
-      },
-    },
-  })
+  await ctx.plugin(LspLocal, { servers: {}, bundledTypeScript: true })
 }, 60_000)
 
 afterAll(async () => {

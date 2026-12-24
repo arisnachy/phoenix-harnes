@@ -338,6 +338,16 @@
     - id: subprocess
       name: '@phoenix-ai/dsh-subprocess-local'
 
+    # Local, lazy semantic code navigation. Only Kira Max exposes its tool.
+    - id: lsp
+      name: '@phoenix-ai/dsh-lsp'
+
+    - id: lsp-stdio
+      name: '@phoenix-ai/dsh-lsp-stdio'
+      config:
+        servers: {}
+        bundledTypeScript: true
+
     # Every shipped CLI mode starts with the same file-effect boundary.
     # An explicit danger-full-access environment selection carries the same
     # no-approval policy as the matching permission preset; other modes retain
