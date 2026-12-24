@@ -1244,6 +1244,30 @@ describe('agent loop', () => {
     expect(adapter.requests).toHaveLength(2)
   })
 
+  it('recovers a local silent stop and two empty output-limit segments without human intervention', async () => {
+    const adapter = new MockAdapter([textResponse(''), maxTokensResponse(''), maxTokensResponse(''), textResponse('Finished.')])
+    const ctx = await harness(adapter)
+    ctx.llm.registerAdapter(['phoenix-local'], adapter)
+    const agent = ctx.agentLoop.create(SessionId('local-empty-recovery'), { provider: 'phoenix-local', model: 'qwen' })
+    send(agent, 'Complete the task in English.')
+    await waitForIdle(ctx, agent)
+    expect(adapter.requests).toHaveLength(4)
+    const end = agent.session.events.findLast(event => event.type === 'turn/end')
+    expect(end?.type === 'turn/end' && end.data.reason).toEqual({ kind: 'completed' })
+  })
+
+  it('bounds a genuinely stalled local provider instead of requesting unlimited empty segments', async () => {
+    const adapter = new MockAdapter(Array.from({ length: 8 }, () => maxTokensResponse('')))
+    const ctx = await harness(adapter)
+    ctx.llm.registerAdapter(['phoenix-local'], adapter)
+    const agent = ctx.agentLoop.create(SessionId('local-empty-bound'), { provider: 'phoenix-local', model: 'qwen' })
+    send(agent, 'Complete the task in English.')
+    await waitForIdle(ctx, agent)
+    expect(adapter.requests).toHaveLength(4)
+    const end = agent.session.events.findLast(event => event.type === 'turn/end')
+    expect(end?.type === 'turn/end' && end.data.reason).toEqual({ kind: 'max-tokens' })
+  })
+
   it('surfaces max-tokens as the turn-end reason when continuation is disabled', async () => {
     // A single step that ends with a max-tokens finish (no tool calls): the
     // turn stops by default and ends max-tokens, not completed.

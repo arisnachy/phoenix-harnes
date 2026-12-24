@@ -189,6 +189,7 @@ const SILENT_TOOL_PROGRESS_REMINDER = 'Long tool work has left the user without 
 const AUTOMATIC_CONTINUATION_PROMPT = 'Continue the current task from the latest verified tool result. Reuse fresh evidence, skip repetitive planning and narration, and finish when the outcome is verified or genuinely blocked. Do not begin work without an outstanding requirement.'
 const OUTPUT_LIMIT_CONTINUATION_SOURCE = 'agent-loop-auto-continue'
 const OUTPUT_LIMIT_CONTINUATION_PROMPT = 'The previous model output was cut off by the output-token limit. Resume the latest human request, not examples from system guidance or earlier unrelated turns. Continue directly from the last useful visible text; do not repeat a fragment, greeting, planning, or completed actions. If only an incomplete opening word was produced, continue with the substantive answer rather than restarting that word. Previously truncated tool calls were NOT executed; emit a complete tool call if still required. Verify the final result before claiming completion.'
+const EMPTY_LOCAL_CONTINUATION_PROMPT = 'The preceding local model call ended without a visible answer or a complete tool call. Resume the latest outstanding task from the verified history. Make one concrete next tool call if needed, or provide the substantive closing answer. Do not repeat completed actions or restart the plan.'
 
 /**
  * Every model route may recover a genuine output-limit finish by default.
@@ -771,12 +772,16 @@ export class ReactLoopAgent implements Agent {
             }
             stepEnd = { kind: 'completed' }
           }
-          if (stepEnd?.kind === 'max-tokens') {
+          if (stepEnd?.kind === 'max-tokens' || stepEnd?.kind === 'completed') {
             const { maxSegments, providers } = this.autoContinuePolicy()
             const events = this.session.events
             const latest = events.findLast(event =>
               event.type === 'assistant/message' && event.data.turn === turn && event.data.step === step)
-            if (latest?.type === 'assistant/message'
+            const emptyLocalStop = stepEnd.kind === 'completed' && latest?.type === 'assistant/message'
+              && latest.data.message.source.provider === 'phoenix-local'
+              && !latest.data.message.content.some(block => block.type === 'tool-call'
+                || block.type === 'text' && block.text.trim().length > 0)
+            if ((stepEnd.kind === 'max-tokens' || emptyLocalStop) && latest?.type === 'assistant/message'
               && shouldAutoContinueOutputLimit(latest.data.message.source.provider, latest.data.message.source.model, providers)) {
               // Read durable history across internal checkpoints and resumed sessions.
               // A human message resets the recovery boundary.
@@ -795,20 +800,41 @@ export class ReactLoopAgent implements Agent {
               const visible = latest.data.message.content
                 .filter(block => block.type === 'text')
                 .map(block => block.text).join('').trim()
+              const latestIndex = events.indexOf(latest)
               const previous = events.findLast((event, index) =>
-                index > humanBoundary && event.type === 'assistant/message' && event !== latest)
+                index > humanBoundary && index < latestIndex && event.type === 'assistant/message')
               const previousVisible = previous?.type === 'assistant/message'
                 ? previous.data.message.content.filter(block => block.type === 'text').map(block => block.text).join('').trim()
                 : undefined
               // Continue while there is useful output, without an arbitrary default
               // segment ceiling. Two consecutive empty or repeated visible segments
               // indicate a stalled provider, not a long answer.
-              const stalled = previousContinuations > 0 && visible === previousVisible
+              // A completed tool result is real progress even when both model
+              // messages contain no visible prose. For local inference, allow
+              // three bounded recovery attempts for empty output (including a
+              // silent stop); never count hidden reasoning as proof of progress.
+              let consecutiveEmpty = 0
+              let toolProgress = false
+              for (let i = latestIndex - 1; i > humanBoundary; i--) {
+                const event = events[i]
+                if (event?.type === 'tool/result' && !event.data.error && !event.data.message.content[0]?.isError) {
+                  toolProgress = true
+                  break
+                }
+                if (event?.type !== 'assistant/message') continue
+                if (event.data.message.content.some(block => block.type === 'text' && block.text.trim().length > 0
+                  || block.type === 'tool-call')) break
+                consecutiveEmpty++
+              }
+              const stalled = latest.data.message.source.provider === 'phoenix-local' && visible === ''
+                ? consecutiveEmpty >= 3
+                : previousContinuations > 0 && visible === previousVisible && !toolProgress
               if ((maxSegments === -1 || previousContinuations < maxSegments) && !stalled) {
                 this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [createUserMessage({
-                  content: [{ type: 'text', text: OUTPUT_LIMIT_CONTINUATION_PROMPT }],
+                  content: [{ type: 'text', text: emptyLocalStop ? EMPTY_LOCAL_CONTINUATION_PROMPT : OUTPUT_LIMIT_CONTINUATION_PROMPT }],
                   source: { kind: 'plugin', plugin: OUTPUT_LIMIT_CONTINUATION_SOURCE },
                 })])
+                if (emptyLocalStop) stepEnd = null
               }
             }
           }
