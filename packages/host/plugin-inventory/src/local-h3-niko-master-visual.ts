@@ -1,13 +1,67 @@
-/** Use the actual retained-frame seam, never a guessed nominal time.
- * A detected visual edit is evidence for review, not an automatic defect. */
-export function planNiko12SeamReviews(frames:number,seam:number,cuts:readonly { frame:number }[],naturalEnding=false){
-  if((!naturalEnding&&frames!==288)||(naturalEnding&&(frames<288||frames>316))||!Number.isSafeInteger(seam)||seam<7||seam>frames-7
-    ||cuts.some(c=>!Number.isSafeInteger(c.frame)||c.frame<1||c.frame>=frames))throw Error('Invalid 12s seam clock')
-  const extra=[...new Set(cuts.map(c=>c.frame))].filter(f=>f!==seam)
-  const windows=[seam,...extra.slice(0,2)].map((boundaryFrame)=>{
-    const sampleOrdinals=[...new Set([Math.max(0,boundaryFrame-6),boundaryFrame-1,boundaryFrame,
-      Math.min(frames-1,boundaryFrame+1),Math.min(frames-1,boundaryFrame+6)])].sort((a,b)=>a-b)
-    return { boundaryFrame,sampleOrdinals }
-  })
+/** Review every actual retained-frame join, not just one exact-duration profile.
+ * Extra detector candidates are bounded separately; unreviewed cuts remain pending. */
+export function planNikoSeamReviews(frames:number,seams:readonly number[],cuts:readonly { frame:number }[]){
+  if(!Number.isSafeInteger(frames)||frames<2||!seams.length
+    ||seams.some((f,i)=>!Number.isSafeInteger(f)||f<1||f>=frames||(i>0&&f<=(seams[i-1]??-1)))
+    ||cuts.some(c=>!Number.isSafeInteger(c.frame)||c.frame<1||c.frame>=frames))throw Error('Invalid master seam clock')
+  const extra=[...new Set(cuts.map(c=>c.frame))].filter(f=>!seams.includes(f))
+  const windows=[...seams,...extra.slice(0,2)].map(boundaryFrame=>({
+    boundaryFrame,sampleOrdinals:[...new Set([Math.max(0,boundaryFrame-6),boundaryFrame-1,boundaryFrame,
+      Math.min(frames-1,boundaryFrame+1),Math.min(frames-1,boundaryFrame+6)])].sort((a,b)=>a-b),
+  }))
   return { windows,remaining:extra.slice(2) }
+}
+
+/** Compatibility wrapper: keep existing exact-duration profile admission independent
+ * from the safety check used for all master boundaries. */
+export function planNiko12SeamReviews(frames:number,seam:number,cuts:readonly { frame:number }[],naturalEnding=false){
+  if((!naturalEnding&&frames!==288)||(naturalEnding&&(frames<288||frames>316))
+    ||!Number.isSafeInteger(seam)||seam<7||seam>frames-7)throw Error('Invalid 12s seam clock')
+  return planNikoSeamReviews(frames,[seam],cuts)
+}
+type Window={ boundaryFrame:number;sampleOrdinals:readonly number[] }
+type MasterVisualEvidence={
+  candidateSha:string
+  measured:{ status:string;candidateSha?:string;unreviewedCandidateFrames?:readonly number[] }
+  results:readonly {
+    window:Window
+    verdict:{
+      candidateSha:string
+      status:string
+      frames?:readonly number[]
+      findings?:readonly { check:string;decision:string;frames:readonly number[];reason:string }[]
+    }
+  }[]
+  remaining:readonly number[]
+}
+export type NikoMasterVisualReview={ status:'consistent-samples'|'blocked';boundaries:number[];reason:string }
+/** An unresolved physical/action boundary is not a green seam. Do not treat a
+ * camera cut, a valid per-shot receipt or an uncorroborated allegation as proof.
+ * Preserve candidates on failure; only corroborated mismatch authorizes repair. */
+export function assessNikoMasterVisualReview(e:MasterVisualEvidence,expected:readonly Window[]):NikoMasterVisualReview{
+  const blocked=new Set<number>([...e.remaining,...(e.measured.unreviewedCandidateFrames??[])])
+  const diagnostics:string[]=[]
+  if(e.measured.status!=='measured'||e.measured.candidateSha!==e.candidateSha
+    ||!/^[a-f0-9]{64}$/u.test(e.candidateSha)){
+    expected.forEach(w=>blocked.add(w.boundaryFrame));diagnostics.push('No hay evidencia local vinculada al archivo.')
+  }
+  for(const w of expected){
+    const reports=e.results.filter(r=>r.window.boundaryFrame===w.boundaryFrame)
+    const v=reports[0]?.verdict
+    if(reports.length!==1||!v||v.candidateSha!==e.candidateSha
+      ||JSON.stringify(reports[0]?.window.sampleOrdinals)!==JSON.stringify(w.sampleOrdinals)
+      ||w.sampleOrdinals.some(f=>!v.frames?.includes(f))
+      ||v.status!=='consistent-samples'||!v.findings?.some(f=>f.check==='continuity')
+      ||v.findings.some(f=>f.decision!=='match')){
+      blocked.add(w.boundaryFrame)
+      const detail=v?.findings?.filter(f=>f.decision!=='match').map(f=>f.check+': '+f.reason).join(' / ')
+      diagnostics.push('Fotograma '+w.boundaryFrame+': '+(detail||'evidencia causal no concluyente.'))
+    }
+  }
+  if(e.results.some(r=>!expected.some(w=>w.boundaryFrame===r.window.boundaryFrame))){
+    expected.forEach(w=>blocked.add(w.boundaryFrame));diagnostics.push('Recibos de frontera no esperados.')
+  }
+  if(!expected.length||blocked.size||diagnostics.length)return { status:'blocked',boundaries:[...blocked].sort((a,b)=>a-b),
+    reason:diagnostics.join(' ').slice(0,1200)||'Quedan cambios visuales por revisar.' }
+  return { status:'consistent-samples',boundaries:expected.map(w=>w.boundaryFrame),reason:'Muestras de todos los empalmes consistentes; no equivale a certificacion audiovisual completa.' }
 }

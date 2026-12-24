@@ -219,6 +219,7 @@ const sceneReviewInstructions='Compara referencias aprobadas y el storyboard con
   +'Verifica trayectoria fisica y geometria persistentes: interior/exterior, puertas, escaleras, entradas/salidas, direccion y accion; marca cambios sin transicion prevista. '
   +'Para match en props, style, continuity y narrative cita fotogramas reales de ambos extremos. '
   +'En narrative comprueba orden temporal, acciones requeridas y reservadas para otros planos. '
+  +'Una accion iniciada debe completar su consecuencia observable: en la transferencia de un objeto sigue su identidad, contacto, agarre, liberacion y nuevo poseedor. No confundas ofrecer o extender con entregar. Un corte no justifica cambiar poseedor, posicion o fase; si falta evidencia causal usa unclear, no match. '
   +'Compara el final real anterior con el inicio actual: identidad, vestuario, accesorios, postura y estado de objetos en cada corte. '
   +'Un cambio de plano o lugar previsto es válido, pero no autoriza alterar el vestuario ni la acción sin que el guion lo indique. '
   +'Verifica en el primer fotograma la composición inicial aprobada, el eje, dirección de mirada, escala y estado de objetos; '

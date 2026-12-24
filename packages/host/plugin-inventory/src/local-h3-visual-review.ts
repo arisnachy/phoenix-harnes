@@ -104,7 +104,8 @@ function framePlan(input: VisualInput) {
   const { rawFrames, trimHead, trimTail, speech } = input
   const end = rawFrames - trimTail - 1
   if (![rawFrames, trimHead, trimTail].every(Number.isSafeInteger)
-    || (rawFrames > 362 && rawFrames!==384 && rawFrames!==396 && rawFrames!==576)
+    || ((rawFrames > 362 && rawFrames!==384 && rawFrames!==396 && rawFrames!==576)
+      && !(input.visualOnly===true&&input.boundaryFrame!==undefined&&input.sampleOrdinals&&rawFrames<=10800))
     || trimHead < 0 || trimTail < 0
     || end <= trimHead + 2 || (speech && (!speech.speaker.trim() || speech.speaker.length > 80
       || ![speech.startFrame, speech.endFrame].every(Number.isSafeInteger)
@@ -294,10 +295,10 @@ print(json.dumps(out))
  * @returns PNG samples without changing the candidate or the GPU lease.
  */
 export async function extractH3VisualFrames(python: string, workspace: string, path: string,
-  rawFrames: number, frames: readonly number[], signal: AbortSignal, nativeDetail=false): Promise<VisualFrame[]> {
+  rawFrames: number, frames: readonly number[], signal: AbortSignal, nativeDetail=false, masterBoundary=false): Promise<VisualFrame[]> {
   signal.throwIfAborted()
   if (!isAbsolute(python) || !isAbsolute(path) || !Number.isSafeInteger(rawFrames) || rawFrames < 1
-    || (rawFrames > 362 && rawFrames!==384 && rawFrames!==396 && rawFrames!==576)
+    || (rawFrames > 362 && rawFrames!==384 && rawFrames!==396 && rawFrames!==576) && !(masterBoundary&&rawFrames<=10800)
     || frames.length < 1 || frames.length > (nativeDetail?3:8) || new Set(frames).size !== frames.length
     || frames.some(frame => !Number.isSafeInteger(frame) || frame < 0 || frame >= rawFrames)) throw Error('Ventana de inspección inválida.')
   const root = await realpath(workspace)
@@ -317,7 +318,7 @@ export async function extractH3VisualFrames(python: string, workspace: string, p
     }
   }
   const result = await promisify(execFile)(python, ['-I', '-c', extractScript, cursor, JSON.stringify(frames), String(rawFrames),nativeDetail?'native':'preview'],
-    { signal, windowsHide: true, timeout: 20_000, maxBuffer: nativeDetail?18_000_000:3_500_000, encoding: 'utf8' })
+    { signal, windowsHide: true, timeout: masterBoundary?120_000:20_000, maxBuffer: nativeDetail?18_000_000:3_500_000, encoding: 'utf8' })
   const decoded = JSON.parse(result.stdout) as { frame: number; png: string }[]
   return decoded.map(sample => ({ frame: sample.frame, png: Buffer.from(sample.png, 'base64') }))
 }

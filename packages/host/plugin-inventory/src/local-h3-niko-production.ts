@@ -1,4 +1,5 @@
 import { HarnessError } from '@phoenix-ai/dsh-llm'
+import type { NikoMasterVisualReview } from './local-h3-niko-master-visual.js'
 import { nikoIdentityKey } from './local-h3-niko-preflight.js'
 import { createNikoTiming, nikoRenderClass } from './local-h3-niko-timing.js'
 import { adaptNikoLateOverlap, adaptNikoLateTail, compileNikoTimeline, nikoSpeechDeadline, type NikoShotClock, type NikoTimeline } from './local-h3-niko-timeline.js'
@@ -110,6 +111,8 @@ export type NikoPreviewSink = (preview: NikoPreview) => Promise<void>
 export type NikoGuideReview = { png:Buffer;stage:'prior-crop'|'scene-crop'|'reference-edit';status:'match'|'mismatch'|'unclear';reason?:string }
 export interface NikoProductionDeps extends AnchorDeps {
   preview?: NikoPreviewSink
+  /** Local semantic preflight before any media lease, persisted by exact plan identity. */
+  reviewPlan?:(plan:Plan,signal:AbortSignal)=>Promise<unknown>
   pin: DirectorInput['pin']
   prepareOpeningGuide?:(input:{
     ordinal:number
@@ -138,7 +141,7 @@ export interface NikoProductionDeps extends AnchorDeps {
   /** Optional read-only verification of an already assembled master. */
   reviewAssembledAudio?: (master:string,targetFrames:number,clocks:readonly NikoShotClock[]) => Promise<string|undefined>
   reviewAssembledVisual?: (master:string,targetFrames:number,clocks:readonly NikoShotClock[],
-    references:readonly { label:string;png:Buffer;sha:string }[]) => Promise<string|undefined>
+    references:readonly { label:string;png:Buffer;sha:string }[]) => Promise<NikoMasterVisualReview>
 }
 /** A marker is emitted only after the isolated worker closed without beginning POST /prompt. */
 export function verifiedNikoPrequeueFailure(value:unknown, expected:Record<string,string|null>):boolean {
@@ -404,6 +407,26 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
   try {
     signal.throwIfAborted()
     await mkdir(folder, { recursive:true })
+    if(deps.reviewPlan&&total>1){
+      const path=join(folder,'causal-preflight-v1.json')
+      const existing=await optional(path)
+      if(existing){
+        const receipt=JSON.parse(existing.toString()) as { version?:number;planSha?:string;evidence?:unknown;sha?:string }
+        if(receipt.version!==1||receipt.planSha!==planSha||!receipt.evidence
+          ||receipt.sha!==hash(JSON.stringify({ version:1,planSha,evidence:receipt.evidence })))
+          throw new HarnessError('Recibo de continuidad predictiva invalido; preservar las tomas y revisar el plan.','PHOENIX_H3_PREFLIGHT_SEMANTIC')
+      }else{
+        const evidence=await deps.reviewPlan(plan,signal)
+        signal.throwIfAborted()
+        if(!evidence)throw new HarnessError('No hay evidencia causal de preflight. No se reserva GPU.','PHOENIX_H3_PREFLIGHT_SEMANTIC')
+        const body={ version:1,planSha,evidence }
+        const temp=path+'.'+randomUUID()+'.tmp'
+        try{
+          await writeFile(temp,JSON.stringify({ ...body,sha:hash(JSON.stringify(body)) }),{ flag:'wx' })
+          await rename(temp,path)
+        }finally{await rm(temp,{ force:true }).catch(()=>{})}
+      }
+    }
     const guidePolicyPath=join(folder,'opening-guide-policy-v1.json')
     const guidePolicy=await optional(guidePolicyPath)
     if(guidePolicy&&guidePolicy.toString()!=='{"version":1}')throw Error('Política de ancla inicial alterada.')
@@ -751,10 +774,15 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
     if(joinedSpeech)await progress('review',total)
     const audioWarning=joinedSpeech?await deps.reviewAssembledAudio?.(output,timeline.targetFrames,timeline.shots):undefined
     const anchorRefs=[...anchors.entries()].map(([ordinal,a])=>({ label:'Referencia inicial toma '+ordinal,png:a.png,sha:a.sha }))
-    const canReviewSeam=deps.reviewAssembledVisual&&total===2&&plan.durationSeconds===12
+    const canReviewSeam=deps.reviewAssembledVisual&&total>1
     if(canReviewSeam&&!joinedSpeech)await progress('review',total)
-    const visualWarning=canReviewSeam?await deps.reviewAssembledVisual?.(output,timeline.targetFrames,timeline.shots,anchorRefs):undefined
-    const finishWarning=[timeline.finishWarning,audioWarning,visualWarning].filter(Boolean).join(' ')
+    const visualReview=canReviewSeam?await deps.reviewAssembledVisual?.(output,timeline.targetFrames,timeline.shots,anchorRefs):undefined
+    if(canReviewSeam&&visualReview?.status!=='consistent-samples')throw new HarnessError(
+      'Area de mejora: el candidato montado y sus tomas se conservaron, pero NO ES ENTREGA APROBADA. '
+      +'Continuidad fisica del montaje pendiente: '+(visualReview?.reason??'No se pudo verificar el montaje.')
+      +' Inspeccionar los empalmes indicados y reparar solo la accion y dependencias afectadas si se confirma el defecto.',
+      'PHOENIX_H3_QA_TERMINAL')
+    const finishWarning=[timeline.finishWarning,audioWarning,visualReview?.reason].filter(Boolean).join(' ')
     await progress('done',total)
     return { completed:total,total,master:output,...(finishWarning?{ finishWarning }:{}) }
   } finally { active.delete(lock) }
