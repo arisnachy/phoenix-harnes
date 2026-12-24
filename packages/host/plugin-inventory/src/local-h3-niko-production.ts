@@ -381,8 +381,11 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
     const deadline=Math.max(0,nikoSpeechDeadline(context.deliveredFrames,context.deliveredFrames-context.keepFrames,
       context.followingContinuation)-.5)
     const words=[...new Intl.Segmenter(undefined,{ granularity:'word' }).segment(line)].filter(p=>p.isWordLike).length
-    const speechLength=Math.max(1.5,words/2.4)
-    const start=Math.max(0,Math.min(2,deadline-speechLength))
+    const longLine=words>=6
+    const pauses=[...line.trim().replace(/[.!?]+$/u,'').matchAll(/[,;:]+|[.!?]+/gu)]
+    const pauseBudget=pauses.reduce((seconds,match)=>seconds+(/[.!?]/u.test(match[0])?.35:.20),0)
+    const speechLength=Math.max(1.5,longLine?words/2+pauseBudget:words/2.4)
+    const start=Math.max(0,Math.min(longLine?1:2,deadline-speechLength))
     const finish=Math.min(deadline,start+speechLength)
     const t=(seconds:number)=>seconds.toFixed(2)
     const startRaw=t(start+offset),finishRaw=t(finish+offset)
@@ -390,6 +393,7 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
     const storyEnd=retainsLess?t(context.keepFrames/24+offset):t(raw)
     detail='[0s-'+startRaw+'s] '+before+' The characters breathe quietly with lips closed. '
       +'['+startRaw+'s-'+finishRaw+'s] '+utterance+' The speaker mouth is visible. '
+      +(longLine?'Begin the line promptly, at natural pace with brief punctuation pauses; articulate every vowel. Compatible gestures continue during speech. ':'')
       +'['+finishRaw+'s-'+storyEnd+'s] '+afterSpeech+' The speaker settles with lips closed; physical ambience continues.'
   }
   if(plan.retainedEventContract&&context&&context.keepFrames<context.deliveredFrames){

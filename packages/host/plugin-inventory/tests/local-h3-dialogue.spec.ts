@@ -1,7 +1,9 @@
 import { expect, it, vi } from 'vitest'
 import { verifyLocalH3Dialogue } from '../src/local-h3-dialogue.js'
 
-const speech = vi.hoisted(() => ({ primary: 'La Luna ilumina el jardín.', fallback: undefined as string | { text: string; start: number; end: number } | undefined, receipt: undefined as unknown, independent: undefined as string | undefined, calls: [] as number[] }))
+const speech = vi.hoisted(() => ({ primary: 'La Luna ilumina el jardín.', fallback: undefined as string | { text: string; start: number; end: number } | undefined, receipt: undefined as unknown, independent: undefined as string | { text:string;tokenClock:readonly { token:string;start:number;end:number }[] } | undefined, calls: [] as number[] }))
+
+vi.mock('../src/local-h3-independent-asr.ts',()=>({ resolveH3IndependentAsrDirectory:async()=>process.env.PHOENIX_H3_PARAKEET_DIR }))
 
 vi.mock('node:child_process', () => ({
   execFile: (_cmd: string, args: string[], opts: { timeout: number }, done: (error: null, result: string) => void) => {
@@ -230,4 +232,27 @@ it('strict mode uses a configured independent voice reader only to break a disag
     speech.independent=undefined
     speech.calls.length=0
   }
+})
+
+it('confirms a literal vowel substitution only when independent timed ears corroborate the same word', async()=>{
+  vi.stubEnv('PHOENIX_H3_PARAKEET_DIR','test-model-dir')
+  const clip=Buffer.from('0000ftypisom'), evidence=vi.fn()
+  const actual=['Muchas','gracias','musita','Justo','lo','que','necesitaba']
+  const words=actual.map((word,i)=>({ word,start:2+i*.55,end:2.4+i*.55 }))
+  const timed={ text:actual.join(' '),start:words[0]!.start,end:words.at(-1)!.end,words }
+  const clock=words.map(w=>({ token:' '+w.word,start:w.start+.06,end:w.end+.06 }))
+  const check=(wanted:string)=>verifyLocalH3Dialogue(clip,wanted,'es-419',AbortSignal.timeout(5000),undefined,undefined,5.92,undefined,undefined,evidence)
+  try{
+    speech.receipt=timed
+    speech.fallback={ text:'Hmm. '+timed.text,start:0,end:timed.end }
+    speech.independent={ text:timed.text,tokenClock:clock }
+    expect(await check('Muchas gracias, mocita. Justo lo que necesitaba.')).toBe(false)
+    expect(evidence).toHaveBeenLastCalledWith(expect.objectContaining({ third:timed.text,thirdTokenClock:clock }))
+    speech.independent={ text:timed.text,tokenClock:clock.map(t=>({ ...t,start:t.start+2,end:t.end+2 })) }
+    expect(await check('Muchas gracias, mocita. Justo lo que necesitaba.')).toBe('review')
+    speech.independent={ text:timed.text,tokenClock:clock }
+    expect(await check('Muchas gracias, muzita. Justo lo que necesitaba.')).toBe('review')
+    speech.independent=timed.text
+    expect(await check('Muchas gracias, mocita. Justo lo que necesitaba.')).toBe('review')
+  }finally{vi.unstubAllEnvs();speech.receipt=undefined;speech.fallback=undefined;speech.independent=undefined}
 })

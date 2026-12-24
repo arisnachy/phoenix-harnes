@@ -551,3 +551,18 @@ test('visual-only custody evidence prevents prop teleportation without telling t
   assert.equal((prompt.match(/<d>/g)??[]).length,1)
   assert.equal(prompt.split('No lo sé.').length-1,1)
 })
+
+test('allocates a natural pause budget for a multi-phrase line instead of starting two seconds late',()=>{
+  const line='Muchas gracias, mocita. Justo lo que necesitaba.'
+  const scene='The man holds his cup, looks at the woman and smiles. [speaker: Senor] He nods gently.'
+  const plan={ workspace:'test',imagePrompt:'Cafe',videoPrompt:'A cup changes hands.',scenes:['Offer the cup.',scene],dialogue:['Aqui tiene.',line],durationSeconds:12,
+    nativeAudio:{ language:'es-419',voice:'adult male',soundscape:'quiet room',music:'N/A' } }
+  const prompt=buildNikoShotPrompt(plan,2,scene,line,'Senor','adult male',{
+    cast:['Senor'],speakerReference:true,continuation:false,deliveredFrames:158,keepFrames:144,followingContinuation:false,openingGuide:true })
+  const windows=[...prompt.matchAll(/\[([\d.]+)s-([\d.]+)s\]/gu)]
+  assert.ok(Number(windows[1]?.[1])<=1)
+  assert.ok(Number(windows[1]?.[2])<=5.42)
+  assert.ok(Number(windows[1]?.[2])-Number(windows[1]?.[1])>=3.9)
+  assert.equal(prompt.split(line).length-1,1)
+  assert.match(prompt,/natural pace/u)
+})

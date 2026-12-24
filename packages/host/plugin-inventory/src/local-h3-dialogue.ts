@@ -180,6 +180,35 @@ export function resolveStrictH3Speech(
   return { textVerified,bounds:{ start:Math.min(l.start,r.start),end:Math.max(l.end,r.end) } }
 }
 
+/** Narrow literal defect proof: two Whisper passes plus a different timed recognizer.
+ * Do not treat spelling differences or Spanish regional homophones as a changed spoken vowel. */
+export function confirmedH3VowelSubstitution(expected:string,first:Transcript,second:Transcript,third:H3IndependentSpeech,
+  language:string,maxSeconds:number):boolean{
+  if(!/^(es(?:-[a-z0-9]+)*|español|spanish)$/iu.test(language.trim()))return false
+  const wanted=tokens(expected),heard=tokens(first.text),other=tokens(second.text)
+  if(['hm','hmm','mmm','mm'].includes(other[0]??''))other.shift()
+  const independent=independentH3WordTrace(third.text,third.tokenClock,maxSeconds)
+  if(!independent?.words||!first.words||wanted.length<4||heard.length!==wanted.length||other.length!==heard.length
+    ||independent.words.length!==heard.length||first.words.length!==heard.length)return false
+  const normalized=(word:string)=>word.normalize('NFD').replace(/\u0301/gu,'').normalize('NFC')
+  const same=(a:string,b:string)=>normalized(a)===normalized(b)
+  if(!heard.every((w,i)=>same(w,other[i]??'')&&same(w,tokens(independent.words?.[i]?.word??'')[0]??'')
+    &&same(w,tokens(first.words?.[i]?.word??'')[0]??'')))return false
+  const diffs=wanted.flatMap((word,i)=>h3PronunciationAgreement(word,heard[i]??'',heard[i]??'',language)?[]:[i])
+  if(diffs.length!==1)return false
+  const i=diffs[0]
+  if(i===undefined)return false
+  const target=wanted[i],actual=heard[i]
+  if(!target||!actual)return false
+  // Vowel changes are stronger evidence than common regional consonant/spelling variations.
+  // Silent u in que/qui/gue/gui cannot establish a vowel difference.
+  const vowels=(word:string)=>normalized(word).replace(/([gq])u(?=[ei])/gu,'$1').replace(/[^aeiouü]/gu,'')
+  if(target.length<3||actual.length<3||vowels(target)===vowels(actual))return false
+  const a=first.words[i],b=independent.words[i]
+  if(!a||!b)return false
+  return Number.isFinite(a.start)&&Number.isFinite(a.end)&&a.start>=0&&a.end>a.start&&a.end<=maxSeconds
+    &&Math.min(a.end,b.end)>Math.max(a.start,b.start)&&Math.abs(a.start-b.start)<=.6&&Math.abs(a.end-b.end)<=.6
+}
 /**
  * Verify one generated take against the complete script without ignoring extra words.
  * @param video - MiniMax output bytes, not a user-supplied filename.
@@ -317,6 +346,15 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
     // Tiny transcript may extend into background effects past the retained cut.
     if (second?.bounds) onVerifiedSpeech?.(second.bounds)
     return true
+  }
+  if(!primaryExact&&second&&!exact(checked)&&primary.words&&wanted.length>=4&&heard.length===wanted.length){
+    const independentDir=await resolveH3IndependentAsrDirectory(signal)
+    const third=independentDir?await transcribeIndependent(video,independentDir,signal,maxEvidenceSeconds):null
+    signal.throwIfAborted()
+    if(third){
+      onSpeechEvidence?.({ first:primary,second,third:third.text,...(third.tokenClock?{ thirdTokenClock:third.tokenClock }:{}) })
+      if(confirmedH3VowelSubstitution(expected,primary,second,third,language,maxEvidenceSeconds))return false
+    }
   }
   if (showsExtraPhrase(heard) && showsExtraPhrase(checked)) return false
   // Reject a substantially different line only when two recognizers agree on what was actually said.
