@@ -356,3 +356,27 @@ test('any sampled evidence or wrong error, reference, or clock forbids preencode
   reject([reference60,{ ...start60,data:{ ...start60.data,ordinal:2 } },preencoderError])
   reject([{ ...reference60,data:{ ...reference60.data,total:6 } },start60,preencoderError])
 })
+
+test('natural saved short recovery never reauthors an admitted brief after a camera-guide rejection',()=>{
+  const coffee={ ...original, durationSeconds:12, scenes:['Offer the cup','Receive the cup'], dialogue:['Here','Thanks'] }
+  const rewritten={ ...coffee,imagePrompt:'Different room',scenes:['A different offer','A different end'] }
+  const request=human('Reintenta el cortometraje anterior de la taza, recupera el avance guardado y conserva las referencias y el guion originales.')
+  const accepted={ type:'tool/media-preview',data:{ callId:'first',kind:'accepted',ordinal:1,previewId:'a'.repeat(64)+':accepted:1:'+'b'.repeat(64) } }
+  const first=[human('Haz un corto de 12 segundos'),call('first',coffee),preview('first'),accepted,result('first','PHOENIX_H3_REFERENCE_REVIEW')]
+  assert.deepEqual(findLocalH3StandaloneResume([...first,request,call('retry',{})],'retry'),{ kind:'resume',args:coffee })
+  assert.deepEqual(findLocalH3StandaloneResume([...first,call('retry',rewritten)],'retry'),{ kind:'resume',args:coffee })
+  assert.deepEqual(findLocalH3StandaloneResume([...first,request,call('rewritten',rewritten),preview('rewritten'),result('rewritten','PHOENIX_H3_REFERENCE_REVIEW'),request,call('retry',{})],'retry'),{ kind:'resume',args:coffee })
+  for(const quote of ['No reintentes el cortometraje anterior','Reintenta el cortometraje anterior pero cambia el final','Haz un nuevo cortometraje a partir del cortometraje anterior']){
+    assert.deepEqual(findLocalH3StandaloneResume([...first,human(quote),call('next',rewritten)],'next'),{ kind:'normal' })
+  }
+})
+
+test('a blocked opening guide cannot cause a new production or unbounded GPU retries within the same request',()=>{
+  const coffee={ ...original,durationSeconds:12,scenes:['Offer','Receive'] }
+  const accepted={ type:'tool/media-preview',data:{ callId:'first',kind:'accepted',ordinal:1,previewId:'a'.repeat(64)+':accepted:1:'+'b'.repeat(64) } }
+  const blocked={ type:'tool/result',data:{ error:{ code:'PHOENIX_H3_REFERENCE_REVIEW' },message:{ source:{ kind:'tool',callId:'first' },content:[{ type:'tool-result',isError:true,content:[{ type:'text',text:'Error: No se confirmó una composición inicial fiel al corte anterior. Se conservó el avance.' }] }] } } }
+  const events=[human('Haz un corto'),call('first',coffee),accepted,blocked]
+  assert.equal(findLocalH3StandaloneResume([...events,call('again',changed)],'again').kind,'blocked')
+  assert.deepEqual(findLocalH3StandaloneResume([...events,human('Reintenta el cortometraje anterior'),call('resume',{})],'resume'),{ kind:'resume',args:coffee })
+  assert.deepEqual(findLocalH3StandaloneResume([...events,human('Haz otro video'),call('new',changed)],'new'),{ kind:'normal' })
+})

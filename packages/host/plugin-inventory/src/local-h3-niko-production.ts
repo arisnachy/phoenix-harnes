@@ -305,6 +305,11 @@ function applyJoinOverride(plan:Plan,timeline:NikoTimeline,ordinal:number,record
 }
 
 const active = new Set<string>()
+async function persistGuideEvidence(path:string,bytes:Buffer|string):Promise<void>{
+  try{await writeFile(path,bytes,{ flag:'wx' })}catch(error){
+    if((error as NodeJS.ErrnoException).code!=='EEXIST'||!(await readFile(path)).equals(Buffer.from(bytes)))throw error
+  }
+}
 async function optional(path: string) { return readFile(path).catch((e) => {if (!missing(e)) throw e; return undefined}) }
 /** Translate the actual retained and continuation clocks into explicit speech direction. */
 export function buildNikoSpeechTimingDirective(deliveredFrames:number,keepFrames:number,followingContinuation:boolean,line:string):string {
@@ -614,14 +619,26 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           const expected=openingGuide?JSON.stringify({ ...identity,guideSha:hash(openingGuide) }):''
           if(!receipt||!openingGuide||receipt.toString()!==expected)throw Error('Recibo de ancla inicial alterado.')
         }else{
-          openingGuide=await deps.prepareOpeningGuide({ ordinal,group,
-            prompt:anchor.prompt+technicalExperience+continuityContext(previousMemory)
+          const guidePrompt=anchor.prompt+technicalExperience+continuityContext(previousMemory)
             +(returningWide?' Historical scene-return wide anchor: accepted shot '+returningWide.ordinal+', frame '+returningWide.frame+'. It is prior staging evidence, not the current physical state.':'')
-            +(repair?' Editorial continuity: '+repair.direction.trim():''),
-            cast:clock.cast,
-            prior,references:anchor.returning,...(repair?{ editorialDirection:repair.direction.trim() }:{} ) })
+            +(repair?' Editorial continuity: '+repair.direction.trim():'')
+          let lastFinding=''
+          openingGuide=await deps.prepareOpeningGuide({ ordinal,group,prompt:guidePrompt,cast:clock.cast,
+            prior,references:anchor.returning,...(repair?{ editorialDirection:repair.direction.trim() }:{} ),
+            onCandidate:async (review)=>{
+              if(!review.png.length||review.png.length>4*1024*1024)throw Error('Invalid guide review image.')
+              const sha=hash(review.png),reason=review.reason?.slice(0,500)
+              const reviewRoot=guidePath+'.reviews'
+              const record={ version:1,...identity,sha,stage:review.stage,status:review.status,reason,promptLength:guidePrompt.length }
+              await mkdir(reviewRoot,{ recursive:true })
+
+              await persistGuideEvidence(join(reviewRoot,sha+'.png'),review.png)
+              const body=JSON.stringify(record)
+              await persistGuideEvidence(join(reviewRoot,hash(body)+'.json'),body)
+              if(review.status!=='match')lastFinding=reason??review.status
+            } })
           if(!openingGuide?.length||openingGuide.length>4*1024*1024)throw new HarnessError(
-            'No se confirmó una composición inicial fiel al corte anterior. Se conservó el avance.',
+            'No se confirmó una composición inicial fiel al corte anterior. Se conservó el avance.'+(lastFinding?' Evidencia: '+lastFinding:''),
             'PHOENIX_H3_REFERENCE_REVIEW')
           await writeFile(guidePath,openingGuide,{ flag:'wx' })
           await writeFile(receiptPath,JSON.stringify({ ...identity,guideSha:hash(openingGuide) }),{ flag:'wx' })
@@ -1109,14 +1126,10 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
           const sha=hash(review.png),reason=review.reason?.slice(0,500)
           const record={ version:1,sha,stage:review.stage,status:review.status,reason }
           await mkdir(reviewRoot,{ recursive:true })
-          const persist=async(path:string,bytes:Buffer|string)=>{
-            try{await writeFile(path,bytes,{ flag:'wx' })}catch(error){
-              if((error as NodeJS.ErrnoException).code!=='EEXIST'||!(await readFile(path)).equals(Buffer.from(bytes)))throw error
-            }
-          }
-          await persist(join(reviewRoot,sha+'.png'),review.png)
+
+          await persistGuideEvidence(join(reviewRoot,sha+'.png'),review.png)
           const body=JSON.stringify(record)
-          await persist(join(reviewRoot,hash(body)+'.json'),body)
+          await persistGuideEvidence(join(reviewRoot,hash(body)+'.json'),body)
           if(review.status!=='match')lastFinding=reason??review.status
         } })
       if(!guide?.length||guide.length>4*1024*1024)throw new HarnessError(

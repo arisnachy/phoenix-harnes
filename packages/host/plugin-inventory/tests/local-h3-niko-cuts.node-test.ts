@@ -67,6 +67,7 @@ for(const unfinished of [false,true]) test('new cut anchors preserve accepted AV
         assert.match(input.prompt,/Accepted predecessor evidence:/)
         assert.match(input.prompt,/The blue cup is stationary/)
         assert.match(input.prompt,/Background diner eats at frame 72/)
+        await input.onCandidate?.({ png:Buffer.from('guide-review-'+input.ordinal),stage:'prior-crop',status:'unclear',reason:'Cup was cropped out.' })
         return Buffer.from('guide-'+input.ordinal)
       },
       render:async (input)=>{
@@ -122,6 +123,13 @@ for(const unfinished of [false,true]) test('new cut anchors preserve accepted AV
     assert.match(memory.planned.future[0].action,/Braulio gets up/)
     assert.equal(memory.planned.future[0].status,'planned')
     assert.deepEqual(await produceNikoDirector(root,plan,signal,deps),{ completed:2,total:3 })
+    const guideReviews=join(root,episode,'shot-2-opening-guide-v1.png.reviews')
+    const reviewFiles=await readdir(guideReviews)
+    assert.ok(reviewFiles.includes(hash('guide-review-2')+'.png'))
+    const guideEvidence=JSON.parse(await readFile(join(guideReviews,reviewFiles.find(name=>name.endsWith('.json'))!),'utf8'))
+    assert.equal(guideEvidence.reason,'Cup was cropped out.')
+    assert.equal(guideEvidence.status,'unclear')
+    assert.ok(guideEvidence.promptLength>0)
     if(unfinished)await assert.rejects(produceNikoDirector(root,plan,signal,deps),/defecto confirmado/u)
     else assert.ok((await produceNikoDirector(root,plan,signal,deps)).master)
     assert.deepEqual(draws,[1,2,3]);assert.deepEqual(verified,[1,2,3]);assert.deepEqual(renders,unfinished?[1,2,3,3]:[1,2,3])

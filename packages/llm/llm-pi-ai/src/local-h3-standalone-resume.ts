@@ -2,7 +2,7 @@ import { classifyH3SavedIntent, explicitStandaloneSplit24Request, explicitStanda
 /** Native tool calls and their Host evidence are durable conversation events. */
 type Event = { readonly type: string; readonly data: unknown }
 type PreencoderResume = { requestId:string;referenceSha:string }
-type Selection = { kind:'normal' } | { kind:'unavailable' }
+type Selection = { kind:'normal' } | { kind:'unavailable' } | { kind:'blocked' }
   | { kind:'resume'; args:Record<string,unknown>;preencoderResume?:PreencoderResume }
 const record=(v:unknown):Record<string,unknown>|undefined =>
   v!==null && typeof v==='object' && !Array.isArray(v) ? v as Record<string,unknown> : undefined
@@ -15,10 +15,13 @@ function textBlocks(blocks:unknown):string {
 function sameVideoRequest(text:string):boolean {
   const normalized=text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
   const request=normalized.replace(/\b(?:sin cambiar(?: nada)?|sin cambios|no (?:cambies|modifiques) nada|without changes|unchanged)\b/gu,'')
-  const follows = /\b(?:continua(?:r|mos)?|sigue|retoma(?:r)?|reanuda(?:r)?|prosigue|continue|resume)\b/u.test(request)
-  const sameWork = /\b(?:mismo|ese|este|dicho|anterior|same|existing|previous)\s+(?:corto|video|clip|short|film)\b/u.test(request)
-    || /\b(?:corto|video|clip)\s+anterior\b/u.test(request)
-  const negated = /\b(?:no (?:continua|continues|sigas|reanudes|retomes)|not continue|do not resume)\b/u.test(request)
+  const follows = /\b(?:continua(?:r|mos)?|sigue|retoma(?:r)?|reanuda(?:r)?|prosigue|reintenta(?:r)?|recupera(?:r)?)\b/u.test(request)
+    || /\b(?:continue|resume|retry|recover)\b/u.test(request)
+  const sameWork = /\b(?:mismo|ese|este|dicho|anterior|same|existing|previous)\s+(?:cortometraje|corto|video|clip|short|film)\b/u
+    .test(request)
+    || /\b(?:cortometraje|corto|video|clip)\s+anterior\b/u.test(request)
+  const negated = /\b(?:no (?:continua|continues|sigas|reanudes|retomes|reintentes?|recuperes?))\b/u.test(request)
+    || /\b(?:not continue|do not resume|do not retry|do not recover)\b/u.test(request)
   // A generic request to fix discovered defects is quality recovery, not a
   // replacement brief. Explicit story, camera, or dialogue edits still differ.
   const genericSpanish=new RegExp(
@@ -28,7 +31,9 @@ function sameVideoRequest(text:string):boolean {
     .replace(/\b(?:fix|repair|correct)\s+(?:any|all|the)\s+(?:defects?|errors?|issues?|problems?)(?:\s+you\s+(?:find|detect))?\b/gu,'')
   const changes = /\b(?:pero|but|cambi\w*|modific\w*|ajust\w*|corrig\w*|agreg\w*|edit\w*|corta\w*)\b/u.test(creativeRequest)
     || /\b(?:reemplaz\w*|sustitu\w*|change\w*|replace\w*|add|repar\w*|arregl\w*|solucion\w*|fix|repair|correct)\b/u.test(creativeRequest)
-  return follows && sameWork && !negated && !changes
+  const fresh = /\b(?:otro|otra|nuevo|nueva|new|another)\s+(?:cortometraje|corto|video|clip|short|film)\b/u
+    .test(request)
+  return follows && sameWork && !negated && !changes && !fresh
 }
 
 function hasDeliveredEvidence(message:Record<string,unknown>|undefined):boolean {
@@ -81,6 +86,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     continuation:boolean
     editorial:boolean
     args:unknown
+    guideBlocked:boolean
     referencePhase:boolean
     preflightOnly:boolean
     evidence:boolean
@@ -100,6 +106,8 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     }
     if(event.type==='tool/call'&&data?.name==='local_video_generation'&&typeof data.callId==='string'){
       if(data.callId===currentCallId){
+        if(!repair&&[...calls.values()].some(call=>call.request===request&&call.guideBlocked&&!call.denied))
+          return { kind:'blocked' }
         if(!continuation&&!repair){
           // A retry in the same human request must not fall through to a default
           // duration or silently expand the already admitted editorial clock.
@@ -129,7 +137,8 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
             const proposed=standaloneArguments(data.arguments)
             const changedClock=!!proposed&&(proposed.durationSeconds!==original.durationSeconds
               ||Array.isArray(original.scenes)&&Array.isArray(proposed.scenes)&&original.scenes.length!==proposed.scenes.length)
-            if(empty||changedClock)return { kind:'resume',args:original }
+            const acceptedPrefix=!!source&&[...source.byRevision.values()].some(proof=>proof.accepted.size>0)
+            if(empty||changedClock||acceptedPrefix&&proposed)return { kind:'resume',args:original }
           }
           return { kind:'normal' }
         }
@@ -141,7 +150,8 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
         continue
       }
       calls.set(data.callId,{ request,continuation,editorial,args:data.arguments,
-        referencePhase:false,preflightOnly:false,evidence:false,denied:false,terminal:false,rendered:false,byRevision:new Map() })
+        guideBlocked:false,referencePhase:false,preflightOnly:false,evidence:false,denied:false,terminal:false,
+        rendered:false,byRevision:new Map() })
     }
     // Old hosts recorded the reference phase before a saved anchor's portrait review stopped.
     // This is NOT an accepted shot; the host must revalidate the original anchor on resume.
@@ -173,6 +183,9 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
       if(!call)continue
       if(code==='TOOL_NOT_OFFERED'||code==='ABORTED_BEFORE_DISPATCH')call.denied=true
       if(code==='PHOENIX_H3_QA_TERMINAL')call.terminal=true
+      if(code==='PHOENIX_H3_REFERENCE_REVIEW'&&Array.isArray(message?.content)&&message.content.map(record).some(block=>
+        block?.type==='tool-result'&&block.isError===true&&/^(?:Error:\s*)?No se confirmo una composicion inicial fiel al corte anterior\. Se conservo el avance\./u
+          .test(textBlocks(block.content).normalize('NFD').replace(/\p{M}/gu,''))))call.guideBlocked=true
       if(code==='PHOENIX_H3_PREFLIGHT_INCOMPLETE'&&!call.rendered&&!call.referencePhase)call.preflightOnly=true
       if(hasDeliveredEvidence(message))call.rendered=true
       // Compatibility for the prior untyped portrait rejection, only with this same call's host phase.

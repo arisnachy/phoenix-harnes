@@ -661,3 +661,22 @@ test('cast mismatch needs the same independently observed actor and identity evi
     assert.ok('findings' in result&&result.findings?.some(f=>f.check==='cast'&&f.decision===(mode==='confirmed'?'mismatch':'unclear')),mode)
   }
 })
+
+test('a complete bounded observed-endpoint context must reach the opening verifier, not fail the obsolete 5000-character gate',async()=>{
+  const prompt='Same cafe, older man holds the cup. '+ 'Observed state: actor, prop, holder, camera, place. '.repeat(126)
+  assert.ok(prompt.length>5000&&prompt.length<12000)
+  let calls=0
+  const fetcher:typeof fetch=async(_url,opts)=>{
+    calls++
+    const body=JSON.parse(String(opts?.body))
+    assert.ok(body.messages[1].content.some((p:{ text?:string })=>p.text?.endsWith(prompt)))
+    return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:[
+      ['cast','match','Identity stable'],['props','mismatch','Cup missing'],['style','match','Anime'],['composition','match','Framing'],['spatialContinuity','match','Same axis'],
+    ] }) } }] })
+  }
+  const input={ png:pixel,prompt,references:[],ordinal:2,priorFrame:pixel }
+  assert.equal((await verifyH3Anchor(input,{ ...common,fetcher },new AbortController().signal)).status,'mismatch')
+  assert.equal(calls,1)
+  assert.equal((await verifyH3Anchor({ ...input,prompt:'x'.repeat(12001) },{ ...common,fetcher },new AbortController().signal)).status,'unclear')
+  assert.equal(calls,1)
+})

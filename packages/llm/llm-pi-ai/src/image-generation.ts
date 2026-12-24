@@ -2351,6 +2351,9 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       const existing:ReturnType<typeof findLocalH3StandaloneResume>|undefined = split24Draft?{ kind:'resume' as const,args:split24Draft }:savedOperation?.args ? { kind:'resume' as const,args:savedOperation.args } : session?.events && localCallId
         ? findLocalH3StandaloneResume(session.events, localCallId,Boolean(standaloneRepair)) : undefined
       if(standaloneRepair&&existing?.kind!=='resume')throw Error('No se pudo recuperar el plan original. No se inició otro video.')
+      if (existing?.kind === 'blocked') {
+        throw Error('La composicion inicial no se pudo confirmar con las referencias actuales. Se conserva la produccion y todas las tomas aprobadas; no repitas la misma llamada ni generes otro plan en este turno.')
+      }
       if (existing?.kind === 'unavailable') {
         throw Error('No pude verificar un plan previo de este video suelto en este chat. No inicié otro video ni sustituí referencias.')
       }

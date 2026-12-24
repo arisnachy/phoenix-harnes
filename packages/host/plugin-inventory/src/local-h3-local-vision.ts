@@ -684,7 +684,7 @@ export async function verifyH3Anchor(input: {
 }> {
   const unclear = (reason: string) => ({ status: 'unclear' as const, reason })
   signal.throwIfAborted()
-  if (!dimensions(input.png) || !input.prompt.trim() || input.prompt.length > 5000
+  if (!dimensions(input.png) || !input.prompt.trim() || input.prompt.length > (input.priorFrame ? 12_000 : 5_000)
     || !Number.isSafeInteger(input.ordinal) || input.ordinal < 1 || input.ordinal > 240
     || input.references.length > 2 || input.references.some(ref => !ref.name.trim() || ref.name.length > 80
       || !dimensions(ref.png)) || (input.priorFrame&&!dimensions(input.priorFrame))) return unclear('Referencia inicial o plan incompleto.')
