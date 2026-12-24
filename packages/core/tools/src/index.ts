@@ -1351,6 +1351,7 @@ export class ToolRuntime extends Service {
   private readonly mcpToolLazyThreshold: number
   /** MCP schemas selected by one exact agent scope; never process-global. */
   private readonly discoveredMcpTools = new WeakMap<ScopeKey, Set<string>>()
+  private readonly internalCheckpoint = new WeakMap<ScopeKey, number>()
   /** Exact-step eager schemas; never a permission grant and never global. */
   private readonly eagerLocalTools = new WeakMap<ScopeKey, Set<string>>()
   /**
@@ -1375,10 +1376,18 @@ export class ToolRuntime extends Service {
     // Arm before system-prompt assembly: Inbox.claim() emits this notification
     // immediately before the loop asks SystemPrompt to assemble the next model
     // request. The image-first gate covers Native and Code Mode.
-    ctx.on('agent/inbox/claimed', ({ agent, message }) => {
+    ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
       if (explicitlyRequestsImageGeneration(message)) this.nativeImageFirst.add(agent)
       else if (message.source.kind === 'user') this.nativeImageFirst.delete(agent)
-      if (message.source.kind !== 'user') return
+      if (message.source.kind !== 'user') {
+        if (message.source.kind === 'plugin' && message.source.plugin === 'agent-loop'
+          && message.content.length === 1 && message.content[0]?.type === 'text'
+          && message.content[0].text === 'Continue the current task from the latest verified tool result. Reuse fresh evidence, skip repetitive planning and narration, and finish when the outcome is verified or genuinely blocked. Do not begin work without an outstanding requirement.') {
+          this.internalCheckpoint.set(agent, turn)
+        }
+        return
+      }
+      this.internalCheckpoint.delete(agent)
       this.eagerLocalTools.delete(agent)
       const text = message.content
         .flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
@@ -1513,6 +1522,7 @@ export class ToolRuntime extends Service {
         this.localWebReadPending.delete(agent)
         this.discoveredMcpTools.delete(agent)
         this.eagerLocalTools.delete(agent)
+        this.internalCheckpoint.delete(agent)
         this.publicNavigationByScope.delete(agent)
       }
     })
@@ -2227,10 +2237,23 @@ export class ToolRuntime extends Service {
       const events = (scope as Partial<Agent>).session?.events
       let denied: string | undefined
       let searched = false
+      let checkpointStart = this.internalCheckpoint.has(scope)
+        && this.internalCheckpoint.get(scope) === events?.findLast(event => event.type === 'turn/start')?.data.turn
+      let checkpointEnd = false
       for (let i = (events?.length ?? 0) - 1; i >= 0; i--) {
         const event = events?.[i]
         if (event?.type === 'user/message' && event.data.source.kind === 'user') break
-        if (event?.type === 'turn/start' || event?.type === 'turn/end') break
+        if (event?.type === 'turn/start') {
+          if (!checkpointStart) break
+          checkpointStart = false
+          checkpointEnd = true
+          continue
+        }
+        if (event?.type === 'turn/end') {
+          if (!checkpointEnd || event.data.reason.kind !== 'completed') break
+          checkpointEnd = false
+          continue
+        }
         if (event?.type === 'tool/result') {
           if (event.data.error?.code === 'TOOL_NOT_OFFERED') {
             denied = event.data.message.source.callId
@@ -2249,8 +2272,10 @@ export class ToolRuntime extends Service {
             for (let j = i - 1; j >= 0; j--) {
               const prior = events?.[j]
               if (prior?.type === 'user/message' && prior.data.source.kind === 'user') break
+              if (prior?.type === 'turn/end' && prior.data.reason.kind !== 'completed') break
               if (prior?.type === 'tool/result') {
-                outcomes.set(prior.data.message.source.callId, !prior.data.error && !prior.data.message.content[0]?.isError)
+                const succeeded = !prior.data.error && !prior.data.message.content.some(block => block.isError)
+                outcomes.set(prior.data.message.source.callId, succeeded)
               }
               if (prior?.type === 'tool/call' && prior.data.name === name) {
                 previousSuccess = outcomes.get(prior.data.callId) === true

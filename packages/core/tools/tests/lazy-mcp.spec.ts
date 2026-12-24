@@ -115,14 +115,14 @@ class NavigationAdapter extends LlmAdapter {
   }
 }
 
-async function mountAgentLoop(adapter?: LlmAdapter): Promise<Context> {
+async function mountAgentLoop(adapter?: LlmAdapter, maxStepsPerTurn?: number): Promise<Context> {
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime, { mcpToolLazyThreshold: 1 })
   await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, { agents: [], maxStepsPerTurn })
   if (adapter !== undefined) ctx.llm.registerAdapter(['phoenix-local'], adapter)
   return ctx
 }
@@ -1424,12 +1424,40 @@ it.each([false, true])('restores a previously executed local tool after schema-b
   } finally { await ctx.fiber.dispose() }
 })
 
+it.each([false, true])('restores a previously executed local tool after checkpoint-boundary eviction unless revoked: %s', async (revoked) => {
+  const name = 'pwsh'
+  const large = 'fixture_large_schema'
+  const adapter = new NavigationAdapter([
+    { tool: { name: 'tool_search', arguments: { names: [name] } } },
+    { tool: { name, arguments: {} } },
+    { tool: { name: 'tool_search', arguments: { names: [large] } } },
+    { tool: { name, arguments: {} }, before: () => { if (revoked) agent.ctx.tools.restrict({ deny: [name] }) } },
+    { tool: { name, arguments: {} } },
+    { text: 'Done.' },
+  ])
+  const ctx = await mountAgentLoop(adapter, 4)
+  let calls = 0
+  ctx.tools.register({ ...tool(name), execute: async () => { calls++; return 'ok' } })
+  ctx.tools.register({ ...tool(large), parameters: { type: 'object', properties: { value: { type: 'string', description: 'x'.repeat(18000) } } } })
+  const agent = ctx.agentLoop.create(SessionId('local-tool-checkpoint-recovery'), { provider: 'phoenix-local', model: 'navigation-test' })
+  try {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message('Check a file and then verify the result.', { kind: 'user' }))
+    await idle
+    expect(adapter.requests[1]?.tools?.map(item => item.name)).toContain(name)
+    expect(adapter.requests[3]?.tools?.map(item => item.name)).not.toContain(name)
+    expect(adapter.requests[4]?.tools?.map(item => item.name)?.includes(name)).toBe(!revoked)
+    expect(calls).toBe(revoked ? 1 : 2)
+    expect(agent.session.events.filter(event => event.type === 'turn/start')).toHaveLength(2)
+  } finally { await ctx.fiber.dispose() }
+})
+
 it('eagerly reoffers video for a saved chapter of this session, but not for a novel', async () => {
   const name = 'local_video_generation'
   const adapter = new NavigationAdapter([
-    { tool: { name, arguments: {} } }, { text: 'Plan saved' },
-    { tool: { name, arguments: {} } }, { text: 'Continued' },
-    { text: 'Novel response' },
+    { tool: { name, arguments: {} } }, { text: 'Plan guardado' },
+    { tool: { name, arguments: {} } }, { text: 'Continuado' },
+    { text: 'Respuesta de novela' },
   ])
   const ctx = await mountAgentLoop(adapter)
   let calls = 0
@@ -1602,9 +1630,9 @@ it.each([{ request:'Que el empalme no se note y deja la toma anterior como está
 it('recovers the exact previously used native video capability from the model selection without keyword matching',async()=>{
   const name='local_video_generation'
   const adapter=new NavigationAdapter([
-    { tool:{ name,arguments:{} } },{ text:'Video saved' },
-    { tool:{ name:'tool_search',arguments:{ query:name } } },{ tool:{ name,arguments:{} } },{ text:'Revised' },
-    { tool:{ name:'tool_search',arguments:{ query:name } } },{ text:'Not requested now' },
+    { tool:{ name,arguments:{} } },{ text:'Video guardado' },
+    { tool:{ name:'tool_search',arguments:{ query:name } } },{ tool:{ name,arguments:{} } },{ text:'Revisado' },
+    { tool:{ name:'tool_search',arguments:{ query:name } } },{ text:'No solicitado ahora' },
   ])
   const ctx=await mountAgentLoop(adapter)
   let calls=0
