@@ -16,7 +16,7 @@ import { MockAdapter, textResponse, toolCallResponse } from './mock-adapter.ts'
 import { CodeRuntime } from '@phoenix-ai/dsh-code-runtime'
 import type { CodeRunRequest, CodeRunResult } from '@phoenix-ai/dsh-code-runtime'
 
-async function harness(adapter: MockAdapter, maxParallelToolCalls?: number) {
+async function harness(adapter: MockAdapter, maxParallelToolCalls?: number, maxStepsPerTurn?: number) {
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
@@ -26,6 +26,7 @@ async function harness(adapter: MockAdapter, maxParallelToolCalls?: number) {
   await ctx.plugin(AgentLoop, {
     agents: [],
     ...maxParallelToolCalls === undefined ? {} : { maxParallelToolCalls },
+    ...maxStepsPerTurn === undefined ? {} : { maxStepsPerTurn },
   })
   ctx.llm.registerAdapter(['mock'], adapter)
   return ctx
@@ -97,6 +98,27 @@ async function until(predicate: () => boolean): Promise<void> {
 }
 
 describe('tool-call scheduler: grouping and barriers', () => {
+  it('keeps the failure budget across internal checkpoints without blocking a new human mission', async () => {
+    const adapter = new MockAdapter([
+      ...Array.from({ length: 5 }, (_, i) => toolCallResponse(`checkpoint-${i}`, 'checkpoint_flaky', { id: 'same' })),
+      textResponse('failed after bounded attempts'),
+      toolCallResponse('new-human', 'checkpoint_flaky', { id: 'same' }), textResponse('checked'),
+    ])
+    const ctx = await harness(adapter, undefined, 2)
+    let dispatches = 0
+    ctx.tools.register(defineContentToolFixture({
+      name: 'checkpoint_flaky', description: 'fixture', parameters: { id: { type: 'string', required: true } },
+      async execute() { dispatches++; throw Error('fixture unavailable') },
+    }))
+    const agent = ctx.agentLoop.create(SessionId('mission-checkpoint-retry'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Recover the task.' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    expect(dispatches).toBe(3)
+    expect(events(agent).filter(event => event.type === 'tool/result' && event.data.error?.code === 'PHOENIX_REPEATED_TOOL_FAILURE')).toHaveLength(2)
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Try again as a new task.' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    expect(dispatches).toBe(4)
+  })
   it.each([
     { input: ['bad', 'bad', 'bad', 'bad', 'good'], dispatched: ['bad', 'bad', 'bad', 'good'], blocked: [3] },
     { input: ['bad', 'other', 'bad', 'good', 'bad', 'other', 'bad', 'other', 'other', 'good'], dispatched: ['bad', 'other', 'bad', 'good', 'bad', 'other', 'other', 'good'], blocked: [6, 8] },
