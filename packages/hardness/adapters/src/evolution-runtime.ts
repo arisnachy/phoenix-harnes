@@ -7,7 +7,7 @@ import {
   type EvolutionCheckpoint,
   type EvolutionProbe,
 } from '@phoenix-ai/dsh-hardness'
-import { replayMissionKernelSession } from './mission-kernel.ts'
+import { recoverCurrentMissionKernelSession } from './mission-kernel.ts'
 
 /** Durable checkpoint obtained from a canonical mission ledger, not model-authored text.
  * @param events - Host-owned session rows, including the mission kernel.
@@ -21,13 +21,14 @@ export function recoverEvolutionCheckpoint(
   missionId: string,
   revision: number,
   modelRoute: string,
-): EvolutionCheckpoint {
-  const started = events.some(event => event.type === 'hardness/kernel'
-    && event.data.kind === 'started'
-    && event.data.missionId === missionId
-    && event.data.revision === revision)
-  const state = replayMissionKernelSession(events, missionId as CallId, revision)
-  const verified = started
+): EvolutionCheckpoint & { readonly criteria: readonly {
+  readonly id: string
+  readonly mandatory: boolean
+  readonly status: string
+  readonly evidence: readonly string[]
+}[] } {
+  const state = recoverCurrentMissionKernelSession(events, missionId as CallId, revision)
+  const verified = state !== undefined
     && state.status === 'DONE'
     && state.terminalReason === 'verified'
     && state.judge?.verdict === 'pass'
@@ -37,10 +38,14 @@ export function recoverEvolutionCheckpoint(
     missionId,
     revision,
     modelRoute,
-    objective: started ? state.goal.objective : '',
-    status: state.status,
+    objective: state?.goal.objective ?? '',
+    status: state?.status ?? 'ACTIVE',
     verified,
     evidence: Object.freeze(verified ? [...state.judge.evidence] : []),
+    // Partial evidence can guide resumed work, but is never elevated to terminal certification.
+    criteria: Object.freeze((state?.criteria ?? []).map(item => Object.freeze({
+      id: item.id, mandatory: item.mandatory, status: item.status, evidence: Object.freeze([...item.evidence]),
+    }))),
   })
 }
 

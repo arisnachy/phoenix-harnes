@@ -399,7 +399,7 @@ export class MissionPersistenceKernel {
     if (!Number.isSafeInteger(input.revision) || input.revision < 1) throw new TypeError('invalid mission revision')
     this.input = { ...input, goal: goal(input.goal) }
     this.state = replayMissionKernel(prior, input.missionId, input.revision, initial(input.missionId, input.revision, this.input.goal))
-    this.started = prior.some(event => event.kind === 'started')
+    this.started = prior.some(event => event.kind === 'started' && event.missionId === input.missionId && event.revision === input.revision)
   }
 
   /** Return the current durable state snapshot reconstructed from recorded events.
@@ -713,4 +713,28 @@ export function replayMissionKernel(
 export function replayMissionKernelSession(events: readonly SessionEvent[], missionId: CallId, revision: number): MissionKernelState {
   const rows = events.filter((event): event is SessionEvent<'hardness/kernel'> => event.type === 'hardness/kernel' && event.data.missionId === missionId && event.data.revision === revision).map(event => event.data)
   return replayMissionKernel(rows, missionId, revision)
+}
+
+/** Resolve only the current revision of an existing mission from its canonical journal.
+ * Historical revisions remain readable through replayMissionKernelSession, but their
+ * proof must not be treated as certification of a later revision.
+ */
+export function recoverCurrentMissionKernelSession(
+  events: readonly SessionEvent[],
+  missionId: CallId,
+  revision: number,
+): MissionKernelState | undefined {
+  if (!Number.isSafeInteger(revision) || revision < 1) return undefined
+  const rows = events.filter((event): event is SessionEvent<'hardness/kernel'> =>
+    event.type === 'hardness/kernel' && event.data.missionId === missionId).map(event => event.data)
+  if (rows.some(event => event.revision > revision)) return undefined
+  const current = rows.filter(event => event.revision === revision)
+  if (current[0]?.kind !== 'started' || current.filter(event => event.kind === 'started').length !== 1) return undefined
+  const state = replayMissionKernel(current, missionId, revision)
+  // A closed revision cannot acquire new state transitions. A malformed journal
+  // must not resurrect an earlier judge's proof after cancellation or repair.
+  const terminal = current.findIndex(event => event.kind === 'cancelled'
+    || (event.kind === 'judge' && event.status === 'DONE'))
+  if (terminal !== -1 && terminal !== current.length - 1) return undefined
+  return state
 }

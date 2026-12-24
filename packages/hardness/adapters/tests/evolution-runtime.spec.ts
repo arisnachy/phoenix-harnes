@@ -36,6 +36,30 @@ describe('universal evolution Host-owned continuity and reversible experiments',
     expect(recoverEvolutionCheckpoint(events('blocked'), 'mission-1', 1, 'codex').verified).toBe(false)
     expect(recoverEvolutionCheckpoint(events(), 'mission-1', 2, 'codex').verified).toBe(false)
   })
+  it('withdraws historical evidence when a mission obtains a newer revision, even after restart', () => {
+    const original = events()
+    const restored = JSON.parse(JSON.stringify([
+      ...original, event('hardness/kernel', { kind: 'started', missionId: 'mission-1', revision: 2,
+        status: 'ACTIVE', goal: { objective: 'Updated task', deliverables: [], acceptanceCriteria: [], qualityRequirements: [] } }),
+    ])) as readonly SessionEvent[]
+    expect(recoverEvolutionCheckpoint(restored, 'mission-1', 1, 'codex')).toMatchObject({
+      objective: '', verified: false, evidence: [],
+    })
+    expect(recoverEvolutionCheckpoint(restored, 'mission-1', 2, 'codex')).toMatchObject({
+      objective: 'Updated task', verified: false, evidence: [],
+    })
+  })
+  it('restores criterion-level operational evidence without marking incomplete work verified', () => {
+    const persisted = JSON.parse(JSON.stringify([
+      event('hardness/kernel', { kind: 'started', missionId: 'resume-me', revision: 1, status: 'ACTIVE',
+        goal: { objective: 'Repair video', deliverables: [], acceptanceCriteria: [{ id: 'shot-2', description: 'Repair only shot two', mandatory: true }], qualityRequirements: [] } }),
+      event('hardness/kernel', { kind: 'criterion', missionId: 'resume-me', revision: 1, criterionId: 'shot-2',
+        status: 'TESTED', evidence: ['receipt:shot-2-test'] }),
+    ])) as readonly SessionEvent[]
+    expect(recoverEvolutionCheckpoint(persisted, 'resume-me', 1, 'local')).toMatchObject({
+      verified: false, evidence: [], criteria: [{ id: 'shot-2', status: 'TESTED', mandatory: true, evidence: ['receipt:shot-2-test'] }],
+    })
+  })
   it('takes a real isolated observation and validates rollback state', async () => {
     let state = 'before'
     const readBack = vi.fn(async () => state)
