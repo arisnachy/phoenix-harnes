@@ -2233,14 +2233,32 @@ export class ToolRuntime extends Service {
         if (event?.type === 'turn/start' || event?.type === 'turn/end') break
         if (event?.type === 'tool/result') {
           if (event.data.error?.code === 'TOOL_NOT_OFFERED') {
-            if (!searched) break
             denied = event.data.message.source.callId
           } else if (event.data.error) break
         }
         if (event?.type !== 'tool/call') continue
         const { name } = event.data
         if (event.data.callId === denied) {
-          if (view.visible.has(name)) this.repairSelection(scope, name)
+          // A successful call in the current human mission is durable evidence
+          // that this schema was offered before eviction. Re-admit the schema
+          // (not the action) immediately, without a redundant discovery step.
+          // Never cross a new human instruction or a newer failure of this tool.
+          let previousSuccess = false
+          if (!searched) {
+            const outcomes = new Map<string, boolean>()
+            for (let j = i - 1; j >= 0; j--) {
+              const prior = events?.[j]
+              if (prior?.type === 'user/message' && prior.data.source.kind === 'user') break
+              if (prior?.type === 'tool/result') {
+                outcomes.set(prior.data.message.source.callId, !prior.data.error && !prior.data.message.content[0]?.isError)
+              }
+              if (prior?.type === 'tool/call' && prior.data.name === name) {
+                previousSuccess = outcomes.get(prior.data.callId) === true
+                break
+              }
+            }
+          }
+          if ((searched || previousSuccess) && view.visible.has(name)) this.repairSelection(scope, name)
           break
         }
         if (name !== TOOL_SEARCH_NAME) break

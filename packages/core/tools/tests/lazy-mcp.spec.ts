@@ -1368,6 +1368,62 @@ it('repairs only a visible schema and keeps prior selections on a blocked repair
 })
 
 
+it('discovers pwsh by exact name, resolves its deferred schema, executes it, and recovers it across a new human turn', async () => {
+  const { ctx, agent } = await mount()
+  Object.assign(agent, { options: { provider: 'phoenix-local' } })
+  const name = 'pwsh'
+  let calls = 0
+  ctx.tools.register({ ...tool(name, 'Ejecuta comandos PowerShell locales'), execute: async () => { calls++; return 'ran:pwsh' } })
+  try {
+    emitAgentEvent(ctx, agent, 'agent/inbox/claimed', { message: message('Ejecuta un comando PowerShell de prueba.', { kind: 'user' }), turn: 1 })
+    const baseline = await ctx.systemPrompt.assemble({ scope: agent, requestProvider: 'phoenix-local' })
+    expect(baseline.tools.map(t => t.name)).not.toContain(name)
+    const found = await ctx.tools.execute({ signal, callId: CallId('pwsh-search'), name: 'tool_search', agent, arguments: { names: [name], limit: 1 } })
+    expect(found.isError).toBe(false)
+    const afterDiscovery = await ctx.systemPrompt.assemble({ scope: agent, requestProvider: 'phoenix-local' })
+    const discovered = afterDiscovery.tools.find(t => t.name === name)
+    expect(discovered?.parameters).toMatchObject({ type: 'object' })
+    const ran = await ctx.tools.execute({ signal, callId: CallId('pwsh-run'), name, agent, arguments: {} })
+    expect(ran.isError).toBe(false)
+    expect(calls).toBe(1)
+    // A new human turn resets the discovered set by design; exact-name repair must recover it without replaying the earlier action.
+    emitAgentEvent(ctx, agent, 'agent/inbox/claimed', { message: message('Repite la comprobacion de PowerShell.', { kind: 'user' }), turn: 2 })
+    const afterReset = await ctx.systemPrompt.assemble({ scope: agent, requestProvider: 'phoenix-local' })
+    expect(afterReset.tools.map(t => t.name)).not.toContain(name)
+    const repaired = await ctx.tools.execute({ signal, callId: CallId('pwsh-repair'), name: 'tool_search', agent, arguments: { repair: name } })
+    expect(repaired.value).toMatchObject({ selected: 1, recovery: expect.stringContaining('Schema selected') })
+    const reran = await ctx.tools.execute({ signal, callId: CallId('pwsh-rerun'), name, agent, arguments: {} })
+    expect(reran.isError).toBe(false)
+    expect(calls).toBe(2)
+  } finally { await ctx.fiber.dispose() }
+})
+it.each([false, true])('restores a previously executed local tool after schema-budget eviction unless revoked: %s', async (revoked) => {
+  const name = 'pwsh'
+  const large = 'fixture_large_schema'
+  const adapter = new NavigationAdapter([
+    { tool: { name: 'tool_search', arguments: { names: [name] } } },
+    { tool: { name, arguments: {} } },
+    { tool: { name: 'tool_search', arguments: { names: [large] } } },
+    { tool: { name, arguments: {} }, before: () => { if (revoked) agent.ctx.tools.restrict({ deny: [name] }) } },
+    { tool: { name, arguments: {} } },
+    { text: 'Done.' },
+  ])
+  const ctx = await mountAgentLoop(adapter)
+  let calls = 0
+  ctx.tools.register({ ...tool(name), execute: async () => { calls++; return 'ok' } })
+  ctx.tools.register({ ...tool(large), parameters: { type: 'object', properties: { value: { type: 'string', description: 'x'.repeat(18000) } } } })
+  const agent = ctx.agentLoop.create(SessionId('local-tool-budget-recovery'), { provider: 'phoenix-local', model: 'navigation-test' })
+  try {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message('Check a file and then verify the result.', { kind: 'user' }))
+    await idle
+    expect(adapter.requests[1]?.tools?.map(item => item.name)).toContain(name)
+    expect(adapter.requests[3]?.tools?.map(item => item.name)).not.toContain(name)
+    expect(adapter.requests[4]?.tools?.map(item => item.name)?.includes(name)).toBe(!revoked)
+    expect(calls).toBe(revoked ? 1 : 2)
+  } finally { await ctx.fiber.dispose() }
+})
+
 it('eagerly reoffers video for a saved chapter of this session, but not for a novel', async () => {
   const name = 'local_video_generation'
   const adapter = new NavigationAdapter([
