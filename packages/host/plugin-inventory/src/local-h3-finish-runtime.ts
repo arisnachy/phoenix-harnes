@@ -585,7 +585,7 @@ def seam_apply(frame,i,grade,pulses,offset,transform,aperture):
 export const localH3SeamBackground=String.raw`
 def background_stats(a,b):
     coef=np.array([.2126,.7152,.0722],dtype=np.float32)
-    offsets,ratios=[],[]
+    offsets,ratios,detail_counts=[],[],[]
     for lo,hi in ((6,54),(156,210)):
         ds,old_edges,new_edges=[],[],[]
         for y in range(6,108,6):
@@ -605,10 +605,13 @@ def background_stats(a,b):
         median=np.median(ds,axis=0)
         if max(np.median(abs(ds-median),axis=0))>3.5:return None
         offsets.append(median)
-        ratios.append(float(np.sqrt(sum(new_edges)/sum(old_edges))))
+        # One high-contrast edge can dominate summed energy as the camera moves.
+        # Each matched texture gets one vote; insufficient support cannot justify blur.
+        ratios.append(float(np.median(np.sqrt(np.asarray(new_edges)/np.asarray(old_edges)))))
+        detail_counts.append(len(old_edges))
     if max(abs(offsets[0]-offsets[1]))>2.5:return None
     delta=np.mean(offsets,axis=0)
-    return (delta,ratios) if max(abs(delta))<=12 else None
+    return (delta,ratios,detail_counts) if max(abs(delta))<=12 else None
 
 def background_grade(im,delta,detail):
     if max(abs(delta))>=.5:
@@ -641,7 +644,9 @@ def prepare_background(path,plan,expected,grades,transforms,aperture):
         entry=scores[0][0];settled=np.median([s[0] for s in scores[1:]],axis=0)
         if max(abs(entry-settled))>3:
             previous=np.zeros(3,np.float32);prior_detail=0.;continue
-        ratio=np.median([s[1] for s in scores],axis=0);detail=0.
+        confident=[s for s in scores if min(s[2])>=60]
+        ratio=np.median([s[1] for s in confident],axis=0) if len(confident)>=2 else np.ones(2)
+        detail=0.
         if min(ratio)>1.045 and max(ratio)/min(ratio)<1.15:detail=min(.35,float((np.mean(ratio)-1)*2.5))
         elif max(ratio)<.955 and max(ratio)/min(ratio)<1.15:detail=-min(.20,float((1-np.mean(ratio))*2.))
         if max(abs(entry))>=.5 or max(abs(settled))>=.5 or abs(detail)>.01:result[b]=(entry,settled,detail)
@@ -662,6 +667,11 @@ def verify_background(output,corrections):
         after=max(float(np.max(abs(s[0]))) for s in checks)
         before=max(float(max(abs(entry))),float(max(abs(settled))))
         if before>=2.5 and after>max(2.5,before*.8):raise ValueError('Background color mismatch after finish')
+        # Reject a corroborated sharpness discontinuity at the seam. Low tile
+        # support during evolving camera motion is not evidence for global blur.
+        seam=checks[0]
+        if min(seam[2])>=60 and (min(seam[1])>1.10 or max(seam[1])<.90):
+            raise ValueError('Background sharpness mismatch after finish')
 `
 export const finishLocalH3Original720p=videoOnlyLocalH3+localH3ContinuityGrade+localH3SeamGeometry+localH3SeamBackground+String.raw`
 from PIL import Image,ImageFilter
@@ -763,7 +773,7 @@ export async function finishApprovedH3Original720p(
   if(!rel||rel==='..'||rel.startsWith('..'+sep)||isAbsolute(rel)||file.toLowerCase()!==source.toLowerCase()||!await existsFile(source))
     throw Error('Master fuera del espacio de produccion autorizado.')
   const sourceSha=await digestFile(source,signal),folder=dirname(source)
-  const variant=seamPlan.length?'color-v4-'+createHash('sha256').update(JSON.stringify(seamPlan)).digest('hex').slice(0,12):'color-v1'
+  const variant=seamPlan.length?'color-v5-'+createHash('sha256').update(JSON.stringify(seamPlan)).digest('hex').slice(0,12):'color-v1'
   const output=join(folder,'master-hd720-'+variant+'-'+sourceSha.slice(0,16)+'.mp4'),receipt=output+'.json'
   const bound=(proof:H3Original720pProof)=>
     JSON.stringify(proof.seams?.map(({ frame,match })=>({ frame,match }))??[])===JSON.stringify(seamPlan)

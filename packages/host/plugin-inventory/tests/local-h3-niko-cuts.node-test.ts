@@ -765,3 +765,29 @@ test('opening guide uses only the observed instant and camera, not a pending act
   assert.doesNotMatch(result.editorialDirection,/lowers both hands|raises his hand/u)
   assert.equal(buildNikoObservedOpeningPrompt(bridge,{ scene:'Hours later, new location.',cast:['Ana'] },'Same style.','Anime'),undefined)
 })
+
+test('verified returning identities are reused even when the new opening is not a paired scene edit',async()=>{
+  const { prepareNikoAnchors }=await import('../src/local-h3-niko-anchors.ts')
+  const root=await mkdtemp(join(tmpdir(),'phoenix-canonical-returning-'))
+  try{
+    const p={ ...plan,durationSeconds:12,dialogue:['',''],scenes:[
+      '[cast: Ana, Luis] Ana holds a cup; Luis watches.',
+      '[cut] [cast: Ana, Luis] [anchor: Ana and Luis in the same workshop, new angle.] Ana puts the cup down.',
+    ] }
+    const timeline=compileNikoTimeline(p)
+    const anchors=await prepareNikoAnchors(root,p,timeline,{
+      drawGroup:async()=>{throw Error('not expected')},
+      drawScene:async input=>Buffer.from('group-'+input.ordinal),
+      verifyAnchor:async(input)=>{
+        if(input.ordinal===2)assert.deepEqual(input.references.map(r=>r.name),['Ana','Luis'])
+        return { status:'match' }
+      },
+      lease:async fn=>fn(),resolveSpeaker:async(name,group)=>{
+        if(group.toString()!=='group-1')throw Error('approved identity must not depend on a second group crop')
+        return Buffer.from('crop-'+name)
+      },
+    },new AbortController().signal)
+    assert.deepEqual([...anchors.get(2)!.identities.values()].map(png=>png.toString()),['crop-Ana','crop-Luis'])
+    assert.equal(anchors.get(2)?.png.toString(),'group-2')
+  }finally{await rm(root,{ recursive:true,force:true })}
+})

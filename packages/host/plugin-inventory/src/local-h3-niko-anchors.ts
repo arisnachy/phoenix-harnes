@@ -122,6 +122,18 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
       pairedCanonicalV1=true
     }
   }
+  let returningCanonicalV1=false
+  if(identityV2){
+    const policy=join(folder,'anchor-returning-canonical-policy-v1.json'),stored=await optional(policy)
+    const value='{"version":1}'
+    if(stored){
+      if(stored.toString()!==value)throw Error('Politica de identidad retornante alterada.')
+      returningCanonicalV1=true
+    }else if(!await optional(join(folder,'shot-1.json'))){
+      await writeFile(policy,value,{ flag:'wx' })
+      returningCanonicalV1=true
+    }
+  }
   const refs=new Map<string,IdentityRef>((plan.characterReferences??[]).map(ref=>[key(ref.name),ref]))
   for(const shot of timeline.shots.filter(s=>!s.continuation)){
     signal.throwIfAborted()
@@ -235,10 +247,20 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
         // The paired opening already passed an independent comparison with both original portraits.
         // Reuse those exact canonical inputs; do not mislabel them as crops of the new frame.
         // Real predecessor physical state remains independently checked in the opening-guide gate.
-        const canonical=pairedCanonicalV1&&pairedScene?refs.get(label)?.png:undefined
-        if(canonical&&pairedScene){
+        // A separately verified opening can reuse both previous canonical portraits even
+        // when it is not an image edit. Identity evidence remains distinct from the new pose.
+        const independentlyVerified=returningCanonicalV1&&previous&&shot.cast.length===2&&returning.length===2
+          &&returning.every((r)=>{
+            const prior=previous.identities.get(key(r.name))
+            return prior&&sha(prior)===sha(r.png)
+          })?previous:undefined
+        const canonicalSource=pairedCanonicalV1&&pairedScene?pairedScene:independentlyVerified
+        const canonical=canonicalSource?refs.get(label)?.png:undefined
+        if(canonical&&canonicalSource){
           if(sha(canonical)===sha(group))throw Error('Identidad canonica no individual.')
-          const record={ groupSha:sha(group),sha:sha(canonical),ordinal:shot.ordinal,sourceGroupSha:pairedScene.sha,kind:'canonical-reuse' }
+          const record={ groupSha:sha(group),sha:sha(canonical),ordinal:shot.ordinal,
+            sourceGroupSha:canonicalSource.sha,kind:'canonical-reuse',
+            ...(pairedScene?{}:{ exposureHash }) }
           const marker=base+'-canonical-v1-'+sha(label).slice(0,16)+'.json'
           const status=await matchRecord(marker,record)
           if(status!==undefined&&status!=='match')throw Error('Recibo de identidad canonica no aprobado.')

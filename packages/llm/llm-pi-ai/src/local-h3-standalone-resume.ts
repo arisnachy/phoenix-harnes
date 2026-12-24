@@ -352,6 +352,24 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
   // from the same request. Do not cross into a different human request to rank.
   if(originating[0]&&!standaloneArguments(originating[0].args))return { kind:'unavailable' }
   const source=originating.find(call=>call.rendered||call.terminal)??originating[0]
+  // A repeated portrait rejection may have been internally replayed with the first
+  // admitted brief even though the model proposed different arguments. Bind the
+  // original exact brief and user intent to the shared Host reference-plan hash.
+  if(!repair&&source?.portraitBlocked&&!source.rendered&&source.referencePlans.size===1){
+    const planHash=[...source.referencePlans][0]
+    const samePlan=originating.filter(c=>c.portraitBlocked&&!c.rendered&&c.referencePlans.size===1
+      &&planHash!==undefined&&c.referencePlans.has(planHash))
+    if(samePlan.length>1){
+      const original=samePlan.at(-1)
+      if(!original)return { kind:'unavailable' }
+      const index=events.findIndex(e=>e.type==='tool/call'&&record(e.data)?.callId===original.callId)
+      if(index<0)return { kind:'unavailable' }
+      const replay=findLocalH3StandaloneResume(events.slice(0,index+1),original.callId)
+      const args=replay.kind==='resume'?replay.args:replay.kind==='normal'?standaloneArguments(original.args):undefined
+      if(!args)return { kind:'unavailable' }
+      return { kind:'resume',args,replayHumanQuote:original.humanQuote }
+    }
+  }
   const args=standaloneArguments(source?.args)
   if(!args)return { kind:'unavailable' }
   return { kind:'resume',args }

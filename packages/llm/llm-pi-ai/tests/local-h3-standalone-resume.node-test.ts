@@ -443,3 +443,19 @@ test('repair recovers the exact prior brief of a completed-but-rejected master w
   assert.equal(findLocalH3StandaloneResume([...prior,humanRepair,call('again',repair)],'again',true).kind,'unavailable')
   assert.equal(findLocalH3StandaloneResume([...prior,resumeRepair,call('again',repair),result('again','PHOENIX_H3_QA_TERMINAL'),call('duplicate',repair)],'duplicate',true).kind,'unavailable')
 })
+
+test('resuming a repeated portrait rejection replays the actual original reference plan and human intent',()=>{
+  const brief='Crea un video nuevo de 12 segundos con dos tomas y sin musica.'
+  const first={ ...original,durationSeconds:12,scenes:['One','Two'] }
+  const proposed={ ...first,imagePrompt:'A rewritten scene that was never rendered' }
+  const progress=(id:string)=>({ type:'tool/media-preview',data:{ callId:id,kind:'progress',
+    previewId:'a'.repeat(64)+':progress:references:0:1798113084019' } })
+  const failed=(id:string)=>({ type:'tool/result',data:{ error:{ code:'PHOENIX_H3_REFERENCE_REVIEW' },
+    message:{ source:{ kind:'tool',callId:id },content:[{ type:'tool-result',isError:true,content:[
+      { type:'text',text:'Error: No se pudo localizar el hablante en la referencia grupal. Retrato no confirmado.' },
+    ] }] } } })
+  const events=[human(brief),call('actual',first),progress('actual'),preview('actual'),failed('actual'),
+    call('rewritten',proposed),progress('rewritten'),failed('rewritten'),
+    human('Reanuda el mismo video sin cambios.'),call('resume',{})]
+  assert.deepEqual(findLocalH3StandaloneResume(events,'resume'),{ kind:'resume',args:first,replayHumanQuote:brief })
+})
