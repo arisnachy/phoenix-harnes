@@ -56,7 +56,7 @@ test('one lease per take, visual verdict follows lease, resume reuses accepted A
     assert.deepEqual(phases,['references','rendering','review','references','rendering','review','assembly','done'])
   }finally{await rm(root,{ recursive:true,force:true })}
 })
-for(const mode of ['normal','prequeue','persistent','ambiguous','queued','foreign','candidate'] as const){
+for(const mode of ['normal','prequeue','persistent','ambiguous','queued','foreign','candidate','postqueue'] as const){
   test('Niko resume: '+mode,async()=>{
     const root=await mkdtemp(join(tmpdir(),'phoenix-niko-'))
     try{
@@ -79,7 +79,14 @@ for(const mode of ['normal','prequeue','persistent','ambiguous','queued','foreig
             priorAttempt=input.attemptId
             const attemptDir=join(input.attemptRoot,input.attemptId)
             await mkdir(attemptDir,{ recursive:true })
-            if(mode!=='ambiguous')await writeFile(join(attemptDir,'prequeue-failure.json'),JSON.stringify({
+            if(mode==='postqueue'){
+              const identity={ attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,
+                planRevisionSha:input.planRevisionSha,runtimeSha:pin.workerSha,modelSha:pin.checkpointSha,graphSha:sha('actual graph'),previousAcceptedLatentSha:null }
+              await writeFile(join(attemptDir,'attempt.json'),JSON.stringify({ ...identity,status:'prepared' }))
+              await writeFile(join(attemptDir,'queued.json'),JSON.stringify({ ...identity,status:'queued',promptId:'12345678-1234-1234-1234-123456789abc' }))
+              await writeFile(join(attemptDir,'comfy.log'),'worker ended after saving AV latent')
+            }
+            if(mode!=='ambiguous'&&mode!=='postqueue')await writeFile(join(attemptDir,'prequeue-failure.json'),JSON.stringify({
               attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
               runtimeSha:mode==='foreign'?sha('foreign'):pin.workerSha,modelSha:pin.checkpointSha,
               previousAcceptedLatentSha:null,status:'prequeue-failed',postStarted:false,workerClosed:true,
@@ -109,7 +116,7 @@ for(const mode of ['normal','prequeue','persistent','ambiguous','queued','foreig
         assemble:async(paths,out)=>{assert.equal(inside,false);assert.equal(paths.length,2);await writeFile(out,'master')},
       }
       const signal=new AbortController().signal
-      if(mode!=='normal'&&mode!=='prequeue')await assert.rejects(produceNikoDirector(root,plan,signal,deps),
+      if(mode!=='normal'&&mode!=='prequeue'&&mode!=='postqueue')await assert.rejects(produceNikoDirector(root,plan,signal,deps),
         mode==='persistent' ? /reintento de arranque/u : /preflight failed/u)
       if(mode==='persistent'){
         await assert.rejects(produceNikoDirector(root,plan,signal,deps),/reintento de arranque/u)

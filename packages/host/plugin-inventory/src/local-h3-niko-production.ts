@@ -6,7 +6,7 @@ import { adaptNikoLateOverlap, adaptNikoLateTail, compileNikoTimeline, nikoSpeec
 import { prepareNikoAnchors, type AnchorDeps, type IdentityRef } from './local-h3-niko-anchors.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { mkdir, readFile, writeFile, copyFile, rename, rm, lstat, open } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, copyFile, rename, rm, lstat, open, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { selectH3Director, type DirectorInput } from './local-h3-director.js'
 import { createH3ReceiptStore, type H3Candidate } from './local-h3-receipts.js'
@@ -151,10 +151,11 @@ export function verifiedNikoPrequeueFailure(value:unknown, expected:Record<strin
   return row.status==='prequeue-failed' && row.workerClosed===true && row.postStarted===false
     && Object.entries(expected).every(([key,part])=>row[key]===part)
 }
-async function replaceNikoPointer(pointer:string, attemptId:string, retryOf?:string, prequeueRetryOf?:string):Promise<void> {
+async function replaceNikoPointer(pointer:string, attemptId:string, retryOf?:string, prequeueRetryOf?:string,
+  postqueueRetryOf?:string):Promise<void> {
   const staged=pointer+'.'+attemptId+'.tmp'
   try{
-    await writeFile(staged,JSON.stringify({ attemptId,retryOf,prequeueRetryOf }),{ flag:'wx' })
+    await writeFile(staged,JSON.stringify({ attemptId,retryOf,prequeueRetryOf,postqueueRetryOf }),{ flag:'wx' })
     await rename(staged,pointer)
   }finally{await rm(staged,{ force:true }).catch(()=>{})}
 }
@@ -637,6 +638,29 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         return verifiedNikoPrequeueFailure(mark,expected)
           && !await optional(join(prior,'queued.json')) && !await optional(join(prior,'candidate.json'))
       }
+      // The pinned worker writes comfy.log only in finally, after awaiting
+      // process closure. Legacy queued attempts with exact receipts and that
+      // closure witness may be retried once, never overwritten or approved.
+      const canRecoverPostqueue=async(attemptId:string)=>{
+        const prior=join(renderRoot,attemptId)
+        const prepared=await readJoinOverride(join(prior,'attempt.json'))
+        const queued=await readJoinOverride(join(prior,'queued.json'))
+        const expected={ attemptId,episodeId,shotId,planRevisionSha:revision,modelSha:deps.pin.checkpointSha,
+          runtimeSha:deps.pin.workerSha,previousAcceptedLatentSha:predecessor?.latent.sha??null }
+        if(!prepared||!queued||prepared.status!=='prepared'||queued.status!=='queued'
+          ||typeof prepared.graphSha!=='string'||!/^[a-f0-9]{64}$/u.test(prepared.graphSha)
+          ||queued.graphSha!==prepared.graphSha
+          ||typeof queued.promptId!=='string'||!/^[a-f0-9-]{36}$/u.test(queued.promptId)
+          ||!Object.entries(expected).every(([key,value])=>prepared[key]===value&&queued[key]===value)
+          ||await optional(join(prior,'candidate.json')))return false
+        const log=await lstat(join(prior,'comfy.log')).catch((e)=>{if(missing(e))return undefined;throw e})
+        const queueInfo=await lstat(join(prior,'queued.json'))
+        if(!log?.isFile()||log.isSymbolicLink()||log.nlink!==1||log.size===0||log.size>256*1024||log.mtimeMs<queueInfo.mtimeMs)return false
+        // If a candidate video actually finished, do not discard it. Recovery
+        // must certify that file rather than ordering another render.
+        const outputs=await readdir(join(prior,'output')).catch((e)=>{if(missing(e))return [];throw e})
+        return !outputs.some(name=>/\.mp4$/iu.test(name))
+      }
       for(;;){
         signal.throwIfAborted()
         const pending=await optional(pointer)
@@ -645,8 +669,14 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         let recovered:Buffer|undefined
         let retryOf:string|undefined
         let prequeueRetryOf:string|undefined
+        let postqueueRetryOf:string|undefined
         if(pending){
-          const selected=JSON.parse(pending.toString()) as { attemptId:string;retryOf?:string;prequeueRetryOf?:string }
+          const selected=JSON.parse(pending.toString()) as {
+            attemptId:string
+            retryOf?:string
+            prequeueRetryOf?:string
+            postqueueRetryOf?:string
+          }
           attemptId=selected.attemptId
           if(override&&override.attemptId!==attemptId)throw Error('Intento distinto de la unión adaptada.')
           retryOf=selected.retryOf
@@ -661,18 +691,25 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           prequeueRetryOf=selected.prequeueRetryOf
           if(prequeueRetryOf!==undefined && (!/^[a-f0-9-]{36}$/u.test(prequeueRetryOf) || prequeueRetryOf===attemptId
             || !await canRecoverPrequeue(prequeueRetryOf)))throw Error('No se verificó el origen del reintento de arranque.')
+          postqueueRetryOf=selected.postqueueRetryOf
+          if(postqueueRetryOf!==undefined && (!/^[a-f0-9-]{36}$/u.test(postqueueRetryOf) || postqueueRetryOf===attemptId
+            || !await canRecoverPostqueue(postqueueRetryOf)))throw Error('No se verificó el origen del reintento posterior a la cola.')
           const prior=join(renderRoot,attemptId)
           recovered=await optional(join(prior,'candidate.json'))
           // A retry pointer can reach disk before the isolated attempt directory.
-          const unstartedRetry=(retryOf||prequeueRetryOf) && !await lstat(prior).catch((e)=>{
+          const unstartedRetry=(retryOf||prequeueRetryOf||postqueueRetryOf) && !await lstat(prior).catch((e)=>{
             if(!missing(e))throw e
             return undefined
           })
           if(override&&!recovered)throw Error('Falta el candidato de la unión adaptada.')
           if(!recovered && !unstartedRetry){
-            if(!await canRecoverPrequeue(attemptId))throw Error('Intento previo incompleto; se conserva para recuperación.')
-            if(prequeueRetryOf)throw Error('Se agotó el único reintento de arranque; se conservó el avance.')
-            await replaceNikoPointer(pointer,randomUUID(),retryOf,attemptId)
+            if(await canRecoverPrequeue(attemptId)){
+              if(prequeueRetryOf||postqueueRetryOf)throw Error('Se agotó el único reintento de arranque; se conservó el avance.')
+              await replaceNikoPointer(pointer,randomUUID(),retryOf,attemptId)
+            }else if(await canRecoverPostqueue(attemptId)){
+              if(prequeueRetryOf||postqueueRetryOf)throw Error('Se agotó el único reintento del render; se conservó el avance.')
+              await replaceNikoPointer(pointer,randomUUID(),retryOf,undefined,attemptId)
+            }else throw Error('Intento previo incompleto; se conserva para recuperación.')
             continue
           }
         }else{attemptId=randomUUID();await writeFile(pointer,JSON.stringify({ attemptId }),{ flag:'wx' })}
@@ -709,9 +746,14 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
             }))
           }catch(error){
             signal.throwIfAborted()
-            if(!renderFailure || !Object.is(error,renderFailure.error) || !await canRecoverPrequeue(attemptId))throw error
-            if(prequeueRetryOf)throw Error('Se agotó el único reintento de arranque; se conservó el avance.',{ cause:error })
-            await replaceNikoPointer(pointer,randomUUID(),retryOf,attemptId)
+            if(!renderFailure || !Object.is(error,renderFailure.error))throw error
+            if(await canRecoverPrequeue(attemptId)){
+              if(prequeueRetryOf||postqueueRetryOf)throw Error('Se agotó el único reintento de arranque; se conservó el avance.',{ cause:error })
+              await replaceNikoPointer(pointer,randomUUID(),retryOf,attemptId)
+            }else if(await canRecoverPostqueue(attemptId)){
+              if(prequeueRetryOf||postqueueRetryOf)throw Error('Se agotó el único reintento del render; se conservó el avance.',{ cause:error })
+              await replaceNikoPointer(pointer,randomUUID(),retryOf,undefined,attemptId)
+            }else throw error
             continue
           }
         }
@@ -843,7 +885,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
                 ?'Repara esta toma intermedia en su lugar con standaloneRepair {ordinal,direction}; el Host conserva el prefijo aprobado y reanuda el avance guardado automaticamente.'
                 :'Informa al usuario o reanuda el avance guardado segun la evidencia.'),
           'PHOENIX_H3_QA_TERMINAL')
-          await replaceNikoPointer(pointer,randomUUID(),attemptId,prequeueRetryOf)
+          await replaceNikoPointer(pointer,randomUUID(),attemptId,prequeueRetryOf,postqueueRetryOf)
           continue
         }
         previous=await store.accept(recorded,async()=>({ decision:'verified',picture:true,voice:true,clocks:true }))

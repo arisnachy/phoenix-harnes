@@ -190,3 +190,29 @@ test('accepts the full six-section director prompt beyond the legacy 2500-charac
   assert.equal(graph['5'].inputs.prompt, prompt)
   assert.throws(() => buildNikoPinned22Graph({prompt:'a'.repeat(8193),seed:42,continuation:false,speakerRef:true}),/prompt/i)
 })
+
+test('active queued render tolerates a transient unreadable GPU sample and still collects its exact history',async()=>{
+  const worker=await import('./phoenix-niko-av-worker.mjs')
+  assert.equal(typeof worker.pollNikoQueuedJob,'function')
+  let samples=0, histories=0
+  const complete={status:{status_str:'success',completed:true}}
+  const result=await worker.pollNikoQueuedJob({
+    gpu:async()=>{samples++;if(samples===1)throw Error('Unqualified GPU');return {used:11500,util:98}},
+    history:async()=>{histories++;return histories===2?complete:undefined},
+    signal:new AbortController().signal,pause:async()=>{}
+  })
+  assert.equal(result.job,complete)
+  assert.equal(result.peakVRAM,11500)
+  assert.equal(result.telemetryMisses,1)
+  assert.equal(histories,2)
+})
+
+test('active queued render does not mask a confirmed hardware identity change or cancellation',async()=>{
+  const worker=await import('./phoenix-niko-av-worker.mjs')
+  assert.equal(typeof worker.pollNikoQueuedJob,'function')
+  const signal=new AbortController().signal
+  const identityError=Object.assign(Error('GPU identity changed'),{code:'NIKO_GPU_IDENTITY_CHANGED'})
+  await assert.rejects(worker.pollNikoQueuedJob({gpu:async()=>{throw identityError},history:async()=>undefined,signal,pause:async()=>{}}),/identity changed/)
+  const aborted=new AbortController();aborted.abort()
+  await assert.rejects(worker.pollNikoQueuedJob({gpu:async()=>({used:0,util:0}),history:async()=>undefined,signal:aborted.signal,pause:async()=>{}}),{name:'AbortError'})
+})

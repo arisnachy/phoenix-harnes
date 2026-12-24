@@ -299,6 +299,31 @@ export async function prepareNikoWorkerStart({work,identity,signal,gpu,desktopGr
   }
 }
 
+/** Monitor an already queued, exclusively leased job. A missing utilization
+ * sample is not a failed render: keep checking its exact prompt history.
+ * Explicit hardware identity changes and cancellation remain fatal. */
+export async function pollNikoQueuedJob({gpu,history,signal,pause=ms=>sleep(ms,undefined,{signal})}){
+  let job,peakVRAM=0,telemetryMisses=0
+  while(!job){
+    signal.throwIfAborted()
+    await pause(4000)
+    signal.throwIfAborted()
+    try{
+      const row=await gpu()
+      if(!row||!Number.isFinite(row.used)||row.used<0||!Number.isFinite(row.util)||row.util<0||row.util>100)
+        throw Error('Unavailable GPU telemetry')
+      peakVRAM=Math.max(peakVRAM,row.used)
+    }catch(error){
+      signal.throwIfAborted()
+      if(error?.code==='NIKO_GPU_IDENTITY_CHANGED')throw error
+      telemetryMisses++
+    }
+    signal.throwIfAborted()
+    job=await history()
+  }
+  return {job,peakVRAM,telemetryMisses}
+}
+
 /**
  * Run one candidate on a pinned external ComfyUI runtime; never claims editorial acceptance.
  * `runtime` and `predecessor` are Host-verified inputs, never tool arguments.
@@ -348,7 +373,10 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
   const gpu=async()=>{
     const {stdout}=await exec('nvidia-smi',['--query-gpu=name,memory.used,utilization.gpu','--format=csv,noheader,nounits'],{windowsHide:true,timeout:4000})
     const [name,used,util]=stdout.trim().split(',').map(x=>x.trim())
-    if(!/RTX 3060/i.test(name)||!Number.isFinite(Number(used))||!Number.isFinite(Number(util)))throw Error('Unqualified GPU')
+    if(name&&used&&util&&!/RTX 3060/i.test(name))
+      throw Object.assign(Error('Unqualified GPU identity'),{code:'NIKO_GPU_IDENTITY_CHANGED'})
+    if(!name||!used||!util||!Number.isFinite(Number(used))||!Number.isFinite(Number(util)))
+      throw Error('Unavailable GPU telemetry')
     return {used:Number(used),util:Number(util)}
   }
   const port=await prepareNikoWorkerStart({work,identity,signal,gpu,desktopGraphics:collectNikoDesktopGraphics,getPort}),base='http://127.0.0.1:'+port
@@ -384,12 +412,9 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
     const {prompt_id:promptId}=await call('/prompt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:graph,client_id:attemptId})})
     if(!/^[0-9a-f-]{36}$/iu.test(promptId??''))throw Error('Missing prompt id')
     await writeFile(join(work,'queued.json'),JSON.stringify({...identity,promptId,status:'queued'}),{flag:'wx',signal})
-    let job,peakVRAM=0
-    while(!job){
-      await sleep(4000,undefined,{signal:deadline})
-      peakVRAM=Math.max(peakVRAM,(await gpu()).used)
-      job=(await call('/history/'+promptId))[promptId]
-    }
+    const {job,peakVRAM,telemetryMisses}=await pollNikoQueuedJob({
+      gpu,signal:deadline,history:async()=>(await call('/history/'+promptId))[promptId]
+    })
     const names=parseNikoOutputs(job)
     const video=await fileReceipt(output,names.video,100,25*1024*1024,signal)
     const latent=await fileReceipt(output,names.latent,100,9*1024*1024,signal)
@@ -403,7 +428,7 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
     const receipt={...identity,promptId,status:'candidate',video,latent:{...latent,format:'niko-h3-av-safetensors'},
       fps:24,rawFrames:158,trimHeadFrames:trim,trimTailFrames:0,deliveredFrames,
       audioSampleRate:observed.audioSampleRate,audioSamples:observed.audioSamples,duration:deliveredFrames/24,
-      wallSeconds:(Date.now()-started)/1000,peakVRAM}
+      wallSeconds:(Date.now()-started)/1000,peakVRAM,telemetryMisses}
     await writeFile(join(work,'candidate.json'),JSON.stringify(receipt),{flag:'wx',signal})
     return receipt
   } catch(error) {
