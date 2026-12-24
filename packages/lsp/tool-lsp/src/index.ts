@@ -52,7 +52,7 @@ export const DEFAULT_LSP_TOOL_TIMEOUT_MS = 60_000
 
 /** The stable system-prompt guidance positioning LSP as a precision aid. */
 export const LSP_PROMPT_TEXT =
-  'Use search/read for ordinary navigation. Use lsp when textual matches are ambiguous or before a change requires precise definitions, implementations, or references. Positions are one-based line and character (UTF-16) at the cursor; an off-symbol position may return no results. findReferences always includes the declaration.'
+  'Use search/read for ordinary navigation. Use lsp when textual matches are ambiguous or before a change requires precise definitions, implementations, or references. Positions are one-based line and character (UTF-16). Alternatively provide the exact symbol name in its defining file; it is resolved again on each query. findReferences includes declarations and references, not a certified call graph; inspect returned test files for linked tests.'
 
 /** Plugin configuration: result caps and the timeout budget. */
 export interface Config {
@@ -106,7 +106,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.tools.register(defineTool({
     name: 'lsp',
     description:
-      'Query a language server for precise code navigation. operation is one of goToDefinition, findReferences, goToImplementation, hover. line and character are one-based UTF-16 cursor coordinates. findReferences includes the declaration.',
+      'Query a language server for precise code navigation. operation is one of goToDefinition, findReferences, goToImplementation, hover. Provide exact symbol name OR one-based UTF-16 line and character. findReferences includes the declaration.',
     parameters: {
       operation: {
         type: 'string',
@@ -115,8 +115,9 @@ export function apply(ctx: Context, config: Config): void {
         description: 'goToDefinition, findReferences, goToImplementation, or hover.',
       },
       file_path: { type: 'string', required: true, description: 'The source file to query, relative to the workspace or absolute.' },
-      line: { type: 'number', required: true, description: 'One-based line of the cursor.' },
-      character: { type: 'number', required: true, description: 'One-based UTF-16 column of the cursor.' },
+      line: { type: 'number', description: 'One-based line of the cursor.' },
+      character: { type: 'number', description: 'One-based UTF-16 column of the cursor.' },
+      symbol: { type: 'string', description: 'Exact declaration name in file_path, in place of both coordinates.' },
     },
     output: {
       schema: {
@@ -187,6 +188,7 @@ export function apply(ctx: Context, config: Config): void {
         operation: input.operation,
         filePath: input.filePath,
         position: input.position,
+        ...(input.symbol === undefined ? {} : { symbol: input.symbol }),
         workspaceRoot,
       }, exec.signal)
       switch (result.kind) {

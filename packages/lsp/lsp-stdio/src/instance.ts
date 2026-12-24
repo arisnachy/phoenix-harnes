@@ -23,6 +23,7 @@ import {
   negotiatePositionEncoding,
   normalizeHover,
   normalizeLocations,
+  resolveDocumentSymbol,
   requestMethod,
   supportsOperation,
   supportsTransientOpen,
@@ -166,7 +167,17 @@ export class LspInstance {
         throw error
       }
       opened = true
-      const payload = await this.sendRequest(request.operation, uri, request.position, signal)
+      let position = request.position
+      if (request.symbol !== undefined) {
+        if (!capabilities.documentSymbolProvider) {
+          throw new LspError('server does not support document symbols', 'LSP_UNSUPPORTED_OPERATION')
+        }
+        const requestId = this.connection.peekNextId()
+        const send = this.connection.request('textDocument/documentSymbol', { textDocument: { uri } })
+        const symbols = signal === undefined ? await send : await this.raceAbort(send, requestId, signal)
+        position = resolveDocumentSymbol(symbols, request.symbol)
+      }
+      const payload = await this.sendRequest(request.operation, uri, position, signal)
       return this.normalize(request.operation, payload)
     } finally {
       // A disposed or closed instance (e.g. an aborted request whose server ignored
@@ -343,5 +354,6 @@ const CLIENT_CAPABILITIES = {
     definition: { linkSupport: true },
     implementation: { linkSupport: true },
     references: {},
+    documentSymbol: { hierarchicalDocumentSymbolSupport: true },
   },
 } as const

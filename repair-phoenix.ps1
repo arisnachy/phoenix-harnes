@@ -15,6 +15,20 @@ function Invoke-Checked([string]$File, [string[]]$Arguments, [string]$Label) {
   }
 }
 
+function Get-GitValue([string[]]$Arguments, [string]$Label) {
+  $result = (& git -C $RuntimeRoot @Arguments | Out-String).Trim()
+  if ($LASTEXITCODE -ne 0) { throw "$Label failed with exit code $LASTEXITCODE" }
+  return $result
+}
+
+function Assert-CleanRuntime([string]$ExpectedHead) {
+  $branch = Get-GitValue @('symbolic-ref', '--quiet', '--short', 'HEAD') 'resolve runtime branch'
+  if ($branch -ne 'stable') { throw "Refusing repair: expected the managed stable branch, found $branch." }
+  $head = Get-GitValue @('rev-parse', 'HEAD') 'resolve runtime HEAD'
+  if ($head -ne $ExpectedHead) { throw 'Refusing repair: runtime HEAD changed during repair; concurrent work was preserved.' }
+  $dirty = Get-GitValue @('status', '--porcelain=v1', '--untracked-files=all') 'inspect runtime edits'
+  if ($dirty) { throw 'Refusing repair: runtime has local changes; concurrent work was preserved.' }
+}
 if (-not (Test-Path -LiteralPath $RuntimeRoot)) {
   throw "Phoenix managed runtime does not exist: $RuntimeRoot"
 }
@@ -35,37 +49,47 @@ if ($normalizedOrigin -notmatch "github\.com[:/]$([Regex]::Escape($expectedRepos
   throw "Refusing repair: origin is not the official Phoenix repository ($origin)."
 }
 
+$top = Get-GitValue @('rev-parse', '--show-toplevel') 'resolve checkout root'
+if ([IO.Path]::GetFullPath($top) -ne [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $RuntimeRoot).Path)) {
+  throw 'Refusing repair: supplied runtime is not the exact Git checkout root.'
+}
+if (-not (Test-Path -LiteralPath (Join-Path $RuntimeRoot '.git') -PathType Container)) {
+  throw 'Refusing repair: a linked worktree is not the owning managed runtime.'
+}
+$current = Get-GitValue @('rev-parse', 'HEAD') 'resolve runtime HEAD'
+Assert-CleanRuntime $current
+
+$gitDir = Join-Path $RuntimeRoot '.git'
+$heartbeat = Join-Path $gitDir 'phoenix-update-supervisor-heartbeat.json'
+function Assert-RepairIdle {
+  if ((Test-Path -LiteralPath $heartbeat) -and
+      (([DateTime]::UtcNow - (Get-Item -LiteralPath $heartbeat).LastWriteTimeUtc).TotalSeconds -lt 60)) {
+    throw 'Refusing repair: the Desktop supervisor is active. Close it before performing manual source repair.'
+  }
+  foreach ($name in @('phoenix-update-prepared.json', 'phoenix-update-restart-request.json', 'phoenix-host-restart-request.json')) {
+    if (Test-Path -LiteralPath (Join-Path $gitDir $name)) {
+      throw "Refusing repair: coordinated update or restart pending ($name)."
+    }
+  }
+}
+Assert-RepairIdle
+
 Write-Host '[PHOENIX REPAIR] fetching promoted stable...'
 Invoke-Checked 'git' @('-C', $RuntimeRoot, 'fetch', '--prune', 'origin', 'stable') 'git fetch stable'
-$target = (& git -C $RuntimeRoot rev-parse 'origin/stable^{commit}').Trim()
-if ($LASTEXITCODE -ne 0 -or $target -notmatch '^[0-9a-f]{40}$') {
-  throw 'Could not resolve origin/stable to a commit.'
-}
-$current = (& git -C $RuntimeRoot rev-parse 'HEAD').Trim()
+$target = Get-GitValue @('rev-parse', 'origin/stable^{commit}') 'resolve stable commit'
+if ($target -notmatch '^[0-9a-f]{40}$') { throw 'Could not resolve origin/stable to a commit.' }
+Assert-CleanRuntime $current
+Assert-RepairIdle
 Write-Host "[PHOENIX REPAIR] runtime $($current.Substring(0, 12)) -> stable $($target.Substring(0, 12))"
-
-# This directory is a managed production checkout. User data lives outside it
-# under DSH_HOME and is deliberately untouched by this repair.
-Invoke-Checked 'git' @('-C', $RuntimeRoot, 'reset', '--hard', $target) 'reset managed runtime to stable'
-Invoke-Checked 'git' @('-C', $RuntimeRoot, 'clean', '-fd') 'clean managed runtime source'
-
-$gitDirRaw = (& git -C $RuntimeRoot rev-parse --git-dir).Trim()
-if ($LASTEXITCODE -ne 0) { throw 'Could not resolve runtime Git directory.' }
-$gitDir = if ([IO.Path]::IsPathRooted($gitDirRaw)) {
-  [IO.Path]::GetFullPath($gitDirRaw)
-} else {
-  [IO.Path]::GetFullPath((Join-Path $RuntimeRoot $gitDirRaw))
+$backup = "refs/phoenix/recovery/pre-repair-$([Guid]::NewGuid().ToString('N'))"
+Invoke-Checked 'git' @('-C', $RuntimeRoot, 'update-ref', $backup, $current) 'record exact pre-repair source'
+Write-Host "[PHOENIX REPAIR] recovery source retained at $backup"
+Assert-CleanRuntime $current
+Assert-RepairIdle
+if ($target -ne $current) {
+  Invoke-Checked 'git' @('-C', $RuntimeRoot, 'reset', '--keep', $target) 'align managed runtime to stable'
 }
-foreach ($name in @(
-  'phoenix-active-runtime.json',
-  'phoenix-update-prepared.json',
-  'phoenix-update-restart-request.json',
-  'phoenix-host-restart-request.json'
-)) {
-  Remove-Item -LiteralPath (Join-Path $gitDir $name) -Force -ErrorAction SilentlyContinue
-}
-Invoke-Checked 'git' @('-C', $RuntimeRoot, 'worktree', 'prune') 'prune stale runtime worktrees'
-
+Assert-CleanRuntime $target
 Push-Location $RuntimeRoot
 try {
   Write-Host '[PHOENIX REPAIR] installing locked dependencies...'
@@ -81,6 +105,8 @@ try {
   Pop-Location
 }
 
+Assert-CleanRuntime $target
+Assert-RepairIdle
 Set-Content -LiteralPath $managedMarker -Encoding UTF8 -Value @(
   'schema=1'
   'state=ready'

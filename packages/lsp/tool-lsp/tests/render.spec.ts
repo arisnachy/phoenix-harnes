@@ -29,6 +29,11 @@ describe('parseLspArgs', () => {
     }
   })
 
+  it('accepts an exact name instead of cursor coordinates, never both', () => {
+    expect(parseLspArgs({ operation: 'findReferences', file_path: 'a.ts', symbol: 'execute' })).toMatchObject({ symbol: 'execute' })
+    expect(() => parseLspArgs({ operation: 'findReferences', file_path: 'a.ts', symbol: 'execute', line: 1, character: 1 })).toThrow(/OR/)
+  })
+
   it('rejects an unknown operation', () => {
     expect(() => parseLspArgs({ operation: 'rename', file_path: 'a.ts', line: 1, character: 1 }))
       .toThrow(/operation must be one of/)

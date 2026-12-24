@@ -26,14 +26,16 @@ export interface LspToolInput {
   readonly filePath: string
   /** Zero-based UTF-16 position converted from the one-based model coordinates. */
   readonly position: LspPosition
+  readonly symbol?: string
 }
 
 /** The raw, schema-typed argument shape. */
 export interface LspToolArgs {
   readonly operation: string
   readonly file_path: string
-  readonly line: number
-  readonly character: number
+  readonly line?: number
+  readonly character?: number
+  readonly symbol?: string
 }
 
 /**
@@ -48,6 +50,12 @@ export function parseLspArgs(args: LspToolArgs): LspToolInput {
     throw new Error(`operation must be one of ${LSP_OPERATIONS.join(', ')}`)
   }
   if (args.file_path.trim().length === 0) throw new Error('file_path must be a non-empty string')
+  if (args.symbol !== undefined) {
+    if (args.symbol.trim() === '' || args.line !== undefined || args.character !== undefined) {
+      throw new Error('Provide one exact symbol name OR both cursor coordinates')
+    }
+    return { operation: args.operation, filePath: args.file_path, symbol: args.symbol, position: { line: 0, character: 0 } }
+  }
   const line = oneBased(args.line, 'line')
   const character = oneBased(args.character, 'character')
   return {
@@ -64,8 +72,8 @@ function isOperation(value: string): value is LspOperation {
 }
 
 /** Validate a one-based coordinate is a positive integer. */
-function oneBased(value: number, name: string): number {
-  if (!Number.isInteger(value) || value < 1) {
+function oneBased(value: number | undefined, name: string): number {
+  if (value === undefined || !Number.isInteger(value) || value < 1) {
     throw new Error(`${name} must be a positive integer (one-based)`)
   }
   return value
@@ -185,7 +193,7 @@ export function presentLspCall(args: LspToolArgs): GenericCallView {
   return {
     card: 'generic',
     kind: 'search',
-    title: `LSP ${args.operation} ${args.file_path}:${args.line}:${args.character}`,
-    locations: [{ path: args.file_path, line: args.line }],
+    title: `LSP ${args.operation} ${args.file_path}:${args.symbol ?? `${args.line}:${args.character}`}`,
+    locations: [{ path: args.file_path, ...(args.line === undefined ? {} : { line: args.line }) }],
   }
 }

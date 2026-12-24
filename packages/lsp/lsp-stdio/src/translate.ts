@@ -9,6 +9,7 @@ import type {
   LspHover,
   LspLocation,
   LspOperation,
+  LspPosition,
   LspRange,
 } from '@phoenix-ai/dsh-lsp'
 import { LspError } from '@phoenix-ai/dsh-lsp'
@@ -105,6 +106,33 @@ function toRange(range: WireRange): LspRange {
     start: { line: range.start.line, character: range.start.character },
     end: { line: range.end.line, character: range.end.character },
   }
+}
+
+/** Resolve an exact declaration from hierarchical DocumentSymbols. A flat SymbolInformation
+ * has no guaranteed name cursor, so fail closed rather than guessing from a declaration range.
+ */
+export function resolveDocumentSymbol(payload: unknown, symbol: string): LspPosition {
+  if (!Array.isArray(payload) && payload !== null) throw malformedResponse('Expected document symbols')
+  const matches: LspPosition[] = []
+  const pending: unknown[] = Array.isArray(payload) ? [...(payload as unknown[])] : []
+  while (pending.length > 0) {
+    const item = pending.pop()
+    if (item === null || typeof item !== 'object') throw malformedResponse('Malformed document symbol')
+    const record = item as Record<string, unknown>
+    if (typeof record.name !== 'string' || !isRange(record.selectionRange)) {
+      throw malformedResponse('Document symbol has no precise selection range')
+    }
+    if (record.name === symbol) matches.push(toRange(record.selectionRange).start)
+    if (record.children !== undefined) {
+      if (!Array.isArray(record.children)) throw malformedResponse('Malformed document symbol children')
+      for (const child of record.children as unknown[]) pending.push(child)
+    }
+  }
+  const match = matches[0]
+  if (matches.length !== 1 || match === undefined) {
+    throw new LspError(`Expected one exact declaration named "${symbol}", found ${matches.length}; use cursor coordinates to disambiguate`, 'LSP_SYMBOL_AMBIGUOUS')
+  }
+  return match
 }
 
 /** Whether a record is a `LocationLink` (has `targetUri` + `targetSelectionRange`). */

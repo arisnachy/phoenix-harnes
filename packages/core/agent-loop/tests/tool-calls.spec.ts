@@ -98,6 +98,27 @@ async function until(predicate: () => boolean): Promise<void> {
 }
 
 describe('tool-call scheduler: grouping and barriers', () => {
+  it('uses repeated unchanged read evidence to request a new strategy without blocking a legitimate reread', async () => {
+    const adapter = new MockAdapter([
+      ...Array.from({ length: 4 }, (_, i) => toolCallResponse(`read-${i}`, 'read', { path: 'file.ts' })),
+      textResponse('verified'),
+    ])
+    const ctx = await harness(adapter)
+    let reads = 0
+    ctx.tools.register(defineContentToolFixture({
+      name: 'read', description: 'read fixture', parameters: { path: { type: 'string', required: true } },
+      async execute() { reads++; return [{ type: 'text', text: reads === 4 ? 'changed' : 'unchanged' }] },
+    }))
+    const agent = ctx.agentLoop.create(SessionId('evidence-adaptive-repetition'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Inspect and fix the code.' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    expect(reads).toBe(4)
+    const hints = events(agent).filter(event => event.type === 'user/message'
+      && event.data.source.kind === 'plugin' && event.data.source.plugin === 'agent-loop-evidence-strategy')
+    expect(hints).toHaveLength(1)
+    expect(adapter.requests[3]?.messages.some(message => message.role === 'user'
+      && message.source.kind === 'plugin' && message.source.plugin === 'agent-loop-evidence-strategy')).toBe(true)
+  })
   it('keeps the failure budget across internal checkpoints without blocking a new human mission', async () => {
     const adapter = new MockAdapter([
       ...Array.from({ length: 5 }, (_, i) => toolCallResponse(`checkpoint-${i}`, 'checkpoint_flaky', { id: 'same' })),

@@ -42,6 +42,8 @@ export interface LspQueryRequest {
   readonly filePath: string
   /** The zero-based UTF-16 cursor position to query at. */
   readonly position: LspPosition
+  /** Exact declaration name in filePath; resolve against the freshly opened document. */
+  readonly symbol?: string
   /** The workspace root the provider resolves against and indexes; required, never defaulted. */
   readonly workspaceRoot: string
 }
@@ -97,6 +99,8 @@ export interface LspProvider {
   readonly id: LspProviderId
   /** Lowercase leading-dot extension → LSP language id (e.g. `{ '.ts': 'typescript' }`). */
   readonly extensionToLanguage: Readonly<Record<string, string>>
+  /** Provider can resolve a symbol name against freshly opened source. */
+  readonly supportsSymbolTarget?: boolean
   /**
    * Run one query. The seam has already selected this provider and derived `languageId`.
    * @param request - the resolved provider query (caller request + derived language id).

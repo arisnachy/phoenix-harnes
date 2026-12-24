@@ -216,6 +216,7 @@ function assertPositiveInteger(providerId: string, name: string, value: number):
 /** A pooled generic provider: one server process per canonical workspace, created on demand. */
 class LocalLspProvider implements LspProvider {
   readonly id: LspProviderId
+  readonly supportsSymbolTarget = true
   readonly extensionToLanguage: Readonly<Record<string, string>>
   /** One live instance per stable canonical workspace identity. */
   private readonly instances = new Map<WorkspaceKey, LspInstance>()

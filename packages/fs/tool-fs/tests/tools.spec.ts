@@ -192,16 +192,17 @@ describe('registration', () => {
     await ctx.plugin(ToolRuntime)
     await ctx.plugin(FakeFs)
     await ctx.plugin(FsPolicy)
+    const sectionNames = (a: { sections: { name: string }[] }) => a.sections.map(s => s.name).sort()
+    const baseline = sectionNames(await ctx.systemPrompt.assemble())
     const fiber = await ctx.plugin(ToolFs)
     // Each tool contributes BOTH a schema and a prompt section; disposal must
     // withdraw both, not just the schemas.
     expect(ctx.tools.schemas()).toHaveLength(4)
-    const sectionNames = (a: { sections: { name: string }[] }) => a.sections.map(s => s.name).sort()
-    expect(sectionNames(await ctx.systemPrompt.assemble())).toEqual(['deployment:persona', 'harness:identity', 'tool:edit', 'tool:fs-status', 'tool:read', 'tool:write'])
+    expect(sectionNames(await ctx.systemPrompt.assemble())).toEqual([...baseline, 'tool:edit', 'tool:fs-status', 'tool:read', 'tool:write'].sort())
     await fiber.dispose()
     expect(ctx.tools.schemas()).toHaveLength(0)
-    // Only the system-prompt plugin's own built-in sections remain.
-    expect(sectionNames(await ctx.systemPrompt.assemble())).toEqual(['deployment:persona', 'harness:identity'])
+    // The other mounted plugins remain intact, but ToolFs contributes nothing.
+    expect(sectionNames(await ctx.systemPrompt.assemble())).toEqual(baseline)
   })
 })
 

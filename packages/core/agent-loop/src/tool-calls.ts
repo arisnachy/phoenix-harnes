@@ -166,6 +166,39 @@ const REPEATED_FAILURE_GUIDANCE = 'The same tool and arguments failed three time
   + 'PHOENIX did not dispatch this repeated attempt. Change inputs, inspect the cause, use an authorized alternative, '
   + 'or report the exact unresolved blocker. Do not claim success or blindly retry.'
 
+// Use only externally observable receipts, never the model's private reasoning.
+// A hint does not deny a read (the file can genuinely change at any time).
+const adaptiveReadTools = new Set(['read', 'glob', 'grep'])
+function repeatedUnchangedRead(session: Session, block: ToolCallBlock): boolean {
+  if (!adaptiveReadTools.has(block.name)) return false
+  const latestFingerprint = callFingerprint(block)
+  const outcomes = new Map<string, string | undefined>()
+  let priorDigest: string | undefined
+  let matching = 0
+  const events = session.events
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i]
+    if (event?.type === 'user/message' && (event.data.source.kind === 'user'
+      || event.data.source.kind === 'plugin' && event.data.source.plugin === 'agent-loop-evidence-strategy')) break
+    if (event?.type === 'tool/result') {
+      const result = event.data.message.content[0]
+      const texts = result.content
+      if (event.data.error || result.isError || texts.some(item => item.type !== 'text')) break
+      const bytes = JSON.stringify(texts)
+      if (bytes.length > 65_536) break
+      outcomes.set(event.data.message.source.callId, createHash('sha256').update(bytes).digest('hex'))
+    }
+    if (event?.type !== 'tool/call') continue
+    const digest = outcomes.get(event.data.callId)
+    if (!digest) continue // an uncommitted concurrent call supplies no evidence
+    if (callFingerprint(event.data) !== latestFingerprint || priorDigest !== undefined && digest !== priorDigest) break
+    priorDigest = digest
+    matching++
+    if (matching >= 4) return false
+  }
+  return matching === 3
+}
+
 /**
  * Schedule one assistant step's tool calls by their live concurrency mode.
  * Ordinary completion and abort commit started-call results in order. Abort
@@ -306,6 +339,16 @@ async function runGroup(
       recordToolOutcome(session, call.block, result)
       for (const context of result.additionalContexts ?? []) acceptContext(context)
       concluded ||= result.concludesTurn === true
+      if (!concluded && !result.isError && repeatedUnchangedRead(session, call.block)) {
+        acceptContext(createUserMessage({
+          content: [{ type: 'text', text: language === 'es'
+            ? 'Tres consultas consecutivas devolvieron la misma evidencia. Conserva lo ya comprobado y pasa a una acci\u00f3n verificable '
+              + 'o cambia la consulta para resolver una incertidumbre concreta. Puedes releer si una modificaci\u00f3n real lo exige.'
+            : 'Three consecutive reads returned the same evidence. Reuse that evidence and take a verifiable next step or change '
+              + 'the query to resolve a specific uncertainty. Reread if a real change requires it.' }],
+          source: { kind: 'plugin', plugin: 'agent-loop-evidence-strategy' },
+        }))
+      }
       if (!concluded && result.isError && result.error.info?.code !== TOOL_NOT_OFFERED
         && result.error.info?.code !== TOOL_ABORTED
         && result.error.info?.code !== TOOL_ABORTED_BEFORE_DISPATCH) {

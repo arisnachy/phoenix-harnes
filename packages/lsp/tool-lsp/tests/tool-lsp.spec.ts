@@ -110,6 +110,19 @@ describe('tool-lsp registration', () => {
 })
 
 describe('tool-lsp execution', () => {
+  it('passes exact symbol targets only to providers opting in to this capability', async () => {
+    const provider = { ...stubProvider(() => okLocations), supportsSymbolTarget: true }
+    const { ctx } = await mount(provider)
+    const result = await call(ctx, { operation: 'findReferences', file_path: 'a.ts', symbol: 'execute' })
+    expect(result.isError).not.toBe(true)
+    expect(provider.seen[0]).toMatchObject({ symbol: 'execute', position: { line: 0, character: 0 } })
+    const unsupported = stubProvider(() => okLocations)
+    const other = await mount(unsupported)
+    const error = await call(other.ctx, { operation: 'findReferences', file_path: 'a.ts', symbol: 'execute' })
+    expect(error.isError).toBe(true)
+    expect(unsupported.seen).toHaveLength(0)
+  })
+
   it('converts one-based coordinates and passes the session cwd as workspaceRoot', async () => {
     const provider = stubProvider(() => okLocations)
     const { ctx } = await mount(provider)
