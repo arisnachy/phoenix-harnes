@@ -71,7 +71,7 @@ const englishGrammar = [
 ]
 
 type RepairVisibleFragment = (fragment: string, context: string) => Promise<string | undefined>
-export interface VisibleRepairEntry {
+interface VisibleRepairEntry {
   id: number
   fragment: string
   context: string
@@ -121,7 +121,7 @@ function multilingualIntent(human: string): boolean {
     || /^(?:por favor[, ]+)?(?:traduce|traducir|translate)\b/iu.test(human.trim())
 }
 
-export function visibleSpanishIssue(text: string, human: string): boolean {
+function visibleSpanishIssue(text: string, human: string): boolean {
   const prose = maskLanguageLiterals(text, human)
   if (/[\uFFFD\p{Cs}]/u.test(text)) return true
   if (multilingualIntent(human)) return false

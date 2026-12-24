@@ -84,3 +84,6 @@ export function findReferenceViolations(
   }
   return out
 }
+
+/** Root-relative Markdown path token, excluding trailing prose. */
+export const DOC_REF = /(?<![\w./-])(?:\.\/)?(?:docs|\.agents\/notes)\/[A-Za-z0-9._/-]+\.md/g
