@@ -78,3 +78,20 @@ test('two exact real timed readers recover merged word and physical seam uncerta
   assert.equal(alignNgShotSpeech([shots[0]!],a,b,'Spanish',third,24,clock.map(t=>({ ...t,start:t.start+2,end:t.end+2 })))[0],undefined)
   assert.equal(alignNgShotSpeech([{ ...shots[0]!,firstFrame:240 }],a,b,'Spanish',third,24,clock)[0],undefined)
 })
+
+test('strict master checks and aligns a Latin American spelling ambiguity only from three measured timelines',()=>{
+  const line='Muchas gracias, mocita. Justo lo que necesitaba.'
+  const heard=['Muchas','gracias','mosita','Justo','lo','que','necesitaba']
+  const timing=heard.map((word,i)=>({ word,start:8+i*.5,end:8.4+i*.5 }))
+  const first={ text:heard.join(' ').replace('mosita','mozita'),bounds:{ start:8,end:11.4 },words:timing.map(w=>({ ...w,word:w.word==='mosita'?'mozita':w.word })) }
+  const second={ text:heard.join(' '),bounds:{ start:8,end:11.4 },words:timing }
+  const clock=timing.map(w=>({ token:' '+w.word,start:w.start+.02,end:w.end+.02 }))
+  const third=heard.join(' ')
+  const shot={ speaker:'Senor',line,firstFrame:144,lastExclusive:302 }
+  assert.deepEqual(resolveStrictH3Speech(line,first,second,third,'es-419',16,clock),{ textVerified:true,bounds:{ start:8,end:11.42 } })
+  const result=alignNgShotSpeech([shot],first,second,'es-419',third,16,clock)[0]
+  assert.ok(result);assert.equal(result.evidence,'independent-seseo-timed-triple')
+  assert.equal(alignNgShotSpeech([shot],first,second,'es-ES',third,16,clock)[0],undefined)
+  assert.equal(alignNgShotSpeech([shot],first,second,'es-419',third,16)[0],undefined)
+  assert.equal(alignNgShotSpeech([{ ...shot,lastExclusive:270 }],first,second,'es-419',third,16,clock)[0],undefined)
+})

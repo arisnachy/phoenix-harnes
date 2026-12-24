@@ -256,3 +256,28 @@ it('confirms a literal vowel substitution only when independent timed ears corro
     expect(await check('Muchas gracias, mocita. Justo lo que necesitaba.')).toBe('review')
   }finally{vi.unstubAllEnvs();speech.receipt=undefined;speech.fallback=undefined;speech.independent=undefined}
 })
+
+it('recognizes Latin American seseo using all three real timed readings while preserving the late speech margin',async()=>{
+  vi.stubEnv('PHOENIX_H3_PARAKEET_DIR','test-model-dir')
+  const wanted='Muchas gracias, mocita. Justo lo que necesitaba.'
+  const actual=['Muchas','gracias','mosita','Justo','lo','que','necesitaba']
+  const words=actual.map((word,i)=>({ word,start:2.45+i*.59,end:2.9+i*.59 }))
+  const timed={ text:actual.join(' '),start:words[0]!.start,end:words.at(-1)!.end,words }
+  const clock=words.map(w=>({ token:' '+w.word,start:w.start+.04,end:w.end+.04 }))
+  const late=vi.fn(),bounds=vi.fn(),clip=Buffer.from('0000ftypisom')
+  const check=(language:string,limit:number)=>verifyLocalH3Dialogue(clip,wanted,language,
+    AbortSignal.timeout(5000),undefined,bounds,limit,late)
+  try{
+    speech.receipt={ ...timed,text:timed.text.replace('mosita','Mozita'),words:words.map(w=>({ ...w,word:w.word==='mosita'?'Mozita':w.word })) }
+    speech.fallback=timed
+    speech.independent={ text:timed.text,tokenClock:clock }
+    expect(await check('es-419',5.92)).toBe('review')
+    expect(late).toHaveBeenCalledExactlyOnceWith({ start:timed.start,end:timed.end+.04 })
+    expect(bounds).not.toHaveBeenCalled()
+    expect(await check('es-419',6.6)).toBe(true)
+    expect(bounds).toHaveBeenCalledTimes(1)
+    expect(await check('es-ES',6.6)).toBe('review')
+    speech.independent={ text:timed.text.replace('mosita','musita'),tokenClock:clock }
+    expect(await check('es-419',6.6)).toBe('review')
+  }finally{vi.unstubAllEnvs();speech.receipt=undefined;speech.fallback=undefined;speech.independent=undefined}
+})

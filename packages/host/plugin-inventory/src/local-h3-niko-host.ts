@@ -406,7 +406,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         }
         const speech:{ evidence?:H3SpeechEvidence }={}
         const expected=scope.shots.map(s=>s.line).join(' ')
-        const voice=await verifyLocalH3Dialogue(data,expected,language,signal,undefined,undefined,11.92,undefined,
+        const voice=await verifyLocalH3Dialogue(data,expected,language,signal,undefined,undefined,scope.frames/24-.08,undefined,
           'strict-pronunciation',(e)=>{speech.evidence=e},16)
         const evidence=speech.evidence
         const bounds=alignNgShotSpeech(scope.shots,evidence?.first,evidence?.second,language,

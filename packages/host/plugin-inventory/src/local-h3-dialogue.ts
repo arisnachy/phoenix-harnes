@@ -148,6 +148,11 @@ export function resolveStrictH3Speech(
   const agree=(read:string)=>h3PronunciationAgreement(expected,read,read,language)
   const a=agree(first.text),b=!!second&&agree(second.text),c=third!==null&&third!==undefined&&agree(third)
   const textVerified=Number(a)+Number(b)+Number(c)>=2
+  if(!textVerified&&second&&third){
+    const trace=independentH3WordTrace(third,thirdClock,maxEvidenceSeconds)
+    const bounds=corroboratedH3SeseoBounds(expected,first,second,trace,language,maxEvidenceSeconds)
+    if(bounds)return { textVerified:true,bounds }
+  }
   if(!textVerified||!tokens(expected).length)return { textVerified }
   // If one recognizer mis-segmented a word, the independent lexical and timestamped
   // pair can still establish real bounds; never rely on a single timed transcript.
@@ -180,6 +185,37 @@ export function resolveStrictH3Speech(
   return { textVerified,bounds:{ start:Math.min(l.start,r.start),end:Math.max(l.end,r.end) } }
 }
 
+/** In Latin American Spanish, c before e/i, z and s can denote the same phoneme.
+ * Only promote this spelling ambiguity when all three complete timed readings agree. */
+export function corroboratedH3SeseoBounds(expected:string,first:Transcript,second:Transcript,trace:Transcript|undefined,
+  language:string,maxSeconds:number):NativeH3SpeechBounds|undefined{
+  const locale=language.normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase()
+  const latin=/^(?:spanish|espanol|es|es-(?!es(?:-|$))[a-z0-9-]+|spanish \(latin american\)|espanol latino(?:americano)?)$/u
+  if(!latin.test(locale))return undefined
+  const want=tokens(expected)
+  const normalized=(word:string)=>word.normalize('NFD').replace(/\u0301/gu,'').normalize('NFC')
+  const seseo=(word:string)=>normalized(word).replace(/c(?=[ei])|z/gu,'s')
+  if(!trace?.words||!first.words||!second.words||!first.bounds||!second.bounds||!trace.bounds||want.length<2)return undefined
+  const readings=[first,second,trace]
+  let ambiguous=false
+  for(const reading of readings){
+    const heard=tokens(reading.text),words=reading.words
+    if(!words||heard.length!==want.length||words.length!==want.length)return undefined
+    for(const [i,w] of words.entries()){
+      const intended=want[i],actual=heard[i],timed=tokens(w.word)
+      if(!intended||!actual||timed.length!==1||timed[0]!==actual||seseo(intended)!==seseo(actual))return undefined
+      if(normalized(intended)!==normalized(actual))ambiguous=true
+      if(!Number.isFinite(w.start)||!Number.isFinite(w.end)||w.start<0||w.end<=w.start||w.end>maxSeconds)return undefined
+      const other=trace.words[i]
+      if(!other||Math.min(w.end,other.end)<=Math.max(w.start,other.start)||Math.abs(w.start-other.start)>.75
+        ||Math.abs(w.end-other.end)>.75)return undefined
+    }
+  }
+  if(!ambiguous)return undefined
+  const starts=[first.bounds.start,second.bounds.start,trace.bounds.start],ends=[first.bounds.end,second.bounds.end,trace.bounds.end]
+  if(Math.max(...starts)-Math.min(...starts)>.75||Math.max(...ends)-Math.min(...ends)>.75)return undefined
+  return { start:Math.min(...starts),end:Math.max(...ends) }
+}
 /** Narrow literal defect proof: two Whisper passes plus a different timed recognizer.
  * Do not treat spelling differences or Spanish regional homophones as a changed spoken vowel. */
 export function confirmedH3VowelSubstitution(expected:string,first:Transcript,second:Transcript,third:H3IndependentSpeech,
@@ -353,6 +389,14 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
     signal.throwIfAborted()
     if(third){
       onSpeechEvidence?.({ first:primary,second,third:third.text,...(third.tokenClock?{ thirdTokenClock:third.tokenClock }:{}) })
+      const seseo=corroboratedH3SeseoBounds(expected,primary,second,
+        independentH3WordTrace(third.text,third.tokenClock,maxEvidenceSeconds),language,maxEvidenceSeconds)
+      if(seseo){
+        if(retainedEnd===undefined||seseo.end<=retainedEnd){onVerifiedSpeech?.(seseo);return true}
+        if(primary.bounds&&second.bounds&&primary.bounds.end>retainedEnd+.04&&second.bounds.end>retainedEnd+.04)
+          onConfirmedLateSpeech?.(seseo)
+        return 'review'
+      }
       if(confirmedH3VowelSubstitution(expected,primary,second,third,language,maxEvidenceSeconds))return false
     }
   }

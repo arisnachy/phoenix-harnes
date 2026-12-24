@@ -1,4 +1,4 @@
-import { h3PronunciationAgreement, independentH3WordTrace, type H3IndependentTokenEvidence, type H3WordEvidence } from './local-h3-dialogue.js'
+import { corroboratedH3SeseoBounds, h3PronunciationAgreement, independentH3WordTrace, type H3IndependentTokenEvidence, type H3WordEvidence } from './local-h3-dialogue.js'
 
 function requireDefined<T>(value:T|undefined|null):T {
   if(value===undefined||value===null)throw Error('Missing required H3 state.')
@@ -11,7 +11,7 @@ export interface NgCorroboratedSpeech { readonly speaker:string
   readonly startFrame:number
   readonly endFrame:number
   readonly latestEndFrame:number
-  readonly evidence?:'independent-text-and-timed-endpoints'|'independent-exact-timed-pair' }
+  readonly evidence?:'independent-text-and-timed-endpoints'|'independent-exact-timed-pair'|'independent-seseo-timed-triple' }
 const fps=24
 const words=(s:string)=>s.normalize('NFKC').match(/[\p{L}\p{M}\p{N}]+/gu)??[]
 /** Only unique independently matched literal utterances on the actual master timeline.
@@ -89,6 +89,22 @@ export function alignNgShotSpeech(shots:readonly NgSpeechShot[],first:NgSpeechTr
           &&Math.max(v.start,clock.start)*fps>=shot.firstFrame&&Math.min(v.end,clock.end)*fps<=shot.lastExclusive
           &&Math.min(v.end,clock.end)>Math.max(v.start,clock.start))
         if(agreement){a=agreement;b=clock;exactTimedPair=true}
+      }
+    }
+    if((!a||!b)&&independent){
+      const segment=(trace:NgSpeechTrace|null|undefined)=>{
+        const timed=trace?.words?.filter(w=>w.end*fps>shot.firstFrame&&w.start*fps<shot.lastExclusive)
+        const first=timed?.[0],last=timed?.at(-1)
+        if(!timed||!first||!last||timed.some(w=>w.start*fps<shot.firstFrame||w.end*fps>shot.lastExclusive))return undefined
+        return { text:timed.map(w=>w.word).join(' '),bounds:{ start:first.start,end:last.end },words:timed }
+      }
+      const f=segment(first),s=segment(second),t=segment(independent)
+      const agreed=f&&s&&t?corroboratedH3SeseoBounds(shot.line,f,s,t,language,maxEvidenceSeconds):undefined
+      if(agreed&&f&&s&&t){
+        const startFrame=Math.ceil(Math.max(f.bounds.start,s.bounds.start,t.bounds.start)*fps)
+        const endFrame=Math.floor(Math.min(f.bounds.end,s.bounds.end,t.bounds.end)*fps)
+        if(endFrame>startFrame+1)return { speaker:shot.speaker,startFrame,endFrame,
+          latestEndFrame:Math.ceil(agreed.end*fps),evidence:'independent-seseo-timed-triple' as const }
       }
     }
     if(!a||!b)return undefined
