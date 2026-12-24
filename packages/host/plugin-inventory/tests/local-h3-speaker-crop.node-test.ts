@@ -183,3 +183,25 @@ test('an oversized but uniquely identified face may recover via verified native 
   assert.equal(calls,3);assert.equal(composites,1);assert.equal(rects.length,3)
   assert.deepEqual(result?.rect,rects[0]);assert.equal(result?.sourceSha,input.sha)
 })
+
+test('a single returning actor at the side of an approved frame retains full portrait height and physical count',async()=>{
+  let calls=0
+  const rects:{ left:number;top:number;width:number;height:number }[]=[]
+  const result=await findH3SpeakerCrop({ ...input,canonical:png },{ ...common,
+    fetcher:async()=>{
+      calls++
+      return answer(calls===1?unique:calls===2?{ ...proof,portrait:false }:calls===3?{ match:'unique',speaker:'Ana',tile:'B' }:proof)('',{})
+    },
+    cropPng:async(source,rect)=>{
+      assert.equal(source,png);rects.push(rect)
+      const b=Buffer.from(png);b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);return b
+    },
+    composeContactSheet:async()=>png,
+  },signal)
+  assert.ok(result)
+  assert.equal(result.visiblePeople,1)
+  assert.equal(result.rect.left,1024-Math.ceil(1024*.56))
+  assert.equal(result.rect.height,Math.ceil(1024*.86))
+  assert.equal(result.sourceSha,input.sha)
+  assert.equal(calls,4)
+})

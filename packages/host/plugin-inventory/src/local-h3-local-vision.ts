@@ -637,7 +637,10 @@ export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speak
   if(options.composeContactSheet){
     try{
       if(!pinned())return reject('La ruta visual local cambio.')
-      const width=Math.ceil(size.width*.56),height=Math.ceil(size.height*.65)
+      // A uniquely located returning actor can need more vertical room for head, neck and wardrobe.
+      // Keep the same strict independent verification; never generalize this to an ambiguous crowd.
+      const tallPortrait=original.visiblePeople===1&&Boolean(input.canonical)
+      const width=Math.ceil(size.width*.56),height=Math.ceil(size.height*(tallPortrait ? .86 : .65))
       const tiles=await Promise.all([0,size.width-width,Math.floor((size.width-width)/2)].map(async(left,i)=>{
         const rect={ left,top:0,width,height }
         const png=await cropPng(input.png,rect,signal)
@@ -663,7 +666,7 @@ export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speak
       const selected=tiles.find(t=>t.label===row.tile)
       if(!selected||!(await verifyPortrait(selected.png)))return reject('Panel seleccionado no confirmado como retrato individual.')
       return { speaker:input.speaker,sourceSha:input.sha,png:selected.png,rect:selected.rect,
-        sha:selected.digest,visiblePeople:Math.max(2,original.visiblePeople) }
+        sha:selected.digest,visiblePeople:original.visiblePeople }
     }catch(error){
       signal.throwIfAborted()
       return reject(error instanceof H3LocalVisionFailure?error.publicReason:'No se pudo verificar un panel de retrato individual.')

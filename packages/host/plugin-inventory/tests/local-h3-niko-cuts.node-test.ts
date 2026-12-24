@@ -651,3 +651,34 @@ test('flexible natural ending preserves the complete last native clip without ch
   assert.equal(natural.targetFrames,446)
   assert.match(natural.finishWarning??'',/cierre audiovisual nativo/)
 })
+
+test('reference retry uses the observed concrete defect without rewriting the approved scene contract',async()=>{
+  const { prepareNikoAnchors }=await import('../src/local-h3-niko-anchors.ts')
+  const root=await mkdtemp(join(tmpdir(),'phoenix-anchor-feedback-'))
+  try{
+    const two={ ...plan,durationSeconds:12,scenes:['[cast: Aitana] Aitana waits.',
+      '[cut] [cast: Aitana] [anchor: Aitana holds the book in her left hand.] She opens it.'],dialogue:['',''] }
+    const timeline=compileNikoTimeline(two)
+    const requestPrompts:string[]=[],verificationPrompts:string[]=[]
+    const defect='props: Actual book is in her right hand, not her left hand.'
+    const deps={
+      drawGroup:async()=>{throw Error('Legacy draw not allowed')},
+      drawScene:async(input:{ ordinal:number;prompt:string;seed:number })=>{
+        if(input.ordinal===2)requestPrompts.push(input.prompt)
+        return Buffer.from('group-'+input.ordinal+'-'+input.seed)
+      },
+      verifyAnchor:async(input:{ ordinal:number;prompt:string;png:Buffer })=>{
+        if(input.ordinal===2)verificationPrompts.push(input.prompt)
+        return input.png.toString()==='group-2-42'?{ status:'mismatch' as const,reason:defect }:{ status:'match' as const }
+      },
+      lease:async<T>(fn:()=>Promise<T>)=>fn(),
+      resolveSpeaker:async()=>Buffer.from('approved-portrait'),
+    }
+    const result=await prepareNikoAnchors(root,two,timeline,deps,new AbortController().signal)
+    assert.equal(result.get(2)?.png.toString(),'group-2-43')
+    assert.equal(requestPrompts.length,2)
+    assert.ok(requestPrompts[1]?.includes(defect),'retry must receive the observed evidence')
+    assert.equal(verificationPrompts[0],verificationPrompts[1],'verification must retain the original contract')
+    assert.equal(result.get(1)?.png.toString(),'group-1-42')
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
