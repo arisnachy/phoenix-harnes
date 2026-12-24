@@ -222,3 +222,12 @@ it('uses only a public section in the current reasoning phase and gives active t
   expect(turnProgress(openTimeline(4), [assistant, toolNode(4, { running: true, name: 'web_search' })])?.publicReasoningSummary).toBeUndefined()
   expect(turnProgress(closedTimeline(4), [assistant])).toBeNull()
 })
+
+it('reports local video decoding as verification, not browser navigation',()=>{
+  const name='mcp__phoenix_browser__video_media_inspect'
+  expect(toolActivity(name)).toBe('verifying')
+  expect(turnProgress(openTimeline(4),[toolNode(4,{ running:true,name })])).toMatchObject({
+    phase:'verifying',activity:'verifying',detail:name,
+  })
+  expect(toolActivity('mcp__phoenix_browser__youtube_video_inspect')).toBe('browsing')
+})

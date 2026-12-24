@@ -21,7 +21,8 @@ import { TradingDashboard } from './TradingDashboard.tsx'
 import { TradingMarketChart } from './TradingMarketChart.tsx'
 import { tradingDashboardFromToolResult, tradingMarketFromToolResult, type TradingDashboardSnapshot, type TradingMarketSelection } from './trading-tool-cards.ts'
 import {
-  isNativeVideoContinuation, isNativeVideoReceipt, nativeBrowserAction, toolActivity, type TurnActivity, type TurnProgress,
+  isNativeVideoContinuation, isNativeVideoReceipt, isLocalMediaInspectionTool, nativeBrowserAction,
+  toolActivity, type TurnActivity, type TurnProgress,
 } from './turn-progress.ts'
 import { LivingMascot, mascotPose } from './LivingMascot.tsx'
 import { FinixSummaryDisclosure } from './FinixSummaryDisclosure.tsx'
@@ -327,6 +328,7 @@ function isBrowserRequest(node: OrderedChatNode): boolean {
  * @returns Whether that tool operates on an embedded Chromium page.
  */
 export function isEmbeddedNavigationTool(name: string): boolean {
+  if (isLocalMediaInspectionTool(name)) return false
   const value = name.toLowerCase()
   // MCP browser bridges add operations over time (read_page, fill_form,
   // screenshot, and similar). The namespace is the stable signal; restricting
