@@ -453,6 +453,18 @@ describe('write tool', () => {
 })
 
 describe('edit tool', () => {
+  it('requires the pinned observed version for an edit without authorizing an unread file', async () => {
+    const { ctx, fs } = await setup()
+    fs.files.set('key:a.ts', 'function run() { return 1 }')
+    const session = { header: {} }
+    const edit = { file_path: 'a.ts', old_string: 'function run() { return 1 }', new_string: 'function run() { return 2 }', expected_version: 'v1' }
+    expect((await call(ctx, 'edit', edit, { session })).isError).toBe(true)
+    expect((await call(ctx, 'read', { file_path: 'a.ts', include_version: true }, { session })).isError).toBe(false)
+    expect((await call(ctx, 'edit', { ...edit, expected_version: 'old' }, { session })).isError).toBe(true)
+    expect((await call(ctx, 'edit', edit, { session })).isError).toBe(false)
+    expect(fs.editIntents).toEqual([{ version: 'v1' }])
+  })
+
   it('formats a single-replacement success after a read', async () => {
     const { ctx, fs } = await setup()
     const session = { header: {} }
@@ -765,7 +777,7 @@ describe('read caps are plugin config', () => {
 
   it('pages local file reads using the effective model context without changing cloud reads', async () => {
     const { ctx, fs } = await setupWith({})
-    fs.files.set('key:a.txt', Array.from({ length: 300 }, (_, index) => 'line ' + index + ' ' + 'x'.repeat(80)).join('\n'))
+    fs.files.set('key:a.txt', Array.from({ length: 300 }, (_, index) => 'line ' + String(index) + ' ' + 'x'.repeat(80)).join('\n'))
     const local = { session: { header: {}, requestContext: () => ({ provider: 'phoenix-local', contextWindow: 4096 }) } }
     const first = await call(ctx, 'read', { file_path: 'a.txt' }, local)
     if (first.isError) throw new Error('expected local read success')

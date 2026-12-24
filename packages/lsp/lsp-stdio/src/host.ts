@@ -20,6 +20,7 @@ export interface HostSource {
   readonly fileUrl: string
   /** Current complete UTF-8 text. */
   readonly text: string
+  readonly version?: string
 }
 
 /**
@@ -75,6 +76,7 @@ export async function readHostSource(
   workspace: HostWorkspace,
   maxDocumentBytes: number,
   signal?: AbortSignal,
+  verifyVersion = false,
 ): Promise<HostSource> {
   throwIfAborted(signal)
   let target: FsTarget
@@ -91,6 +93,8 @@ export async function readHostSource(
   if (!fs.contains(workspace.target, target)) {
     throw new Error(`source "${filePath}" resolves outside the workspace`)
   }
+  const info = verifyVersion ? await fs.stat(target, signal) : undefined
+  if (verifyVersion && info?.type !== 'file') throw new Error('Symbol source must be a regular file')
   const chunks: string[] = []
   let bytes = 0
   try {
@@ -113,9 +117,14 @@ export async function readHostSource(
     )
   }
   throwIfAborted(signal)
+  if (info !== undefined) {
+    const current = await fs.stat(target, signal)
+    if (current?.type !== 'file' || current.version !== info.version) throw new Error('Symbol source changed during read; reread before editing')
+  }
   return {
     fileUrl: fs.fileUrl(target),
     text: chunks.join(''),
+    ...(info === undefined ? {} : { version: String(info.version) }),
   }
 }
 

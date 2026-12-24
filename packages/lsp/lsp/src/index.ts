@@ -145,6 +145,7 @@ export class Lsp extends Service implements LspService {
     if (route === undefined) {
       throw new LspError(`no LSP provider handles "${request.filePath}"`, 'LSP_UNAVAILABLE')
     }
+    if (request.operation === 'readSymbol' && !request.symbol) throw new LspError('readSymbol requires an exact name', 'LSP_SYMBOL_REQUIRED')
     if (request.symbol !== undefined && !route.provider.supportsSymbolTarget) {
       throw new LspError('provider does not support symbol targets', 'LSP_UNSUPPORTED_OPERATION')
     }

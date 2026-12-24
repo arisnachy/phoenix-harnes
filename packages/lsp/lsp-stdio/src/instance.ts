@@ -24,6 +24,8 @@ import {
   normalizeHover,
   normalizeLocations,
   resolveDocumentSymbol,
+  findDocumentSymbol,
+  sliceDeclaration,
   requestMethod,
   supportsOperation,
   supportsTransientOpen,
@@ -175,6 +177,11 @@ export class LspInstance {
         const requestId = this.connection.peekNextId()
         const send = this.connection.request('textDocument/documentSymbol', { textDocument: { uri } })
         const symbols = signal === undefined ? await send : await this.raceAbort(send, requestId, signal)
+        if (request.operation === 'readSymbol') {
+          if (source.version === undefined) throw new LspError('Missing verified source version', 'LSP_SOURCE_UNVERIFIED')
+          const { range } = findDocumentSymbol(symbols, request.symbol)
+          return { kind: 'symbol', uri, range, text: sliceDeclaration(source.text, range), version: source.version }
+        }
         position = resolveDocumentSymbol(symbols, request.symbol)
       }
       const payload = await this.sendRequest(request.operation, uri, position, signal)

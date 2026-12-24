@@ -52,7 +52,7 @@ export const DEFAULT_LSP_TOOL_TIMEOUT_MS = 60_000
 
 /** The stable system-prompt guidance positioning LSP as a precision aid. */
 export const LSP_PROMPT_TEXT =
-  'Use search/read for ordinary navigation. Use lsp when textual matches are ambiguous or before a change requires precise definitions, implementations, or references. Positions are one-based line and character (UTF-16). Alternatively provide the exact symbol name in its defining file; it is resolved again on each query. findReferences includes declarations and references, not a certified call graph; inspect returned test files for linked tests.'
+  'Use readSymbol with an exact name to obtain a whole declaration and its file version. For a structural replacement, first register a read using that expected_version, then use edit with exact declaration text and expected_version. Use search/read for ordinary navigation. Use lsp when textual matches are ambiguous or before a change requires precise definitions, implementations, or references. Positions are one-based line and character (UTF-16). Alternatively provide the exact symbol name in its defining file; it is resolved again on each query. findReferences includes declarations and references, not a certified call graph; inspect returned test files for linked tests.'
 
 /** Plugin configuration: result caps and the timeout budget. */
 export interface Config {
@@ -106,13 +106,13 @@ export function apply(ctx: Context, config: Config): void {
   ctx.tools.register(defineTool({
     name: 'lsp',
     description:
-      'Query a language server for precise code navigation. operation is one of goToDefinition, findReferences, goToImplementation, hover. Provide exact symbol name OR one-based UTF-16 line and character. findReferences includes the declaration.',
+      'Query a language server for precise code navigation. operation is one of goToDefinition, findReferences, goToImplementation, hover, readSymbol. Provide exact symbol name OR one-based UTF-16 line and character. findReferences includes the declaration.',
     parameters: {
       operation: {
         type: 'string',
         required: true,
         enum: [...LSP_OPERATIONS],
-        description: 'goToDefinition, findReferences, goToImplementation, or hover.',
+        description: 'goToDefinition, findReferences, goToImplementation, hover, or readSymbol (symbol required).',
       },
       file_path: { type: 'string', required: true, description: 'The source file to query, relative to the workspace or absolute.' },
       line: { type: 'number', description: 'One-based line of the cursor.' },
@@ -146,6 +146,17 @@ export function apply(ctx: Context, config: Config): void {
             type: 'object',
             additionalProperties: false,
             properties: {
+              kind: { type: 'string', required: true, const: 'symbol' },
+              uri: { type: 'string', required: true },
+              range: { ...LSP_RANGE_OUTPUT_SCHEMA, required: true },
+              text: { type: 'string', required: true },
+              version: { type: 'string', required: true },
+            },
+          },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
               kind: { type: 'string', required: true, const: 'hover' },
               hover: {
                 required: true,
@@ -171,6 +182,11 @@ export function apply(ctx: Context, config: Config): void {
             return [{ type: 'text', text: formatLocations(value.locations, value.resolvedWorkspaceUri, resolved.maxLocations, resolved.maxResultChars) }]
           case 'hover':
             return [{ type: 'text', text: formatHover(value.hover, resolved.maxResultChars) }]
+          case 'symbol': {
+            const header = `Declaration lines ${value.range.start.line + 1}-${value.range.end.line + 1}; version: ${value.version}\n`
+            const text = header + value.text
+            return [{ type: 'text', text: text.length <= resolved.maxResultChars ? text : header + 'Declaration exceeds output limit; read exact version using pages before editing.' }]
+          }
           /* v8 ignore next -- exhaustive over the output schema's closed union; unreachable. */
           default:
             return assertNever(value, 'tool-lsp output')
@@ -204,6 +220,8 @@ export function apply(ctx: Context, config: Config): void {
             })),
             resolvedWorkspaceUri: result.resolvedWorkspaceUri,
           }
+        case 'symbol':
+          return { kind: 'symbol' as const, uri: result.uri, range: { start: { ...result.range.start }, end: { ...result.range.end } }, text: result.text, version: result.version }
         case 'hover':
           return {
             kind: 'hover' as const,

@@ -12,7 +12,7 @@ import { posix, win32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** The four operations the tool exposes, as a runtime tuple for schema enum + validation. */
-export const LSP_OPERATIONS: readonly LspOperation[] = ['goToDefinition', 'findReferences', 'goToImplementation', 'hover']
+export const LSP_OPERATIONS: readonly LspOperation[] = ['goToDefinition', 'findReferences', 'goToImplementation', 'hover', 'readSymbol']
 
 /** Default cap on rendered locations before an omission marker is appended. */
 export const DEFAULT_MAX_LOCATIONS = 100
@@ -56,6 +56,7 @@ export function parseLspArgs(args: LspToolArgs): LspToolInput {
     }
     return { operation: args.operation, filePath: args.file_path, symbol: args.symbol, position: { line: 0, character: 0 } }
   }
+  if (args.operation === 'readSymbol') throw new Error('readSymbol requires an exact symbol name')
   const line = oneBased(args.line, 'line')
   const character = oneBased(args.character, 'character')
   return {

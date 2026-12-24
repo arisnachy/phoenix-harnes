@@ -36,6 +36,7 @@ export function requestMethod(operation: LspOperation): string {
     case 'findReferences': return 'textDocument/references'
     case 'goToImplementation': return 'textDocument/implementation'
     case 'hover': return 'textDocument/hover'
+    case 'readSymbol': return 'textDocument/documentSymbol'
     /* v8 ignore next -- exhaustive over the closed LspOperation union; unreachable. */
     default: return assertNever(operation, 'requestMethod')
   }
@@ -48,6 +49,7 @@ function capabilityValue(capabilities: WireServerCapabilities, operation: LspOpe
     case 'findReferences': return capabilities.referencesProvider
     case 'goToImplementation': return capabilities.implementationProvider
     case 'hover': return capabilities.hoverProvider
+    case 'readSymbol': return capabilities.documentSymbolProvider
     /* v8 ignore next -- exhaustive over the closed LspOperation union; unreachable. */
     default: return assertNever(operation, 'capabilityValue')
   }
@@ -113,7 +115,13 @@ function toRange(range: WireRange): LspRange {
  */
 export function resolveDocumentSymbol(payload: unknown, symbol: string): LspPosition {
   if (!Array.isArray(payload) && payload !== null) throw malformedResponse('Expected document symbols')
-  const matches: LspPosition[] = []
+  return findDocumentSymbol(payload, symbol).selection.start
+}
+
+/** Resolve both the precise name cursor and complete declaration span, without text matching. */
+export function findDocumentSymbol(payload: unknown, symbol: string): { selection: LspRange; range: LspRange } {
+  if (!Array.isArray(payload) && payload !== null) throw malformedResponse('Expected document symbols')
+  const matches: { selection: LspRange; range: LspRange }[] = []
   const pending: unknown[] = Array.isArray(payload) ? [...(payload as unknown[])] : []
   while (pending.length > 0) {
     const item = pending.pop()
@@ -122,7 +130,10 @@ export function resolveDocumentSymbol(payload: unknown, symbol: string): LspPosi
     if (typeof record.name !== 'string' || !isRange(record.selectionRange)) {
       throw malformedResponse('Document symbol has no precise selection range')
     }
-    if (record.name === symbol) matches.push(toRange(record.selectionRange).start)
+    if (record.name === symbol) {
+      if (!isRange(record.range)) throw malformedResponse('Document symbol has no declaration range')
+      matches.push({ selection: toRange(record.selectionRange), range: toRange(record.range) })
+    }
     if (record.children !== undefined) {
       if (!Array.isArray(record.children)) throw malformedResponse('Malformed document symbol children')
       for (const child of record.children as unknown[]) pending.push(child)
@@ -133,6 +144,28 @@ export function resolveDocumentSymbol(payload: unknown, symbol: string): LspPosi
     throw new LspError(`Expected one exact declaration named "${symbol}", found ${matches.length}; use cursor coordinates to disambiguate`, 'LSP_SYMBOL_AMBIGUOUS')
   }
   return match
+}
+
+/** Convert a protocol range to exact source bytes (UTF-16 offsets, CRLF aware). */
+export function sliceDeclaration(text: string, range: LspRange): string {
+  const starts = [0]
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) starts.push(i + 1)
+  }
+  const offset = (position: LspPosition): number => {
+    const start = starts[position.line]
+    const next = starts[position.line + 1] ?? text.length
+    if (start === undefined) throw malformedResponse('Declaration range is outside source')
+    let end = next
+    if (end > start && text.charCodeAt(end - 1) === 10) end--
+    if (end > start && text.charCodeAt(end - 1) === 13) end--
+    if (position.character > end - start) throw malformedResponse('Declaration column is outside source')
+    return start + position.character
+  }
+  const start = offset(range.start)
+  const end = offset(range.end)
+  if (end <= start) throw malformedResponse('Declaration range is empty or reversed')
+  return text.slice(start, end)
 }
 
 /** Whether a record is a `LocationLink` (has `targetUri` + `targetSelectionRange`). */
