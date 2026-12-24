@@ -18,3 +18,29 @@ test('natural ending reviews the unchanged physical seam in the longer assembled
   assert.deepEqual(scope.windows.map(w=>w.boundaryFrame),[144,291])
   assert.throws(()=>planNiko12SeamReviews(302,144,[]))
 })
+
+test('master gate never approves a cut with unconfirmed physical transfer (actual 143-144 regression)',async()=>{
+  const { assessNikoMasterVisualReview }=await import('../src/local-h3-niko-master-visual.ts')
+  const plan=planNiko12SeamReviews(302,144,[],true)
+  const candidateSha='a'.repeat(64)
+  const evidence={ candidateSha,measured:{ status:'measured',candidateSha,unreviewedCandidateFrames:[] },results:[{
+    window:plan.windows[0]!,verdict:{ candidateSha,status:'not-certified',frames:[138,143,144,145,150],
+      findings:[{ check:'continuity',decision:'unclear',frames:[143,144],reason:'The envelope appears in another actor’s hands without visible reception.' }] },
+  }],remaining:[] }
+  const blocked=assessNikoMasterVisualReview(evidence,plan.windows)
+  assert.equal(blocked.status,'blocked')
+  assert.deepEqual(blocked.boundaries,[144])
+  assert.equal(assessNikoMasterVisualReview({ ...evidence,results:[{ ...evidence.results[0]!,verdict:{ ...evidence.results[0]!.verdict,status:'visual-mismatch' } }] },plan.windows).status,'blocked')
+  assert.equal(assessNikoMasterVisualReview({ ...evidence,results:[] },plan.windows).status,'blocked')
+  assert.equal(assessNikoMasterVisualReview({ ...evidence,results:[{ ...evidence.results[0]!,verdict:{ ...evidence.results[0]!.verdict,candidateSha:'b'.repeat(64),status:'consistent-samples',findings:[] } }] },plan.windows).status,'blocked')
+  const clean={ ...evidence,results:[{ ...evidence.results[0]!,verdict:{ ...evidence.results[0]!.verdict,status:'consistent-samples',findings:[{ check:'continuity',decision:'match',frames:[138,150],reason:'The same holder remains in view.' }] } }] }
+  assert.equal(assessNikoMasterVisualReview(clean,plan.windows).status,'consistent-samples')
+})
+
+test('master seam review covers every retained-shot boundary, independent of duration',async()=>{
+  const { planNikoSeamReviews }=await import('../src/local-h3-niko-master-visual.ts')
+  const p=planNikoSeamReviews(432,[144,288],[{ frame:144 },{ frame:151 },{ frame:300 }])
+  assert.deepEqual(p.windows.map(w=>w.boundaryFrame),[144,288,151,300])
+  assert.deepEqual(p.windows[1]?.sampleOrdinals,[282,287,288,289,294])
+  assert.throws(()=>planNikoSeamReviews(432,[288,144],[]))
+})

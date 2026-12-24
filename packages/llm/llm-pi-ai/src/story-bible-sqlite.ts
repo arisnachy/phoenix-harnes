@@ -47,12 +47,12 @@ export interface StoryDraft {
   beats: readonly { id: string; shot: number; storyTime: number; presentation: number }[]
   versions: readonly {
     entityId: string
-    attribute: 'wardrobe' | 'voice' | 'appearance' | 'position' | 'holder' | 'state'
+    attribute: 'wardrobe' | 'voice' | 'appearance' | 'position' | 'holder' | 'state' | 'physical' | 'psychological' | 'location' | 'health' | 'relationship' | 'goal' | 'life-status'
     storyTime: number
     value: string
   }[]
-  facts: readonly { id: string; text: string; knownBy: readonly string[]; storyTime: number }[]
-  obligations: readonly { id: string; setup: string; resolution: string | null }[]
+  facts: readonly { id: string; text: string; knownBy: readonly string[]; storyTime: number; audienceRevealPresentation?:number }[]
+  obligations: readonly { id: string; setup: string; resolution: string | null; dueStoryTime?:number; dueEpisode?:number }[]
 }
 
 export interface StoryObservation {
@@ -62,9 +62,11 @@ export interface StoryObservation {
   candidateSha: string
   receiptSha: string
   status: 'observed' | 'rejected' | 'inconclusive'
-  storyTime: number
-  presentation: number
+  storyTime: number | null
+  presentation: number | null
   observation: unknown
+  narrativeTimeSource?: 'authored-plan' | 'unknown'
+  source?: 'accepted-niko'
 }
 
 interface EpisodeRevision {
@@ -172,8 +174,8 @@ function unique(items: readonly { id: string }[]): boolean {
 }
 
 const object = (raw: unknown): raw is Record<string,unknown> => !!raw && typeof raw === 'object' && !Array.isArray(raw)
-const keys = (raw: unknown, expected: readonly string[]) => object(raw) && Object.keys(raw).length === expected.length
-  && expected.every(key => Object.hasOwn(raw,key))
+const keys = (raw: unknown, expected: readonly string[], optional:readonly string[]=[]) => object(raw)
+  && Object.keys(raw).every(key=>expected.includes(key)||optional.includes(key)) && expected.every(key => Object.hasOwn(raw,key))
 const rowLists = {
   entities: ['id','kind','name'], beats: ['id','shot','storyTime','presentation'],
   versions: ['entityId','attribute','storyTime','value'], facts: ['id','text','knownBy','storyTime'],
@@ -188,7 +190,8 @@ const rowLists = {
 export function parseStoryDraft(raw:unknown, total:number):StoryDraft {
   if (!natural(total,1) || !object(raw) || !keys(raw,Object.keys(rowLists))) throw Error('Invalid story draft')
   for (const [field, expected] of Object.entries(rowLists)) {
-    if (!Array.isArray(raw[field]) || !raw[field].every(row => keys(row,expected))) throw Error('Invalid story draft rows')
+    if (!Array.isArray(raw[field]) || !raw[field].every(row => keys(row,expected,field==='facts'?['audienceRevealPresentation']:
+      field==='obligations'?['dueStoryTime','dueEpisode']:[]))) throw Error('Invalid story draft rows')
   }
   const data = JSON.stringify(raw)
   if (data.length > 500_000) throw Error('Story draft too large')
@@ -201,11 +204,13 @@ export function parseStoryDraft(raw:unknown, total:number):StoryDraft {
       || !natural(b.storyTime) || !natural(b.presentation,1))
     || new Set(story.beats.map(b => b.presentation)).size !== story.beats.length
     || story.versions.some(v => !entities.has(v.entityId) || !natural(v.storyTime)
-      || !['wardrobe','voice','appearance','position','holder','state'].includes(v.attribute) || !bounded(v.value))
+      || !['wardrobe','voice','appearance','position','holder','state','physical','psychological','location','health','relationship','goal','life-status'].includes(v.attribute) || !bounded(v.value))
     || story.facts.some(f => typeof f.id !== 'string' || !bounded(f.text) || !natural(f.storyTime)
-      || !Array.isArray(f.knownBy) || f.knownBy.some(k => !entities.has(k)))
+      || !Array.isArray(f.knownBy) || f.knownBy.some(k => !entities.has(k))
+      || (f.audienceRevealPresentation!==undefined&&!natural(f.audienceRevealPresentation,1)))
     || story.obligations.some(o => typeof o.id !== 'string' || !bounded(o.setup)
-      || (o.resolution !== null && !bounded(o.resolution)))) throw Error('Invalid story references')
+      || (o.resolution !== null && !bounded(o.resolution))
+      || (o.dueStoryTime!==undefined&&!natural(o.dueStoryTime)) || (o.dueEpisode!==undefined&&!natural(o.dueEpisode,1)))) throw Error('Invalid story references')
   return story
 }
 
@@ -254,13 +259,100 @@ export async function readStoryContext(folder:string, project:string, episode:nu
     // If very verbose records still exceed the envelope, return identity/counts
     // rather than partial text or a malformed draft. No additional plan limit.
     const selected = selection && JSON.stringify(selection).length <= max ? selection : undefined
+    const evidence=db.prepare('SELECT evidence FROM evidence WHERE episode=? AND revision_sha=? AND shot<=? ORDER BY shot DESC LIMIT 3')
+      .all(episode,current.sha,Number(current.completed)).map(r=>JSON.parse(String(r.evidence)) as StoryObservation)
+    const observed=evidence.filter(item=>item.source==='accepted-niko').map((item)=>{
+      const raw=object(item.observation)?item.observation:undefined
+      const endpoint=raw&&object(raw.endpoint)?raw.endpoint:undefined
+      const value={ shot:item.shot,status:item.status,candidateSha:item.candidateSha,receiptSha:item.receiptSha,
+        storyTime:item.storyTime,presentation:item.presentation,narrativeTimeSource:item.narrativeTimeSource,
+        source:'observed-not-canon' as const,...(endpoint?{ endpoint }:{} ) }
+      if(JSON.stringify(value).length<=10_000)return value
+      const { endpoint:_endpoint,...identity }=value
+      return { ...identity,truncated:true as const }
+    })
     db.exec('COMMIT')
-    return { source:'planned-not-observed' as const, episode, revision:Number(current.revision),
+    return { source:'planned-not-observed'  as const, episode, revision:Number(current.revision),
       revisionSha:current.sha, checkpointSha:String(current.snapshot_sha), status:String(current.status),
       completed:Number(current.completed), total:Number(current.total),
-      truncated, ...(selected ? { story:selected } : {}),
+      truncated, observed, ...(selected ? { story:selected } : {}),
       ...(story ? { counts:Object.fromEntries(Object.keys(rowLists).map(k => [k,story[k as keyof StoryDraft].length])) } : {}) }
   } finally { db.close() }
+}
+
+export interface HistoricalStoryQuery {
+  storyTime:number
+  audienceThroughEpisode:number
+  audienceThroughPresentation:number
+}
+
+/** Two clocks: simulations of authored historical state do not establish
+ * physical canon, while an intended audience reveal follows presentation.
+ * @param folder - Authorized project folder.
+ * @param project - Stable project ID.
+ * @param query - Story instant plus independent presentation cursor.
+ * @returns Bounded provenance-rich authored state, never approved observations.
+ */
+export async function readHistoricalStoryPlan(folder:string,project:string,query:HistoricalStoryQuery){
+  if(!natural(query.storyTime)||!natural(query.audienceThroughEpisode)||!natural(query.audienceThroughPresentation))
+    throw Error('Invalid historical story query')
+  const db=await openBible(folder,project,false)
+  if(!db)return undefined
+  const cte=`WITH active AS (
+    SELECT d.episode,d.revision_sha,d.story FROM story_drafts d JOIN checkpoints c ON c.episode=d.episode
+    JOIN revisions r ON r.episode=c.episode AND r.revision=c.revision AND r.sha=d.revision_sha
+    WHERE d.rowid=(SELECT MAX(d2.rowid) FROM story_drafts d2 WHERE d2.episode=d.episode AND d2.revision_sha=d.revision_sha)
+  )`
+  try{
+    db.exec('BEGIN')
+    type Version=StoryDraft['versions'][number]
+    type Fact=StoryDraft['facts'][number]
+    type Obligation=StoryDraft['obligations'][number]
+    type Provenance={ episode:number;revisionSha:string }
+    const decode=<T extends object>(rows:Record<string,unknown>[])=>rows.map(r=>({
+      ...JSON.parse(String(r.value)) as T,episode:Number(r.episode),revisionSha:String(r.revision_sha),
+    }) as T&Provenance)
+    const states=decode<Version>(db.prepare(cte+`, expanded AS(
+      SELECT active.episode,active.revision_sha,j.value,
+        DENSE_RANK() OVER(PARTITION BY json_extract(j.value,'$.entityId'),json_extract(j.value,'$.attribute')
+          ORDER BY json_extract(j.value,'$.storyTime') DESC) rank
+      FROM active,json_each(active.story,'$.versions') j WHERE json_extract(j.value,'$.storyTime')<=?
+    ) SELECT episode,revision_sha,value FROM expanded WHERE rank=1 ORDER BY episode DESC LIMIT 101`).all(query.storyTime))
+    const facts=decode<Fact>(db.prepare(cte+`, expanded AS(
+      SELECT active.episode,active.revision_sha,j.value,
+        DENSE_RANK() OVER(PARTITION BY json_extract(j.value,'$.id') ORDER BY json_extract(j.value,'$.storyTime') DESC) rank
+      FROM active,json_each(active.story,'$.facts') j WHERE json_extract(j.value,'$.storyTime')<=?
+    ) SELECT episode,revision_sha,value FROM expanded WHERE rank=1 ORDER BY episode DESC LIMIT 101`).all(query.storyTime))
+    const audienceReveals=decode<Fact>(db.prepare(cte+`
+      SELECT active.episode,active.revision_sha,j.value FROM active,json_each(active.story,'$.facts') j
+      WHERE json_extract(j.value,'$.audienceRevealPresentation') IS NOT NULL
+        AND (active.episode<? OR (active.episode=? AND json_extract(j.value,'$.audienceRevealPresentation')<=?))
+      ORDER BY active.episode DESC LIMIT 101`).all(query.audienceThroughEpisode,query.audienceThroughEpisode,query.audienceThroughPresentation))
+    const obligations=decode<Obligation>(db.prepare(cte+`, expanded AS(
+      SELECT active.episode,active.revision_sha,j.value,
+        DENSE_RANK() OVER(PARTITION BY json_extract(j.value,'$.id') ORDER BY active.episode DESC) rank
+      FROM active,json_each(active.story,'$.obligations') j
+    ) SELECT episode,revision_sha,value FROM expanded WHERE rank=1 ORDER BY episode DESC LIMIT 101`).all())
+    db.exec('COMMIT')
+    // Equal-time conflicting state versions remain visible; never silently
+    // decide the creative truth. Omitted records are identified as truncated.
+    const conflictKeys=[...new Set(states.filter(a=>states.some(b=>a.entityId===b.entityId&&a.attribute===b.attribute
+      &&a.storyTime===b.storyTime&&a.value!==b.value)).map(a=>a.entityId+':'+a.attribute))]
+    const trim=<T>(items:T[])=>{
+      const result:T[]=[]
+      let bytes=0
+      for(const item of items.slice(0,100)){
+        const size=JSON.stringify(item).length
+        if(bytes+size>8000)break
+        result.push(item);bytes+=size
+      }
+      return result
+    }
+    const visible={ states:trim(states),facts:trim(facts),audienceReveals:trim(audienceReveals),obligations:trim(obligations) }
+    const truncated=visible.states.length<states.length||visible.facts.length<facts.length
+      ||visible.audienceReveals.length<audienceReveals.length||visible.obligations.length<obligations.length
+    return { source:'authored-history-not-canon' as const,query,...visible,truncated,conflictKeys,approvals:[] as never[] }
+  }finally{db.close()}
 }
 
 /** Source identity is shared with the existing JSON resume ledger. */
@@ -268,11 +360,83 @@ export function storyCheckpointRevisionSha(value:StoryCheckpoint):string {
   return digest([value.cast,value.draft,value.artifact])
 }
 
+function putObservation(db:DatabaseSync, input:StoryObservation):void {
+  const serialized=JSON.stringify(input)
+  if(serialized.length>500_000)throw Error('Observation too large')
+  const prior=db.prepare('SELECT evidence FROM evidence WHERE episode=? AND revision_sha=? AND shot=? AND receipt_sha=?')
+    .get(input.episode,input.revisionSha,input.shot,input.receiptSha)
+  if(prior){
+    if(prior.evidence!==serialized)throw Error('Conflicting evidence receipt')
+    return
+  }
+  db.prepare('INSERT INTO evidence VALUES(?,?,?,?,?,?,?)').run(input.episode,input.revisionSha,input.shot,input.receiptSha,
+    input.candidateSha,input.status,serialized)
+}
+
+/** Internal Host result, never a tool argument. The model cannot submit an
+ * acceptance receipt. Recheck all three exact hashes and retained endpoint,
+ * and keep candidate-local entity IDs in their original identity scope. */
+export async function recordAcceptedStoryEvidence(folder:string,project:string,episode:number,revisionSha:string,
+  completed:number,bundle:unknown):Promise<void>{
+  if(!object(bundle)||bundle.seriesId!==project||bundle.episode!==episode||bundle.revisionSha!==revisionSha
+    ||!hex.test(revisionSha)||!natural(completed,1)||!Array.isArray(bundle.records)||bundle.records.length>240)
+    throw Error('Accepted story evidence revision mismatch')
+  const records=bundle.records as unknown[]
+  await withWrite(folder,project,(db)=>{
+    const current=currentRevision(db,episode)
+    if(current?.sha!==revisionSha||completed>Number(current.total))throw Error('Accepted story evidence revision mismatch')
+    const row=db.prepare('SELECT story FROM story_drafts WHERE episode=? AND revision_sha=? ORDER BY rowid DESC LIMIT 1').get(episode,revisionSha)
+    const story=row?parseStoryDraft(JSON.parse(String(row.story)),Number(current.total)):undefined
+    const ordinals=new Set<number>(),hostRevisions=new Set<string>()
+    const priorRows=db.prepare('SELECT evidence FROM evidence WHERE episode=? AND revision_sha=?').all(episode,revisionSha)
+    for(const row of priorRows){
+      const saved=JSON.parse(String(row.evidence)) as StoryObservation
+      const raw=saved.observation
+      if(saved.source==='accepted-niko'&&object(raw)&&object(raw.accepted)&&object(raw.accepted.candidate)
+        &&typeof raw.accepted.candidate.planSha==='string')hostRevisions.add(raw.accepted.candidate.planSha)
+    }
+    for(const raw of records){
+      if(!object(raw)||raw.version!==1||raw.source!=='accepted-observation'||!object(raw.accepted)
+        ||typeof raw.receiptSha!=='string'||!hex.test(raw.receiptSha)||!object(raw.accepted.candidate))throw Error('Invalid accepted story receipt')
+      const { receiptSha,...body }=raw
+      const { candidate,candidateSha,acceptanceSha }=raw.accepted
+      if(!object(candidate)||typeof candidate.planSha!=='string'||!hex.test(candidate.planSha)||typeof candidate.ordinal!=='number'
+        ||!natural(candidate.ordinal,1)||candidate.ordinal>completed||ordinals.has(candidate.ordinal)
+        ||!object(candidate.video)||typeof candidate.video.sha!=='string'||!hex.test(candidate.video.sha)
+        ||!object(candidate.latent)||typeof candidate.latent.sha!=='string'||!hex.test(candidate.latent.sha)
+        ||digest(candidate)!==candidateSha||digest({ candidate,candidateSha })!==acceptanceSha||digest(body)!==receiptSha
+        ||typeof raw.retainedFrames!=='number'||!natural(raw.retainedFrames,3)||raw.retainedFrames>576
+        ||!['observed-samples','unverified'].includes(String(raw.status)))throw Error('Invalid accepted story receipt')
+      ordinals.add(candidate.ordinal);hostRevisions.add(candidate.planSha)
+      if(hostRevisions.size>1)throw Error('Mixed accepted Host revisions')
+      const endpoint=raw.endpoint
+      const observed=raw.status==='observed-samples'
+      if(observed&&(!object(endpoint)||endpoint.frame!==raw.retainedFrames-1
+        ||typeof endpoint.frameSha!=='string'||!hex.test(endpoint.frameSha)||typeof raw.worldReceiptSha!=='string'
+        ||!hex.test(raw.worldReceiptSha)||endpoint.identityScope!==raw.worldReceiptSha||!Array.isArray(endpoint.entities)))
+        throw Error('Invalid retained endpoint receipt')
+      if(!observed&&endpoint!==undefined)throw Error('Unverified receipt contains an observed endpoint')
+      const beats=story?.beats.filter(beat=>beat.shot===candidate.ordinal)??[]
+      const beat=beats.length===1?beats[0]:undefined
+      const input:StoryObservation={ episode,shot:candidate.ordinal,revisionSha,candidateSha:candidate.video.sha,
+        receiptSha,status:observed?'observed':'inconclusive',storyTime:beat?.storyTime??null,presentation:beat?.presentation??null,
+        narrativeTimeSource:beat?'authored-plan':'unknown',source:'accepted-niko',observation:raw }
+      // A different acceptance of the same immutable shot requires a new
+      // authored revision; do not silently replace a previously indexed take.
+      const prior=db.prepare('SELECT receipt_sha FROM evidence WHERE episode=? AND revision_sha=? AND shot=?')
+        .all(episode,revisionSha,candidate.ordinal)
+      if(prior.some(item=>item.receipt_sha!==receiptSha))throw Error('Conflicting accepted shot identity')
+      putObservation(db,input)
+    }
+  })
+}
+
 /** Raw observations are never canon. Only the existing independently approved
  * Cinema ledger can certify observations; this draft index has no promotion API. */
 export async function recordStoryObservation(folder:string, project:string, input:StoryObservation):Promise<void> {
   if (!['observed','rejected','inconclusive'].includes(input.status)) throw Error('Invalid observation status')
-  if (!natural(input.episode,1) || !natural(input.shot,1) || !natural(input.storyTime) || !natural(input.presentation,1)
+  if (!natural(input.episode,1) || !natural(input.shot,1) || input.storyTime === null || input.presentation === null
+    || !natural(input.storyTime) || !natural(input.presentation,1)
     || ![input.revisionSha,input.candidateSha,input.receiptSha].every(s => hex.test(s))) throw Error('Invalid evidence identity')
   const serialized = JSON.stringify(input)
   if (serialized.length > 500_000) throw Error('Observation too large')

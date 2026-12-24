@@ -1,6 +1,7 @@
 import { type Plan, resolveH3SpeakerVoice } from './local-h3-production.js'
 import { assessLocalH3SpeechBudget } from './local-h3-director.js'
 import { assertNikoPlanPreflight, nikoIdentityKey } from './local-h3-niko-preflight.js'
+import { assertSharedContinuityGuards, CANONICAL_CUT_MARKER, type ContinuityContractReceipt } from './local-h3-continuity-contract.js'
 
 export interface NikoShotClock {
   ordinal: number
@@ -18,6 +19,8 @@ export interface NikoTimeline {
   shots: readonly NikoShotClock[]
   targetFrames: number
   finishWarning?: string
+  /** Recibo del contrato común de continuidad; presente siempre que la línea de tiempo compila. */
+  continuity?: ContinuityContractReceipt
 }
 /** Require speech-free overlap only for a real latent continuation. */
 export function nikoSpeechDeadline(deliveredFrames:number,trimTailFrames:number,followingContinuation:boolean):number {
@@ -26,7 +29,8 @@ export function nikoSpeechDeadline(deliveredFrames:number,trimTailFrames:number,
     (deliveredFrames-trimTailFrames)/24-.08))
 }
 const actorKey = nikoIdentityKey
-const cut = /^\s*(?:\[(?:cut|scene change)\]\s*|(?:cut\s+to|corte\s+a|cambio\s+de\s+escena)\b\s*[:–—-]?\s*)/iu
+// Detección canónica de marcas compartida por todas las rutas H3 (fuente única de verdad).
+const cut = CANONICAL_CUT_MARKER
 
 /** Parse explicit first-frame anchors and schedule independent tails before allocating GPU. */
 export function compileNikoTimeline(plan: Plan, options?:{ exactEditorialFrames:96;qualifiedSplit60?:true }): NikoTimeline {
@@ -35,6 +39,10 @@ export function compileNikoTimeline(plan: Plan, options?:{ exactEditorialFrames:
     || !plan.nativeAudio || (plan.dialogue && plan.dialogue.length!==total))throw Error('Plan del director incompatible.')
   if(options && (plan.durationSeconds!==total*4 || total<2 || (total>4&&total!==6&&!(options.qualifiedSplit60===true&&total===15))))throw Error('El director NG requiere tomas editoriales exactas de cuatro segundos.')
   assertNikoPlanPreflight(plan)
+  // Contrato común de continuidad: toda ruta, sin depender de la duración ni de la calificación.
+  // El split editorial NG (exactEditorialFrames:96) delega la igualdad de endpoints en el revisor
+  // local del Host; las comprobaciones estructurales corren siempre aquí.
+  const continuity=assertSharedContinuityGuards(plan.scenes,{ stateEquality:options?.exactEditorialFrames!==96 })
   const cutAware=!!plan.universalCast||!!plan.artReferences?.length||plan.scenes.slice(1).some(scene=>cut.test(scene))
   const known=new Set<string>()
   let currentCast:readonly string[]=[]
@@ -149,7 +157,7 @@ export function compileNikoTimeline(plan: Plan, options?:{ exactEditorialFrames:
       +' segundos útiles. Conserva palabras y voz; divide la acción o amplía la duración.')
   }
   const targetFrames=raw-crop+extra
-  return { cutAware,shots,targetFrames,...(targetFrames!==requested?{
+  return { cutAware,shots,targetFrames,continuity,...(targetFrames!==requested?{
     finishWarning:'Duración real '+(targetFrames/24).toFixed(3)+' s; '+(extra>0?'conservo completo el cierre audiovisual nativo.':'el reloj de video no añade fotogramas inventados.') }: {}) }
 }
 

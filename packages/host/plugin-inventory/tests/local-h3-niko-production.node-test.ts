@@ -457,3 +457,90 @@ test('new retained-event contract schedules dramatic sound in the retained inter
   assert.match(prompt,/\[6\.00s-6\.58s\] Preserve the resulting still state and steady environmental ambience only/)
   assert.equal((prompt.match(/<d>/g)??[]).length,1)
 })
+test('unresolved causal seam preserves candidate but cannot deliver a verified master',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'phoenix-niko-'))
+  try{
+    const group=Buffer.from('group'), pin={ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:sha('model'),
+      graphSha:sha('graph'),workerSha:sha('worker') }
+    const plan={ workspace:root,imagePrompt:'Anime railway at dusk',
+      videoPrompt:'Observe railway',scenes:['Look at the railway','Continue looking'],dialogue:['',''],
+      nativeAudio:{ language:'Spanish',voice:'none',soundscape:'wind',music:'N/A' },durationSeconds:12 }
+    const trace:string[]=[];let inside=false
+    const media:string[]=[], phases:string[]=[]
+    const deps:NikoProductionDeps={
+      pin,
+      drawGroup:async()=>group,
+      preview:async (item)=>{
+        assert.equal(inside,false)
+        assert.equal(sha(item.data),item.sha)
+        if(item.kind==='progress'){ phases.push(item.progress?.phase??'missing');return }
+        if(item.kind==='candidate')trace.push('candidate-'+item.ordinal)
+        media.push(item.kind==='accepted' || item.kind==='candidate' ? item.kind+'-'+item.ordinal : item.kind)
+      },
+      lease:async<T>(fn:()=>Promise<T>)=>{assert.ok(!inside);inside=true;try{return await fn()}finally{inside=false}},
+      render:async(input)=>{
+        assert.equal(inside,true)
+        trace.push('render'+input.shotId)
+        if(input.shotId==='shot-2'){assert.equal(input.predecessor?.accepted,true);assert.ok(input.predecessor?.latent.sha)}
+        await mkdir(input.attemptRoot,{ recursive:true })
+        const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir)
+        const v=join(dir,'take.mp4'),l=join(dir,'clip.safetensors'),
+          vb=Buffer.from('video '+input.shotId),lb=Buffer.from('latent '+input.shotId)
+        await writeFile(v,vb);await writeFile(l,lb)
+        return { attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
+          graphSha:sha('actual graph'),modelSha:pin.checkpointSha,runtimeSha:pin.workerSha,
+          previousAcceptedLatentSha:input.predecessor?.latent.sha??null,status:'candidate' as const,
+          video:{ path:v,sha:sha(vb),bytes:vb.length },
+          latent:{ path:l,sha:sha(lb),bytes:lb.length,format:'niko-h3-av-safetensors' as const },
+          fps:24,rawFrames:158,trimHeadFrames:input.predecessor?22:0,trimTailFrames:0,
+          deliveredFrames:input.predecessor?136:158,audioSampleRate:32000,
+          audioSamples:Math.round((input.predecessor?136:158)*32000/24) }
+      },
+      verify:async()=>{assert.equal(inside,false);trace.push('verify');return { picture:true,voice:true,tailSpeechFree:true }},
+      assemble:async(paths,out)=>{assert.equal(inside,false);assert.equal(paths.length,2);await writeFile(out,'master')},
+      reviewAssembledVisual:async()=>({ status:'blocked' as const,boundaries:[144],reason:'Required transfer was not observed.' }),
+    }
+    const signal=new AbortController().signal
+    assert.deepEqual(await produceNikoDirector(root,plan,signal,deps),{ completed:1,total:2 })
+    await assert.rejects(produceNikoDirector(root,plan,signal,deps),/Required transfer was not observed/u)
+    await assert.rejects(produceNikoDirector(root,plan,signal,deps),/Required transfer was not observed/u)
+    assert.deepEqual(trace,['rendershot-1','candidate-1','verify','rendershot-2','candidate-2','verify'])
+    assert.equal(media.filter(m=>m==='assembly').length,1)
+    assert.ok(!phases.includes('done'));assert.equal(trace.filter(t=>t.startsWith('render')).length,2)
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
+
+
+test('semantic causal preflight rejects a missing physical action before drawing or leasing GPU',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'phoenix-niko-causal-'))
+  try{
+    let drawn=0,leased=0
+    const plan={ workspace:root,imagePrompt:'Woman holds a cup',videoPrompt:'She gives the cup to the man',
+      scenes:['She extends the cup but keeps holding it','The man is already holding the cup'],dialogue:['',''],
+      nativeAudio:{ language:'Spanish',voice:'none',soundscape:'wind',music:'N/A' },durationSeconds:12 }
+    const deps:NikoProductionDeps={
+      pin:{ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:sha('model'),graphSha:sha('graph'),workerSha:sha('worker') },
+      reviewPlan:async(p)=>{assert.deepEqual(p.scenes,plan.scenes);throw Error('Missing causal transfer')},
+      drawGroup:async()=>{drawn++;throw Error('Unexpected draw')},
+      lease:async<T>(fn:()=>Promise<T>)=>{leased++;return fn()},
+      render:async()=>{throw Error('Unexpected render')},verify:async()=>{throw Error('Unexpected verify')},
+      assemble:async()=>{throw Error('Unexpected assemble')},
+    }
+    await assert.rejects(produceNikoDirector(root,plan,new AbortController().signal,deps),/Missing causal transfer/u)
+    assert.equal(drawn,0);assert.equal(leased,0)
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
+
+test('visual-only custody evidence prevents prop teleportation without telling the speaker to repeat it',()=>{
+  const plan={ workspace:'test',imagePrompt:'A rainy lighthouse',videoPrompt:'The man reacts',durationSeconds:12,
+    scenes:['Elena holds the key.','[speaker: Tomas] Tomas answers quietly.'],dialogue:['','No lo sé.'],
+    nativeAudio:{ language:'Spanish',voice:'older male',soundscape:'rain',music:'N/A' } }
+  const context={ cast:['Tomas'],speakerReference:true,continuation:false,deliveredFrames:158,keepFrames:144,followingContinuation:false,
+    physicalCustody:'key was last observed held by woman in green coat in shot 1.',repairCustody:true }
+  const prompt=buildNikoShotPrompt(plan,2,plan.scenes[1]!,plan.dialogue[1]!,'Tomas','older male',context)
+  const retention=prompt.split('retention_analysis:\n')[1]?.split('detailed_description:\n')[0]??''
+  assert.match(retention,/key was last observed held by woman in green coat/)
+  assert.match(retention,/authored visible handover changes possession/)
+  assert.equal((prompt.match(/<d>/g)??[]).length,1)
+  assert.equal(prompt.split('No lo sé.').length-1,1)
+})

@@ -122,7 +122,7 @@ async function mountAgentLoop(adapter?: LlmAdapter, maxStepsPerTurn?: number): P
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime, { mcpToolLazyThreshold: 1 })
   await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop, { agents: [], maxStepsPerTurn })
+  await ctx.plugin(AgentLoop, { agents: [], ...(maxStepsPerTurn===undefined?{}:{ maxStepsPerTurn }) })
   if (adapter !== undefined) ctx.llm.registerAdapter(['phoenix-local'], adapter)
   return ctx
 }

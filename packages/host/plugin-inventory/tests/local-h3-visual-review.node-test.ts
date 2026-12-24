@@ -102,3 +102,18 @@ test('actual Mira mouth sample pattern confirms visible contrast, not lip synchr
   assert.equal(assessH3MouthSampleStates(states.map(s=>({ ...s,observation:s.observation==='open'?'other-open':'other-closed',otherSpeaker:'Luis' })),frames,speech)?.decision,'mismatch')
   assert.equal(assessH3MouthSampleStates(states.map(s=>({ ...s,observation:'unclear' })),frames,speech)?.decision,'unclear')
 })
+
+test('a bounded visual-only master seam can use true frame numbers beyond a single clip',async()=>{
+  const frames=[714,719,720,721,726]
+  const { speech:_speech,...base }=shot
+  const input:VisualInput={ ...base,rawFrames:1440,trimHead:714,trimTail:1440-727,visualOnly:true,
+    boundaryFrame:720,sampleOrdinals:frames }
+  let actual:readonly number[]=[]
+  const result=await inspectH3CandidateVisual(input,{
+    waitForMediaRestore:async()=>true,localVisionAvailable:async()=>true,
+    extract:async(numbers)=>{actual=numbers;return numbers.map(frame=>({ frame,png:tinyPng }))},
+    reviewLocal:async()=>({ findings:['cast','props','style','continuity'].map(check=>({ check,decision:'match',frames:[714,726],
+      reason:'Same observed identity and physical state.' })) }),
+  },signal)
+  assert.deepEqual(actual,frames);assert.equal(result.status,'consistent-samples')
+})

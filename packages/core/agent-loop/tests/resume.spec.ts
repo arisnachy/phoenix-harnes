@@ -31,7 +31,7 @@ async function mountPersistentHarness(root: string, adapter: MockAdapter, maxSte
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop, { agents: [], maxStepsPerTurn })
+  await ctx.plugin(AgentLoop, { agents: [], ...(maxStepsPerTurn===undefined?{}:{ maxStepsPerTurn }) })
   await ctx.plugin(JsonlSessionPersistence, { root })
   ctx.llm.registerAdapter(['mock'], adapter)
   return ctx
@@ -652,7 +652,7 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
         } else if (mode === 'unknown') {
           outcome.data.error = { name: 'ToolError', code: 'TOOL_OUTCOME_UNKNOWN' }
         } else if (mode === 'wrong-marker') {
-          marker.content = [{ type: 'text', text: 'An unrelated passive plugin message.' }]
+          prefix[prefix.indexOf(splice)] = { ...splice, data: { ...splice.data, inserted: [{ ...marker, content: [{ type: 'text', text: 'An unrelated passive plugin message.' }] }, ...splice.data.inserted.slice(1)] } }
         } else if (mode === 'no-effect') {
           const call = prefix.findLast(event => event.type === 'tool/call')
           if (call?.type !== 'tool/call') throw new Error('missing tool call')
