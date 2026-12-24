@@ -542,7 +542,7 @@ test('an uncertified crop recovers by editing the exact approved source once, an
   assert.equal(await recover({ ...request,previousFrame,subjectContext },draw,lease,async()=>verified),verified)
   assert.deepEqual((calls[3] as { references:unknown }).references,[{ name:'Previous retained subject context',png:subjectContext }])
   assert.equal(await recover({ ...request,previousFrame,singleSubject:true },draw,lease,async()=>verified),verified)
-  assert.deepEqual((calls[4] as { references:unknown }).references,[{ name:'Approved scene',png:original }])
+  assert.deepEqual((calls[4] as { references:unknown }).references,[{ name:'Previous retained frame',png:previousFrame }])
 })
 
 
@@ -694,10 +694,10 @@ test('a single actor opening edit and its corrective retry both receive the true
     async candidate=>candidate===fixed?candidate:undefined,
     ()=>({ png:first,reason:'The sheet and book are swapped.' }))
   assert.equal(result,fixed)
-  assert.equal(calls[0]?.references[0]?.png,group)
-  assert.equal(calls[0]?.continuityReference,retained)
-  assert.equal(calls[1]?.references[0]?.png,first)
-  assert.equal(calls[1]?.continuityReference,retained)
+  assert.deepEqual(calls[0]?.references,[{ name:'Previous retained frame',png:retained }])
+  assert.equal(calls[0]?.continuityReference,undefined,'do not reproduce two reference panels in the output')
+  assert.deepEqual(calls[1]?.references,[{ name:'Previous retained frame',png:retained }])
+  assert.equal(calls[1]?.continuityReference,undefined)
   assert.match(calls[0]?.prompt??'',/physical state/)
   assert.match(calls[1]?.prompt??'',/physical state/)
 })
