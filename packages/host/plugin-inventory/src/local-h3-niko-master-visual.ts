@@ -76,3 +76,20 @@ export function assessNikoMasterVisualReview(e:MasterVisualEvidence,expected:rea
     reason:diagnostics.join(' ').slice(0,1200)||'Quedan cambios visuales por revisar.' }
   return { status:'consistent-samples',boundaries:expected.map(w=>w.boundaryFrame),reason:'Muestras de todos los empalmes consistentes; no equivale a certificacion audiovisual completa.' }
 }
+
+
+/** Virtual sample labels retain actual source frame mapping on an unassembled cut. */
+export function planNikoSourceBoundary(lastRetained:number,currentRetained:number){
+  if(!Number.isSafeInteger(lastRetained)||lastRetained<1||!Number.isSafeInteger(currentRetained)||currentRetained<3)
+    throw Error('Invalid source boundary clock')
+  return { boundaryFrame:2,sampleOrdinals:[0,1,2,3,4],
+    sources:[{ source:'prior' as const,frame:Math.max(0,lastRetained-5) },
+      { source:'prior' as const,frame:lastRetained },
+      { source:'candidate' as const,frame:0 },{ source:'candidate' as const,frame:1 },
+      { source:'candidate' as const,frame:Math.min(currentRetained-1,6) }] }
+}
+type SourceVisualStatus='consistent-samples'|'visual-mismatch'|'not-certified'
+export function combineNikoSourceBoundary(scene:SourceVisualStatus,boundary:SourceVisualStatus|undefined){
+  return { picture:scene==='consistent-samples'&&(boundary===undefined||boundary==='consistent-samples'),
+    confirmedMismatch:scene==='visual-mismatch'||boundary==='visual-mismatch' }
+}

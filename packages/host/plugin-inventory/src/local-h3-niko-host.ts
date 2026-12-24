@@ -15,7 +15,7 @@ import { verifyLocalH3Dialogue, type NativeH3SpeechBounds, type H3SpeechEvidence
 import { alignNgShotSpeech } from './local-h3-ng-speech.js'
 import { buildNiko12AudioScope, assessNiko12MasterAudio, reviewNikoMasterShotAudio,
   buildNikoMasterSegmentScope, assessNikoMasterSegments, reviewNikoMasterSegments } from './local-h3-niko-master-audio.js'
-import { buildNikoBoundaryStoryboard, planNikoSeamReviews, assessNikoMasterVisualReview, type NikoMasterVisualReview } from './local-h3-niko-master-visual.js'
+import { buildNikoBoundaryStoryboard, planNikoSeamReviews, assessNikoMasterVisualReview, planNikoSourceBoundary, combineNikoSourceBoundary, type NikoMasterVisualReview } from './local-h3-niko-master-visual.js'
 import { assessNgBoundaryPlan } from './local-h3-ng-continuity.js'
 import { observeH3WorldSamples, createH3LocalVisionVerifier, findH3SpeakerCrop, verifyH3Anchor } from './local-h3-local-vision.js'
 import { composeH3FaceContactSheet, extractH3VisualFrames, h3ConfirmedReviewMismatch } from './local-h3-visual-review.js'
@@ -382,6 +382,43 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         rawFrames:c.deliveredFrames,trimHead:0,trimTail:visualTrim,speechExpected:!!input.line.trim(),
         ...(spokenBounds&&input.speaker?{ speech:{ speaker:input.speaker,startFrame:Math.floor(spokenBounds.start*24),
           endFrame:Math.ceil(spokenBounds.end*24) } }:{}) },signal)
+      // Full-scene review cannot establish an exact cut. Compare the retained source pixels
+      // BEFORE accepting an independent take, not hours later during assembly.
+      let boundaryStatus:typeof visual.status|undefined,boundaryReason=''
+      if(visual.status==='consistent-samples'&&input.prior&&input.timeline.openingAnchor){
+        const prior=input.prior
+        boundaryStatus='not-certified'
+        try{
+          if(hash(await readFile(prior.path,{ signal }))!==prior.sha||hash(await readFile(c.video.path,{ signal }))!==c.video.sha)
+            throw Error('Boundary source changed')
+          const scope=planNikoSourceBoundary(prior.lastKeptFrame,c.deliveredFrames-visualTrim)
+          const extract=async(ordinals:readonly number[],turn:AbortSignal)=>{
+            const mapped=scope.sources
+            const a=await extractH3VisualFrames(media.python,root,prior.path,prior.frames,
+              mapped.filter(f=>f.source==='prior').map(f=>f.frame),turn)
+            const b=await extractH3VisualFrames(media.python,root,c.video.path,c.deliveredFrames,
+              mapped.filter(f=>f.source==='candidate').map(f=>f.frame),turn)
+            return ordinals.flatMap((frame)=>{
+              const source=mapped[frame]
+              const found=source&&(source.source==='prior'?a:b).find(f=>f.frame===source.frame)
+              return found?[{ frame,png:found.png }]:[]
+            })
+          }
+          const boundaryCheck=createH3LocalVisionVerifier({ ...options,extract,cropPng,resizePng,
+            composeContactSheet:(panels,turn)=>composeH3FaceContactSheet(media.python,panels,turn) })
+          const seam=await boundaryCheck({ candidateSha:hash(Buffer.from(prior.sha+c.video.sha)),
+            storyBoard:buildNikoBoundaryStoryboard({ ordinal:input.timeline.ordinal-1,scene:input.timeline.previousScene??'',anchor:'' },
+              { ordinal:input.timeline.ordinal,scene:input.scene,anchor:input.timeline.openingAnchor },2,'corte intencional previsto'),
+            references:refs.slice(0,4),rawFrames:5,trimHead:0,trimTail:0,sampleOrdinals:scope.sampleOrdinals,
+            boundaryFrame:scope.boundaryFrame,visualOnly:true,
+            timeline:{ ...input.timeline,futureScenes:[],previousObservation:
+              'Compare the real retained prior and current opening pixels, not the intended image. A change in prop topology, custody or physical action needs visible cause. Background extras may be outside the new camera framing, not duplicate or teleport.' } },signal)
+          boundaryStatus=seam.status
+          boundaryReason='Empalme previo: '+('findings' in seam?seam.findings.filter(f=>f.decision!=='match')
+            .map(f=>f.check+': '+f.reason).join('; '):'reason' in seam?seam.reason:'sin evidencia')
+        }catch{signal.throwIfAborted();boundaryReason='Empalme previo no concluyente.'}
+      }
+      const pictureGate=combineNikoSourceBoundary(visual.status,boundaryStatus)
       const reason='findings' in visual
         ? visual.findings.filter(f=>f.decision!=='match').map(f=>f.check+': '+f.reason).join('; ').slice(0,360)
         : 'reason' in visual ? visual.reason : undefined
@@ -390,7 +427,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       // Observe only genuine decoded pixels of a candidate which already passed picture and voice review.
       // A failed observation is not a failed accepted take; the memory remains unverified.
       let worldObservation:Awaited<ReturnType<typeof observeH3WorldSamples>>|undefined
-      if(visual.status==='consistent-samples'&&voice===true&&!lateSpeech){
+      if(pictureGate.picture&&voice===true&&!lateSpeech){
         try{
           const end=c.deliveredFrames-visualTrim,ordinal=input.timeline.ordinal
           if(end>=3&&hash(await readFile(c.video.path,{ signal }))===c.video.sha){
@@ -401,15 +438,15 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
           }
         }catch{signal.throwIfAborted()}
       }
-      return { picture:visual.status==='consistent-samples',voice:voice===true||!!lateSpeech,continuityFindings,
+      return { picture:pictureGate.picture,voice:voice===true||!!lateSpeech,continuityFindings,
         ...(worldObservation?{ worldObservation }:{}),
         tailSpeechFree:!input.line||!!bounds&&bounds.end<=tailEnd,
-        ...(visual.status==='consistent-samples'&&lateSpeech&&input.followingContinuation?{ lateOverlap:{ start:lateSpeech.start,end:lateSpeech.end } }:{}),
-        ...(visual.status==='consistent-samples'&&lateTail?{ lateTail:{ start:lateTail.start,end:lateTail.end } }:{}),
+        ...(pictureGate.picture&&lateSpeech&&input.followingContinuation?{ lateOverlap:{ start:lateSpeech.start,end:lateSpeech.end } }:{}),
+        ...(pictureGate.picture&&lateTail?{ lateTail:{ start:lateTail.start,end:lateTail.end } }:{}),
         ...(tailSoundComplete===undefined?{}:{ tailSoundComplete }),...(measuredSoundLoss?{ measuredSoundLoss:true as const }:{}),
-        confirmedMismatch:h3ConfirmedReviewMismatch(visual.status,voice,!!lateSpeech)||measuredSoundLoss,
+        confirmedMismatch:pictureGate.confirmedMismatch||h3ConfirmedReviewMismatch(visual.status,voice,!!lateSpeech)||measuredSoundLoss,
         reason:[lateSpeech?(input.followingContinuation?'Voz correcta, pero cruza el margen de continuidad: ':'Voz correcta, pero supera el recorte previsto: ')
-          +lateSpeech.end.toFixed(2)+'s > '+tailEnd.toFixed(2)+'s.':'',reason,tailReason,
+          +lateSpeech.end.toFixed(2)+'s > '+tailEnd.toFixed(2)+'s.':'',boundaryReason,reason,tailReason,
         voice===false?'Diálogo incorrecto corroborado.':voice==='review'&&!lateSpeech?'Audio no concluyente.':''].filter(Boolean).join(' ').slice(0,500) }
     },
     reviewAssembledAudio:async(master,targetFrames,clocks)=>{

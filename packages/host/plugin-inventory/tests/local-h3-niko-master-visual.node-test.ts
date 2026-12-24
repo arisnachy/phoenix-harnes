@@ -55,3 +55,24 @@ test('a seam checks the exact opening state, never demands the planned later mot
   assert.match(storyboard,/139|143|144/)
   assert.match(storyboard,/No exigir acciones posteriores/u)
 })
+
+
+test('preaccept boundary samples bind retained predecessor to exact candidate opening, not planned reference',async()=>{
+  const { planNikoSourceBoundary }=await import('../src/local-h3-niko-master-visual.ts')
+  const scope=planNikoSourceBoundary(143,144)
+  assert.equal(scope.boundaryFrame,2)
+  assert.deepEqual(scope.sampleOrdinals,[0,1,2,3,4])
+  assert.deepEqual(scope.sources,[{ source:'prior',frame:138 },{ source:'prior',frame:143 },
+    { source:'candidate',frame:0 },{ source:'candidate',frame:1 },{ source:'candidate',frame:6 }])
+  assert.throws(()=>planNikoSourceBoundary(-1,144))
+  assert.throws(()=>planNikoSourceBoundary(143,2))
+})
+
+
+test('a full-scene match cannot overrule a separately confirmed physical seam mismatch or uncertainty',async()=>{
+  const { combineNikoSourceBoundary }=await import('../src/local-h3-niko-master-visual.ts')
+  assert.deepEqual(combineNikoSourceBoundary('consistent-samples','visual-mismatch'),{ picture:false,confirmedMismatch:true })
+  assert.deepEqual(combineNikoSourceBoundary('consistent-samples','not-certified'),{ picture:false,confirmedMismatch:false })
+  assert.deepEqual(combineNikoSourceBoundary('consistent-samples','consistent-samples'),{ picture:true,confirmedMismatch:false })
+  assert.deepEqual(combineNikoSourceBoundary('visual-mismatch',undefined),{ picture:false,confirmedMismatch:true })
+})
