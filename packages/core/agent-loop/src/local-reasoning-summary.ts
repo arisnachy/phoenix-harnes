@@ -1,3 +1,5 @@
+import { localSummarySidecar } from './local-summary-sidecar.ts'
+
 /** A section meant for the human, not a reasoning block or part of the answer. */
 export interface PublicReasoningSection {
   readonly title: string
@@ -6,7 +8,6 @@ export interface PublicReasoningSection {
 
 const endpoint = 'http://127.0.0.1:11449/api/chat'
 const model = 'qwen2.5:1.5b'
-const sidecarTags = 'http://127.0.0.1:11449/api/tags'
 const minWindow = 155
 const maxWindow = 360
 const interval = 7_000
@@ -121,12 +122,7 @@ export class LocalReasoningSummary {
     private readonly locale: string,
     private readonly emit: (index: number, section: PublicReasoningSection) => void,
     private readonly fetcher: typeof fetch = fetch,
-    private readonly ready: (signal: AbortSignal) => Promise<boolean> = async (signal) => {
-      const response = await fetch(sidecarTags, { redirect: 'error', signal })
-      if (!response.ok) return false
-      const value = await response.json() as { models?: { name?: unknown; model?: unknown }[] }
-      return Array.isArray(value.models) && value.models.some(entry => entry.name === model || entry.model === model)
-    },
+    private readonly ready: (signal: AbortSignal) => Promise<boolean> = signal => localSummarySidecar.ready(signal),
   ) {}
 
   /** Capture only current local reasoning, in memory, never a user message or a tool result. */
@@ -194,7 +190,10 @@ export class LocalReasoningSummary {
           ],
         }),
       })
-      if (!response.ok || signal.aborted) return
+      if (!response.ok || signal.aborted) {
+        if (!signal.aborted) this.availableUntil = 0
+        return
+      }
       const payload = await response.json() as { message?: { content?: unknown } }
       if (signal.aborted || this.stopped || this.index !== index || this.pending !== abort
         || typeof payload.message?.content !== 'string') return
@@ -203,6 +202,7 @@ export class LocalReasoningSummary {
       this.lastSection = result.title + ' / ' + result.paragraph
       this.emit(index, result)
     } catch {
+      this.availableUntil = 0
       // A slow/unavailable sidecar must never delay, break or replace the main answer.
     } finally {
       if (this.pending === abort) this.pending = undefined

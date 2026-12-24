@@ -7,7 +7,7 @@
 import type { Context } from '@phoenix-ai/cordis'
 import { defineTool } from '@phoenix-ai/dsh-tools'
 import type { GenericCallView, ReadResultView, ToolResult } from '@phoenix-ai/dsh-tools'
-import type {} from '@phoenix-ai/dsh-fs'
+import { FsError } from '@phoenix-ai/dsh-fs'
 import type {} from '@phoenix-ai/dsh-system-prompt'
 import { buildWindow, formatReadOutput, langFromPath, readMetaFromMeta } from './read-render.ts'
 import { resolveRegularReadTarget } from './read-target.ts'
@@ -44,11 +44,11 @@ export function resolveReadToolCaps(caps: ReadToolCaps, provider: string | undef
   if (provider !== 'phoenix-local') return caps
   const window = contextWindow !== undefined && Number.isFinite(contextWindow) && contextWindow > 0
     ? Math.floor(contextWindow) : 8192
-  const maxBytes = Math.min(caps.maxBytes, Math.max(1024, Math.min(16384, Math.floor(window / 4))))
+  const maxBytes = Math.min(caps.maxBytes, Math.max(1024, Math.floor(window / 4)))
   return {
     ...caps,
     maxBytes,
-    limit: Math.min(caps.limit, Math.max(16, Math.min(256, Math.floor(window / 64)))),
+    limit: Math.min(caps.limit, Math.max(16, Math.floor(window / 64))),
     // Reserve UTF-8 space for a worst-case line and its explicit truncation suffix.
     maxLineLength: maxBytes < caps.maxBytes
       ? Math.min(caps.maxLineLength, Math.max(1, Math.floor((maxBytes - 128) / 4)))
@@ -93,7 +93,9 @@ export function applyReadTool(ctx: Context, caps: ReadToolCaps): void {
   ctx.systemPrompt.section({
     name: 'tool:read',
     order: 100,
-    text: 'Use the read tool — not shell commands like cat — to inspect text files. Results include line numbers. Use offset and limit to continue reading large files.',
+    text: 'Use the read tool - not shell commands like cat - to inspect text files. Results include line numbers. '
+      + 'Use offset and limit to continue reading large files. For source evidence across multiple pages, set include_version=true '
+      + 'and pass its version as expected_version when continuing. If stale, reread before editing.',
   })
 
   ctx.tools.register(defineTool({
@@ -103,6 +105,8 @@ export function applyReadTool(ctx: Context, caps: ReadToolCaps): void {
       file_path: { type: 'string', required: true, description: 'Path to read, resolved by the filesystem backend.' },
       offset: { type: 'number', description: '1-based first line to return. Defaults to 1.' },
       limit: { type: 'number', description: `Maximum number of lines to return. Defaults to ${caps.limit}.` },
+      include_version: { type: 'boolean', description: 'Return a verified file version to pin later pages and detect stale evidence.' },
+      expected_version: { type: 'string', description: 'Previously returned version. Reject the read if the file has changed.' },
     },
     output: {
       schema: {
@@ -124,6 +128,7 @@ export function applyReadTool(ctx: Context, caps: ReadToolCaps): void {
             },
           },
           totalLines: { type: 'integer', required: true },
+          version: { type: 'string' },
         },
       },
       render: (args, value) => {
@@ -137,6 +142,7 @@ export function applyReadTool(ctx: Context, caps: ReadToolCaps): void {
             lines: value.lines,
             totalLines: value.totalLines,
             ...truncatedByBytes ? { truncatedByBytes: true } : {},
+            ...value.version === undefined ? {} : { version: value.version },
           }),
         }]
       },
@@ -161,6 +167,10 @@ export function applyReadTool(ctx: Context, caps: ReadToolCaps): void {
       // One stat: absence observation OR type check + size routing + present version.
       // A concurrent write can only make a later guarded mutation fail stale and require reread.
       const { target, info } = await resolveRegularReadTarget(ctx, exec, input.filePath)
+      const versionRequested = args.include_version === true || args.expected_version !== undefined
+      if (args.expected_version !== undefined && args.expected_version !== info.version) {
+        throw new FsError(`cannot read \"${target.displayPath}\": evidence version is stale; reread from the beginning`, 'FS_STALE_VERSION')
+      }
 
       // Stream when the file is large OR size is unknown, so a size-less backend
       // never buffers an arbitrarily large file.
@@ -185,6 +195,13 @@ export function applyReadTool(ctx: Context, caps: ReadToolCaps): void {
         offset: input.offset,
         lines: window.lines,
         totalLines: window.totalLines,
+        ...versionRequested ? { version: String(info.version) } : {},
+      }
+      if (versionRequested) {
+        const current = await ctx.fs.stat(target, exec.signal)
+        if (current?.type !== 'file' || current.version !== info.version) {
+          throw new FsError(`cannot read \"${target.displayPath}\": file changed during the evidence read`, 'FS_STALE_VERSION')
+        }
       }
       // Record the present observation (a no-op when no policy plugin listens). The
       // read already succeeded; an fs/observed listener is contractually a

@@ -219,11 +219,22 @@ function writeState(root, state) {
   }
 }
 
-function restorePrevious(root, previous, failedTarget, cause) {
+function assertCheckoutIdentity(root, expectedCommit, expectedBranch, phase) {
+  if (git(root, ['rev-parse', 'HEAD']).stdout !== expectedCommit
+    || git(root, ['branch', '--show-current']).stdout !== expectedBranch
+    || !cleanWorktree(root)) {
+    throw new Error(`Checkout changed during ${phase}; refusing to overwrite concurrent work.`)
+  }
+}
+
+function restorePrevious(root, previous, failedTarget, cause, branch) {
   console.error(`[PHOENIX STABLE] activation of ${failedTarget.slice(0, 12)} failed: ${cause instanceof Error ? cause.message : String(cause)}`)
   console.error(`[PHOENIX STABLE] restoring previous checkout ${previous.slice(0, 12)}...`)
   try {
-    git(root, ['reset', '--hard', previous], { inherit: true })
+    const head = git(root, ['rev-parse', 'HEAD']).stdout
+    if (head !== previous && head !== failedTarget) throw new Error('Unexpected HEAD; rollback paused to preserve concurrent work')
+    assertCheckoutIdentity(root, head, branch, 'rollback')
+    if (head !== previous) git(root, ['reset', '--keep', previous], { inherit: true })
     buildAndSmoke(root, `recovery ${previous.slice(0, 12)}`)
     writeState(root, {
       status: 'rolled-back',
@@ -246,7 +257,7 @@ function restorePrevious(root, previous, failedTarget, cause) {
   }
 }
 
-function applyStable(root, current, target, manifest, state) {
+function applyStable(root, current, target, manifest, state, branch) {
   if (!cleanWorktree(root)) {
     console.error('[PHOENIX STABLE] managed checkout has local changes; stable alignment is paused to protect them.')
     blockStaleStartup('managed checkout is dirty while a newer stable target exists')
@@ -263,7 +274,7 @@ function applyStable(root, current, target, manifest, state) {
   console.error(`[PHOENIX STABLE] ${action}: ${current.slice(0, 12)} -> ${target.slice(0, 12)}`)
   git(root, ['diff', '--check', current, target])
   stageCandidate(root, target)
-  if (!cleanWorktree(root)) throw new Error('worktree changed during stable preflight; refusing live mutation')
+  assertCheckoutIdentity(root, current, branch, 'stable preflight')
 
   if (replacement) {
     git(root, ['update-ref', 'refs/phoenix/recovery/pre-stable-realign', current])
@@ -273,8 +284,9 @@ function applyStable(root, current, target, manifest, state) {
 
   try {
     if (!replacement) git(root, ['merge', '--ff-only', target], { inherit: true })
-    else git(root, ['reset', '--hard', target], { inherit: true })
+    else git(root, ['reset', '--keep', target], { inherit: true })
     buildAndSmoke(root, `live stable ${target.slice(0, 12)}`)
+    assertCheckoutIdentity(root, target, branch, 'live build and smoke')
     git(root, ['update-ref', 'refs/phoenix/recovery/last-good', target])
     writeState(root, {
       status: 'updated',
@@ -286,7 +298,7 @@ function applyStable(root, current, target, manifest, state) {
     })
     console.error(`[PHOENIX STABLE] managed installation is now pinned to stable ${target.slice(0, 12)}.`)
   } catch (error) {
-    if (!restorePrevious(root, current, target, error)) process.exitCode = 12
+    if (!restorePrevious(root, current, target, error, branch)) process.exitCode = 12
   }
 }
 
@@ -314,7 +326,7 @@ async function main() {
     blockStaleStartup('stable alignment policy paused while the installed runtime is behind')
     return
   }
-  applyStable(root, current, target, manifest, state)
+  applyStable(root, current, target, manifest, state, branch)
 }
 
 await main().catch(error => {

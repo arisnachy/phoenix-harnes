@@ -27,6 +27,7 @@ import type {} from '@phoenix-ai/dsh-system-prompt'
 import type {} from '@phoenix-ai/dsh-tools'
 import type { SessionPersistence } from '@phoenix-ai/dsh-session-persistence'
 import { ReactLoopAgent } from './agent.ts'
+import { localSummarySidecar } from './local-summary-sidecar.ts'
 import { firstPassQualityGuidance } from './first-pass-quality.ts'
 import { DEFAULT_AUTO_CONTINUE_MAX_SEGMENTS, DEFAULT_AUTO_CONTINUE_PROVIDERS, DEFAULT_MAX_PARALLEL_TOOL_CALLS, DEFAULT_MAX_STEPS_PER_TURN } from './constants.ts'
 
@@ -411,6 +412,7 @@ export class AgentLoop extends Service implements AgentFactory {
     this.ownership = new FactoryOwnership(ctx.fiber)
     this.runtime = { ctx }
     ctx.effect(() => () => this.ownership.dispose(), 'agentLoop.transactions()')
+    ctx.effect(() => localSummarySidecar.acquire(), 'agentLoop.localSummarySidecar()')
     ctx.effect(() => ctx.agents.setFactory(this), 'agentLoop.setFactory()')
     ctx.systemPrompt.variable('provider', context => context.agent?.options.provider)
     ctx.systemPrompt.variable('model', context => context.agent?.options.model)

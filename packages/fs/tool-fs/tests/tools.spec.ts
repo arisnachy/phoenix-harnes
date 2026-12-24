@@ -794,6 +794,42 @@ describe('read caps are plugin config', () => {
     expect(text(next)).toContain('2: next line')
   })
 
+  it('reads a whole ordinary function-sized file in a large local context without the old 256 line ceiling', async () => {
+    const { ctx, fs } = await setupWith({})
+    fs.files.set('key:director.ts', Array.from({ length: 500 }, (_, index) => `line ${index}`).join('\n'))
+    const local = { session: { header: {}, requestContext: () => ({ provider: 'phoenix-local', contextWindow: 131072 }) } }
+    const result = await call(ctx, 'read', { file_path: 'director.ts' }, local)
+    expect(result.isError).toBe(false)
+    expect(text(result)).toContain('500: line 499')
+    expect(text(result)).toContain('End of file - total 500 lines')
+  })
+
+  it('pins observed source pages and refuses stale evidence after a change', async () => {
+    const { ctx, fs } = await setupWith({})
+    fs.files.set('key:director.ts', 'alpha\nbeta')
+    const first = await call(ctx, 'read', { file_path: 'director.ts', limit: 1, include_version: true })
+    expect(first.isError).toBe(false)
+    expect(text(first)).toContain('File version: "v1"')
+    const second = await call(ctx, 'read', { file_path: 'director.ts', offset: 2, expected_version: 'v1' })
+    expect(second.isError).toBe(false)
+    expect(text(second)).toContain('2: beta')
+    vi.spyOn(fs, 'stat').mockResolvedValue({ version: FsVersion('v2'), type: 'file', size: 10 })
+    const stale = await call(ctx, 'read', { file_path: 'director.ts', offset: 2, expected_version: 'v1' })
+    expect(stale.isError).toBe(true)
+    expect(text(stale)).toContain('evidence version is stale')
+  })
+
+  it('rejects a pinned page if the file changes during the read', async () => {
+    const { ctx, fs } = await setupWith({})
+    fs.files.set('key:director.ts', 'alpha\nbeta')
+    vi.spyOn(fs, 'stat')
+      .mockResolvedValueOnce({ version: FsVersion('v1'), type: 'file', size: 10 })
+      .mockResolvedValueOnce({ version: FsVersion('v2'), type: 'file', size: 10 })
+    const result = await call(ctx, 'read', { file_path: 'director.ts', include_version: true })
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('file changed during the evidence read')
+  })
+
   it('a configured readStreamMinSize routes smaller files to the streaming path', async () => {
     const { ctx, fs } = await setupWith({ readStreamMinSize: 5 })
     fs.files.set('key:a.txt', 'alpha\nbeta')

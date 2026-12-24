@@ -96,10 +96,19 @@ function makeFixture(sandbox: string) {
   `)
   write(join(toolchain, 'build.mjs'), `
     import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+    import { spawnSync } from 'node:child_process';
     const version = readFileSync('version.txt', 'utf8');
     if (process.env.FAIL_LIVE_FIXTURE === '1' && version === 'candidate'
         && existsSync('.phoenix-managed-install')) {
       console.error('Injected live fixture build failure');
+      process.exit(7);
+    }
+    if (process.env.RACE_FIXTURE === 'preflight-head' && !existsSync('.phoenix-managed-install')) {
+      const r = spawnSync('git', ['commit', '--allow-empty', '-m', 'Concurrent commit'], { cwd: process.env.FIXTURE_INSTALLED, encoding: 'utf8' });
+      if (r.status !== 0) throw new Error(r.stderr);
+    }
+    if (process.env.RACE_FIXTURE === 'live-dirty' && existsSync('.phoenix-managed-install') && version === 'candidate') {
+      writeFileSync('version.txt', 'concurrent local edit');
       process.exit(7);
     }
     mkdirSync('apps/cli/lib', { recursive: true });
@@ -134,6 +143,31 @@ function makeFixture(sandbox: string) {
 }
 
 describe('managed updater with a local Git fixture', () => {
+  it.each(['preflight-head', 'live-dirty'])('preserves concurrent work during %s', (race) => {
+    const sandbox = mkdtempSync(join(tmpdir(), 'phoenix-managed-fixture-'))
+    try {
+      const f = makeFixture(sandbox)
+      const inherited = Object.fromEntries(Object.entries(gitEnv).filter(([key]) => key.toLowerCase() !== 'path'))
+      const currentPath = Object.entries(process.env).find(([key]) => key.toLowerCase() === 'path')?.[1] ?? ''
+      const result = spawnSync(process.execPath, [updater, '--startup'], {
+        cwd: f.installed, encoding: 'utf8', timeout: 30_000, windowsHide: true,
+        env: { ...inherited, PATH: [f.toolchain, dirname(process.execPath), currentPath].join(delimiter),
+          DSH_HOME: f.profile, PHOENIX_AUTO_UPDATE: '1', PHOENIX_UPDATE_REPOSITORY: 'phoenix-fixture/local-update',
+          PHOENIX_UPDATE_MODE: 'auto', FIXTURE_INSTALLED: f.installed, RACE_FIXTURE: race },
+      })
+      if (race === 'preflight-head') {
+        expect(result.status, result.stderr).toBe(13)
+        expect(git(f.installed, 'log', '-1', '--format=%s')).toBe('Concurrent commit')
+        expect(readFileSync(join(f.installed, 'version.txt'), 'utf8')).toBe('previous')
+      } else {
+        expect(result.status, result.stderr).toBe(12)
+        expect(readFileSync(join(f.installed, 'version.txt'), 'utf8')).toBe('concurrent local edit')
+        expect(git(f.installed, 'rev-parse', 'HEAD')).toBe(f.candidate)
+      }
+      expect(readFileSync(f.session, 'utf8')).toBe(f.original)
+    } finally { rmSync(sandbox, { recursive: true, force: true }) }
+  }, 45_000)
+
   it.each([false, true])('preserves external model files and the profile (live build failure: %s)', (failLive) => {
     const sandbox = mkdtempSync(join(tmpdir(), 'phoenix-managed-fixture-'))
     try {
