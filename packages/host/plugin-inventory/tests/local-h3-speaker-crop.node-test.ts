@@ -136,7 +136,7 @@ test('coordinate-free tile fallback uses actual crops and exact label, then inde
       assert.equal(source,png);rects.push(rect)
       const b=Buffer.from(png);b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);return b
     },
-    composeContactSheet:async (panels)=>{composites++;assert.deepEqual(panels.map(p=>p.label),['A','B','C']);return sheet},
+    composeContactSheet:async (panels,_signal,maxPanel)=>{composites++;assert.equal(maxPanel,600);assert.deepEqual(panels.map(p=>p.label),['A','B','C']);return sheet},
   },signal)
   assert.equal(calls,4);assert.equal(composites,1);assert.equal(rects.length,4)
   assert.deepEqual(result?.rect,rects[2]);assert.equal(result?.visiblePeople,2)
@@ -204,4 +204,29 @@ test('a single returning actor at the side of an approved frame retains full por
   assert.equal(result.rect.height,Math.ceil(1024*.86))
   assert.equal(result.sourceSha,input.sha)
   assert.equal(calls,4)
+})
+
+test('a sole canonically identified actor can be checked as one real crop when overlapping panel labels are ambiguous',async()=>{
+  let calls=0
+  const result=await findH3SpeakerCrop({ ...input,canonical:png },{ ...common,
+    fetcher:async()=>answer(++calls===1?unique:calls===2?{ ...proof,portrait:false }:calls===3?{ match:'ambiguous',speaker:'Ana',tile:null }:proof)('',{}),
+    cropPng:async(_source,rect)=>{const b=Buffer.from(png);b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);return b},
+    composeContactSheet:async()=>png,
+  },signal)
+  assert.ok(result);assert.equal(result.sourceSha,input.sha);assert.equal(result.visiblePeople,1);assert.equal(calls,4)
+})
+test('sole-actor overlap cannot accept an independently rejected crop or use previous actions as traits',async()=>{
+  for(const mode of ['wrong-identity','other-person','unclear-face'] as const){
+    let calls=0
+    const result=await findH3SpeakerCrop({ ...input,traits:'The actor holds a closed envelope.',canonical:png },{ ...common,
+      fetcher:async(_url,opts)=>{
+        calls++
+        assert.doesNotMatch(String(opts?.body),/closed envelope/)
+        return answer(calls===1?unique:calls===2?{ ...proof,portrait:false }:calls===3?{ match:'ambiguous',speaker:'Ana',tile:null }:{ ...proof,...(mode==='wrong-identity'?{ sameIdentity:false }:mode==='other-person'?{ otherPeople:true }:{ face:'unclear' }) })('',{})
+      },
+      cropPng:async(_source,rect)=>{const b=Buffer.from(png);b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);return b},
+      composeContactSheet:async()=>png,
+    },signal)
+    assert.equal(result,undefined);assert.equal(calls,4)
+  }
 })

@@ -281,7 +281,8 @@ export async function reviewNgVisualMaster(input:NgVisualReviewInput,options:{
     if(traits.trim()){
       const crop=await findH3SpeakerCrop({ png:single.png,sha:single.sha,speaker:single.label,traits:traits.slice(0,500) },
         { baseURL:options.baseURL,manager:options.manager,mediaLeaseReleased:options.mediaLeaseReleased,
-          cropPng,resizePng,composeContactSheet:(panels,turn)=>composeH3FaceContactSheet(options.python,panels,turn) },signal)
+          cropPng,resizePng,
+          composeContactSheet:(panels,turn,maxPanel)=>composeH3FaceContactSheet(options.python,panels,turn,maxPanel) },signal)
       if(crop)reviewInput={ ...input,references:[{ ...single,label:'group' },{ label:single.label,png:crop.png,sha:crop.sha }] }
     }
   }
@@ -304,7 +305,7 @@ export async function reviewNgVisualMaster(input:NgVisualReviewInput,options:{
   const review=await reviewNgVisualEvidence(reviewInput,{ check:createH3LocalVisionVerifier({ baseURL:options.baseURL,
     manager:options.manager,mediaLeaseReleased:options.mediaLeaseReleased,extract,corroborateSceneMismatch:true,sceneSchemaRecovery:true,
     extractDetail:(frames,turn)=>extractH3VisualFrames(options.python,options.workspace,options.path,input.frames,frames,turn,true),
-    cropPng,resizePng,composeContactSheet:(panels,turn)=>composeH3FaceContactSheet(options.python,panels,turn) }),extract,
+    cropPng,resizePng,composeContactSheet:(panels,turn,maxPanel)=>composeH3FaceContactSheet(options.python,panels,turn,maxPanel) }),extract,
   ...(visibleCuts?{ visibleCuts }:{}),...(options.progress?{ progress:options.progress }:{}) },signal)
   return digest(await readFile(options.path,{ signal }))===input.candidateSha?review:unbound()
 }

@@ -296,7 +296,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         if(name){
           const subject=await findH3SpeakerCrop({ png:priorFrame,sha:hash(priorFrame),speaker:name,traits:input.prompt.slice(0,500),
             ...(input.references[0]?{ canonical:input.references[0].png }:{}) },{ ...options,cropPng,resizePng,
-            composeContactSheet:(panels,s)=>composeH3FaceContactSheet(media.python,panels,s) },signal)
+            composeContactSheet:(panels,s,maxPanel)=>composeH3FaceContactSheet(media.python,panels,s,maxPanel) },signal)
           if(subject){
             const W=priorFrame.readUInt32BE(16),H=priorFrame.readUInt32BE(20),r=subject.rect
             const contextRect=h3SubjectContextRect(W,H,r)
@@ -329,7 +329,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       const crop=await findH3SpeakerCrop({ png:group,sha:hash(group),speaker:name,
         traits:(traits??plan.imagePrompt).slice(0,500),...(canonical?{ canonical }:{}) },{
         ...options,onDiagnostic:(reason)=>{diagnostic=reason},cropPng,resizePng,
-        composeContactSheet:(panels,s)=>composeH3FaceContactSheet(media.python,panels,s),
+        composeContactSheet:(panels,s,maxPanel)=>composeH3FaceContactSheet(media.python,panels,s,maxPanel),
       },signal)
       if(!crop) throw new HarnessError('No se pudo localizar el hablante en la referencia grupal. '+diagnostic,'PHOENIX_H3_REFERENCE_REVIEW')
       return crop.png
@@ -357,7 +357,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         extract:(ordinals,s)=>extractH3VisualFrames(media.python,root,c.video.path,c.deliveredFrames,ordinals,s),
         extractDetail:(ordinals,s)=>extractH3VisualFrames(media.python,root,c.video.path,c.deliveredFrames,ordinals,s,true),
         cropPng,resizePng,
-        composeContactSheet:(panels,s)=>composeH3FaceContactSheet(media.python,panels,s) })
+        composeContactSheet:(panels,s,maxPanel)=>composeH3FaceContactSheet(media.python,panels,s,maxPanel) })
       let tailSoundComplete:boolean|undefined,measuredSoundLoss=false,tailReason=''
       const trim=input.trimTailFrames??0
       if(originalPlan.retainedEventContract&&!originalPlan.naturalEnding&&!input.followingContinuation
@@ -405,7 +405,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
             })
           }
           const boundaryCheck=createH3LocalVisionVerifier({ ...options,extract,cropPng,resizePng,
-            composeContactSheet:(panels,turn)=>composeH3FaceContactSheet(media.python,panels,turn) })
+            composeContactSheet:(panels,turn,maxPanel)=>composeH3FaceContactSheet(media.python,panels,turn,maxPanel) })
           const seam=await boundaryCheck({ candidateSha:hash(Buffer.from(prior.sha+c.video.sha)),
             storyBoard:buildNikoBoundaryStoryboard({ ordinal:input.timeline.ordinal-1,scene:input.timeline.previousScene??'',anchor:'' },
               { ordinal:input.timeline.ordinal,scene:input.scene,anchor:input.timeline.openingAnchor },2,'corte intencional previsto'),
@@ -581,7 +581,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
           extract:(frames,s)=>extractH3VisualFrames(media.python,root,master,targetFrames,frames,s,false,true),
           extractDetail:(frames,s)=>extractH3VisualFrames(media.python,root,master,targetFrames,frames,s,true,true),
           cropPng,resizePng,corroborateSceneMismatch:true,sceneSchemaRecovery:true,
-          composeContactSheet:(panels,s)=>composeH3FaceContactSheet(media.python,panels,s) })
+          composeContactSheet:(panels,s,maxPanel)=>composeH3FaceContactSheet(media.python,panels,s,maxPanel) })
         const results=[]
         for(const window of review.windows){
           signal.throwIfAborted()

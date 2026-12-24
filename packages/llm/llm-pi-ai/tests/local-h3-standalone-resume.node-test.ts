@@ -380,3 +380,12 @@ test('a blocked opening guide cannot cause a new production or unbounded GPU ret
   assert.deepEqual(findLocalH3StandaloneResume([...events,human('Reintenta el cortometraje anterior'),call('resume',{})],'resume'),{ kind:'resume',args:coffee })
   assert.deepEqual(findLocalH3StandaloneResume([...events,human('Haz otro video'),call('new',changed)],'new'),{ kind:'normal' })
 })
+
+test('speaker reference rejection preserves the same brief once, then blocks regenerated production roots',()=>{
+  const portraitFailure=(callId:string)=>({ type:'tool/result',data:{ error:{ code:'PHOENIX_H3_REFERENCE_REVIEW' },message:{ source:{ kind:'tool',callId },content:[{ type:'tool-result',isError:true,content:[{ type:'text',text:'Error: No se pudo localizar el hablante en la referencia grupal. No hay panel individual e identidad inequívoca.' }] }] } } })
+  const prior=[human('Haz un corto'),call('first',original),preview('first'),portraitFailure('first')]
+  assert.deepEqual(findLocalH3StandaloneResume([...prior,call('second',changed)],'second'),{ kind:'resume',args:original })
+  const twice=[...prior,call('second',changed),preview('second'),portraitFailure('second')]
+  assert.deepEqual(findLocalH3StandaloneResume([...twice,call('third',changed)],'third'),{ kind:'blocked' })
+  assert.deepEqual(findLocalH3StandaloneResume([...twice,human('Haz otro video'),call('new',changed)],'new'),{ kind:'normal' })
+})

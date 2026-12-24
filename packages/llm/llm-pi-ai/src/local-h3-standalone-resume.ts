@@ -87,6 +87,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     editorial:boolean
     args:unknown
     guideBlocked:boolean
+    portraitBlocked:boolean
     referencePhase:boolean
     preflightOnly:boolean
     evidence:boolean
@@ -108,6 +109,14 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
       if(data.callId===currentCallId){
         if(!repair&&[...calls.values()].some(call=>call.request===request&&call.guideBlocked&&!call.denied))
           return { kind:'blocked' }
+        if(!repair){
+          const failedPortraits=[...calls.values()].filter(call=>call.request===request&&call.portraitBlocked&&!call.denied)
+          if(failedPortraits.length>=2)return { kind:'blocked' }
+          if(failedPortraits.length===1&&!isEditorialRevision(data.arguments)){
+            const original=standaloneArguments(failedPortraits[0]?.args)
+            if(original)return { kind:'resume',args:original }
+          }
+        }
         if(!continuation&&!repair){
           // A retry in the same human request must not fall through to a default
           // duration or silently expand the already admitted editorial clock.
@@ -150,7 +159,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
         continue
       }
       calls.set(data.callId,{ request,continuation,editorial,args:data.arguments,
-        guideBlocked:false,referencePhase:false,preflightOnly:false,evidence:false,denied:false,terminal:false,
+        guideBlocked:false,portraitBlocked:false,referencePhase:false,preflightOnly:false,evidence:false,denied:false,terminal:false,
         rendered:false,byRevision:new Map() })
     }
     // Old hosts recorded the reference phase before a saved anchor's portrait review stopped.
@@ -186,6 +195,8 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
       if(code==='PHOENIX_H3_REFERENCE_REVIEW'&&Array.isArray(message?.content)&&message.content.map(record).some(block=>
         block?.type==='tool-result'&&block.isError===true&&/^(?:Error:\s*)?No se confirmo una composicion inicial fiel al corte anterior\. Se conservo el avance\./u
           .test(textBlocks(block.content).normalize('NFD').replace(/\p{M}/gu,''))))call.guideBlocked=true
+      if(code==='PHOENIX_H3_REFERENCE_REVIEW'&&Array.isArray(message?.content)&&message.content.map(record).some(block=>
+        block?.type==='tool-result'&&block.isError===true&&/^(?:Error:\s*)?No se pudo localizar el hablante en la referencia grupal\. .{1,600}$/u.test(textBlocks(block.content).trim())))call.portraitBlocked=true
       if(code==='PHOENIX_H3_PREFLIGHT_INCOMPLETE'&&!call.rendered&&!call.referencePhase)call.preflightOnly=true
       if(hasDeliveredEvidence(message))call.rendered=true
       // Compatibility for the prior untyped portrait rejection, only with this same call's host phase.

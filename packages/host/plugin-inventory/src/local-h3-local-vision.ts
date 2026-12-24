@@ -18,7 +18,7 @@ interface Options {
   readonly cropPng?: (png:Buffer,rect:CropRect,signal:AbortSignal)=>Promise<Buffer>
   readonly sceneSchemaRecovery?: boolean
   readonly corroborateSceneMismatch?: boolean
-  readonly composeContactSheet?: (panels:readonly { label:string;png:Buffer }[],signal:AbortSignal)=>Promise<Buffer>
+  readonly composeContactSheet?: (panels:readonly { label:string;png:Buffer }[],signal:AbortSignal,maxPanel?:number)=>Promise<Buffer>
   readonly fetcher?: typeof fetch
 }
 type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }
@@ -536,6 +536,10 @@ export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speak
   const modelId = manager.snapshot().selectedModelId
   const pinned=()=>pinnedVision(manager,mediaLeaseReleased,modelId)
   const request=options.fetcher??fetch
+  // Canonical appearance is distinct from a prior pose or the action of this shot.
+  const identityDescription=input.canonical
+    ? 'Nombre: '+input.speaker+'; compara la identidad visual canonica. La pose, mirada, encuadre y estado de los objetos pueden cambiar. No son rasgos de identidad.'
+    : 'Nombre: '+input.speaker+'; rasgos aprobados: '+input.traits
   const verifyPortrait=async(png:Buffer)=>{
     // Independently judge pixels actually extracted.
     // Never show the original group in this proof: the crop can be empty even when the source has the character.
@@ -544,7 +548,7 @@ export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speak
       +'Debe verse el rostro individual del hablante y su vestuario visible debe corresponder a la identidad esperada. '
       +'Si hay referencia canonica, compara cara, pelo, ropa y accesorios; no confundas el retrato canonico con el recorte. '
       +'Solo JSON exacto {sameIdentity:boolean,face:"visible"|"unclear",otherPeople:boolean,portrait:boolean}.',
-      [text('Nombre: '+input.speaker+'; rasgos aprobados: '+input.traits),
+      [text(identityDescription),
         ...(input.canonical?[text('Referencia canonica:'),image(input.canonical)]:[]),text('RECORTE REAL A VERIFICAR:'),image(png)],signal)
     const proof=verified&&typeof verified==='object'&&!Array.isArray(verified)?verified as Record<string,unknown>:undefined
     if(!pinned()||!proof||Object.keys(proof).length!==4||proof.sameIdentity!==true||proof.face!=='visible'
@@ -563,7 +567,7 @@ export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speak
     +'. visiblePeople cuenta las personas visibles, incluso otras caras; match unique solo si identidad y rostro inequívocos. '
     +'identity: match o unclear; face: visible o unclear. Si hay duda usa match ambiguous y box null. '
     +'Si es único, encuadra un retrato individual, nunca la imagen entera, y sin otra persona dentro.'
-    const content=[text('Nombre: '+input.speaker+'; rasgos aprobados: '+input.traits),
+    const content=[text(identityDescription),
       ...(input.canonical?[text('Retrato canónico; localiza exactamente esta identidad en la imagen siguiente, no un personaje parecido.'),image(input.canonical)]:[]),
       text('Imagen real donde localizar al hablante:'),image(submitted)]
     try {
@@ -600,7 +604,8 @@ export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speak
           if(expanded&&(!sole||w>.95||h>.96||w*h>.85)){
             // Unique identity, but not a safe portrait box. Reuse the native tile
             // fallback; never crop the broad box or redraw the approved scene.
-            if(options.composeContactSheet)return { retryCrop:true as const,visiblePeople }
+            if(options.composeContactSheet)return { retryCrop:true as const,visiblePeople,
+              preferredX:((left+right)/2)*size.width/locSize.width }
             return reject('Retrato demasiado amplio; no hay un recorte individual seguro.')
           }
           const x0=Math.floor(left*size.width/locSize.width),y0=Math.floor(top*size.height/locSize.height)
@@ -623,7 +628,7 @@ export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speak
       if(cropped?.width!==rect.width||cropped.height!==rect.height||digest===input.sha)
         return reject('El recorte CPU no conserva las dimensiones ni identidad de archivo esperadas.')
       if(!pinned())return reject('La ruta de identidad local cambio.')
-      if(!(await verifyPortrait(png)))return { retryCrop:true as const,visiblePeople }
+      if(!(await verifyPortrait(png)))return { retryCrop:true as const,visiblePeople,preferredX:rect.left+rect.width/2 }
       return { speaker:input.speaker,sourceSha:input.sha,png,rect,sha:digest,visiblePeople }
     } catch (error) {
       signal.throwIfAborted()
@@ -649,7 +654,10 @@ export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speak
           throw new H3LocalVisionFailure('Panel nativo invalido.')
         return { label:frameLabel(i),png,rect,digest }
       }))
-      const sheet=await options.composeContactSheet(tiles.map(({ label,png })=>({ label,png })),signal)
+      // Selection boards are bounded previews; selected native pixels are still verified independently.
+      // A 1536x1024 source with tall portrait tiles otherwise creates a 1754x1858 board,
+      // exceeding the CPU compositor's 1920x1440 envelope before vision receives it.
+      const sheet=await options.composeContactSheet(tiles.map(({ label,png })=>({ label,png })),signal,600)
       if(!dimensions(sheet)||!pinned())return reject('Panel de localizacion invalido.')
       const raw=await sendVision(endpoint,request,modelId,
         'Selecciona entre los paneles A, B y C un unico retrato real del personaje solicitado. '
@@ -657,13 +665,20 @@ export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speak
         +'Solo elige si se ve cara completa, cuello y ropa correspondiente sin otra persona. '
         +'Si no hay panel seguro o identidad inequívoca, devuelve match ambiguous y tile null. '
         +'JSON exacto {match:"unique"|"ambiguous",speaker:string,tile:"A"|"B"|"C"|null}.',
-        [text('Nombre: '+input.speaker+'; rasgos aprobados: '+input.traits),
+        [text(identityDescription),
           ...(input.canonical?[text('Retrato canonico:'),image(input.canonical)]:[]),
           text('Paneles de recortes reales:'),image(sheet)],signal)
       const row=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw as Record<string,unknown>:undefined
-      if(!pinned()||!row||Object.keys(row).length!==3||row.match!=='unique'||row.speaker!==input.speaker)
+      if(!pinned()||!row||Object.keys(row).length!==3||row.speaker!==input.speaker)
         return reject('No hay panel individual e identidad inequívoca.')
-      const selected=tiles.find(t=>t.label===row.tile)
+      // An overlapping sheet may contain the SAME already localized sole actor in multiple panels.
+      // Independently inspect one real native crop; never use this path for an uncertain crowd.
+      const preferredX=original.preferredX
+      const soleOverlap=row.match==='ambiguous'&&row.tile===null&&original.visiblePeople===1&&Boolean(input.canonical)&&typeof preferredX==='number'
+      if(row.match!=='unique'&&!soleOverlap)return reject('No hay panel individual e identidad inequívoca.')
+      const selected=soleOverlap&&preferredX!==undefined
+        ? [...tiles].sort((a,b)=>Math.abs(a.rect.left+a.rect.width/2-preferredX)-Math.abs(b.rect.left+b.rect.width/2-preferredX))[0]
+        : tiles.find(t=>t.label===row.tile)
       if(!selected||!(await verifyPortrait(selected.png)))return reject('Panel seleccionado no confirmado como retrato individual.')
       return { speaker:input.speaker,sourceSha:input.sha,png:selected.png,rect:selected.rect,
         sha:selected.digest,visiblePeople:original.visiblePeople }
