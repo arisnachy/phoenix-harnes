@@ -22,6 +22,8 @@ import type { TokenMeasurement, TokenMeter } from '@phoenix-ai/dsh-token-meter'
 import type { Session, SessionEvent } from '@phoenix-ai/dsh-session'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import { frameSummary } from './summarizer.ts'
+import { operationalEvidence, operationalEvidenceMatches, operationalEvidenceText } from './operational-evidence.ts'
+import type { OperationalEvidence } from './operational-evidence.ts'
 import type { SummarizationInput, SummaryResult } from './summarizer.ts'
 
 interface RegionDependencies {
@@ -44,6 +46,7 @@ interface PreparedCompaction extends SurfaceSelection {
   readonly selectedNodes: TokenMeasurement['nodes']
   readonly shadowedTokenCount: number
   readonly input: SummarizationInput
+  readonly operational?: OperationalEvidence
 }
 
 type SummarizedCompaction = PreparedCompaction & SummaryResult & {
@@ -209,6 +212,9 @@ export async function compactSurfaceRegion(
     )
     if (options.owner === null) signal?.throwIfAborted()
     assertStable(dependencies, session, summarized)
+    if (!operationalEvidenceMatches(summarized.operational, session.events)) {
+      throw new SurfaceChangedError('compaction: operational evidence changed during summarization')
+    }
     stage = 'commit'
     const pending = commitCompactionBody(session, startEvent, summarized)
     closing = true
@@ -347,8 +353,10 @@ function prepareCompaction(
     || selectedNodes.some((node, index) => node.seq !== selection.shadowedSeqs[index])) {
     throw new SurfaceChangedError('compaction: selected surface changed before summarization began')
   }
+  const operational = operationalEvidence(session.events)
   return {
     ...selection,
+    ...operational === undefined ? {} : { operational },
     measurement,
     selectedNodes,
     shadowedTokenCount: selectedNodes.reduce((total, node) => total + node.tokens, 0),
@@ -367,7 +375,8 @@ async function summarizeCompaction(
 ): Promise<SummarizedCompaction> {
   const summaryResult = await dependencies.summarize(prepared.input, agent, signal)
   const checkpointMessage = createUserMessage({
-    content: frameSummary(summaryResult.summary),
+    content: [...frameSummary(summaryResult.summary),
+      ...prepared.operational === undefined ? [] : [{ type: 'text' as const, text: operationalEvidenceText(prepared.operational) }]],
     source: compactCheckpointSource(compactionId, sourceCommandId),
   })
   const framedSummaryTokenCount = dependencies.meter.estimateMessage(checkpointMessage)
