@@ -682,3 +682,22 @@ test('reference retry uses the observed concrete defect without rewriting the ap
     assert.equal(result.get(1)?.png.toString(),'group-1-42')
   }finally{await rm(root,{ recursive:true,force:true })}
 })
+
+test('a single actor opening edit and its corrective retry both receive the true previous physical prop state',async()=>{
+  const { recoverH3OpeningGuide }=await import('../src/local-h3-niko-anchors.ts')
+  const group=Buffer.from('composition with wrongly sealed envelope')
+  const retained=Buffer.from('actual preceding frame with open creased sheet and book')
+  const first=Buffer.from('wrong hands'),fixed=Buffer.from('correct state')
+  const calls:Array<{ references:readonly { name:string;png:Buffer }[];continuityReference?:Buffer;prompt:string }>=[]
+  const result=await recoverH3OpeningGuide({ group,prompt:'Same library, book left and unfolded creased paper right. New medium view.',ordinal:3,previousFrame:retained,singleSubject:true },
+    async (input)=>{calls.push(input);return calls.length===1?first:fixed},async fn=>fn(),
+    async candidate=>candidate===fixed?candidate:undefined,
+    ()=>({ png:first,reason:'The sheet and book are swapped.' }))
+  assert.equal(result,fixed)
+  assert.equal(calls[0]?.references[0]?.png,group)
+  assert.equal(calls[0]?.continuityReference,retained)
+  assert.equal(calls[1]?.references[0]?.png,first)
+  assert.equal(calls[1]?.continuityReference,retained)
+  assert.match(calls[0]?.prompt??'',/physical state/)
+  assert.match(calls[1]?.prompt??'',/physical state/)
+})

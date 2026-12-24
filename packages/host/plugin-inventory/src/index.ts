@@ -1399,12 +1399,14 @@ export class PluginInventoryGateway extends TypertRemoteService {
       const drawScene=async(input:DrawSceneInput)=>{
         const art=input.artReferences??[]
         if(input.references.length>1&&!art.length&&!input.universalCast)throw Error('Este modelo de edición local admite una referencia individual.')
-        const units=[...input.references.map(r=>({ ...r,role:'character' })),...art.map(r=>({ ...r,role:r.kind }))]
+        const units=[...input.references.map(r=>({ ...r,role:input.continuityReference?'composition':'character' })),...art.map(r=>({ ...r,role:r.kind })),
+          ...(input.continuityReference?[{ name:'Actual previous retained frame',png:input.continuityReference,role:'continuity' }]:[])]
         const labels=units.map((r,i)=>({ label:String.fromCharCode(65+i),png:r.png,name:r.name,role:r.role }))
-        const reference=(art.length||input.universalCast)&&labels.length>1
+        const reference=(art.length||input.universalCast||input.continuityReference)&&labels.length>1
           ?await composeH3FaceContactSheet(media.python,labels,signal,576):units[0]?.png
-        const instructions=art.length||input.universalCast?' Reference identity and design by role: '+labels.map(r=>r.label+' '+r.role+' '+r.name).join('; ')
-          +'. Use these references only as visual design evidence. Create one cinematic opening frame, not a collage or labels. Only the requested cast appears.':''
+        const instructions=art.length||input.universalCast||input.continuityReference?' Reference identity and design by role: '+labels.map(r=>r.label+' '+r.role+' '+r.name).join('; ')
+          +(input.continuityReference?'. Composition panel is target framing only; continuity panel is the real prior physical state of the actor and props. Preserve exact continuing objects and their holder, respecting the requested new camera.':'. Use these references only as visual design evidence.')
+          +' Create one cinematic opening frame, not a collage or labels. Only the requested cast appears.':''
         return await worker.runQwenTrial(root,editingFiles,{
           prompt:input.prompt+instructions,width:input.width??1536,height:input.height??1024,seed:input.seed,
           ...(reference?{ reference:new Blob([Uint8Array.from(reference)],{ type:'image/png' }) }:{}),
