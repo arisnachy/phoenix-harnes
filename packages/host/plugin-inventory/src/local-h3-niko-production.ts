@@ -932,7 +932,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
       await progress('assembly',total)
       await deps.assemble(paths,output,timeline.targetFrames,timeline.shots)
     }
-    const joinedSpeech=deps.reviewAssembledAudio&&total===2&&plan.durationSeconds===12&&plan.dialogue?.every(l=>l.trim())
+    const joinedSpeech=deps.reviewAssembledAudio&&total>1&&plan.nativeAudio!==undefined
     if(joinedSpeech)await progress('review',total)
     const audioWarning=joinedSpeech?await deps.reviewAssembledAudio?.(output,timeline.targetFrames,timeline.shots):undefined
     const anchorRefs=[...anchors.entries()].map(([ordinal,a])=>({ label:'Referencia inicial toma '+ordinal,png:a.png,sha:a.sha }))

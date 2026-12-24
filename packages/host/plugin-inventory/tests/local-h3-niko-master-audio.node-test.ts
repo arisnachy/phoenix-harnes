@@ -59,3 +59,28 @@ test('resolve uncertain master speech using complete shot slices, never override
   const late=await reviewNikoMasterShotAudio(scope,'review',{ ...deps,verify:async()=>({ voice:true,bounds:{ start:1,end:6.58 } }) })
   assert.equal(late?.voice,'review')
 })
+
+test('retained master audio covers intentional silence and every longer shot',async()=>{
+  const { buildNikoMasterSegmentScope,reviewNikoMasterSegments }=await import('../src/local-h3-niko-master-audio.ts')
+  const silent={ keepFrames:144,deliveredFrames:158,continuation:false,scene:'She silently hands over the book.' }
+  const book=buildNikoMasterSegmentScope(12,302,[silent,clock(158,false,'Abuelo',158)],['','Muchas gracias, mi niña.'],true)
+  assert.ok(book)
+  assert.deepEqual(book.shots.map(s=>[s.firstFrame,s.lastExclusive,s.speaker]),[[0,144,null],[144,302,'Abuelo']])
+  const seen:Array<[number,number]>=[],verify=async(_bytes:Buffer,shot:typeof book.shots[number])=>({
+    voice:true as const,...(shot.line?{ bounds:{ start:4.1,end:5.83 } }:{}),
+  })
+  const deps={ extract:async(start:number,end:number)=>{seen.push([start,end]);return Buffer.from('actual slice')},verify }
+  const decision=await reviewNikoMasterSegments(book,deps)
+  assert.deepEqual(seen,[[0,144],[144,302]])
+  assert.equal(decision.status,'dialogue-corroborated')
+  assert.equal(decision.approved,false);assert.equal(decision.ambient,'not-observed')
+  const disputed=await reviewNikoMasterSegments(book,{ ...deps,verify:async(_b,s)=>s.line?verify(_b,s):{ voice:'review' } })
+  assert.equal(disputed.status,'needs-review')
+  const four=buildNikoMasterSegmentScope(60,1440,Array.from({ length:4 },()=>clock(360,false,'Actor',362)),
+    ['Uno.','Dos.','Tres.','Cuatro.'])
+  assert.ok(four);assert.deepEqual(four.shots.map(s=>s.lastExclusive),[360,720,1080,1440])
+  assert.equal(buildNikoMasterSegmentScope(60,1439,Array.from({ length:4 },()=>clock(360,false,'Actor',362)),
+    ['Uno.','Dos.','Tres.','Cuatro.']),undefined)
+  assert.equal(buildNikoMasterSegmentScope(12,302,[silent,clock(158,false,'Abuelo',158)],['','Gracias.']),undefined)
+  assert.equal(buildNikoMasterSegmentScope(12,288,[silent,clock(144,false,'Abuelo',158)],['Gracias.']),undefined)
+})

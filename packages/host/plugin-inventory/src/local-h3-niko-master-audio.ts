@@ -67,3 +67,70 @@ export async function reviewNikoMasterShotAudio(scope:Niko12AudioScope,wholeVoic
   }
   return { voice:bounds.every(Boolean)?true:'review',bounds,segments }
 }
+
+export type NikoMasterSegment={
+  readonly ordinal:number
+  readonly speaker:string|null
+  readonly line:string
+  readonly firstFrame:number
+  readonly lastExclusive:number
+}
+export type NikoMasterSegmentScope={
+  readonly frames:number
+  readonly seams:readonly number[]
+  readonly shots:readonly NikoMasterSegment[]
+}
+type SegmentSpeech={ voice:boolean|'review';bounds?:{ start:number;end:number };evidence?:unknown }
+type SegmentEvidence={ shot:NikoMasterSegment;result:SegmentSpeech }
+
+/** Scope every retained frame, including planned silence, without assuming a particular
+ * shot duration or inventing a speaker. Longer masters are never sent to a short ASR call. */
+export function buildNikoMasterSegmentScope(duration:number,targetFrames:number,clocks:readonly Clock[],
+  lines:readonly string[]|undefined,naturalEnding=false):NikoMasterSegmentScope|undefined{
+  const nominal=duration*24
+  if(!Number.isSafeInteger(nominal)||nominal<1||!Number.isSafeInteger(targetFrames)
+    ||targetFrames<nominal||targetFrames>nominal+(naturalEnding?384:0)
+    ||clocks.length<2||clocks.length>240||lines?.length!==clocks.length||clocks[0]?.continuation
+    ||(naturalEnding&&clocks.at(-1)?.keepFrames!==clocks.at(-1)?.deliveredFrames))return undefined
+  const shots:NikoMasterSegment[]=[]
+  let pos=0
+  for(const [i,c] of clocks.entries()){
+    const line=lines[i],tags=[...c.scene.matchAll(/\[speaker:\s*([^\]]+)\]/giu)]
+    if(typeof line!=='string'||!Number.isSafeInteger(c.keepFrames)||!Number.isSafeInteger(c.deliveredFrames)
+      ||c.keepFrames<1||c.keepFrames>c.deliveredFrames||c.deliveredFrames>384)return undefined
+    const speaker=line.trim()?tags[0]?.[1]?.trim():null
+    if(line.trim()?tags.length!==1||!speaker||speaker.length>80:tags.length!==0)return undefined
+    shots.push({ ordinal:i+1,line,speaker:speaker??null,firstFrame:pos,lastExclusive:pos+c.keepFrames })
+    pos+=c.keepFrames
+  }
+  return pos===targetFrames?{ frames:pos,seams:shots.slice(0,-1).map(s=>s.lastExclusive),shots }:undefined
+}
+
+export function assessNikoMasterSegments(scope:NikoMasterSegmentScope,segments:readonly SegmentEvidence[]){
+  const checked=scope.shots.map((shot,i)=>{
+    const entry=segments[i]
+    if(!entry||JSON.stringify(entry.shot)!==JSON.stringify(shot)||entry.result?.voice!==true)return false
+    const b=entry.result.bounds
+    if(!shot.line.trim())return !b
+    return !!b&&Number.isFinite(b.start)&&Number.isFinite(b.end)&&b.start>=0&&b.end>b.start
+      &&Math.floor(b.end*24)>Math.ceil(b.start*24)+1&&Math.ceil(b.end*24)<=shot.lastExclusive-shot.firstFrame-2
+  })
+  const good=segments.length===scope.shots.length&&checked.every(Boolean)
+  return { status:good?'dialogue-corroborated' as const:'needs-review' as const,approved:false as const,
+    ambient:'not-observed' as const,handleReview:'not-available' as const,scope,segments,
+    warning:(good?'Diálogo y ausencia de voz prevista corroborados en las '+scope.shots.length+' ventanas físicas del montaje.'
+      :'Encontré un área de mejora pendiente de comprobar en la voz de las tomas '+checked.flatMap((v,i)=>v?[]:[i+1]).join(', ')+'.')
+      +' Continuidad acústica y sincronía labial exacta no certificadas. El montaje se conserva intacto.' }
+}
+
+export async function reviewNikoMasterSegments(scope:NikoMasterSegmentScope,deps:{
+  extract:(firstFrame:number,lastExclusive:number)=>Promise<Buffer>
+  verify:(bytes:Buffer,shot:NikoMasterSegment)=>Promise<SegmentSpeech>
+}){
+  const segments:SegmentEvidence[]=[]
+  for(const shot of scope.shots){
+    const result=await deps.verify(await deps.extract(shot.firstFrame,shot.lastExclusive),shot)
+    segments.push({ shot,result })
+  }
+  return assessNikoMasterSegments(scope,segments)
+}

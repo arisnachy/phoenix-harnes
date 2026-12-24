@@ -47,13 +47,15 @@ test('one lease per take, visual verdict follows lease, resume reuses accepted A
       },
       verify:async()=>{assert.equal(inside,false);trace.push('verify');return { picture:true,voice:true,tailSpeechFree:true }},
       assemble:async(paths,out)=>{assert.equal(inside,false);assert.equal(paths.length,2);await writeFile(out,'master')},
+      reviewAssembledAudio:async(master,frames,clocks)=>{assert.equal(inside,false);assert.equal(await readFile(master,'utf8'),'master')
+        assert.equal(frames,288);assert.deepEqual(clocks.map(c=>c.keepFrames),[158,130]);return 'Verified silent windows.' },
     }
     const signal=new AbortController().signal
     assert.deepEqual(await produceNikoDirector(root,plan,signal,deps),{ completed:1,total:2 })
-    const final=await produceNikoDirector(root,plan,signal,deps);assert.equal(final.completed,2);assert.ok(final.master)
+    const final=await produceNikoDirector(root,plan,signal,deps);assert.equal(final.completed,2);assert.ok(final.master);assert.equal(final.finishWarning,'Verified silent windows.')
     assert.deepEqual(trace,['rendershot-1','candidate-1','verify','rendershot-2','candidate-2','verify'])
     assert.deepEqual(media,['reference','candidate-1','accepted-1','reference','accepted-1','candidate-2','accepted-2','assembly'])
-    assert.deepEqual(phases,['references','rendering','review','references','rendering','review','assembly','done'])
+    assert.deepEqual(phases,['references','rendering','review','references','rendering','review','assembly','review','done'])
   }finally{await rm(root,{ recursive:true,force:true })}
 })
 for(const mode of ['normal','prequeue','persistent','ambiguous','queued','foreign','candidate','postqueue'] as const){

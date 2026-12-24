@@ -13,7 +13,8 @@ import type { Plan } from './local-h3-production.js'
 import { produceNikoDirector, repairNikoShot, type NikoProductionDeps, type NikoGuideReview, type NikoPreviewSink } from './local-h3-niko-production.js'
 import { verifyLocalH3Dialogue, type NativeH3SpeechBounds, type H3SpeechEvidence } from './local-h3-dialogue.js'
 import { alignNgShotSpeech } from './local-h3-ng-speech.js'
-import { buildNiko12AudioScope, assessNiko12MasterAudio, reviewNikoMasterShotAudio } from './local-h3-niko-master-audio.js'
+import { buildNiko12AudioScope, assessNiko12MasterAudio, reviewNikoMasterShotAudio,
+  buildNikoMasterSegmentScope, assessNikoMasterSegments, reviewNikoMasterSegments } from './local-h3-niko-master-audio.js'
 import { buildNikoBoundaryStoryboard, planNikoSeamReviews, assessNikoMasterVisualReview, type NikoMasterVisualReview } from './local-h3-niko-master-visual.js'
 import { assessNgBoundaryPlan } from './local-h3-ng-continuity.js'
 import { observeH3WorldSamples, createH3LocalVisionVerifier, findH3SpeakerCrop, verifyH3Anchor } from './local-h3-local-vision.js'
@@ -83,11 +84,25 @@ const masterAudioSliceScript=`import av,sys,io,base64,numpy as np
 from fractions import Fraction
 path,start,end=sys.argv[1:];sr=48000
 start=int(start)*sr//24;end=int(end)*sr//24
+if start<0 or end<=start:raise RuntimeError('Master interval incomplete')
+pos=0;chunks=[]
+def retain(fr):
+ global pos
+ pcm=fr.to_ndarray();n=pcm.shape[1]
+ lo=max(0,start-pos);hi=min(n,end-pos)
+ if hi>lo:chunks.append(pcm[:,lo:hi].copy())
+ pos+=n
 with av.open(path) as c:
  r=av.AudioResampler(format='fltp',layout='stereo',rate=sr)
- pcm=np.concatenate([o.to_ndarray() for fr in [*c.decode(audio=0),None] for o in r.resample(fr)],axis=1)
-if start<0 or end<=start or end>pcm.shape[1]:raise RuntimeError('Master interval incomplete')
-source=(np.clip(pcm[:,start:end],-1,1)*2147483647).astype(np.int32)
+ for fr in c.decode(audio=0):
+  for o in r.resample(fr):retain(o)
+  if pos>=end:break
+ if pos<end:
+  for o in r.resample(None):retain(o)
+if pos<end or not chunks:raise RuntimeError('Master interval incomplete')
+pcm=np.concatenate(chunks,axis=1)
+if pcm.shape[1]!=end-start:raise RuntimeError('Master interval incomplete')
+source=(np.clip(pcm,-1,1)*2147483647).astype(np.int32)
 output=io.BytesIO()
 with av.open(output,'w',format='mp4') as o:
  s=o.add_stream('alac',rate=sr);s.layout='stereo'
@@ -395,8 +410,48 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       if(standaloneRepair)return undefined
       const scope=buildNiko12AudioScope(originalPlan.durationSeconds,targetFrames,clocks,
         originalPlan.dialogue,originalPlan.naturalEnding===true)
-      if(!scope)return undefined
       const language=originalPlan.nativeAudio?.language
+      if(!scope){
+        if(clocks.length<2)return undefined
+        const pending='Área de mejora: revisión de voz final pendiente; se conserva el montaje y sus tomas aprobadas.'
+        const physical=buildNikoMasterSegmentScope(originalPlan.durationSeconds,targetFrames,clocks,
+          originalPlan.dialogue,originalPlan.naturalEnding===true)
+        if(!physical||!language||!released)return pending
+        try{
+          const candidateSha=hash(await readFile(master,{ signal }))
+          const identity=hash(Buffer.from(JSON.stringify({ candidateSha,physical,language,policy:3 })))
+          const path=master+'.audio-segments-v3-'+identity+'.json'
+          const cached=await lstat(path).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
+          if(cached){
+            if(!cached.isFile()||cached.isSymbolicLink()||cached.size>4*1024*1024)return pending
+            const saved=JSON.parse(await readFile(path,{ signal,encoding:'utf8' })) as {
+              version:number
+              candidateSha:string
+              identity:string
+              decision:ReturnType<typeof assessNikoMasterSegments>
+            }
+            if(saved.version!==3||saved.candidateSha!==candidateSha||saved.identity!==identity
+              ||!Array.isArray(saved.decision?.segments))return pending
+            return assessNikoMasterSegments(physical,saved.decision.segments).warning
+          }
+          const decision=await reviewNikoMasterSegments(physical,{
+            extract:async(firstFrame,lastExclusive)=>{
+              const result=await run(media.python,['-I','-c',masterAudioSliceScript,master,String(firstFrame),String(lastExclusive)],
+                { signal,windowsHide:true,timeout:60_000,maxBuffer:16*1024*1024 })
+              return Buffer.from(result.stdout.trim(),'base64')
+            },
+            verify:async(bytes,shot)=>{
+              let bounds:NativeH3SpeechBounds|undefined,evidence:H3SpeechEvidence|undefined
+              const voice=await verifyLocalH3Dialogue(bytes,shot.line,language,signal,shot.speaker??undefined,(b)=>{bounds=b},
+                (shot.lastExclusive-shot.firstFrame)/24-.08,undefined,'strict-pronunciation',(e)=>{evidence=e})
+              return { voice,...(bounds?{ bounds }:{}),...(evidence?{ evidence }:{}) }
+            },
+          })
+          if(hash(await readFile(master,{ signal }))!==candidateSha)return pending
+          await writeFile(path,JSON.stringify({ version:3,candidateSha,identity,decision }),{ flag:'wx',signal })
+          return decision.warning
+        }catch{signal.throwIfAborted();return pending}
+      }
       const pending=assessNiko12MasterAudio(scope,'review',[]).warning
       if(!language||!released)return pending
       try{
