@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import { mkdir, mkdtemp, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { buildRef2vaGraph, prepareRef2vaWav, ref2vaOutput, H3_DESKTOP_CHECKPOINT, H3_SINGULARITY_CHECKPOINT, H3_SINGULARITY_PROFILE } from './phoenix-ref2va-workflow.mjs';
+import { buildRef2vaGraph, prepareRef2vaWav, ref2vaOutput, H3_DESKTOP_CHECKPOINT, H3_SINGULARITY_CHECKPOINT, H3_SINGULARITY_PROFILE, H3_ORIGINAL_PROFILE, H3_ORIGINAL_CHECKPOINT } from './phoenix-ref2va-workflow.mjs';
 
 export { prepareRef2vaWav }
 
@@ -20,11 +20,14 @@ const assets = [
 ];
 export async function verifyRef2va(root, signal, preference) {
  const profile = preference?.id || process.env.PHOENIX_H3_PROFILE || 'hybrid-anyflow4';
- if (profile !== 'hybrid-anyflow4' && profile !== H3_SINGULARITY_PROFILE) throw Error('Perfil Ref2VA desconocido.');
+ if (profile !== 'hybrid-anyflow4' && profile !== H3_SINGULARITY_PROFILE && profile !== H3_ORIGINAL_PROFILE) throw Error('Perfil Ref2VA desconocido.');
  const singularity = profile === H3_SINGULARITY_PROFILE;
  const selected = singularity ? [
   ['diffusion_models', H3_SINGULARITY_CHECKPOINT, 21054892728, '2299f7312f8e639581881c02a4579d3a1270f1540dacb264a4a39dd2e33f7d0e'],
   ...assets.filter(([kind]) => kind !== 'diffusion_models' && kind !== 'loras'),
+ ] : profile === H3_ORIGINAL_PROFILE ? [
+  ['diffusion_models',H3_ORIGINAL_CHECKPOINT,20970379616,'9255f52b6677845ad238f20dfaafa94727053694127ab7f255c048f0f9365779'],
+  ...assets.filter(([kind])=>kind!=='diffusion_models'),
  ] : assets;
  if(!isAbsolute(root)) throw new Error('La carpeta Ref2VA no es válida.');
  root=await realpath(root);
@@ -35,7 +38,7 @@ export async function verifyRef2va(root, signal, preference) {
   if(!(await stat(file)).isFile()) throw new Error('La instalación Ref2VA no está completa.');
  }
  const result=await verifyAssets(selected.map(([kind,name,size,expected])=>({file:join(root,'models',kind,name),size,expected})),
-  join(root, singularity ? '.phoenix-ref2va-singularity-verified-v1.json' : '.phoenix-ref2va-verified-v1.json'),signal);
+  join(root, singularity ? '.phoenix-ref2va-singularity-verified-v1.json' : profile===H3_ORIGINAL_PROFILE ? '.phoenix-ref2va-original-verified-v1.json' : '.phoenix-ref2va-verified-v1.json'),signal);
  return {root,runtime,python,profile,verification:result};
 }
 async function freePort(){

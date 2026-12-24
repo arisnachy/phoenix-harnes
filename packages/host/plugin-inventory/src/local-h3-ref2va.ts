@@ -4,6 +4,8 @@ import { dirname, join, relative, win32 } from 'node:path'
 import { resolvePhoenixHome } from './local-model/node-runtime.js'
 
 export const singularityH3Profile = 'singularity-v3-turbofusion8'
+export const originalH3Profile = 'original-anyflow4'
+const originalCheckpoint = 'minimax_h3_ref2va_pruned_int8_convrot.safetensors'
 const singularityCheckpoint = 'Minimax-h3_SingularityV3_x_10ErosMaxRaw_ref2va_TurboFusion8s_pruned_int8_convrot.safetensors'
 
 type Ref2vaProfile = { id: string }
@@ -15,7 +17,7 @@ export function configuredRef2vaProfile(): Ref2vaProfile {
     const file = lstatSync(marker)
     if (!file.isFile() || file.isSymbolicLink() || file.size > 4096) throw Error('Preferencia Ref2VA local inválida.')
     const data = JSON.parse(readFileSync(marker, 'utf8').replace(/^\uFEFF/u, '')) as Record<string, unknown>
-    if (data?.version !== 1 || (data.id !== 'hybrid-anyflow4' && data.id !== singularityH3Profile)) {
+    if (data?.version !== 1 || (data.id !== 'hybrid-anyflow4' && data.id !== singularityH3Profile && data.id !== originalH3Profile)) {
       throw Error('Perfil Ref2VA local inválido.')
     }
     return { id: data.id }
@@ -50,7 +52,7 @@ export function configuredRef2vaRoot(): string | undefined {
     const runtime = join(root, 'runtime', 'ComfyUI_windows_portable')
     const preference = configuredRef2vaProfile()
     const checkpoint = join(root, 'models', 'diffusion_models', preference.id === singularityH3Profile
-      ? singularityCheckpoint : 'minimax_h3_hybrid_fl2va_ref2va_b30-49-int8.safetensors')
+      ? singularityCheckpoint : preference.id===originalH3Profile ? originalCheckpoint : 'minimax_h3_hybrid_fl2va_ref2va_b30-49-int8.safetensors')
     return statSync(join(runtime, 'python_embeded', 'python.exe')).isFile()
       && statSync(join(runtime, 'ComfyUI', 'main.py')).isFile()
       && statSync(checkpoint).isFile()

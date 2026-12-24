@@ -6,11 +6,12 @@ import { createServer } from 'node:net'
 import { isAbsolute, join, relative, win32 } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { buildRef2vaGraph, H3_SINGULARITY_PROFILE } from './phoenix-ref2va-workflow.mjs'
+import { buildRef2vaGraph, H3_SINGULARITY_PROFILE, H3_ORIGINAL_PROFILE } from './phoenix-ref2va-workflow.mjs'
 import { verifyRef2va } from './phoenix-ref2va-worker.mjs'
 
 const exec = promisify(execFile)
 const MODEL_SHA = '2299f7312f8e639581881c02a4579d3a1270f1540dacb264a4a39dd2e33f7d0e'
+export const ORIGINAL_MODEL_SHA = '9255f52b6677845ad238f20dfaafa94727053694127ab7f255c048f0f9365779'
 const NIKO_COMMIT = 'a3dcceab0329ca7afcd6d2eb9ea3dcfeeeea3d76'
 const sha = x => createHash('sha256').update(x).digest('hex')
 const validSha = x => typeof x === 'string' && /^[a-f0-9]{64}$/u.test(x)
@@ -18,10 +19,11 @@ const id = x => typeof x === 'string' && /^[a-zA-Z0-9_-]{1,96}$/u.test(x)
 const png = b => Buffer.isBuffer(b) && b.length >= 24 && b.length <= 24 * 1024 * 1024 && b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))
 
 /** The exact lab-approved pinned22 graph. Only the delivery paths and ordered references are isolated per attempt. */
-export function buildNikoPinned22Graph({prompt, seed, continuation, speakerRef, openingGuide=false}) {
+export function buildNikoPinned22Graph({prompt, seed, continuation, speakerRef, openingGuide=false,profile=H3_SINGULARITY_PROFILE}) {
   if (typeof continuation !== 'boolean' || typeof speakerRef !== 'boolean') throw Error('Invalid Niko input')
   if(typeof openingGuide!=='boolean'||(openingGuide&&continuation))throw Error('Invalid opening guide for latent continuation')
-  const g = buildRef2vaGraph(prompt, seed, 6, false, false, 0, '480p', H3_SINGULARITY_PROFILE, 'niko-structured')
+  if(![H3_SINGULARITY_PROFILE,H3_ORIGINAL_PROFILE].includes(profile)) throw Error('Unknown Niko profile')
+  const g = buildRef2vaGraph(prompt, seed, 6, false, false, 0, '480p', profile, 'niko-structured')
   const node = (class_type,inputs) => ({class_type, inputs})
   g['5'].inputs.length = 158
   g['16'].inputs.image = 'cast-group.png'
@@ -64,6 +66,13 @@ export const NIKO_GUIDED_GRAPH_POLICY_SHA = sha(JSON.stringify(buildNikoPinned22
   prompt:'Qualification template',seed:42,continuation:false,speakerRef:true,openingGuide:true,
 })))
 
+export const NIKO_ORIGINAL_PINNED22_GRAPH_POLICY_SHA = sha(JSON.stringify(buildNikoPinned22Graph({
+  prompt:'Qualification template',seed:42,continuation:true,speakerRef:true,profile:H3_ORIGINAL_PROFILE,
+})))
+export const NIKO_ORIGINAL_GUIDED_GRAPH_POLICY_SHA = sha(JSON.stringify(buildNikoPinned22Graph({
+  prompt:'Qualification template',seed:42,continuation:false,speakerRef:true,openingGuide:true,profile:H3_ORIGINAL_PROFILE,
+})))
+
 /** Validate live nodes and socket names; V3 dynamic references are declared as one bounded autogrow group. */
 export function assertNikoSockets(graph, info) {
   for (const {class_type,inputs} of Object.values(graph)) {
@@ -95,7 +104,8 @@ export function assertNikoSockets(graph, info) {
 /** Content-address the external code and custom-node pack, never the model directory.
  * Explicitly resolve only the two pinned top-level node junctions; nested reparse points fail.
  */
-export async function fingerprintNikoRuntime(comfyDir,signal) {
+export async function fingerprintNikoRuntime(comfyDir,signal,profile=H3_SINGULARITY_PROFILE) {
+  if(![H3_SINGULARITY_PROFILE,H3_ORIGINAL_PROFILE].includes(profile))throw Error('Unknown Niko profile')
   const root=await realpath(comfyDir), digest=createHash('sha256')
   let count=0
   const code=/\.(?:py|json|toml|yaml|yml|dll|pyd|so|cu|cpp|c|h|hpp|txt)$/iu
@@ -124,7 +134,7 @@ export async function fingerprintNikoRuntime(comfyDir,signal) {
   for(const dir of ['comfy','comfy_extras','comfy_api','comfy_execution','comfy_config','app','utils'])
     await walk(join(root,dir),dir)
   const custom=join(root,'custom_nodes')
-  const expected=['ComfyUI-Spark-H3','NikoMotionContext']
+  const expected=profile===H3_ORIGINAL_PROFILE?['AnyFlow2','ComfyUI-Spark-H3','NikoMotionContext']:['ComfyUI-Spark-H3','NikoMotionContext']
   const customNames=(await readdir(custom)).filter(n=>!n.startsWith('.')&&n!=='__pycache__').sort()
   if(JSON.stringify(customNames)!==JSON.stringify(expected))throw Error('Unexpected external custom nodes')
   for(const name of expected)await walk(await realpath(join(custom,name)),'custom_nodes/'+name)
@@ -223,7 +233,14 @@ export function assessNikoDesktopGraphics(snapshot) {
     if(Number(m[1])!==e.pid||!['3D','Copy','VideoDecode'].includes(kind))return result(false)
     const name=typeof e.process==='string'?e.process.toLowerCase():''
     if(e.pid===4&&name==='system'&&kind==='Copy')continue
-    if(typeof e.path!=='string'||!expected.get(name)?.some(p=>norm(e.path)===norm(p)))return result(false)
+    if(typeof e.path!=='string')return result(false)
+    // Desktop ChatGPT/Codex is an MSIX app, not chrome.exe. Admit only its
+    // exact Store package path and a fresh valid package/executable signature.
+    const packaged=name==='chatgpt.exe'&&e.desktopPackage?.family==='OpenAI.Codex_2p2nqsd0c76g0'
+      &&e.desktopPackage.verified===true
+      &&/^OpenAI\.Codex_\d+(?:\.\d+){3}_x64__2p2nqsd0c76g0\\app\\chatgpt\.exe$/iu
+        .test(win32.relative(win32.join(programFiles,'WindowsApps'),e.path))
+    if(!packaged&&!expected.get(name)?.some(p=>norm(e.path)===norm(p)))return result(false)
   }
   return result(kinds.size>0)
 }
@@ -243,7 +260,18 @@ $engines=@(foreach($row in $rows){
   $procId=[int]$Matches[1]
   $p=Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$procId"
   if(!$p -or !$p.CreationDate -or $p.CreationDate.ToUniversalTime() -gt $started){throw 'Engine process identity unavailable'}
-  @{name=$row.Name;util=$util;pid=$procId;process=$p.Name;path=$p.ExecutablePath}
+  $desktopPackage=$null
+  if($p.Name -ieq 'ChatGPT.exe' -and $p.ExecutablePath){
+    $pkg=Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction Stop
+    if($pkg -and $pkg.PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0' -and
+       $pkg.Publisher -eq 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B' -and
+       [int]$pkg.SignatureKind -eq 3 -and [int]$pkg.Status -eq 0 -and
+       $p.ExecutablePath -ieq (Join-Path $pkg.InstallLocation 'app\ChatGPT.exe')){
+      $sig=Get-AuthenticodeSignature -LiteralPath $p.ExecutablePath -ErrorAction Stop
+      $desktopPackage=@{family=$pkg.PackageFamilyName;verified=($sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -match 'OpenAI OpCo, LLC')}
+    }
+  }
+  @{name=$row.Name;util=$util;pid=$procId;process=$p.Name;path=$p.ExecutablePath;desktopPackage=$desktopPackage}
 })
 @{roots=@{windows=$env:SystemRoot;programFiles=$env:ProgramW6432;programFilesX86=[Environment]::GetEnvironmentVariable('ProgramFiles(x86)')};engines=$engines} | ConvertTo-Json -Depth 5 -Compress
 `
@@ -251,7 +279,7 @@ async function collectNikoDesktopGraphics(signal,remainingMs){
   if(process.platform!=='win32'||remainingMs<500)return {ok:false,kinds:['unknown']}
   try {
     const {stdout}=await exec('powershell.exe',['-NoProfile','-NonInteractive','-Command',wddmProbe],{
-      windowsHide:true,timeout:Math.min(3500,remainingMs),signal,maxBuffer:256*1024})
+      windowsHide:true,timeout:Math.min(6000,remainingMs),signal,maxBuffer:256*1024})
     return assessNikoDesktopGraphics(JSON.parse(stdout))
   }catch{return {ok:false,kinds:['unknown']}}
 }
@@ -331,17 +359,21 @@ export async function pollNikoQueuedJob({gpu,history,signal,pause=ms=>sleep(ms,u
  */
 export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoot,attemptId,episodeId,shotId,planRevisionSha,
   prompt,seed,group,speaker,openingGuide,predecessor,runtime,signal}) {
+  const profile=runtime?.profile??H3_SINGULARITY_PROFILE
+  if(![H3_SINGULARITY_PROFILE,H3_ORIGINAL_PROFILE].includes(profile))throw Error('Unknown Niko profile')
+  const modelSha=profile===H3_ORIGINAL_PROFILE?ORIGINAL_MODEL_SHA:MODEL_SHA
+  const policySha=profile===H3_ORIGINAL_PROFILE?(openingGuide?NIKO_ORIGINAL_GUIDED_GRAPH_POLICY_SHA:NIKO_ORIGINAL_PINNED22_GRAPH_POLICY_SHA):(openingGuide?NIKO_GUIDED_GRAPH_POLICY_SHA:NIKO_PINNED22_GRAPH_POLICY_SHA)
   if(![mediaRoot,comfyDir,attemptRoot].every(isAbsolute)||![attemptId,episodeId,shotId].every(id)
     ||!validSha(planRevisionSha)||!png(group)||(speaker!==undefined&&!png(speaker))
     ||runtime?.approved!==true||runtime?.mode!=='pinned22'||runtime?.nikoCommit!==NIKO_COMMIT
     ||(openingGuide!==undefined&&(!png(openingGuide)||openingGuide.readUInt32BE(16)!==864||openingGuide.readUInt32BE(20)!==480||predecessor))
-    ||runtime?.graphPolicySha!==(openingGuide?NIKO_GUIDED_GRAPH_POLICY_SHA:NIKO_PINNED22_GRAPH_POLICY_SHA)||runtime?.modelSha!==MODEL_SHA
+    ||runtime?.graphPolicySha!==policySha||runtime?.modelSha!==modelSha
     ||!validSha(runtime.runtimeSha)) throw Error('Unqualified Niko runtime or input')
   signal.throwIfAborted()
-  const actual=await fingerprintNikoRuntime(comfyDir,signal)
+  const actual=await fingerprintNikoRuntime(comfyDir,signal,profile)
   if(actual!==runtime.runtimeSha) throw Error('Niko runtime fingerprint changed')
-  const media=await verifyRef2va(mediaRoot,signal,{id:H3_SINGULARITY_PROFILE})
-  const graph=buildNikoPinned22Graph({prompt,seed,continuation:!!predecessor,speakerRef:!!speaker,openingGuide:!!openingGuide})
+  const media=await verifyRef2va(mediaRoot,signal,{id:profile})
+  const graph=buildNikoPinned22Graph({prompt,seed,continuation:!!predecessor,speakerRef:!!speaker,openingGuide:!!openingGuide,profile})
   const trim=predecessor?22:0
   if(predecessor && (predecessor.accepted!==true||predecessor.tailSpeechFree!==true||predecessor.mode!=='pinned22'
     ||predecessor.episodeId!==episodeId||predecessor.planRevisionSha!==planRevisionSha||predecessor.runtimeSha!==runtime.runtimeSha
@@ -366,7 +398,7 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
   await writeFile(join(work,'models.yaml'),JSON.stringify({ref2va:{base_path:join(media.root,'models'),
     diffusion_models:'diffusion_models',text_encoders:'text_encoders',vae:'vae',loras:'loras'}}),{flag:'wx',signal})
   const graphSha=sha(JSON.stringify(graph))
-  const identity={attemptId,episodeId,shotId,planRevisionSha,graphSha,modelSha:MODEL_SHA,
+  const identity={attemptId,episodeId,shotId,planRevisionSha,graphSha,modelSha,
     runtimeSha:runtime.runtimeSha,previousAcceptedLatentSha:predecessor?.latent.sha??null}
   await writeFile(join(work,'attempt.json'),JSON.stringify({...identity,status:'prepared'}),{flag:'wx',signal})
   // Refuse a competing GPU workload even if an upstream caller forgot to release the chat model.

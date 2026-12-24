@@ -115,6 +115,7 @@ export interface NikoProductionDeps extends AnchorDeps {
   /** Local semantic preflight before any media lease, persisted by exact plan identity. */
   reviewPlan?:(plan:Plan,signal:AbortSignal)=>Promise<unknown>
   pin: DirectorInput['pin']
+  plainDialogue?:boolean
   prepareOpeningGuide?:(input:{
     ordinal:number
     group:Buffer
@@ -176,7 +177,7 @@ async function writeJoinOverride(path:string,record:object):Promise<void>{
   const fd=await open(path,'wx')
   try{await fd.writeFile(body);await fd.sync()}finally{await fd.close()}
 }
-export interface NikoShotRepair { ordinal:number;direction:string;replacementScene?:string }
+export interface NikoShotRepair { ordinal:number;direction:string;replacementScene?:string;resumeOnly?:true }
 interface ShotRepairRecord {
   version:1
   revision:string
@@ -342,6 +343,7 @@ interface NikoPromptContext {
   protectEarlierSound?:boolean
   physicalCustody?:string
   repairCustody?:boolean
+  plainDialogue?:boolean
 }
 /** Match the six sections and raw audio clock of the proven Ref2VA lab graph. */
 export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:string,speaker?:string,voice?:string,
@@ -371,8 +373,12 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
   const actor=speakerIndex>=0?'<Subject '+(speakerIndex+1)+'> ':''
   const id='(S'+(voiceIndex>=0?voiceIndex+1:1)+')'
   const label=speaker?actor+id:''
-  const utterance=label+' uses this voice: '+(voice??audio.voice)+'. '+spokenDirection+' Says once <d>['+audio.language+'] '+line+'</d>.'
-    +' The tagged line is the sole audible dialogue.'
+  const utterance=context?.plainDialogue
+    ? actor+(speaker??'The visible speaker')+' says exactly once in '+audio.language+': '+JSON.stringify(line)+'. Voice: '+(voice??audio.voice)+'.'
+      +(spokenDirection?' Acting and delivery during that same single utterance, not extra dialogue: '+spokenDirection:'')
+      +' All other characters listen with closed mouths.'
+    : label+' uses this voice: '+(voice??audio.voice)+'. '+spokenDirection+' Says once <d>['+audio.language+'] '+line+'</d>.'
+      +' The tagged line is the sole audible dialogue.'
   let detail=speaker&&line?`${before} ${utterance} Clearly visible mouth; lips settle closed after the line. ${afterSpeech}`
     :action+' No spoken dialogue. All mouths remain closed.'
   if(context&&speaker&&line){
@@ -454,7 +460,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
     ||!Number.isSafeInteger(storyCheckpoint.completed)||storyCheckpoint.completed<0||storyCheckpoint.completed>total))
     throw Error('Invalid trusted story checkpoint.')
   const planSha = hash(JSON.stringify({ plain, refs: refs.map(r => ({ name:r.name,sha:hash(r.png) })),
-    ...(art.length?{ art:art.map(({ png,...ref })=>({ ...ref,sha256:hash(png) })) }:{}), pin:deps.pin,
+    ...(art.length?{ art:art.map(({ png,...ref })=>({ ...ref,sha256:hash(png) })) }:{}), pin:deps.pin,...(deps.plainDialogue?{ promptDialect:'original-plain-v1' }:{}),
     profile:timeline.cutAware?'niko-pinned22-cuts-v1':'niko-pinned22-v1' }))
   const episodeId = planSha.slice(0, 32), folder = join(root, episodeId)
   const lock = folder.toLowerCase()
@@ -750,6 +756,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         else {
           const prompt=buildNikoShotPrompt(plan,ordinal,scene,line,speaker,voice?.voice,{
             cast:clock.cast,speakerReference:!!speakerPng,continuation:clock.continuation,
+            ...(deps.plainDialogue?{ plainDialogue:true }:{}),
             deliveredFrames:clock.deliveredFrames,keepFrames:clock.keepFrames,
             followingContinuation:timeline.shots[ordinal]?.continuation===true,openingGuide:!!openingGuide||adaptiveCut,
             anchorDescription:clock.anchor||anchor.prompt,...(protectEarlierSound?{ protectEarlierSound:true }:{}),
@@ -964,6 +971,7 @@ export async function repairNikoShot(root:string,plan:Plan,
   if(repair.ordinal<1||repair.ordinal>total)
     throw Error('El ordinal de reparación está fuera del plan: debe estar entre 1 y '+total+'.')
   if(repair.ordinal===total)return repairNikoLastIndependent(root,plan,repair,signal,deps)
+  if(repair.resumeOnly)throw Error('La revalidacion guardada solo admite la toma final independiente.')
   if(total<2||!timeline.cutAware)
     throw Error('La reparación de una toma intermedia requiere un plan con cortes independientes.')
   const clock=timeline.shots[repair.ordinal-1]
@@ -974,7 +982,7 @@ export async function repairNikoShot(root:string,plan:Plan,
     throw Error('La toma original con diálogo no declara hablante; usa direction en su lugar.')
   const { characterReferences:refs=[],artReferences:art=[],...plain }=plan
   const planSha=hash(JSON.stringify({ plain,refs:refs.map(r=>({ name:r.name,sha:hash(r.png) })),
-    ...(art.length?{ art:art.map(({ png,...ref })=>({ ...ref,sha256:hash(png) })) }:{}),pin:deps.pin,
+    ...(art.length?{ art:art.map(({ png,...ref })=>({ ...ref,sha256:hash(png) })) }:{}),pin:deps.pin,...(deps.plainDialogue?{ promptDialect:'original-plain-v1' }:{}),
     profile:'niko-pinned22-cuts-v1' }))
   const folder=join(root,planSha.slice(0,32))
   const savedFolder=await lstat(folder).catch((error)=>{if(!missing(error))throw error;return undefined})
@@ -1024,7 +1032,7 @@ export async function repairNikoShot(root:string,plan:Plan,
 
 /** A new, auditable last-cut revision. Never changes existing accepted receipts or source videos. */
 export async function repairNikoLastIndependent(root:string,plan:Plan,
-  repair:{ ordinal:number;direction:string;replacementScene?:string },signal:AbortSignal,
+  repair:{ ordinal:number;direction:string;replacementScene?:string;resumeOnly?:true },signal:AbortSignal,
   deps:NikoProductionDeps):Promise<{ completed:number;total:number;master?:string;finishWarning?:string }> {
   signal.throwIfAborted()
   let timeline=compileNikoTimeline(plan)
@@ -1036,7 +1044,7 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
     throw Error('La revisión actual requiere una última toma independiente; no se regenerarán tomas aprobadas.')
   const { characterReferences:refs=[],artReferences:art=[],...plain }=plan
   const planSha=hash(JSON.stringify({ plain,refs:refs.map(r=>({ name:r.name,sha:hash(r.png) })),
-    ...(art.length?{ art:art.map(({ png,...ref })=>({ ...ref,sha256:hash(png) })) }:{}),pin:deps.pin,
+    ...(art.length?{ art:art.map(({ png,...ref })=>({ ...ref,sha256:hash(png) })) }:{}),pin:deps.pin,...(deps.plainDialogue?{ promptDialect:'original-plain-v1' }:{}),
     profile:'niko-pinned22-cuts-v1' }))
   const folder=join(root,planSha.slice(0,32))
   const originalMaster=await lstat(join(folder,'master.mp4')).catch((error)=>{if(!missing(error))throw error;return undefined})
@@ -1109,6 +1117,7 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
   if(active.has(lock))throw Error('Esta revisión ya está en curso.')
   active.add(lock)
   try{
+    if(repair.resumeOnly&&(!await optional(join(repairRoot,'verified-opening.png'))||!await optional(join(repairRoot,'verified-opening.png.json'))))throw Error('No se encontro la reparacion guardada exacta; no se generara otra toma.')
     await mkdir(repairRoot,{ recursive:true })
     const guidePath=join(repairRoot,'verified-opening.png'),receiptPath=guidePath+'.json'
     let guide:Buffer|undefined=await optional(guidePath);const receipt=await optional(receiptPath)
@@ -1161,22 +1170,38 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
       ...(plan.visualStyle?{ visualStyle:plan.visualStyle }:{}),...(plan.speakerVoices?{ speakerVoices:plan.speakerVoices }:{}),
       characterReferences:identityRefs,durationSeconds:clock.keepFrames/24 }
     const { drawScene:_drawScene,prepareOpeningGuide:_prepareOpeningGuide,...repairDeps }=deps
+    let assembledClocks:readonly NikoShotClock[]|undefined
     const result=await produceNikoDirector(join(repairRoot,'revision'),repairedPlan,signal,{
       ...repairDeps,drawGroup:async()=>lockedGuide,
       verifyAnchor:async input=>({ status:hash(input.png)===hash(lockedGuide)?'match':'mismatch' }),
       resolveSpeaker:async (name)=>{const png=identityRefs.find(r=>r.name.normalize('NFKC').toLowerCase()===name.normalize('NFKC').toLowerCase())?.png
         if(!png)throw Error('No se encontró el retrato original.');return png},
-      render:input=>deps.render({ ...input,group:lockedGuide,openingGuide:lockedGuide }),
+      render:(input)=>{if(repair.resumeOnly)throw Error('Falta el candidato de la reparacion guardada; no se generara otra toma.');return deps.render({ ...input,group:lockedGuide,openingGuide:lockedGuide })},
       verify:input=>deps.verify({ ...input,group:lockedGuide,prior,timeline:{ ordinal:total,previousScene:prevClock.scene,
         futureScenes:[],visualStyle:plan.visualStyle,visibleCast:clock.cast,openingAnchor:prompt } }),
       ...(preview?{ preview:(item:NikoPreview)=>preview({ ...item,ordinal:item.ordinal===0?0:total,total }) }:{}),
       assemble:async(newPaths,output,_target,newClocks)=>{
         if(newPaths.length!==1||!newPaths[0]||newClocks.length!==1||!newClocks[0])throw Error('Revisión debe producir solo una toma.')
         const clocks=[...timeline.shots.slice(0,-1),{ ...newClocks[0],ordinal:total,baseOrdinal:total }]
+        assembledClocks=clocks
         await deps.assemble([...paths.slice(0,total-1),newPaths[0]],output,clocks.reduce((sum,c)=>sum+c.keepFrames,0),clocks)
       },
     })
+    let reviewWarning=''
+    if(result.master){
+      const repairedClock=compileNikoTimeline(repairedPlan).shots[0]
+      if(!repairedClock)throw Error('Falta el reloj de la toma reparada.')
+      const clocks=assembledClocks??[...timeline.shots.slice(0,-1),{ ...repairedClock,ordinal:total,baseOrdinal:total }]
+      const targetFrames=clocks.reduce((sum,c)=>sum+c.keepFrames,0)
+      const finalRefs=[...anchors.entries()].map(([ordinal,a])=>({ label:'Referencia inicial toma '+ordinal,
+        png:ordinal===clock.baseOrdinal?lockedGuide:a.png,sha:ordinal===clock.baseOrdinal?hash(lockedGuide):a.sha }))
+      const audioWarning=await deps.reviewAssembledAudio?.(result.master,targetFrames,clocks)
+      const visual=await deps.reviewAssembledVisual?.(result.master,targetFrames,clocks,finalRefs)
+      if(deps.reviewAssembledVisual&&visual?.status!=='consistent-samples')throw new HarnessError(
+        'Area de mejora: el montaje reparado y todas las tomas se conservaron, pero NO ES ENTREGA APROBADA. Continuidad fisica del montaje reparado pendiente: '+(visual?.reason??'Evidencia visual insuficiente.'),'PHOENIX_H3_QA_TERMINAL')
+      reviewWarning=[result.finishWarning,audioWarning,visual?.reason].filter(Boolean).join(' ')
+    }
     return { completed:result.master?total:total-1,total,...(result.master?{ master:result.master }:{}),
-      ...(result.finishWarning?{ finishWarning:result.finishWarning }:{}) }
+      ...(reviewWarning?{ finishWarning:reviewWarning }:result.finishWarning?{ finishWarning:result.finishWarning }:{}) }
   }finally{active.delete(lock)}
 }

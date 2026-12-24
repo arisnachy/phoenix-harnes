@@ -134,7 +134,8 @@ test('coordinate-free tile fallback uses actual crops and exact label, then inde
     },
     cropPng:async(source,rect)=>{
       assert.equal(source,png);rects.push(rect)
-      const b=Buffer.from(png);b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);return b
+      const b=Buffer.from(png)
+      b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);return b
     },
     composeContactSheet:async (panels,_signal,maxPanel)=>{composites++;assert.equal(maxPanel,600);assert.deepEqual(panels.map(p=>p.label),['A','B','C']);return sheet},
   },signal)
@@ -153,7 +154,8 @@ test('tile fallback rejects invalid labels, ambiguity and the wrong selected por
         return answer({ ...proof,sameIdentity:false })('',{})
       },
       cropPng:async(_source,rect)=>{
-        const b=Buffer.from(png);b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);return b
+        const b=Buffer.from(png)
+        b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);return b
       },
       composeContactSheet:async()=>png,
       resizePng:async()=>{throw Error('must never return to coordinate guess')},
@@ -176,7 +178,8 @@ test('an oversized but uniquely identified face may recover via verified native 
     },
     cropPng:async(source,rect)=>{
       assert.equal(source,png);rects.push(rect)
-      const b=Buffer.from(png);b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);return b
+      const b=Buffer.from(png)
+      b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);return b
     },
     composeContactSheet:async (panels)=>{composites++;assert.deepEqual(panels.map(p=>p.label),['A','B','C']);return sheet},
   },signal)
@@ -194,7 +197,8 @@ test('a single returning actor at the side of an approved frame retains full por
     },
     cropPng:async(source,rect)=>{
       assert.equal(source,png);rects.push(rect)
-      const b=Buffer.from(png);b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);return b
+      const b=Buffer.from(png)
+      b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);return b
     },
     composeContactSheet:async()=>png,
   },signal)
@@ -210,7 +214,8 @@ test('a sole canonically identified actor can be checked as one real crop when o
   let calls=0
   const result=await findH3SpeakerCrop({ ...input,canonical:png },{ ...common,
     fetcher:async()=>answer(++calls===1?unique:calls===2?{ ...proof,portrait:false }:calls===3?{ match:'ambiguous',speaker:'Ana',tile:null }:proof)('',{}),
-    cropPng:async(_source,rect)=>{const b=Buffer.from(png);b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);return b},
+    cropPng:async(_source,rect)=>{const b=Buffer.from(png)
+      b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);return b},
     composeContactSheet:async()=>png,
   },signal)
   assert.ok(result);assert.equal(result.sourceSha,input.sha);assert.equal(result.visiblePeople,1);assert.equal(calls,4)
@@ -224,9 +229,78 @@ test('sole-actor overlap cannot accept an independently rejected crop or use pre
         assert.doesNotMatch(String(opts?.body),/closed envelope/)
         return answer(calls===1?unique:calls===2?{ ...proof,portrait:false }:calls===3?{ match:'ambiguous',speaker:'Ana',tile:null }:{ ...proof,...(mode==='wrong-identity'?{ sameIdentity:false }:mode==='other-person'?{ otherPeople:true }:{ face:'unclear' }) })('',{})
       },
-      cropPng:async(_source,rect)=>{const b=Buffer.from(png);b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);return b},
+      cropPng:async(_source,rect)=>{const b=Buffer.from(png)
+        b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);return b},
       composeContactSheet:async()=>png,
     },signal)
     assert.equal(result,undefined);assert.equal(calls,4)
+  }
+})
+
+test('two-person reference fallback isolates each half before independent portrait proof',async()=>{
+  const group=Buffer.from(png);group.writeUInt32BE(1536,16);group.writeUInt32BE(1024,20)
+  const sourceSha=createHash('sha256').update(group).digest('hex')
+  let calls=0
+  const rects:{ left:number;top:number;width:number;height:number }[]=[]
+  const result=await findH3SpeakerCrop({ ...input,png:group,sha:sourceSha },{ ...common,
+    fetcher:async()=>{
+      calls++
+      if(calls===1)return answer({ ...unique,visiblePeople:2,box:[450,150,750,650] })('',{})
+      if(calls===2)return answer({ ...proof,otherPeople:true,portrait:false })('',{})
+      if(calls===3)return answer({ match:'unique',speaker:'Ana',tile:'A' })('',{})
+      // A wide left tile would include the neighboring actor at x=770.
+      return answer(rects[1]!.left+rects[1]!.width<=768?proof:{ ...proof,otherPeople:true,portrait:false })('',{})
+    },
+    cropPng:async(source,rect)=>{assert.equal(source,group);rects.push(rect)
+      const b=Buffer.from(group);b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);return b},
+    composeContactSheet:async()=>png,
+  },signal)
+  assert.ok(result)
+  assert.equal(result.sourceSha,sourceSha)
+  assert.equal(result.visiblePeople,2)
+  assert.equal(calls,4)
+  assert.ok(rects[1]!.left+rects[1]!.width<=768)
+  assert.ok(rects[2]!.left>=768)
+})
+
+
+test('native mouth detail can resolve an ambiguous two-person frame by independent canonical half proofs',async()=>{
+  for(const mode of ['one','both','neither'] as const){
+    let calls=0
+    const result=await findH3SpeakerCrop({ ...input,canonical:png,temporalDetail:true },{ ...common,
+      fetcher:async()=>{
+        calls++
+        if(calls===1)return answer({ ...unique,match:'ambiguous',visiblePeople:2,box:null })('',{})
+        if(calls===2)return answer({ match:'ambiguous',speaker:'Ana',tile:null })('',{})
+        return answer({ ...proof,sameIdentity:mode==='both'||(mode==='one'&&calls===3) })('',{})
+      },
+      cropPng:async(_source,rect)=>{const b=Buffer.from(png)
+        b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);b[29]=rect.left&255;return b},
+      composeContactSheet:async()=>png,
+    },signal)
+    assert.equal(Boolean(result),mode==='one')
+    assert.equal(calls,mode==='neither'?6:4)
+    if(result){assert.equal(result.rect.left,0);assert.equal(result.sourceSha,input.sha);assert.equal(result.visiblePeople,2)}
+  }
+})
+test('native temporal proof uses tighter actual crops when the wider panels cannot verify a profile face',async()=>{
+  for(const match of ['ambiguous','unique'] as const){
+    let calls=0
+    const rects:{ left:number;top:number;width:number;height:number }[]=[]
+    const result=await findH3SpeakerCrop({ ...input,canonical:png,temporalDetail:true },{ ...common,
+      fetcher:async()=>{
+        calls++
+        if(calls===1)return answer({ ...unique,match:'ambiguous',visiblePeople:2,box:null })('',{})
+        if(calls===2)return answer({ match,speaker:'Ana',tile:match==='unique'?'A':null })('',{})
+        const good=calls===(match==='unique'?4:5)
+        return answer({ ...proof,sameIdentity:good })('',{})
+      },
+      cropPng:async(source,rect)=>{assert.equal(source,png);rects.push(rect)
+        const b=Buffer.from(png)
+        b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);b[29]=rect.left&255;return b},
+      composeContactSheet:async()=>png,
+    },signal)
+    assert.ok(result);assert.equal(result.sourceSha,input.sha);assert.equal(result.visiblePeople,2)
+    assert.ok(result.rect.width<rects[0]!.width);assert.ok(result.rect.left>0)
   }
 })

@@ -75,8 +75,7 @@ export function compileNikoTimeline(plan: Plan, options?:{ exactEditorialFrames:
         }
       }else{
         returning=cast.filter(name=>known.has(actorKey(name))||plan.characterReferences?.some(ref=>actorKey(ref.name)===actorKey(name)))
-        // Legacy Niko draws a separate individual anchor. NG retains joint latent and group context instead.
-        if(returning.length>1&&!options&&!hasArt&&!plan.universalCast)throw Error('Este perfil permite una referencia individual persistente por nuevo plano; replantea el encuadre.')
+        // The local editor composes both temporary identity references into one labeled input.
         currentCast=cast
         cast.forEach(name=>known.add(actorKey(name)))
         if(index!==0) anchor=(anchorMark?.[1]??'').trim()

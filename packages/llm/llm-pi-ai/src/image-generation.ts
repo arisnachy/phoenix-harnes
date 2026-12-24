@@ -13,7 +13,7 @@ import { recallSeriesCharacter, rememberSeriesCharacter, stageSeriesVisualAsset,
   parseUniversalActorSelections,resolveUniversalActorReferences,readSeriesVisualDraft,
   validateUniversalCreativeActorSelections,
   type SeriesVisualKey,type SeriesVisualKind,type SeriesArtReference } from './series-character-refs.ts'
-import { hybridName, baseName, localH3PreflightGuide, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './media-routing.ts'
+import { hybridName, baseName, originalH3Name as originalVideoName, localH3PreflightGuide, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './media-routing.ts'
 /**
  * Provider-aware real-raster image-generation bridge.
  *
@@ -1814,6 +1814,7 @@ export function installCodexAvatarTransform(ctx: Context): void {
 
 const singularityVideoId = 'singularity-v3-turbofusion8'
 const singularityVideoName = 'MiniMax H3 SingularityV3 TurboFusion 8'
+const originalVideoId = 'original-anyflow4'
 
 function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): void {
   services.tools.register({
@@ -1832,7 +1833,7 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
         type: 'object',
         required: ['model', 'availability', 'generationVerified'],
         properties: {
-          model: { type: 'string', enum: ['MiniMax H3', hybridName, baseName, singularityVideoName] },
+          model: { type: 'string', enum: ['MiniMax H3', hybridName, baseName, singularityVideoName, originalVideoName] },
           modelId: { type: 'string' },
           availability: { type: 'string', enum: ['host_unavailable', 'no_listo', 'archivos_presentes'] },
           generationVerified: { type: 'boolean' },
@@ -1865,7 +1866,8 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
       const configured = inventory?.localH3Configured?.()
       const modelId = inventory?.videoModelProfile?.()
       const hybrid = inventory?.hybridVideoAvailable?.() === true
-      const proofModel = modelId === singularityVideoId ? singularityVideoName : hybrid ? hybridName : baseName
+      const proofModel = modelId === singularityVideoId ? singularityVideoName
+        : modelId === originalVideoId ? originalVideoName : hybrid ? hybridName : baseName
       const { seriesId, episode, storyAt, includeMusicCatalogue } = (raw ?? {}) as {
         seriesId?:string
         episode?:number
@@ -1895,7 +1897,7 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
         :undefined
       return {
         ...(musicCatalogue===undefined?{}:{ musicCatalogue }),
-        model: hybrid || modelId === singularityVideoId ? proofModel : 'MiniMax H3',
+        model: hybrid || modelId === singularityVideoId || modelId === originalVideoId ? proofModel : 'MiniMax H3',
         ...(modelId ? { modelId } : {}),
         availability: configured === undefined ? 'host_unavailable' : configured ? 'archivos_presentes' : 'no_listo',
         ...(!configured || (episodeStatus !== undefined && !('path' in episodeStatus && episodeStatus.path))
@@ -1962,7 +1964,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       workspace?: string
       series?: { id: string; episode: number; cast: string }
       storyCheckpoint?: { revisionSha:string; completed:number }
-      standaloneRepair?:{ ordinal:number;direction:string;replacementScene?:string }
+      standaloneRepair?:{ ordinal:number;direction:string;replacementScene?:string;resumeOnly?:true }
       standaloneReview?:{ candidateSha:string }
       standaloneMemoryQualification?:{ candidateSha:string }
       standaloneSingle15?:true
@@ -2060,7 +2062,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         dialogue: { type: 'array', items: { type: 'string', maxLength: 500 }, maxItems: 240,
           description: 'Híbrido: frase literal e idioma solicitado por toma. Una línea vacía indica personajes en silencio y conserva ambiente, música y efectos. MiniMax genera la voz nativa.' },
         scenes: { type: 'array', items: { type: 'string' }, maxItems: 240,
-          description: 'Dirección visual interna en inglés (diálogo literal exclusivamente en dialogue). Una descripción distinta por toma: reparte la duración total de forma equilibrada en tomas de 5 a 15 s (máximo 240). Con Singularity en RTX 3060, salvo prueba explicita single15 autorizada, usa tomas de 5–6 s a 480p y 50 tomas para 300 s. De 6 a 12 s se admiten dos tomas cortas. En el director local NG, para 8 s en dos cortes o 12 s en tres cortes solicitados, usa cuatro segundos útiles por toma. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
+          description: 'Dirección visual interna en inglés (diálogo literal exclusivamente en dialogue). Una descripción distinta por toma: reparte la duración total de forma equilibrada en tomas de 5 a 15 s (máximo 240). Con Singularity u original AnyFlow2 en RTX 3060, salvo prueba explicita single15 autorizada, usa tomas de 5–6 s a 480p y 50 tomas para 300 s. De 6 a 12 s se admiten dos tomas cortas. En el director local NG, para 8 s en dos cortes o 12 s en tres cortes solicitados, usa cuatro segundos útiles por toma. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
         dialogueBeats:{ type:'array',minItems:5,maxItems:7,items:{ type:'string',maxLength:800 },description:'Solo single15 con dialogueTurns: N*2+1 acciones en inglés, apertura antes de voz, acción durante primera frase, reacción durante pausa, acción durante segunda frase, cierre silencioso; con tres turnos añade pausa y acción. scenes describe solo composición, vestuario, posiciones iniciales, luz y cámara; no repitas la acción futura ni frases en scenes, videoPrompt o dialogueBeats.' },
         dialogueTurns:{ type:'array',minItems:2,maxItems:3,
           description:'Solo conversacion single15 explicitamente solicitada. Frases literales en orden, sin tiempos inventados; no combines dialogue.',
@@ -2267,7 +2269,10 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           ? generateHost(plan,signal,publish) : generateHost(plan,signal)
       const hybrid = gateway.hybridVideoAvailable?.() === true
       const singularity = gateway.videoModelProfile?.() === singularityVideoId
-      const videoName = singularity ? singularityVideoName : hybrid ? hybridName : baseName
+      const originalAnyFlow = gateway.videoModelProfile?.() === originalVideoId
+      const shortShotProfile = singularity || originalAnyFlow
+      const videoName = singularity ? singularityVideoName
+        : gateway.videoModelProfile?.() === originalVideoId ? originalVideoName : hybrid ? hybridName : baseName
       const model = videoName + ' + ' + LOCAL_QWEN_IMAGE_MODEL
       const deliver = async (path: string,nativeReview=false) => {
         exec.signal.throwIfAborted()
@@ -2312,7 +2317,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         const artifact=findDeliveredH3Artifact(session.events,localCallId,Object.keys(requested).length>0)
         if(artifact)return { model,progress:'Revision del candidato ya guardado: '+artifact+'. No se inicio ningun render ni se modifico la duracion. Usa video_media_inspect con este path exacto; el host registro el archivo generado. Verifica la evidencia, no inventes un guion ni pidas otra carpeta.' }
       }
-      let standaloneRepair:{ ordinal:number;direction:string;replacementScene?:string }|undefined
+      let standaloneRepair:{ ordinal:number;direction:string;replacementScene?:string;resumeOnly?:true }|undefined
       if(requested.standaloneRepair!==undefined&&savedOperation?.kind!=='review'&&savedOperation?.kind!=='memory-proof'){
         const edit=requested.standaloneRepair as Record<string,unknown>
         if(!edit||typeof edit!=='object'||Array.isArray(edit)||Object.keys(requested).length!==1
@@ -2359,6 +2364,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       }
       const preencoderResume=existing?.kind==='resume'?existing.preencoderResume:undefined
       const humanQuote=session?.events?latestUserText(session.events):''
+      const replayHumanQuote=existing?.kind==='resume'?existing.replayHumanQuote:undefined
+      if(existing?.kind==='resume'&&existing.replayRepair)standaloneRepair={ ...existing.replayRepair,resumeOnly:true }
       const explicitSplit24=explicitStandaloneSplit24Request(humanQuote)
       const explicitSplit60=explicitStandaloneSplit60Request(humanQuote)
       const explicitSingle15=explicitStandaloneSingle15Request(humanQuote)
@@ -2366,7 +2373,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       const selected=localH3Arguments(existing?.kind === 'resume' ? existing.args : raw)
       const selectedArgs=singularity&&hybrid&&!savedOperation&&!standaloneRepair
         ?normalizeStandaloneSplit60(selected,humanQuote,explicitSplit60):selected
-      const args = singularity&&!savedOperation&&!standaloneRepair&&selectedArgs.seriesId===undefined
+      const args = shortShotProfile&&!savedOperation&&(!standaloneRepair||replayHumanQuote!==undefined)&&selectedArgs.seriesId===undefined
         ?closeSingleTerminalStateOut(selectedArgs):selectedArgs
       if(!Object.keys(args).length)throw Error('No hay un plan de video previo verificable para reanudar. No se iniciara una generacion con duracion por defecto. Si el video ya fue entregado, inspecciona el archivo exacto con video_media_inspect.')
       // The outer registry cap covers the qualified one-minute standalone route.
@@ -2412,7 +2419,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         const plannedMusic=parseEpisodeMusicPlan(musicPlan,typeof durationSeconds==='number'?durationSeconds*24:NaN)
         if (storyDraft !== undefined && script.seriesId === undefined) throw Error('storyDraft solo se usa para un episodio de una serie real.')
         if (script.repairShots !== undefined) throw Error('Usa repairShots con resume=true, seriesId y episode.')
-        const naturalEnding=preferNaturalH3Ending(humanQuote,endingPolicy)
+        const naturalEnding=preferNaturalH3Ending(replayHumanQuote??humanQuote,endingPolicy)
         if(Array.isArray(visualAssets)&&visualAssets.some(v=>v?.seriesId===UNIVERSAL_VISUAL_SCOPE))
           throw Error('Para la biblioteca universal usa scope=universal sin seriesId.')
         const selectedArt=parseSeriesArtSelections(visualAssets,Array.isArray(scenes)?scenes.length:0)
@@ -2443,8 +2450,9 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         const parsedProduction = parseH3ProductionDirections({ visualStyle, speakerVoices,
           ...(script.seriesId !== undefined && visualStyle !== undefined && speakerVoices !== undefined && parsedAudio !== undefined
             ? { speechQuality: 'verified-series' } : {}) })
-        const { nativeAudio,production }=savedOperation||standaloneRepair||preencoderResume
-          ?{ nativeAudio:parsedAudio,production:parsedProduction }:applyH3SpanishVoiceDefault(parsedAudio,parsedProduction,humanQuote)
+        const { nativeAudio,production }=savedOperation||(standaloneRepair&&replayHumanQuote===undefined)||preencoderResume
+          ?{ nativeAudio:parsedAudio,production:parsedProduction }:applyH3SpanishVoiceDefault(
+            parsedAudio,parsedProduction,replayHumanQuote??humanQuote)
         if (nativeAudio !== undefined && (!hybrid || guideWav !== undefined)) {
           throw Error('Las direcciones de voz nativa requieren MiniMax híbrido sin WAV.')
         }
@@ -2549,7 +2557,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           ...(production.speakerVoices?{ speakerVoices:production.speakerVoices }:{}) })
         const qualifiedSingle15=explicitSingle15&&durationSeconds===15&&scenes.length===1&&hybrid&&singularity&&!!nativeAudio
           &&!savedOperation&&!standaloneRepair
-        const unsupported = singularity&&!qualifiedSingle15
+        const unsupported = shortShotProfile&&!qualifiedSingle15
           ? singularityShotPlanIssue(durationSeconds, scenes.length,qualifiedShape,qualified60) : undefined
         if (unsupported) throw Error(unsupported)
         let reviewTarget:{ candidateSha:string }|undefined
@@ -2570,7 +2578,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           ...localH3Brief(script, scenes, hybrid), ...production, durationSeconds, scenes, workspace: cwd,
           ...(artReferences===undefined?{}:{ artReferences }),
           ...(actorReferences===undefined?{}:{ characterReferences:actorReferences,universalCast:true as const }),
-          ...(hybrid&&nativeAudio&&!savedOperation&&!standaloneRepair&&!preencoderResume&&!qualifiedSingle15&&!qualifiedShape&&!qualified60
+          ...(hybrid&&nativeAudio&&!savedOperation&&(!standaloneRepair||replayHumanQuote!==undefined)&&!preencoderResume
+            &&!qualifiedSingle15&&!qualifiedShape&&!qualified60
             ?{ retainedEventContract:true as const,...(naturalEnding?{ naturalEnding:true as const }:{}) }:{}),
           ...(standaloneRepair?{ standaloneRepair }:{}),
           ...(preencoderResume?{ standalonePreencoderResume:preencoderResume }:{}),

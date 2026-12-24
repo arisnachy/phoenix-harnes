@@ -1,5 +1,9 @@
-import { lstat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { lstat, readFile, writeFile, realpath, copyFile, unlink } from 'node:fs/promises'
+import { constants, createReadStream } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { join, dirname, isAbsolute, relative, sep } from 'node:path'
 
 /** Locate the isolated finish runtime; its pinned assets are checked before native code is loaded. */
 export async function resolveLocalH3FinishProfile(mediaRoot: string): Promise<string | undefined> {
@@ -51,14 +55,17 @@ def verify_video(path,width,height,n):
             if f.pts is None or f.pts*f.time_base!=i*step: raise ValueError('Incorrect export timestamps')
         if i+1!=n: raise ValueError('Incorrect frame count')
 
-def write_video(frames,width,height):
+def write_video(frames,width,height,encode_options=None,color_override=None):
     signature=audio_signature(src)
     count=0
     with av.open(str(src)) as ci, av.open(str(dst),'w',options={'movflags':'+faststart'}) as co:
         image=ci.streams.video[0]; audio=ci.streams.audio[0]
-        vo=co.add_stream('libx264',rate=24,options={'crf':'12','preset':'veryfast'})
+        vo=co.add_stream('libx264',rate=24,options=encode_options or {'crf':'12','preset':'veryfast'})
         vo.width,vo.height,vo.pix_fmt=width,height,'yuv420p'
         for key in color: setattr(vo.codec_context,key,getattr(image.codec_context,key))
+        if color_override:
+            for key,value in color_override.items(): setattr(vo.codec_context,key,value)
+            vo.codec_context.thread_count=4
         ao=co.add_stream_from_template(audio)
         incoming=iter(p for p in ci.demux(audio) if p.dts is not None and p.size)
         upcoming=[next(incoming,None)]
@@ -398,3 +405,86 @@ try:
 finally:
     policy.close()
 `
+
+/** Original H3 lab-verified HD finish: each frame remains in its original time and audio is remuxed bit-identically. */
+export const finishLocalH3Original720p=videoOnlyLocalH3+String.raw`
+from PIL import Image,ImageFilter
+from av.video.reformatter import VideoReformatter
+import json
+rf=VideoReformatter()
+with av.open(str(src)) as c:
+    v=c.streams.video[0]
+    expected=v.frames
+    if (v.width,v.height,v.average_rate)!=(864,480,24) or not 1<=expected<=172800:
+        raise ValueError('Expected a qualified 864x480 24fps native master')
+verify_video(src,864,480,expected)
+coef=np.array([.2126,.7152,.0722],dtype=np.float32)
+knots=[0,.047,.07,.242,.812,.96,1]
+vals=[0,.047,.07,.249,.823,.963,1]
+def frames():
+    with av.open(str(src)) as c:
+        for f in c.decode(video=0):
+            im=f.to_image().resize((1296,720),Image.Resampling.LANCZOS).crop((8,0,1288,720))
+            x=np.asarray(im,dtype=np.float32)/255.0
+            l=x@coef
+            tone=np.interp(l,knots,vals).astype(np.float32)
+            rgb=tone[...,None]+1.05*(x-l[...,None])
+            im=Image.fromarray(np.clip(np.rint(rgb*255),0,255).astype(np.uint8)).filter(ImageFilter.UnsharpMask(radius=1.0,percent=65,threshold=4))
+            yield rf.reformat(av.VideoFrame.from_image(im),format='yuv420p',dst_colorspace='ITU709',dst_color_range='MPEG',dst_color_trc=13,dst_color_primaries=1)
+try:
+    count=write_video(frames(),1280,720,{'crf':'16','preset':'fast','tune':'animation'},
+        {'colorspace':1,'color_primaries':1,'color_trc':13,'color_range':1})
+    if count!=expected: raise ValueError('HD finish changed the editorial frame clock')
+    print(json.dumps({'frames':count,'fps':24,'width':1280,'height':720,'audioPacketsIdentical':True,'native720p':False}))
+except BaseException:
+    dst.unlink(missing_ok=True)
+    raise
+`
+
+export type H3Original720pProof={ frames:number;fps:24;width:1280;height:720;audioPacketsIdentical:true;native720p:false }
+export function h3Original720pProof(value:unknown):H3Original720pProof|undefined{
+  if(!value||typeof value!=='object'||Array.isArray(value))return undefined
+  const v=value as Record<string,unknown>
+  if(Object.keys(v).length!==6||!Number.isSafeInteger(v.frames)||Number(v.frames)<1||Number(v.frames)>172800||
+    v.fps!==24||v.width!==1280||v.height!==720||v.audioPacketsIdentical!==true||v.native720p!==false)return undefined
+  return v as H3Original720pProof
+}
+const digestFile=async(path:string,signal:AbortSignal)=>{
+  const h=createHash('sha256')
+  for await(const bytes of createReadStream(path,{ signal }))h.update(bytes as Buffer)
+  return h.digest('hex')
+}
+const existsFile=async(path:string)=>{
+  try{const st=await lstat(path);if(!st.isFile()||st.isSymbolicLink())throw Error('Artefacto de acabado invalido.');return true}
+  catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return false;throw e}
+}
+/** Creates a separate HD delivery copy after native QA. Never overwrites either source or a previous finish. */
+export async function finishApprovedH3Original720p(python:string,root:string,source:string,signal:AbortSignal):Promise<string>{
+  signal.throwIfAborted()
+  if(!isAbsolute(python)||!isAbsolute(root)||!isAbsolute(source)||!source.toLowerCase().endsWith('.mp4'))throw Error('Ruta de acabado invalida.')
+  const base=await realpath(root),file=await realpath(source),rel=relative(base,file)
+  if(!rel||rel==='..'||rel.startsWith('..'+sep)||isAbsolute(rel)||file.toLowerCase()!==source.toLowerCase()||!await existsFile(source))
+    throw Error('Master fuera del espacio de produccion autorizado.')
+  const sourceSha=await digestFile(source,signal),folder=dirname(source)
+  const output=join(folder,'master-hd720-color-v1-'+sourceSha.slice(0,16)+'.mp4'),receipt=output+'.json'
+  const readExisting=async()=>{
+    if(!await existsFile(output)||!await existsFile(receipt))throw Error('Acabado sin recibo completo; se conserva el master nativo.')
+    const st=await lstat(receipt);if(st.size>4096)throw Error('Recibo HD invalido.')
+    const r=JSON.parse(await readFile(receipt,'utf8')) as Record<string,unknown>
+    if(Object.keys(r).length!==4||r.version!==1||r.sourceSha!==sourceSha||!h3Original720pProof(r.proof)||
+      r.outputSha!==await digestFile(output,signal))throw Error('Recibo HD o contenido alterado.')
+    return output
+  }
+  if(await existsFile(output)||await existsFile(receipt))return readExisting()
+  const temp=join(folder,'hd720-'+randomUUID()+'.pending.mp4')
+  try{
+    const result=await promisify(execFile)(python,['-I','-c',finishLocalH3Original720p,source,temp],
+      { signal,windowsHide:true,timeout:60*60_000,maxBuffer:64*1024,encoding:'utf8' })
+    const proof=h3Original720pProof(JSON.parse(result.stdout.trim()))
+    if(!proof||!await existsFile(temp)||await digestFile(source,signal)!==sourceSha)throw Error('El acabado no conservo la fuente.')
+    const outputSha=await digestFile(temp,signal)
+    await copyFile(temp,output,constants.COPYFILE_EXCL)
+    await writeFile(receipt,JSON.stringify({ version:1,sourceSha,outputSha,proof }),{ flag:'wx',signal })
+    return await readExisting()
+  }finally{await unlink(temp).catch(()=>{})}
+}

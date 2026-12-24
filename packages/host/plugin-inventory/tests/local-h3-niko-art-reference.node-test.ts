@@ -7,8 +7,8 @@ const p:Plan={ imagePrompt:'Two actors at a window.',videoPrompt:'They look at t
   workspace:'test',scenes:['[cast: Elena, Tomas] Elena lifts the key.','[cut] [cast: Elena, Tomas] [anchor: Elena holding brass key, Tomas facing Elena.] Tomas looks at the key.'],
   dialogue:['',''],nativeAudio:{ language:'Spanish',voice:'natural',soundscape:'rain',music:'N/A' },
   characterReferences:[{ name:'Elena',png:Buffer.from('e') },{ name:'Tomas',png:Buffer.from('t') }] }
-test('art board opt-in keeps legacy two-reference guard, enables only approved explicit cuts',()=>{
-  assert.throws(()=>compileNikoTimeline(p),/referencia individual/)
+test('art board uses explicit cuts while ordinary temporary references support both actors',()=>{
+  assert.deepEqual(compileNikoTimeline(p).shots.map(s=>s.returning),[['Elena','Tomas'],['Elena','Tomas']])
   const refs=[{ kind:'scene' as const,name:'Faro',png:Buffer.from('scene'),seriesId:'faro',version:'master-v1',sha256:createHash('sha256').update('scene').digest('hex'),ordinal:1 },
     { kind:'scene' as const,name:'Faro',png:Buffer.from('scene'),seriesId:'faro',version:'master-v1',sha256:createHash('sha256').update('scene').digest('hex'),ordinal:2 }]
   const q={ ...p,artReferences:refs }
@@ -17,7 +17,7 @@ test('art board opt-in keeps legacy two-reference guard, enables only approved e
 })
 
 
-test('universal digital actors opt into exact stored references without inventing a series or changing legacy limits',()=>{
+test('universal digital actors opt into exact stored references without inventing a series',()=>{
   const universal={ ...p,universalCast:true as const }
   assert.equal(universal.series,undefined)
   const clocks=compileNikoTimeline(universal)

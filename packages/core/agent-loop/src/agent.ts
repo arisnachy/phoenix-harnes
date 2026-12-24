@@ -39,7 +39,7 @@ import {
 } from '@phoenix-ai/dsh-llm'
 import type { Scope } from '@phoenix-ai/dsh-scope'
 import { createScope } from '@phoenix-ai/dsh-scope'
-import { stalledDiscovery } from './discovery-loop.js'
+import { repeatedSelectedDiscovery, stalledDiscovery } from './discovery-loop.js'
 import type { EpochHeader, RequestContext, Session, SessionId, TurnEndReason, UserMessage } from '@phoenix-ai/dsh-session'
 import { canonicalHeader, headerEquals } from '@phoenix-ai/dsh-session'
 import { joinContextSections, renderCacheFriendlyPrompt, renderContextSections, renderPrompt } from '@phoenix-ai/dsh-system-prompt'
@@ -1393,7 +1393,13 @@ export class ReactLoopAgent implements Agent {
       // request is sent to the adapter, which owns admission and explicit errors.
       const stalled = step >= 5 ? stalledDiscovery(this.session.events, turn) : undefined
       if (stalled) tools = tools.filter(tool => tool.name === stalled)
+      const repeated = !stalled && step >= 4 ? repeatedSelectedDiscovery(this.session.events, turn) : undefined
+      const actionable = repeated?.filter(name => tools.some(tool => tool.name === name)) ?? []
+      if (actionable.length) tools = tools.filter(tool => tool.name !== 'tool_search')
       system = this.residentLocalSystem(assembly, tools, incomingUserText, repairToolFormat)
+      if (actionable.length) system += '\nRepeated discovery confirmed the same schemas: ' + actionable.join(', ')
+        + '. Use an already offered, authorized action to advance the current task, or explain the concrete blocker. '
+        + 'Discovery becomes available again after an action. Never invent a result or permission.'
       if (stalled) {
         system += '\nDiscovery stalled after a rejected call. Stop searching and narrating retries. '
           + 'Only use the offered action if still requested, authorized and not already performed. '

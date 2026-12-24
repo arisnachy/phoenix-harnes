@@ -1587,6 +1587,11 @@ it.each([
   ['Corrige el audio del video, sin tocar la toma buena.', 'local_video_generation',true],
   ['Mejora esta foto para que se vea más nítida.', 'image_generation',true],
   ['Arregla la iluminación de la imagen original.', 'image_generation',true],
+  ['Reanuda el mismo corto guardado. Si aparece otro bloqueo, conserva los archivos y no hagas un nuevo plan.', 'local_video_generation',true],
+  ['Reanuda el mismo corto guardado, pero no generes el video y no hagas un nuevo plan.', 'local_video_generation',false],
+  ['Reanuda la reparación guardada. Conserva intacta la primera toma y repara solo la segunda toma. Revalida el candidato ya renderizado con el arreglo del verificador; utiliza la reparación exacta guardada, sin generar otra toma.', 'local_video_generation',true],
+  ['Reanuda la reparación guardada. Conserva intacta la primera toma y repara solo la segunda toma, pero no reanudes el video.', 'local_video_generation',false],
+  ['No hagas un nuevo plan.', 'local_video_generation',false],
   ['No hagas otro video todavía.', 'local_video_generation',false],
   ['No mejores la foto todavía.', 'image_generation',false],
 ] as const)('recovers a native capability using grounded semantic selection: %s', async(request,name,admitted)=>{
@@ -1599,9 +1604,13 @@ it.each([
     const invalid=await ctx.tools.execute({ signal,callId:CallId('ungrounded-recovery'),name:'tool_search',agent,
       arguments:{ repair:name,intent:{ userQuote:'unrelated invented instruction',action:'perform the requested correction' } } })
     expect(JSON.stringify(invalid.value).includes('Schema selected only')).toBe(false)
+    expect(invalid.value).toMatchObject({ selected:0,recovery:expect.stringContaining(request) })
+    expect(JSON.stringify(invalid.value)).not.toContain('unrelated invented instruction')
+    expect(calls).toEqual([])
     const selected=await ctx.tools.execute({ signal,callId:CallId('semantic-recovery'),name:'tool_search',agent,
       arguments:{ repair:name,intent:{ userQuote:request,action:'perform the requested correction' } } })
     expect(JSON.stringify(selected.value).includes('Schema selected only')).toBe(admitted)
+    if(admitted)expect(selected.value).toMatchObject({ recovery:expect.stringContaining('before discovering another') })
     const result=await ctx.systemPrompt.assemble({ scope:agent,requestProvider:'phoenix-local',incomingUserText:request,
       localToolBudget:{ maxTools:100,maxSchemaChars:100_000 } })
     expect(result.tools.some(t=>t.name===name)).toBe(admitted)

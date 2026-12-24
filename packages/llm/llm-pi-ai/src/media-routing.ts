@@ -6,6 +6,7 @@ export const qwenName = 'Qwen-Image-2.1-Turbo Q5_K_S'
 export const hybridName = 'MiniMax H3 híbrido FL2VA/Ref2VA INT8'
 export const baseName = 'MiniMax H3 FL2VA INT8'
 const singularityName = 'MiniMax H3 SingularityV3 TurboFusion 8'
+export const originalH3Name = 'MiniMax H3 Ref2VA original INT8 + AnyFlow2'
 
 const videoWords = new RegExp(
   String.raw`\b(?:videos?|clips?|cortos?|cortometrajes?|peliculas?|series?|episodios?|capitulos?|anime|`
@@ -132,7 +133,7 @@ export function mediaRoute(host: Inventory | undefined) {
     image: host?.qwenImagePreferred?.() ? qwenName : null,
     imageReady: host?.qwenImageTrialStatus?.() === 'archivos_presentes',
     video: host?.videoModelProfile?.() === 'singularity-v3-turbofusion8'
-      ? singularityName : hybrid ? hybridName : videoReady ? baseName : null,
+      ? singularityName : host?.videoModelProfile?.() === 'original-anyflow4' ? originalH3Name : hybrid ? hybridName : videoReady ? baseName : null,
     videoReady,
   }
 }

@@ -8,7 +8,7 @@ import { h3SpeakerVisualDirection, produce, type Plan } from './local-h3-product
 import { resolveLocalH3FinishProfile, provisionLocalH3FinishProfile } from './local-h3-finish-runtime.js'
 import { verifyLocalH3Dialogue } from './local-h3-dialogue.js'
 import { localMediaJobState, localVideoMediaReady, setupMissingMediaForVideo, startLocalMediaJob } from './local-media-job.js'
-import { configuredRef2vaProfile, configuredRef2vaRoot, loadRef2vaWorker, readRef2vaGuide, singularityH3Profile } from './local-h3-ref2va.js'
+import { configuredRef2vaProfile, configuredRef2vaRoot, loadRef2vaWorker, readRef2vaGuide, singularityH3Profile,originalH3Profile } from './local-h3-ref2va.js'
 import { verifyLocalH3, renderLocalH3 } from './local-h3-video.js'
 import { configuredQwenTrialRoot, loadQwenTrialWorker, qwenImagePreferred, qwenImageTrialStatus } from './qwen-image-trial.js'
 import { configuredFluxRoot, loadFluxWorker, type FluxImageInput } from './flux-image.js'
@@ -1288,12 +1288,12 @@ export class PluginInventoryGateway extends TypertRemoteService {
   videoModelProfile(): string | undefined {
     try {
       const requested = configuredRef2vaProfile().id
-      return requested === singularityH3Profile || configuredRef2vaRoot() ? requested : undefined
+      return requested === singularityH3Profile || requested === originalH3Profile || configuredRef2vaRoot() ? requested : undefined
     } catch { return undefined }
   }
 
   localH3Configured(): boolean {
-    if (this.videoModelProfile() === singularityH3Profile && !configuredRef2vaRoot()) return false
+    if ([singularityH3Profile,originalH3Profile].includes(this.videoModelProfile()??'') && !configuredRef2vaRoot()) return false
     return localVideoMediaReady()
   }
 
@@ -1329,8 +1329,10 @@ export class PluginInventoryGateway extends TypertRemoteService {
       const media=await ref.verifyRef2va(requestedRef2va,signal,profile)
       return await generateLocalNg(brief,local,signal,async()=>{throw Error('No se permite regenerar la referencia original.')},media,preview)
     }
-    if('scenes' in brief&&brief.standaloneRepair&&(profile.id!==singularityH3Profile||!requestedRef2va||!await localNikoDirectorEnabled()))
+    if('scenes' in brief&&brief.standaloneRepair&&(![singularityH3Profile,originalH3Profile].includes(profile.id)||!requestedRef2va||!await localNikoDirectorEnabled()))
       throw Error('El director local de revisión está indisponible; no se regenerarán tomas.')
+    if (profile.id===originalH3Profile&&(!requestedRef2va||!await localNikoDirectorEnabled()))
+      throw Error('El perfil original AnyFlow2 necesita sus pesos y director local calificados; no se usará otro modelo.')
     if (profile.id === singularityH3Profile && requestedRef2va === undefined) {
       throw Error('Singularity está seleccionado pero no se encontró su instalación; no se sustituyó el modelo.')
     }
@@ -1393,18 +1395,18 @@ export class PluginInventoryGateway extends TypertRemoteService {
       throw Error('La calificacion de seis tomas cambio antes de la generacion. No se usara otro director.')
     if ('scenes' in brief) assertNgEditorialClockBeforeFallback(brief)
     if ('scenes' in brief && await localNikoDirectorEnabled()) {
-      if (profile.id !== singularityH3Profile) throw Error('El director activo requiere Singularity validado.')
+      if (![singularityH3Profile,originalH3Profile].includes(profile.id)) throw Error('El director activo requiere un perfil Ref2VA validado.')
       const hasCuts=brief.scenes.slice(1).some(scene=>/^\s*\[(?:cut|scene change)\]/iu.test(scene))
       const editingFiles=hasCuts||brief.artReferences?.length||brief.universalCast?await worker.verifyQwenTrial(root,signal,true):files
       const drawScene=async(input:DrawSceneInput)=>{
         const art=input.artReferences??[]
-        if(input.references.length>1&&!art.length&&!input.universalCast)throw Error('Este modelo de edición local admite una referencia individual.')
+        const composite=art.length>0||!!input.universalCast||!!input.continuityReference||input.references.length>1
         const units=[...input.references.map(r=>({ ...r,role:input.continuityReference?'composition':'character' })),...art.map(r=>({ ...r,role:r.kind })),
           ...(input.continuityReference?[{ name:'Actual previous retained frame',png:input.continuityReference,role:'continuity' }]:[])]
         const labels=units.map((r,i)=>({ label:String.fromCharCode(65+i),png:r.png,name:r.name,role:r.role }))
-        const reference=(art.length||input.universalCast||input.continuityReference)&&labels.length>1
-          ?await composeH3FaceContactSheet(media.python,labels,signal,576):units[0]?.png
-        const instructions=art.length||input.universalCast||input.continuityReference?' Reference identity and design by role: '+labels.map(r=>r.label+' '+r.role+' '+r.name).join('; ')
+        const reference=input.pairedSceneReference??(composite&&labels.length>1
+          ?await composeH3FaceContactSheet(media.python,labels,signal,576):units[0]?.png)
+        const instructions=input.pairedSceneReference?' Edit the supplied single approved shared scene. Preserve both identities, clothing, proportions, actual relative positions, scenery, props and style. Change camera, poses and gaze to the new opening instructions; do not copy the original pose. One continuous cinematic frame, no panels, labels, collage or split screen.':composite?' Reference identity and design by role: '+labels.map(r=>r.label+' '+r.role+' '+r.name).join('; ')
           +(input.continuityReference?'. Composition panel is target framing only; continuity panel is the real prior physical state of the actor and props. Preserve exact continuing objects and their holder, respecting the requested new camera.':'. Use these references only as visual design evidence.')
           +' Create one cinematic opening frame, not a collage or labels. Only the requested cast appears.':''
         return await worker.runQwenTrial(root,editingFiles,{

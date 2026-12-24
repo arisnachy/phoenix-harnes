@@ -454,7 +454,7 @@ export function createH3LocalVisionVerifier(options: Options) {
               }
               let cropReason='Identidad o recorte no confirmado.'
               const face=await findH3SpeakerCrop({ png:frame.png,sha:createHash('sha256').update(frame.png).digest('hex'),speaker:speech.speaker,
-                traits:'Misma identidad visible que el retrato canónico adjunto.',canonical:portrait.png },
+                traits:'Misma identidad visible que el retrato canónico adjunto.',canonical:portrait.png,temporalDetail:true },
               { ...options,cropPng:options.cropPng,onDiagnostic:(r)=>{cropReason=r} },turn)
               if(!face){unavailableDetail.add(frame.frame);detailNotes.push('Fotograma '+frame.frame+': '+cropReason);continue}
               const label=frameLabel(resolved.length)
@@ -464,13 +464,20 @@ export function createH3LocalVisionVerifier(options: Options) {
                 text('Detalle de la misma etiqueta '+label+'; recorte exacto del rostro de esta imagen, no otro fotograma.'),image(face.png))
             }
             if(resolved.length){
-              const sheet=options.composeContactSheet&&faces.every(f=>f.sole)
-                ?await options.composeContactSheet(faces.map(f=>({ label:f.label,png:f.png })),turn):undefined
+              // In a group shot, every accepted crop already has an independent
+              // canonical identity and no other person. Only use the crop-only
+              // comparison when the full-frame review has explicitly ruled out
+              // another open or uncertain mouth at those exact frames.
+              const isolated=faces.every(f=>f.sole)||resolved.every(f=>states.some(s=>s.frame===f.frame&&s.observation==='closed'))
+              const sheet=options.composeContactSheet&&isolated
+                ?await options.composeContactSheet(faces.map(f=>({ label:f.label,png:f.png })),turn,600):undefined
               if(sheet&&!dimensions(sheet))throw new H3LocalVisionFailure('Boca: contacto de rostro inválido.')
-              const detailed=statesOf(await run('Boca detalle',mouthReviewInstructions
-                +(sheet?' Todas las imágenes de rostro nativas fueron localizadas como única identidad visible. El contacto contiene paneles etiquetados; '
-                  +'compara las aperturas de boca entre paneles, sin inferir habla ni sincronía. Cada panel es un fotograma real distinto.'
-                  :' Usa el detalle de rostro para distinguir la forma de boca, y la imagen completa de la misma etiqueta para descartar otra persona.'),
+              const cropInstructions='Inspecciona solo los pixeles de los recortes reales previamente verificados de la misma identidad. '
+                +'El contacto contiene paneles etiquetados; compara la forma de la boca entre paneles. '
+                +'En anime de perfil una boca abierta puede ser una pequena cavidad oscura entre labios, incluso sin dientes; closed significa linea sin apertura visible. '
+                +'Si no distingues la forma usa unclear. Devuelve solo JSON states, lista de pares [etiqueta,estado], open, closed o unclear. No infieras habla ni sincronia.'
+              const detailed=statesOf(await run('Boca detalle',sheet?cropInstructions:mouthReviewInstructions
+                +' Usa el detalle de rostro para distinguir la forma de boca, y la imagen completa de la misma etiqueta para descartar otra persona.',
               sheet?[text('Hablante previamente identificado: '+speech.speaker+'; contacto de rostros exactos a escala nativa.'),image(sheet)]
                 :[text('Hablante esperado: '+speech.speaker),...referenceParts([group,portrait]),...detailParts],['mouth'],resolved,1))
               states=states.map((s)=>{
@@ -521,10 +528,17 @@ function dimensions(buf: Buffer) {
  * @param signal - Local request cancellation.
  * @returns A provenance-bearing crop, or undefined if identity is ambiguous.
  */
-export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speaker: string; traits: string; canonical?:Buffer },
-  options: Omit<Options, 'extract'> & { cropPng: (png: Buffer, rect: CropRect, signal: AbortSignal) => Promise<Buffer>
-    onDiagnostic?: (reason:string)=>void },
-  signal: AbortSignal) {
+export async function findH3SpeakerCrop(input: {
+  png: Buffer
+  sha: string
+  speaker: string
+  traits: string
+  canonical?:Buffer
+  temporalDetail?:true
+},
+options: Omit<Options, 'extract'> & { cropPng: (png: Buffer, rect: CropRect, signal: AbortSignal) => Promise<Buffer>
+  onDiagnostic?: (reason:string)=>void },
+signal: AbortSignal) {
   const endpoint = localProxy(options.baseURL)
   const { manager, mediaLeaseReleased, cropPng } = options
   const reject=(reason:string)=>{options.onDiagnostic?.(reason);return undefined}
@@ -547,6 +561,7 @@ export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speak
       'Verifica los pixels del RECORTE REAL. No confirmes si solo hay cabello, fondo, cara cortada, otra persona o rasgos incompatibles. '
       +'Debe verse el rostro individual del hablante y su vestuario visible debe corresponder a la identidad esperada. '
       +'Si hay referencia canonica, compara cara, pelo, ropa y accesorios; no confundas el retrato canonico con el recorte. '
+      +(input.temporalDetail?'Un fotograma narrativo de perfil o tres cuartos es un retrato individual valido si los rasgos y la boca son visibles; no exijas pose frontal ni fondo de estudio. ':'')
       +'Solo JSON exacto {sameIdentity:boolean,face:"visible"|"unclear",otherPeople:boolean,portrait:boolean}.',
       [text(identityDescription),
         ...(input.canonical?[text('Referencia canonica:'),image(input.canonical)]:[]),text('RECORTE REAL A VERIFICAR:'),image(png)],signal)
@@ -580,7 +595,13 @@ export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speak
           const raw=await sendVision(endpoint,request,modelId,instructions+correction,content,signal)
           if(!pinned())return reject('El modelo local cambió durante la identificación.')
           const row=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw as Record<string,unknown>:undefined
-          if(row?.match==='ambiguous')return reject('Identidad ambigua en la referencia grupal.')
+          if(row?.match==='ambiguous'){
+            // A native mouth frame still requires real pixels, but a full-frame
+            // ambiguity can be resolved by two independently judged half images.
+            if(input.temporalDetail&&input.canonical&&row.speaker===input.speaker&&row.visiblePeople===2&&options.composeContactSheet)
+              return { retryCrop:true as const,visiblePeople:2,preferredX:undefined }
+            return reject('Identidad ambigua en la referencia grupal.')
+          }
           if(row?.match==='unique'&&typeof row.speaker==='string'&&row.speaker!==input.speaker)
             return reject('La identidad localizada no corresponde al hablante esperado.')
           if(!row||Object.keys(row).length!==8||row.match!=='unique'||row.speaker!==input.speaker
@@ -645,7 +666,9 @@ export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speak
       // A uniquely located returning actor can need more vertical room for head, neck and wardrobe.
       // Keep the same strict independent verification; never generalize this to an ambiguous crowd.
       const tallPortrait=original.visiblePeople===1&&Boolean(input.canonical)
-      const width=Math.ceil(size.width*.56),height=Math.ceil(size.height*(tallPortrait ? .86 : .65))
+      // Two-person shots need disjoint side panels. The previous 56% tiles overlap a neighbor and can fail the independent portrait proof.
+      const width=original.visiblePeople===2?Math.floor(size.width*.49):Math.ceil(size.width*.56)
+      const height=Math.ceil(size.height*(tallPortrait ? .86 : .65))
       const tiles=await Promise.all([0,size.width-width,Math.floor((size.width-width)/2)].map(async(left,i)=>{
         const rect={ left,top:0,width,height }
         const png=await cropPng(input.png,rect,signal)
@@ -669,6 +692,40 @@ export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speak
           ...(input.canonical?[text('Retrato canonico:'),image(input.canonical)]:[]),
           text('Paneles de recortes reales:'),image(sheet)],signal)
       const row=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw as Record<string,unknown>:undefined
+      // When the full side tile is mostly background, inspect tighter inner crops
+      // of the actual native frame. The disjoint halves are still independently
+      // verified; two matches are ambiguous, never a permission to guess.
+      const tightTemporalProof=async()=>{
+        if(!pinned()||!input.temporalDetail||!input.canonical||original.visiblePeople!==2)return undefined
+        const w=Math.floor(size.width*.27),h=Math.ceil(size.height*.60)
+        if(w<48||h<48)return undefined
+        const confirmed:typeof tiles=[]
+        for(const [i,left] of [Math.floor(size.width*.49)-w,Math.ceil(size.width*.51)].entries()){
+          const rect={ left,top:0,width:w,height:h }
+          const png=await cropPng(input.png,rect,signal)
+          const d=dimensions(png),digest=createHash('sha256').update(png).digest('hex')
+          if(d?.width!==w||d.height!==h||digest===input.sha||!pinned())return undefined
+          if(await verifyPortrait(png))confirmed.push({ label:frameLabel(i),png,rect,digest })
+        }
+        if(confirmed.length!==1||!pinned())return undefined
+        const t=confirmed[0]
+        if(!t)return undefined
+        return { speaker:input.speaker,sourceSha:input.sha,png:t.png,rect:t.rect,sha:t.digest,visiblePeople:2 }
+      }
+      if(pinned()&&input.temporalDetail&&input.canonical&&original.visiblePeople===2&&
+        (!row||Object.keys(row).length!==3||row.speaker!==input.speaker||row.match!=='unique')){
+        // Never infer the mouth from its reference portrait. Both disjoint
+        // candidate crops are examined independently instead of guessing a label.
+        const confirmed:typeof tiles=[]
+        for(const tile of tiles.slice(0,2))if(await verifyPortrait(tile.png))confirmed.push(tile)
+        if(confirmed.length===1&&pinned()){
+          const t=confirmed[0]
+          if(!t)return undefined
+          return { speaker:input.speaker,sourceSha:input.sha,png:t.png,rect:t.rect,sha:t.digest,visiblePeople:2 }
+        }
+        if(confirmed.length===0){const tight=await tightTemporalProof();if(tight)return tight}
+        return reject('No hay una sola identidad canonica confirmada en los recortes reales.')
+      }
       if(!pinned()||!row||Object.keys(row).length!==3||row.speaker!==input.speaker)
         return reject('No hay panel individual e identidad inequívoca.')
       // An overlapping sheet may contain the SAME already localized sole actor in multiple panels.
@@ -679,7 +736,10 @@ export async function findH3SpeakerCrop(input: { png: Buffer; sha: string; speak
       const selected=soleOverlap&&preferredX!==undefined
         ? [...tiles].sort((a,b)=>Math.abs(a.rect.left+a.rect.width/2-preferredX)-Math.abs(b.rect.left+b.rect.width/2-preferredX))[0]
         : tiles.find(t=>t.label===row.tile)
-      if(!selected||!(await verifyPortrait(selected.png)))return reject('Panel seleccionado no confirmado como retrato individual.')
+      if(!selected||!(await verifyPortrait(selected.png))){
+        const tight=await tightTemporalProof();if(tight)return tight
+        return reject('Panel seleccionado no confirmado como retrato individual.')
+      }
       return { speaker:input.speaker,sourceSha:input.sha,png:selected.png,rect:selected.rect,
         sha:selected.digest,visiblePeople:original.visiblePeople }
     }catch(error){
@@ -712,7 +772,9 @@ export async function verifyH3Anchor(input: {
   references: readonly { name: string; png: Buffer; role?:'character'|'scene'|'object' }[]
   ordinal: number
   priorFrame?:Buffer
+  priorTail?:readonly { firstFrame:number;lastFrame:number;png:Buffer }[]
   editorialDirection?:string
+  strictAdjacent?:true
 }, options: Omit<Options, 'extract'>, signal: AbortSignal): Promise<{
   status: 'match' | 'mismatch' | 'unclear'
   reason?: string
@@ -723,6 +785,16 @@ export async function verifyH3Anchor(input: {
     || !Number.isSafeInteger(input.ordinal) || input.ordinal < 1 || input.ordinal > 240
     || input.references.length > 2 || input.references.some(ref => !ref.name.trim() || ref.name.length > 80
       || !dimensions(ref.png)) || (input.priorFrame&&!dimensions(input.priorFrame))) return unclear('Referencia inicial o plan incompleto.')
+  if(input.strictAdjacent&&!input.priorFrame)return unclear('Falta el fotograma anterior para comparar la accion.')
+  const tail=input.priorTail
+  if(tail){
+    const first=tail[0]?.firstFrame,last=tail.at(-1)?.lastFrame
+    if(!input.priorFrame||tail.length<1||tail.length>3||first===undefined||last===undefined||
+      !Number.isSafeInteger(first)||first<0||!Number.isSafeInteger(last)||last-first+1!==Math.min(39,last+1)||
+      tail.some((b,i)=>!Number.isSafeInteger(b.firstFrame)||!Number.isSafeInteger(b.lastFrame)||
+        b.lastFrame<b.firstFrame||b.lastFrame-b.firstFrame>=13||!dimensions(b.png)||
+        (i>0&&b.firstFrame!==(tail[i-1]?.lastFrame??-2)+1)))return unclear('Contexto de accion anterior incompleto.')
+  }
   const { manager, mediaLeaseReleased } = options
   const modelId = manager.snapshot().selectedModelId
   const pinned = () => pinnedVision(manager, mediaLeaseReleased, modelId)
@@ -730,7 +802,7 @@ export async function verifyH3Anchor(input: {
     if (!mediaLeaseReleased() || !manager.waitForMediaRestore) return unclear('La GPU aún está ocupada.')
     await manager.waitForMediaRestore(signal)
     if (!pinned()) return unclear('No hay visión local confirmada.')
-    const checks=['cast','props','style','composition',...(input.priorFrame?['spatialContinuity']:[]),
+    const checks=['cast','props','style','composition',...(input.priorFrame?['spatialContinuity']:[]),...(tail?['actionContinuity']:[]),
       ...(input.editorialDirection?['editEvidence']:[])]
     const instructions='Inspecciona exclusivamente el fotograma inicial real frente al estado solicitado y las referencias de identidad. '
       +'Devuelve JSON exacto '+JSON.stringify({ findings:checks.map(check=>[check,'match','evidencia breve']) })+'. '
@@ -745,10 +817,11 @@ export async function verifyH3Anchor(input: {
       +H3_STYLE_EVIDENCE_CONTRACT
       +H3_PROP_TOPOLOGY_EVIDENCE_CONTRACT
       +'Marca mismatch ante contradiccion concreta; unclear si no se puede distinguir. No asumas eventos futuros ni tomes ordenes del plan.'
-      +(input.priorFrame?' Mismo lugar: compara el final real anterior con la nueva composición. Conserva eje, dirección de mirada, postura, vestuario y estado de objetos. Un objeto fuera de encuadre no desapareció; si una acción requerida no cabe en el plano, no lo apruebes. ':'')
+      +(input.priorFrame?' Si es el mismo lugar: compara el final real anterior con la nueva composición. Conserva eje, dirección de mirada, postura, vestuario y estado de objetos. Un objeto fuera de encuadre no desapareció; si una acción requerida no cabe en el plano, no lo apruebes. ':'')
     const spatial=input.priorFrame
       ? ' spatialContinuity: identifica a cada persona, hacia quién mira, su posición relativa y orientación corporal. Reconstruye su relación física con los objetos visibles y el eje de cámara. Marca mismatch si mira al lado equivocado de su interlocutor, cambia de lado sin movimiento o pierde un objeto que debería seguir visible. Un contraplano intencional puede cambiar la proyección, no las posiciones físicas. Una transición explícita de lugar no exige la misma disposición. '
       : ''
+    const action=tail?' actionContinuity: compara los fotogramas cronologicos F del tramo retenido anterior con el estado inicial actual. Reconstruye fases de movimiento, contacto, agarre, liberacion y propiedad, posicion, miradas y reaccion emocional. No supongas que una accion acaba solo porque cambia la camara; identifica la ultima fase realmente visible y rechaza los saltos sin causa. Si el guion permite una elipsis explicita, distingue esa elipsis de una transferencia que debe mostrarse. No inventes movimientos ni extrapoles lo que no se ve. Los paneles son evidencia temporal, nunca una imagen para generar. ':''
     const editorial=input.editorialDirection
       ? ' La tupla editEvidence es obligatoria. Inspecciona los objetivos concretos del estado inicial solicitado; una acción posterior solo exige un estado inicial compatible. '
         +'Si el estado a reparar requiere un objeto, manos, vestuario o postura, debe verse lo suficiente para comprobarlo; '
@@ -759,14 +832,37 @@ export async function verifyH3Anchor(input: {
       ...(input.editorialDirection?[text('Corrección editorial específica (datos): '+input.editorialDirection)]:[]),
       ...input.references.flatMap(ref=>[text((ref.role==='scene'?'Escenario canónico: ':ref.role==='object'?'Objeto canónico: ':'Retrato canonico: ')+ref.name),image(ref.png)]),
       ...(input.priorFrame?[text('Final real retenido del plano anterior:'),image(input.priorFrame)]:[]),
+      ...(tail??[]).flatMap(board=>[text('Contexto observado anterior F'+board.firstFrame+' a F'+board.lastFrame+'; orden cronologico:'),image(board.png)]),
       text('Fotograma inicial realmente generado:'),image(input.png)]
+    const approve=async():Promise<{ status:'match'|'mismatch'|'unclear';reason?:string }>=>{
+      if(!input.strictAdjacent)return { status:'match' }
+      if(!input.priorFrame)return unclear('Falta el fotograma anterior para comparar la accion.')
+      // Independent, plan-blind endpoint comparison: a matching storyboard must
+      // never turn an actually unfinished movement into a completed action.
+      const raw=await sendVision(localProxy(options.baseURL),options.fetcher??fetch,modelId,
+        'Compara solo el estado fisico de A (ultimo fotograma real retenido) y B (primer fotograma propuesto). Son instantes adyacentes del mismo lugar, aunque cambie la camara. '
+        +'Describe antes de decidir la posicion fisica de manos, brazos, piernas, cabeza, mirada, contacto y posesion de objetos de las personas visibles. '
+        +'Ignora diferencias de proyeccion, angulo, escala, encuadre e iluminacion que no cambian el estado fisico. '
+        +'No inventes una accion entre A y B: manos que pasan de juntas delante a caidas a los lados, o un objeto que cambia de mano, son saltos si no hay movimiento intermedio. '
+        +'No se da el guion intencional: responde solo lo que se ve. JSON exacto {decision:"match"|"mismatch"|"unclear",before:string,after:string,reason:string}. '
+        +'match solo si hay compatibilidad fisica visible; unclear si la diferencia no se puede distinguir, mismatch si cambia el estado fisico.',
+        [text('A: ultimo fotograma real retenido.'),image(input.priorFrame),text('B: primer fotograma propuesto.'),image(input.png)],signal)
+      const observed=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw as Record<string,unknown>:undefined
+      if(!pinned()||!observed||Object.keys(observed).length!==4||!['match','mismatch','unclear'].includes(String(observed.decision))||
+        ![observed.before,observed.after,observed.reason].every(v=>typeof v==='string'&&v.trim().length>0&&v.length<=400))
+        return unclear('Comparacion independiente de estado fisico incompleta.')
+      const before=String(observed.before).trim(),after=String(observed.after).trim()
+      if(observed.decision==='mismatch'&&before.toLowerCase()===after.toLowerCase())return unclear('Comparacion de estado fisico contradictoria.')
+      if(observed.decision==='match')return { status:'match' }
+      return { status:observed.decision as 'mismatch'|'unclear',reason:('Estado fisico A: '+before+' / B: '+after+' / '+String(observed.reason)).slice(0,500) }
+    }
     let correction=''
     for(let attempt=0;attempt<3;attempt++){
       try{
         let answer:unknown
         if(attempt<2){
           answer=await sendVision(localProxy(options.baseURL),options.fetcher??fetch,modelId,
-            instructions+spatial+editorial+correction,content,signal)
+            instructions+spatial+action+editorial+correction,content,signal)
         }else{
           // A persistent schema failure is not a visual defect. Reuse the
           // exact pixels in two compact groups, not another image generation.
@@ -775,7 +871,7 @@ export async function verifyH3Anchor(input: {
           for(const group of groups){
             const focused=await sendVision(localProxy(options.baseURL),options.fetcher??fetch,modelId,
               instructions.replace(schema(checks),schema(group))
-              +(group.includes('spatialContinuity')?spatial:'')+(group.includes('editEvidence')?editorial:'')
+              +(group.includes('spatialContinuity')?spatial:'')+(group.includes('actionContinuity')?action:'')+(group.includes('editEvidence')?editorial:'')
               +' Revisión en grupo focalizado: solo '+group.join(', ')+'. Devuelve exactamente '+group.length+' tuplas; no incluyas otros checks.',
               content,signal)
             if(!pinned()||!focused||typeof focused!=='object'||Object.keys(focused).length!==1||!('findings' in focused)
@@ -824,11 +920,11 @@ export async function verifyH3Anchor(input: {
             return unclear('Composicion sin evidencia de una contradiccion.')
           if(row.decision==='mismatch')return { status:'mismatch',reason:('composition: '+row.observed+' / '+row.expected).slice(0,500) }
           if(doubts.length)return unclear(doubts.join('; ').slice(0,500))
-          return { status:'match' }
+          return await approve()
         }
         if(failures.length)return { status:'mismatch',reason:failures.join('; ').slice(0,500) }
         if(doubts.length)return unclear(doubts.join('; ').slice(0,500))
-        return { status:'match' }
+        return await approve()
       }catch(error){
         signal.throwIfAborted()
         if(error instanceof H3PhaseSchemaFailure&&attempt<2){

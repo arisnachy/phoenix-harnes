@@ -216,3 +216,22 @@ test('active queued render does not mask a confirmed hardware identity change or
   const aborted=new AbortController();aborted.abort()
   await assert.rejects(worker.pollNikoQueuedJob({gpu:async()=>({used:0,util:0}),history:async()=>undefined,signal:aborted.signal,pause:async()=>{}}),{name:'AbortError'})
 })
+
+test('original profile retains the Niko verified clock and references with separate AnyFlow2', () => {
+  const g=buildNikoPinned22Graph({prompt:'Ana speaks, Luis listens.',seed:42,continuation:false,speakerRef:true,profile:'original-anyflow4'});
+  assert.equal(g['1'].inputs.unet_name,'minimax_h3_ref2va_pruned_int8_convrot.safetensors');
+  assert.equal(g['9'].class_type,'AnyFlow2Sigmas');
+  assert.equal(g['9'].inputs.steps,4);
+  assert.equal(g['5'].inputs.length,158);
+  assert.equal(g['32'].inputs.context_length,'22');
+  assert.deepEqual(g['5'].inputs['ref_images.ref_image_1'],['36',0]);
+  assert.deepEqual(g['14'].inputs,{images:['33',0],audio:['33',1],fps:24});
+});
+
+test('signed ChatGPT packaged desktop 3D qualifies, not compute, spoofed path or unverified package',async()=>{
+  const {assessNikoDesktopGraphics}=await import('./phoenix-niko-av-worker.mjs');
+  const roots={windows:'C:\\Windows',programFiles:'C:\\Program Files',programFilesX86:'C:\\Program Files (x86)'};
+  const engine={name:'pid_8248_luid_0x00000000_0x00013cbd_phys_0_eng_0_engtype_3D',pid:8248,util:41,process:'ChatGPT.exe',path:'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0\\app\\ChatGPT.exe',desktopPackage:{family:'OpenAI.Codex_2p2nqsd0c76g0',verified:true}};
+  assert.equal(assessNikoDesktopGraphics({roots,engines:[engine]}).ok,true);
+  for(const bad of [{...engine,desktopPackage:undefined},{...engine,path:'C:\\Temp\\ChatGPT.exe'},{...engine,desktopPackage:{family:'OpenAI.Codex_2p2nqsd0c76g0',verified:false}},{...engine,name:engine.name.replace('3D','Compute_0')}])assert.equal(assessNikoDesktopGraphics({roots,engines:[bad]}).ok,false);
+});

@@ -74,7 +74,7 @@ if len(sys.argv)>4:
 export type Plan = {
   series?: { id: string; episode: number; cast: string }
   storyCheckpoint?: { revisionSha:string; completed:number }
-  standaloneRepair?:{ ordinal:number;direction:string;replacementScene?:string }
+  standaloneRepair?:{ ordinal:number;direction:string;replacementScene?:string;resumeOnly?:true }
   standaloneReview?:{ candidateSha:string }
   standaloneMemoryQualification?:{ candidateSha:string }
   standaloneSingle15?:true

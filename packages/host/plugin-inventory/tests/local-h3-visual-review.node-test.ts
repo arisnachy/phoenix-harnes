@@ -117,3 +117,43 @@ test('a bounded visual-only master seam can use true frame numbers beyond a sing
   },signal)
   assert.deepEqual(actual,frames);assert.equal(result.status,'consistent-samples')
 })
+
+test('retained temporal panels include exactly 39 sequential real frames, never discarded handles',async()=>{
+  const { collectH3RetainedTail,h3RetainedTailOrdinals }=await import('../src/local-h3-visual-review.ts')
+  const img=Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489','hex')
+  const requested:number[][]=[],panels:string[][]=[]
+  const result=await collectH3RetainedTail(158,143,async (frames)=>{
+    requested.push([...frames]);return frames.map(frame=>({ frame,png:img }))
+  },async (frames)=>{panels.push(frames.map(f=>f.label));return img})
+  assert.deepEqual(requested.flat(),Array.from({ length:39 },(_,i)=>105+i))
+  assert.ok(requested.every(batch=>batch.length<=8))
+  assert.deepEqual(result.map(v=>[v.firstFrame,v.lastFrame]),[[105,117],[118,130],[131,143]])
+  assert.deepEqual(panels.flat(),requested.flat().map(f=>'F'+f))
+  assert.deepEqual(h3RetainedTailOrdinals(12,5),[0,1,2,3,4,5])
+  await assert.rejects(collectH3RetainedTail(158,143,async frames=>frames.slice(1).map(frame=>({ frame,png:img })),async()=>img),
+    /incompleto/)
+  await assert.rejects(collectH3RetainedTail(158,143,async frames=>[...frames].reverse().map(frame=>({ frame,png:img })),async()=>img),
+    /orden/)
+})
+
+// Repair prompts combine the validated replacement scene, direction and style.
+// Keep the complete approved anchor; the reviewer must not silently truncate it.
+test('review accepts complete bounded repair anchor and reports oversized fields before vision', async () => {
+  const openingAnchor='A'.repeat(2350)
+  const input:VisualInput={ ...shot,timeline:{ ordinal:2,previousScene:'Previous shot',futureScenes:[],openingAnchor,visibleCast:['Ana','Luis'] } }
+  let called=false
+  const deps={ waitForMediaRestore:async()=>true,localVisionAvailable:async()=>true,
+    extract:async(numbers:readonly number[])=>numbers.map(frame=>({ frame,png:tinyPng })),
+    reviewLocal:async (request:{ timeline?:{ openingAnchor?:string } })=>{
+      called=true
+      assert.equal(request.timeline?.openingAnchor,openingAnchor)
+      return { findings:evidence(68) }
+    } }
+  const result=await inspectH3CandidateVisual(input,deps,signal)
+  assert.equal(called,true)
+  assert.notEqual(result.reason,'Plan o referencia incompleta.')
+  called=false
+  const rejected=await inspectH3CandidateVisual({ ...input,timeline:{ ...input.timeline!,openingAnchor:'A'.repeat(5000) } },deps,signal)
+  assert.equal(called,false)
+  assert.match(rejected.reason??'',/apertura/iu)
+})

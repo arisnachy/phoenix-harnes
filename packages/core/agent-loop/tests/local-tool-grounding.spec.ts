@@ -210,3 +210,27 @@ it.each([
   expect(JSON.stringify(messages)).toContain('¿Algún plan para hoy?')
   expect(JSON.stringify(messages)).toContain(mixed.split(/[.!]/u)[0])
 })
+
+it('reuses a repeatedly selected schema instead of offering another identical discovery', async () => {
+  const name = 'cinema_render_fixture'
+  const adapter = new MockAdapter([
+    toolCallResponse('discover-1', 'tool_search', { query: name }),
+    toolCallResponse('discover-2', 'tool_search', { names: [name] }),
+    toolCallResponse('discover-3', 'tool_search', { query: name }),
+    toolCallResponse('render-1', name, {}),
+    textResponse('Done.'),
+  ])
+  const ctx = await harness(adapter, new MockAdapter([]))
+  let calls = 0
+  ctx.tools.register(defineContentToolFixture({ name, description: 'Render cinema fixture.', parameters: {},
+    async execute() { calls++; return [{ type: 'text', text: 'render receipt' }] } }))
+  try {
+    const agent = ctx.agentLoop.create(SessionId('discovery-churn'), { provider: 'phoenix-local', model: 'phoenix-local' })
+    send(agent, 'Render the cinema fixture.')
+    await waitForIdle(ctx, agent)
+    expect(adapter.requests[3]?.tools?.map(tool => tool.name)).toContain(name)
+    expect(adapter.requests[3]?.tools?.map(tool => tool.name)).not.toContain('tool_search')
+    expect(calls).toBe(1)
+    expect(adapter.requests[4]?.tools?.map(tool => tool.name)).toContain('tool_search')
+  } finally { await ctx.fiber.dispose() }
+})

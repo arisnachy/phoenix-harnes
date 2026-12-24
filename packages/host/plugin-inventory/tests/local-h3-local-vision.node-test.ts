@@ -399,8 +399,8 @@ test('no-contrast full frames request native detail only, merge visible contrast
   }
 })
 
-test('sole-actor verified native crops use a single contact image; closed-only or ambiguous localization cannot pass',async()=>{
-  for(const mode of ['contrast','closed','ambiguous','multi'] as const){
+test('independently verified native crops use a focused contact image; ambiguous other actors cannot pass',async()=>{
+  for(const mode of ['contrast','closed','ambiguous','multi','multi-unclear'] as const){
     let calls=0,composites=0,crops=0
     const full=Buffer.from(pixel);full.writeUInt32BE(864,16);full.writeUInt32BE(480,20)
     const portrait=Buffer.from(pixel);portrait.writeUInt32BE(160,16);portrait.writeUInt32BE(160,20)
@@ -411,20 +411,20 @@ test('sole-actor verified native crops use a single contact image; closed-only o
       const images=body.messages[1].content.filter((p:{ type:string })=>p.type==='image_url')
       if(calls===1)return Response.json({ choices:[{ finish_reason:'stop',message:{ content:exactJson } }] })
       if(calls===2)return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ states:[
-        ['A','closed'],['B','closed'],['C','closed'],['D','closed'],['E','closed'],
+        ['A',mode==='multi-unclear'?'unclear':'closed'],['B','closed'],['C','closed'],['D','closed'],['E','closed'],
       ] }) } }] })
       if(instruction.includes('coordenadas enteras'))return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({
-        match:mode==='ambiguous'?'ambiguous':'unique',speaker:'Ana',visiblePeople:mode==='multi'?2:1,identity:'match',
+        match:mode==='ambiguous'?'ambiguous':'unique',speaker:'Ana',visiblePeople:mode.startsWith('multi')?2:1,identity:'match',
         face:'visible',otherPeopleInBox:false,coordinateSystem:'pixels',box:[300,80,460,250],
       }) } }] })
       if(instruction.includes('RECORTE REAL'))return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ sameIdentity:true,face:'visible',otherPeople:false,portrait:true }) } }] })
-      assert.equal(images.length,mode==='multi'?8:1)
-      if(mode!=='multi'){
+      assert.equal(images.length,mode==='multi-unclear'?8:1)
+      if(mode!=='multi-unclear'){
         assert.equal(images[0].image_url.url,'data:image/png;base64,'+sheet.toString('base64'))
         assert.match(instruction,/paneles etiquetados/u)
       }
       return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({
-        states:[['A','closed'],['B',mode==='contrast'?'open':'closed'],['C','closed']],
+        states:[['A','closed'],['B',mode==='contrast'||mode==='multi'?'open':'closed'],['C','closed']],
       }) } }] })
     }
     const result=await createH3LocalVisionVerifier({ ...common,fetcher,
@@ -436,8 +436,8 @@ test('sole-actor verified native crops use a single contact image; closed-only o
         assert.ok(panels.every(p=>p.png.readUInt32BE(16)===160));return sheet},
     })({ ...input,references:[{ ...picture,label:'group' },{ label:'Ana',png:portrait,sha:createHash('sha256').update(portrait).digest('hex') }],
       speech:{ speaker:'Ana',startFrame:48,endFrame:91 } },new AbortController().signal)
-    assert.equal(result.status,mode==='contrast'?'consistent-samples':'not-certified')
-    assert.equal(composites,mode==='contrast'||mode==='closed'?1:0)
+    assert.equal(result.status,mode==='contrast'||mode==='multi'?'consistent-samples':'not-certified')
+    assert.equal(composites,mode==='contrast'||mode==='closed'||mode==='multi'?1:0)
     assert.equal(crops,mode==='ambiguous'?0:3)
     assert.equal(result.lipSyncVerified,false)
   }
@@ -696,4 +696,47 @@ test('a physical seam match cites the exact adjacent frames rather than context 
     const result=await verifier(boundaryInput,new AbortController().signal)
     assert.equal(result.status,labels[0]==='B'?'consistent-samples':'not-certified')
   }
+})
+
+test('an opening camera cut inspects all retained 39 frames as observation, and rejects unfinished actions',async()=>{
+  let calls=0
+  const priorTail=[{ firstFrame:105,lastFrame:117,png:pixel },{ firstFrame:118,lastFrame:130,png:pixel },
+    { firstFrame:131,lastFrame:143,png:pixel }]
+  const fetcher:typeof fetch=async(_url,options)=>{
+    calls++
+    const body=JSON.parse(String(options?.body))
+    assert.match(body.messages[0].content,/actionContinuity/)
+    assert.match(JSON.stringify(body.messages[1]),/105.*117/)
+    assert.match(JSON.stringify(body.messages[1]),/131.*143/)
+    assert.equal(body.messages[1].content.filter((p:{ type:string })=>p.type==='image_url').length,5)
+    return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:
+      ['cast','props','style','composition','spatialContinuity','actionContinuity'].map(check=>[
+        check,check==='actionContinuity'?'mismatch':'match',check==='actionContinuity'?'The letter was still held by its original owner.':'Visible.']) }) } }] })
+  }
+  const query={ png:pixel,prompt:'New angle of the same letter handover',references:[],ordinal:2,priorFrame:pixel,priorTail }
+  const result=await verifyH3Anchor(query,{ ...common,fetcher },new AbortController().signal)
+  assert.equal(result.status,'mismatch');assert.match(result.reason??'',/letter/)
+  assert.equal(calls,1)
+  assert.equal((await verifyH3Anchor({ ...query,priorTail:[priorTail[0]!,priorTail[2]!] },{ ...common,fetcher },new AbortController().signal)).status,'unclear')
+  assert.equal(calls,1)
+})
+
+test('an immediate camera cut cannot approve a contradictory actual hand state just because a planned pose matches',async()=>{
+  let calls=0
+  const priorTail=[{ firstFrame:105,lastFrame:117,png:pixel },{ firstFrame:118,lastFrame:130,png:pixel },
+    { firstFrame:131,lastFrame:143,png:pixel }]
+  const fetcher:typeof fetch=async(_url,options)=>{
+    calls++
+    const body=JSON.parse(String(options?.body)),instruction=body.messages[0].content
+    if(calls===1)return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:
+        ['cast','props','style','composition','spatialContinuity','actionContinuity'].map(check=>[check,'match','Visible.']) }) } }] })
+    // The independent pass is intentionally blind to the planned pose.
+    assert.match(instruction,/estado fisico/)
+    assert.ok(!JSON.stringify(body.messages[1]).includes('arms lowered'))
+    assert.equal(body.messages[1].content.filter((p:{ type:string })=>p.type==='image_url').length,2)
+    return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({
+      decision:'mismatch',before:'Hands clasped in front',after:'Arms down at the sides',reason:'B changes the physical hand position without an action.' }) } }] })
+  }
+  const result=await verifyH3Anchor({ png:pixel,prompt:'same scene, arms lowered',references:[],ordinal:2,priorFrame:pixel,priorTail,strictAdjacent:true },{ ...common,fetcher },new AbortController().signal)
+  assert.equal(result.status,'mismatch');assert.match(result.reason??'',/Hands clasped/);assert.equal(calls,2)
 })

@@ -136,6 +136,14 @@ for(const unfinished of [false,true]) test('new cut anchors preserve accepted AV
     const originalFinal=unfinished?{ master:undefined }:await produceNikoDirector(root,plan,signal,deps)
     const originalBytes=originalFinal.master?await readFile(originalFinal.master):undefined
     const repairedRender:string[]=[]
+    const repairedReviews:string[]=[]
+    if(!unfinished){
+      let guideRequested=false
+      await assert.rejects(repairNikoLastIndependent(root,plan,{ ordinal:3,direction:'No saved repair exists.',resumeOnly:true },signal,{
+        ...deps,prepareOpeningGuide:async()=>{guideRequested=true;throw Error('unexpected new image')},
+      }),/reparacion guardada/u)
+      assert.equal(guideRequested,false)
+    }
     const rejectedGuide=Buffer.from('rejected-guide')
     const repaired=await repairNikoLastIndependent(root,plan,{ ordinal:3,direction:'Keep the same axis and wardrobe.',replacementScene:'Aitana and Vidal sit facing each other in a fixed medium shot.' },signal,{
       ...deps,drawGroup:async()=>{throw Error('no drawing original references')},
@@ -178,8 +186,12 @@ for(const unfinished of [false,true]) test('new cut anchors preserve accepted AV
         assert.deepEqual(await Promise.all(paths.map(async p=>(await readFile(p)).toString())),['take-1','take-2','repaired-three'])
         assert.equal(target,432);assert.equal(clocks.length,3);await writeFile(out,'repair-master')
       },
+      reviewAssembledAudio:async(master,target,clocks)=>{assert.equal(await readFile(master,'utf8'),'repair-master');assert.equal(target,432);assert.equal(clocks.length,3);repairedReviews.push('audio');return undefined},
+      reviewAssembledVisual:async(master,target,clocks,refs)=>{assert.equal(await readFile(master,'utf8'),'repair-master');assert.equal(target,432);assert.equal(clocks.length,3);assert.equal(refs.at(-1)?.png.toString(),'guide-3');repairedReviews.push('visual');return { status:'consistent-samples',boundaries:[],reason:'' }
+      },
     })
     assert.deepEqual(repairedRender,['shot-1'])
+    assert.deepEqual(repairedReviews,['audio','visual'])
     const repairFolder=(await readdir(root)).find(n=>n.startsWith('repair-v1-'))!
     const reviewFolder=join(root,repairFolder,'guide-review-v1')
     const reports=await Promise.all((await readdir(reviewFolder)).filter(n=>n.endsWith('.json')).map(async n=>JSON.parse(await readFile(join(reviewFolder,n),'utf8'))))
@@ -632,12 +644,15 @@ test('NG editorial clock supports three exact four-second cuts without relaxing 
   assert.throws(()=>compileNikoTimeline({ ...plan,durationSeconds:11 },{ exactEditorialFrames:96 }),/exactas/u)
   assert.throws(()=>compileNikoTimeline({ ...plan,durationSeconds:12 }),/duración/u)
 })
-test('NG combined reference retains two visible people across a cut without applying legacy individual-anchor restriction',()=>{
+test('Both legacy and NG retain two visible people across an independent cut',()=>{
   const two={ ...plan,durationSeconds:8,dialogue:['',''],scenes:[
     '[cast: Lucia, Tomas] Lucia lifts a paper bag. Tomas keeps stacking bread.',
     '[cut] [cast: Lucia, Tomas] [anchor: Lucia holds the bag, Tomas stands at the shelf.] Lucia walks toward the door while Tomas stacks bread.',
   ] }
-  assert.throws(()=>compileNikoTimeline({ ...two,durationSeconds:12 }),/referencia individual persistente/)
+  const legacy=compileNikoTimeline({ ...two,durationSeconds:12 })
+  assert.deepEqual(legacy.shots[1]?.cast,['Lucia','Tomas'])
+  assert.deepEqual(legacy.shots[1]?.returning,['Lucia','Tomas'])
+  assert.equal(legacy.targetFrames,288)
   const result=compileNikoTimeline(two,{ exactEditorialFrames:96 })
   assert.deepEqual(result.shots[1]?.returning,['Lucia','Tomas'])
   assert.equal(result.targetFrames,192)
@@ -700,4 +715,38 @@ test('a single actor opening edit and its corrective retry both receive the true
   assert.equal(calls[1]?.continuityReference,undefined)
   assert.match(calls[0]?.prompt??'',/physical state/)
   assert.match(calls[1]?.prompt??'',/physical state/)
+})
+
+test('two temporary identities from the first scene reach both image edit and verification for the next cut',async()=>{
+  const { prepareNikoAnchors }=await import('../src/local-h3-niko-anchors.ts')
+  const root=await mkdtemp(join(tmpdir(),'phoenix-two-actors-'))
+  try{
+    const p={ ...plan,durationSeconds:12,dialogue:['',''],scenes:[
+      '[cast: Ana, Luis] Ana checks her watch; Luis waits.',
+      '[cut] [cast: Ana, Luis] [anchor: Ana and Luis stand by the same door, new side angle.] Luis points toward the door while Ana listens.',
+    ] }
+    const timeline=compileNikoTimeline(p)
+    const references:string[][]=[],verified:string[][]=[]
+    const anchors=await prepareNikoAnchors(root,p,timeline,{
+      drawGroup:async()=>{throw Error('not expected')},
+      drawScene:async(input)=>{assert.equal(input.universalCast,undefined);assert.equal(input.pairedSceneReference?.toString(),input.ordinal===2?'group-1':undefined);references.push(input.references.map(r=>r.name+':'+r.png.toString()));return Buffer.from('group-'+input.ordinal)},
+      verifyAnchor:async(input)=>{verified.push(input.references.map(r=>r.name));return { status:'match' }},
+      lease:async fn=>fn(),resolveSpeaker:async(name,group)=>{assert.equal(group.toString(),'group-1','verified returning actors reuse their canonical first-shot portraits');return Buffer.from('crop-'+name)},
+    },new AbortController().signal)
+    assert.deepEqual(references,[[],['Ana:crop-Ana','Luis:crop-Luis']])
+    assert.deepEqual(verified,[[],['Ana','Luis']])
+    assert.deepEqual([...anchors.get(2)!.identities.keys()],['ana','luis'])
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
+
+test('dual-actor visual review preserves both canonical identities, group, prior frame and speaker label within four images',async()=>{
+  const { nikoVisualIdentityReferences }=await import('../src/local-h3-niko-anchors.ts')
+  const group=Buffer.from('group'),priorFrame=Buffer.from('prior'),speakerPng=Buffer.from('current Luis crop')
+  const identityRefs=[{ name:'Ana',png:Buffer.from('canonical Ana') },{ name:'Luis',png:Buffer.from('canonical Luis') }]
+  const refs=nikoVisualIdentityReferences({ group,priorFrame,speaker:'Luis',speakerPng,identityRefs })
+  assert.equal(refs.length,4)
+  assert.equal(refs.find(r=>r.label==='Luis')?.png,identityRefs[1]!.png)
+  assert.equal(refs.find(r=>r.label==='Identidad aprobada: Ana')?.png,identityRefs[0]!.png)
+  assert.ok(refs.some(r=>r.png===group));assert.ok(refs.some(r=>r.png===priorFrame))
+  assert.equal(nikoVisualIdentityReferences({ group,priorFrame,speaker:'Luis',speakerPng,identityRefs:[identityRefs[1]!] }).find(r=>r.label==='Luis')?.png,speakerPng)
 })

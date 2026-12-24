@@ -212,14 +212,21 @@ export async function inspectH3CandidateVisual(input: VisualInput, deps: VisualD
   const boundary=input.boundaryFrame
   if(boundary!==undefined&&(!Number.isSafeInteger(boundary)||!frames?.includes(boundary-1)||!frames.includes(boundary)))
     return unavailable('Falta el par exacto de fotogramas del empalme.')
+  // A repair may carry the validated original/replacement scene, up to 1000
+  // characters of correction, and the full style and cast in its opening guide.
+  // The review must consume that same content, not discard evidence at a smaller limit.
+  if ((input.timeline?.openingAnchor?.length??0)>4400)
+    return unavailable('Referencia de apertura supera el limite de revision (4400 caracteres).')
+  if (input.storyBoard.length>2800)
+    return unavailable('Storyboard supera el limite de revision (2800 caracteres).')
   if ((input.visualOnly && (input.speech || input.speechExpected)) || !sha.test(input.candidateSha) || !frames
-    || !input.storyBoard.trim() || input.storyBoard.length > 1600
+    || !input.storyBoard.trim()
     || (input.timeline && (!Number.isSafeInteger(input.timeline.ordinal) || input.timeline.ordinal < 1
       || input.timeline.ordinal > 240 || input.timeline.futureScenes.length > 239
       || input.timeline.futureScenes.some(scene => typeof scene !== 'string' || scene.length > 1600)
       || (input.timeline.previousObservation?.length??0)>4000
-      || (input.timeline.previousScene?.length ?? 0) > 1600 || (input.timeline.visualStyle?.length ?? 0) > 1600
-      || (input.timeline.openingAnchor?.length??0)>2000 || (input.timeline.visibleCast?.length??0)>2
+      || (input.timeline.previousScene?.length ?? 0) > 2800 || (input.timeline.visualStyle?.length ?? 0) > 1600
+      || (input.timeline.visibleCast?.length??0)>2
       || input.timeline.visibleCast?.some(name=>!name.trim()||name.length>80)))
     || input.references.length < 1 || input.references.length > (input.timeline ? 4 : 2) || input.references.some(ref =>
     !ref.label.trim() || ref.label.length > 80 || !png(ref.png, 4 * 1024 * 1024)
@@ -368,6 +375,47 @@ export async function composeH3FaceContactSheet(python:string,panels:readonly { 
   if(maxPanel!==undefined&&(!Number.isSafeInteger(maxPanel)||maxPanel<128||maxPanel>600))throw Error('Tamaño de panel inválido.')
   if(!isAbsolute(python)||panels.length<1||panels.length>5||new Set(panels.map(p=>p.label)).size!==panels.length
     ||panels.some(p=>! /^[A-E]$/u.test(p.label)||!png(p.png,4*1024*1024)))throw Error('Panel de contacto inválido.')
+  return composeH3ContactSheet(python,panels,signal,maxPanel)
+}
+
+/** Actual retained context for a cut: no discarded handle or imaginary frames. */
+export type H3RetainedBoard={ firstFrame:number;lastFrame:number;png:Buffer }
+export function h3RetainedTailOrdinals(rawFrames:number,lastKeptFrame:number):number[]{
+  if(!Number.isSafeInteger(rawFrames)||rawFrames<1||!Number.isSafeInteger(lastKeptFrame)||lastKeptFrame<0||lastKeptFrame>=rawFrames)
+    throw Error('Reloj de contexto retenido invalido.')
+  const first=Math.max(0,lastKeptFrame-38)
+  return Array.from({ length:lastKeptFrame-first+1 },(_,i)=>first+i)
+}
+export async function collectH3RetainedTail(rawFrames:number,lastKeptFrame:number,
+  extract:(ordinals:readonly number[])=>Promise<VisualFrame[]>,
+  compose:(panels:readonly { label:string;png:Buffer }[])=>Promise<Buffer>):Promise<H3RetainedBoard[]>{
+  const ordinals=h3RetainedTailOrdinals(rawFrames,lastKeptFrame),samples:VisualFrame[]=[]
+  for(let i=0;i<ordinals.length;i+=8){
+    const batch=ordinals.slice(i,i+8),decoded=await extract(batch)
+    if(decoded.length!==batch.length||decoded.some((v,j)=>v.frame!==batch[j]||!png(v.png,4*1024*1024)))
+      throw Error('Contexto anterior incompleto o fuera de orden.')
+    samples.push(...decoded)
+  }
+  const boards:H3RetainedBoard[]=[]
+  for(let i=0;i<samples.length;i+=13){
+    const slice=samples.slice(i,i+13)
+    const board=await compose(slice.map(v=>({ label:'F'+v.frame,png:v.png })))
+    if(!png(board,4*1024*1024))throw Error('Panel temporal invalido.')
+    boards.push({ firstFrame:requireDefined(slice[0]).frame,lastFrame:requireDefined(slice.at(-1)).frame,png:board })
+  }
+  return boards
+}
+/** Do not use this observational board as a generation image. */
+export async function composeH3TemporalContactSheet(python:string,panels:readonly { label:string;png:Buffer }[],
+  signal:AbortSignal):Promise<Buffer>{
+  signal.throwIfAborted()
+  if(!isAbsolute(python)||panels.length<1||panels.length>13||new Set(panels.map(p=>p.label)).size!==panels.length||
+    panels.some((p,i)=>!/^F\d{1,5}$/u.test(p.label)||!png(p.png,4*1024*1024)||
+      (i>0&&Number(p.label.slice(1))!==Number(panels[i-1]?.label.slice(1))+1)))throw Error('Panel temporal invalido.')
+  return composeH3ContactSheet(python,panels,signal,432)
+}
+async function composeH3ContactSheet(python:string,panels:readonly { label:string;png:Buffer }[],
+  signal:AbortSignal,maxPanel?:number):Promise<Buffer>{
   const deadline=AbortSignal.any([signal,AbortSignal.timeout(20_000)])
   return await new Promise<Buffer>((resolve,reject)=>{
     const child=spawn(python,['-I','-c',contactSheetScript],{ windowsHide:true,signal:deadline,stdio:['pipe','pipe','ignore'] })

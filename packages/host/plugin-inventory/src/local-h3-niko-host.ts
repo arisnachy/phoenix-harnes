@@ -1,5 +1,6 @@
 import { HarnessError } from '@phoenix-ai/dsh-llm'
-import { recoverH3OpeningGuide, h3SubjectContextRect } from './local-h3-niko-anchors.js'
+import { finishApprovedH3Original720p } from './local-h3-finish-runtime.js'
+import { recoverH3OpeningGuide, h3SubjectContextRect, nikoVisualIdentityReferences } from './local-h3-niko-anchors.js'
 import { reframeH3ApprovedPortrait } from './local-h3-reframe.js'
 import { assessDiscardedNikoEnding } from './local-h3-niko-tail.js'
 import { nikoSpeechDeadline } from './local-h3-niko-timeline.js'
@@ -7,7 +8,7 @@ import type { DrawSceneInput } from './local-h3-niko-anchors.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute,join } from 'node:path'
 import { promisify } from 'node:util'
 import type { Plan } from './local-h3-production.js'
 import { produceNikoDirector, repairNikoShot, type NikoProductionDeps, type NikoGuideReview, type NikoPreviewSink } from './local-h3-niko-production.js'
@@ -18,10 +19,11 @@ import { buildNiko12AudioScope, assessNiko12MasterAudio, reviewNikoMasterShotAud
 import { buildNikoBoundaryStoryboard, planNikoSeamReviews, assessNikoMasterVisualReview, planNikoSourceBoundary, combineNikoSourceBoundary, type NikoMasterVisualReview } from './local-h3-niko-master-visual.js'
 import { assessNgBoundaryPlan } from './local-h3-ng-continuity.js'
 import { observeH3WorldSamples, createH3LocalVisionVerifier, findH3SpeakerCrop, verifyH3Anchor } from './local-h3-local-vision.js'
-import { composeH3FaceContactSheet, extractH3VisualFrames, h3ConfirmedReviewMismatch } from './local-h3-visual-review.js'
+import { collectH3RetainedTail, composeH3TemporalContactSheet, composeH3FaceContactSheet, extractH3VisualFrames, h3ConfirmedReviewMismatch } from './local-h3-visual-review.js'
 import type { LocalModelRuntimeManager } from './local-model/manager.js'
 import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
 import { resolvePhoenixHome } from './local-model/node-runtime.js'
+import { configuredRef2vaProfile,originalH3Profile } from './local-h3-ref2va.js'
 
 const pin = {
   gpu: 'RTX 3060 12GB', core: '0.47.0',
@@ -36,29 +38,54 @@ const runtime = {
 const hash = (v: Buffer) => createHash('sha256').update(v).digest('hex')
 const run = promisify(execFile)
 
+const originalCheckpointSha='9255f52b6677845ad238f20dfaafa94727053694127ab7f255c048f0f9365779'
+const digest=/^[a-f0-9]{64}$/u
+type LocalNikoSelection={ pin:typeof pin;runtime:typeof runtime & { profile?:string };comfyDir:string;original:boolean }
+
+/** An explicit owner-local, graph-bound qualification is independent of the legacy pin. */
+async function readLocalNikoSelection():Promise<LocalNikoSelection|undefined> {
+  const marker=join(resolvePhoenixHome(),'video-niko-director-local.json')
+  const file=await lstat(marker).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
+  if(!file)return undefined
+  if(!file.isFile()||file.isSymbolicLink()||file.size>4096)throw Error('Perfil local de dirección inválido.')
+  const record=JSON.parse((await readFile(marker,'utf8')).replace(/^\uFEFF/u,'')) as {
+    version?:number
+    mode?:string
+    profile?:string
+    runtimeSha?:string
+    runtimeRoot?:string
+    modelSha?:string
+    graphSha?:string
+  }
+  if(record.version===1&&record.mode==='pinned22'&&record.runtimeSha===pin.workerSha){
+    if(configuredRef2vaProfile().id===originalH3Profile)throw Error('El perfil original necesita su propia calificación.')
+    return { pin,runtime,comfyDir:'E:\\PHOENIX-VideoLab\\motion-context-comparison\\comfy',original:false }
+  }
+  if(record.version!==2||record.mode!=='pinned22'||record.profile!==originalH3Profile||
+    configuredRef2vaProfile().id!==originalH3Profile||record.modelSha!==originalCheckpointSha||
+    typeof record.runtimeRoot!=='string'||!isAbsolute(record.runtimeRoot)||!/^[a-z]:[\\/]/iu.test(record.runtimeRoot)||
+    typeof record.runtimeSha!=='string'||!digest.test(record.runtimeSha)||
+    typeof record.graphSha!=='string'||!digest.test(record.graphSha))throw Error('Perfil local de dirección no validado.')
+  const qualifiedPin={ ...pin,checkpointSha:originalCheckpointSha,workerSha:record.runtimeSha,graphSha:record.graphSha }
+  return { pin:qualifiedPin,runtime:{ ...runtime,profile:originalH3Profile,modelSha:qualifiedPin.checkpointSha,
+    runtimeSha:qualifiedPin.workerSha,graphPolicySha:qualifiedPin.graphSha },comfyDir:record.runtimeRoot,original:true }
+}
+
 /** Absent marker means legacy untouched; present invalid marker fails closed. */
-export async function localNikoDirectorEnabled(): Promise<boolean> {
-  const marker = join(resolvePhoenixHome(), 'video-niko-director-local.json')
-  const file = await lstat(marker).catch((e: NodeJS.ErrnoException) => {if(e.code==='ENOENT') return undefined; throw e})
-  if (!file) return false
-  if (!file.isFile() || file.isSymbolicLink() || file.size > 4096) throw Error('Perfil local de dirección inválido.')
-  const record = JSON.parse((await readFile(marker,'utf8')).replace(/^\uFEFF/u,'')) as {
-    version?: number
-    mode?: string
-    runtimeSha?: string }
-  if (record.version !== 1 || record.mode !== 'pinned22' || record.runtimeSha !== pin.workerSha)
-    throw Error('Perfil local de dirección no validado.')
-  return true
+export async function localNikoDirectorEnabled():Promise<boolean>{
+  return Boolean(await readLocalNikoSelection())
 }
 
 type Worker = { renderNikoPinned22Candidate(input: Parameters<NikoProductionDeps['render']>[0] & {
   mediaRoot: string
   comfyDir: string
-  runtime: typeof runtime
+  runtime: typeof runtime & { profile?:string }
   signal: AbortSignal
 }): ReturnType<NikoProductionDeps['render']>
-fingerprintNikoRuntime(path: string, signal: AbortSignal): Promise<string>
-NIKO_GUIDED_GRAPH_POLICY_SHA:string }
+fingerprintNikoRuntime(path: string, signal: AbortSignal,profile?:string): Promise<string>
+NIKO_GUIDED_GRAPH_POLICY_SHA:string
+NIKO_ORIGINAL_PINNED22_GRAPH_POLICY_SHA:string
+NIKO_ORIGINAL_GUIDED_GRAPH_POLICY_SHA:string }
 
 const tailLevelsScript = `import av,sys,json,numpy as np
 from fractions import Fraction
@@ -163,10 +190,13 @@ with av.open(out) as q:
 /** Host-only experiment with the approved external runtime; no auto-install or cloud fallback. */
 export async function generateLocalNiko(media: { root: string;python: string }, plan: Plan, local: LocalModelRuntimeManager,
   signal: AbortSignal, draw: () => Promise<Buffer>, preview?: NikoPreviewSink, drawScene?: (input: DrawSceneInput) => Promise<Buffer>) {
-  const comfyDir = 'E:\\PHOENIX-VideoLab\\motion-context-comparison\\comfy'
+  const selection=await readLocalNikoSelection()
+  if(!selection)throw Error('Director local no calificado.')
+  const { comfyDir,pin,runtime,original }=selection
   const url = new URL('../../../../scripts/phoenix-niko-av-worker.mjs', import.meta.url)
   const worker = await import(url.href) as Worker
-  if (await worker.fingerprintNikoRuntime(comfyDir,signal) !== pin.workerSha) throw Error('Cambió el runtime aprobado de dirección.')
+  if(original&&pin.graphSha!==worker.NIKO_ORIGINAL_PINNED22_GRAPH_POLICY_SHA)throw Error('Cambió el grafo aprobado del perfil original.')
+  if (await worker.fingerprintNikoRuntime(comfyDir,signal,runtime.profile) !== pin.workerSha) throw Error('Cambió el runtime aprobado de dirección.')
   const { standaloneRepair,...originalPlan }=plan
   const root=join(media.root,'phoenix-niko-production-v1')
   await mkdir(root,{ recursive:true })
@@ -219,7 +249,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
     music.audio={ candidateSha,frames:scope.frames,speechReceiptSha:hash(receipt),shots }
   }
   const deps:NikoProductionDeps = {
-    pin,drawGroup:draw,...(preview ? { preview } : {}),...(drawScene ? { drawScene }:{}),
+    pin,...(original?{ plainDialogue:true }:{}),drawGroup:draw,...(preview ? { preview } : {}),...(drawScene ? { drawScene }:{}),
     reviewPlan:async(candidate,turn)=>{
       // Same existing semantic director, including physical states, props,
       // trajectories and planned action bridges. Four-shot overlapping batches
@@ -270,9 +300,17 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
     },
     prepareOpeningGuide:async (input)=>{
       const samePlace=/\b(?:same|mismo|misma)\b/iu.test(input.prompt)
+      // Deliberate time ellipses are not adjacent physical instants. The wider
+      // 39-frame narrative review still runs in every case.
+      const explicitEllipsis=/\b(?:time skip|time jump|flashback|hours later|minutes later|days later|salto temporal|horas despues|minutos despues|dias despues)\b/iu.test(input.prompt.normalize('NFD').replace(/\p{M}/gu,''))
       const sameLocation=samePlace && !/\b(?:reverse|contraplano|opposite side|lado contrario)\b/iu.test(input.prompt)
-      const priorFrame=(samePlace||input.editorialDirection)?(await extractH3VisualFrames(media.python,root,input.prior.path,
-        input.prior.frames,[input.prior.lastKeptFrame],signal,true))[0]?.png:undefined
+      const priorFrame=(await extractH3VisualFrames(media.python,root,input.prior.path,
+        input.prior.frames,[input.prior.lastKeptFrame],signal,true))[0]?.png
+      // Preserve chronological evidence without sending a collage to the generator.
+      if(!priorFrame)throw Error('Falta el ultimo fotograma retenido del plano anterior.')
+      const priorTail=await collectH3RetainedTail(input.prior.frames,input.prior.lastKeptFrame,
+        ordinals=>extractH3VisualFrames(media.python,root,input.prior.path,input.prior.frames,ordinals,signal),
+        panels=>composeH3TemporalContactSheet(media.python,panels,signal))
       let editFinding:{ png:Buffer;reason:string }|undefined
       const candidate=async(source:Buffer,stage:NikoGuideReview['stage'],scale=1,center?:{ x:number;y:number })=>{
         if(source.length<24||source.toString('hex',0,8)!=='89504e470d0a1a0a')return undefined
@@ -285,6 +323,8 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         const png=await resizePng(crop,864,480,signal)
         const check=await verifyH3Anchor({ png,prompt:input.prompt,references:input.references,ordinal:input.ordinal,
           ...(priorFrame?{ priorFrame }:{}),
+          priorTail,
+          ...(samePlace&&!explicitEllipsis?{ strictAdjacent:true as const }:{}),
           ...(input.editorialDirection?{ editorialDirection:input.editorialDirection }:{}) },options,signal)
         if(stage==='reference-edit')editFinding=check.status==='mismatch'&&check.reason?{ png,reason:check.reason }:undefined
         await input.onCandidate?.({ png,stage,status:check.status,...(check.reason?{ reason:check.reason }:{}) })
@@ -323,7 +363,8 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       drawScene,deps.lease,edited=>candidate(edited,'reference-edit'),()=>editFinding)
     },
     render:async input=>worker.renderNikoPinned22Candidate({ ...input,mediaRoot:media.root,comfyDir,
-      runtime:input.openingGuide?{ ...runtime,graphPolicySha:worker.NIKO_GUIDED_GRAPH_POLICY_SHA }:runtime,signal }),
+      runtime:input.openingGuide?{ ...runtime,graphPolicySha:original
+        ?worker.NIKO_ORIGINAL_GUIDED_GRAPH_POLICY_SHA:worker.NIKO_GUIDED_GRAPH_POLICY_SHA }:runtime,signal }),
     resolveSpeaker:async(name,group,traits,canonical)=>{
       let diagnostic='No se obtuvo evidencia visual.'
       const crop=await findH3SpeakerCrop({ png:group,sha:hash(group),speaker:name,
@@ -340,19 +381,14 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       let bounds:NativeH3SpeechBounds|undefined,lateSpeech:NativeH3SpeechBounds|undefined
       const voice=await verifyLocalH3Dialogue(await readFile(c.video.path),input.line,input.language,signal,input.speaker,
         (b)=>{bounds=b},tailEnd,(b)=>{lateSpeech=b}).catch(() => { signal.throwIfAborted(); return 'review' as const })
-      const refs=[{ label:'group',png:input.group,sha:hash(input.group) },
-        ...(input.speakerPng&&input.speaker?[{ label:input.speaker,png:input.speakerPng,sha:hash(input.speakerPng) }]:[])]
+      let priorFrame:Buffer|undefined
       if(input.prior){
         const frames=input.prior.frames
-        const priorFrame=(await extractH3VisualFrames(media.python,root,input.prior.path,frames,[input.prior.lastKeptFrame],signal))[0]
+        priorFrame=(await extractH3VisualFrames(media.python,root,input.prior.path,frames,[input.prior.lastKeptFrame],signal))[0]?.png
         if(!priorFrame) return { picture:false,voice:voice===true||!!lateSpeech,tailSpeechFree:false,reason:'Falta fotograma previo.' }
-        refs.push({ label:'Final real de toma anterior aprobada',png:priorFrame.png,sha:hash(priorFrame.png) })
       }
-      // Independent cuts use canonical returning identity AND actual preceding editorial state;
-      // the preceding frame is evidence, not an animation input.
-      for(const ref of input.identityRefs??[]){
-        if(!refs.some(r=>r.sha===hash(ref.png)))refs.push({ label:'Identidad aprobada: '+ref.name,png:ref.png,sha:hash(ref.png) })
-      }
+      const refs=nikoVisualIdentityReferences({ group:input.group,speaker:input.speaker,speakerPng:input.speakerPng,
+        priorFrame,identityRefs:input.identityRefs })
       const check=createH3LocalVisionVerifier({ ...options,
         extract:(ordinals,s)=>extractH3VisualFrames(media.python,root,c.video.path,c.deliveredFrames,ordinals,s),
         extractDetail:(ordinals,s)=>extractH3VisualFrames(media.python,root,c.video.path,c.deliveredFrames,ordinals,s,true),
@@ -452,7 +488,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
     reviewAssembledAudio:async(master,targetFrames,clocks)=>{
       // No new render, audio replacement or fade. The physical seam is
       // not the nominal six-second boundary when the second shot uses latent context.
-      if(standaloneRepair)return undefined
+      if(clocks.length<2)return undefined
       const scope=buildNiko12AudioScope(originalPlan.durationSeconds,targetFrames,clocks,
         originalPlan.dialogue,originalPlan.naturalEnding===true)
       const language=originalPlan.nativeAudio?.language
@@ -636,6 +672,18 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
     &&hash(await readFile(rendered.master,{ signal }))===musicAudio.candidateSha){
     return { ...rendered,musicWitness:{ ...musicAudio,visualReceiptSha:musicVisual.visualReceiptSha,
       dialogueStatus:'corroborated' as const,visualStatus:'consistent-samples' as const } }
+  }
+  // Standalone Original H3: deliver the lab-qualified 720p color finish only
+  // after the native master passes its required checks. The native master and
+  // all repair evidence stay intact. Series music witnesses retain native hash.
+  if(original&&rendered.master&&!originalPlan.series&&process.env.PHOENIX_H3_ORIGINAL_FINISH!=='native'){
+    try{
+      const master=await finishApprovedH3Original720p(media.python,root,rendered.master,signal)
+      return { ...rendered,master,finishWarning:[rendered.finishWarning,'Exportacion HD 720p con acabado de color, 24fps y audio original intacto; no es generacion nativa 720p.'].filter(Boolean).join(' ') }
+    }catch{
+      signal.throwIfAborted()
+      return { ...rendered,finishWarning:[rendered.finishWarning,'El acabado HD 720p no pudo verificarse. Se conserva y entrega el master nativo.'].filter(Boolean).join(' ') }
+    }
   }
   return rendered
 }

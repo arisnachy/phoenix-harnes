@@ -112,3 +112,13 @@ test('Singularity uses the previous silent video frames for continuity and retai
 test('rejects accidental selection of an unknown renderer profile', () => {
   assert.throws(() => buildRef2vaGraph('A roof at sunset', 42, 6, false, false, 0, '480p', 'unknown'), /profile/i);
 });
+
+test('original Ref2VA is a distinct four-step profile, never the hybrid or baked model', () => {
+  const g=buildRef2vaGraph('A quiet conversation',42,5,false,false,0,'480p','original-anyflow4');
+  assert.equal(g['1'].inputs.unet_name,'minimax_h3_ref2va_pruned_int8_convrot.safetensors');
+  assert.equal(g['8'].class_type,'AnyFlow2LoraLoader');
+  assert.equal(g['9'].class_type,'AnyFlow2Sigmas');
+  assert.equal(g['9'].inputs.steps,4);
+  assert.equal(g['14'].inputs.fps,24);
+  assert.throws(()=>buildRef2vaGraph('Unqualified long take',42,15,false,false,0,'480p','original-anyflow4'));
+});

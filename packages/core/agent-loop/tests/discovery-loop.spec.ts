@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { stalledDiscovery } from '../src/discovery-loop.js'
+import { repeatedSelectedDiscovery, stalledDiscovery } from '../src/discovery-loop.js'
 
 function detect(names: string[], turn = 1) {
   const events = names.flatMap((name, index) => {
@@ -22,4 +22,30 @@ it('breaks alternating discovery loops across domains, but resets on action or n
     expect(detect(history, 2)).toBeUndefined()
     expect(detect([...history, 'read'])).toBeUndefined()
   }
+})
+
+it('uses only completed, stable discovery receipts across three distinct steps', () => {
+  const step = (ordinal: number, names: string[], name = 'tool_search', completed = true) => {
+    const callId = `${ordinal}:${name}:${names.join(',')}`
+    const data = { turn: 1, step: ordinal }
+    return [
+      { type: 'tool/call', data: { ...data, callId, name } },
+      ...(completed ? [{ type: 'tool/result', data: { ...data, message: { source: { callId }, content: [{
+        isError: false, content: [{ type: 'text', text: JSON.stringify({ selected: names.length,
+          tools: names.map(name => ({ name })) }) }],
+      }] } } }] : []),
+    ]
+  }
+  const check = (events: unknown[], turn = 1) => repeatedSelectedDiscovery(events as Parameters<typeof repeatedSelectedDiscovery>[0], turn)
+  const first = step(1, ['video', 'image'])
+  const second = step(2, ['image', 'video'])
+  const third = step(3, ['video', 'image'])
+  expect(check([...first, ...second, ...third])).toEqual(['image', 'video'])
+  expect(check([...step(0, []), ...first, ...second, ...third])).toEqual(['image', 'video'])
+  expect(check([...first, ...second, ...step(3, ['video', 'inspect'])])).toBeUndefined()
+  expect(check([...first, ...second, ...step(3, [])])).toBeUndefined()
+  expect(check([...first, ...second, ...step(3, ['image', 'video'], 'tool_search', false)])).toBeUndefined()
+  expect(check([...first, ...second, ...third, ...step(4, [], 'video')])).toBeUndefined()
+  expect(check([...first, ...second, ...third], 2)).toBeUndefined()
+  expect(check([...step(1, ['video']), ...step(1, ['image']), ...step(1, ['inspect'])])).toBeUndefined()
 })

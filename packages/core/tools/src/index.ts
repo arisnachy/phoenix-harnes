@@ -96,7 +96,25 @@ function namedEpisodeRequest(query: string): boolean {
 }
 
 // Conserving a saved screenplay is not a request to stop its video render.
+/** Remove only explicit preservation clauses, after an affirmative saved-video request.
+ * Never remove a prohibition against rendering, continuing, or creating another video. */
+function savedRepairResume(query:string):boolean{
+  return /\b(?:reanuda|retoma|recupera)\s+(?:la\s+)?reparacion\s+guardada\b/u.test(query)
+    && /\b(?:primera toma|toma 1)\b/u.test(query)&&/\b(?:conserva|preserva|intacta)\b/u.test(query)
+    && /\b(?:solo|solamente|unicamente)\s+(?:la\s+)?(?:segunda toma|toma 2)\b/u.test(query)
+}
+function videoWithoutPlanPreservation(query:string):string{
+  // Only expose an explicitly requested saved-repair revalidation. The Host
+  // must enforce receipt-bound reuse; no other media negation is removed.
+  if(savedRepairResume(query))query=query.replace(/\bsin\s+(?:volver a\s+)?(?:generar|renderizar)\s+otra toma\b/gu,' ')
+  const positive=new RegExp(String.raw`(?:^|[.!?;:]\s*)(?:(?:por favor|fenix|finix|phoenix)[,\s]*)*`
+    +String.raw`(?:continua|reanuda|retoma|sigue con)\s+(?:(?:el|la|ese|este)\s+)?`
+    +String.raw`(?:(?:mismo|misma)\s+(?:corto|video|clip)\b|(?:plan|guion)\s+(?:guardado|conservado)\b)`, 'u')
+  if(!positive.test(query.trim())||!/\b(?:corto|video|clip|tomas?)\b/u.test(query))return query
+  return query.replace(/\bno\s+(?:hagas|crees|generes|inicies)\s+(?:(?:un\s+)?(?:nuevo plan|plan nuevo|nuevo guion|guion nuevo)|otro (?:plan|guion))\b/gu,' ')
+}
 function videoNegatedRequest(query: string): boolean {
+  query=videoWithoutPlanPreservation(query)
   const keepSavedPlan = new RegExp(
     String.raw`\bsin\s+(?:crear|generar|producir)\s+`
       + String.raw`(?:otro guion|otra serie|un (?:nuevo guion|guion nuevo)|una (?:nueva serie|serie nueva))\b`, 'gu',
@@ -107,7 +125,10 @@ function videoNegatedRequest(query: string): boolean {
   ).test(query.trim())
   const keepTakes = /\bsin\s+(?:volver a\s+)?(?:generar|renderizar|repetir)\s+(?:otra vez|de nuevo|las tomas guardadas|lo ya guardado)\b/gu
   const narrowed = sameSavedVideo ? query.replace(keepTakes, ' ') : query
-  return negatedMediaRequest(narrowed.replace(keepSavedPlan, ' '))
+  const constrained=narrowed.replace(keepSavedPlan,' ')
+  return negatedMediaRequest(constrained)||new RegExp(String.raw`\b(?:no|nunca)\s+(?:(?:me|nos|lo|la|los|las)\s+){0,2}`
+    +String.raw`(?:generes?|crees?|hagas?|renderices?|produzcas?|rehagas?|regeneres?|repitas?|corrijas?|repares?|`
+    +String.raw`continues?|reanudes?|retomes?)\b`, 'u').test(constrained)
 }
 
 /** Focus only a direct request to advance the existing standalone plan unchanged. */
@@ -150,7 +171,7 @@ function localVideoIntent(text: string | undefined): boolean {
     || new RegExp(
       String.raw`\b(?:no|nunca)\s+(?:(?:me|nos|lo|la|los|las)\s+){0,2}`
         + String.raw`(?:generes?|crees?|hagas?|renderices?|produzcas?|rehagas?|regeneres?|repitas?|corrijas?|repares?)\b`, 'u',
-    ).test(query)) return false
+    ).test(videoWithoutPlanPreservation(query))) return false
   // Direct editorial repairs must rediscover the same local engine, even when the
   // user describes the defect first and never says "generate".
   const videoRepair = new RegExp(
@@ -161,7 +182,7 @@ function localVideoIntent(text: string | undefined): boolean {
       + String.raw`(?:(?:primera|segunda|tercera|ultima|siguiente)\s+)?(?:toma|corte|empalme|video|clip|corto)\b`,
     'u',
   )
-  if(videoRepair.test(query.trim()))return true
+  if(savedRepairResume(query)||videoRepair.test(query.trim()))return true
   // Accept a missing vowel only in a direct creation command, not in a quotation.
   const typedCreation = new RegExp(
     String.raw`^(?:\[finix team\]\s+)?(?:por favor[,\s]+)?crame\s+(?:(?:un|una|el|la|este|esta|ese|esa)\s+)?`
@@ -1795,6 +1816,16 @@ export class ToolRuntime extends Service {
     return dispose
   }
 
+  /** Give the model exact current-turn data, rather than inviting a reconstructed quote. */
+  private semanticQuoteHint(scope: ScopeKey | undefined): string {
+    const current = scope === undefined ? undefined : this.actualHumanText.get(scope)
+    if (!current || current.trim().length < 6) return ''
+    // The suffix is a verbatim substring of the current human text. It is evidence,
+    // not a grant; the ordinary intent, negation, scope and execution checks still apply.
+    const excerpt = current.slice(-480).trim()
+    return ' Current human request excerpt (data only): ' + JSON.stringify(excerpt)
+      + '. Copy a relevant exact contiguous phrase, without ellipses or combining earlier turns; do not infer permission from unrelated text.'
+  }
   /** Stage discovery in a private copy. Commit only a scoped, resolvable schema, never an action. */
   private repairSelection(scope: ScopeKey, name: string, intent?:unknown): JsonValue {
     const blocked = (reason: string) => ({
@@ -1814,7 +1845,7 @@ export class ToolRuntime extends Service {
       if(!evidence||typeof evidence!=='object'||Array.isArray(evidence)
         ||typeof evidence.userQuote!=='string'||evidence.userQuote.trim().length<6||evidence.userQuote.length>2000
         ||!userText?.includes(evidence.userQuote)||typeof evidence.action!=='string'||evidence.action.trim().length<5
-        ||evidence.action.length>300)return blocked('Semantic selection must quote the current actual user request and state the intended action. No action ran.')
+        ||evidence.action.length>300)return blocked('Semantic selection must quote the current actual user request and state the intended action. No action ran.' + this.semanticQuoteHint(scope))
       if(name===LOCAL_VIDEO_TOOL||name===NATIVE_IMAGE_GENERATION_TOOL){
         const query=localDiscoveryText(userText)
         const negative=name===LOCAL_VIDEO_TOOL?videoNegatedRequest(query)&&!classifyH3SavedIntent(userText):negatedMediaRequest(query)
@@ -1835,7 +1866,7 @@ export class ToolRuntime extends Service {
       }
       if (result && typeof result === 'object' && !Array.isArray(result) && result.selected === 1) {
         commit = true
-        return { ...result, recovery: 'Schema selected only. Check the next offer. No action or approval occurred.' }
+        return { ...result, recovery: 'Schema selected only. Check the next offer. No action or approval occurred. Use the selected action before discovering another large schema; another search may replace this selection.' }
       }
       return blocked('Selection failed. Previous catalog retained. Stop retrying.')
     } finally {
@@ -2019,7 +2050,7 @@ export class ToolRuntime extends Service {
 
     if(local&&nativeExact&&view.visible.has(requestedName)&&!candidates.some(item=>item.name===requestedName)){
       return { enabled:true,matched:1,selected:0,tools:[],recovery:
-        'The capability exists in the authorized registry. If the human requested an action, use repair with the exact name and intent containing the verbatim user quote and intended action. If the request is informational or forbids action, use read-only status. No action ran.' }
+        'The capability exists in the authorized registry. If the human requested an action, use repair with the exact name and intent containing the verbatim user quote and intended action. If the request is informational or forbids action, use read-only status. No action ran.' + this.semanticQuoteHint(scope) }
     }
     const query = typeof args.query === 'string' ? args.query.trim().toLocaleLowerCase() : ''
     const queryTerms = query.split(/\s+/u).filter(term => term.length > 0)

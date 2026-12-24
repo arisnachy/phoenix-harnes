@@ -402,3 +402,32 @@ test('first rejected shot after resuming saved reference-only production binds t
   assert.deepEqual(findLocalH3StandaloneResume([...earlier,progress('rerun','b'),...terminal],'repair',true),{ kind:'unavailable' })
   assert.deepEqual(findLocalH3StandaloneResume([...earlier,...terminal],'repair',true),{ kind:'unavailable' })
 })
+
+test('repair recovers the exact prior brief of a completed-but-rejected master without pretending a take was rejected',()=>{
+  const plan={ ...original,scenes:['One','Two'],durationSeconds:12 }
+  const media=(id:string,kind:string,ordinal:number,revision='a')=>({ type:'tool/media-preview',data:{ callId:id,kind,ordinal,previewId:revision.repeat(64)+':'+kind+':'+ordinal+':'+'b'.repeat(64) } })
+  const terminal={ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:'finish' },content:[{ type:'tool-result',isError:true,content:[{ type:'text',text:'Error: Area de mejora: el candidato montado y sus tomas se conservaron, pero NO ES ENTREGA APROBADA. Continuidad fisica del montaje pendiente: salto de accion. Inspeccionar los empalmes indicados y reparar solo la accion y dependencias afectadas si se confirma el defecto.' }] }] },error:{ code:'PHOENIX_H3_QA_TERMINAL' } } }
+  const repair={ standaloneRepair:{ ordinal:2,direction:'Keep the prior hand position in the opening.' } }
+  const base=[human('Haz un corto'),call('start',plan),preview('start'),resume,call('finish',{}),media('finish','accepted',1),media('finish','accepted',2),media('finish','assembly',2),terminal]
+  assert.deepEqual(findLocalH3StandaloneResume([...base,call('repair',repair)],'repair',true),{ kind:'resume',args:plan,replayHumanQuote:resume.data.content[0]!.text })
+  const humanRepair=human('Conserva intacta la primera toma y repara solo la segunda toma.')
+  assert.deepEqual(findLocalH3StandaloneResume([...base,call('failed',repair),result('failed','INVALID_ARGS'),humanRepair,call('repair',repair)],'repair',true),{ kind:'resume',args:plan,replayHumanQuote:resume.data.content[0]!.text })
+  assert.equal(findLocalH3StandaloneResume([...base.filter(e=>!(e.type==='tool/media-preview'&&'kind' in e.data&&e.data.kind==='accepted'&&'ordinal' in e.data&&e.data.ordinal===1)),call('repair',repair)],'repair',true).kind,'unavailable')
+  assert.equal(findLocalH3StandaloneResume([...base.filter(e=>!(e.type==='tool/media-preview'&&'kind' in e.data&&e.data.kind==='assembly')),call('repair',repair)],'repair',true).kind,'unavailable')
+  assert.equal(findLocalH3StandaloneResume([...base,call('failed',repair),result('failed','INVALID_ARGS'),call('repair',repair)],'repair',true).kind,'unavailable')
+  const savedRepair={ standaloneRepair:{ ordinal:2,direction:'Start with actual hands together.',replacementScene:'Ana lowers her hands before Luis points.' } }
+  const resumeRepair=human('Reanuda la reparacion guardada. Conserva intacta la primera toma y repara solo la segunda toma.')
+  const prior=[...base,humanRepair,call('failed-real',savedRepair),media('failed-real','candidate',2,'c'),result('failed-real','PHOENIX_H3_QA_TERMINAL')]
+  // A new explicit recovery request may revalidate the actual saved repair,
+  // not change the direction or spend another GPU render.
+  assert.deepEqual(findLocalH3StandaloneResume([...prior,resumeRepair,call('again',repair)],'again',true),
+    { kind:'resume',args:plan,replayHumanQuote:resume.data.content[0]!.text,replayRepair:savedRepair.standaloneRepair })
+  const denied=[...prior,resumeRepair,call('denied',repair),result('denied','TOOL_NOT_OFFERED')]
+  assert.deepEqual(findLocalH3StandaloneResume([...denied,resumeRepair,call('again',repair)],'again',true),
+    { kind:'resume',args:plan,replayHumanQuote:resume.data.content[0]!.text,replayRepair:savedRepair.standaloneRepair })
+  const interrupted=[...prior,resumeRepair,call('attempted',repair),result('attempted','PHOENIX_H3_QA_TERMINAL')]
+  assert.notDeepEqual(findLocalH3StandaloneResume([...interrupted,resumeRepair,call('again',repair)],'again',true),
+    { kind:'resume',args:plan,replayHumanQuote:resume.data.content[0]!.text,replayRepair:savedRepair.standaloneRepair })
+  assert.equal(findLocalH3StandaloneResume([...prior,humanRepair,call('again',repair)],'again',true).kind,'unavailable')
+  assert.equal(findLocalH3StandaloneResume([...prior,resumeRepair,call('again',repair),result('again','PHOENIX_H3_QA_TERMINAL'),call('duplicate',repair)],'duplicate',true).kind,'unavailable')
+})

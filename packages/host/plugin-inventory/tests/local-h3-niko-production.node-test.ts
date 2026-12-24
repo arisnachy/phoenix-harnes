@@ -568,3 +568,23 @@ test('allocates a natural pause budget for a multi-phrase line instead of starti
   assert.equal(prompt.split(line).length-1,1)
   assert.match(prompt,/natural pace/u)
 })
+
+test('original AnyFlow pilot emits one natural literal without token-like dialogue labels',()=>{
+  const line='Se apagó la luz.'
+  const scene='Ana glances at the clock. [speaker: Ana] She clenches her hand and speaks with a worried voice; Luis raises his eyebrows. Luis and Vera listen silently.'
+  const plan={ workspace:'test',imagePrompt:'Ana left, Luis center, Vera right',videoPrompt:'A quiet station',scenes:[scene],dialogue:[line],durationSeconds:6,
+    nativeAudio:{ language:'Spanish',voice:'adult female Latin American Spanish',soundscape:'quiet room tone',music:'N/A' } }
+  const context={ cast:['Ana','Luis','Vera'],speakerReference:true,continuation:false,deliveredFrames:158,keepFrames:144,followingContinuation:false,plainDialogue:true }
+  const prompt=buildNikoShotPrompt(plan,1,scene,line,'Ana',undefined,context)
+  assert.equal(prompt.split(line).length-1,1)
+  assert.match(prompt,/<Subject 1> Ana says exactly once/u)
+  assert.ok(prompt.includes('"'+line+'"'))
+  assert.doesNotMatch(prompt,/<d>|\[Spanish\]|\(S1\)/u)
+  assert.match(prompt,/Luis and Vera listen silently/u)
+  assert.match(prompt,/worried voice/u)
+  assert.match(prompt,/clenches her hand/u)
+  assert.match(prompt,/Luis raises his eyebrows/u)
+  assert.match(prompt,/same single utterance, not extra dialogue/u)
+  assert.ok(prompt.indexOf('worried voice')<prompt.indexOf('Luis and Vera listen silently'))
+  assert.match(buildNikoShotPrompt(plan,1,scene,line,'Ana',undefined,{ ...context,plainDialogue:false }),/<d>\[Spanish\]/u)
+})

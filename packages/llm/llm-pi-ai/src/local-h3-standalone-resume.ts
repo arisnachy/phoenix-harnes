@@ -3,7 +3,7 @@ import { classifyH3SavedIntent, explicitStandaloneSplit24Request, explicitStanda
 type Event = { readonly type: string; readonly data: unknown }
 type PreencoderResume = { requestId:string;referenceSha:string }
 type Selection = { kind:'normal' } | { kind:'unavailable' } | { kind:'blocked' }
-  | { kind:'resume'; args:Record<string,unknown>;preencoderResume?:PreencoderResume }
+  | { kind:'resume'; args:Record<string,unknown>;preencoderResume?:PreencoderResume;replayHumanQuote?:string;replayRepair?:{ ordinal:number;direction:string;replacementScene?:string } }
 const record=(v:unknown):Record<string,unknown>|undefined =>
   v!==null && typeof v==='object' && !Array.isArray(v) ? v as Record<string,unknown> : undefined
 
@@ -78,10 +78,14 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
   }
   let request=0
   let continuation=false
+  let humanQuote=''
   let editorial=false
   let currentRequest:number|undefined
   let currentOrdinal:number|undefined
   type CallEvidence={
+    callId:string
+    masterTerminal:boolean
+    humanQuote:string
     request:number
     continuation:boolean
     editorial:boolean
@@ -95,7 +99,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     denied:boolean
     terminal:boolean
     rendered:boolean
-    byRevision:Map<string,{ accepted:Set<number>; rejected:Set<number> }>
+    byRevision:Map<string,{ accepted:Set<number>; rejected:Set<number>;assembled:Set<number> }>
   }
   const calls=new Map<string,CallEvidence>()
   for(const event of events){
@@ -103,6 +107,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     if(event.type==='user/message'&&record(data?.source)?.kind==='user'){
       request++
       const quote=textBlocks(data?.content)
+      humanQuote=quote
       continuation=sameVideoRequest(quote)
       editorial=hasExplicitPreservationQuote(quote)
     }
@@ -159,7 +164,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
         }catch{ /* invalid repair arguments remain unavailable */ }}
         continue
       }
-      calls.set(data.callId,{ request,continuation,editorial,args:data.arguments,
+      calls.set(data.callId,{ callId:data.callId,masterTerminal:false,humanQuote,request,continuation,editorial,args:data.arguments,
         guideBlocked:false,portraitBlocked:false,referencePhase:false,referencePlans:new Set(),
         preflightOnly:false,evidence:false,denied:false,terminal:false,
         rendered:false,byRevision:new Map() })
@@ -182,11 +187,12 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
         const [revision,kind,rawOrdinal]=data.previewId.split(':')
         const ordinal=Number(rawOrdinal)
         if(!revision||data.kind!==kind||!Number.isSafeInteger(ordinal)||ordinal<0||ordinal>240)continue
-        const proof=call.byRevision.get(revision)??{ accepted:new Set<number>(),rejected:new Set<number>() }
+        const proof=call.byRevision.get(revision)??{ accepted:new Set<number>(),rejected:new Set<number>(),assembled:new Set<number>() }
         call.byRevision.set(revision,proof)
         if(kind==='candidate'||kind==='accepted'||kind==='rejected'||kind==='assembly')call.rendered=true
         if(kind==='accepted')proof.accepted.add(ordinal)
         if(kind==='rejected')proof.rejected.add(ordinal)
+        if(kind==='assembly')proof.assembled.add(ordinal)
       }
     }
     if(event.type==='tool/result'){
@@ -196,7 +202,12 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
       const code=record(data?.error)?.code
       if(!call)continue
       if(code==='TOOL_NOT_OFFERED'||code==='ABORTED_BEFORE_DISPATCH')call.denied=true
-      if(code==='PHOENIX_H3_QA_TERMINAL')call.terminal=true
+      if(code==='PHOENIX_H3_QA_TERMINAL'){
+        call.terminal=true
+        call.masterTerminal=Array.isArray(message?.content)&&message.content.map(record).some(block=>
+          block?.type==='tool-result'&&block.isError===true&&/^(?:Error:\s*)?Area de mejora: el candidato montado y sus tomas se conservaron, pero NO ES ENTREGA APROBADA\. Continuidad fisica del montaje pendiente:/u
+            .test(textBlocks(block.content).normalize('NFD').replace(/\p{M}/gu,'')))
+      }
       if(code==='PHOENIX_H3_REFERENCE_REVIEW'&&Array.isArray(message?.content)&&message.content.map(record).some(block=>
         block?.type==='tool-result'&&block.isError===true&&/^(?:Error:\s*)?No se confirmo una composicion inicial fiel al corte anterior\. Se conservo el avance\./u
           .test(textBlocks(block.content).normalize('NFD').replace(/\p{M}/gu,''))))call.guideBlocked=true
@@ -217,6 +228,69 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
   const eligible=(call:CallEvidence)=>
     !call.continuation&&!call.editorial&&call.evidence&&!call.denied&&!isEditorialRevision(call.args)
   const previous=[...calls.values()].reverse()
+  // An actual assembled master may fail its seam review while every individual
+  // shot was accepted. Recover the exact original invocation, not an invented
+  // rejection receipt, and only for the preserved last-cut repair route.
+  const latestMedia=previous.find(c=>c.rendered&&!c.denied&&!isEditorialRevision(c.args))
+  // A fresh explicit resume of a saved repair must replay its sealed input,
+  // rather than create a new repair root because the model rephrased the direction.
+  const resumeSavedRepair=editorial&&/\b(?:reanuda|retoma|recupera)\s+(?:la\s+)?reparacion\s+guardada\b/u
+    .test(humanQuote.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase())
+  let replayRepair: { ordinal:number;direction:string;replacementScene?:string }|undefined
+  if(repair&&latestMedia?.masterTerminal&&latestMedia.request===currentRequest-2
+    &&previous.some(c=>c.request===currentRequest-1&&c.editorial&&c.rendered&&c.terminal&&!c.denied&&isEditorialRevision(c.args))
+    &&!resumeSavedRepair)return { kind:'unavailable' }
+  if(repair&&resumeSavedRepair){
+    if(!latestMedia?.masterTerminal)return { kind:'unavailable' }
+    const saved=previous.find(c=>c.request===latestMedia.request+1&&c.request<currentRequest
+      &&c.editorial&&c.rendered&&c.terminal&&!c.denied&&isEditorialRevision(c.args))
+    // Skip at most two intervening requests that never dispatched. Never
+    // replay across a real new production, non-editorial request or failed render.
+    if(!saved||currentRequest-saved.request>3)return { kind:'unavailable' }
+    for(let i=saved.request+1;i<currentRequest;i++){
+      const skipped=previous.filter(c=>c.request===i)
+      if(!skipped.length||skipped.some(c=>!c.editorial||!c.denied||c.rendered))return { kind:'unavailable' }
+    }
+    if(saved&&typeof saved.args==='string'){
+      const edit=record(record(JSON.parse(saved.args))?.standaloneRepair)
+      if(typeof edit?.ordinal==='number'&&Number.isSafeInteger(edit.ordinal)&&edit.ordinal>=1&&edit.ordinal<=240
+        &&(currentOrdinal===undefined||currentOrdinal===edit.ordinal)&&typeof edit.direction==='string'&&edit.direction.trim()
+        &&edit.direction.length<=1000&&(edit.replacementScene===undefined||typeof edit.replacementScene==='string'
+          &&edit.replacementScene.trim().length>=8&&edit.replacementScene.length<=1400
+          &&!/\[(?:speaker|cast|anchor|cut)\b/iu.test(edit.replacementScene))
+        && ![...saved.byRevision.values()].some(proof=>
+          proof.accepted.has(edit.ordinal as number)||proof.assembled.has(edit.ordinal as number))){
+        currentOrdinal=edit.ordinal
+        replayRepair={ ordinal:edit.ordinal,direction:edit.direction,...(typeof edit.replacementScene==='string'?{ replacementScene:edit.replacementScene }:{}) }
+      }
+    }
+    if(!replayRepair)return { kind:'unavailable' }
+  }
+  const assembledTerminal=repair&&latestMedia?.masterTerminal&&
+    (latestMedia.request===currentRequest||(editorial&&latestMedia.request===currentRequest-1)||!!replayRepair)?latestMedia:undefined
+  if(assembledTerminal){
+    const terminalIndex=previous.indexOf(assembledTerminal)
+    if(currentOrdinal===undefined
+      ||previous.slice(0,terminalIndex).some(c=>c.request===currentRequest&&!c.denied&&isEditorialRevision(c.args)))
+      return { kind:'unavailable' }
+    const ordinal=currentOrdinal
+    const revisions=[...assembledTerminal.byRevision.entries()].filter(([,proof])=>proof.assembled.has(ordinal))
+    if(revisions.length!==1)return { kind:'unavailable' }
+    const revision=revisions[0]?.[0]
+    if(!revision)return { kind:'unavailable' }
+    const callIndex=events.findIndex(e=>e.type==='tool/call'&&record(e.data)?.callId===assembledTerminal.callId)
+    if(callIndex<0)return { kind:'unavailable' }
+    const replay=findLocalH3StandaloneResume(events.slice(0,callIndex+1),assembledTerminal.callId,false)
+    const args=replay.kind==='resume'?replay.args:replay.kind==='normal'?standaloneArguments(assembledTerminal.args):undefined
+    if(!args||!Array.isArray(args.scenes)||args.scenes.length!==ordinal)return { kind:'unavailable' }
+    const verified=new Set<number>()
+    for(const c of previous.slice(terminalIndex)){
+      if(c.denied||isEditorialRevision(c.args))continue
+      for(const accepted of c.byRevision.get(revision)?.accepted??[])verified.add(accepted)
+    }
+    if(Array.from({ length:ordinal },(_,i)=>i+1).some(i=>!verified.has(i)))return { kind:'unavailable' }
+    return { kind:'resume',args,replayHumanQuote:assembledTerminal.humanQuote,...(replayRepair?{ replayRepair }:{}) }
+  }
   const currentTerminal=repair?previous.find(call=>call.request===currentRequest&&call.terminal
     &&!call.denied&&!call.editorial&&!isEditorialRevision(call.args)):undefined
   const prior=previous.filter(call=>call.request<currentRequest&&eligible(call))
