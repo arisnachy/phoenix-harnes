@@ -70,6 +70,8 @@ export interface MissionLearning {
   readonly fingerprint: string
   readonly solution: string
   readonly evidence: readonly string[]
+  /** Legacy rows without this field and proposed strategies are not verified lessons. */
+  readonly verification?: 'hypothesis' | 'verified'
 }
 
 /** Durable record of a disagreement between two governed authorities. */
@@ -216,6 +218,8 @@ export type MissionKernelEvent =
     readonly decision: MissionJudgeDecision
     readonly status: 'ACTIVE' | 'WAITING_EXTERNAL' | 'VERIFYING' | 'DONE'
     readonly quality?: MissionQualityGate
+    /** Verified recovery belongs to this terminal judge event, never a post-terminal transition. */
+    readonly recoveryLearning?: MissionLearning
     readonly terminalReason?: MissionTerminalReason
   }
   | {
@@ -498,7 +502,7 @@ export class MissionPersistenceKernel {
   recordLearning(value: MissionLearning): MissionKernelState {
     this.assertOpen()
     this.emit({ kind: 'learning-recorded', missionId: this.input.missionId, revision: this.input.revision,
-      learning: Object.freeze({ fingerprint: text(value.fingerprint, 'learning fingerprint'), solution: text(value.solution, 'learning solution'), evidence: list(value.evidence, 'learning evidence') }) })
+      learning: Object.freeze({ fingerprint: text(value.fingerprint, 'learning fingerprint'), solution: text(value.solution, 'learning solution'), evidence: list(value.evidence, 'learning evidence'), verification: 'hypothesis' as const }) })
     return this.state
   }
 
@@ -569,7 +573,7 @@ export class MissionPersistenceKernel {
    * @param value - Structured judge decision.
    * @returns The judged mission state.
    */
-  judge(value: MissionJudgeDecision): MissionKernelState {
+  judge(value: MissionJudgeDecision, recovery?: { readonly evidenceId: string; readonly strategy: string }): MissionKernelState {
     this.assertOpen()
     const candidate = decision(value)
     const accepted = canPass(this.state, candidate)
@@ -578,8 +582,23 @@ export class MissionPersistenceKernel {
       summary: candidate.verdict === 'pass' ? `Judge pass rejected: ${reviewChanges(this.state, candidate).join('; ')}` : candidate.summary,
       requiredChanges: Object.freeze(reviewChanges(this.state, candidate)) })
     const status = normalized.verdict === 'blocked' ? 'WAITING_EXTERNAL' : accepted ? 'DONE' : 'ACTIVE'
+    // The exact alternate capability was actually selected by the executor. Include learning
+    // only in an accepted terminal judge event with the passed execution receipt; a proposal
+    // or a failed quality check is never a verified recipe.
+    const { lastFailureFingerprint, lastFailureStrategy, selectedRoute } = this.state
+    const selected = this.state.routes.find(item => item.id === selectedRoute)
+    const recoveryLearning = accepted && recovery !== undefined && selected !== undefined
+      && lastFailureFingerprint !== undefined && selected.strategy !== lastFailureStrategy && recovery.strategy === selected.strategy
+      ? Object.freeze({
+        fingerprint: lastFailureFingerprint,
+        solution: text(`Verified alternate route: ${selected.strategy}`, 'learning solution'),
+        evidence: list([...new Set([recovery.evidenceId, ...normalized.evidence, ...normalized.quality.evidence])].slice(0, MAX_ITEMS), 'learning evidence'),
+        verification: 'verified' as const,
+      })
+      : undefined
     this.emit({ kind: 'judge', missionId: this.input.missionId, revision: this.input.revision, decision: normalized, status, quality: normalized.quality,
-      ...(accepted ? { terminalReason: 'verified' as const } : {}) })
+      ...(accepted ? { terminalReason: 'verified' as const } : {}),
+      ...(recoveryLearning === undefined ? {} : { recoveryLearning }) })
     if (status === 'WAITING_EXTERNAL') this.emit({ kind: 'wall-opened', missionId: this.input.missionId,
       revision: this.input.revision, reason: normalized.summary, status })
     // A repair decision invalidates the candidate's criterion progress. Keep
@@ -686,6 +705,8 @@ export function replayMissionKernel(
           ? state.criteria.map(item => item.mandatory ? { ...item, status: 'VERIFIED' as const,
             evidence: event.decision.criteria.find(review => review.id === item.id)?.evidence ?? item.evidence } : item)
           : state.criteria,
+        ...(event.status === 'DONE' && event.terminalReason === 'verified' && event.recoveryLearning?.verification === 'verified'
+          ? { learnings: [...state.learnings, event.recoveryLearning] } : {}),
         ...(event.terminalReason === undefined ? {} : { terminalReason: event.terminalReason }) }; break
       case 'replanned': state = { ...state, status: 'ACTIVE', criteria: criteriaFor(state.goal) }; break
       case 'cancelled': state = { ...state, status: 'DONE', terminalReason: 'user_cancelled' }; break

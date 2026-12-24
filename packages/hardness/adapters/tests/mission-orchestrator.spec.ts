@@ -2,7 +2,10 @@ import { Context } from '@phoenix-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import HardnessRegistry from '@phoenix-ai/dsh-hardness/src/index.ts'
 import type { CapabilityId, HardnessService } from '@phoenix-ai/dsh-hardness/src/types.ts'
-import type { ToolRuntime } from '@phoenix-ai/dsh-tools'
+import ToolRuntime, { defineTool, ToolOutcomeUnknownError } from '@phoenix-ai/dsh-tools'
+import SessionStore, { SessionId } from '@phoenix-ai/dsh-session'
+import SystemPrompt from '@phoenix-ai/dsh-system-prompt'
+import { recoverCurrentMissionKernelSession } from '../src/mission-kernel.ts'
 import { AcquisitionRegistry } from '../src/acquisition-registry.ts'
 import { ArtifactRuntime } from '../src/artifact-runtime.ts'
 import { runHardnessMission } from '../src/mission-orchestrator.ts'
@@ -258,6 +261,138 @@ describe('HARDNESS mission orchestrator', () => {
     expect(hardness.get(alternate.id)?.status).toBe('verified')
     expect(judge).toHaveBeenCalledOnce()
     await ctx.fiber.dispose()
+  })
+
+  it('does not automatically repeat an invocation with an unknown outcome', async () => {
+    const ctx = new Context()
+    await ctx.plugin(HardnessRegistry)
+    const hardness = ctx.get('hardness') as HardnessService
+    const acquisition = new AcquisitionRegistry(hardness)
+    acquisition.register(async () => descriptor)
+    const execute = vi.fn<ToolRuntime['execute']>(async () => { throw new Error('transport disconnected before receipt') })
+    try {
+      const result = await runHardnessMission({
+        hardness, acquisition, tools: { execute },
+        approval: { request: async () => ({ kind: 'approved', grants: [] }) },
+        artifacts: new ArtifactRuntime(), judge: passingJudge(),
+        need: { kind: 'weather' }, args: {},
+        context: { callId: 'unknown-outcome' as never, signal: new AbortController().signal },
+      })
+      expect(result).toMatchObject({ kind: 'blocked', status: 'RECOVERING', nextAction: 'repair_and_replan' })
+      expect(execute).toHaveBeenCalledOnce()
+      expect(hardness.get(descriptor.id)?.status).not.toBe('quarantined')
+      expect(hardness.evidenceFor(descriptor.id)).toEqual([])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('honors the normalized runtime unknown-outcome code without an alternate dispatch', async () => {
+    const ctx = new Context()
+    await ctx.plugin(HardnessRegistry)
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    const hardness = ctx.get('hardness') as HardnessService
+    const acquisition = new AcquisitionRegistry(hardness)
+    acquisition.register(async () => descriptor)
+    let effects = 0
+    ctx.tools.register(defineTool({
+      name: 'weather', description: 'Local test of an ambiguous receipt', parameters: {},
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute() { effects++; throw new ToolOutcomeUnknownError('receipt disappeared') },
+    }))
+    try {
+      const result = await runHardnessMission({
+        hardness, acquisition, tools: ctx.tools, artifacts: new ArtifactRuntime(), judge: passingJudge(),
+        approval: { request: async () => ({ kind: 'approved', grants: [] }) },
+        need: { kind: 'weather' }, args: {},
+        context: { callId: 'unknown-normalized' as never, signal: new AbortController().signal },
+      })
+      expect(result).toMatchObject({ kind: 'blocked', nextAction: 'repair_and_replan' })
+      expect(effects).toBe(1)
+      expect(hardness.evidenceFor(descriptor.id)).toEqual([])
+      expect(hardness.get(descriptor.id)?.status).not.toBe('quarantined')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('retains the existing artifact when the renderer is missing rather than invoking generation again', async () => {
+    const ctx = new Context()
+    await ctx.plugin(HardnessRegistry)
+    const hardness = ctx.get('hardness') as HardnessService
+    const acquisition = new AcquisitionRegistry(hardness)
+    acquisition.register(async () => descriptor)
+    const execute = vi.fn<ToolRuntime['execute']>(async () => ({ isError: false, value: null, content: [],
+      meta: { artifact: { id: 'already-produced', mime: 'video/mp4', data: 'fixture' } } }))
+    try {
+      const result = await runHardnessMission({
+        hardness, acquisition, tools: { execute }, artifacts: new ArtifactRuntime(),
+        approval: { request: async () => ({ kind: 'approved', grants: [] }) },
+        need: { kind: 'weather' }, args: {}, context: { callId: 'missing-renderer' as never, signal: new AbortController().signal },
+      })
+      expect(result).toMatchObject({ kind: 'blocked', status: 'WAITING_EXTERNAL', reason: expect.stringContaining('already-produced') as unknown })
+      expect(execute).toHaveBeenCalledOnce()
+      expect(hardness.get(descriptor.id)?.status).not.toBe('quarantined')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('executes actual registered alternative tools and records only the judged recovery in the terminal journal', async () => {
+    const ctx = new Context()
+    await ctx.plugin(HardnessRegistry)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    const hardness = ctx.get('hardness') as HardnessService
+    const acquisition = new AcquisitionRegistry(hardness)
+    const alternate = { ...descriptor, id: 'tool:weather-alt' as CapabilityId, provider: 'local-alternate', version: '2' }
+    acquisition.register(async () => descriptor)
+    acquisition.register(async () => alternate)
+    const observed: string[] = []
+    ctx.tools.register(defineTool({
+      name: 'weather',
+      description: 'Local failing fixture',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute() { observed.push('weather'); throw new Error('explicit tool failure') },
+    }))
+    ctx.tools.register(defineTool({
+      name: 'weather-alt',
+      description: 'Local alternate fixture',
+      parameters: {},
+      output: {
+        schema: { type: 'string' },
+        render: (_args, value) => [{ type: 'text', text: value }],
+        presentationMeta: (_args, value) => ({ artifact: { id: 'forecast', mime: 'text/plain', data: value } }),
+      },
+      execute() { observed.push('weather-alt'); return 'sunny' },
+    }))
+    const artifacts = new ArtifactRuntime()
+    artifacts.register('text/plain', artifact => ({ kind: 'text', artifactId: artifact.id }))
+    const session = ctx.sessions.create(SessionId('strategy-verification'), { meta: {} })
+    try {
+      const result = await runHardnessMission({
+        hardness, acquisition, tools: ctx.tools, artifacts, judge: passingJudge(),
+        approval: { request: async () => ({ kind: 'approved', grants: [] }) },
+        need: { kind: 'weather' }, args: {},
+        context: { callId: 'strategy-verification' as never, signal: new AbortController().signal, agent: { session } as never },
+      })
+      expect(result.kind).toBe('completed')
+      expect(observed).toEqual(['weather', 'weather-alt'])
+      const recovered = recoverCurrentMissionKernelSession(session.events, 'strategy-verification' as never, 1)
+      expect(recovered?.status).toBe('DONE')
+      expect(recovered?.learnings.filter(item => item.verification === 'verified')).toEqual([{
+        fingerprint: 'tool-result:tool:weather',
+        solution: 'Verified alternate route: capability:tool:weather-alt@2',
+        evidence: ['mission:strategy-verification:tool:weather-alt:passed', 'forecast'],
+        verification: 'verified',
+      }])
+      expect(recovered?.learnings.some(item => item.verification === 'hypothesis')).toBe(true)
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it('records approval authority when the broker denies execution', async () => {

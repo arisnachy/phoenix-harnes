@@ -101,7 +101,7 @@ describe('MissionPersistenceKernel', () => {
     value.fail({ scope: 'tool', strategy: 'baseline', cause: 'timeout', rootCause: 'provider timeout', fingerprint: 'timeout', routes })
     value.recordLearning({ fingerprint: 'timeout', solution: 'use a bounded alternate provider', evidence: ['route:alternate'] })
     expect(value.snapshot().learnings).toEqual(expect.arrayContaining([
-      { fingerprint: 'timeout', solution: 'use a bounded alternate provider', evidence: ['route:alternate'] },
+      { fingerprint: 'timeout', solution: 'use a bounded alternate provider', evidence: ['route:alternate'], verification: 'hypothesis' },
     ]))
     expect(value.snapshot().learnings.some(learning => learning.fingerprint === 'timeout')).toBe(true)
     expect(events.filter(event => event.kind === 'learning-recorded').length).toBeGreaterThanOrEqual(2)
