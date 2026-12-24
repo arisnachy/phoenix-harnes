@@ -389,3 +389,16 @@ test('speaker reference rejection preserves the same brief once, then blocks reg
   assert.deepEqual(findLocalH3StandaloneResume([...twice,call('third',changed)],'third'),{ kind:'blocked' })
   assert.deepEqual(findLocalH3StandaloneResume([...twice,human('Haz otro video'),call('new',changed)],'new'),{ kind:'normal' })
 })
+
+test('first rejected shot after resuming saved reference-only production binds the real plan hash to its original brief',()=>{
+  const repair={ standaloneRepair:{ ordinal:1,direction:'Preserve the sheet and approved actor.' } }
+  const progress=(id:string,revision='a')=>({ type:'tool/media-preview',data:{ callId:id,kind:'progress',ordinal:0,
+    previewId:revision.repeat(64)+':progress:references:0:1798113084019' } })
+  const rejected={ type:'tool/media-preview',data:{ callId:'rerun',kind:'rejected',ordinal:1,
+    previewId:'c'.repeat(64)+':rejected:1:'+'b'.repeat(64) } }
+  const earlier=[human('Haz un corto'),call('first',original),preview('first'),result('first','PHOENIX_H3_REFERENCE_REVIEW'),resume,call('rerun',{})]
+  const terminal=[rejected,result('rerun','PHOENIX_H3_QA_TERMINAL'),call('repair',repair)]
+  assert.deepEqual(findLocalH3StandaloneResume([...earlier,progress('rerun'),...terminal],'repair',true),{ kind:'resume',args:original })
+  assert.deepEqual(findLocalH3StandaloneResume([...earlier,progress('rerun','b'),...terminal],'repair',true),{ kind:'unavailable' })
+  assert.deepEqual(findLocalH3StandaloneResume([...earlier,...terminal],'repair',true),{ kind:'unavailable' })
+})

@@ -89,6 +89,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     guideBlocked:boolean
     portraitBlocked:boolean
     referencePhase:boolean
+    referencePlans:Set<string>
     preflightOnly:boolean
     evidence:boolean
     denied:boolean
@@ -159,7 +160,8 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
         continue
       }
       calls.set(data.callId,{ request,continuation,editorial,args:data.arguments,
-        guideBlocked:false,portraitBlocked:false,referencePhase:false,preflightOnly:false,evidence:false,denied:false,terminal:false,
+        guideBlocked:false,portraitBlocked:false,referencePhase:false,referencePlans:new Set(),
+        preflightOnly:false,evidence:false,denied:false,terminal:false,
         rendered:false,byRevision:new Map() })
     }
     // Old hosts recorded the reference phase before a saved anchor's portrait review stopped.
@@ -167,7 +169,10 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     if(event.type==='tool/media-preview'&&typeof data?.callId==='string'&&data.kind==='progress'
       &&typeof data.previewId==='string'&&/^[a-f0-9]{64}:progress:references:0:\d+$/u.test(data.previewId)){
       const call=calls.get(data.callId)
-      if(call)call.referencePhase=true
+      if(call){
+        call.referencePhase=true
+        call.referencePlans.add(data.previewId.slice(0,64))
+      }
     }
     if(event.type==='tool/media-preview'&&typeof data?.callId==='string'&&typeof data.previewId==='string'
       && /^[a-f0-9]{64}:(?:reference|accepted|candidate|rejected|assembly):\d+:[a-f0-9]{64}$/u.test(data.previewId)){
@@ -219,7 +224,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
   const originating=prior.filter(call=>call.request===recentRequest)
   if(currentTerminal){
     const terminalIndex=previous.indexOf(currentTerminal)
-    if(currentOrdinal===undefined||!Number.isSafeInteger(currentOrdinal)||currentOrdinal<2||currentOrdinal>240
+    if(currentOrdinal===undefined||!Number.isSafeInteger(currentOrdinal)||currentOrdinal<1||currentOrdinal>240
       ||previous.slice(0,terminalIndex).some(call=>call.request===currentRequest&&!call.denied&&isEditorialRevision(call.args)))
       return { kind:'unavailable' }
     const ordinal=currentOrdinal
@@ -229,8 +234,18 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     if(!revision)return { kind:'unavailable' }
     // A continuation call can carry empty or changed arguments. Match its actual
     // rejected receipt to the same production's original admitted brief.
-    const origin=currentTerminal.continuation
+    let origin=currentTerminal.continuation
       ?originating.find(call=>call.byRevision.has(revision)):currentTerminal
+    // A pre-render attempt only exposes the immutable plan hash, not the final
+    // revision (which includes all anchor and actor crop hashes). The resumed
+    // Host progress receipt binds that same plan before a new candidate exists.
+    // For repair of the first rejected cut, never infer that binding from text.
+    if(!origin&&currentTerminal.continuation&&ordinal===1&&currentTerminal.referencePlans.size===1){
+      const planHash=[...currentTerminal.referencePlans][0]
+      const matches=originating.filter(call=>!call.rendered&&!call.terminal&&planHash!==undefined
+        &&call.byRevision.has(planHash)&&standaloneArguments(call.args))
+      if(matches.length===1)origin=matches[0]
+    }
     const originalArgs=standaloneArguments(origin?.args)
     if(!origin||!originalArgs)return { kind:'unavailable' }
     const verified=new Set<number>()
