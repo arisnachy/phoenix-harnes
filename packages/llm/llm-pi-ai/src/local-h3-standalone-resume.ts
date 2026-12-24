@@ -99,6 +99,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     denied:boolean
     terminal:boolean
     rendered:boolean
+    deliveredMaster:boolean
     byRevision:Map<string,{ accepted:Set<number>; rejected:Set<number>;assembled:Set<number> }>
   }
   const calls=new Map<string,CallEvidence>()
@@ -167,7 +168,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
       calls.set(data.callId,{ callId:data.callId,masterTerminal:false,humanQuote,request,continuation,editorial,args:data.arguments,
         guideBlocked:false,portraitBlocked:false,referencePhase:false,referencePlans:new Set(),
         preflightOnly:false,evidence:false,denied:false,terminal:false,
-        rendered:false,byRevision:new Map() })
+        rendered:false,deliveredMaster:false,byRevision:new Map() })
     }
     // Old hosts recorded the reference phase before a saved anchor's portrait review stopped.
     // This is NOT an accepted shot; the host must revalidate the original anchor on resume.
@@ -214,7 +215,13 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
       if(code==='PHOENIX_H3_REFERENCE_REVIEW'&&Array.isArray(message?.content)&&message.content.map(record).some(block=>
         block?.type==='tool-result'&&block.isError===true&&/^(?:Error:\s*)?No se pudo localizar el hablante en la referencia grupal\. .{1,600}$/u.test(textBlocks(block.content).trim())))call.portraitBlocked=true
       if(code==='PHOENIX_H3_PREFLIGHT_INCOMPLETE'&&!call.rendered&&!call.referencePhase)call.preflightOnly=true
-      if(hasDeliveredEvidence(message))call.rendered=true
+      if(hasDeliveredEvidence(message)){
+        call.rendered=true
+        call.deliveredMaster=Array.isArray(message?.content)&&message.content.map(record).some(block=>
+          block?.type==='tool-result'&&block.isError!==true&&
+          /^(?:Video local generado: |Montaje local guardado en ).+?[\\/]minimax-h3-[0-9a-f-]{36}\.mp4 MP4 de \d+ bytes\./iu
+            .test(textBlocks(block.content)))
+      }
       // Compatibility for the prior untyped portrait rejection, only with this same call's host phase.
       if(call.referencePhase && Array.isArray(message?.content) && message.content.map(record).some(block=>
         block?.type==='tool-result'&&block.isError===true
@@ -266,8 +273,16 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     }
     if(!replayRepair)return { kind:'unavailable' }
   }
+  // A fresh explicit re-repair after a delivered editorial revision still
+  // belongs to the original sealed master. Do not omit its admitted intent:
+  // doing so changes native-voice/ending defaults and the Host's plan hash.
+  const deliveredRepair=repair&&editorial&&currentOrdinal!==undefined&&latestMedia?.masterTerminal&&
+    previous.slice(0,previous.indexOf(latestMedia)).some(call=>call.request<currentRequest&&call.editorial&&
+      !call.denied&&call.deliveredMaster&&isEditorialRevision(call.args)&&[...call.byRevision.values()].some(proof=>
+      proof.accepted.has(currentOrdinal as number)&&proof.assembled.has(currentOrdinal as number)))
   const assembledTerminal=repair&&latestMedia?.masterTerminal&&
-    (latestMedia.request===currentRequest||(editorial&&latestMedia.request===currentRequest-1)||!!replayRepair)?latestMedia:undefined
+    (latestMedia.request===currentRequest||(editorial&&latestMedia.request===currentRequest-1)
+      ||!!replayRepair||deliveredRepair)?latestMedia:undefined
   if(assembledTerminal){
     const terminalIndex=previous.indexOf(assembledTerminal)
     if(currentOrdinal===undefined

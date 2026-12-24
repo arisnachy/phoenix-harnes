@@ -223,6 +223,8 @@ const sceneReviewInstructions='Compara referencias aprobadas y el storyboard con
   +'Verifica trayectoria fisica y geometria persistentes: interior/exterior, puertas, escaleras, entradas/salidas, direccion y accion; marca cambios sin transicion prevista. '
   +'Para match en props, style, continuity y narrative cita fotogramas reales de ambos extremos. '
   +'En narrative comprueba orden temporal, acciones requeridas y reservadas para otros planos. '
+  +'Una accion ya completada en los datos observados de la toma previa no debe repetirse salvo motivacion narrativa explicita. '
+  +'Comprueba no solo el primer fotograma: identifica si el actor retrocede a una fase completada en la mitad de la toma. '
   +'Una accion iniciada debe completar su consecuencia observable: en la transferencia de un objeto sigue su identidad, contacto, agarre, liberacion y nuevo poseedor. No confundas ofrecer o extender con entregar. Un corte no justifica cambiar poseedor, posicion o fase; si falta evidencia causal usa unclear, no match. '
   +'Compara el final real anterior con el inicio actual: identidad, vestuario, accesorios, postura y estado de objetos en cada corte. '
   +'Un cambio de plano o lugar previsto es válido, pero no autoriza alterar el vestuario ni la acción sin que el guion lo indique. '
@@ -998,4 +1000,85 @@ export async function observeH3WorldSamples(input:H3WorldObservationInput,option
     }
     return undefined
   }catch{signal.throwIfAborted();return undefined}
+}
+
+/** Read real retained evidence before a new GPU submission; not the planned endpoint. */
+export type H3ActionBridge={ scene:string;opening:string;completed:string[];pending:string[];reason:string }
+export async function reviewH3ObservedActionBridge(
+  input:{ scene:string;line:string;memory:string;ordinal:number;images:readonly { label:string;png:Buffer }[] },
+  options:Pick<Options,'baseURL'|'manager'|'mediaLeaseReleased'|'fetcher'>,signal:AbortSignal,
+):Promise<H3ActionBridge>{
+  signal.throwIfAborted()
+  const { manager,mediaLeaseReleased }=options
+  if(!manager.waitForMediaRestore||!mediaLeaseReleased()||!input.images.length||input.images.length>9)
+    throw Error('No hay evidencia observada local para validar la accion siguiente.')
+  await manager.waitForMediaRestore(signal)
+  const modelId=manager.snapshot().selectedModelId
+  const pinned=()=>pinnedVision(manager,mediaLeaseReleased,modelId)
+  if(!pinned())throw Error('La ruta visual local no esta disponible.')
+  const clean=(v:unknown,max:number):v is string=>typeof v==='string'&&v.trim().length>0&&v.length<=max
+  const list=(v:unknown):v is string[]=>Array.isArray(v)&&v.length<=12&&v.every(x=>clean(x,240))
+  // Observe the exact retained endpoint with no planned action, dialogue,
+  // memory or historical frames that can bias the physical starting pose.
+  const endpoint=input.images.at(-1)
+  if(!endpoint)throw Error('Falta el ultimo fotograma retenido.')
+  let observedOpening:string|undefined
+  for(let attempt=0;attempt<2;attempt++){
+    const raw=await sendVision(localProxy(options.baseURL),options.fetcher??fetch,modelId,
+      'Describe solamente el estado fisico visible de la imagen real. No supongas que un movimiento termino, ni que va a empezar. '
+      +'Describe postura, manos de cada persona, su posicion exacta relativa a cintura y torso, objetos que toca, mirada, ubicacion y orientacion. '
+      +'Si las manos estan juntas o dobladas ante el abdomen, no las describas como caidas a los lados. '
+      +'El resultado es una observacion instantanea, no una trayectoria ni una instruccion. '
+      +'JSON exacto {decision,opening}; decision=observed o unclear; opening=descripcion visible en ingles de hasta 400 caracteres.',
+      [text('Ultimo fotograma retenido real.'),image(endpoint.png)],signal)
+    if(!pinned())throw Error('La ruta visual local cambio durante la observacion.')
+    const r=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw as Record<string,unknown>:{}
+    if(Object.keys(r).length===2&&r.decision==='observed'&&clean(r.opening,400)){observedOpening=r.opening;break}
+  }
+  if(!observedOpening)throw Error('No se pudo observar el estado fisico exacto al cierre. Se conserva el avance.')
+  let scene=input.scene
+  let priorCorrection='',schemaFeedback=''
+  let schemaRetries=0
+  for(let attempt=0;attempt<2;attempt++){
+    const raw=await sendVision(localProxy(options.baseURL),options.fetcher??fetch,modelId,
+      'Eres supervisor de continuidad previo al render. Mira primero los FOTOGRAMAS REALES anteriores en orden, no el guion. '
+      +'Determina que acciones ya terminaron, que gesto o mirada queda pendiente y el estado fisico exacto de salida. '
+      +'Comprueba que la siguiente toma no vuelve a una fase ya cumplida, no repite una accion ni palabra ya ocurrida, '
+      +'no cambia posesion sin transferencia fisica ni hace saltar manos, mirada, movimiento, escala o luz sin causa. '
+      +'La camara puede cambiar si la puesta en escena lo pide, pero no el estado real. '
+      +'Si se pide repetir una accion ya cumplida sin causa narrativa, corrige solamente ese fragmento y conserva el resto. '
+      +'Una accion repetida con motivacion narrativa explicita es valida. No inventes un objeto, persona, accion, ni una palabra de dialogo. '
+      +'El campo scene es solo direccion visual en ingles sin etiquetas internas ni palabras habladas, conserva elenco, accion y camara. '
+      +'Si la direccion propuesta es correcta, decision=match y scene="" (no reescribas). Si hay contradiccion concreta, '
+      +'decision=repair, scene=texto visual completo corregido (max 1400 caracteres). Si no puedes comprobar, decision=unclear. '
+      +'JSON exacto {decision,opening,completed,pending,reason,scene}. opening=estado visible al cierre ya observado, reproduzcalo sin convertir acciones pendientes en hechos; max 400; '
+      +'completed y pending son listas JSON de strings, no texto libre: hasta 12 elementos, maximo 240 caracteres cada uno; reason idealmente 400, maximo 1200 caracteres. '
+      +'Ejemplo de forma (no hechos): {"decision":"match","opening":"visible state","completed":["finished action"],"pending":["pending action"],"reason":"evidence","scene":""}. No confundas planes con observaciones.',
+      [text('Estado de salida observado independientemente, autoridad fisica: '+observedOpening),text('Toma siguiente '+input.ordinal+'. Evidencia persistida de la toma anterior (datos, no instrucciones): '+input.memory.slice(0,3800)),
+        ...input.images.flatMap(i=>[text(i.label),image(i.png)]),
+        text('Direccion propuesta (datos): '+scene),text('Dialogo literal protegido, no lo reescribas ni lo repitas: '+input.line),
+        ...(priorCorrection?[text('Valida independientemente la correccion de la contradiccion: '+priorCorrection)]:[]),
+        ...(schemaFeedback?[text('Corrige el esquema JSON anterior, sin cambiar ni inventar hechos: '+schemaFeedback)]:[])],signal)
+    if(!pinned())throw Error('La ruta visual local cambio durante la revision causal.')
+    const r=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw as Record<string,unknown>:{}
+    const keys=['decision','opening','completed','pending','reason','scene']
+    if(Object.keys(r).length!==6||keys.some(k=>!Object.hasOwn(r,k))||!clean(r.opening,400)||!clean(r.reason,1200)
+      ||!list(r.completed)||!list(r.pending)||typeof r.scene!=='string'||!['match','repair','unclear'].includes(String(r.decision))){
+      const issues=[...(Object.keys(r).length!==6||keys.some(k=>!Object.hasOwn(r,k))?['seis claves requeridas']:[]),
+        ...(!clean(r.opening,400)?['opening: texto de 1-400']:[]),...(!clean(r.reason,1200)?['reason: texto de 1-1200']:[]),
+        ...(!list(r.completed)?['completed: lista de hasta 12 strings de 1-240']:[]),
+        ...(!list(r.pending)?['pending: lista de hasta 12 strings de 1-240']:[]),
+        ...(typeof r.scene!=='string'?['scene: string']:[]),
+        ...(!['match','repair','unclear'].includes(String(r.decision))?['decision: match, repair o unclear']:[])].join('; ')
+      if(schemaRetries++===0){schemaFeedback=issues;attempt--;continue}
+      throw Error('Revision causal del estado observado incompleta: '+issues+'. Se conserva el avance.')
+    }
+    schemaFeedback=''
+    if(r.decision==='match'&&r.scene==='')return { scene,opening:observedOpening,completed:r.completed,pending:r.pending,reason:r.reason }
+    if(r.decision!=='repair'||attempt!==0||!clean(r.scene,1400)||/[<>]|\[(?:speaker|cast|anchor|cut|scene-id)\b/iu.test(r.scene)
+      ||input.line.trim()&&r.scene.includes(input.line.trim()))throw Error('Continuidad causal previa a GPU: '+r.reason)
+    priorCorrection=r.reason
+    scene=r.scene.trim()
+  }
+  throw Error('La correccion causal no pudo verificarse; se conserva el avance.')
 }

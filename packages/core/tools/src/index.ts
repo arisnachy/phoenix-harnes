@@ -104,6 +104,13 @@ function savedRepairResume(query:string):boolean{
     && /\b(?:solo|solamente|unicamente)\s+(?:la\s+)?(?:segunda toma|toma 2)\b/u.test(query)
 }
 function videoWithoutPlanPreservation(query:string):string{
+  // An explicit shot repair is not forbidden by a request to avoid duplicate
+  // discovery queries. Remove only the literal non-media object of negation;
+  // a separate prohibition of generating, repeating or repairing media remains.
+  const repairStart=new RegExp(String.raw`^(?:por favor[,\s]+)?(?:repara|corrige|arregla|rehaz)\s+`
+    +String.raw`(?:solo|solamente|unicamente)\s+(?:(?:la|el)\s+)?(?:(?:primera|segunda|tercera|ultima)\s+)?(?:toma|corte)\b`,'u')
+  if(repairStart.test(query.trim()))
+    query=query.replace(/\bno\s+repitas\s+(?:las\s+)?consultas\s+(?:del\s+catalogo|de\s+(?:documentacion|estado))\b/gu,' ')
   // Only expose an explicitly requested saved-repair revalidation. The Host
   // must enforce receipt-bound reuse; no other media negation is removed.
   if(savedRepairResume(query))query=query.replace(/\bsin\s+(?:volver a\s+)?(?:generar|renderizar)\s+otra toma\b/gu,' ')

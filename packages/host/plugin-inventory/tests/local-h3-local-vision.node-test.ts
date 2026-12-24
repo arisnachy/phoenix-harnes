@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
-import { createH3LocalVisionVerifier, verifyH3Anchor } from '../src/local-h3-local-vision.ts'
+import { createH3LocalVisionVerifier, verifyH3Anchor, reviewH3ObservedActionBridge } from '../src/local-h3-local-vision.ts'
 
 const selectedModelId = 'strata:qwen4-test'
 const pixel = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex')
@@ -739,4 +739,93 @@ test('an immediate camera cut cannot approve a contradictory actual hand state j
   }
   const result=await verifyH3Anchor({ png:pixel,prompt:'same scene, arms lowered',references:[],ordinal:2,priorFrame:pixel,priorTail,strictAdjacent:true },{ ...common,fetcher },new AbortController().signal)
   assert.equal(result.status,'mismatch');assert.match(result.reason??'',/Hands clasped/);assert.equal(calls,2)
+})
+
+test('observed completed watch action corrects a conflicting next direction before a GPU render',async()=>{
+  const input={ scene:'Ana looks at her watch again then turns to Luis.',line:'Mira la puerta.',
+    memory:'Actual frame 143: Ana looks at Luis. Her watch check has already completed.',ordinal:2,
+    images:[{ label:'Actual previous frame 143',png:pixel }] }
+  let calls=0
+  const response=(decision:string,scene:string)=>Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({
+    decision,opening:'Ana is already looking at Luis.',completed:['Ana checked her watch.'],
+    pending:['Ana lowers her hands; Luis points.'],reason:'Do not replay the watch check.',scene,
+  }) } }] })
+  const fetcher:typeof fetch=async(_url,options)=>{
+    const body=JSON.parse(String(options?.body))
+    calls++
+    if(calls===1)return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ decision:'observed',opening:'Ana is already looking at Luis.' }) } }] })
+    assert.match(JSON.stringify(body),/Actual frame 143/u)
+    if(calls===2)return response('repair','Ana keeps her gaze on Luis, lowers her hands; Luis points to the door.')
+    assert.match(JSON.stringify(body),/keeps her gaze on Luis/u)
+    return response('match','')
+  }
+  const result=await reviewH3ObservedActionBridge(input,{ ...common,fetcher },new AbortController().signal)
+  assert.equal(calls,3)
+  assert.match(result.scene,/keeps her gaze on Luis/u)
+  assert.deepEqual(result.completed,['Ana checked her watch.'])
+  await assert.rejects(reviewH3ObservedActionBridge(input,{ ...common,fetcher:async(_url,options)=>JSON.stringify(JSON.parse(String(options?.body)).messages[0]).includes('Describe solamente')?Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ decision:'observed',opening:'Ana is already looking at Luis.' }) } }] }):response('repair','Ana says Mira la puerta.') },
+    new AbortController().signal),/Continuidad causal/u)
+})
+
+test('retries one malformed action-bridge result with exact schema feedback before accepting real evidence',async()=>{
+  const input={ scene:'Ana looks at her watch again.',line:'Mira la puerta.',memory:'Ana already looked at her watch.',ordinal:2,
+    images:[{ label:'Actual previous frame',png:pixel }] }
+  const response=(value:unknown)=>Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(value) } }] })
+  const valid={ decision:'match',opening:'Ana faces Luis.',completed:['Watch check'],pending:['Luis points'],reason:'Action continues.',scene:'' }
+  let calls=0
+  const fetcher:typeof fetch=async(_url,options)=>{
+    calls++
+    const body=JSON.parse(String(options?.body))
+    if(calls===1)return response({ decision:'observed',opening:'Ana faces Luis.' })
+    if(calls===2)return response({ ...valid,completed:'Watch check' })
+    if(calls===3){
+      assert.match(JSON.stringify(body),/completed/u)
+      assert.match(JSON.stringify(body),/schema|esquema/u)
+      return response({ ...valid,decision:'repair',scene:'Ana faces Luis and lowers her hands.' })
+    }
+    assert.match(JSON.stringify(body),/Ana faces Luis and lowers her hands/u)
+    return response(valid)
+  }
+  const result=await reviewH3ObservedActionBridge(input,{ ...common,fetcher },new AbortController().signal)
+  assert.equal(calls,4)
+  assert.equal(result.scene,'Ana faces Luis and lowers her hands.')
+  calls=0
+  await assert.rejects(reviewH3ObservedActionBridge(input,{ ...common,fetcher:async()=>{
+    calls++;return calls===1?response({ decision:'observed',opening:'Ana faces Luis.' }):response({ ...valid,completed:'Watch check' })
+  } },new AbortController().signal),/Revision causal.*completed/u)
+  assert.equal(calls,3)
+})
+test('accepts a substantive bounded causal explanation without dropping the validated observed state',async()=>{
+  const input={ scene:'Ana faces Luis.',line:'Mira la puerta.',memory:'Ana already checked her watch.',ordinal:2,images:[{ label:'Frame 143',png:pixel }] }
+  const reason='The visible state supports the next action without replaying the watch check. '.repeat(8)
+  const valid={ decision:'match',opening:'Ana faces Luis.',completed:['Watch check'],pending:['Luis points'],reason,scene:'' }
+  const response=(value:unknown)=>Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(value) } }] })
+  let calls=0
+  const actual=await reviewH3ObservedActionBridge(input,{ ...common,fetcher:async()=>{calls++;return calls===1?response({ decision:'observed',opening:'Ana faces Luis.' }):response(valid)} },new AbortController().signal)
+  assert.equal(calls,2);assert.equal(actual.reason,reason)
+  await assert.rejects(reviewH3ObservedActionBridge(input,{ ...common,fetcher:async(_url,options)=>JSON.stringify(JSON.parse(String(options?.body)).messages[0]).includes('Describe solamente')?response({ decision:'observed',opening:'Ana faces Luis.' }):response({ ...valid,reason:'x'.repeat(1201) }) },
+    new AbortController().signal),/Revision causal.*reason/u)
+})
+test('observes the exact last frame without the proposed action and preserves that endpoint',async()=>{
+  const input={ scene:'Ana has already lowered her hands all the way.',line:'Mira la puerta.',
+    memory:'Prior state may include planned motions.',ordinal:2,
+    images:[{ label:'Historical frame',png:pixel },{ label:'Exact retained endpoint',png:pixel }] }
+  const response=(value:unknown)=>Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(value) } }] })
+  let calls=0
+  const fetcher:typeof fetch=async(_url,options)=>{
+    calls++
+    const body=JSON.parse(String(options?.body))
+    if(calls===1){
+      assert.ok(!JSON.stringify(body).includes(input.scene))
+      assert.ok(!JSON.stringify(body).includes(input.memory))
+      assert.equal(body.messages[1].content.filter((p:{ type:string })=>p.type==='image_url').length,1)
+      return response({ decision:'observed',opening:'Ana has both hands together at waist height; Luis looks at her.' })
+    }
+    assert.match(JSON.stringify(body),/both hands together at waist height/u)
+    return response({ decision:'match',opening:'Ana has arms at her sides.',completed:['Watch check'],pending:['Luis points'],
+      reason:'The scene agrees with the plan.',scene:'' })
+  }
+  const result=await reviewH3ObservedActionBridge(input,{ ...common,fetcher },new AbortController().signal)
+  assert.equal(calls,2)
+  assert.equal(result.opening,'Ana has both hands together at waist height; Luis looks at her.')
 })

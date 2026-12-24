@@ -1,3 +1,114 @@
+/** Shared PR #2743 exposure and color equalization; only actual matching textures qualify. */
+export const localH3ContinuityGrade=String.raw`
+# Shot-local CPU finishing: fail closed on intentional edits or unmatched geometry.
+def surface(frame):
+    return frame.reformat(width=96, height=54, format="yuv420p").to_ndarray().reshape(-1).copy()
+
+def planes(data):
+    return (data[:5184].reshape(54, 96), data[5184:6480].reshape(27, 48),
+            data[6480:].reshape(27, 48))
+
+def matching_tables(previous, current, limited):
+    p, c = planes(previous), planes(current)
+    a, b = p[0].astype(np.float32), c[0].astype(np.float32)
+    good = []
+    for y in range(0, 54, 6):
+        for x in range(0, 96, 8):
+            u, v = a[y:y+6, x:x+8], b[y:y+6, x:x+8]
+            u0, v0 = u - u.mean(), v - v.mean()
+            # Insist on similar texture, not just similar overall brightness.
+            if u0.std() >= 2 and v0.std() >= 2 and np.mean(np.abs(u0-v0)) < 3.5:
+                good.append((y, x))
+    displacement = np.abs(a-b)
+    if len(good) < 20 or np.median(displacement) > 12 or np.mean(displacement) > 15:
+        return None
+    tables = []
+    for i, (old, new) in enumerate(zip(p, c)):
+        height, width = (6, 8) if i == 0 else (3, 4)
+        offsets = np.array([np.median(old[y*height//6:y*height//6+height, x*width//8:x*width//8+width].astype(np.int16)
+                                     - new[y*height//6:y*height//6+height, x*width//8:x*width//8+width])
+                            for y, x in good])
+        offset = float(np.median(offsets))
+        limit = 9 if i == 0 else 4
+        if abs(offset) < 1 or abs(offset) > limit or np.mean(np.abs(offsets-offset) <= limit / 2) < .7:
+            tables.append(None)
+            continue
+        lo, hi = (16, 235 if i == 0 else 240) if limited else (0, 255)
+        tables.append(np.rint(np.interp(np.arange(256), [0, lo+.01, lo+16, hi-24, hi-.01, 255],
+                                        [0, lo+.01, lo+16+offset, hi-24+offset, hi-.01, 255])).astype(np.uint8))
+    return tables
+
+def median_surface(batch):
+    return np.rint(np.median(batch, axis=0)).astype(np.uint8)
+
+def opening_grade(previous, opening, limited, edge=None):
+    if not opening:
+        return None, {}
+    first = matching_tables(edge if edge is not None else previous, opening[0], limited)
+    if first is None or len(opening) < 7:
+        return first, {}
+    rest = opening[3:7]
+    # A steady plateau is required. A continuing light change is not a flash.
+    levels = [float(np.mean(planes(frame)[0])) for frame in rest]
+    if max(levels) - min(levels) > 1.25:
+        return first, {}
+    settled = median_surface(rest)
+    base = matching_tables(previous, settled, limited)
+    if base is None:
+        return first, {}
+    identity = np.arange(256, dtype=np.uint8)
+    transient = {}
+    for i, frame in enumerate(opening[:3]):
+        pulse = matching_tables(settled, frame, limited)
+        if pulse is None or pulse[0] is None:
+            continue
+        change = pulse[0].astype(np.int16) - identity
+        if np.max(np.abs(change)) <= 4:
+            # Compose the two lookups once; don't encode or blur a second time.
+            y = base[0] if base[0] is not None else identity
+            transient[i] = [y[pulse[0]], base[1], base[2]]
+    if edge is None:
+        return base, transient
+    prior_level = float(np.mean(planes(edge)[0]))
+    def level(frame, lookup):
+        y = planes(frame)[0]
+        return float(np.mean(y if lookup is None else lookup[y]))
+    legacy = [prior_level] + [level(frame, first[0]) for frame in opening]
+    def measurements():
+        return [prior_level] + [level(frame, transient.get(i, base)[0]) for i, frame in enumerate(opening)]
+    candidate = measurements()
+    if max(np.abs(np.diff(candidate))) > min(1.15, max(np.abs(np.diff(legacy))) + .10):
+        # Fit only the light trajectory between actual retained frames. Do not
+        # synthesize motion, smear edges, or edit the duration of the shot.
+        lo, hi = (16, 235) if limited else (0, 255)
+        for i in range(3):
+            target = prior_level + (candidate[4] - prior_level) * (i + 1) / 4
+            correction = np.clip(target - candidate[i + 1], -2.5, 2.5)
+            if abs(correction) < .5:
+                continue
+            lookup = transient.get(i, base)[0]
+            current = identity if lookup is None else lookup
+            curve = np.rint(np.interp(np.arange(256), [0, lo+.01, lo+16, hi-24, hi-.01, 255],
+                                     [0, lo+.01, lo+16+correction, hi-24+correction, hi-.01, 255])).astype(np.uint8)
+            transient[i] = [curve[current], base[1], base[2]]
+        if max(np.abs(np.diff(measurements()))) > max(np.abs(np.diff(legacy))) + .10:
+            return first, {}
+    return base, transient
+
+def apply_tables(frame, tables):
+    if not any(lookup is not None for lookup in tables):
+        return frame
+    # Decoder buffers can be referenced by later interframes. Never grade them in place.
+    graded = av.VideoFrame(frame.width, frame.height, "yuv420p")
+    for source, target, lookup in zip(frame.planes, graded.planes, tables):
+        old = np.frombuffer(source, dtype=np.uint8).reshape(source.height, source.line_size)[:, :source.width]
+        data = np.zeros((target.height, target.line_size), dtype=np.uint8)
+        data[:, :target.width] = old if lookup is None else lookup[old]
+        target.update(data)
+    return graded
+
+`
+
 /** CPU-only PyAV assembly of an exact, bounded scene plan. */
 export const assembleLocalH3Scenes = String.raw`import json, sys
 from fractions import Fraction
@@ -118,113 +229,7 @@ def anchor_prefix(path, prior):
                 if left == 0:
                     return i
     return 0
-# Shot-local CPU finishing: fail closed on intentional edits or unmatched geometry.
-def surface(frame):
-    return frame.reformat(width=96, height=54, format="yuv420p").to_ndarray().reshape(-1).copy()
-
-def planes(data):
-    return (data[:5184].reshape(54, 96), data[5184:6480].reshape(27, 48),
-            data[6480:].reshape(27, 48))
-
-def matching_tables(previous, current, limited):
-    p, c = planes(previous), planes(current)
-    a, b = p[0].astype(np.float32), c[0].astype(np.float32)
-    good = []
-    for y in range(0, 54, 6):
-        for x in range(0, 96, 8):
-            u, v = a[y:y+6, x:x+8], b[y:y+6, x:x+8]
-            u0, v0 = u - u.mean(), v - v.mean()
-            # Insist on similar texture, not just similar overall brightness.
-            if u0.std() >= 2 and v0.std() >= 2 and np.mean(np.abs(u0-v0)) < 3.5:
-                good.append((y, x))
-    displacement = np.abs(a-b)
-    if len(good) < 20 or np.median(displacement) > 12 or np.mean(displacement) > 15:
-        return None
-    tables = []
-    for i, (old, new) in enumerate(zip(p, c)):
-        height, width = (6, 8) if i == 0 else (3, 4)
-        offsets = np.array([np.median(old[y*height//6:y*height//6+height, x*width//8:x*width//8+width].astype(np.int16)
-                                     - new[y*height//6:y*height//6+height, x*width//8:x*width//8+width])
-                            for y, x in good])
-        offset = float(np.median(offsets))
-        limit = 9 if i == 0 else 4
-        if abs(offset) < 1 or abs(offset) > limit or np.mean(np.abs(offsets-offset) <= limit / 2) < .7:
-            tables.append(None)
-            continue
-        lo, hi = (16, 235 if i == 0 else 240) if limited else (0, 255)
-        tables.append(np.rint(np.interp(np.arange(256), [0, lo+.01, lo+16, hi-24, hi-.01, 255],
-                                        [0, lo+.01, lo+16+offset, hi-24+offset, hi-.01, 255])).astype(np.uint8))
-    return tables
-
-def median_surface(batch):
-    return np.rint(np.median(batch, axis=0)).astype(np.uint8)
-
-def opening_grade(previous, opening, limited, edge=None):
-    if not opening:
-        return None, {}
-    first = matching_tables(edge if edge is not None else previous, opening[0], limited)
-    if first is None or len(opening) < 7:
-        return first, {}
-    rest = opening[3:7]
-    # A steady plateau is required. A continuing light change is not a flash.
-    levels = [float(np.mean(planes(frame)[0])) for frame in rest]
-    if max(levels) - min(levels) > 1.25:
-        return first, {}
-    settled = median_surface(rest)
-    base = matching_tables(previous, settled, limited)
-    if base is None:
-        return first, {}
-    identity = np.arange(256, dtype=np.uint8)
-    transient = {}
-    for i, frame in enumerate(opening[:3]):
-        pulse = matching_tables(settled, frame, limited)
-        if pulse is None or pulse[0] is None:
-            continue
-        change = pulse[0].astype(np.int16) - identity
-        if np.max(np.abs(change)) <= 4:
-            # Compose the two lookups once; don't encode or blur a second time.
-            y = base[0] if base[0] is not None else identity
-            transient[i] = [y[pulse[0]], base[1], base[2]]
-    if edge is None:
-        return base, transient
-    prior_level = float(np.mean(planes(edge)[0]))
-    def level(frame, lookup):
-        y = planes(frame)[0]
-        return float(np.mean(y if lookup is None else lookup[y]))
-    legacy = [prior_level] + [level(frame, first[0]) for frame in opening]
-    def measurements():
-        return [prior_level] + [level(frame, transient.get(i, base)[0]) for i, frame in enumerate(opening)]
-    candidate = measurements()
-    if max(np.abs(np.diff(candidate))) > min(1.15, max(np.abs(np.diff(legacy))) + .10):
-        # Fit only the light trajectory between actual retained frames. Do not
-        # synthesize motion, smear edges, or edit the duration of the shot.
-        lo, hi = (16, 235) if limited else (0, 255)
-        for i in range(3):
-            target = prior_level + (candidate[4] - prior_level) * (i + 1) / 4
-            correction = np.clip(target - candidate[i + 1], -2.5, 2.5)
-            if abs(correction) < .5:
-                continue
-            lookup = transient.get(i, base)[0]
-            current = identity if lookup is None else lookup
-            curve = np.rint(np.interp(np.arange(256), [0, lo+.01, lo+16, hi-24, hi-.01, 255],
-                                     [0, lo+.01, lo+16+correction, hi-24+correction, hi-.01, 255])).astype(np.uint8)
-            transient[i] = [curve[current], base[1], base[2]]
-        if max(np.abs(np.diff(measurements()))) > max(np.abs(np.diff(legacy))) + .10:
-            return first, {}
-    return base, transient
-
-def apply_tables(frame, tables):
-    if not any(lookup is not None for lookup in tables):
-        return frame
-    # Decoder buffers can be referenced by later interframes. Never grade them in place.
-    graded = av.VideoFrame(frame.width, frame.height, "yuv420p")
-    for source, target, lookup in zip(frame.planes, graded.planes, tables):
-        old = np.frombuffer(source, dtype=np.uint8).reshape(source.height, source.line_size)[:, :source.width]
-        data = np.zeros((target.height, target.line_size), dtype=np.uint8)
-        data[:, :target.width] = old if lookup is None else lookup[old]
-        target.update(data)
-    return graded
-
+`+localH3ContinuityGrade+String.raw`
 def read_handle(path, start, count):
     start = max(0, start)
     with av.open(path) as source:

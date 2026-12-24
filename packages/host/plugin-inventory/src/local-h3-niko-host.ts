@@ -1,5 +1,5 @@
 import { HarnessError } from '@phoenix-ai/dsh-llm'
-import { finishApprovedH3Original720p } from './local-h3-finish-runtime.js'
+import { finishApprovedH3Original720p,planH3SeamFinish,type H3SeamFinishBoundary } from './local-h3-finish-runtime.js'
 import { recoverH3OpeningGuide, h3SubjectContextRect, nikoVisualIdentityReferences } from './local-h3-niko-anchors.js'
 import { reframeH3ApprovedPortrait } from './local-h3-reframe.js'
 import { assessDiscardedNikoEnding } from './local-h3-niko-tail.js'
@@ -18,7 +18,7 @@ import { buildNiko12AudioScope, assessNiko12MasterAudio, reviewNikoMasterShotAud
   buildNikoMasterSegmentScope, assessNikoMasterSegments, reviewNikoMasterSegments } from './local-h3-niko-master-audio.js'
 import { buildNikoBoundaryStoryboard, planNikoSeamReviews, assessNikoMasterVisualReview, planNikoSourceBoundary, combineNikoSourceBoundary, type NikoMasterVisualReview } from './local-h3-niko-master-visual.js'
 import { assessNgBoundaryPlan } from './local-h3-ng-continuity.js'
-import { observeH3WorldSamples, createH3LocalVisionVerifier, findH3SpeakerCrop, verifyH3Anchor } from './local-h3-local-vision.js'
+import { observeH3WorldSamples, reviewH3ObservedActionBridge, createH3LocalVisionVerifier, findH3SpeakerCrop, verifyH3Anchor } from './local-h3-local-vision.js'
 import { collectH3RetainedTail, composeH3TemporalContactSheet, composeH3FaceContactSheet, extractH3VisualFrames, h3ConfirmedReviewMismatch } from './local-h3-visual-review.js'
 import type { LocalModelRuntimeManager } from './local-model/manager.js'
 import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
@@ -248,6 +248,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
     }
     music.audio={ candidateSha,frames:scope.frames,speechReceiptSha:hash(receipt),shots }
   }
+  let approvedSeamFinish:{ sha:string;plan:H3SeamFinishBoundary[] }|undefined
   const deps:NikoProductionDeps = {
     pin,...(original?{ plainDialogue:true }:{}),drawGroup:draw,...(preview ? { preview } : {}),...(drawScene ? { drawScene }:{}),
     reviewPlan:async(candidate,turn)=>{
@@ -297,6 +298,22 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       released=false
       try{return await local.withImageGpuTurn(fn,signal)}
       finally{released=true}
+    },
+    reviewActionBridge:async(input,turn)=>{
+      // Include actual history as well as the 39-frame endpoint trajectory.
+      const { prior }=input
+      const earlier=[0,Math.floor(prior.lastKeptFrame/3),Math.floor(prior.lastKeptFrame*2/3)]
+        .filter((frame,i,all)=>frame<prior.lastKeptFrame-38&&all.indexOf(frame)===i)
+      const history=earlier.length?await extractH3VisualFrames(media.python,root,prior.path,prior.frames,earlier,turn):[]
+      const tail=await collectH3RetainedTail(prior.frames,prior.lastKeptFrame,
+        ordinals=>extractH3VisualFrames(media.python,root,prior.path,prior.frames,ordinals,turn),
+        panels=>composeH3TemporalContactSheet(media.python,panels,turn))
+      const end=(await extractH3VisualFrames(media.python,root,prior.path,prior.frames,[prior.lastKeptFrame],turn,true))[0]
+      if(!end||history.length!==earlier.length)throw Error('No hay todo el estado observado anterior.')
+      return reviewH3ObservedActionBridge({ scene:input.scene,line:input.line,memory:input.memory,ordinal:input.ordinal,
+        images:[...history.map(f=>({ label:'Fotograma historico real '+f.frame,png:f.png })),
+          ...tail.map(b=>({ label:'Trayectoria real '+b.firstFrame+' a '+b.lastFrame,png:b.png })),
+          { label:'Ultimo fotograma real '+end.frame,png:end.png }] },options,turn)
     },
     prepareOpeningGuide:async (input)=>{
       const samePlace=/\b(?:same|mismo|misma)\b/iu.test(input.prompt)
@@ -348,6 +365,11 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
             }
           }
         }
+      }
+      const sameCamera=/\b(?:same camera|same framing|same angle|misma camara|mismo encuadre|mismo angulo)\b/iu.test(input.prompt)
+      if(sameLocation&&sameCamera&&!explicitEllipsis){
+        const exact=await candidate(priorFrame,'prior-crop')
+        if(exact)return exact
       }
       if(sameLocation&&priorFrame&&input.editorialDirection){
         const full=await candidate(priorFrame,'prior-crop')
@@ -648,6 +670,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         const receipt=master+'.seam-review-v3-'+candidateSha+'.json'
         await writeFile(receipt,JSON.stringify(report),{ flag:'wx',signal }).catch((e)=>{if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e})
         const decision=assessNikoMasterVisualReview(report,review.windows)
+        if(decision.status==='consistent-samples')approvedSeamFinish={ sha:candidateSha,plan:planH3SeamFinish(clocks,decision.boundaries) }
         if(decision.status==='consistent-samples'&&originalPlan.series&&targetFrames===288){
           const persisted=await readFile(receipt,{ signal })
           if(hash(persisted)===hash(Buffer.from(JSON.stringify(report))))
@@ -678,10 +701,17 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
   // all repair evidence stay intact. Series music witnesses retain native hash.
   if(original&&rendered.master&&!originalPlan.series&&process.env.PHOENIX_H3_ORIGINAL_FINISH!=='native'){
     try{
-      const master=await finishApprovedH3Original720p(media.python,root,rendered.master,signal)
+      const plan=approvedSeamFinish?.sha===hash(await readFile(rendered.master,{ signal }))?approvedSeamFinish.plan:[]
+      if(originalPlan.scenes.length>1&&!plan.length)
+        throw new HarnessError('REVISAR: falta evidencia del acabado de empalmes. Se conservan los clips originales.','PHOENIX_H3_FINISH_REVIEW')
+      const master=await finishApprovedH3Original720p(media.python,root,rendered.master,signal,plan)
       return { ...rendered,master,finishWarning:[rendered.finishWarning,'Exportacion HD 720p con acabado de color, 24fps y audio original intacto; no es generacion nativa 720p.'].filter(Boolean).join(' ') }
     }catch{
       signal.throwIfAborted()
+      if(originalPlan.scenes.length>1)throw new HarnessError(
+        'REVISAR: el acabado de empalmes no se pudo certificar. Se conserva el montaje nativo y los clips originales, sin entrega aprobada.',
+        'PHOENIX_H3_FINISH_REVIEW',
+      )
       return { ...rendered,finishWarning:[rendered.finishWarning,'El acabado HD 720p no pudo verificarse. Se conserva y entrega el master nativo.'].filter(Boolean).join(' ') }
     }
   }

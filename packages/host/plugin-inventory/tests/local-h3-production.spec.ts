@@ -407,7 +407,7 @@ it('keeps the selected cast voice and refuses to promote uncertain speech to a s
     await expect(produce({ root, python: 'unused' }, plan, AbortSignal.timeout(5000),
       async () => Buffer.from('cast'), render, review)).rejects.toThrow('No se pudo verificar')
     expect(prompts).toHaveLength(2)
-    expect(resolveH3SpeakerVoice(voices, ' MENTOR ', true)).toBe(voices[1])
+    expect(resolveH3SpeakerVoice(voices, ' MENTOR ', true)).toStrictEqual(voices[1])
     expect(() => resolveH3SpeakerVoice(voices, 'Invitado', true)).toThrow('ficha de voz')
     expect(() => resolveH3SpeakerVoice([...voices, voices[0]!], 'Abril', true)).toThrow('duplicada')
   } finally { await rm(root, { recursive: true, force: true }) }

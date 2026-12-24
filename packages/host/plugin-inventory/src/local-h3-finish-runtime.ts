@@ -1,3 +1,4 @@
+import { localH3ContinuityGrade } from './local-h3-assembly.js'
 import { lstat, readFile, writeFile, realpath, copyFile, unlink } from 'node:fs/promises'
 import { constants, createReadStream } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
@@ -407,7 +408,262 @@ finally:
 `
 
 /** Original H3 lab-verified HD finish: each frame remains in its original time and audio is remuxed bit-identically. */
-export const finishLocalH3Original720p=videoOnlyLocalH3+String.raw`
+
+/** Only shot boundaries verified against a real native master may enter finishing. */
+export type H3SeamFinishBoundary={ frame:number;match:boolean }
+export function planH3SeamFinish(
+  shots:readonly { keepFrames:number;continuation:boolean;scene:string;anchor:string }[],
+  verifiedBoundaries:readonly number[],
+):H3SeamFinishBoundary[]{
+  let frame=0
+  return shots.slice(1).map((shot,i)=>{
+    frame+=shots[i]?.keepFrames??0
+    const direction=shot.scene+' '+shot.anchor
+    const explicitSame=
+      /\b(?:same|mism[oa])\s+(?:location|place|scene|setting|room|platform|light|lighting|lugar|escenario|luz|iluminacion)\b/iu
+    const sameAxis=/\b(?:same side of (?:the )?axis|mismo lado del eje)\b/iu.test(direction)
+    const stableLight=/\b(?:light|lighting|exposure|palette|luz|iluminacion)\b[^.!?;]{0,40}\b(?:unchanged|sin cambios|estable)\b/iu
+    const deliberate=new RegExp(String.raw`\b(?:flashback|time jump|next morning|next day|different room|new location|elipsis|`
+      +String.raw`dia siguiente|otra habitacion|cambio de lugar|lights? (?:go|turn|switch) (?:out|off|on)|`
+      +String.raw`light(?:ing)? (?:changes?|darkens?|brightens?)|se apagan? las luces|cambia la luz|relampago|lightning)\b`, 'iu')
+    return { frame,match:verifiedBoundaries.includes(frame)&&!deliberate.test(direction)
+      &&(shot.continuation||explicitSame.test(direction)||stableLight.test(direction)||sameAxis) }
+  })
+}
+
+// Uses actual pixels only. Small, well-supported camera registration is safe;
+// true perspective changes and unrelated backgrounds are never warped.
+export const localH3SeamGeometry=String.raw`
+def geometry_proxy(frame):
+    return np.asarray(frame.to_image().convert('L').resize((432,240)),dtype=np.float32)
+
+def geometry_cost(first,second,scale=1.,dx=0.,dy=0.):
+    from PIL import Image
+    h,w=first.shape
+    im=Image.fromarray(np.rint(second).astype(np.uint8)).transform((w,h),Image.Transform.AFFINE,
+        (scale,0,(1-scale)*w/2+dx,0,scale,(1-scale)*h/2+dy),resample=Image.Resampling.BILINEAR)
+    b=np.asarray(im,dtype=np.float32)
+    yy,xx=np.indices(first.shape)
+    left=(yy>12)&(yy<h-16)&(xx>12)&(xx<w*.26)
+    right=(yy>12)&(yy<h-16)&(xx>w*.72)&(xx<w-14)
+    def gradient(a):
+        return np.abs(a[:,1:]-a[:,:-1]),np.abs(a[1:,:]-a[:-1,:])
+    ga,ha=gradient(first);gb,hb=gradient(b)
+    return tuple(float(np.mean(np.abs(ga-gb)[m[:,:-1]])+np.mean(np.abs(ha-hb)[m[:-1,:]])) for m in (left,right))
+
+def estimate_geometry(first,second):
+    original=geometry_cost(first,second)
+    baseline=sum(original)
+    if min(original)<.8 or baseline<3.:return None
+    best=(baseline,1.,0.,0.)
+    for scale in (.96,.98,1.,1.02,1.04):
+        for dx in range(-10,11,2):
+            for dy in range(-10,11,2):
+                score=sum(geometry_cost(first,second,scale,dx,dy))
+                if score<best[0]:best=(score,scale,dx,dy)
+    _,s,x,y=best
+    for scale in np.arange(s-.008,s+.009,.004):
+        for dx in np.arange(x-1,x+1.1,.5):
+            for dy in np.arange(y-1,y+1.1,.5):
+                score=sum(geometry_cost(first,second,float(scale),float(dx),float(dy)))
+                if score<best[0]:best=(score,float(scale),float(dx),float(dy))
+    score,s,x,y=best
+    zones=geometry_cost(first,second,s,x,y)
+    # Both independent side regions must corroborate the same translation/scale.
+    if score>baseline*.70 or any(b>a*.85 for a,b in zip(original,zones)):
+        return None
+    # Strong changes of perspective/size are editorial events; detect, don't warp.
+    if abs(s-1)>.018 or max(abs(x),abs(y))>8.5 or (abs(x)+abs(y)<.75 and abs(s-1)<.004):
+        return None
+    return (s,x*2,y*2)
+
+def grade_surface(data,tables):
+    if tables is None:return data
+    return np.concatenate([(p if t is None else t[p]).reshape(-1) for p,t in zip(planes(data),tables)])
+
+def seam_prepare(path,plan,expected):
+    if not plan:return {},{},None
+    if len(plan)>239 or any(not isinstance(item,dict) or set(item)!= {'frame','match'}
+        or type(item['frame']) is not int or type(item['match']) is not bool for item in plan):
+        raise ValueError('Invalid seam plan')
+    boundaries=[p['frame'] for p in plan]
+    if boundaries!=sorted(set(boundaries)) or not all(0<i<expected for i in boundaries):
+        raise ValueError('Invalid seam frames')
+    needed={j for p in plan if p['match'] for j in range(p['frame']-7,p['frame']+7) if 0<=j<expected}
+    geo={j for p in plan if p['match'] for j in (p['frame']-1,p['frame'])}
+    samples,geometries={},{}
+    with av.open(str(path)) as c:
+        limited=c.streams.video[0].codec_context.color_range!=2
+        for i,f in enumerate(c.decode(video=0)):
+            if i in needed:samples[i]=surface(f)
+            if i in geo:geometries[i]=geometry_proxy(f)
+    grades,transforms={},{}
+    current_grade=None
+    current_transform=(1.,0.,0.)
+    matches=[]
+    for index,p in enumerate(plan):
+        b=p['frame']
+        previous=boundaries[index-1] if index else 0
+        following=boundaries[index+1] if index+1<len(boundaries) else expected
+        if not p['match'] or b-previous<7 or following-b<7:
+            current_grade=None;current_transform=(1.,0.,0.)
+            grades[b]=(None,{})
+            transforms[b]=current_transform
+            continue
+        tail=[grade_surface(samples[j],current_grade) for j in range(b-7,b)]
+        opening=[samples[j] for j in range(b,b+7)]
+        current_grade,pulses=opening_grade(median_surface(tail),opening,limited,tail[-1])
+        grades[b]=(current_grade,pulses)
+        geometry=estimate_geometry(geometries[b-1],geometries[b])
+        if geometry is not None:
+            s,dx,dy=geometry
+            prior_s,px,py=current_transform
+            proposed=(s*prior_s,s*px+(1-s)*432+dx,s*py+(1-s)*240+dy)
+            # Keep the cumulative crop bounded even across many shots.
+            if abs(proposed[0]-1)<=.025 and max(abs(proposed[1]),abs(proposed[2]))<=32:
+                current_transform=proposed
+        transforms[b]=current_transform
+        matches.append(b)
+    # Find one common, safe 16:9 aperture. No black borders or invented pixels.
+    active=[(1.,0.,0.),*transforms.values()]
+    x0=max(-tx/s for s,tx,ty in active);x1=min((864-tx)/s for s,tx,ty in active)
+    y0=max(-ty/s for s,tx,ty in active);y1=min((480-ty)/s for s,tx,ty in active)
+    h=min(y1-y0,(x1-x0)*9/16);w=h*16/9
+    if h<456 or w<810 or not any(t!=(1.,0.,0.) for t in active):
+        transforms={b:(1.,0.,0.) for b in boundaries}
+        aperture=None
+    else:
+        aperture=((x0+x1-w)/2,(y0+y1-h)/2,w,h)
+    return grades,transforms,aperture
+
+def seam_pixels(path,boundaries):
+    wanted={n for b in boundaries for n in (b-1,b)}
+    result={}
+    if not wanted:return result
+    with av.open(str(path)) as c:
+        for i,f in enumerate(c.decode(video=0)):
+            if i in wanted:result[i]=geometry_proxy(f)
+            if i>=max(wanted):break
+    if set(result)!=wanted:raise ValueError('Incomplete measured seam')
+    return result
+
+def verify_seam_finish(source,output,plan,grades,transforms):
+    changed=[p['frame'] for p in plan if p['match'] and
+        (any(t is not None for t in grades.get(p['frame'],(None,{}))[0] or [])
+         or transforms.get(p['frame'],(1.,0.,0.))!=(1.,0.,0.))]
+    original=seam_pixels(source,changed)
+    finished=seam_pixels(output,changed)
+    previous=(1.,0.,0.)
+    for p in plan:
+        b=p['frame'];transform=transforms.get(b,(1.,0.,0.))
+        if b in changed:
+            a,z=original[b-1],original[b];c,d=finished[b-1],finished[b]
+            if transform!=previous and sum(geometry_cost(c,d))>sum(geometry_cost(a,z))*.90:
+                raise ValueError('Alignment did not measurably improve the real seam')
+            if any(t is not None for t in grades.get(b,(None,{}))[0] or []):
+                before=abs(float(a.mean()-z.mean()));after=abs(float(c.mean()-d.mean()))
+                if after>max(2.,before+.5):raise ValueError('Color equalization worsened the real seam')
+        previous=transform
+
+def seam_apply(frame,i,grade,pulses,offset,transform,aperture):
+    if grade is not None:
+        original=frame
+        frame=apply_tables(frame.reformat(format='yuv420p'),pulses.get(offset,grade))
+        if frame is not original:
+            for k in ('colorspace','color_range','color_primaries','color_trc'):
+                if hasattr(original,k) and hasattr(frame,k):setattr(frame,k,getattr(original,k))
+    im=frame.to_image()
+    if aperture is None:
+        return im.resize((1296,720),Image.Resampling.LANCZOS).crop((8,0,1288,720))
+    x,y,w,h=aperture;s,tx,ty=transform
+    box=(max(0,s*x+tx),max(0,s*y+ty),min(864,s*(x+w)+tx),min(480,s*(y+h)+ty))
+    return im.resize((1280,720),Image.Resampling.LANCZOS,box=box)
+`
+
+// A residual grade is admitted only when matching textured background on both
+// sides agrees. Foreground changes and unrelated backgrounds are not targets.
+export const localH3SeamBackground=String.raw`
+def background_stats(a,b):
+    coef=np.array([.2126,.7152,.0722],dtype=np.float32)
+    offsets,ratios=[],[]
+    for lo,hi in ((6,54),(156,210)):
+        ds,old_edges,new_edges=[],[],[]
+        for y in range(6,108,6):
+            for x in range(lo,hi-5,6):
+                p,q=a[y:y+6,x:x+6],b[y:y+6,x:x+6]
+                u,v=p@coef,q@coef
+                if min(u.std(),v.std())<1.5 or np.mean(abs((u-u.mean())-(v-v.mean())))>3.5:continue
+                d=np.median((p-q).reshape(-1,3),axis=0)
+                if max(abs(d))>15:continue
+                ds.append(d)
+                def energy(z):
+                    lap=4*z[1:-1,1:-1]-z[:-2,1:-1]-z[2:,1:-1]-z[1:-1,:-2]-z[1:-1,2:]
+                    return float(np.mean(lap**2))
+                e1,e2=energy(u),energy(v)
+                if min(e1,e2)>4:old_edges.append(e1);new_edges.append(e2)
+        if len(ds)<20 or len(old_edges)<15:return None
+        median=np.median(ds,axis=0)
+        if max(np.median(abs(ds-median),axis=0))>3.5:return None
+        offsets.append(median)
+        ratios.append(float(np.sqrt(sum(new_edges)/sum(old_edges))))
+    if max(abs(offsets[0]-offsets[1]))>2.5:return None
+    delta=np.mean(offsets,axis=0)
+    return (delta,ratios) if max(abs(delta))<=12 else None
+
+def background_grade(im,delta,detail):
+    if max(abs(delta))>=.5:
+        rgb=np.asarray(im,dtype=np.float32)
+        w=np.minimum(np.clip(rgb/20.,0,1),np.clip((255-rgb)/20.,0,1))
+        im=Image.fromarray(np.clip(np.rint(rgb+w*delta[None,None,:]),0,255).astype(np.uint8))
+    if detail>0:im=Image.blend(im,im.filter(ImageFilter.GaussianBlur(radius=.65)),detail)
+    elif detail<0:im=im.filter(ImageFilter.UnsharpMask(radius=.8,percent=round(-detail*100),threshold=4))
+    return im
+
+def prepare_background(path,plan,expected,grades,transforms,aperture):
+    needed={j for p in plan if p['match'] for j in (p['frame']-1,p['frame'],p['frame']+3,p['frame']+6) if 0<=j<expected}
+    if not needed:return {}
+    stills={}
+    with av.open(str(path)) as c:
+        grade,pulses=None,{};transform=(1.,0.,0.);start=0
+        for i,f in enumerate(c.decode(video=0)):
+            if i in grades:grade,pulses=grades[i];transform=transforms[i];start=i
+            if i in needed:stills[i]=tone_image(seam_apply(f,i,grade,pulses,i-start,transform,aperture)).resize((216,120),Image.Resampling.LANCZOS)
+            if i>=max(needed):break
+    result={};previous=np.zeros(3,np.float32);prior_detail=0.
+    for i,p in enumerate(plan):
+        b=p['frame'];following=plan[i+1]['frame'] if i+1<len(plan) else expected
+        if not p['match'] or following-b<7 or not all(j in stills for j in (b-1,b,b+3,b+6)):
+            previous=np.zeros(3,np.float32);prior_detail=0.;continue
+        a=np.asarray(background_grade(stills[b-1],previous,prior_detail),dtype=np.float32)
+        scores=[background_stats(a,np.asarray(stills[j],dtype=np.float32)) for j in (b,b+3,b+6)]
+        if any(s is None for s in scores):
+            previous=np.zeros(3,np.float32);prior_detail=0.;continue
+        entry=scores[0][0];settled=np.median([s[0] for s in scores[1:]],axis=0)
+        if max(abs(entry-settled))>3:
+            previous=np.zeros(3,np.float32);prior_detail=0.;continue
+        ratio=np.median([s[1] for s in scores],axis=0);detail=0.
+        if min(ratio)>1.045 and max(ratio)/min(ratio)<1.15:detail=min(.35,float((np.mean(ratio)-1)*2.5))
+        elif max(ratio)<.955 and max(ratio)/min(ratio)<1.15:detail=-min(.20,float((1-np.mean(ratio))*2.))
+        if max(abs(entry))>=.5 or max(abs(settled))>=.5 or abs(detail)>.01:result[b]=(entry,settled,detail)
+        previous=settled;prior_detail=detail
+    return result
+
+def verify_background(output,corrections):
+    needed={j for b in corrections for j in (b-1,b,b+3,b+6)}
+    if not needed:return
+    samples={}
+    with av.open(str(output)) as c:
+        for i,f in enumerate(c.decode(video=0)):
+            if i in needed:samples[i]=np.asarray(f.to_image().convert('RGB').resize((216,120),Image.Resampling.LANCZOS),dtype=np.float32)
+            if i>=max(needed):break
+    for b,(entry,settled,detail) in corrections.items():
+        checks=[background_stats(samples[b-1],samples[j]) for j in (b,b+3,b+6)]
+        if any(s is None for s in checks):raise ValueError('Background continuity measurement lost')
+        after=max(float(np.max(abs(s[0]))) for s in checks)
+        before=max(float(max(abs(entry))),float(max(abs(settled))))
+        if before>=2.5 and after>max(2.5,before*.8):raise ValueError('Background color mismatch after finish')
+`
+export const finishLocalH3Original720p=videoOnlyLocalH3+localH3ContinuityGrade+localH3SeamGeometry+localH3SeamBackground+String.raw`
 from PIL import Image,ImageFilter
 from av.video.reformatter import VideoReformatter
 import json
@@ -418,35 +674,74 @@ with av.open(str(src)) as c:
     if (v.width,v.height,v.average_rate)!=(864,480,24) or not 1<=expected<=172800:
         raise ValueError('Expected a qualified 864x480 24fps native master')
 verify_video(src,864,480,expected)
+seam_plan=json.loads(sys.argv[3]) if len(sys.argv)>3 else []
+grades,transforms,aperture=seam_prepare(src,seam_plan,expected)
 coef=np.array([.2126,.7152,.0722],dtype=np.float32)
 knots=[0,.047,.07,.242,.812,.96,1]
 vals=[0,.047,.07,.249,.823,.963,1]
+def tone_image(im):
+    x=np.asarray(im,dtype=np.float32)/255.0
+    l=x@coef
+    tone=np.interp(l,knots,vals).astype(np.float32)
+    rgb=tone[...,None]+1.05*(x-l[...,None])
+    return Image.fromarray(np.clip(np.rint(rgb*255),0,255).astype(np.uint8)).filter(ImageFilter.UnsharpMask(radius=1.0,percent=65,threshold=4))
+background=prepare_background(src,seam_plan,expected,grades,transforms,aperture)
 def frames():
     with av.open(str(src)) as c:
-        for f in c.decode(video=0):
-            im=f.to_image().resize((1296,720),Image.Resampling.LANCZOS).crop((8,0,1288,720))
-            x=np.asarray(im,dtype=np.float32)/255.0
-            l=x@coef
-            tone=np.interp(l,knots,vals).astype(np.float32)
-            rgb=tone[...,None]+1.05*(x-l[...,None])
-            im=Image.fromarray(np.clip(np.rint(rgb*255),0,255).astype(np.uint8)).filter(ImageFilter.UnsharpMask(radius=1.0,percent=65,threshold=4))
+        grade,pulses=None,{}
+        transform=(1.,0.,0.);correction=None;start=0
+        for i,f in enumerate(c.decode(video=0)):
+            if i in grades:
+                grade,pulses=grades[i];transform=transforms[i];start=i
+                correction=background.get(i)
+            im=tone_image(seam_apply(f,i,grade,pulses,i-start,transform,aperture))
+            if correction:
+                entry,settled,detail=correction
+                alpha=min(1.,(i-start)/4.)
+                im=background_grade(im,entry*(1-alpha)+settled*alpha,detail)
             yield rf.reformat(av.VideoFrame.from_image(im),format='yuv420p',dst_colorspace='ITU709',dst_color_range='MPEG',dst_color_trc=13,dst_color_primaries=1)
 try:
     count=write_video(frames(),1280,720,{'crf':'16','preset':'fast','tune':'animation'},
         {'colorspace':1,'color_primaries':1,'color_trc':13,'color_range':1})
     if count!=expected: raise ValueError('HD finish changed the editorial frame clock')
-    print(json.dumps({'frames':count,'fps':24,'width':1280,'height':720,'audioPacketsIdentical':True,'native720p':False}))
+    verify_seam_finish(src,dst,seam_plan,grades,transforms)
+    verify_background(dst,background)
+    proof={'frames':count,'fps':24,'width':1280,'height':720,'audioPacketsIdentical':True,'native720p':False}
+    if seam_plan:
+        proof['seams']=[{'frame':p['frame'],'match':p['match'],
+            'color':any(t is not None for t in grades.get(p['frame'],(None,{}))[0] or []) or p['frame'] in background,
+            'scale':round(transforms.get(p['frame'],(1.,0.,0.))[0],5),
+            'dx':round(transforms.get(p['frame'],(1.,0.,0.))[1],3),
+            'dy':round(transforms.get(p['frame'],(1.,0.,0.))[2],3)} for p in seam_plan]
+    print(json.dumps(proof))
 except BaseException:
     dst.unlink(missing_ok=True)
     raise
 `
 
-export type H3Original720pProof={ frames:number;fps:24;width:1280;height:720;audioPacketsIdentical:true;native720p:false }
+export type H3SeamFinishProof=H3SeamFinishBoundary & { color:boolean;scale:number;dx:number;dy:number }
+export type H3Original720pProof={
+  frames:number
+  fps:24
+  width:1280
+  height:720
+  audioPacketsIdentical:true
+  native720p:false
+  seams?:H3SeamFinishProof[]
+}
 export function h3Original720pProof(value:unknown):H3Original720pProof|undefined{
   if(!value||typeof value!=='object'||Array.isArray(value))return undefined
   const v=value as Record<string,unknown>
-  if(Object.keys(v).length!==6||!Number.isSafeInteger(v.frames)||Number(v.frames)<1||Number(v.frames)>172800||
+  if(Object.keys(v).length!==(v.seams===undefined?6:7)||!Number.isSafeInteger(v.frames)||Number(v.frames)<1||Number(v.frames)>172800||
     v.fps!==24||v.width!==1280||v.height!==720||v.audioPacketsIdentical!==true||v.native720p!==false)return undefined
+  if(v.seams!==undefined){
+    const seams=v.seams
+    if(!Array.isArray(seams)||seams.length>239||seams.some((p,i)=>!p||Object.keys(p).length!==6
+      ||!Number.isSafeInteger(p.frame)||p.frame<=0||p.frame>=Number(v.frames)||i>0&&p.frame<=seams[i-1].frame
+      ||typeof p.match!=='boolean'||typeof p.color!=='boolean'||!Number.isFinite(p.scale)||Math.abs(p.scale-1)>.025
+      ||!Number.isFinite(p.dx)||Math.abs(p.dx)>32||!Number.isFinite(p.dy)||Math.abs(p.dy)>32
+      ||!p.match&&(p.color||p.scale!==1||p.dx!==0||p.dy!==0)))return undefined
+  }
   return v as H3Original720pProof
 }
 const digestFile=async(path:string,signal:AbortSignal)=>{
@@ -459,29 +754,35 @@ const existsFile=async(path:string)=>{
   catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return false;throw e}
 }
 /** Creates a separate HD delivery copy after native QA. Never overwrites either source or a previous finish. */
-export async function finishApprovedH3Original720p(python:string,root:string,source:string,signal:AbortSignal):Promise<string>{
+export async function finishApprovedH3Original720p(
+  python:string,root:string,source:string,signal:AbortSignal,seamPlan:readonly H3SeamFinishBoundary[]=[],
+):Promise<string>{
   signal.throwIfAborted()
   if(!isAbsolute(python)||!isAbsolute(root)||!isAbsolute(source)||!source.toLowerCase().endsWith('.mp4'))throw Error('Ruta de acabado invalida.')
   const base=await realpath(root),file=await realpath(source),rel=relative(base,file)
   if(!rel||rel==='..'||rel.startsWith('..'+sep)||isAbsolute(rel)||file.toLowerCase()!==source.toLowerCase()||!await existsFile(source))
     throw Error('Master fuera del espacio de produccion autorizado.')
   const sourceSha=await digestFile(source,signal),folder=dirname(source)
-  const output=join(folder,'master-hd720-color-v1-'+sourceSha.slice(0,16)+'.mp4'),receipt=output+'.json'
+  const variant=seamPlan.length?'color-v4-'+createHash('sha256').update(JSON.stringify(seamPlan)).digest('hex').slice(0,12):'color-v1'
+  const output=join(folder,'master-hd720-'+variant+'-'+sourceSha.slice(0,16)+'.mp4'),receipt=output+'.json'
+  const bound=(proof:H3Original720pProof)=>
+    JSON.stringify(proof.seams?.map(({ frame,match })=>({ frame,match }))??[])===JSON.stringify(seamPlan)
   const readExisting=async()=>{
     if(!await existsFile(output)||!await existsFile(receipt))throw Error('Acabado sin recibo completo; se conserva el master nativo.')
-    const st=await lstat(receipt);if(st.size>4096)throw Error('Recibo HD invalido.')
+    const st=await lstat(receipt);if(st.size>65536)throw Error('Recibo HD invalido.')
     const r=JSON.parse(await readFile(receipt,'utf8')) as Record<string,unknown>
-    if(Object.keys(r).length!==4||r.version!==1||r.sourceSha!==sourceSha||!h3Original720pProof(r.proof)||
+    const proof=h3Original720pProof(r.proof)
+    if(Object.keys(r).length!==4||r.version!==1||r.sourceSha!==sourceSha||!proof||!bound(proof)||
       r.outputSha!==await digestFile(output,signal))throw Error('Recibo HD o contenido alterado.')
     return output
   }
   if(await existsFile(output)||await existsFile(receipt))return readExisting()
   const temp=join(folder,'hd720-'+randomUUID()+'.pending.mp4')
   try{
-    const result=await promisify(execFile)(python,['-I','-c',finishLocalH3Original720p,source,temp],
+    const result=await promisify(execFile)(python,['-I','-c',finishLocalH3Original720p,source,temp,JSON.stringify(seamPlan)],
       { signal,windowsHide:true,timeout:60*60_000,maxBuffer:64*1024,encoding:'utf8' })
     const proof=h3Original720pProof(JSON.parse(result.stdout.trim()))
-    if(!proof||!await existsFile(temp)||await digestFile(source,signal)!==sourceSha)throw Error('El acabado no conservo la fuente.')
+    if(!proof||!bound(proof)||!await existsFile(temp)||await digestFile(source,signal)!==sourceSha)throw Error('El acabado no conservo la fuente.')
     const outputSha=await digestFile(temp,signal)
     await copyFile(temp,output,constants.COPYFILE_EXCL)
     await writeFile(receipt,JSON.stringify({ version:1,sourceSha,outputSha,proof }),{ flag:'wx',signal })

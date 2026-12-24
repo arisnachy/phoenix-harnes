@@ -1591,6 +1591,8 @@ it.each([
   ['Reanuda el mismo corto guardado, pero no generes el video y no hagas un nuevo plan.', 'local_video_generation',false],
   ['Reanuda la reparación guardada. Conserva intacta la primera toma y repara solo la segunda toma. Revalida el candidato ya renderizado con el arreglo del verificador; utiliza la reparación exacta guardada, sin generar otra toma.', 'local_video_generation',true],
   ['Reanuda la reparación guardada. Conserva intacta la primera toma y repara solo la segunda toma, pero no reanudes el video.', 'local_video_generation',false],
+  ['Repara solo la segunda toma de este mismo video. Conserva intacta la primera toma. No repitas consultas del catalogo ni vuelvas a crear el plan.', 'local_video_generation',true],
+  ['Repara solo la segunda toma de este mismo video. No repitas consultas del catalogo. No repitas el video.', 'local_video_generation',false],
   ['No hagas un nuevo plan.', 'local_video_generation',false],
   ['No hagas otro video todavía.', 'local_video_generation',false],
   ['No mejores la foto todavía.', 'image_generation',false],

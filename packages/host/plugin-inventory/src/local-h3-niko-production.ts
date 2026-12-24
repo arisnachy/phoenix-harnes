@@ -12,6 +12,7 @@ import { selectH3Director, type DirectorInput } from './local-h3-director.js'
 import { createH3ReceiptStore, type H3Candidate } from './local-h3-receipts.js'
 import { buildAcceptedH3Continuity, verifyAcceptedH3Continuity, selectLastApprovedWideAnchor, type AcceptedH3Continuity } from './local-h3-accepted-continuity.ts'
 import { formatAcceptedCinemaExperience, formatPhysicalCustodyEvidence } from './local-h3-cinema-adaptive.ts'
+import type { H3ActionBridge } from './local-h3-local-vision.js'
 import type { H3WorldReceipt } from './local-h3-world-state.ts'
 import { type Plan, resolveH3SpeakerVoice } from './local-h3-production.js'
 
@@ -114,6 +115,15 @@ export interface NikoProductionDeps extends AnchorDeps {
   preview?: NikoPreviewSink
   /** Local semantic preflight before any media lease, persisted by exact plan identity. */
   reviewPlan?:(plan:Plan,signal:AbortSignal)=>Promise<unknown>
+  /** Confirm or correct the next visual action from the actual retained predecessor. */
+  reviewActionBridge?:(input:{
+    ordinal:number
+    scene:string
+    line:string
+    memory:string
+    prior:Asset & { frames:number;lastKeptFrame:number }
+  },signal:AbortSignal)=>Promise<H3ActionBridge>
+
   pin: DirectorInput['pin']
   plainDialogue?:boolean
   prepareOpeningGuide?:(input:{
@@ -288,6 +298,63 @@ function continuityContext(memory:Record<string,unknown>|undefined):string{
     +'Carry physical state only for shared entities and the same location. Track background extras, their positions, directions, actions and motion as well as protagonists. '
     +'Visible extras do not become speaking subjects. Account for occlusion, perspective or motivated exits; do not invent unrelated props or characters in a new scene. '
     +'Future action is planned, not observed; the opening must remain compatible with it.'
+}
+
+/** Keep the still contract separate from the video action contract: a pending
+ * action must not be completed in the first frame merely to please the reviewer. */
+export function buildNikoObservedOpeningPrompt(bridge:H3ActionBridge,clock:Pick<NikoShotClock,'scene'|'cast'>,
+  anchorPrompt:string,visualStyle:string|undefined):{ prompt:string;editorialDirection:string }|undefined{
+  const context=anchorPrompt+' '+clock.scene
+  const normalized=context.normalize('NFD').replace(/\p{M}/gu,'')
+  if(!/\b(?:same|mismo|misma)\b/iu.test(normalized)||
+    new RegExp(String.raw`\b(?:time skip|time jump|flashback|hours later|minutes later|days later|salto temporal|`
+      +String.raw`horas despues|minutos despues|dias despues|new location|different location|nuevo lugar)\b`,'iu').test(normalized))return undefined
+  const camera=clock.scene.replace(/\[(?:speaker|scene-id):[^\]]+\]/giu,'').split(/(?<=[.!?])\s+/u)
+    .find(part=>part.length<=320&&/\b(?:camera|camara|cámara|encuadre|contraplano|framing)\b/iu.test(part))?.trim()
+  const editorialDirection='Only the first instant: '+bridge.opening
+    +'. This is the physically observed opening. Do not require an action to have happened after the opening.'
+  const prompt='Opening still only. '+editorialDirection+'. Visible cast: '+(clock.cast.join(', ')||'none')
+    +'. Visual style: '+(visualStyle??'original')+'. Same scene, same physical state. '
+    +(camera?'Camera: '+camera:'Use the approved opening composition for the camera framing.')
+    +' No later motion or speech belongs in this still.'
+  return { prompt,editorialDirection }
+}
+
+/** The editorial brief stays immutable; the accepted predecessor binds any derived correction. */
+async function resolveObservedActionBridge(
+  path:string,ordinal:number,scene:string,line:string,
+  prior:Asset & { frames:number;lastKeptFrame:number },memory:string,
+  review:NikoProductionDeps['reviewActionBridge'],signal:AbortSignal,alreadyStarted=false,
+):Promise<H3ActionBridge|undefined>{
+  if(!review)return undefined
+  const marks=[...scene.matchAll(/\[(?:speaker|scene-id):[^\]]+\]/giu)].map(m=>m[0])
+  let visual=scene.replace(/\[(?:speaker|scene-id):[^\]]+\]/giu,'').trim()
+  if(line&&visual.includes(line))visual=visual.replace(line,'').trim()
+  // Keep legacy sealed evidence for already-started work; a new pre-GPU
+  // attempt must use the independently observed endpoint contract.
+  const nextPath=path.replace(/-v1\.json$/u,'-v2.json')
+  const nextRaw=await optional(nextPath)
+  const legacyRaw=alreadyStarted&&!nextRaw?await optional(path):undefined
+  const identity={ version:legacyRaw?1:2,ordinal,previousSha:prior.sha,previousFrame:prior.lastKeptFrame,sourceSha:hash(scene),
+    dialogueSha:hash(line) }
+  const raw=nextRaw??legacyRaw
+  if(raw){
+    const stored=JSON.parse(raw.toString()) as { identity:typeof identity;result:H3ActionBridge;sha:string }
+    if(JSON.stringify(stored.identity)!==JSON.stringify(identity)||stored.sha!==hash(JSON.stringify(stored.result))
+      ||typeof stored.result?.scene!=='string'||!stored.result.scene.trim()||stored.result.scene.length>2400)
+      throw Error('Recibo de continuidad observada alterado.')
+    return stored.result
+  }
+  // Old preserved candidates are re-reviewed, never silently assigned a different prompt.
+  if(alreadyStarted)return undefined
+  const result=await review({ ordinal,scene:visual,line,memory,prior },signal)
+  if(!result.scene.trim()||result.scene.length>(result.scene===visual?1600:1400)
+    ||/\[(?:speaker|cast|anchor|cut|scene-id)\b/iu.test(result.scene))
+    throw Error('La accion corregida debe conservar el contrato original de reparto y dialogo.')
+  const resolved=result.scene===visual?scene:[...marks,result.scene].filter(Boolean).join(' ')
+  const receipt={ ...result,scene:resolved }
+  await writeFile(nextPath,JSON.stringify({ identity,result:receipt,sha:hash(JSON.stringify(receipt)) }),{ flag:'wx' })
+  return receipt
 }
 function timelineSha(timeline:NikoTimeline):string{return hash(JSON.stringify(timeline))}
 function applyJoinOverride(plan:Plan,timeline:NikoTimeline,ordinal:number,record:Record<string,unknown>,
@@ -573,13 +640,25 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         throw Error('La reparación registrada de la toma '+ordinal+' no tiene recibo aceptado.')
       const sceneIdMarker=/\[scene-id:\s*[a-z0-9][a-z0-9_-]{0,79}\]/u.exec(clock.scene)?.[0]??''
       const speakerMarker=/\[speaker:\s*[^\]]+\]/iu.exec(clock.scene)?.[0]??''
-      const scene=repair
+      let scene=repair
         ? repair.replacementScene!==undefined
           ? [sceneIdMarker,speakerMarker,repair.replacementScene.trim(),
             'Start from the locked opening frame; keep the camera axis and physical state.'].filter(Boolean).join(' ')
           : clock.scene+' Editorial repair: '+repair.direction.trim()
             +' Start from the locked opening frame; keep the camera axis and physical state.'
         : clock.scene
+      const bridgePriorClock=timeline.shots[ordinal-2]
+      const bridgePrior=previous?.candidate
+      const bridge=bridgePrior&&bridgePriorClock?await resolveObservedActionBridge(
+        join(folder,shotId+(repair?'-repair-'+repairLineage(repair):'')+'-action-bridge-v1.json'),
+        ordinal,scene,line,{ ...bridgePrior.video,path:join(folder,'h3-receipts-v1','attempts',bridgePrior.attemptId,'video.mp4'),
+          frames:bridgePriorClock.deliveredFrames,lastKeptFrame:bridgePriorClock.keepFrames-1 },
+        continuityContext(previousMemory),deps.reviewActionBridge,signal,
+        !!await optional(join(folder,shotId+(repair?'-repair-'+repairLineage(repair):'')+'.json')),
+      ):undefined
+      if(bridge)scene=bridge.scene
+      const bridgeContext=bridge?' Validated real opening: '+bridge.opening+'. Completed actions, do not replay: '
+        +bridge.completed.join('; ').slice(0,850)+'. Pending actions: '+bridge.pending.join('; ').slice(0,850)+'. ':''
       const sceneKey=/\[scene-id:\s*([a-z0-9][a-z0-9_-]{0,79})\]/u.exec(scene)?.[1]
       const returningWide=sceneKey?selectLastApprovedWideAnchor(observedMemory,
         { revisionSha:revision,sceneKey,beforeOrdinal:ordinal }):undefined
@@ -629,12 +708,15 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           const expected=openingGuide?JSON.stringify({ ...identity,guideSha:hash(openingGuide) }):''
           if(!receipt||!openingGuide||receipt.toString()!==expected)throw Error('Recibo de ancla inicial alterado.')
         }else{
-          const guidePrompt=anchor.prompt+technicalExperience+continuityContext(previousMemory)
+          const observedStill=bridge?buildNikoObservedOpeningPrompt(bridge,clock,anchor.prompt,plan.visualStyle):undefined
+          const guidePrompt=observedStill?.prompt??(anchor.prompt+technicalExperience+continuityContext(previousMemory)+bridgeContext
             +(returningWide?' Historical scene-return wide anchor: accepted shot '+returningWide.ordinal+', frame '+returningWide.frame+'. It is prior staging evidence, not the current physical state.':'')
-            +(repair?' Editorial continuity: '+repair.direction.trim():'')
+            +(repair?' Editorial continuity: '+repair.direction.trim():''))
           let lastFinding=''
           openingGuide=await deps.prepareOpeningGuide({ ordinal,group,prompt:guidePrompt,cast:clock.cast,
-            prior,references:anchor.returning,...(repair?{ editorialDirection:repair.direction.trim() }:{} ),
+            prior,references:anchor.returning,
+            ...(observedStill?{ editorialDirection:observedStill.editorialDirection }
+              :repair?{ editorialDirection:repair.direction.trim() }:{}),
             onCandidate:async (review)=>{
               if(!review.png.length||review.png.length>4*1024*1024)throw Error('Invalid guide review image.')
               const sha=hash(review.png),reason=review.reason?.slice(0,500)
@@ -857,7 +939,9 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
               trimTailFrames:clock.deliveredFrames-clock.keepFrames,
               followingContinuation:timeline.shots[ordinal]?.continuation===true,
               timeline:{ ordinal,previousScene:timeline.shots[ordinal-2]?.scene,
-                ...(previousMemory?{ previousObservation:(technicalExperience+continuityContext(previousMemory)).slice(0,4000) }:{}),
+                ...(previousMemory?{
+                  previousObservation:(bridgeContext+technicalExperience+continuityContext(previousMemory)).slice(0,4000),
+                }:{}),
                 futureScenes:timeline.shots.slice(ordinal,ordinal+3).map(s=>s.scene),
                 visualStyle:plan.visualStyle,...(timeline.cutAware?{ visibleCast:clock.cast }:{}),
                 ...(!clock.continuation?{ openingAnchor:clock.anchor }:{}) },
@@ -1121,12 +1205,20 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
     await mkdir(repairRoot,{ recursive:true })
     const guidePath=join(repairRoot,'verified-opening.png'),receiptPath=guidePath+'.json'
     let guide:Buffer|undefined=await optional(guidePath);const receipt=await optional(receiptPath)
-    const prompt=replacementScene
-      ? 'Compose the opening only, from this corrected shot: '+replacementScene
+    const repairLine=plan.dialogue?.[total-1]??''
+    const proposedScene=replacementScene??clock.scene+' Editorial repair: '+direction
+    const actionBridge=await resolveObservedActionBridge(join(repairRoot,'action-bridge-v1.json'),total,
+      proposedScene,repairLine,prior,continuityContext(previousMemory),deps.reviewActionBridge,signal,!!guide||repair.resumeOnly===true)
+    const actualScene=actionBridge?.scene??replacementScene
+    const actualOpening=actionBridge?'Use the observed physical opening: '+actionBridge.opening
+      +'. Completed actions must not replay: '+actionBridge.completed.join('; ').slice(0,850)+'. Pending: '+actionBridge.pending.join('; ').slice(0,850):openingDirection
+    const prompt=actualScene
+      ? 'Compose the opening only, from this corrected shot: '+actualScene
         +'. Visible cast: '+(clock.cast.join(', ')||'none')+'. Visual style: '+(plan.visualStyle??'original')
-        +'. Editorial continuity: '+direction
-      : anchor.prompt+' Editorial continuity: '+openingDirection
-    const guidePrompt=prompt+continuityContext(previousMemory)
+        +'. Editorial continuity: '+actualOpening
+      : anchor.prompt+' Editorial continuity: '+actualOpening
+    const observedStill=actionBridge?buildNikoObservedOpeningPrompt(actionBridge,clock,anchor.prompt,plan.visualStyle):undefined
+    const guidePrompt=observedStill?.prompt??(prompt+continuityContext(previousMemory))
     if(guide||receipt){
       if(!guide||!receipt||receipt.toString()!==JSON.stringify({ ...identity,guideSha:hash(guide) }))
         throw Error('Recibo de revisión alterado.')
@@ -1134,7 +1226,7 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
       let lastFinding=''
       const reviewRoot=join(repairRoot,'guide-review-v1')
       guide=await deps.prepareOpeningGuide({ ordinal:total,group:anchor.png,prompt:guidePrompt,cast:clock.cast,prior,
-        references:anchor.returning,editorialDirection:openingDirection,onCandidate:async (review)=>{
+        references:anchor.returning,editorialDirection:observedStill?.editorialDirection??actualOpening,onCandidate:async (review)=>{
           if(!review.png.length||review.png.length>4*1024*1024)throw Error('Invalid guide review image.')
           const sha=hash(review.png),reason=review.reason?.slice(0,500)
           const record={ version:1,sha,stage:review.stage,status:review.status,reason }
@@ -1154,9 +1246,9 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
     const line=plan.dialogue?.[total-1]??''
     const speakerMatch=/\[speaker:\s*([^\]]+)\]/iu.exec(clock.scene)
     const speakerMarker=speakerMatch?.[0]
-    const scene=replacementScene
-      ? replacementScene+' Start from the locked opening frame; keep the camera axis and physical state.'
-        +(line&&speakerMarker?' '+speakerMarker+' '+line:'')
+    const scene=actualScene
+      ? actualScene+' Start from the locked opening frame; keep the camera axis and physical state.'
+        +(line&&speakerMarker&&!actualScene.includes(speakerMarker)?' '+speakerMarker+' '+line:'')
       : clock.scene+' Editorial repair: '+direction+' Start from the locked opening frame; keep the camera axis and physical state.'
     const { shotAudio,...audio }=plan.nativeAudio
     const selectedAudio=shotAudio?.[total-1]
@@ -1178,7 +1270,8 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
         if(!png)throw Error('No se encontró el retrato original.');return png},
       render:(input)=>{if(repair.resumeOnly)throw Error('Falta el candidato de la reparacion guardada; no se generara otra toma.');return deps.render({ ...input,group:lockedGuide,openingGuide:lockedGuide })},
       verify:input=>deps.verify({ ...input,group:lockedGuide,prior,timeline:{ ordinal:total,previousScene:prevClock.scene,
-        futureScenes:[],visualStyle:plan.visualStyle,visibleCast:clock.cast,openingAnchor:prompt } }),
+        futureScenes:[],visualStyle:plan.visualStyle,visibleCast:clock.cast,openingAnchor:observedStill?.prompt??prompt,
+        previousObservation:(actualOpening+' '+continuityContext(previousMemory)).slice(0,4000) } }),
       ...(preview?{ preview:(item:NikoPreview)=>preview({ ...item,ordinal:item.ordinal===0?0:total,total }) }:{}),
       assemble:async(newPaths,output,_target,newClocks)=>{
         if(newPaths.length!==1||!newPaths[0]||newClocks.length!==1||!newClocks[0])throw Error('Revisión debe producir solo una toma.')

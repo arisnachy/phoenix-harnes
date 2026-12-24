@@ -750,3 +750,18 @@ test('dual-actor visual review preserves both canonical identities, group, prior
   assert.ok(refs.some(r=>r.png===group));assert.ok(refs.some(r=>r.png===priorFrame))
   assert.equal(nikoVisualIdentityReferences({ group,priorFrame,speaker:'Luis',speakerPng,identityRefs:[identityRefs[1]!] }).find(r=>r.label==='Luis')?.png,speakerPng)
 })
+
+test('opening guide uses only the observed instant and camera, not a pending action outcome',async()=>{
+  const { buildNikoObservedOpeningPrompt }=await import('../src/local-h3-niko-production.ts')
+  const bridge={ scene:'Camera cuts to a wider angle. Ana lowers both hands to her sides.',
+    opening:'Ana faces Luis with hands at hip height.',completed:['Ana checked the watch.'],
+    pending:['Ana lowers both hands to her sides.','Luis raises his hand and speaks.'],reason:'Observed state confirms the opening.' }
+  const result=buildNikoObservedOpeningPrompt(bridge,{ scene:'Camera cuts to a wider angle. Ana lowers her hands.',cast:['Ana','Luis'] },
+    'Both on the same platform, arms at sides.','Anime')
+  assert.ok(result)
+  assert.match(result.prompt,/hands at hip height/u)
+  assert.match(result.prompt,/Camera cuts to a wider angle/u)
+  assert.doesNotMatch(result.prompt,/lowers both hands|arms at sides|raises his hand|checked the watch/u)
+  assert.doesNotMatch(result.editorialDirection,/lowers both hands|raises his hand/u)
+  assert.equal(buildNikoObservedOpeningPrompt(bridge,{ scene:'Hours later, new location.',cast:['Ana'] },'Same style.','Anime'),undefined)
+})

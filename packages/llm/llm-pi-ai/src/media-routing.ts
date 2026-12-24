@@ -24,6 +24,15 @@ const videoAction = new RegExp(
 
 /** Applied both to the native tool schema and only actual video-production turns. */
 export const localH3PreflightGuide = [
+  'Regla para todo video con varias tomas: conserva la ficha de personajes, mano y estado de objetos, vestuario, luz y estilo. '
+    + 'Fija el modelo, perfil, resolución, FPS y configuración de toda la escena. '
+    + 'La continuidad directa usa el contexto audiovisual latente aceptado; 22 o 39 fotogramas solo según perfil calificado, '
+    + 'y nunca un solo fotograma como sustituto de la fase de movimiento.',
+  'En el montaje parte siempre de los clips originales aprobados; no corrijas sobre un video ya corregido. '
+    + 'El acabado automático mide color, brillo y nitidez del fondo y verifica el resultado real, sin ocultar cambios de pose, '
+    + 'manos, objetos, cara ni movimiento de cámara. Si un empalme requiere revisión, no entregues como aprobado: '
+    + 'conserva tomas y evidencia, corrige solo el segmento afectado con el presupuesto de reintentos del Host. '
+    + 'Conserva los cortes y cambios de iluminación deliberados; reserva el solape a la continuidad validada.',
   // Independently expressed local guidance informed by the official H3 skill,
   // teskor-hub/minimax-h3-skill and seraphinawolfe/minimax-h3-creative-agent-skill.
   'Ejecuta todo sin API ni servicios de pago. Para un corto, crea un plan breve en una pasada: usa el validador en CPU para comprobar el reloj y las referencias; '

@@ -11,3 +11,11 @@ test('the offline H3 director guide separates identity, composition and audio ro
   assert.match(guide,/no repitas una llamada que ya agotó/u)
   assert.match(guide,/validador en CPU/u)
 })
+
+test('multi-clip delivery uses original clips and blocks an unresolved seam instead of hiding it',()=>{
+  const guide=localH3PreflightGuide.join(' ')
+  assert.match(guide,/clips originales/u)
+  assert.match(guide,/color, brillo y nitidez/u)
+  assert.match(guide,/requiere revisión, no entregues/u)
+  assert.match(guide,/no corrijas sobre un video ya corregido/u)
+})

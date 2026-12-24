@@ -422,6 +422,18 @@ test('repair recovers the exact prior brief of a completed-but-rejected master w
   // not change the direction or spend another GPU render.
   assert.deepEqual(findLocalH3StandaloneResume([...prior,resumeRepair,call('again',repair)],'again',true),
     { kind:'resume',args:plan,replayHumanQuote:resume.data.content[0]!.text,replayRepair:savedRepair.standaloneRepair })
+  // Re-repairing an already delivered revision must still replay the original
+  // admitted human intent; without it the native audio and ending policy change
+  // the production hash, even when the tool arguments are identical.
+  const deliveredPath='C:/workspace/.artifacts/generated-videos/minimax-h3-11111111-1111-4111-8111-111111111111.mp4'
+  const delivered={ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:'delivered-repair' },
+    content:[{ type:'tool-result',isError:false,content:[{ type:'text',text:'Video local generado: '+deliveredPath+' MP4 de 3848883 bytes.' }] }] } } }
+  const completed=[...prior,resumeRepair,call('delivered-repair',savedRepair),media('delivered-repair','accepted',2,'c'),
+    media('delivered-repair','assembly',2,'c'),delivered,humanRepair]
+  assert.deepEqual(findLocalH3StandaloneResume([...completed,call('fresh',repair)],'fresh',true),
+    { kind:'resume',args:plan,replayHumanQuote:resume.data.content[0]!.text })
+  assert.equal(findLocalH3StandaloneResume([...completed,call('fresh',repair),result('fresh','INVALID_ARGS'),
+    call('duplicate-fresh',repair)],'duplicate-fresh',true).kind,'unavailable')
   const denied=[...prior,resumeRepair,call('denied',repair),result('denied','TOOL_NOT_OFFERED')]
   assert.deepEqual(findLocalH3StandaloneResume([...denied,resumeRepair,call('again',repair)],'again',true),
     { kind:'resume',args:plan,replayHumanQuote:resume.data.content[0]!.text,replayRepair:savedRepair.standaloneRepair })
