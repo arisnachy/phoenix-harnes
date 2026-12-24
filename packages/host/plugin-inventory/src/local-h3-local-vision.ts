@@ -237,6 +237,18 @@ const sceneReviewInstructions='Compara referencias aprobadas y el storyboard con
   +'Si no puedes confirmar la geometría o identidad por oclusión, usa unclear; marca mismatch solo con contradicción visible y concreta. '
   +'No confundas elementos persistentes con eventos futuros. '
   +'Si no se distingue usa unclear; no inventes lo que no ves. No revises boca ni audio; nunca apruebes una toma.'
+const boundaryReviewInstructions='Solo la frontera fisica indicada por los dos fotogramas adyacentes; las muestras cercanas son contexto de esa transición. '
+  +'Devuelve solo JSON {findings:[{check,decision,frames,reason}]}. EXACTAMENTE cast, props, style, continuity; añade narrative solamente con línea temporal. '
+  +'decision: match, mismatch o unclear. Describe evidencia visible de identidad, vestuario, objetos, estilo, posición, dirección, fase de movimiento y continuidad. '
+  +H3_STYLE_EVIDENCE_CONTRACT+H3_PROP_TOPOLOGY_EVIDENCE_CONTRACT
+  +'No evalúes la culminación de la escena completa: un gesto o frase posterior no debe existir en el fotograma inicial del corte. '
+  +'La composición inicial aprobada describe el estado esperado al entrar; las acciones posteriores no son requisitos de los fotogramas de la frontera. '
+  +'Contrasta el último estado visible anterior con el primero siguiente, identificando los objetos por su aspecto y poseedor real. '
+  +'Si cambia poseedor, posición, apoyo o fase, exige evidencia física y causa visible; un corte no puede inventar recepción, agarre o liberación. '
+  +'Si conserva el poseedor correcto y la fase, un cambio previsto de tamaño, perspectiva o encuadre es válido; no exijas que un actor fuera de campo aparezca. '
+  +'Verifica que no haya fotogramas duplicados, fantasmas, interpenetración, deformación o salto físico injustificado; comprueba luz y extras que siguen visibles. '
+  +'Cita los dos fotogramas adyacentes en continuity y narrative. No confundas movimientos futuros con un salto físico. '
+  +'Si falta evidencia relevante usa unclear, no inventes acción ni identidad. No determines voz ni sincronía en esta revisión visual.'
 const mouthReviewInstructions='Compara cada fotograma con el retrato canónico del personaje esperado. Describe solo la boca visible. '
   +'Para cada etiqueta usa open si reconoces inequívocamente al esperado con boca abierta, sin otro actor con boca abierta o dudosa; '
   +'closed si el esperado es inequívoco con boca cerrada, sin otro actor con boca abierta o dudosa; '
@@ -310,18 +322,19 @@ export function createH3LocalVisionVerifier(options: Options) {
 
         const checkScene=async(frames:readonly VisualFrame[],speechState?:string)=>{
           const refs=referenceParts(review.references),samples=frameParts(frames)
+          const instructions=review.boundaryFrame!==undefined?boundaryReviewInstructions:sceneReviewInstructions
           const content=[storyboard,...(speechState?[text(speechState)]:[]),...timelineText,
             ...(options.corroborateSceneMismatch?[...samples,...refs]:[...refs,...samples])]
           let initial:unknown[]
           try{
-            initial=await run('Escena',sceneReviewInstructions,content,sceneChecks,frames)
+            initial=await run('Escena',instructions,content,sceneChecks,frames)
           }catch(error){
             turn.throwIfAborted()
             if(!options.sceneSchemaRecovery||!(error instanceof H3PhaseSchemaFailure))throw error
             // One independent bounded pass for each smaller disjoint contract, same real frames.
             // All mandatory findings are still required; transport failure does not trigger replay.
             const focused=sceneChecks.slice(0,3),causal=sceneChecks.slice(3)
-            const partial=async(checks:readonly string[])=>run('Escena focalizada',sceneReviewInstructions+
+            const partial=async(checks:readonly string[])=>run('Escena focalizada',instructions+
               ' En esta fase revisa SOLAMENTE estas categorias: '+checks.join(', ')+'.',
             content,checks,frames,1)
             initial=[...await partial(focused),...await partial(causal)]
@@ -335,7 +348,7 @@ export function createH3LocalVisionVerifier(options: Options) {
             if(options.composeContactSheet&&frames.length<=5){
               const sheet=await options.composeContactSheet(frames.map((f,i)=>({ label:frameLabel(i),png:f.png })),turn)
               const labelled=frames.map((f,i)=>frameLabel(i)+' = fotograma real '+f.frame).join('; ')
-              second=await run('Escena independiente',sceneReviewInstructions+
+              second=await run('Escena independiente',instructions+
                 ' La imagen de contacto contiene SOLO fotogramas reales. Lee los paneles por sus etiquetas, no por el guion. '
                 +'Contrasta objetos en las manos, sujetos parcialmente ocultos y posiciones antes de decidir. '
                 +'Las otras imagenes son referencias, nunca sustituir los paneles. Cuando no se distingue con certeza, usa unclear.',

@@ -13,8 +13,8 @@ import type { Plan } from './local-h3-production.js'
 import { produceNikoDirector, repairNikoShot, type NikoProductionDeps, type NikoGuideReview, type NikoPreviewSink } from './local-h3-niko-production.js'
 import { verifyLocalH3Dialogue, type NativeH3SpeechBounds, type H3SpeechEvidence } from './local-h3-dialogue.js'
 import { alignNgShotSpeech } from './local-h3-ng-speech.js'
-import { buildNiko12AudioScope, assessNiko12MasterAudio } from './local-h3-niko-master-audio.js'
-import { planNikoSeamReviews, assessNikoMasterVisualReview, type NikoMasterVisualReview } from './local-h3-niko-master-visual.js'
+import { buildNiko12AudioScope, assessNiko12MasterAudio, reviewNikoMasterShotAudio } from './local-h3-niko-master-audio.js'
+import { buildNikoBoundaryStoryboard, planNikoSeamReviews, assessNikoMasterVisualReview, type NikoMasterVisualReview } from './local-h3-niko-master-visual.js'
 import { assessNgBoundaryPlan } from './local-h3-ng-continuity.js'
 import { observeH3WorldSamples, createH3LocalVisionVerifier, findH3SpeakerCrop, verifyH3Anchor } from './local-h3-local-vision.js'
 import { composeH3FaceContactSheet, extractH3VisualFrames, h3ConfirmedReviewMismatch } from './local-h3-visual-review.js'
@@ -77,6 +77,25 @@ from PIL import Image
 x,y,w,h=map(int,sys.argv[3:])
 with Image.open(sys.argv[1]) as im:
  im.crop((x,y,x+w,y+h)).save(sys.argv[2],format='PNG')
+`
+// A lossless ALAC copy of the exact decoded master interval, not a replacement soundtrack.
+const masterAudioSliceScript=`import av,sys,io,base64,numpy as np
+from fractions import Fraction
+path,start,end=sys.argv[1:];sr=48000
+start=int(start)*sr//24;end=int(end)*sr//24
+with av.open(path) as c:
+ r=av.AudioResampler(format='fltp',layout='stereo',rate=sr)
+ pcm=np.concatenate([o.to_ndarray() for fr in [*c.decode(audio=0),None] for o in r.resample(fr)],axis=1)
+if start<0 or end<=start or end>pcm.shape[1]:raise RuntimeError('Master interval incomplete')
+source=(np.clip(pcm[:,start:end],-1,1)*2147483647).astype(np.int32)
+output=io.BytesIO()
+with av.open(output,'w',format='mp4') as o:
+ s=o.add_stream('alac',rate=sr);s.layout='stereo'
+ for n in range(0,source.shape[1],4096):
+  f=av.AudioFrame.from_ndarray(source[:,n:n+4096],format='s32p',layout='stereo');f.sample_rate=sr;f.pts=n;f.time_base=Fraction(1,sr)
+  for pkt in s.encode(f):o.mux(pkt)
+ for pkt in s.encode(None):o.mux(pkt)
+print(base64.b64encode(output.getvalue()).decode())
 `
 // Independent-cut boundaries and the final shot may be trimmed in the verified speech-free tail.
 const assembleScript = `import av,sys,json
@@ -382,8 +401,8 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       if(!language||!released)return pending
       try{
         const data=await readFile(master,{ signal }),candidateSha=hash(data)
-        const identity=hash(Buffer.from(JSON.stringify({ candidateSha,scope,language })))
-        const path=master+'.audio-review-'+identity+'.json'
+        const identity=hash(Buffer.from(JSON.stringify({ candidateSha,scope,language,policy:2 })))
+        const path=master+'.audio-review-v2-'+identity+'.json'
         const cached=await lstat(path).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
         if(cached){
           if(!cached.isFile()||cached.isSymbolicLink()||cached.size>262144)return pending
@@ -395,12 +414,13 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
             voice:boolean|'review'
             evidence?:H3SpeechEvidence
             decision:ReturnType<typeof assessNiko12MasterAudio>
+            segmented?:Awaited<ReturnType<typeof reviewNikoMasterShotAudio>>
           }
-          if(saved.version!==1||saved.candidateSha!==candidateSha||saved.identity!==identity
+          if(saved.version!==2||saved.candidateSha!==candidateSha||saved.identity!==identity
             ||saved.decision?.approved!==false||saved.decision?.ambient!=='not-observed')return pending
           const savedBounds=alignNgShotSpeech(scope.shots,saved.evidence?.first,saved.evidence?.second,language,
             saved.evidence?.third,16,saved.evidence?.thirdTokenClock)
-          const decision=assessNiko12MasterAudio(scope,saved.voice===true,savedBounds)
+          const decision=assessNiko12MasterAudio(scope,saved.segmented?.voice??saved.voice,saved.segmented?.bounds??savedBounds)
           captureMusicAudio(candidateSha,scope,decision,bytes)
           return decision.warning
         }
@@ -411,9 +431,23 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         const evidence=speech.evidence
         const bounds=alignNgShotSpeech(scope.shots,evidence?.first,evidence?.second,language,
           evidence?.third,16,evidence?.thirdTokenClock)
-        const decision=assessNiko12MasterAudio(scope,voice,bounds)
+        const preliminary=assessNiko12MasterAudio(scope,voice,bounds)
+        const segmented=preliminary.status==='needs-review'&&voice!==false?await reviewNikoMasterShotAudio(scope,voice,{
+          extract:async(firstFrame,lastExclusive)=>{
+            const result=await run(media.python,['-I','-c',masterAudioSliceScript,master,String(firstFrame),String(lastExclusive)],
+              { signal,windowsHide:true,timeout:60_000,maxBuffer:16*1024*1024 })
+            return Buffer.from(result.stdout.trim(),'base64')
+          },
+          verify:async(bytes,shot)=>{
+            let measured:NativeH3SpeechBounds|undefined,detail:H3SpeechEvidence|undefined
+            const voice=await verifyLocalH3Dialogue(bytes,shot.line,language,signal,shot.speaker,(b)=>{measured=b},
+              (shot.lastExclusive-shot.firstFrame)/24-.08,undefined,'strict-pronunciation',(e)=>{detail=e})
+            return { voice,...(measured?{ bounds:measured }:{}),...(detail?{ evidence:detail }:{}) }
+          },
+        }):undefined
+        const decision=assessNiko12MasterAudio(scope,segmented?.voice??voice,segmented?.bounds??bounds)
         if(hash(await readFile(master,{ signal }))!==candidateSha)return pending
-        const bytes=Buffer.from(JSON.stringify({ version:1,candidateSha,identity,voice,decision,evidence }))
+        const bytes=Buffer.from(JSON.stringify({ version:2,candidateSha,identity,voice,decision,evidence,segmented }))
         await writeFile(path,bytes,{ flag:'wx',signal })
         captureMusicAudio(candidateSha,scope,decision,bytes)
         return decision.warning
@@ -457,8 +491,8 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
           const first=clocks[before],second=clocks[after]
           if(head===undefined||tail===undefined||!first||!second)return unavailable
           const kind=before!==after?(second.continuation?'continuidad directa':'corte intencional previsto'):'cambio visible medido'
-          // Preserve both full authored scenes and separate the boundary instructions.
-          const storyBoard=second.scene
+          // Full actions are verified per shot; a boundary uses the authored opening and real adjacent frames.
+          const storyBoard=buildNikoBoundaryStoryboard(first,second,window.boundaryFrame,kind)
           const boundaryContext='Empalme '+kind+' en fotograma '+window.boundaryFrame+'. Compara estado fisico real antes y despues: '
             +'posicion, trayectoria, fase de movimiento, manos, apoyo, objetos, mirada, vestuario, luz y continuidad narrativa. '
             +'Verifica interacciones obligatorias: contacto, agarre, liberacion y nuevo poseedor; no infieras que se completaron fuera del cuadro. '
@@ -469,12 +503,13 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
             rawFrames:targetFrames,trimHead:head,trimTail:targetFrames-tail-1,sampleOrdinals,
             boundaryFrame:window.boundaryFrame,visualOnly:true,
             timeline:{ ordinal:second.ordinal,previousScene:first.scene,previousObservation:boundaryContext,futureScenes:[],
+              ...(before!==after&&second.anchor?{ openingAnchor:second.anchor }:{}),
               ...(originalPlan.visualStyle?{ visualStyle:originalPlan.visualStyle }:{}) } },signal)
           results.push({ window,verdict })
         }
         if(hash(await readFile(master,{ signal }))!==candidateSha)return unavailable
         const report={ version:1,candidateSha,approval:'not-issued',measured,results,remaining:review.remaining }
-        const receipt=master+'.seam-review-'+candidateSha+'.json'
+        const receipt=master+'.seam-review-v2-'+candidateSha+'.json'
         await writeFile(receipt,JSON.stringify(report),{ flag:'wx',signal }).catch((e)=>{if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e})
         const decision=assessNikoMasterVisualReview(report,review.windows)
         if(decision.status==='consistent-samples'&&originalPlan.series&&targetFrames===288){

@@ -42,3 +42,20 @@ test('natural ending audits the actual expanded master rather than skipping fina
   assert.ok(scope);assert.equal(scope.frames,302);assert.equal(scope.seamFrame,144);assert.equal(scope.shots[1]?.lastExclusive,302)
   assert.equal(buildNiko12AudioScope(12,302,[clock(144,false,'Julia',158),clock(158,false,'Hombre',158)],lines),undefined)
 })
+
+test('resolve uncertain master speech using complete shot slices, never override a confirmed defect',async()=>{
+  const { reviewNikoMasterShotAudio }=await import('../src/local-h3-niko-master-audio.ts')
+  const scope=buildNiko12AudioScope(12,302,[clock(144,false,'Julia',158),clock(158,false,'Hombre',158)],lines,true)!
+  const seen:Array<[number,number]>=[]
+  const deps={ extract:async(start:number,end:number)=>{seen.push([start,end]);return Buffer.from(`${start}:${end}`)},
+    verify:async(_bytes:Buffer,shot:typeof scope.shots[number])=>({ voice:true as const,
+      bounds:{ start:.3,end:shot.firstFrame===0?2.24:6.40 } }) }
+  const resolved=await reviewNikoMasterShotAudio(scope,'review',deps)
+  assert.deepEqual(seen,[[0,144],[144,302]])
+  assert.equal(resolved?.voice,true)
+  assert.equal(assessNiko12MasterAudio(scope,true,resolved?.bounds??[]).status,'dialogue-corroborated')
+  assert.equal(await reviewNikoMasterShotAudio(scope,false,deps),undefined)
+  assert.equal(seen.length,2)
+  const late=await reviewNikoMasterShotAudio(scope,'review',{ ...deps,verify:async()=>({ voice:true,bounds:{ start:1,end:6.58 } }) })
+  assert.equal(late?.voice,'review')
+})

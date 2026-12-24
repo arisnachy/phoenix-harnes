@@ -609,6 +609,8 @@ test('physical seam corroboration requires exact adjacent frames and the same in
         calls++
         const body=JSON.parse(String(opts?.body)),parts=body.messages[1].content
         if(calls===1){
+          assert.match(body.messages[0].content,/Solo la frontera fisica/u)
+          assert.doesNotMatch(body.messages[0].content,/inicio, mitad y final reales del candidato/u)
           const indexFrame=parts.findIndex((p:{ text?:string })=>p.text?.includes('Fotograma real 207'))
           const indexRef=parts.findIndex((p:{ text?:string })=>p.text?.includes('Referencia externa R1'))
           assert.ok(indexFrame>=0&&indexRef>indexFrame)

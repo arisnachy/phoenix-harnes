@@ -44,3 +44,14 @@ test('master seam review covers every retained-shot boundary, independent of dur
   assert.deepEqual(p.windows[1]?.sampleOrdinals,[282,287,288,289,294])
   assert.throws(()=>planNikoSeamReviews(432,[288,144],[]))
 })
+
+test('a seam checks the exact opening state, never demands the planned later motion in the first six frames',async()=>{
+  const { buildNikoBoundaryStoryboard }=await import('../src/local-h3-niko-master-visual.ts')
+  const source={ ordinal:1,scene:'She offers, he grasps the cup and she releases it.',anchor:'Woman holds cup.' }
+  const next={ ordinal:2,scene:'He lifts the cup with both hands near his chest and smiles.',anchor:'Man holds same cup in his right hand.' }
+  const storyboard=buildNikoBoundaryStoryboard(source,next,144,'corte intencional previsto')
+  assert.match(storyboard,/Man holds same cup in his right hand/)
+  assert.doesNotMatch(storyboard,/both hands near his chest/)
+  assert.match(storyboard,/139|143|144/)
+  assert.match(storyboard,/No exigir acciones posteriores/u)
+})

@@ -1,3 +1,14 @@
+/** Only the intended opening belongs to an actual retained-shot boundary.
+ * Later movement is reviewed over the full shot, not projected onto the seam. */
+export function buildNikoBoundaryStoryboard(first:{ ordinal:number;scene:string;anchor:string },
+  second:{ ordinal:number;scene:string;anchor:string },frame:number,kind:string):string{
+  if(!Number.isSafeInteger(frame)||frame<1)throw Error('Invalid physical boundary')
+  const scope='Empalme '+kind+'; fotogramas reales '+(frame-1)+' y '+frame+'. '
+  const temporal='No exigir acciones posteriores en esta ventana de empalme. '
+    +'Comprueba solo el estado físico, la fase de acción, la causalidad y el movimiento que cruzan estos fotogramas.'
+  if(first.ordinal===second.ordinal)return scope+'Contexto de escena, no estado exigido en cada fotograma: '+second.scene.slice(0,850)+'. '+temporal
+  return scope+'Estado inicial planificado: '+(second.anchor.trim()||'Continúa el estado real anterior salvo una transición visible.').slice(0,1000)+'. '+temporal
+}
 /** Review every actual retained-frame join, not just one exact-duration profile.
  * Extra detector candidates are bounded separately; unreviewed cuts remain pending. */
 export function planNikoSeamReviews(frames:number,seams:readonly number[],cuts:readonly { frame:number }[]){

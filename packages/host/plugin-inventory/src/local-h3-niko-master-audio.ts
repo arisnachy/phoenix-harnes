@@ -46,3 +46,24 @@ export function assessNiko12MasterAudio(
   return { status,approved:false as const,ambient:'not-observed' as const,handleReview:scope.handleReview,scope,bounds,
     warning:warning+' Continuidad acústica y sincronía labial final aún no certificadas; no apliqué fundidos sin fragmentos de audio fuente verificados.' }
 }
+
+/** Re-evaluate complete physical windows of the actual master when global ASR is ambiguous.
+ * No words are removed, generated or replaced; do not overturn a corroborated global defect. */
+export async function reviewNikoMasterShotAudio(scope:Niko12AudioScope,wholeVoice:boolean|'review',deps:{
+  extract:(firstFrame:number,lastExclusive:number)=>Promise<Buffer>
+  verify:(bytes:Buffer,shot:Shot)=>Promise<{ voice:boolean|'review';bounds?:{ start:number;end:number };evidence?:unknown }>
+}):Promise<{ voice:true|'review';bounds:readonly (Bounds|undefined)[];segments:readonly unknown[] }|undefined>{
+  if(wholeVoice===false)return undefined
+  const bounds:Array<Bounds|undefined>=[],segments:unknown[]=[]
+  for(const shot of scope.shots){
+    const result=await deps.verify(await deps.extract(shot.firstFrame,shot.lastExclusive),shot)
+    const b=result.bounds
+    const start=b?shot.firstFrame+Math.ceil(b.start*24):0,end=b?shot.firstFrame+Math.floor(b.end*24):0
+    const latest=b?shot.firstFrame+Math.ceil(b.end*24):0
+    const valid=result.voice===true&&!!b&&Number.isFinite(b.start)&&Number.isFinite(b.end)&&b.start>=0
+      &&b.end>b.start&&end>start+1&&latest<=shot.lastExclusive-2
+    bounds.push(valid?{ speaker:shot.speaker,startFrame:start,endFrame:end,latestEndFrame:latest }:undefined)
+    segments.push({ shot,result })
+  }
+  return { voice:bounds.every(Boolean)?true:'review',bounds,segments }
+}
