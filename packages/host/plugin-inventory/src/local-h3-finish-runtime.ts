@@ -1,4 +1,5 @@
 import { localH3ContinuityGrade } from './local-h3-assembly.js'
+import { localH3OpticalFinish,provisionH3OpticalFinishProfile } from './local-h3-optical-finish-runtime.js'
 import { lstat, readFile, writeFile, realpath, copyFile, unlink } from 'node:fs/promises'
 import { constants, createReadStream } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
@@ -411,9 +412,11 @@ finally:
 
 /** Only shot boundaries verified against a real native master may enter finishing. */
 export type H3SeamFinishBoundary={ frame:number;match:boolean }
+export type H3SeamMeasuredMetric={ frame:number;pixelDifference:number;histogramDifference:number;colorShift:number }
 export function planH3SeamFinish(
   shots:readonly { keepFrames:number;continuation:boolean;scene:string;anchor:string }[],
   verifiedBoundaries:readonly number[],
+  measured:readonly H3SeamMeasuredMetric[]=[],
 ):H3SeamFinishBoundary[]{
   let frame=0
   return shots.slice(1).map((shot,i)=>{
@@ -426,8 +429,13 @@ export function planH3SeamFinish(
     const deliberate=new RegExp(String.raw`\b(?:flashback|time jump|next morning|next day|different room|new location|elipsis|`
       +String.raw`dia siguiente|otra habitacion|cambio de lugar|lights? (?:go|turn|switch) (?:out|off|on)|`
       +String.raw`light(?:ing)? (?:changes?|darkens?|brightens?)|se apagan? las luces|cambia la luz|relampago|lightning)\b`, 'iu')
+    // Actual adjacent pixels can establish a stable opening even when Qwen
+    // describes a novel location or camera with different vocabulary. Optical
+    // flow still checks the geometry and rejects unsafe transforms afterwards.
+    const sameMeasured=measured.some(m=>m?.frame===frame&&[m.pixelDifference,m.histogramDifference,m.colorShift]
+      .every(v=>Number.isFinite(v)&&v>=0)&&m.pixelDifference<=.04&&m.histogramDifference<=.16&&m.colorShift<=.06)
     return { frame,match:verifiedBoundaries.includes(frame)&&!deliberate.test(direction)
-      &&(shot.continuation||explicitSame.test(direction)||stableLight.test(direction)||sameAxis) }
+      &&(shot.continuation||explicitSame.test(direction)||stableLight.test(direction)||sameAxis||sameMeasured) }
   })
 }
 
@@ -583,7 +591,7 @@ def seam_apply(frame,i,grade,pulses,offset,transform,aperture):
 // A residual grade is admitted only when matching textured background on both
 // sides agrees. Foreground changes and unrelated backgrounds are not targets.
 export const localH3SeamBackground=String.raw`
-def background_stats(a,b):
+def background_stats(a,b,spatial=False):
     coef=np.array([.2126,.7152,.0722],dtype=np.float32)
     offsets,ratios,detail_counts=[],[],[]
     for lo,hi in ((6,54),(156,210)):
@@ -601,23 +609,31 @@ def background_stats(a,b):
                     return float(np.mean(lap**2))
                 e1,e2=energy(u),energy(v)
                 if min(e1,e2)>4:old_edges.append(e1);new_edges.append(e2)
-        if len(ds)<20 or len(old_edges)<15:return None
+        if len(ds)<(40 if spatial else 20) or len(old_edges)<15:return None
         median=np.median(ds,axis=0)
-        if max(np.median(abs(ds-median),axis=0))>3.5:return None
+        if max(np.median(abs(ds-median),axis=0))>(4.5 if spatial else 3.5):return None
         offsets.append(median)
         # One high-contrast edge can dominate summed energy as the camera moves.
         # Each matched texture gets one vote; insufficient support cannot justify blur.
         ratios.append(float(np.median(np.sqrt(np.asarray(new_edges)/np.asarray(old_edges)))))
         detail_counts.append(len(old_edges))
-    if max(abs(offsets[0]-offsets[1]))>2.5:return None
-    delta=np.mean(offsets,axis=0)
-    return (delta,ratios,detail_counts) if max(abs(delta))<=12 else None
+    disagreement=float(np.max(abs(offsets[0]-offsets[1])))
+    if disagreement>(8 if spatial else 2.5):return None
+    delta=np.stack(offsets) if spatial else np.mean(offsets,axis=0)
+    return (delta,ratios,detail_counts) if np.max(abs(delta))<=12 else None
 
 def background_grade(im,delta,detail):
-    if max(abs(delta))>=.5:
+    if np.max(abs(delta))>=.5:
         rgb=np.asarray(im,dtype=np.float32)
         w=np.minimum(np.clip(rgb/20.,0,1),np.clip((255-rgb)/20.,0,1))
-        im=Image.fromarray(np.clip(np.rint(rgb+w*delta[None,None,:]),0,255).astype(np.uint8))
+        if delta.ndim==2:
+            # Smoothly interpolate between two independently matched background regions.
+            # No hard mask, no new pixels, no local flicker or geometry changes.
+            x=np.clip((np.linspace(0,1,rgb.shape[1])-.14)/.70,0,1).astype(np.float32)
+            correction=delta[0][None,:]*(1-x[:,None])+delta[1][None,:]*x[:,None]
+            correction=correction[None,:,:]
+        else:correction=delta[None,None,:]
+        im=Image.fromarray(np.clip(np.rint(rgb+w*correction),0,255).astype(np.uint8))
     if detail>0:im=Image.blend(im,im.filter(ImageFilter.GaussianBlur(radius=.65)),detail)
     elif detail<0:im=im.filter(ImageFilter.UnsharpMask(radius=.8,percent=round(-detail*100),threshold=4))
     return im
@@ -639,17 +655,21 @@ def prepare_background(path,plan,expected,grades,transforms,aperture):
             previous=np.zeros(3,np.float32);prior_detail=0.;continue
         a=np.asarray(background_grade(stills[b-1],previous,prior_detail),dtype=np.float32)
         scores=[background_stats(a,np.asarray(stills[j],dtype=np.float32)) for j in (b,b+3,b+6)]
+        spatial=False
+        if any(s is None for s in scores):
+            scores=[background_stats(a,np.asarray(stills[j],dtype=np.float32),True) for j in (b,b+3,b+6)]
+            spatial=True
         if any(s is None for s in scores):
             previous=np.zeros(3,np.float32);prior_detail=0.;continue
         entry=scores[0][0];settled=np.median([s[0] for s in scores[1:]],axis=0)
-        if max(abs(entry-settled))>3:
+        if np.max(abs(entry-settled))>(4 if spatial else 3):
             previous=np.zeros(3,np.float32);prior_detail=0.;continue
         confident=[s for s in scores if min(s[2])>=60]
         ratio=np.median([s[1] for s in confident],axis=0) if len(confident)>=2 else np.ones(2)
         detail=0.
         if min(ratio)>1.045 and max(ratio)/min(ratio)<1.15:detail=min(.35,float((np.mean(ratio)-1)*2.5))
         elif max(ratio)<.955 and max(ratio)/min(ratio)<1.15:detail=-min(.20,float((1-np.mean(ratio))*2.))
-        if max(abs(entry))>=.5 or max(abs(settled))>=.5 or abs(detail)>.01:result[b]=(entry,settled,detail)
+        if np.max(abs(entry))>=.5 or np.max(abs(settled))>=.5 or abs(detail)>.01:result[b]=(entry,settled,detail)
         previous=settled;prior_detail=detail
     return result
 
@@ -662,11 +682,12 @@ def verify_background(output,corrections):
             if i in needed:samples[i]=np.asarray(f.to_image().convert('RGB').resize((216,120),Image.Resampling.LANCZOS),dtype=np.float32)
             if i>=max(needed):break
     for b,(entry,settled,detail) in corrections.items():
-        checks=[background_stats(samples[b-1],samples[j]) for j in (b,b+3,b+6)]
+        spatial=entry.ndim==2
+        checks=[background_stats(samples[b-1],samples[j],spatial) for j in (b,b+3,b+6)]
         if any(s is None for s in checks):raise ValueError('Background continuity measurement lost')
         after=max(float(np.max(abs(s[0]))) for s in checks)
-        before=max(float(max(abs(entry))),float(max(abs(settled))))
-        if before>=2.5 and after>max(2.5,before*.8):raise ValueError('Background color mismatch after finish')
+        before=max(float(np.max(abs(entry))),float(np.max(abs(settled))))
+        if before>=2.5 and after>max(2.5,before*(.55 if spatial else .8)):raise ValueError('Background color mismatch after finish')
         # Reject a corroborated sharpness discontinuity at the seam. Low tile
         # support during evolving camera motion is not evidence for global blur.
         seam=checks[0]
@@ -730,6 +751,17 @@ except BaseException:
 `
 
 export type H3SeamFinishProof=H3SeamFinishBoundary & { color:boolean;scale:number;dx:number;dy:number }
+export type H3OpticalSeamProof={
+  frame:number
+  scaleX:number
+  scaleY:number
+  velocityX:number
+  velocityY:number
+  residualX:number
+  residualY:number
+  displacement:number
+  support:number
+}
 export type H3Original720pProof={
   frames:number
   fps:24
@@ -738,11 +770,13 @@ export type H3Original720pProof={
   audioPacketsIdentical:true
   native720p:false
   seams?:H3SeamFinishProof[]
+  optical?:H3OpticalSeamProof[]
 }
 export function h3Original720pProof(value:unknown):H3Original720pProof|undefined{
   if(!value||typeof value!=='object'||Array.isArray(value))return undefined
   const v=value as Record<string,unknown>
-  if(Object.keys(v).length!==(v.seams===undefined?6:7)||!Number.isSafeInteger(v.frames)||Number(v.frames)<1||Number(v.frames)>172800||
+  if(Object.keys(v).length!==6+Number(v.seams!==undefined)+Number(v.optical!==undefined)
+    ||!Number.isSafeInteger(v.frames)||Number(v.frames)<1||Number(v.frames)>172800||
     v.fps!==24||v.width!==1280||v.height!==720||v.audioPacketsIdentical!==true||v.native720p!==false)return undefined
   if(v.seams!==undefined){
     const seams=v.seams
@@ -751,6 +785,18 @@ export function h3Original720pProof(value:unknown):H3Original720pProof|undefined
       ||typeof p.match!=='boolean'||typeof p.color!=='boolean'||!Number.isFinite(p.scale)||Math.abs(p.scale-1)>.025
       ||!Number.isFinite(p.dx)||Math.abs(p.dx)>32||!Number.isFinite(p.dy)||Math.abs(p.dy)>32
       ||!p.match&&(p.color||p.scale!==1||p.dx!==0||p.dy!==0)))return undefined
+  }
+  if(v.optical!==undefined){
+    if(!Array.isArray(v.optical)||!Array.isArray(v.seams))return undefined
+    const matches=v.seams.filter(p=>p.match)
+    if(v.optical.length!==matches.length||v.optical.some((p,i)=>!p||Object.keys(p).length!==9
+      ||p.frame!==matches[i]?.frame||!Number.isFinite(p.scaleX)||Math.abs(p.scaleX-1)>.035
+      ||!Number.isFinite(p.scaleY)||Math.abs(p.scaleY-1)>.035
+      ||!Number.isFinite(p.velocityX)||Math.abs(p.velocityX)>.03||!Number.isFinite(p.velocityY)||Math.abs(p.velocityY)>.03
+      ||!Number.isFinite(p.residualX)||p.residualX<0||p.residualX>.006
+      ||!Number.isFinite(p.residualY)||p.residualY<0||p.residualY>.006
+      ||!Number.isFinite(p.displacement)||p.displacement<0||p.displacement>1.5
+      ||!Number.isSafeInteger(p.support)||p.support<50))return undefined
   }
   return v as H3Original720pProof
 }
@@ -773,10 +819,23 @@ export async function finishApprovedH3Original720p(
   if(!rel||rel==='..'||rel.startsWith('..'+sep)||isAbsolute(rel)||file.toLowerCase()!==source.toLowerCase()||!await existsFile(source))
     throw Error('Master fuera del espacio de produccion autorizado.')
   const sourceSha=await digestFile(source,signal),folder=dirname(source)
-  const variant=seamPlan.length?'color-v5-'+createHash('sha256').update(JSON.stringify(seamPlan)).digest('hex').slice(0,12):'color-v1'
+  const opticalRoot=join(dirname(python),'phoenix-h3-finish-tools-v1')
+  const needsOptical=seamPlan.some(p=>p.match)&&process.platform==='win32'&&process.arch==='x64'
+  const opticalStat=()=>lstat(opticalRoot).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
+  let opticalInfo=await opticalStat()
+  if(needsOptical&&!opticalInfo){
+    // One-time dependency acquisition; actual video, audio and inference remain local.
+    await promisify(execFile)(python,['-I','-c',provisionH3OpticalFinishProfile,opticalRoot],
+      { signal,windowsHide:true,timeout:190_000,maxBuffer:64*1024,encoding:'utf8' })
+    opticalInfo=await opticalStat()
+  }
+  const useOptical=needsOptical&&!!opticalInfo?.isDirectory()&&!opticalInfo.isSymbolicLink()
+  if(needsOptical&&!useOptical)throw Error('El perfil optico verificado no esta disponible; se conserva el master nativo.')
+  const variant=seamPlan.length?(useOptical?'optical-v8-':'color-v6-')+createHash('sha256').update(JSON.stringify(seamPlan)).digest('hex').slice(0,12):'color-v1'
   const output=join(folder,'master-hd720-'+variant+'-'+sourceSha.slice(0,16)+'.mp4'),receipt=output+'.json'
   const bound=(proof:H3Original720pProof)=>
     JSON.stringify(proof.seams?.map(({ frame,match })=>({ frame,match }))??[])===JSON.stringify(seamPlan)
+    &&(!useOptical||proof.optical!==undefined)
   const readExisting=async()=>{
     if(!await existsFile(output)||!await existsFile(receipt))throw Error('Acabado sin recibo completo; se conserva el master nativo.')
     const st=await lstat(receipt);if(st.size>65536)throw Error('Recibo HD invalido.')
@@ -789,7 +848,7 @@ export async function finishApprovedH3Original720p(
   if(await existsFile(output)||await existsFile(receipt))return readExisting()
   const temp=join(folder,'hd720-'+randomUUID()+'.pending.mp4')
   try{
-    const result=await promisify(execFile)(python,['-I','-c',finishLocalH3Original720p,source,temp,JSON.stringify(seamPlan)],
+    const result=await promisify(execFile)(python,['-I','-c',useOptical?videoOnlyLocalH3+localH3OpticalFinish:finishLocalH3Original720p,source,temp,JSON.stringify(seamPlan)],
       { signal,windowsHide:true,timeout:60*60_000,maxBuffer:64*1024,encoding:'utf8' })
     const proof=h3Original720pProof(JSON.parse(result.stdout.trim()))
     if(!proof||!bound(proof)||!await existsFile(temp)||await digestFile(source,signal)!==sourceSha)throw Error('El acabado no conservo la fuente.')

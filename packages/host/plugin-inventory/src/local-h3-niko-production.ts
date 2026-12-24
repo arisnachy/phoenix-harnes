@@ -151,9 +151,21 @@ export interface NikoProductionDeps extends AnchorDeps {
   }>
   assemble: (paths: string[], output: string, targetFrames: number, clocks: readonly NikoShotClock[]) => Promise<void>
   /** Optional read-only verification of an already assembled master. */
-  reviewAssembledAudio?: (master:string,targetFrames:number,clocks:readonly NikoShotClock[]) => Promise<string|undefined>
+  reviewAssembledAudio?: (master:string,targetFrames:number,clocks:readonly NikoShotClock[]) =>
+  Promise<string|NikoMasterAudioReview|undefined>
   reviewAssembledVisual?: (master:string,targetFrames:number,clocks:readonly NikoShotClock[],
     references:readonly { label:string;png:Buffer;sha:string }[]) => Promise<NikoMasterVisualReview>
+}
+export type NikoMasterAudioReview={ status:'dialogue-corroborated'|'needs-review';warning:string }
+/** Keep coated evidence and accepted takes; review is not approval or a command to regenerate. */
+function requireNikoMasterAudio(review:string|NikoMasterAudioReview|undefined):string|undefined{
+  if(typeof review==='object'){
+    if(review.status!=='dialogue-corroborated')throw new HarnessError(
+      'NO ES ENTREGA APROBADA. '+review.warning+' Conserva el montaje y las tomas correctas; localiza y repara solo la voz o intervalo afectado, con verificacion audiovisual posterior.',
+      'PHOENIX_H3_QA_TERMINAL')
+    return review.warning
+  }
+  return review
 }
 /** A marker is emitted only after the isolated worker closed without beginning POST /prompt. */
 export function verifiedNikoPrequeueFailure(value:unknown, expected:Record<string,string|null>):boolean {
@@ -1025,7 +1037,8 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
     }
     const joinedSpeech=deps.reviewAssembledAudio&&total>1&&plan.nativeAudio!==undefined
     if(joinedSpeech)await progress('review',total)
-    const audioWarning=joinedSpeech?await deps.reviewAssembledAudio?.(output,timeline.targetFrames,timeline.shots):undefined
+    const audioWarning=requireNikoMasterAudio(
+      joinedSpeech?await deps.reviewAssembledAudio?.(output,timeline.targetFrames,timeline.shots):undefined)
     const anchorRefs=[...anchors.entries()].map(([ordinal,a])=>({ label:'Referencia inicial toma '+ordinal,png:a.png,sha:a.sha }))
     const canReviewSeam=deps.reviewAssembledVisual&&total>1
     if(canReviewSeam&&!joinedSpeech)await progress('review',total)
@@ -1288,7 +1301,7 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
       const targetFrames=clocks.reduce((sum,c)=>sum+c.keepFrames,0)
       const finalRefs=[...anchors.entries()].map(([ordinal,a])=>({ label:'Referencia inicial toma '+ordinal,
         png:ordinal===clock.baseOrdinal?lockedGuide:a.png,sha:ordinal===clock.baseOrdinal?hash(lockedGuide):a.sha }))
-      const audioWarning=await deps.reviewAssembledAudio?.(result.master,targetFrames,clocks)
+      const audioWarning=requireNikoMasterAudio(await deps.reviewAssembledAudio?.(result.master,targetFrames,clocks))
       const visual=await deps.reviewAssembledVisual?.(result.master,targetFrames,clocks,finalRefs)
       if(deps.reviewAssembledVisual&&visual?.status!=='consistent-samples')throw new HarnessError(
         'Area de mejora: el montaje reparado y todas las tomas se conservaron, pero NO ES ENTREGA APROBADA. Continuidad fisica del montaje reparado pendiente: '+(visual?.reason??'Evidencia visual insuficiente.'),'PHOENIX_H3_QA_TERMINAL')

@@ -56,6 +56,12 @@ test('one lease per take, visual verdict follows lease, resume reuses accepted A
     assert.deepEqual(trace,['rendershot-1','candidate-1','verify','rendershot-2','candidate-2','verify'])
     assert.deepEqual(media,['reference','candidate-1','accepted-1','reference','accepted-1','candidate-2','accepted-2','assembly'])
     assert.deepEqual(phases,['references','rendering','review','references','rendering','review','assembly','review','done'])
+    // A measured final-audio fault must not be delivered as an approved master or rerender silently.
+    await assert.rejects(produceNikoDirector(root,plan,signal,{
+      ...deps,reviewAssembledAudio:async()=>({ status:'needs-review' as const,warning:'Toma 1: repetición de sílaba detectada.' }),
+    }),/NO ES ENTREGA APROBADA.*Toma 1/)
+    assert.equal(await readFile(final.master!,'utf8'),'master')
+    assert.equal(trace.filter(x=>x.startsWith('render')).length,2)
   }finally{await rm(root,{ recursive:true,force:true })}
 })
 for(const mode of ['normal','prequeue','persistent','ambiguous','queued','foreign','candidate','postqueue'] as const){

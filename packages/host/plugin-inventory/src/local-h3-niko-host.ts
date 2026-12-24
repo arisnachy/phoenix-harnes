@@ -1,5 +1,5 @@
 import { HarnessError } from '@phoenix-ai/dsh-llm'
-import { finishApprovedH3Original720p,planH3SeamFinish,type H3SeamFinishBoundary } from './local-h3-finish-runtime.js'
+import { finishApprovedH3Original720p,planH3SeamFinish,type H3SeamFinishBoundary,type H3SeamMeasuredMetric } from './local-h3-finish-runtime.js'
 import { recoverH3OpeningGuide, h3SubjectContextRect, nikoVisualIdentityReferences } from './local-h3-niko-anchors.js'
 import { reframeH3ApprovedPortrait } from './local-h3-reframe.js'
 import { assessDiscardedNikoEnding } from './local-h3-niko-tail.js'
@@ -516,7 +516,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       const language=originalPlan.nativeAudio?.language
       if(!scope){
         if(clocks.length<2)return undefined
-        const pending='Área de mejora: revisión de voz final pendiente; se conserva el montaje y sus tomas aprobadas.'
+        const pending={ status:'needs-review' as const,warning:'Área de mejora: revisión de voz final pendiente; se conserva el montaje y sus tomas aprobadas.' }
         const physical=buildNikoMasterSegmentScope(originalPlan.durationSeconds,targetFrames,clocks,
           originalPlan.dialogue,originalPlan.naturalEnding===true)
         if(!physical||!language||!released)return pending
@@ -535,7 +535,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
             }
             if(saved.version!==3||saved.candidateSha!==candidateSha||saved.identity!==identity
               ||!Array.isArray(saved.decision?.segments))return pending
-            return assessNikoMasterSegments(physical,saved.decision.segments).warning
+            return assessNikoMasterSegments(physical,saved.decision.segments)
           }
           const decision=await reviewNikoMasterSegments(physical,{
             extract:async(firstFrame,lastExclusive)=>{
@@ -552,10 +552,10 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
           })
           if(hash(await readFile(master,{ signal }))!==candidateSha)return pending
           await writeFile(path,JSON.stringify({ version:3,candidateSha,identity,decision }),{ flag:'wx',signal })
-          return decision.warning
+          return decision
         }catch{signal.throwIfAborted();return pending}
       }
-      const pending=assessNiko12MasterAudio(scope,'review',[]).warning
+      const pending=assessNiko12MasterAudio(scope,'review',[])
       if(!language||!released)return pending
       try{
         const data=await readFile(master,{ signal }),candidateSha=hash(data)
@@ -580,7 +580,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
             saved.evidence?.third,16,saved.evidence?.thirdTokenClock)
           const decision=assessNiko12MasterAudio(scope,saved.segmented?.voice??saved.voice,saved.segmented?.bounds??savedBounds)
           captureMusicAudio(candidateSha,scope,decision,bytes)
-          return decision.warning
+          return decision
         }
         const speech:{ evidence?:H3SpeechEvidence }={}
         const expected=scope.shots.map(s=>s.line).join(' ')
@@ -608,7 +608,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         const bytes=Buffer.from(JSON.stringify({ version:2,candidateSha,identity,voice,decision,evidence,segmented }))
         await writeFile(path,bytes,{ flag:'wx',signal })
         captureMusicAudio(candidateSha,scope,decision,bytes)
-        return decision.warning
+        return decision
       }catch{signal.throwIfAborted();return pending}
     },
     reviewAssembledVisual:async(master,targetFrames,clocks,references)=>{
@@ -629,6 +629,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
             candidateSha?:string
             windows:{ frame:number }[]
             unreviewedCandidateFrames?:number[]
+            boundaryMetrics?:H3SeamMeasuredMetric[]
           }>
         }
         const measured=await adapter.collectVisibleCuts({ python:media.python,allowedRoot:root,candidatePath:master,signal,
@@ -670,7 +671,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         const receipt=master+'.seam-review-v3-'+candidateSha+'.json'
         await writeFile(receipt,JSON.stringify(report),{ flag:'wx',signal }).catch((e)=>{if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e})
         const decision=assessNikoMasterVisualReview(report,review.windows)
-        if(decision.status==='consistent-samples')approvedSeamFinish={ sha:candidateSha,plan:planH3SeamFinish(clocks,decision.boundaries) }
+        if(decision.status==='consistent-samples')approvedSeamFinish={ sha:candidateSha,plan:planH3SeamFinish(clocks,decision.boundaries,measured.status==='measured'&&measured.candidateSha===candidateSha?measured.boundaryMetrics:undefined) }
         if(decision.status==='consistent-samples'&&originalPlan.series&&targetFrames===288){
           const persisted=await readFile(receipt,{ signal })
           if(hash(persisted)===hash(Buffer.from(JSON.stringify(report))))

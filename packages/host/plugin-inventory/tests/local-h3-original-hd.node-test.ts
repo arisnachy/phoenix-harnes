@@ -45,3 +45,29 @@ test('a verified continuous camera axis qualifies the measured background even w
   assert.deepEqual(planH3SeamFinish(shots,[144,302]),[{ frame:144,match:true },{ frame:302,match:false }])
   assert.equal(planH3SeamFinish(shots,[])[0]?.match,false)
 })
+
+
+test('optical finish receipt proves separate axis scales, speed and residual without accepting a large jump',()=>{
+  const base={ frames:302,fps:24,width:1280,height:720,audioPacketsIdentical:true,native720p:false,
+    seams:[{ frame:144,match:true,color:true,scale:0.992,dx:3,dy:6 }] }
+  const optical={ frame:144,scaleX:0.992,scaleY:1.006,velocityX:0.019,velocityY:0.018,
+    residualX:0.001,residualY:0.004,displacement:0.12,support:151 }
+  const proof={ ...base,optical:[optical] }
+  assert.deepEqual(h3Original720pProof(proof),proof)
+  for(const bad of [{ ...optical,scaleY:1.2 },{ ...optical,residualY:.03 },{ ...optical,displacement:5 },
+    { ...optical,support:0 },{ ...optical,frame:145 }])
+    assert.equal(h3Original720pProof({ ...base,optical:[bad] }),undefined)
+})
+
+test('verified adjacent pixel evidence qualifies continuous framing without a scene keyword',()=>{
+  const shots=[
+    { keepFrames:144,continuation:false,scene:'Father speaks.',anchor:'Bakery interior.' },
+    { keepFrames:158,continuation:false,scene:'The shot continues the same framing, scale, lighting, positions and the same slow push-in speed.',anchor:'Identical medium close-up two-shot.' },
+  ]
+  const measured=[{ frame:144,pixelDifference:.019317,histogramDifference:.087577,colorShift:.020915 }]
+  assert.deepEqual(planH3SeamFinish(shots,[144],measured),[{ frame:144,match:true }])
+  assert.deepEqual(planH3SeamFinish(shots,[],measured),[{ frame:144,match:false }])
+  assert.deepEqual(planH3SeamFinish(shots,[144],[{ ...measured[0]!,pixelDifference:.24 }]),[{ frame:144,match:false }])
+  const change=[shots[0]!,{ ...shots[1]!,scene:'The lights go out.' }]
+  assert.deepEqual(planH3SeamFinish(change,[144],measured),[{ frame:144,match:false }])
+})
