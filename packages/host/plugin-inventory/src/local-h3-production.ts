@@ -9,6 +9,7 @@ import { cleanLocalH3Shot, upscaleLocalH3Master } from './local-h3-finish-runtim
 import type { NativeH3SpeechBounds } from './local-h3-dialogue.js'
 import { smoothLocalH3Motion } from './local-h3-motion.js'
 import { singularityH3Profile } from './local-h3-ref2va.js'
+import { assertSharedContinuityGuards, CANONICAL_CUT_MARKER } from './local-h3-continuity-contract.js'
 
 // Keep compressed video packets; replace only audio, never the picture.
 const silenceRepair = String.raw`import av,numpy as np,sys
@@ -72,6 +73,7 @@ if len(sys.argv)>4:
 `
 export type Plan = {
   series?: { id: string; episode: number; cast: string }
+  storyCheckpoint?: { revisionSha:string; completed:number }
   standaloneRepair?:{ ordinal:number;direction:string;replacementScene?:string }
   standaloneReview?:{ candidateSha:string }
   standaloneMemoryQualification?:{ candidateSha:string }
@@ -156,7 +158,8 @@ export function h3SpeakerVisualDirection(role: keyof typeof speakerLabels | unde
   return role ? 'The speaking character is ' + speakerLabels[role] + '. Preserve this character across shots.' : ''
 }
 const active = new Set<string>()
-const startsNewScene = /^\s*(?:\[cut\]|\[scene change\]|(?:hard )?cut to\b|corte a\b)/iu
+// Detección canónica de marcas compartida por todas las rutas H3 (fuente única de verdad).
+const startsNewScene = CANONICAL_CUT_MARKER
 
 /**
  * @param scenes - Shot directions with optional deliberate cuts.
@@ -244,6 +247,8 @@ finishProfile?: string) {
   const styleLock = visualStyle ? 'Locked visual style for every frame of this shot: ' + visualStyle + '. Preserve rendering medium, linework, palette, and identity.' : ''
   const strictSpeech = plan.speechQuality === 'verified-series'
   if (strictSpeech && (!verifyDialogue || !plan.nativeAudio)) throw Error('Falta la verificación local de audio de la serie.')
+  // Contrato común de continuidad: toda ruta, sin depender de la duración ni de la calificación del perfil.
+  const continuityContract = assertSharedContinuityGuards(plan.scenes)
   const finish = localH3FinishPlan(plan.scenes, lines, !!verifyDialogue && !!plan.nativeAudio)
   const scenes = plan.scenes.map(scene => scene.trim().replace(/^\[(?:cut|scene change)\]\s*/iu, ''))
   if (scenes.length > 1 && (scenes.some(scene => !scene) || new Set(scenes.map(scene => scene.toLowerCase())).size !== scenes.length)) {
@@ -378,7 +383,7 @@ finishProfile?: string) {
     const script = join(dir, 'script.json')
     if (!await exists(script)) {
       await commit(script, JSON.stringify({
-        ...storedPlan, lengths, clips, ...(refReceipts.length ? { characterReferences: refReceipts } : {}),
+        ...storedPlan, lengths, clips, continuityContract, ...(refReceipts.length ? { characterReferences: refReceipts } : {}),
       }, null, 2))
     }
     const wantsUpscale = process.env.PHOENIX_H3_RESOLUTION !== '768p'

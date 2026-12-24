@@ -53,6 +53,38 @@ describe('non-destructive local language guard', () => {
   })
 })
 
+describe('fused-artifact and splice regressions', () => {
+  async function guarded(parts: string[], repair?: (fragment: string) => Promise<string | undefined>) {
+    async function* source() {
+      yield { type: 'block-start', index: 0, blockType: 'text' } as const
+      for (const text of parts) yield { type: 'text-delta', index: 0, text } as const
+    }
+    const lexical = async (fragment: string) => /regresiónexistentes/u.test(fragment) ? ['regresiónexistentes'] : []
+    const result = []
+    for await (const item of checkSpanishStream(source(), 'Resume el estado de las pruebas.', repair, lexical)) result.push(item)
+    return result.filter(item => item.type === 'text-delta').map(item => item.text).join('')
+  }
+
+  it('quarantines a fused-word artifact and repairs it without fusing the boundaries', async () => {
+    const out = await guarded(['Revisé las ', 'pruebas de regresiónexistentes ', 'del corte final.'],
+      async fragment => fragment.replace('regresiónexistentes', 'regresión'))
+    expect(out).toBe('Revisé las pruebas de regresión del corte final.')
+    expect(out).not.toContain('regresiónexistentes')
+  })
+
+  it('fails closed with the review placeholder when a fused artifact cannot be repaired', async () => {
+    const out = await guarded(['Revisé las pruebas de regresiónexistentes.'], async () => undefined)
+    expect(out).toBe('[Fragmento pendiente de revisión lingüística.]')
+    expect(out).not.toContain('regresiónexistentes')
+  })
+
+  it('preserves exact boundary whitespace when repairing an English drift mid-message', async () => {
+    const out = await guarded(['La toma abrió con el faro. ', 'The final frame was wrong. ', 'Después verificamos la continuidad.'],
+      async fragment => fragment === 'The final frame was wrong.' ? 'El fotograma final era incorrecto.' : undefined)
+    expect(out).toBe('La toma abrió con el faro. El fotograma final era incorrecto. Después verificamos la continuidad.')
+    expect(out).not.toContain('  ')
+  })
+})
 describe('continuous pre-publication language protection', () => {
   async function inspect(parts: Array<string | StreamChunk>, repair?: (text: string) => Promise<string | undefined>) {
     async function* source(): AsyncGenerator<StreamChunk> {

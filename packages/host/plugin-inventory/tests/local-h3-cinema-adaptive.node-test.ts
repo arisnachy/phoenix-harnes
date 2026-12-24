@@ -1,3 +1,4 @@
+import { cinemaCreativeLenses, formatAcceptedCinemaExperience } from '../src/local-h3-cinema-adaptive.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
@@ -109,4 +110,17 @@ test('a valid-looking approval cannot hide a failed lip-sync, unknown audio, wro
     await writeFile(recordPath,JSON.stringify({ ...rec,observation:other }))
     await assert.rejects(readCinemaLessons(ledger,projectId))
   }finally{await rm(root,{ recursive:true,force:true })}
+})
+
+test('creative lenses are advisory, genre-specific, and preserve requested style and duration',()=>{
+  const horror={ ...short,visualStyle:'anime psychological horror' }
+  const normal=cinemaCreativeLenses(short)
+  const lens=cinemaCreativeLenses(horror)
+  assert.match(lens,/negative space/)
+  assert.doesNotMatch(normal,/negative space/)
+  assert.match(lens,/intentional|deliberate repetition/)
+  assert.match(lens,/Never diagnose/)
+  assert.match(buildAdaptiveCinemaBrief(horror).roleLenses,/negative space/)
+  assert.equal(buildAdaptiveCinemaBrief(horror).invariants.durationSeconds,horror.durationSeconds)
+  assert.equal(formatAcceptedCinemaExperience([],{ revisionSha:'a'.repeat(64),beforeOrdinal:2 }),'')
 })

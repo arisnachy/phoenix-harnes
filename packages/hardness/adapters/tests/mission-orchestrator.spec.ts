@@ -367,7 +367,7 @@ describe('HARDNESS mission orchestrator', () => {
         render: (_args, value) => [{ type: 'text', text: value }],
         presentationMeta: (_args, value) => ({ artifact: { id: 'forecast', mime: 'text/plain', data: value } }),
       },
-      execute() { observed.push('weather-alt'); return 'sunny' },
+      async execute() { observed.push('weather-alt'); return 'sunny' },
     }))
     const artifacts = new ArtifactRuntime()
     artifacts.register('text/plain', artifact => ({ kind: 'text', artifactId: artifact.id }))

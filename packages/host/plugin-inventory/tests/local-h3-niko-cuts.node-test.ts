@@ -2,7 +2,7 @@ import { mkdtemp,mkdir,writeFile,readFile,readdir,rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { produceNikoDirector, repairNikoLastIndependent, buildNikoShotPrompt, type NikoProductionDeps } from '../src/local-h3-niko-production.ts'
+import { produceNikoDirector, repairNikoShot, repairNikoLastIndependent, buildNikoShotPrompt, type NikoProductionDeps } from '../src/local-h3-niko-production.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { adaptNikoLateTail, compileNikoTimeline, nikoSpeechDeadline } from '../src/local-h3-niko-timeline.ts'
@@ -182,6 +182,166 @@ for(const unfinished of [false,true]) test('new cut anchors preserve accepted AV
     assert.notEqual(repaired.master,originalFinal.master)
     if(originalFinal.master)assert.deepEqual(await readFile(originalFinal.master),originalBytes)
     assert.equal(await readFile(repaired.master!,'utf8'),'repair-master')
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
+
+test('mid-plan repair re-renders one shot in place, conserves the accepted prefix and resumes pending shots',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'phoenix-repair-mid-'))
+  const hash=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex')
+  try{
+    const pin={ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:hash('model'),graphSha:hash('graph'),workerSha:hash('worker') }
+    const renders:number[]=[],seeds:number[]=[],prompts:string[]=[]
+    const assemblies:{ paths:string[];target:number;clocks:{ deliveredFrames:number;keepFrames:number;continuation:boolean }[] }[]=[]
+    let phase:'fail'|'repair'='fail'
+    const deps:NikoProductionDeps={
+      pin,drawGroup:async()=>{throw Error('Legacy draw must not run with cuts.')},
+      lease:async<T>(fn:()=>Promise<T>)=>fn(),
+      drawScene:async input=>Buffer.from('group-'+input.ordinal),
+      verifyAnchor:async()=>({ status:'match' }),
+      resolveSpeaker:async name=>Buffer.from('portrait-'+name),
+      prepareOpeningGuide:async input=>Buffer.from('guide-'+input.ordinal),
+      render:async (input)=>{
+        const ordinal=Number(input.shotId.split('-')[1]);renders.push(ordinal);seeds.push(input.seed);prompts.push(input.prompt)
+        assert.equal(input.group.toString(),'group-'+ordinal)
+        assert.equal(input.openingGuide?.toString(),ordinal===1?undefined:'guide-'+ordinal)
+        await mkdir(input.attemptRoot,{ recursive:true });const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir)
+        const v=join(dir,'take.mp4'),l=join(dir,'sidecar.safetensors')
+        const vb=Buffer.from(phase==='repair'&&ordinal===2?'take-2-repaired':'take-'+ordinal),lb=Buffer.from('av-'+ordinal)
+        await writeFile(v,vb);await writeFile(l,lb)
+        return { attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
+          graphSha:hash('graph'),modelSha:pin.checkpointSha,runtimeSha:pin.workerSha,previousAcceptedLatentSha:null,
+          status:'candidate',video:{ path:v,sha:hash(vb),bytes:vb.length },latent:{ path:l,sha:hash(lb),bytes:lb.length,format:'niko-h3-av-safetensors' },
+          fps:24,rawFrames:158,trimHeadFrames:0,trimTailFrames:0,deliveredFrames:158,
+          audioSampleRate:32000,audioSamples:Math.round(158*32000/24) }
+      },
+      verify:async (input)=>{
+        if(phase==='fail'&&input.timeline.ordinal===2)
+          return { picture:false,voice:true,tailSpeechFree:true,confirmedMismatch:true,reason:'Wrong coat color on Braulio.' }
+        return { picture:true,voice:true,tailSpeechFree:true,continuityFindings:[{ check:'props',frames:[143],reason:'The blue cup is stationary' }] }
+      },
+      assemble:async(paths,out,target,clocks)=>{
+        assemblies.push({ paths:[...paths],target,
+          clocks:clocks.map(c=>({ deliveredFrames:c.deliveredFrames,keepFrames:c.keepFrames,continuation:c.continuation })) })
+        await writeFile(out,'master-midplan')
+      },
+    }
+    const signal=new AbortController().signal
+    const first=await produceNikoDirector(root,plan,signal,deps)
+    assert.equal(first.completed,1);assert.equal(first.total,3)
+    await assert.rejects(produceNikoDirector(root,plan,signal,deps),/defecto confirmado/u)
+    assert.deepEqual(renders,[1,2,2]);assert.deepEqual(seeds,[42,42,43])
+    const episode=(await readdir(root)).find(name=>/^[a-f0-9]{32}$/u.test(name))!
+    const folder=join(root,episode)
+    const shot1Pointer=await readFile(join(folder,'shot-1.json'))
+    const shot2Pointer=await readFile(join(folder,'shot-2.json'))
+    const guide2=await readFile(join(folder,'shot-2-opening-guide-v1.png'))
+    phase='repair'
+    const direction='Keep the same coat color and camera axis as shot 1.'
+    const repaired=await repairNikoShot(root,plan,{ ordinal:2,direction },signal,deps)
+    assert.ok(repaired.master);assert.equal(repaired.completed,3);assert.equal(repaired.total,3)
+    assert.deepEqual(renders,[1,2,2,2,3]);assert.deepEqual(seeds,[42,42,43,44,42])
+    assert.ok(prompts.some(prompt=>prompt.includes('Editorial repair: '+direction)))
+    assert.equal(await readFile(repaired.master!,'utf8'),'master-midplan')
+    assert.equal(assemblies.length,1)
+    const assembly=assemblies[0];assert.ok(assembly)
+    assert.equal(assembly.target,432)
+    assert.deepEqual(assembly.clocks.map(c=>c.keepFrames),[144,144,144])
+    assert.deepEqual(assembly.clocks.map(c=>c.deliveredFrames),[158,158,158])
+    assert.deepEqual(assembly.clocks.map(c=>c.continuation),[false,false,false])
+    const takes=await Promise.all(assembly.paths.map(async path=>await readFile(path,'utf8')))
+    assert.deepEqual(takes,['take-1','take-2-repaired','take-3'])
+    assert.deepEqual(await readFile(join(folder,'shot-1.json')),shot1Pointer)
+    assert.deepEqual(await readFile(join(folder,'shot-2.json')),shot2Pointer)
+    assert.deepEqual(await readFile(join(folder,'shot-2-opening-guide-v1.png')),guide2)
+    const entries=await readdir(folder)
+    const lineage=entries.find(name=>/^shot-2-repair-[a-f0-9]{16}\.json$/u.test(name))
+    assert.ok(lineage)
+    const repairPointer=JSON.parse(await readFile(join(folder,lineage!),'utf8')) as { attemptId:string }
+    assert.match(repairPointer.attemptId,/^[a-f0-9-]{36}$/u)
+    assert.ok(entries.some(name=>/^shot-2-repair-[a-f0-9]{16}-opening-guide-v1\.png$/u.test(name)))
+    const registry=JSON.parse(await readFile(join(folder,'shot-repair-v1.json'),'utf8')) as
+      { repairs:Record<string,{ status:string;findings:string[];originalScene:string;acceptedAttemptId?:string }> }
+    assert.equal(registry.repairs['2']?.status,'accepted')
+    assert.equal(registry.repairs['2']?.findings.length,2)
+    assert.equal(registry.repairs['2']?.acceptedAttemptId,repairPointer.attemptId)
+    assert.ok(registry.repairs['2']?.originalScene.includes('Braulio gets up.'))
+    const again=await produceNikoDirector(root,plan,signal,deps)
+    assert.equal(again.master,repaired.master)
+    assert.deepEqual(renders,[1,2,2,2,3]);assert.equal(assemblies.length,1)
+    const tampered=JSON.parse(await readFile(join(folder,'shot-repair-v1.json'),'utf8')) as
+      { repairs:Record<string,{ revision:string }> }
+    tampered.repairs['2']!.revision='0'.repeat(64)
+    await writeFile(join(folder,'shot-repair-v1.json'),JSON.stringify(tampered))
+    await assert.rejects(produceNikoDirector(root,plan,signal,deps),/otra revisión/u)
+    assert.deepEqual(renders,[1,2,2,2,3])
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
+
+test('mid-plan repair validates its inputs before touching any saved production',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'phoenix-repair-bound-'))
+  const empty={} as unknown as NikoProductionDeps
+  const signal=new AbortController().signal
+  try{
+    await assert.rejects(repairNikoShot(root,plan,{ ordinal:0,direction:'Keep the coat.' },signal,empty),/fuera del plan/u)
+    await assert.rejects(repairNikoShot(root,plan,{ ordinal:4,direction:'Keep the coat.' },signal,empty),/fuera del plan/u)
+    await assert.rejects(repairNikoShot(root,plan,{ ordinal:2,direction:'   ' },signal,empty),/Dirección de reparación inválida/u)
+    await assert.rejects(repairNikoShot(root,plan,{ ordinal:2,direction:'Keep the coat.',replacementScene:'[cast: Aitana] bad' },signal,empty),/inválida/u)
+    await assert.rejects(repairNikoShot(root,plan,{ ordinal:2,direction:'Keep the coat.' },signal,empty),/producción guardada/u)
+    const continuous={ ...plan,scenes:['[cast: Aitana] Aitana watches the tracks.','[cast: Aitana] Aitana sits down slowly.','[cast: Aitana] Aitana closes her eyes.'] }
+    await assert.rejects(repairNikoShot(root,continuous,{ ordinal:2,direction:'Keep the coat.' },signal,empty),/cortes independientes/u)
+    assert.equal((await readdir(root)).length,0)
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
+
+test('first-shot failure repairs in place with a fresh lineage and no opening guide',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'phoenix-repair-first-'))
+  const hash=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex')
+  try{
+    const pin={ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:hash('model'),graphSha:hash('graph'),workerSha:hash('worker') }
+    const renders:number[]=[],seeds:number[]=[]
+    let phase:'fail'|'repair'='fail'
+    const deps:NikoProductionDeps={
+      pin,drawGroup:async()=>{throw Error('Legacy draw must not run with cuts.')},
+      lease:async<T>(fn:()=>Promise<T>)=>fn(),
+      drawScene:async input=>Buffer.from('group-'+input.ordinal),
+      verifyAnchor:async()=>({ status:'match' }),
+      resolveSpeaker:async name=>Buffer.from('portrait-'+name),
+      prepareOpeningGuide:async input=>Buffer.from('guide-'+input.ordinal),
+      render:async (input)=>{
+        const ordinal=Number(input.shotId.split('-')[1]);renders.push(ordinal);seeds.push(input.seed)
+        assert.equal(input.group.toString(),'group-'+ordinal)
+        assert.equal(input.openingGuide?.toString(),ordinal===1?undefined:'guide-'+ordinal)
+        await mkdir(input.attemptRoot,{ recursive:true });const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir)
+        const v=join(dir,'take.mp4'),l=join(dir,'sidecar.safetensors'),vb=Buffer.from('take-'+ordinal),lb=Buffer.from('av-'+ordinal)
+        await writeFile(v,vb);await writeFile(l,lb)
+        return { attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
+          graphSha:hash('graph'),modelSha:pin.checkpointSha,runtimeSha:pin.workerSha,previousAcceptedLatentSha:null,
+          status:'candidate',video:{ path:v,sha:hash(vb),bytes:vb.length },latent:{ path:l,sha:hash(lb),bytes:lb.length,format:'niko-h3-av-safetensors' },
+          fps:24,rawFrames:158,trimHeadFrames:0,trimTailFrames:0,deliveredFrames:158,
+          audioSampleRate:32000,audioSamples:Math.round(158*32000/24) }
+      },
+      verify:async (input)=>{
+        if(phase==='fail'&&input.timeline.ordinal===1)
+          return { picture:false,voice:true,tailSpeechFree:true,confirmedMismatch:true,reason:'Missing railway platform anchor.' }
+        return { picture:true,voice:true,tailSpeechFree:true,continuityFindings:[{ check:'props',frames:[143],reason:'The blue cup is stationary' }] }
+      },
+      assemble:async(paths,out)=>{assert.equal(paths.length,3);await writeFile(out,'master-firstplan')},
+    }
+    const signal=new AbortController().signal
+    await assert.rejects(produceNikoDirector(root,plan,signal,deps),/defecto confirmado/u)
+    assert.deepEqual(renders,[1,1]);assert.deepEqual(seeds,[42,43])
+    phase='repair'
+    const repaired=await repairNikoShot(root,plan,{ ordinal:1,direction:'Restore the platform anchor exactly as shot 1 opens.' },signal,deps)
+    assert.ok(repaired.master);assert.equal(repaired.completed,3)
+    assert.deepEqual(renders,[1,1,1,2,3]);assert.deepEqual(seeds,[42,43,44,42,42])
+    const episode=(await readdir(root)).find(name=>/^[a-f0-9]{32}$/u.test(name))!
+    const folder=join(root,episode)
+    const entries=await readdir(folder)
+    assert.ok(entries.some(name=>/^shot-1-repair-[a-f0-9]{16}\.json$/u.test(name)))
+    const registry=JSON.parse(await readFile(join(folder,'shot-repair-v1.json'),'utf8')) as
+      { repairs:Record<string,{ status:string;findings:string[] }> }
+    assert.equal(registry.repairs['1']?.status,'accepted')
+    assert.equal(registry.repairs['1']?.findings.length,2)
   }finally{await rm(root,{ recursive:true,force:true })}
 })
 

@@ -530,3 +530,17 @@ test('semantic causal preflight rejects a missing physical action before drawing
     assert.equal(drawn,0);assert.equal(leased,0)
   }finally{await rm(root,{ recursive:true,force:true })}
 })
+
+test('visual-only custody evidence prevents prop teleportation without telling the speaker to repeat it',()=>{
+  const plan={ workspace:'test',imagePrompt:'A rainy lighthouse',videoPrompt:'The man reacts',durationSeconds:12,
+    scenes:['Elena holds the key.','[speaker: Tomas] Tomas answers quietly.'],dialogue:['','No lo sé.'],
+    nativeAudio:{ language:'Spanish',voice:'older male',soundscape:'rain',music:'N/A' } }
+  const context={ cast:['Tomas'],speakerReference:true,continuation:false,deliveredFrames:158,keepFrames:144,followingContinuation:false,
+    physicalCustody:'key was last observed held by woman in green coat in shot 1.',repairCustody:true }
+  const prompt=buildNikoShotPrompt(plan,2,plan.scenes[1]!,plan.dialogue[1]!,'Tomas','older male',context)
+  const retention=prompt.split('retention_analysis:\n')[1]?.split('detailed_description:\n')[0]??''
+  assert.match(retention,/key was last observed held by woman in green coat/)
+  assert.match(retention,/authored visible handover changes possession/)
+  assert.equal((prompt.match(/<d>/g)??[]).length,1)
+  assert.equal(prompt.split('No lo sé.').length-1,1)
+})

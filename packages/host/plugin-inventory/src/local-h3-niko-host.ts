@@ -10,7 +10,7 @@ import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promi
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { Plan } from './local-h3-production.js'
-import { produceNikoDirector, repairNikoLastIndependent, type NikoProductionDeps, type NikoGuideReview, type NikoPreviewSink } from './local-h3-niko-production.js'
+import { produceNikoDirector, repairNikoShot, type NikoProductionDeps, type NikoGuideReview, type NikoPreviewSink } from './local-h3-niko-production.js'
 import { verifyLocalH3Dialogue, type NativeH3SpeechBounds, type H3SpeechEvidence } from './local-h3-dialogue.js'
 import { alignNgShotSpeech } from './local-h3-ng-speech.js'
 import { buildNiko12AudioScope, assessNiko12MasterAudio } from './local-h3-niko-master-audio.js'
@@ -155,6 +155,34 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       await run(media.python,['-I','-c',code,source,output,String(width),String(height)],{ signal:turn,windowsHide:true,timeout:20_000 })
       return await readFile(output)
     }finally{await unlink(source).catch(()=>{});await unlink(output).catch(()=>{})}
+  }
+  const music:{
+    audio?:{
+      candidateSha:string
+      frames:number
+      speechReceiptSha:string
+      shots:{
+        speaker:string
+        line:string
+        firstFrame:number
+        lastExclusive:number
+        startFrame:number
+        endFrame:number
+        latestEndFrame:number
+      }[]
+    }
+    visual?:{ candidateSha:string;visualReceiptSha:string }
+  }={}
+  function captureMusicAudio(candidateSha:string,scope:NonNullable<ReturnType<typeof buildNiko12AudioScope>>,
+    decision:ReturnType<typeof assessNiko12MasterAudio>,receipt:Buffer){
+    if(!originalPlan.series||scope.frames!==288||decision.status!=='dialogue-corroborated')return
+    const shots=[]
+    for(const [i,shot] of scope.shots.entries()){
+      const bound=decision.bounds[i]
+      if(!bound)return
+      shots.push({ ...shot,...bound })
+    }
+    music.audio={ candidateSha,frames:scope.frames,speechReceiptSha:hash(receipt),shots }
   }
   const deps:NikoProductionDeps = {
     pin,drawGroup:draw,...(preview ? { preview } : {}),...(drawScene ? { drawScene }:{}),
@@ -359,7 +387,8 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         const cached=await lstat(path).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
         if(cached){
           if(!cached.isFile()||cached.isSymbolicLink()||cached.size>262144)return pending
-          const saved=JSON.parse(await readFile(path,{ signal,encoding:'utf8' })) as {
+          const bytes=await readFile(path,{ signal })
+          const saved=JSON.parse(bytes.toString('utf8')) as {
             version:number
             candidateSha:string
             identity:string
@@ -371,7 +400,9 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
             ||saved.decision?.approved!==false||saved.decision?.ambient!=='not-observed')return pending
           const savedBounds=alignNgShotSpeech(scope.shots,saved.evidence?.first,saved.evidence?.second,language,
             saved.evidence?.third,16,saved.evidence?.thirdTokenClock)
-          return assessNiko12MasterAudio(scope,saved.voice===true,savedBounds).warning
+          const decision=assessNiko12MasterAudio(scope,saved.voice===true,savedBounds)
+          captureMusicAudio(candidateSha,scope,decision,bytes)
+          return decision.warning
         }
         const speech:{ evidence?:H3SpeechEvidence }={}
         const expected=scope.shots.map(s=>s.line).join(' ')
@@ -382,7 +413,9 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
           evidence?.third,16,evidence?.thirdTokenClock)
         const decision=assessNiko12MasterAudio(scope,voice,bounds)
         if(hash(await readFile(master,{ signal }))!==candidateSha)return pending
-        await writeFile(path,JSON.stringify({ version:1,candidateSha,identity,voice,decision,evidence }),{ flag:'wx',signal })
+        const bytes=Buffer.from(JSON.stringify({ version:1,candidateSha,identity,voice,decision,evidence }))
+        await writeFile(path,bytes,{ flag:'wx',signal })
+        captureMusicAudio(candidateSha,scope,decision,bytes)
         return decision.warning
       }catch{signal.throwIfAborted();return pending}
     },
@@ -443,7 +476,13 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         const report={ version:1,candidateSha,approval:'not-issued',measured,results,remaining:review.remaining }
         const receipt=master+'.seam-review-'+candidateSha+'.json'
         await writeFile(receipt,JSON.stringify(report),{ flag:'wx',signal }).catch((e)=>{if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e})
-        return assessNikoMasterVisualReview(report,review.windows)
+        const decision=assessNikoMasterVisualReview(report,review.windows)
+        if(decision.status==='consistent-samples'&&originalPlan.series&&targetFrames===288){
+          const persisted=await readFile(receipt,{ signal })
+          if(hash(persisted)===hash(Buffer.from(JSON.stringify(report))))
+            music.visual={ candidateSha,visualReceiptSha:hash(persisted) }
+        }
+        return decision
       }catch{signal.throwIfAborted();return unavailable}
     },
     assemble:async(paths,output,targetFrames,clocks)=>{
@@ -454,7 +493,14 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       finally{await unlink(tmp).catch(()=>{})}
     },
   }
-  return standaloneRepair
-    ? await repairNikoLastIndependent(root,originalPlan,standaloneRepair,signal,deps)
+  const rendered=standaloneRepair
+    ? await repairNikoShot(root,originalPlan,standaloneRepair,signal,deps)
     : await produceNikoDirector(root,originalPlan,signal,deps)
+  const { audio:musicAudio,visual:musicVisual }=music
+  if(!standaloneRepair&&rendered.master&&musicAudio&&musicVisual&&musicAudio.candidateSha===musicVisual.candidateSha
+    &&hash(await readFile(rendered.master,{ signal }))===musicAudio.candidateSha){
+    return { ...rendered,musicWitness:{ ...musicAudio,visualReceiptSha:musicVisual.visualReceiptSha,
+      dialogueStatus:'corroborated' as const,visualStatus:'consistent-samples' as const } }
+  }
+  return rendered
 }

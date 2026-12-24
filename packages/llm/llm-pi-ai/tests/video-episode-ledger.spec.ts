@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { lstat, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -451,4 +452,42 @@ it('stores actual typed series story and returns bounded planned context without
     expect(await readFile(db)).toEqual(before)
     expect((await readStoryBible(folder,key.seriesId))?.approvedObservations).toEqual([])
   } finally { await rm(root,{ recursive:true,force:true }) }
+})
+
+it('persists exact accepted Host observations before advancing and resumes the same story revision',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'h3-evidence-resume-'))
+  const hash=(x:unknown)=>createHash('sha256').update(JSON.stringify(x)).digest('hex')
+  const acceptedRecord=(ordinal:number)=>{
+    const candidate={ planSha:'a'.repeat(64),ordinal,video:{ sha:String(ordinal).repeat(64) },latent:{ sha:'b'.repeat(64) } }
+    const candidateSha=hash(candidate),accepted={ candidate,candidateSha,acceptanceSha:hash({ candidate,candidateSha }) }
+    const body={ version:1,source:'accepted-observation',accepted,retainedFrames:144,status:'unverified',sound:{ status:'unverified' } }
+    return { ...body,receiptSha:hash(body) }
+  }
+  try{
+    let revision=''
+    const first=acceptedRecord(1)
+    await advanceStoredEpisode(root,key,draft,stop,async (plan)=>{
+      revision=plan.storyCheckpoint?.revisionSha??''
+      expect(plan.storyCheckpoint?.completed).toBe(0)
+      return { completed:1,total:2,storyEvidence:{ seriesId:key.seriesId,episode:1,revisionSha:revision,records:[first] } }
+    })
+    const folder=join(root,'.artifacts','series','show-'+key.seriesId)
+    expect((await readStoryBible(folder,key.seriesId))?.observations).toHaveLength(1)
+    await expect(advanceStoredEpisode(root,key,undefined,stop,async (plan)=>{
+      expect(plan.storyCheckpoint).toEqual({ revisionSha:revision,completed:1 })
+      return { completed:2,total:2,master:'never-used',storyEvidence:{ seriesId:key.seriesId,episode:1,
+        revisionSha:'f'.repeat(64),records:[acceptedRecord(2)] } }
+    })).rejects.toThrow(/revision/i)
+    expect((await readStoredEpisodeStatus(root,key))?.completed).toBe(1)
+    const master=join(root,'master.mp4')
+    await writeFile(master,mp4)
+    await advanceStoredEpisode(root,key,undefined,stop,async (plan)=>{
+      expect(plan.storyCheckpoint).toEqual({ revisionSha:revision,completed:1 })
+      return { completed:2,total:2,master,storyEvidence:{ seriesId:key.seriesId,episode:1,revisionSha:revision,
+        records:[first,acceptedRecord(2)] } }
+    })
+    const saved=await readStoryBible(folder,key.seriesId)
+    expect(saved?.observations.map(o=>o.status)).toEqual(['inconclusive','inconclusive'])
+    expect(saved?.approvedObservations).toEqual([])
+  }finally{await rm(root,{ recursive:true,force:true })}
 })

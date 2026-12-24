@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -115,4 +116,70 @@ it('migrates the unversioned database monotonically and refuses future schema wi
     assert.equal(future.prepare('PRAGMA user_version').get()?.user_version,2)
     future.close()
   } finally { await rm(root,{ recursive:true,force:true }) }
+})
+
+it('binds Niko acceptance receipt to exact series revision, stores unverified separately and resumes idempotently', async () => {
+  const root=await mkdtemp(join(tmpdir(),'story-evidence-'))
+  const sha=(x:unknown)=>createHash('sha256').update(JSON.stringify(x)).digest('hex')
+  try {
+    const { recordAcceptedStoryEvidence, readStoryContext }=await import('../src/story-bible-sqlite.ts')
+    await recordStoryCheckpoint(root,{ ...episode,draft:{ ...episode.draft,storyDraft:draft } })
+    const revisionSha=(await readStoryContext(root,episode.seriesId,1))?.revisionSha??''
+    const candidate={ planSha:'a'.repeat(64),ordinal:1,video:{ sha:'b'.repeat(64) },latent:{ sha:'c'.repeat(64) } }
+    const accepted={ candidate,candidateSha:sha(candidate),acceptanceSha:'' }
+    accepted.acceptanceSha=sha({ candidate,candidateSha:accepted.candidateSha })
+    const frameSha='d'.repeat(64),worldReceiptSha='e'.repeat(64)
+    const body={ version:1,source:'accepted-observation',accepted,retainedFrames:144,
+      status:'observed-samples',worldReceiptSha,endpoint:{ frame:143,frameSha,identityScope:worldReceiptSha,complete:true,
+        camera:{ view:'wide' },entities:[{ id:'e1',identity:'Ana',appearance:'blue coat' }] },sound:{ status:'unverified' } }
+    const record={ ...body,receiptSha:sha(body) }
+    const bundle={ seriesId:episode.seriesId,episode:1,revisionSha,records:[record] }
+    await recordAcceptedStoryEvidence(root,episode.seriesId,1,revisionSha,1,bundle)
+    await recordAcceptedStoryEvidence(root,episode.seriesId,1,revisionSha,1,bundle)
+    const state=await readStoryBible(root,episode.seriesId)
+    assert.equal(state?.observations.length,1)
+    assert.equal(state?.observations[0]?.status,'observed')
+    assert.equal(state?.observations[0]?.storyTime,50)
+    assert.deepEqual(state?.approvedObservations,[])
+    assert.equal((await readStoryContext(root,episode.seriesId,1))?.observed?.length,0)
+    await recordStoryCheckpoint(root,{ ...episode,draft:{ ...episode.draft,storyDraft:draft },completed:1 })
+    assert.equal((await readStoryContext(root,episode.seriesId,1))?.observed?.[0]?.receiptSha,record.receiptSha)
+    await assert.rejects(recordAcceptedStoryEvidence(root,episode.seriesId,1,revisionSha,1,{ ...bundle,revisionSha:'f'.repeat(64) }),/revision/i)
+    await assert.rejects(recordAcceptedStoryEvidence(root,episode.seriesId,1,revisionSha,1,{
+      ...bundle,records:[{ ...record,retainedFrames:145 }],
+    }),/receipt/i)
+    assert.equal((await readStoryBible(root,episode.seriesId))?.observations.length,1)
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
+
+it('reconstructs authored cross-chapter physical and psychological states at flashback time, independently of audience reveals',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'story-history-'))
+  try{
+    const { readHistoricalStoryPlan }=await import('../src/story-bible-sqlite.ts')
+    const before={ ...draft,versions:[
+      { entityId:'ana',attribute:'physical',storyTime:10,value:'healthy' },
+      { entityId:'ana',attribute:'location',storyTime:10,value:'house' },
+    ],facts:[{ id:'secret',text:'La llave abre la puerta',knownBy:['ana'],storyTime:10,audienceRevealPresentation:2 }],
+    obligations:[{ id:'mystery',setup:'Llave perdida',resolution:null,dueStoryTime:100 }] }
+    const after={ ...draft,versions:[
+      { entityId:'ana',attribute:'physical',storyTime:50,value:'injured' },
+      { entityId:'ana',attribute:'psychological',storyTime:50,value:'grieving' },
+      { entityId:'ana',attribute:'location',storyTime:50,value:'hospital' },
+    ],facts:[],obligations:[{ id:'mystery',setup:'Llave perdida',resolution:'Encontrada',dueStoryTime:100 }] }
+    await recordStoryCheckpoint(root,{ ...episode,draft:{ ...episode.draft,storyDraft:before as never } })
+    await recordStoryCheckpoint(root,{ ...episode,episode:2,draft:{ ...episode.draft,storyDraft:after as never } })
+    const flashback=await readHistoricalStoryPlan(root,episode.seriesId,{
+      storyTime:20,audienceThroughEpisode:2,audienceThroughPresentation:1 })
+    assert.equal(flashback?.source,'authored-history-not-canon')
+    assert.equal(flashback?.states.find(v=>v.attribute==='physical')?.value,'healthy')
+    assert.equal(flashback?.states.find(v=>v.attribute==='location')?.value,'house')
+    assert.equal(flashback?.states.some(v=>v.attribute==='psychological'),false)
+    assert.equal(flashback?.audienceReveals[0]?.id,'secret')
+    assert.equal(flashback?.approvals.length,0)
+    const present=await readHistoricalStoryPlan(root,episode.seriesId,{
+      storyTime:60,audienceThroughEpisode:1,audienceThroughPresentation:1 })
+    assert.equal(present?.states.find(v=>v.attribute==='physical')?.value,'injured')
+    assert.equal(present?.states.find(v=>v.attribute==='psychological')?.value,'grieving')
+    assert.deepEqual(present?.audienceReveals,[])
+  }finally{await rm(root,{ recursive:true,force:true })}
 })

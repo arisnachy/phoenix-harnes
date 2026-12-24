@@ -1,3 +1,4 @@
+import { formatAcceptedCinemaExperience, formatPhysicalCustodyEvidence } from '../src/local-h3-cinema-adaptive.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
@@ -49,4 +50,31 @@ test('sound evidence is independent from the visual plan and bound to the exact 
   const sound={ ...a,proofSha:hash(a) }
   assert.equal(buildAcceptedH3Continuity({ ...x,sound } as never)?.sound.status,'observed-sample')
   assert.equal(buildAcceptedH3Continuity({ ...x,sound:{ ...sound,endFrame:95 } } as never)?.sound.status,'unverified')
+})
+
+test('only real accepted endpoint receipts inform subsequent same-revision staging; no canon or audio certification',()=>{
+  const a=buildAcceptedH3Continuity(fixture(1,'lighthouse') as never)!
+  const b=buildAcceptedH3Continuity(fixture(2,'cafe') as never)!
+  const c=buildAcceptedH3Continuity(fixture(3,'lighthouse') as never)!
+  const context=formatAcceptedCinemaExperience([a,b,c],{ revisionSha:h('a'),beforeOrdinal:3,sceneKey:'lighthouse' })
+  assert.match(context,/not artistic preference, lip sync, audio or canon approval/)
+  assert.match(context,/same-scene observed history/)
+  assert.match(context,/predecessor observation only/)
+  assert.match(context,/blue sweater/)
+  assert.match(context,/brass key/)
+  assert.doesNotMatch(context,/"ordinal":3/)
+  assert.equal(formatAcceptedCinemaExperience([a,b],{ revisionSha:h('9'),beforeOrdinal:3 }),'')
+  assert.equal(formatAcceptedCinemaExperience([{ ...a,receiptSha:h('9') }],{ revisionSha:h('a'),beforeOrdinal:2 }),'')
+})
+
+test('last observed custody survives a close-up with no visible prop, without inventing its present location',()=>{
+  const a=buildAcceptedH3Continuity(fixture(1,'lighthouse') as never)!
+  const b=buildAcceptedH3Continuity({ ...fixture(2,'lighthouse'),world:undefined } as never)!
+  const evidence=formatPhysicalCustodyEvidence([a,b],{ revisionSha:h('a'),beforeOrdinal:3 })
+  assert.match(evidence,/brass key/)
+  assert.match(evidence,/green coat/)
+  assert.match(evidence,/last observed/)
+  assert.match(evidence,/visible transfer/)
+  assert.equal(formatPhysicalCustodyEvidence([a,b],{ revisionSha:h('9'),beforeOrdinal:3 }),'')
+  assert.equal(formatPhysicalCustodyEvidence([a,b],{ revisionSha:h('a'),beforeOrdinal:1 }),'')
 })
