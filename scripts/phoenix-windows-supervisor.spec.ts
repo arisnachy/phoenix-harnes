@@ -222,8 +222,8 @@ describe('PHOENIX Windows updater supervisor resilience', () => {
   })
 
   it('does not mistake a prewarmed runtime for the running Host and reports a failed health checkpoint', () => {
-    expect(source).toContain('function confirmActiveRuntimeHealth()')
-    expect(source).toContain('confirmActiveRuntimeHealth()')
+    expect(source).toContain('function confirmActiveRuntimeHealth(launchIdentity, hostPid)')
+    expect(source).toContain('confirmActiveRuntimeHealth(launchIdentity, host.pid)')
     expect(source).toContain('healthyAt: new Date().toISOString()')
     expect(source).toContain('const hostRuntimeRoot = runtimeRoot')
     expect(source).toContain('runtimePathKey(alreadyActive.path) === runtimePathKey(hostRuntimeRoot)')
@@ -451,7 +451,9 @@ describe('PHOENIX Windows updater supervisor resilience', () => {
     expect(start).toBeGreaterThan(0)
     expect(end).toBeGreaterThan(start)
 
+    const launchIdentity = { sourceHead: 'current-head', entrypointPath: 'c:/phoenix/bin.js', entrypointSha256: 'digest', compiled: true }
     const checkpoint = {
+      launchIdentity,
       runtimePath: 'c:/phoenix',
       runtimeHead: 'current-head',
       fingerprint: 'current-config',
@@ -467,6 +469,9 @@ describe('PHOENIX Windows updater supervisor resilience', () => {
       configurationFingerprint: () => 'current-config',
       captureBootCriticalConfiguration: () => ({}),
       compiledRuntimeEntrypoint: () => 'bin.js',
+      runtimeLaunchIdentity: () => launchIdentity,
+      sameRuntimeLaunchIdentity: (expected: typeof launchIdentity | undefined, observed: typeof launchIdentity | undefined) =>
+        expected !== undefined && JSON.stringify(expected) === JSON.stringify(observed),
       profileFallbackHasMissingRuntimeArtifact: () => false,
     }
     const rule = runInNewContext(
@@ -480,6 +485,8 @@ describe('PHOENIX Windows updater supervisor resilience', () => {
     expect(rule()).toBe(false)
     context.checkpoint = { ...checkpoint, nodeVersion: 'v22' }
     expect(rule()).toBe(false)
+    context.checkpoint = { ...checkpoint, launchIdentity: { ...launchIdentity, entrypointSha256: 'changed' } }
+    expect(rule()).toBe(false)
     context.checkpoint = checkpoint
     context.profileFallbackHasMissingRuntimeArtifact = () => true
     expect(rule()).toBe(false)
@@ -488,8 +495,8 @@ describe('PHOENIX Windows updater supervisor resilience', () => {
   it('does not repeat successful dump-config probes or reuse them after a rebuild', () => {
     expect(source).toContain('let lastSuccessfulBootPreflight')
     expect(source).toContain('const key = `${runtimePathKey(path)}:${currentHead')
-    expect(source).toContain('if (!refresh && lastSuccessfulBootPreflight?.key === key)')
-    expect(source).toContain('lastSuccessfulBootPreflight = preflight.ok ? { key, result: preflight } : undefined')
+    expect(source).toContain('if (!refresh && launchIdentity !== undefined && lastSuccessfulBootPreflight?.key === key)')
+    expect(source).toContain('lastSuccessfulBootPreflight = preflight.ok && identityUnchanged ? { key, result: preflight } : undefined')
     expect(source).toContain('runtimeBootPreflight(path, { refresh: true })')
   })
 
