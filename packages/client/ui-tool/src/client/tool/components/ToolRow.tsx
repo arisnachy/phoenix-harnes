@@ -45,6 +45,8 @@ export interface ToolRowProps {
   sourceBlock?: ToolCallBlock | undefined
   title: string
   summary: string
+  /** Exact original model-authored display prose when the collapsed label is neutralized. */
+  originalDescription?: string | undefined
   /**
    * Trailing summary fragment rendered outside the ellipsized summary text, so
    * a narrow row clips the summary before this. For a fragment whose whole
@@ -137,6 +139,7 @@ export function ToolRow({
   sourceBlock,
   title,
   summary,
+  originalDescription,
   summarySuffix,
   body,
   output,
@@ -162,7 +165,7 @@ export function ToolRow({
   // card props are mutually exclusive. Any of them, or a text body/output,
   // makes the row expandable.
   const card = terminalBody ?? diffBody ?? readBody ?? searchBody ?? webBody
-  const expandable = body !== null || outputText !== null || card !== null
+  const expandable = body !== null || outputText !== null || card !== null || originalDescription !== undefined
   const open = expanded && expandable
   // The run-state label AT needs: the StateDot and the running sweep are both
   // aria-hidden / colour-only, so a stopped or running row is otherwise silent.
@@ -239,6 +242,7 @@ export function ToolRow({
         {/* The wrapper (sibling of the header row, so clicks inside never
             toggle it) carries the expanded body and the Inspect pill below. */}
         <div className={css.bodyWrap}>
+          {originalDescription !== undefined && <div className={css.ioText}>{t('toolDescription.original')}: {originalDescription}</div>}
           {terminalBody !== null
             ? (
               <TerminalBlock

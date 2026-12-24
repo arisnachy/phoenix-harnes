@@ -11,6 +11,7 @@
 // that produces the values).
 import { abbreviateHomePath } from '@phoenix-ai/dsh-client-runtime/client'
 import type { ToolCallBlock, ToolResultNode } from '@phoenix-ai/dsh-client-runtime/client'
+import type { TranslateNS } from '@phoenix-ai/dsh-client-ui-slots'
 
 export type { ToolCallBlock } from '@phoenix-ai/dsh-client-runtime/client'
 
@@ -92,11 +93,44 @@ export function classifyTool(toolName: string): ToolRowVariant {
   return TOOL_VARIANTS[toolName] ?? 'others'
 }
 
+const TITLE_LOCALE_KEYS = {
+  'Search': 'toolTitle.search',
+  'Read': 'toolTitle.read',
+  'Reading': 'toolTitle.reading',
+  'Bash': 'toolTitle.bash',
+  'Write': 'toolTitle.write',
+  'Edit': 'toolTitle.edit',
+  'Editing': 'toolTitle.editing',
+  'Edited': 'toolTitle.edited',
+  'Code': 'toolTitle.code',
+  'Tool call': 'toolTitle.toolCall',
+  'Running': 'toolTitle.running',
+  'Ran': 'toolTitle.ran',
+  'Run': 'toolTitle.run',
+  'Inspect': 'toolTitle.inspect',
+  'Run Cordis Plugin': 'toolTitle.cordisRun',
+  'Stop Cordis Plugin': 'toolTitle.cordisStop',
+  'Remove Cordis Plugin': 'toolTitle.cordisRemove',
+  'Pwsh': 'toolTitle.pwsh',
+  'Fetch': 'toolTitle.fetch',
+  'Grep': 'toolTitle.grep',
+  'Glob': 'toolTitle.glob',
+} as const
+
+/** Localize product-owned labels only, never a third-party wire tool name. */
+export function localizedToolTitle(toolName: string, title: string, t?: TranslateNS<'conversation'>): string {
+  if (t === undefined || (classifyTool(toolName) === 'others' && TOOL_TITLES[toolName] === undefined && toolName !== '')) return title
+  const key = TITLE_LOCALE_KEYS[title as keyof typeof TITLE_LOCALE_KEYS]
+  return key === undefined ? title : t(key)
+}
+
 /** Everything ToolRow needs, derived once from the frozen slice. */
 export interface ToolRowModel {
   variant: ToolRowVariant
   title: string
   summary: string
+  /** Explicit model-authored display prose, never an inferred command/path/query. */
+  description: string | undefined
   /**
    * Filesystem path from args (`path` / `file_path`) when the row is a file
    * tool; absent for URL reads and non-file tools. The chat view resolves
@@ -228,7 +262,7 @@ function deriveBody(variant: ToolRowVariant, argsRaw: string): string | null {
  * @param home - host account home; a leftover POSIX home path displays as `~`.
  * @returns the row model.
  */
-export function toolRowModel(toolName: string, block: ToolCallBlock, cwd?: string, home?: string): ToolRowModel {
+export function toolRowModel(toolName: string, block: ToolCallBlock, cwd?: string, home?: string, t?: TranslateNS<'conversation'>): ToolRowModel {
   const variant = classifyTool(toolName)
   const done = 'kind' in block
   const argsRaw = (done ? block.call?.argsRaw : block.argsRaw) ?? ''
@@ -242,6 +276,10 @@ export function toolRowModel(toolName: string, block: ToolCallBlock, cwd?: strin
   const title = toolTitle
     ?? (variant === 'others' && toolName !== '' ? toolName : activityTitle(variant, state))
   const summary = base
+  const parsed = parseArgs(argsRaw)
+  const description = (variant === 'bash' || variant === 'code') && typeof parsed === 'object' && parsed !== null
+    ? pickString(parsed as Record<string, unknown>, ['description'])
+    : undefined
   // The empty string is "no text" for both derived result fields: a settled
   // call with blank content has nothing to expand, and a blank first line
   // would erase the collapsed error row's summary slot.
@@ -249,8 +287,9 @@ export function toolRowModel(toolName: string, block: ToolCallBlock, cwd?: strin
   const errorSummary = state === 'error' && output !== null ? firstLine(output) : null
   return {
     variant,
-    title,
+    title: localizedToolTitle(toolName, title, t),
     summary,
+    description,
     filePath: deriveFilePath(variant, argsRaw),
     body: deriveBody(variant, argsRaw),
     output,

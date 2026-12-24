@@ -95,7 +95,7 @@ const RUN_CODE_FLAVORS: Record<string, RunCodeFlavor> = {
  */
 const RUN_CODE_DESCRIPTION_PARAM_DESCRIPTION
   = 'Clear, concise description of what this program does in active voice, '
-    + '5-10 words (shown in the UI). Examples: "Count TODO markers across packages"; '
+    + '5-10 words (shown in the UI). Use the user-requested language, otherwise configured conversation language or the latest user message. Use natural Latin-American Spanish for Spanish unless another variety is requested. Preserve commands, exact paths, identifiers and quoted literals. English examples (translate prose for other languages): "Count TODO markers across packages"; '
     + '"Read failing test and its fixture"; "Rename config key in every cordis.yml".'
 
 /**

@@ -25,7 +25,7 @@ type ReadRowProps = ToolCallViewProps & PropsLocale<'conversation'>
  * openable host link when the row names a single file.
  */
 export function ReadRow({ toolName, block, cwd, home, openFile, inspect, t }: ReadRowProps) {
-  const model = toolRowModel(toolName, block, cwd, home)
+  const model = toolRowModel(toolName, block, cwd, home, t)
   const read = readCardModel(block, cwd, home)
   return (
     <ToolRow

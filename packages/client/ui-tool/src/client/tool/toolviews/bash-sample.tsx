@@ -22,6 +22,7 @@ import {
 import type { PropsLocale } from '@phoenix-ai/dsh-client-ui-slots'
 import type { ToolCallViewProps } from '../../contract/slots.ts'
 import { terminalBlockLabels, terminalCardModel, terminalFailed } from '../models/terminal-card-model.ts'
+import { localizeToolDescription } from '../models/tool-description-locale.ts'
 import { toolRowModel, type ToolRowState } from '../models/tool-call-model.ts'
 import { CONVERSATION_NS as NS } from '../../locale.ts'
 import css from './bash-sample.module.css'
@@ -54,11 +55,13 @@ function stateStatus(state: ToolRowState, t: BashRowProps['t']): string | null {
  * expand interaction, replicated locally per the registrant posture).
  */
 export function BashRow({ toolName, block, sessionId, useSessions, inspect, t }: BashRowProps) {
-  const model = toolRowModel(toolName, block)
+  const model = toolRowModel(toolName, block, undefined, undefined, t)
   // Session workspace root: the terminal view's cwd resolves against it (an
   // omitted workdir IS the workspace), which the pure presenter cannot do.
   const cwd = useSessions(list => list.byId[sessionId]?.cwd)
   const terminal = terminalCardModel(block, cwd)
+  const description = terminal?.description ?? model.description
+  const localized = localizeToolDescription(description, model.variant, t)
   // A failing exit status is the terminal card's own error signal (the call
   // itself settles isError:false), surfaced as the row's red state dot.
   const state = model.state === 'ok' && terminal !== null && terminalFailed(terminal)
@@ -74,7 +77,7 @@ export function BashRow({ toolName, block, sessionId, useSessions, inspect, t }:
     && (model.body !== null || model.output !== null)
   // Older foreground results can carry stdout as text without a terminal view.
   const savedOutput = model.state === 'ok' && model.output !== null && block.callView?.card !== 'generic'
-  const expandable = terminal !== null || genericError || savedOutput
+  const expandable = terminal !== null || genericError || savedOutput || localized.replaced
   const open = expanded && expandable
   const failureLine = model.state === 'error' ? model.errorSummary : null
   const toggleExpand = () => {
@@ -116,13 +119,14 @@ export function BashRow({ toolName, block, sessionId, useSessions, inspect, t }:
         {/* The terminal presenter's description is the contractual
             above-card summary; a failure's first line outranks both. */}
         <span className={clsx(css.summary, failureLine !== null && css.errorSummary)}>
-          {failureLine ?? terminal?.description ?? model.summary}
+          {failureLine ?? (localized.replaced ? localized.summary : terminal?.description ?? model.summary)}
         </span>
       </div>
       {open && (
         /* Same hover-Inspect posture as ToolRow's expanded body, replicated
            locally per the registrant posture. */
         <div className={css.bodyWrap}>
+          {localized.replaced && <div className={css.ioText}>{t('toolDescription.original')}: {description}</div>}
           {terminal !== null
             ? (
               <TerminalBlock
@@ -132,7 +136,7 @@ export function BashRow({ toolName, block, sessionId, useSessions, inspect, t }:
                 className={css.terminal}
               />
             )
-            : (
+            : (genericError || savedOutput) && (
               <div className={css.ioCard}>
                 {model.body !== null && (
                   <div className={css.ioSection}>
