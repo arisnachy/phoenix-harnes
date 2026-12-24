@@ -341,3 +341,14 @@ describe('MiniMax continuation presentation', () => {
       .some(item => item.key === 'continuation')).toBe(true)
   })
 })
+
+it('keeps local video inspection in the conversation without opening an empty browser',()=>{
+  for(const name of ['mcp__phoenix_browser__video_media_inspect','mcp__chrome__video_media_inspect']){
+    expect(isEmbeddedNavigationTool(name)).toBe(false)
+    const nodes=[user('review','Revisa el video que generaste'),{
+      key:'inspect',kind:'tool-call',data:{ root:{ call:{ name,argsRaw:JSON.stringify({ path:'generated.mp4' }) } } },
+    }]
+    expect(addBrowserCards(flowNodes('review','inspect'),nodes).map(item=>item.key)).toEqual(['review','inspect'])
+  }
+  expect(isEmbeddedNavigationTool('mcp__phoenix_browser__youtube_video_inspect')).toBe(true)
+})
