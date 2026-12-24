@@ -170,7 +170,7 @@ export interface Config {
 
 Depends on: [`AgentOptions`](subsystems/core.md) · [`SessionId`](subsystems/core.md)
 
-Source: [`packages/core/agent-loop/src/index.ts:285`](../packages/core/agent-loop/src/index.ts)
+Source: [`packages/core/agent-loop/src/index.ts:286`](../packages/core/agent-loop/src/index.ts)
 
 <a id="phoenix-aidsh-agent-presets"></a>
 
@@ -1544,6 +1544,8 @@ Requires: `fs` · `lsp` · `subprocess`
 export interface Config {
   /** Non-empty table of stable provider ids to independent local server configurations. */
   servers: Record<string, LspLocalServerConfig>
+  /** Load the shipped pinned TypeScript server locally; no PATH/NPM discovery. */
+  bundledTypeScript?: boolean
 }
 
 /** One configured local language server and its host bounds. */
@@ -1573,7 +1575,7 @@ export interface LspLocalServerConfig {
 }
 ```
 
-Source: [`packages/lsp/lsp-stdio/src/index.ts:82`](../packages/lsp/lsp-stdio/src/index.ts)
+Source: [`packages/lsp/lsp-stdio/src/index.ts:83`](../packages/lsp/lsp-stdio/src/index.ts)
 
 <a id="phoenix-aidsh-mcp-client"></a>
 
@@ -3041,7 +3043,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/lsp/tool-lsp/src/index.ts:58`](../packages/lsp/tool-lsp/src/index.ts)
+Source: [`packages/lsp/tool-lsp/src/index.ts:60`](../packages/lsp/tool-lsp/src/index.ts)
 
 <a id="phoenix-aidsh-tool-oracle"></a>
 
@@ -3428,7 +3430,7 @@ export interface Config {
 export type ToolPresentationMode = 'native' | 'code' | 'both'
 ```
 
-Source: [`packages/core/tools/src/index.ts:1125`](../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:1136`](../packages/core/tools/src/index.ts)
 
 <a id="phoenix-aidsh-typert-loader"></a>
 

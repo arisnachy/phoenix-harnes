@@ -8,15 +8,11 @@ LSP seam 是一个[能力 seam](../../.agents/notes/implemented/architecture/202
 
 ## 操作与坐标
 
-seam 与模型恰好公开 4 项语义查询；该联合是闭合的，因此新增一项查询会通过编译强制要求同步修改 seam、提供方和工具。位置与范围采用从零开始的 UTF-16 坐标，与协议一致；面向模型的工具采用从 1 开始的光标约定，并在输入和输出时进行转换。
+seam 与模型恰好公开  7 项语义查询；该联合是闭合的，因此新增一项查询会通过编译强制要求同步修改 seam、提供方和工具。位置与范围采用从零开始的 UTF-16 坐标，与协议一致；面向模型的工具采用从 1 开始的光标约定，并在输入和输出时进行转换。
 
 ```ts type-equiv
-/**
- * The four semantic queries the seam and model expose. A closed union: adding an operation is a
- * compile-enforced change across the seam, providers, and the tool. Symbols and call hierarchy are
- * not operations here; they need different schemas.
- */
-type LspOperation = 'goToDefinition' | 'findReferences' | 'goToImplementation' | 'hover'
+/** Closed semantic query union; adding an operation is compile-enforced across providers and the tool. */
+type LspOperation = 'goToDefinition' | 'findReferences' | 'goToImplementation' | 'hover' | 'readSymbol' | 'incomingCalls' | 'outgoingCalls'
 ```
 
 ```ts type-equiv
@@ -54,6 +50,8 @@ interface LspQueryRequest {
   readonly filePath: string
   /** The zero-based UTF-16 cursor position to query at. */
   readonly position: LspPosition
+  /** Exact declaration name in filePath; resolve against the freshly opened document. */
+  readonly symbol?: string
   /** The workspace root the provider resolves against and indexes; required, never defaulted. */
   readonly workspaceRoot: string
 }
@@ -97,18 +95,15 @@ interface LspHover {
 
 ```ts type-equiv
 /**
- * The closed result union. Navigation operations (`goToDefinition`, `findReferences`,
- * `goToImplementation`) normalize to `locations`; `hover` normalizes to content or `null`.
- * Consumers `switch` on `kind` to exhaustiveness so a new arm breaks compilation until handled.
- *
- * The `locations` variant carries `resolvedWorkspaceUri`: the provider's canonical `file:` URI for
- * the request's workspace root. A caller that relativizes location URIs MUST use this, not parse the
- * request's possibly symlinked process path with host-platform rules; the execution platform may
- * differ from the caller's.
+ * Closed semantic result union. Direct call edges are server-reported, not an
+ * exhaustive program graph. For locations and calls the resolvedWorkspaceUri
+ * is the provider's canonical workspace URI; use it for display relativity.
  */
 type LspQueryResult =
   | { readonly kind: 'locations'; readonly locations: readonly LspLocation[]; readonly resolvedWorkspaceUri: string }
+  | { readonly kind: 'calls'; readonly edges: readonly LspCallEdge[]; readonly resolvedWorkspaceUri: string }
   | { readonly kind: 'hover'; readonly hover: LspHover | null }
+  | { readonly kind: 'symbol'; readonly uri: string; readonly range: LspRange; readonly text: string; readonly version: string }
 ```
 
 ## 提供方与服务
@@ -127,6 +122,8 @@ interface LspProvider {
   readonly id: LspProviderId
   /** Lowercase leading-dot extension → LSP language id (e.g. `{ '.ts': 'typescript' }`). */
   readonly extensionToLanguage: Readonly<Record<string, string>>
+  /** Provider can resolve a symbol name against freshly opened source. */
+  readonly supportsSymbolTarget?: boolean
   /**
    * Run one query. The seam has already selected this provider and derived `languageId`.
    * @param request - the resolved provider query (caller request + derived language id).
@@ -140,7 +137,7 @@ interface LspProvider {
 ```ts type-equiv
 /**
  * The LSP capability seam (`ctx.lsp`). Owns provider registration/selection and normalized query
- * execution; exposes exactly the four operations and no protocol escape hatch.
+ * execution; exposes only the declared semantic operations and no protocol escape hatch.
  */
 interface LspService {
   /**
@@ -176,7 +173,7 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 
 ### `ctx.lsp` — `LspService`
 
-The LSP capability seam (`ctx.lsp`). Owns provider registration/selection and normalized query execution; exposes exactly the four operations and no protocol escape hatch.
+The LSP capability seam (`ctx.lsp`). Owns provider registration/selection and normalized query execution; exposes only the declared semantic operations and no protocol escape hatch.
 
 ```ts cordis-catalog
 /**

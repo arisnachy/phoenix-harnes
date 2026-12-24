@@ -536,7 +536,7 @@ Source: [`packages/hardness/adapters/src/artifact-runtime.ts:19`](../packages/ha
 'hardness/kernel': MissionKernelEvent
 ```
 
-Source: [`packages/hardness/adapters/src/mission-kernel.ts:240`](../packages/hardness/adapters/src/mission-kernel.ts)
+Source: [`packages/hardness/adapters/src/mission-kernel.ts:244`](../packages/hardness/adapters/src/mission-kernel.ts)
 
 <a id="hardnessmission--log-only"></a>
 

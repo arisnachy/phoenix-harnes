@@ -152,7 +152,7 @@ Execute a TypeScript program against the available tools. Takes two required arg
     },
     "description": {
       "type": "string",
-      "description": "Clear, concise description of what this program does in active voice, 5-10 words (shown in the UI). Examples: \"Count TODO markers across packages\"; \"Read failing test and its fixture\"; \"Rename config key in every cordis.yml\"."
+      "description": "Clear, concise description of what this program does in active voice, 5-10 words (shown in the UI). Use the user-requested language, otherwise configured conversation language or the latest user message. Use natural Latin-American Spanish for Spanish unless another variety is requested. Preserve commands, exact paths, identifiers and quoted literals. English examples (translate prose for other languages): \"Count TODO markers across packages\"; \"Read failing test and its fixture\"; \"Rename config key in every cordis.yml\"."
     }
   },
   "required": [
@@ -211,7 +211,7 @@ Execute a bash command (`bash -c`) and return its stdout/stderr. Each call runs 
     },
     "description": {
       "type": "string",
-      "description": "Clear, concise description of what this command does in active voice, 5-10 words (shown in the UI). Examples: \"ls\" → \"List files in current directory\"; \"git status\" → \"Show working tree status\"; \"npm install\" → \"Install package dependencies\"."
+      "description": "Clear, concise description of what this command does in active voice, 5-10 words (shown in the UI). Use the user-requested language, otherwise configured conversation language or the latest user message. Use natural Latin-American Spanish for Spanish unless another variety is requested. Preserve commands, exact paths, identifiers and quoted literals. English examples (translate prose for other languages): \"ls\" → \"List files in current directory\"; \"git status\" → \"Show working tree status\"; \"npm install\" → \"Install package dependencies\"."
     },
     "timeoutMs": {
       "type": "number",
@@ -255,7 +255,7 @@ Execute a PowerShell command (`pwsh -Command`) and return its stdout/stderr. Eac
     },
     "description": {
       "type": "string",
-      "description": "Clear, concise description of what this command does in active voice, 5-10 words (shown in the UI). Examples: \"ls\" → \"List files in current directory\"; \"git status\" → \"Show working tree status\"; \"Get-Process\" → \"List running processes\"."
+      "description": "Clear, concise description of what this command does in active voice, 5-10 words (shown in the UI). Use the user-requested language, otherwise configured conversation language or the latest user message. Use natural Latin-American Spanish for Spanish unless another variety is requested. Preserve commands, exact paths, identifiers and quoted literals. English examples (translate prose for other languages): \"ls\" → \"List files in current directory\"; \"git status\" → \"Show working tree status\"; \"Get-Process\" → \"List running processes\"."
     },
     "timeoutMs": {
       "type": "number",
@@ -697,6 +697,10 @@ Edit an existing UTF-8 text file by replacing literal text.
       "type": "string",
       "description": "Literal replacement text. Use an empty string to delete the match."
     },
+    "expected_version": {
+      "type": "string",
+      "description": "Require the same version returned by a verified read; never replaces the observation policy."
+    },
     "replace_all": {
       "type": "boolean",
       "description": "Replace all matches. Defaults to false; when false, old_string must appear exactly once."
@@ -755,6 +759,14 @@ Read a UTF-8 text file and return line-numbered content.
     "limit": {
       "type": "number",
       "description": "Maximum number of lines to return. Defaults to 2000."
+    },
+    "include_version": {
+      "type": "boolean",
+      "description": "Return a verified file version to pin later pages and detect stale evidence."
+    },
+    "expected_version": {
+      "type": "string",
+      "description": "Previously returned version. Reject the read if the file has changed."
     }
   },
   "required": [
@@ -6376,7 +6388,7 @@ Read-only sports market and game context with inline chat cards. Tickets simulat
 
 ### `lsp`
 
-Query a language server for precise code navigation. operation is one of goToDefinition, findReferences, goToImplementation, hover. line and character are one-based UTF-16 cursor coordinates. findReferences includes the declaration.
+Query a language server for precise code navigation. operation is one of goToDefinition, findReferences, goToImplementation, hover, readSymbol, incomingCalls, outgoingCalls. Call hierarchy returns direct semantic calls only. Provide exact symbol name OR one-based UTF-16 line and character. findReferences includes the declaration.
 
 ```json
 {
@@ -6384,12 +6396,15 @@ Query a language server for precise code navigation. operation is one of goToDef
   "properties": {
     "operation": {
       "type": "string",
-      "description": "goToDefinition, findReferences, goToImplementation, or hover.",
+      "description": "goToDefinition, findReferences, goToImplementation, hover, readSymbol (symbol required), incomingCalls, or outgoingCalls.",
       "enum": [
         "goToDefinition",
         "findReferences",
         "goToImplementation",
-        "hover"
+        "hover",
+        "readSymbol",
+        "incomingCalls",
+        "outgoingCalls"
       ]
     },
     "file_path": {
@@ -6403,13 +6418,15 @@ Query a language server for precise code navigation. operation is one of goToDef
     "character": {
       "type": "number",
       "description": "One-based UTF-16 column of the cursor."
+    },
+    "symbol": {
+      "type": "string",
+      "description": "Exact declaration name in file_path, in place of both coordinates."
     }
   },
   "required": [
     "operation",
-    "file_path",
-    "line",
-    "character"
+    "file_path"
   ]
 }
 ```

@@ -92,6 +92,10 @@ flowchart LR
   cfg --> plugin_dsh_base_session_telemetry_otel
   plugin_dsh_base_subprocess["subprocess<br/>@phoenix-ai/dsh-subprocess-local"]
   cfg --> plugin_dsh_base_subprocess
+  plugin_dsh_base_lsp["lsp<br/>@phoenix-ai/dsh-lsp"]
+  cfg --> plugin_dsh_base_lsp
+  plugin_dsh_base_lsp_stdio["lsp-stdio<br/>@phoenix-ai/dsh-lsp-stdio"]
+  cfg --> plugin_dsh_base_lsp_stdio
   plugin_dsh_base_sandbox["sandbox<br/>@phoenix-ai/dsh-sandbox-local"]
   cfg --> plugin_dsh_base_sandbox
   plugin_dsh_base_sandbox_policy["sandbox-policy<br/>@phoenix-ai/dsh-sandbox-policy"]
@@ -284,6 +288,8 @@ flowchart LR
 | `session-projection` | `@phoenix-ai/dsh-session-projection` |
 | `session-telemetry-otel` | `@phoenix-ai/dsh-session-telemetry-otel` |
 | `subprocess` | `@phoenix-ai/dsh-subprocess-local` |
+| `lsp` | `@phoenix-ai/dsh-lsp` |
+| `lsp-stdio` | `@phoenix-ai/dsh-lsp-stdio` |
 | `sandbox` | `@phoenix-ai/dsh-sandbox-local` |
 | `sandbox-policy` | `@phoenix-ai/dsh-sandbox-policy` |
 | `bash-sandbox` | `@phoenix-ai/dsh-bash-sandbox` |
