@@ -1,6 +1,6 @@
 import { renderQwenVoiceArtifact, type QwenVoiceArtifactInput, type QwenVoiceArtifactReceipt } from './qwen-voice-artifact.js'
 import { composeH3FaceContactSheet } from './local-h3-visual-review.js'
-import type { DrawSceneInput } from './local-h3-niko-anchors.js'
+import { buildNikoLocalizedRepairPrompt, type DrawSceneInput } from './local-h3-niko-anchors.js'
 import type { NikoPreviewSink } from './local-h3-niko-production.js'
 import { generateLocalNgSingle15, generateLocalNg, localNgDirectorEnabled, ngQualificationEligible, ngSavedRetakeEligible } from './local-h3-ng-host.js'
 import { generateLocalNiko, localNikoDirectorEnabled } from './local-h3-niko-host.js'
@@ -1466,10 +1466,8 @@ export class PluginInventoryGateway extends TypertRemoteService {
       }:undefined
       const repairScene=primaryFluxRoot&&primaryFluxWorker?async(input:import('./local-h3-niko-anchors.js').RepairSceneInput)=>
         primaryFluxWorker.runFluxGpu(primaryFluxRoot,{
-          prompt:'Edit the supplied picture itself, correcting only the observed discrepancy. Preserve the same faces, body proportions, poses, camera, background, lighting, wardrobe and every correct object. The intended scene is: '+input.prompt
-            +'. This is the independently observed ERROR to correct, not a desired feature: '+input.finding
-            +'. Do not reproduce the error. Produce one clean continuous cinematic frame.',
-          seed:44,width:1536,height:1024,reference:new Blob([Uint8Array.from(input.candidate)],{ type:'image/png' }),
+          prompt:buildNikoLocalizedRepairPrompt(input),
+          seed:input.seed??44,width:1536,height:1024,reference:new Blob([Uint8Array.from(input.candidate)],{ type:'image/png' }),
         },signal):undefined
       return await generateLocalNiko(media, brief, local, signal, draw, preview, drawScene, drawPortrait, drawReturnScene,repairScene)
     }

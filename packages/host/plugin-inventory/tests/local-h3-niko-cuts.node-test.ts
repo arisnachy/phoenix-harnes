@@ -1394,3 +1394,44 @@ test('a failed localized repair reports exact shot and observed defect both init
     assert.equal(await readFile(join(root,'anchor-1.png'),'utf8'),'approved-first')
   }finally{await rm(root,{ recursive:true,force:true })}
 })
+
+test('localized repair compiler makes the observed pose correction override preservation, while retaining correct details',async()=>{
+  const { buildNikoLocalizedRepairPrompt }=await import('../src/local-h3-niko-anchors.ts')
+  const finding='cast: Abril is seated upright instead of hugging her knees'
+  const prompt=buildNikoLocalizedRepairPrompt({ prompt:'Abril left hugging knees, cat right, cream blanket between them',finding })
+  assert.match(prompt,/Change.*specifically.*observed discrepancy/iu)
+  assert.match(prompt,/preserve.*correct.*faces.*poses.*camera/iu)
+  assert.match(prompt,/override.*preservation/iu)
+  assert.ok(prompt.includes(finding));assert.ok(prompt.includes('cream blanket'))
+  assert.doesNotMatch(prompt,/Preserve the same faces, body proportions, poses, camera/iu)
+})
+test('new targeted repair policy recovers a previously rejected pose exactly once and never alters prior receipts',async()=>{
+  const { prepareNikoAnchors }=await import('../src/local-h3-niko-anchors.ts')
+  const root=await mkdtemp(join(tmpdir(),'phoenix-old-pose-repair-'))
+  try{
+    const p={ ...plan,durationSeconds:12,scenes:['[cast: Aitana] Aitana sits.',
+      '[cut] [cast: Aitana] [anchor: Aitana hugs her knees.] She looks up.'],dialogue:['',''] }
+    const timeline=compileNikoTimeline(p),signal=new AbortController().signal
+    let draws=0,oldEdits=0,newEdits=0
+    const finding='cast: Aitana is sitting straight instead of hugging her knees'
+    const deps={ drawGroup:async()=>{throw Error('legacy draw')},
+      drawScene:async(input:{ ordinal:number;seed:number })=>{draws++;return Buffer.from(input.ordinal===1?'approved-first':'wrong-pose-'+input.seed)},
+      verifyAnchor:async(input:{ png:Buffer })=>['approved-first','correct-pose-v2'].includes(input.png.toString())?{ status:'match' as const }:{ status:'mismatch' as const,reason:finding },
+      resolveSpeaker:async()=>Buffer.from('portrait'),lease:async<T>(fn:()=>Promise<T>)=>fn(),
+      repairScene:async()=>{oldEdits++;return Buffer.from('still-wrong-pose-v1')},
+    }
+    await assert.rejects(prepareNikoAnchors(root,p,timeline,deps,signal),/referencia localizada/u)
+    const names=await readdir(root),old=names.find(n=>n.startsWith('anchor-2')&&n.endsWith('-localized-repair-v1.verdict.json'))!
+    const evidence=await readFile(join(root,old)),before=await readFile(join(root,'anchor-1.png'))
+    const upgraded={ ...deps,repairPromptV2:true as const,repairScene:async(input:import('../src/local-h3-niko-anchors.ts').RepairSceneInput)=>{
+      newEdits++;assert.equal(input.candidate.toString(),'still-wrong-pose-v1');assert.equal(input.finding,finding);assert.equal(input.seed,45)
+      return Buffer.from('correct-pose-v2')
+    } }
+    for(let replay=0;replay<2;replay++){
+      const result=await prepareNikoAnchors(root,p,timeline,upgraded,signal)
+      assert.equal(result.get(2)?.png.toString(),'correct-pose-v2')
+    }
+    assert.equal(draws,3);assert.equal(oldEdits,1);assert.equal(newEdits,1)
+    assert.deepEqual(await readFile(join(root,old)),evidence);assert.deepEqual(await readFile(join(root,'anchor-1.png')),before)
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
