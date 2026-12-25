@@ -343,6 +343,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       const end=(await extractH3VisualFrames(media.python,root,prior.path,prior.frames,[prior.lastKeptFrame],turn,true))[0]
       if(!end||history.length!==earlier.length)throw Error('No hay todo el estado observado anterior.')
       return reviewH3ObservedActionBridge({ scene:input.scene,line:input.line,memory:input.memory,ordinal:input.ordinal,
+        ...(input.editorialCut?{ editorialCut:input.editorialCut }:{}),
         images:[...history.map(f=>({ label:'Fotograma historico real '+f.frame,png:f.png })),
           ...tail.map(b=>({ label:'Trayectoria real '+b.firstFrame+' a '+b.lastFrame,png:b.png })),
           { label:'Ultimo fotograma real '+end.frame,png:end.png }] },options,turn)

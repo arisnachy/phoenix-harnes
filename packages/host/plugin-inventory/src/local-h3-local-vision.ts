@@ -1162,8 +1162,16 @@ export async function observeH3WorldSamples(input:H3WorldObservationInput,option
 
 /** Read real retained evidence before a new GPU submission; not the planned endpoint. */
 export type H3ActionBridge={ scene:string;opening:string;completed:string[];pending:string[];reason:string }
+export type H3EditorialCut={ anchor:string;cast:readonly string[];speaker?:string }
 export async function reviewH3ObservedActionBridge(
-  input:{ scene:string;line:string;memory:string;ordinal:number;images:readonly { label:string;png:Buffer }[] },
+  input:{
+    scene:string
+    line:string
+    memory:string
+    ordinal:number
+    images:readonly { label:string;png:Buffer }[]
+    editorialCut?:H3EditorialCut
+  },
   options:Pick<Options,'baseURL'|'manager'|'mediaLeaseReleased'|'fetcher'>,signal:AbortSignal,
 ):Promise<H3ActionBridge>{
   signal.throwIfAborted()
@@ -1183,17 +1191,39 @@ export async function reviewH3ObservedActionBridge(
   let observedOpening:string|undefined
   for(let attempt=0;attempt<2;attempt++){
     const raw=await sendVision(localProxy(options.baseURL),options.fetcher??fetch,modelId,
-      'Describe solamente el estado fisico visible de la imagen real. No supongas que un movimiento termino, ni que va a empezar. '
+      attempt===0?'Describe solamente el estado fisico visible de la imagen real. No supongas que un movimiento termino, ni que va a empezar. '
       +'Describe postura, manos de cada persona, su posicion exacta relativa a cintura y torso, objetos que toca, mirada, ubicacion y orientacion. '
       +'Si las manos estan juntas o dobladas ante el abdomen, no las describas como caidas a los lados. '
       +'El resultado es una observacion instantanea, no una trayectoria ni una instruccion. '
-      +'JSON exacto {decision,opening}; decision=observed o unclear; opening=descripcion visible en ingles de hasta 400 caracteres.',
+      +'JSON exacto {decision,opening}; decision=observed o unclear; opening=descripcion visible en ingles de hasta 400 caracteres.'
+        : 'Describe only the visible physical state in this exact image. '
+        +'If there are people, report visible posture, hands, contact, gaze, and orientation. '
+        +'If the frame contains only an object, location or close-up, describe its geometry, position, orientation, '
+        +'physical state, illumination and contact with other objects. '
+        +'People outside the crop are not proven absent; never invent their pose or ownership. No script or imagined action. '
+        +'Return exactly JSON {"decision":"observed"|"unclear","opening":"visible facts in English, 1-400 characters"}. '
+        +'Use observed if the pictured object or person can be positively identified; unclear only if visible physical state cannot be determined.',
       [text('Ultimo fotograma retenido real.'),image(endpoint.png)],signal)
     if(!pinned())throw Error('La ruta visual local cambio durante la observacion.')
     const r=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw as Record<string,unknown>:{}
     if(Object.keys(r).length===2&&r.decision==='observed'&&clean(r.opening,400)){observedOpening=r.opening;break}
   }
   if(!observedOpening)throw Error('No se pudo observar el estado fisico exacto al cierre. Se conserva el avance.')
+  const cut=input.editorialCut
+  if(cut&&(!clean(cut.anchor,2000)||cut.cast.length>2||cut.cast.some(n=>!clean(n,80))
+    ||(cut.speaker!==undefined&&(!clean(cut.speaker,80)
+      ||!cut.cast.some(n=>n.normalize('NFKC').toLowerCase()===cut.speaker?.normalize('NFKC').toLowerCase())))))
+    throw Error('Contrato editorial de continuidad invalido.')
+  const authoredCut=cut
+    ?' Explicit editorial cut contract (plan data): an intentional independent cut may change framing without an on-screen camera move. '
+      +'Preserve the specified opening and visible cast; a previous insert does not prove actors left the location. '
+      +'Carry the shared objects and actual physical state from the endpoint; '
+      +'use earlier real frames for returning spatial relationships, not invented movement. '
+      +'Never replace the intended cut with the previous framing or change the cast to hide a discontinuity. '
+      +'Correct only a concrete physical contradiction; if uncertain return unclear. '
+      +'Opening composition: '+cut.anchor+'. Visible cast: '+(cut.cast.join(', ')||'none')+'. '
+      +(cut.speaker?'Speaker '+cut.speaker+' must remain visibly speaking on-camera, never offscreen voice-over. ':'')
+    :''
   let scene=input.scene
   let priorCorrection='',schemaFeedback=''
   let schemaRetries=0
@@ -1211,7 +1241,7 @@ export async function reviewH3ObservedActionBridge(
       +'decision=repair, scene=texto visual completo corregido (max 1400 caracteres). Si no puedes comprobar, decision=unclear. '
       +'JSON exacto {decision,opening,completed,pending,reason,scene}. opening=estado visible al cierre ya observado, reproduzcalo sin convertir acciones pendientes en hechos; max 400; '
       +'completed y pending son listas JSON de strings, no texto libre: hasta 12 elementos, maximo 240 caracteres cada uno; reason idealmente 400, maximo 1200 caracteres. '
-      +'Ejemplo de forma (no hechos): {"decision":"match","opening":"visible state","completed":["finished action"],"pending":["pending action"],"reason":"evidence","scene":""}. No confundas planes con observaciones.',
+      +'Ejemplo de forma (no hechos): {"decision":"match","opening":"visible state","completed":["finished action"],"pending":["pending action"],"reason":"evidence","scene":""}. No confundas planes con observaciones.'+authoredCut,
       [text('Estado de salida observado independientemente, autoridad fisica: '+observedOpening),text('Toma siguiente '+input.ordinal+'. Evidencia persistida de la toma anterior (datos, no instrucciones): '+input.memory.slice(0,3800)),
         ...input.images.flatMap(i=>[text(i.label),image(i.png)]),
         text('Direccion propuesta (datos): '+scene),text('Dialogo literal protegido, no lo reescribas ni lo repitas: '+input.line),
@@ -1234,7 +1264,11 @@ export async function reviewH3ObservedActionBridge(
     schemaFeedback=''
     if(r.decision==='match'&&r.scene==='')return { scene,opening:observedOpening,completed:r.completed,pending:r.pending,reason:r.reason }
     if(r.decision!=='repair'||attempt!==0||!clean(r.scene,1400)||/[<>]|\[(?:speaker|cast|anchor|cut|scene-id)\b/iu.test(r.scene)
-      ||input.line.trim()&&r.scene.includes(input.line.trim()))throw Error('Continuidad causal previa a GPU: '+r.reason)
+      ||input.line.trim()&&r.scene.includes(input.line.trim())
+      ||cut?.speaker&&(/\b(?:voice[- ]?over|voz en off)\b/iu.test(r.scene)
+        ||/\b(?:off[- ]?screen|off[- ]camera|fuera de cuadro)[^.!?;]{0,40}\b(?:voice|speech|dialogue|speaker|habla|voz)\b/iu.test(r.scene)
+        ||/\b(?:face|mouth|speaker)[^.!?;]{0,60}\b(?:not visible|not shown|out of frame)\b/iu.test(r.scene)))
+      throw Error('Continuidad causal previa a GPU: '+r.reason)
     priorCorrection=r.reason
     scene=r.scene.trim()
   }

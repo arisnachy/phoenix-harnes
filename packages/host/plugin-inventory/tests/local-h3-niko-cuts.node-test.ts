@@ -884,6 +884,11 @@ test('a stale paired opening defers to the real accepted predecessor before the 
       drawScene:async (input)=>{draws.push(input.ordinal);return Buffer.from('group-'+input.ordinal)},
       verifyAnchor:async input=>input.ordinal===2?{ status:'mismatch',reason:'One boy appears twice.' }:{ status:'match' },
       resolveSpeaker:async name=>Buffer.from('portrait-'+name),
+      reviewActionBridge:async (input)=>{
+        assert.equal(input.prior.sha,hash('take-1'))
+        assert.deepEqual(input.editorialCut,{ anchor:'Both brothers kneel next to the open floorboard.',cast:['Marco','Bruno'] })
+        return { scene:input.scene,opening:'Both brothers kneel at the floorboard.',completed:['Knelt'],pending:['Bruno holds the key'],reason:'No physical jump.' }
+      },
       prepareOpeningGuide:async (input)=>{
         guides.push(input.ordinal)
         assert.equal(input.ordinal,2)

@@ -12,7 +12,7 @@ import { selectH3Director, type DirectorInput, type NativeOriginalQualification 
 import { createH3ReceiptStore, type H3Candidate } from './local-h3-receipts.js'
 import { buildAcceptedH3Continuity, verifyAcceptedH3Continuity, selectLastApprovedWideAnchor, type AcceptedH3Continuity } from './local-h3-accepted-continuity.ts'
 import { formatAcceptedCinemaExperience, formatPhysicalCustodyEvidence } from './local-h3-cinema-adaptive.ts'
-import type { H3ActionBridge } from './local-h3-local-vision.js'
+import type { H3ActionBridge,H3EditorialCut } from './local-h3-local-vision.js'
 import type { H3WorldReceipt } from './local-h3-world-state.ts'
 import { type Plan, resolveH3SpeakerVoice } from './local-h3-production.js'
 
@@ -122,6 +122,7 @@ export interface NikoProductionDeps extends AnchorDeps {
     scene:string
     line:string
     memory:string
+    editorialCut?:H3EditorialCut
     prior:Asset & { frames:number;lastKeptFrame:number }
   },signal:AbortSignal)=>Promise<H3ActionBridge>
 
@@ -335,11 +336,16 @@ export function buildNikoObservedOpeningPrompt(bridge:H3ActionBridge,clock:Pick<
   return { prompt,editorialDirection }
 }
 
+function nikoEditorialCut(clock:NikoShotClock,line:string):H3EditorialCut|undefined{
+  if(clock.continuation||!clock.anchor)return undefined
+  const speaker=line?/\[speaker:\s*([^\]]+)\]/iu.exec(clock.scene)?.[1]?.trim():undefined
+  return { anchor:clock.anchor,cast:clock.cast,...(speaker?{ speaker }:{}) }
+}
 /** The editorial brief stays immutable; the accepted predecessor binds any derived correction. */
 async function resolveObservedActionBridge(
   path:string,ordinal:number,scene:string,line:string,
   prior:Asset & { frames:number;lastKeptFrame:number },memory:string,
-  review:NikoProductionDeps['reviewActionBridge'],signal:AbortSignal,alreadyStarted=false,
+  review:NikoProductionDeps['reviewActionBridge'],signal:AbortSignal,alreadyStarted=false,editorialCut?:H3EditorialCut,
 ):Promise<H3ActionBridge|undefined>{
   if(!review)return undefined
   const marks=[...scene.matchAll(/\[(?:speaker|scene-id):[^\]]+\]/giu)].map(m=>m[0])
@@ -362,7 +368,7 @@ async function resolveObservedActionBridge(
   }
   // Old preserved candidates are re-reviewed, never silently assigned a different prompt.
   if(alreadyStarted)return undefined
-  const result=await review({ ordinal,scene:visual,line,memory,prior },signal)
+  const result=await review({ ordinal,scene:visual,line,memory,prior,...(editorialCut?{ editorialCut }:{}) },signal)
   if(!result.scene.trim()||result.scene.length>(result.scene===visual?1600:1400)
     ||/\[(?:speaker|cast|anchor|cut|scene-id)\b/iu.test(result.scene))
     throw Error('La accion corregida debe conservar el contrato original de reparto y dialogo.')
@@ -696,6 +702,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           frames:bridgePriorClock.deliveredFrames,lastKeptFrame:bridgePriorClock.keepFrames-1 },
         continuityContext(previousMemory),deps.reviewActionBridge,signal,
         !!await optional(join(folder,shotId+(repair?'-repair-'+repairLineage(repair):'')+'.json')),
+        timeline.cutAware?nikoEditorialCut(clock,line):undefined,
       ):undefined
       if(bridge)scene=bridge.scene
       const bridgeContext=bridge?' Validated real opening: '+bridge.opening+'. Completed actions, do not replay: '
@@ -1256,7 +1263,8 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
     const repairLine=plan.dialogue?.[total-1]??''
     const proposedScene=replacementScene??clock.scene+' Editorial repair: '+direction
     const actionBridge=await resolveObservedActionBridge(join(repairRoot,'action-bridge-v1.json'),total,
-      proposedScene,repairLine,prior,continuityContext(previousMemory),deps.reviewActionBridge,signal,!!guide||repair.resumeOnly===true)
+      proposedScene,repairLine,prior,continuityContext(previousMemory),deps.reviewActionBridge,signal,!!guide||repair.resumeOnly===true,
+      timeline.cutAware?nikoEditorialCut(clock,repairLine):undefined)
     const actualScene=actionBridge?.scene??replacementScene
     const actualOpening=actionBridge?'Use the observed physical opening: '+actionBridge.opening
       +'. Completed actions must not replay: '+actionBridge.completed.join('; ').slice(0,850)+'. Pending: '+actionBridge.pending.join('; ').slice(0,850):openingDirection

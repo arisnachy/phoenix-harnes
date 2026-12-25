@@ -847,3 +847,57 @@ test('observes the exact last frame without the proposed action and preserves th
   assert.equal(calls,2)
   assert.equal(result.opening,'Ana has both hands together at waist height; Luis looks at her.')
 })
+
+test('retries an object-only retained endpoint without inventing an offscreen actor',async()=>{
+  const input={ scene:'Return to the two people looking into the suitcase.',line:'Sus agujas van al revés.',
+    memory:'Previous wide scene has two people.',ordinal:4,images:[{ label:'Historical frame',png:pixel },{ label:'Exact endpoint',png:pixel }] }
+  const response=(value:unknown)=>Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(value) } }] })
+  const opening='A gold watch and attached chain rest on dark purple fabric inside an open brown suitcase. No person is visible in this crop.'
+  let calls=0
+  const fetcher:typeof fetch=async(_url,options)=>{
+    calls++
+    const body=JSON.parse(String(options?.body))
+    if(calls<=2){
+      assert.ok(!JSON.stringify(body).includes(input.scene));assert.ok(!JSON.stringify(body).includes(input.memory))
+      assert.equal(body.messages[1].content.filter((p:{ type:string })=>p.type==='image_url').length,1)
+      if(calls===1)return response({ decision:'unclear',opening })
+      if(!/object|objeto/iu.test(body.messages[0].content)||!/outside the crop|fuera de cuadro/iu.test(body.messages[0].content))
+        return response({ decision:'unclear',opening })
+      return response({ decision:'observed',opening })
+    }
+    assert.ok(JSON.stringify(body).includes(opening))
+    return response({ decision:'match',opening,completed:['Watch revealed'],pending:['Return to wider angle'],reason:'Visible watch; actors outside the insert.',scene:'' })
+  }
+  const result=await reviewH3ObservedActionBridge(input,{ ...common,fetcher },new AbortController().signal)
+  assert.equal(result.opening,opening);assert.equal(result.scene,input.scene);assert.equal(calls,3)
+  await assert.rejects(reviewH3ObservedActionBridge(input,{ ...common,fetcher:async()=>response({ decision:'unclear',opening }) },
+    new AbortController().signal),/No se pudo observar el estado fisico exacto/u)
+})
+test('an authored independent cut keeps the two-shot and the on-camera speaker after an object insert',async()=>{
+  const input={ scene:'Elena speaks visibly to Tomas.',line:'Sus agujas van al revés.',memory:'Earlier wide shows both actors on a green bench.',
+    ordinal:4,images:[{ label:'Actual earlier wide',png:pixel },{ label:'Actual insert endpoint',png:pixel }],
+    editorialCut:{ anchor:'Medium two-shot of Elena and Tomas on the green bench.',cast:['Elena','Tomas'],speaker:'Elena' } }
+  const opening='A gold watch rests on purple cloth inside an open brown suitcase.'
+  const response=(value:unknown)=>Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(value) } }] })
+  let calls=0
+  const accepted={ decision:'match',opening,completed:['Object insert'],pending:['Return to two-shot'],reason:'Same physical state, new framing.',scene:'' }
+  const offscreen={ ...accepted,decision:'repair',scene:"The camera stays on the suitcase. Elena's face is not visible, but her voice murmurs the protected dialogue." }
+  const result=await reviewH3ObservedActionBridge(input,{ ...common,fetcher:async(_url,options)=>{
+    calls++
+    const request=JSON.parse(String(options?.body))
+    if(calls===1){
+      assert.ok(!JSON.stringify(request).includes(input.editorialCut.anchor))
+      return response({ decision:'observed',opening })
+    }
+    if(!JSON.stringify(request).includes(input.editorialCut.anchor))return response(offscreen)
+    assert.match(request.messages[0].content,/intentional independent cut/u)
+    assert.match(request.messages[0].content,/on-camera/u)
+    return response(accepted)
+  } },new AbortController().signal)
+  assert.equal(calls,2);assert.equal(result.scene,input.scene)
+  calls=0
+  await assert.rejects(reviewH3ObservedActionBridge(input,{ ...common,fetcher:async()=>{
+    calls++;return calls===1?response({ decision:'observed',opening }):response(offscreen)
+  } },new AbortController().signal),/Continuidad causal/u)
+  assert.equal(calls,2)
+})
