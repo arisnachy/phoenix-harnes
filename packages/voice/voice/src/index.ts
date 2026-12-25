@@ -147,6 +147,8 @@ export interface VoiceRuntimeStatus {
 export interface VoiceRuntimeConfig {
   /** Keep false to disable all host-side voice output. */
   readonly enabled?: boolean
+  /** Opt in to spoken announcements derived from session events. Explicit speech stays available. */
+  readonly automaticAnnouncements?: boolean
   /** Default BCP 47 language. */
   readonly language?: string
   /** Maximum pending important events. */
@@ -163,6 +165,7 @@ export interface VoiceRuntimeConfig {
 
 interface ResolvedVoiceRuntimeConfig {
   readonly enabled: boolean
+  readonly automaticAnnouncements: boolean
   readonly language: string
   readonly maxQueue: number
   readonly maxChars: number
@@ -412,6 +415,7 @@ function compactRealtimeContextText(text: string, limit: number): string {
 export class VoiceRuntime extends TypertRemoteService {
   static Config: z<VoiceRuntimeConfig> = z.object({
     enabled: z.boolean().default(true),
+    automaticAnnouncements: z.boolean().default(false),
     language: z.string().default('es-DO'),
     maxQueue: z.number().default(3),
     maxChars: z.number().default(480),
@@ -437,6 +441,7 @@ export class VoiceRuntime extends TypertRemoteService {
     super(ctx, 'voice')
     this.config = {
       enabled: config.enabled ?? true,
+      automaticAnnouncements: config.automaticAnnouncements ?? false,
       language: config.language?.trim() || 'es-DO',
       maxQueue: positiveInteger(config.maxQueue ?? 3, 'maxQueue'),
       maxChars: positiveInteger(config.maxChars ?? 480, 'maxChars'),
@@ -446,6 +451,7 @@ export class VoiceRuntime extends TypertRemoteService {
     }
     ctx.on('voice/important', (event) => { void this.announce(event) })
     ctx.on('session/event', (_session, event) => {
+      if (!this.config.automaticAnnouncements) return
       const important = sessionEventToVoiceEvent(event, this.config.language)
       if (important !== undefined) void this.announce(important)
     })

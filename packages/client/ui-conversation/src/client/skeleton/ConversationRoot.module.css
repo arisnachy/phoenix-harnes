@@ -1091,3 +1091,13 @@
     margin-left: 0;
   }
 }
+
+/* Finix reserves a real flex column at ordinary desktop widths. The legacy
+ * floating-overlay axis correction must not also subtract the sidebar width:
+ * doing both clips the transcript and composer against the left navigation.
+ * Center both in the actual remaining scrollport; leave collapsed mode intact. */
+.finixWorkspace:has(> :global([data-finix-dock][data-open='true'][data-available='true'])) > .scrollBody {
+  --dsh-chat-floating-overlay-axis-shift: 0px;
+  min-width: 0;
+  max-width: 100%;
+}
