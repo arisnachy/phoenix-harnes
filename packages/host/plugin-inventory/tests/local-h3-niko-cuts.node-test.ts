@@ -1073,3 +1073,65 @@ test('a flexible independent mid-scene cut may retain a corroborated late line w
   assert.equal(adaptNikoLateTail(flexible,continuing,2,{ start:1.9,end:6.4 }),undefined)
   assert.equal(adaptNikoLateTail(flexible,baseline,2,{ start:1.9,end:6.55 }),undefined)
 })
+
+test('return from an object insert preserves authored framing instead of treating the macro endpoint as the next composition',async()=>{
+  const { buildNikoObservedOpeningPrompt }=await import('../src/local-h3-niko-production.ts')
+  const bridge={ scene:'Elena murmurs to Tomas.',opening:'A gold watch rests on dark cloth in an open suitcase.',
+    completed:[],pending:['Elena murmurs to Tomas.'],reason:'A motivated cut returns to both characters.' }
+  const anchor='medium two-shot of Elena and Tomas on the bench, open suitcase between them'
+  const result=buildNikoObservedOpeningPrompt(bridge,{ scene:bridge.scene,cast:['Elena','Tomas'],anchor },'Same station.','Anime')
+  assert.ok(result)
+  assert.match(result.prompt,/medium two-shot of Elena and Tomas on the bench/u)
+  assert.match(result.prompt,/gold watch rests on dark cloth/u)
+  assert.match(result.prompt,/framing only/u)
+})
+
+test('a returning cast uses accepted wide geometry and one verified opening for both render and master review',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'phoenix-returning-wide-'))
+  const hash=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex')
+  try{
+    const p={ ...plan,scenes:[
+      '[cast: Ana, Luis] Ana and Luis watch the closed suitcase.',
+      '[cut] [cast: none] [anchor: Close-up of the open suitcase on the same bench.] The clock glows.',
+      '[cut] [cast: Ana, Luis] [anchor: Medium two-shot on the same bench, suitcase between Ana and Luis.] Ana reacts.',
+    ],dialogue:['','',''] }
+    const pin={ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:hash('model'),graphSha:hash('graph'),workerSha:hash('worker') }
+    const signal=new AbortController().signal
+    const guides:number[]=[],renders:number[]=[]
+    const deps:NikoProductionDeps={
+      pin,drawGroup:async()=>{throw Error('legacy group')},drawScene:async input=>Buffer.from('group-'+input.ordinal),
+      lease:async<T>(fn:()=>Promise<T>)=>fn(),resolveSpeaker:async name=>Buffer.from('portrait-'+name),
+      verifyAnchor:async()=>({ status:'match' }),
+      prepareOpeningGuide:async (input)=>{
+        guides.push(input.ordinal)
+        if(input.ordinal===3){
+          assert.equal(input.requireDistinctOpening,true)
+          assert.equal(input.prior.sha,hash('video-2'))
+          assert.equal(input.historicalWide?.sha,hash('video-1'))
+          assert.equal(input.historicalWide?.lastKeptFrame,143)
+          assert.equal(await readFile(input.historicalWide!.path,'utf8'),'video-1')
+        }
+        return Buffer.from('guide-'+input.ordinal)
+      },
+      render:async (input)=>{
+        const ordinal=Number(input.shotId.split('-')[1]);renders.push(ordinal)
+        if(ordinal===3){assert.equal(input.group.toString(),'guide-3');assert.equal(input.openingGuide?.toString(),'guide-3')}
+        const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir,{ recursive:true })
+        const v=join(dir,'take.mp4'),l=join(dir,'sidecar.safetensors'),vb=Buffer.from('video-'+ordinal),lb=Buffer.from('av-'+ordinal)
+        await writeFile(v,vb);await writeFile(l,lb)
+        return { attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
+          graphSha:hash('graph'),modelSha:pin.checkpointSha,runtimeSha:pin.workerSha,previousAcceptedLatentSha:null,
+          status:'candidate',video:{ path:v,sha:hash(vb),bytes:vb.length },latent:{ path:l,sha:hash(lb),bytes:lb.length,format:'niko-h3-av-safetensors' },
+          fps:24,rawFrames:158,trimHeadFrames:0,trimTailFrames:0,deliveredFrames:158,
+          audioSampleRate:32000,audioSamples:Math.round(158*32000/24) }
+      },
+      verify:async()=>({ picture:true,voice:true,tailSpeechFree:true }),
+      assemble:async(_paths,out)=>{await writeFile(out,'master')},
+      reviewAssembledVisual:async(_v,_f,_c,refs)=>{assert.equal(refs[2]?.png.toString(),'guide-3');return { status:'consistent-samples',boundaries:[],reason:'' }},
+    }
+    assert.deepEqual(await produceNikoDirector(root,p,signal,deps),{ completed:1,total:3 })
+    assert.deepEqual(await produceNikoDirector(root,p,signal,deps),{ completed:2,total:3 })
+    assert.ok((await produceNikoDirector(root,p,signal,deps)).master)
+    assert.deepEqual(guides,[2,3]);assert.deepEqual(renders,[1,2,3])
+  }finally{await rm(root,{ recursive:true,force:true })}
+})

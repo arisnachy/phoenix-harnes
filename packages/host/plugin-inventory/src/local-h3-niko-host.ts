@@ -361,8 +361,16 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       const priorTail=await collectH3RetainedTail(input.prior.frames,input.prior.lastKeptFrame,
         ordinals=>extractH3VisualFrames(media.python,root,input.prior.path,input.prior.frames,ordinals,signal),
         panels=>composeH3TemporalContactSheet(media.python,panels,signal))
+      let historicalFrame:Buffer|undefined
+      if(input.requireDistinctOpening&&input.historicalWide&&samePlace&&!explicitEllipsis){
+        const wide=input.historicalWide
+        if(hash(await readFile(wide.path))!==wide.sha)throw Error('Referencia historica alterada.')
+        historicalFrame=(await extractH3VisualFrames(media.python,root,wide.path,wide.frames,[wide.lastKeptFrame],signal,true))[0]?.png
+        if(!historicalFrame)throw Error('No se pudo recuperar el encuadre historico aprobado.')
+      }
       let editFinding:{ png:Buffer;reason:string }|undefined
       const candidate=async(source:Buffer,stage:NikoGuideReview['stage'],scale=1,center?:{ x:number;y:number })=>{
+        if(input.requireDistinctOpening&&stage==='prior-crop')return undefined
         if(source.length<24||source.toString('hex',0,8)!=='89504e470d0a1a0a')return undefined
         const W=source.readUInt32BE(16),H=source.readUInt32BE(20)
         const units=Math.floor(Math.min(W/9,H/5)*scale)
@@ -374,11 +382,19 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         const check=await verifyH3Anchor({ png,prompt:input.prompt,references:input.references,ordinal:input.ordinal,
           ...(priorFrame?{ priorFrame }:{}),
           priorTail,
+          ...(input.requireDistinctOpening?{ requireDistinctOpening:true as const }:{}),
+          ...(historicalFrame?{ historicalFrame }:{}),
           ...(samePlace&&!explicitEllipsis?{ strictAdjacent:true as const }:{}),
-          ...(input.editorialDirection?{ editorialDirection:input.editorialDirection }:{}) },options,signal)
+          ...(input.editorialDirection?{ editorialDirection:input.editorialDirection }:{}) },{ ...options,cropPng,resizePng },signal)
         if(stage==='reference-edit')editFinding=check.status==='mismatch'&&check.reason?{ png,reason:check.reason }:undefined
         await input.onCandidate?.({ png,stage,status:check.status,...(check.reason?{ reason:check.reason }:{}) })
         return check.status==='match'?png:undefined
+      }
+      if(historicalFrame){
+        if(!drawScene)return undefined
+        return await recoverH3OpeningGuide({ group:historicalFrame,ordinal:input.ordinal,
+          prompt:'Use the supplied historical approved frame ONLY for the original spatial geometry and cast. Apply the latest observed physical state below; do not reuse an obsolete object state. '+input.prompt },
+        drawScene,deps.lease,edited=>candidate(edited,'reference-edit'),()=>editFinding)
       }
       let subjectContext:Buffer|undefined
       if(samePlace&&priorFrame&&input.cast.length===1&&input.references.length===1){

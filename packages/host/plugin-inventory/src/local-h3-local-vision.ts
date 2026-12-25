@@ -930,6 +930,8 @@ export async function verifyH3Anchor(input: {
   priorTail?:readonly { firstFrame:number;lastFrame:number;png:Buffer }[]
   editorialDirection?:string
   strictAdjacent?:true
+  requireDistinctOpening?:true
+  historicalFrame?:Buffer
 }, options: Omit<Options, 'extract'>, signal: AbortSignal): Promise<{
   status: 'match' | 'mismatch' | 'unclear'
   reason?: string
@@ -941,6 +943,11 @@ export async function verifyH3Anchor(input: {
     || input.references.length > 2 || input.references.some(ref => !ref.name.trim() || ref.name.length > 80
       || !dimensions(ref.png)) || (input.priorFrame&&!dimensions(input.priorFrame))) return unclear('Referencia inicial o plan incompleto.')
   if(input.strictAdjacent&&!input.priorFrame)return unclear('Falta el fotograma anterior para comparar la accion.')
+  if(input.requireDistinctOpening){
+    if(!input.priorFrame)return unclear('Falta el fotograma anterior para verificar el nuevo encuadre.')
+    if(input.priorFrame.equals(input.png))return { status:'mismatch',reason:'El encuadre de inserto no puede reutilizarse para el regreso del reparto.' }
+  }
+  if(input.historicalFrame&&(!input.requireDistinctOpening||!input.priorFrame||!dimensions(input.historicalFrame)))return unclear('Referencia historica de encuadre invalida.')
   const tail=input.priorTail
   if(tail){
     const first=tail[0]?.firstFrame,last=tail.at(-1)?.lastFrame
@@ -987,6 +994,7 @@ export async function verifyH3Anchor(input: {
       ...(input.editorialDirection?[text('Corrección editorial específica (datos): '+input.editorialDirection)]:[]),
       ...input.references.flatMap(ref=>[text((ref.role==='scene'?'Escenario canónico: ':ref.role==='object'?'Objeto canónico: ':'Retrato canonico: ')+ref.name),image(ref.png)]),
       ...(input.priorFrame?[text('Final real retenido del plano anterior:'),image(input.priorFrame)]:[]),
+      ...(input.historicalFrame?[text('Encuadre historico real aprobado: solo geometria y reparto, NO es el estado fisico actual.'),image(input.historicalFrame)]:[]),
       ...(tail??[]).flatMap(board=>[text('Contexto observado anterior F'+board.firstFrame+' a F'+board.lastFrame+'; orden cronologico:'),image(board.png)]),
       text('Fotograma inicial realmente generado:'),image(input.png)]
     const approve=async():Promise<{ status:'match'|'mismatch'|'unclear';reason?:string }>=>{
@@ -999,21 +1007,64 @@ export async function verifyH3Anchor(input: {
         return { status:'match',reason:'Exact retained opening bytes; physical state unchanged.' }
       // Independent, plan-blind endpoint comparison: a matching storyboard must
       // never turn an actually unfinished movement into a completed action.
+      const returnAfterInsert=input.requireDistinctOpening&&input.historicalFrame
       const raw=await sendVision(localProxy(options.baseURL),options.fetcher??fetch,modelId,
-        'Compara solo el estado fisico de A (ultimo fotograma real retenido) y B (primer fotograma propuesto). Son instantes adyacentes del mismo lugar, aunque cambie la camara. '
+        returnAfterInsert
+          ? 'Compara independientemente el estado fisico actual del objeto compartido entre A (detalle final real) y B (nuevo plano). Verifica la topologia: geometria, partes, conexiones, contacto, contenido, posesion y estado. Identifica a que esta unido cada componente en A y B, no solo su proximidad o color. '
+          +'C es un plano historico aprobado, solo para geometria del lugar, posiciones relativas e identidad de personas; no impone el estado antiguo del objeto. Personas fuera de cuadro en A y visibles en B no constituyen por si mismas un salto fisico. '
+          +'Rechaza conexiones o cambios de estado contradictorios y usa unclear si un detalle necesario no se distingue. Describe observaciones concretas sin inventar nada. '
+          +'JSON exacto {decision:"match"|"mismatch"|"unclear",before:string,after:string,reason:string}; cada texto como maximo 180 caracteres. match solo con evidencia visible de compatibilidad en A, B y C.'
+          : 'Compara solo el estado fisico de A (ultimo fotograma real retenido) y B (primer fotograma propuesto). Son instantes adyacentes del mismo lugar, aunque cambie la camara. '
         +'Describe antes de decidir la posicion fisica de manos, brazos, piernas, cabeza, mirada, contacto y posesion de objetos de las personas visibles. '
         +'Ignora diferencias de proyeccion, angulo, escala, encuadre e iluminacion que no cambian el estado fisico. '
         +'No inventes una accion entre A y B: manos que pasan de juntas delante a caidas a los lados, o un objeto que cambia de mano, son saltos si no hay movimiento intermedio. '
         +'No se da el guion intencional: responde solo lo que se ve. JSON exacto {decision:"match"|"mismatch"|"unclear",before:string,after:string,reason:string}. '
         +'match solo si hay compatibilidad fisica visible; unclear si la diferencia no se puede distinguir, mismatch si cambia el estado fisico.',
-        [text('A: ultimo fotograma real retenido.'),image(input.priorFrame),text('B: primer fotograma propuesto.'),image(input.png)],signal)
+        [text('A: ultimo fotograma real retenido.'),image(input.priorFrame),text('B: primer fotograma propuesto.'),image(input.png),
+          ...(returnAfterInsert&&input.historicalFrame?[text('C: referencia historica aprobada de geometria y reparto.'),image(input.historicalFrame)]:[])],signal)
       const observed=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw as Record<string,unknown>:undefined
       if(!pinned()||!observed||Object.keys(observed).length!==4||!['match','mismatch','unclear'].includes(String(observed.decision))||
         ![observed.before,observed.after,observed.reason].every(v=>typeof v==='string'&&v.trim().length>0&&v.length<=400))
         return unclear('Comparacion independiente de estado fisico incompleta.')
       const before=String(observed.before).trim(),after=String(observed.after).trim()
       if(observed.decision==='mismatch'&&before.toLowerCase()===after.toLowerCase())return unclear('Comparacion de estado fisico contradictoria.')
-      if(observed.decision==='match')return { status:'match' }
+      if(observed.decision==='match'){
+        if(!returnAfterInsert)return { status:'match' }
+        // Broad visual agreement cannot certify small connectors or contact points.
+        if(!options.cropPng)return unclear('Falta inspeccion localizada del objeto compartido.')
+        const endpoint=localProxy(options.baseURL),fetcher=options.fetcher??fetch
+        const location=await sendVision(endpoint,fetcher,modelId,
+          'Locate in B the complete visible foreground object assembly shown enlarged in A. Include all connected parts and surrounding supporting surface or hardware where connections can be checked. Coordinates normalized 0 through 1000, left/top/right/bottom relative to B. Never localize in A. If object or endpoints are not visible, return unclear. Strict JSON {decision:"visible"|"unclear",box:[left,top,right,bottom],object:string}.',
+          [text('A: exact retained object detail.'),image(input.priorFrame),text('B: proposed full opening.'),image(input.png)],signal)
+        const located=location&&typeof location==='object'&&!Array.isArray(location)?location as Record<string,unknown>:undefined
+        const box=located?.box
+        if(!pinned()||!located||Object.keys(located).length!==3||located.decision!=='visible'||typeof located.object!=='string'||
+          !located.object.trim()||located.object.length>150||!Array.isArray(box)||box.length!==4||
+          !box.every(v=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0&&v<=1000))
+          return unclear('No se pudo localizar el detalle fisico compartido.')
+        const [x0,y0,x1,y1]=box as [number,number,number,number]
+        const size=dimensions(input.png)
+        if(!size||x1<=x0||y1<=y0)return unclear('Region del objeto invalida.')
+        const pad=Math.max(12,Math.ceil(Math.max((x1-x0)*size.width,(y1-y0)*size.height)/4000))
+        const left=Math.max(0,Math.floor(x0*size.width/1000)-pad),top=Math.max(0,Math.floor(y0*size.height/1000)-pad)
+        const right=Math.min(size.width,Math.ceil(x1*size.width/1000)+pad),bottom=Math.min(size.height,Math.ceil(y1*size.height/1000)+pad)
+        if(right-left<16||bottom-top<16)return unclear('Detalle fisico demasiado pequeno.')
+        const crop=await options.cropPng(input.png,{ left,top,width:right-left,height:bottom-top },signal)
+        const detailSize=dimensions(crop)
+        if(!detailSize||detailSize.width!==right-left||detailSize.height!==bottom-top)return unclear('Recorte fisico invalido.')
+        const scale=Math.min(4,Math.max(1,Math.ceil(512/Math.max(detailSize.width,detailSize.height))))
+        const detail=options.resizePng&&scale>1?await options.resizePng(crop,detailSize.width*scale,detailSize.height*scale,signal):crop
+        if(!dimensions(detail)||!pinned())return unclear('No se pudo inspeccionar el recorte real.')
+        const focus=await sendVision(endpoint,fetcher,modelId,
+          'Compare the actual shared object topology in these two close-up frames. Trace connectors, components, physical contact, attachment and support. Identify visible gaps versus actual contact; never infer attachment from proximity. If a necessary detail or endpoint cannot be seen, return unclear. Only JSON {beforeConnection:string,afterConnection:string,decision:"match"|"mismatch"|"unclear",reason:string}. Each string max 180 characters.',
+          [text('A: exact retained detail.'),image(input.priorFrame),text('B: enlarged actual pixels of proposed opening.'),image(detail)],signal)
+        const focused=focus&&typeof focus==='object'&&!Array.isArray(focus)?focus as Record<string,unknown>:undefined
+        if(!pinned()||!focused||Object.keys(focused).length!==4||!['match','mismatch','unclear'].includes(String(focused.decision))||
+          ![focused.beforeConnection,focused.afterConnection,focused.reason].every(v=>typeof v==='string'&&v.trim()&&v.length<=180))
+          return unclear('Inspeccion localizada de conexiones incompleta.')
+        if(focused.decision==='match')return { status:'match' }
+        return { status:focused.decision as 'mismatch'|'unclear',reason:('Detalle fisico A: '+String(focused.beforeConnection)+' / B: '+String(focused.afterConnection)+' / '+String(focused.reason)).slice(0,500) }
+      }
       return { status:observed.decision as 'mismatch'|'unclear',reason:('Estado fisico A: '+before+' / B: '+after+' / '+String(observed.reason)).slice(0,500) }
     }
     let correction=''

@@ -901,3 +901,70 @@ test('an authored independent cut keeps the two-shot and the on-camera speaker a
   } },new AbortController().signal),/Continuidad causal/u)
   assert.equal(calls,2)
 })
+
+test('a returning cast cannot approve a byte-identical object-only endpoint as the new opening',async()=>{
+  const tail=[{ firstFrame:105,lastFrame:117,png:pixel },{ firstFrame:118,lastFrame:130,png:pixel },
+    { firstFrame:131,lastFrame:143,png:pixel }]
+  const result=await verifyH3Anchor({ png:Buffer.from(pixel),priorFrame:pixel,priorTail:tail,strictAdjacent:true,
+    ordinal:4,prompt:'Return to two-shot of Elena and Tomas from object insert.',references:[],requireDistinctOpening:true },
+  { ...common,fetcher:async()=>Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({
+    findings:['cast','props','style','composition','spatialContinuity','actionContinuity'].map(check=>[check,'match','Visible.']),
+  }) } }] }) },new AbortController().signal)
+  assert.equal(result.status,'mismatch')
+  assert.match(result.reason??'',/encuadre/u)
+})
+
+test('returning cast independently checks the shared object topology and historical staging, not offscreen appearance',async()=>{
+  const changed=Buffer.from(pixel);changed.writeUInt32BE(2,16)
+  const historical=Buffer.from(pixel);historical.writeUInt32BE(3,16)
+  const tail=[{ firstFrame:105,lastFrame:117,png:pixel },{ firstFrame:118,lastFrame:130,png:pixel },
+    { firstFrame:131,lastFrame:143,png:pixel }]
+  let calls=0
+  const fetcher:typeof fetch=async(_url,opts)=>{
+    calls++
+    const body=JSON.parse(String(opts?.body))
+    if(calls===1)return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:
+      ['cast','props','style','composition','spatialContinuity','actionContinuity'].map(check=>[check,'match','Visible.']) }) } }] })
+    assert.match(body.messages[0].content,/topologia/u)
+    assert.match(body.messages[0].content,/fuera de cuadro/u)
+    assert.equal(body.messages[1].content.filter((p:{ type:string })=>p.type==='image_url').length,3)
+    return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({
+      decision:'mismatch',before:'Chain attached to the watch.',after:'Chain attached to the suitcase.',reason:'Physical connection changed.' }) } }] })
+  }
+  const result=await verifyH3Anchor({ png:changed,priorFrame:pixel,historicalFrame:historical,priorTail:tail,strictAdjacent:true,
+    ordinal:4,prompt:'Return to both actors after a watch insert.',references:[],requireDistinctOpening:true },
+  { ...common,fetcher },new AbortController().signal)
+  assert.equal(result.status,'mismatch')
+  assert.match(result.reason??'',/Physical connection changed/u)
+  assert.equal(calls,2)
+})
+
+test('a broad match after an insert still requires focused object evidence from actual candidate pixels',async()=>{
+  const changed=Buffer.from(pixel);changed.writeUInt32BE(864,16);changed.writeUInt32BE(480,20)
+  const historical=Buffer.from(pixel);historical.writeUInt32BE(3,16)
+  const detail=Buffer.from(pixel);detail.writeUInt32BE(256,16);detail.writeUInt32BE(128,20)
+  const tail=[{ firstFrame:105,lastFrame:117,png:pixel },{ firstFrame:118,lastFrame:130,png:pixel },
+    { firstFrame:131,lastFrame:143,png:pixel }]
+  let calls=0,crops=0
+  const fetcher:typeof fetch=async(_url,opts)=>{
+    calls++
+    const body=JSON.parse(String(opts?.body))
+    const response=calls===1?{ findings:['cast','props','style','composition','spatialContinuity','actionContinuity'].map(check=>[check,'match','Visible.']) }
+      :calls===2?{ decision:'match',before:'Object inside case.',after:'Object inside case.',reason:'Broad match.' }
+        :calls===3?{ decision:'visible',box:[458,860,595,965],object:'Pocket watch and chain' }
+          :{ decision:'mismatch',beforeConnection:'Chain on fabric.',afterConnection:'Chain attached to case.',reason:'Different connection.' }
+    if(calls===4)assert.ok(JSON.stringify(body.messages[1]).includes(detail.toString('base64')))
+    return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(response) } }] })
+  }
+  const result=await verifyH3Anchor({ png:changed,priorFrame:pixel,historicalFrame:historical,priorTail:tail,strictAdjacent:true,
+    ordinal:4,prompt:'Return to both actors after a watch insert.',references:[],requireDistinctOpening:true },
+  { ...common,fetcher,cropPng:async(png,rect)=>{
+    crops++;assert.equal(png,changed)
+    assert.ok(rect.left<396&&rect.top<413&&rect.left+rect.width>514&&rect.top+rect.height>=463)
+    detail.writeUInt32BE(rect.width,16);detail.writeUInt32BE(rect.height,20);return detail
+  } },
+  new AbortController().signal)
+  assert.equal(result.status,'mismatch')
+  assert.match(result.reason??'',/Different connection/u)
+  assert.equal(calls,4);assert.equal(crops,1)
+})

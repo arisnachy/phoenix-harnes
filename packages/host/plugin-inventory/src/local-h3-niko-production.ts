@@ -137,6 +137,8 @@ export interface NikoProductionDeps extends AnchorDeps {
     prior:Asset & { frames:number;lastKeptFrame:number }
     references:readonly IdentityRef[]
     editorialDirection?:string
+    requireDistinctOpening?:true
+    historicalWide?:Asset & { frames:number;lastKeptFrame:number }
     deferredOpening?:true
     onCandidate?:(review:NikoGuideReview)=>Promise<void> })=>Promise<Buffer|undefined>
   render: (input: RenderInput) => Promise<Candidate>
@@ -318,7 +320,7 @@ function continuityContext(memory:Record<string,unknown>|undefined):string{
 
 /** Keep the still contract separate from the video action contract: a pending
  * action must not be completed in the first frame merely to please the reviewer. */
-export function buildNikoObservedOpeningPrompt(bridge:H3ActionBridge,clock:Pick<NikoShotClock,'scene'|'cast'>,
+export function buildNikoObservedOpeningPrompt(bridge:H3ActionBridge,clock:Pick<NikoShotClock,'scene'|'cast'>&Partial<Pick<NikoShotClock,'anchor'>>,
   anchorPrompt:string,visualStyle:string|undefined):{ prompt:string;editorialDirection:string }|undefined{
   const context=anchorPrompt+' '+clock.scene
   const normalized=context.normalize('NFD').replace(/\p{M}/gu,'')
@@ -331,7 +333,7 @@ export function buildNikoObservedOpeningPrompt(bridge:H3ActionBridge,clock:Pick<
     +'. This is the physically observed opening. Do not require an action to have happened after the opening.'
   const prompt='Opening still only. '+editorialDirection+'. Visible cast: '+(clock.cast.join(', ')||'none')
     +'. Visual style: '+(visualStyle??'original')+'. Same scene, same physical state. '
-    +(camera?'Camera: '+camera:'Use the approved opening composition for the camera framing.')
+    +(camera?'Camera: '+camera:clock.anchor?.trim()?'Authored opening framing only (not physical state): '+clock.anchor.trim()+'. Use observed physical state above over any stale pose, lighting or prop state.':'Use the approved opening composition for the camera framing.')
     +' No later motion or speech belongs in this still.'
   return { prompt,editorialDirection }
 }
@@ -420,7 +422,10 @@ async function readDeferredOpening(folder:string,ordinal:number,anchor:SceneAnch
 async function masterAnchorReferences(folder:string,anchors:ReadonlyMap<number,SceneAnchor>,revision:string,
   repairs?:ShotRepairRegistry,replacement?:{ ordinal:number;png:Buffer }){
   return await Promise.all([...anchors].map(async ([ordinal,a])=>{
-    const png=replacement?.ordinal===ordinal?replacement.png:a.deferredOpening
+    const repair=repairs?.repairs[String(ordinal)]
+    const receipt=await optional(join(folder,'shot-'+ordinal+(repair?'-repair-'+repairLineage(repair):'')+'-opening-guide-v1.png.json'))
+    const verifiedReturn=receipt&&(JSON.parse(receipt.toString()) as { returningCast?:unknown }).returningCast===true
+    const png=replacement?.ordinal===ordinal?replacement.png:a.deferredOpening||verifiedReturn
       ?await readDeferredOpening(folder,ordinal,a,revision,repairs):a.png
     return { label:'Referencia inicial toma '+ordinal,png,sha:hash(png) }
   }))
@@ -745,13 +750,23 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           ...(native?{ nativeQualification:native }:{}) }] })
       if(admission.kind!=='render') throw Error(admission.detail)
       let openingGuide:Buffer|undefined
+      const returningCast=ordinal>1&&!clock.continuation&&!timeline.shots[ordinal-2]?.cast.length&&clock.cast.length>0
       if(guideEnabled&&!clock.continuation&&ordinal>1&&previo&&prevDir){
         const previousClock=timeline.shots[ordinal-2]
         if(!previousClock||!deps.prepareOpeningGuide)throw Error('Ancla inicial guiada no disponible.')
         const prior={ ...previo.video,path:join(prevDir,'video.mp4'),frames:previousClock.deliveredFrames,lastKeptFrame:previousClock.keepFrames-1 }
         const guidePath=join(folder,shotId+(repair?'-repair-'+repairLineage(repair):'')+'-opening-guide-v1.png'),receiptPath=guidePath+'.json'
+        const sameCast=(other:readonly string[])=>other.length===clock.cast.length&&clock.cast.every(name=>
+          other.some(actor=>actor.normalize('NFKC').trim().toLowerCase()===name.normalize('NFKC').trim().toLowerCase()))
+        const wideClock=returningCast?timeline.shots.slice(0,ordinal-2).findLast(c=>sameCast(c.cast)):undefined
+        const wideReceipt=wideClock?await store.accepted(revision,wideClock.ordinal):undefined
+        const historicalWide=wideClock&&wideReceipt?{ ...wideReceipt.candidate.video,
+          path:join(folder,'h3-receipts-v1','attempts',wideReceipt.candidate.attemptId,'video.mp4'),
+          frames:wideClock.deliveredFrames,lastKeptFrame:wideClock.keepFrames-1 }:undefined
         const identity={ revision,ordinal,previousVideoSha:prior.sha,previousFrame:prior.lastKeptFrame,
-          anchorSha:anchor.sha,...(repair?{ repairSha:repairLineage(repair) }:{} ) }
+          anchorSha:anchor.sha,...(returningCast?{ returningCast:true as const }:{}),
+          ...(historicalWide?{ historicalWideSha:historicalWide.sha,historicalWideFrame:historicalWide.lastKeptFrame }:{}),
+          ...(repair?{ repairSha:repairLineage(repair) }:{} ) }
         openingGuide=await optional(guidePath)
         const receipt=await optional(receiptPath)
         if(openingGuide||receipt){
@@ -766,6 +781,8 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           openingGuide=await deps.prepareOpeningGuide({ ordinal,group,prompt:guidePrompt,cast:clock.cast,
             ...(anchor.deferredOpening?{ deferredOpening:true as const }:{}),
             prior,references:anchor.returning,
+            ...(returningCast?{ requireDistinctOpening:true as const }:{}),
+            ...(historicalWide?{ historicalWide }:{}),
             ...(observedStill?{ editorialDirection:observedStill.editorialDirection }
               :repair?{ editorialDirection:repair.direction.trim() }:{}),
             onCandidate:async (review)=>{
@@ -788,7 +805,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         }
       }
       if(anchor.deferredOpening&&!clock.continuation&&!openingGuide)throw Error('Deferred opening was not verified.')
-      const renderGroup=anchor.deferredOpening
+      const renderGroup=returningCast&&openingGuide?openingGuide:anchor.deferredOpening
         ?(openingGuide??await readDeferredOpening(folder,clock.baseOrdinal,anchor,revision,repairs)):group
       const pointer=join(folder,shotId+(repair?'-repair-'+repairLineage(repair):'')+'.json'), renderRoot=join(folder,'renders')
       await mkdir(renderRoot,{ recursive:true })
