@@ -58,3 +58,48 @@ test('claimed match with two actors in the canonical portrait is rejected',async
       } },signal),/identidad|panel/i)
   }finally{await rm(folder,{ recursive:true,force:true })}
 })
+
+test('same-scene universal cast defers a failed speculative opening to the actual retained predecessor',async()=>{
+  const folder=await mkdtemp(join(tmpdir(),'phoenix-universal-deferred-'))
+  try{
+    let draws=0,verifyCount=0
+    const deps:AnchorDeps={ ...base,
+      drawScene:async (input)=>{draws++;return Buffer.from(group.toString()+' '+input.ordinal)},
+      verifyAnchor:async (input)=>{verifyCount++;return input.ordinal===1?{ status:'match' }:{ status:'mismatch',reason:'composition: wrong pose' }},
+    }
+    const timeline=compileNikoTimeline(plan)
+    await assert.rejects(prepareNikoAnchors(folder,plan,timeline,deps,signal),/Referencia inicial incorrecta/)
+    assert.equal(draws,3)
+    const old=await readdir(folder),oldReceipt=old.find(n=>n.startsWith('anchor-2')&&n.endsWith('-retry.verdict.json'))!
+    const saved=await readFile(join(folder,oldReceipt)),first=await readFile(join(folder,'anchor-1-identity-v2.png'))
+    const deferred={ ...deps,allowDeferredPairedOpening:true as const }
+    for(let retry=0;retry<2;retry++){
+      const result=await prepareNikoAnchors(folder,plan,timeline,deferred,signal)
+      const second=result.get(2)!
+      assert.equal(second.deferredOpening,true)
+      assert.equal(second.png.toString(),first.toString())
+      assert.deepEqual(second.returning.map(r=>r.png),[individual,other])
+      assert.deepEqual([...second.identities.values()],[individual,other])
+    }
+    assert.equal(draws,3);assert.equal(verifyCount,3)
+    assert.deepEqual(await readFile(join(folder,oldReceipt)),saved)
+    assert.deepEqual(await readFile(join(folder,'anchor-1-identity-v2.png')),first)
+  }finally{await rm(folder,{ recursive:true,force:true })}
+})
+
+test('universal deferral does not replace an already verified second opening or cross a scene change',async()=>{
+  for(const sceneChange of [false,true]){
+    const folder=await mkdtemp(join(tmpdir(),'phoenix-universal-deferred-guard-'))
+    try{
+      const p=sceneChange?{ ...plan,scenes:[plan.scenes[0]!,'[scene change] [transition: Several hours later after traveling to the park.] [cast: Abril, Manango] [anchor: Several hours later at a park.] They walk outdoors.'] }:plan
+      let draws=0
+      const deps:AnchorDeps={ ...base,drawScene:async (input)=>{draws++;return Buffer.from(group.toString()+' '+input.ordinal)} }
+      const timeline=compileNikoTimeline(p)
+      if(!sceneChange)await prepareNikoAnchors(folder,p,timeline,deps,signal)
+      const result=await prepareNikoAnchors(folder,p,timeline,{ ...deps,allowDeferredPairedOpening:true },signal)
+      assert.equal(result.get(2)?.deferredOpening,undefined)
+      assert.equal(result.get(2)?.png.toString(),group.toString()+' 2')
+      assert.equal(draws,2)
+    }finally{await rm(folder,{ recursive:true,force:true })}
+  }
+})
