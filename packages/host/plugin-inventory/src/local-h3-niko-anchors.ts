@@ -353,12 +353,12 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
         deferredOpening=true;group=pairedScene.png;break
       }
       // A text-only retry cannot preserve the actual pixels. For a confirmed
-      // first-opening defect, edit its exact source once, before any video
+      // independent-opening defect, edit its exact source once, before its video
       // is linked to the references. Keep old raw candidates/verdicts intact.
       // Older failed text retries are replayed first to bind this new route to
       // the most recent immutable mismatch, never to an approved source.
-      if(shot.ordinal===1&&deps.repairScene&&retryFinding&&!pairedScene&&
-        (attempt===1||!await optional(base+'-retry.png'))){
+      if(deps.repairScene&&retryFinding&&!pairedScene&&
+        (attempt===1||(shot.ordinal===1&&!await optional(base+'-retry.png')))){
         const repairSource=group
         const repairBase=base+'-localized-repair-v1',repairPath=repairBase+'.png'
         const repairReceipt=repairBase+'.verdict.json'
@@ -367,7 +367,7 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
         const existingReceipt=await optional(repairReceipt)
         if(existingReceipt&&!repaired)throw Error('Localized reference receipt lacks its exact image.')
         if(!repaired){
-          if(await optional(join(folder,'shot-1.json')))throw Error('Cannot replace a reference linked to a video attempt.')
+          if(await optional(join(folder,'shot-'+shot.ordinal+'.json')))throw Error('Cannot replace a reference linked to a video attempt.')
           const repair=deps.repairScene
           repaired=await deps.lease(()=>repair({ candidate:repairSource,prompt,finding:retryFinding??'',ordinal:shot.ordinal }))
           if(!repaired.length||repaired.length>24_000_000||sha(repaired)===sha(repairSource))

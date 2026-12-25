@@ -1266,3 +1266,34 @@ test('a fresh FLUX mismatch edits once from the first actual image and never red
     assert.equal(draws,1);assert.equal(edits,1)
   }finally{await rm(root,{ recursive:true,force:true })}
 })
+
+test('repairs a later independent opening from its actual failed pixels without changing the approved first opening',async()=>{
+  const { prepareNikoAnchors }=await import('../src/local-h3-niko-anchors.ts')
+  const root=await mkdtemp(join(tmpdir(),'phoenix-flux-later-edit-'))
+  try{
+    const p={ ...plan,durationSeconds:12,scenes:['[cast: Aitana] Aitana waits.',
+      '[cut] [cast: Aitana] [anchor: Aitana at the door.] She opens it.'],dialogue:['',''] }
+    const timeline=compileNikoTimeline(p),signal=new AbortController().signal
+    let edits=0,draws=0
+    const deps={
+      drawGroup:async()=>{throw Error('legacy draw')},
+      drawScene:async(input:{ ordinal:number;seed:number })=>{
+        draws++;return Buffer.from(input.ordinal===1?'approved-first':'wrong-style-'+input.seed)
+      },
+      verifyAnchor:async(input:{ png:Buffer })=>input.png.toString().startsWith('wrong-style')
+        ?{ status:'mismatch' as const,reason:'style: inconsistent linework' }:{ status:'match' as const },
+      resolveSpeaker:async()=>Buffer.from('portrait'),lease:async<T>(fn:()=>Promise<T>)=>fn(),
+      repairScene:async(input:{ candidate:Buffer;ordinal:number;finding:string })=>{
+        edits++;assert.equal(input.ordinal,2);assert.equal(input.candidate.toString(),'wrong-style-43')
+        assert.equal(input.finding,'style: inconsistent linework');return Buffer.from('corrected-second')
+      },
+    }
+    const result=await prepareNikoAnchors(root,p,timeline,deps,signal)
+    assert.equal(result.get(1)?.png.toString(),'approved-first')
+    assert.equal(result.get(2)?.png.toString(),'corrected-second')
+    assert.equal(edits,1);assert.equal(draws,3)
+    await prepareNikoAnchors(root,p,timeline,deps,signal)
+    assert.equal(edits,1);assert.equal(draws,3)
+    assert.equal(await readFile(join(root,'anchor-1.png'),'utf8'),'approved-first')
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
