@@ -568,3 +568,13 @@ test('first-cut repair uses the actual effective quote of an empty resumed rende
   assert.deepEqual(findLocalH3StandaloneResume(events,'repair',true),
     { kind:'resume',args:plan,replayHumanQuote:actualQuote })
 })
+
+test('explicitly resuming a saved reference repair preserves the admitted brief rather than launching a new production',()=>{
+  const quote='Reanuda el mismo corto de 30 segundos La manta táctica. Conserva el guion, las voces y la primera referencia aprobada. La reparación de la segunda referencia se ha actualizado: corrige la pose real de Abril sin cambiar los detalles correctos y continúa tú de principio a fin. No crees otro plan ni descartes el trabajo guardado. Entrega el video completo cuando esté verificado.'
+  const plan={ ...original,durationSeconds:30,scenes:['One','Two','Three','Four','Five'],actorVoiceGuide:true }
+  const prior=[human('Haz un corto de 30 segundos'),call('old',plan),preview('old'),result('old','PHOENIX_H3_REFERENCE_REVIEW')]
+  assert.deepEqual(findLocalH3StandaloneResume([...prior,human(quote),call('resume',{})],'resume'),{ kind:'resume',args:plan })
+  assert.deepEqual(findLocalH3StandaloneResume([...prior,human(quote),call('altered',changed)],'altered'),{ kind:'resume',args:plan })
+  assert.equal(findLocalH3StandaloneResume([...prior,human(quote+' Pero cambia el final.'),call('creative',changed)],'creative').kind,'normal')
+  assert.equal(findLocalH3StandaloneResume([...prior,human('No reanudes el mismo corto; haz otro video.'),call('new',changed)],'new').kind,'normal')
+})

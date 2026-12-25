@@ -27,8 +27,20 @@ function sameVideoRequest(text:string):boolean {
   const genericSpanish=new RegExp(
     '\\b(?:corrige|repara|arregla|soluciona)\\s+(?:cualquier|los|las|todos los|todas las)\\s+'
     +'(?:defectos?|errores?|fallos?|problemas?|incoherencias)(?:\\s+que\\s+(?:encuentres|detectes|identifiques))?\\b','gu')
-  const creativeRequest=request.replace(genericSpanish,'')
+  let creativeRequest=request.replace(genericSpanish,'')
     .replace(/\b(?:fix|repair|correct)\s+(?:any|all|the)\s+(?:defects?|errors?|issues?|problems?)(?:\s+you\s+(?:find|detect))?\b/gu,'')
+  // A reference-only quality repair is not an editorial rewrite when the human
+  // explicitly requires the same script and forbids creating another plan.
+  // Strip only the narrow preservation/repair clauses; any separate creative
+  // change (including a new ending, dialogue or added character) still blocks reuse.
+  const preservesPlan=/\b(?:conserva|preserva|manten)\s+(?:el\s+)?guion\b/u.test(request)
+    && /\bno\s+(?:crees|generes|hagas|inicies)\s+(?:otro|un nuevo)\s+plan\b/u.test(request)
+    && /\breferencia\s+(?:aprobada|guardada)\b|\b(?:primera|segunda|tercera|ultima)\s+referencia\b/u.test(request)
+  if(preservesPlan){
+    creativeRequest=creativeRequest
+      .replace(/\b(?:la\s+)?reparacion\s+de\s+la\s+(?:(?:primera|segunda|tercera|ultima)\s+)?referencia\s+se\s+ha\s+actualizado\s*:?/gu,'')
+      .replace(/\b(?:corrige|repara|arregla)\s+(?:la|el)\s+(?:pose|postura|encuadre|anatomia|proporcion)\s+(?:real\s+|defectuos[ao]\s+)?(?:de\s+[a-z0-9]+\s+)?(?:sin\s+cambiar\s+)?los\s+detalles\s+correctos\b/gu,'')
+  }
   const changes = /\b(?:pero|but|cambi\w*|modific\w*|ajust\w*|corrig\w*|agreg\w*|edit\w*|corta\w*)\b/u.test(creativeRequest)
     || /\b(?:reemplaz\w*|sustitu\w*|change\w*|replace\w*|add|repar\w*|arregl\w*|solucion\w*|fix|repair|correct)\b/u.test(creativeRequest)
   const fresh = /\b(?:otro|otra|nuevo|nueva|new|another)\s+(?:cortometraje|corto|video|clip|short|film)\b/u
