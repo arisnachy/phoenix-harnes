@@ -2662,7 +2662,7 @@ type QwenImageAvailability = 'no_configurado' | 'archivos_incompletos' | 'archiv
 function installLocalImageStatus(ctx: Context, services: ImageRuntimeContext): void {
   services.tools.register({
     name: 'local_image_status',
-    description: 'Read-only live status for the local Qwen-Image GPU image generator. '
+    description: 'Read-only status for local image availability and the selected primary image engine. '
       + 'Use when asked what image model is installed or preferred. This does not start a model, test the GPU or generate an image.',
     parameters: { type: 'object', additionalProperties: false, properties: {} },
     output: {
@@ -2671,7 +2671,7 @@ function installLocalImageStatus(ctx: Context, services: ImageRuntimeContext): v
         additionalProperties: false,
         required: ['model', 'availability', 'preferred', 'generationVerified'],
         properties: {
-          model: { type: 'string', const: LOCAL_QWEN_IMAGE_MODEL },
+          model: { type: 'string' },
           availability: { type: 'string', enum: ['host_unavailable', 'no_configurado', 'archivos_incompletos', 'archivos_presentes'] },
           preferred: { oneOf: [{ type: 'boolean' }, { type: 'null' }] },
           generationVerified: { type: 'boolean' },
@@ -2687,18 +2687,23 @@ function installLocalImageStatus(ctx: Context, services: ImageRuntimeContext): v
       const inventory = typeof ctx.get === 'function'
         ? (ctx.get as (name: string) => unknown)('pluginInventory') as {
           qwenImageTrialStatus?: () => QwenImageAvailability
+          fluxImageStatus?: () => Promise<QwenImageAvailability>
           qwenImagePreferred?: () => boolean
+          fluxImagePreferred?: () => boolean
         } | undefined
         : undefined
-      const availability = inventory?.qwenImageTrialStatus?.() ?? 'host_unavailable'
+      const selectedFlux=inventory?.fluxImagePreferred?.()===true
+      const model=selectedFlux?'FLUX.2 Klein 4B FP8':LOCAL_QWEN_IMAGE_MODEL
+      const availability=selectedFlux?(await inventory?.fluxImageStatus?.()??'host_unavailable')
+        :inventory?.qwenImageTrialStatus?.()??'host_unavailable'
       return Promise.resolve({
-        model: LOCAL_QWEN_IMAGE_MODEL,
+        model,
         availability,
-        preferred: inventory === undefined ? null : process.platform === 'win32'
+        preferred: inventory === undefined ? null : selectedFlux ? true : process.platform === 'win32'
           && (exec.agent?.session?.requestContext?.()?.provider ?? exec.agent?.options.provider) === 'phoenix-local'
           ? true : inventory.qwenImagePreferred?.() ?? null,
         ...(availability === 'archivos_presentes'
-          ? await mediaProof(exec.agent?.session?.header.cwd, LOCAL_QWEN_IMAGE_MODEL) : { generationVerified: false }),
+          ? await mediaProof(exec.agent?.session?.header.cwd, model) : { generationVerified: false }),
       })
     },
   })
@@ -2710,12 +2715,13 @@ export function installCodexImageGeneration(ctx: Context, platform: NodeJS.Platf
   installLocalImageStatus(ctx, services)
   installLocalH3VideoGeneration(ctx, services, platform)
   const inventory = typeof ctx.get === 'function'
-    ? (ctx.get as (key: string) => unknown)('pluginInventory') as { qwenImagePreferred?: () => boolean } | undefined
+    ? (ctx.get as (key: string) => unknown)('pluginInventory') as { qwenImagePreferred?: () => boolean; fluxImagePreferred?: () => boolean } | undefined
     : undefined
   const qwenOnly = inventory?.qwenImagePreferred?.() === true
+  const fluxPrimary = inventory?.fluxImagePreferred?.() === true
   services.tools.register({
     name: 'image_generation',
-    description: qwenOnly
+    description: fluxPrimary ? 'Use local FLUX.2 Klein 4B as the owner-selected primary image engine, including character references. Do not switch engines without the human choosing another. ' + imageGenerationToolDescription : qwenOnly
       ? 'Use local Qwen-Image. Call local_image_status to check file presence and preference. Do not switch without the user choosing a different engine. ' + imageGenerationToolDescription
       : 'In Windows PHOENIX Local, use Qwen-Image first. If unavailable, report the problem before using another engine. ' + imageGenerationToolDescription,
     parameters: {
@@ -2850,7 +2856,7 @@ export function installCodexImageGeneration(ctx: Context, platform: NodeJS.Platf
       const workspace = exec.agent?.session?.header.cwd
       const provider = exec.agent?.session?.requestContext?.()?.provider ?? exec.agent?.options.provider
       if (seriesRequest && (!workspace || provider !== 'phoenix-local'
-        || (args.backend !== undefined && !['qwen-image', 'auto', 'local'].includes(args.backend)))) {
+        || (args.backend !== undefined && !['qwen-image', 'flux', 'auto', 'local'].includes(args.backend)))) {
         throw new Error('Los personajes de una serie requieren Qwen-Image local y un espacio de trabajo local.')
       }
       const rawProfileReference = seriesRequest || events === undefined ? undefined : latestProfileReference(events)
@@ -2894,6 +2900,7 @@ export function installCodexImageGeneration(ctx: Context, platform: NodeJS.Platf
           signal: AbortSignal,
         ) => Promise<Buffer>
         qwenImagePreferred?: () => boolean
+        fluxImagePreferred?: () => boolean
       } : undefined
       const explicitFlux = args.backend === 'flux' || /\b(?:con|usando|using|with)\s+flux\b/iu.test(requestText)
       const explicitQwen = args.backend === 'qwen-image' || /\b(?:con|usa|usando|using|use|with)\s+qwen[\s-]+image\b/iu.test(requestText)
@@ -2905,17 +2912,23 @@ export function installCodexImageGeneration(ctx: Context, platform: NodeJS.Platf
       const pickedAlternative = /\b(?:con|usando|usa|usar|using|with|use)\s+(flux|fastsd|codex)\b/iu
         .exec(requestText)?.[1]?.toLowerCase()
       const authorizedAlternative = /\b(?:no|not|never|sin)\b/iu.test(requestText) ? undefined : pickedAlternative
-      if (seriesRequest && authorizedAlternative !== undefined) throw new Error('Los personajes requieren Qwen-Image local.')
-      const useQwen = seriesRequest || explicitQwen || ((localFirst || gateway?.qwenImagePreferred?.() === true)
-        && authorizedAlternative === undefined)
-      if (useQwen) {
+      if (seriesRequest && authorizedAlternative !== undefined && authorizedAlternative!=='flux') throw new Error('Los personajes requieren Qwen-Image o FLUX local.')
+      const humanQwen=/\b(?:con|usa|usando|using|use|with)\s+qwen[\s-]+image\b/iu.test(requestText)
+      const ownerFlux=gateway?.fluxImagePreferred?.()===true
+      const selectedFlux=!humanQwen&&(authorizedAlternative==='flux'||(ownerFlux&&authorizedAlternative===undefined))
+      const useQwen = !selectedFlux&&(seriesRequest || explicitQwen || ((localFirst || gateway?.qwenImagePreferred?.() === true)
+        && authorizedAlternative === undefined))
+      if (useQwen||selectedFlux) {
+        const model=selectedFlux?'FLUX.2 Klein 4B FP8':LOCAL_QWEN_IMAGE_MODEL
+        const engine=selectedFlux?'FLUX':'Qwen-Image'
+        const flux=selectedFlux?hostFluxImage(ctx):undefined
         if (clinicalReference !== undefined) throw new Error('Qwen-Image no est├í validado para editar estudios cl├¡nicos.')
         if (!seriesRequest && expectsSource && qwenReference === undefined) {
           throw new Error('Adjunta la foto en este turno para que Qwen-Image pueda usarla.')
         }
         if (args.background === 'transparent') throw new Error('Qwen-Image no ofrece transparencia en este perfil.')
-        if (!gateway?.generateQwenTrialImage && visual?.mode!=='approve'&&visual?.mode!=='transfer'&&visual?.mode!=='draft') {
-          throw new Error('Qwen-Image no est├í disponible en este equipo. No se us├│ otro motor; pide permiso antes de cambiarlo.')
+        if (!(selectedFlux?flux?.generateFluxImage:gateway?.generateQwenTrialImage) && visual?.mode!=='approve'&&visual?.mode!=='transfer'&&visual?.mode!=='draft') {
+          throw new Error(engine+' no disponible en este equipo. No se uso otro motor; pide permiso antes de cambiarlo.')
         }
         exec.signal.throwIfAborted()
         const saved = series !== undefined && workspace !== undefined
@@ -2928,7 +2941,7 @@ export function installCodexImageGeneration(ctx: Context, platform: NodeJS.Platf
             version:visual.sourceVersion??visual.version }):undefined
         if(needsVisualSource&&!savedVisual)throw Error('La versión visual no está aprobada o no existe.')
         const retainedDraft=visual?.mode==='draft'&&workspace?await readSeriesVisualDraft(workspace,visual):undefined
-        if(retainedDraft&&(retainedDraft.asset.origin?.kind!=='qwen-generated'
+        if(retainedDraft&&(!['qwen-generated','flux-generated'].includes(retainedDraft.asset.origin?.kind??'')
           ||retainedDraft.asset.derivedFrom?.id!==savedVisual?.asset.id
           ||retainedDraft.asset.derivedFrom?.sha256!==savedVisual?.asset.sha256||retainedDraft.asset.viewRole!==visual?.viewRole))
           throw Error('La versión ya existe con otro origen. Usa una versión nueva; no se repite la generación.')
@@ -2965,31 +2978,31 @@ export function installCodexImageGeneration(ctx: Context, platform: NodeJS.Platf
           :visual?.mode==='transfer'&&workspace
             ?await transferApprovedVisualToUniversal(workspace,{ ...visual,seriesId:visual.sourceSeriesId??'',
               version:visual.sourceVersion??'' },visual,exec.signal):undefined
-        const draw=gateway?.generateQwenTrialImage
+        const draw=selectedFlux?flux?.generateFluxImage.bind(flux):gateway?.generateQwenTrialImage?.bind(gateway)
         const retained=approved??retainedDraft
         const data=retained?retained.png:await (async()=>{
-          if(!draw)throw Error('Qwen-Image local no disponible.')
-          return await draw.call(gateway,{
+          if(!draw)throw Error(engine+' local no disponible.')
+          return await draw({
             ...dims,prompt:qualityBrief,seed:Math.floor(Math.random()*0xFFFF_FFFF),
             ...(referenceImage===undefined?{}:{ reference:referenceImage }),
           },exec.signal)
         })()
         exec.signal.throwIfAborted()
         if (data.length > MAX_FREE_IMAGE_BYTES || imageMediaTypeFromBytes(data) !== 'image/png') {
-          throw new Error('Qwen-Image did not return a valid PNG.')
+          throw new Error(engine+' did not return a valid PNG.')
         }
         const character = series?.mode === 'save' && workspace !== undefined
           ? await rememberSeriesCharacter(workspace, series.seriesId, { name: series.name }, data, exec.signal) : saved?.character
         const visualAsset=retained?.asset??(visual?.mode==='draft'&&workspace
-          ?await stageSeriesVisualAsset(workspace,visual,data,exec.signal,savedVisual?.asset,visual.viewRole):savedVisual?.asset)
+          ?await stageSeriesVisualAsset(workspace,visual,data,exec.signal,savedVisual?.asset,visual.viewRole,selectedFlux?'flux-generated':'qwen-generated'):savedVisual?.asset)
         const { path, attachment } = await persistProviderRaster(ctx,data,'image/png',
-          retained?'retained-visual-reference':'qwen-image-gpu')
+          retained?'retained-visual-reference':selectedFlux?'flux-gpu':'qwen-image-gpu')
         const result = await materializeGeneratedImageInWorkspace(
-          servicesOf(ctx).attachments, { provider:'local',model:retained?'local-visual-reference':LOCAL_QWEN_IMAGE_MODEL,path,attachment,
+          servicesOf(ctx).attachments, { provider:'local',model:retained?'local-visual-reference':model,path,attachment,
             ...(referenceImage===undefined||retained?{}:{ referenceSupplied:true as const }) },
           workspace, exec.signal,
         )
-        if(workspace&&result.path&&!retained)await recordMediaProof(workspace,LOCAL_QWEN_IMAGE_MODEL,result.path)
+        if(workspace&&result.path&&!retained)await recordMediaProof(workspace,model,result.path)
         if(visual&&visualAsset)return { ...result,seriesVisualAsset:{
           ...(visualAsset.seriesId===UNIVERSAL_VISUAL_SCOPE?{ scope:'universal' as const }:{ seriesId:visualAsset.seriesId }),
           ...(visualAsset.entityId?{ entityId:visualAsset.entityId }:{}),
@@ -3013,7 +3026,7 @@ export function installCodexImageGeneration(ctx: Context, platform: NodeJS.Platf
         : authorizedAlternative === 'fastsd' || useFlux ? 'local'
           : args.backend === undefined || args.backend === 'auto'
             ? (flux !== undefined && exec.agent?.options.provider === 'phoenix-local' ? 'local' : 'auto')
-            : args.backend === 'flux' ? 'local' : args.backend
+            : args.backend === 'flux'||args.backend==='qwen-image' ? 'local' : args.backend
       // Validate private reference and routing before invoking any paid or remote
       // provider. The same verified normalized bytes are used for all attempts.
       const backends = clinicalReference !== undefined

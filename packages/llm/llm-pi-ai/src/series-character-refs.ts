@@ -236,6 +236,7 @@ type FrameCropOrigin={
 }
 export type SeriesVisualOrigin=
   |{ kind:'qwen-generated' }
+  |{ kind:'flux-generated' }
   |{ kind:'approved-reference-transfer';sourceApprovalSha:string }
   |({ kind:'approved-source-frame'|'approved-first-frame-crop' }&FrameCropOrigin)
   |({ kind:'approved-video-frame';masterSha:string;frameIndex:number }&FrameCropOrigin)
@@ -273,7 +274,7 @@ async function visualFolder(workspace:string,asset:SeriesVisualKey,create:boolea
 }
 function checkVisualOrigin(origin:SeriesVisualOrigin,png:Buffer):void {
   if(!origin||typeof origin!=='object')throw Error('Origen visual inválido.')
-  if(origin.kind==='qwen-generated'&&Object.keys(origin).length===1)return
+  if((origin.kind==='qwen-generated'||origin.kind==='flux-generated')&&Object.keys(origin).length===1)return
   if(origin.kind==='approved-reference-transfer'){
     if(Object.keys(origin).length!==2||!digestPattern.test(origin.sourceApprovalSha))
       throw Error('Origen de traslado visual inválido.')
@@ -281,7 +282,7 @@ function checkVisualOrigin(origin:SeriesVisualOrigin,png:Buffer):void {
   }
   if(!['approved-first-frame-crop','approved-source-frame','approved-video-frame'].includes(origin.kind))
     throw Error('Tipo de origen visual inválido.')
-  if(origin.kind==='qwen-generated'||Object.keys(origin).length!==(origin.kind==='approved-video-frame'?8:6)
+  if(origin.kind==='qwen-generated'||origin.kind==='flux-generated'||Object.keys(origin).length!==(origin.kind==='approved-video-frame'?8:6)
     ||!digestPattern.test(origin.frameSha)||!digestPattern.test(origin.approvalReceiptSha)
     ||![origin.sourceWidth,origin.sourceHeight].every(n=>Number.isSafeInteger(n)&&n>0&&n<=8192))
     throw Error('Origen de recorte visual inválido.')
@@ -340,8 +341,8 @@ async function approvedVisual(loaded:{ asset:SeriesVisualAsset;dir:string }):Pro
   }catch(error){if(isMissing(error))return false;throw error}
 }
 export async function stageSeriesVisualAsset(workspace:string,input:SeriesVisualKey,png:Buffer,signal?:AbortSignal,
-  source?:SeriesVisualAsset,viewRole?:CharacterViewRole):Promise<SeriesVisualAsset>{
-  return await stageVisualAsset(workspace,input,png,signal,source,{ kind:'qwen-generated' },viewRole)
+  source?:SeriesVisualAsset,viewRole?:CharacterViewRole,engine:'qwen-generated'|'flux-generated'='qwen-generated'):Promise<SeriesVisualAsset>{
+  return await stageVisualAsset(workspace,input,png,signal,source,{ kind:engine },viewRole)
 }
 async function stageVisualAsset(workspace:string,input:SeriesVisualKey,png:Buffer,signal:AbortSignal|undefined,
   source:SeriesVisualAsset|undefined,origin:SeriesVisualOrigin,viewRole?:CharacterViewRole):Promise<SeriesVisualAsset>{
@@ -453,7 +454,7 @@ export interface SeriesVisualCropWitness {
   sourceFrame:Buffer
   cropPng:Buffer
   sourceApprovalReceipt:Buffer
-  origin:Exclude<SeriesVisualOrigin,{ kind:'qwen-generated' }>
+  origin:Exclude<SeriesVisualOrigin,{ kind:'qwen-generated'|'flux-generated' }>
 }
 /** A source frame crop is not a Qwen generation. The trusted Host must verify
  * the human approval receipt and exact decoded-pixel crop before registration.
@@ -471,7 +472,7 @@ export async function stageSeriesVisualSourceCrop(workspace:string,input:SeriesV
     sourceWidth:sourceFrame.readUInt32BE(16),sourceHeight:sourceFrame.readUInt32BE(20),crop }
   if(proof.sourceKind!=='approved-source-frame'&&proof.sourceKind!=='approved-video-frame')
     throw Error('Tipo de fuente visual inválido.')
-  const origin:Exclude<SeriesVisualOrigin,{ kind:'qwen-generated' }>=proof.sourceKind==='approved-video-frame'
+  const origin:Exclude<SeriesVisualOrigin,{ kind:'qwen-generated'|'flux-generated' }>=proof.sourceKind==='approved-video-frame'
     ?{ ...frame,kind:proof.sourceKind,masterSha:proof.masterSha,frameIndex:proof.frameIndex }
     :{ ...frame,kind:proof.sourceKind }
   checkVisualOrigin(origin,cropPng)

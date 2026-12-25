@@ -18,6 +18,12 @@ export function configuredFluxCinemaReferenceRoot():string|undefined{
     return isAbsolute(root)&&/^[a-z]:[\\/]/iu.test(root)?root:undefined
   }catch{return undefined}
 }
+/** Explicit owner choice, not merely presence of an experimental FLUX install. */
+export function fluxImagePreferred():boolean{
+  if(process.platform!=='win32')return false
+  try{return readFileSync(join(resolvePhoenixHome(),'image-backend-preference.txt'),'utf8').trim()==='flux'}
+  catch{return false}
+}
 export interface FluxImageInput {
   prompt: string
   width: number

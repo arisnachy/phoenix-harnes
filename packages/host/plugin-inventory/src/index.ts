@@ -11,7 +11,7 @@ import { localMediaJobState, localVideoMediaReady, setupMissingMediaForVideo, st
 import { configuredRef2vaProfile, configuredRef2vaRoot, loadRef2vaWorker, readRef2vaGuide, singularityH3Profile,originalH3Profile } from './local-h3-ref2va.js'
 import { verifyLocalH3, renderLocalH3 } from './local-h3-video.js'
 import { configuredQwenTrialRoot, loadQwenTrialWorker, qwenImagePreferred, qwenImageTrialStatus } from './qwen-image-trial.js'
-import { configuredFluxRoot, configuredFluxCinemaReferenceRoot, loadFluxWorker, type FluxImageInput } from './flux-image.js'
+import { configuredFluxRoot, configuredFluxCinemaReferenceRoot, fluxImagePreferred, loadFluxWorker, type FluxImageInput } from './flux-image.js'
 import { applyLocalContextPreference } from './local-model/context-preference.js'
 /** Read-only Loader inventory plus trusted PHOENIX update and local-model controls. */
 
@@ -1262,6 +1262,13 @@ export class PluginInventoryGateway extends TypertRemoteService {
 
   /** Owner-selected local image preference. */
   qwenImagePreferred(): boolean { return qwenImagePreferred() }
+  fluxImagePreferred(): boolean { return fluxImagePreferred() }
+  async fluxImageStatus():Promise<'no_configurado'|'archivos_incompletos'|'archivos_presentes'>{
+    const root=configuredFluxRoot()
+    if(!root)return 'no_configurado'
+    try{await (await loadFluxWorker()).verifyFluxInstall(root);return 'archivos_presentes'}
+    catch{return 'archivos_incompletos'}
+  }
 
   /** Read local Qwen image file presence without loading any model. */
   qwenImageTrialStatus(): ReturnType<typeof qwenImageTrialStatus> { return qwenImageTrialStatus() }
@@ -1357,8 +1364,11 @@ export class PluginInventoryGateway extends TypertRemoteService {
       if(profile.id!==singularityH3Profile||!requestedRef2va||!ngQualificationEligible(brief)||!await localNgDirectorEnabled(24))
         throw Error('El perfil local calificado de 24 segundos y seis tomas no esta disponible. No se inicia otro render.')
     }
-    const root = configuredQwenTrialRoot()
-    if (root === undefined || !this.localH3Configured()) {
+    const useFlux=fluxImagePreferred()
+    const primaryFluxRoot=useFlux?configuredFluxRoot():undefined
+    if(useFlux&&!primaryFluxRoot)throw Error('FLUX principal no configurado; no se usara otro motor.')
+    const root = useFlux?undefined:configuredQwenTrialRoot()
+    if ((!primaryFluxRoot&&root===undefined) || !this.localH3Configured()) {
       const setup = setupMissingMediaForVideo()
       if (setup.phase === 'running') {
         throw new Error('PHOENIX está descargando los archivos que faltan. Consulta Ajustes → Modelos.')
@@ -1370,17 +1380,25 @@ export class PluginInventoryGateway extends TypertRemoteService {
     }
     const local = await this.localModel
     if (!local.withImageGpuTurn) throw new Error('Strata no puede ceder la GPU de manera segura.')
-    const worker = await loadQwenTrialWorker()
-    const files = await worker.verifyQwenTrial(root, signal)
+    const primaryFluxWorker=primaryFluxRoot?await loadFluxWorker():undefined
+    if(primaryFluxWorker&&primaryFluxRoot)await primaryFluxWorker.verifyFluxInstall(primaryFluxRoot)
+    const worker = root?await loadQwenTrialWorker():undefined
+    const files = worker&&root?await worker.verifyQwenTrial(root,signal):undefined
+    const drawImage=async(input:FluxImageInput,editing=false)=>{
+      if(primaryFluxWorker&&primaryFluxRoot)return primaryFluxWorker.runFluxGpu(primaryFluxRoot,input,signal)
+      if(!worker||!root||!files)throw Error('Motor de imagen local no disponible.')
+      const selected=editing?await worker.verifyQwenTrial(root,signal,true):files
+      return worker.runQwenTrial(root,selected,input,signal)
+    }
     const ref2vaRoot = requestedRef2va
     if ('scenes' in brief && brief.guideWav !== undefined && (
       ref2vaRoot === undefined || brief.dialogue !== undefined || brief.series !== undefined
       || brief.scenes.length !== 1 || brief.durationSeconds < 5 || brief.durationSeconds > 15
     )) throw Error('La guía WAV requiere MiniMax híbrido y una sola toma de 5 a 15 segundos sin doblaje.')
     const speakerDirection = 'scenes' in brief ? h3SpeakerVisualDirection(brief.nativeAudio?.speakerAppearance) : ''
-    const draw = () => worker.runQwenTrial(root, files, {
+    const draw = () => drawImage({
       prompt: [speakerDirection, brief.imagePrompt].filter(Boolean).join(' '), width: 1536, height: 1024, seed: 42,
-    }, signal)
+    })
     if (ref2vaRoot === undefined) {
       if ('scenes' in brief && (brief.durationSeconds !== 5 || brief.scenes.some(Boolean))) throw Error('El montaje por tomas requiere el perfil híbrido Ref2VA.')
       const video = await verifyLocalH3(signal)
@@ -1397,7 +1415,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
     if ('scenes' in brief && await localNikoDirectorEnabled()) {
       if (![singularityH3Profile,originalH3Profile].includes(profile.id)) throw Error('El director activo requiere un perfil Ref2VA validado.')
       const hasCuts=brief.scenes.slice(1).some(scene=>/^\s*\[(?:cut|scene change)\]/iu.test(scene))
-      const editingFiles=hasCuts||brief.artReferences?.length||brief.universalCast?await worker.verifyQwenTrial(root,signal,true):files
+      const editing=Boolean(hasCuts||brief.artReferences?.length||brief.universalCast)
       const drawScene=async(input:DrawSceneInput)=>{
         const art=input.artReferences??[]
         const composite=art.length>0||!!input.universalCast||!!input.continuityReference||input.references.length>1
@@ -1409,12 +1427,22 @@ export class PluginInventoryGateway extends TypertRemoteService {
         const instructions=input.pairedSceneReference?' Edit the supplied single approved shared scene. Preserve both identities, clothing, proportions, actual relative positions, scenery, props and style. Change camera, poses and gaze to the new opening instructions; do not copy the original pose. One continuous cinematic frame, no panels, labels, collage or split screen.':composite?' Reference identity and design by role: '+labels.map(r=>r.label+' '+r.role+' '+r.name).join('; ')
           +(input.continuityReference?'. Composition panel is target framing only; continuity panel is the real prior physical state of the actor and props. Preserve exact continuing objects and their holder, respecting the requested new camera.':'. Use these references only as visual design evidence.')
           +' Create one cinematic opening frame, not a collage or labels. Only the requested cast appears.':''
-        return await worker.runQwenTrial(root,editingFiles,{
+        const blob=(png:Buffer)=>new Blob([Uint8Array.from(png)],{ type:'image/png' })
+        const [firstRef,secondRef]=labels
+        if(useFlux&&!input.pairedSceneReference&&labels.length===2&&firstRef&&secondRef){
+          return drawImage({ prompt:input.prompt
+            +' First reference: '+firstRef.role+' '+firstRef.name
+            +'. Second reference: '+secondRef.role+' '+secondRef.name
+            +'. Preserve identities, current physical state, environment and style, one cinematic frame, no collage or labels.',
+          width:input.width??1536,height:input.height??1024,seed:input.seed,
+          reference:blob(firstRef.png),secondaryReference:blob(secondRef.png) },true)
+        }
+        return drawImage({
           prompt:input.prompt+instructions,width:input.width??1536,height:input.height??1024,seed:input.seed,
-          ...(reference?{ reference:new Blob([Uint8Array.from(reference)],{ type:'image/png' }) }:{}),
-        },signal)
+          ...(reference?{ reference:blob(reference) }:{}),
+        },editing)
       }
-      const fluxPortraitRoot=configuredFluxCinemaReferenceRoot()
+      const fluxPortraitRoot=primaryFluxRoot??configuredFluxCinemaReferenceRoot()
       const fluxPortraitWorker=fluxPortraitRoot?await loadFluxWorker():undefined
       if(fluxPortraitRoot&&fluxPortraitWorker)await fluxPortraitWorker.verifyFluxInstall(fluxPortraitRoot)
       const drawPortrait=fluxPortraitRoot&&fluxPortraitWorker?async(input:import('./local-h3-niko-anchors.js').GeneratedPortraitInput)=>

@@ -1256,9 +1256,10 @@ describe('local series character image workflow', () => {
   const save = { prompt: 'Anime portrait', seriesCharacter: { mode: 'save', seriesId: 'neon-city', name: 'Aika' } }
   const reuse = { prompt: 'Anime portrait at a neon station', seriesCharacter: { ...save.seriesCharacter, mode: 'reuse' } }
 
-  function setup(workspace: string, available = true) {
+  function setup(workspace: string, available = true, preferFlux = false) {
     let registered: CapturedImageTool | undefined
     const render = vi.fn(async (_input: { reference?: Blob; prompt: string }) => png)
+    const renderFlux = vi.fn(async (_input: { reference?: Blob; prompt: string }) => png)
     const read = vi.fn(async (ref: { attachmentId: string }) => {
       if (ref.attachmentId !== attach.attachmentId) throw new Error('Private image read is forbidden')
       return { ref: attach, data: png }
@@ -1270,7 +1271,10 @@ describe('local series character image workflow', () => {
       } },
       subprocess: { async resolveExecutable() { throw new Error('Cloud must not be invoked') } },
       attachments: { readImage: read, async saveImage() { return attach } },
-      get: () => available ? { generateQwenTrialImage: render } : undefined,
+      get: () => available ? {
+        generateQwenTrialImage: render, fluxImagePreferred: () => preferFlux,
+        fluxGpuConfigured: () => preferFlux, generateFluxImage: renderFlux,
+      } : undefined,
     } as unknown as Context
     installCodexImageGeneration(ctx)
     if (registered === undefined) throw new Error('Missing image tool')
@@ -1284,7 +1288,7 @@ describe('local series character image workflow', () => {
           ] } },
         ] } },
       })
-    return { render, read, invoke }
+    return { render, renderFlux, read, invoke }
   }
 
   it('saves the trusted Qwen PNG and forwards the exact reference in a fresh session', async () => {
@@ -1349,6 +1353,24 @@ describe('local series character image workflow', () => {
     }finally{await rm(workspace,{ recursive:true,force:true })}
   })
 
+  it('honors the explicit owner FLUX primary path for ordinary images and saved character references, without fallback',async()=>{
+    const workspace=await mkdtemp(join(tmpdir(),'phoenix-flux-primary-'))
+    try{
+      const mock=setup(workspace,true,true)
+      const result=await mock.invoke({ prompt:'Anime portrait',backend:'qwen-image' },'Crea un retrato anime.')
+      expect(result).toMatchObject({ provider:'local',model:'FLUX.2 Klein 4B FP8' })
+      await mock.invoke(save,'Guarda el personaje Aika de la serie neon-city.')
+      await mock.invoke(reuse,'Usa el personaje Aika de la serie neon-city.')
+      expect(mock.render).not.toHaveBeenCalled()
+      expect(mock.renderFlux).toHaveBeenCalledTimes(3)
+      expect(Buffer.from(await mock.renderFlux.mock.calls[2]![0].reference!.arrayBuffer())).toEqual(png)
+      mock.renderFlux.mockRejectedValueOnce(Error('FLUX failed'))
+      await expect(mock.invoke({ prompt:'Anime portrait' },'Crea un retrato anime.')).rejects.toThrow('FLUX failed')
+      expect(mock.render).not.toHaveBeenCalled()
+      await mock.invoke({ prompt:'Anime portrait' },'Crea un retrato anime con Qwen-Image.')
+      expect(mock.render).toHaveBeenCalledTimes(1)
+    }finally{await rm(workspace,{ recursive:true,force:true })}
+  })
   it('reports a successful reference input without exposing the source path', async () => {
     const workspace = await mkdtemp(join(tmpdir(), 'phoenix-qwen-source-receipt-'))
     try {
