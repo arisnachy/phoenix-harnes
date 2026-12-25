@@ -211,7 +211,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
             .test(textBlocks(block.content).normalize('NFD').replace(/\p{M}/gu,'')))
       }
       if(code==='PHOENIX_H3_REFERENCE_REVIEW'&&Array.isArray(message?.content)&&message.content.map(record).some(block=>
-        block?.type==='tool-result'&&block.isError===true&&/^(?:Error:\s*)?(?:No se confirmo una composicion inicial fiel al corte anterior\. Se conservo el avance\.|Referencia inicial incorrecta en toma [1-9][0-9]{0,2} tras el reintento permitido\.)/u
+        block?.type==='tool-result'&&block.isError===true&&/^(?:Error:\s*)?(?:No se confirmo una composicion inicial fiel al corte anterior\. Se conservo el avance\.|Referencia inicial incorrecta en toma [1-9][0-9]{0,2} tras el reintento permitido\.|La referencia localizada se conserva sin aprobar; no se vuelve a generar\.)/u
           .test(textBlocks(block.content).normalize('NFD').replace(/\p{M}/gu,''))))call.guideBlocked=true
       if(code==='PHOENIX_H3_REFERENCE_REVIEW'&&Array.isArray(message?.content)&&message.content.map(record).some(block=>
         block?.type==='tool-result'&&block.isError===true&&/^(?:Error:\s*)?No se pudo localizar el hablante en la referencia grupal\. .{1,600}$/u.test(textBlocks(block.content).trim())))call.portraitBlocked=true

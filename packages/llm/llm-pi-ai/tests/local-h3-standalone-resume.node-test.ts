@@ -523,3 +523,14 @@ test('explicit ordinal repair is scope-only and rejects conflicting or new creat
     'Repara solo la toma 4 del mismo video; conserva las tomas 3 a 1 aprobadas.',
   ])assert.equal(explicitH3OrdinalRepair(text),undefined,text)
 })
+
+test('exhausted localized anchor repair cannot endlessly retry the same immutable rejected candidate',()=>{
+  const failure={ type:'tool/result',data:{ error:{ code:'PHOENIX_H3_REFERENCE_REVIEW' },message:{
+    source:{ kind:'tool',callId:'first' },content:[{ type:'tool-result',isError:true,content:[{ type:'text',
+      text:'Error: La referencia localizada se conserva sin aprobar; no se vuelve a generar.' }] }],
+  } } }
+  const prior=[human('Haz un corto de misterio'),call('first',original),preview('first'),failure]
+  assert.deepEqual(findLocalH3StandaloneResume([...prior,call('retry',{})],'retry'),{ kind:'blocked' })
+  assert.deepEqual(findLocalH3StandaloneResume([...prior,call('retry',changed)],'retry'),{ kind:'blocked' })
+  assert.deepEqual(findLocalH3StandaloneResume([...prior,human('Reintenta el cortometraje anterior'),call('resume',{})],'resume'),{ kind:'resume',args:original })
+})

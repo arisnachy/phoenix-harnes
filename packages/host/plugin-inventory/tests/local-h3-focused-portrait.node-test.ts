@@ -41,3 +41,16 @@ test('describes exactly one observed named actor without copying scene actions i
     assert.equal(await describeH3PortraitSubject({ source,subject:'Elena',scene:input.scene },{ ...common,fetcher:async()=>answer(value) },signal),undefined)
   }
 })
+
+test('focused identity recognizes named animal actors and counts them instead of requiring human hair and garments',async()=>{
+  const result=await verifyH3FocusedPortrait({ ...input,subject:'Mañango',scene:'A white grey cartoon cat with one pink bow sits beside Abril.' },
+    { ...common,fetcher:async(_url,opts)=>{
+      const q=JSON.parse(String(opts?.body))
+      const system=q.messages[0].content
+      assert.match(system,/fur pattern/i)
+      assert.match(system,/visiblePeopleB counts all visible actors/i)
+      assert.match(system,/animals and fictional characters/i)
+      return answer({ ...proof,aHair:'white grey fur',bHair:'white grey fur',aClothing:'pink bow',bClothing:'pink bow' })
+    } },signal)
+  assert.equal(result.status,'match')
+})

@@ -290,7 +290,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
     pin,...(original?{ plainDialogue:true }:{}),...(nativeQualification?{ nativeQualification }:{}),drawGroup:draw,
     ...(preview ? { preview } : {}),...(drawScene ? { drawScene }:{}),
     ...(repairScene?{ repairScene }:{}),
-    ...(drawPortrait?{ resolveGeneratedPortrait:async(input:GeneratedPortraitInput)=>{
+    ...(drawPortrait?{ focusedIdentityReviewV2:true as const,resolveGeneratedPortrait:async(input:GeneratedPortraitInput)=>{
       const descriptionEvidence=await describeH3PortraitSubject(input,options,signal)
       if(!descriptionEvidence)return undefined
       const prompt=buildH3PortraitEditPrompt(input.subject,descriptionEvidence.description)

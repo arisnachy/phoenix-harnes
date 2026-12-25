@@ -74,6 +74,7 @@ async function generatedPortrait(marker:string,input:GeneratedPortraitInput,draw
 }
 export interface AnchorDeps{
   allowDeferredPairedOpening?:true
+  focusedIdentityReviewV2?:true
   drawGroup:()=>Promise<Buffer>
   drawScene?:(input:DrawSceneInput)=>Promise<Buffer>
   repairScene?:(input:RepairSceneInput)=>Promise<Buffer>
@@ -380,10 +381,24 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
         const previousVerdict=await matchRecord(repairReceipt,repairedIdentity)
         if(previousVerdict!==undefined&&previousVerdict!=='match'&&previousVerdict!=='mismatch'&&previousVerdict!=='unclear')
           throw Error('Invalid localized reference verdict.')
-        const reviewed=previousVerdict?{ status:previousVerdict,reason:undefined }:await deps.verifyAnchor({
+        let reviewReceipt=repairReceipt,reviewIdentity:object=repairedIdentity,reviewedBefore=previousVerdict
+        // A real verifier change may re-evaluate the same immutable rejected
+        // image once. The old verdict is retained; no new GPU draw is allowed.
+        if(deps.focusedIdentityReviewV2&&previousVerdict==='mismatch'&&existingReceipt&&returning.length){
+          const old=JSON.parse(existingReceipt.toString()) as { reason?:unknown }
+          if(typeof old.reason==='string'&&old.reason.startsWith('Identidad individual no confirmada: ')){
+            reviewReceipt=repairBase+'.identity-review-v2.verdict.json'
+            reviewIdentity={ ...repairedIdentity,verifier:'focused-actor-v2',priorVerdictSha:sha(existingReceipt) }
+            const upgraded=await matchRecord(reviewReceipt,reviewIdentity)
+            if(upgraded!==undefined&&upgraded!=='match'&&upgraded!=='mismatch'&&upgraded!=='unclear')
+              throw Error('Invalid upgraded identity verdict.')
+            reviewedBefore=upgraded
+          }
+        }
+        const reviewed=reviewedBefore?{ status:reviewedBefore,reason:undefined }:await deps.verifyAnchor({
           png:repaired,prompt,references:returning,ordinal:shot.ordinal,...(artwork.length?{ artReferences:artwork }:{}),
         })
-        if(!previousVerdict)await writeFile(repairReceipt,JSON.stringify({ ...repairedIdentity,status:reviewed.status,
+        if(!reviewedBefore)await writeFile(reviewReceipt,JSON.stringify({ ...reviewIdentity,status:reviewed.status,
           ...(reviewed.reason?{ reason:reviewed.reason.slice(0,500) }:{}) }),{ flag:'wx' })
         if(reviewed.status!=='match')throw new HarnessError('La referencia localizada se conserva sin aprobar; no se vuelve a generar.','PHOENIX_H3_REFERENCE_REVIEW')
         group=repaired
