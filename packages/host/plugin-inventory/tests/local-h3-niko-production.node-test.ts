@@ -384,6 +384,11 @@ test('a one-shot editorial repair emits its action and literal line once, withou
   const scene='Marco smiles and speaks: [speaker: Marco] Editorial repair: keep the cup on the table.'
   const plan={ workspace:'unused',imagePrompt:'Cafe',videoPrompt:scene,scenes:[scene],dialogue:[line],durationSeconds:6,
     nativeAudio:{ language:'Spanish',voice:'warm adult male',soundscape:'quiet café',music:'N/A' } }
+  const guided=(seconds:number,continuation=false)=>buildNikoShotPrompt(plan,1,scene,line,'Marco',undefined,{
+    cast:['Marco'],speakerReference:false,continuation,deliveredFrames:158,keepFrames:144,followingContinuation:false,actorSeconds:seconds })
+  assert.ok(guided(3.52).includes('[0.00s-3.52s]'))
+  assert.ok(guided(3.52,true).includes('[0.92s-4.44s]'))
+  assert.throws(()=>guided(7),/guía vocal/u)
   const prompt=buildNikoShotPrompt(plan,1,scene,line,'Marco')
   assert.equal(prompt.match(/Editorial repair:/gu)?.length,1)
   assert.equal(prompt.includes('[speaker:'),false)

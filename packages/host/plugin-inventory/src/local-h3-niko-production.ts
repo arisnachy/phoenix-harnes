@@ -456,6 +456,7 @@ export function buildNikoSpeechTimingDirective(deliveredFrames:number,keepFrames
 }
 /** Compile only facts scheduled for this take. Episode synopsis and legacy audio are not shot directions. */
 interface NikoPromptContext {
+  actorSeconds?:number
   cast:readonly string[]
   speakerReference:boolean
   continuation:boolean
@@ -524,8 +525,9 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
   if(context&&speaker&&line){
     const offset=context.continuation?22/24:0
     const raw=context.deliveredFrames/24+offset
-    const deadline=Math.max(0,nikoSpeechDeadline(context.deliveredFrames,context.deliveredFrames-context.keepFrames,
-      context.followingContinuation)-.5)
+    const speechLimit=nikoSpeechDeadline(context.deliveredFrames,context.deliveredFrames-context.keepFrames,
+      context.followingContinuation)
+    const deadline=Math.max(0,speechLimit-.5)
     const words=[...new Intl.Segmenter(undefined,{ granularity:'word' }).segment(line)].filter(p=>p.isWordLike).length
     const longLine=words>=6
     const pauses=[...line.trim().replace(/[.!?]+$/u,'').matchAll(/[,;:]+|[.!?]+/gu)]
@@ -537,10 +539,21 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
     const startRaw=t(start+offset),finishRaw=t(finish+offset)
     const retainsLess=plan.retainedEventContract&&context.keepFrames<context.deliveredFrames
     const storyEnd=retainsLess?t(context.keepFrames/24+offset):t(raw)
-    detail='[0s-'+startRaw+'s] '+beforeSpeech+' The characters breathe quietly with lips closed. '
-      +'['+startRaw+'s-'+finishRaw+'s] '+utterance+' The speaker mouth is visible. '
-      +(longLine?'Begin the line promptly, at natural pace with brief punctuation pauses; articulate every vowel. Compatible gestures continue during speech. ':'')
-      +'['+finishRaw+'s-'+storyEnd+'s] '+afterSpeech+' The speaker settles with lips closed; physical ambience continues.'
+    // MiniMaxH3AddGuide starts the WAV at raw frame 0 or 22, without a word-count lead-in.
+    if(context.actorSeconds!==undefined){
+      const seconds=context.actorSeconds
+      if(!Number.isFinite(seconds)||seconds<=0||seconds>speechLimit-.10+1e-6)throw Error('La guía vocal no cabe en el tiempo útil de la toma.')
+      const end=t(offset+seconds)
+      detail=(context.continuation?'[0s-'+t(offset)+'s] Preserve the preceding motion and audio. ':'')
+        +'['+t(offset)+'s-'+end+'s] '+beforeSpeech+' '+utterance
+        +' Match mouth movement to the supplied audio, including its pauses. '
+        +'['+end+'s-'+storyEnd+'s] '+afterSpeech+' Lips remain closed. Only physical ambience continues.'
+    }else{
+      detail='[0s-'+startRaw+'s] '+beforeSpeech+' The characters breathe quietly with lips closed. '
+        +'['+startRaw+'s-'+finishRaw+'s] '+utterance+' The speaker mouth is visible. '
+        +(longLine?'Begin the line promptly, at natural pace with brief punctuation pauses; articulate every vowel. Compatible gestures continue during speech. ':'')
+        +'['+finishRaw+'s-'+storyEnd+'s] '+afterSpeech+' The speaker settles with lips closed; physical ambience continues.'
+    }
   }
   if(plan.retainedEventContract&&context&&context.keepFrames<context.deliveredFrames){
     const offset=context.continuation?22/24:0
@@ -975,6 +988,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         if(recovered){candidate=JSON.parse(recovered.toString()) as Candidate}
         else {
           const prompt=buildNikoShotPrompt(plan,ordinal,scene,line,speaker,voice?.voice,{
+            ...(actorGuide?{ actorSeconds:actorGuide.seconds }:{}),
             cast:clock.cast,speakerReference:!!speakerPng,continuation:clock.continuation,
             ...(deps.plainDialogue?{ plainDialogue:true }:{}),
             deliveredFrames:clock.deliveredFrames,keepFrames:clock.keepFrames,
