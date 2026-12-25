@@ -4,7 +4,7 @@ import { recoverH3OpeningGuide, h3SubjectContextRect, nikoVisualIdentityReferenc
 import { reframeH3ApprovedPortrait } from './local-h3-reframe.js'
 import { assessDiscardedNikoEnding } from './local-h3-niko-tail.js'
 import { nikoSpeechDeadline } from './local-h3-niko-timeline.js'
-import type { DrawSceneInput } from './local-h3-niko-anchors.js'
+import type { DrawSceneInput, GeneratedPortraitInput } from './local-h3-niko-anchors.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
@@ -20,7 +20,7 @@ import { buildNiko12AudioScope, assessNiko12MasterAudio, reviewNikoMasterShotAud
 import { buildNikoBoundaryStoryboard, planNikoSeamReviews, assessNikoMasterVisualReview, planNikoSourceBoundary, combineNikoSourceBoundary, type NikoMasterVisualReview } from './local-h3-niko-master-visual.js'
 import { assessNgBoundaryPlan } from './local-h3-ng-continuity.js'
 import { reviewNikoPlanBatches } from './local-h3-niko-preflight.js'
-import { observeH3WorldSamples, reviewH3ObservedActionBridge, createH3LocalVisionVerifier, findH3SpeakerCrop, verifyH3Anchor } from './local-h3-local-vision.js'
+import { observeH3WorldSamples, reviewH3ObservedActionBridge, createH3LocalVisionVerifier, findH3SpeakerCrop, verifyH3Anchor, verifyH3FocusedPortrait } from './local-h3-local-vision.js'
 import { collectH3RetainedTail, composeH3TemporalContactSheet, composeH3FaceContactSheet, extractH3VisualFrames, h3ConfirmedReviewMismatch } from './local-h3-visual-review.js'
 import type { LocalModelRuntimeManager } from './local-model/manager.js'
 import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
@@ -193,7 +193,8 @@ with av.open(out) as q:
 
 /** Host-only experiment with the approved external runtime; no auto-install or cloud fallback. */
 export async function generateLocalNiko(media: { root: string;python: string }, plan: Plan, local: LocalModelRuntimeManager,
-  signal: AbortSignal, draw: () => Promise<Buffer>, preview?: NikoPreviewSink, drawScene?: (input: DrawSceneInput) => Promise<Buffer>) {
+  signal: AbortSignal, draw: () => Promise<Buffer>, preview?: NikoPreviewSink, drawScene?: (input: DrawSceneInput) => Promise<Buffer>,
+  drawPortrait?: (input:GeneratedPortraitInput)=>Promise<Buffer>) {
   const selection=await readLocalNikoSelection()
   if(!selection)throw Error('Director local no calificado.')
   const { comfyDir,pin,runtime,original }=selection
@@ -261,13 +262,32 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
   const deps:NikoProductionDeps = {
     pin,...(original?{ plainDialogue:true }:{}),...(nativeQualification?{ nativeQualification }:{}),drawGroup:draw,
     ...(preview ? { preview } : {}),...(drawScene ? { drawScene }:{}),
+    ...(drawPortrait?{ resolveGeneratedPortrait:async(input:GeneratedPortraitInput)=>{
+      const png=await deps.lease(()=>drawPortrait(input))
+      const evidence=await verifyH3FocusedPortrait({ source:input.source,portrait:png,subject:input.subject,scene:input.scene },
+        options,signal)
+      if(evidence.status!=='match'||!('proof' in evidence)||!evidence.proof)return undefined
+      return { png,model:'flux2-klein-4b-fp8' as const,
+        prompt:input.prompt,seed:42 as const,
+        evidence:{ ...evidence,proof:evidence.proof } }
+    } }:{}),
     reviewPlan:(candidate,turn)=>reviewNikoPlanBatches(candidate,(batch,start,batchSignal)=>
       assessNgBoundaryPlan(batch,{ ...options,recoverDerivedGraph:true,batchStartOrdinal:start },batchSignal),turn),
     reframeScene: input=>reframeH3ApprovedPortrait(media.python,input.group,input.portrait,signal),
     verifyAnchor: async (input)=>{
       const { artReferences,...base }=input
       const cast=await verifyH3Anchor(base,options,signal)
-      if(cast.status!=='match'||!artReferences?.length)return cast
+      if(cast.status!=='match')return cast
+      // Generic cast judgement alone accepted exchanged references in real local trials.
+      // The experimental generated portrait lane independently confirms each named actor.
+      if(drawPortrait){
+        for(const ref of base.references){
+          const evidence=await verifyH3FocusedPortrait({ source:base.png,portrait:ref.png,subject:ref.name,
+            scene:[plan.imagePrompt,base.prompt].join(' ').slice(0,5000) },options,signal)
+          if(evidence.status!=='match')return { status:evidence.status,reason:'Identidad individual no confirmada: '+ref.name }
+        }
+      }
+      if(!artReferences?.length)return cast
       for(let i=0;i<artReferences.length;i+=2){
         const art=await verifyH3Anchor({ ...base,references:artReferences.slice(i,i+2).map(r=>({
           name:r.name,png:r.png,role:r.kind,

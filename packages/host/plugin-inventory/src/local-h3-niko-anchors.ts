@@ -36,6 +36,35 @@ export function nikoVisualIdentityReferences(input:{
 }
 export type DrawSceneInput={ prompt:string;references:readonly IdentityRef[];continuityReference?:Buffer;pairedSceneReference?:Buffer;artReferences?:NonNullable<Plan['artReferences']>;universalCast?:true;ordinal:number;seed:number;width?:number;height?:number }
 export type VerifyAnchorInput={ png:Buffer;prompt:string;references:readonly IdentityRef[];artReferences?:NonNullable<Plan['artReferences']>;ordinal:number }
+export type GeneratedPortraitInput={ subject:string;source:Buffer;scene:string;prompt:string }
+export type GeneratedPortrait={ png:Buffer;model:'flux2-klein-4b-fp8';prompt:string;seed:42;evidence:{ status:'match'|'mismatch'|'unclear';modelId:string;subject:string;sourceSha:string;portraitSha:string;proof?:Record<string,unknown> } }
+function portraitInput(subject:string,source:Buffer,scene:string):GeneratedPortraitInput{
+  return { subject,source,scene,prompt:'Use this original cinematic frame to create a clean individual portrait of '+subject+'. Identify the named actor using the following scene description only as identity context: '+scene+'. Preserve their exact facial identity, hair, age, proportions, wardrobe, drawing style and color palette. One subject only, neutral simple background, head and shoulders, complete hair and face with generous margin around all edges, no other people, no objects, no text. Three-quarter portrait, do not redesign the person.' }
+}
+function assertGeneratedPortrait(input:GeneratedPortraitInput,result:GeneratedPortrait):void{
+  const e=result.evidence,p=e.proof
+  if(result.model!=='flux2-klein-4b-fp8'||result.seed!==42||result.prompt!==input.prompt||!result.png.length||sha(result.png)===sha(input.source)
+    ||e.status!=='match'||e.subject!==input.subject||!e.modelId.startsWith('strata:')||e.sourceSha!==sha(input.source)||e.portraitSha!==sha(result.png)
+    ||!p||Object.keys(p).length!==7||p.decision!=='match'||p.headComplete!==true||p.visiblePeopleB!==1
+    ||!['aHair','bHair','aClothing','bClothing'].every(k=>typeof p[k]==='string'&&p[k].trim()&&p[k].length<=100))
+    throw Error('Recibo de retrato generado invalido o sin identidad confirmada.')
+}
+async function generatedPortrait(marker:string,input:GeneratedPortraitInput,draw:AnchorDeps['resolveGeneratedPortrait'],signal:AbortSignal):Promise<Buffer|undefined>{
+  const saved=await optional(marker)
+  if(saved){
+    try{
+      const { checksum,...r }=JSON.parse(saved.toString()) as { kind:string;sourceSha:string;portraitSha:string;sceneSha:string;png:string;model:GeneratedPortrait['model'];seed:42;prompt:string;evidence:GeneratedPortrait['evidence'];checksum:string }
+      const png=Buffer.from(r.png,'base64')
+      if(r.kind!=='generated-portrait'||r.sourceSha!==sha(input.source)||r.portraitSha!==sha(png)||r.sceneSha!==sha(input.scene)||checksum!==sha(JSON.stringify(r)))throw Error('Invalid receipt')
+      assertGeneratedPortrait(input,{ ...r,png });return png
+    }catch{throw Error('Recibo de retrato generado alterado.')}
+  }
+  if(!draw)return undefined
+  const result=await draw(input);signal.throwIfAborted();if(!result)return undefined
+  assertGeneratedPortrait(input,result)
+  const r={ kind:'generated-portrait',sourceSha:sha(input.source),portraitSha:sha(result.png),sceneSha:sha(input.scene),model:result.model,prompt:result.prompt,seed:result.seed,evidence:result.evidence,png:result.png.toString('base64') }
+  await writeFile(marker,JSON.stringify({ ...r,checksum:sha(JSON.stringify(r)) }),{ flag:'wx',signal });return result.png
+}
 export interface AnchorDeps{
   allowDeferredPairedOpening?:true
   drawGroup:()=>Promise<Buffer>
@@ -45,6 +74,7 @@ export interface AnchorDeps{
   previewReference?:(png:Buffer)=>Promise<void>
   lease:<T>(fn:()=>Promise<T>)=>Promise<T>
   resolveSpeaker?:(name:string,group:Buffer,traits?:string,canonical?:Buffer)=>Promise<Buffer>
+  resolveGeneratedPortrait?:(input:GeneratedPortraitInput)=>Promise<GeneratedPortrait|undefined>
 }
 export interface SceneAnchor {
   readonly png:Buffer
@@ -337,12 +367,28 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
           continue
         }
         const cropPath=base+(identityV2?'-actor-v2-':'-actor-')+sha(label).slice(0,16)+'.png'
+        const generatedMarker=base+'-generated-portrait-v1-'+sha(label).slice(0,16)+'.json'
+        const portrait=portraitInput(name,group,[prompt,shot.scene].join(' ').slice(0,5000))
+        const savedPortrait=await generatedPortrait(generatedMarker,portrait,undefined,signal)
+        if(savedPortrait){
+          if(await optional(cropPath)||[...identities.values()].some(p=>sha(p)===sha(savedPortrait)))throw Error('Identidad duplicada de retrato generado.')
+          identities.set(label,savedPortrait);if(!refs.has(label))refs.set(label,{ name,png:savedPortrait });continue
+        }
         let png=await optional(cropPath)
         if(!png){
-          png=await deps.resolveSpeaker?.(name,group,prompt,identityV2?refs.get(label)?.png:undefined)
+          try{png=await deps.resolveSpeaker?.(name,group,prompt,identityV2?refs.get(label)?.png:undefined)}catch(error){
+            signal.throwIfAborted()
+            if(!identityV2||refs.has(label)||!deps.resolveGeneratedPortrait||!(error instanceof HarnessError)||error.code!=='PHOENIX_H3_REFERENCE_REVIEW')throw error
+            if(await optional(join(folder,'shot-'+shot.ordinal+'.json')))throw error
+            const generated=await generatedPortrait(generatedMarker,portrait,deps.resolveGeneratedPortrait,signal)
+            if(!generated)throw error
+            if([...identities.values()].some(p=>sha(p)===sha(generated)))throw Error('Identidad duplicada de retrato generado.')
+            identities.set(label,generated);refs.set(label,{ name,png:generated });continue
+          }
           if(!png||!png.length||sha(png)===sha(group))throw Error('No se pudo identificar '+name+' en el plano inicial.')
           await writeFile(cropPath,png,{ flag:'wx' })
         }
+        if([...identities.values()].some(p=>sha(p)===sha(png)))throw Error('Identidad individual duplicada.')
         const record={ groupSha:sha(group),sha:sha(png),ordinal:shot.ordinal }
         const cropMarker=cropPath+'.json'
         if(!await matchRecord(cropMarker,record))await writeFile(cropMarker,JSON.stringify({ ...record,status:'match' }),{ flag:'wx' })

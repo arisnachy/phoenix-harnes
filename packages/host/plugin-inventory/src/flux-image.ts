@@ -10,6 +10,14 @@ export function configuredFluxRoot(): string | undefined {
   } catch { return undefined }
 }
 
+/** Independent, owner-local experimental portrait lane; never changes the image default. */
+export function configuredFluxCinemaReferenceRoot():string|undefined{
+  if(process.platform!=='win32')return undefined
+  try{
+    const root=readFileSync(join(resolvePhoenixHome(),'flux-cinema-reference-root.txt'),'utf8').trim()
+    return isAbsolute(root)&&/^[a-z]:[\\/]/iu.test(root)?root:undefined
+  }catch{return undefined}
+}
 export interface FluxImageInput {
   prompt: string
   width: number

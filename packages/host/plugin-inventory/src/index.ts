@@ -11,7 +11,7 @@ import { localMediaJobState, localVideoMediaReady, setupMissingMediaForVideo, st
 import { configuredRef2vaProfile, configuredRef2vaRoot, loadRef2vaWorker, readRef2vaGuide, singularityH3Profile,originalH3Profile } from './local-h3-ref2va.js'
 import { verifyLocalH3, renderLocalH3 } from './local-h3-video.js'
 import { configuredQwenTrialRoot, loadQwenTrialWorker, qwenImagePreferred, qwenImageTrialStatus } from './qwen-image-trial.js'
-import { configuredFluxRoot, loadFluxWorker, type FluxImageInput } from './flux-image.js'
+import { configuredFluxRoot, configuredFluxCinemaReferenceRoot, loadFluxWorker, type FluxImageInput } from './flux-image.js'
 import { applyLocalContextPreference } from './local-model/context-preference.js'
 /** Read-only Loader inventory plus trusted PHOENIX update and local-model controls. */
 
@@ -1414,7 +1414,13 @@ export class PluginInventoryGateway extends TypertRemoteService {
           ...(reference?{ reference:new Blob([Uint8Array.from(reference)],{ type:'image/png' }) }:{}),
         },signal)
       }
-      return await generateLocalNiko(media, brief, local, signal, draw, preview, drawScene)
+      const fluxPortraitRoot=configuredFluxCinemaReferenceRoot()
+      const fluxPortraitWorker=fluxPortraitRoot?await loadFluxWorker():undefined
+      if(fluxPortraitRoot&&fluxPortraitWorker)await fluxPortraitWorker.verifyFluxInstall(fluxPortraitRoot)
+      const drawPortrait=fluxPortraitRoot&&fluxPortraitWorker?async(input:import('./local-h3-niko-anchors.js').GeneratedPortraitInput)=>
+        fluxPortraitWorker.runFluxGpu(fluxPortraitRoot,{ prompt:input.prompt,seed:42,width:1024,height:1024,
+          reference:new Blob([Uint8Array.from(input.source)],{ type:'image/png' }) },signal):undefined
+      return await generateLocalNiko(media, brief, local, signal, draw, preview, drawScene, drawPortrait)
     }
     if ('scenes' in brief && (brief.artReferences?.length||brief.universalCast))throw Error('Biblioteca visual requiere el director local Niko activo.')
     if ('scenes' in brief && brief.guideWav !== undefined) {

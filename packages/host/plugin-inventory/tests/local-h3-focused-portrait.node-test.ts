@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { test } from 'node:test'
+import { verifyH3FocusedPortrait } from '../src/local-h3-local-vision.ts'
+const source=Buffer.from('89504e470d0a1a0a0000000d49484452000004000000040008060000001f15c489','hex')
+const portrait=Buffer.from(source);portrait[24]=9
+const sha=(value:Buffer)=>createHash('sha256').update(value).digest('hex')
+const id='strata:qwen4-test'
+const manager={ snapshot:()=>({ phase:'running',selectedModelId:id }),selectedModelMetadata:()=>({ backend:'strata',id,vision:true }),waitForMediaRestore:async()=>{} }
+const common={ manager,baseURL:'http://127.0.0.1:17842/v1',mediaLeaseReleased:()=>true }
+const signal=new AbortController().signal
+const proof={ decision:'match',aHair:'long dark hair',bHair:'long dark hair',aClothing:'cream sweater',bClothing:'cream sweater',headComplete:true,visiblePeopleB:1 }
+const input={ source,portrait,subject:'Elena',scene:'Elena (long dark hair, cream sweater) next to Mateo.' }
+const answer=(v:unknown)=>Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(v) } }] })
+test('focused generated portrait uses actual source, named actor and exact candidate, with pinned provenance',async()=>{
+  const result=await verifyH3FocusedPortrait(input,{ ...common,fetcher:async(_url,opts)=>{
+    const q=JSON.parse(String(opts?.body));assert.equal(q.model,id);const content=q.messages[1].content
+    assert.match(content[0].text,/Elena/);assert.match(content[0].text,/Mateo/)
+    assert.equal(content[1].image_url.url,'data:image/png;base64,'+source.toString('base64'))
+    assert.equal(content[3].image_url.url,'data:image/png;base64,'+portrait.toString('base64'))
+    return answer(proof)
+  } },signal)
+  assert.equal(result.status,'match');assert.equal(result.sourceSha,sha(source));assert.equal(result.portraitSha,sha(portrait));assert.equal(result.modelId,id)
+})
+test('rejects swapped, incomplete, multi-person and malformed proof',async()=>{
+  for(const [v,status] of [[{ ...proof,decision:'mismatch' },'mismatch'],[{ ...proof,headComplete:false },'mismatch'],[{ ...proof,visiblePeopleB:2 },'mismatch'],[{ ...proof,decision:'unclear' },'unclear'],[{ ...proof,aHair:'' },'unclear'],[{ ...proof,unexpected:true },'unclear']] as const){
+    const result=await verifyH3FocusedPortrait(input,{ ...common,fetcher:async()=>answer(v) },signal);assert.equal(result.status,status)
+  }
+})
+test('no comparison if candidate equals source or route changes',async()=>{
+  let calls=0;const fetcher:typeof fetch=async()=>{calls++;return answer(proof)}
+  assert.equal((await verifyH3FocusedPortrait({ ...input,portrait:source },{ ...common,fetcher },signal)).status,'unclear')
+  assert.equal((await verifyH3FocusedPortrait(input,{ ...common,mediaLeaseReleased:()=>false,fetcher },signal)).status,'unclear');assert.equal(calls,0)
+})
