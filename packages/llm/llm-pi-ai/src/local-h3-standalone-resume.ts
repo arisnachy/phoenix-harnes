@@ -306,6 +306,31 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     if(Array.from({ length:ordinal },(_,i)=>i+1).some(i=>!verified.has(i)))return { kind:'unavailable' }
     return { kind:'resume',args,replayHumanQuote:assembledTerminal.humanQuote,...(replayRepair?{ replayRepair }:{}) }
   }
+  // A resumed native render may have executed an earlier admitted reference
+  // brief rather than its raw proposal. Re-run the original selection at the
+  // actual rejected invocation, not the latest unrendered portrait proposal.
+  if(repair&&latestMedia?.continuation&&latestMedia.terminal&&latestMedia.request<currentRequest&&currentOrdinal!==undefined){
+    const mediaIndex=previous.indexOf(latestMedia)
+    const callIndex=events.findIndex(e=>e.type==='tool/call'&&record(e.data)?.callId===latestMedia.callId)
+    const replay=callIndex<0?undefined:findLocalH3StandaloneResume(events.slice(0,callIndex+1),latestMedia.callId,false)
+    if(replay?.kind==='resume'&&replay.replayHumanQuote&&record(replay.args.nativeAudio)){
+      const ordinal=currentOrdinal
+      if(!Number.isSafeInteger(ordinal)||ordinal<1||ordinal>240
+        ||previous.slice(0,mediaIndex).some(c=>!c.denied&&standaloneArguments(c.args)&&!c.continuation))
+        return { kind:'unavailable' }
+      const revisions=[...latestMedia.byRevision.entries()].filter(([,proof])=>proof.rejected.has(ordinal)&&!proof.accepted.has(ordinal))
+      if(revisions.length!==1)return { kind:'unavailable' }
+      const revision=revisions[0]?.[0]
+      const accepted=new Set<number>()
+      for(const c of previous.slice(mediaIndex)){
+        if(c.denied||isEditorialRevision(c.args))continue
+        for(const n of c.byRevision.get(revision??'')?.accepted??[])accepted.add(n)
+      }
+      if(accepted.has(ordinal)||Array.from({ length:ordinal-1 },(_,i)=>i+1).some(n=>!accepted.has(n)))
+        return { kind:'unavailable' }
+      return { kind:'resume',args:replay.args,replayHumanQuote:replay.replayHumanQuote }
+    }
+  }
   const currentTerminal=repair?previous.find(call=>call.request===currentRequest&&call.terminal
     &&!call.denied&&!call.editorial&&!isEditorialRevision(call.args)):undefined
   const prior=previous.filter(call=>call.request<currentRequest&&eligible(call))

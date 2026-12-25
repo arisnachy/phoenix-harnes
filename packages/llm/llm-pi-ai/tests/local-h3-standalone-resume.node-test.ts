@@ -484,3 +484,28 @@ test('a native audio repair after multiple resumes replays the original user int
     call('repair',repair)]
   assert.deepEqual(findLocalH3StandaloneResume(events,'repair',true),{ kind:'resume',args:plan,replayHumanQuote:brief })
 })
+
+test('selective repair replays the actual resumed native brief rather than the last rejected portrait proposal',()=>{
+  const brief='Create a 30-second mystery with five approximately six-second shots, native audio and no music.'
+  const plan={ ...original,durationSeconds:30,scenes:['One','Two','Three','Four','Five'],
+    nativeAudio:{ language:'Spanish',voice:'Latin American',soundscape:'station',music:'N/A' } }
+  const wrong={ ...plan,actorAssets:[{ name:'different cast' }] }
+  const progress=(id:string)=>({ type:'tool/media-preview',data:{ callId:id,kind:'progress',
+    previewId:'a'.repeat(64)+':progress:references:0:1798113084019' } })
+  const stopped=(id:string)=>({ type:'tool/result',data:{ error:{ code:'PHOENIX_H3_REFERENCE_REVIEW' },
+    message:{ source:{ kind:'tool',callId:id },content:[{ type:'tool-result',isError:true,content:[
+      { type:'text',text:'Error: No se pudo localizar el hablante en la referencia grupal. Retrato no confirmado.' }] }] } } })
+  const media=(id:string,kind:string,ordinal:number)=>({ type:'tool/media-preview',data:{ callId:id,kind,
+    previewId:'b'.repeat(64)+':'+kind+':'+ordinal+':'+'c'.repeat(64) } })
+  const base=[human(brief),call('actual',plan),progress('actual'),preview('actual'),stopped('actual'),
+    call('wrong',wrong),progress('wrong'),stopped('wrong'),human('Retoma el mismo video sin cambios.'),call('resumed',{})]
+  assert.deepEqual(findLocalH3StandaloneResume(base,'resumed'),{ kind:'resume',args:plan,replayHumanQuote:brief })
+  const repair={ standaloneRepair:{ ordinal:4,direction:'Repair the rejected fourth shot only.' } }
+  const prefix=[...base,media('resumed','accepted',1),media('resumed','accepted',2),media('resumed','accepted',3),
+    media('resumed','rejected',4),result('resumed','PHOENIX_H3_QA_TERMINAL')]
+  const edit=human('Repara la toma 4 del mismo video, conserva las tres aprobadas.')
+  assert.deepEqual(findLocalH3StandaloneResume([...prefix,edit,call('repair',repair)],'repair',true),
+    { kind:'resume',args:plan,replayHumanQuote:brief })
+  assert.equal(findLocalH3StandaloneResume([...prefix,edit,call('wrong-shot',{ standaloneRepair:{ ...repair.standaloneRepair,ordinal:3 } })],
+    'wrong-shot',true).kind,'unavailable')
+})
