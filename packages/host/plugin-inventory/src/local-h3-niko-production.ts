@@ -1,4 +1,4 @@
-import { visualPlan, visualShot } from './local-h3-visual-plan.js'
+import { stagingReceipt, visualShot } from './local-h3-visual-plan.js'
 import { HarnessError, H3_ORDINAL_REPAIR_DIRECTION, H3_ORDINAL_REPAIR_DIRECTION_V1 } from '@phoenix-ai/dsh-llm'
 import type { NikoMasterVisualReview } from './local-h3-niko-master-visual.js'
 import { nikoIdentityKey } from './local-h3-niko-preflight.js'
@@ -624,10 +624,9 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
     const contractPath=join(folder,'visual-staging-v1.json')
     const priorContract=timeline.cutAware?await optional(contractPath):undefined
     const staged=timeline.cutAware&&(!!priorContract||!await optional(join(folder,'shot-1.json')))
-    if(staged){
-      const shots=visualPlan(timeline.shots)
-      const body=JSON.stringify({ version:1,planSha,shots })
-      if(priorContract&&priorContract.toString()!==body)throw Error('Contrato visual incompatible con el plan de rodaje.')
+    const staging=staged?stagingReceipt(timeline.shots,planSha,priorContract):undefined
+    if(staging){
+      const { body }=staging
       if(!priorContract){
         const temp=contractPath+'.'+randomUUID()+'.tmp'
         try{
@@ -736,7 +735,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
             'Start from the locked opening frame; keep the camera axis and physical state.'].filter(Boolean).join(' ')
           : clock.scene+' Editorial repair: '+repair.direction.trim()
             +' Start from the locked opening frame; keep the camera axis and physical state.'
-        : staged?visualShot(clock).action:clock.scene
+        : staging?visualShot(clock,staging.legacy).action:clock.scene
       const bridgePriorClock=timeline.shots[ordinal-2]
       const bridgePrior=previous?.candidate
       const bridge=bridgePrior&&bridgePriorClock?await resolveObservedActionBridge(
