@@ -464,6 +464,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         :input.nativeQualification?{ ...runtime,nativeQualification:input.nativeQualification,
           graphPolicySha:input.nativeQualification.graphPolicySha }:input.openingGuide?{ ...runtime,graphPolicySha:original
           ?worker.NIKO_ORIGINAL_GUIDED_GRAPH_POLICY_SHA:worker.NIKO_GUIDED_GRAPH_POLICY_SHA }:runtime,signal }),
+    verifyCanonicalPortrait: input=>verifyH3FocusedPortrait(input,options,signal),
     resolveSpeaker:async(name,group,traits,canonical)=>{
       let diagnostic='No se obtuvo evidencia visual.'
       const crop=await findH3SpeakerCrop({ png:group,sha:hash(group),speaker:name,

@@ -72,6 +72,12 @@ async function generatedPortrait(marker:string,input:GeneratedPortraitInput,draw
   const r={ kind:'generated-portrait',sourceSha:sha(input.source),portraitSha:sha(result.png),sceneSha:sha(input.scene),model:result.model,prompt:result.prompt,seed:result.seed,...(result.descriptionEvidence?{ descriptionEvidence:result.descriptionEvidence }:{}),evidence:result.evidence,png:result.png.toString('base64') }
   await writeFile(marker,JSON.stringify({ ...r,checksum:sha(JSON.stringify(r)) }),{ flag:'wx',signal });return result.png
 }
+function confirmedCatalogPortraitProof(value:unknown):value is Record<string,unknown>{
+  if(!value||typeof value!=='object'||Array.isArray(value))return false
+  const p=value as Record<string,unknown>
+  return Object.keys(p).length===7&&p.decision==='match'&&p.headComplete===true&&p.visiblePeopleB===1
+    &&['aHair','bHair','aClothing','bClothing'].every(k=>typeof p[k]==='string'&&p[k].trim()&&p[k].length<=100)
+}
 export interface AnchorDeps{
   allowDeferredPairedOpening?:true
   focusedIdentityReviewV2?:true
@@ -83,6 +89,7 @@ export interface AnchorDeps{
   previewReference?:(png:Buffer)=>Promise<void>
   lease:<T>(fn:()=>Promise<T>)=>Promise<T>
   resolveSpeaker?:(name:string,group:Buffer,traits?:string,canonical?:Buffer)=>Promise<Buffer>
+  verifyCanonicalPortrait?:(input:{ source:Buffer;portrait:Buffer;subject:string;scene:string })=>Promise<{ status:'match'|'mismatch'|'unclear';sourceSha:string;portraitSha:string;subject:string;modelId:string;proof?:Record<string,unknown> }>
   resolveGeneratedPortrait?:(input:GeneratedPortraitInput)=>Promise<GeneratedPortrait|undefined>
 }
 export interface SceneAnchor {
@@ -458,10 +465,47 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
           if(await optional(cropPath)||[...identities.values()].some(p=>sha(p)===sha(savedPortrait)))throw Error('Identidad duplicada de retrato generado.')
           identities.set(label,savedPortrait);if(!refs.has(label))refs.set(label,{ name,png:savedPortrait });continue
         }
+        // A universal catalog portrait is not a crop of this frame. Recover a
+        // failed crop only with independent evidence linking the exact approved
+        // individual to the actor actually visible in this accepted opening.
+        const catalogRef=plan.universalCast&&identityV2&&!deferredOpening
+          ?plan.characterReferences?.find(r=>key(r.name)===label):undefined
+        const catalogMarker=base+'-catalog-portrait-v1-'+sha(label).slice(0,16)+'.json'
+        const catalogIdentity=catalogRef?{
+          kind:'catalog-portrait',groupSha:sha(group),portraitSha:sha(catalogRef.png),
+          ordinal:shot.ordinal,subject:name,sceneSha:sha(portrait.scene),exposureHash,
+        }:undefined
+        const readCatalog=async():Promise<Buffer|undefined>=>{
+          const saved=await optional(catalogMarker)
+          if(!saved)return undefined
+          if(!catalogRef||!catalogIdentity||sha(catalogRef.png)===sha(group))throw Error('Identidad de catalogo invalida.')
+          const { checksum,...r }=JSON.parse(saved.toString()) as Record<string,unknown>
+          if(checksum!==sha(JSON.stringify(r))||!Object.entries(catalogIdentity).every(([k,v])=>r[k]===v)
+            ||r.status!=='match'||typeof r.modelId!=='string'||!r.modelId.startsWith('strata:')||!confirmedCatalogPortraitProof(r.proof))
+            throw Error('Recibo de identidad de catalogo alterado.')
+          return catalogRef.png
+        }
+        const sealedCatalog=await readCatalog()
+        if(sealedCatalog){
+          if(await optional(cropPath)||[...identities.values()].some(p=>sha(p)===sha(sealedCatalog)))throw Error('Identidad individual duplicada.')
+          identities.set(label,sealedCatalog);continue
+        }
         let png=await optional(cropPath)
         if(!png){
           try{png=await deps.resolveSpeaker?.(name,group,prompt,identityV2?refs.get(label)?.png:undefined)}catch(error){
             signal.throwIfAborted()
+            if(catalogRef&&catalogIdentity&&deps.verifyCanonicalPortrait&&error instanceof HarnessError
+              &&error.code==='PHOENIX_H3_REFERENCE_REVIEW'&&!await optional(join(folder,'shot-'+shot.ordinal+'.json'))
+              &&catalogRef.png.length&&sha(catalogRef.png)!==sha(group)
+              &&![...identities.values()].some(p=>sha(p)===sha(catalogRef.png))){
+              const evidence=await deps.verifyCanonicalPortrait({ source:group,portrait:catalogRef.png,subject:name,scene:portrait.scene })
+              signal.throwIfAborted()
+              if(evidence.status!=='match'||evidence.subject!==name||evidence.sourceSha!==catalogIdentity.groupSha
+                ||evidence.portraitSha!==catalogIdentity.portraitSha||!evidence.modelId.startsWith('strata:')||!confirmedCatalogPortraitProof(evidence.proof))throw error
+              const receipt={ ...catalogIdentity,status:'match',modelId:evidence.modelId,proof:evidence.proof }
+              await writeFile(catalogMarker,JSON.stringify({ ...receipt,checksum:sha(JSON.stringify(receipt)) }),{ flag:'wx',signal })
+              identities.set(label,catalogRef.png);continue
+            }
             if(!identityV2||refs.has(label)||!deps.resolveGeneratedPortrait||!(error instanceof HarnessError)||error.code!=='PHOENIX_H3_REFERENCE_REVIEW')throw error
             if(await optional(join(folder,'shot-'+shot.ordinal+'.json')))throw error
             const generated=await generatedPortrait(generatedMarker,portrait,deps.resolveGeneratedPortrait,signal)
