@@ -831,3 +831,39 @@ test('a narrative scene change cannot accidentally inherit the old composition e
     assert.deepEqual(draws,[undefined,undefined])
   }finally{await rm(root,{ recursive:true,force:true })}
 })
+
+test('a rejected shared scene is recomposed using only canonical actor references, with immutable evidence',async()=>{
+  const { prepareNikoAnchors }=await import('../src/local-h3-niko-anchors.ts')
+  const root=await mkdtemp(join(tmpdir(),'phoenix-pair-recompose-'))
+  try{
+    const p={ ...plan,durationSeconds:12,dialogue:['',''],scenes:[
+      '[cast: Marco, Bruno] Marco and Bruno stand near a loose floorboard.',
+      '[cut] [cast: Marco, Bruno] [anchor: Both brothers kneel next to the open floorboard.] Bruno holds the key.',
+    ] }
+    const timeline=compileNikoTimeline(p)
+    const draws:{ ordinal:number;shared:string|undefined;refs:string[];prompt:string }[]=[]
+    const deps={
+      drawGroup:async()=>{throw Error('not expected')},
+      drawScene:async (input:import('../src/local-h3-niko-anchors.ts').DrawSceneInput)=>{
+        draws.push({ ordinal:input.ordinal,shared:input.pairedSceneReference?.toString(),
+          refs:input.references.map(r=>r.png.toString()),prompt:input.prompt })
+        return Buffer.from(input.ordinal===1?'approved-original':input.pairedSceneReference?'duplicated-actor':'new-composition')
+      },
+      verifyAnchor:async(input:import('../src/local-h3-niko-anchors.ts').VerifyAnchorInput)=>input.png.toString()==='duplicated-actor'
+        ?{ status:'mismatch' as const,reason:'Marco appears twice; original standing pose and new kneeling pose coexist.' }
+        :{ status:'match' as const },
+      lease:async <T>(fn:()=>Promise<T>)=>fn(),
+      resolveSpeaker:async(name:string)=>Buffer.from('crop-'+name),
+    }
+    const signal=new AbortController().signal
+    const anchors=await prepareNikoAnchors(root,p,timeline,deps,signal)
+    assert.equal(anchors.get(2)?.png.toString(),'new-composition')
+    assert.deepEqual(draws.map(d=>d.shared),[undefined,'approved-original',undefined])
+    assert.deepEqual(draws[2]?.refs,['crop-Marco','crop-Bruno'])
+    assert.match(draws[2]?.prompt??'',/one instance/i)
+    assert.equal(await readFile(join(root,'anchor-2-paired-v1.png'),'utf8'),'duplicated-actor')
+    assert.equal(await readFile(join(root,'anchor-2-paired-v1-recompose-v1.png'),'utf8'),'new-composition')
+    await prepareNikoAnchors(root,p,timeline,deps,signal)
+    assert.equal(draws.length,3)
+  }finally{await rm(root,{ recursive:true,force:true })}
+})

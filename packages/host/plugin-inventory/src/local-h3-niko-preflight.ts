@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { Plan } from './local-h3-production.js'
+import { HarnessError } from '@phoenix-ai/dsh-llm'
+import { NgBoundaryPreflightIncomplete } from './local-h3-ng-continuity.js'
 
 /** The reference ordinal belongs to the compiler; an authored Plan names identities. */
 export const nikoIdentityKey = (name:string):string => name.normalize('NFKC').trim().toLowerCase()
@@ -89,4 +91,39 @@ export function lintNikoPlan(plan:Plan):readonly DirectorIssue[] {
 export function assertNikoPlanPreflight(plan:Plan):void {
   const errors=lintNikoPlan(plan).filter(issue=>issue.severity==='error')
   if(errors.length)throw Error('Replanifica antes de generar. '+errors.map(issue=>issue.message).join(' '))
+}
+
+/** Preserve the authored plan and completed batches. Only an incomplete structured
+ * reply may narrow a failed review into adjacent pairs; no semantic veto is bypassed. */
+export async function reviewNikoPlanBatches<T extends { boundaries:readonly { decision:string }[] }>(
+  candidate:Plan,review:(batch:Plan,start:number,signal:AbortSignal)=>Promise<T>,signal:AbortSignal,
+){
+  const assessments:{ from:number;to:number;assessment:T }[]=[]
+  const total=candidate.scenes.length
+  const check=async(from:number,to:number):Promise<void>=>{
+    signal.throwIfAborted()
+    const scenes=candidate.scenes.slice(from,to)
+    const batch={ ...candidate,scenes,durationSeconds:candidate.durationSeconds*scenes.length/total,
+      ...(candidate.dialogue?{ dialogue:candidate.dialogue.slice(from,to) }:{}),
+      ...(candidate.nativeAudio?{ nativeAudio:{ ...candidate.nativeAudio,
+        ...(candidate.nativeAudio.shotAudio?{ shotAudio:candidate.nativeAudio.shotAudio.slice(from,to) }:{}) } }:{}) }
+    let result:T
+    try{result=await review(batch,from+1,signal)}
+    catch(error){
+      signal.throwIfAborted()
+      if(error instanceof NgBoundaryPreflightIncomplete&&scenes.length>2){
+        for(let next=from;next<to-1;next++)await check(next,next+2)
+        return
+      }
+      if(from>0&&error instanceof HarnessError&&error.code==='PHOENIX_H3_PREFLIGHT_SEMANTIC')
+        throw new HarnessError('Lote global tomas '+String(from+1)+' a '+String(to)+'; indices locales 1 a '+
+          String(scenes.length)+'. '+error.message,error.code)
+      throw error
+    }
+    if(result.boundaries.length!==scenes.length-1||result.boundaries.some(b=>b.decision==='gap'||b.decision==='unclear'))
+      throw new HarnessError('Area de mejora: faltan acciones causales entre tomas antes de reservar GPU.','PHOENIX_H3_PREFLIGHT_SEMANTIC')
+    assessments.push({ from:from+1,to,assessment:result })
+  }
+  for(let from=0;from<total-1;from+=3)await check(from,Math.min(total,from+4))
+  return { source:'planned-not-observed' as const,assessments }
 }

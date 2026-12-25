@@ -18,6 +18,7 @@ import { buildNiko12AudioScope, assessNiko12MasterAudio, reviewNikoMasterShotAud
   buildNikoMasterSegmentScope, assessNikoMasterSegments, reviewNikoMasterSegments } from './local-h3-niko-master-audio.js'
 import { buildNikoBoundaryStoryboard, planNikoSeamReviews, assessNikoMasterVisualReview, planNikoSourceBoundary, combineNikoSourceBoundary, type NikoMasterVisualReview } from './local-h3-niko-master-visual.js'
 import { assessNgBoundaryPlan } from './local-h3-ng-continuity.js'
+import { reviewNikoPlanBatches } from './local-h3-niko-preflight.js'
 import { observeH3WorldSamples, reviewH3ObservedActionBridge, createH3LocalVisionVerifier, findH3SpeakerCrop, verifyH3Anchor } from './local-h3-local-vision.js'
 import { collectH3RetainedTail, composeH3TemporalContactSheet, composeH3FaceContactSheet, extractH3VisualFrames, h3ConfirmedReviewMismatch } from './local-h3-visual-review.js'
 import type { LocalModelRuntimeManager } from './local-model/manager.js'
@@ -251,35 +252,8 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
   let approvedSeamFinish:{ sha:string;plan:H3SeamFinishBoundary[] }|undefined
   const deps:NikoProductionDeps = {
     pin,...(original?{ plainDialogue:true }:{}),drawGroup:draw,...(preview ? { preview } : {}),...(drawScene ? { drawScene }:{}),
-    reviewPlan:async(candidate,turn)=>{
-      // Same existing semantic director, including physical states, props,
-      // trajectories and planned action bridges. Four-shot overlapping batches
-      // cover every boundary without loading another model or slicing a handoff.
-      const assessments=[]
-      const total=candidate.scenes.length
-      for(let from=0;from<total-1;from+=3){
-        turn.throwIfAborted()
-        const to=Math.min(total,from+4),scenes=candidate.scenes.slice(from,to)
-        const batch={ ...candidate,scenes,durationSeconds:candidate.durationSeconds*scenes.length/total,
-          ...(candidate.dialogue?{ dialogue:candidate.dialogue.slice(from,to) }:{}),
-          ...(candidate.nativeAudio?{ nativeAudio:{ ...candidate.nativeAudio,
-            ...(candidate.nativeAudio.shotAudio?{ shotAudio:candidate.nativeAudio.shotAudio.slice(from,to) }:{}) } }:{}) }
-        let result:Awaited<ReturnType<typeof assessNgBoundaryPlan>>
-        try{
-          result=await assessNgBoundaryPlan(batch,{ ...options,recoverDerivedGraph:true,batchStartOrdinal:from+1 },turn)
-        }catch(error){
-          turn.throwIfAborted()
-          if(from>0&&error instanceof HarnessError&&error.code==='PHOENIX_H3_PREFLIGHT_SEMANTIC')
-            throw new HarnessError('Lote global tomas '+(from+1)+' a '+to+'; indices locales 1 a '+scenes.length+'. '+error.message,error.code)
-          throw error
-        }
-        if(result.boundaries.length!==scenes.length-1
-          ||result.boundaries.some(b=>b.decision==='gap'||b.decision==='unclear'))
-          throw new HarnessError('Area de mejora: faltan acciones causales entre tomas antes de reservar GPU.','PHOENIX_H3_PREFLIGHT_SEMANTIC')
-        assessments.push({ from:from+1,to,assessment:result })
-      }
-      return { source:'planned-not-observed',assessments }
-    },
+    reviewPlan:(candidate,turn)=>reviewNikoPlanBatches(candidate,(batch,start,batchSignal)=>
+      assessNgBoundaryPlan(batch,{ ...options,recoverDerivedGraph:true,batchStartOrdinal:start },batchSignal),turn),
     reframeScene: input=>reframeH3ApprovedPortrait(media.python,input.group,input.portrait,signal),
     verifyAnchor: async (input)=>{
       const { artReferences,...base }=input

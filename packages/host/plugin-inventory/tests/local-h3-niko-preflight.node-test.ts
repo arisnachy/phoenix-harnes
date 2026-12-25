@@ -56,3 +56,33 @@ test('the production entry rejects invalid authoring before leasing any media re
     '[cast: Ana] Ana talks to <Subject 4>.',base.scenes[1]!] },new AbortController().signal,deps),/<Subject 4>/u)
   assert.equal(leases,0)
 })
+
+test('structured preflight cutoff narrows only the failed batch into complete adjacent boundaries',async()=>{
+  const { reviewNikoPlanBatches }=await import('../src/local-h3-niko-preflight.ts')
+  const { NgBoundaryPreflightIncomplete }=await import('../src/local-h3-ng-continuity.ts')
+  const p={ ...base,durationSeconds:30,scenes:['A','B','C','D','E'],dialogue:['a','b','c','d','e'] }
+  const calls:{ start:number;scenes:string[];dialogue?:string[];duration:number }[]=[]
+  const result=await reviewNikoPlanBatches(p,async(batch,start)=>{
+    calls.push({ start,scenes:batch.scenes,...(batch.dialogue?{ dialogue:batch.dialogue }:{}),duration:batch.durationSeconds })
+    if(batch.scenes.length>2)throw new NgBoundaryPreflightIncomplete('cutoff / schema')
+    return { boundaries:[{ decision:'continuous' }],witness:start }
+  },new AbortController().signal)
+  assert.deepEqual(calls.map(c=>[c.start,c.scenes,c.duration]),[
+    [1,['A','B','C','D'],24],[1,['A','B'],12],[2,['B','C'],12],[3,['C','D'],12],[4,['D','E'],12],
+  ])
+  assert.deepEqual(calls.slice(1).map(c=>c.dialogue),[['a','b'],['b','c'],['c','d'],['d','e']])
+  assert.deepEqual(result.assessments.map(a=>[a.from,a.to,a.assessment.witness]),[[1,2,1],[2,3,2],[3,4,3],[4,5,4]])
+  assert.equal(result.source,'planned-not-observed')
+})
+
+test('structured batch fallback cannot bypass semantic or incomplete pair review',async()=>{
+  const { reviewNikoPlanBatches }=await import('../src/local-h3-niko-preflight.ts')
+  const { NgBoundaryPreflightIncomplete }=await import('../src/local-h3-ng-continuity.ts')
+  const p={ ...base,durationSeconds:24,scenes:['A','B','C','D'],dialogue:['','','',''] }
+  let calls=0
+  await assert.rejects(reviewNikoPlanBatches(p,async()=>{calls++;throw Error('physical gap')},new AbortController().signal),/physical gap/)
+  assert.equal(calls,1)
+  calls=0
+  await assert.rejects(reviewNikoPlanBatches(p,async()=>{calls++;throw new NgBoundaryPreflightIncomplete('schema')},new AbortController().signal),NgBoundaryPreflightIncomplete)
+  assert.equal(calls,2)
+})
