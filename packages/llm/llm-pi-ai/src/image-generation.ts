@@ -39,7 +39,7 @@ import type { AttachmentStore, FileAttachmentRef, ImageAttachmentRef, ImageMedia
 import { credentialRef } from '@phoenix-ai/dsh-credentials'
 import { deadline,timeoutOf } from '@phoenix-ai/dsh-timeout'
 import { LOCAL_H3_QUALIFIED_TIMEOUT_MS,localH3ExecutionBudgetMs } from './local-h3-tool-budget.js'
-import { H3_PRODUCTION_LIMITS, explicitStandaloneSplit24Request, explicitStandaloneSplit60Request, explicitStandaloneSingle15Request, explicitStandaloneSingle15Conversation, assertLocalH3Split60VoiceContract, HarnessError, type CallId, type ContentBlock } from '@phoenix-ai/dsh-llm'
+import { H3_PRODUCTION_LIMITS, explicitH3OrdinalRepair, H3_ORDINAL_REPAIR_DIRECTION, explicitStandaloneSplit24Request, explicitStandaloneSplit60Request, explicitStandaloneSingle15Request, explicitStandaloneSingle15Conversation, assertLocalH3Split60VoiceContract, HarnessError, type CallId, type ContentBlock } from '@phoenix-ai/dsh-llm'
 
 /** Stable failure classes used by the image bridge's diagnostics and tests. */
 export type CodexImageFailureKind = 'quota' | 'auth' | 'capability' | 'runtime'
@@ -2322,7 +2322,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       if(Object.hasOwn(requested,'standalonePreencoderResume'))
         throw Error('La recuperacion previa al codificador requiere evidencia del Host; no admite argumentos del modelo.')
       if(requested.standaloneMemoryQualification!==undefined)throw Error('La calificacion de memoria solo admite una solicitud humana explicita y el candidato guardado.')
-      if(!savedOperation&&!requested.standaloneRepair&&session?.events&&localCallId){
+      const explicitOrdinal=session?.events?explicitH3OrdinalRepair(latestUserText(session.events)):undefined
+      if(!savedOperation&&explicitOrdinal===undefined&&!requested.standaloneRepair&&session?.events&&localCallId){
         const artifact=findDeliveredH3Artifact(session.events,localCallId,Object.keys(requested).length>0)
         if(artifact)return { model,progress:'Revision del candidato ya guardado: '+artifact+'. No se inicio ningun render ni se modifico la duracion. Usa video_media_inspect con este path exacto; el host registro el archivo generado. Verifica la evidencia, no inventes un guion ni pidas otra carpeta.' }
       }
@@ -2337,6 +2338,14 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
             ||edit.replacementScene.length>1400||/\[(?:speaker|cast|anchor|cut)\b/iu.test(edit.replacementScene))))throw Error('Revisión inválida. No se inició otro plan.')
         standaloneRepair={ ordinal:edit.ordinal,direction:edit.direction,
           ...(typeof edit.replacementScene==='string'?{ replacementScene:edit.replacementScene }:{}) }
+      }
+      if(explicitOrdinal!==undefined){
+        if(standaloneRepair&&standaloneRepair.ordinal!==explicitOrdinal)
+          throw Error('La solicitud autoriza solamente la toma indicada. No se inicio otro video.')
+        if(!standaloneRepair){
+          if(Object.keys(requested).length!==0)throw Error('La solicitud autoriza solamente la reparacion indicada. No se inicio otro video.')
+          standaloneRepair={ ordinal:explicitOrdinal,direction:H3_ORDINAL_REPAIR_DIRECTION }
+        }
       }
       if(savedOperation?.kind==='review'||savedOperation?.kind==='memory-proof')standaloneRepair=undefined
       if(savedOperation?.kind==='last-repair'){

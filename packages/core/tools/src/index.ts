@@ -1592,6 +1592,7 @@ export class ToolRuntime extends Service {
         if(savedIntent==='memory-proof')return 'Ejecuta una sola calificacion de memoria por etapas con local_video_generation {}. El Host exige el marcador exacto y conserva el guion y candidato. No solicites una retoma ordinaria ni publiques nada.'
         if(savedIntent==='review')return 'Revisa ahora el candidato exacto guardado con local_video_generation {}. '
           +'El Host revisa voz, boca, objetos y continuidad sin generar ni modificar el video. No busques otros inspectores.'
+        if(savedIntent==='ordinal-repair')return 'Repara solo la toma numerada del mismo video con local_video_generation standaloneRepair. El Host vincula el ordinal humano al plan sellado y conserva las tomas aprobadas. Sigue solo un recibo nuevo.'
         if(savedIntent==='last-repair')return 'Corrige solo la ultima toma guardada con local_video_generation {} '
           +'o standaloneRepair; el Host recupera el ordinal exacto y las tomas previas. Nunca envies otro guion.'
         return 'Retoma el video guardado llamando ahora una vez a local_video_generation {}. '

@@ -1647,4 +1647,13 @@ it('dispatches native-audio selective repair with the exact same effective Host 
   expect(standaloneRepair).toEqual(repair.standaloneRepair)
   expect(first.retainedEventContract).toBe(true)
   expect(recovered).toEqual(first)
+  const exact='Repara únicamente la toma 4 del mismo video. Conserva las tomas 1 a 3 aprobadas y continúa el plan original hasta finalizarlo; no empieces otro video.'
+  const direct=[...events.slice(0,-2),human(exact),call('direct',{})]
+  await expect(tool.execute({},exec('direct',direct))).rejects.toThrow('Host reached')
+  const { standaloneRepair:directRepair,...directPlan }=generate.mock.calls[2]?.[0] as Record<string,unknown>
+  expect(directRepair).toMatchObject({ ordinal:4 })
+  expect(directPlan).toEqual(first)
+  const wrong={ standaloneRepair:{ ordinal:3,direction:'Wrong shot' } }
+  await expect(tool.execute(wrong,exec('wrong',[...direct.slice(0,-1),call('wrong',wrong)]))).rejects.toThrow(/solicitud autoriza/)
+  expect(generate).toHaveBeenCalledTimes(3)
 })

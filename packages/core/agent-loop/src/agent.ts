@@ -35,6 +35,8 @@ import {
   deepFreeze,
   errorChain,
   localOfferedTools,
+  explicitH3OrdinalRepair,
+  H3_ORDINAL_REPAIR_DIRECTION,
   markAgentLoopRequest,
 } from '@phoenix-ai/dsh-llm'
 import type { Scope } from '@phoenix-ai/dsh-scope'
@@ -1021,7 +1023,9 @@ export class ReactLoopAgent implements Agent {
         if (claimed && isTextOnlyHumanBatch(humans) && !isExplicitUserStop(claimed)
           && !current.some(event => event.type === 'tool/call' && event.data.name === resumeTool)) {
           signal.throwIfAborted()
-          const call = { type: 'tool-call' as const, id: CallId(randomUUID()), name: resumeTool, arguments: '{}' }
+          const ordinal = explicitH3OrdinalRepair(claimed.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' '))
+          const args = ordinal === undefined ? {} : { standaloneRepair: { ordinal, direction: H3_ORDINAL_REPAIR_DIRECTION } }
+          const call = { type: 'tool-call' as const, id: CallId(randomUUID()), name: resumeTool, arguments: JSON.stringify(args) }
           this.session.append('assistant/message', {
             turn, step,
             message: createAssistantMessage({ content: [call], source: { provider: 'phoenix-host', model: 'video-resume' } }),

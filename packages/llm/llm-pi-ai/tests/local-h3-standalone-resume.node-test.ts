@@ -1,3 +1,4 @@
+import { explicitH3OrdinalRepair } from '@phoenix-ai/dsh-llm'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation, findExplicitSplit24Draft, findExplicitSplit60Draft, findExplicitSplit60PreencoderResume, closeSingleTerminalStateOut } from '../src/local-h3-standalone-resume.ts'
@@ -508,4 +509,17 @@ test('selective repair replays the actual resumed native brief rather than the l
     { kind:'resume',args:plan,replayHumanQuote:brief })
   assert.equal(findLocalH3StandaloneResume([...prefix,edit,call('wrong-shot',{ standaloneRepair:{ ...repair.standaloneRepair,ordinal:3 } })],
     'wrong-shot',true).kind,'unavailable')
+})
+
+test('explicit ordinal repair is scope-only and rejects conflicting or new creative intent',()=>{
+  assert.equal(explicitH3OrdinalRepair('Repara solamente la toma 4 del mismo video. Conserva las tomas 1 a 3 aprobadas.'),4)
+  for(const text of [
+    'No repares solo la toma 4 del mismo video.',
+    'Repara solo la toma 0 del mismo video.',
+    'Repara solo la toma 241 del mismo video.',
+    'Repara solo la toma 4 del mismo video; crea otro video.',
+    'Repara solo la toma 4 del mismo video; cambia el diálogo.',
+    'Repara solo la toma 4 del mismo video; conserva las tomas 1 a 4 aprobadas.',
+    'Repara solo la toma 4 del mismo video; conserva las tomas 3 a 1 aprobadas.',
+  ])assert.equal(explicitH3OrdinalRepair(text),undefined,text)
 })

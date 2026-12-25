@@ -1665,21 +1665,23 @@ it('recovers the exact previously used native video capability from the model se
 it('directly dispatches retained native review with a negative generation clause and scoped last-cut repair, without discovering inspectors',async()=>{
   const review='Revisa de nuevo el mismo corto de 16 segundos usando el candidato guardado. No generes un video nuevo ni cambies el guion.'
   const repair='Corrige únicamente la última toma.'
-  const adapter=new NavigationAdapter([{ text:'Revisado' },{ text:'Retoma' },{ text:'Otro archivo' },{ text:'Sin cambio' }])
+  const ordinal='Repara únicamente la toma 4 del mismo video. Conserva las tomas 1 a 3 aprobadas y continúa el plan original hasta finalizarlo; no empieces otro video.'
+  const adapter=new NavigationAdapter([{ text:'Revisado' },{ text:'Retoma' },{ text:'Toma reparada' },{ text:'Otro archivo' },{ text:'Sin cambio' }])
   const ctx=await mountAgentLoop(adapter),calls:unknown[]=[]
   ctx.tools.register({ ...tool('local_video_generation'),execute:async(args)=>{calls.push(args);return 'fixture retained candidate'} })
   const agent=ctx.agentLoop.create(SessionId('saved-local-video-review-focus'),{ provider:'phoenix-local',model:'navigation-test' })
   try{
-    for(const text of [review,repair,'Revisa el archivo de video externo','No corrijas la ultima toma']){
+    for(const text of [review,repair,ordinal,'Revisa el archivo de video externo','No corrijas la ultima toma']){
       const idle=waitForIdle(ctx,agent)
       agent.followup(message(text,{ kind:'user' }))
       await idle
     }
-    expect(calls).toEqual([{},{}])
+    expect(calls).toEqual([{},{},{ standaloneRepair:{ ordinal:4,direction:expect.any(String) } }])
     expect(JSON.stringify(adapter.requests[0]?.messages)).toContain('fixture retained candidate')
     expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('fixture retained candidate')
-    expect(adapter.requests[2]?.tools?.map(t=>t.name)).toContain('tool_search')
-    expect(adapter.requests[3]?.tools?.map(t=>t.name)).not.toContain('local_video_generation')
+    expect(JSON.stringify(adapter.requests[2]?.messages)).toContain('fixture retained candidate')
+    expect(adapter.requests[3]?.tools?.map(t=>t.name)).toContain('tool_search')
+    expect(adapter.requests[4]?.tools?.map(t=>t.name)).not.toContain('local_video_generation')
   }finally{await ctx.fiber.dispose()}
 })
 

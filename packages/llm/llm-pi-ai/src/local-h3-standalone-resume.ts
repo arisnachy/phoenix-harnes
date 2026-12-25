@@ -1,4 +1,4 @@
-import { classifyH3SavedIntent, explicitStandaloneSplit24Request, explicitStandaloneSplit60Request, H3_PRODUCTION_LIMITS } from '@phoenix-ai/dsh-llm'
+import { classifyH3SavedIntent, explicitH3OrdinalRepair, explicitStandaloneSplit24Request, explicitStandaloneSplit60Request, H3_PRODUCTION_LIMITS } from '@phoenix-ai/dsh-llm'
 /** Native tool calls and their Host evidence are durable conversation events. */
 type Event = { readonly type: string; readonly data: unknown }
 type PreencoderResume = { requestId:string;referenceSha:string }
@@ -159,6 +159,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
           return { kind:'normal' }
         }
         currentRequest=request
+        if(repair)currentOrdinal=explicitH3OrdinalRepair(humanQuote)
         if(repair&&typeof data.arguments==='string'){try{
           const edit=record(record(JSON.parse(data.arguments))?.standaloneRepair)
           if(typeof edit?.ordinal==='number')currentOrdinal=edit.ordinal
@@ -470,7 +471,8 @@ export function findH3SavedOperation(events:readonly Event[],currentCallId:strin
     const d=record(event.data)
     if(event.type==='user/message'&&record(d?.source)?.kind==='user')quote=textBlocks(d?.content)
     if(event.type==='tool/call'&&d?.name==='local_video_generation'&&typeof d.callId==='string'){
-      const kind=classifyH3SavedIntent(quote)
+      const intent=classifyH3SavedIntent(quote)
+      const kind=intent==='ordinal-repair'?undefined:intent
       if(d.callId===currentCallId){
         if(!kind)return undefined
         const duration=/\b(\d+)\s*(?:segundos?|seconds?)\b/iu.exec(quote)?.[1]

@@ -1,7 +1,30 @@
+/** Scoped numbered repair of the same retained production. No free-form
+ * creative change is inferred or automatically dispatched by this classifier. */
+export const H3_ORDINAL_REPAIR_DIRECTION='Repair only this shot using sealed QA findings. Preserve the original plan, approved previous shots, literal dialogue and observed continuity.'
+export function explicitH3OrdinalRepair(text:string|undefined):number|undefined {
+  if(!text||text.length>1000)return undefined
+  const q=text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim()
+  const match=new RegExp(String.raw`^(?:(?:por favor|finix|fenix|phoenix)[,\s]*)*(?:corrige|repara|arregla|rehaz)\s+`
+    +String.raw`(?:solo|solamente|unicamente)\s+la toma\s+(\d{1,3})\s+del mismo (?:video|corto|clip)\b(.*)$`,'u').exec(q)
+  if(!match)return undefined
+  const ordinal=Number(match[1]),tail=match[2]??''
+  if(!Number.isSafeInteger(ordinal)||ordinal<1||ordinal>240)return undefined
+  const scope=new RegExp(String.raw`^(?:[.;,\s]+(?:conserva las (?:tomas \d{1,3} a \d{1,3}|tres) aprobadas`
+    +String.raw`(?: y continua el plan original hasta finalizarlo)?|`
+    +String.raw`continua el plan original hasta finalizarlo|no empieces otro video))*[.!]?$`,'u')
+  if(!scope.test(tail))return undefined
+  for(const range of tail.matchAll(/\btomas (\d{1,3}) a (\d{1,3}) aprobadas\b/gu)){
+    if(Number(range[1])<1||Number(range[1])>Number(range[2])||Number(range[2])>=ordinal)return undefined
+  }
+  if(/\blas tres aprobadas\b/u.test(tail)&&ordinal<=3)return undefined
+  return ordinal
+}
+
 /** Only an explicit request concerning the retained production, not unrelated
  * video files or a general request for editing. Host still checks exact receipt. */
-export function classifyH3SavedIntent(text:string|undefined):'review'|'last-repair'|'memory-proof'|undefined{
+export function classifyH3SavedIntent(text:string|undefined):'review'|'last-repair'|'ordinal-repair'|'memory-proof'|undefined{
   if(!text)return undefined
+  if(explicitH3OrdinalRepair(text)!==undefined)return 'ordinal-repair'
   const q=text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim()
   const prefix=/^(?:(?:por favor|finix|fenix|phoenix|please)[,\s]*)*/u
   const request=q.replace(prefix,'')
