@@ -21,11 +21,14 @@ export const DEFAULT_PREFERENCE: ThemePreference = 'light'
 export interface ThemeSettings {
   /** Selected built-in preference. */
   preference: ThemePreference
+  /** Validated JSON appearance configuration; absent in older clients. */
+  appearance?: string
 }
 
 /** Durable theme schema; also the wire envelope the browser scope validates against. */
 export const ThemeSettingsSchema: z<ThemeSettings> = z.object({
   [THEME_PREFERENCE_FIELD]: z.union([...THEME_PREFERENCES]).default(DEFAULT_PREFERENCE),
+  appearance: z.string().default(''),
 })
 
 /**
