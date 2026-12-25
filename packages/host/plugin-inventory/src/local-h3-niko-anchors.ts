@@ -37,6 +37,7 @@ export function nikoVisualIdentityReferences(input:{
 export type DrawSceneInput={ prompt:string;references:readonly IdentityRef[];continuityReference?:Buffer;pairedSceneReference?:Buffer;artReferences?:NonNullable<Plan['artReferences']>;universalCast?:true;ordinal:number;seed:number;width?:number;height?:number }
 export type VerifyAnchorInput={ png:Buffer;prompt:string;references:readonly IdentityRef[];artReferences?:NonNullable<Plan['artReferences']>;ordinal:number }
 export interface AnchorDeps{
+  allowDeferredPairedOpening?:true
   drawGroup:()=>Promise<Buffer>
   drawScene?:(input:DrawSceneInput)=>Promise<Buffer>
   reframeScene?:(input:{ group:Buffer;portrait:Buffer;ordinal:number;prompt:string })=>Promise<Buffer|undefined>
@@ -52,6 +53,7 @@ export interface SceneAnchor {
   readonly returning:readonly IdentityRef[]
   readonly prompt:string
   readonly identityPolicy?:2
+  readonly deferredOpening?:true
 }
 
 const matchRecord=async(path:string,expected:object)=>{
@@ -196,7 +198,32 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
     const exposureHash=sha(JSON.stringify({ prompt,refs:returning.map(r=>({ name:r.name,sha:sha(r.png) })),
       ...(pairedScene?{ pairedSourceSha:pairedScene.sha }:{}),
       ...(artwork.length?{ art:artwork.map(({ png,...ref })=>({ ...ref,sha256:sha(png) })) }:{}) }))
-    let group:Buffer|undefined
+    // A verified design is not a verified opening. When the pair's speculative
+    // opening is rejected, defer physical framing until the actual predecessor
+    // has passed QA. A durable marker keeps the revision stable across resume.
+    const deferredPath=base+'-deferred-v1.json'
+    const deferredIdentity=pairedScene?{ exposureHash,ordinal:shot.ordinal,sourceSha:pairedScene.sha }:undefined
+    const deferredReceipt=await optional(deferredPath)
+    let deferredOpening=false
+    if(deferredReceipt){
+      if(!deps.allowDeferredPairedOpening||!pairedScene||!deferredIdentity
+        ||await matchRecord(deferredPath,deferredIdentity)!=='deferred')throw Error('Deferred opening receipt is invalid.')
+      deferredOpening=true
+    }
+    const canDefer=async()=>{
+      if(!deps.allowDeferredPairedOpening||!pairedScene||!deferredIdentity||await optional(join(folder,'shot-1.json')))return false
+      // Preserve an already approved speculative retry, if one exists.
+      for(const suffix of ['-retry','-recompose-v1']){
+        const prior=await optional(base+suffix+'.verdict.json')
+        if(prior&&(JSON.parse(prior.toString()) as { status?:unknown }).status==='match')return false
+      }
+      await writeFile(deferredPath,JSON.stringify({ ...deferredIdentity,status:'deferred' }),{ flag:'wx' })
+      return true
+    }
+    let group:Buffer|undefined=deferredOpening?pairedScene?.png:undefined
+    if(!deferredOpening&&pairedScene?.deferredOpening&&await canDefer()){
+      deferredOpening=true;group=pairedScene.png
+    }
     let reframeAccepted=false
     const reframeSubject=returning[0]
     const previousPortrait=previous&&reframeSubject?previous.identities.get(key(reframeSubject.name)):undefined
@@ -228,7 +255,7 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
       }
     }
     let retryFinding:string|undefined
-    for(let attempt=0;attempt<2&&!reframeAccepted;attempt++){
+    for(let attempt=0;attempt<2&&!reframeAccepted&&!deferredOpening;attempt++){
       // An approved legacy retry remains authoritative. A rejected one does
       // not consume the distinct, once-only canonical recomposition route.
       const legacyRetry=attempt>0&&pairedRecomposeV1&&pairedScene?await optional(base+'-retry.verdict.json'):undefined
@@ -269,6 +296,9 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
       const storedMismatch=prior==='mismatch'?await optional(marker):undefined
       const savedReason=storedMismatch?(JSON.parse(storedMismatch.toString()) as { reason?:unknown }).reason:undefined
       retryFinding=(check.reason??(typeof savedReason==='string'?savedReason:undefined))?.slice(0,500)
+      if(pairedScene&&await canDefer()){
+        deferredOpening=true;group=pairedScene.png;break
+      }
       if(attempt===1||!deps.drawScene)throw new HarnessError('Referencia inicial incorrecta en toma '+shot.ordinal+' tras el reintento permitido.'+(retryFinding?' Evidencia: '+retryFinding:''),'PHOENIX_H3_REFERENCE_REVIEW')
       // Existing legacy attempt may already own this group hash. Do not relink
       // it to a revised reference and thereby regenerate an accepted lineage.
@@ -320,7 +350,8 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
         if(!refs.has(label))refs.set(label,{ name,png })
       }
     }
-    result.set(shot.ordinal,{ png:group,sha:sha(group),identities,returning,prompt,...(identityV2?{ identityPolicy:2 }: {}) })
+    result.set(shot.ordinal,{ png:group,sha:sha(group),identities,returning,prompt,
+      ...(identityV2?{ identityPolicy:2 }: {}),...(deferredOpening?{ deferredOpening:true as const }:{}) })
   }
   return result
 }
@@ -335,7 +366,15 @@ export function h3SubjectContextRect(W:number,H:number,subject:{ left:number;top
 
 /** One reference edit, then one evidence-driven correction of a concrete remaining visual mismatch. */
 export async function recoverH3OpeningGuide(
-  input:{ group:Buffer;prompt:string;ordinal:number;previousFrame?:Buffer;subjectContext?:Buffer;singleSubject?:boolean },
+  input:{
+    group:Buffer
+    prompt:string
+    ordinal:number
+    previousFrame?:Buffer
+    subjectContext?:Buffer
+    singleSubject?:boolean
+    previousFrameOnly?:true
+  },
   draw:(input:DrawSceneInput)=>Promise<Buffer>,lease:<T>(fn:()=>Promise<T>)=>Promise<T>,
   validate:(image:Buffer)=>Promise<Buffer|undefined>,
   feedback?:()=>{ png:Buffer;reason:string }|undefined):Promise<Buffer|undefined>{
@@ -348,7 +387,8 @@ export async function recoverH3OpeningGuide(
     : input.previousFrame&&!input.singleSubject
       ? 'Use the supplied actual previous retained frame for actor geometry, eyeline, props and continuity; preserve their relative physical positions even if the camera changes angle. '
       : ''
-  const retained=input.previousFrame&&input.singleSubject&&!input.subjectContext?input.previousFrame:undefined
+  if(input.previousFrameOnly&&!input.previousFrame)throw Error('Deferred opening requires the actual retained frame.')
+  const retained=input.previousFrame&&(input.singleSubject||input.previousFrameOnly)&&!input.subjectContext?input.previousFrame:undefined
   const physical=retained?' The sole supplied previous retained frame is the verified physical state. Preserve exact object shape, open/closed state, owner and hands. Recompose the requested camera angle from the text, not a second incompatible reference. Produce exactly one cinematic frame with one instance of each actor, no split screen or collage. ':''
   const edited=await lease(()=>draw({ prompt:instruction+linked+physical+input.prompt,
     references:[input.subjectContext?{ name:'Previous retained subject context',png:input.subjectContext }

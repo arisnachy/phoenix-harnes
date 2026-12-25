@@ -3,7 +3,7 @@ import type { NikoMasterVisualReview } from './local-h3-niko-master-visual.js'
 import { nikoIdentityKey } from './local-h3-niko-preflight.js'
 import { createNikoTiming, nikoRenderClass } from './local-h3-niko-timing.js'
 import { adaptNikoLateOverlap, adaptNikoLateTail, compileNikoTimeline, nikoSpeechDeadline, type NikoShotClock, type NikoTimeline } from './local-h3-niko-timeline.js'
-import { prepareNikoAnchors, type AnchorDeps, type IdentityRef } from './local-h3-niko-anchors.js'
+import { prepareNikoAnchors, type AnchorDeps, type IdentityRef, type SceneAnchor } from './local-h3-niko-anchors.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { mkdir, readFile, writeFile, copyFile, rename, rm, lstat, open, readdir } from 'node:fs/promises'
@@ -134,6 +134,7 @@ export interface NikoProductionDeps extends AnchorDeps {
     prior:Asset & { frames:number;lastKeptFrame:number }
     references:readonly IdentityRef[]
     editorialDirection?:string
+    deferredOpening?:true
     onCandidate?:(review:NikoGuideReview)=>Promise<void> })=>Promise<Buffer|undefined>
   render: (input: RenderInput) => Promise<Candidate>
   verify: (input: VerifyInput) => Promise<{
@@ -391,6 +392,31 @@ async function persistGuideEvidence(path:string,bytes:Buffer|string):Promise<voi
   }
 }
 async function optional(path: string) { return readFile(path).catch((e) => {if (!missing(e)) throw e; return undefined}) }
+function anchoredNikoRevision(planSha:string,anchors:ReadonlyMap<number,SceneAnchor>){
+  return hash(JSON.stringify({ planSha,anchors:[...anchors].map(([ordinal,a])=>({ ordinal,sha:a.sha,
+    ...(a.deferredOpening?{ deferredOpening:true }:{}),
+    identities:[...a.identities].map(([name,png])=>({ name,sha:hash(png) })) })) }))
+}
+async function readDeferredOpening(folder:string,ordinal:number,anchor:SceneAnchor,revision:string,repairs?:ShotRepairRegistry){
+  const repair=repairs?.repairs[String(ordinal)]
+  const path=join(folder,'shot-'+ordinal+(repair?'-repair-'+repairLineage(repair):'')+'-opening-guide-v1.png')
+  const png=await optional(path),raw=await optional(path+'.json')
+  if(!png||!raw)throw Error('Missing verified deferred opening.')
+  const receipt=JSON.parse(raw.toString()) as Record<string,unknown>
+  const prior=await createH3ReceiptStore(folder).accepted(revision,ordinal-1)
+  if(!prior||receipt.previousVideoSha!==prior.candidate.video.sha)throw Error('Deferred opening predecessor mismatch.')
+  if(receipt.revision!==revision||receipt.ordinal!==ordinal||receipt.anchorSha!==anchor.sha||receipt.guideSha!==hash(png))
+    throw Error('Invalid deferred opening receipt.')
+  return png
+}
+async function masterAnchorReferences(folder:string,anchors:ReadonlyMap<number,SceneAnchor>,revision:string,
+  repairs?:ShotRepairRegistry,replacement?:{ ordinal:number;png:Buffer }){
+  return await Promise.all([...anchors].map(async ([ordinal,a])=>{
+    const png=replacement?.ordinal===ordinal?replacement.png:a.deferredOpening
+      ?await readDeferredOpening(folder,ordinal,a,revision,repairs):a.png
+    return { label:'Referencia inicial toma '+ordinal,png,sha:hash(png) }
+  }))
+}
 /** Translate the actual retained and continuation clocks into explicit speech direction. */
 export function buildNikoSpeechTimingDirective(deliveredFrames:number,keepFrames:number,followingContinuation:boolean,line:string):string {
   if(!line.trim())return ''
@@ -587,16 +613,16 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
     await progress('references',0)
     // Publish saved reference candidates immediately, using the immutable plan
     // identity rather than the final render revision (which needs all anchors).
-    const anchors=await prepareNikoAnchors(folder,plan,timeline,{ ...deps,previewReference:async(png)=>{
-      if(!deps.preview||signal.aborted||!png.length||png.length>24_000_000)return
-      try{await deps.preview({ kind:'reference',ordinal:0,total,revision:planSha,sha:hash(png),data:png })}
-      catch{signal.throwIfAborted()}
-    } },signal)
+    const anchors=await prepareNikoAnchors(folder,plan,timeline,{ ...deps,
+      ...(guideEnabled&&deps.prepareOpeningGuide?{ allowDeferredPairedOpening:true as const }:{}),previewReference:async(png)=>{
+        if(!deps.preview||signal.aborted||!png.length||png.length>24_000_000)return
+        try{await deps.preview({ kind:'reference',ordinal:0,total,revision:planSha,sha:hash(png),data:png })}
+        catch{signal.throwIfAborted()}
+      } },signal)
     const first=anchors.get(1)
     if(!first)throw Error('Falta referencia inicial.')
     const revision = timeline.cutAware
-      ? hash(JSON.stringify({ planSha,anchors:[...anchors].map(([ordinal,a])=>({ ordinal,sha:a.sha,
-        identities:[...a.identities].map(([name,png])=>({ name,sha:hash(png) })) })) }))
+      ? anchoredNikoRevision(planSha,anchors)
       : hash(JSON.stringify({ planSha,groupSha:first.sha }))
     const repairs=await readShotRepairs(folder)
     if(repairs){
@@ -726,6 +752,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
             +(repair?' Editorial continuity: '+repair.direction.trim():''))
           let lastFinding=''
           openingGuide=await deps.prepareOpeningGuide({ ordinal,group,prompt:guidePrompt,cast:clock.cast,
+            ...(anchor.deferredOpening?{ deferredOpening:true as const }:{}),
             prior,references:anchor.returning,
             ...(observedStill?{ editorialDirection:observedStill.editorialDirection }
               :repair?{ editorialDirection:repair.direction.trim() }:{}),
@@ -748,6 +775,9 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           await writeFile(receiptPath,JSON.stringify({ ...identity,guideSha:hash(openingGuide) }),{ flag:'wx' })
         }
       }
+      if(anchor.deferredOpening&&!clock.continuation&&!openingGuide)throw Error('Deferred opening was not verified.')
+      const renderGroup=anchor.deferredOpening
+        ?(openingGuide??await readDeferredOpening(folder,clock.baseOrdinal,anchor,revision,repairs)):group
       const pointer=join(folder,shotId+(repair?'-repair-'+repairLineage(repair):'')+'.json'), renderRoot=join(folder,'renders')
       await mkdir(renderRoot,{ recursive:true })
       const canRecoverPrequeue=async(attemptId:string)=>{
@@ -862,7 +892,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
             await progress('rendering',ordinal,deps.preview?await timing.estimate(remaining):undefined)
             candidate=await deps.lease(()=>deps.render({ attemptId,
               attemptRoot:renderRoot,episodeId,shotId,planRevisionSha:revision,prompt,seed:repair?(retryOf?45:44):retryOf?43:42,
-              group,speaker:speakerPng,openingGuide,predecessor }).catch((error:unknown)=>{
+              group:renderGroup,speaker:speakerPng,openingGuide,predecessor }).catch((error:unknown)=>{
               renderFailure={ error }
               throw error
             }))
@@ -947,7 +977,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           : priorRecheck??(stored&&!reverify ? { picture:false,voice:false,tailSpeechFree:false,confirmedMismatch:true,
             reason:undefined,lateOverlap:undefined,lateTail:undefined }
             : await deps.verify({ candidate:{ ...candidate,video:{ ...candidate.video,path:join(dir,'video.mp4') } },
-              scene,line,speaker,group:openingGuide??group,speakerPng,language:plan.nativeAudio.language,
+              scene,line,speaker,group:openingGuide??renderGroup,speakerPng,language:plan.nativeAudio.language,
               trimTailFrames:clock.deliveredFrames-clock.keepFrames,
               followingContinuation:timeline.shots[ordinal]?.continuation===true,
               timeline:{ ordinal,previousScene:timeline.shots[ordinal-2]?.scene,
@@ -1039,7 +1069,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
     if(joinedSpeech)await progress('review',total)
     const audioWarning=requireNikoMasterAudio(
       joinedSpeech?await deps.reviewAssembledAudio?.(output,timeline.targetFrames,timeline.shots):undefined)
-    const anchorRefs=[...anchors.entries()].map(([ordinal,a])=>({ label:'Referencia inicial toma '+ordinal,png:a.png,sha:a.sha }))
+    const anchorRefs=await masterAnchorReferences(folder,anchors,revision,repairs)
     const canReviewSeam=deps.reviewAssembledVisual&&total>1
     if(canReviewSeam&&!joinedSpeech)await progress('review',total)
     const visualReview=canReviewSeam?await deps.reviewAssembledVisual?.(output,timeline.targetFrames,timeline.shots,anchorRefs):undefined
@@ -1085,10 +1115,10 @@ export async function repairNikoShot(root:string,plan:Plan,
   const savedFolder=await lstat(folder).catch((error)=>{if(!missing(error))throw error;return undefined})
   if(!savedFolder)throw Error('No hay una producción guardada de este plan para reparar.')
   const noDraw=async()=>{throw Error('Falta una referencia original; no se regenerará un artefacto aceptado.')}
-  const anchors=await prepareNikoAnchors(folder,plan,timeline,{ ...deps,drawGroup:noDraw,drawScene:noDraw,
+  const anchors=await prepareNikoAnchors(folder,plan,timeline,{ ...deps,
+    ...(deps.prepareOpeningGuide?{ allowDeferredPairedOpening:true as const }:{}),drawGroup:noDraw,drawScene:noDraw,
     resolveSpeaker:noDraw,reframeScene:noDraw },signal)
-  const revision=hash(JSON.stringify({ planSha,anchors:[...anchors].map(([ordinal,a])=>({ ordinal,sha:a.sha,
-    identities:[...a.identities].map(([name,png])=>({ name,sha:hash(png) })) })) }))
+  const revision=anchoredNikoRevision(planSha,anchors)
   const store=createH3ReceiptStore(folder)
   if(await store.accepted(revision,repair.ordinal))return produceNikoDirector(root,plan,signal,deps)
   for(let later=repair.ordinal+1;later<=total;later++)
@@ -1146,10 +1176,9 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
   const folder=join(root,planSha.slice(0,32))
   const originalMaster=await lstat(join(folder,'master.mp4')).catch((error)=>{if(!missing(error))throw error;return undefined})
   const noDraw=async()=>{throw Error('Falta una referencia original; no se regenerará un artefacto aceptado.')}
-  const anchors=await prepareNikoAnchors(folder,plan,timeline,{ ...deps,drawGroup:noDraw,drawScene:noDraw,
+  const anchors=await prepareNikoAnchors(folder,plan,timeline,{ ...deps,allowDeferredPairedOpening:true,drawGroup:noDraw,drawScene:noDraw,
     resolveSpeaker:noDraw,reframeScene:noDraw },signal)
-  const revision=hash(JSON.stringify({ planSha,anchors:[...anchors].map(([ordinal,a])=>({ ordinal,sha:a.sha,
-    identities:[...a.identities].map(([name,png])=>({ name,sha:hash(png) })) })) }))
+  const revision=anchoredNikoRevision(planSha,anchors)
   const store=createH3ReceiptStore(folder),paths:string[]=[],accepted=[]
   for(let i=1;i<=total;i++){
     const receipt=await store.accepted(revision,i)
@@ -1239,6 +1268,7 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
       let lastFinding=''
       const reviewRoot=join(repairRoot,'guide-review-v1')
       guide=await deps.prepareOpeningGuide({ ordinal:total,group:anchor.png,prompt:guidePrompt,cast:clock.cast,prior,
+        ...(anchor.deferredOpening?{ deferredOpening:true as const }:{}),
         references:anchor.returning,editorialDirection:observedStill?.editorialDirection??actualOpening,onCandidate:async (review)=>{
           if(!review.png.length||review.png.length>4*1024*1024)throw Error('Invalid guide review image.')
           const sha=hash(review.png),reason=review.reason?.slice(0,500)
@@ -1299,8 +1329,8 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
       if(!repairedClock)throw Error('Falta el reloj de la toma reparada.')
       const clocks=assembledClocks??[...timeline.shots.slice(0,-1),{ ...repairedClock,ordinal:total,baseOrdinal:total }]
       const targetFrames=clocks.reduce((sum,c)=>sum+c.keepFrames,0)
-      const finalRefs=[...anchors.entries()].map(([ordinal,a])=>({ label:'Referencia inicial toma '+ordinal,
-        png:ordinal===clock.baseOrdinal?lockedGuide:a.png,sha:ordinal===clock.baseOrdinal?hash(lockedGuide):a.sha }))
+      const finalRefs=await masterAnchorReferences(folder,anchors,revision,await readShotRepairs(folder),
+        { ordinal:clock.baseOrdinal,png:lockedGuide })
       const audioWarning=requireNikoMasterAudio(await deps.reviewAssembledAudio?.(result.master,targetFrames,clocks))
       const visual=await deps.reviewAssembledVisual?.(result.master,targetFrames,clocks,finalRefs)
       if(deps.reviewAssembledVisual&&visual?.status!=='consistent-samples')throw new HarnessError(

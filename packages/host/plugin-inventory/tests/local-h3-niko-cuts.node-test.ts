@@ -867,3 +867,82 @@ test('a rejected shared scene is recomposed using only canonical actor reference
     assert.equal(draws.length,3)
   }finally{await rm(root,{ recursive:true,force:true })}
 })
+
+test('a stale paired opening defers to the real accepted predecessor before the second GPU render',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'phoenix-deferred-opening-'))
+  const hash=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex')
+  try{
+    const p={ ...plan,durationSeconds:12,dialogue:['',''],scenes:[
+      '[cast: Marco, Bruno] Marco and Bruno stand near a loose floorboard.',
+      '[cut] [cast: Marco, Bruno] [anchor: Both brothers kneel next to the open floorboard.] Bruno holds the key.',
+    ] }
+    const pin={ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:hash('model'),graphSha:hash('graph'),workerSha:hash('worker') }
+    const renders:number[]=[],draws:number[]=[],guides:number[]=[]
+    let allowGuide=false
+    const deps:NikoProductionDeps={
+      pin,drawGroup:async()=>{throw Error('not expected')},lease:async fn=>fn(),
+      drawScene:async (input)=>{draws.push(input.ordinal);return Buffer.from('group-'+input.ordinal)},
+      verifyAnchor:async input=>input.ordinal===2?{ status:'mismatch',reason:'One boy appears twice.' }:{ status:'match' },
+      resolveSpeaker:async name=>Buffer.from('portrait-'+name),
+      prepareOpeningGuide:async (input)=>{
+        guides.push(input.ordinal)
+        assert.equal(input.ordinal,2)
+        assert.equal(input.prior.sha,hash('take-1'))
+        assert.equal(input.prior.lastKeptFrame,143)
+        assert.equal(input.deferredOpening,true)
+        assert.deepEqual(input.references.map(r=>r.name),['Marco','Bruno'])
+        return allowGuide?Buffer.from('verified-real-opening'):undefined
+      },
+      render:async (input)=>{
+        const ordinal=Number(input.shotId.split('-')[1]);renders.push(ordinal)
+        assert.equal(input.openingGuide?.toString(),ordinal===1?undefined:'verified-real-opening')
+        if(ordinal===2)assert.equal(input.group.toString(),'verified-real-opening')
+        await mkdir(input.attemptRoot,{ recursive:true });const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir)
+        const v=join(dir,'take.mp4'),l=join(dir,'sidecar.safetensors'),vb=Buffer.from('take-'+ordinal),lb=Buffer.from('av-'+ordinal)
+        await writeFile(v,vb);await writeFile(l,lb)
+        return { attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
+          graphSha:hash('graph'),modelSha:pin.checkpointSha,runtimeSha:pin.workerSha,previousAcceptedLatentSha:null,
+          status:'candidate',video:{ path:v,sha:hash(vb),bytes:vb.length },
+          latent:{ path:l,sha:hash(lb),bytes:lb.length,format:'niko-h3-av-safetensors' },
+          fps:24,rawFrames:158,trimHeadFrames:0,trimTailFrames:0,deliveredFrames:158,
+          audioSampleRate:32000,audioSamples:Math.round(158*32000/24) }
+      },
+      verify:async input=>({ picture:true,voice:true,tailSpeechFree:true,continuityFindings:[
+        { check:'props',frames:[143],reason:input.timeline.ordinal===1?'Both kneel at open floorboard':'Key stays in Bruno hand' },
+      ] }),
+      assemble:async(paths,out)=>{assert.equal(paths.length,2);await writeFile(out,'master')},
+      reviewAssembledVisual:async (_master,_frames,_clocks,refs)=>{
+        assert.equal(refs[1]?.png.toString(),'verified-real-opening')
+        return { status:'consistent-samples',boundaries:[],reason:'' }
+      },
+    }
+    const signal=new AbortController().signal
+    assert.deepEqual(await produceNikoDirector(root,p,signal,deps),{ completed:1,total:2 })
+    assert.deepEqual(renders,[1]);assert.deepEqual(draws,[1,2]);assert.deepEqual(guides,[])
+    const ep=(await readdir(root)).find(name=>/^[a-f0-9]{32}$/u.test(name))!
+    const first=await readFile(join(root,ep,'shot-1.json'))
+    await assert.rejects(produceNikoDirector(root,p,signal,deps),/composici.n inicial fiel/u)
+    assert.deepEqual(renders,[1]);assert.deepEqual(guides,[2])
+    allowGuide=true
+    assert.ok((await produceNikoDirector(root,p,signal,deps)).master)
+    assert.deepEqual(renders,[1,2]);assert.deepEqual(draws,[1,2]);assert.deepEqual(guides,[2,2])
+    assert.deepEqual(await readFile(join(root,ep,'shot-1.json')),first)
+    assert.equal(await readFile(join(root,ep,'anchor-2-paired-v1.png'),'utf8'),'group-2')
+    await writeFile(join(root,ep,'shot-2-opening-guide-v1.png'),'changed frame')
+    await assert.rejects(produceNikoDirector(root,p,signal,deps),/Invalid deferred opening receipt/u)
+    assert.deepEqual(renders,[1,2])
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
+
+test('deferred multi-actor guide retries from the actual predecessor rather than a rejected collage',async()=>{
+  const { recoverH3OpeningGuide }=await import('../src/local-h3-niko-anchors.ts')
+  const refs:string[]=[]
+  const actual=Buffer.from('actual retained pair'),invalid=Buffer.from('duplicated people')
+  const result=await recoverH3OpeningGuide({
+    group:Buffer.from('obsolete opening'),prompt:'Two actors kneel by the floorboard.',ordinal:2,
+    previousFrame:actual,previousFrameOnly:true,
+  },async (input)=>{refs.push(input.references[0]!.png.toString());return refs.length===1?invalid:Buffer.from('correct image')},
+  async fn=>fn(),async png=>png===invalid?undefined:png,()=>({ png:invalid,reason:'One duplicate actor' }))
+  assert.deepEqual(refs,[actual.toString(),actual.toString()])
+  assert.equal(result?.toString(),'correct image')
+})

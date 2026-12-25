@@ -290,7 +290,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
           { label:'Ultimo fotograma real '+end.frame,png:end.png }] },options,turn)
     },
     prepareOpeningGuide:async (input)=>{
-      const samePlace=/\b(?:same|mismo|misma)\b/iu.test(input.prompt)
+      const samePlace=input.deferredOpening===true||/\b(?:same|mismo|misma)\b/iu.test(input.prompt)
       // Deliberate time ellipses are not adjacent physical instants. The wider
       // 39-frame narrative review still runs in every case.
       const explicitEllipsis=/\b(?:time skip|time jump|flashback|hours later|minutes later|days later|salto temporal|horas despues|minutos despues|dias despues)\b/iu.test(input.prompt.normalize('NFD').replace(/\p{M}/gu,''))
@@ -339,6 +339,15 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
             }
           }
         }
+      }
+      // A deferred group is only a design reference, never an approved opening.
+      // The exact accepted predecessor is the only image edit source.
+      if(input.deferredOpening){
+        if(explicitEllipsis||!drawScene)return undefined
+        const retained=await candidate(priorFrame,'prior-crop')
+        if(retained)return retained
+        return await recoverH3OpeningGuide({ ...input,previousFrame:priorFrame,previousFrameOnly:true },
+          drawScene,deps.lease,edited=>candidate(edited,'reference-edit'),()=>editFinding)
       }
       const sameCamera=/\b(?:same camera|same framing|same angle|misma camara|mismo encuadre|mismo angulo)\b/iu.test(input.prompt)
       if(sameLocation&&sameCamera&&!explicitEllipsis){
