@@ -31,6 +31,69 @@ export function nikoSpeechDeadline(deliveredFrames:number,trimTailFrames:number,
 const actorKey = nikoIdentityKey
 // Detección canónica de marcas compartida por todas las rutas H3 (fuente única de verdad).
 const cut = CANONICAL_CUT_MARKER
+const independentFrames=158, continuationFrames=136, standardTail=18, shortEditorialTail=62
+
+function tailLimit(total:number,independent:number,requested:number):number {
+  return total<=2&&independent===total&&requested>=total*96?shortEditorialTail:standardTail
+}
+
+interface ClockAlternative {
+  total:number
+  independent:number
+  raw:number
+  surplus:number
+  maxTail:number
+}
+
+/** Only suggest clocks the same compiler arithmetic admits. Narrative and speech remain separate mandatory checks. */
+function clockAlternative(requested:number,total:number,independent:number):ClockAlternative|undefined {
+  if(!Number.isSafeInteger(requested)||requested<1||requested>240*independentFrames+2)return undefined
+  let best:ClockAlternative|undefined
+  // Bound by the existing 240-shot compiler ceiling. Choose the smallest structural change,
+  // not an invented camera cut; the caller must still decide whether the story justifies it.
+  const score=(candidate:ClockAlternative)=>[
+    Math.abs(candidate.total-total),Math.abs(candidate.independent-independent),
+    candidate.surplus<0?1:0,Math.abs(candidate.surplus),candidate.independent,
+  ]
+  for(let shots=1;shots<=240;shots++){
+    for(let bases=1;bases<=shots;bases++){
+      const raw=bases*independentFrames+(shots-bases)*continuationFrames
+      const surplus=raw-requested,maxTail=tailLimit(shots,bases,requested)
+      if(surplus< -2||surplus>bases*maxTail)continue
+      const candidate={ total:shots,independent:bases,raw,surplus,maxTail }
+      if(!best){best=candidate;continue}
+      const left=score(candidate),right=score(best)
+      for(const [index,value] of left.entries()){
+        const delta=value-(right[index]??0)
+        if(delta<0)best=candidate
+        if(delta!==0)break
+      }
+    }
+  }
+  return best
+}
+
+function durationDiagnostic(requested:number,raw:number,total:number,independent:number,maxTail:number,exactEditorial:boolean):string {
+  const surplus=raw-requested
+  const counts=(shots:number,bases:number)=>
+    `${shots} toma${shots===1?'':'s'}, ${bases} independiente${bases===1?'':'s'} (incluye la inicial), `
+    +`${shots-bases} ${shots-bases===1?'continuación':'continuaciones'} y ${bases-1} corte${bases===2?'':'s'} [cut]`
+  const current='La duración pide replanificar tomas antes de renderizar; no se recortará una unión activa ni diálogo. '
+    +`Cuadros solicitados ${requested}, generados ${raw}, delta ${surplus>0?'+':''}${surplus}. ${counts(total,independent)}. `
+    +`${independent} frontera${independent===1?'':'s'} de recorte de hasta ${maxTail} cuadros (máximo ${independent*maxTail} total); `
+    +'déficit permitido 2 cuadros sin inventarlos. '
+  if(exactEditorial)return current+'Conserva el reloj editorial calificado y replanifica las acciones según su duración exacta.'
+  const alternative=clockAlternative(requested,total,independent)
+  if(!alternative)return current+'Ninguna combinación del perfil calificado admite esta duración; replanifica la acción o la duración.'
+  const edit=alternative.surplus>=0?`recortar ${alternative.surplus} cuadros`
+    :`conservar ${alternative.raw} cuadros sin inventar los ${-alternative.surplus} que faltan`
+  return current+'Sugerencia de reloj, no de montaje: '+counts(alternative.total,alternative.independent)
+    +` = ${alternative.raw} cuadros; ${edit} en ${alternative.independent} frontera${alternative.independent===1?'':'s'} `
+    +`(máximo ${alternative.independent*alternative.maxTail}). `
+    +'Usa los cortes solo si los justifica la narrativa; no introduzcas un corte artificial. '
+    +'Al usar [cut], conserva [cast: nombres visibles] en cada toma y [anchor: estado inmóvil inicial] en cada corte. '
+    +'Si la acción no permite esa estructura, replanifica acción/duración; vuelve a validar continuidad, diálogo y cierres completos.'
+}
 
 /** Parse explicit first-frame anchors and schedule independent tails before allocating GPU. */
 export function compileNikoTimeline(plan: Plan,
@@ -130,7 +193,8 @@ export function compileNikoTimeline(plan: Plan,
     if(line&&(speakers.length!==1 || (cutAware&&!cast.some(name=>actorKey(name)===actorKey(speakers[0]?.[1]??''))))) {
       throw Error('Falta hablante visible inequívoco en toma '+ordinal)
     }
-    const deliveredFrames=native===12?294:native===15?362:editorial?.exactEditorialFrames??(continuation?136:158)
+    const deliveredFrames=native===12?294:native===15?362:
+      editorial?.exactEditorialFrames??(continuation?continuationFrames:independentFrames)
     return { ordinal,baseOrdinal,continuation,deliveredFrames,keepFrames:deliveredFrames,scene,anchor,cast,returning }
   })
   const requested=Math.round(plan.durationSeconds*24)
@@ -139,9 +203,9 @@ export function compileNikoTimeline(plan: Plan,
   const boundaries=shots.filter((shot,i)=>i===shots.length-1 || (!shots[i+1]?.continuation && shot.ordinal===i+1))
   // Short editorial cuts may retain four verified seconds of the fixed 158-frame worker.
   // Never discard the tail of a clip that feeds an AV latent continuation.
-  const shortEditorial=total<=2&&shots.every(shot=>!shot.continuation)&&requested>=total*96
-  const maxTail=shortEditorial?62:18
-  if(surplus>boundaries.length*maxTail || surplus < -2)throw Error('La duración pide replanificar tomas antes de renderizar; no se recortará una unión activa ni diálogo.')
+  const maxTail=tailLimit(total,boundaries.length,requested)
+  if(surplus>boundaries.length*maxTail || surplus < -2)
+    throw Error(durationDiagnostic(requested,raw,total,boundaries.length,maxTail,options!==undefined))
   const crop=Math.max(0,surplus)
   boundaries.forEach((shot,i)=>{shot.keepFrames-=Math.floor(crop/boundaries.length)+(i<crop%boundaries.length?1:0)})
   // Preserve the complete native ending only for a flexible duration.

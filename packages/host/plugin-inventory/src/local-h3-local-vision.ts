@@ -563,8 +563,8 @@ signal: AbortSignal) {
     // Never show the original group in this proof: the crop can be empty even when the source has the character.
     const verified=await sendVision(endpoint,request,modelId,
       'Verifica los pixels del RECORTE REAL. No confirmes si solo hay cabello, fondo, cara cortada, otra persona o rasgos incompatibles. '
-      +'Debe verse el rostro individual del hablante y su vestuario visible debe corresponder a la identidad esperada. '
-      +'Si hay referencia canonica, compara cara, pelo, ropa y accesorios; no confundas el retrato canonico con el recorte. '
+      +'Debe verse el rostro individual del hablante (humano, animal, robot o personaje animado); comprueba hocico, orejas, pelaje, pelo y vestuario solo cuando existen y pertenecen al diseño. otherPeople cuenta cualquier otro personaje, incluso no humano. '
+      +'Si hay referencia canonica, compara cara, pelaje o pelo, ropa y accesorios cuando existan; no confundas el retrato canonico con el recorte. '
       +(input.temporalDetail?'Un fotograma narrativo de perfil o tres cuartos es un retrato individual valido si los rasgos y la boca son visibles; no exijas pose frontal ni fondo de estudio. ':'')
       +'Solo JSON exacto {sameIdentity:boolean,face:"visible"|"unclear",otherPeople:boolean,portrait:boolean}.',
       [text(identityDescription),
@@ -576,15 +576,15 @@ signal: AbortSignal) {
   }
   const verifyPortrait=async(png:Buffer)=>(await reviewPortrait(png)).valid
   const locate=async(submitted:Buffer,locSize:{ width:number;height:number })=>{
-    const instructions='Localiza la cabeza, cabello, cuello y parte superior del vestuario de solo el hablante esperado en esta imagen real. '
+    const instructions='Localiza la cabeza completa y el rostro del hablante esperado en esta imagen real, sea humano, animal parlante, personaje animado, robot o criatura. Incluye pelo, orejas, cuello y vestuario solamente si existen. '
     +'Dimensiones exactas de la imagen enviada '+locSize.width+' x '+locSize.height+' píxeles. Usa coordenadas enteras de la imagen enviada, '
     +'origen arriba izquierda, x a la derecha, y hacia abajo, box=[x0,y0,x1,y1], x1/y1 exclusivos. NO normalices. '
     +'Devuelve exclusivamente JSON con las ocho claves del ejemplo (valores ilustrativos, no las copies): '
     +JSON.stringify({ match:'unique',speaker:input.speaker,visiblePeople:1,identity:'match',face:'visible',
       otherPeopleInBox:false,coordinateSystem:'pixels',box:[0,0,Math.round(locSize.width*.4),Math.round(locSize.height*.5)] })
-    +'. visiblePeople cuenta las personas visibles, incluso otras caras; match unique solo si identidad y rostro inequívocos. '
+    +'. visiblePeople es un nombre de campo histórico: cuenta todos los personajes visibles con identidad propia, humanos y no humanos, incluidos animales y personajes animados. Un gato parlante único cuenta como 1. otherPeopleInBox indica cualquier otro personaje dentro del recorte, de cualquier especie. match unique solo si identidad y rostro inequívocos. '
     +'identity: match o unclear; face: visible o unclear. Si hay duda usa match ambiguous y box null. '
-    +'Si es único, encuadra un retrato individual, nunca la imagen entera, y sin otra persona dentro.'
+    +'Si es único, encuadra su cabeza completa y rostro individual, nunca la imagen entera ni otro personaje humano o no humano dentro.'
     const content=[text(identityDescription),
       ...(input.canonical?[text('Retrato canónico; localiza exactamente esta identidad en la imagen siguiente, no un personaje parecido.'),image(input.canonical)]:[]),
       text('Imagen real donde localizar al hablante:'),image(submitted)]
