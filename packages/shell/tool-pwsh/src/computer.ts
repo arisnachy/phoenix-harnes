@@ -1227,6 +1227,10 @@ public static class PhoenixDesktop {
       for (int tick = 0; tick < 12 && IsIconic(hWnd); tick++) Thread.Sleep(10);
     }
 
+    if (Environment.GetEnvironmentVariable("PHX_NO_ACTIVATE") == "1") {
+      return restored;
+    }
+
     // Windows foreground policy can reject transient focus requests.
     // Retry only the same already-validated HWND; never pick another window.
     for (int attempt = 0; attempt < 3 && GetForegroundWindow() != hWnd; attempt++) {
