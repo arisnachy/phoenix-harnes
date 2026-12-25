@@ -2,6 +2,7 @@ import {
   defineTool,
   ToolArgsError,
   type ToolDefinition,
+  type JsonValue,
 } from '@phoenix-ai/dsh-tools'
 import type { AssistantMailControl, AssistantMailIdentity } from './assistant-mail-runtime.ts'
 import type { KiraMailOperationInput } from './assistant-mail-management.ts'
@@ -323,7 +324,10 @@ export function createAssistantMailManageTool(resolve: () => AssistantMailContro
           idempotencyKey: `phoenix-mail-manual-reply-${execution.agent?.id ?? 'unknown'}-${execution.callId}`,
         } : {}),
       }
-      return service.manageMail(input)
+      // AgentMail management results may contain optional undefined fields.
+      // The model-facing tool contract only accepts real JSON values.
+      const result = await service.manageMail(input)
+      return JSON.parse(JSON.stringify(result)) as Record<string, JsonValue>
     },
     presentCall(args) {
       const reading = ['list', 'search', 'read', 'threads', 'search_threads', 'thread',
