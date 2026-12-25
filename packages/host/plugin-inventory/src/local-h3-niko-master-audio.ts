@@ -1,4 +1,44 @@
 /** Fixed-picture final audio QA only; native Niko mix and render remain unchanged. */
+import type { H3SpeechEvidence } from './local-h3-dialogue.js'
+
+export type NikoMasterQuietTail={
+  readonly sampleRate:number
+  readonly samples:number
+  readonly channels:number
+  readonly rmsDb:readonly number[]
+  readonly peakDb:readonly number[]
+}
+
+/** Two complete timed literal reads plus a measured silent editorial handle can
+ * resolve a small ASR endpoint overestimate. This is an upper bound on real
+ * speech, not a new guessed word clock; loud or missing evidence stays blocked. */
+export function recoverNikoQuietSpeechBounds(line:string,frames:number,evidence:H3SpeechEvidence|undefined,
+  tail:NikoMasterQuietTail|undefined){
+  if(!Number.isSafeInteger(frames)||frames<3||!tail||tail.sampleRate!==48000||tail.samples!==4000||tail.channels!==2
+    ||!Array.isArray(tail.rmsDb)||!Array.isArray(tail.peakDb)
+    ||tail.rmsDb.length!==2||tail.peakDb.length!==2
+    ||tail.rmsDb.some(v=>!Number.isFinite(v)||v> -60||v< -180)
+    ||tail.peakDb.some((v,i)=>!Number.isFinite(v)||v> -50||v< -180||v<(tail.rmsDb[i]??Infinity)))return undefined
+  const words=(s:string)=>s.normalize('NFKC').toLocaleLowerCase('es').match(/[\p{L}\p{M}\p{N}]+/gu)??[]
+  const intended=words(line),a=evidence?.first,b=evidence?.second
+  if(!intended.length||!a?.bounds||!b?.bounds||!a.words||!b.words)return undefined
+  const duration=frames/24,quietStart=(frames-2)/24
+  const valid=(t:typeof a)=>JSON.stringify(words(t.text))===JSON.stringify(intended)
+    &&t.words?.length===intended.length&&t.words.every((w,i)=>words(w.word).length===1&&words(w.word)[0]===intended[i]
+      &&Number.isFinite(w.start)&&Number.isFinite(w.end)&&w.start>=0&&w.end>w.start&&w.end<=duration
+      &&(i===0||w.start>=(t.words?.[i-1]?.start??Infinity)))
+    &&!!t.bounds&&Math.abs(t.bounds.start-(t.words[0]?.start??-1))<.03
+    &&Math.abs(t.bounds.end-(t.words.at(-1)?.end??-1))<.03
+  if(!valid(a)||!valid(b))return undefined
+  const left=a.bounds,right=b.bounds
+  if(Math.abs(left.start-right.start)>.35||Math.abs(left.end-right.end)>.20
+    ||Math.min(left.end,right.end)>quietStart||Math.max(left.end,right.end)<=quietStart
+    ||Math.max(left.end,right.end)>duration||Math.max(left.start,right.start)>=Math.min(left.end,right.end))return undefined
+  const lastA=a.words.at(-1),lastB=b.words.at(-1)
+  if(!lastA||!lastB||Math.min(lastA.end,lastB.end)<=Math.max(lastA.start,lastB.start))return undefined
+  return { start:Math.min(left.start,right.start),end:quietStart }
+}
+
 type Clock={ readonly keepFrames:number;readonly deliveredFrames:number;readonly continuation:boolean;readonly scene:string }
 type Shot={ readonly speaker:string;readonly line:string;readonly firstFrame:number;readonly lastExclusive:number }
 type Bounds={ readonly speaker:string;readonly startFrame:number;readonly endFrame:number;readonly latestEndFrame:number }

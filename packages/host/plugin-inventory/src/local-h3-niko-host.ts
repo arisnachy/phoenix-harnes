@@ -16,7 +16,7 @@ import { produceNikoDirector, repairNikoShot, type NikoProductionDeps, type Niko
 import { verifyLocalH3Dialogue, type NativeH3SpeechBounds, type H3SpeechEvidence } from './local-h3-dialogue.js'
 import { alignNgShotSpeech } from './local-h3-ng-speech.js'
 import { buildNiko12AudioScope, assessNiko12MasterAudio, reviewNikoMasterShotAudio,
-  buildNikoMasterSegmentScope, assessNikoMasterSegments, reviewNikoMasterSegments } from './local-h3-niko-master-audio.js'
+  buildNikoMasterSegmentScope, assessNikoMasterSegments, reviewNikoMasterSegments, recoverNikoQuietSpeechBounds, type NikoMasterQuietTail } from './local-h3-niko-master-audio.js'
 import { buildNikoBoundaryStoryboard, planNikoSeamReviews, assessNikoMasterVisualReview, planNikoSourceBoundary, combineNikoSourceBoundary, type NikoMasterVisualReview } from './local-h3-niko-master-visual.js'
 import { assessNgBoundaryPlan } from './local-h3-ng-continuity.js'
 import { reviewNikoPlanBatches } from './local-h3-niko-preflight.js'
@@ -142,6 +142,32 @@ with av.open(output,'w',format='mp4') as o:
   for pkt in s.encode(f):o.mux(pkt)
  for pkt in s.encode(None):o.mux(pkt)
 print(base64.b64encode(output.getvalue()).decode())
+`
+/** Measured acoustic handle from the exact decoded physical master, both stereo
+ * channels and both frames. No sample is removed or rewritten. */
+const masterQuietTailScript=`import av,sys,json,numpy as np
+path,end=sys.argv[1:];end=int(end);sr=48000;step=sr//24
+if end<2:raise RuntimeError('Master tail incomplete')
+start=(end-2)*step;stop=end*step;pos=0;parts=[]
+def retain(fr):
+ global pos
+ pcm=fr.to_ndarray();n=pcm.shape[1]
+ lo=max(0,start-pos);hi=min(n,stop-pos)
+ if hi>lo:parts.append(pcm[:,lo:hi].copy())
+ pos+=n
+with av.open(path) as c:
+ r=av.AudioResampler(format='fltp',layout='stereo',rate=sr)
+ for f in c.decode(audio=0):
+  for o in r.resample(f):retain(o)
+  if pos>=stop:break
+ if pos<stop:
+  for o in r.resample(None):retain(o)
+if pos<stop or not parts:raise RuntimeError('Master tail incomplete')
+tail=np.concatenate(parts,axis=1)
+if tail.shape!=(2,2*step) or not np.all(np.isfinite(tail)):raise RuntimeError('Master tail incomplete')
+tail=tail.reshape(2,2,step)
+def db(x):return (20*np.log10(np.maximum(1e-8,x))).tolist()
+print(json.dumps({'sampleRate':sr,'samples':2*step,'channels':2,'rmsDb':db(np.sqrt(np.mean(tail*tail,axis=2)).max(axis=1)),'peakDb':db(np.abs(tail).max(axis=(1,2)))}))
 `
 // Independent-cut boundaries and the final shot may be trimmed in the verified speech-free tail.
 const assembleScript = `import av,sys,json
@@ -530,6 +556,24 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       const scope=buildNiko12AudioScope(originalPlan.durationSeconds,targetFrames,clocks,
         originalPlan.dialogue,originalPlan.naturalEnding===true)
       const language=originalPlan.nativeAudio?.language
+      const verifyMasterSegment=async(bytes:Buffer,
+        shot:{ firstFrame:number;lastExclusive:number;line:string;speaker:string|null },locale:string)=>{
+        let bounds:NativeH3SpeechBounds|undefined,evidence:H3SpeechEvidence|undefined
+        const frames=shot.lastExclusive-shot.firstFrame
+        const voice=await verifyLocalH3Dialogue(bytes,shot.line,locale,signal,shot.speaker??undefined,(b)=>{bounds=b},
+          frames/24-.08,undefined,'strict-pronunciation',(e)=>{evidence=e})
+        if(voice==='review'&&shot.line.trim()&&evidence){
+          try{
+            const result=await run(media.python,['-I','-c',masterQuietTailScript,master,String(shot.lastExclusive)],
+              { signal,windowsHide:true,timeout:60_000,maxBuffer:32768 })
+            const tail=JSON.parse(result.stdout) as NikoMasterQuietTail
+            const corrected=recoverNikoQuietSpeechBounds(shot.line,frames,evidence,tail)
+            if(corrected)return { voice:true as const,bounds:corrected,
+              evidence:{ ...evidence,measuredQuietTail:tail,clockSource:'physical-quiet-tail' } }
+          }catch{signal.throwIfAborted()}
+        }
+        return { voice,...(bounds?{ bounds }:{}),...(evidence?{ evidence }:{}) }
+      }
       if(!scope){
         if(clocks.length<2)return undefined
         const pending={ status:'needs-review' as const,warning:'Área de mejora: revisión de voz final pendiente; se conserva el montaje y sus tomas aprobadas.' }
@@ -538,8 +582,8 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         if(!physical||!language||!released)return pending
         try{
           const candidateSha=hash(await readFile(master,{ signal }))
-          const identity=hash(Buffer.from(JSON.stringify({ candidateSha,physical,language,policy:3 })))
-          const path=master+'.audio-segments-v3-'+identity+'.json'
+          const identity=hash(Buffer.from(JSON.stringify({ candidateSha,physical,language,policy:4 })))
+          const path=master+'.audio-segments-v4-'+identity+'.json'
           const cached=await lstat(path).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
           if(cached){
             if(!cached.isFile()||cached.isSymbolicLink()||cached.size>4*1024*1024)return pending
@@ -549,7 +593,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
               identity:string
               decision:ReturnType<typeof assessNikoMasterSegments>
             }
-            if(saved.version!==3||saved.candidateSha!==candidateSha||saved.identity!==identity
+            if(saved.version!==4||saved.candidateSha!==candidateSha||saved.identity!==identity
               ||!Array.isArray(saved.decision?.segments))return pending
             return assessNikoMasterSegments(physical,saved.decision.segments)
           }
@@ -559,15 +603,10 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
                 { signal,windowsHide:true,timeout:60_000,maxBuffer:16*1024*1024 })
               return Buffer.from(result.stdout.trim(),'base64')
             },
-            verify:async(bytes,shot)=>{
-              let bounds:NativeH3SpeechBounds|undefined,evidence:H3SpeechEvidence|undefined
-              const voice=await verifyLocalH3Dialogue(bytes,shot.line,language,signal,shot.speaker??undefined,(b)=>{bounds=b},
-                (shot.lastExclusive-shot.firstFrame)/24-.08,undefined,'strict-pronunciation',(e)=>{evidence=e})
-              return { voice,...(bounds?{ bounds }:{}),...(evidence?{ evidence }:{}) }
-            },
+            verify:(bytes,shot)=>verifyMasterSegment(bytes,shot,language),
           })
           if(hash(await readFile(master,{ signal }))!==candidateSha)return pending
-          await writeFile(path,JSON.stringify({ version:3,candidateSha,identity,decision }),{ flag:'wx',signal })
+          await writeFile(path,JSON.stringify({ version:4,candidateSha,identity,decision }),{ flag:'wx',signal })
           return decision
         }catch{signal.throwIfAborted();return pending}
       }
@@ -575,8 +614,8 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       if(!language||!released)return pending
       try{
         const data=await readFile(master,{ signal }),candidateSha=hash(data)
-        const identity=hash(Buffer.from(JSON.stringify({ candidateSha,scope,language,policy:2 })))
-        const path=master+'.audio-review-v2-'+identity+'.json'
+        const identity=hash(Buffer.from(JSON.stringify({ candidateSha,scope,language,policy:5 })))
+        const path=master+'.audio-review-v5-'+identity+'.json'
         const cached=await lstat(path).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
         if(cached){
           if(!cached.isFile()||cached.isSymbolicLink()||cached.size>262144)return pending
@@ -590,7 +629,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
             decision:ReturnType<typeof assessNiko12MasterAudio>
             segmented?:Awaited<ReturnType<typeof reviewNikoMasterShotAudio>>
           }
-          if(saved.version!==2||saved.candidateSha!==candidateSha||saved.identity!==identity
+          if(saved.version!==5||saved.candidateSha!==candidateSha||saved.identity!==identity
             ||saved.decision?.approved!==false||saved.decision?.ambient!=='not-observed')return pending
           const savedBounds=alignNgShotSpeech(scope.shots,saved.evidence?.first,saved.evidence?.second,language,
             saved.evidence?.third,16,saved.evidence?.thirdTokenClock)
@@ -612,16 +651,11 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
               { signal,windowsHide:true,timeout:60_000,maxBuffer:16*1024*1024 })
             return Buffer.from(result.stdout.trim(),'base64')
           },
-          verify:async(bytes,shot)=>{
-            let measured:NativeH3SpeechBounds|undefined,detail:H3SpeechEvidence|undefined
-            const voice=await verifyLocalH3Dialogue(bytes,shot.line,language,signal,shot.speaker,(b)=>{measured=b},
-              (shot.lastExclusive-shot.firstFrame)/24-.08,undefined,'strict-pronunciation',(e)=>{detail=e})
-            return { voice,...(measured?{ bounds:measured }:{}),...(detail?{ evidence:detail }:{}) }
-          },
+          verify:(bytes,shot)=>verifyMasterSegment(bytes,shot,language),
         }):undefined
         const decision=assessNiko12MasterAudio(scope,segmented?.voice??voice,segmented?.bounds??bounds)
         if(hash(await readFile(master,{ signal }))!==candidateSha)return pending
-        const bytes=Buffer.from(JSON.stringify({ version:2,candidateSha,identity,voice,decision,evidence,segmented }))
+        const bytes=Buffer.from(JSON.stringify({ version:5,candidateSha,identity,voice,decision,evidence,segmented }))
         await writeFile(path,bytes,{ flag:'wx',signal })
         captureMusicAudio(candidateSha,scope,decision,bytes)
         return decision

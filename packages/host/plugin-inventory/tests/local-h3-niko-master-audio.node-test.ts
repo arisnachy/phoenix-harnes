@@ -84,3 +84,25 @@ test('retained master audio covers intentional silence and every longer shot',as
   assert.equal(buildNikoMasterSegmentScope(12,302,[silent,clock(158,false,'Abuelo',158)],['','Gracias.']),undefined)
   assert.equal(buildNikoMasterSegmentScope(12,288,[silent,clock(144,false,'Abuelo',158)],['Gracias.']),undefined)
 })
+
+test('corroborates a slightly overestimated word clock only with two exact timed readings and two physically quiet frames',async()=>{
+  const { recoverNikoQuietSpeechBounds }=await import('../src/local-h3-niko-master-audio.ts')
+  const line='Aqui tienes tu reloj. Lo encontre intacto.'
+  const words=line.match(/[A-Za-z]+/g)!
+  const trace=(end:number)=>({ text:line,bounds:{ start:2,end },words:words.map((word,i)=>({
+    word,start:i===words.length-1?5.4:2+i*.5,end:i===words.length-1?end:2.3+i*.5,
+  })) })
+  const evidence={ first:trace(5.98),second:trace(5.84) }
+  const quiet={ sampleRate:48000,samples:4000,channels:2,rmsDb:[-69,-70],peakDb:[-58,-59] }
+  assert.deepEqual(recoverNikoQuietSpeechBounds(line,144,evidence,quiet),{ start:2,end:142/24 })
+  for(const invalid of [
+    { ...quiet,samples:3999 },{ ...quiet,channels:1 },{ ...quiet,rmsDb:[-69,-25] },
+    { ...quiet,peakDb:[-58,-30] },{ ...quiet,peakDb:[NaN,-60] },
+    { ...quiet,peakDb:[-75,-75] },{ ...quiet,rmsDb:null as unknown as number[] },
+  ])assert.equal(recoverNikoQuietSpeechBounds(line,144,evidence,invalid),undefined)
+  assert.equal(recoverNikoQuietSpeechBounds(line,144,{ ...evidence,second:trace(5.97) },quiet),undefined)
+  assert.equal(recoverNikoQuietSpeechBounds(line,144,{ ...evidence,first:trace(6.02) },quiet),undefined)
+  assert.equal(recoverNikoQuietSpeechBounds(line,144,{ ...evidence,
+    second:{ ...trace(5.84),text:'Aqui tienes tu reloj. Lo lo encontre intacto.' } },quiet),undefined)
+  assert.equal(recoverNikoQuietSpeechBounds(line,144,{ ...evidence,first:{ ...trace(5.98),words:[] } },quiet),undefined)
+})
