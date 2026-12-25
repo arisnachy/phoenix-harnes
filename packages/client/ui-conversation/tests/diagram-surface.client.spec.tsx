@@ -119,3 +119,25 @@ describe('chat-first flowchart layout', () => {
     expect(screen.getByText('Elementos', { exact: true })).toBeTruthy()
   })
 })
+
+describe('semantic graph layout', () => {
+  it('renders cyclic flows with omitted coordinates without losing edges', () => {
+    const spec = parseDiagramSpec({ component: 'diagram', version: 1, props: {
+      id: 'cycle', title: 'Ciclo', kind: 'flowchart',
+      nodes: [{ id: 'a', label: 'Inicio' }, { id: 'b', label: 'Revisión' }],
+      edges: [{ from: 'a', to: 'b' }, { from: 'b', to: 'a', label: 'Reintentar' }],
+    } })
+    expect(spec).not.toBeNull()
+    if (!spec) return
+    const view = render(<DiagramSurface spec={spec} />)
+    expect(view.container.querySelectorAll('svg polyline')).toHaveLength(2)
+    expect(screen.getByRole('img').getAttribute('viewBox')).not.toBe('0 0 1000 620')
+    expect(view.container.querySelectorAll('svg text').length).toBe(3)
+  })
+  it('requires explicit clinical coordinates', () => {
+    const spec = genogram()
+    expect(parseDiagramSpec({ ...spec, props: { ...spec.props, nodes: [
+      { id: 'a', label: 'A' }, { id: 'b', label: 'B' },
+    ], edges: [] } })).toBeNull()
+  })
+})
