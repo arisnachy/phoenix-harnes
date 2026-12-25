@@ -534,3 +534,18 @@ test('exhausted localized anchor repair cannot endlessly retry the same immutabl
   assert.deepEqual(findLocalH3StandaloneResume([...prior,call('retry',changed)],'retry'),{ kind:'blocked' })
   assert.deepEqual(findLocalH3StandaloneResume([...prior,human('Reintenta el cortometraje anterior'),call('resume',{})],'resume'),{ kind:'resume',args:original })
 })
+
+test('localized identity retries sharing the actual plan hash recover its first admitted arguments after a verifier upgrade',()=>{
+  const brief='Haz un corto anime de treinta segundos'
+  const first={ ...original,durationSeconds:30,nativeAudio:{ language:'Spanish',voice:'Comic voice',soundscape:'Room',music:'N/A' } }
+  const proposed={ ...first,scenes:['Wrong proposal','One','Two'] }
+  const progress=(callId:string)=>({ type:'tool/media-preview',data:{ callId,kind:'progress',ordinal:0,
+    previewId:'c'.repeat(64)+':progress:references:0:1234',progress:{ phase:'references' } } })
+  const failed=(callId:string)=>({ type:'tool/result',data:{ error:{ code:'PHOENIX_H3_REFERENCE_REVIEW' },message:{
+    source:{ kind:'tool',callId },content:[{ type:'tool-result',isError:true,content:[{ type:'text',
+      text:'Error: La referencia localizada se conserva sin aprobar; no se vuelve a generar.' }] }],
+  } } })
+  const events=[human(brief),call('actual',first),progress('actual'),preview('actual'),failed('actual'),
+    call('rewritten',proposed),progress('rewritten'),failed('rewritten'),human('Reanuda el mismo video sin cambios.'),call('resume',{})]
+  assert.deepEqual(findLocalH3StandaloneResume(events,'resume'),{ kind:'resume',args:first,replayHumanQuote:brief })
+})

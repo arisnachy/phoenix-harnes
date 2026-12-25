@@ -379,12 +379,12 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
   // from the same request. Do not cross into a different human request to rank.
   if(originating[0]&&!standaloneArguments(originating[0].args))return { kind:'unavailable' }
   const source=originating.find(call=>call.rendered||call.terminal)??originating[0]
-  // A repeated portrait rejection may have been internally replayed with the first
+  // A repeated reference rejection may have been internally replayed with the first
   // admitted brief even though the model proposed different arguments. Bind the
   // original exact brief and user intent to the shared Host reference-plan hash.
-  if(!repair&&source?.portraitBlocked&&!source.rendered&&source.referencePlans.size===1){
+  if(!repair&&source&&(source.portraitBlocked||source.guideBlocked)&&!source.rendered&&source.referencePlans.size===1){
     const planHash=[...source.referencePlans][0]
-    const samePlan=originating.filter(c=>c.portraitBlocked&&!c.rendered&&c.referencePlans.size===1
+    const samePlan=originating.filter(c=>(c.portraitBlocked||c.guideBlocked)&&!c.rendered&&c.referencePlans.size===1
       &&planHash!==undefined&&c.referencePlans.has(planHash))
     if(samePlan.length>1){
       const original=samePlan.at(-1)
