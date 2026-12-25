@@ -1003,3 +1003,48 @@ test('qualified standalone native production verifies the longer worker clock an
     assert.equal(renders,1)
   }finally{await rm(root,{ recursive:true,force:true })}
 })
+
+test('a verified pair returns after an object-only insert without cropping the characters again',async()=>{
+  const { prepareNikoAnchors }=await import('../src/local-h3-niko-anchors.ts')
+  const root=await mkdtemp(join(tmpdir(),'phoenix-reappearing-pair-'))
+  try{
+    const p={ ...plan,durationSeconds:18,dialogue:['','',''],scenes:[
+      '[cast: Ana, Luis] Ana and Luis watch the closed suitcase.',
+      '[cut] [cast: none] [anchor: A close-up of the open suitcase on the bench.] A clock glows.',
+      '[cut] [cast: Ana, Luis] [anchor: Ana and Luis look toward the open suitcase on the bench.] Ana quietly reacts.',
+    ] }
+    const timeline=compileNikoTimeline(p)
+    const verified:number[]=[]
+    const deps={
+      drawGroup:async()=>{throw Error('not expected')},
+      drawScene:async(input:{ ordinal:number })=>Buffer.from('group-'+input.ordinal),
+      verifyAnchor:async(input:{ ordinal:number;references:readonly { name:string;png:Buffer }[] })=>{
+        if(input.ordinal===3)assert.deepEqual(input.references.map(r=>r.png.toString()),['crop-Ana','crop-Luis'])
+        verified.push(input.ordinal);return { status:'match' as const }
+      },
+      lease:async<T>(fn:()=>Promise<T>)=>fn(),
+      resolveSpeaker:async(name:string,group:Buffer)=>{
+        assert.equal(group.toString(),'group-1','return after insert must reuse the approved identity, not crop the new shot')
+        return Buffer.from('crop-'+name)
+      },
+    }
+    const anchors=await prepareNikoAnchors(root,p,timeline,deps,new AbortController().signal)
+    assert.deepEqual(verified,[1,2,3])
+    assert.equal(anchors.get(2)?.identities.size,0)
+    assert.deepEqual([...anchors.get(3)!.identities.values()].map(png=>png.toString()),['crop-Ana','crop-Luis'])
+    const records=(await readdir(root)).filter(name=>name.startsWith('anchor-3-identity-v2-canonical-v1-'))
+    assert.equal(records.length,2)
+    for(const path of records){
+      const mark=JSON.parse(await readFile(join(root,path),'utf8')) as { sourceGroupSha:string;status:string }
+      assert.equal(mark.sourceGroupSha,createHash('sha256').update('group-1').digest('hex'))
+      assert.equal(mark.status,'match')
+    }
+    // On recovery, even with a first-shot pointer, the stored policy and receipts remain authoritative.
+    const oldCrop=join(root,'anchor-3-identity-v2-actor-v2-'+createHash('sha256').update('ana').digest('hex').slice(0,16)+'.png')
+    await writeFile(oldCrop,'clipped previous candidate')
+    await writeFile(join(root,'shot-1.json'),'{}')
+    const replay=await prepareNikoAnchors(root,p,timeline,{ ...deps,drawScene:async()=>{throw Error('must not redraw')} },new AbortController().signal)
+    assert.deepEqual([...replay.get(3)!.identities.values()].map(png=>png.toString()),['crop-Ana','crop-Luis'])
+    assert.equal(await readFile(oldCrop,'utf8'),'clipped previous candidate')
+  }finally{await rm(root,{ recursive:true,force:true })}
+})

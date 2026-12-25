@@ -203,6 +203,21 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
       returningCanonicalV1=true
     }
   }
+  // An object-only insert must not erase established character identity. Pin
+  // this new route before rendering; legacy accepted/in-flight revisions retain
+  // their existing crop/canonical contracts without changing the receipt hash.
+  let returningHistoryV1=false
+  if(returningCanonicalV1){
+    const policy=join(folder,'anchor-returning-history-policy-v1.json'),stored=await optional(policy)
+    const value='{"version":1}'
+    if(stored){
+      if(stored.toString()!==value)throw Error('Politica de historial de identidad alterada.')
+      returningHistoryV1=true
+    }else if(!await optional(join(folder,'shot-1.json'))){
+      await writeFile(policy,value,{ flag:'wx' })
+      returningHistoryV1=true
+    }
+  }
   const refs=new Map<string,IdentityRef>((plan.characterReferences??[]).map(ref=>[key(ref.name),ref]))
   for(const shot of timeline.shots.filter(s=>!s.continuation)){
     signal.throwIfAborted()
@@ -358,7 +373,16 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
             const prior=previous.identities.get(key(r.name))
             return prior&&sha(prior)===sha(r.png)
           })?previous:undefined
-        const canonicalSource=pairedCanonicalV1&&pairedScene?pairedScene:independentlyVerified
+        // The current opening has already been independently verified against
+        // its returning references. A detail shot may have no identities at
+        // all; search prior approved openings solely for the exact named
+        // canonical portraits, never for old pose/prop/camera state.
+        const historicalSource=returningHistoryV1&&!deferredOpening&&shot.cast.length===2&&returning.length===2
+          ?[...result.values()].reverse().find(anchor=>!anchor.deferredOpening&&returning.every((r)=>{
+            const prior=anchor.identities.get(key(r.name))
+            return prior!==undefined&&sha(prior)===sha(r.png)
+          })):undefined
+        const canonicalSource=pairedCanonicalV1&&pairedScene?pairedScene:independentlyVerified??historicalSource
         const canonical=canonicalSource?refs.get(label)?.png:undefined
         if(canonical&&canonicalSource){
           if(sha(canonical)===sha(group))throw Error('Identidad canonica no individual.')
