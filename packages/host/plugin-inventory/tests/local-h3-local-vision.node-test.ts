@@ -721,6 +721,23 @@ test('an opening camera cut inspects all retained 39 frames as observation, and 
   assert.equal(calls,1)
 })
 
+test('byte-identical retained opening proves physical equality after all semantic checks, without an extra fallible visual comparison',async()=>{
+  let calls=0
+  const priorTail=[{ firstFrame:105,lastFrame:117,png:pixel },{ firstFrame:118,lastFrame:130,png:pixel },
+    { firstFrame:131,lastFrame:143,png:pixel }]
+  const query={ png:Buffer.from(pixel),prompt:'Same station and closed suitcase.',references:[],ordinal:2,priorFrame:pixel,priorTail,strictAdjacent:true as const }
+  const fetcher:typeof fetch=async()=>{
+    calls++
+    const findings=['cast','props','style','composition','spatialContinuity','actionContinuity'].map(check=>[check,'match','Visible.'])
+    return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(calls===1?{ findings }:{ decision:'match',before:'',after:'',reason:'Incomplete format.' }) } }] })
+  }
+  const result=await verifyH3Anchor(query,{ ...common,fetcher },new AbortController().signal)
+  assert.equal(result.status,'match');assert.equal(calls,1)
+  const rejected=await verifyH3Anchor(query,{ ...common,fetcher:async()=>Response.json({ choices:[{ finish_reason:'stop',
+    message:{ content:JSON.stringify({ findings:['cast','props','style','composition','spatialContinuity','actionContinuity'].map(check=>[
+      check,check==='props'?'mismatch':'match','Required object missing.']) }) } }] }) },new AbortController().signal)
+  assert.equal(rejected.status,'mismatch')
+})
 test('an immediate camera cut cannot approve a contradictory actual hand state just because a planned pose matches',async()=>{
   let calls=0
   const priorTail=[{ firstFrame:105,lastFrame:117,png:pixel },{ firstFrame:118,lastFrame:130,png:pixel },
@@ -737,7 +754,8 @@ test('an immediate camera cut cannot approve a contradictory actual hand state j
     return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({
       decision:'mismatch',before:'Hands clasped in front',after:'Arms down at the sides',reason:'B changes the physical hand position without an action.' }) } }] })
   }
-  const result=await verifyH3Anchor({ png:pixel,prompt:'same scene, arms lowered',references:[],ordinal:2,priorFrame:pixel,priorTail,strictAdjacent:true },{ ...common,fetcher },new AbortController().signal)
+  const changed=Buffer.from(pixel);changed.writeUInt32BE(2,16)
+  const result=await verifyH3Anchor({ png:changed,prompt:'same scene, arms lowered',references:[],ordinal:2,priorFrame:pixel,priorTail,strictAdjacent:true },{ ...common,fetcher },new AbortController().signal)
   assert.equal(result.status,'mismatch');assert.match(result.reason??'',/Hands clasped/);assert.equal(calls,2)
 })
 

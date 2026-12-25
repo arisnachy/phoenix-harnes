@@ -992,6 +992,11 @@ export async function verifyH3Anchor(input: {
     const approve=async():Promise<{ status:'match'|'mismatch'|'unclear';reason?:string }>=>{
       if(!input.strictAdjacent)return { status:'match' }
       if(!input.priorFrame)return unclear('Falta el fotograma anterior para comparar la accion.')
+      // An unchanged, byte-identical retained frame cannot have changed any
+      // visible physical state. The semantic and temporal-tail checks above
+      // still have to pass; distinct frames still need the independent review.
+      if(tail&&pinned()&&input.priorFrame.equals(input.png))
+        return { status:'match',reason:'Exact retained opening bytes; physical state unchanged.' }
       // Independent, plan-blind endpoint comparison: a matching storyboard must
       // never turn an actually unfinished movement into a completed action.
       const raw=await sendVision(localProxy(options.baseURL),options.fetcher??fetch,modelId,
