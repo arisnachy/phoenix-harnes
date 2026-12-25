@@ -995,3 +995,28 @@ test('a detailed bounded positive topology verdict is not rejected for a slightl
   } },new AbortController().signal)
   assert.equal(result.status,'match');assert.equal(calls,4)
 })
+
+test('boundary recovery labels the physical previous/next pair, not two frames of the new shot',async()=>{
+  const boundaryInput={ ...input,rawFrames:5,trimHead:0,trimTail:0,sampleOrdinals:[0,1,2,3,4],
+    timeline:{ ordinal:4,futureScenes:[] },visualOnly:true,boundaryFrame:2 }
+  let calls=0
+  const prompts:string[]=[]
+  const verifier=createH3LocalVisionVerifier({ ...common,sceneSchemaRecovery:true,fetcher:async(_url,opts)=>{
+    calls++
+    const body=JSON.parse(String(opts?.body)),prompt=String(body.messages[0].content)
+    prompts.push(prompt)
+    const checks=(prompt.match(/checks exactos ([^.]+)\./u)?.[1]??'').split(', ')
+    // The observed local model twice cited C,D (both on the new side).
+    // The focused phase must not still request the full category list.
+    const conflicting=checks.length<5&&/EXACTAMENTE cast, props, style, continuity/u.test(prompt)
+    const frames=calls<=2||!prompt.includes('B=ultimo fotograma anterior; C=primer fotograma siguiente')?['C','D']:['B','C']
+    const findings=(conflicting?['cast','props','style','continuity','narrative']:checks)
+      .map(check=>({ check,decision:'match',frames,reason:'Observed state.' }))
+    return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings }) } }] })
+  } })
+  const result=await verifier(boundaryInput,new AbortController().signal)
+  assert.equal(result.status,'consistent-samples')
+  assert.equal(calls,4)
+  assert.match(prompts[2]!,/"frames":\["B","C"\]/u)
+  assert.doesNotMatch(prompts[2]!,/EXACTAMENTE cast, props, style, continuity/u)
+})

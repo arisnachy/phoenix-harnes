@@ -193,7 +193,10 @@ function phaseContract(checks:readonly string[],frames:readonly VisualFrame[],bo
     return ' Etiquetas exactas: '+labels+'. Un par por etiqueta, no repitas ni omitas. JSON exacto: '+JSON.stringify(example)
       +'. Sustituye unclear por el estado observado; otherSpeaker es opcional, solo si hay otro actor inequívoco.'
   }
-  const example={ findings:checks.map(check=>({ check,decision:'unclear',frames:['A'],reason:'Describe evidencia visible.' })) }
+  const pair=boundary===undefined ? [frameLabel(0),frameLabel(frames.length-1)]
+    : [frameLabel(frames.findIndex(f=>f.frame===boundary-1)),frameLabel(frames.findIndex(f=>f.frame===boundary))]
+  const boundaryLabels=boundary===undefined?'': ' '+pair[0]+'=ultimo fotograma anterior; '+pair[1]+'=primer fotograma siguiente. Son la pareja exacta; las otras letras son contexto, no un segundo empalme. '
+  const example={ findings:checks.map(check=>({ check,decision:'unclear',frames:pair,reason:'Describe evidencia visible.' })) }
   const castEvidence=checks.includes('cast')
     ?' Para mismatch de cast agrega transition:{entity,attribute,before,after}: entity identifica un solo actor esperado o extra inequívoco; '
       +'attribute: '+transitionAttributes.join(', ')+'. before es el rasgo visible en la referencia aprobada o estado previo real del extra, '
@@ -206,7 +209,7 @@ function phaseContract(checks:readonly string[],frames:readonly VisualFrame[],bo
       +' usa palabras cortas canonicas. Si no puedes ver el estado, usa unclear; nunca inventes ausencia por oclusion. '
     :''
   return ' Contrato estricto: checks exactos '+checks.join(', ')+'. Etiquetas permitidas: '+labels
-    +'. Usa las letras indicadas (no ordinales de imágenes ni números de referencia). Cada check una vez, solo claves del ejemplo. '
+    +'. Usa las letras indicadas (no ordinales de imágenes ni números de referencia). Cada check una vez, solo claves del ejemplo. '+boundaryLabels
     +(boundary===undefined?'Cita ambas etiquetas extremas para match de escena. ':
       'Para match de props, style, continuity y narrative cita las etiquetas de los fotogramas reales '
       +(boundary-1)+' y '+boundary+' (no solo el contexto). ')
@@ -214,8 +217,7 @@ function phaseContract(checks:readonly string[],frames:readonly VisualFrame[],bo
     +'Ejemplo de formato (decide por la evidencia, no copies estados): '+JSON.stringify(example)+castEvidence+exactBoundary
 }
 const sceneReviewInstructions='Compara referencias aprobadas y el storyboard con inicio, mitad y final reales del candidato. '
-  +'Devuelve solo JSON {findings:[{check,decision,frames,reason}]}. EXACTAMENTE cast, props, style, continuity'
-  +'; añade narrative solamente si se indica una línea temporal. decision: match, mismatch o unclear. '
+  +'Devuelve solo JSON {findings:[{check,decision,frames,reason}]}, con exactamente las categorías enumeradas en el contrato de esta fase. decision: match, mismatch o unclear. '
   +'Comprueba identidad, objetos, geometría, ubicación, vestuario, estilo, iluminación, orientación y continuidad. '
   +H3_STYLE_EVIDENCE_CONTRACT
   +H3_PROP_TOPOLOGY_EVIDENCE_CONTRACT
@@ -244,7 +246,7 @@ const sceneReviewInstructions='Compara referencias aprobadas y el storyboard con
   +'No confundas elementos persistentes con eventos futuros. '
   +'Si no se distingue usa unclear; no inventes lo que no ves. No revises boca ni audio; nunca apruebes una toma.'
 const boundaryReviewInstructions='Solo la frontera fisica indicada por los dos fotogramas adyacentes; las muestras cercanas son contexto de esa transición. '
-  +'Devuelve solo JSON {findings:[{check,decision,frames,reason}]}. EXACTAMENTE cast, props, style, continuity; añade narrative solamente con línea temporal. '
+  +'Devuelve solo JSON {findings:[{check,decision,frames,reason}]}, con exactamente las categorías enumeradas en el contrato de esta fase. '
   +'decision: match, mismatch o unclear. Describe evidencia visible de identidad, vestuario, objetos, estilo, posición, dirección, fase de movimiento y continuidad. '
   +H3_STYLE_EVIDENCE_CONTRACT+H3_PROP_TOPOLOGY_EVIDENCE_CONTRACT
   +'No evalúes la culminación de la escena completa: un gesto o frase posterior no debe existir en el fotograma inicial del corte. '
