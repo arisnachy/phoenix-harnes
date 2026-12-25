@@ -1135,3 +1135,16 @@ test('a returning cast uses accepted wide geometry and one verified opening for 
     assert.deepEqual(guides,[2,3]);assert.deepEqual(renders,[1,2,3])
   }finally{await rm(root,{ recursive:true,force:true })}
 })
+
+test('dual-reference return editing retains both independently identified sources even on a bounded correction',async()=>{
+  const { recoverH3OpeningGuide }=await import('../src/local-h3-niko-anchors.ts')
+  const wide=Buffer.from('historical wide'),actual=Buffer.from('current object detail'),bad=Buffer.from('bad chain')
+  const calls:{ primary:Buffer;secondary:Buffer|undefined }[]=[]
+  const result=await recoverH3OpeningGuide({ group:wide,ordinal:4,prompt:'Restore current object state in the earlier staging.',
+    currentPhysicalReference:actual },async (input)=>{
+    calls.push({ primary:input.references[0]!.png,secondary:input.continuityReference })
+    return calls.length===1?bad:Buffer.from('corrected candidate')
+  },async fn=>fn(),async png=>png===bad?undefined:png,()=>({ png:bad,reason:'Incorrect chain connection' }))
+  assert.deepEqual(calls,[{ primary:wide,secondary:actual },{ primary:bad,secondary:actual }])
+  assert.equal(result?.toString(),'corrected candidate')
+})

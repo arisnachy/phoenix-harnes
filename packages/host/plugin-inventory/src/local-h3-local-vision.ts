@@ -1056,11 +1056,12 @@ export async function verifyH3Anchor(input: {
         const detail=options.resizePng&&scale>1?await options.resizePng(crop,detailSize.width*scale,detailSize.height*scale,signal):crop
         if(!dimensions(detail)||!pinned())return unclear('No se pudo inspeccionar el recorte real.')
         const focus=await sendVision(endpoint,fetcher,modelId,
-          'Compare the actual shared object topology in these two close-up frames. Trace connectors, components, physical contact, attachment and support. Identify visible gaps versus actual contact; never infer attachment from proximity. If a necessary detail or endpoint cannot be seen, return unclear. Only JSON {beforeConnection:string,afterConnection:string,decision:"match"|"mismatch"|"unclear",reason:string}. Each string max 180 characters.',
+          'Compare the actual shared object topology in these two close-up frames. Trace connectors, components, physical contact, attachment and support. Identify visible gaps versus actual contact; never infer attachment from proximity. If a necessary detail or endpoint cannot be seen, return unclear. Only JSON {beforeConnection:string,afterConnection:string,decision:"match"|"mismatch"|"unclear",reason:string}. Connection descriptions max 180 characters; reason max 240 characters.',
           [text('A: exact retained detail.'),image(input.priorFrame),text('B: enlarged actual pixels of proposed opening.'),image(detail)],signal)
         const focused=focus&&typeof focus==='object'&&!Array.isArray(focus)?focus as Record<string,unknown>:undefined
         if(!pinned()||!focused||Object.keys(focused).length!==4||!['match','mismatch','unclear'].includes(String(focused.decision))||
-          ![focused.beforeConnection,focused.afterConnection,focused.reason].every(v=>typeof v==='string'&&v.trim()&&v.length<=180))
+          ![focused.beforeConnection,focused.afterConnection].every(v=>typeof v==='string'&&v.trim()&&v.length<=180)||
+          typeof focused.reason!=='string'||!focused.reason.trim()||focused.reason.length>240)
           return unclear('Inspeccion localizada de conexiones incompleta.')
         if(focused.decision==='match')return { status:'match' }
         return { status:focused.decision as 'mismatch'|'unclear',reason:('Detalle fisico A: '+String(focused.beforeConnection)+' / B: '+String(focused.afterConnection)+' / '+String(focused.reason)).slice(0,500) }

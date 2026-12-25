@@ -1420,7 +1420,16 @@ export class PluginInventoryGateway extends TypertRemoteService {
       const drawPortrait=fluxPortraitRoot&&fluxPortraitWorker?async(input:import('./local-h3-niko-anchors.js').GeneratedPortraitInput)=>
         fluxPortraitWorker.runFluxGpu(fluxPortraitRoot,{ prompt:input.prompt,seed:42,width:1024,height:1024,
           reference:new Blob([Uint8Array.from(input.source)],{ type:'image/png' }) },signal):undefined
-      return await generateLocalNiko(media, brief, local, signal, draw, preview, drawScene, drawPortrait)
+      const drawReturnScene=fluxPortraitRoot&&fluxPortraitWorker?async(input:DrawSceneInput)=>{
+        const primary=input.references[0]?.png,secondary=input.continuityReference
+        if(input.references.length!==1||!primary?.length||!secondary?.length)throw Error('Faltan las dos referencias cinematograficas reales.')
+        return fluxPortraitWorker.runFluxGpu(fluxPortraitRoot,{
+          prompt:input.prompt,width:input.width??1536,height:input.height??1024,seed:input.seed,
+          reference:new Blob([Uint8Array.from(primary)],{ type:'image/png' }),
+          secondaryReference:new Blob([Uint8Array.from(secondary)],{ type:'image/png' }),
+        },signal)
+      }:undefined
+      return await generateLocalNiko(media, brief, local, signal, draw, preview, drawScene, drawPortrait, drawReturnScene)
     }
     if ('scenes' in brief && (brief.artReferences?.length||brief.universalCast))throw Error('Biblioteca visual requiere el director local Niko activo.')
     if ('scenes' in brief && brief.guideWav !== undefined) {

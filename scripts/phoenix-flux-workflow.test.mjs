@@ -24,3 +24,14 @@ test('rejects oversize dimensions, empty prompt, and path traversal', () => {
   assert.throws(() => fluxWorkflow({ prompt: '  ', width: 1024, height: 1024, seed: 42 }))
   assert.throws(() => fluxWorkflow({ prompt: 'x', width: 1024, height: 1024, seed: 42, reference: '../x.png' }))
 })
+
+test('two distinct reference images condition FLUX independently without composing a collage', () => {
+  const graph=fluxWorkflow({prompt:'scene and object',width:1024,height:768,seed:42,reference:'phoenix-wide.png',secondaryReference:'phoenix-object.png'})
+  assert.equal(graph.reference.inputs.image,'phoenix-wide.png')
+  assert.equal(graph.secondaryReference.inputs.image,'phoenix-object.png')
+  assert.deepEqual(graph.secondaryConditioning.inputs.conditioning,['referenceConditioning',0])
+  assert.deepEqual(graph.secondaryConditioning.inputs.latent,['secondaryLatent',0])
+  assert.deepEqual(graph.guide.inputs.conditioning,['secondaryConditioning',0])
+  assert.throws(()=>fluxWorkflow({prompt:'x',width:1024,height:768,seed:42,secondaryReference:'phoenix-object.png'}))
+  assert.throws(()=>fluxWorkflow({prompt:'x',width:1024,height:768,seed:42,reference:'phoenix-wide.png',secondaryReference:'../x.png'}))
+})

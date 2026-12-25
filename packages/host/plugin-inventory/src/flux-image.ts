@@ -24,6 +24,7 @@ export interface FluxImageInput {
   height: number
   seed: number
   reference?: Blob
+  secondaryReference?: Blob
 }
 
 interface FluxWorker {

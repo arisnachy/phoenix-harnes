@@ -49,3 +49,24 @@ test('rejects before any network request when cancelled', async () => {
   await assert.rejects(generateFluxPng(fixture, { port: 18188, signal: ctl.signal, fetchImpl: async () => { calls++; throw new Error('Unexpected') } }), { name: 'AbortError' })
   assert.equal(calls, 0)
 })
+
+test('uploads two references separately and binds their exact receipts to one local graph',async()=>{
+  const names=[]
+  const result=await generateFluxPng({...fixture,reference:new Blob([png],{type:'image/png'}),secondaryReference:new Blob([png],{type:'image/png'})},{
+    port:18188,signal:new AbortController().signal,fetchImpl:async(url,init)=>{
+      assert.equal(url.hostname,'127.0.0.1')
+      if(url.pathname==='/upload/image'){
+        const name=init.body.get('image').name;names.push(name)
+        return response({name,subfolder:'',type:'input'})
+      }
+      if(url.pathname==='/prompt'){
+        const graph=JSON.parse(init.body).prompt
+        assert.equal(names.length,2);assert.notEqual(names[0],names[1])
+        assert.equal(graph.reference.inputs.image,names[0]);assert.equal(graph.secondaryReference.inputs.image,names[1])
+        return response({prompt_id:uuid})
+      }
+      if(url.pathname.startsWith('/history/'))return response({[uuid]:{outputs:{output:{images:[{filename:'phoenix-flux_00001_.png',subfolder:'',type:'output'}]}}}})
+      return new Response(png)
+    }})
+  assert.deepEqual(result,png)
+})

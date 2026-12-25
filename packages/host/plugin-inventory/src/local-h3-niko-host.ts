@@ -220,7 +220,7 @@ with av.open(out) as q:
 /** Host-only experiment with the approved external runtime; no auto-install or cloud fallback. */
 export async function generateLocalNiko(media: { root: string;python: string }, plan: Plan, local: LocalModelRuntimeManager,
   signal: AbortSignal, draw: () => Promise<Buffer>, preview?: NikoPreviewSink, drawScene?: (input: DrawSceneInput) => Promise<Buffer>,
-  drawPortrait?: (input:GeneratedPortraitInput)=>Promise<Buffer>) {
+  drawPortrait?: (input:GeneratedPortraitInput)=>Promise<Buffer>,drawReturnScene?: (input:DrawSceneInput)=>Promise<Buffer>) {
   const selection=await readLocalNikoSelection()
   if(!selection)throw Error('Director local no calificado.')
   const { comfyDir,pin,runtime,original }=selection
@@ -391,10 +391,12 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         return check.status==='match'?png:undefined
       }
       if(historicalFrame){
-        if(!drawScene)return undefined
+        const drawReturn=drawReturnScene??drawScene
+        if(!drawReturn)return undefined
         return await recoverH3OpeningGuide({ group:historicalFrame,ordinal:input.ordinal,
+          ...(drawReturnScene?{ currentPhysicalReference:priorFrame }:{}),
           prompt:'Use the supplied historical approved frame ONLY for the original spatial geometry and cast. Apply the latest observed physical state below; do not reuse an obsolete object state. '+input.prompt },
-        drawScene,deps.lease,edited=>candidate(edited,'reference-edit'),()=>editFinding)
+        drawReturn,deps.lease,edited=>candidate(edited,'reference-edit'),()=>editFinding)
       }
       let subjectContext:Buffer|undefined
       if(samePlace&&priorFrame&&input.cast.length===1&&input.references.length===1){

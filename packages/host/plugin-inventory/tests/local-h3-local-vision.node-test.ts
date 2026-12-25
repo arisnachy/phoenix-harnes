@@ -968,3 +968,30 @@ test('a broad match after an insert still requires focused object evidence from 
   assert.match(result.reason??'',/Different connection/u)
   assert.equal(calls,4);assert.equal(crops,1)
 })
+
+test('a detailed bounded positive topology verdict is not rejected for a slightly longer evidence sentence',async()=>{
+  const changed=Buffer.from(pixel);changed.writeUInt32BE(864,16);changed.writeUInt32BE(480,20)
+  const historical=Buffer.from(pixel);historical.writeUInt32BE(3,16)
+  const detail=Buffer.from(pixel)
+  const tail=[{ firstFrame:105,lastFrame:117,png:pixel },{ firstFrame:118,lastFrame:130,png:pixel },
+    { firstFrame:131,lastFrame:143,png:pixel }]
+  let calls=0
+  const reason='Both images display the identical object topology: a gold pocket watch with a specific chain arrangement resting on purple fabric. '
+    +'The physical contact and component relationships are consistent.'
+  const fetcher:typeof fetch=async()=>{
+    calls++
+    const response=calls===1?{ findings:['cast','props','style','composition','spatialContinuity','actionContinuity']
+      .map(check=>[check,'match','Visible.']) }
+      :calls===2?{ decision:'match',before:'Object on cloth.',after:'Object on cloth.',reason:'Broad match.' }
+        :calls===3?{ decision:'visible',box:[461,853,575,928],object:'Pocket watch and chain' }
+          :{ decision:'match',beforeConnection:'Fine chain attached to the watch bow and coiled on cloth.',
+            afterConnection:'Fine chain attached to the watch bow and coiled on cloth.',reason }
+    return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(response) } }] })
+  }
+  const result=await verifyH3Anchor({ png:changed,priorFrame:pixel,historicalFrame:historical,priorTail:tail,strictAdjacent:true,
+    ordinal:4,prompt:'Return to both actors after the watch insert.',references:[],requireDistinctOpening:true },
+  { ...common,fetcher,cropPng:async(_png,rect)=>{
+    detail.writeUInt32BE(rect.width,16);detail.writeUInt32BE(rect.height,20);return detail
+  } },new AbortController().signal)
+  assert.equal(result.status,'match');assert.equal(calls,4)
+})

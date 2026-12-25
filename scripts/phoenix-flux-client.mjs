@@ -38,19 +38,23 @@ export async function generateFluxPng(args, { port, signal, fetchImpl = fetch })
     if (!res.ok) throw new Error('Local ComfyUI HTTP ' + res.status + ' on ' + path.split('?')[0])
     return res
   }
-  let reference
-  if (args.reference instanceof Blob) {
-    const suffix = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[args.reference.type]
-    if (!suffix || args.reference.size === 0 || args.reference.size > maxBytes) throw new Error('Invalid FLUX source image')
+  if (args.secondaryReference !== undefined && !(args.reference instanceof Blob)) throw new Error('Secondary FLUX reference requires a primary image')
+  const uploadReference = async source => {
+    if (source === undefined) return undefined
+    if (!(source instanceof Blob)) throw new Error('Expected verified reference bytes')
+    const suffix = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[source.type]
+    if (!suffix || source.size === 0 || source.size > maxBytes) throw new Error('Invalid FLUX source image')
     const filename = 'phoenix-' + randomUUID() + '.' + suffix
     const form = new FormData()
-    form.append('image', args.reference, filename)
+    form.append('image', source, filename)
     form.append('type', 'input')
     const uploaded = await (await request('/upload/image', { method: 'POST', body: form })).json()
     if (uploaded.name !== filename || uploaded.subfolder !== '' || uploaded.type !== 'input') throw new Error('Unrecognized FLUX input receipt')
-    reference = filename
-  } else if (args.reference !== undefined) throw new Error('Expected verified reference bytes')
-  const prompt = fluxWorkflow({ ...args, reference })
+    return filename
+  }
+  const reference = await uploadReference(args.reference)
+  const secondaryReference = await uploadReference(args.secondaryReference)
+  const prompt = fluxWorkflow({ ...args, reference, secondaryReference })
   const submitted = await (await request('/prompt', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt, client_id: randomUUID() }),
   })).json()
