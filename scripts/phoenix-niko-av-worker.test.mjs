@@ -235,3 +235,70 @@ test('signed ChatGPT packaged desktop 3D qualifies, not compute, spoofed path or
   assert.equal(assessNikoDesktopGraphics({roots,engines:[engine]}).ok,true);
   for(const bad of [{...engine,desktopPackage:undefined},{...engine,path:'C:\\Temp\\ChatGPT.exe'},{...engine,desktopPackage:{family:'OpenAI.Codex_2p2nqsd0c76g0',verified:false}},{...engine,name:engine.name.replace('3D','Compute_0')}])assert.equal(assessNikoDesktopGraphics({roots,engines:[bad]}).ok,false);
 });
+
+test('native Original 12 and 15 second graphs retain the qualified graph except their frame clock',async()=>{
+  const { H3_ORIGINAL_PROFILE }=await import('./phoenix-ref2va-workflow.mjs')
+  const base={prompt:'A quiet shot.',seed:42,continuation:false,speakerRef:true,profile:H3_ORIGINAL_PROFILE}
+  const legacy=buildNikoPinned22Graph(base)
+  for(const [nativeSeconds,frames] of [[12,294],[15,362]]){
+    const g=buildNikoPinned22Graph({...base,nativeSeconds})
+    assert.equal(g['5'].inputs.length,frames)
+    g['5'].inputs.length=158
+    assert.deepEqual(g,legacy)
+    assert.throws(()=>buildNikoPinned22Graph({...base,nativeSeconds,continuation:true}),/native/i)
+    assert.throws(()=>buildNikoPinned22Graph({...base,nativeSeconds,openingGuide:true}),/native/i)
+    assert.throws(()=>buildNikoPinned22Graph({...base,nativeSeconds,profile:undefined}),/native/i)
+  }
+})
+
+test('native AV sidecars have the measured 12 and 15 second tensor layouts, not a padded six-second layout',()=>{
+  for(const [nativeSeconds,audioSteps,videoSteps,bytes] of [[12,490,87,13655680],[15,603,107,16795008]]){
+    const audioBytes=32*2*audioSteps*4
+    const h={__metadata__:{format:'h3_motion_context_av_v1',pin_frames:'0',geiru_drop:'0'},
+      audio:{dtype:'F32',shape:[1,32,2,audioSteps],data_offsets:[0,audioBytes]},
+      video:{dtype:'F32',shape:[1,24,videoSteps,30,54],data_offsets:[audioBytes,bytes]}}
+    assert.doesNotThrow(()=>validateNikoLatentHeader(h,bytes,0,nativeSeconds))
+    assert.throws(()=>validateNikoLatentHeader(h,bytes-4,0,nativeSeconds),/layout/i)
+    assert.throws(()=>validateNikoLatentHeader({...h,__metadata__:{...h.__metadata__,pin_frames:'22'}},bytes,22,nativeSeconds),/pin|native/i)
+  }
+})
+
+test('native Original admission reads real immutable proof files and rejects changed artifacts and runtime',async()=>{
+  const {mkdtemp,mkdir,writeFile,rm}=await import('node:fs/promises')
+  const {tmpdir}=await import('node:os')
+  const {join}=await import('node:path')
+  const {createHash}=await import('node:crypto')
+  const {readNikoNativeQualification,nikoNativeOriginalGraphPolicySha,nikoNativeAVLayout,ORIGINAL_MODEL_SHA}=await import('./phoenix-niko-av-worker.mjs')
+  const root=await mkdtemp(join(tmpdir(),'niko-native-proof-'))
+  const digest=b=>createHash('sha256').update(b).digest('hex')
+  try{
+    const seconds=12,layout=nikoNativeAVLayout(seconds),runtimeSha=digest('runtime')
+    const directory=join(root,'native-original-qualification-v1','12')
+    await mkdir(directory,{recursive:true})
+    const video=Buffer.alloc(128,7)
+    const h={__metadata__:{format:'h3_motion_context_av_v1',pin_frames:'0',geiru_drop:'0'},
+      audio:{dtype:'F32',shape:[1,32,2,layout.audioSteps],data_offsets:[0,layout.audioBytes]},
+      video:{dtype:'F32',shape:[1,24,layout.videoSteps,30,54],data_offsets:[layout.audioBytes,layout.bytes]}}
+    const header=Buffer.from(JSON.stringify(h)),prefix=Buffer.alloc(8);prefix.writeBigUInt64LE(BigInt(header.length))
+    const latent=Buffer.concat([prefix,header,Buffer.alloc(layout.bytes)])
+    const runtime={profile:'original-anyflow4',modelSha:ORIGINAL_MODEL_SHA,runtimeSha}
+    const candidate={status:'candidate',modelSha:runtime.modelSha,runtimeSha,graphSha:digest('actual-graph'),
+      fps:24,rawFrames:294,deliveredFrames:294,trimHeadFrames:0,trimTailFrames:0,audioSampleRate:32000,
+      audioSamples:392000,peakVRAM:10800,telemetryMisses:0,video:{sha:digest(video),bytes:video.length},
+      latent:{sha:digest(latent),bytes:latent.length,format:'niko-h3-av-safetensors'}}
+    const qa={profile:runtime.profile,notProductionApproval:true,videoSha:digest(video),rawFrames:294,fps:24,editorialFrames:288,
+      retainedPcmByteIdentical:true,asr:{textVerified:true,expected:'hola',first:'hola',second:'hola',bounds:{start:1,end:2}},
+      performance:{peakVRAMMiB:10800,telemetryMisses:0}}
+    const cand=Buffer.from(JSON.stringify(candidate)),qb=Buffer.from(JSON.stringify(qa))
+    const manifest={version:1,approvedForCandidate:true,scope:'independent-opening-only',seconds,...runtime,
+      graphPolicySha:nikoNativeOriginalGraphPolicySha(seconds),candidateSha:digest(cand),qaSha:digest(qb)}
+    for(const [name,data] of [['video.mp4',video],['av.safetensors',latent],['candidate.json',cand],
+      ['qa.json',qb],['manifest.json',Buffer.from(JSON.stringify(manifest))]])await writeFile(join(directory,name),data)
+    const proof=await readNikoNativeQualification(root,seconds,runtime,new AbortController().signal)
+    assert.equal(proof.seconds,12);assert.equal(proof.rawFrames,294)
+    assert.equal(proof.proofSha,digest(JSON.stringify(manifest)))
+    await assert.rejects(readNikoNativeQualification(root,seconds,{...runtime,runtimeSha:digest('different')},new AbortController().signal),/qualification/i)
+    await writeFile(join(directory,'video.mp4'),Buffer.alloc(128,8))
+    await assert.rejects(readNikoNativeQualification(root,seconds,runtime,new AbortController().signal),/qualification/i)
+  }finally{await rm(root,{recursive:true,force:true})}
+})

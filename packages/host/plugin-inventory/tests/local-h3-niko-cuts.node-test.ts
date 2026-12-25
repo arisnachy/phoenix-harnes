@@ -946,3 +946,60 @@ test('deferred multi-actor guide retries from the actual predecessor rather than
   assert.deepEqual(refs,[actual.toString(),actual.toString()])
   assert.equal(result?.toString(),'correct image')
 })
+
+test('native long candidate clock is only admitted by an explicit independent qualification',()=>{
+  const p={ ...plan,scenes:['Aitana holds a key and looks at Vidal.'],dialogue:[''],durationSeconds:12 }
+  assert.throws(()=>compileNikoTimeline(p),/duraci.n/u)
+  const native=compileNikoTimeline(p,{ nativeOriginalSeconds:12 })
+  assert.equal(native.shots[0]?.deliveredFrames,294)
+  assert.equal(native.shots[0]?.keepFrames,288)
+  assert.equal(native.targetFrames,288)
+  const fifteen=compileNikoTimeline({ ...p,durationSeconds:15 },{ nativeOriginalSeconds:15 })
+  assert.equal(fifteen.shots[0]?.deliveredFrames,362)
+  assert.equal(fifteen.targetFrames,360)
+  assert.throws(()=>compileNikoTimeline({ ...p,scenes:['Aitana sits.','Vidal stands.'],dialogue:['',''] },{ nativeOriginalSeconds:12 }),
+    /independent|independiente/u)
+  assert.throws(()=>compileNikoTimeline({ ...p,durationSeconds:15 },{ nativeOriginalSeconds:12 }),/duraci.n|duration/u)
+})
+
+test('qualified standalone native production verifies the longer worker clock and keeps its exact editorial frames',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'phoenix-native-long-production-'))
+  const hash=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex')
+  try{
+    const p={ ...plan,durationSeconds:12,dialogue:[''],scenes:['Aitana stands beside Vidal and both look at the key.'] }
+    const pin={ gpu:'RTX 3060 12GB',core:'0.47.0',
+      checkpointSha:'9255f52b6677845ad238f20dfaafa94727053694127ab7f255c048f0f9365779',
+      graphSha:hash('normal-graph'),workerSha:hash('runtime') }
+    const nativeQualification={ seconds:12 as const,rawFrames:294,proofSha:hash('pilot-proof'),graphPolicySha:hash('native-graph') }
+    let renders=0
+    const deps:NikoProductionDeps={
+      pin,nativeQualification,drawGroup:async()=>Buffer.from('group'),lease:async fn=>fn(),
+      render:async (input)=>{
+        renders++
+        assert.deepEqual(input.nativeQualification,nativeQualification)
+        assert.equal(input.predecessor,undefined)
+        await mkdir(input.attemptRoot,{ recursive:true });const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir)
+        const v=join(dir,'take.mp4'),l=join(dir,'sidecar.safetensors'),vb=Buffer.from('long-take'),lb=Buffer.from('long-av')
+        await writeFile(v,vb);await writeFile(l,lb)
+        return { attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
+          graphSha:nativeQualification.graphPolicySha,modelSha:pin.checkpointSha,runtimeSha:pin.workerSha,previousAcceptedLatentSha:null,
+          status:'candidate',video:{ path:v,sha:hash(vb),bytes:vb.length },
+          latent:{ path:l,sha:hash(lb),bytes:lb.length,format:'niko-h3-av-safetensors' },
+          fps:24,rawFrames:294,trimHeadFrames:0,trimTailFrames:0,deliveredFrames:294,audioSampleRate:32000,audioSamples:392000 }
+      },
+      verify:async (input)=>{assert.equal(input.trimTailFrames,6);return { picture:true,voice:true,tailSpeechFree:true }},
+      assemble:async (paths,out,target,clocks)=>{
+        assert.equal(paths.length,1);assert.equal(target,288);assert.equal(clocks[0]?.deliveredFrames,294)
+        await writeFile(out,'master')
+      },
+    }
+    const signal=new AbortController().signal
+    assert.ok((await produceNikoDirector(root,p,signal,deps)).master)
+    assert.equal(renders,1)
+    assert.ok((await produceNikoDirector(root,p,signal,deps)).master)
+    assert.equal(renders,1)
+    const { nativeQualification:_ignored,...unqualified }=deps
+    await assert.rejects(produceNikoDirector(root,p,signal,unqualified),/duraci.n/u)
+    assert.equal(renders,1)
+  }finally{await rm(root,{ recursive:true,force:true })}
+})

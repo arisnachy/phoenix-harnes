@@ -60,7 +60,14 @@ interface Speech {
   readonly startFrame: number
   readonly endFrame: number
 }
+export interface NativeOriginalQualification {
+  readonly seconds:12|15
+  readonly rawFrames:number
+  readonly proofSha:string
+  readonly graphPolicySha:string
+}
 export interface RuntimeProof {
+  readonly nativeQualification?:NativeOriginalQualification
   readonly mode: Mode
   readonly installed: boolean
   readonly available: boolean
@@ -70,6 +77,7 @@ export interface RuntimeProof {
   readonly cycle?: number
 }
 export interface DirectorInput {
+  readonly nativeQualification?:NativeOriginalQualification
   readonly planRevisionSha: string
   readonly join: 'continue' | 'cut' | 'scene-change'
   readonly preference?: Mode
@@ -122,15 +130,24 @@ export function selectH3Director(input: DirectorInput): Admission {
     kind: 'replan', reason, detail,
   })
   const { join, start, predecessor, pin, references, speech, fps, sampleRate } = input
-  const findApproved = (mode: Mode) => input.proofs.find(proof => proof.mode === mode
+  const native=input.nativeQualification
+  const sameNative=(proof:NativeOriginalQualification|undefined)=>native
+    ?!!proof&&proof.seconds===native.seconds&&proof.rawFrames===native.rawFrames
+      &&proof.proofSha===native.proofSha&&proof.graphPolicySha===native.graphPolicySha
+    :proof===undefined
+  if(native&&(![12,15].includes(native.seconds)||native.rawFrames!==(native.seconds===12?294:362)
+    ||!sha(native.proofSha)||!sha(native.graphPolicySha)||join==='continue'||predecessor
+    ||pin.checkpointSha!=='9255f52b6677845ad238f20dfaafa94727053694127ab7f255c048f0f9365779'))
+    return replan('runtime','Native Original qualification only permits an independent opening.')
+  const findApproved = (mode: Mode) => input.proofs.find(proof => proof.mode === mode&&sameNative(proof.nativeQualification)
     && proof.installed === true && proof.available === true && proof.evidence === 'approved'
     && samePin(proof.pin, pin) && (mode !== 'masked39' || proof.cycle === 5))
   const latent = join === 'continue' ? predecessor?.latent : undefined
   // A continuing shot follows its accepted lineage even if another worker
   // became available. A new base may prefer the promoted masked adapter.
-  const mode = input.preference ?? latent?.mode ?? (findApproved('masked39') ? 'masked39' : 'pinned22')
+  const mode = input.preference ?? latent?.mode ?? (!native&&findApproved('masked39') ? 'masked39' : 'pinned22')
   const approved = findApproved(mode)
-  if ((mode !== 'pinned22' && mode !== 'masked39') || !approved || pin.gpu !== 'RTX 3060 12GB' || !pin.core.trim()
+  if ((mode !== 'pinned22' && mode !== 'masked39') || native&&mode!=='pinned22' || !approved || pin.gpu !== 'RTX 3060 12GB' || !pin.core.trim()
     || ![pin.checkpointSha, pin.graphSha, pin.workerSha].every(sha)) {
     return replan('runtime', 'No hay una prueba aprobada para el worker, versión, tarjeta y grafo activos; no cambies de adaptador en silencio.')
   }
@@ -156,7 +173,7 @@ export function selectH3Director(input: DirectorInput): Admission {
     return replan('reference', 'Falta referencia grupal o retrato exacto del hablante; no sustituyas con texto ni agregues imágenes no admitidas.')
   }
   if (fps !== 24 || sampleRate !== 48000) return replan('clock', 'El perfil aprobado requiere 24 fps y audio a 48 kHz.')
-  const rawFrames = mode === 'masked39' ? 141 : 158
+  const rawFrames = native?.rawFrames??(mode === 'masked39' ? 141 : 158)
   const trimHead = join !== 'continue' ? 0 : mode === 'masked39' ? 39 : 22
   const trimTail = 0
   if (speech && (!Number.isInteger(speech.startFrame) || !Number.isInteger(speech.endFrame)

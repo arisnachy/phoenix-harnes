@@ -120,3 +120,19 @@ test('uses actual usable duration and explicit slow English delivery for animate
   assert.equal(assessLocalH3SpeechBudget({ ...input, dialogue: 'Go, X Æ A-12.' }).status, 'ok')
   assert.equal(assessLocalH3SpeechBudget({ ...input, dialogue: '', durationSeconds: 0 }).status, 'ok')
 })
+
+test('native Original admission requires an exact duration proof and cannot authorize a latent sequel',()=>{
+  const { predecessor:_prior,...base }=request
+  const originalPin={ ...pin,checkpointSha:'9255f52b6677845ad238f20dfaafa94727053694127ab7f255c048f0f9365779' }
+  const qualification={ seconds:12 as const,rawFrames:294,proofSha:sha('1'),graphPolicySha:sha('2') }
+  const proof:RuntimeProof={ ...approved,pin:originalPin,nativeQualification:qualification }
+  const input:DirectorInput={ ...base,join:'cut',pin:originalPin,nativeQualification:qualification,proofs:[proof] }
+  const result=selectH3Director(input)
+  assert.equal(result.kind,'render')
+  if(result.kind==='render')assert.equal(result.clocks.deliveredFrames,294)
+  assert.equal(selectH3Director({ ...input,proofs:[{ ...approved,pin:originalPin }] }).kind,'replan')
+  assert.equal(selectH3Director({ ...input,join:'continue',predecessor:request.predecessor! }).kind,'replan')
+  assert.equal(selectH3Director({ ...input,nativeQualification:{ ...qualification,rawFrames:362 } }).kind,'replan')
+  assert.equal(selectH3Director({ ...input,proofs:[{ ...proof,evidence:'lab' }] }).kind,'replan')
+  assert.equal(selectH3Director({ ...input,proofs:[{ ...proof,nativeQualification:{ ...qualification,proofSha:sha('3') } }] }).kind,'replan')
+})

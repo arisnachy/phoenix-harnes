@@ -8,7 +8,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { mkdir, readFile, writeFile, copyFile, rename, rm, lstat, open, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { selectH3Director, type DirectorInput } from './local-h3-director.js'
+import { selectH3Director, type DirectorInput, type NativeOriginalQualification } from './local-h3-director.js'
 import { createH3ReceiptStore, type H3Candidate } from './local-h3-receipts.js'
 import { buildAcceptedH3Continuity, verifyAcceptedH3Continuity, selectLastApprovedWideAnchor, type AcceptedH3Continuity } from './local-h3-accepted-continuity.ts'
 import { formatAcceptedCinemaExperience, formatPhysicalCustodyEvidence } from './local-h3-cinema-adaptive.ts'
@@ -58,6 +58,7 @@ interface Candidate {
   wallSeconds?: number
 }
 interface RenderInput {
+  nativeQualification?:NativeOriginalQualification
   attemptId: string
   attemptRoot: string
   episodeId: string
@@ -125,6 +126,7 @@ export interface NikoProductionDeps extends AnchorDeps {
   },signal:AbortSignal)=>Promise<H3ActionBridge>
 
   pin: DirectorInput['pin']
+  nativeQualification?:NativeOriginalQualification
   plainDialogue?:boolean
   prepareOpeningGuide?:(input:{
     ordinal:number
@@ -559,20 +561,21 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         || (plan.dialogue && plan.dialogue.length !== total))
     throw Error('Plan del director incompatible.')
   if(plan.nativeAudio.shotAudio && plan.nativeAudio.shotAudio.length!==total)throw Error('Indica un bloque de audio por toma.')
-  let timeline=compileNikoTimeline(plan)
+  const native=deps.nativeQualification
+  let timeline=compileNikoTimeline(plan,native?{ nativeOriginalSeconds:native.seconds }:undefined)
   const { characterReferences: refs = [], artReferences:art=[], storyCheckpoint, ...plain } = plan
   if(storyCheckpoint&&(!plan.series||!/^([a-f0-9]{64})$/u.test(storyCheckpoint.revisionSha)
     ||!Number.isSafeInteger(storyCheckpoint.completed)||storyCheckpoint.completed<0||storyCheckpoint.completed>total))
     throw Error('Invalid trusted story checkpoint.')
   const planSha = hash(JSON.stringify({ plain, refs: refs.map(r => ({ name:r.name,sha:hash(r.png) })),
     ...(art.length?{ art:art.map(({ png,...ref })=>({ ...ref,sha256:hash(png) })) }:{}), pin:deps.pin,...(deps.plainDialogue?{ promptDialect:'original-plain-v1' }:{}),
-    profile:timeline.cutAware?'niko-pinned22-cuts-v1':'niko-pinned22-v1' }))
+    ...(native?{ nativeQualification:native }:{}),profile:timeline.cutAware?'niko-pinned22-cuts-v1':'niko-pinned22-v1' }))
   const episodeId = planSha.slice(0, 32), folder = join(root, episodeId)
   const lock = folder.toLowerCase()
   if (active.has(lock)) throw Error('Este episodio ya se está produciendo.')
   active.add(lock)
   const startedAt=Date.now()
-  const timing=createNikoTiming(root,hash(JSON.stringify(deps.pin)))
+  const timing=createNikoTiming(root,hash(JSON.stringify(native?{ pin:deps.pin,native }:deps.pin)))
   const progress=async (phase:NonNullable<NikoPreview['progress']>['phase'],ordinal:number,
     estimate?:NonNullable<NikoPreview['progress']>['estimate'])=>{
     if(!deps.preview || signal.aborted)return
@@ -720,6 +723,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         objectsSha:hash(priorAnchor.prompt),styleSha:hash(plan.visualStyle??plan.videoPrompt) }:undefined
       if(predecessor&&!priorState)throw Error('Missing accepted predecessor retention state.')
       const admission=selectH3Director({ planRevisionSha:revision,join:clock.continuation?'continue':'cut',start:state,
+        ...(native?{ nativeQualification:native }:{}),
         ...(previo&&predecessor&&priorState?{ predecessor:{ shotId:previo.shotId,accepted:true,sha:previo.video.sha,end:priorState,
           latent:{ mode:'pinned22',format:'niko-h3-av-safetensors',path:'av.safetensors',sha:previo.latent.sha,
             verifiedBytesSha:previo.latent.sha,
@@ -728,9 +732,10 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         references:[{ label:'group',role:'group',sha:groupSha },
           ...(speakerPng&&speaker?[{ label:speaker,role:'speaker' as const,sha:hash(speakerPng) }]:[])],
         ...(speaker?{ speech:{ speaker,voiceId:voice?.voice??plan.nativeAudio.voice,
-          literal:line,startFrame:clock.continuation?30:8,endFrame:134 } }:{}),
+          literal:line,startFrame:clock.continuation?30:8,endFrame:native?clock.keepFrames-2:134 } }:{}),
         fps:24,sampleRate:48000,pin:deps.pin,
-        proofs:[{ mode:'pinned22',installed:true,available:true,evidence:'approved',pin:deps.pin,maxImageRefs:2 }] })
+        proofs:[{ mode:'pinned22',installed:true,available:true,evidence:'approved',pin:deps.pin,maxImageRefs:2,
+          ...(native?{ nativeQualification:native }:{}) }] })
       if(admission.kind!=='render') throw Error(admission.detail)
       let openingGuide:Buffer|undefined
       if(guideEnabled&&!clock.continuation&&ordinal>1&&previo&&prevDir){
@@ -892,7 +897,8 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
             await progress('rendering',ordinal,deps.preview?await timing.estimate(remaining):undefined)
             candidate=await deps.lease(()=>deps.render({ attemptId,
               attemptRoot:renderRoot,episodeId,shotId,planRevisionSha:revision,prompt,seed:repair?(retryOf?45:44):retryOf?43:42,
-              group:renderGroup,speaker:speakerPng,openingGuide,predecessor }).catch((error:unknown)=>{
+              group:renderGroup,speaker:speakerPng,openingGuide,predecessor,
+              ...(native?{ nativeQualification:native }:{}) }).catch((error:unknown)=>{
               renderFailure={ error }
               throw error
             }))
@@ -918,7 +924,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           ||candidate.modelSha!==deps.pin.checkpointSha
           ||candidate.previousAcceptedLatentSha!==(predecessor?.latent.sha??null)
           ||candidate.fps!==24
-          ||candidate.rawFrames!==158
+          ||candidate.rawFrames!==admission.clocks.rawFrames
           ||candidate.trimHeadFrames!==admission.clocks.trimHead
           ||candidate.trimTailFrames!==0
           ||candidate.deliveredFrames!==admission.clocks.deliveredFrames

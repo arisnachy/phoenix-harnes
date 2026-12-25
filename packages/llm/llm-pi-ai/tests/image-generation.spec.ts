@@ -1554,3 +1554,23 @@ it('dispatches one autonomous final cut repair after terminal QA without a new h
   expect(generate).toHaveBeenCalledOnce()
   expect(generate.mock.calls[0]?.[0]).toMatchObject({ ...plan,standaloneRepair:repair.standaloneRepair })
 })
+
+it('routes a 12-second native Original standalone shot to Host admission without silently splitting it',async()=>{
+  const registered=new Map<string,CapturedImageTool>()
+  const generate=vi.fn(async(_plan:unknown)=>{throw Error('Host native qualification check')})
+  const ctx={
+    tools:{ register:(tool:CapturedImageTool&{ name:string })=>{registered.set(tool.name,tool)} },
+    get:()=>({ hybridVideoAvailable:()=>true,videoModelProfile:()=> 'original-anyflow4',generateLocalH3:generate }),
+  } as unknown as Context
+  installCodexImageGeneration(ctx)
+  const tool=registered.get('local_video_generation')!
+  const raw={
+    imagePrompt:'Two realistic actors standing together in a still hallway.',
+    durationSeconds:12,scenes:['One continuous medium shot. Ana looks at the open window. [speaker: Ana]'],
+    dialogue:['Mira por la ventana.'],
+    nativeAudio:{ language:'Spanish',voice:'Natural Latin American Spanish female voice',soundscape:'Wind',music:'N/A' },
+  }
+  await expect(tool.execute(raw,videoToolExecutionForTest())).rejects.toThrow('Host native qualification check')
+  expect(generate.mock.calls[0]?.[0]).toMatchObject({ durationSeconds:12,scenes:raw.scenes,dialogue:raw.dialogue })
+  expect(generate.mock.calls[0]?.[0]).not.toHaveProperty('standaloneSingle15')
+})

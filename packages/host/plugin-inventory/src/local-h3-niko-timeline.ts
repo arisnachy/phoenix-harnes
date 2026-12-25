@@ -33,16 +33,24 @@ const actorKey = nikoIdentityKey
 const cut = CANONICAL_CUT_MARKER
 
 /** Parse explicit first-frame anchors and schedule independent tails before allocating GPU. */
-export function compileNikoTimeline(plan: Plan, options?:{ exactEditorialFrames:96;qualifiedSplit60?:true }): NikoTimeline {
+export function compileNikoTimeline(plan: Plan,
+  options?:{ exactEditorialFrames:96;qualifiedSplit60?:true }|{ nativeOriginalSeconds:12|15 }): NikoTimeline {
   const total=plan.scenes.length
   if(!total || total>240 || !Number.isFinite(plan.durationSeconds) || plan.durationSeconds<=0
     || !plan.nativeAudio || (plan.dialogue && plan.dialogue.length!==total))throw Error('Plan del director incompatible.')
-  if(options && (plan.durationSeconds!==total*4 || total<2 || (total>4&&total!==6&&!(options.qualifiedSplit60===true&&total===15))))throw Error('El director NG requiere tomas editoriales exactas de cuatro segundos.')
+  const native=options&&'nativeOriginalSeconds' in options?options.nativeOriginalSeconds:undefined
+  const editorial=options&&'exactEditorialFrames' in options?options:undefined
+  if(native!==undefined){
+    if(![12,15].includes(native)||total!==1||plan.series||plan.guideWav||plan.standaloneRepair)
+      throw Error('Native Original requires a single independent shot.')
+    if(plan.durationSeconds!==native)throw Error('Native Original duration differs from qualification.')
+  }
+  if(editorial && (plan.durationSeconds!==total*4 || total<2 || (total>4&&total!==6&&!(editorial.qualifiedSplit60===true&&total===15))))throw Error('El director NG requiere tomas editoriales exactas de cuatro segundos.')
   assertNikoPlanPreflight(plan)
   // Contrato común de continuidad: toda ruta, sin depender de la duración ni de la calificación.
   // El split editorial NG (exactEditorialFrames:96) delega la igualdad de endpoints en el revisor
   // local del Host; las comprobaciones estructurales corren siempre aquí.
-  const continuity=assertSharedContinuityGuards(plan.scenes,{ stateEquality:options?.exactEditorialFrames!==96 })
+  const continuity=assertSharedContinuityGuards(plan.scenes,{ stateEquality:editorial?.exactEditorialFrames!==96 })
   const cutAware=!!plan.universalCast||!!plan.artReferences?.length||plan.scenes.slice(1).some(scene=>cut.test(scene))
   const known=new Set<string>()
   let currentCast:readonly string[]=[]
@@ -122,7 +130,7 @@ export function compileNikoTimeline(plan: Plan, options?:{ exactEditorialFrames:
     if(line&&(speakers.length!==1 || (cutAware&&!cast.some(name=>actorKey(name)===actorKey(speakers[0]?.[1]??''))))) {
       throw Error('Falta hablante visible inequívoco en toma '+ordinal)
     }
-    const deliveredFrames=options?.exactEditorialFrames??(continuation?136:158)
+    const deliveredFrames=native===12?294:native===15?362:editorial?.exactEditorialFrames??(continuation?136:158)
     return { ordinal,baseOrdinal,continuation,deliveredFrames,keepFrames:deliveredFrames,scene,anchor,cast,returning }
   })
   const requested=Math.round(plan.durationSeconds*24)
@@ -139,7 +147,7 @@ export function compileNikoTimeline(plan: Plan, options?:{ exactEditorialFrames:
   // Preserve the complete native ending only for a flexible duration.
   // Every earlier cut and latent predecessor keeps its original clock.
   const last=shots.at(-1)
-  const extra=plan.retainedEventContract&&plan.naturalEnding&&!options&&last?last.deliveredFrames-last.keepFrames:0
+  const extra=plan.retainedEventContract&&plan.naturalEnding&&!editorial&&last?last.deliveredFrames-last.keepFrames:0
   if(last&&extra>0)last.keepFrames=last.deliveredFrames
   for(const shot of shots){
     const dialogue=plan.dialogue?.[shot.ordinal-1]?.trim()??''

@@ -11,6 +11,7 @@ import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promi
 import { isAbsolute,join } from 'node:path'
 import { promisify } from 'node:util'
 import type { Plan } from './local-h3-production.js'
+import type { NativeOriginalQualification } from './local-h3-director.js'
 import { produceNikoDirector, repairNikoShot, type NikoProductionDeps, type NikoGuideReview, type NikoPreviewSink } from './local-h3-niko-production.js'
 import { verifyLocalH3Dialogue, type NativeH3SpeechBounds, type H3SpeechEvidence } from './local-h3-dialogue.js'
 import { alignNgShotSpeech } from './local-h3-ng-speech.js'
@@ -80,9 +81,11 @@ export async function localNikoDirectorEnabled():Promise<boolean>{
 type Worker = { renderNikoPinned22Candidate(input: Parameters<NikoProductionDeps['render']>[0] & {
   mediaRoot: string
   comfyDir: string
-  runtime: typeof runtime & { profile?:string }
+  runtime: typeof runtime & { profile?:string;nativeQualification?:NativeOriginalQualification }
   signal: AbortSignal
 }): ReturnType<NikoProductionDeps['render']>
+readNikoNativeQualification(root:string,seconds:12|15,
+  runtimeConfig:typeof runtime & { profile?:string },signal:AbortSignal):Promise<NativeOriginalQualification>
 fingerprintNikoRuntime(path: string, signal: AbortSignal,profile?:string): Promise<string>
 NIKO_GUIDED_GRAPH_POLICY_SHA:string
 NIKO_ORIGINAL_PINNED22_GRAPH_POLICY_SHA:string
@@ -199,6 +202,11 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
   if(original&&pin.graphSha!==worker.NIKO_ORIGINAL_PINNED22_GRAPH_POLICY_SHA)throw Error('Cambió el grafo aprobado del perfil original.')
   if (await worker.fingerprintNikoRuntime(comfyDir,signal,runtime.profile) !== pin.workerSha) throw Error('Cambió el runtime aprobado de dirección.')
   const { standaloneRepair,...originalPlan }=plan
+  const nativeSeconds=original&&plan.scenes.length===1&&(plan.durationSeconds===12||plan.durationSeconds===15)
+    ?plan.durationSeconds:undefined
+  if(nativeSeconds&&(plan.series||plan.guideWav||standaloneRepair))
+    throw Error('Long native Original is only qualified for an independent shot.')
+  const nativeQualification=nativeSeconds?await worker.readNikoNativeQualification(media.root,nativeSeconds,runtime,signal):undefined
   const root=join(media.root,'phoenix-niko-production-v1')
   await mkdir(root,{ recursive:true })
   let released=true
@@ -251,7 +259,8 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
   }
   let approvedSeamFinish:{ sha:string;plan:H3SeamFinishBoundary[] }|undefined
   const deps:NikoProductionDeps = {
-    pin,...(original?{ plainDialogue:true }:{}),drawGroup:draw,...(preview ? { preview } : {}),...(drawScene ? { drawScene }:{}),
+    pin,...(original?{ plainDialogue:true }:{}),...(nativeQualification?{ nativeQualification }:{}),drawGroup:draw,
+    ...(preview ? { preview } : {}),...(drawScene ? { drawScene }:{}),
     reviewPlan:(candidate,turn)=>reviewNikoPlanBatches(candidate,(batch,start,batchSignal)=>
       assessNgBoundaryPlan(batch,{ ...options,recoverDerivedGraph:true,batchStartOrdinal:start },batchSignal),turn),
     reframeScene: input=>reframeH3ApprovedPortrait(media.python,input.group,input.portrait,signal),
@@ -368,7 +377,8 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       drawScene,deps.lease,edited=>candidate(edited,'reference-edit'),()=>editFinding)
     },
     render:async input=>worker.renderNikoPinned22Candidate({ ...input,mediaRoot:media.root,comfyDir,
-      runtime:input.openingGuide?{ ...runtime,graphPolicySha:original
+      runtime:input.nativeQualification?{ ...runtime,nativeQualification:input.nativeQualification,
+        graphPolicySha:input.nativeQualification.graphPolicySha }:input.openingGuide?{ ...runtime,graphPolicySha:original
         ?worker.NIKO_ORIGINAL_GUIDED_GRAPH_POLICY_SHA:worker.NIKO_GUIDED_GRAPH_POLICY_SHA }:runtime,signal }),
     resolveSpeaker:async(name,group,traits,canonical)=>{
       let diagnostic='No se obtuvo evidencia visual.'

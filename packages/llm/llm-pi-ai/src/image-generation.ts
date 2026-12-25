@@ -2027,6 +2027,9 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Si el candidato anterior del Director NG rechazado conserva sus referencias y el usuario pide rehacer o corregir el mismo video, llama standaloneRepair con el ordinal de la toma visual afectada, direction en ingles que corrija los hallazgos y replacementScene fiel al guion original. El Host comprueba si existen tomas aprobadas y permite solo el alcance seguro; no inventes otro plan ni pidas otra confirmacion si el usuario ya autorizo la reparacion.',
       'REVISA UNA TOMA GUARDADA: si el usuario pide conservar las anteriores, o el Host confirma dos defectos en el corte final independiente con prefijo aprobado, usa exclusivamente standaloneRepair {ordinal,direction} y solo incluye replacementScene si debe sustituirse la escena completa; nunca envíes otro guion completo.',
       'Usa MiniMax H3 primero para crear video. Para verificar disponibilidad sin renderizar usa local_video_status.',
+      'El Original AnyFlow2 admite solicitar una toma nativa independiente de 12 o 15 segundos con audio nativo y un hablante; '
+        +'el Host comprueba evidencia real para la duracion, tarjeta y runtime antes de renderizar. No conviertas esa solicitud en tomas de seis segundos. '
+        +'Si la accion precede al dialogo, reserva tiempo real para ambos. No se aceptan continuaciones latentes largas sin calificacion.',
       'Si falla, informa por qué y pide permiso antes de ofrecer otro motor. Primero planifica el guion y el reparto.',
       ...localH3PreflightGuide,
       'Qwen Image dibuja la referencia fija. MiniMax H3 híbrido usa también el último fotograma de cada toma.',
@@ -2393,7 +2396,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           ||explicitSingle15Multi&&(!Array.isArray(args.dialogueTurns)
           ||args.dialogueTurns.length<2||args.dialogueTurns.length>3||args.dialogue!==undefined))
           throw Error('Usa 2–3 dialogueTurns solo para la conversacion de una toma de 15 segundos explicitamente solicitada, sin dialogue.')
-        if(explicitSingle15&&(!hybrid||!singularity||savedOperation||standaloneRepair||preencoderResume||existing?.kind==='resume'
+        if(explicitSingle15&&(!hybrid||(!singularity&&(!originalAnyFlow||explicitSingle15Multi))||savedOperation||standaloneRepair||preencoderResume||existing?.kind==='resume'
           ||args.durationSeconds!==15||!Array.isArray(args.scenes)||args.scenes.length!==1||!args.nativeAudio
           ||args.resume===true||args.seriesId!==undefined||args.episode!==undefined||args.cast!==undefined||args.guideWav!==undefined
           ||args.characters!==undefined||args.repairShots!==undefined))
@@ -2563,7 +2566,9 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           ...(production.speakerVoices?{ speakerVoices:production.speakerVoices }:{}) })
         const qualifiedSingle15=explicitSingle15&&durationSeconds===15&&scenes.length===1&&hybrid&&singularity&&!!nativeAudio
           &&!savedOperation&&!standaloneRepair
-        const unsupported = shortShotProfile&&!qualifiedSingle15
+        const originalNativeSingle=originalAnyFlow&&hybrid&&(durationSeconds===12||durationSeconds===15)&&scenes.length===1
+          &&!!nativeAudio&&guideWav===undefined&&!savedOperation&&!standaloneRepair&&!explicitSingle15Multi
+        const unsupported = shortShotProfile&&!qualifiedSingle15&&!originalNativeSingle
           ? singularityShotPlanIssue(durationSeconds, scenes.length,qualifiedShape,qualified60) : undefined
         if (unsupported) throw Error(unsupported)
         let reviewTarget:{ candidateSha:string }|undefined

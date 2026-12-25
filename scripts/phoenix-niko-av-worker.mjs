@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { copyFile, lstat, mkdir, open, realpath, writeFile, readdir } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, open, realpath, writeFile, readdir, readFile } from 'node:fs/promises'
 import { execFile, spawn } from 'node:child_process'
 import { createServer } from 'node:net'
 import { isAbsolute, join, relative, win32 } from 'node:path'
@@ -18,14 +18,28 @@ const validSha = x => typeof x === 'string' && /^[a-f0-9]{64}$/u.test(x)
 const id = x => typeof x === 'string' && /^[a-zA-Z0-9_-]{1,96}$/u.test(x)
 const png = b => Buffer.isBuffer(b) && b.length >= 24 && b.length <= 24 * 1024 * 1024 && b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))
 
+/** Native frame and AV tensor grids measured on the pinned Original runtime.
+ * The ordinary six-second path remains byte-for-byte unchanged. */
+export function nikoNativeAVLayout(nativeSeconds=6){
+  const clocks=new Map([[6,[158,47,263]],[12,[294,87,490]],[15,[362,107,603]]])
+  const clock=clocks.get(nativeSeconds)
+  if(!clock)throw Error('Unknown native shot clock')
+  const [frames,videoSteps,audioSteps]=clock
+  const audioBytes=32*2*audioSteps*4
+  return {frames,videoSteps,audioSteps,audioBytes,bytes:audioBytes+24*videoSteps*30*54*4}
+}
+
 /** The exact lab-approved pinned22 graph. Only the delivery paths and ordered references are isolated per attempt. */
-export function buildNikoPinned22Graph({prompt, seed, continuation, speakerRef, openingGuide=false,profile=H3_SINGULARITY_PROFILE}) {
+export function buildNikoPinned22Graph({prompt, seed, continuation, speakerRef, openingGuide=false,profile=H3_SINGULARITY_PROFILE,nativeSeconds=6}) {
   if (typeof continuation !== 'boolean' || typeof speakerRef !== 'boolean') throw Error('Invalid Niko input')
   if(typeof openingGuide!=='boolean'||(openingGuide&&continuation))throw Error('Invalid opening guide for latent continuation')
   if(![H3_SINGULARITY_PROFILE,H3_ORIGINAL_PROFILE].includes(profile)) throw Error('Unknown Niko profile')
+  const layout=nikoNativeAVLayout(nativeSeconds)
+  if(nativeSeconds!==6&&(profile!==H3_ORIGINAL_PROFILE||continuation||openingGuide))
+    throw Error('Long native Original qualification permits independent first shots only')
   const g = buildRef2vaGraph(prompt, seed, 6, false, false, 0, '480p', profile, 'niko-structured')
   const node = (class_type,inputs) => ({class_type, inputs})
-  g['5'].inputs.length = 158
+  g['5'].inputs.length = layout.frames
   g['16'].inputs.image = 'cast-group.png'
   if (speakerRef) {
     g['36'] = node('LoadImage',{image:'speaker.png'})
@@ -164,13 +178,15 @@ export function parseNikoOutputs(job) {
 }
 
 /** Check file layout before a sidecar can become an accepted predecessor. */
-export function validateNikoLatentHeader(header, bytes, expectedPin) {
+export function validateNikoLatentHeader(header, bytes, expectedPin,nativeSeconds=6) {
+  const layout=nikoNativeAVLayout(nativeSeconds)
+  if(nativeSeconds!==6&&expectedPin!==0)throw Error('Long native sidecar cannot be used as pinned continuation')
   if(![0,22].includes(expectedPin) || header?.__metadata__?.format!=='h3_motion_context_av_v1'
     ||header.__metadata__.pin_frames!==String(expectedPin)||header.__metadata__.geiru_drop!=='0') throw Error('Wrong AV format or pin')
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
-  if(bytes!==7376768||header.audio?.dtype!=='F32'||header.video?.dtype!=='F32'
-    ||!same(header.audio.shape,[1,32,2,263])||!same(header.video.shape,[1,24,47,30,54])
-    ||!same(header.audio.data_offsets,[0,67328])||!same(header.video.data_offsets,[67328,7376768])
+  if(bytes!==layout.bytes||header.audio?.dtype!=='F32'||header.video?.dtype!=='F32'
+    ||!same(header.audio.shape,[1,32,2,layout.audioSteps])||!same(header.video.shape,[1,24,layout.videoSteps,30,54])
+    ||!same(header.audio.data_offsets,[0,layout.audioBytes])||!same(header.video.data_offsets,[layout.audioBytes,layout.bytes])
     ||Object.keys(header).some(k=>!['__metadata__','audio','video'].includes(k))) throw Error('Wrong native AV layout')
 }
 async function fileReceipt(root,name,min,max,signal) {
@@ -182,7 +198,7 @@ async function fileReceipt(root,name,min,max,signal) {
   for await(const chunk of createReadStream(path,{signal})) hash.update(chunk)
   return {path,sha:hash.digest('hex'),bytes:stat.size}
 }
-async function validateSidecar(path,bytes,pin) {
+async function validateSidecar(path,bytes,pin,nativeSeconds=6) {
   const f=await open(path,'r')
   try {
     const prefix=Buffer.alloc(8)
@@ -191,8 +207,56 @@ async function validateSidecar(path,bytes,pin) {
     if(!Number.isSafeInteger(n)||n<16||n>64*1024||n+8>=bytes) throw Error('Invalid safetensors header')
     const head=Buffer.alloc(n)
     if((await f.read(head,0,n,8)).bytesRead!==n) throw Error('Short safetensors header')
-    validateNikoLatentHeader(JSON.parse(head.toString('utf8')),bytes-n-8,pin)
+    validateNikoLatentHeader(JSON.parse(head.toString('utf8')),bytes-n-8,pin,nativeSeconds)
   } finally {await f.close()}
+}
+/** Independent Original native proof qualifies only a candidate clock, never delivery. */
+export function nikoNativeOriginalGraphPolicySha(seconds){
+  if(![12,15].includes(seconds))throw Error('Invalid native qualification duration')
+  return sha(JSON.stringify(buildNikoPinned22Graph({
+    prompt:'Qualification template',seed:42,continuation:false,speakerRef:true,profile:H3_ORIGINAL_PROFILE,nativeSeconds:seconds,
+  })))
+}
+export async function readNikoNativeQualification(mediaRoot,seconds,runtime,signal){
+  const fail=()=>{throw Error('Native Original qualification missing, changed, or not valid for this runtime')}
+  if(![12,15].includes(seconds)||runtime?.profile!==H3_ORIGINAL_PROFILE
+    ||runtime.modelSha!==ORIGINAL_MODEL_SHA||!validSha(runtime.runtimeSha))fail()
+  signal.throwIfAborted()
+  const root=await realpath(mediaRoot)
+  const folder=join(root,'native-original-qualification-v1',String(seconds))
+  for(const path of [join(root,'native-original-qualification-v1'),folder]){
+    const stat=await lstat(path).catch(()=>undefined)
+    if(!stat?.isDirectory()||stat.isSymbolicLink()||await realpath(path)!==path)fail()
+  }
+  const checked=async(name,min,max)=>fileReceipt(folder,name,min,max,signal).catch(error=>{signal.throwIfAborted();fail(error)})
+  const load=async name=>{
+    const r=await checked(name,2,64*1024),bytes=await readFile(r.path,{signal})
+    if(sha(bytes)!==r.sha)fail()
+    return { value:JSON.parse(bytes.toString('utf8')),sha:r.sha }
+  }
+  const {value:m,sha:proofSha}=await load('manifest.json')
+  const graphPolicySha=nikoNativeOriginalGraphPolicySha(seconds)
+  if(m.version!==1||m.approvedForCandidate!==true||m.scope!=='independent-opening-only'||m.seconds!==seconds
+    ||m.profile!==runtime.profile||m.modelSha!==runtime.modelSha||m.runtimeSha!==runtime.runtimeSha||m.graphPolicySha!==graphPolicySha)fail()
+  const {value:c,sha:candidateSha}=await load('candidate.json')
+  const {value:q,sha:qaSha}=await load('qa.json')
+  const layout=nikoNativeAVLayout(seconds)
+  if(candidateSha!==m.candidateSha||qaSha!==m.qaSha||c.status!=='candidate'||c.modelSha!==runtime.modelSha
+    ||c.runtimeSha!==runtime.runtimeSha||!validSha(c.graphSha)||c.fps!==24||c.rawFrames!==layout.frames
+    ||c.deliveredFrames!==layout.frames||c.trimHeadFrames!==0||c.trimTailFrames!==0||c.audioSampleRate!==32000
+    ||Math.abs(c.audioSamples-Math.round(layout.frames*32000/24))>1||!Number.isFinite(c.audioSamples)
+    ||c.telemetryMisses!==0||!Number.isFinite(c.peakVRAM)||c.peakVRAM<=0||c.peakVRAM>12000
+    ||q.profile!==runtime.profile||q.notProductionApproval!==true||q.rawFrames!==layout.frames||q.editorialFrames!==seconds*24
+    ||q.fps!==24||q.retainedPcmByteIdentical!==true||q.asr?.textVerified!==true
+    ||typeof q.asr.expected!=='string'||!q.asr.expected.trim()||q.asr.first!==q.asr.expected||q.asr.second!==q.asr.expected
+    ||!Number.isFinite(q.asr.bounds?.start)||!Number.isFinite(q.asr.bounds?.end)
+    ||q.asr.bounds.start<0||q.asr.bounds.end<=q.asr.bounds.start||q.asr.bounds.end>seconds-.08
+    ||q.performance?.telemetryMisses!==0||q.performance.peakVRAMMiB!==c.peakVRAM)fail()
+  const video=await checked('video.mp4',100,25*1024*1024),latent=await checked('av.safetensors',100,layout.bytes+65544)
+  if(video.sha!==q.videoSha||video.sha!==c.video?.sha||video.bytes!==c.video.bytes||latent.sha!==c.latent?.sha
+    ||latent.bytes!==c.latent.bytes||c.latent.format!=='niko-h3-av-safetensors')fail()
+  await validateSidecar(latent.path,latent.bytes,0,seconds)
+  return { seconds,rawFrames:layout.frames,proofSha,graphPolicySha }
 }
 async function getPort(){
   const s=createServer()
@@ -343,7 +407,7 @@ export async function pollNikoQueuedJob({gpu,history,signal,pause=ms=>sleep(ms,u
       peakVRAM=Math.max(peakVRAM,row.used)
     }catch(error){
       signal.throwIfAborted()
-      if(error?.code==='NIKO_GPU_IDENTITY_CHANGED')throw error
+      if(error?.code==='NIKO_GPU_IDENTITY_CHANGED'||error?.code==='NIKO_QUALIFICATION_LIMIT')throw error
       telemetryMisses++
     }
     signal.throwIfAborted()
@@ -362,7 +426,11 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
   const profile=runtime?.profile??H3_SINGULARITY_PROFILE
   if(![H3_SINGULARITY_PROFILE,H3_ORIGINAL_PROFILE].includes(profile))throw Error('Unknown Niko profile')
   const modelSha=profile===H3_ORIGINAL_PROFILE?ORIGINAL_MODEL_SHA:MODEL_SHA
-  const policySha=profile===H3_ORIGINAL_PROFILE?(openingGuide?NIKO_ORIGINAL_GUIDED_GRAPH_POLICY_SHA:NIKO_ORIGINAL_PINNED22_GRAPH_POLICY_SHA):(openingGuide?NIKO_GUIDED_GRAPH_POLICY_SHA:NIKO_PINNED22_GRAPH_POLICY_SHA)
+  const nativeSeconds=runtime?.nativeQualification?.seconds??6
+  const layout=nikoNativeAVLayout(nativeSeconds)
+  if(nativeSeconds!==6&&(profile!==H3_ORIGINAL_PROFILE||predecessor||openingGuide))throw Error('Long native input must be independent')
+  const policySha=nativeSeconds!==6?nikoNativeOriginalGraphPolicySha(nativeSeconds):
+    profile===H3_ORIGINAL_PROFILE?(openingGuide?NIKO_ORIGINAL_GUIDED_GRAPH_POLICY_SHA:NIKO_ORIGINAL_PINNED22_GRAPH_POLICY_SHA):(openingGuide?NIKO_GUIDED_GRAPH_POLICY_SHA:NIKO_PINNED22_GRAPH_POLICY_SHA)
   if(![mediaRoot,comfyDir,attemptRoot].every(isAbsolute)||![attemptId,episodeId,shotId].every(id)
     ||!validSha(planRevisionSha)||!png(group)||(speaker!==undefined&&!png(speaker))
     ||runtime?.approved!==true||runtime?.mode!=='pinned22'||runtime?.nikoCommit!==NIKO_COMMIT
@@ -373,7 +441,17 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
   const actual=await fingerprintNikoRuntime(comfyDir,signal,profile)
   if(actual!==runtime.runtimeSha) throw Error('Niko runtime fingerprint changed')
   const media=await verifyRef2va(mediaRoot,signal,{id:profile})
-  const graph=buildNikoPinned22Graph({prompt,seed,continuation:!!predecessor,speakerRef:!!speaker,openingGuide:!!openingGuide,profile})
+  if(nativeSeconds!==6){
+    const proof=await readNikoNativeQualification(mediaRoot,nativeSeconds,runtime,signal)
+    if(proof.proofSha!==runtime.nativeQualification.proofSha||proof.graphPolicySha!==policySha)
+      throw Error('Native candidate qualification changed')
+    const memory=await exec('powershell.exe',['-NoProfile','-NonInteractive','-Command',
+      '$m=Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory; [math]::Round(($m.CommitLimit-$m.CommittedBytes)/1GB,2)'],
+    {windowsHide:true,timeout:10000})
+    const free=Number(memory.stdout.trim().replace(',','.'))
+    if(!Number.isFinite(free)||free<28)throw Error('Insufficient native Windows commit margin')
+  }
+  const graph=buildNikoPinned22Graph({prompt,seed,continuation:!!predecessor,speakerRef:!!speaker,openingGuide:!!openingGuide,profile,nativeSeconds})
   const trim=predecessor?22:0
   if(predecessor && (predecessor.accepted!==true||predecessor.tailSpeechFree!==true||predecessor.mode!=='pinned22'
     ||predecessor.episodeId!==episodeId||predecessor.planRevisionSha!==planRevisionSha||predecessor.runtimeSha!==runtime.runtimeSha
@@ -403,12 +481,22 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
   await writeFile(join(work,'attempt.json'),JSON.stringify({...identity,status:'prepared'}),{flag:'wx',signal})
   // Refuse a competing GPU workload even if an upstream caller forgot to release the chat model.
   const gpu=async()=>{
-    const {stdout}=await exec('nvidia-smi',['--query-gpu=name,memory.used,utilization.gpu','--format=csv,noheader,nounits'],{windowsHide:true,timeout:4000})
-    const [name,used,util]=stdout.trim().split(',').map(x=>x.trim())
+    const query=nativeSeconds===6?'name,memory.used,utilization.gpu':'name,memory.used,utilization.gpu,temperature.gpu'
+    const {stdout}=await exec('nvidia-smi',['--query-gpu='+query,'--format=csv,noheader,nounits'],{windowsHide:true,timeout:4000})
+    const [name,used,util,temp]=stdout.trim().split(',').map(x=>x.trim())
     if(name&&used&&util&&!/RTX 3060/i.test(name))
       throw Object.assign(Error('Unqualified GPU identity'),{code:'NIKO_GPU_IDENTITY_CHANGED'})
     if(!name||!used||!util||!Number.isFinite(Number(used))||!Number.isFinite(Number(util)))
       throw Error('Unavailable GPU telemetry')
+    if(nativeSeconds!==6){
+      if(!temp||!Number.isFinite(Number(temp))||Number(temp)>=83)
+        throw Object.assign(Error('Native-long thermal limit'),{code:'NIKO_QUALIFICATION_LIMIT'})
+      const memory=await exec('powershell.exe',['-NoProfile','-NonInteractive','-Command',
+        '$m=Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory; [math]::Round(($m.CommitLimit-$m.CommittedBytes)/1GB,2)'],
+      {windowsHide:true,timeout:5000})
+      const free=Number(memory.stdout.trim().replace(',','.'))
+      if(!Number.isFinite(free)||free<4)throw Object.assign(Error('Native-long Windows commit below safe margin'),{code:'NIKO_QUALIFICATION_LIMIT'})
+    }
     return {used:Number(used),util:Number(util)}
   }
   const port=await prepareNikoWorkerStart({work,identity,signal,gpu,desktopGraphics:collectNikoDesktopGraphics,getPort}),base='http://127.0.0.1:'+port
@@ -449,16 +537,16 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
     })
     const names=parseNikoOutputs(job)
     const video=await fileReceipt(output,names.video,100,25*1024*1024,signal)
-    const latent=await fileReceipt(output,names.latent,100,9*1024*1024,signal)
-    await validateSidecar(latent.path,latent.bytes,trim)
+    const latent=await fileReceipt(output,names.latent,100,nativeSeconds===6?9*1024*1024:layout.bytes+65544,signal)
+    await validateSidecar(latent.path,latent.bytes,trim,nativeSeconds)
     const {stdout}=await exec(media.python,['-I','-X','utf8','-c',mediaProbe,video.path],{windowsHide:true,timeout:30000,signal})
     const observed=JSON.parse(stdout)
-    const deliveredFrames=158-trim
+    const deliveredFrames=layout.frames-trim
     if(observed.codec!=='h264'||observed.width!==864||observed.height!==480||observed.fps!==24
       ||observed.frames!==deliveredFrames||observed.audioCodec!=='aac'||observed.audioSampleRate!==32000
       ||Math.abs(observed.audioSamples-Math.round(deliveredFrames*32000/24))>1)throw Error('Incorrect candidate AV clocks')
     const receipt={...identity,promptId,status:'candidate',video,latent:{...latent,format:'niko-h3-av-safetensors'},
-      fps:24,rawFrames:158,trimHeadFrames:trim,trimTailFrames:0,deliveredFrames,
+      fps:24,rawFrames:layout.frames,trimHeadFrames:trim,trimTailFrames:0,deliveredFrames,
       audioSampleRate:observed.audioSampleRate,audioSamples:observed.audioSamples,duration:deliveredFrames/24,
       wallSeconds:(Date.now()-started)/1000,peakVRAM,telemetryMisses}
     await writeFile(join(work,'candidate.json'),JSON.stringify(receipt),{flag:'wx',signal})
