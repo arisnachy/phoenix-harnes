@@ -344,7 +344,8 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     }
     if(Array.from({ length:ordinal-1 },(_,i)=>i+1).some(i=>!verified.has(i)))
       return { kind:'unavailable' }
-    return { kind:'resume',args:originalArgs }
+    return { kind:'resume',args:originalArgs,
+      ...(record(originalArgs.nativeAudio)&&origin.humanQuote.trim()?{ replayHumanQuote:origin.humanQuote }:{}) }
   }
   if(repair&&previous.some(call=>call.request===currentRequest&&call.terminal&&!call.denied))
     return { kind:'unavailable' }
@@ -372,7 +373,8 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
   }
   const args=standaloneArguments(source?.args)
   if(!args)return { kind:'unavailable' }
-  return { kind:'resume',args }
+  return { kind:'resume',args,
+    ...(repair&&record(args.nativeAudio)&&source?.humanQuote.trim()?{ replayHumanQuote:source.humanQuote }:{}) }
 }
 
 function hasExplicitPreservationQuote(quote:string):boolean {

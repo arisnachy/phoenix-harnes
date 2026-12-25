@@ -469,3 +469,18 @@ test('an exhausted initial reference review blocks rebuilding the complete plan 
   assert.deepEqual(findLocalH3StandaloneResume([...prior,call('retry',{})],'retry'),{ kind:'blocked' })
   assert.deepEqual(findLocalH3StandaloneResume([...prior,human('Haz otro video distinto'),call('new',changed)],'new'),{ kind:'normal' })
 })
+
+test('a native audio repair after multiple resumes replays the original user intent and retained event contract',()=>{
+  const brief='Crea un corto anime de misterio de 30 segundos con varias tomas de aproximadamente seis segundos. Dialogo breve en espanol latino, MiniMax local, sin musica.'
+  const plan={ ...original,durationSeconds:30,scenes:['One','Two','Three','Four','Five'],
+    nativeAudio:{ language:'Spanish',voice:'verifiable',soundscape:'station ambience',music:'N/A' } }
+  const media=(callId:string,kind:string,ordinal:number)=>({ type:'tool/media-preview',data:{
+    callId,kind,previewId:'a'.repeat(64)+':'+kind+':'+ordinal+':'+'b'.repeat(64) } })
+  const repair={ standaloneRepair:{ ordinal:4,direction:'Repair the same fourth shot only.' } }
+  const events=[human(brief),call('origin',plan),media('origin','accepted',1),result('origin','PHOENIX_H3_QA_TERMINAL'),
+    human('Retoma el mismo video sin cambios.'),call('resume-1',{}),media('resume-1','accepted',2),
+    media('resume-1','accepted',3),media('resume-1','rejected',4),result('resume-1','PHOENIX_H3_QA_TERMINAL'),
+    human('Repara únicamente la toma 4 del mismo video. Conserva las tomas 1 a 3 aprobadas y continúa el plan original.'),
+    call('repair',repair)]
+  assert.deepEqual(findLocalH3StandaloneResume(events,'repair',true),{ kind:'resume',args:plan,replayHumanQuote:brief })
+})

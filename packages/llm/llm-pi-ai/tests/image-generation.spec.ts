@@ -1622,3 +1622,29 @@ it('replays an exact Original native 15-second brief after a reference-only reje
   expect(generate.mock.calls[0]?.[0]).toMatchObject(plan)
   expect(generate.mock.calls[0]?.[0]).not.toHaveProperty('standaloneSingle15')
 })
+
+it('dispatches native-audio selective repair with the exact same effective Host plan hash inputs',async()=>{
+  const generate=vi.fn(async(_plan:unknown)=>{throw Error('Host reached')})
+  const tool=nativeVideoToolForTest(generate)
+  const human=(text:string)=>({ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',text }] } })
+  const call=(callId:string,args:unknown)=>({ type:'tool/call',data:{ callId,name:'local_video_generation',arguments:JSON.stringify(args) } })
+  const media=(callId:string,kind:string,ordinal:number)=>({ type:'tool/media-preview',data:{ callId,kind,ordinal,
+    previewId:'a'.repeat(64)+':'+kind+':'+ordinal+':'+'b'.repeat(64) } })
+  const plan={ imagePrompt:'Railway station at night',durationSeconds:30,scenes:['Wait','Look','Watch','React','Train arrives'],
+    nativeAudio:{ language:'Spanish',voice:'Dominican voices',soundscape:'Station ambience',music:'N/A' } }
+  const brief='Crea un corto anime de 30 segundos con tomas aproximadas de seis segundos, español latino y sin música.'
+  const base=[human(brief),call('original',plan)]
+  const exec=(callId:string,events:unknown[])=>({ callId,signal:new AbortController().signal,
+    agent:{ options:{ provider:'phoenix-local' },session:{ header:{ cwd:tmpdir() },events } } })
+  await expect(tool.execute(plan,exec('original',base))).rejects.toThrow('Host reached')
+  const repair={ standaloneRepair:{ ordinal:4,direction:'Preserve the valid previous shots and correct only this one.' } }
+  const events=[...base,media('original','accepted',1),media('original','accepted',2),media('original','accepted',3),
+    media('original','rejected',4),{ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:'original' } },error:{ code:'PHOENIX_H3_QA_TERMINAL' } } },
+    human('Repara solo la toma 4 del mismo video; conserva las tres aprobadas.'),call('repair',repair)]
+  await expect(tool.execute(repair,exec('repair',events))).rejects.toThrow('Host reached')
+  const first=generate.mock.calls[0]?.[0] as Record<string,unknown>
+  const { standaloneRepair,...recovered }=generate.mock.calls[1]?.[0] as Record<string,unknown>
+  expect(standaloneRepair).toEqual(repair.standaloneRepair)
+  expect(first.retainedEventContract).toBe(true)
+  expect(recovered).toEqual(first)
+})
