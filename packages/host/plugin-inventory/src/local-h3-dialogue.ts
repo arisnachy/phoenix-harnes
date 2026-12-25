@@ -91,6 +91,24 @@ export interface H3SpeechEvidence {
 }
 const tokens = (value: string): string[] => value.normalize('NFKC').toLocaleLowerCase('es').match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
 
+// Detect an extra spoken phrase despite disagreement on its spelling. Never use
+// recognition of a repetition to certify pronunciation or accept a take.
+export function repeatedH3Tail(expected:string,first:Transcript,second:Transcript,third:string):boolean {
+  const script=tokens(expected),a=tokens(first.text),b=tokens(second.text),c=tokens(third)
+  const x=first.bounds,y=second.bounds
+  if(script.length<3||!x||!y||!(Math.abs(x.end-y.end)<=.35))return false
+  for(let n=3;n<=Math.min(script.length,Math.floor(a.length/2),Math.floor(b.length/2));n++){
+    const repeated=(words:string[])=>words.slice(-n).every((word,i)=>word===words[words.length-2*n+i])
+    if(!repeated(a)||!repeated(b)||repeated(script))continue
+    const tail=script.slice(-n)
+    if(!tail.every((w,i)=>w===b[b.length-n+i]))continue
+    if(a.length<=script.length||b.length<=script.length||c.length<=script.length)continue
+    if(c.at(-1)===tail.at(-1)&&c.slice(0,-2).includes(tail[n-1]??'')
+      &&!script.slice(0,-1).includes(tail[n-1]??''))return true
+  }
+  return false
+}
+
 /** Reconstruct actual lexical words from the independent subword clock.
  * No word-time allocation from transcript text, punctuation, or multiword tokens. */
 export function independentH3WordTrace(
@@ -335,6 +353,13 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
     }
     return 'review'
   }
+  if(second&&heard.length>wanted.length&&checked.length>wanted.length&&wanted.length>=3
+    &&!hasLine(checked)){
+    const dir=await resolveH3IndependentAsrDirectory(signal)
+    const other=dir?await transcribeIndependent(video,dir,signal,maxEvidenceSeconds):null
+    signal.throwIfAborted()
+    if(other&&repeatedH3Tail(expected,primary,second,other.text))return false
+  }
   // A short unsolicited word is a real defect only when a different recognizer
   // and the stronger Whisper pass independently agree. A single noisy read,
   // regional spelling, or a natural vocal reaction still cannot force a rerender.
@@ -344,6 +369,7 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
     const third=independentDir?await transcribeIndependent(video,independentDir,signal,maxEvidenceSeconds):null
     signal.throwIfAborted()
     if(third!==null){
+      if(repeatedH3Tail(expected,primary,second,third.text))return false
       const independent=tokens(third.text)
       if(independent.length===checked.length
         &&checked.every((word,i)=>unaccent(word)===unaccent(independent[i]??''))

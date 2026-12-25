@@ -455,6 +455,15 @@ export function buildNikoSpeechTimingDirective(deliveredFrames:number,keepFrames
     +' Keep the planned ambient sound continuous.'
 }
 /** Compile only facts scheduled for this take. Episode synopsis and legacy audio are not shot directions. */
+export function shotDelivery(scene:string,line:string):string|undefined {
+  const notes=Array.from(scene.matchAll(/\[delivery:([^\]]*)\]/giu))
+  if(!notes.length)return undefined
+  const cue=notes[0]?.[1]?.trim()
+  if(notes.length!==1||!line.trim()||!cue||cue.length>140||/[<>\[\r\n"“”]/u.test(cue))
+    throw Error('Usa una indicación de interpretación breve por frase, sin texto hablado.')
+  return cue
+}
+
 interface NikoPromptContext {
   actorSeconds?:number
   cast:readonly string[]
@@ -478,7 +487,7 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
   const single=plan.scenes.length===1
   if(audio.shotAudio && audio.shotAudio.length!==plan.scenes.length)throw Error('Indica un bloque de audio por toma.')
   const scoped=audio.shotAudio?.[ordinal-1]??(single?audio:undefined)
-  const clean=(value:string)=>value.replace(/\[(?:speaker|cast|anchor):[^\]]+\]|\[cut\]/giu,' ')
+  const clean=(value:string)=>value.replace(/\[(?:speaker|cast|anchor|delivery):[^\]]+\]|\[cut\]/giu,' ')
     .split(line||'\0').join('').trim()
   const anchorDescription=context?.anchorDescription??/\[anchor:\s*([^\]]+)\]/iu.exec(scene)?.[1]
   const action=clean(scene),overview=single?clean(plan.videoPrompt):''
@@ -504,7 +513,7 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
   const leading=firstPost>=0&&firstPre<0?following.slice(0,firstPost).join(' '):''
   const preSpeech=firstPre>=0?preceding.slice(firstPre).join(' '):''
   const postSpeech=lastPost>=0?following.slice(firstPre>=0?0:firstPost,lastPost+1).join(' '):''
-  const spokenDirection=[preSpeech,postSpeech].filter(Boolean).join(' ')
+  const spokenDirection=[preSpeech,postSpeech,shotDelivery(scene,line)].filter(Boolean).join(' ')
   const afterSpeech=lastPost>=0?following.slice(lastPost+1).join(' '):afterMarker
   const beforeSpeech=[before,leading].filter(Boolean).join(' ')
   const cast=context?.cast.length?context.cast:plan.characterReferences?.length?plan.characterReferences.map(r=>r.name):speaker?[speaker]:[]
@@ -608,6 +617,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
     throw Error('Plan del director incompatible.')
   if(plan.nativeAudio.shotAudio && plan.nativeAudio.shotAudio.length!==total)throw Error('Indica un bloque de audio por toma.')
   if(plan.actorVoiceGuide&&(!deps.prepareActorVoice||deps.nativeQualification||!plan.speakerVoices?.length))throw Error('Guía de actor no disponible; no se sustituirá la voz.')
+  const deliveries=plan.scenes.map((scene,i)=>shotDelivery(scene,plan.dialogue?.[i]??''))
   const native=deps.nativeQualification
   let timeline=compileNikoTimeline(plan,native?{ nativeOriginalSeconds:native.seconds }:undefined)
   const { characterReferences: refs = [], artReferences:art=[], storyCheckpoint, ...plain } = plan
@@ -884,7 +894,8 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         if(!speaker||!voice||!deps.prepareActorVoice)throw Error('Falta identidad vocal del hablante.')
         const following=timeline.shots[ordinal]?.continuation===true
         const deadline=nikoSpeechDeadline(clock.deliveredFrames,clock.deliveredFrames-clock.keepFrames,following)
-        actorGuide=await deps.prepareActorVoice({ folder,revision,ordinal,speaker,style:voice.voice,
+        const delivery=deliveries[ordinal-1]
+        actorGuide=await deps.prepareActorVoice({ folder,revision,ordinal,speaker,style:voice.voice,...(delivery?{ delivery }:{}),
           appearance:voice.speakerAppearance,language:plan.nativeAudio.language,line,
           maxSeconds:deadline-.10,recovered:!!await optional(pointer) },signal)
       }

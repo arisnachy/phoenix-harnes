@@ -9,6 +9,7 @@ export interface NikoActorVoiceInput {
   ordinal:number
   speaker:string
   style:string
+  delivery?:string
   appearance?:'adult-woman'|'adult-man'|'girl'|'boy'|undefined
   language:string
   line:string
@@ -33,7 +34,9 @@ export async function prepareNikoActorVoiceGuide(input:NikoActorVoiceInput,signa
     throw Error('Plan de voz del actor inválido.')
   const gender=input.appearance==='girl'||input.appearance==='adult-woman'?'feminine':input.appearance==='boy'||input.appearance==='adult-man'?'masculine':'neutral'
   const style=input.style,actorId='actor-'+digest(JSON.stringify({ speaker:input.speaker.normalize('NFKC').trim().toLowerCase(),style,language:'es-419' })).slice(0,32)
-  const request:QwenVoiceArtifactInput={ actorId,voiceDesign:style,gender,language:'es-419',text:input.line }
+  const voiceDesign=input.delivery?style+'. Delivery: '+input.delivery:style
+  if(voiceDesign.length>500)throw Error('Acorta la dirección vocal sin modificar la identidad.')
+  const request:QwenVoiceArtifactInput={ actorId,voiceDesign,gender,language:'es-419',text:input.line }
   const identity={ version:1,revision:input.revision,ordinal:input.ordinal,request }
   const stem=join(input.folder,'shot-'+input.ordinal+'-actor-guide-'+digest(JSON.stringify(identity)).slice(0,24))
   const wavPath=stem+'.wav',receiptPath=stem+'.json'

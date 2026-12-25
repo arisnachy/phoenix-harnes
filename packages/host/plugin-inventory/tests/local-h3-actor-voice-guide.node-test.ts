@@ -13,3 +13,21 @@ test('durable exact guide is reused without re-synthesis and mismatched bytes fa
 test('missing recovered guide refuses regeneration; overlong voice refuses video admission',async()=>{const folder=await mkdtemp(join(tmpdir(),'niko-voice-'));try{const b=wav(),wavPath=join(folder,'source.wav');await writeFile(wavPath,b);let calls=0;const render=async()=>{calls++;return{ wavPath,receiptPath:'unused',sha256:hash(b),seconds:1 }};await assert.rejects(prepareNikoActorVoiceGuide({ ...base,folder,recovered:true },signal,render),/recuperación|conservad/i);assert.equal(calls,0);await assert.rejects(prepareNikoActorVoiceGuide({ ...base,folder,maxSeconds:.5 },signal,render),/duración|tiempo/i)}finally{await rm(folder,{ recursive:true,force:true })}})
 import { produceNikoDirector,type NikoProductionDeps } from '../src/local-h3-niko-production.ts'
 test('a failed voice preparation never creates an ambiguous render pointer',async()=>{const root=await mkdtemp(join(tmpdir(),'niko-guide-pointer-'));try{let prepared=0;const pin={ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:hash(Buffer.from('model')),graphSha:hash(Buffer.from('graph')),workerSha:hash(Buffer.from('worker')) };const plan={ workspace:root,imagePrompt:'Cat alone on sofa',videoPrompt:'Cat speaks to camera',scenes:['[speaker: Cat] Cat smiles and speaks to camera.','Cat rests quietly.'],dialogue:['Hola.',''],nativeAudio:{ language:'Spanish',voice:'cartoon cat',soundscape:'quiet',music:'N/A' },speakerVoices:[{ speaker:'Cat',voice:'original warm cartoon cat' }],durationSeconds:12,actorVoiceGuide:true as const };const deps:NikoProductionDeps={ pin,drawGroup:async()=>Buffer.from('group'),resolveSpeaker:async()=>Buffer.from('speaker'),lease:async fn=>fn(),prepareActorVoice:async()=>{prepared++;throw Error('VOICE_TOO_LONG')},render:async()=>{throw Error('GPU must not start')},verify:async()=>{throw Error('Unexpected verdict')},assemble:async()=>{throw Error('Unexpected assembly')} };await assert.rejects(produceNikoDirector(root,plan,signal,deps),/VOICE_TOO_LONG/);assert.equal(prepared,1);for(const dir of await readdir(root,{ withFileTypes:true })){if(dir.isDirectory())assert.ok(!(await readdir(join(root,dir.name))).includes('shot-1.json'),'voice failure must not leave a render pointer')}}finally{await rm(root,{ recursive:true,force:true })}})
+
+test('performance directs synthesis without changing the casting key or spoken words',async()=>{
+  const folder=await mkdtemp(join(tmpdir(),'niko-delivery-'))
+  try{
+    const b=wav(),wavPath=join(folder,'source.wav'),ids=new Set<string>()
+    await writeFile(wavPath,b)
+    for(const delivery of ['gentle onset','joyful finish']){
+      await prepareNikoActorVoiceGuide({ ...base,folder,delivery },new AbortController().signal,async (input)=>{
+        ids.add(input.actorId)
+        assert.equal(input.voiceDesign,base.style+'. Delivery: '+delivery)
+        assert.equal(input.text,base.line)
+        return { wavPath,receiptPath:'unused',sha256:hash(b),seconds:1 }
+      })
+    }
+    assert.equal(ids.size,1)
+    assert.equal((await readdir(folder)).filter(name=>name.endsWith('.json')).length,2)
+  }finally{await rm(folder,{ recursive:true,force:true })}
+})

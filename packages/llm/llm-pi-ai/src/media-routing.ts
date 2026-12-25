@@ -91,6 +91,8 @@ export const localH3PreflightGuide = [
     + 'Distribuye el tiempo en finales de planos independientes con margen de voz y pose final, no aceleres o inventes fotogramas.',
   'Lista de control final antes de usar la herramienta: confirma duración exacta del usuario, cantidad de tomas y segundos útiles; '
     + 'cada escena con diálogo tiene una sola etiqueta [speaker: Nombre] que coincide con el cast y speakerVoices; las escenas sin diálogo no llevan esa etiqueta. '
+    + 'Para diálogo nuevo, escribe lo que el personaje intenta conseguir u ocultar ante su interlocutor. Usa su vocabulario, una reacción y subtexto en lugar de nombrar la emoción. '
+    + 'Con actorVoiceGuide añade en scenes una sola [delivery: breath catches, then a softer relieved finish] por frase, adaptada al arco, ritmo y respiración del personaje. Mantén speakerVoices estable y dialogue solo literal. Conserva intactos los planes ya aprobados. '
     + 'El primer fotograma de cada corte empieza en la posición alcanzada, no reinicia la acción del anterior. Revisa también extras, puertas, objetos y dirección de cámara. '
     + 'Una consulta de estado no es una nueva producción. Si hay una referencia conservada, recupera el plan admitido y no uses los valores predeterminados.',
   'Corrige contradicciones antes de llamar a local_video_generation: revisa quién está dónde, qué sabe y qué está haciendo, '
