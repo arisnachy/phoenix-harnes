@@ -1634,7 +1634,7 @@ it('dispatches native-audio selective repair with the exact same effective Host 
     nativeAudio:{ language:'Spanish',voice:'Dominican voices',soundscape:'Station ambience',music:'N/A' } }
   const brief='Crea un corto anime de 30 segundos con tomas aproximadas de seis segundos, español latino y sin música.'
   const base=[human(brief),call('original',plan)]
-  const exec=(callId:string,events:unknown[])=>({ callId,signal:new AbortController().signal,
+  const exec=(callId:string,events:readonly { type:string;data:unknown }[])=>({ callId,signal:new AbortController().signal,
     agent:{ options:{ provider:'phoenix-local' },session:{ header:{ cwd:tmpdir() },events } } })
   await expect(tool.execute(plan,exec('original',base))).rejects.toThrow('Host reached')
   const repair={ standaloneRepair:{ ordinal:4,direction:'Preserve the valid previous shots and correct only this one.' } }
