@@ -1574,3 +1574,36 @@ it('routes a 12-second native Original standalone shot to Host admission without
   expect(generate.mock.calls[0]?.[0]).toMatchObject({ durationSeconds:12,scenes:raw.scenes,dialogue:raw.dialogue })
   expect(generate.mock.calls[0]?.[0]).not.toHaveProperty('standaloneSingle15')
 })
+
+
+it('replays an exact Original native 15-second brief after a reference-only rejection',async()=>{
+  const registered=new Map<string,CapturedImageTool>()
+  const generate=vi.fn(async(_plan:unknown)=>{throw Error('Host native qualification check')})
+  installCodexImageGeneration({
+    tools:{ register:(tool:CapturedImageTool&{ name:string })=>{registered.set(tool.name,tool)} },
+    get:()=>({ hybridVideoAvailable:()=>true,videoModelProfile:()=> 'original-anyflow4',generateLocalH3:generate }),
+  } as unknown as Context)
+  const tool=registered.get('local_video_generation')!
+  const plan={
+    imagePrompt:'Two siblings stand together in a dark hallway.',
+    durationSeconds:15,scenes:['One continuous shot. Elena looks at the window. [speaker: Elena]'],
+    dialogue:['Mira por la ventana.'],
+    nativeAudio:{ language:'Spanish',voice:'Latin American Spanish female voice',soundscape:'Wind',music:'N/A' },
+  }
+  const changed={ ...plan,imagePrompt:'A different hallway with different people.' }
+  const human={ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',
+    text:'Crea una sola toma continua nativa de 15 segundos.' }] } }
+  const call=(callId:string,args:unknown)=>({ type:'tool/call',data:{ callId,name:'local_video_generation',arguments:JSON.stringify(args) } })
+  const preview={ type:'tool/media-preview',data:{ callId:'first',kind:'reference',
+    previewId:'a'.repeat(64)+':reference:0:'+'b'.repeat(64) } }
+  const rejection={ type:'tool/result',data:{ error:{ code:'PHOENIX_H3_REFERENCE_REVIEW' },
+    message:{ source:{ kind:'tool',callId:'first' },content:[{ type:'tool-result',isError:true,content:[{ type:'text',
+      text:'Error: No se pudo localizar el hablante en la referencia grupal. Panel seleccionado no confirmado como retrato individual.' }] }] } } }
+  const events=[human,call('first',plan),preview,rejection,call('retry',changed)]
+  const exec={ callId:'retry',signal:new AbortController().signal,agent:{ options:{ provider:'phoenix-local' },
+    session:{ header:{ cwd:tmpdir() },events } } }
+  await expect(tool.execute(changed,exec)).rejects.toThrow('Host native qualification check')
+  expect(generate).toHaveBeenCalledOnce()
+  expect(generate.mock.calls[0]?.[0]).toMatchObject(plan)
+  expect(generate.mock.calls[0]?.[0]).not.toHaveProperty('standaloneSingle15')
+})

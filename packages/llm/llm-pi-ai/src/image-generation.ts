@@ -2396,7 +2396,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           ||explicitSingle15Multi&&(!Array.isArray(args.dialogueTurns)
           ||args.dialogueTurns.length<2||args.dialogueTurns.length>3||args.dialogue!==undefined))
           throw Error('Usa 2–3 dialogueTurns solo para la conversacion de una toma de 15 segundos explicitamente solicitada, sin dialogue.')
-        if(explicitSingle15&&(!hybrid||(!singularity&&(!originalAnyFlow||explicitSingle15Multi))||savedOperation||standaloneRepair||preencoderResume||existing?.kind==='resume'
+        if(explicitSingle15&&(!hybrid||(!singularity&&(!originalAnyFlow||explicitSingle15Multi))||savedOperation||standaloneRepair||preencoderResume||(existing?.kind==='resume'&&!originalAnyFlow)
           ||args.durationSeconds!==15||!Array.isArray(args.scenes)||args.scenes.length!==1||!args.nativeAudio
           ||args.resume===true||args.seriesId!==undefined||args.episode!==undefined||args.cast!==undefined||args.guideWav!==undefined
           ||args.characters!==undefined||args.repairShots!==undefined))

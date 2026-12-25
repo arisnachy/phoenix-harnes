@@ -304,3 +304,34 @@ test('native temporal proof uses tighter actual crops when the wider panels cann
     assert.ok(result.rect.width<rects[0]!.width);assert.ok(result.rect.left>0)
   }
 })
+
+
+test('isolates a uniquely located speaker when both actors occupy the same side panel',async()=>{
+  let calls=0
+  const rects:Array<{ left:number;top:number;width:number;height:number }>=[]
+  const result=await findH3SpeakerCrop(input,{ ...common,
+    fetcher:async()=>{
+      calls++
+      if(calls===1)return answer({ ...unique,visiblePeople:2,box:[20,10,440,700] })('',{})
+      if(calls===2)return answer({ ...proof,otherPeople:true,portrait:false })('',{})
+      if(calls===3)return answer({ match:'unique',speaker:'Ana',tile:'A' })('',{})
+      if(calls===4)return answer({ ...proof,otherPeople:true,portrait:false })('',{})
+      return answer(calls===5?proof:{ ...proof,sameIdentity:false,face:'unclear',portrait:false })('',{})
+    },
+    cropPng:async(source,rect)=>{
+      assert.equal(source,png)
+      rects.push(rect)
+      const b=Buffer.from(png)
+      b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20)
+      b[24]=rects.length
+      return b
+    },
+    composeContactSheet:async()=>png,
+  },signal)
+  assert.ok(result)
+  assert.equal(result.sourceSha,input.sha)
+  assert.equal(result.visiblePeople,2)
+  assert.ok(result.rect.width<rects[1]!.width)
+  assert.ok(result.rect.height<rects[1]!.height)
+  assert.equal(calls,8)
+})

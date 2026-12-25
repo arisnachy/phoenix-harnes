@@ -556,7 +556,7 @@ signal: AbortSignal) {
   const identityDescription=input.canonical
     ? 'Nombre: '+input.speaker+'; compara la identidad visual canonica. La pose, mirada, encuadre y estado de los objetos pueden cambiar. No son rasgos de identidad.'
     : 'Nombre: '+input.speaker+'; rasgos aprobados: '+input.traits
-  const verifyPortrait=async(png:Buffer)=>{
+  const reviewPortrait=async(png:Buffer)=>{
     // Independently judge pixels actually extracted.
     // Never show the original group in this proof: the crop can be empty even when the source has the character.
     const verified=await sendVision(endpoint,request,modelId,
@@ -568,12 +568,11 @@ signal: AbortSignal) {
       [text(identityDescription),
         ...(input.canonical?[text('Referencia canonica:'),image(input.canonical)]:[]),text('RECORTE REAL A VERIFICAR:'),image(png)],signal)
     const proof=verified&&typeof verified==='object'&&!Array.isArray(verified)?verified as Record<string,unknown>:undefined
-    if(!pinned()||!proof||Object.keys(proof).length!==4||proof.sameIdentity!==true||proof.face!=='visible'
-      ||proof.otherPeople!==false||proof.portrait!==true){
-      return false
-    }
-    return true
+    if(!pinned()||!proof||Object.keys(proof).length!==4||proof.sameIdentity!==true||proof.face!=='visible')
+      return { valid:false,containsOthers:false }
+    return { valid:proof.otherPeople===false&&proof.portrait===true,containsOthers:proof.otherPeople===true }
   }
+  const verifyPortrait=async(png:Buffer)=>(await reviewPortrait(png)).valid
   const locate=async(submitted:Buffer,locSize:{ width:number;height:number })=>{
     const instructions='Localiza la cabeza, cabello, cuello y parte superior del vestuario de solo el hablante esperado en esta imagen real. '
     +'Dimensiones exactas de la imagen enviada '+locSize.width+' x '+locSize.height+' píxeles. Usa coordenadas enteras de la imagen enviada, '
@@ -738,7 +737,31 @@ signal: AbortSignal) {
       const selected=soleOverlap&&preferredX!==undefined
         ? [...tiles].sort((a,b)=>Math.abs(a.rect.left+a.rect.width/2-preferredX)-Math.abs(b.rect.left+b.rect.width/2-preferredX))[0]
         : tiles.find(t=>t.label===row.tile)
-      if(!selected||!(await verifyPortrait(selected.png))){
+      const selectedProof=selected?await reviewPortrait(selected.png):undefined
+      if(!selected||!selectedProof?.valid){
+        // Both actors may occupy a single side panel. Only subdivide an independently
+        // confirmed identity contaminated by another person; never retry uncertain identity.
+        if(selected&&selectedProof?.containsOthers&&original.visiblePeople===2&&!input.temporalDetail&&pinned()){
+          const r=selected.rect,w=Math.ceil(r.width*.60),h=Math.ceil(r.height*.55)
+          const confirmed:Array<{ png:Buffer;rect:CropRect;sha:string }>=[]
+          if(w>=48&&h>=48&&w<r.width&&h<r.height){
+            for(const y of [r.top,r.top+r.height-h]){
+              for(const x of [r.left,r.left+r.width-w]){
+                const rect={ left:x,top:y,width:w,height:h }
+                const png=await cropPng(input.png,rect,signal)
+                const d=dimensions(png),sha=createHash('sha256').update(png).digest('hex')
+                if(d?.width!==w||d.height!==h||sha===input.sha||!pinned())
+                  return reject('Subpanel nativo invalido.')
+                if(await verifyPortrait(png))confirmed.push({ png,rect,sha })
+              }
+            }
+          }
+          if(confirmed.length===1&&pinned()){
+            const c=confirmed[0]
+            if(!c)return undefined
+            return { speaker:input.speaker,sourceSha:input.sha,...c,visiblePeople:2 }
+          }
+        }
         const tight=await tightTemporalProof();if(tight)return tight
         return reject('Panel seleccionado no confirmado como retrato individual.')
       }
