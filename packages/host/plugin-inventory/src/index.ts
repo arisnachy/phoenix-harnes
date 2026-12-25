@@ -1457,7 +1457,14 @@ export class PluginInventoryGateway extends TypertRemoteService {
           secondaryReference:new Blob([Uint8Array.from(secondary)],{ type:'image/png' }),
         },signal)
       }:undefined
-      return await generateLocalNiko(media, brief, local, signal, draw, preview, drawScene, drawPortrait, drawReturnScene)
+      const repairScene=primaryFluxRoot&&primaryFluxWorker?async(input:import('./local-h3-niko-anchors.js').RepairSceneInput)=>
+        primaryFluxWorker.runFluxGpu(primaryFluxRoot,{
+          prompt:'Edit the supplied picture itself, correcting only the observed discrepancy. Preserve the same faces, body proportions, poses, camera, background, lighting, wardrobe and every correct object. The intended scene is: '+input.prompt
+            +'. This is the independently observed ERROR to correct, not a desired feature: '+input.finding
+            +'. Do not reproduce the error. Produce one clean continuous cinematic frame.',
+          seed:44,width:1536,height:1024,reference:new Blob([Uint8Array.from(input.candidate)],{ type:'image/png' }),
+        },signal):undefined
+      return await generateLocalNiko(media, brief, local, signal, draw, preview, drawScene, drawPortrait, drawReturnScene,repairScene)
     }
     if ('scenes' in brief && (brief.artReferences?.length||brief.universalCast))throw Error('Biblioteca visual requiere el director local Niko activo.')
     if ('scenes' in brief && brief.guideWav !== undefined) {

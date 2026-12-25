@@ -4,7 +4,7 @@ import { recoverH3OpeningGuide, h3SubjectContextRect, nikoVisualIdentityReferenc
 import { reframeH3ApprovedPortrait } from './local-h3-reframe.js'
 import { assessDiscardedNikoEnding } from './local-h3-niko-tail.js'
 import { nikoSpeechDeadline } from './local-h3-niko-timeline.js'
-import type { DrawSceneInput, GeneratedPortraitInput } from './local-h3-niko-anchors.js'
+import type { DrawSceneInput, GeneratedPortraitInput, RepairSceneInput } from './local-h3-niko-anchors.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
@@ -220,7 +220,8 @@ with av.open(out) as q:
 /** Host-only experiment with the approved external runtime; no auto-install or cloud fallback. */
 export async function generateLocalNiko(media: { root: string;python: string }, plan: Plan, local: LocalModelRuntimeManager,
   signal: AbortSignal, draw: () => Promise<Buffer>, preview?: NikoPreviewSink, drawScene?: (input: DrawSceneInput) => Promise<Buffer>,
-  drawPortrait?: (input:GeneratedPortraitInput)=>Promise<Buffer>,drawReturnScene?: (input:DrawSceneInput)=>Promise<Buffer>) {
+  drawPortrait?: (input:GeneratedPortraitInput)=>Promise<Buffer>,drawReturnScene?: (input:DrawSceneInput)=>Promise<Buffer>,
+  repairScene?: (input:RepairSceneInput)=>Promise<Buffer>) {
   const selection=await readLocalNikoSelection()
   if(!selection)throw Error('Director local no calificado.')
   const { comfyDir,pin,runtime,original }=selection
@@ -288,6 +289,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
   const deps:NikoProductionDeps = {
     pin,...(original?{ plainDialogue:true }:{}),...(nativeQualification?{ nativeQualification }:{}),drawGroup:draw,
     ...(preview ? { preview } : {}),...(drawScene ? { drawScene }:{}),
+    ...(repairScene?{ repairScene }:{}),
     ...(drawPortrait?{ resolveGeneratedPortrait:async(input:GeneratedPortraitInput)=>{
       const descriptionEvidence=await describeH3PortraitSubject(input,options,signal)
       if(!descriptionEvidence)return undefined

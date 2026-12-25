@@ -35,6 +35,7 @@ export function nikoVisualIdentityReferences(input:{
   return refs
 }
 export type DrawSceneInput={ prompt:string;references:readonly IdentityRef[];continuityReference?:Buffer;pairedSceneReference?:Buffer;artReferences?:NonNullable<Plan['artReferences']>;universalCast?:true;ordinal:number;seed:number;width?:number;height?:number }
+export type RepairSceneInput={ candidate:Buffer;prompt:string;finding:string;ordinal:number }
 export type VerifyAnchorInput={ png:Buffer;prompt:string;references:readonly IdentityRef[];artReferences?:NonNullable<Plan['artReferences']>;ordinal:number }
 export type GeneratedPortraitInput={ subject:string;source:Buffer;scene:string;prompt:string }
 export type PortraitDescriptionEvidence={ description:string;subject:string;modelId:string;sourceSha:string;sceneSha:string }
@@ -75,6 +76,7 @@ export interface AnchorDeps{
   allowDeferredPairedOpening?:true
   drawGroup:()=>Promise<Buffer>
   drawScene?:(input:DrawSceneInput)=>Promise<Buffer>
+  repairScene?:(input:RepairSceneInput)=>Promise<Buffer>
   reframeScene?:(input:{ group:Buffer;portrait:Buffer;ordinal:number;prompt:string })=>Promise<Buffer|undefined>
   verifyAnchor?:(input:VerifyAnchorInput)=>Promise<{ status:'match'|'mismatch'|'unclear';reason?:string }>
   previewReference?:(png:Buffer)=>Promise<void>
@@ -349,6 +351,43 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
       retryFinding=(check.reason??(typeof savedReason==='string'?savedReason:undefined))?.slice(0,500)
       if(pairedScene&&await canDefer()){
         deferredOpening=true;group=pairedScene.png;break
+      }
+      // A text-only retry cannot preserve the actual pixels. For a confirmed
+      // first-opening defect, edit its exact source once, before any video
+      // is linked to the references. Keep old raw candidates/verdicts intact.
+      // Older failed text retries are replayed first to bind this new route to
+      // the most recent immutable mismatch, never to an approved source.
+      if(shot.ordinal===1&&deps.repairScene&&retryFinding&&!pairedScene&&
+        (attempt===1||!await optional(base+'-retry.png'))){
+        const repairSource=group
+        const repairBase=base+'-localized-repair-v1',repairPath=repairBase+'.png'
+        const repairReceipt=repairBase+'.verdict.json'
+        const repairIdentity={ exposureHash,ordinal:shot.ordinal,sourceSha:sha(repairSource),findingSha:sha(retryFinding) }
+        let repaired=await optional(repairPath)
+        const existingReceipt=await optional(repairReceipt)
+        if(existingReceipt&&!repaired)throw Error('Localized reference receipt lacks its exact image.')
+        if(!repaired){
+          if(await optional(join(folder,'shot-1.json')))throw Error('Cannot replace a reference linked to a video attempt.')
+          const repair=deps.repairScene
+          repaired=await deps.lease(()=>repair({ candidate:repairSource,prompt,finding:retryFinding??'',ordinal:shot.ordinal }))
+          if(!repaired.length||repaired.length>24_000_000||sha(repaired)===sha(repairSource))
+            throw new HarnessError('La reparacion localizada no produjo una imagen distinta.','PHOENIX_H3_REFERENCE_REVIEW')
+          await writeFile(repairPath,repaired,{ flag:'wx' })
+        }
+        if(sha(repaired)===sha(repairSource))throw Error('Localized reference did not change.')
+        await deps.previewReference?.(repaired)
+        const repairedIdentity={ ...repairIdentity,sha:sha(repaired) }
+        const previousVerdict=await matchRecord(repairReceipt,repairedIdentity)
+        if(previousVerdict!==undefined&&previousVerdict!=='match'&&previousVerdict!=='mismatch'&&previousVerdict!=='unclear')
+          throw Error('Invalid localized reference verdict.')
+        const reviewed=previousVerdict?{ status:previousVerdict,reason:undefined }:await deps.verifyAnchor({
+          png:repaired,prompt,references:returning,ordinal:shot.ordinal,...(artwork.length?{ artReferences:artwork }:{}),
+        })
+        if(!previousVerdict)await writeFile(repairReceipt,JSON.stringify({ ...repairedIdentity,status:reviewed.status,
+          ...(reviewed.reason?{ reason:reviewed.reason.slice(0,500) }:{}) }),{ flag:'wx' })
+        if(reviewed.status!=='match')throw new HarnessError('La referencia localizada se conserva sin aprobar; no se vuelve a generar.','PHOENIX_H3_REFERENCE_REVIEW')
+        group=repaired
+        break
       }
       if(attempt===1||!deps.drawScene)throw new HarnessError('Referencia inicial incorrecta en toma '+shot.ordinal+' tras el reintento permitido.'+(retryFinding?' Evidencia: '+retryFinding:''),'PHOENIX_H3_REFERENCE_REVIEW')
       // Existing legacy attempt may already own this group hash. Do not relink

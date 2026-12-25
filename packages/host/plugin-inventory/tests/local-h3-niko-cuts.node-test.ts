@@ -1209,3 +1209,60 @@ test('dialogue-only ordinal repair upgrade keeps the verified visual guide and a
     assert.equal(renders.filter(n=>n===1).length,1)
   }finally{await rm(root,{ recursive:true,force:true })}
 })
+
+test('FLUX repairs an exact rejected opening instead of redrawing and reuses the sealed correction on resume',async()=>{
+  const { prepareNikoAnchors }=await import('../src/local-h3-niko-anchors.ts')
+  const root=await mkdtemp(join(tmpdir(),'phoenix-flux-local-edit-'))
+  try{
+    const p={ ...plan,durationSeconds:12,scenes:['[cast: Aitana] Aitana holds one bag.',
+      '[cut] [cast: Aitana] [anchor: Aitana is at the door.] She opens it.'],dialogue:['',''] }
+    const timeline=compileNikoTimeline(p),signal=new AbortController().signal
+    let draws=0,edits=0
+    const defect='props: two bags instead of one'
+    const deps={
+      drawGroup:async()=>{throw Error('legacy draw')},
+      drawScene:async(input:{ ordinal:number;seed:number })=>{draws++;return Buffer.from(input.ordinal===1?'two-bags-'+input.seed:'second')},
+      verifyAnchor:async(input:{ png:Buffer;prompt:string })=>input.png.toString().startsWith('two-bags')
+        ?{ status:'mismatch' as const,reason:defect }:{ status:'match' as const },
+      resolveSpeaker:async()=>Buffer.from('portrait'),
+      lease:async<T>(fn:()=>Promise<T>)=>fn(),
+    }
+    // Existing two rejected originals are preserved as-is during migration.
+    await assert.rejects(prepareNikoAnchors(root,p,timeline,deps,signal),/Referencia inicial incorrecta/)
+    assert.equal(draws,2)
+    const repair={ ...deps,repairScene:async(input:{ candidate:Buffer;prompt:string;finding:string;ordinal:number })=>{
+      edits++;assert.equal(input.candidate.toString(),'two-bags-43');assert.equal(input.finding,defect);assert.equal(input.ordinal,1)
+      return Buffer.from('exact-corrected-one-bag')
+    } }
+    const result=await prepareNikoAnchors(root,p,timeline,repair,signal)
+    assert.equal(result.get(1)?.png.toString(),'exact-corrected-one-bag')
+    assert.equal(edits,1);assert.equal(draws,3)
+    assert.equal(await readFile(join(root,'anchor-1.png'),'utf8'),'two-bags-42')
+    assert.equal(await readFile(join(root,'anchor-1-retry.png'),'utf8'),'two-bags-43')
+    await prepareNikoAnchors(root,p,timeline,repair,signal)
+    assert.equal(edits,1);assert.equal(draws,3)
+    await writeFile(join(root,'anchor-1-localized-repair-v1.png'),'tampered')
+    await assert.rejects(prepareNikoAnchors(root,p,timeline,repair,signal),/Recibo de referencia alterado/)
+    assert.equal(edits,1)
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
+
+test('a fresh FLUX mismatch edits once from the first actual image and never redraws after a rejected edit',async()=>{
+  const { prepareNikoAnchors }=await import('../src/local-h3-niko-anchors.ts')
+  const root=await mkdtemp(join(tmpdir(),'phoenix-flux-first-edit-'))
+  try{
+    const p={ ...plan,durationSeconds:12,scenes:['[cast: Aitana] Aitana waits.',
+      '[cut] [cast: Aitana] [anchor: Aitana at the door.] She opens it.'],dialogue:['',''] }
+    const timeline=compileNikoTimeline(p),signal=new AbortController().signal
+    let draws=0,edits=0
+    const deps={
+      drawGroup:async()=>{throw Error('legacy draw')},
+      drawScene:async()=>{draws++;return Buffer.from('first image')},
+      verifyAnchor:async()=>({ status:'mismatch' as const,reason:'props: duplicated bag' }),
+      resolveSpeaker:async()=>Buffer.from('portrait'),lease:async<T>(fn:()=>Promise<T>)=>fn(),
+      repairScene:async(input:{ candidate:Buffer })=>{edits++;assert.equal(input.candidate.toString(),'first image');return Buffer.from('still bad')},
+    }
+    for(let i=0;i<2;i++)await assert.rejects(prepareNikoAnchors(root,p,timeline,deps,signal),/referencia localizada/)
+    assert.equal(draws,1);assert.equal(edits,1)
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
