@@ -1321,6 +1321,14 @@ describe('local series character image workflow', () => {
         'Genera Aika v2 de neon-city usando v1.')
       expect(variant).toMatchObject({ seriesVisualAsset:{ version:'v2',status:'draft' } })
       expect(Buffer.from(await mock.render.mock.calls[2]![0].reference!.arrayBuffer())).toEqual(png)
+      const sideImage=Buffer.from(png)
+      sideImage.writeUInt8(sideImage.readUInt8(42)^1,42)
+      mock.render.mockResolvedValueOnce(sideImage)
+      const profile=await mock.invoke({ prompt:'Aika profile',seriesVisualAsset:{ ...key,version:'v1-profile-left',sourceVersion:'v1',mode:'draft',viewRole:'profile-left' } },
+        'Genera Aika v1-profile-left de neon-city usando v1.')
+      expect(profile).toMatchObject({ referenceSupplied:true,seriesVisualAsset:{ viewRole:'profile-left',baseVersion:'v1',status:'draft' } })
+      expect(Buffer.from(await mock.render.mock.calls[3]![0].reference!.arrayBuffer())).toEqual(png)
+      expect(mock.render.mock.calls[3]![0].prompt).toMatch(/left profile/i)
     }finally{await rm(workspace,{ recursive:true,force:true })}
   })
 

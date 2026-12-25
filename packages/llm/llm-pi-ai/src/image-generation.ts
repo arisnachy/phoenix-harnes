@@ -11,7 +11,7 @@ import { recallSeriesCharacter, rememberSeriesCharacter, stageSeriesVisualAsset,
   recallSeriesVisualAsset, parseSeriesCastSelector,parseSeriesArtSelections,resolveSeriesArtReferences,
   UNIVERSAL_VISUAL_SCOPE,listUniversalVisualAssets,transferApprovedVisualToUniversal,
   parseUniversalActorSelections,resolveUniversalActorReferences,readSeriesVisualDraft,
-  validateUniversalCreativeActorSelections,
+  validateUniversalCreativeActorSelections,CHARACTER_VIEW_ROLES,type CharacterViewRole,
   type SeriesVisualKey,type SeriesVisualKind,type SeriesArtReference } from './series-character-refs.ts'
 import { hybridName, baseName, originalH3Name as originalVideoName, localH3PreflightGuide, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './media-routing.ts'
 /**
@@ -187,6 +187,8 @@ interface ImageGenerationValue {
     status:'draft'|'approved'|'reference-reused'
     sourceSeriesId?:string
     targetSeriesId?:string
+    viewRole?:CharacterViewRole
+    baseVersion?:string
   }
   readonly referenceSupplied?: true
 }
@@ -1352,13 +1354,14 @@ interface SeriesVisualRequest extends SeriesVisualKey {
   readonly sourceSeriesId?:string
   readonly sourceVersion?:string
   readonly candidateSha?:string
+  readonly viewRole?:CharacterViewRole
 }
 function seriesVisualRequest(raw:unknown,requestText:string):SeriesVisualRequest|undefined {
   if(typeof raw!=='object'||raw===null||!('seriesVisualAsset'in raw))return undefined
   const value=raw.seriesVisualAsset
   if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Solicitud visual inválida.')
   const args=value as Record<string,unknown>
-  const { mode,scope,name,kind,version,sourceSeriesId,sourceVersion,candidateSha }=args
+  const { mode,scope,name,kind,version,sourceSeriesId,sourceVersion,candidateSha,viewRole }=args
   const seriesId=scope==='universal'?UNIVERSAL_VISUAL_SCOPE:args.seriesId
   const slug=(v:unknown):v is string=>typeof v==='string'&&/^[a-z0-9][a-z0-9_-]{0,63}$/u.test(v)
   if(typeof mode!=='string'||!['draft','approve','reuse','transfer'].includes(mode)
@@ -1367,8 +1370,10 @@ function seriesVisualRequest(raw:unknown,requestText:string):SeriesVisualRequest
     ||typeof name!=='string'||name.length>120||!/^[\p{L}\p{N}][\p{L}\p{M}\p{N} .'_-]*$/u.test(name.trim())
     ||typeof kind!=='string'||!['character','scene','object'].includes(kind)
     ||Object.keys(args).some(key=>![
-      'mode','scope','seriesId','name','kind','version','sourceSeriesId','sourceVersion','candidateSha',
+      'mode','scope','seriesId','name','kind','version','sourceSeriesId','sourceVersion','candidateSha','viewRole',
     ].includes(key))
+    ||(viewRole!==undefined&&(mode!=='draft'||kind!=='character'||sourceSeriesId!==undefined||!slug(sourceVersion)||
+      !CHARACTER_VIEW_ROLES.includes(viewRole as CharacterViewRole)))
     ||(mode==='transfer'&&(scope!=='universal'||!slug(sourceSeriesId)||!slug(sourceVersion)))
     ||(sourceSeriesId!==undefined&&(!slug(sourceSeriesId)
       ||(mode!=='reuse'&&mode!=='transfer'&&!(mode==='draft'&&sourceVersion!==undefined))))
@@ -1395,7 +1400,7 @@ function seriesVisualRequest(raw:unknown,requestText:string):SeriesVisualRequest
     throw Error('La solicitud actual debe nombrar la serie, el recurso y la versión, y pedir esta acción explícitamente.')
   return { mode:mode as SeriesVisualRequest['mode'],seriesId:String(seriesId),name:name.trim(),kind:kind as SeriesVisualKind,version,
     ...(typeof sourceSeriesId==='string'?{ sourceSeriesId }:{}),...(typeof sourceVersion==='string'?{ sourceVersion }:{}),
-    ...(typeof candidateSha==='string'?{ candidateSha }:{}) }
+    ...(typeof candidateSha==='string'?{ candidateSha }:{}),...(viewRole?{ viewRole:viewRole as CharacterViewRole }:{}) }
 }
 function imageGenerationArgs(args: unknown): ImageGenerationArgs {
   if (typeof args !== 'object' || args === null || Array.isArray(args)) {
@@ -2740,6 +2745,7 @@ export function installCodexImageGeneration(ctx: Context): void {
             kind:{ type:'string',enum:['character','scene','object'] },version:{ type:'string',maxLength:32 },
             sourceSeriesId:{ type:'string',maxLength:64 },sourceVersion:{ type:'string',maxLength:32 },
             candidateSha:{ type:'string',pattern:'^[a-f0-9]{64}$' },
+            viewRole:{ type:'string',enum:[...CHARACTER_VIEW_ROLES],description:'Draft only; use an approved canonical sourceVersion. Render the requested character view, never a new identity.' },
           },
         },
         seriesCharacter: {
@@ -2774,7 +2780,7 @@ export function installCodexImageGeneration(ctx: Context): void {
             properties:{ seriesId:{ type:'string' },scope:{ type:'string',const:'universal' },entityId:{ type:'string' },
               kind:{ type:'string' },name:{ type:'string' },version:{ type:'string' },
               id:{ type:'string' },sha256:{ type:'string' },status:{ type:'string',enum:['draft','approved','reference-reused'] },
-              sourceSeriesId:{ type:'string' },targetSeriesId:{ type:'string' } },
+              sourceSeriesId:{ type:'string' },targetSeriesId:{ type:'string' },viewRole:{ type:'string' },baseVersion:{ type:'string' } },
           },
           seriesCharacter: {
             type: 'object', additionalProperties: false, required: ['mode', 'seriesId', 'name', 'id'],
@@ -2909,7 +2915,7 @@ export function installCodexImageGeneration(ctx: Context): void {
         const retainedDraft=visual?.mode==='draft'&&workspace?await readSeriesVisualDraft(workspace,visual):undefined
         if(retainedDraft&&(retainedDraft.asset.origin?.kind!=='qwen-generated'
           ||retainedDraft.asset.derivedFrom?.id!==savedVisual?.asset.id
-          ||retainedDraft.asset.derivedFrom?.sha256!==savedVisual?.asset.sha256))
+          ||retainedDraft.asset.derivedFrom?.sha256!==savedVisual?.asset.sha256||retainedDraft.asset.viewRole!==visual?.viewRole))
           throw Error('La versión ya existe con otro origen. Usa una versión nueva; no se repite la generación.')
         const identity=savedVisual
           ?'\nPreserve the exact approved '+visual?.kind+' design, proportions, distinctive features and style from the reference.'
@@ -2917,7 +2923,20 @@ export function installCodexImageGeneration(ctx: Context): void {
           :saved===undefined&&qwenReference===undefined?''
             :'\nPreserve the same character identity, face, hair and distinctive features from the supplied reference.'
               +' Change only what the prompt requests.'
-        const qualityBrief = prompt + identity
+        const viewDirections:Record<CharacterViewRole,string>={
+          front:'full-body straight frontal view, neutral pose',
+          'profile-left':'full-body true left profile, facing left',
+          'profile-right':'full-body true right profile, facing right',
+          back:'full-body rear view, looking away',
+          'three-quarter-left':'full-body left three-quarter view',
+          'three-quarter-right':'full-body right three-quarter view',
+          'face-closeup':'close-up of the same face in neutral expression',
+          'full-body':'complete body from head to shoes, natural neutral pose',
+          expressions:'close-up expression reference sheet of the exact same face: neutral, joy, sadness, fear, anger and surprise',
+          wardrobe:'full body with the exact same clothes, footwear and accessories, clear material details',
+        }
+        const viewDirection=visual?.viewRole?'\nCreate '+viewDirections[visual.viewRole]+'. Isolated character reference with neutral background; preserve exact identity, proportions, wardrobe, accessories and artistic style of the approved source. No scene or other characters.':''
+        const qualityBrief = prompt + identity + viewDirection
           + '\n\nKeep the requested style. Use clean contours, crisp edges, and clear details on the main subjects; no halos or artificial grain.'
         const sourcePhoto = seriesRequest || qwenReference === undefined
           ? undefined : await servicesOf(ctx).attachments.readImage(qwenReference, exec.signal)
@@ -2947,7 +2966,7 @@ export function installCodexImageGeneration(ctx: Context): void {
         const character = series?.mode === 'save' && workspace !== undefined
           ? await rememberSeriesCharacter(workspace, series.seriesId, { name: series.name }, data, exec.signal) : saved?.character
         const visualAsset=retained?.asset??(visual?.mode==='draft'&&workspace
-          ?await stageSeriesVisualAsset(workspace,visual,data,exec.signal,savedVisual?.asset):savedVisual?.asset)
+          ?await stageSeriesVisualAsset(workspace,visual,data,exec.signal,savedVisual?.asset,visual.viewRole):savedVisual?.asset)
         const { path, attachment } = await persistProviderRaster(ctx,data,'image/png',
           retained?'retained-visual-reference':'qwen-image-gpu')
         const result = await materializeGeneratedImageInWorkspace(
@@ -2960,6 +2979,8 @@ export function installCodexImageGeneration(ctx: Context): void {
           ...(visualAsset.seriesId===UNIVERSAL_VISUAL_SCOPE?{ scope:'universal' as const }:{ seriesId:visualAsset.seriesId }),
           ...(visualAsset.entityId?{ entityId:visualAsset.entityId }:{}),
           kind:visualAsset.kind,name:visualAsset.name,version:visualAsset.version,id:visualAsset.id,sha256:visualAsset.sha256,
+          ...(visualAsset.viewRole&&visualAsset.derivedFrom?
+            { viewRole:visualAsset.viewRole,baseVersion:visualAsset.derivedFrom.version }:{}),
           status:visual.mode==='draft'?(retainedDraft?.approved?'approved' as const:'draft' as const):visual.mode==='approve'||visual.mode==='transfer'
             ?'approved' as const:'reference-reused' as const,
           ...(visual.sourceSeriesId?{ sourceSeriesId:visual.sourceSeriesId }:{}),

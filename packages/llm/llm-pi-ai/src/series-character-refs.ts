@@ -239,7 +239,14 @@ export type SeriesVisualOrigin=
   |{ kind:'approved-reference-transfer';sourceApprovalSha:string }
   |({ kind:'approved-source-frame'|'approved-first-frame-crop' }&FrameCropOrigin)
   |({ kind:'approved-video-frame';masterSha:string;frameIndex:number }&FrameCropOrigin)
+export const CHARACTER_VIEW_ROLES=['front','profile-left','profile-right','back','three-quarter-left','three-quarter-right','face-closeup','full-body','expressions','wardrobe'] as const
+export type CharacterViewRole=typeof CHARACTER_VIEW_ROLES[number]
+function checkCharacterViewRole(role:unknown): asserts role is CharacterViewRole {
+  if(typeof role!=='string'||!CHARACTER_VIEW_ROLES.includes(role as CharacterViewRole))
+    throw Error('Invalid character view role.')
+}
 export interface SeriesVisualAsset extends SeriesVisualKey {
+  viewRole?:CharacterViewRole
   origin?:SeriesVisualOrigin
   entityId?:string
   id:string
@@ -309,11 +316,17 @@ async function loadVisual(workspace:string,input:SeriesVisualKey) {
     if(derived.kind!==expected.kind||!digestPattern.test(derived.id)||!digestPattern.test(derived.sha256))
       throw Error('Origen de variante visual inválido.')
   }
+  if(raw.viewRole!==undefined){
+    checkCharacterViewRole(raw.viewRole)
+    if(expected.kind!=='character'||!derived||derived.seriesId!==expected.seriesId||
+      normalized(derived.name)!==normalized(expected.name)||derived.version===expected.version||derived.sha256===raw.sha256)
+      throw Error('Invalid character view lineage.')
+  }
   if(raw.origin!==undefined)checkVisualOrigin(raw.origin,png)
   if(raw.origin?.kind==='approved-reference-transfer'&&derived?.sha256!==raw.sha256)
     throw Error('Traslado visual no coincide con su fuente.')
   const record={ ...expected,id,...(raw.entityId?{ entityId:raw.entityId }:{}),sha256:raw.sha256,
-    ...(derived?{ derivedFrom:derived }:{}),...(raw.origin?{ origin:raw.origin }:{}) }
+    ...(derived?{ derivedFrom:derived }:{}),...(raw.origin?{ origin:raw.origin }:{}),...(raw.viewRole?{ viewRole:raw.viewRole }:{}) }
   return { asset:record,png,dir }
 }
 const visualApproval=(asset:SeriesVisualAsset)=>JSON.stringify({
@@ -327,11 +340,11 @@ async function approvedVisual(loaded:{ asset:SeriesVisualAsset;dir:string }):Pro
   }catch(error){if(isMissing(error))return false;throw error}
 }
 export async function stageSeriesVisualAsset(workspace:string,input:SeriesVisualKey,png:Buffer,signal?:AbortSignal,
-  source?:SeriesVisualAsset):Promise<SeriesVisualAsset>{
-  return await stageVisualAsset(workspace,input,png,signal,source,{ kind:'qwen-generated' })
+  source?:SeriesVisualAsset,viewRole?:CharacterViewRole):Promise<SeriesVisualAsset>{
+  return await stageVisualAsset(workspace,input,png,signal,source,{ kind:'qwen-generated' },viewRole)
 }
 async function stageVisualAsset(workspace:string,input:SeriesVisualKey,png:Buffer,signal:AbortSignal|undefined,
-  source:SeriesVisualAsset|undefined,origin:SeriesVisualOrigin):Promise<SeriesVisualAsset>{
+  source:SeriesVisualAsset|undefined,origin:SeriesVisualOrigin,viewRole?:CharacterViewRole):Promise<SeriesVisualAsset>{
   signal?.throwIfAborted()
   const asset=visualKey(input)
   checkPng(png)
@@ -341,16 +354,23 @@ async function stageVisualAsset(workspace:string,input:SeriesVisualKey,png:Buffe
   const approvedSource=source?await recallSeriesVisualAsset(workspace,source):undefined
   if(source&&(!approvedSource||approvedSource.asset.id!==source.id||approvedSource.asset.sha256!==source.sha256
       ||source.kind!==asset.kind))throw Error('No se verificó el origen aprobado de la variante.')
+  if(viewRole!==undefined){
+    checkCharacterViewRole(viewRole)
+    if(asset.kind!=='character'||!approvedSource||approvedSource.asset.viewRole||
+      approvedSource.asset.seriesId!==asset.seriesId||normalized(approvedSource.asset.name)!==normalized(asset.name)||
+      approvedSource.asset.version===asset.version||approvedSource.asset.sha256===hash(bytes))
+      throw Error('Character views require a distinct image derived from the exact approved canonical actor.')
+  }
   const derivedFrom=approvedSource?{
     ...visualKey(approvedSource.asset),id:approvedSource.asset.id,sha256:approvedSource.asset.sha256,
   }:undefined
   const entityId=asset.seriesId===UNIVERSAL_VISUAL_SCOPE?visualEntityId(folder,asset):undefined
   const record={ ...asset,id:visualId(folder,asset),...(entityId?{ entityId }:{}),sha256:hash(bytes),
-    ...(derivedFrom?{ derivedFrom }:{}),origin }
+    ...(derivedFrom?{ derivedFrom }:{}),origin,...(viewRole?{ viewRole }:{}) }
   const old=await loadVisual(workspace,asset)
   if(old){
     if(old.asset.sha256===record.sha256&&JSON.stringify(old.asset.derivedFrom)===JSON.stringify(derivedFrom)
-      &&JSON.stringify(old.asset.origin)===JSON.stringify(origin))return old.asset
+      &&JSON.stringify(old.asset.origin)===JSON.stringify(origin)&&old.asset.viewRole===viewRole)return old.asset
     throw Error('Esta versión visual ya existe; usa otra versión.')
   }
   if((await readdir(folder)).filter(name=>digestPattern.test(name)).length>=maxRecords)
@@ -524,6 +544,8 @@ export async function listUniversalVisualAssets(workspace:string,query='',kind?:
     version:string
     sha256:string
     status:'approved-record'|'draft'
+    viewRole?:CharacterViewRole
+    baseVersion?:string
   }[]=[]
   for(const role of kind?[kind]:visualKinds){
     const folder=await visualFolder(workspace,{ seriesId:UNIVERSAL_VISUAL_SCOPE,kind:role,name:'catalog',version:'v1' },false)
@@ -538,9 +560,17 @@ export async function listUniversalVisualAssets(workspace:string,query='',kind?:
       if(asset.seriesId!==UNIVERSAL_VISUAL_SCOPE||asset.kind!==role||raw.id!==id||id!==visualId(folder,asset)
         ||raw.entityId!==visualEntityId(folder,asset)||!digestPattern.test(raw.sha256))throw Error('Ficha universal insegura.')
       if(query.trim()&&!normalized(asset.name).includes(normalized(query.trim())))continue
+      if(raw.viewRole!==undefined){
+        checkCharacterViewRole(raw.viewRole)
+        const checked=await loadVisual(workspace,asset)
+        if(!checked)throw Error('Character view absent.')
+        const base=raw.derivedFrom?await recallSeriesVisualAsset(workspace,raw.derivedFrom):undefined
+        if(!base||base.asset.viewRole||base.asset.id!==raw.derivedFrom?.id||base.asset.sha256!==raw.derivedFrom?.sha256)
+          throw Error('Character view canonical source changed.')
+      }
       const approved=await approvedVisual({ asset:raw,dir })
       found.push({ entityId:raw.entityId,id:raw.id,kind:role,name:asset.name,version:asset.version,sha256:raw.sha256,
-        status:approved?'approved-record':'draft' })
+        status:approved?'approved-record':'draft',...(raw.viewRole&&raw.derivedFrom?{ viewRole:raw.viewRole,baseVersion:raw.derivedFrom.version }:{}) })
     }
   }
   const sorted=found.sort((a,b)=>a.kind.localeCompare(b.kind)||a.name.localeCompare(b.name)||a.version.localeCompare(b.version))
@@ -585,7 +615,7 @@ export function parseUniversalActorSelections(raw:unknown):UniversalActorSelecti
 export async function validateUniversalCreativeActorSelections(workspace:string,selectors:readonly UniversalActorSelection[]){
   for(const actor of selectors){
     const catalog=await listUniversalVisualAssets(workspace,actor.name,'character')
-    const matches=catalog.references.filter(r=>r.status==='approved-record'&&normalized(r.name)===normalized(actor.name))
+    const matches=catalog.references.filter(r=>r.status==='approved-record'&&!r.viewRole&&normalized(r.name)===normalized(actor.name))
     const exact=matches.find(r=>r.version===actor.version)
     if(catalog.truncated||!exact||(actor.entityId!==undefined&&actor.entityId!==exact.entityId)
       ||(matches.length>1&&actor.entityId===undefined))
@@ -602,7 +632,7 @@ export async function resolveUniversalActorReferences(workspace:string,selectors
     const ref=await recallSeriesVisualAsset(workspace,{
       seriesId:UNIVERSAL_VISUAL_SCOPE,kind:'character',name:item.name,version:item.version,
     })
-    if(!ref||(item.entityId!==undefined&&ref.asset.entityId!==item.entityId))
+    if(!ref||ref.asset.viewRole||(item.entityId!==undefined&&ref.asset.entityId!==item.entityId))
       throw Error('Actor universal no aprobado o identidad distinta.')
     bytes+=ref.png.length
     if(bytes>maxPngBytes)throw Error('Los actores universales exceden el presupuesto de imágenes.')

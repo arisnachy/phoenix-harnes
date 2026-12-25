@@ -459,3 +459,13 @@ test('resuming a repeated portrait rejection replays the actual original referen
     human('Reanuda el mismo video sin cambios.'),call('resume',{})]
   assert.deepEqual(findLocalH3StandaloneResume(events,'resume'),{ kind:'resume',args:first,replayHumanQuote:brief })
 })
+
+test('an exhausted initial reference review blocks rebuilding the complete plan in the same request',()=>{
+  const failure={ type:'tool/result',data:{ error:{ code:'PHOENIX_H3_REFERENCE_REVIEW' },message:{
+    source:{ kind:'tool',callId:'first' },content:[{ type:'tool-result',isError:true,content:[{ type:'text',text:'Error: Referencia inicial incorrecta en toma 2 tras el reintento permitido. Evidencia: split-screen instead of shared scene.' }] }],
+  } } }
+  const prior=[human('Haz un corto de misterio'),call('first',original),preview('first'),failure]
+  assert.deepEqual(findLocalH3StandaloneResume([...prior,call('retry',changed)],'retry'),{ kind:'blocked' })
+  assert.deepEqual(findLocalH3StandaloneResume([...prior,call('retry',{})],'retry'),{ kind:'blocked' })
+  assert.deepEqual(findLocalH3StandaloneResume([...prior,human('Haz otro video distinto'),call('new',changed)],'new'),{ kind:'normal' })
+})

@@ -99,6 +99,7 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
     }
   }
   let pairedV1=false
+  let pairedPolicyCreated=false
   if(identityV2){
     const policy=join(folder,'anchor-paired-edit-policy-v1.json'),stored=await optional(policy)
     const value='{"version":1}'
@@ -108,6 +109,21 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
     }else if(!await optional(join(folder,'shot-1.json'))){
       await writeFile(policy,value,{ flag:'wx' })
       pairedV1=true
+      pairedPolicyCreated=true
+    }
+  }
+  // New plans use the authored continuity boundary, not keyword guesses.
+  // Existing plans retain their original immutable exposure/receipts.
+  let pairedContextV2=false
+  if(pairedV1){
+    const policy=join(folder,'anchor-paired-context-policy-v2.json'),stored=await optional(policy)
+    const value='{"version":2}'
+    if(stored){
+      if(stored.toString()!==value)throw Error('Invalid shared-scene context policy.')
+      pairedContextV2=true
+    }else if(pairedPolicyCreated){
+      await writeFile(policy,value,{ flag:'wx' })
+      pairedContextV2=true
     }
   }
   let pairedCanonicalV1=false
@@ -156,7 +172,7 @@ export async function prepareNikoAnchors(folder:string,plan:Plan,timeline:NikoTi
     const previous=[...result.values()].at(-1)
     // Two people in the same setting: edit their already approved shared composition.
     // Cropped identity boards can be copied as split panels and cannot preserve spatial relations.
-    const sameSet=new RegExp(String.raw`\b(?:same (?:platform|location|setting|scene|room|door|station|place|street|interior|exterior|space)|`
+    const sameSet=pairedContextV2?timeline.continuity?.boundaries.find(b=>b.ordinal===shot.ordinal)?.kind==='camera-cut':new RegExp(String.raw`\b(?:same (?:platform|location|setting|scene|room|door|station|place|street|interior|exterior|space)|`
       +String.raw`mism[oa] (?:anden|andén|lugar|escenario|escena|estacion|estación|habitación|habitacion|puerta|espacio|calle))\b`, 'iu').test(shot.anchor)
     const pairedScene=pairedV1&&sameSet&&!artwork.length&&!plan.universalCast&&shot.cast.length===2&&returning.length===2
       &&previous&&previous.identities.size===2&&returning.every(r=>previous.identities.has(key(r.name)))?previous:undefined

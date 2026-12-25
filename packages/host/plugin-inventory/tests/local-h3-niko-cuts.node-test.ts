@@ -791,3 +791,43 @@ test('verified returning identities are reused even when the new opening is not 
     assert.equal(anchors.get(2)?.png.toString(),'group-2')
   }finally{await rm(root,{ recursive:true,force:true })}
 })
+
+test('camera continuity routes a returning pair through one shared scene, never a split portrait board',async()=>{
+  const { prepareNikoAnchors }=await import('../src/local-h3-niko-anchors.ts')
+  const root=await mkdtemp(join(tmpdir(),'phoenix-camera-cut-shared-frame-'))
+  try{
+    const p={ ...plan,durationSeconds:12,dialogue:['',''],scenes:[
+      '[cast: Marco, Bruno] Marco holds the brass key; Bruno watches.',
+      '[cut] [cast: Marco, Bruno] [anchor: Both brothers stand together before the antique bookshelf, Marco holding a brass key.] Bruno leans toward the key.',
+    ] }
+    const timeline=compileNikoTimeline(p)
+    const draws:(string|undefined)[]=[]
+    await prepareNikoAnchors(root,p,timeline,{
+      drawGroup:async()=>{throw Error('not expected')},
+      drawScene:async (input)=>{draws.push(input.pairedSceneReference?.toString());return Buffer.from('scene-'+input.ordinal)},
+      verifyAnchor:async()=>({ status:'match' }),lease:async fn=>fn(),
+      resolveSpeaker:async name=>Buffer.from('crop-'+name),
+    },new AbortController().signal)
+    assert.deepEqual(draws,[undefined,'scene-1'])
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
+
+test('a narrative scene change cannot accidentally inherit the old composition even if the cast returns',async()=>{
+  const { prepareNikoAnchors }=await import('../src/local-h3-niko-anchors.ts')
+  const root=await mkdtemp(join(tmpdir(),'phoenix-narrative-cut-new-frame-'))
+  try{
+    const p={ ...plan,durationSeconds:12,dialogue:['',''],scenes:[
+      '[cast: Marco, Bruno] Marco and Bruno stand by the door.',
+      '[scene change] [transition: hours later] [cast: Marco, Bruno] [anchor: Both brothers return by the same door at night.] Bruno opens it.',
+    ] }
+    const timeline=compileNikoTimeline(p)
+    const draws:(string|undefined)[]=[]
+    await prepareNikoAnchors(root,p,timeline,{
+      drawGroup:async()=>{throw Error('not expected')},
+      drawScene:async (input)=>{draws.push(input.pairedSceneReference?.toString());return Buffer.from('scene-'+input.ordinal)},
+      verifyAnchor:async()=>({ status:'match' }),lease:async fn=>fn(),
+      resolveSpeaker:async name=>Buffer.from('crop-'+name),
+    },new AbortController().signal)
+    assert.deepEqual(draws,[undefined,undefined])
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
