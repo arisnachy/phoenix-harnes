@@ -1036,3 +1036,26 @@ test('anchor verification receives measured raster dimensions instead of guessin
   const result=await verifyH3Anchor({ png:landscape,prompt:'Abril hugs her knees in the 16:9 central safe area',references:[],ordinal:2 },{ ...common,fetcher },new AbortController().signal)
   assert.equal(result.status,'mismatch');assert.match(result.reason??'',/knees/u)
 })
+
+test('opening verifier diagnoses an exact malformed finding rather than reporting an ambiguous generic error',async()=>{
+  let calls=0
+  const fetcher:typeof fetch=async(_url,opts)=>{
+    calls++;const system=JSON.parse(String(opts?.body)).messages[0].content
+    if(calls===2)assert.match(system,/duplicad[oa].*cast/iu)
+    const findings=calls===1?[['cast','match','Actor visible'],['cast','mismatch','Duplicate'],['style','match','Correct'],['composition','match','Correct']]:[
+      ['cast','match','Actor visible'],['props','mismatch','Blanket not distinguishable from upholstery'],['style','match','Correct'],['composition','match','Correct']]
+    return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings }) } }] })
+  }
+  const result=await verifyH3Anchor({ png:pixel,prompt:'A person sits beside a distinct blanket',references:[],ordinal:1 },{ ...common,fetcher },new AbortController().signal)
+  assert.equal(result.status,'mismatch');assert.match(result.reason??'',/Blanket/);assert.equal(calls,2)
+})
+
+test('opening mismatch summary retains every failed criterion when descriptions are long',async()=>{
+  const detail='The observed visual object is not the expected one. '.repeat(7).trim()
+  const fetcher:typeof fetch=async()=>Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:[
+    ['cast','match','Both visible'],['props','mismatch',detail],['style','mismatch',detail],['composition','mismatch',detail],
+  ] }) } }] })
+  const result=await verifyH3Anchor({ png:pixel,prompt:'Distinct props and clean animation',references:[],ordinal:1 },{ ...common,fetcher },new AbortController().signal)
+  assert.equal(result.status,'mismatch');assert.match(result.reason??'',/props:/);assert.match(result.reason??'',/style:/);assert.match(result.reason??'',/composition:/)
+  assert.ok((result.reason??'').length<=500)
+})

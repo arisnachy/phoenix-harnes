@@ -982,6 +982,14 @@ export async function verifyH3Anchor(input: {
     if (!mediaLeaseReleased() || !manager.waitForMediaRestore) return unclear('La GPU aún está ocupada.')
     await manager.waitForMediaRestore(signal)
     if (!pinned()) return unclear('No hay visión local confirmada.')
+    const summarizeAnchorFindings=(findings:readonly string[])=>{
+      const budget=Math.floor((500-2*Math.max(0,findings.length-1))/Math.max(1,findings.length))
+      return findings.map((value)=>{
+        if(value.length<=budget)return value
+        const clipped=value.slice(0,budget-1),space=clipped.lastIndexOf(' ')
+        return (space>value.indexOf(':')+2?clipped.slice(0,space):clipped)+'…'
+      }).join('; ')
+    }
     const checks=['cast','props','style','composition',...(input.priorFrame?['spatialContinuity']:[]),...(tail?['actionContinuity']:[]),
       ...(input.editorialDirection?['editEvidence']:[])]
     const rasterContract='Dimensiones fisicas comprobadas por codigo: '+raster.width+'x'+raster.height+' pixeles. Usa este dato, no estimes la proporcion del archivo a partir de su apariencia. '
@@ -989,6 +997,7 @@ export async function verifyH3Anchor(input: {
     const instructions='Inspecciona exclusivamente el fotograma inicial real frente al estado solicitado y las referencias de identidad. '+rasterContract
       +'Devuelve JSON exacto '+JSON.stringify({ findings:checks.map(check=>[check,'match','evidencia breve']) })+'. '
       +'Cada tupla contiene check, decision, reason. decision: match, mismatch, unclear. Los valores del ejemplo no son veredictos. '
+      +'Reason: evidencia concreta en una frase, preferiblemente menos de 160 caracteres; maximo 500 caracteres por hallazgo. No dupliques checks. '
       +'Cast: comprueba personas presentes y ausentes, cara, peinado, vestuario, cuello, solapas y accesorios contra referencias. '
       +'Cada personaje principal debe aparecer una sola vez. Los extras ambientales solicitados deben estar presentes si son visibles en el encuadre esperado, '
       +'con identidad distinta, actividad y posiciones compatibles; no confundas oclusión con ausencia real. '
@@ -1154,11 +1163,15 @@ export async function verifyH3Anchor(input: {
         const seen=new Set<string>(),failures:string[]=[],doubts:string[]=[]
         for(const raw of answer.findings){
           const finding=Array.isArray(raw)&&raw.length===3?{ check:raw[0],decision:raw[1],reason:raw[2] }:raw
-          if(!finding||typeof finding!=='object'||Object.keys(finding).length!==3
-            ||!checks.includes(finding.check)||seen.has(finding.check)
-            ||!['match','mismatch','unclear'].includes(finding.decision)
-            ||typeof finding.reason!=='string'||!finding.reason.trim()||finding.reason.length>320)
-            throw new H3PhaseSchemaFailure('Hallazgo invalido o duplicado; usa exactamente las claves y decisiones permitidas.')
+          if(!finding||typeof finding!=='object'||Array.isArray(finding)||Object.keys(finding).length!==3)
+            throw new H3PhaseSchemaFailure('Cada hallazgo necesita exactamente check, decision y reason.')
+          if(!checks.includes(finding.check))throw new H3PhaseSchemaFailure('Check desconocido; usa solo '+checks.join(', ')+'.')
+          if(seen.has(finding.check))throw new H3PhaseSchemaFailure('Hallazgo duplicado: '+finding.check+'.')
+          if(!['match','mismatch','unclear'].includes(finding.decision))
+            throw new H3PhaseSchemaFailure('Decision invalida en '+finding.check+'; usa match, mismatch o unclear.')
+          if(typeof finding.reason!=='string'||!finding.reason.trim())
+            throw new H3PhaseSchemaFailure('Evidencia textual ausente en '+finding.check+'.')
+          if(finding.reason.length>500)throw new H3PhaseSchemaFailure('Evidencia demasiado larga en '+finding.check+'; maximo 500 caracteres.')
           seen.add(finding.check)
           if(finding.decision==='mismatch')failures.push(finding.check+': '+finding.reason)
           if(finding.decision==='unclear')doubts.push(finding.check+': '+finding.reason)
@@ -1184,11 +1197,11 @@ export async function verifyH3Anchor(input: {
           if(row.decision==='unclear'||(row.decision==='mismatch'&&normal(row.expected)===normal(row.observed)))
             return unclear('Composicion sin evidencia de una contradiccion.')
           if(row.decision==='mismatch')return { status:'mismatch',reason:('composition: '+row.observed+' / '+row.expected).slice(0,500) }
-          if(doubts.length)return unclear(doubts.join('; ').slice(0,500))
+          if(doubts.length)return unclear(summarizeAnchorFindings(doubts))
           return await approve()
         }
-        if(failures.length)return { status:'mismatch',reason:failures.join('; ').slice(0,500) }
-        if(doubts.length)return unclear(doubts.join('; ').slice(0,500))
+        if(failures.length)return { status:'mismatch',reason:summarizeAnchorFindings(failures) }
+        if(doubts.length)return unclear(summarizeAnchorFindings(doubts))
         return await approve()
       }catch(error){
         signal.throwIfAborted()
