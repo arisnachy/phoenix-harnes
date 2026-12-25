@@ -1020,3 +1020,19 @@ test('boundary recovery labels the physical previous/next pair, not two frames o
   assert.match(prompts[2]!,/"frames":\["B","C"\]/u)
   assert.doesNotMatch(prompts[2]!,/EXACTAMENTE cast, props, style, continuity/u)
 })
+
+test('anchor verification receives measured raster dimensions instead of guessing the aspect ratio',async()=>{
+  const landscape=Buffer.from(pixel);landscape.writeUInt32BE(1536,16);landscape.writeUInt32BE(1024,20)
+  const fetcher:typeof fetch=async(_url,opts)=>{
+    const body=JSON.parse(String(opts?.body));const system=body.messages[0].content
+    assert.match(system,/1536\s*[x×]\s*1024/u)
+    assert.match(system,/3:2/u);assert.match(system,/16:9/u)
+    assert.match(system,/no.*(estimes|infieras).*proporci[oó]n/u)
+    if(system.includes('cita literal'))return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ decision:'mismatch',expected:'Abril hugs her knees',observed:'Abril has not hugged her knees' }) } }] })
+    return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:[
+      ['cast','match','both visible'],['props','match','blanket visible'],['style','match','same style'],['composition','mismatch','Abril has not hugged her knees'],
+    ] }) } }] })
+  }
+  const result=await verifyH3Anchor({ png:landscape,prompt:'Abril hugs her knees in the 16:9 central safe area',references:[],ordinal:2 },{ ...common,fetcher },new AbortController().signal)
+  assert.equal(result.status,'mismatch');assert.match(result.reason??'',/knees/u)
+})

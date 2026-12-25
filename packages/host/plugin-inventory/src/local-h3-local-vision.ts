@@ -955,7 +955,8 @@ export async function verifyH3Anchor(input: {
 }> {
   const unclear = (reason: string) => ({ status: 'unclear' as const, reason })
   signal.throwIfAborted()
-  if (!dimensions(input.png) || !input.prompt.trim() || input.prompt.length > (input.priorFrame ? 12_000 : 5_000)
+  const raster=dimensions(input.png)
+  if (!raster || !input.prompt.trim() || input.prompt.length > (input.priorFrame ? 12_000 : 5_000)
     || !Number.isSafeInteger(input.ordinal) || input.ordinal < 1 || input.ordinal > 240
     || input.references.length > 2 || input.references.some(ref => !ref.name.trim() || ref.name.length > 80
       || !dimensions(ref.png)) || (input.priorFrame&&!dimensions(input.priorFrame))) return unclear('Referencia inicial o plan incompleto.')
@@ -983,7 +984,9 @@ export async function verifyH3Anchor(input: {
     if (!pinned()) return unclear('No hay visión local confirmada.')
     const checks=['cast','props','style','composition',...(input.priorFrame?['spatialContinuity']:[]),...(tail?['actionContinuity']:[]),
       ...(input.editorialDirection?['editEvidence']:[])]
-    const instructions='Inspecciona exclusivamente el fotograma inicial real frente al estado solicitado y las referencias de identidad. '
+    const rasterContract='Dimensiones fisicas comprobadas por codigo: '+raster.width+'x'+raster.height+' pixeles. Usa este dato, no estimes la proporcion del archivo a partir de su apariencia. '
+      +(raster.width*2===raster.height*3?'La referencia 3:2 puede contener un encuadre cinematografico en su area segura central 16:9. Distingue la proporcion fisica de la composicion prevista; juzga si los sujetos y objetos requeridos caben en el area segura en lugar de rechazar un lienzo 3:2 intencional. ':'')
+    const instructions='Inspecciona exclusivamente el fotograma inicial real frente al estado solicitado y las referencias de identidad. '+rasterContract
       +'Devuelve JSON exacto '+JSON.stringify({ findings:checks.map(check=>[check,'match','evidencia breve']) })+'. '
       +'Cada tupla contiene check, decision, reason. decision: match, mismatch, unclear. Los valores del ejemplo no son veredictos. '
       +'Cast: comprueba personas presentes y ausentes, cara, peinado, vestuario, cuello, solapas y accesorios contra referencias. '
@@ -1164,7 +1167,7 @@ export async function verifyH3Anchor(input: {
         // Recheck only a disputed composition once using the same actual pixels and named plan.
         if(failures.length===1&&failures[0]?.startsWith('composition: ')){
           const recheck=await sendVision(localProxy(options.baseURL),options.fetcher??fetch,modelId,
-            'Comprueba independientemente solo la composicion inicial contra los datos del plan y la imagen real. '
+            'Comprueba independientemente solo la composicion inicial contra los datos del plan y la imagen real. '+rasterContract
             +'No inventes restricciones geometricas ni conviertas acciones futuras en postura inicial. '
             +'Describe lo visible antes de decidir; la misma direccion de mirada no es una contradiccion. '
             +'JSON exacto {decision:"match"|"mismatch"|"unclear",expected:string,observed:string}. '

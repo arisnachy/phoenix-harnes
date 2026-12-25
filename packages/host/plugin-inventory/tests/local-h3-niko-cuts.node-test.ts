@@ -1368,3 +1368,29 @@ test('an anatomical defect triggers one fresh composition, never a pixel edit of
     assert.equal(draws,3)
   }finally{await rm(root,{ recursive:true,force:true })}
 })
+
+test('a failed localized repair reports exact shot and observed defect both initially and on replay',async()=>{
+  const { prepareNikoAnchors }=await import('../src/local-h3-niko-anchors.ts')
+  const root=await mkdtemp(join(tmpdir(),'phoenix-anchor-repair-diagnosis-'))
+  try{
+    const p={ ...plan,durationSeconds:12,scenes:['[cast: Aitana] Aitana sits.',
+      '[cut] [cast: Aitana] [anchor: Aitana hugs her knees.] She looks up.'],dialogue:['',''] }
+    const timeline=compileNikoTimeline(p),signal=new AbortController().signal
+    let draws=0,edits=0
+    const finding='cast: Aitana is sitting straight instead of hugging her knees'
+    const deps={ drawGroup:async()=>{throw Error('legacy draw')},
+      drawScene:async(input:{ ordinal:number;seed:number })=>{draws++;return Buffer.from(input.ordinal===1?'approved-first':'wrong-pose-'+input.seed)},
+      verifyAnchor:async(input:{ png:Buffer })=>input.png.toString()==='approved-first'?{ status:'match' as const }:{ status:'mismatch' as const,reason:finding },
+      resolveSpeaker:async()=>Buffer.from('portrait'),lease:async<T>(fn:()=>Promise<T>)=>fn(),
+      repairScene:async()=>{edits++;return Buffer.from('still-wrong-pose')},
+    }
+    for(let replay=0;replay<2;replay++){
+      await assert.rejects(prepareNikoAnchors(root,p,timeline,deps,signal),(error)=>{
+        assert.ok(error instanceof Error);assert.match(error.message,/referencia localizada/iu)
+        assert.match(error.message,/toma 2/iu);assert.ok(error.message.includes(finding));return true
+      })
+    }
+    assert.equal(draws,3);assert.equal(edits,1)
+    assert.equal(await readFile(join(root,'anchor-1.png'),'utf8'),'approved-first')
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
