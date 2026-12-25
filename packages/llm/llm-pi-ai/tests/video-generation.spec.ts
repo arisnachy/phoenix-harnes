@@ -82,3 +82,13 @@ it('natural ending permits flexibility without overriding explicit exact clocks'
   expect(preferNaturalH3Ending('Make exactly ten seconds','natural')).toBe(false)
   expect(preferNaturalH3Ending('Haz un corto','exact')).toBe(false)
 })
+
+it('identifies the exact invalid video brief field and cause without disclosing its contents',()=>{
+  expect(()=>parseVideoBrief({ imagePrompt:'Valid reference',videoPrompt:'' })).toThrow(/videoPrompt.*vacío/iu)
+  expect(()=>parseVideoBrief({ imagePrompt:'',videoPrompt:'Valid script' })).toThrow(/imagePrompt.*vacío/iu)
+  expect(()=>parseVideoBrief({ imagePrompt:'Valid reference' })).toThrow(/videoPrompt.*falta/iu)
+  expect(()=>parseVideoBrief({ imagePrompt:'Valid reference',videoPrompt:42 })).toThrow(/videoPrompt.*texto/iu)
+  expect(()=>parseVideoBrief({ imagePrompt:'Valid reference',videoPrompt:'ab' })).toThrow(/videoPrompt.*mínimo.*3/iu)
+  expect(()=>parseVideoBrief({ imagePrompt:'Valid reference',videoPrompt:'X'.repeat(2501) })).toThrow(/videoPrompt.*2501.*2500/iu)
+  expect(()=>parseVideoBrief({ imagePrompt:'abc\0def',videoPrompt:'Valid script' })).toThrow(/imagePrompt.*carácter nulo/iu)
+})

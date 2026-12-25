@@ -10,13 +10,18 @@ export function parseVideoBrief(value: unknown): { imagePrompt: string; videoPro
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Falta el guion del video.')
   const args = value as Record<string, unknown>
   if (Object.keys(args).some(k => k !== 'imagePrompt' && k !== 'videoPrompt')) throw new Error('Argumento de video no admitido.')
-  function prompt(value: unknown): string {
-    if (typeof value !== 'string' || value.trim().length < 3 || value.length > 2500 || value.includes('\0')) {
-      throw new Error('El guion y la imagen de referencia deben tener entre 3 y 2500 caracteres.')
-    }
+  function prompt(field: 'imagePrompt' | 'videoPrompt'): string {
+    const value=args[field]
+    const label=field==='imagePrompt'?'Imagen de referencia (imagePrompt)':'Guion de video (videoPrompt)'
+    if(value===undefined)throw Error(label+': falta el campo obligatorio.')
+    if(typeof value!=='string')throw Error(label+': debe ser texto.')
+    if(value.includes('\0'))throw Error(label+': contiene un carácter nulo no permitido.')
+    if(!value.trim())throw Error(label+': está vacío.')
+    if(value.trim().length<3)throw Error(label+': mínimo 3 caracteres de texto.')
+    if(value.length>2500)throw Error(label+': contiene '+value.length+' caracteres; máximo 2500.')
     return value.trim()
   }
-  return { imagePrompt: prompt(args.imagePrompt), videoPrompt: prompt(args.videoPrompt) }
+  return { imagePrompt: prompt('imagePrompt'), videoPrompt: prompt('videoPrompt') }
 }
 
 export function isVideoMp4(bytes: Buffer): boolean {

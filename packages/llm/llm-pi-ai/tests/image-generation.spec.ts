@@ -1735,3 +1735,14 @@ it('dispatches native-audio selective repair with the exact same effective Host 
   await expect(tool.execute({},exec('duplicate',[...direct,terminal,call('duplicate',{})]))).rejects.toThrow(/Ya se conservó un candidato/)
   expect(generate).toHaveBeenCalledTimes(3)
 })
+
+it('recovers the explicitly empty legacy hybrid videoPrompt from exact validated authored scenes',async()=>{
+  const generate=vi.fn(async (_plan:unknown)=>{throw Error('plan captured')})
+  const tool=nativeVideoToolForTest(generate)
+  const scenes=['Ana walks west.','Ana turns east.']
+  const plan={ imagePrompt:'Ana in the valley',durationSeconds:12,scenes,dialogue:['',''] }
+  await expect(tool.execute({ ...plan,videoPrompt:'' },videoToolExecutionForTest())).rejects.toThrow('plan captured')
+  await expect(tool.execute(plan,videoToolExecutionForTest())).rejects.toThrow('plan captured')
+  expect(generate.mock.calls[0]?.[0]).toEqual(generate.mock.calls[1]?.[0])
+  expect(generate.mock.calls[0]?.[0]).toMatchObject({ videoPrompt:scenes[0],scenes,dialogue:plan.dialogue })
+})

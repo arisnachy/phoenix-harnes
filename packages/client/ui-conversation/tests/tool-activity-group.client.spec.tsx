@@ -877,6 +877,15 @@ it('shows only recovered, evidenced MiniMax adjustments as neutral in the same t
   const rows=Object.fromEntries(receipts([foreign,action,brief,speaker,unknown,other,successor,progress]))
   expect(rows.action).toMatchObject({ failed:false,recovery:{ category:'action',resolved:true } })
   expect(rows.brief).toMatchObject({ failed:false,recovery:{ category:'brief',resolved:true } })
+  const precise=settled('precise',3,'Guion de video (videoPrompt): está vacío.',{ ...good,videoPrompt:'' })
+  const derived={ ...successor,data:{ root:{ ...successor.data.root,argsRaw:JSON.stringify({ ...good,videoPrompt:undefined }) } } }
+  expect(Object.fromEntries(receipts([precise,derived,progress])).precise)
+    .toMatchObject({ failed:false,recovery:{ category:'brief',resolved:true } })
+  const invalid={ ...successor,data:{ root:{ ...successor.data.root,argsRaw:JSON.stringify({ ...good,videoPrompt:' ' }) } } }
+  expect(Object.fromEntries(receipts([precise,invalid,progress])).precise).toMatchObject({ failed:true })
+  const preciseImage=settled('precise-image',3,'Imagen de referencia (imagePrompt): falta el campo obligatorio.',{ ...good,imagePrompt:undefined })
+  expect(Object.fromEntries(receipts([preciseImage,successor,progress]))['precise-image'])
+    .toMatchObject({ failed:false,recovery:{ category:'brief',resolved:true } })
   expect(rows.speaker).toMatchObject({ failed:false,recovery:{ category:'speaker',speaker:'Ana',resolved:true } })
   for (const key of ['foreign','unknown','other']) expect(rows[key]).toMatchObject({ failed:true })
   expect(Object.fromEntries(receipts([action,successor])).action)

@@ -10,6 +10,8 @@ type Plan = {
   readonly key: string
   readonly image: string
   readonly video: string
+  readonly effectiveVideo: string
+  readonly validImage: boolean
   readonly scenes: readonly string[]
   readonly dialogue: readonly string[]
   readonly speaker?: string
@@ -22,11 +24,15 @@ function plan(raw: string | undefined): Plan | undefined {
     if (!row || Array.isArray(row) || typeof row.durationSeconds!=='number' || !Number.isFinite(row.durationSeconds)) return undefined
     const string=(value:unknown)=>typeof value==='string'?value.trim():''
     const scenes=Array.isArray(row.scenes)?row.scenes.map(string):[]
+    const validPrompt=(v:unknown):v is string=>typeof v==='string'&&v.trim().length>=3&&v.length<=2500&&!v.includes('\0')
+    const derivedVideo=(!Object.hasOwn(row,'videoPrompt')||row.videoPrompt==='')&&Array.isArray(row.scenes)
+      &&row.scenes.length>0&&row.scenes.every(validPrompt)?scenes[0]??'':''
+    const effectiveVideo=validPrompt(row.videoPrompt)?row.videoPrompt.trim():derivedVideo
     const speakers=new Set(scenes.flatMap(scene=>[...scene.matchAll(/\[speaker:\s*([\p{L}\p{M}][\p{L}\p{M}\p{N} .'-]{0,39})\]/giu)]
       .map(m=>m[1]?.trim()).filter((name):name is string=>!!name)))
     const speaker=speakers.size===1?[...speakers][0]:undefined
     return { key:JSON.stringify([row.durationSeconds,row.seriesId,row.episode,row.workspace]),
-      image:string(row.imagePrompt),video:string(row.videoPrompt),scenes,
+      image:string(row.imagePrompt),video:string(row.videoPrompt),effectiveVideo,validImage:validPrompt(row.imagePrompt),scenes,
       dialogue:Array.isArray(row.dialogue)?row.dialogue.map(string):[],...(speaker?{ speaker }:{}) }
   } catch { return undefined }
 }
@@ -41,6 +47,16 @@ export function videoRecovery(
   if (!first || !next || first.key!==next.key) return undefined
   const commonImage=!!first.image && first.image===next.image
   const commonVideo=!!first.video && first.video===next.video
+  // New field-specific errors need proof that the failed field changed and the
+  // other source of the same plan is preserved. Omitted summaries can be
+  // recovered from valid authored scenes; malformed strings cannot.
+  const precise=/^(?:Error:\s*)?(?:Guion de video|Imagen de referencia) \((videoPrompt|imagePrompt)\):/iu.exec(raw)?.[1]
+  if(precise==='videoPrompt'&&commonImage&&next.validImage&&next.effectiveVideo
+    &&first.video!==next.effectiveVideo)return { category:'brief',resolved }
+  const commonEffective=!!first.effectiveVideo&&first.effectiveVideo===next.effectiveVideo
+    &&JSON.stringify(first.scenes)===JSON.stringify(next.scenes)
+  if(precise==='imagePrompt'&&(commonVideo||commonEffective)&&next.validImage&&next.effectiveVideo
+    &&first.image!==next.image)return { category:'brief',resolved }
   if (!commonImage && !commonVideo) return undefined
   // Structured plan evidence: only the exact preflight finding and corresponding
   // repaired fields can turn orange to green. No inference from a generic error.
