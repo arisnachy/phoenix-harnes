@@ -453,7 +453,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
     resolveSpeaker:async(name,group,traits,canonical)=>{
       let diagnostic='No se obtuvo evidencia visual.'
       const crop=await findH3SpeakerCrop({ png:group,sha:hash(group),speaker:name,
-        traits:(traits??plan.imagePrompt).slice(0,500),...(canonical?{ canonical }:{}) },{
+        traits:(traits??plan.imagePrompt).slice(0,500),completeHeadRequired:true,...(canonical?{ canonical }:{}) },{
         ...options,onDiagnostic:(reason)=>{diagnostic=reason},cropPng,resizePng,
         composeContactSheet:(panels,s,maxPanel)=>composeH3FaceContactSheet(media.python,panels,s,maxPanel),
       },signal)

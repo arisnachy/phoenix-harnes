@@ -539,6 +539,8 @@ export async function findH3SpeakerCrop(input: {
   traits: string
   canonical?:Buffer
   temporalDetail?:true
+  /** Initial reference crops must keep the entire actual head silhouette. */
+  completeHeadRequired?:true
 },
 options: Omit<Options, 'extract'> & { cropPng: (png: Buffer, rect: CropRect, signal: AbortSignal) => Promise<Buffer>
   onDiagnostic?: (reason:string)=>void },
@@ -566,11 +568,20 @@ signal: AbortSignal) {
       +'Debe verse el rostro individual del hablante (humano, animal, robot o personaje animado); comprueba hocico, orejas, pelaje, pelo y vestuario solo cuando existen y pertenecen al diseño. otherPeople cuenta cualquier otro personaje, incluso no humano. '
       +'Si hay referencia canonica, compara cara, pelaje o pelo, ropa y accesorios cuando existan; no confundas el retrato canonico con el recorte. '
       +(input.temporalDetail?'Un fotograma narrativo de perfil o tres cuartos es un retrato individual valido si los rasgos y la boca son visibles; no exijas pose frontal ni fondo de estudio. ':'')
-      +'Solo JSON exacto {sameIdentity:boolean,face:"visible"|"unclear",otherPeople:boolean,portrait:boolean}.',
+      +(input.completeHeadRequired
+        ? 'Inspect only the actual crop, not any imagined missing pixels. For a front-facing actor, all designed eyes, nose/muzzle, mouth and the '
+          +'whole outer head outline including ears or hair with clear top and side margins must be present. A profile can show only one eye but '
+          +'must retain the entire visible head outline and muzzle. '
+          +'Any edge-cut head or muzzle makes headComplete and headClearOfEdges false. '
+          +'Count all actors, including animals and fictional characters. Return exact JSON '
+          +'{sameIdentity:boolean,face:"visible"|"unclear",otherPeople:boolean,portrait:boolean,'
+          +'headComplete:boolean,headClearOfEdges:boolean}.'
+        : 'Solo JSON exacto {sameIdentity:boolean,face:"visible"|"unclear",otherPeople:boolean,portrait:boolean}.'),
       [text(identityDescription),
         ...(input.canonical?[text('Referencia canonica:'),image(input.canonical)]:[]),text('RECORTE REAL A VERIFICAR:'),image(png)],signal)
     const proof=verified&&typeof verified==='object'&&!Array.isArray(verified)?verified as Record<string,unknown>:undefined
-    if(!pinned()||!proof||Object.keys(proof).length!==4||proof.sameIdentity!==true||proof.face!=='visible')
+    if(!pinned()||!proof||Object.keys(proof).length!==(input.completeHeadRequired?6:4)||proof.sameIdentity!==true||proof.face!=='visible'
+      ||(input.completeHeadRequired&&(proof.headComplete!==true||proof.headClearOfEdges!==true)))
       return { valid:false,containsOthers:false }
     return { valid:proof.otherPeople===false&&proof.portrait===true,containsOthers:proof.otherPeople===true }
   }
