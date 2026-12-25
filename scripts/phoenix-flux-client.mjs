@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { crc32, inflateSync } from 'node:zlib'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fluxWorkflow } from './phoenix-flux-workflow.mjs'
 
@@ -27,6 +28,46 @@ async function boundedBytes(response, signal) {
   }
 }
 
+/** ComfyUI SaveImage emits non-interlaced, 8-bit RGB/RGBA PNGs. Validate its exact raster contract. */
+export function validateFluxPng(bytes, width, height) {
+  const invalid = () => new Error('FLUX devolvio un PNG invalido o incompleto.')
+  if (!Buffer.isBuffer(bytes) || bytes.length < 45 || bytes.length > maxBytes || !bytes.subarray(0, 8).equals(signature)) throw invalid()
+  if (![width, height].every(n => Number.isInteger(n) && n >= 512 && n <= 1536) || width * height > 1536 * 1024) throw invalid()
+  if (bytes.readUInt32BE(8) !== 13 || bytes.toString('ascii', 12, 16) !== 'IHDR') throw invalid()
+  const actualWidth = bytes.readUInt32BE(16), actualHeight = bytes.readUInt32BE(20)
+  if (actualWidth !== width || actualHeight !== height) throw new Error('FLUX devolvio dimensiones ' + actualWidth + 'x' + actualHeight + '; se esperaban ' + width + 'x' + height + '.')
+  const channels = bytes[25] === 2 ? 3 : bytes[25] === 6 ? 4 : 0
+  if (bytes[24] !== 8 || !channels || bytes[26] !== 0 || bytes[27] !== 0 || bytes[28] !== 0) throw invalid()
+  const compressed = []
+  let offset = 8, ended = false, afterData = false, count = 0
+  while (offset < bytes.length) {
+    if (++count > 4096 || offset + 12 > bytes.length) throw invalid()
+    const length = bytes.readUInt32BE(offset), end = offset + 12 + length
+    if (end > bytes.length) throw invalid()
+    const type = bytes.toString('ascii', offset + 4, offset + 8)
+    if (!/^[A-Za-z]{4}$/u.test(type) || crc32(bytes.subarray(offset + 4, end - 4)) !== bytes.readUInt32BE(end - 4)) throw invalid()
+    if (type === 'IHDR') { if (offset !== 8) throw invalid() }
+    else if (type === 'IDAT') {
+      if (afterData) throw invalid()
+      compressed.push(bytes.subarray(offset + 8, end - 4))
+    } else if (type === 'IEND') {
+      if (length !== 0 || !compressed.length || end !== bytes.length) throw invalid()
+      ended = true
+      break
+    } else {
+      if (compressed.length) afterData = true
+      if (/^[A-Z]/u.test(type) && type !== 'PLTE') throw invalid()
+    }
+    offset = end
+  }
+  if (!ended) throw invalid()
+  const stride = width * channels + 1, expected = stride * height
+  let raw
+  try { raw = inflateSync(Buffer.concat(compressed), { maxOutputLength: expected }) }
+  catch { throw invalid() }
+  if (raw.length !== expected) throw invalid()
+  for (let offset = 0; offset < raw.length; offset += stride) if (raw[offset] > 4) throw invalid()
+}
 /** Keep the owner-local raw traceback in the runtime log, not in model-visible errors. */
 function fluxExecutionError(status, promptId, graph) {
   const entries = Array.isArray(status.messages) ? status.messages : []
@@ -95,7 +136,7 @@ export async function generateFluxPng(args, { port, signal, fetchImpl = fetch })
       || image.subfolder !== '' || image.type !== 'output') throw new Error('Unrecognized FLUX output receipt')
     const query = new URLSearchParams({ filename: image.filename, type: 'output' })
     const bytes = await boundedBytes(await request('/view?' + query), signal)
-    if (bytes.length < 32 || !bytes.subarray(0, 8).equals(signature)) throw new Error('FLUX did not return PNG bytes')
+    validateFluxPng(bytes, args.width, args.height)
     return bytes
   }
 }
