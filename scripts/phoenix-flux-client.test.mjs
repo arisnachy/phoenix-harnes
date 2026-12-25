@@ -70,3 +70,57 @@ test('uploads two references separately and binds their exact receipts to one lo
     }})
   assert.deepEqual(result,png)
 })
+
+test('classifies the exact failed local job and safe graph node without exposing raw diagnostics', async () => {
+  const paths=[]
+  await assert.rejects(generateFluxPng(fixture,{
+    port:18188,signal:new AbortController().signal,fetchImpl:async(url)=>{
+      paths.push(url.pathname)
+      if(url.pathname==='/prompt')return response({prompt_id:uuid})
+      return response({[uuid]:{status:{status_str:'error',messages:[
+        ['execution_error',{prompt_id:uuid,node_id:'sample',node_type:'SamplerCustomAdvanced',exception_type:'torch.OutOfMemoryError',exception_message:'CUDA out of memory. private C:\\secret.txt',traceback:['private payload']}]
+      ]}}})
+    }
+  }),error=>{
+    assert.equal(error.code,'PHOENIX_FLUX_GPU_MEMORY')
+    assert.equal(error.nodeId,'sample')
+    assert.match(error.message,/VRAM/)
+    assert.match(error.message,/SamplerCustomAdvanced/)
+    assert.doesNotMatch(error.message,/secret|private payload/)
+    return true
+  })
+  assert.deepEqual(paths,['/prompt','/history/'+uuid])
+})
+
+test('does not trust unrelated job diagnostics or raw engine exception content',async()=>{
+  await assert.rejects(generateFluxPng(fixture,{
+    port:18188,signal:new AbortController().signal,fetchImpl:async(url)=>{
+      if(url.pathname==='/prompt')return response({prompt_id:uuid})
+      return response({[uuid]:{status:{status_str:'error',messages:[
+        ['execution_error',{prompt_id:'a-different-job',node_id:'sample',exception_message:'CUDA out of memory'}],
+        ['execution_error',{prompt_id:uuid,node_id:'unknown',node_type:'EXFILTRATE private',exception_message:'private C:\\secret.txt'}]
+      ]}}})
+    }
+  }),error=>{
+    assert.equal(error.code,'PHOENIX_FLUX_EXECUTION')
+    assert.equal(error.nodeId,undefined)
+    assert.doesNotMatch(error.message,/EXFILTRATE|secret|VRAM/)
+    return true
+  })
+})
+for (const [type,message,code] of [
+  ['FileNotFoundError','missing checkpoint','PHOENIX_FLUX_DEPENDENCY'],
+  ['RuntimeError','CUDA error: illegal memory access','PHOENIX_FLUX_CUDA'],
+]) test('classifies '+code+' without including raw error text',async()=>{
+  await assert.rejects(generateFluxPng(fixture,{
+    port:18188,signal:new AbortController().signal,fetchImpl:async(url)=>{
+      if(url.pathname==='/prompt')return response({prompt_id:uuid})
+      return response({[uuid]:{status:{status_str:'error',messages:[
+        ['execution_error',{prompt_id:uuid,node_id:'model',exception_type:type,exception_message:message}]
+      ]}}})
+    }
+  }),error=>{
+    assert.equal(error.code,code);assert.match(error.message,/UNETLoader/)
+    assert.ok(!error.message.includes(message));return true
+  })
+})

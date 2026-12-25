@@ -27,6 +27,32 @@ async function boundedBytes(response, signal) {
   }
 }
 
+/** Keep the owner-local raw traceback in the runtime log, not in model-visible errors. */
+function fluxExecutionError(status, promptId, graph) {
+  const entries = Array.isArray(status.messages) ? status.messages : []
+  const detail = entries.findLast(entry => Array.isArray(entry) && entry[0] === 'execution_error'
+    && entry[1]?.prompt_id === promptId)?.[1]
+  const nodeId = typeof detail?.node_id === 'string' && Object.hasOwn(graph, detail.node_id) ? detail.node_id : undefined
+  const nodeType = nodeId === undefined ? undefined : graph[nodeId].class_type
+  const exception = typeof detail?.exception_type === 'string' ? detail.exception_type.slice(0, 128) : ''
+  const message = typeof detail?.exception_message === 'string' ? detail.exception_message.slice(0, 2048) : ''
+  let code = 'PHOENIX_FLUX_EXECUTION'
+  let diagnosis = 'Fallo de ejecucion del motor local; consulta el registro de la ejecucion.'
+  if (nodeId !== undefined && (/\b(?:OutOfMemoryError|CUDAOutOfMemoryError)\b/u.test(exception) || /CUDA out of memory|CUDA error: out of memory/iu.test(message))) {
+    code = 'PHOENIX_FLUX_GPU_MEMORY'
+    diagnosis = 'VRAM insuficiente; libera recursos y verifica la reserva antes de reintentar.'
+  } else if (nodeId !== undefined && /\b(?:FileNotFoundError|ModuleNotFoundError)\b/u.test(exception)) {
+    code = 'PHOENIX_FLUX_DEPENDENCY'
+    diagnosis = 'Falta un archivo o dependencia del motor; verifica la instalacion antes de reintentar.'
+  } else if (nodeId !== undefined && /CUDA error: (?:device-side assert|illegal memory access|invalid device)/iu.test(message)) {
+    code = 'PHOENIX_FLUX_CUDA'
+    diagnosis = 'Fallo de CUDA; verifica el dispositivo y recupera el trabajador antes de reintentar.'
+  }
+  const error = new Error('FLUX [' + code + ']' + (nodeType ? ' (' + nodeType + ')' : '') + ': ' + diagnosis)
+  error.code = code
+  if (nodeId !== undefined) error.nodeId = nodeId
+  return error
+}
 /** Run the pinned generation graph against an isolated, local ComfyUI process. */
 export async function generateFluxPng(args, { port, signal, fetchImpl = fetch }) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid local ComfyUI port')
@@ -63,7 +89,7 @@ export async function generateFluxPng(args, { port, signal, fetchImpl = fetch })
     const pending = await (await request('/history/' + submitted.prompt_id)).json()
     const job = pending[submitted.prompt_id]
     if (!job) { await sleep(750, undefined, { signal }); continue }
-    if (job.status?.status_str === 'error') throw new Error('Local ComfyUI job failed')
+    if (job.status?.status_str === 'error') throw fluxExecutionError(job.status, submitted.prompt_id, prompt)
     const image = job.outputs?.output?.images?.[0]
     if (!image || !/^phoenix-flux_\d+_\.png$/u.test(image.filename)
       || image.subfolder !== '' || image.type !== 'output') throw new Error('Unrecognized FLUX output receipt')
