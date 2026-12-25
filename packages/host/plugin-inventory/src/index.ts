@@ -1440,7 +1440,10 @@ export class PluginInventoryGateway extends TypertRemoteService {
           return drawImage({ prompt:input.prompt
             +' First reference: '+firstRef.role+' '+firstRef.name
             +'. Second reference: '+secondRef.role+' '+secondRef.name
-            +'. Preserve identities, current physical state, environment and style, one cinematic frame, no collage or labels.',
+            +(firstRef.role==='character'&&secondRef.role==='character'
+              ?'. Match face, markings, proportions and clothing only. Use the requested opening pose, placement and expression. '
+              +'One cinematic frame with subjects inside the central 16:9 safe area.'
+              :'. Preserve identities, current physical state, environment and style, one cinematic frame, no collage or labels.'),
           width:input.width??1536,height:input.height??1024,seed:input.seed,
           reference:blob(firstRef.png),secondaryReference:blob(secondRef.png) },true)
         }
