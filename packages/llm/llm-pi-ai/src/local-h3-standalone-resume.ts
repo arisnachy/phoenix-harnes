@@ -314,7 +314,13 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     const mediaIndex=previous.indexOf(latestMedia)
     const callIndex=events.findIndex(e=>e.type==='tool/call'&&record(e.data)?.callId===latestMedia.callId)
     const replay=callIndex<0?undefined:findLocalH3StandaloneResume(events.slice(0,callIndex+1),latestMedia.callId,false)
-    if(replay?.kind==='resume'&&replay.replayHumanQuote&&record(replay.args.nativeAudio)){
+    // A successful reference-only replay can dispatch without replayHumanQuote.
+    // For a first-cut rejection, its witnessed reference-plan hash and actual
+    // request bind the effective voice/ending defaults used for that render.
+    const replayQuote=replay?.kind==='resume'
+      ? replay.replayHumanQuote??(currentOrdinal===1&&latestMedia.referencePlans.size===1
+        ?latestMedia.humanQuote:undefined):undefined
+    if(replay?.kind==='resume'&&replayQuote?.trim()&&record(replay.args.nativeAudio)){
       const ordinal=currentOrdinal
       if(!Number.isSafeInteger(ordinal)||ordinal<1||ordinal>240
         ||previous.slice(0,mediaIndex).some(c=>!c.denied&&standaloneArguments(c.args)&&!c.continuation))
@@ -329,7 +335,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
       }
       if(accepted.has(ordinal)||Array.from({ length:ordinal-1 },(_,i)=>i+1).some(n=>!accepted.has(n)))
         return { kind:'unavailable' }
-      return { kind:'resume',args:replay.args,replayHumanQuote:replay.replayHumanQuote }
+      return { kind:'resume',args:replay.args,replayHumanQuote:replayQuote }
     }
   }
   const currentTerminal=repair?previous.find(call=>call.request===currentRequest&&call.terminal

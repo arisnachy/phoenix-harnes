@@ -1,3 +1,4 @@
+import { renderQwenVoiceArtifact, type QwenVoiceArtifactInput, type QwenVoiceArtifactReceipt } from './qwen-voice-artifact.js'
 import { composeH3FaceContactSheet } from './local-h3-visual-review.js'
 import type { DrawSceneInput } from './local-h3-niko-anchors.js'
 import type { NikoPreviewSink } from './local-h3-niko-production.js'
@@ -1260,6 +1261,10 @@ export class PluginInventoryGateway extends TypertRemoteService {
     return await local.withImageGpuTurn(() => worker.runFluxGpu(root, args, signal), signal)
   }
 
+  /** Host-only actor voice artifact; never routes to interactive speech or RPC. */
+  async generateQwenVoiceArtifact(input: QwenVoiceArtifactInput, signal: AbortSignal): Promise<QwenVoiceArtifactReceipt> {
+    return await renderQwenVoiceArtifact(await this.localModel, input, signal)
+  }
   /** Owner-selected local image preference. */
   qwenImagePreferred(): boolean { return qwenImagePreferred() }
   fluxImagePreferred(): boolean { return fluxImagePreferred() }

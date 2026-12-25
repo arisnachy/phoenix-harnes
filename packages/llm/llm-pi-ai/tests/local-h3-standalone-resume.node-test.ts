@@ -549,3 +549,22 @@ test('localized identity retries sharing the actual plan hash recover its first 
     call('rewritten',proposed),progress('rewritten'),failed('rewritten'),human('Reanuda el mismo video sin cambios.'),call('resume',{})]
   assert.deepEqual(findLocalH3StandaloneResume(events,'resume'),{ kind:'resume',args:first,replayHumanQuote:brief })
 })
+
+test('first-cut repair uses the actual effective quote of an empty resumed render',()=>{
+  const brief='Crea un corto de 30 segundos con dialogo latino y un final natural.'
+  const actualQuote='Retoma el mismo video sin cambios.'
+  const plan={ ...original,durationSeconds:30,scenes:['One','Two','Three','Four','Five'],
+    nativeAudio:{ language:'Spanish',voice:'Comic voice',soundscape:'Room',music:'N/A' } }
+  const progress=(callId:string)=>({ type:'tool/media-preview',data:{ callId,kind:'progress',
+    previewId:'a'.repeat(64)+':progress:references:0:1234' } })
+  const rejected={ type:'tool/media-preview',data:{ callId:'resume',kind:'rejected',
+    previewId:'b'.repeat(64)+':rejected:1:'+'c'.repeat(64) } }
+  const er={ standaloneRepair:{ ordinal:1,direction:'Keep only the intended visible actor.' } }
+  const base=[human(brief),call('initial',plan),progress('initial'),preview('initial'),
+    result('initial','PHOENIX_H3_REFERENCE_REVIEW'),human(actualQuote),call('resume',{})]
+  assert.deepEqual(findLocalH3StandaloneResume(base,'resume'),{ kind:'resume',args:plan })
+  const events=[...base,progress('resume'),rejected,result('resume','PHOENIX_H3_QA_TERMINAL'),
+    human('Repara solamente la toma 1.'),call('repair',er)]
+  assert.deepEqual(findLocalH3StandaloneResume(events,'repair',true),
+    { kind:'resume',args:plan,replayHumanQuote:actualQuote })
+})

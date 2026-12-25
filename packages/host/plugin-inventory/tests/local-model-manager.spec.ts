@@ -1,3 +1,4 @@
+import * as strata from '../src/local-model/strata-runtime.ts'
 import * as rustingStrata from '../src/local-model/rustingstrata-runtime.js'
 import { describe, expect, it, vi } from 'vitest'
 import { createLocalModelPaths } from '../src/local-model/paths.js'
@@ -1465,4 +1466,129 @@ it('defers a foreign Ollama resident and retries a stale deferred profile withou
   await manager.refreshContextCalibration?.()
   expect(calibrate).toHaveBeenCalledTimes(2)
   expect(manager.snapshot().contextCalibration?.safeContext).toBe(16384)
+})
+
+describe('owned memory turn', () => {
+  const gib = 1024 ** 3
+  async function fixture() {
+    const model = { id: 'strata:memory-fixture', backend: 'strata', strataId: 'memory-fixture',
+      strataModelName: 'memory-fixture', displayName: 'Memory fixture', contextWindow: 131072,
+      maxTokens: 131071, sizeBytes: 20 * gib, estimatedRamBytes: 25 * gib, recommended: false,
+      profileHash: 'a'.repeat(64) } as const
+    const catalog = vi.spyOn(strata, 'listInstalledStrataModels').mockResolvedValue([model])
+    const { dependencies } = harness({ selectedModelId: model.id, installedModelIds: [model.id] })
+    dependencies.enableStrata = true
+    const events: string[] = []
+    let ram = 9 * gib
+    let releasedRam = 28 * gib
+    dependencies.freeMemoryBytes = () => { events.push('measure'); return ram }
+    const start = vi.spyOn(strata, 'startInstalledStrata').mockImplementation(async (entry) => {
+      events.push('start:' + String(entry.profileHash))
+      ram = 9 * gib
+      return { baseUrl: 'http://127.0.0.1:17842/v1', pid: 4242, releaseIfExited: () => false,
+        stop: async () => { events.push('stop'); ram = releasedRam } }
+    })
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.start()
+    events.length = 0
+    return { manager, model, events, start, catalog,
+      setReleasedRam: (bytes: number) => { releasedRam = bytes },
+      cleanup: () => { start.mockRestore(); catalog.mockRestore() } }
+  }
+
+  it('waits for active inference and restores the same profile after render-only work', async () => {
+    const f = await fixture()
+    try {
+      const release = f.manager.acquireInference!(f.model.id)
+      const job = f.manager.withOwnedMemoryTurn!(async () => {
+        f.events.push('render')
+        expect(() => f.manager.acquireInference!(f.model.id)).toThrow()
+        await expect(f.manager.start()).rejects.toMatchObject({ code: 'local-model-busy' })
+        return 'wav'
+      }, new AbortController().signal, { minimumAvailableBytes: 14 * gib, waitMs: 1000 })
+      expect(f.events).toEqual([])
+      release()
+      expect(await job).toBe('wav')
+      expect(f.events).toEqual(['stop', 'measure', 'render', 'start:' + f.model.profileHash])
+      expect(f.manager.snapshot().phase).toBe('running')
+    } finally { f.cleanup() }
+  })
+
+  it('times out without stopping a busy runtime, including cancellation while queued', async () => {
+    const f = await fixture()
+    try {
+      const release = f.manager.acquireInference!(f.model.id)
+      const options = { minimumAvailableBytes: 14 * gib, waitMs: 20 }
+      const render = vi.fn(async () => 'wav')
+      await expect(f.manager.withOwnedMemoryTurn!(render, new AbortController().signal, options))
+        .rejects.toMatchObject({ code: 'local-model-busy' })
+      const controller = new AbortController()
+      const job = f.manager.withOwnedMemoryTurn!(render, controller.signal, { ...options, waitMs: 1000 })
+      controller.abort()
+      await expect(job).rejects.toMatchObject({ name: 'AbortError' })
+      expect(render).not.toHaveBeenCalled()
+      expect(f.events).toEqual([])
+      release()
+    } finally { f.cleanup() }
+  })
+
+  it('does not render on insufficient measured RAM and restores after cancellation or error', async () => {
+    const f = await fixture()
+    try {
+      const options = { minimumAvailableBytes: 14 * gib, waitMs: 0 }
+      const render = vi.fn(async () => 'wav')
+      f.setReleasedRam(13 * gib)
+      await expect(f.manager.withOwnedMemoryTurn!(render, new AbortController().signal, options)).rejects.toThrow(/memoria/i)
+      expect(render).not.toHaveBeenCalled()
+      expect(f.manager.snapshot().phase).toBe('running')
+      f.setReleasedRam(28 * gib)
+      await expect(f.manager.withOwnedMemoryTurn!(async () => { throw Error('render failed') }, new AbortController().signal, options)).rejects.toThrow('render failed')
+      const controller = new AbortController()
+      await expect(f.manager.withOwnedMemoryTurn!(async () => { controller.abort(); return 'discard' }, controller.signal, options)).rejects.toMatchObject({ name: 'AbortError' })
+      expect(f.start).toHaveBeenCalledTimes(4)
+      expect(f.manager.snapshot().phase).toBe('running')
+    } finally { f.cleanup() }
+  })
+
+  it('serializes two render jobs through complete restoration without racing inference or stopping a user process', async () => {
+    const f = await fixture()
+    try {
+      const ready = Promise.withResolvers<undefined>()
+      const complete = Promise.withResolvers<undefined>()
+      const options = { minimumAvailableBytes: 14 * gib, waitMs: 1000 }
+      const first = f.manager.withOwnedMemoryTurn!(async () => {
+        f.events.push('first')
+        ready.resolve(undefined)
+        await complete.promise
+        return 1
+      }, new AbortController().signal, options)
+      await ready.promise
+      const second = f.manager.withOwnedMemoryTurn!(async () => {
+        f.events.push('second')
+        return 2
+      }, new AbortController().signal, options)
+      await expect(f.manager.stop()).rejects.toMatchObject({ code: 'local-model-busy' })
+      expect(f.events).toEqual(['stop', 'measure', 'first'])
+      complete.resolve(undefined)
+      expect(await Promise.all([first, second])).toEqual([1, 2])
+      expect(f.events).toEqual([
+        'stop', 'measure', 'first', 'start:' + f.model.profileHash,
+        'stop', 'measure', 'second', 'start:' + f.model.profileHash,
+      ])
+    } finally { f.cleanup() }
+  })
+
+  it('holds the same media fence through restoration and refuses a changed profile', async () => {
+    const f = await fixture()
+    try {
+      const options = { minimumAvailableBytes: 14 * gib, waitMs: 0 }
+      await expect(f.manager.withOwnedMemoryTurn!(async () => {
+        await expect(f.manager.withImageGpuTurn!(async () => 'png', new AbortController().signal)).rejects.toThrow()
+        await expect(f.manager.setMode('off')).rejects.toMatchObject({ code: 'local-model-busy' })
+        f.catalog.mockResolvedValue([{ ...f.model, profileHash: 'b'.repeat(64) }])
+        return 'wav'
+      }, new AbortController().signal, options)).rejects.toThrow(/perfil/i)
+      expect(f.start).toHaveBeenCalledTimes(1)
+    } finally { f.cleanup() }
+  })
 })
