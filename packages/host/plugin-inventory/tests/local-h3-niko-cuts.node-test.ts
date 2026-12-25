@@ -1048,3 +1048,23 @@ test('a verified pair returns after an object-only insert without cropping the c
     assert.equal(await readFile(oldCrop,'utf8'),'clipped previous candidate')
   }finally{await rm(root,{ recursive:true,force:true })}
 })
+
+test('a flexible independent mid-scene cut may retain a corroborated late line without touching subsequent clips',()=>{
+  const flexible={ ...plan,retainedEventContract:true as const,naturalEnding:true as const,
+    scenes:['[cast: Aitana] Aitana watches the tracks.',
+      '[cut] [cast: Braulio] [anchor: Braulio stands in his office by a closed window.] [speaker: Braulio] Braulio speaks softly.',
+      '[cut] [cast: Aitana] [anchor: Aitana stands at the railway platform.] Aitana waits.'],
+    dialogue:['','Eso brilla. La maleta se está abriendo.',''] }
+  const baseline=compileNikoTimeline(flexible)
+  assert.deepEqual(baseline.shots.map(s=>s.keepFrames),[144,144,158])
+  const extended=adaptNikoLateTail(flexible,baseline,2,{ start:1.9,end:6.4 })
+  assert.deepEqual(extended?.shots.map(s=>s.keepFrames),[144,156,158])
+  assert.equal(extended?.targetFrames,baseline.targetFrames+12)
+  assert.deepEqual(extended?.shots[0],baseline.shots[0]);assert.deepEqual(extended?.shots[2],baseline.shots[2])
+  assert.deepEqual(extended?.continuity,baseline.continuity)
+  const { naturalEnding:_naturalEnding,...fixed }=flexible
+  assert.equal(adaptNikoLateTail(fixed,baseline,2,{ start:1.9,end:6.4 }),undefined)
+  const continuing={ ...baseline,shots:baseline.shots.map((s,i)=>i===2?{ ...s,continuation:true }:s) }
+  assert.equal(adaptNikoLateTail(flexible,continuing,2,{ start:1.9,end:6.4 }),undefined)
+  assert.equal(adaptNikoLateTail(flexible,baseline,2,{ start:1.9,end:6.55 }),undefined)
+})

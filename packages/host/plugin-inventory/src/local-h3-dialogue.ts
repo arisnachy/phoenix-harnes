@@ -355,16 +355,19 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   if (wanted.length === 0) return second === null || checked.length === 0 ? 'review' : false
   // A correct literal can still cross the protected overlap. Require a matching
   // second reading and independent timing of the same final word before retry.
+  let corroboratedLate=false
   if (retainedEnd !== undefined && exact(checked) && primary.bounds && second?.bounds
     && Math.abs(primary.bounds.end - second.bounds.end) <= .35) {
     if (primaryExact && primary.bounds.end > retainedEnd + .04 && second.bounds.end > retainedEnd + .04) {
       // Both complete literals match; preserve the union of their observed word clocks.
+      corroboratedLate=true
       onConfirmedLateSpeech?.({ start:Math.min(primary.bounds.start,second.bounds.start),
         end:Math.max(primary.bounds.end,second.bounds.end) })
     } else if(wanted.length >= 4 && heard.length === wanted.length
       && wanted.filter((word, i) => match(word, heard[i])).length * 5 >= wanted.length * 4
       && match(wanted.at(-1) ?? '', heard.at(-1))
       && primary.bounds.end > retainedEnd + .15 && second.bounds.end > retainedEnd + .15) {
+      corroboratedLate=true
       onConfirmedLateSpeech?.(second.bounds)
     }
   }
@@ -377,6 +380,28 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   }
 
 
+  if (exact(checked) && heard.length <= wanted.length + 1 && second?.bounds
+    && retainedEnd!==undefined && second.bounds.end>retainedEnd) {
+    if(corroboratedLate)return true
+    // An exact stronger read with a late clock is not a safe retained bound.
+    // A merged or mis-segmented word in Tiny must not obstruct an independently
+    // exact, timed literal, nor allow a one-ear timestamp to extend a shot.
+    const independentDir=await resolveH3IndependentAsrDirectory(signal)
+    const independent=independentDir?await transcribeIndependent(video,independentDir,signal,maxEvidenceSeconds):null
+    signal.throwIfAborted()
+    if(independent){
+      onSpeechEvidence?.({ first:primary,second,third:independent.text,
+        ...(independent.tokenClock?{ thirdTokenClock:independent.tokenClock }:{}) })
+      const trace=independentH3WordTrace(independent.text,independent.tokenClock,maxEvidenceSeconds)
+      const strict=resolveStrictH3Speech(expected,primary,second,independent.text,language,maxEvidenceSeconds,independent.tokenClock)
+      if(strict.textVerified&&strict.bounds&&trace?.bounds&&h3PronunciationAgreement(expected,second.text,trace.text,language)
+        &&strict.bounds.start===Math.min(second.bounds.start,trace.bounds.start)
+        &&strict.bounds.end===Math.max(second.bounds.end,trace.bounds.end)
+        &&second.bounds.end>retainedEnd+.04&&trace.bounds.end>retainedEnd+.04)
+        onConfirmedLateSpeech?.(strict.bounds)
+    }
+    return 'review'
+  }
   if (exact(checked) && heard.length <= wanted.length + 1) {
     // Only the matching recognizer can locate the verified line. A disputed
     // Tiny transcript may extend into background effects past the retained cut.

@@ -207,18 +207,25 @@ export function adaptNikoLateOverlap(plan:Plan,timeline:NikoTimeline,ordinal:num
     finishWarning:'Duración real '+(targetFrames/24).toFixed(3)+' s; el reloj de video no añade fotogramas inventados.' }:{}) }
 }
 
-/** Keep measured final speech using already-rendered pixels, within half a second of the request. */
+/** Keep measured speech using already-rendered pixels;
+ * a flexible earlier cut may retain up to half a second beyond the original timeline. */
 export function adaptNikoLateTail(plan:Plan,timeline:NikoTimeline,ordinal:number,
   bounds:{ start:number;end:number }):NikoTimeline|undefined {
   if(plan.retainedEventContract&&!plan.naturalEnding)return undefined
   const current=timeline.shots[ordinal-1]
-  if(!current||ordinal!==timeline.shots.length||!plan.dialogue?.[ordinal-1]?.trim()
+  const final=ordinal===timeline.shots.length
+  // Earlier extensions are permitted only by the flexible-duration contract
+  // and only when the next shot starts independently from the real retained frame.
+  if(!current||(!final&&(!plan.naturalEnding||timeline.shots[ordinal]?.continuation!==false))
+    ||!plan.dialogue?.[ordinal-1]?.trim()
     ||!Number.isFinite(bounds.start)||!Number.isFinite(bounds.end)||bounds.start<0||bounds.end<=bounds.start
     ||bounds.end<=nikoSpeechDeadline(current.deliveredFrames,current.deliveredFrames-current.keepFrames,false))return undefined
   const keep=Math.ceil((bounds.end+.08)*24)
   const targetFrames=timeline.targetFrames+keep-current.keepFrames
-  if(keep<=current.keepFrames||keep>current.deliveredFrames||targetFrames>Math.round(plan.durationSeconds*24)+12)return undefined
+  const allowedFrames=(final?Math.round(plan.durationSeconds*24):compileNikoTimeline(plan).targetFrames)+12
+  if(keep<=current.keepFrames||keep>current.deliveredFrames||targetFrames>allowedFrames)return undefined
   const shots=timeline.shots.map((shot,i)=>i===ordinal-1?{ ...shot,keepFrames:keep }:{ ...shot })
   return { cutAware:timeline.cutAware,shots,targetFrames,
+    ...(!final&&timeline.continuity?{ continuity:timeline.continuity }:{}),
     finishWarning:'Duración real '+(targetFrames/24).toFixed(3)+' s para conservar completa la voz verificada.' }
 }

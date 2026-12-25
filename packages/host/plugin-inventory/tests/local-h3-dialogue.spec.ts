@@ -139,7 +139,9 @@ it('distinguishes independently corroborated late speech from bad dialogue', asy
     expect(late).toHaveBeenCalledExactlyOnceWith({ start: 1.28, end: 5.12 })
     late.mockClear()
     speech.receipt = { text: 'Nadie sube a la sonse, solo baja.', start: 1.48, end: 4.6 }
-    expect(await check()).toBe(true)
+    bounds.mockClear()
+    expect(await check()).toBe('review')
+    expect(bounds).not.toHaveBeenCalled()
     expect(late).not.toHaveBeenCalled()
     speech.receipt = { text: 'Nadie sube a la sonse, solo baja.', start: 1.48, end: 5.32 }
     speech.fallback = { text: 'Nadie sube a las once. Solo baja.', start: 1.28, end: 4.4 }
@@ -279,5 +281,30 @@ it('recognizes Latin American seseo using all three real timed readings while pr
     expect(await check('es-ES',6.6)).toBe('review')
     speech.independent={ text:timed.text.replace('mosita','musita'),tokenClock:clock }
     expect(await check('es-419',6.6)).toBe('review')
+  }finally{vi.unstubAllEnvs();speech.receipt=undefined;speech.fallback=undefined;speech.independent=undefined}
+})
+
+it('never marks a single late exact read as safe; independent timed exact speech can retain its whole tail',async()=>{
+  vi.stubEnv('PHOENIX_H3_PARAKEET_DIR','test-model-dir')
+  const clip=Buffer.from('0000ftypisom'),bounds=vi.fn(),late=vi.fn(),evidence=vi.fn()
+  const literal='Eso brilla. La maleta se está abriendo.'
+  const heard=['Eso','brilla.','La','maleta','se','está','abriendo.']
+  const times=[[1.9,2.7],[2.7,3.14],[4.22,5.02],[5.02,5.42],[5.42,5.54],[5.54,5.68],[5.68,6.12]]
+  const words=heard.map((word,i)=>({ word,start:times[i]![0]!,end:times[i]![1]! }))
+  const primaryWords=[{ word:'Esobrilla,',start:2.84,end:3.38 },...words.slice(2)]
+  const clock=words.map((w,i)=>({ token:' '+w.word,start:w.start+.1,end:i===words.length-1?6.4:w.end+.1 }))
+  try{
+    speech.receipt={ text:'Esobrilla, la maleta se está abriendo.',start:2.84,end:6.34,words:primaryWords }
+    const timed={ text:literal,start:1.9,end:6.12,words };speech.fallback=timed
+    const check=()=>verifyLocalH3Dialogue(clip,literal,'es-419',AbortSignal.timeout(5000),'Tomas',bounds,5.92,late,undefined,evidence)
+    speech.independent=undefined
+    expect(await check()).toBe('review')
+    expect(bounds).not.toHaveBeenCalled()
+    expect(late).not.toHaveBeenCalled()
+    speech.independent={ text:literal,tokenClock:clock }
+    expect(await check()).toBe('review')
+    expect(late).toHaveBeenCalledExactlyOnceWith({ start:1.9,end:6.4 })
+    expect(bounds).not.toHaveBeenCalled()
+    expect(evidence).toHaveBeenLastCalledWith(expect.objectContaining({ third:literal,thirdTokenClock:clock }))
   }finally{vi.unstubAllEnvs();speech.receipt=undefined;speech.fallback=undefined;speech.independent=undefined}
 })
