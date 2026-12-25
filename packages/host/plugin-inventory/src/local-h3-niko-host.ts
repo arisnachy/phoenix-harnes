@@ -317,7 +317,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
     reframeScene: input=>reframeH3ApprovedPortrait(media.python,input.group,input.portrait,signal),
     verifyAnchor: async (input)=>{
       const { artReferences,...base }=input
-      const cast=await verifyH3Anchor(base,options,signal)
+      const cast=await verifyH3Anchor({ ...base,anatomyRequired:true,canonicalProportionRequired:true },options,signal)
       if(cast.status!=='match')return cast
       // Generic cast judgement alone accepted exchanged references in real local trials.
       // The experimental generated portrait lane independently confirms each named actor.
@@ -392,6 +392,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         const crop=await cropPng(source,{ left,top,width:w,height:h },signal)
         const png=await resizePng(crop,864,480,signal)
         const check=await verifyH3Anchor({ png,prompt:input.prompt,references:input.references,ordinal:input.ordinal,
+          anatomyRequired:true,canonicalProportionRequired:true,
           ...(priorFrame?{ priorFrame }:{}),
           priorTail,
           ...(input.requireDistinctOpening?{ requireDistinctOpening:true as const }:{}),

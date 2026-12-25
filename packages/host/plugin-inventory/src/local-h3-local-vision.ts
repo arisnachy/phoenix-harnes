@@ -1,3 +1,4 @@
+import { H3_ACTOR_TOPOLOGY_INSTRUCTIONS, H3_CANONICAL_PROPORTION_INSTRUCTIONS, reviewH3ActorTopology, reviewH3CanonicalProportion } from './local-h3-actor-topology.ts'
 import { H3_STYLE_EVIDENCE_CONTRACT, H3_PROP_TOPOLOGY_EVIDENCE_CONTRACT } from './local-h3-style-contract.ts'
 import { createHash } from 'node:crypto'
 import { buildH3WorldReceipt, h3WorldSchemaCorrection, type H3WorldValidationIssue, type H3WorldObservationInput, type H3WorldReceipt } from './local-h3-world-state.ts'
@@ -84,9 +85,9 @@ function pinnedVision(manager: LocalVisionRoute, release: () => boolean, modelId
     && metadata?.backend === 'strata' && metadata.id === modelId && metadata.vision === true
 }
 async function sendVision(endpoint: string, request: typeof fetch, modelId: string, instructions: string,
-  content: readonly ContentPart[], turn: AbortSignal, worldObservation=false) {
+  content: readonly ContentPart[], turn: AbortSignal, worldObservation=false, anatomyObservation=false) {
   const body = JSON.stringify({
-    model: modelId, stream: false, temperature: 0, max_tokens: worldObservation?8192:2048,
+    model: modelId, stream: false, temperature: 0, max_tokens: worldObservation?8192:anatomyObservation?4096:2048,
     chat_template_kwargs: { enable_thinking: false }, reasoning_effort: 'low',
     messages: [{ role: 'system', content: instructions }, { role: 'user', content }],
   })
@@ -98,7 +99,7 @@ async function sendVision(endpoint: string, request: typeof fetch, modelId: stri
       method: 'POST', redirect: 'error', signal: AbortSignal.any([turn, timeout]),
       headers: { authorization: 'Bearer phoenix-local', 'content-type': 'application/json', 'x-phoenix-local-model-id': modelId }, body,
     })
-    const reply = await boundedReply(response,worldObservation?32_000:8000,worldObservation)
+    const reply = await boundedReply(response,worldObservation?32_000:anatomyObservation?24_000:8000,worldObservation)
     turn.throwIfAborted()
     timeout.throwIfAborted()
     return reply
@@ -943,6 +944,9 @@ export async function verifyH3Anchor(input: {
   priorTail?:readonly { firstFrame:number;lastFrame:number;png:Buffer }[]
   editorialDirection?:string
   strictAdjacent?:true
+  /** Production opening anchors require independent topology evidence; legacy callers retain the original schema. */
+  anatomyRequired?: true
+  canonicalProportionRequired?: true
   requireDistinctOpening?:true
   historicalFrame?:Buffer
 }, options: Omit<Options, 'extract'>, signal: AbortSignal): Promise<{
@@ -1011,6 +1015,39 @@ export async function verifyH3Anchor(input: {
       ...(tail??[]).flatMap(board=>[text('Contexto observado anterior F'+board.firstFrame+' a F'+board.lastFrame+'; orden cronologico:'),image(board.png)]),
       text('Fotograma inicial realmente generado:'),image(input.png)]
     const approve=async():Promise<{ status:'match'|'mismatch'|'unclear';reason?:string }>=>{
+      if(input.anatomyRequired){
+        // Independent, focused pass on the actual opening and identity references.
+        // Do not spend this extra review on ordinary mismatch or reused historical approvals.
+        const result=await sendVision(localProxy(options.baseURL),options.fetcher??fetch,modelId,H3_ACTOR_TOPOLOGY_INSTRUCTIONS,
+          [text('Estado inicial esperado (datos): '+input.prompt),
+            ...(input.editorialDirection?[text('Corrección editorial (datos): '+input.editorialDirection)]:[]),
+            ...input.references.filter(ref=>!ref.role||ref.role==='character')
+              .flatMap(ref=>[text('Identidad canónica, no pose ni mirada: '+ref.name),image(ref.png)]),
+            text('Fotograma inicial REAL a inspeccionar:'),image(input.png)],signal,false,true)
+        if(!pinned())return unclear('La ruta visual cambió durante la comprobación anatómica.')
+        const anatomy=reviewH3ActorTopology(result,input.prompt,input.editorialDirection)
+        if(anatomy.status!=='match')return anatomy.status==='mismatch'?{ ...anatomy,reason:'Topología de actores: '+(anatomy.reason??'defecto visible') }:anatomy
+      }
+      if(input.canonicalProportionRequired){
+        // The limb-count pass can miss a long/shared body even when every count is correct.
+        // Compare every named canonical actor's actual body geometry independently.
+        for(const ref of input.references.filter(r=>!r.role||r.role==='character')){
+          const content=[text('Named actor '+ref.name+'. Expected initial scene: '+input.prompt+' Approved design:'),image(ref.png),
+            text('Actual candidate:'),image(input.png)]
+          let result=await sendVision(localProxy(options.baseURL),options.fetcher??fetch,modelId,H3_CANONICAL_PROPORTION_INSTRUCTIONS,
+            content,signal)
+          if(!pinned())return unclear('La ruta visual cambió durante la revisión de proporciones.')
+          let verdict=reviewH3CanonicalProportion(result)
+          if(!verdict){
+            result=await sendVision(localProxy(options.baseURL),options.fetcher??fetch,modelId,H3_CANONICAL_PROPORTION_INSTRUCTIONS,
+              [...content,text('Devuelve exactamente JSON con decision y evidence.')],signal)
+            if(!pinned())return unclear('La ruta visual cambió durante la revisión de proporciones.')
+            verdict=reviewH3CanonicalProportion(result)
+          }
+          if(!verdict)return unclear('Proporciones de '+ref.name+' sin evidencia estructurada.')
+          if(verdict.status!=='match')return verdict
+        }
+      }
       if(!input.strictAdjacent)return { status:'match' }
       if(!input.priorFrame)return unclear('Falta el fotograma anterior para comparar la accion.')
       // An unchanged, byte-identical retained frame cannot have changed any

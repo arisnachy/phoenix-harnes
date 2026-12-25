@@ -1333,3 +1333,38 @@ test('re-evaluates immutable localized identity rejection once after a real veri
     assert.deepEqual(await readFile(join(root,receipt)),originalReceipt)
   }finally{await rm(root,{ recursive:true,force:true })}
 })
+
+test('an anatomical defect triggers one fresh composition, never a pixel edit of the malformed body',async()=>{
+  const { prepareNikoAnchors }=await import('../src/local-h3-niko-anchors.ts')
+  const root=await mkdtemp(join(tmpdir(),'phoenix-anatomy-recompose-'))
+  try{
+    const p={ ...plan,durationSeconds:12,scenes:['[cast: Aitana] Aitana waits.',
+      '[cut] [cast: Aitana] [anchor: Aitana at the door.] She opens it.'],dialogue:['',''] }
+    const timeline=compileNikoTimeline(p),signal=new AbortController().signal
+    let draws=0,edits=0
+    const deps={
+      drawGroup:async()=>{throw Error('legacy draw')},
+      drawScene:async(input:{ ordinal:number;seed:number;prompt:string;pairedSceneReference?:Buffer })=>{
+        draws++;if(input.ordinal===1&&input.seed===42)return Buffer.from('malformed-body')
+        if(input.ordinal===1){
+          assert.match(input.prompt,/fresh.*composition/i)
+          assert.equal(input.pairedSceneReference,undefined)
+          return Buffer.from('corrected-body')
+        }
+        return Buffer.from('second')
+      },
+      verifyAnchor:async(input:{ png:Buffer })=>input.png.toString()==='malformed-body'
+        ?{ status:'mismatch' as const,reason:'Topología de actores: body fused to another actor' }
+        :{ status:'match' as const },
+      resolveSpeaker:async()=>Buffer.from('portrait'),lease:async<T>(fn:()=>Promise<T>)=>fn(),
+      repairScene:async()=>{edits++;throw Error('do not edit fused geometry')},
+    }
+    const anchors=await prepareNikoAnchors(root,p,timeline,deps,signal)
+    assert.equal(anchors.get(1)?.png.toString(),'corrected-body')
+    assert.equal(edits,0)
+    assert.equal(draws,3)
+    assert.equal(await readFile(join(root,'anchor-1.png'),'utf8'),'malformed-body')
+    await prepareNikoAnchors(root,p,timeline,deps,signal)
+    assert.equal(draws,3)
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
