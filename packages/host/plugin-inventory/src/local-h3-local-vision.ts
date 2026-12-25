@@ -761,6 +761,31 @@ signal: AbortSignal) {
             if(!c)return undefined
             return { speaker:input.speaker,sourceSha:input.sha,...c,visiblePeople:2 }
           }
+          // Adjacent tiles can both receive positive face verdicts for the SAME actor,
+          // even when one cuts off half of the head. Compare only overlapping real crops,
+          // requiring a single actor and a complete view; distinct identities stay blocked.
+          const [a,b]=confirmed
+          if(confirmed.length===2&&a&&b&&pinned()
+            &&Math.max(a.rect.left,b.rect.left)<Math.min(a.rect.left+a.rect.width,b.rect.left+b.rect.width)
+            &&Math.max(a.rect.top,b.rect.top)<Math.min(a.rect.top+a.rect.height,b.rect.top+b.rect.height)){
+            const board=await options.composeContactSheet([{ label:'A',png:a.png },{ label:'B',png:b.png }],signal,600)
+            if(!dimensions(board)||!pinned())return reject('Comparacion de subpaneles invalida.')
+            const comparison=await sendVision(endpoint,request,modelId,
+              'Compara estos dos recortes superpuestos de la MISMA imagen original. Ambos pueden mostrar al mismo personaje. '
+              +'No basta que se vea un ojo: busca el recorte con la cabeza COMPLETA, cabello, cara, cuello y ropa, sin ninguna otra persona. '
+              +'Rechaza una cabeza cortada por el borde, aunque su cara sea reconocible. Confirma que ambos recortes muestran '
+              +'el mismo individuo fisico y no dos personajes parecidos, comparando rasgos y partes solapadas. '
+              +'Si falta una vista completa o no es el mismo individuo, elige null. '
+              +'JSON exacto {speaker:string,sameSubject:boolean,fullHead:boolean,tile:"A"|"B"|null}.',
+              [text(identityDescription),...(input.canonical?[text('Referencia canonica:'),image(input.canonical)]:[]),
+                text('Recortes reales A y B:'),image(board)],signal)
+            const verdict=comparison&&typeof comparison==='object'&&!Array.isArray(comparison)
+              ?comparison as Record<string,unknown>:undefined
+            const c=verdict?.tile==='A'?a:verdict?.tile==='B'?b:undefined
+            if(pinned()&&verdict&&Object.keys(verdict).length===4&&verdict.speaker===input.speaker
+              &&verdict.sameSubject===true&&verdict.fullHead===true&&c&&await verifyPortrait(c.png)&&pinned())
+              return { speaker:input.speaker,sourceSha:input.sha,...c,visiblePeople:2 }
+          }
         }
         const tight=await tightTemporalProof();if(tight)return tight
         return reject('Panel seleccionado no confirmado como retrato individual.')

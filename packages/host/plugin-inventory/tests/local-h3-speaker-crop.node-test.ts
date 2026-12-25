@@ -335,3 +335,34 @@ test('isolates a uniquely located speaker when both actors occupy the same side 
   assert.ok(result.rect.height<rects[1]!.height)
   assert.equal(calls,8)
 })
+
+
+test('compares overlapping positive portraits and accepts only a complete view of the same actor',async()=>{
+  for(const sameSubject of [true,false]){
+    let calls=0,boards=0
+    const rects:Array<{ left:number;top:number;width:number;height:number }>=[]
+    const result=await findH3SpeakerCrop(input,{ ...common,
+      fetcher:async()=>{
+        calls++
+        if(calls===1)return answer({ ...unique,visiblePeople:2,box:[20,10,440,700] })('',{})
+        if(calls===2||calls===4)return answer({ ...proof,otherPeople:true,portrait:false })('',{})
+        if(calls===3)return answer({ match:'unique',speaker:'Ana',tile:'A' })('',{})
+        if(calls===5||calls===6||calls===10)return answer(proof)('',{})
+        if(calls===9)return answer({ speaker:'Ana',sameSubject,fullHead:true,tile:'A' })('',{})
+        return answer({ ...proof,sameIdentity:false,face:'unclear',portrait:false })('',{})
+      },
+      cropPng:async(source,rect)=>{
+        assert.equal(source,png);rects.push(rect)
+        const b=Buffer.from(png);b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);b[24]=rects.length;return b
+      },
+      composeContactSheet:async(panels)=>{
+        boards++
+        assert.deepEqual(panels.map(p=>p.label),boards===1?['A','B','C']:['A','B'])
+        return png
+      },
+    },signal)
+    assert.equal(!!result,sameSubject)
+    if(result)assert.deepEqual(result.rect,rects[4])
+    assert.equal(calls,sameSubject?10:9)
+  }
+})
