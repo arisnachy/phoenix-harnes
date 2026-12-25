@@ -731,8 +731,9 @@ async function generateWithNativeFastSd(
 
 interface HostFluxImage {
   fluxGpuConfigured(): boolean
+  fluxImageModel?: () => string
   generateFluxImage(
-    args: { prompt: string; width: number; height: number; seed: number; reference?: Blob },
+    args: { prompt: string; width: number; height: number; seed: number; reference?: Blob; secondaryReference?: Blob },
     signal: AbortSignal,
   ): Promise<Buffer>
 }
@@ -758,7 +759,7 @@ async function generateWithFluxGpu(
     throw new Error('FLUX no devolvió un PNG válido.')
   }
   const { path, attachment } = await persistProviderRaster(ctx, data, 'image/png', 'flux-gpu')
-  return { provider: 'local', model: 'FLUX.2 Klein 4B FP8', path, attachment }
+  return { provider: 'local', model: flux.fluxImageModel?.() ?? 'FLUX.2 Klein 4B FP8', path, attachment }
 }
 
 async function generateWithLocalProvider(
@@ -1206,18 +1207,22 @@ export function latestProfileReference(events: readonly { type: string; data: un
 export function latestClinicalSourceReference(
   events: readonly { type: string; data: unknown }[],
 ): ImageAttachmentRef | undefined {
+  return latestCurrentImageReferences(events)[0]
+}
+
+/** Ordinary visual references explicitly supplied in this human turn, in attachment order. */
+function latestCurrentImageReferences(events: readonly { type: string; data: unknown }[]): ImageAttachmentRef[] {
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i]
-    if (event?.type === 'turn/start') return undefined
+    if (event?.type === 'turn/start') return []
     if (event?.type !== 'user/message' || typeof event.data !== 'object' || event.data === null) continue
     const msg = event.data as { source?: { kind?: string }; content?: readonly ContentBlock[] }
     if (msg.source?.kind !== 'user' || !Array.isArray(msg.content)) continue
     const blocks: readonly ContentBlock[] = msg.content
-    const picture = blocks.find(item =>
-      item.type === 'image' && item.attachment.name !== 'referencia-original-del-usuario.webp')
-    return picture?.type === 'image' ? picture.attachment : undefined
+    return blocks.flatMap(item => item.type === 'image' && item.attachment.name !== 'referencia-original-del-usuario.webp'
+      ? [item.attachment] : [])
   }
-  return undefined
+  return []
 }
 
 /**
@@ -2690,10 +2695,11 @@ function installLocalImageStatus(ctx: Context, services: ImageRuntimeContext): v
           fluxImageStatus?: () => Promise<QwenImageAvailability>
           qwenImagePreferred?: () => boolean
           fluxImagePreferred?: () => boolean
+          fluxImageModel?: () => string
         } | undefined
         : undefined
       const selectedFlux=inventory?.fluxImagePreferred?.()===true
-      const model=selectedFlux?'FLUX.2 Klein 4B FP8':LOCAL_QWEN_IMAGE_MODEL
+      const model=selectedFlux?(inventory?.fluxImageModel?.()??'FLUX.2 Klein 4B FP8'):LOCAL_QWEN_IMAGE_MODEL
       const availability=selectedFlux?(await inventory?.fluxImageStatus?.()??'host_unavailable')
         :inventory?.qwenImageTrialStatus?.()??'host_unavailable'
       return Promise.resolve({
@@ -2721,7 +2727,7 @@ export function installCodexImageGeneration(ctx: Context, platform: NodeJS.Platf
   const fluxPrimary = inventory?.fluxImagePreferred?.() === true
   services.tools.register({
     name: 'image_generation',
-    description: fluxPrimary ? 'Use local FLUX.2 Klein 4B as the owner-selected primary image engine, including character references. Do not switch engines without the human choosing another. ' + imageGenerationToolDescription : qwenOnly
+    description: fluxPrimary ? 'Use the configured local FLUX profile as the owner-selected primary image engine, including character references. Do not switch engines without the human choosing another. ' + imageGenerationToolDescription : qwenOnly
       ? 'Use local Qwen-Image. Call local_image_status to check file presence and preference. Do not switch without the user choosing a different engine. ' + imageGenerationToolDescription
       : 'In Windows PHOENIX Local, use Qwen-Image first. If unavailable, report the problem before using another engine. ' + imageGenerationToolDescription,
     parameters: {
@@ -2883,7 +2889,7 @@ export function installCodexImageGeneration(ctx: Context, platform: NodeJS.Platf
         String.raw`\s+(?:la\s+|esta\s+|the\s+|this\s+)?(?:foto|imagen|referencia|photo|image|reference)\b`, 'u',
       )
       const sourcePhrase = new RegExp(
-        String.raw`\b(?:esta\s+(?:foto|imagen|referencia)|(?:foto|imagen)\s+(?:adjunta|anterior|que\s+(?:te\s+)?` +
+        String.raw`\b(?:esta\s+(?:foto|imagen|referencia)|(?:foto|imagen)\s+(?:(?:real|original)\s+)?(?:adjunta|anterior|que\s+(?:te\s+)?` +
         String.raw`(?:mande|envie|adjunte|subi))|(?:(?:tal\s+)?como|igual\s+(?:a|que)|fiel\s+a|segun|a\s+partir\s+de|` +
         String.raw`basad[oa]s?\s+en|basandote\s+en|usa(?:r|ndo)?|utiliza|toma)\s+(?:la|esta)\s+(?:foto|imagen|referencia)|` +
         String.raw`attached\s+(?:image|photo)|this\s+(?:image|photo|reference)|(?:like|based\s+on|using|use|match)\s+` +
@@ -2901,6 +2907,7 @@ export function installCodexImageGeneration(ctx: Context, platform: NodeJS.Platf
         ) => Promise<Buffer>
         qwenImagePreferred?: () => boolean
         fluxImagePreferred?: () => boolean
+        fluxImageModel?: () => string
       } : undefined
       const explicitFlux = args.backend === 'flux' || /\b(?:con|usando|using|with)\s+flux\b/iu.test(requestText)
       const explicitQwen = args.backend === 'qwen-image' || /\b(?:con|usa|usando|using|use|with)\s+qwen[\s-]+image\b/iu.test(requestText)
@@ -2919,7 +2926,7 @@ export function installCodexImageGeneration(ctx: Context, platform: NodeJS.Platf
       const useQwen = !selectedFlux&&(seriesRequest || explicitQwen || ((localFirst || gateway?.qwenImagePreferred?.() === true)
         && authorizedAlternative === undefined))
       if (useQwen||selectedFlux) {
-        const model=selectedFlux?'FLUX.2 Klein 4B FP8':LOCAL_QWEN_IMAGE_MODEL
+        const model=selectedFlux?(gateway?.fluxImageModel?.()??'FLUX.2 Klein 4B FP8'):LOCAL_QWEN_IMAGE_MODEL
         const engine=selectedFlux?'FLUX':'Qwen-Image'
         const flux=selectedFlux?hostFluxImage(ctx):undefined
         if (clinicalReference !== undefined) throw new Error('Qwen-Image no est├í validado para editar estudios cl├¡nicos.')
@@ -2971,6 +2978,15 @@ export function installCodexImageGeneration(ctx: Context, platform: NodeJS.Platf
         const referenceImage = savedVisual ? new Blob([new Uint8Array(savedVisual.png)],{ type:'image/png' })
           : saved !== undefined ? new Blob([new Uint8Array(saved.png)], { type: 'image/png' })
             : sourcePhoto === undefined ? undefined : new Blob([Buffer.from(sourcePhoto.data)], { type: sourcePhoto.ref.mediaType })
+        const ordinaryRefs = !seriesRequest && profileReference === undefined && clinicalReference === undefined
+          && usesCurrentPhoto && events !== undefined ? latestCurrentImageReferences(events) : []
+        if (ordinaryRefs.length > (selectedFlux ? 2 : 1)) {
+          throw new Error('El motor local no admite todas las referencias de esta solicitud; selecciona las necesarias antes de generar.')
+        }
+        const secondarySource = selectedFlux && ordinaryRefs[1] !== undefined
+          ? await servicesOf(ctx).attachments.readImage(ordinaryRefs[1], exec.signal) : undefined
+        const secondaryImage = secondarySource === undefined ? undefined
+          : new Blob([Buffer.from(secondarySource.data)], { type: secondarySource.ref.mediaType })
         const dims = args.size === '1536x1024' ? { width: 1536, height: 1024 }
           : args.size === '1024x1536' ? { width: 1024, height: 1536 } : { width: 1024, height: 1024 }
         const approved=visual?.mode==='approve'&&workspace
@@ -2985,6 +3001,7 @@ export function installCodexImageGeneration(ctx: Context, platform: NodeJS.Platf
           return await draw({
             ...dims,prompt:qualityBrief,seed:Math.floor(Math.random()*0xFFFF_FFFF),
             ...(referenceImage===undefined?{}:{ reference:referenceImage }),
+            ...(secondaryImage===undefined?{}:{ secondaryReference:secondaryImage }),
           },exec.signal)
         })()
         exec.signal.throwIfAborted()

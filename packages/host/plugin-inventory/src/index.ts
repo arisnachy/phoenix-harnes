@@ -11,7 +11,7 @@ import { localMediaJobState, localVideoMediaReady, setupMissingMediaForVideo, st
 import { configuredRef2vaProfile, configuredRef2vaRoot, loadRef2vaWorker, readRef2vaGuide, singularityH3Profile,originalH3Profile } from './local-h3-ref2va.js'
 import { verifyLocalH3, renderLocalH3 } from './local-h3-video.js'
 import { configuredQwenTrialRoot, loadQwenTrialWorker, qwenImagePreferred, qwenImageTrialStatus } from './qwen-image-trial.js'
-import { configuredFluxRoot, configuredFluxCinemaReferenceRoot, fluxImagePreferred, loadFluxWorker, type FluxImageInput } from './flux-image.js'
+import { configuredFluxRoot, configuredFluxCinemaReferenceRoot, configuredFluxModel, fluxImagePreferred, loadFluxWorker, type FluxImageInput } from './flux-image.js'
 import { applyLocalContextPreference } from './local-model/context-preference.js'
 /** Read-only Loader inventory plus trusted PHOENIX update and local-model controls. */
 
@@ -1263,6 +1263,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
   /** Owner-selected local image preference. */
   qwenImagePreferred(): boolean { return qwenImagePreferred() }
   fluxImagePreferred(): boolean { return fluxImagePreferred() }
+  fluxImageModel(): string { return configuredFluxModel() }
   async fluxImageStatus():Promise<'no_configurado'|'archivos_incompletos'|'archivos_presentes'>{
     const root=configuredFluxRoot()
     if(!root)return 'no_configurado'

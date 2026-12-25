@@ -1256,11 +1256,12 @@ describe('local series character image workflow', () => {
   const save = { prompt: 'Anime portrait', seriesCharacter: { mode: 'save', seriesId: 'neon-city', name: 'Aika' } }
   const reuse = { prompt: 'Anime portrait at a neon station', seriesCharacter: { ...save.seriesCharacter, mode: 'reuse' } }
 
-  function setup(workspace: string, available = true, preferFlux = false) {
+  function setup(workspace: string, available = true, preferFlux = false, fluxModel = 'FLUX.2 Klein 4B FP8') {
     let registered: CapturedImageTool | undefined
     const render = vi.fn(async (_input: { reference?: Blob; prompt: string }) => png)
-    const renderFlux = vi.fn(async (_input: { reference?: Blob; prompt: string }) => png)
+    const renderFlux = vi.fn(async (_input: { reference?: Blob; secondaryReference?: Blob; prompt: string }) => png)
     const read = vi.fn(async (ref: { attachmentId: string }) => {
+      if (ref.attachmentId === 'sha256:style-photo') return { ref: { ...attach,attachmentId:'sha256:style-photo',name:'style.png' }, data: Buffer.from('verified-style-bytes') }
       if (ref.attachmentId !== attach.attachmentId) throw new Error('Private image read is forbidden')
       return { ref: attach, data: png }
     })
@@ -1273,18 +1274,18 @@ describe('local series character image workflow', () => {
       attachments: { readImage: read, async saveImage() { return attach } },
       get: () => available ? {
         generateQwenTrialImage: render, fluxImagePreferred: () => preferFlux,
-        fluxGpuConfigured: () => preferFlux, generateFluxImage: renderFlux,
+        fluxGpuConfigured: () => preferFlux, fluxImageModel: () => fluxModel, generateFluxImage: renderFlux,
       } : undefined,
     } as unknown as Context
     installCodexImageGeneration(ctx)
     if (registered === undefined) throw new Error('Missing image tool')
-    const invoke = (args: unknown, text: string, provider = 'phoenix-local', photo?: ImageAttachmentRef) =>
+    const invoke = (args: unknown, text: string, provider = 'phoenix-local', photo?: ImageAttachmentRef | ImageAttachmentRef[]) =>
       registered?.execute(args, {
         signal: new AbortController().signal,
         agent: { options: { provider }, session: { header: { cwd: workspace }, events: [
           { type: 'turn/start', data: {} },
           { type: 'user/message', data: { source: { kind: 'user' }, content: [
-            { type: 'text', text }, ...(photo === undefined ? [] : [{ type: 'image', attachment: photo }]),
+            { type: 'text', text }, ...(photo === undefined ? [] : (Array.isArray(photo)?photo:[photo]).map(attachment=>({ type:'image',attachment }))),
           ] } },
         ] } },
       })
@@ -1369,6 +1370,22 @@ describe('local series character image workflow', () => {
       expect(mock.render).not.toHaveBeenCalled()
       await mock.invoke({ prompt:'Anime portrait' },'Crea un retrato anime con Qwen-Image.')
       expect(mock.render).toHaveBeenCalledTimes(1)
+    }finally{await rm(workspace,{ recursive:true,force:true })}
+  })
+  it('binds the real photo and style image in the current turn for FLUX3 instead of generating from text',async()=>{
+    const workspace=await mkdtemp(join(tmpdir(),'phoenix-flux-real-photo-'))
+    try{
+      const mock=setup(workspace,true,true,'FLUX.3 Image Klein 5.6B INT8')
+      const photo={ ...attach,name:'abril-real.jpg' } as ImageAttachmentRef
+      const style={ ...attach,attachmentId:'sha256:style-photo' as ImageAttachmentRef['attachmentId'],name:'manango-style.png' } as ImageAttachmentRef
+      const result=await mock.invoke({ prompt:'Original character with first photo and second style image' },
+        'Crea una imagen de Abril usando como referencia principal su foto real adjunta y el estilo de dibujo de Mañango como referencia artística.', 'phoenix-local', [photo,style])
+      expect(mock.renderFlux.mock.calls[0]?.[0].reference).toBeInstanceOf(Blob)
+      expect(mock.renderFlux.mock.calls[0]?.[0].secondaryReference).toBeInstanceOf(Blob)
+      expect(Buffer.from(await mock.renderFlux.mock.calls[0]![0].reference!.arrayBuffer())).toEqual(png)
+      expect(Buffer.from(await mock.renderFlux.mock.calls[0]![0].secondaryReference!.arrayBuffer())).toEqual(Buffer.from('verified-style-bytes'))
+      expect(result).toMatchObject({ provider:'local',referenceSupplied:true,model:'FLUX.3 Image Klein 5.6B INT8' })
+      expect(mock.render).not.toHaveBeenCalled()
     }finally{await rm(workspace,{ recursive:true,force:true })}
   })
   it('reports a successful reference input without exposing the source path', async () => {
