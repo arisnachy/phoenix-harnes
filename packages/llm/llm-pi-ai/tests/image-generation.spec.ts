@@ -1004,7 +1004,24 @@ describe('Codex image generation bridge', () => {
   })
 })
 
-it.skipIf(process.platform !== 'win32')('resumes a MiniMax episode through the real registered video and status tools', async () => {
+it('uses the actual host platform for native video registration and keeps unsupported hosts closed', () => {
+  const registered = new Set<string>()
+  const ctx = {
+    tools: { register(tool: { name: string }) { registered.add(tool.name); return () => {} } },
+    get: () => ({ hybridVideoAvailable: () => true, generateLocalH3: vi.fn() }),
+  } as unknown as Context
+  installCodexImageGeneration(ctx)
+  expect(registered.has('local_video_generation')).toBe(process.platform === 'win32')
+  expect(registered.has('local_video_status')).toBe(process.platform === 'win32')
+  registered.clear()
+  installCodexImageGeneration(ctx, 'linux')
+  expect(registered.has('image_generation')).toBe(true)
+  for (const name of ['local_video_generation', 'local_video_status', 'local_h3_visual_catalog', 'local_h3_reference_read']) {
+    expect(registered.has(name)).toBe(false)
+  }
+})
+
+it('resumes a MiniMax episode through the real registered video and status tools', async () => {
   const root = await mkdtemp(join(tmpdir(), 'h3-tool-episode-'))
   try {
     const registered = new Map<string, CapturedImageTool>()
@@ -1027,7 +1044,7 @@ it.skipIf(process.platform !== 'win32')('resumes a MiniMax episode through the r
       attachments: { saveFile: async () => ({ attachmentId: 'video-test' }) },
       get: (name: string) => name === 'pluginInventory' ? host : undefined,
     } as unknown as Context
-    installCodexImageGeneration(ctx)
+    installCodexImageGeneration(ctx, 'win32')
     const render = registered.get('local_video_generation')!
     const status = registered.get('local_video_status')!
     const controller = new AbortController()
@@ -1080,7 +1097,7 @@ it('exposes a bounded episode checkpoint and the exact native continuation in th
       tools: { register: (tool: CapturedImageTool & { name: string }) => { registered.set(tool.name, tool) } },
       get: () => ({ localH3Configured: () => true, hybridVideoAvailable: () => true, generateLocalH3: generate }),
     } as unknown as Context
-    installCodexImageGeneration(ctx)
+    installCodexImageGeneration(ctx, 'win32')
     const tool = registered.get('local_video_generation')!
     const args = { seriesId: 'cuento', episode: 1 }
     const result = await tool.execute({
@@ -1128,7 +1145,7 @@ it.each(['lease', 'stall', 'cancel'] as const)('advances an unchanged standalone
       tools: { register: (tool: CapturedImageTool & { name: string }) => { registered.set(tool.name, tool) } },
       get: () => ({ localH3Configured: () => true, hybridVideoAvailable: () => true, generateLocalH3: generate }),
     } as unknown as Context
-    installCodexImageGeneration(ctx)
+    installCodexImageGeneration(ctx, 'win32')
     const tool = registered.get('local_video_generation')!
     const result = tool.execute({
       imagePrompt: 'Una exploradora al amanecer', videoPrompt: 'Cuaderno de viaje',
@@ -1222,7 +1239,7 @@ function nativeVideoToolForTest(generateLocalH3: (plan: unknown) => Promise<unkn
     tools: { register: (tool: CapturedImageTool & { name: string }) => { registered.set(tool.name, tool) } },
     get: () => ({ hybridVideoAvailable: () => true, generateLocalH3 }),
   } as unknown as Context
-  installCodexImageGeneration(ctx)
+  installCodexImageGeneration(ctx, 'win32')
   return registered.get('local_video_generation')!
 }
 
@@ -1410,7 +1427,7 @@ it('publishes owned reference previews, then completes a short standalone video 
       attachments:{ saveImage,saveFile },
       get:()=>({ hybridVideoAvailable:()=>true,generateLocalH3:generate }),
     } as unknown as Context
-    installCodexImageGeneration(ctx)
+    installCodexImageGeneration(ctx, 'win32')
     const tool=registered.get('local_video_generation')
     if(!tool)throw Error('Video tool unavailable')
     const exec={ callId:'owned',signal:new AbortController().signal,agent:{
@@ -1441,7 +1458,7 @@ it('exposes the pre-render production plan in the native tool guidance', () => {
     tools:{ register(tool:{ name:string;description:string }){descriptions.set(tool.name,tool.description);return()=>{}} },
     subprocess:{},attachments:{},get:()=>undefined,
   } as unknown as Context
-  installCodexImageGeneration(ctx)
+  installCodexImageGeneration(ctx, 'win32')
   const description=descriptions.get('local_video_generation')
   expect(description).toContain('ANTES DE LA PRIMERA GENERACIÓN')
   expect(description).toContain('reserva los eventos futuros')
@@ -1449,13 +1466,12 @@ it('exposes the pre-render production plan in the native tool guidance', () => {
 })
 
 it('does not dispatch a different local video plan after a real terminal QA result in the request', async () => {
-  if(process.platform!=='win32')return
   const generateLocalH3=vi.fn(async()=>{throw Error('reached Host')})
   const registered=new Map<string,CapturedImageTool>()
   installCodexImageGeneration({
     tools:{ register:(tool:CapturedImageTool & { name:string })=>{registered.set(tool.name,tool)} },
     attachments:{},get:()=>({ hybridVideoAvailable:()=>true,generateLocalH3 }),
-  } as unknown as Context)
+  } as unknown as Context, 'win32')
   const tool=registered.get('local_video_generation')
   if(!tool)throw Error('Video tool unavailable')
   const user={ type:'user/message',data:{ source:{ kind:'user' } } }
@@ -1475,13 +1491,12 @@ it('does not dispatch a different local video plan after a real terminal QA resu
 })
 
 it('dispatches the historical standalone plan rather than replacement arguments on a human resume', async () => {
-  if(process.platform!=='win32')return
   const generateLocalH3=vi.fn(async(_plan:unknown)=>{throw Error('Host reached')})
   const registered=new Map<string,CapturedImageTool>()
   installCodexImageGeneration({
     tools:{ register:(tool:CapturedImageTool & { name:string })=>{registered.set(tool.name,tool)} },
     attachments:{},get:()=>({ hybridVideoAvailable:()=>true,generateLocalH3 }),
-  } as unknown as Context)
+  } as unknown as Context, 'win32')
   const tool=registered.get('local_video_generation')
   if(!tool)throw Error('Video tool unavailable')
   const human=(text:string)=>({ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',text }] } })
@@ -1562,7 +1577,7 @@ it('routes a 12-second native Original standalone shot to Host admission without
     tools:{ register:(tool:CapturedImageTool&{ name:string })=>{registered.set(tool.name,tool)} },
     get:()=>({ hybridVideoAvailable:()=>true,videoModelProfile:()=> 'original-anyflow4',generateLocalH3:generate }),
   } as unknown as Context
-  installCodexImageGeneration(ctx)
+  installCodexImageGeneration(ctx, 'win32')
   const tool=registered.get('local_video_generation')!
   const raw={
     imagePrompt:'Two realistic actors standing together in a still hallway.',
@@ -1582,7 +1597,7 @@ it('replays an exact Original native 15-second brief after a reference-only reje
   installCodexImageGeneration({
     tools:{ register:(tool:CapturedImageTool&{ name:string })=>{registered.set(tool.name,tool)} },
     get:()=>({ hybridVideoAvailable:()=>true,videoModelProfile:()=> 'original-anyflow4',generateLocalH3:generate }),
-  } as unknown as Context)
+  } as unknown as Context, 'win32')
   const tool=registered.get('local_video_generation')!
   const plan={
     imagePrompt:'Two siblings stand together in a dark hallway.',

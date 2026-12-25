@@ -1952,7 +1952,7 @@ interface LocalH3Preview {
     estimate?: { activeSeconds:number; renderSeconds:number; samples:number }
   }
 }
-function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeContext): void {
+function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeContext, platform: NodeJS.Platform): void {
   const host = (): {
     hybridVideoAvailable?(): boolean
     videoModelProfile?(): string | undefined
@@ -1987,7 +1987,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         musicWitness?: NativeSeriesMusicWitness
       }>
   } | undefined => (ctx.get as (name: string) => unknown)('pluginInventory') as ReturnType<typeof host>
-  if (process.platform !== 'win32') return
+  if (platform !== 'win32') return
   installLocalVideoStatus(ctx, services)
   services.tools.register({
     name:'local_h3_visual_catalog',
@@ -2695,10 +2695,11 @@ function installLocalImageStatus(ctx: Context, services: ImageRuntimeContext): v
   })
 }
 
-export function installCodexImageGeneration(ctx: Context): void {
+// The host defaults to its actual platform. Contract tests can supply the mocked Host target.
+export function installCodexImageGeneration(ctx: Context, platform: NodeJS.Platform = process.platform): void {
   const services = servicesOf(ctx)
   installLocalImageStatus(ctx, services)
-  installLocalH3VideoGeneration(ctx, services)
+  installLocalH3VideoGeneration(ctx, services, platform)
   const inventory = typeof ctx.get === 'function'
     ? (ctx.get as (key: string) => unknown)('pluginInventory') as { qwenImagePreferred?: () => boolean } | undefined
     : undefined
