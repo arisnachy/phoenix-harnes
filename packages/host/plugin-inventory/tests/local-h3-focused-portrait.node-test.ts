@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
-import { verifyH3FocusedPortrait } from '../src/local-h3-local-vision.ts'
+import { verifyH3FocusedPortrait, describeH3PortraitSubject } from '../src/local-h3-local-vision.ts'
 const source=Buffer.from('89504e470d0a1a0a0000000d49484452000004000000040008060000001f15c489','hex')
 const portrait=Buffer.from(source);portrait[24]=9
 const sha=(value:Buffer)=>createHash('sha256').update(value).digest('hex')
@@ -31,4 +31,13 @@ test('no comparison if candidate equals source or route changes',async()=>{
   let calls=0;const fetcher:typeof fetch=async()=>{calls++;return answer(proof)}
   assert.equal((await verifyH3FocusedPortrait({ ...input,portrait:source },{ ...common,fetcher },signal)).status,'unclear')
   assert.equal((await verifyH3FocusedPortrait(input,{ ...common,mediaLeaseReleased:()=>false,fetcher },signal)).status,'unclear');assert.equal(calls,0)
+})
+
+test('describes exactly one observed named actor without copying scene actions into image instructions',async()=>{
+  const body={ match:'unique',subject:'Elena',appearance:'young woman',hair:'long dark hair',clothing:'cream knitted sweater',position:'left' }
+  const result=await describeH3PortraitSubject({ source,subject:'Elena',scene:input.scene },{ ...common,fetcher:async()=>answer(body) },signal)
+  assert.equal(result?.description,'young woman, long dark hair, cream knitted sweater on the left');assert.equal(result?.sourceSha,sha(source))
+  for(const value of [{ ...body,match:'ambiguous' },{ ...body,subject:'Mateo' },{ ...body,clothing:'x'.repeat(81) }]){
+    assert.equal(await describeH3PortraitSubject({ source,subject:'Elena',scene:input.scene },{ ...common,fetcher:async()=>answer(value) },signal),undefined)
+  }
 })

@@ -1,6 +1,6 @@
 import { HarnessError } from '@phoenix-ai/dsh-llm'
 import { finishApprovedH3Original720p,planH3SeamFinish,type H3SeamFinishBoundary,type H3SeamMeasuredMetric } from './local-h3-finish-runtime.js'
-import { recoverH3OpeningGuide, h3SubjectContextRect, nikoVisualIdentityReferences } from './local-h3-niko-anchors.js'
+import { recoverH3OpeningGuide, h3SubjectContextRect, nikoVisualIdentityReferences, buildH3PortraitEditPrompt } from './local-h3-niko-anchors.js'
 import { reframeH3ApprovedPortrait } from './local-h3-reframe.js'
 import { assessDiscardedNikoEnding } from './local-h3-niko-tail.js'
 import { nikoSpeechDeadline } from './local-h3-niko-timeline.js'
@@ -20,7 +20,7 @@ import { buildNiko12AudioScope, assessNiko12MasterAudio, reviewNikoMasterShotAud
 import { buildNikoBoundaryStoryboard, planNikoSeamReviews, assessNikoMasterVisualReview, planNikoSourceBoundary, combineNikoSourceBoundary, type NikoMasterVisualReview } from './local-h3-niko-master-visual.js'
 import { assessNgBoundaryPlan } from './local-h3-ng-continuity.js'
 import { reviewNikoPlanBatches } from './local-h3-niko-preflight.js'
-import { observeH3WorldSamples, reviewH3ObservedActionBridge, createH3LocalVisionVerifier, findH3SpeakerCrop, verifyH3Anchor, verifyH3FocusedPortrait } from './local-h3-local-vision.js'
+import { observeH3WorldSamples, reviewH3ObservedActionBridge, createH3LocalVisionVerifier, findH3SpeakerCrop, verifyH3Anchor, verifyH3FocusedPortrait, describeH3PortraitSubject } from './local-h3-local-vision.js'
 import { collectH3RetainedTail, composeH3TemporalContactSheet, composeH3FaceContactSheet, extractH3VisualFrames, h3ConfirmedReviewMismatch } from './local-h3-visual-review.js'
 import type { LocalModelRuntimeManager } from './local-model/manager.js'
 import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
@@ -263,12 +263,15 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
     pin,...(original?{ plainDialogue:true }:{}),...(nativeQualification?{ nativeQualification }:{}),drawGroup:draw,
     ...(preview ? { preview } : {}),...(drawScene ? { drawScene }:{}),
     ...(drawPortrait?{ resolveGeneratedPortrait:async(input:GeneratedPortraitInput)=>{
-      const png=await deps.lease(()=>drawPortrait(input))
+      const descriptionEvidence=await describeH3PortraitSubject(input,options,signal)
+      if(!descriptionEvidence)return undefined
+      const prompt=buildH3PortraitEditPrompt(input.subject,descriptionEvidence.description)
+      const png=await deps.lease(()=>drawPortrait({ ...input,prompt }))
       const evidence=await verifyH3FocusedPortrait({ source:input.source,portrait:png,subject:input.subject,scene:input.scene },
         options,signal)
       if(evidence.status!=='match'||!('proof' in evidence)||!evidence.proof)return undefined
       return { png,model:'flux2-klein-4b-fp8' as const,
-        prompt:input.prompt,seed:42 as const,
+        prompt,seed:42 as const,descriptionEvidence,
         evidence:{ ...evidence,proof:evidence.proof } }
     } }:{}),
     reviewPlan:(candidate,turn)=>reviewNikoPlanBatches(candidate,(batch,start,batchSignal)=>

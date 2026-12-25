@@ -5,7 +5,7 @@ import { mkdtemp, readFile, readdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { HarnessError } from '@phoenix-ai/dsh-llm'
-import { prepareNikoAnchors, type AnchorDeps } from '../src/local-h3-niko-anchors.ts'
+import { buildH3PortraitEditPrompt, prepareNikoAnchors, type AnchorDeps } from '../src/local-h3-niko-anchors.ts'
 import { compileNikoTimeline } from '../src/local-h3-niko-timeline.ts'
 import type { Plan } from '../src/local-h3-production.ts'
 const hash=(b:Buffer|string)=>createHash('sha256').update(b).digest('hex')
@@ -15,7 +15,8 @@ const group=Buffer.from('group'),individual=Buffer.from('Elena portrait'),other=
 const base:AnchorDeps={ drawGroup:async()=>group,drawScene:async()=>group,lease:async fn=>fn(),verifyAnchor:async()=>({ status:'match' }),
   resolveSpeaker:async (name)=>{if(name==='Elena')throw new HarnessError('Crowded frame','PHOENIX_H3_REFERENCE_REVIEW');return other} }
 const signal=new AbortController().signal
-const make=(input:{ subject:string;source:Buffer;scene:string;prompt:string },png=individual)=>({ png,model:'flux2-klein-4b-fp8' as const,prompt:input.prompt,seed:42 as const,
+const make=(input:{ subject:string;source:Buffer;scene:string;prompt:string },png=individual)=>({ png,model:'flux2-klein-4b-fp8' as const,prompt:buildH3PortraitEditPrompt(input.subject,'young woman with dark hair and cream sweater on the left'),seed:42 as const,
+  descriptionEvidence:{ description:'young woman with dark hair and cream sweater on the left',subject:input.subject,modelId:'strata:qwen4-test',sourceSha:hash(input.source),sceneSha:hash(input.scene) },
   evidence:{ status:'match' as const,modelId:'strata:qwen4-test',subject:input.subject,sourceSha:hash(input.source),portraitSha:hash(png),
     proof:{ decision:'match',aHair:'dark',bHair:'dark',aClothing:'cream',bClothing:'cream',headComplete:true,visiblePeopleB:1 } } })
 test('generated portrait is separately sealed and reused without pretending it was a crop',async()=>{
@@ -34,11 +35,11 @@ test('generated portrait is separately sealed and reused without pretending it w
   }finally{await rm(folder,{ recursive:true,force:true })}
 })
 test('missing opt-in, unrelated errors, negative identity and duplicated candidate fail closed',async()=>{
-  for(const mode of ['disabled','transport','negative','duplicate'] as const){
+  for(const mode of ['disabled','transport','negative','duplicate','wrong-description'] as const){
     const folder=await mkdtemp(join(tmpdir(),'h3-generated-portrait-'));try{
       let calls=0
       const deps:AnchorDeps={ ...base,...(mode==='transport'?{ resolveSpeaker:async()=>{throw Error('transport')} }:{}),
-        ...(mode==='disabled'?{}:{ resolveGeneratedPortrait:async (input)=>{calls++;const r=make(input,mode==='duplicate'?other:individual);return mode==='negative'?{ ...r,evidence:{ ...r.evidence,status:'mismatch' as const } }:r} }) }
+        ...(mode==='disabled'?{}:{ resolveGeneratedPortrait:async (input)=>{calls++;const r=make(input,mode==='duplicate'?other:individual);return mode==='negative'?{ ...r,evidence:{ ...r.evidence,status:'mismatch' as const } }:mode==='wrong-description'?{ ...r,descriptionEvidence:{ ...r.descriptionEvidence,subject:'Tomas' } }:r} }) }
       await assert.rejects(prepareNikoAnchors(folder,plan,compileNikoTimeline(plan),deps,signal))
       assert.equal(calls,mode==='disabled'||mode==='transport'?0:1)
     }finally{await rm(folder,{ recursive:true,force:true })}

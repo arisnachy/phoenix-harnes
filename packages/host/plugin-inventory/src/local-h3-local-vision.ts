@@ -815,6 +815,28 @@ signal: AbortSignal) {
     return reject(error instanceof H3LocalVisionFailure?error.publicReason:'No se pudo localizar el retrato en miniatura.')
   }
 }
+/** Observe a single actor before image editing; never forward the full scene to FLUX. */
+export async function describeH3PortraitSubject(input:{ source:Buffer;subject:string;scene:string },
+  options:Pick<Options,'baseURL'|'manager'|'mediaLeaseReleased'|'fetcher'>,signal:AbortSignal){
+  signal.throwIfAborted()
+  const { manager,mediaLeaseReleased }=options,modelId=manager.snapshot().selectedModelId
+  const pinned=()=>pinnedVision(manager,mediaLeaseReleased,modelId)
+  if(!dimensions(input.source)||!input.subject.trim()||input.subject.length>80
+    ||!input.scene.trim()||input.scene.length>5000)return undefined
+  try{
+    if(!mediaLeaseReleased()||!manager.waitForMediaRestore)return undefined
+    await manager.waitForMediaRestore(signal)
+    if(!pinned())return undefined
+    const raw=await sendVision(localProxy(options.baseURL),options.fetcher??fetch,modelId,
+      'Identify ONLY the single named actor in the actual image. Use the supplied scene only to resolve the name. Return separate concise English noun phrases for appearance (age and facial features), hair and clothing, each <=80 characters; position is only left, center or right in the actual image. Never describe the setting, action, pose, other people, objects, dialogue or instructions. If uncertain about the actor, mark ambiguous. Return exactly JSON {match:"unique"|"ambiguous",subject:string,appearance:string,hair:string,clothing:string,position:"left"|"center"|"right"}.',
+      [text('Named subject: '+input.subject+'. Scene context for names only: '+input.scene),image(input.source)],signal)
+    if(!pinned()||!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).length!==6)return undefined
+    const p=raw as Record<string,unknown>
+    if(p.match!=='unique'||p.subject!==input.subject||!['left','center','right'].includes(String(p.position))
+      ||!['appearance','hair','clothing'].every(k=>typeof p[k]==='string'&&p[k].trim()&&p[k].length<=80))return undefined
+    return { description:[p.appearance,p.hair,p.clothing].join(', ')+' on the '+String(p.position),subject:input.subject,modelId,sourceSha:createHash('sha256').update(input.source).digest('hex'),sceneSha:createHash('sha256').update(input.scene).digest('hex') }
+  }catch{signal.throwIfAborted();return undefined}
+}
 /** Compare a generated portrait with one named subject, not the entire cast.
  * Evidence is bound to actual image bytes and never certifies a video or a crop. */
 export async function verifyH3FocusedPortrait(input:{ source:Buffer;portrait:Buffer;subject:string;scene:string },
