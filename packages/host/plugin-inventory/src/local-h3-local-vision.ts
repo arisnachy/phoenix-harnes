@@ -590,7 +590,7 @@ signal: AbortSignal) {
       if (!mediaLeaseReleased() || !manager.waitForMediaRestore) return reject('No se confirmó la liberación de GPU.')
       await manager.waitForMediaRestore(signal)
       if (!pinned()) return reject('No hay visión local confirmada.')
-      let rect:CropRect|undefined,sole=false,expanded=false,visiblePeople=0,correction=''
+      let rect:CropRect|undefined,sole=false,expanded=false,visiblePeople=0,crowdPeople=0,correction=''
       for(let attempt=0;attempt<2;attempt++){
         try{
           const raw=await sendVision(endpoint,request,modelId,instructions+correction,content,signal)
@@ -599,8 +599,9 @@ signal: AbortSignal) {
           if(row?.match==='ambiguous'){
             // A native mouth frame still requires real pixels, but a full-frame
             // ambiguity can be resolved by two independently judged half images.
-            if(input.temporalDetail&&input.canonical&&row.speaker===input.speaker&&row.visiblePeople===2&&options.composeContactSheet)
-              return { retryCrop:true as const,visiblePeople:2,preferredX:undefined }
+            if(input.temporalDetail&&input.canonical&&row.speaker===input.speaker&&options.composeContactSheet
+              &&Number.isSafeInteger(row.visiblePeople)&&Number(row.visiblePeople)>=2&&Number(row.visiblePeople)<=30)
+              return { retryCrop:true as const,visiblePeople:Number(row.visiblePeople),preferredX:undefined }
             return reject('Identidad ambigua en la referencia grupal.')
           }
           if(row?.match==='unique'&&typeof row.speaker==='string'&&row.speaker!==input.speaker)
@@ -613,6 +614,8 @@ signal: AbortSignal) {
             throw new H3PhaseSchemaFailure('Esquema del retrato inválido: ocho claves y box de cuatro enteros en píxeles.')
           if(row.identity!=='match'||row.face!=='visible'||row.otherPeopleInBox)
             return reject('El rostro o la identidad del hablante no son inequívocos, o hay otra persona dentro del recorte.')
+          if(input.temporalDetail&&input.canonical&&options.composeContactSheet&&Number(row.visiblePeople)>2)
+            crowdPeople=Number(row.visiblePeople)
           const [left,top,right,bottom]=row.box as [number,number,number,number]
           const width=right-left,height=bottom-top
           if(left<0||top<0||right>locSize.width||bottom>locSize.height||width<1||height<1)
@@ -640,6 +643,8 @@ signal: AbortSignal) {
             correction=' Corrección de esquema: '+error.publicReason+' Reevalúa la misma imagen, no adivines otra persona.'
             continue
           }
+          if(error instanceof H3PhaseSchemaFailure&&crowdPeople>2&&input.temporalDetail&&input.canonical&&options.composeContactSheet)
+            return { retryCrop:true as const,visiblePeople:crowdPeople,preferredX:undefined }
           return reject(error instanceof H3LocalVisionFailure?error.publicReason:'No se pudo completar la solicitud visual del retrato.')
         }
       }
@@ -659,6 +664,55 @@ signal: AbortSignal) {
   }
   const original=await locate(input.png,size)
   if(!original||!('retryCrop' in original))return original
+  // In a crowded native mouth frame a broad side tile can include bystanders,
+  // and the model may return coordinates outside the real image. Search at
+  // most two rows of five fixed native crops instead. The selected crop must
+  // pass both canonical identity AND a separate single-image geometry proof.
+  if(input.temporalDetail&&input.canonical&&original.visiblePeople>2&&options.composeContactSheet){
+    try{
+      const w=Math.floor(size.width*.23),h=Math.ceil(size.height*.68),compose=options.composeContactSheet
+      if(w<48||h<48||!pinned())return reject('Detalle individual demasiado pequeno.')
+      for(const top of [0,size.height-h]){
+        const tiles=await Promise.all(Array.from({ length:5 },async(_,i)=>{
+          const rect={ left:Math.round(i*(size.width-w)/4),top,width:w,height:h }
+          const png=await cropPng(input.png,rect,signal)
+          const d=dimensions(png),digest=createHash('sha256').update(png).digest('hex')
+          if(d?.width!==w||d.height!==h||digest===input.sha)throw new H3LocalVisionFailure('Panel nativo invalido.')
+          return { label:frameLabel(i),png,rect,digest }
+        }))
+        const sheet=await compose(tiles.map(({ label,png })=>({ label,png })),signal,320)
+        if(!pinned()||!dimensions(sheet))return reject('Panel de localizacion invalido.')
+        const raw=await sendVision(endpoint,request,modelId,
+          'Select exactly one real tile A-E from the same frame that shows the named canonical character, full crown, '
+          +'face with visible mouth, neck and clothing, without any other person. A crop may show a three-quarter/profile face. '
+          +'No guessing. Return JSON {match:"unique"|"ambiguous",speaker:string,tile:"A"|"B"|"C"|"D"|"E"|null}.',
+          [text(identityDescription),image(input.canonical),text('Native tiles of the actual frame'),image(sheet)],signal)
+        const row=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw as Record<string,unknown>:undefined
+        if(!pinned()||!row||Object.keys(row).length!==3||row.speaker!==input.speaker)return reject('Identidad de panel no confirmada.')
+        if(row.match!=='unique')continue
+        const selected=tiles.find(t=>t.label===row.tile)
+        if(!selected||!await verifyPortrait(selected.png))continue
+        // Do not let a complete canonical portrait in the other input cause
+        // a false full-head verdict for a clipped native crop.
+        const geometry=await sendVision(endpoint,request,modelId,
+          'Inspect ONLY this one actual image, not any imagined source. Count all visible people, including background people. '
+          +'Determine individually whether you can literally see both eyes (or a single visible eye if side profile), full chin, '
+          +'crown/top of head and a margin of background above the head. A crop that cuts off eyes, forehead or top hair is '
+          +'incomplete, even if clothing or lower face identify the person. Do not infer missing features. Return exactly JSON '
+          +'{visiblePeople:integer,eyesVisible:boolean,chinVisible:boolean,crownVisible:boolean,backgroundAbove:boolean,'
+          +'decision:"complete"|"incomplete"|"unclear"}.',[image(selected.png)],signal)
+        const g=geometry&&typeof geometry==='object'&&!Array.isArray(geometry)?geometry as Record<string,unknown>:undefined
+        if(pinned()&&g&&Object.keys(g).length===6&&g.visiblePeople===1&&g.eyesVisible===true&&g.chinVisible===true
+          &&g.crownVisible===true&&g.backgroundAbove===true&&g.decision==='complete')
+          return { speaker:input.speaker,sourceSha:input.sha,png:selected.png,rect:selected.rect,sha:selected.digest,
+            visiblePeople:original.visiblePeople }
+      }
+      return reject('No hay un rostro completo e individual confirmado entre los paneles reales.')
+    }catch(error){
+      signal.throwIfAborted()
+      return reject(error instanceof H3LocalVisionFailure?error.publicReason:'No se pudo examinar el detalle nativo en multitud.')
+    }
+  }
   // A failed free-coordinate crop gets a different bounded search, not another box guess.
   // These overlapping native tiles retain faces and clothing in typical two-person camera framing.
   if(options.composeContactSheet){

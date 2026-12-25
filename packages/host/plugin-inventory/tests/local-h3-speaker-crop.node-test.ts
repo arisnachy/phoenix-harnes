@@ -366,3 +366,32 @@ test('compares overlapping positive portraits and accepts only a complete view o
     assert.equal(calls,sameSubject?10:9)
   }
 })
+
+test('native temporal detail in a crowd resolves invalid coordinates with a bounded grid and separate geometric proof',async()=>{
+  for(const complete of [true,false]){
+    let calls=0,boards=0
+    const rects:Array<{ left:number;top:number;width:number;height:number }>=[]
+    const result=await findH3SpeakerCrop({ ...input,canonical:png,temporalDetail:true },{ ...common,
+      fetcher:async()=>{
+        calls++
+        if(calls<=2)return answer({ ...unique,visiblePeople:4,box:[250,290,400,1200] })('',{})
+        if(calls===3)return answer({ match:'unique',speaker:'Ana',tile:'B' })('',{})
+        if(calls===4)return answer(proof)('',{})
+        if(calls===5)return answer({ visiblePeople:complete?1:2,eyesVisible:complete,chinVisible:true,
+          crownVisible:complete,backgroundAbove:complete,decision:complete?'complete':'incomplete' })('',{})
+        return answer({ match:'ambiguous',speaker:'Ana',tile:null })('',{})
+      },
+      cropPng:async(source,rect)=>{
+        assert.equal(source,png);rects.push(rect)
+        const b=Buffer.from(png);b.writeUInt32BE(rect.width,16);b.writeUInt32BE(rect.height,20);b[24]=rects.length
+        return b
+      },
+      composeContactSheet:async(panels)=>{boards++;assert.deepEqual(panels.map(p=>p.label),['A','B','C','D','E']);return png},
+    },signal)
+    assert.equal(Boolean(result),complete)
+    assert.equal(boards,complete?1:2)
+    assert.equal(calls,complete?5:6)
+    assert.equal(rects.length,complete?5:10)
+    if(result){assert.deepEqual(result.rect,{ left:197,top:0,width:235,height:697 });assert.equal(result.visiblePeople,4)}
+  }
+})
