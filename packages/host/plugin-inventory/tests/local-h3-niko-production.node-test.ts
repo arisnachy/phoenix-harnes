@@ -594,3 +594,37 @@ test('original AnyFlow pilot emits one natural literal without token-like dialog
   assert.ok(prompt.indexOf('worried voice')<prompt.indexOf('Luis and Vera listen silently'))
   assert.match(buildNikoShotPrompt(plan,1,scene,line,'Ana',undefined,{ ...context,plainDialogue:false }),/<d>\[Spanish\]/u)
 })
+
+test('a later murmur after a speaker marker is confined to the sole utterance, never the quiet tail',()=>{
+  const scene="[speaker: Elena] The fluorescent light flickers and passengers drift past with closed lips. Elena's mouth is visible as she stares at the watch and murmurs to Tomas. The passengers keep walking. She closes her mouth."
+  const line='Sus agujas van al revés.'
+  const plan={ workspace:'test',imagePrompt:'Two siblings in a station',videoPrompt:'Night station',scenes:[scene,'Train arrives'],dialogue:[line,''],durationSeconds:12,
+    nativeAudio:{ language:'Spanish',voice:'adult female',soundscape:'station ambience',music:'N/A' } }
+  const context={ cast:['Elena','Tomas'],speakerReference:true,continuation:false,deliveredFrames:158,keepFrames:144,followingContinuation:false,plainDialogue:true }
+  for(const plainDialogue of [true,false]){
+    const prompt=buildNikoShotPrompt(plan,1,scene,line,'Elena',undefined,{ ...context,plainDialogue })
+    const detail=prompt.split('detailed_description:\n')[1]!.split('overall_soundscape:')[0]!
+    const windows=[...detail.matchAll(/\[\d+(?:\.\d+)?s-\d+(?:\.\d+)?s\]/gu)]
+    assert.equal(prompt.split(line).length-1,1)
+    assert.ok(windows.length>=3)
+    const start=windows[1]!.index!,end=windows[2]!.index!
+    assert.ok(detail.indexOf('fluorescent light flickers')<start)
+    assert.ok(detail.indexOf('murmurs to Tomas')>start&&detail.indexOf('murmurs to Tomas')<end)
+    assert.ok(detail.indexOf('The passengers keep walking')>end)
+    assert.doesNotMatch(detail.slice(end),/murmurs|speaks|whispers/u)
+  }
+})
+
+test('speech direction immediately before the marker is not a second pre-dialogue utterance',()=>{
+  const scene='Ana glances at the door. Ana whispers. [speaker: Ana] Luis listens without speaking. Ana lowers her gaze.'
+  const line='Vamos.'
+  const plan={ workspace:'test',imagePrompt:'Two people',videoPrompt:'Night station',scenes:[scene,'Train arrives'],dialogue:[line,''],durationSeconds:12,
+    nativeAudio:{ language:'Spanish',voice:'adult female',soundscape:'station ambience',music:'N/A' } }
+  const prompt=buildNikoShotPrompt(plan,1,scene,line,'Ana',undefined,{ cast:['Ana','Luis'],speakerReference:true,continuation:false,deliveredFrames:158,keepFrames:144,followingContinuation:false,plainDialogue:true })
+  const detail=prompt.split('detailed_description:\n')[1]!.split('overall_soundscape:')[0]!
+  const windows=[...detail.matchAll(/\[\d+(?:\.\d+)?s-\d+(?:\.\d+)?s\]/gu)]
+  assert.ok(detail.indexOf('Ana glances')<windows[1]!.index!)
+  assert.ok(detail.indexOf('Ana whispers')>windows[1]!.index!&&detail.indexOf('Ana whispers')<windows[2]!.index!)
+  assert.ok(detail.indexOf('Luis listens without speaking')>windows[2]!.index!)
+  assert.equal(prompt.split(line).length-1,1)
+})

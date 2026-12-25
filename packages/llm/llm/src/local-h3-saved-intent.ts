@@ -1,6 +1,8 @@
 /** Scoped numbered repair of the same retained production. No free-form
  * creative change is inferred or automatically dispatched by this classifier. */
-export const H3_ORDINAL_REPAIR_DIRECTION='Repair only this shot using sealed QA findings. Preserve the original plan, approved previous shots, literal dialogue and observed continuity.'
+export const H3_ORDINAL_REPAIR_DIRECTION_V1='Repair only this shot using sealed QA findings. Preserve the original plan, approved previous shots, literal dialogue and observed continuity.'
+export const H3_ORDINAL_REPAIR_DIRECTION=H3_ORDINAL_REPAIR_DIRECTION_V1
+  +' Bind vocal acting to the sole literal and close lips with no extra speech outside it.'
 export function explicitH3OrdinalRepair(text:string|undefined):number|undefined {
   if(!text||text.length>1000)return undefined
   const q=text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim()

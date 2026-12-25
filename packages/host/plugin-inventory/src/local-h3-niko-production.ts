@@ -1,4 +1,4 @@
-import { HarnessError } from '@phoenix-ai/dsh-llm'
+import { HarnessError, H3_ORDINAL_REPAIR_DIRECTION, H3_ORDINAL_REPAIR_DIRECTION_V1 } from '@phoenix-ai/dsh-llm'
 import type { NikoMasterVisualReview } from './local-h3-niko-master-visual.js'
 import { nikoIdentityKey } from './local-h3-niko-preflight.js'
 import { createNikoTiming, nikoRenderClass } from './local-h3-niko-timing.js'
@@ -476,14 +476,30 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
   const anchorDescription=context?.anchorDescription??/\[anchor:\s*([^\]]+)\]/iu.exec(scene)?.[1]
   const action=clean(scene),overview=single?clean(plan.videoPrompt):''
   const boundary=/\[speaker:[^\]]+\]/iu.exec(scene)
-  const before=boundary?clean(scene.slice(0,boundary.index)):action
-  const after=boundary?clean(scene.slice(boundary.index+boundary[0].length)):''
-  // The first speech-direction sentence after a speaker marker belongs to the
-  // actual spoken interval; leaving it in the quiet tail asks for speech twice.
-  const firstAfter=/^([^.!?]+[.!?]?)([\s\S]*)$/u.exec(after)
-  const spokenDirection=firstAfter&&/\b(?:speaks?|whispers?|talks?|says?|answers?|replies?|asks?|habla|susurra|dice|responde|pregunta)\b/iu.test(firstAfter[1]??'')
-    ?(firstAfter[1]??'').trim():''
-  const afterSpeech=spokenDirection?firstAfter?.[2]?.trim()??'':after
+  const beforeMarker=boundary?clean(scene.slice(0,boundary.index)):action
+  const afterMarker=boundary?clean(scene.slice(boundary.index+boundary[0].length)):''
+  // A later speaking cue (including a murmur) used to remain in the silent
+  // tail if the first sentence described lighting or extras. That asks H3
+  // to vocalize again after the sole literal. Bind all contiguous acting
+  // beats around speech to its one window, retaining earlier/later actions.
+  const sentences=(value:string)=>[...value.matchAll(/[^.!?]+[.!?]*/gu)].map(m=>m[0].trim()).filter(Boolean)
+  const vocalCue=(value:string)=>{
+    const positive=value.replace(/\b(?:without|never|not|no|sin|nunca)\s+(?:\w+\s+)?(?:speaking|talking|whispering|murmuring|hablar|susurrar|murmurar)\b/giu,'')
+      .replace(/\b(?:does not|do not|did not|never|no)\s+(?:speak|talk|say|whisper|murmur|reply|ask|habla|dice|susurra|murmura)\w*\b/giu,'')
+    return new RegExp(String.raw`\b(?:speak(?:s|ing)?|whisper(?:s|ing)?|talk(?:s|ing)?|say(?:s|ing)?|answer(?:s|ing)?|repl(?:y|ies|ying)|`
+      +String.raw`ask(?:s|ing)?|murmur(?:s|ing)?|mutter(?:s|ing)?|exclaim(?:s|ing)?|habla|susurra|dice|responde|pregunta|murmura|exclama)\b`,
+    'iu').test(positive)
+  }
+  const preceding=sentences(beforeMarker),following=sentences(afterMarker)
+  const firstPre=boundary?preceding.findIndex(vocalCue):-1
+  const firstPost=following.findIndex(vocalCue),lastPost=following.findLastIndex(vocalCue)
+  const before=firstPre>=0?preceding.slice(0,firstPre).join(' '):beforeMarker
+  const leading=firstPost>=0&&firstPre<0?following.slice(0,firstPost).join(' '):''
+  const preSpeech=firstPre>=0?preceding.slice(firstPre).join(' '):''
+  const postSpeech=lastPost>=0?following.slice(firstPre>=0?0:firstPost,lastPost+1).join(' '):''
+  const spokenDirection=[preSpeech,postSpeech].filter(Boolean).join(' ')
+  const afterSpeech=lastPost>=0?following.slice(lastPost+1).join(' '):afterMarker
+  const beforeSpeech=[before,leading].filter(Boolean).join(' ')
   const cast=context?.cast.length?context.cast:plan.characterReferences?.length?plan.characterReferences.map(r=>r.name):speaker?[speaker]:[]
   const key=(name:string)=>name.normalize('NFKC').trim().toLowerCase()
   const speakerIndex=speaker?cast.findIndex(name=>key(name)===key(speaker)):-1
@@ -497,7 +513,7 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
       +' All other characters listen with closed mouths.'
     : label+' uses this voice: '+(voice??audio.voice)+'. '+spokenDirection+' Says once <d>['+audio.language+'] '+line+'</d>.'
       +' The tagged line is the sole audible dialogue.'
-  let detail=speaker&&line?`${before} ${utterance} Clearly visible mouth; lips settle closed after the line. ${afterSpeech}`
+  let detail=speaker&&line?`${beforeSpeech} ${utterance} Clearly visible mouth; lips settle closed after the line. ${afterSpeech}`
     :action+' No spoken dialogue. All mouths remain closed.'
   if(context&&speaker&&line){
     const offset=context.continuation?22/24:0
@@ -515,7 +531,7 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
     const startRaw=t(start+offset),finishRaw=t(finish+offset)
     const retainsLess=plan.retainedEventContract&&context.keepFrames<context.deliveredFrames
     const storyEnd=retainsLess?t(context.keepFrames/24+offset):t(raw)
-    detail='[0s-'+startRaw+'s] '+before+' The characters breathe quietly with lips closed. '
+    detail='[0s-'+startRaw+'s] '+beforeSpeech+' The characters breathe quietly with lips closed. '
       +'['+startRaw+'s-'+finishRaw+'s] '+utterance+' The speaker mouth is visible. '
       +(longLine?'Begin the line promptly, at natural pace with brief punctuation pauses; articulate every vowel. Compatible gestures continue during speech. ':'')
       +'['+finishRaw+'s-'+storyEnd+'s] '+afterSpeech+' The speaker settles with lips closed; physical ambience continues.'
@@ -763,15 +779,35 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         const historicalWide=wideClock&&wideReceipt?{ ...wideReceipt.candidate.video,
           path:join(folder,'h3-receipts-v1','attempts',wideReceipt.candidate.attemptId,'video.mp4'),
           frames:wideClock.deliveredFrames,lastKeptFrame:wideClock.keepFrames-1 }:undefined
-        const identity={ revision,ordinal,previousVideoSha:prior.sha,previousFrame:prior.lastKeptFrame,
+        const identityBase={ revision,ordinal,previousVideoSha:prior.sha,previousFrame:prior.lastKeptFrame,
           anchorSha:anchor.sha,...(returningCast?{ returningCast:true as const }:{}),
           ...(historicalWide?{ historicalWideSha:historicalWide.sha,historicalWideFrame:historicalWide.lastKeptFrame }:{}),
           ...(repair?{ repairSha:repairLineage(repair) }:{} ) }
+        // A compiler-only dialogue correction must not redesign an already
+        // verified picture. Only the exact prior default repair is eligible;
+        // bind all original reference hashes and the retained predecessor.
+        let reusedGuide:{ png:Buffer;repairSha:string }|undefined
+        if(repair?.direction===H3_ORDINAL_REPAIR_DIRECTION&&repair.replacementScene===undefined&&line.trim()){
+          const priorRepairSha=repairLineage({ ordinal,direction:H3_ORDINAL_REPAIR_DIRECTION_V1 })
+          const priorGuidePath=join(folder,shotId+'-repair-'+priorRepairSha+'-opening-guide-v1.png')
+          const priorGuide=await optional(priorGuidePath),priorReceipt=await optional(priorGuidePath+'.json')
+          if(priorGuide||priorReceipt){
+            if(!priorGuide?.length||priorGuide.length>4*1024*1024||!priorReceipt
+              ||priorReceipt.toString()!==JSON.stringify({ ...identityBase,repairSha:priorRepairSha,guideSha:hash(priorGuide) }))
+              throw Error('Recibo de guía visual de reparación anterior alterado.')
+            reusedGuide={ png:priorGuide,repairSha:priorRepairSha }
+          }
+        }
+        const identity={ ...identityBase,...(reusedGuide?{ reusedGuideRepairSha:reusedGuide.repairSha }:{} ) }
         openingGuide=await optional(guidePath)
         const receipt=await optional(receiptPath)
         if(openingGuide||receipt){
           const expected=openingGuide?JSON.stringify({ ...identity,guideSha:hash(openingGuide) }):''
-          if(!receipt||!openingGuide||receipt.toString()!==expected)throw Error('Recibo de ancla inicial alterado.')
+          if(!receipt||!openingGuide||receipt.toString()!==expected||reusedGuide&&!openingGuide.equals(reusedGuide.png))throw Error('Recibo de ancla inicial alterado.')
+        }else if(reusedGuide){
+          openingGuide=reusedGuide.png
+          await writeFile(guidePath,openingGuide,{ flag:'wx' })
+          await writeFile(receiptPath,JSON.stringify({ ...identity,guideSha:hash(openingGuide) }),{ flag:'wx' })
         }else{
           const observedStill=bridge?buildNikoObservedOpeningPrompt(bridge,clock,anchor.prompt,plan.visualStyle):undefined
           const guidePrompt=observedStill?.prompt??(anchor.prompt+technicalExperience+continuityContext(previousMemory)+bridgeContext

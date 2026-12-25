@@ -1148,3 +1148,64 @@ test('dual-reference return editing retains both independently identified source
   assert.deepEqual(calls,[{ primary:wide,secondary:actual },{ primary:bad,secondary:actual }])
   assert.equal(result?.toString(),'corrected candidate')
 })
+
+test('dialogue-only ordinal repair upgrade keeps the verified visual guide and accepted prefix',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'phoenix-voice-repair-guide-'))
+  const oldDirection='Repair only this shot using sealed QA findings. Preserve the original plan, approved previous shots, literal dialogue and observed continuity.'
+  const nextDirection=oldDirection+' Bind vocal acting to the sole literal and close lips with no extra speech outside it.'
+  const h=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex')
+  const audioPlan={ ...plan,scenes:[plan.scenes[0]!,plan.scenes[1]!+' [speaker: Braulio] He murmurs.',plan.scenes[2]!],
+    dialogue:['','Muy bien.',''] }
+  let phase:'original'|'voice-fail'|'fixed'='original'
+  const draws:number[]=[],renders:number[]=[]
+  const deps:NikoProductionDeps={
+    pin:{ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:h('model'),graphSha:h('graph'),workerSha:h('worker') },
+    drawGroup:async()=>{throw Error('unexpected draw')},lease:async fn=>fn(),
+    drawScene:async input=>Buffer.from('group-'+input.ordinal),verifyAnchor:async()=>({ status:'match' }),
+    resolveSpeaker:async name=>Buffer.from('portrait-'+name),
+    prepareOpeningGuide:async (input)=>{draws.push(input.ordinal);return Buffer.from('guide-'+input.ordinal+'-'+draws.length)},
+    render:async (input)=>{
+      const n=Number(input.shotId.split('-')[1]);renders.push(n)
+      const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir,{ recursive:true })
+      const vb=Buffer.from('video-'+n+'-'+phase),lb=Buffer.from('latent-'+n+'-'+phase)
+      const v=join(dir,'take.mp4'),l=join(dir,'av.safetensors');await writeFile(v,vb);await writeFile(l,lb)
+      return { attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
+        graphSha:h('graph'),modelSha:h('model'),runtimeSha:h('worker'),previousAcceptedLatentSha:null,status:'candidate',
+        video:{ path:v,sha:h(vb),bytes:vb.length },latent:{ path:l,sha:h(lb),bytes:lb.length,format:'niko-h3-av-safetensors' },
+        fps:24,rawFrames:158,trimHeadFrames:0,trimTailFrames:0,deliveredFrames:158,
+        audioSampleRate:32000,audioSamples:Math.round(158*32000/24) }
+    },
+    verify:async input=>input.timeline.ordinal===2&&phase!=='fixed'
+      ?{ picture:phase==='voice-fail',voice:false,tailSpeechFree:false,confirmedMismatch:phase==='original',reason:'voice not certified' }
+      :{ picture:true,voice:true,tailSpeechFree:true },
+    assemble:async(_paths,out)=>{await writeFile(out,'qualified-fixture')},
+  }
+  try{
+    const signal=new AbortController().signal
+    await produceNikoDirector(root,audioPlan,signal,deps)
+    await assert.rejects(produceNikoDirector(root,audioPlan,signal,deps),/defecto confirmado/u)
+    phase='voice-fail'
+    await assert.rejects(repairNikoShot(root,audioPlan,{ ordinal:2,direction:oldDirection },signal,deps),/se conservó el candidato/u)
+    const folder=join(root,(await readdir(root)).find(n=>/^[a-f0-9]{32}$/u.test(n))!)
+    const oldLineage=h(JSON.stringify({ ordinal:2,direction:oldDirection })).slice(0,16)
+    const newLineage=h(JSON.stringify({ ordinal:2,direction:nextDirection })).slice(0,16)
+    const oldGuide=join(folder,'shot-2-repair-'+oldLineage+'-opening-guide-v1.png')
+    const saved=await readFile(oldGuide),prefix=await readFile(join(folder,'shot-1.json'))
+    const previouslyDrawn=draws.filter(n=>n===2).length
+    phase='fixed'
+    const renderedBefore=renders.length
+    await writeFile(oldGuide,'tampered guide')
+    await assert.rejects(repairNikoShot(root,audioPlan,{ ordinal:2,direction:nextDirection },signal,deps),
+      /guía visual de reparación anterior alterado/u)
+    assert.equal(renders.length,renderedBefore)
+    assert.equal(draws.filter(n=>n===2).length,previouslyDrawn)
+    await writeFile(oldGuide,saved)
+    const outcome=await repairNikoShot(root,audioPlan,{ ordinal:2,direction:nextDirection },signal,deps)
+    assert.ok(outcome.master)
+    assert.equal(draws.filter(n=>n===2).length,previouslyDrawn)
+    assert.deepEqual(await readFile(join(folder,'shot-2-repair-'+newLineage+'-opening-guide-v1.png')),saved)
+    assert.deepEqual(await readFile(oldGuide),saved)
+    assert.deepEqual(await readFile(join(folder,'shot-1.json')),prefix)
+    assert.equal(renders.filter(n=>n===1).length,1)
+  }finally{await rm(root,{ recursive:true,force:true })}
+})

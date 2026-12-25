@@ -1656,4 +1656,7 @@ it('dispatches native-audio selective repair with the exact same effective Host 
   const wrong={ standaloneRepair:{ ordinal:3,direction:'Wrong shot' } }
   await expect(tool.execute(wrong,exec('wrong',[...direct.slice(0,-1),call('wrong',wrong)]))).rejects.toThrow(/solicitud autoriza/)
   expect(generate).toHaveBeenCalledTimes(3)
+  const terminal={ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:'direct' } },error:{ code:'PHOENIX_H3_QA_TERMINAL' } } }
+  await expect(tool.execute({},exec('duplicate',[...direct,terminal,call('duplicate',{})]))).rejects.toThrow(/Ya se conservó un candidato/)
+  expect(generate).toHaveBeenCalledTimes(3)
 })

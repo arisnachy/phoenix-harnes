@@ -2354,7 +2354,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           throw Error('La solicitud autoriza solamente la ultima toma. No se inicio otro video.')
         standaloneRepair??={ ordinal,direction:savedOperation.quote }
       }
-      if (!savedOperation && !standaloneRepair && session?.events && localCallId
+      if (!savedOperation && (!standaloneRepair || explicitOrdinal!==undefined) && session?.events && localCallId
         && localH3RequestHasTerminalQa(session.events, localCallId)) {
         throw Error('Ya se conservó un candidato de este pedido. No se inició otro video ni se cambió de plan. Informa qué quedó pendiente y espera otra indicación del usuario.')
       }
