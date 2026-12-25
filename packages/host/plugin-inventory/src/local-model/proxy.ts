@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { LocalModelRuntimeManager } from './manager.js'
@@ -23,6 +24,18 @@ export const PHOENIX_LOCAL_STRATA_STATUS_PATH = '/phoenix-local/strata/status'
 export const PHOENIX_LOCAL_STRATA_BENCHMARK_PATH = '/phoenix-local/strata/benchmark'
 /** Marker required by the built-in Phoenix Local provider on loopback. */
 export const PHOENIX_LOCAL_PROXY_AUTHORIZATION = 'Bearer phoenix-local'
+
+/** Host-generated evidence of a successful, nonempty upstream inference response. */
+const INFERENCE_EVIDENCE_HEADERS = [
+  'x-phoenix-local-inference-id',
+  'x-phoenix-local-inference-engine',
+  'x-phoenix-local-inference-model',
+  'x-phoenix-local-inference-first-byte-ms',
+] as const
+
+function isInferenceEvidenceHeader(name: string): boolean {
+  return INFERENCE_EVIDENCE_HEADERS.some(header => header === name.toLowerCase())
+}
 
 const MAX_REQUEST_BYTES = 16 * 1024 * 1024
 /** Abort a silent streaming Ollama connection, not an actively generating CPU model. */
@@ -58,7 +71,8 @@ function requestHeaders(request: IncomingMessage): Headers {
     if (value === undefined) continue
     if (name.toLowerCase() === 'host' || name.toLowerCase() === 'content-length'
       || name.toLowerCase() === 'x-phoenix-local-auto-continue'
-      || name.toLowerCase() === PHOENIX_LOCAL_MODEL_HEADER) continue
+      || name.toLowerCase() === PHOENIX_LOCAL_MODEL_HEADER
+      || isInferenceEvidenceHeader(name)) continue
     if (Array.isArray(value)) value.forEach((item) =>{  headers.append(name, item) })
     else headers.set(name, value)
   }
@@ -150,7 +164,8 @@ function responseHeaders(source: Headers, target: ServerResponse): void {
     if (name.toLowerCase() === 'content-encoding'
       || name.toLowerCase() === 'content-length'
       || name.toLowerCase() === 'transfer-encoding'
-      || name.toLowerCase() === 'connection') return
+      || name.toLowerCase() === 'connection'
+      || isInferenceEvidenceHeader(name)) return
     target.setHeader(name, value)
   })
 }
@@ -376,15 +391,25 @@ async function forward(
     }
     const reader = upstream.body.getReader()
     let firstByte = true
+    const inferenceRoute = request.method === 'POST' && (route === '/chat/completions' || route === '/responses')
     try {
       while (true) {
         const { done, value } = await reader.read()
         if (done) break
-        if (value.byteLength > 0) markActivity()
+        if (value.byteLength === 0) continue
+        markActivity()
         if (firstByte) {
           firstByte = false
-          // The request text, tool schemas, and model context are never logged.
-          if (isOllama) response.setHeader('x-phoenix-local-first-byte-ms', String(Date.now() - started))
+          // Evidence identifies this upstream response, not a completed chat turn.
+          // No request text, tool schemas, context, or invented token metrics are retained.
+          const elapsed = String(Math.max(0, Date.now() - started))
+          if (isOllama) response.setHeader('x-phoenix-local-first-byte-ms', elapsed)
+          if (inferenceRoute && upstream.ok) {
+            response.setHeader(INFERENCE_EVIDENCE_HEADERS[0], randomUUID())
+            response.setHeader(INFERENCE_EVIDENCE_HEADERS[1], selected.backend)
+            response.setHeader(INFERENCE_EVIDENCE_HEADERS[2], selected.id)
+            response.setHeader(INFERENCE_EVIDENCE_HEADERS[3], elapsed)
+          }
         }
         if (!response.write(Buffer.from(value))) {
           await once(response, 'drain', { signal: clientClosed.signal })
