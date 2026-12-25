@@ -249,7 +249,7 @@ export interface Config {
   maxStepsPerTurn?: AgentLoopConfig['maxStepsPerTurn']
   /** Number of automatic output-limit continuations allowed per human request. */
   autoContinueMaxSegments?: AgentLoopConfig['autoContinueMaxSegments']
-  /** Provider route IDs eligible for automatic output-limit continuation. */
+  /** Provider route IDs eligible for automatic output-limit continuation; * matches all. */
   autoContinueProviders?: AgentLoopConfig['autoContinueProviders']
   /** Opt-in local CPU progress summaries. */
   localReasoningSummary?: AgentLoopConfig['localReasoningSummary']
