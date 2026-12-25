@@ -92,7 +92,7 @@ export async function runOwnedVoiceProcess(
   })
 }
 
-function inspectWav(audio: Buffer): number {
+export function inspectWav(audio: Buffer): number {
   if (audio.length < 44 || audio.toString('ascii',0,4) !== 'RIFF' || audio.toString('ascii',8,12) !== 'WAVE'
     || audio.readUInt32LE(4)+8 !== audio.length) throw Error('WAV local inválido.')
   let frameSize = 0

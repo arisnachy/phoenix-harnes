@@ -23,6 +23,8 @@ import { reviewNikoPlanBatches } from './local-h3-niko-preflight.js'
 import { observeH3WorldSamples, reviewH3ObservedActionBridge, createH3LocalVisionVerifier, findH3SpeakerCrop, verifyH3Anchor, verifyH3FocusedPortrait, describeH3PortraitSubject } from './local-h3-local-vision.js'
 import { collectH3RetainedTail, composeH3TemporalContactSheet, composeH3FaceContactSheet, extractH3VisualFrames, h3ConfirmedReviewMismatch } from './local-h3-visual-review.js'
 import type { LocalModelRuntimeManager } from './local-model/manager.js'
+import { renderQwenVoiceArtifact } from './qwen-voice-artifact.js'
+import { prepareNikoActorVoiceGuide } from './local-h3-actor-voice-guide.js'
 import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
 import { resolvePhoenixHome } from './local-model/node-runtime.js'
 import { configuredRef2vaProfile,originalH3Profile } from './local-h3-ref2va.js'
@@ -81,7 +83,7 @@ export async function localNikoDirectorEnabled():Promise<boolean>{
 type Worker = { renderNikoPinned22Candidate(input: Parameters<NikoProductionDeps['render']>[0] & {
   mediaRoot: string
   comfyDir: string
-  runtime: typeof runtime & { profile?:string;nativeQualification?:NativeOriginalQualification }
+  runtime: typeof runtime & { profile?:string;nativeQualification?:NativeOriginalQualification;actorVoiceTrial?:true }
   signal: AbortSignal
 }): ReturnType<NikoProductionDeps['render']>
 readNikoNativeQualification(root:string,seconds:12|15,
@@ -89,7 +91,8 @@ readNikoNativeQualification(root:string,seconds:12|15,
 fingerprintNikoRuntime(path: string, signal: AbortSignal,profile?:string): Promise<string>
 NIKO_GUIDED_GRAPH_POLICY_SHA:string
 NIKO_ORIGINAL_PINNED22_GRAPH_POLICY_SHA:string
-NIKO_ORIGINAL_GUIDED_GRAPH_POLICY_SHA:string }
+NIKO_ORIGINAL_GUIDED_GRAPH_POLICY_SHA:string
+nikoActorVoiceGraphPolicySha(continuation:boolean,openingGuide:boolean):string }
 
 const tailLevelsScript = `import av,sys,json,numpy as np
 from fractions import Fraction
@@ -225,6 +228,13 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
   const selection=await readLocalNikoSelection()
   if(!selection)throw Error('Director local no calificado.')
   const { comfyDir,pin,runtime,original }=selection
+  if(plan.actorVoiceGuide){
+    const marker=join(resolvePhoenixHome(),'video-niko-actor-voice-trial.json')
+    const info=await lstat(marker)
+    if(!info.isFile()||info.isSymbolicLink()||info.size>4096)throw Error('Prueba de voz local no autorizada.')
+    const approved=JSON.parse(await readFile(marker,'utf8')) as { mode?:string;runtimeSha?:string;profile?:string }
+    if(!original||plan.durationSeconds!==30||plan.series||plan.guideWav||approved.mode!=='owner-authorized-candidate'||approved.runtimeSha!==pin.workerSha||approved.profile!==runtime.profile)throw Error('Prueba de voz local no autorizada para este plan.')
+  }
   const url = new URL('../../../../scripts/phoenix-niko-av-worker.mjs', import.meta.url)
   const worker = await import(url.href) as Worker
   if(original&&pin.graphSha!==worker.NIKO_ORIGINAL_PINNED22_GRAPH_POLICY_SHA)throw Error('Cambió el grafo aprobado del perfil original.')
@@ -446,10 +456,14 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         ...(subjectContext?{ subjectContext }:{}),singleSubject:input.cast.length===1 },
       drawScene,deps.lease,edited=>candidate(edited,'reference-edit'),()=>editFinding)
     },
+    ...(plan.actorVoiceGuide?{ prepareActorVoice:(input,turn)=>
+      prepareNikoActorVoiceGuide(input,turn,(request,voiceSignal)=>renderQwenVoiceArtifact(local,request,voiceSignal)) }:{}),
     render:async input=>worker.renderNikoPinned22Candidate({ ...input,mediaRoot:media.root,comfyDir,
-      runtime:input.nativeQualification?{ ...runtime,nativeQualification:input.nativeQualification,
-        graphPolicySha:input.nativeQualification.graphPolicySha }:input.openingGuide?{ ...runtime,graphPolicySha:original
-        ?worker.NIKO_ORIGINAL_GUIDED_GRAPH_POLICY_SHA:worker.NIKO_GUIDED_GRAPH_POLICY_SHA }:runtime,signal }),
+      runtime:input.voiceGuide?{ ...runtime,actorVoiceTrial:true,
+        graphPolicySha:worker.nikoActorVoiceGraphPolicySha(!!input.predecessor,!!input.openingGuide) }
+        :input.nativeQualification?{ ...runtime,nativeQualification:input.nativeQualification,
+          graphPolicySha:input.nativeQualification.graphPolicySha }:input.openingGuide?{ ...runtime,graphPolicySha:original
+          ?worker.NIKO_ORIGINAL_GUIDED_GRAPH_POLICY_SHA:worker.NIKO_GUIDED_GRAPH_POLICY_SHA }:runtime,signal }),
     resolveSpeaker:async(name,group,traits,canonical)=>{
       let diagnostic='No se obtuvo evidencia visual.'
       const crop=await findH3SpeakerCrop({ png:group,sha:hash(group),speaker:name,
@@ -462,6 +476,26 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
     },
     verify:async (input)=>{
       const c=input.candidate
+      if(c.actorVoiceGuideSha){
+        if(!input.actorGuide||input.actorGuide.sha!==c.actorVoiceGuideSha||
+          hash(await readFile(input.actorGuide.path,{ signal }))!==c.actorVoiceGuideSha)
+          throw Error('La guía de voz exacta no está disponible para verificar.')
+        const scoreScript=`import av,sys,numpy as np,json
+
+def read(path):
+ with av.open(path) as src:
+  r=av.AudioResampler(format='fltp',layout='mono',rate=24000)
+  a=np.concatenate([f.to_ndarray().reshape(-1) for x in [*src.decode(audio=0),None] for f in r.resample(x)]).astype(np.float64)
+ return a
+
+a,b=read(sys.argv[1]),read(sys.argv[2]); m=max(len(a),len(b)); a=np.pad(a,(0,m-len(a))); b=np.pad(b,(0,m-len(b))); den=np.sqrt(np.sum(a*a)*np.sum(b*b))
+if not den: raise RuntimeError('Silent waveform')
+z=np.fft.irfft(np.fft.rfft(a,2*m)*np.conj(np.fft.rfft(b,2*m))); k=2880; candidates=np.r_[0:k+1,2*m-k:2*m]; i=int(candidates[np.argmax(z[candidates])]); lag=i if i<=m else i-2*m
+print(json.dumps({'correlation':float(z[i]/den),'lagMs':lag/24}))`
+        const measured=JSON.parse((await run(media.python,['-I','-c',scoreScript,input.actorGuide.path,c.video.path],{ signal,windowsHide:true,timeout:30000,maxBuffer:8192 })).stdout) as { correlation:number;lagMs:number }
+        if(!Number.isFinite(measured.correlation)||!Number.isFinite(measured.lagMs)||measured.correlation<.65||Math.abs(measured.lagMs)>100)
+          return { picture:false,voice:false,tailSpeechFree:false,reason:'La voz nativa se apartó de su guía. Se conserva el candidato para revisión, sin certificar identidad vocal.' }
+      }
       const tailEnd=nikoSpeechDeadline(c.deliveredFrames,input.trimTailFrames??0,input.followingContinuation)
       let bounds:NativeH3SpeechBounds|undefined,lateSpeech:NativeH3SpeechBounds|undefined
       const voice=await verifyLocalH3Dialogue(await readFile(c.video.path),input.line,input.language,signal,input.speaker,

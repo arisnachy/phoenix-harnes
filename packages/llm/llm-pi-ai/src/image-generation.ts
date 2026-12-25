@@ -1964,6 +1964,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
     generateLocalH3?(brief: ReturnType<typeof parseVideoBrief> & H3ProductionDirections & { scenes?: string[]
       dialogue?: string[]
       guideWav?: string
+      actorVoiceGuide?:true
       nativeAudio?: NativeVideoAudio
       characterReferences?: readonly { name: string; png: Buffer }[]
       artReferences?:readonly SeriesArtReference[]
@@ -2071,6 +2072,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       type: 'object', additionalProperties: false,
       properties: {
         durationSeconds: { type: 'integer', minimum: 5, maximum: 3600, description: 'Duración total. Por defecto 15 segundos. Las pruebas standalone expandidas requieren petición explícita y perfil local calificado; single15 exige una sola toma continua.' },
+        actorVoiceGuide: { type:'boolean', description:'Prueba local explícitamente solicitada para voces diseñadas por Qwen3-TTS y guiadas nativamente por MiniMax Original. Usa true solo en el corto experimental de voz autorizado; exige speakerVoices individuales y diálogo literal breve por toma. No usar con guideWav, series ni perfil no calificado.' },
         guideWav: { type: 'string', maxLength: 124,
           description: 'Opcional: nombre del WAV PCM 16-bit en la raíz del espacio de trabajo, indicado por el usuario en este turno. Una toma híbrida de 5 a 15 s. El WAV guía la boca desde el inicio y es el audio final; no combines con dialogue.' },
         dialogue: { type: 'array', items: { type: 'string', maxLength: 500 }, maxItems: 240,
@@ -2437,7 +2439,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
               ...(args.repairShots === undefined ? {} : { repairShots: args.repairShots }),
             }))
         }
-        const { durationSeconds = hybrid ? 15 : 5, scenes = [''], dialogue, dialogueTurns, dialogueBeats, guideWav, resume, characters, actorAssets, visualAssets, visualStyle, speakerVoices, storyDraft, musicPlan, endingPolicy, nativeAudio: rawAudio, ...script } = args
+        const { durationSeconds = hybrid ? 15 : 5, scenes = [''], dialogue, dialogueTurns, dialogueBeats, guideWav, actorVoiceGuide, resume, characters, actorAssets, visualAssets, visualStyle, speakerVoices, storyDraft, musicPlan, endingPolicy, nativeAudio: rawAudio, ...script } = args
         if(musicPlan!==undefined&&script.seriesId===undefined)throw Error('Music plan requires a series episode.')
         const plannedMusic=parseEpisodeMusicPlan(musicPlan,typeof durationSeconds==='number'?durationSeconds*24:NaN)
         if (storyDraft !== undefined && script.seriesId === undefined) throw Error('storyDraft solo se usa para un episodio de una serie real.')
@@ -2520,6 +2522,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           if (issues.length) throw Error('El plan necesita una mejora antes de renderizar. ' + issues.join(' ')
           + ' Corrige el guion y vuelve a llamar a la herramienta ahora, sin consultar al usuario ni cambiar el encargo.')
         }
+        if(actorVoiceGuide!==undefined && (actorVoiceGuide!==true||!originalAnyFlow||!hybrid||!nativeAudio||guideWav!==undefined||script.seriesId!==undefined||!Array.isArray(dialogue)||!production.speakerVoices?.length||scenes.length<2||durationSeconds!==30))throw Error('La prueba de voz diseñada requiere Original local, 30s, reparto individual y diálogo por toma.')
         if (guideWav !== undefined) {
           const events = exec.agent?.session?.events
           const request = events === undefined ? '' : latestUserText(events)
@@ -2614,6 +2617,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           ...(reviewTarget?(savedOperation?.kind==='memory-proof'?{ standaloneMemoryQualification:reviewTarget }:{ standaloneReview:reviewTarget }):{}),
           ...(Array.isArray(dialogue) ? { dialogue } : {}),
           ...(typeof guideWav === 'string' ? { guideWav } : {}),
+          ...(actorVoiceGuide===true?{ actorVoiceGuide:true as const }:{}),
           ...(nativeAudio === undefined ? {} : { nativeAudio }),
         }
         // The Host derives the loose production's durable identity from this

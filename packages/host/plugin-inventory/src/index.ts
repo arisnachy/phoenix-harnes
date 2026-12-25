@@ -1412,6 +1412,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
     }
     const ref = await loadRef2vaWorker()
     const media = await ref.verifyRef2va(ref2vaRoot, signal, profile)
+    if('scenes' in brief&&brief.actorVoiceGuide&&(profile.id!==originalH3Profile||!await localNikoDirectorEnabled()))throw Error('La prueba de voz requiere el director Original local; no habrá sustitución.')
     if ('scenes' in brief && profile.id === singularityH3Profile && !brief.artReferences?.length && !brief.universalCast && (ngQualificationEligible(brief)||await ngSavedRetakeEligible(brief)) && await localNgDirectorEnabled(brief.durationSeconds)) {
       return await generateLocalNg(brief, local, signal, draw, media, preview)
     }

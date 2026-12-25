@@ -30,9 +30,10 @@ export function nikoNativeAVLayout(nativeSeconds=6){
 }
 
 /** The exact lab-approved pinned22 graph. Only the delivery paths and ordered references are isolated per attempt. */
-export function buildNikoPinned22Graph({prompt, seed, continuation, speakerRef, openingGuide=false,profile=H3_SINGULARITY_PROFILE,nativeSeconds=6}) {
+export function buildNikoPinned22Graph({prompt, seed, continuation, speakerRef, openingGuide=false,profile=H3_SINGULARITY_PROFILE,nativeSeconds=6,voiceGuide=false}) {
   if (typeof continuation !== 'boolean' || typeof speakerRef !== 'boolean') throw Error('Invalid Niko input')
   if(typeof openingGuide!=='boolean'||(openingGuide&&continuation))throw Error('Invalid opening guide for latent continuation')
+  if(typeof voiceGuide!=='boolean'||(voiceGuide&&(profile!==H3_ORIGINAL_PROFILE||nativeSeconds!==6)))throw Error('Unqualified guided voice profile')
   if(![H3_SINGULARITY_PROFILE,H3_ORIGINAL_PROFILE].includes(profile)) throw Error('Unknown Niko profile')
   const layout=nikoNativeAVLayout(nativeSeconds)
   if(nativeSeconds!==6&&(profile!==H3_ORIGINAL_PROFILE||continuation||openingGuide))
@@ -57,6 +58,11 @@ export function buildNikoPinned22Graph({prompt, seed, continuation, speakerRef, 
     g['37']=node('LoadImage',{image:'opening-guide.png'})
     g['38']=node('MiniMaxH3AddGuide',{positive:['5',0],vae:['3',0],latent:['5',1],image:['37',0],frame_idx:0})
     g['32'].inputs.conditioning=['38',0]
+  }
+  if(voiceGuide){
+    g['39']=node('LoadAudio',{audio:'voice-guide.wav'})
+    g['40']=node('MiniMaxH3AddGuide',{positive:[openingGuide?'38':'5',0],audio_vae:['4',0],audio:['39',0],latent:['5',1],frame_idx:continuation?22:0})
+    g['32'].inputs.conditioning=['40',0]
   }
   g['11'].inputs.positive=['32',0]
   g['11'].inputs.latent_image=['32',2]
@@ -86,6 +92,11 @@ export const NIKO_ORIGINAL_PINNED22_GRAPH_POLICY_SHA = sha(JSON.stringify(buildN
 export const NIKO_ORIGINAL_GUIDED_GRAPH_POLICY_SHA = sha(JSON.stringify(buildNikoPinned22Graph({
   prompt:'Qualification template',seed:42,continuation:false,speakerRef:true,openingGuide:true,profile:H3_ORIGINAL_PROFILE,
 })))
+
+/** Separate local trial policy. Never modifies legacy graph qualification. */
+export function nikoActorVoiceGraphPolicySha(continuation,openingGuide=false){
+  return sha(JSON.stringify(buildNikoPinned22Graph({prompt:'Voice guide lab qualification',seed:42,continuation,speakerRef:false,openingGuide,profile:H3_ORIGINAL_PROFILE,voiceGuide:true})))
+}
 
 /** Validate live nodes and socket names; V3 dynamic references are declared as one bounded autogrow group. */
 export function assertNikoSockets(graph, info) {
@@ -422,14 +433,14 @@ export async function pollNikoQueuedJob({gpu,history,signal,pause=ms=>sleep(ms,u
  * The caller is responsible for exclusive GPU lease and ledger acceptance/recovery.
  */
 export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoot,attemptId,episodeId,shotId,planRevisionSha,
-  prompt,seed,group,speaker,openingGuide,predecessor,runtime,signal}) {
+  prompt,seed,group,speaker,openingGuide,predecessor,runtime,signal,voiceGuide}) {
   const profile=runtime?.profile??H3_SINGULARITY_PROFILE
   if(![H3_SINGULARITY_PROFILE,H3_ORIGINAL_PROFILE].includes(profile))throw Error('Unknown Niko profile')
   const modelSha=profile===H3_ORIGINAL_PROFILE?ORIGINAL_MODEL_SHA:MODEL_SHA
   const nativeSeconds=runtime?.nativeQualification?.seconds??6
   const layout=nikoNativeAVLayout(nativeSeconds)
   if(nativeSeconds!==6&&(profile!==H3_ORIGINAL_PROFILE||predecessor||openingGuide))throw Error('Long native input must be independent')
-  const policySha=nativeSeconds!==6?nikoNativeOriginalGraphPolicySha(nativeSeconds):
+  const policySha=voiceGuide?nikoActorVoiceGraphPolicySha(!!predecessor,!!openingGuide):nativeSeconds!==6?nikoNativeOriginalGraphPolicySha(nativeSeconds):
     profile===H3_ORIGINAL_PROFILE?(openingGuide?NIKO_ORIGINAL_GUIDED_GRAPH_POLICY_SHA:NIKO_ORIGINAL_PINNED22_GRAPH_POLICY_SHA):(openingGuide?NIKO_GUIDED_GRAPH_POLICY_SHA:NIKO_PINNED22_GRAPH_POLICY_SHA)
   if(![mediaRoot,comfyDir,attemptRoot].every(isAbsolute)||![attemptId,episodeId,shotId].every(id)
     ||!validSha(planRevisionSha)||!png(group)||(speaker!==undefined&&!png(speaker))
@@ -437,6 +448,9 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
     ||(openingGuide!==undefined&&(!png(openingGuide)||openingGuide.readUInt32BE(16)!==864||openingGuide.readUInt32BE(20)!==480||predecessor))
     ||runtime?.graphPolicySha!==policySha||runtime?.modelSha!==modelSha
     ||!validSha(runtime.runtimeSha)) throw Error('Unqualified Niko runtime or input')
+  if(voiceGuide){
+    if(runtime.actorVoiceTrial!==true||!Buffer.isBuffer(voiceGuide.wav)||voiceGuide.wav.length<44||voiceGuide.wav.length>640000||!validSha(voiceGuide.sha)||sha(voiceGuide.wav)!==voiceGuide.sha||voiceGuide.wav.toString('ascii',0,4)!=='RIFF'||voiceGuide.wav.toString('ascii',8,12)!=='WAVE')throw Error('Unqualified actor voice artifact')
+  }
   signal.throwIfAborted()
   const actual=await fingerprintNikoRuntime(comfyDir,signal,profile)
   if(actual!==runtime.runtimeSha) throw Error('Niko runtime fingerprint changed')
@@ -451,7 +465,7 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
     const free=Number(memory.stdout.trim().replace(',','.'))
     if(!Number.isFinite(free)||free<28)throw Error('Insufficient native Windows commit margin')
   }
-  const graph=buildNikoPinned22Graph({prompt,seed,continuation:!!predecessor,speakerRef:!!speaker,openingGuide:!!openingGuide,profile,nativeSeconds})
+  const graph=buildNikoPinned22Graph({prompt,seed,continuation:!!predecessor,speakerRef:!!speaker,openingGuide:!!openingGuide,profile,nativeSeconds,voiceGuide:!!voiceGuide})
   const trim=predecessor?22:0
   if(predecessor && (predecessor.accepted!==true||predecessor.tailSpeechFree!==true||predecessor.mode!=='pinned22'
     ||predecessor.episodeId!==episodeId||predecessor.planRevisionSha!==planRevisionSha||predecessor.runtimeSha!==runtime.runtimeSha
@@ -465,6 +479,7 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
   for(const folder of [input,output,join(work,'user'),join(work,'temp')])await mkdir(folder)
   await writeFile(join(input,'cast-group.png'),group,{flag:'wx',signal})
   if(speaker)await writeFile(join(input,'speaker.png'),speaker,{flag:'wx',signal})
+  if(voiceGuide)await writeFile(join(input,'voice-guide.wav'),voiceGuide.wav,{flag:'wx',signal})
   if(openingGuide)await writeFile(join(input,'opening-guide.png'),openingGuide,{flag:'wx',signal})
   if(predecessor){
     // Copy into the private worker input, then rehash before passing the exact file to Niko.
@@ -477,7 +492,7 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
     diffusion_models:'diffusion_models',text_encoders:'text_encoders',vae:'vae',loras:'loras'}}),{flag:'wx',signal})
   const graphSha=sha(JSON.stringify(graph))
   const identity={attemptId,episodeId,shotId,planRevisionSha,graphSha,modelSha,
-    runtimeSha:runtime.runtimeSha,previousAcceptedLatentSha:predecessor?.latent.sha??null}
+    runtimeSha:runtime.runtimeSha,previousAcceptedLatentSha:predecessor?.latent.sha??null,...(voiceGuide?{actorVoiceGuideSha:voiceGuide.sha}:{})}
   await writeFile(join(work,'attempt.json'),JSON.stringify({...identity,status:'prepared'}),{flag:'wx',signal})
   // Refuse a competing GPU workload even if an upstream caller forgot to release the chat model.
   const gpu=async()=>{

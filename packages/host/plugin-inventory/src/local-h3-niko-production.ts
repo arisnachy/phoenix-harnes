@@ -15,6 +15,7 @@ import { formatAcceptedCinemaExperience, formatPhysicalCustodyEvidence } from '.
 import type { H3ActionBridge,H3EditorialCut } from './local-h3-local-vision.js'
 import type { H3WorldReceipt } from './local-h3-world-state.ts'
 import { type Plan, resolveH3SpeakerVoice } from './local-h3-production.js'
+import type { NikoActorVoiceInput,NikoActorVoiceGuide } from './local-h3-actor-voice-guide.js'
 
 const hash = (v: Buffer | string) => createHash('sha256').update(v).digest('hex')
 const missing = (e: unknown) => (e as NodeJS.ErrnoException)?.code === 'ENOENT'
@@ -56,6 +57,7 @@ interface Candidate {
   audioSampleRate: number
   audioSamples: number
   wallSeconds?: number
+  actorVoiceGuideSha?:string
 }
 interface RenderInput {
   nativeQualification?:NativeOriginalQualification
@@ -70,8 +72,10 @@ interface RenderInput {
   speaker?: Buffer | undefined
   openingGuide?: Buffer | undefined
   predecessor?: Previous | undefined
+  voiceGuide?:NikoActorVoiceGuide
 }
 interface VerifyInput {
+  actorGuide?:NikoActorVoiceGuide
   candidate: Candidate
   scene: string
   line: string
@@ -141,6 +145,7 @@ export interface NikoProductionDeps extends AnchorDeps {
     historicalWide?:Asset & { frames:number;lastKeptFrame:number }
     deferredOpening?:true
     onCandidate?:(review:NikoGuideReview)=>Promise<void> })=>Promise<Buffer|undefined>
+  prepareActorVoice?:(input:NikoActorVoiceInput,signal:AbortSignal)=>Promise<NikoActorVoiceGuide>
   render: (input: RenderInput) => Promise<Candidate>
   verify: (input: VerifyInput) => Promise<{
     picture:boolean
@@ -588,6 +593,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         || (plan.dialogue && plan.dialogue.length !== total))
     throw Error('Plan del director incompatible.')
   if(plan.nativeAudio.shotAudio && plan.nativeAudio.shotAudio.length!==total)throw Error('Indica un bloque de audio por toma.')
+  if(plan.actorVoiceGuide&&(!deps.prepareActorVoice||deps.nativeQualification||!plan.speakerVoices?.length))throw Error('Guía de actor no disponible; no se sustituirá la voz.')
   const native=deps.nativeQualification
   let timeline=compileNikoTimeline(plan,native?{ nativeOriginalSeconds:native.seconds }:undefined)
   const { characterReferences: refs = [], artReferences:art=[], storyCheckpoint, ...plain } = plan
@@ -845,6 +851,16 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         ?(openingGuide??await readDeferredOpening(folder,clock.baseOrdinal,anchor,revision,repairs)):group
       const pointer=join(folder,shotId+(repair?'-repair-'+repairLineage(repair):'')+'.json'), renderRoot=join(folder,'renders')
       await mkdir(renderRoot,{ recursive:true })
+      let actorGuide:NikoActorVoiceGuide|undefined
+      if(plan.actorVoiceGuide&&line){
+        if(!speaker||!voice||!deps.prepareActorVoice)throw Error('Falta identidad vocal del hablante.')
+        const following=timeline.shots[ordinal]?.continuation===true
+        const deadline=nikoSpeechDeadline(clock.deliveredFrames,clock.deliveredFrames-clock.keepFrames,following)
+        actorGuide=await deps.prepareActorVoice({ folder,revision,ordinal,speaker,style:voice.voice,
+          appearance:voice.speakerAppearance,language:plan.nativeAudio.language,line,
+          maxSeconds:deadline-.10,recovered:!!await optional(pointer) },signal)
+      }
+
       const canRecoverPrequeue=async(attemptId:string)=>{
         const prior=join(renderRoot,attemptId)
         const failure=await optional(join(prior,'prequeue-failure.json'))
@@ -957,7 +973,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
             await progress('rendering',ordinal,deps.preview?await timing.estimate(remaining):undefined)
             candidate=await deps.lease(()=>deps.render({ attemptId,
               attemptRoot:renderRoot,episodeId,shotId,planRevisionSha:revision,prompt,seed:repair?(retryOf?45:44):retryOf?43:42,
-              group:renderGroup,speaker:speakerPng,openingGuide,predecessor,
+              group:renderGroup,speaker:speakerPng,openingGuide,predecessor,...(actorGuide?{ voiceGuide:actorGuide }:{}),
               ...(native?{ nativeQualification:native }:{}) }).catch((error:unknown)=>{
               renderFailure={ error }
               throw error
@@ -983,6 +999,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           ||candidate.status!=='candidate'
           ||candidate.modelSha!==deps.pin.checkpointSha
           ||candidate.previousAcceptedLatentSha!==(predecessor?.latent.sha??null)
+          ||candidate.actorVoiceGuideSha!==actorGuide?.sha
           ||candidate.fps!==24
           ||candidate.rawFrames!==admission.clocks.rawFrames
           ||candidate.trimHeadFrames!==admission.clocks.trimHead
@@ -1042,7 +1059,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           lateTail:override.kind==='late-tail-extension'?override.bounds as { start:number;end:number }:undefined }
           : priorRecheck??(stored&&!reverify ? { picture:false,voice:false,tailSpeechFree:false,confirmedMismatch:true,
             reason:undefined,lateOverlap:undefined,lateTail:undefined }
-            : await deps.verify({ candidate:{ ...candidate,video:{ ...candidate.video,path:join(dir,'video.mp4') } },
+            : await deps.verify({ candidate:{ ...candidate,video:{ ...candidate.video,path:join(dir,'video.mp4') } }, ...(actorGuide?{ actorGuide }:{}),
               scene,line,speaker,group:openingGuide??renderGroup,speakerPng,language:plan.nativeAudio.language,
               trimTailFrames:clock.deliveredFrames-clock.keepFrames,
               followingContinuation:timeline.shots[ordinal]?.continuation===true,

@@ -99,6 +99,7 @@ export type Plan = {
   speakerVoices?: readonly H3SpeakerVoice[]
   speechQuality?: 'verified-series'
   guideWav?: string
+  actorVoiceGuide?: true
   characterReferences?: readonly { name: string; png: Buffer }[]
   artReferences?: readonly { kind:'scene'|'object'; name:string; png:Buffer; seriesId:string; version:string; sha256:string; ordinal:number }[]
   durationSeconds: number
