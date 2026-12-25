@@ -1388,6 +1388,42 @@ describe('local series character image workflow', () => {
       expect(mock.render).not.toHaveBeenCalled()
     }finally{await rm(workspace,{ recursive:true,force:true })}
   })
+  it('rejects a model-declared unnecessary placeholder during a video request before occupying the GPU',async()=>{
+    const workspace=await mkdtemp(join(tmpdir(),'phoenix-image-noop-'))
+    try{
+      const mock=setup(workspace,true,true)
+      await expect(mock.invoke({ prompt:'Placeholder check - not needed' },'Crea ahora el corto anime de Abril y Mañango de 30 segundos.')).rejects.toThrow(/local_video_generation|innecesaria/)
+      expect(mock.renderFlux).not.toHaveBeenCalled()
+      expect(mock.render).not.toHaveBeenCalled()
+    }finally{await rm(workspace,{ recursive:true,force:true })}
+  })
+  it('binds both explicitly requested plural visual references to a scene image during video preparation',async()=>{
+    const workspace=await mkdtemp(join(tmpdir(),'phoenix-plural-image-source-'))
+    try{
+      const mock=setup(workspace,true,true,'FLUX.3 Image Klein 5.6B INT8')
+      const actor={ ...attach,name:'abril.png' } as ImageAttachmentRef
+      const cat={ ...attach,attachmentId:'sha256:style-photo' as ImageAttachmentRef['attachmentId'],name:'manango.png' } as ImageAttachmentRef
+      await mock.invoke({ prompt:'Opening scene: two actors in a living room' },
+        'Crea ahora el corto anime. Usa las dos referencias visuales adjuntas exactamente para preservar ambas identidades en las tomas.',
+        'phoenix-local',[actor,cat])
+      expect(mock.renderFlux.mock.calls[0]?.[0].reference).toBeInstanceOf(Blob)
+      expect(mock.renderFlux.mock.calls[0]?.[0].secondaryReference).toBeInstanceOf(Blob)
+    }finally{await rm(workspace,{ recursive:true,force:true })}
+  })
+  it('honors explicit plural reference non-use and legitimate visual placeholder requests',async()=>{
+    const workspace=await mkdtemp(join(tmpdir(),'phoenix-image-source-optout-'))
+    try{
+      const mock=setup(workspace,true,true)
+      const actor={ ...attach,name:'abril.png' } as ImageAttachmentRef
+      const cat={ ...attach,attachmentId:'sha256:style-photo' as ImageAttachmentRef['attachmentId'],name:'manango.png' } as ImageAttachmentRef
+      await mock.invoke({ prompt:'A simple neutral placeholder card with an empty frame' },
+        'Crea una imagen de marcador de posición. No uses las dos referencias visuales adjuntas.', 'phoenix-local',[actor,cat])
+      expect(mock.read.mock.calls.every(([ref])=>ref.attachmentId===attach.attachmentId)).toBe(true)
+      expect(mock.read).toHaveBeenCalledTimes(1) // materialize generated output, not either input
+      expect(mock.renderFlux.mock.calls[0]?.[0].reference).toBeUndefined()
+      expect(mock.renderFlux.mock.calls[0]?.[0].secondaryReference).toBeUndefined()
+    }finally{await rm(workspace,{ recursive:true,force:true })}
+  })
   it('reports a successful reference input without exposing the source path', async () => {
     const workspace = await mkdtemp(join(tmpdir(), 'phoenix-qwen-source-receipt-'))
     try {

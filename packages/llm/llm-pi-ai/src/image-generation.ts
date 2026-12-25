@@ -2852,6 +2852,14 @@ export function installCodexImageGeneration(ctx: Context, platform: NodeJS.Platf
       const prompt = args.prompt.trim()
       if (prompt.length === 0) throw new Error('image_generation: prompt must not be empty')
       if (prompt.length > 32_000) throw new Error('image_generation: prompt exceeds the 32,000-character safety bound')
+      const noOpPrompt = new RegExp(
+        '^(?:placeholder(?: image)?(?: check)?|test image|comprobaci[oó]n|imagen de prueba)\\s*'
+        + '[-:–—]?\\s*(?:not needed|unnecessary|no hace falta|innecesari[oa])[\\s.!]*$', 'iu',
+      )
+      if (noOpPrompt.test(prompt)) {
+        throw new Error('Imagen innecesaria: el propio prompt indica que no hace falta generarla. '
+          + 'Continúa la solicitud actual sin ocupar la GPU; para el video usa local_video_generation.')
+      }
 
       const events = exec.agent?.session?.events
       const requestText = events === undefined ? '' : latestUserText(events)
@@ -2886,7 +2894,7 @@ export function installCodexImageGeneration(ctx: Context, platform: NodeJS.Platf
       const sourceText = requestText.normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLowerCase()
       const ignoresPhoto = new RegExp(
         String.raw`\b(?:sin\s+(?:usar|utilizar)|no\s+(?:uses|utilices|usar)|without\s+using|do\s+not\s+use)` +
-        String.raw`\s+(?:la\s+|esta\s+|the\s+|this\s+)?(?:foto|imagen|referencia|photo|image|reference)\b`, 'u',
+        String.raw`\s+(?:las?\s+|estas?\s+|the\s+|this\s+|these\s+)?(?:(?:dos|tres|two|three|\d+)\s+)?(?:(?:attached|provided)\s+)?(?:fotos?|imagen(?:es)?|referencias?|photos?|images?|references?)\b`, 'u',
       )
       const sourcePhrase = new RegExp(
         String.raw`\b(?:esta\s+(?:foto|imagen|referencia)|(?:foto|imagen)\s+(?:(?:real|original)\s+)?(?:adjunta|anterior|que\s+(?:te\s+)?` +
@@ -2896,7 +2904,9 @@ export function installCodexImageGeneration(ctx: Context, platform: NodeJS.Platf
         String.raw`(?:the\s+)?(?:original|provided|reference|attached)\s+(?:image|photo))\b`, 'u',
       )
       const usesPhoto = !ignoresPhoto.test(sourceText)
-      const expectsSource = usesPhoto && sourcePhrase.test(sourceText)
+      const pluralSource = /\b(?:referencias|imagenes|fotos)\s+(?:(?:visuales|reales|originales)\s+)?adjuntas\b/u.test(sourceText)
+        || /\b(?:attached|provided)\s+(?:images|photos|references)\b/u.test(sourceText)
+      const expectsSource = usesPhoto && (sourcePhrase.test(sourceText) || pluralSource)
       const usesCurrentPhoto = usesPhoto && (expectsSource || /\b(?:edita|retoca|caricatura)\b/u.test(sourceText))
       const qwenReference = reference ?? (usesCurrentPhoto ? currentPhoto : undefined)
       const referenceKind: 'profile' | 'clinical' = clinicalReference === undefined ? 'profile' : 'clinical'
