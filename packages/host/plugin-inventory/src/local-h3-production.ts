@@ -1,3 +1,4 @@
+import { directShots } from './local-h3-shot-contract.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -114,6 +115,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
   verifyDialogue?: (video: Buffer, line: string, language: string, signal: AbortSignal, speaker?: string,
     onVerifiedSpeech?: (bounds: NativeH3SpeechBounds) => void) => Promise<boolean | 'review'>,
   finishProfile?: string) {
+  const contracts = directShots(plan)
   const lengths = shotLengths(plan.durationSeconds, plan.scenes.length)
   if (plan.scenes.length !== lengths.length) throw Error('Se requiere un guion por toma de ' + lengths.join(', ') + ' segundos.')
   const lines = plan.dialogue
@@ -130,7 +132,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
   const refReceipts = refs.map(({ name, png }) => ({ name, hash: createHash('sha256').update(png).digest('hex') }))
   const speakers: Array<string | undefined> = []
   const timedTracks: Array<{ original: string; timed: string; sound: string }> = []
-  const prompts = scenes.map((scene, i) => {
+  const compile = (scene: string, i: number) => {
     const continuation = finish[i]?.matchPrevious === true
     const line = lines?.[i]?.trim()
     if (plan.nativeAudio !== undefined) {
@@ -174,7 +176,7 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       const end = Math.min(seconds - 1, begin + Math.max(2, Math.ceil((words?.split(' ').length ?? 0) / 2)))
       const ambience = soundscape.trim() || 'Quiet ambience and soft sounds from the visible action.'
       const timed = line
-        ? '[0s-' + begin + 's] The speaker faces camera, lips at rest. [' + begin + 's-' + end + 's] '
+        ? '[0s-' + begin + 's] Keep the established eyeline, body orientation and framing. Lips at rest. [' + begin + 's-' + end + 's] '
           + speaker + ' (S1) speaks once in ' + voice + ' <d>[' + language + '] ' + literal + '</d>'
           + '\n[' + end + 's-' + seconds + 's] Hold a closed-mouth reaction while the visible action continues.'
         : '[0s-' + seconds + 's] The characters keep their mouths closed during the visible action.'
@@ -206,9 +208,13 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       line ? 'Spoken dialogue (say exactly once): ' + JSON.stringify(line) + ' Clear close-mic native pronunciation; lips closed after the line.'
         : lines ? 'Soundscape: ambience and effects. The characters remain silent.' : '',
     ].filter(Boolean).join('\n')
-  })
+  }
+  const prompts = scenes.map(compile)
   // Keep the old identity so updated prompting does not orphan completed clips and review files.
-  const renderPrompts = prompts.map((prompt, i) => {
+  const renderPrompts = scenes.map((scene, i) => {
+    const prompt = compile(contracts[i]?.direction || scene, i)
+      .replace('<Picture 1>: fully_preserved - preserve character identity, clothing and setting.',
+        '<Picture 1>: retain identity, wardrobe and design. Follow the current shot for framing, gesture and position.')
     const track = timedTracks[i]
     if (!track || !plan.nativeAudio) return prompt
     const structured = prompt.replace(track.original, () => track.timed)
@@ -237,6 +243,10 @@ export async function produce(media: { root: string; python: string }, plan: Pla
       signal.throwIfAborted()
       await rename(temp, file)
     }
+    const contractPath = join(dir, 'visual-plan-v1.json')
+    const contractData = JSON.stringify({ source: 'planned', contracts, lengths })
+    if (!await exists(contractPath)) await commit(contractPath, contractData)
+    else if ((await readFile(contractPath, 'utf8')) !== contractData) throw Error('El contrato visual de esta producción cambió.')
     const clips = lengths.map((s, i) => ({ path: join(dir, i + '.mp4'), keepFrames: s * 24 }))
     const script = join(dir, 'script.json')
     if (!await exists(script)) {

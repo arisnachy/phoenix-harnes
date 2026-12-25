@@ -1,3 +1,4 @@
+import { directShots } from './local-h3-shot-contract.js'
 import { h3SpeakerVisualDirection, produce, type Plan } from './local-h3-production.js'
 import { resolveLocalH3FinishProfile, provisionLocalH3FinishProfile } from './local-h3-finish-runtime.js'
 import { verifyLocalH3Dialogue } from './local-h3-dialogue.js'
@@ -1282,6 +1283,8 @@ export class PluginInventoryGateway extends TypertRemoteService {
   localH3Configured(): boolean { return localVideoMediaReady() }
 
   async generateLocalH3(brief: { imagePrompt: string; videoPrompt: string } | Plan, signal: AbortSignal) {
+    const opening = directShots(brief)[0]
+    if (!('scenes' in brief) && opening) brief = { ...brief, videoPrompt: opening.direction }
     const root = configuredQwenTrialRoot()
     if (root === undefined || !this.localH3Configured()) {
       const setup = setupMissingMediaForVideo()
@@ -1304,7 +1307,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
     )) throw Error('La guía WAV requiere MiniMax híbrido y una sola toma de 5 a 15 segundos sin doblaje.')
     const speakerDirection = 'scenes' in brief ? h3SpeakerVisualDirection(brief.nativeAudio?.speakerAppearance) : ''
     const draw = () => worker.runQwenTrial(root, files, {
-      prompt: [speakerDirection, brief.imagePrompt].filter(Boolean).join(' '), width: 1536, height: 1024, seed: 42,
+      prompt: [opening?.staging, speakerDirection, brief.imagePrompt].filter(Boolean).join(' '), width: 1536, height: 1024, seed: 42,
     }, signal)
     if (ref2vaRoot === undefined) {
       if ('scenes' in brief && (brief.durationSeconds !== 5 || brief.scenes.some(Boolean))) throw Error('El montaje por tomas requiere el perfil híbrido Ref2VA.')
