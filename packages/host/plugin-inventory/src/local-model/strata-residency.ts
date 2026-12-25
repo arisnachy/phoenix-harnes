@@ -54,8 +54,9 @@ export async function verifyStrataExpertResidency(
   if (mode === 'disk') {
     let previous = false
     try {
-      const value = JSON.parse(await readFile(path, 'utf8'))
-      previous = value.profileHash === profileHash && value.mode === 'resident'
+      const value: unknown = JSON.parse(await readFile(path, 'utf8'))
+      previous = typeof value === 'object' && value !== null
+        && 'profileHash' in value && value.profileHash === profileHash && 'mode' in value && value.mode === 'resident'
     } catch { /* This profile was never verified to fit. */ }
     if (previous) throw new Error('Strata lost its resident RAM expert arena; release idle duplicate models and restart the same profile')
   }
