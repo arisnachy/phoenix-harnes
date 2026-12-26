@@ -219,6 +219,9 @@ export function withMediaRoute(options: GenerateOptions, resolve?: () => ReturnT
     production && 'Si es un video suelto, omite seriesId, episode, cast y characters aunque tenga varias tomas. Describe el reparto en imagePrompt y scenes.',
     production && 'Para una serie conserva seriesId y episode. Para seguir consulta local_video_status(seriesId) y reanuda con '
       + 'resume=true, seriesId y episode si sigue pendiente.',
+    production && 'Al crear voces nuevas usa speakerVoices con actingStyle, speakerAppearance y ageYears si constan. '
+      + 'En anime dirige el doblaje según edad, sexo y personalidad. Distingue cadencia, registro y textura, también para animales y criaturas. '
+      + 'El personaje cómico puede sentir miedo y el serio puede bromear. Conserva su timbre y cambia la interpretación, sin recastear voces aprobadas.',
     production && 'Para episodios largos, escribe primero la pregunta dramática, una apertura que la plantee en acción y el desenlace. '
       + 'Divide en secuencias con objetivo, obstáculo, giro y consecuencia. Cada escena hereda lo ocurrido y deja una decisión o reacción para la siguiente. '
       + 'Usa el plano general para orientar, corta a la reacción cuando cambie el sentido y acerca la cámara solo con intención. Respeta eje y miradas. '

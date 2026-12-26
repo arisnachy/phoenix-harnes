@@ -197,6 +197,36 @@ export interface H3ProductionDirections {
   speechQuality?: 'verified-series'
 }
 
+const actingStyles = {
+  serious: 'deliberate rhythm, restrained intensity',
+  comic: 'playful timing, crisp pauses and expressive pitch changes',
+  playful: 'light spontaneous rhythm, bright and curious',
+  tender: 'gentle warmth, soft attacks and natural breaths',
+  dramatic: 'dynamic phrasing, controlled emotional contrast',
+  reserved: 'understated delivery, subtle changes in breath',
+} as const
+
+/** Compile new casting notes once. Saved voices return unchanged on replay. */
+function castVoice(entry: Record<string, unknown>, visualStyle?: string): string {
+  const base = normalizeH3ProductionText(entry.voice, 'voice')
+  const { actingStyle, ageYears, speakerAppearance } = entry
+  if (actingStyle === undefined && ageYears === undefined) return base
+  if (actingStyle !== undefined && (typeof actingStyle !== 'string' || !Object.hasOwn(actingStyles, actingStyle))) {
+    throw Error('Registro de interpretación desconocido.')
+  }
+  const child = speakerAppearance === 'girl' || speakerAppearance === 'boy'
+  if (ageYears !== undefined && (typeof ageYears !== 'number' || !Number.isSafeInteger(ageYears) || ageYears < 0
+    || ageYears > 125 || (speakerAppearance !== undefined && child !== (ageYears < 18)))) {
+    throw Error('La edad vocal debe coincidir con la ficha del personaje.')
+  }
+  const role = typeof speakerAppearance === 'string' ? speakerAppearance.replace('-', ' ') : ''
+  const style = actingStyle === undefined ? '' : actingStyles[actingStyle as keyof typeof actingStyles]
+  const anime = /\banim[eé]\b|アニメ/iu.test(visualStyle ?? '') ? 'Anime voice acting' : 'Character voice'
+  const age = typeof ageYears === 'number' ? 'sounding age ' + ageYears : ''
+  const notes = [anime, role, age, style].filter(Boolean).join(', ')
+  return normalizeH3ProductionText(base + '. ' + notes, 'voice')
+}
+
 export function parseH3ProductionDirections(
   raw: { visualStyle?: unknown; speakerVoices?: unknown; speechQuality?: unknown },
 ): H3ProductionDirections {
@@ -208,15 +238,16 @@ export function parseH3ProductionDirections(
     const names = new Set<string>()
     speakerVoices = raw.speakerVoices.map((entry: unknown) => {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)
-        || Object.keys(entry).some(k => !['speaker', 'voice', 'speakerAppearance'].includes(k))) throw Error('Ficha de voz inválida.')
-      const { speaker, voice, speakerAppearance } = entry as Record<string, unknown>
+        || Object.keys(entry).some(k => !['speaker', 'voice', 'speakerAppearance', 'ageYears', 'actingStyle'].includes(k))) throw Error('Ficha de voz inválida.')
+      const { speaker, speakerAppearance } = entry as Record<string, unknown>
       const name = normalizeH3ProductionText(speaker,'speaker')
       const normalized = name.normalize('NFKC').toLowerCase()
       if (names.has(normalized)) throw Error('Ficha de voz duplicada.')
       names.add(normalized)
       const appearance = H3_SPEAKER_APPEARANCES.find(value => value === speakerAppearance)
       if (speakerAppearance !== undefined && appearance === undefined) throw Error('Apariencia de hablante inválida.')
-      return { speaker: name, voice: normalizeH3ProductionText(voice,'voice'), ...(appearance === undefined ? {} : { speakerAppearance: appearance }) }
+      return { speaker: name, voice: castVoice(entry as Record<string, unknown>, visualStyle),
+        ...(appearance === undefined ? {} : { speakerAppearance: appearance }) }
     })
   }
   if (raw.speechQuality === 'verified-series' && (!visualStyle || !speakerVoices)) throw Error('La serie verificada requiere estilo y voces individuales.')
