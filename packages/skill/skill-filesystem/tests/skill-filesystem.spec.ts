@@ -771,13 +771,13 @@ describe('FileSystemSkillProvider', () => {
     expect((Array.isArray(beforeDisposal) ? beforeDisposal : beforeDisposal.candidates).map(skill => skill.name))
       .toEqual(['disposed-skill'])
 
-    await provider.dispose()
-    await provider.dispose()
-    provider.observeHostMutation(join(home, '.agents/skills/disposed-skill/SKILL.md'))
+    const disposal = provider.dispose()
+    expect(provider.dispose()).toBe(disposal)
+    await disposal
+    expect(() => provider.observeHostMutation(join(home, '.agents/skills/disposed-skill/SKILL.md'))).not.toThrow()
 
-    const afterDisposal = await provider.list({})
-    expect((Array.isArray(afterDisposal) ? afterDisposal : afterDisposal.candidates).map(skill => skill.name))
-      .toEqual(['disposed-skill'])
+    // A disposed provider must not publish a fresh observation or start watchers.
+    await expect(provider.list({})).rejects.toThrow('skill-filesystem watcher disposed')
     disposeProvider()
   })
 
