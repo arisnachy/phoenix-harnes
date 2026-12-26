@@ -587,6 +587,18 @@ describe('Phoenix Local universal discovery', () => {
     expect(constrained.sections.find(section => section.name === 'tools:sdk')?.text).toBe('')
   })
 
+  it('routes PowerShell by its public name and prepares a subsequent file read', async () => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    for (const name of ['local_image_status', 'local_video_status', 'pwsh', 'read']) ctx.tools.register(tool(name))
+    const assembly = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText:
+      'Calcula SHA256 con PowerShell. Luego lee revision.json.' })
+    expect(assembly.tools.map(item => item.name)).toEqual(expect.arrayContaining(['pwsh', 'read']))
+    const search = await ctx.tools.execute({ signal, callId: CallId('shell'), name: 'tool_search', agent,
+      arguments: { query: 'run_code ejecutar PowerShell comando local', limit: 1 } })
+    expect(search.value).toMatchObject({ tools: [{ name: 'pwsh' }] })
+  })
+
   it('keeps a working tool available across exact lookups and honors caller order', async () => {
     const { ctx, agent } = await mount()
     Object.assign(agent, { options: { provider: 'phoenix-local' } })
