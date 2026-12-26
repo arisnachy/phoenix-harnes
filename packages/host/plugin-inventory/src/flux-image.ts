@@ -10,12 +10,27 @@ export function configuredFluxRoot(): string | undefined {
   } catch { return undefined }
 }
 
+/** Report the actual owner-selected GPU profile, never infer it from file presence. */
+export function configuredFluxModel(): string {
+  const root = configuredFluxRoot()
+  if (root === undefined) return 'FLUX (no configurado)'
+  let profile: string
+  try { profile = readFileSync(join(root, 'flux-profile.txt'), 'utf8').trim() }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    profile = 'flux2-klein-4b'
+  }
+  return profile === 'flux3-klein-int8' ? 'FLUX.3 Image Klein 5.6B INT8'
+    : profile === 'flux2-klein-4b' ? 'FLUX.2 Klein 4B FP8' : 'FLUX (perfil no reconocido)'
+}
+
 export interface FluxImageInput {
   prompt: string
   width: number
   height: number
   seed: number
   reference?: Blob
+  secondaryReference?: Blob
 }
 
 interface FluxWorker {
