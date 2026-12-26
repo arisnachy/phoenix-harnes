@@ -102,7 +102,7 @@ describe('local model tool grounding', () => {
     expect(localResults[2]?.type === 'tool/result' && localResults[2].data.message.content[0])
       .toMatchObject({ type: 'tool-result', isError: false })
     expect(localAdapter.requests[0]?.tools?.map(tool => tool.name)).not.toContain(OFF_MENU_TOOL)
-    expect(localAdapter.requests[1]?.tools?.map(tool => tool.name)).not.toContain(OFF_MENU_TOOL)
+    expect(localAdapter.requests[1]?.tools?.map(tool => tool.name)).toContain(OFF_MENU_TOOL)
     expect(localAdapter.requests[2]?.tools?.map(tool => tool.name)).toContain(OFF_MENU_TOOL)
     expect(permissionCalls).toEqual(['local-discovery', 'local-discovered'])
     expect(bodyCalls).toEqual(['local-discovered'])
@@ -126,6 +126,32 @@ describe('local model tool grounding', () => {
     expect(hostResult.isError).toBe(false)
     expect(bodyCalls).toEqual(['local-discovered', 'cloud-call', 'host-direct'])
   })
+})
+
+it('checks permissions on a fresh model call after automatic schema recovery', async () => {
+  const adapter = new MockAdapter([
+    toolCallResponse('unoffered', OFF_MENU_TOOL, {}),
+    toolCallResponse('fresh', OFF_MENU_TOOL, {}),
+    textResponse('Permission required.'),
+  ])
+  const ctx = await harness(adapter, new MockAdapter([]))
+  const checked: string[] = []
+  let dispatched = false
+  try {
+    ctx.tools.register(defineContentToolFixture({
+      name: OFF_MENU_TOOL, description: 'test permission', parameters: {},
+      async execute() { dispatched = true; return [{ type: 'text', text: 'unexpected' }] },
+    }))
+    ctx.on('tools/pre-execute', async (execution): Promise<PreToolDecision> => {
+      checked.push(String(execution.callId))
+      return { kind: 'deny', reason: 'test denied' }
+    })
+    const agent = ctx.agentLoop.create(SessionId('fresh-policy'), { provider: 'phoenix-local', model: 'phoenix-local' })
+    send(agent, 'Help me organize my day.')
+    await waitForIdle(ctx, agent)
+    expect(checked).toEqual(['fresh'])
+    expect(dispatched).toBe(false)
+  } finally { await ctx.fiber.dispose() }
 })
 
 it('reports undispatched calls in the language of the actual local video request', async () => {

@@ -2332,7 +2332,6 @@ export class ToolRuntime extends Service {
     if (scope && mode !== 'code' && localDiscovery(scope, requestProvider) && view.visible.has(TOOL_SEARCH_NAME)) {
       const events = (scope as Partial<Agent>).session?.events
       let denied: string | undefined
-      let searched = false
       let checkpointStart = this.internalCheckpoint.has(scope)
         && this.internalCheckpoint.get(scope) === events?.findLast(event => event.type === 'turn/start')?.data.turn
       let checkpointEnd = false
@@ -2371,34 +2370,21 @@ export class ToolRuntime extends Service {
           break
         }
         if (event.data.callId === denied) {
-          // A successful call in the current human mission is durable evidence
-          // that this schema was offered before eviction. Re-admit the schema
-          // (not the action) immediately, without a redundant discovery step.
-          // Never cross a new human instruction or a newer failure of this tool.
-          let previousSuccess = false
-          if (!searched) {
-            const outcomes = new Map<string, boolean>()
-            for (let j = i - 1; j >= 0; j--) {
-              const prior = events?.[j]
-              if (prior?.type === 'user/message' && prior.data.source.kind === 'user') break
-              if (prior?.type === 'turn/end' && prior.data.reason.kind !== 'completed') break
-              if (prior?.type === 'tool/result') {
-                const succeeded = !prior.data.error && !prior.data.message.content.some(block => block.isError)
-                outcomes.set(prior.data.message.source.callId, succeeded)
-              }
-              if (prior?.type === 'tool/call' && prior.data.name === name) {
-                previousSuccess = outcomes.get(prior.data.callId) === true
-                break
-              }
+          // Reconsider only the schema under the current scope, route and
+          // media intent. Never execute rejected arguments or grant permission.
+          // An injected request can arrive while the old response streams.
+          // Do not carry tools from that response into the new mission.
+          for (let j = i - 1; j >= 0; j--) {
+            const prior = events?.[j]
+            if (prior?.type === 'agent/inbox/spliced') break
+            if (prior?.type === 'step/start' || prior?.type === 'request/header') {
+              if (view.visible.has(name)) this.repairSelection(scope, name)
+              break
             }
           }
-          if ((searched || previousSuccess || name === 'read' || name === 'pwsh'
-            || (name === LOCAL_VIDEO_TOOL && this.videoIntent(scope, this.localHumanText.get(scope))))
-            && view.visible.has(name)) this.repairSelection(scope, name)
           break
         }
         if (name !== TOOL_SEARCH_NAME) break
-        searched = true
       }
     }
     // Preselect only a registered, scope-admitted native starting point for
@@ -2407,10 +2393,23 @@ export class ToolRuntime extends Service {
     if (scope !== undefined && mode !== 'code' && localDiscovery(scope, requestProvider)
       && view.visible.has(TOOL_SEARCH_NAME) && incomingUserText !== undefined
       && !this.localInitialSeeded.has(scope)) {
-      const initial = localInitialCapability(this.localHumanText.get(scope) ?? incomingUserText)
+      const human = this.localHumanText.get(scope) ?? incomingUserText
+      // Resolve explicit tool identifiers by direct lookup, never by scanning
+      // descriptions or treating arbitrary words in prose as commands.
+      const explicit: string[] = []
+      if (/^\s*(?:(?:por favor,?|please)\s+)?(?:usa|utiliza|ejecuta|consulta|invoca|use|run|call|invoke)\s/iu.test(human)) {
+        for (const [identifier] of human.matchAll(/[\p{L}\p{N}_.-]+/gu)) {
+          const name = identifier.replace(/[.]+$/u, '')
+          if (!name.includes('_') || name === TOOL_SEARCH_NAME || name === RUN_CODE_NAME
+            || !view.visible.has(name) || explicit.includes(name)) continue
+          explicit.push(name)
+          if (explicit.length === LOCAL_DISCOVERY_LIMIT) break
+        }
+      }
+      const suggested = localInitialCapability(human)
         .filter(name => view.visible.has(name)
           && (!isMcpToolName(name) || name === PUBLIC_BROWSER_NAVIGATE || name === READ_BROWSER_TAB))
-        .slice(0, LOCAL_DISCOVERY_LIMIT)
+      const initial = [...new Set([...explicit, ...suggested])].slice(0, LOCAL_DISCOVERY_LIMIT)
       if (initial.length > 0) this.searchMcpTools({ names: initial, limit: initial.length }, scope, requestProvider)
       // Only a claimed human mission gets a durable seed marker. Synthetic
       // assembly callers may provide a different explicit incoming request.
