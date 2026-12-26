@@ -2416,13 +2416,22 @@ describe('connectors settings section', () => {
       list: vi.fn(() => Promise.resolve(ok({ entries: [] }))),
       begin: vi.fn(), status: vi.fn(), answer: vi.fn(), cancel: vi.fn(), disconnect: vi.fn(),
     } as unknown as IApiClient['authorization']
+    const connector = { entryId: 'empty-tools-entry', serverName: 'empty-tools-fixture',
+      url: 'https://mcp.example.com/empty-tools-fixture',
+      source: { kind: 'registry' as const, name: 'io.example/empty-tools-fixture', version: '1.0.0' } }
+    let tools: string[] = []
+    const repair = vi.fn(async () => {
+      tools = ['mcp__empty-tools-fixture__test']
+      return { status: 'already-installed' as const, connector }
+    })
     const mcpRegistry = {
+      repair,
       state: vi.fn(async () => ({
         runtime: [{
           serverName: 'empty-tools-fixture',
           transport: 'streamable-http' as const,
           status: 'ready' as const,
-          toolNames: [],
+          toolNames: tools,
         }],
         managed: [{
           entryId: 'empty-tools-entry',
@@ -2454,8 +2463,15 @@ describe('connectors settings section', () => {
     renderHub(api, { mcpRegistry })
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search connectors' }), { target: { value: 'empty-tools-fixture' } })
     const card = (await screen.findByText('Empty Tools MCP')).closest('article')
-    expect(card?.textContent).toContain('Connected · no tools exposed')
-    expect(card?.textContent).not.toContain('Connected · callable')
+    expect(card?.textContent).toContain(connectorEn.registryNoToolsStatus)
+    expect(card?.textContent).not.toContain(connectorEn.callableStatus)
+    expect(repair).not.toHaveBeenCalled()
+    const button = Array.from(card!.querySelectorAll('button')).find(b => b.textContent === connectorEn.repair)
+    expect(button).toBeDefined()
+    fireEvent.click(button!)
+    await waitFor(() => expect(repair).toHaveBeenCalledWith({ entryId: connector.entryId }))
+    await waitFor(() => expect(card?.textContent).toContain(connectorEn.callableStatus))
+    expect(repair).toHaveBeenCalledTimes(1)
   })
 
   it('marks a persisted registry connector with no runtime as broken and removable', async () => {

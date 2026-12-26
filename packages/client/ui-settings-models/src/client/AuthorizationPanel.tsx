@@ -634,12 +634,12 @@ function CatalogCard({
           ? { text: 'MCP y puente local detectados · prueba una herramienta con Kira', className: connectorStyles['connectorStatusReady'] ?? '' }
           : { text: 'MCP cargado · complemento sin verificar', className: connectorStyles['connectorStatusWarn'] ?? '' }
         : definition.id === 'outlook-mail'
-        ? connectedByAccount
-          ? { text: t('connectedStatus'), className: connectorStyles['connectorStatusReady'] ?? '' }
-          : { text: t('authorizationRequiredStatus'), className: connectorStyles['connectorStatusWarn'] ?? '' }
-        : needsIndependentVerification
-          ? { text: 'MCP iniciado · verifica OAuth con Kira', className: connectorStyles['connectorStatusWarn'] ?? '' }
-          : { text: t('callableStatus'), className: connectorStyles['connectorStatusReady'] ?? '' }
+          ? connectedByAccount
+            ? { text: t('connectedStatus'), className: connectorStyles['connectorStatusReady'] ?? '' }
+            : { text: t('authorizationRequiredStatus'), className: connectorStyles['connectorStatusWarn'] ?? '' }
+          : needsIndependentVerification
+            ? { text: 'MCP iniciado · verifica OAuth con Kira', className: connectorStyles['connectorStatusWarn'] ?? '' }
+            : { text: t('callableStatus'), className: connectorStyles['connectorStatusReady'] ?? '' }
       : { text: t('registryNoToolsStatus'), className: connectorStyles['connectorStatusWarn'] ?? '' }
     : mcpRuntime?.status === 'starting'
       ? { text: t('connectingStatus'), className: connectorStyles['connectorStatusInfo'] ?? '' }
@@ -1119,7 +1119,8 @@ function OfficialMcpCard({ candidate, stale, managed, runtime, installing, recon
   const technicalName = normalize(displayName) === normalize(candidate.name) ? undefined : candidate.name
   const installable = candidate.status === 'active' && candidate.remoteUrl !== undefined
     && candidate.remoteSetupRequired === undefined
-  const needsRepair = managed !== undefined && (runtime === undefined || runtime.status === 'failed')
+  const needsRepair = managed !== undefined && (runtime === undefined || runtime.status === 'failed'
+    || (runtime.status === 'ready' && runtime.toolNames.length === 0))
   const canReconnect = runtime !== undefined
     && (runtime.status === 'failed' || runtime.status === 'disconnected' || runtime.status === 'auth-required')
     && onReconnect !== undefined
