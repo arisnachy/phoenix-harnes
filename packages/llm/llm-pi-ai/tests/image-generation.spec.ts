@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import type { Context } from '@phoenix-ai/cordis'
 import type { StoredImageAttachment, ImageMediaType, ImageAttachmentRef } from '@phoenix-ai/dsh-attachment'
 import { describe, expect, it, vi } from 'vitest'
+import * as officialH3Skill from '../src/local-h3-official-skill.ts'
 import { spawnSubprocess } from '../../../subprocess/subprocess-local/src/spawn.ts'
 import {
   classifyCodexImageFailure,
@@ -1692,10 +1693,21 @@ it('replays an exact Original native 15-second brief after a reference-only reje
   const events=[human,call('first',plan),preview,rejection,call('retry',changed)]
   const exec={ callId:'retry',signal:new AbortController().signal,agent:{ options:{ provider:'phoenix-local' },
     session:{ header:{ cwd:tmpdir() },events } } }
-  await expect(tool.execute(changed,exec)).rejects.toThrow('Host native qualification check')
-  expect(generate).toHaveBeenCalledOnce()
-  expect(generate.mock.calls[0]?.[0]).toMatchObject(plan)
-  expect(generate.mock.calls[0]?.[0]).not.toHaveProperty('standaloneSingle15')
+  // CI must not depend on the separately licensed files installed on a workstation.
+  // The production assertion stays real; only the external file lookup is controlled.
+  const guide=vi.spyOn(officialH3Skill,'readOfficialH3PromptSkill')
+  try {
+    guide.mockReturnValueOnce({ status:'not-configured' })
+    await expect(tool.execute(changed,exec)).rejects.toThrow('skill oficial h3-prompt-writing')
+    expect(generate).not.toHaveBeenCalled()
+    guide.mockReturnValueOnce({ status:'verified',skill:'test fixture',guide:'test fixture' })
+    await expect(tool.execute(changed,exec)).rejects.toThrow('Host native qualification check')
+    expect(generate).toHaveBeenCalledOnce()
+    expect(generate.mock.calls[0]?.[0]).toMatchObject(plan)
+    expect(generate.mock.calls[0]?.[0]).not.toHaveProperty('standaloneSingle15')
+  } finally {
+    guide.mockRestore()
+  }
 })
 
 it('dispatches native-audio selective repair with the exact same effective Host plan hash inputs',async()=>{
