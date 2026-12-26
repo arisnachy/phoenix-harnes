@@ -253,6 +253,7 @@ function localDiscoveryText(value: string): string {
 }
 
 const LOCAL_DISCOVERY_DOMAINS: readonly { words: RegExp; names: RegExp; preferred: readonly string[] }[] = [
+  { words: /\b(?:powershell|pwsh)\b/u, names: /^(?:pwsh|powershell)$/u, preferred: [] },
   { words: /\b(?:herramientas?|capacidades?|capabilities|tools|inventario|inventory)\b/u, names: /runtime_inspect|tool_search|self_assess/u, preferred: ['system_runtime_inspect'] },
   { words: /\b(?:windows|escritorio|desktop|ventanas?|paint|notepad|bloc de notas|aplicaciones? instaladas?)\b/u, names: /computer|windows|system_app_search|environment_inspect/u, preferred: ['phoenix_windows_inspect', 'computer'] },
   { words: /\b(?:archivos?|files?|carpetas?|folders?|directorios?|directory|ficheros?)\b/u, names: /(?:^|_)(?:read|glob|grep|file|fs|directory|folder)(?:_|$)/u, preferred: ['glob', 'read'] },
@@ -346,6 +347,12 @@ function localInitialCapability(text: string): readonly string[] {
   }
   const matched = LOCAL_DISCOVERY_DOMAINS.filter(domain => domain.words.test(query) && domain.preferred.length > 0)
   const [first] = matched
+  if (/\b(?:powershell|pwsh)\b/u.test(query)
+    && /\b(?:ejecuta|usa|calcula|obten|verifica|comprueba|execute|run|use|compute|calculate|verify)\b/u.test(query)
+    && !/\b(?:no|nunca|evita|sin usar|do not|never|without)\b/u.test(query)) {
+    result.push('pwsh')
+    if (/\b(?:lee|leer|read)\b/u.test(query) && !/https?:\/\//u.test(query)) result.push('read')
+  }
   // A specific local file can be read without enumerating the directory.
   // Only offer the schema. Normal path, scope and dispatch checks still apply.
   if (!/https?:\/\//u.test(query)
