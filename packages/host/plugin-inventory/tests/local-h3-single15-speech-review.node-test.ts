@@ -28,11 +28,11 @@ test('reference style mismatch requires explicit replan; generic cinematic remai
   assert.doesNotThrow(()=>assertSingle15ReferenceStyle('2D anime','Cinematic'))
   assert.doesNotThrow(()=>assertSingle15ReferenceStyle('Anime','Cinematic anime'))
 })
-test('derive missing single scene videoPrompt verbatim, never overwrite invalid explicit value',()=>{
+test('derive missing single scene videoPrompt verbatim, derive the empty hybrid placeholder but preserve explicit undefined',()=>{
   const s={ imagePrompt:'reference' },scene='   One continuous take with a key.  '
   assert.deepEqual(deriveLocalH3VideoPrompt(s,[scene],true),{ ...s,videoPrompt:scene })
   assert.equal(deriveLocalH3VideoPrompt(s,[scene],false),s)
   const bad={ ...s,videoPrompt:undefined };assert.equal(deriveLocalH3VideoPrompt(bad,[scene],true),bad)
-  const blank={ ...s,videoPrompt:'' };assert.equal(deriveLocalH3VideoPrompt(blank,[scene],true),blank)
+  const blank={ ...s,videoPrompt:'' };assert.deepEqual(deriveLocalH3VideoPrompt(blank,[scene],true),{ ...blank,videoPrompt:scene })
   assert.equal(deriveLocalH3VideoPrompt(s,[' '],true),s)
 })

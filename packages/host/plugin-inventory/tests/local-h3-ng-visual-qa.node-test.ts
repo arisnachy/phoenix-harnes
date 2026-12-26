@@ -32,7 +32,7 @@ function setup(defect?:number,invalid?:boolean,wrongSpeaker=false){
       }
       const findings=['cast','props','style','continuity','narrative'].map(check=>({ check,
         decision:check==='continuity'&&defect!==undefined&&frames.includes(defect)?'mismatch':'match',
-        frames:[frames[0],frames.at(-1)],reason:'Observed evidence' }))
+        frames:[...frames],reason:'Observed evidence' }))
       return new Response(JSON.stringify({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(invalid?{}:{ findings }) } }] }))
     },
   })
@@ -125,7 +125,7 @@ test('style review covers the entire frame, not just the actor, and respects exp
             .map((c:{ text:string })=>Number(c.text.match(/Fotograma real (\d+)/)?.[1]))
           const findings=['cast','props','style','continuity','narrative'].map(check=>({ check,
             decision:check==='style'&&mismatch?'mismatch':'match',
-            frames:[frames[0],frames.at(-1)],reason:mismatch&&check==='style'?'Live action cars visible in anime exterior':'Observed evidence' }))
+            frames:[...frames],reason:mismatch&&check==='style'?'Live action cars visible in anime exterior':'Observed evidence' }))
           return new Response(JSON.stringify({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings }) } }] }))
         },
       })
@@ -151,7 +151,7 @@ test('topology review checks object parts despite matching style, and permits le
           c.type==='text'&&c.text?.startsWith('Fotograma real '))
           .map((c:{ text:string })=>Number(c.text.match(/Fotograma real (\d+)/)?.[1]))
         const findings=['cast','props','style','continuity','narrative'].map(check=>({ check,
-          decision:check==='props'?decision:'match',frames:[frames[0],frames.at(-1)],
+          decision:check==='props'?decision:'match',frames:[...frames],
           reason:check==='props'?reason:'Observed evidence' }))
         return new Response(JSON.stringify({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings }) } }] }))
       },
