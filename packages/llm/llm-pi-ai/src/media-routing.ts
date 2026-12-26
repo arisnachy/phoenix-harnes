@@ -219,6 +219,12 @@ export function withMediaRoute(options: GenerateOptions, resolve?: () => ReturnT
     production && 'Si es un video suelto, omite seriesId, episode, cast y characters aunque tenga varias tomas. Describe el reparto en imagePrompt y scenes.',
     production && 'Para una serie conserva seriesId y episode. Para seguir consulta local_video_status(seriesId) y reanuda con '
       + 'resume=true, seriesId y episode si sigue pendiente.',
+    production && 'Para episodios largos, escribe primero la pregunta dramática, una apertura que la plantee en acción y el desenlace. '
+      + 'Divide en secuencias con objetivo, obstáculo, giro y consecuencia. Cada escena hereda lo ocurrido y deja una decisión o reacción para la siguiente. '
+      + 'Usa el plano general para orientar, corta a la reacción cuando cambie el sentido y acerca la cámara solo con intención. Respeta eje y miradas. '
+      + 'Antes de renderizar, revisa cada empalme hacia atrás y hacia delante. Si el siguiente hablante necesita la cara visible, '
+      + 'mantén su rostro libre al terminar o muestra cómo se descubre antes de hablar. Separa gestos que tapan la boca de la frase. '
+      + 'Conserva el fondo sonoro entre planos del mismo lugar. Reserva el cierre para el episodio, no para cada clip.',
     production && 'Si piden programar, conserva serie, episodio y espacio en la tarea. Verifica el estado antes de repetir una toma.',
     production && 'MiniMax H3 genera voz, efectos, ambiente y música. Usa nativeAudio y una frase literal en dialogue por toma.',
     production && 'Planifica cada toma con posiciones, mirada, cámara, utilería, extras y voces. '

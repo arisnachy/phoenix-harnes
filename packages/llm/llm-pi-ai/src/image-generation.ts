@@ -2363,7 +2363,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       }
       if (!savedOperation && (!standaloneRepair || explicitOrdinal!==undefined) && session?.events && localCallId
         && localH3RequestHasTerminalQa(session.events, localCallId)) {
-        throw Error('Ya se conservó un candidato de este pedido. No se inició otro video ni se cambió de plan. Informa qué quedó pendiente y espera otra indicación del usuario.')
+        throw new HarnessError('Ya se conservó un candidato de este pedido. No se inició otro video ni se cambió de plan. Informa qué quedó pendiente y espera otra indicación del usuario.',
+          'PHOENIX_H3_QA_TERMINAL')
       }
       // An explicit preserve-only request is a host invariant, not just a prompting suggestion.
       // Recover the original exact brief even if the model mistakenly sent every shot again.

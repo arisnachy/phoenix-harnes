@@ -460,7 +460,9 @@ export function apply(ctx: Context, config: Config = {}): void {
     const state = stateFor(states, exec.agent)
     state.toolAttempts += 1
     if (result.isError || downstream.kind === 'block') {
-      state.failedTool = exec.name
+      // A preserved candidate needs a new decision, not a second render from a synthetic retry.
+      const held = result.isError && exec.name === 'local_video_generation' && result.error.info?.code === 'PHOENIX_H3_QA_TERMINAL'
+      state.failedTool = held ? undefined : exec.name
       state.failureNudged = false
     } else {
       state.failedTool = undefined

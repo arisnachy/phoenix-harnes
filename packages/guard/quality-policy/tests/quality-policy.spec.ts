@@ -3,7 +3,7 @@ import { Context } from '@phoenix-ai/cordis'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import AgentLoop from '@phoenix-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@phoenix-ai/dsh-agent-loop-testkit'
-import { CallId, createUserMessage } from '@phoenix-ai/dsh-llm'
+import { CallId, createUserMessage, HarnessError } from '@phoenix-ai/dsh-llm'
 import { SessionId, type SessionEvent } from '@phoenix-ai/dsh-session'
 import { defineContentToolFixture } from '@phoenix-ai/dsh-tools'
 import * as QualityPolicy from '@phoenix-ai/dsh-quality-policy'
@@ -308,6 +308,26 @@ describe('quality-policy evidence freshness', () => {
     await waitForIdle(ctx, agent)
 
     expect(notices(agent)).toHaveLength(1)
+  })
+
+  it('reports a retained H3 candidate without forcing another generation or search', async () => {
+    const ctx = await harness()
+    ctx.tools.register(defineContentToolFixture({
+      name: 'local_video_generation', description: 'local video', parameters: {},
+      async execute() { throw new HarnessError('Candidate needs review', 'PHOENIX_H3_QA_TERMINAL') },
+    }))
+    ctx.llm.registerAdapter(['video-held'], new MockAdapter([
+      toolCallResponse('v1', 'local_video_generation', {}),
+      textResponse('Shot three is preserved for review.'),
+      textResponse('Unexpected retry.'),
+    ]))
+    const agent = ctx.agentLoop.create(SessionId('held-shot'), { provider: 'video-held', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Genera un video local de 30 segundos con MiniMax H3' }], source: { kind: 'user' } }))
+    await waitForIdle(ctx, agent)
+    expect(notices(agent)).toEqual([])
+    const messages = [...agent.session.events].filter(e => e.type === 'user/message')
+    expect(JSON.stringify(messages)).not.toContain('failed in the previous attempt')
+    expect(JSON.stringify([...agent.session.events])).toContain('PHOENIX_H3_QA_TERMINAL')
   })
 
   it('nudges once on unresolved search/tool failure without a successful mutation', async () => {
