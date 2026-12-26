@@ -325,7 +325,7 @@ describe('ModelsSection', () => {
     await waitFor(() => { expect(screen.getByText(en.wizardAuthDesc)).toBeTruthy() })
     expect(screen.getByRole('radio', { name: /Sign in to your account/ })).toBeTruthy()
     expect(screen.getByRole('radio', { name: /API key/ })).toBeTruthy()
-    fireEvent.click(screen.getByText(en.cancel))
+    fireEvent.click(screen.getByRole('button', { name: en.cancel }))
     fireEvent.click(screen.getByRole('button', { name: deepSeekCopy(en.editProvider) }))
     expect(screen.queryByText(en.wizardAuthDesc)).toBeNull()
     expect(screen.getByRole('radio', { name: /API key/ })).toBeTruthy()
@@ -402,9 +402,14 @@ describe('ModelsSection', () => {
     await mountFirstRun()
     // Nothing is reachable yet, and DeepSeek has no configured credential and
     // no stored apiKey → setup card.
-    expect(screen.getAllByText('DeepSeek').length).toBeGreaterThan(0)
-    expect(screen.getByLabelText(en.keyInput)).toBeTruthy()
-    expect(screen.getByText('openai')).toBeTruthy()
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText(en.wizardChooseMethod)).toBeTruthy()
+    expect(within(dialog).getByLabelText(en.keyInput).closest('[hidden]')).not.toBeNull()
+    const openaiRow = screen.getByRole('button', { name: openaiCopy(en.editProvider) }).closest('li')!
+    expect(within(openaiRow).getAllByText('openai')).toHaveLength(2)
+    expect(within(openaiRow).getByRole('img', { name: en.credentialMissing })).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: en.wizardNext }))
+    expect(within(dialog).getByLabelText(en.keyInput).closest('[hidden]')).toBeNull()
     expect(screen.queryByText('Active')).toBeNull()
     expect(screen.queryByText('Inactive')).toBeNull()
     expect(screen.getByText(en.add)).toBeTruthy()
@@ -441,12 +446,17 @@ describe('ModelsSection', () => {
       t={t}
     />)
 
-    const missing = screen.getByRole('img', { name: en.credentialMissing })
-    expect(missing.getAttribute('title')).toBe(en.credentialMissing)
-    expect(missing.className).toContain('credentialDotMissing')
-    expect(missing.closest('li')?.textContent).toContain('openai')
+    const missing = screen.getAllByRole('img', { name: en.credentialMissing })
+    expect(missing).toHaveLength(2)
+    for (const editName of [openaiCopy(en.editProvider), deepSeekCopy(en.editProvider)]) {
+      const row = screen.getByRole('button', { name: editName }).closest('li')!
+      const dot = within(row).getByRole('img', { name: en.credentialMissing })
+      expect(dot.getAttribute('title')).toBe(en.credentialMissing)
+      expect(dot.className).toContain('credentialDotMissing')
+    }
     expect(screen.queryByRole('img', { name: en.credentialConfigured })).toBeNull()
-    expect(screen.getByText('zombie').closest('li')?.querySelector('[role="img"]')).toBeNull()
+    const zombieRow = screen.getByRole('button', { name: providerCopy(en.editProvider, { provider: 'zombie', displayName: 'zombie' }) }).closest('li')!
+    expect(within(zombieRow).queryByRole('img')).toBeNull()
   })
 
   it('turns the setup card into a row once the credential reports configured', async () => {
@@ -510,19 +520,25 @@ describe('ModelsSection', () => {
 
   it('stores a typed key write-only from the setup card without touching settings', async () => {
     const { set, update, face } = await mountFirstRun()
-    const key = screen.getByLabelText<HTMLInputElement>(en.keyInput)
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).queryByRole('button', { name: en.apply })).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: en.wizardNext }))
+    const key = within(dialog).getByLabelText<HTMLInputElement>(en.keyInput)
+    expect(key.closest('[hidden]')).toBeNull()
     fireEvent.change(key, { target: { value: '  sk-live  ' } })
-    fireEvent.click(screen.getByText(en.apply))
+    expect(set).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: en.wizardNext }))
+    fireEvent.click(within(dialog).getByRole('button', { name: en.apply }))
     await waitFor(() => { expect(set).toHaveBeenCalledWith({ ref: 'DEEPSEEK_API_KEY', value: 'sk-live' }) })
     expect(update).not.toHaveBeenCalled()
     // The saved key re-loads the join; the settings answer rides the shared
     // mirror, so the reload shows as a directory read rather than a describe.
     await waitFor(() => { expect(face.llm.providers.mock.calls.length).toBeGreaterThan(1) })
-    expect((await screen.findByRole('status')).textContent).toBe(
-      providerCopy(en.savedProvider, { provider: 'deepseek-official', displayName: 'DeepSeek' }),
-    )
+    const saved = providerCopy(en.savedProvider, { provider: 'deepseek-official', displayName: 'DeepSeek' })
+    expect((await screen.findByText(saved)).getAttribute('role')).toBe('status')
+    expect(screen.queryByDisplayValue('sk-live')).toBeNull()
     fireEvent.click(screen.getByText(en.add))
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.queryByText(saved)).toBeNull()
   })
 
   it('reuses the provider editor as a required credential-only onboarding form', async () => {
@@ -1234,11 +1250,16 @@ describe('ModelsSection', () => {
     await mountFirstRun({
       set: vi.fn(() => Promise.resolve(fail('credentials: DEEPSEEK_API_KEY is shadowed by the read-only environment', 'credential-rejected'))),
     })
-    const key = screen.getByLabelText<HTMLInputElement>(en.keyInput)
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: en.wizardNext }))
+    const key = within(dialog).getByLabelText<HTMLInputElement>(en.keyInput)
+    expect(key.closest('[hidden]')).toBeNull()
     fireEvent.change(key, { target: { value: 'sk-live' } })
-    fireEvent.click(screen.getByText(en.apply))
+    fireEvent.click(within(dialog).getByRole('button', { name: en.wizardNext }))
+    fireEvent.click(within(dialog).getByRole('button', { name: en.apply }))
     await screen.findByText(/shadowed by the read-only environment/)
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.queryByText(deepSeekCopy(en.savedProvider))).toBeNull()
+    expect(within(dialog).getByRole<HTMLButtonElement>('button', { name: en.apply }).disabled).toBe(false)
   })
 
   it('locks the key input when the launch environment provides the credential', async () => {
@@ -1370,7 +1391,7 @@ describe('ModelsSection', () => {
     expect(screen.queryAllByLabelText(en.keyInput)).toHaveLength(0)
     fireEvent.click(edit)
     await waitFor(() => { expect(screen.queryAllByLabelText(en.keyInput).length).toBe(1) })
-    fireEvent.click(screen.getByText(en.cancel))
+    fireEvent.click(screen.getByRole('button', { name: en.cancel }))
     expect(screen.queryAllByLabelText(en.keyInput)).toHaveLength(0)
     expect(update).not.toHaveBeenCalled()
   })
@@ -1379,7 +1400,7 @@ describe('ModelsSection', () => {
     await mountSection()
     fireEvent.click(screen.getByText(en.add))
     await screen.findByLabelText(en.provider)
-    fireEvent.click(screen.getByText(en.cancel))
+    fireEvent.click(screen.getByRole('button', { name: en.cancel }))
     await screen.findByText(en.add)
     expect(screen.queryByLabelText(en.provider)).toBeNull()
   })
@@ -1387,12 +1408,12 @@ describe('ModelsSection', () => {
   it('keeps only one modern provider dialog open and discards a cancelled draft', async () => {
     await mountFirstRun()
     expect(screen.getAllByLabelText(en.keyInput)).toHaveLength(1)
-    fireEvent.click(screen.getByText(en.cancel))
+    fireEvent.click(screen.getByRole('button', { name: en.cancel }))
     expect(screen.queryByLabelText(en.keyInput)).toBeNull()
     fireEvent.click(screen.getByText(en.add))
     expect(await screen.findByLabelText(en.provider)).toBeTruthy()
     expect(screen.getAllByLabelText(en.keyInput)).toHaveLength(1)
-    fireEvent.click(screen.getByText(en.cancel))
+    fireEvent.click(screen.getByRole('button', { name: en.cancel }))
     expect(screen.queryByLabelText(en.provider)).toBeNull()
     expect(screen.getAllByRole('img', { name: en.credentialMissing })
       .some(dot => dot.closest('li')?.textContent?.includes('DeepSeek') === true)).toBe(true)
