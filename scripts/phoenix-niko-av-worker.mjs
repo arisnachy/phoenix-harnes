@@ -3,7 +3,8 @@ import { createReadStream } from 'node:fs'
 import { copyFile, lstat, mkdir, open, realpath, writeFile, readdir, readFile } from 'node:fs/promises'
 import { execFile, spawn } from 'node:child_process'
 import { createServer } from 'node:net'
-import { isAbsolute, join, relative, win32 } from 'node:path'
+import { isAbsolute, join, relative, win32, dirname, basename } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { buildRef2vaGraph, H3_SINGULARITY_PROFILE, H3_ORIGINAL_PROFILE } from './phoenix-ref2va-workflow.mjs'
@@ -30,12 +31,13 @@ export function nikoNativeAVLayout(nativeSeconds=6){
 }
 
 /** The exact lab-approved pinned22 graph. Only the delivery paths and ordered references are isolated per attempt. */
-export function buildNikoPinned22Graph({prompt, seed, continuation, speakerRef, openingGuide=false,profile=H3_SINGULARITY_PROFILE,nativeSeconds=6,voiceGuide=false}) {
+export function buildNikoPinned22Graph({prompt, seed, continuation, speakerRef, openingGuide=false,profile=H3_SINGULARITY_PROFILE,nativeSeconds=6,voiceGuide=false,protectedAudio}) {
   if (typeof continuation !== 'boolean' || typeof speakerRef !== 'boolean') throw Error('Invalid Niko input')
   if(typeof openingGuide!=='boolean'||(openingGuide&&continuation))throw Error('Invalid opening guide for latent continuation')
   if(typeof voiceGuide!=='boolean'||(voiceGuide&&(profile!==H3_ORIGINAL_PROFILE||nativeSeconds!==6)))throw Error('Unqualified guided voice profile')
   if(![H3_SINGULARITY_PROFILE,H3_ORIGINAL_PROFILE].includes(profile)) throw Error('Unknown Niko profile')
   const layout=nikoNativeAVLayout(nativeSeconds)
+  if(protectedAudio!==undefined&&(!protectedAudio||typeof protectedAudio!=='object'||!voiceGuide||continuation||profile!==H3_ORIGINAL_PROFILE||nativeSeconds!==6||!Number.isInteger(protectedAudio.voiceStartFrame)||protectedAudio.voiceStartFrame<0||protectedAudio.voiceStartFrame>=layout.frames))throw Error('Unqualified protected audio timeline')
   if(nativeSeconds!==6&&(profile!==H3_ORIGINAL_PROFILE||continuation||openingGuide))
     throw Error('Long native Original qualification permits independent first shots only')
   const g = buildRef2vaGraph(prompt, seed, 6, false, false, 0, '480p', profile, 'niko-structured')
@@ -61,11 +63,16 @@ export function buildNikoPinned22Graph({prompt, seed, continuation, speakerRef, 
   }
   if(voiceGuide){
     g['39']=node('LoadAudio',{audio:'voice-guide.wav'})
-    g['40']=node('MiniMaxH3AddGuide',{positive:[openingGuide?'38':'5',0],audio_vae:['4',0],audio:['39',0],latent:['5',1],frame_idx:continuation?22:0})
+    g['40']=node('MiniMaxH3AddGuide',{positive:[openingGuide?'38':'5',0],audio_vae:['4',0],audio:['39',0],latent:['5',1],frame_idx:protectedAudio?.voiceStartFrame??(continuation?22:0)})
     g['32'].inputs.conditioning=['40',0]
   }
   g['11'].inputs.positive=['32',0]
   g['11'].inputs.latent_image=['32',2]
+  if(protectedAudio!==undefined){
+    g['42']=node('LoadAudio',{audio:'timeline.wav'})
+    g['41']=node('PhoenixH3LockedDialogue',{latent:['32',2],audio_vae:['4',0],audio:['42',0],frames:layout.frames})
+    g['11'].inputs.latent_image=['41',0]
+  }
   g['33']=node('MiniMaxH3MotionContextTrim',{
     audio:['13',0],images:['12',0],trim_frames:['32',1],level_first_frame:true,last_clip:false,
     geiru_drop:['32',3],fps:24,match_tail:true,
@@ -98,6 +105,139 @@ export function nikoActorVoiceGraphPolicySha(continuation,openingGuide=false){
   return sha(JSON.stringify(buildNikoPinned22Graph({prompt:'Voice guide lab qualification',seed:42,continuation,speakerRef:false,openingGuide,profile:H3_ORIGINAL_PROFILE,voiceGuide:true})))
 }
 
+/** Pin the independent six-second protected graph structure, separately from
+ * the legacy actor-guide policy. Actual cue offsets are bound by the recipe. */
+export function nikoProtectedGraphPolicySha(speakerRef,openingGuide){
+  return sha(JSON.stringify(buildNikoPinned22Graph({prompt:'Protected audio qualification',seed:42,
+    continuation:false,speakerRef,openingGuide,profile:H3_ORIGINAL_PROFILE,voiceGuide:true,
+    protectedAudio:{voiceStartFrame:0}})))
+}
+
+/** Reconstruct and verify the actual experimental candidate graph and clocks.
+ * This proves topology and receipt identity, not independent audiovisual QA. */
+export function verifyNikoProtectedGraphEvidence({recipe,runtime,candidate,voiceGuideSha}={}){
+  const fail=()=>{throw Error('Unqualified protected graph evidence')}
+  if(!recipe||typeof recipe.prompt!=='string'||!recipe.prompt.trim()||recipe.prompt.length>32768
+    ||!Number.isSafeInteger(recipe.seed)||recipe.seed<0||typeof recipe.speakerRef!=='boolean'
+    ||typeof recipe.openingGuide!=='boolean'||!Number.isInteger(recipe.voiceStartFrame)
+    ||recipe.voiceStartFrame<0||recipe.voiceStartFrame>=158||!validSha(voiceGuideSha)
+    ||runtime?.profile!==H3_ORIGINAL_PROFILE||runtime.modelSha!==ORIGINAL_MODEL_SHA
+    ||!validSha(runtime.baseRuntimeSha)||!validSha(runtime.runtimeSha)||runtime.baseRuntimeSha===runtime.runtimeSha
+    ||candidate?.status!=='candidate'||candidate.modelSha!==runtime.modelSha||candidate.runtimeSha!==runtime.runtimeSha
+    ||candidate.previousAcceptedLatentSha!==null||candidate.actorVoiceGuideSha!==voiceGuideSha
+    ||candidate.fps!==24||candidate.rawFrames!==158||candidate.deliveredFrames!==158||candidate.trimHeadFrames!==0
+    ||candidate.trimTailFrames!==0||candidate.audioSampleRate!==32000||candidate.audioSamples!==210667
+    ||candidate.telemetryMisses!==0||!Number.isFinite(candidate.peakVRAM)||candidate.peakVRAM<=0||candidate.peakVRAM>12000)fail()
+  const graph=buildNikoPinned22Graph({prompt:recipe.prompt,seed:recipe.seed,continuation:false,
+    speakerRef:recipe.speakerRef,openingGuide:recipe.openingGuide,profile:runtime.profile,voiceGuide:true,
+    protectedAudio:{voiceStartFrame:recipe.voiceStartFrame}})
+  const graphSha=sha(JSON.stringify(graph))
+  if(graphSha!==candidate.graphSha)fail()
+  return {graphSha,graphPolicySha:nikoProtectedGraphPolicySha(recipe.speakerRef,recipe.openingGuide)}
+}
+function protectedPcm16(wav){
+  const fail=()=>{throw Error('Invalid protected audio PCM artifact')}
+  if(!Buffer.isBuffer(wav)||wav.length<44||wav.toString('ascii',0,4)!=='RIFF'||wav.readUInt32LE(4)!==wav.length-8
+    ||wav.toString('ascii',8,16)!=='WAVEfmt '||wav.readUInt32LE(16)!==16||wav.readUInt16LE(20)!==1
+    ||wav.readUInt16LE(34)!==16||wav.toString('ascii',36,40)!=='data'||wav.readUInt32LE(40)!==wav.length-44)fail()
+  const channels=wav.readUInt16LE(22),rate=wav.readUInt32LE(24),align=channels*2
+  if(![1,2].includes(channels)||rate<8000||rate>96000||wav.readUInt16LE(32)!==align
+    ||wav.readUInt32LE(28)!==rate*align||(wav.length-44)%align!==0)fail()
+  return {channels,rate,samples:(wav.length-44)/align}
+}
+
+/** Match the supplied guide against the actual stereo mix, not merely its asserted hash.
+ * The ten-millisecond search permits sample rounding/resampling, but not editorial drift.
+ * Check each voiced half-second interval so a cut-off line cannot pass on its opening. */
+function assertProtectedGuideInMix(timeline,voice,mix,guide,start,end,fail){
+  const stride=4,expected=new Float64Array(Math.ceil((end-start)/stride))
+  const sample=(index)=>{
+    index=Math.min(index,guide.samples-1)
+    let sum=0
+    for(let ch=0;ch<guide.channels;ch++)sum+=voice.wav.readInt16LE(44+(index*guide.channels+ch)*2)
+    return sum/guide.channels
+  }
+  for(let i=0;i<expected.length;i++){
+    const pos=i*stride*guide.rate/mix.rate,k=Math.floor(pos),fraction=pos-k
+    expected[i]=sample(k)*(1-fraction)+sample(k+1)*fraction
+  }
+  const measure=(lag,from,to)=>{
+    let xx=0,yy=0,xy=0
+    for(let i=from;i<to;i++){
+      const x=expected[i],j=start+lag+i*stride
+      const y=(timeline.wav.readInt16LE(44+j*4)+timeline.wav.readInt16LE(46+j*4))/2
+      xx+=x*x;yy+=y*y;xy+=x*y
+    }
+    return {energy:xx,correlation:xx>0&&yy>0?xy/Math.sqrt(xx*yy):0,gain:xx>0?xy/xx:0}
+  }
+  let best,bestLag=0
+  const maxLag=Math.round(.01*mix.rate)
+  for(let lag=-maxLag;lag<=maxLag;lag++){
+    if(start+lag<0||start+lag+(expected.length-1)*stride>=mix.samples)continue
+    const current=measure(lag,0,expected.length)
+    if(!best||current.correlation>best.correlation){best=current;bestLag=lag}
+  }
+  if(!best||best.energy/expected.length<16||best.correlation<.9||best.gain<.5||best.gain>1.5)fail()
+  const size=Math.round(.5*mix.rate/stride)
+  for(let from=0;from<expected.length;from+=size){
+    const to=Math.min(from+size,expected.length),part=measure(bestLag,from,to)
+    if(part.energy/(to-from)>=Math.max(16,best.energy/expected.length*.02)
+      &&(part.correlation<.8||part.gain<.35||part.gain>1.75))fail()
+  }
+}
+/** Validate the exact candidate timeline. The Host must independently verify the
+ * ASR preflight and ambience receipt; this proves only structure, clock and integrity. */
+export function validateNikoProtectedTimeline(timeline,voice){
+  const fail=()=>{throw Error('Unqualified protected audio timeline')}
+  if(!timeline||!voice||!validSha(timeline.sha)||!validSha(voice.sha)||timeline.voiceGuideSha!==voice.sha
+    ||!validSha(timeline.preflightSha)||!Buffer.isBuffer(timeline.wav)||!Buffer.isBuffer(voice.wav)
+    ||timeline.wav.length>2_000_000||voice.wav.length>640000||sha(timeline.wav)!==timeline.sha||sha(voice.wav)!==voice.sha
+    ||!Number.isInteger(timeline.voiceStartFrame)||timeline.voiceStartFrame<0||timeline.voiceStartFrame>=158
+    ||!['verified-source','explicit-silence'].includes(timeline.ambience)
+    ||(timeline.ambience==='verified-source'?!validSha(timeline.ambientSourceSha):timeline.ambientSourceSha!==undefined))fail()
+  const mix=protectedPcm16(timeline.wav),guide=protectedPcm16(voice.wav)
+  const audioSamples=Math.round(158*32000/24)
+  if(mix.channels!==2||mix.rate!==32000||mix.samples!==audioSamples||guide.samples===0)fail()
+  const start=Math.round(timeline.voiceStartFrame*mix.rate/24),end=start+Math.round(guide.samples*mix.rate/guide.rate)
+  if(end>audioSamples-Math.round(.08*mix.rate))fail()
+  let speechEnergy=false
+  for(let sample=0;sample<mix.samples;sample++){
+    const l=timeline.wav.readInt16LE(44+sample*4),r=timeline.wav.readInt16LE(46+sample*4)
+    if(l<=-32768||l>=32767||r<=-32768||r>=32767)fail()
+    if(sample>=start&&sample<end){if(l!==0||r!==0)speechEnergy=true}
+    else if(timeline.ambience==='explicit-silence'&&(l!==0||r!==0))fail()
+  }
+  if(!speechEnergy)fail()
+  assertProtectedGuideInMix(timeline,voice,mix,guide,start,end,fail)
+  return {voiceStartFrame:timeline.voiceStartFrame,audioSamples}
+}
+
+/** An experimental render is not admitted to the production ledger. Inputs are
+ * hash-bound to a separate qualification preflight and isolated ambient track. */
+export function validateNikoProtectedQualificationInput({runtime,voiceGuide,protectedAudio,speakerRef,openingGuide,predecessor}={}){
+  const fail=()=>{throw Error('Unqualified protected audio qualification input')}
+  if(runtime?.scope!=='protected-audio-qualification-only'||runtime.approved!==false||runtime.actorVoiceTrial!==true
+    ||runtime.profile!==H3_ORIGINAL_PROFILE||runtime.modelSha!==ORIGINAL_MODEL_SHA||runtime.nativeQualification!==undefined
+    ||predecessor!==undefined||typeof speakerRef!=='boolean'||typeof openingGuide!=='boolean'
+    ||!validSha(runtime.baseRuntimeSha)||!validSha(runtime.runtimeSha)||runtime.baseRuntimeSha===runtime.runtimeSha
+    ||runtime.graphPolicySha!==nikoProtectedGraphPolicySha(speakerRef,openingGuide))fail()
+  const clock=validateNikoProtectedTimeline(protectedAudio,voiceGuide)
+  const {preflight,preflightSha,ambientWav,ambientSourceSha,ambience,wav,sha:timelineSha,voiceStartFrame}=protectedAudio
+  if(!Buffer.isBuffer(preflight)||preflight.length>64*1024||sha(preflight)!==preflightSha)fail()
+  let proof
+  try{proof=JSON.parse(preflight.toString('utf8'))}catch{fail()}
+  if(!proof||proof.version!==1||proof.scope!=='isolated-qualification-input'||proof.timelineSha!==timelineSha
+    ||proof.voiceGuideSha!==voiceGuide.sha||proof.voiceStartFrame!==voiceStartFrame||proof.ambience!==ambience
+    ||proof.ambientSourceSha!==ambientSourceSha)fail()
+  if(ambience==='verified-source'){
+    if(!Buffer.isBuffer(ambientWav)||sha(ambientWav)!==ambientSourceSha)fail()
+    const ambientClock=protectedPcm16(ambientWav),guideClock=protectedPcm16(voiceGuide.wav)
+    if(ambientClock.channels!==2||ambientClock.rate!==32000||ambientClock.samples!==clock.audioSamples)fail()
+    const start=44+Math.round(voiceStartFrame*32000/24)*4,end=start+Math.round(guideClock.samples*32000/guideClock.rate)*4
+    if(!wav.subarray(44,start).equals(ambientWav.subarray(44,start))||!wav.subarray(end).equals(ambientWav.subarray(end)))fail()
+  }else if(ambientWav!==undefined)fail()
+  return clock
+}
 /** Validate live nodes and socket names; V3 dynamic references are declared as one bounded autogrow group. */
 export function assertNikoSockets(graph, info) {
   for (const {class_type,inputs} of Object.values(graph)) {
@@ -116,6 +256,9 @@ export function assertNikoSockets(graph, info) {
   }
   if(Object.values(graph).some(n=>n.class_type==='MiniMaxH3AddGuide')&&info.MiniMaxH3AddGuide?.output?.[0]!=='CONDITIONING')
     throw Error('Wrong output layout MiniMaxH3AddGuide')
+  if(Object.values(graph).some(n=>n.class_type==='PhoenixH3LockedDialogue')
+    &&(info.PhoenixH3LockedDialogue?.output?.[0]!=='LATENT'||info.PhoenixH3LockedDialogue?.output?.[1]!=='AUDIO'))
+    throw Error('Wrong output layout PhoenixH3LockedDialogue')
   for(const [name, types] of Object.entries({
     MiniMaxH3MotionContextLoadLatent:['LATENT','INT','INT'],
     MiniMaxH3MotionContext:['CONDITIONING','INT','LATENT','INT'],
@@ -130,6 +273,16 @@ export function assertNikoSockets(graph, info) {
  * Explicitly resolve only the two pinned top-level node junctions; nested reparse points fail.
  */
 export async function fingerprintNikoRuntime(comfyDir,signal,profile=H3_SINGULARITY_PROFILE) {
+  return (await fingerprintNikoPack(comfyDir,signal,profile,false)).runtimeSha
+}
+
+/** Only the independent Original protected-audio runtime may carry its extra node.
+ * The base hash remains the original immutable plan pin; the effective hash includes the node. */
+export async function fingerprintNikoProtectedRuntime(comfyDir,signal){
+  return await fingerprintNikoPack(comfyDir,signal,H3_ORIGINAL_PROFILE,true)
+}
+
+async function fingerprintNikoPack(comfyDir,signal,profile,protectedAudio) {
   if(![H3_SINGULARITY_PROFILE,H3_ORIGINAL_PROFILE].includes(profile))throw Error('Unknown Niko profile')
   const root=await realpath(comfyDir), digest=createHash('sha256')
   let count=0
@@ -160,12 +313,37 @@ export async function fingerprintNikoRuntime(comfyDir,signal,profile=H3_SINGULAR
     await walk(join(root,dir),dir)
   const custom=join(root,'custom_nodes')
   const expected=profile===H3_ORIGINAL_PROFILE?['AnyFlow2','ComfyUI-Spark-H3','NikoMotionContext']:['ComfyUI-Spark-H3','NikoMotionContext']
+  const allowed=protectedAudio?[...expected,'PhoenixH3LockedDialogue']:expected
   const customNames=(await readdir(custom)).filter(n=>!n.startsWith('.')&&n!=='__pycache__').sort()
-  if(JSON.stringify(customNames)!==JSON.stringify(expected))throw Error('Unexpected external custom nodes')
+  if(JSON.stringify(customNames)!==JSON.stringify(allowed))throw Error('Unexpected external custom nodes')
   for(const name of expected)await walk(await realpath(join(custom,name)),'custom_nodes/'+name)
-  return digest.digest('hex')
+  const baseRuntimeSha=digest.copy().digest('hex')
+  if(protectedAudio){
+    const pack=join(custom,'PhoenixH3LockedDialogue'),st=await lstat(pack)
+    const files=(await readdir(pack)).filter(n=>n!=='__pycache__').sort()
+    if(!st.isDirectory()||st.isSymbolicLink()||JSON.stringify(files)!==JSON.stringify(['__init__.py']))
+      throw Error('Unexpected protected audio custom nodes')
+    await file(join(pack,'__init__.py'),'custom_nodes/PhoenixH3LockedDialogue/__init__.py')
+  }
+  return {baseRuntimeSha,runtimeSha:digest.digest('hex')}
 }
 
+/** Exact source bytes from the independently rendered locked-audio experiment.
+ * The packaged node is never silently installed into the production runtime. */
+export const NIKO_PROTECTED_NODE_SHA='eaa416d91d4d93b6759e763633b33e6cc78edb275d8f0dcb58f56a75735d3368'
+export async function verifyNikoProtectedNodePack(comfyDir,signal){
+  const fail=()=>{throw Error('Unqualified protected audio node package')}
+  const source=fileURLToPath(new URL('./phoenix-cinema/ng-portable/protected-audio-node/__init__.py',import.meta.url))
+  const directory=join(await realpath(comfyDir),'custom_nodes','PhoenixH3LockedDialogue')
+  try{
+    const stat=await lstat(directory)
+    if(!stat.isDirectory()||stat.isSymbolicLink()||await realpath(directory)!==directory)fail()
+    const packaged=await fileReceipt(dirname(source),basename(source),100,64*1024,signal)
+    const installed=await fileReceipt(directory,'__init__.py',100,64*1024,signal)
+    if(packaged.sha!==NIKO_PROTECTED_NODE_SHA||installed.sha!==packaged.sha)fail()
+    return packaged.sha
+  }catch(error){signal.throwIfAborted();fail(error)}
+}
 /** The newly spawned local worker must advertise its unique input/output pair. */
 export function assertNikoOwnership(stats,output,input) {
   const args=stats?.system?.argv
@@ -208,6 +386,125 @@ async function fileReceipt(root,name,min,max,signal) {
   const hash=createHash('sha256')
   for await(const chunk of createReadStream(path,{signal})) hash.update(chunk)
   return {path,sha:hash.digest('hex'),bytes:stat.size}
+}
+/** Read an isolated archived candidate against independent caller pins. A match
+ * establishes artifact integrity, not ASR, visual, or production approval. */
+export async function readNikoProtectedCandidateEvidence({attemptDir,runtime,recipe,pins,signal}){
+  const fail=()=>{throw Error('Unqualified protected candidate evidence')}
+  try{
+    signal.throwIfAborted()
+    if(!isAbsolute(attemptDir)||!pins||!recipe||![pins.candidateSha,pins.groupSha,pins.voiceGuideSha,pins.timelineSha,pins.preflightSha].every(validSha)
+      ||(recipe.speakerRef?!validSha(pins.speakerSha):pins.speakerSha!==undefined)
+      ||(recipe.openingGuide?!validSha(pins.openingGuideSha):pins.openingGuideSha!==undefined))fail()
+    const root=await realpath(attemptDir)
+    const rootStat=await lstat(attemptDir)
+    if(!rootStat.isDirectory()||rootStat.isSymbolicLink())fail()
+    const directory=async name=>{
+      const path=join(root,name),st=await lstat(path)
+      if(!st.isDirectory()||st.isSymbolicLink()||await realpath(path)!==path)fail()
+      return path
+    }
+    const input=await directory('input'),output=await directory('output')
+    const load=async(folder,name,min,max,expected)=>{
+      const receipt=await fileReceipt(folder,name,min,max,signal)
+      if(receipt.sha!==expected)fail()
+      const bytes=await readFile(receipt.path,{signal})
+      if(sha(bytes)!==receipt.sha)fail()
+      return bytes
+    }
+    const candidate=JSON.parse((await load(root,'candidate.json',2,64*1024,pins.candidateSha)).toString('utf8'))
+    const graph=verifyNikoProtectedGraphEvidence({recipe,runtime,candidate,voiceGuideSha:pins.voiceGuideSha})
+    const image=async(name,expected,opening=false)=>{
+      const bytes=await load(input,name,24,24*1024*1024,expected)
+      if(!png(bytes)||(opening&&(bytes.readUInt32BE(16)!==864||bytes.readUInt32BE(20)!==480)))fail()
+    }
+    await image('cast-group.png',pins.groupSha)
+    if(recipe.speakerRef)await image('speaker.png',pins.speakerSha)
+    if(recipe.openingGuide)await image('opening-guide.png',pins.openingGuideSha,true)
+    const voiceGuide=await load(input,'voice-guide.wav',44,640000,pins.voiceGuideSha)
+    const mix=await load(input,'timeline.wav',44,2_000_000,pins.timelineSha)
+    const timeline={wav:mix,sha:pins.timelineSha,voiceGuideSha:pins.voiceGuideSha,
+      voiceStartFrame:recipe.voiceStartFrame,preflightSha:pins.preflightSha,ambience:pins.ambience,
+      ambientSourceSha:pins.ambientSourceSha}
+    const guide={wav:voiceGuide,sha:pins.voiceGuideSha}
+    if(runtime.scope!==undefined||candidate.scope!==undefined){
+      if(runtime.scope!=='protected-audio-qualification-only'||candidate.scope!==runtime.scope
+        ||candidate.baseRuntimeSha!==runtime.baseRuntimeSha||candidate.timelineSha!==pins.timelineSha
+        ||candidate.preflightSha!==pins.preflightSha)fail()
+      const preflight=await load(input,'preflight.json',2,64*1024,pins.preflightSha)
+      const ambientWav=pins.ambience==='verified-source'?await load(input,'ambient.wav',44,2_000_000,pins.ambientSourceSha):undefined
+      validateNikoProtectedQualificationInput({runtime,voiceGuide:guide,protectedAudio:{...timeline,preflight,ambientWav},
+        speakerRef:recipe.speakerRef,openingGuide:recipe.openingGuide})
+    }else validateNikoProtectedTimeline(timeline,guide)
+    const video=await fileReceipt(output,'take_00001_.mp4',100,25*1024*1024,signal)
+    const latent=await fileReceipt(output,'clip_00001.safetensors',100,nikoNativeAVLayout().bytes+65544,signal)
+    if(video.sha!==candidate.video?.sha||video.bytes!==candidate.video.bytes||latent.sha!==candidate.latent?.sha
+      ||latent.bytes!==candidate.latent.bytes||candidate.latent.format!=='niko-h3-av-safetensors')fail()
+    await validateSidecar(latent.path,latent.bytes,0)
+    return {...graph,candidateSha:pins.candidateSha,videoSha:video.sha,latentSha:latent.sha,timelineSha:pins.timelineSha,
+      voiceGuideSha:pins.voiceGuideSha}
+  }catch(error){signal.throwIfAborted();fail(error)}
+}
+/** Validate the independently measured decoded soundtrack, not a candidate's
+ * asserted quality. All cue fields come from the exact pinned WAV and recipe. */
+export function validateNikoProtectedDecodedEvidence(measured,expected){
+  const fail=()=>{throw Error('Unqualified protected decoded audio evidence')}
+  if(!measured||!expected||![expected.videoSha,expected.timelineSha,expected.voiceGuideSha].every(validSha)
+    ||!Number.isInteger(expected.voiceStartFrame)||expected.voiceStartFrame<0||expected.voiceStartFrame>=158
+    ||expected.cueStart!==Math.round(expected.voiceStartFrame*32000/24)||!Number.isInteger(expected.cueSamples)
+    ||expected.cueSamples<=0||expected.cueStart+expected.cueSamples>210667-2560
+    ||measured.version!==1||measured.passed!==true||measured.audioSamples!==210667||measured.sampleRate!==32000
+    ||!Number.isInteger(measured.lagSamples)||Math.abs(measured.lagSamples)>320
+    ||!Number.isFinite(measured.peak)||measured.peak<0||measured.peak>=.999
+    ||Object.entries(expected).some(([key,value])=>measured[key]!==value))fail()
+  const acceptable=(m,threshold,gainMin=.4,gainMax=1.6)=>{
+    if(!m||![m.correlation,m.gain,m.referenceRms,m.outputRms].every(Number.isFinite)
+      ||Math.abs(m.correlation)>1.000001||m.referenceRms<0||m.outputRms<0)return false
+    return m.referenceRms<.001?m.outputRms<=.003:m.correlation>=threshold&&m.gain>=gainMin&&m.gain<=gainMax
+  }
+  if(!acceptable(measured.full,.9,.5,1.5)||!acceptable(measured.speech,.9,.5,1.5)
+    ||measured.speech.referenceRms<.001||!Array.isArray(measured.regions))fail()
+  let index=0
+  const end=expected.cueStart+expected.cueSamples
+  for(const [region,start,stop] of [['lead',0,expected.cueStart],['voice',expected.cueStart,end],['tail',end,210667]]){
+    for(let lo=start;lo<stop;lo+=16000){
+      const hi=Math.min(lo+16000,stop)
+      if(hi-lo<640)continue
+      const m=measured.regions[index++]
+      if(!m||m.region!==region||m.start!==lo||m.end!==hi||m.passed!==true
+        ||!acceptable(m,region==='voice'?.8:.7))fail()
+    }
+  }
+  if(index!==measured.regions.length)fail()
+  return measured
+}
+
+/** Bind actual native AAC decoding to the independently pinned archived candidate.
+ * No production admission, transcription, or lip-sync approval is implied. */
+export async function probeNikoProtectedCandidateAudio({attemptDir,runtime,recipe,pins,mediaRoot,signal}){
+  const fail=()=>{throw Error('Unqualified protected decoded audio evidence')}
+  if(!validSha(pins?.probeSha))fail()
+  const evidence=await readNikoProtectedCandidateEvidence({attemptDir,runtime,recipe,pins,signal})
+  const probe=fileURLToPath(new URL('./phoenix-cinema/ng-portable/protected_audio_probe.py',import.meta.url))
+  const script=await fileReceipt(dirname(probe),basename(probe),100,64*1024,signal)
+  if(script.sha!==pins.probeSha)fail()
+  const input=join(await realpath(attemptDir),'input'),output=join(await realpath(attemptDir),'output')
+  const guide=await fileReceipt(input,'voice-guide.wav',44,640000,signal)
+  const timeline=await fileReceipt(input,'timeline.wav',44,2_000_000,signal)
+  const video=await fileReceipt(output,'take_00001_.mp4',100,25*1024*1024,signal)
+  if(guide.sha!==evidence.voiceGuideSha||timeline.sha!==evidence.timelineSha||video.sha!==evidence.videoSha)fail()
+  const guideBytes=await readFile(guide.path,{signal})
+  if(sha(guideBytes)!==guide.sha)fail()
+  const clock=protectedPcm16(guideBytes)
+  const expected={videoSha:video.sha,timelineSha:timeline.sha,voiceGuideSha:guide.sha,
+    voiceStartFrame:recipe.voiceStartFrame,cueStart:Math.round(recipe.voiceStartFrame*32000/24),
+    cueSamples:Math.round(clock.samples*32000/clock.rate)}
+  const media=await verifyRef2va(mediaRoot,signal,{id:H3_ORIGINAL_PROFILE})
+  const {stdout}=await exec(media.python,['-I','-B','-X','utf8',probe,video.path,timeline.path,guide.path,String(recipe.voiceStartFrame)],
+    {windowsHide:true,timeout:30000,maxBuffer:128*1024,signal})
+  const measured=validateNikoProtectedDecodedEvidence(JSON.parse(stdout),expected)
+  if((await fileReceipt(dirname(probe),basename(probe),100,64*1024,signal)).sha!==script.sha)fail()
+  return {...evidence,probeSha:script.sha,decodedEvidenceSha:sha(stdout),decodedAudio:measured}
 }
 async function validateSidecar(path,bytes,pin,nativeSeconds=6) {
   const f=await open(path,'r')
@@ -432,19 +729,37 @@ export async function pollNikoQueuedJob({gpu,history,signal,pause=ms=>sleep(ms,u
  * `runtime` and `predecessor` are Host-verified inputs, never tool arguments.
  * The caller is responsible for exclusive GPU lease and ledger acceptance/recovery.
  */
-export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoot,attemptId,episodeId,shotId,planRevisionSha,
-  prompt,seed,group,speaker,openingGuide,predecessor,runtime,signal,voiceGuide}) {
+export async function renderNikoPinned22Candidate(input){
+  if(input?.protectedAudio!==undefined||input?.runtime?.scope==='protected-audio-qualification-only')
+    throw Error('Protected audio has not qualified for production')
+  return renderNikoCandidate(input,false)
+}
+
+/** Qualification only: the caller must hold the exclusive GPU lease, and the
+ * archive cannot be written into the production attempt/acceptance ledger. */
+export async function renderNikoProtectedQualificationCandidate(input){
+  validateNikoProtectedQualificationInput({...input,speakerRef:!!input?.speaker,openingGuide:!!input?.openingGuide})
+  const root=await realpath(input.mediaRoot)
+  const expected=join(root,'protected-audio-qualification-v1')
+  const folder=await lstat(input.attemptRoot)
+  if(!folder.isDirectory()||folder.isSymbolicLink()||await realpath(input.attemptRoot)!==expected
+    ||input.attemptRoot!==expected)throw Error('Unqualified protected audio qualification archive')
+  return renderNikoCandidate(input,true)
+}
+
+async function renderNikoCandidate({mediaRoot,comfyDir,attemptRoot,attemptId,episodeId,shotId,planRevisionSha,
+  prompt,seed,group,speaker,openingGuide,predecessor,runtime,signal,voiceGuide,protectedAudio},qualificationOnly) {
   const profile=runtime?.profile??H3_SINGULARITY_PROFILE
   if(![H3_SINGULARITY_PROFILE,H3_ORIGINAL_PROFILE].includes(profile))throw Error('Unknown Niko profile')
   const modelSha=profile===H3_ORIGINAL_PROFILE?ORIGINAL_MODEL_SHA:MODEL_SHA
   const nativeSeconds=runtime?.nativeQualification?.seconds??6
   const layout=nikoNativeAVLayout(nativeSeconds)
   if(nativeSeconds!==6&&(profile!==H3_ORIGINAL_PROFILE||predecessor||openingGuide))throw Error('Long native input must be independent')
-  const policySha=voiceGuide?nikoActorVoiceGraphPolicySha(!!predecessor,!!openingGuide):nativeSeconds!==6?nikoNativeOriginalGraphPolicySha(nativeSeconds):
+  const policySha=qualificationOnly?nikoProtectedGraphPolicySha(!!speaker,!!openingGuide):voiceGuide?nikoActorVoiceGraphPolicySha(!!predecessor,!!openingGuide):nativeSeconds!==6?nikoNativeOriginalGraphPolicySha(nativeSeconds):
     profile===H3_ORIGINAL_PROFILE?(openingGuide?NIKO_ORIGINAL_GUIDED_GRAPH_POLICY_SHA:NIKO_ORIGINAL_PINNED22_GRAPH_POLICY_SHA):(openingGuide?NIKO_GUIDED_GRAPH_POLICY_SHA:NIKO_PINNED22_GRAPH_POLICY_SHA)
   if(![mediaRoot,comfyDir,attemptRoot].every(isAbsolute)||![attemptId,episodeId,shotId].every(id)
     ||!validSha(planRevisionSha)||!png(group)||(speaker!==undefined&&!png(speaker))
-    ||runtime?.approved!==true||runtime?.mode!=='pinned22'||runtime?.nikoCommit!==NIKO_COMMIT
+    ||runtime?.approved!==(qualificationOnly?false:true)||runtime?.mode!=='pinned22'||runtime?.nikoCommit!==NIKO_COMMIT
     ||(openingGuide!==undefined&&(!png(openingGuide)||openingGuide.readUInt32BE(16)!==864||openingGuide.readUInt32BE(20)!==480||predecessor))
     ||runtime?.graphPolicySha!==policySha||runtime?.modelSha!==modelSha
     ||!validSha(runtime.runtimeSha)) throw Error('Unqualified Niko runtime or input')
@@ -452,8 +767,15 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
     if(runtime.actorVoiceTrial!==true||!Buffer.isBuffer(voiceGuide.wav)||voiceGuide.wav.length<44||voiceGuide.wav.length>640000||!validSha(voiceGuide.sha)||sha(voiceGuide.wav)!==voiceGuide.sha||voiceGuide.wav.toString('ascii',0,4)!=='RIFF'||voiceGuide.wav.toString('ascii',8,12)!=='WAVE')throw Error('Unqualified actor voice artifact')
   }
   signal.throwIfAborted()
-  const actual=await fingerprintNikoRuntime(comfyDir,signal,profile)
-  if(actual!==runtime.runtimeSha) throw Error('Niko runtime fingerprint changed')
+  if(qualificationOnly){
+    await verifyNikoProtectedNodePack(comfyDir,signal)
+    const actual=await fingerprintNikoProtectedRuntime(comfyDir,signal)
+    if(actual.runtimeSha!==runtime.runtimeSha||actual.baseRuntimeSha!==runtime.baseRuntimeSha)
+      throw Error('Protected audio runtime fingerprint changed')
+  }else{
+    const actual=await fingerprintNikoRuntime(comfyDir,signal,profile)
+    if(actual!==runtime.runtimeSha) throw Error('Niko runtime fingerprint changed')
+  }
   const media=await verifyRef2va(mediaRoot,signal,{id:profile})
   if(nativeSeconds!==6){
     const proof=await readNikoNativeQualification(mediaRoot,nativeSeconds,runtime,signal)
@@ -465,7 +787,7 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
     const free=Number(memory.stdout.trim().replace(',','.'))
     if(!Number.isFinite(free)||free<28)throw Error('Insufficient native Windows commit margin')
   }
-  const graph=buildNikoPinned22Graph({prompt,seed,continuation:!!predecessor,speakerRef:!!speaker,openingGuide:!!openingGuide,profile,nativeSeconds,voiceGuide:!!voiceGuide})
+  const graph=buildNikoPinned22Graph({prompt,seed,continuation:!!predecessor,speakerRef:!!speaker,openingGuide:!!openingGuide,profile,nativeSeconds,voiceGuide:!!voiceGuide,...(qualificationOnly?{protectedAudio:{voiceStartFrame:protectedAudio.voiceStartFrame}}:{})})
   const trim=predecessor?22:0
   if(predecessor && (predecessor.accepted!==true||predecessor.tailSpeechFree!==true||predecessor.mode!=='pinned22'
     ||predecessor.episodeId!==episodeId||predecessor.planRevisionSha!==planRevisionSha||predecessor.runtimeSha!==runtime.runtimeSha
@@ -480,6 +802,11 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
   await writeFile(join(input,'cast-group.png'),group,{flag:'wx',signal})
   if(speaker)await writeFile(join(input,'speaker.png'),speaker,{flag:'wx',signal})
   if(voiceGuide)await writeFile(join(input,'voice-guide.wav'),voiceGuide.wav,{flag:'wx',signal})
+  if(qualificationOnly){
+    await writeFile(join(input,'timeline.wav'),protectedAudio.wav,{flag:'wx',signal})
+    await writeFile(join(input,'preflight.json'),protectedAudio.preflight,{flag:'wx',signal})
+    if(protectedAudio.ambientWav)await writeFile(join(input,'ambient.wav'),protectedAudio.ambientWav,{flag:'wx',signal})
+  }
   if(openingGuide)await writeFile(join(input,'opening-guide.png'),openingGuide,{flag:'wx',signal})
   if(predecessor){
     // Copy into the private worker input, then rehash before passing the exact file to Niko.
@@ -492,7 +819,8 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
     diffusion_models:'diffusion_models',text_encoders:'text_encoders',vae:'vae',loras:'loras'}}),{flag:'wx',signal})
   const graphSha=sha(JSON.stringify(graph))
   const identity={attemptId,episodeId,shotId,planRevisionSha,graphSha,modelSha,
-    runtimeSha:runtime.runtimeSha,previousAcceptedLatentSha:predecessor?.latent.sha??null,...(voiceGuide?{actorVoiceGuideSha:voiceGuide.sha}:{})}
+    runtimeSha:runtime.runtimeSha,previousAcceptedLatentSha:predecessor?.latent.sha??null,...(voiceGuide?{actorVoiceGuideSha:voiceGuide.sha}:{}),
+    ...(qualificationOnly?{scope:'protected-audio-qualification-only',baseRuntimeSha:runtime.baseRuntimeSha,timelineSha:protectedAudio.sha,preflightSha:protectedAudio.preflightSha}:{})}
   await writeFile(join(work,'attempt.json'),JSON.stringify({...identity,status:'prepared'}),{flag:'wx',signal})
   // Refuse a competing GPU workload even if an upstream caller forgot to release the chat model.
   const gpu=async()=>{
@@ -564,7 +892,18 @@ export async function renderNikoPinned22Candidate({mediaRoot,comfyDir,attemptRoo
       fps:24,rawFrames:layout.frames,trimHeadFrames:trim,trimTailFrames:0,deliveredFrames,
       audioSampleRate:observed.audioSampleRate,audioSamples:observed.audioSamples,duration:deliveredFrames/24,
       wallSeconds:(Date.now()-started)/1000,peakVRAM,telemetryMisses}
-    await writeFile(join(work,'candidate.json'),JSON.stringify(receipt),{flag:'wx',signal})
+    const receiptBytes=Buffer.from(JSON.stringify(receipt))
+    await writeFile(join(work,'candidate.json'),receiptBytes,{flag:'wx',signal})
+    if(qualificationOnly){
+      const pins={candidateSha:sha(receiptBytes),groupSha:sha(group),voiceGuideSha:voiceGuide.sha,
+        timelineSha:protectedAudio.sha,preflightSha:protectedAudio.preflightSha,
+        ambience:protectedAudio.ambience,ambientSourceSha:protectedAudio.ambientSourceSha,
+        ...(speaker?{speakerSha:sha(speaker)}:{}),...(openingGuide?{openingGuideSha:sha(openingGuide)}:{}),
+        probeSha:'d8c81448859b63be4385a1c9f2188905d8821877f582bf0ba84f9b1f0e4aaecc'}
+      const recipe={prompt,seed,speakerRef:!!speaker,openingGuide:!!openingGuide,voiceStartFrame:protectedAudio.voiceStartFrame}
+      const audioProof=await probeNikoProtectedCandidateAudio({attemptDir:work,runtime,recipe,pins,mediaRoot,signal})
+      await writeFile(join(work,'protected-audio-proof.json'),JSON.stringify({scope:'qualification-only',productionApproved:false,...audioProof}),{flag:'wx',signal})
+    }
     return receipt
   } catch(error) {
     beforePostFailure=!postStarted

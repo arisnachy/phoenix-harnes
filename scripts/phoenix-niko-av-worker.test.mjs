@@ -302,3 +302,168 @@ test('native Original admission reads real immutable proof files and rejects cha
     await assert.rejects(readNikoNativeQualification(root,seconds,runtime,new AbortController().signal),/qualification/i)
   }finally{await rm(root,{recursive:true,force:true})}
 })
+
+test('protected audio runtime retains the immutable base fingerprint and a distinct effective variant fingerprint',async()=>{
+ const {fingerprintNikoRuntime,fingerprintNikoProtectedRuntime}=await import('./phoenix-niko-av-worker.mjs')
+ const {mkdir,mkdtemp,writeFile,rm}=await import('node:fs/promises')
+ const {join}=await import('node:path')
+ const {tmpdir}=await import('node:os')
+ const root=await mkdtemp(join(tmpdir(),'niko-protected-fingerprint-'))
+ const signal=new AbortController().signal
+ try{
+  for(const x of ['comfy','comfy_extras','comfy_api','comfy_execution','comfy_config','app','utils','custom_nodes/NikoMotionContext','custom_nodes/ComfyUI-Spark-H3','custom_nodes/AnyFlow2'])await mkdir(join(root,x),{recursive:true})
+  await writeFile(join(root,'main.py'),'main')
+  await writeFile(join(root,'custom_nodes/NikoMotionContext','nodes.py'),'original')
+  const base=await fingerprintNikoRuntime(root,signal,'original-anyflow4')
+  assert.equal(typeof fingerprintNikoProtectedRuntime,'function')
+  await assert.rejects(fingerprintNikoProtectedRuntime(root,signal),/custom nodes/)
+  await mkdir(join(root,'custom_nodes/PhoenixH3LockedDialogue'))
+  const node=join(root,'custom_nodes/PhoenixH3LockedDialogue','__init__.py')
+  await writeFile(node,'locked-audio-v1')
+  const variant=await fingerprintNikoProtectedRuntime(root,signal)
+  assert.equal(variant.baseRuntimeSha,base)
+  assert.notEqual(variant.runtimeSha,base)
+  await assert.rejects(fingerprintNikoRuntime(root,signal,'original-anyflow4'),/custom nodes/)
+  await writeFile(node,'tampered locked audio')
+  const changed=await fingerprintNikoProtectedRuntime(root,signal)
+  assert.equal(changed.baseRuntimeSha,base)
+  assert.notEqual(changed.runtimeSha,variant.runtimeSha)
+  await mkdir(join(root,'custom_nodes/Unauthorized'))
+  await assert.rejects(fingerprintNikoProtectedRuntime(root,signal),/custom nodes/)
+ }finally{await rm(root,{recursive:true,force:true})}
+})
+test('protected graph evidence binds the actual recipe, variant and protected guide without accepting legacy or continuation receipts',async()=>{
+ const {verifyNikoProtectedGraphEvidence,nikoProtectedGraphPolicySha,ORIGINAL_MODEL_SHA}=await import('./phoenix-niko-av-worker.mjs')
+ const {createHash}=await import('node:crypto')
+ const digest=x=>createHash('sha256').update(x).digest('hex')
+ const recipe={prompt:'A quiet shot with dialogue.',seed:44,speakerRef:true,openingGuide:true,voiceStartFrame:10}
+ const runtime={profile:'original-anyflow4',modelSha:ORIGINAL_MODEL_SHA,baseRuntimeSha:digest('base'),runtimeSha:digest('variant')}
+ const graph=buildNikoPinned22Graph({prompt:recipe.prompt,seed:recipe.seed,continuation:false,speakerRef:true,openingGuide:true,profile:runtime.profile,voiceGuide:true,protectedAudio:{voiceStartFrame:10}})
+ const candidate={status:'candidate',graphSha:digest(JSON.stringify(graph)),modelSha:runtime.modelSha,runtimeSha:runtime.runtimeSha,previousAcceptedLatentSha:null,actorVoiceGuideSha:digest('voice'),fps:24,rawFrames:158,deliveredFrames:158,trimHeadFrames:0,trimTailFrames:0,audioSampleRate:32000,audioSamples:210667,peakVRAM:10886,telemetryMisses:0}
+ const evidence={recipe,runtime,candidate,voiceGuideSha:candidate.actorVoiceGuideSha}
+ const actual=verifyNikoProtectedGraphEvidence(evidence)
+ assert.equal(actual.graphSha,candidate.graphSha)
+ assert.equal(actual.graphPolicySha,nikoProtectedGraphPolicySha(true,true))
+ assert.notEqual(actual.graphPolicySha,nikoProtectedGraphPolicySha(false,true))
+ for(const bad of [
+  {...evidence,recipe:{...recipe,voiceStartFrame:11}},
+  {...evidence,recipe:{...recipe,prompt:'Different line'}},
+  {...evidence,runtime:{...runtime,runtimeSha:runtime.baseRuntimeSha}},
+  {...evidence,candidate:{...candidate,previousAcceptedLatentSha:digest('prior')}},
+  {...evidence,candidate:{...candidate,actorVoiceGuideSha:digest('different voice')}},
+  {...evidence,candidate:{...candidate,rawFrames:362}},
+  {...evidence,candidate:{...candidate,telemetryMisses:1}},
+ ])assert.throws(()=>verifyNikoProtectedGraphEvidence(bad),/protected graph evidence/i)
+})
+
+test('protected candidate archive verifies exact AV files and all reference bytes against an independently pinned recipe',async()=>{
+ const {readNikoProtectedCandidateEvidence,ORIGINAL_MODEL_SHA}=await import('./phoenix-niko-av-worker.mjs')
+ const {mkdir,mkdtemp,writeFile,rm}=await import('node:fs/promises')
+ const {join}=await import('node:path')
+ const {tmpdir}=await import('node:os')
+ const {createHash}=await import('node:crypto')
+ const digest=b=>createHash('sha256').update(b).digest('hex')
+ const root=await mkdtemp(join(tmpdir(),'niko-protected-archive-'))
+ try{
+  await mkdir(join(root,'input'));await mkdir(join(root,'output'))
+  const recipe={prompt:'One original shot.',seed:44,speakerRef:true,openingGuide:true,voiceStartFrame:10}
+  const runtime={profile:'original-anyflow4',modelSha:ORIGINAL_MODEL_SHA,baseRuntimeSha:digest('base'),runtimeSha:digest('variant')}
+  const graph=buildNikoPinned22Graph({prompt:recipe.prompt,seed:44,continuation:false,speakerRef:true,openingGuide:true,profile:runtime.profile,voiceGuide:true,protectedAudio:{voiceStartFrame:10}})
+  const image=Buffer.from('89504e470d0a1a0a000000000000000000000360000001e0','hex')
+  const pcm=(ch,n)=>{const b=Buffer.alloc(44+n*ch*2);b.write('RIFF',0);b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(ch,22);b.writeUInt32LE(32000,24);b.writeUInt32LE(64000*ch,28);b.writeUInt16LE(ch*2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(b.length-44,40);return b}
+  const guide=pcm(1,32000),timeline=pcm(2,210667),start=Math.round(10*32000/24)
+  for(let i=0;i<32000;i++){const v=Math.round(1000*Math.sin(.033*i));guide.writeInt16LE(v,44+i*2);timeline.writeInt16LE(v,44+(start+i)*4);timeline.writeInt16LE(v,46+(start+i)*4)}
+  const video=Buffer.alloc(128,7),layout={audioBytes:67328,bytes:7376768}
+  const header=Buffer.from(JSON.stringify({__metadata__:{format:'h3_motion_context_av_v1',pin_frames:'0',geiru_drop:'0'},audio:{dtype:'F32',shape:[1,32,2,263],data_offsets:[0,layout.audioBytes]},video:{dtype:'F32',shape:[1,24,47,30,54],data_offsets:[layout.audioBytes,layout.bytes]}})),prefix=Buffer.alloc(8);prefix.writeBigUInt64LE(BigInt(header.length))
+  const latent=Buffer.concat([prefix,header,Buffer.alloc(layout.bytes)])
+  const candidate={status:'candidate',graphSha:digest(JSON.stringify(graph)),modelSha:runtime.modelSha,runtimeSha:runtime.runtimeSha,previousAcceptedLatentSha:null,actorVoiceGuideSha:digest(guide),fps:24,rawFrames:158,deliveredFrames:158,trimHeadFrames:0,trimTailFrames:0,audioSampleRate:32000,audioSamples:210667,peakVRAM:10886,telemetryMisses:0,video:{sha:digest(video),bytes:video.length},latent:{sha:digest(latent),bytes:latent.length,format:'niko-h3-av-safetensors'}}
+  const receipt=Buffer.from(JSON.stringify(candidate))
+  for(const [name,b] of [['candidate.json',receipt],['input/cast-group.png',image],['input/speaker.png',image],['input/opening-guide.png',image],['input/voice-guide.wav',guide],['input/timeline.wav',timeline],['output/take_00001_.mp4',video],['output/clip_00001.safetensors',latent]])await writeFile(join(root,name),b)
+  const pins={candidateSha:digest(receipt),groupSha:digest(image),speakerSha:digest(image),openingGuideSha:digest(image),voiceGuideSha:digest(guide),timelineSha:digest(timeline),preflightSha:digest('preflight'),ambience:'explicit-silence'}
+  const args={attemptDir:root,runtime,recipe,pins,signal:new AbortController().signal}
+  const verified=await readNikoProtectedCandidateEvidence(args)
+  assert.equal(verified.candidateSha,pins.candidateSha);assert.equal(verified.graphSha,candidate.graphSha)
+  assert.equal(verified.videoSha,candidate.video.sha);assert.equal(verified.latentSha,candidate.latent.sha)
+  assert.equal(verified.timelineSha,pins.timelineSha)
+  // New scoped qualification receipts also bind the actual preflight bytes.
+  const preflight=Buffer.from(JSON.stringify({version:1,scope:'isolated-qualification-input',timelineSha:pins.timelineSha,voiceGuideSha:pins.voiceGuideSha,voiceStartFrame:10,ambience:'explicit-silence'}))
+  const scopedRuntime={...runtime,scope:'protected-audio-qualification-only',approved:false,actorVoiceTrial:true,graphPolicySha:verified.graphPolicySha}
+  const scopedCandidate={...candidate,scope:scopedRuntime.scope,baseRuntimeSha:runtime.baseRuntimeSha,timelineSha:pins.timelineSha,preflightSha:digest(preflight)}
+  const scopedBytes=Buffer.from(JSON.stringify(scopedCandidate))
+  const scopedArgs={...args,runtime:scopedRuntime,pins:{...pins,candidateSha:digest(scopedBytes),preflightSha:digest(preflight)}}
+  await writeFile(join(root,'candidate.json'),scopedBytes)
+  await assert.rejects(readNikoProtectedCandidateEvidence(scopedArgs),/protected candidate evidence/i)
+  await writeFile(join(root,'input/preflight.json'),preflight)
+  assert.equal((await readNikoProtectedCandidateEvidence(scopedArgs)).candidateSha,scopedArgs.pins.candidateSha)
+  await writeFile(join(root,'input/preflight.json'),Buffer.from('{}'))
+  await assert.rejects(readNikoProtectedCandidateEvidence(scopedArgs),/protected candidate evidence/i)
+  await writeFile(join(root,'candidate.json'),receipt)
+  await assert.rejects(readNikoProtectedCandidateEvidence({...args,pins:{...pins,timelineSha:digest('wrong')} }),/protected candidate evidence/i)
+  await writeFile(join(root,'output/take_00001_.mp4'),Buffer.alloc(128,8))
+  await assert.rejects(readNikoProtectedCandidateEvidence(args),/protected candidate evidence/i)
+  await writeFile(join(root,'output/take_00001_.mp4'),video)
+  await writeFile(join(root,'input/speaker.png'),Buffer.from('89504e470d0a1a0a000000000000000000000360000001e1','hex'))
+  await assert.rejects(readNikoProtectedCandidateEvidence(args),/protected candidate evidence/i)
+ }finally{await rm(root,{recursive:true,force:true})}
+})
+
+test('protected decoded audio evidence must match immutable artifacts, guide clock and every window',async()=>{
+ const {validateNikoProtectedDecodedEvidence}=await import('./phoenix-niko-av-worker.mjs')
+ const pins={videoSha:'a'.repeat(64),timelineSha:'b'.repeat(64),voiceGuideSha:'c'.repeat(64)}
+ const expected={...pins,voiceStartFrame:10,cueStart:13333,cueSamples:32000}
+ const metrics={correlation:.96,gain:1,referenceRms:.04,outputRms:.04}
+ const regions=[]
+ for(const [region,start,end] of [['lead',0,13333],['voice',13333,45333],['tail',45333,210667]]){
+  for(let i=start;i<end;i+=16000){
+   const stop=Math.min(i+16000,end)
+   if(stop-i>=640)regions.push({region,start:i,end:stop,...metrics,passed:true})
+  }
+ }
+ const measured={version:1,...expected,audioSamples:210667,sampleRate:32000,lagSamples:-133,peak:.6,full:metrics,speech:metrics,regions,passed:true}
+ assert.doesNotThrow(()=>validateNikoProtectedDecodedEvidence(measured,expected))
+ for(const change of [{videoSha:'d'.repeat(64)},{voiceGuideSha:'e'.repeat(64)},{cueSamples:31999},{lagSamples:321},{peak:1},{passed:false},{full:{...metrics,correlation:.2}},{regions:regions.slice(1)},{regions:regions.map((r,i)=>i===2?{...r,correlation:.2}:r)}]){
+  assert.throws(()=>validateNikoProtectedDecodedEvidence({...measured,...change},expected),/protected decoded audio evidence/i)
+ }
+})
+test('protected qualification rejects a production claim and requires the hash-bound ambient source and input proof',async()=>{
+ const {validateNikoProtectedQualificationInput,nikoProtectedGraphPolicySha,ORIGINAL_MODEL_SHA}=await import('./phoenix-niko-av-worker.mjs')
+ const {createHash}=await import('node:crypto')
+ const digest=b=>createHash('sha256').update(b).digest('hex')
+ const pcm=(ch,n)=>{const b=Buffer.alloc(44+n*ch*2);b.write('RIFF',0);b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(ch,22);b.writeUInt32LE(32000,24);b.writeUInt32LE(64000*ch,28);b.writeUInt16LE(ch*2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(b.length-44,40);return b}
+ const guide=pcm(1,32000),ambient=pcm(2,210667),mix=Buffer.from(ambient),start=Math.round(10*32000/24)
+ for(let i=0;i<210667;i++){const n=Math.round(50*Math.sin(i*.01));for(let ch=0;ch<2;ch++){ambient.writeInt16LE(n,44+i*4+ch*2);mix.writeInt16LE(n,44+i*4+ch*2)}}
+ for(let i=0;i<32000;i++){const n=Math.round(1000*Math.sin(i*.033));guide.writeInt16LE(n,44+i*2);for(let ch=0;ch<2;ch++){const p=44+(start+i)*4+ch*2;mix.writeInt16LE(mix.readInt16LE(p)+n,p)}}
+ const voiceGuide={wav:guide,sha:digest(guide)}
+ const proof={version:1,scope:'isolated-qualification-input',timelineSha:digest(mix),voiceGuideSha:voiceGuide.sha,voiceStartFrame:10,ambience:'verified-source',ambientSourceSha:digest(ambient)}
+ const preflight=Buffer.from(JSON.stringify(proof))
+ const protectedAudio={...proof,wav:mix,sha:proof.timelineSha,preflightSha:digest(preflight),preflight,ambientWav:ambient}
+ const runtime={profile:'original-anyflow4',modelSha:ORIGINAL_MODEL_SHA,baseRuntimeSha:digest('base'),runtimeSha:digest('variant'),scope:'protected-audio-qualification-only',approved:false,actorVoiceTrial:true,graphPolicySha:nikoProtectedGraphPolicySha(true,true)}
+ const input={runtime,voiceGuide,protectedAudio,speakerRef:true,openingGuide:true}
+ assert.deepEqual(validateNikoProtectedQualificationInput(input),{voiceStartFrame:10,audioSamples:210667})
+ for(const change of [{runtime:{...runtime,approved:true}},{runtime:{...runtime,nativeQualification:{seconds:15}}},{runtime:{...runtime,runtimeSha:runtime.baseRuntimeSha}},{runtime:{...runtime,graphPolicySha:digest('wrong')}},{predecessor:{}},{protectedAudio:{...protectedAudio,preflight:Buffer.from('{}')}},{protectedAudio:{...protectedAudio,ambientWav:Buffer.from(guide)}}])assert.throws(()=>validateNikoProtectedQualificationInput({...input,...change}),/protected.*qualification|protected audio/i)
+ const adulterated=Buffer.from(mix);adulterated.writeInt16LE(800,44)
+ const alteredProof={...proof,timelineSha:digest(adulterated)},alteredPreflight=Buffer.from(JSON.stringify(alteredProof))
+ assert.throws(()=>validateNikoProtectedQualificationInput({...input,protectedAudio:{...protectedAudio,...alteredProof,wav:adulterated,sha:alteredProof.timelineSha,preflight:alteredPreflight,preflightSha:digest(alteredPreflight)}}),/protected.*qualification/i)
+})
+
+test('protected qualification node package must match the exact tested code, including installed bytes',async()=>{
+ const {verifyNikoProtectedNodePack}=await import('./phoenix-niko-av-worker.mjs')
+ const {mkdtemp,mkdir,writeFile,readFile,rm}=await import('node:fs/promises')
+ const {join}=await import('node:path')
+ const {tmpdir}=await import('node:os')
+ const root=await mkdtemp(join(tmpdir(),'niko-locked-node-'))
+ const signal=new AbortController().signal
+ try{
+  const folder=join(root,'custom_nodes','PhoenixH3LockedDialogue');await mkdir(folder,{recursive:true})
+  const node=join(folder,'__init__.py')
+  await writeFile(node,await readFile(new URL('./phoenix-cinema/ng-portable/protected-audio-node/__init__.py',import.meta.url)))
+  assert.equal(await verifyNikoProtectedNodePack(root,signal),'eaa416d91d4d93b6759e763633b33e6cc78edb275d8f0dcb58f56a75735d3368')
+  await writeFile(node,'changed');await assert.rejects(verifyNikoProtectedNodePack(root,signal),/protected.*node/i)
+ }finally{await rm(root,{recursive:true,force:true})}
+})
+test('ordinary production worker refuses any unqualified protected-audio argument without touching the GPU or archive',async()=>{
+ const {renderNikoPinned22Candidate,renderNikoProtectedQualificationCandidate}=await import('./phoenix-niko-av-worker.mjs')
+ await assert.rejects(renderNikoPinned22Candidate({protectedAudio:{}}),/not qualified for production/i)
+ await assert.rejects(renderNikoPinned22Candidate({runtime:{scope:'protected-audio-qualification-only'}}),/not qualified for production/i)
+ await assert.rejects(renderNikoProtectedQualificationCandidate({runtime:{approved:true}}),/protected audio qualification/i)
+})
