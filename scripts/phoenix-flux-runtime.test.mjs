@@ -47,3 +47,18 @@ test('unknown selected profile fails closed even if legacy weights exist', async
   }
   await assert.rejects(verifyFluxInstall(root), /profile/i)
 })
+
+test('request admission uses the actual selected profile and fails before acquiring resources',async t=>{
+  const {preflightFluxGpuRequest}=await import('./phoenix-flux-runtime.mjs')
+  const {root,base}=await fixture(t)
+  await writeFile(join(root,'flux-profile.txt'),'flux3-klein-int8')
+  for(const name of ['diffusion_models/flux3-image-klein-int8-convrot.safetensors','text_encoders/qwen3vl_4b_int8_convrot.safetensors','vae/flux2-vae.safetensors']){
+    const p=join(base,'models',name);await mkdir(dirname(p),{recursive:true});await writeFile(p,'fixture')
+  }
+  const signal=new AbortController().signal,args={prompt:'portrait',width:768,height:1024,seed:42}
+  assert.equal((await preflightFluxGpuRequest(root,args,signal)).profile,'flux3-klein-int8')
+  await assert.rejects(preflightFluxGpuRequest(root,{...args,prompt:'Use <ref_image_0>'},signal),/reference marker/i)
+  await assert.rejects(preflightFluxGpuRequest(root,args,signal,'flux2-klein-4b'),/profile changed/i)
+  const cancelled=new AbortController();cancelled.abort()
+  await assert.rejects(preflightFluxGpuRequest(root,args,cancelled.signal),{name:'AbortError'})
+})

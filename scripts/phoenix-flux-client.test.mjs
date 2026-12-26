@@ -150,3 +150,20 @@ for (const [name,output,problem] of [
     }
   }),problem)
 })
+test('preflights every image and graph constraint before the first local upload',async()=>{
+  const image=new Blob([png],{type:'image/png'})
+  for(const args of [
+    {...fixture,width:4096,reference:image},
+    {...fixture,prompt:' ',reference:image},
+    {...fixture,seed:-1,reference:image},
+    {...fixture,profile:'unqualified',reference:image},
+    {...fixture,reference:image,secondaryReference:new Blob(['bad'],{type:'text/plain'})},
+    {...fixture,reference:image,secondaryReference:new Blob([],{type:'image/png'})},
+    {...fixture,profile:'flux3-klein-int8',prompt:'Use <ref_image_1>',reference:image},
+    {...fixture,profile:'flux3-klein-int8',prompt:'Use <ref_image_0>'},
+  ]){
+    let requests=0
+    await assert.rejects(generateFluxPng(args,{port:18188,signal:new AbortController().signal,fetchImpl:async()=>{requests++;throw Error('network attempted before preflight')}}),/FLUX|profile/)
+    assert.equal(requests,0)
+  }
+})
