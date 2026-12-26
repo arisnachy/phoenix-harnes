@@ -32,12 +32,12 @@ async function mountInvariants(ctx: Context): Promise<void> {
  * The parent is a real config agent; the spawn provider creates a real child
  * agent on the same context and we assert its output.
  */
-async function setup(script: Script) {
+async function setup(script: Script, autoContinueMaxSegments?: number) {
   const ctx = new Context()
   const adapter = new MockAdapter(script)
   await mountAgentLoopTestDependencies(ctx)
   await mountInvariants(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, { agents: [], ...(autoContinueMaxSegments === undefined ? {} : { autoContinueMaxSegments }) })
   await ctx.plugin(SubagentRuntime)
   await ctx.plugin(spawn, { providerName: 'spawn' })
   ctx.llm.registerAdapter(['mock'], adapter)
@@ -149,13 +149,29 @@ describe('dsh-subagent-spawn-in-process', () => {
   })
 
   it('maps a child that hit its token ceiling to stopReason "max-tokens"', async () => {
-    const { ctx, parent } = await setup([maxTokensResponse('cut off')])
+    const { ctx, parent, adapter } = await setup([maxTokensResponse('cut off')], 0)
     const run = await start(ctx, 'spawn', { prompt: [{ type: 'text', text: 'p' }], parent })
     const result = await run.result
     expect(result.stopReason).toBe('max-tokens')
+    expect(adapter.requests).toHaveLength(1)
     await run.dispose()
   })
 
+  it('automatically continues a truncated child under the production default', async () => {
+    const { ctx, parent, adapter } = await setup([maxTokensResponse('first part'), textResponse('final part')])
+    const run = await start(ctx, 'spawn', { prompt: [{ type: 'text', text: 'p' }], parent })
+    try {
+      const result = await run.result
+      expect(result.stopReason).toBe('completed')
+      expect(adapter.requests).toHaveLength(2)
+      const child = ctx.agents.get(run.id)!
+      const messages = child.session.events.filter(event => event.type === 'assistant/message')
+      expect(JSON.stringify(messages)).toContain('first part')
+      expect(JSON.stringify(messages)).toContain('final part')
+      expect(child.session.events.some(event => event.type === 'user/message' && event.data.source.kind === 'plugin'
+        && event.data.source.plugin === 'agent-loop-auto-continue')).toBe(true)
+    } finally { await run.dispose() }
+  })
   it('maps a child whose turn errored (script exhausted) to stopReason "error" with empty output', async () => {
     // Empty script: the child's first model call throws "script exhausted", the
     // turn ends `error`, and there is no assistant/message → empty output.
