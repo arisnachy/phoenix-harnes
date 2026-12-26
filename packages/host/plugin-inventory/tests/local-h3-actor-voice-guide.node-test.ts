@@ -31,3 +31,37 @@ test('performance directs synthesis without changing the casting key or spoken w
     assert.equal((await readdir(folder)).filter(name=>name.endsWith('.json')).length,2)
   }finally{await rm(folder,{ recursive:true,force:true })}
 })
+
+test('guide pronunciation is checked before sealing, with one preserved same-casting retry',async()=>{
+  const folder=await mkdtemp(join(tmpdir(),'niko-voice-qa-'))
+  try{
+    const a=wav(),b=wav();b.writeInt16LE(2000,44)
+    const paths=[join(folder,'source-a.wav'),join(folder,'source-b.wav')]
+    await writeFile(paths[0]!,a);await writeFile(paths[1]!,b)
+    const ids=new Set<string>();let renders=0,reviews=0
+    const render=async(input: { actorId:string;voiceDesign:string;text:string })=>{
+      ids.add(input.actorId);assert.equal(input.text,base.line)
+      assert.ok(input.voiceDesign.startsWith(base.style))
+      const n=renders++;const bytes=[a,b][n]!
+      return { wavPath:paths[n]!,receiptPath:'unused',sha256:hash(bytes),seconds:1 }
+    }
+    const verify=async(guide:{ wav:Buffer })=>{reviews++;return guide.wav.equals(a)?'review' as const:true as const}
+    const result=await prepareNikoActorVoiceGuide({ ...base,folder },signal,render,verify)
+    assert.equal(result.sha,hash(b));assert.equal(renders,2);assert.equal(reviews,2);assert.equal(ids.size,1)
+    const restored=await prepareNikoActorVoiceGuide({ ...base,folder,recovered:true },signal,render,verify)
+    assert.equal(restored.sha,hash(b));assert.equal(renders,2);assert.equal(reviews,2)
+    assert.equal((await readdir(folder)).filter(n=>n.includes('-preflight-')&&n.endsWith('.wav')).length,2)
+  }finally{await rm(folder,{ recursive:true,force:true })}
+})
+
+test('two inconclusive pronunciation trials block GPU admission durably without repeating synthesis',async()=>{
+  const folder=await mkdtemp(join(tmpdir(),'niko-voice-unclear-'))
+  try{
+    const b=wav(),path=join(folder,'source.wav');await writeFile(path,b);let renders=0,reviews=0
+    const render=async()=>{renders++;return { wavPath:path,receiptPath:'unused',sha256:hash(b),seconds:1 }}
+    const verify=async()=>{reviews++;return 'review' as const}
+    for(let i=0;i<2;i++)await assert.rejects(prepareNikoActorVoiceGuide({ ...base,folder },signal,render,verify),/pronunciaci/i)
+    assert.equal(renders,2);assert.equal(reviews,2)
+    assert.ok(!(await readdir(folder)).some(n=>n.includes('-actor-guide-')&&n.endsWith('.wav')&&!n.includes('-preflight-')))
+  }finally{await rm(folder,{ recursive:true,force:true })}
+})

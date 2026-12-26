@@ -13,7 +13,7 @@ import { promisify } from 'node:util'
 import type { Plan } from './local-h3-production.js'
 import type { NativeOriginalQualification } from './local-h3-director.js'
 import { produceNikoDirector, repairNikoShot, type NikoProductionDeps, type NikoGuideReview, type NikoPreviewSink } from './local-h3-niko-production.js'
-import { verifyLocalH3Dialogue, type NativeH3SpeechBounds, type H3SpeechEvidence } from './local-h3-dialogue.js'
+import { verifyLocalH3Dialogue, verifyLocalH3VoiceGuide, type NativeH3SpeechBounds, type H3SpeechEvidence } from './local-h3-dialogue.js'
 import { alignNgShotSpeech } from './local-h3-ng-speech.js'
 import { buildNiko12AudioScope, assessNiko12MasterAudio, reviewNikoMasterShotAudio,
   buildNikoMasterSegmentScope, assessNikoMasterSegments, reviewNikoMasterSegments, recoverNikoQuietSpeechBounds, type NikoMasterQuietTail } from './local-h3-niko-master-audio.js'
@@ -458,7 +458,9 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
       drawScene,deps.lease,edited=>candidate(edited,'reference-edit'),()=>editFinding)
     },
     ...(plan.actorVoiceGuide?{ prepareActorVoice:(input,turn)=>
-      prepareNikoActorVoiceGuide(input,turn,(request,voiceSignal)=>renderQwenVoiceArtifact(local,request,voiceSignal)) }:{}),
+      prepareNikoActorVoiceGuide(input,turn,(request,voiceSignal)=>renderQwenVoiceArtifact(local,request,voiceSignal),
+        async(guide,voiceSignal)=>verifyLocalH3VoiceGuide(guide.wav,input.line,input.language,voiceSignal,input.maxSeconds)
+          .catch(()=>{voiceSignal.throwIfAborted();return 'review' as const})) }:{}),
     render:async input=>worker.renderNikoPinned22Candidate({ ...input,mediaRoot:media.root,comfyDir,
       runtime:input.voiceGuide?{ ...runtime,actorVoiceTrial:true,
         graphPolicySha:worker.nikoActorVoiceGraphPolicySha(!!input.predecessor,!!input.openingGuide) }

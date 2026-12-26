@@ -1,5 +1,6 @@
 import { resolveH3IndependentAsrDirectory } from './local-h3-independent-asr.ts'
 import { execFile } from 'node:child_process'
+import { inspectWav } from './qwen-voice-artifact.js'
 
 const script = `import io, json, sys
 from faster_whisper import WhisperModel
@@ -277,9 +278,13 @@ export function confirmedH3VowelSubstitution(expected:string,first:Transcript,se
 export async function verifyLocalH3Dialogue(video: Buffer, expected: string, language: string, signal: AbortSignal,
   _speaker?: string, onVerifiedSpeech?: (bounds: NativeH3SpeechBounds) => void, retainedEnd?: number,
   onConfirmedLateSpeech?: (bounds: NativeH3SpeechBounds) => void, policy?: 'strict-pronunciation',
-  onSpeechEvidence?: (evidence:H3SpeechEvidence)=>void, maxEvidenceSeconds:16|16.5|24|24.5=16): Promise<boolean | 'review'> {
+  onSpeechEvidence?: (evidence:H3SpeechEvidence)=>void, maxEvidenceSeconds:16|16.5|24|24.5=16,
+  source:'video'|'voice-guide'='video'): Promise<boolean | 'review'> {
   signal.throwIfAborted()
-  if (video.length < 12 || video.length > 25 * 1024 * 1024 || video.toString('ascii', 4, 8) !== 'ftyp') {
+  if(source==='voice-guide'){
+    if(video.length>640000)throw Error('Guía vocal local demasiado grande.')
+    inspectWav(video)
+  } else if (video.length < 12 || video.length > 25 * 1024 * 1024 || video.toString('ascii', 4, 8) !== 'ftyp') {
     throw Error('No se pudo verificar la voz: el video local no es válido.')
   }
   // VAD can split syllables in music-backed speech. Preserve the full take for literal dialogue.
@@ -460,6 +465,12 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
     if (recognized(heard) * 2 < wanted.length && recognized(checked) * 2 < wanted.length) return false
   }
   return 'review'
+}
+
+/** Strict independent hearing of the actual PCM guide before any expensive video render. */
+export async function verifyLocalH3VoiceGuide(wav:Buffer,expected:string,language:string,signal:AbortSignal,maxSeconds:number):Promise<boolean|'review'>{
+  if(!expected.trim()||!Number.isFinite(maxSeconds)||maxSeconds<=0)throw Error('Contrato de pronunciación inválido.')
+  return await verifyLocalH3Dialogue(wav,expected,language,signal,undefined,undefined,maxSeconds,undefined,'strict-pronunciation',undefined,16,'voice-guide')
 }
 
 async function transcribe(video: Buffer, language: string, mode: string, model: 'tiny' | 'large-v3',
