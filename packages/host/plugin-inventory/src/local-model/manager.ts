@@ -1,4 +1,5 @@
 import { runGpuTurn, runGpuTurnEarly } from './image-gpu-turn.js'
+import { holdStrataLifecycle, waitForStrataMaintenance } from './strata-manager.ts'
 import { prismFiles, prismModel } from './prism-runtime.ts'
 import path from 'node:path'
 import { listRustingStrataModels, startInstalledRustingStrata } from './rustingstrata-runtime.js'
@@ -1503,6 +1504,8 @@ class RuntimeManager implements LocalModelRuntimeManager {
       throw new Error('Strata está ocupado o todavía no está listo para ceder la GPU.')
     }
     this.imageGpuTurn = true
+    // An idle-looking phase during media rendering must not permit a control update.
+    const releaseLifecycle = holdStrataLifecycle()
     const hooks = {
       stop: () => this.stopInternal(),
       resume: async () => {
@@ -1512,11 +1515,15 @@ class RuntimeManager implements LocalModelRuntimeManager {
       },
     }
     try {
+      signal.throwIfAborted()
+      await waitForStrataMaintenance(180_000)
+      signal.throwIfAborted()
       if (options?.publishBeforeRestore !== true) return await runGpuTurn(hooks, render, signal)
       const finished = await runGpuTurnEarly(hooks, render, signal)
       const pending = finished.restored.finally(() => {
         this.imageGpuRestore = undefined
         this.imageGpuTurn = false
+        releaseLifecycle()
       })
       this.imageGpuRestore = pending
       // The image is already verified. An inference request joins this promise
@@ -1524,7 +1531,10 @@ class RuntimeManager implements LocalModelRuntimeManager {
       void pending.catch(() => {})
       return finished.value
     } finally {
-      if (this.imageGpuRestore === undefined) this.imageGpuTurn = false
+      if (this.imageGpuRestore === undefined) {
+        this.imageGpuTurn = false
+        releaseLifecycle()
+      }
     }
   }
 
