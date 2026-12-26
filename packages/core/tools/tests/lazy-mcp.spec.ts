@@ -682,6 +682,22 @@ describe('PHOENIX Local capability-aware discovery', () => {
   })
 
   it.each([
+    ['Lee revision-audio-master.json y cuenta cuántas veces aparece una frase', true, true],
+    ['Please read the file notes.md', true, false],
+    ['Explica cómo leer el archivo notes.md', false, false],
+    ['Lee https://example.com/index.html', false, false],
+  ] as const)('offers direct local file operations on the first step: %s', async (request, read, grep) => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    for (const name of ['glob', 'read', 'grep']) ctx.tools.register(tool(name))
+    const assembly = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: request })
+    const offered = assembly.tools.map(item => item.name)
+    expect(offered.includes('read')).toBe(read)
+    expect(offered.includes('grep')).toBe(grep)
+    expect(offered).not.toContain('glob')
+  })
+
+  it.each([
     ['Explica en una sola frase cómo organizar archivos por fecha y proyecto.', false],
     ['How do I organize files into folders?', false],
     ['Busca los archivos de mi carpeta Descargas', true],
