@@ -576,7 +576,7 @@ function accountGrantConnectsCatalogEntry(account: Entry | undefined): boolean {
 }
 
 function CatalogCard({
-  definition, live, account, mcpRuntime, managed, blenderState, openClaw, openClawRuntime,
+  definition, live, verifiedServices, account, mcpRuntime, managed, blenderState, openClaw, openClawRuntime,
   onRefreshOpenClaw, clawHubFeatured, telegram, oddsApi, oddsApiSnapshot, onOddsApiStatus,
   connected, reauthorizeCodex, t, authorizationProgress,
   onAuthorize, onDisconnect, onConfigure, onInstallCurated, onFindOfficial, onFindRegistry, onReconnect, onRepair, onRemove, onChanged,
@@ -584,6 +584,7 @@ function CatalogCard({
   repairing, removing }: {
   definition: ConnectorDefinition
   live?: ConnectorTelemetry | undefined
+  verifiedServices?: readonly string[] | undefined
   account?: Entry | undefined
   mcpRuntime?: McpConnectorRuntimeView | undefined
   managed?: ManagedMcpConnectorView | undefined
@@ -645,7 +646,7 @@ function CatalogCard({
     : mcpRuntime?.status === 'starting'
       ? { text: t('connectingStatus'), className: connectorStyles['connectorStatusInfo'] ?? '' }
       : mcpRuntime?.status === 'auth-required'
-        ? { text: t('authorizationRequiredStatus'), className: connectorStyles['connectorStatusWarn'] ?? '' }
+        ? { text: t(managed === undefined && account?.stored !== undefined ? 'tokenExpiredStatus' : 'authorizationRequiredStatus'), className: connectorStyles['connectorStatusWarn'] ?? '' }
         : mcpRuntime?.status === 'failed'
           ? definition.id === 'blender'
             ? { text: 'Servidor MCP sin conexión', className: connectorStyles['connectorStatusWarn'] ?? '' }
@@ -744,6 +745,13 @@ function CatalogCard({
         </div>
       </div>
       <p className={connectorStyles['connectorDescription']}>{definition.description}</p>
+      {verifiedServices === undefined || verifiedServices.length === 0 ? null : (
+        <p className={styles['advancedHint']}>{t('callableStatus')}: {' '}
+          {verifiedServices.map((service, index) => (
+            <span key={service}>{index === 0 ? null : ', '}{service}</span>
+          ))}
+        </p>
+      )}
       {definition.id === 'blender' ? (
         <div className={styles['advancedHint']} role="status">
           {blenderState === undefined ? (
@@ -1627,7 +1635,15 @@ export function ConnectorsSettingsSection({ api,
     if (pageScope === 'services') return !mail && definition.mode !== 'mcp'
     return true
   }).map((definition) => {
-    const live = liveConnectors.find(candidate => liveMatchesDefinition(candidate, definition))
+    const matchingLive = liveConnectors.filter(candidate => liveMatchesDefinition(candidate, definition))
+    const callableLive = matchingLive.filter(candidate =>
+      candidate.enabled && candidate.accessible && candidate.installed === true && candidate.callable === true)
+    const live = definition.id === 'google-workspace'
+      ? callableLive[0] ?? matchingLive[0]
+      : matchingLive[0]
+    const verifiedServices = definition.id === 'google-workspace'
+      ? [...new Set(callableLive.filter(candidate => normalize(candidate.id) !== definition.id).map(candidate => candidate.name))]
+      : undefined
     const managed = definition.id === 'binance'
       ? mcpHub.managed.find(candidate => candidate.serverName === 'binance-agent-os'
         || candidate.url === 'https://agent.binance.com/mcp/agentic')
@@ -1647,8 +1663,14 @@ export function ConnectorsSettingsSection({ api,
     // A legacy provider API-key grant can share the same name as a curated
     // OAuth MCP (notably Cloudflare). Never substitute that unrelated flow:
     // it prompts for an API token even though the official MCP offers login.
+    const runtimeName = mcpRuntime?.serverName.toLowerCase().replaceAll('_', '-')
+    const legacyNames = [definition.id, `${definition.id}-${definition.id}`]
+      .map(name => name.toLowerCase().replaceAll('_', '-'))
+    const exactLegacyAccount = runtimeName !== undefined && legacyNames.includes(runtimeName)
+      ? entries.find(entry => entry.key === `mcp-client/${runtimeName}`)
+      : undefined
     const catalogAccount = definition.curatedMcp === true
-      ? entries.find(entry => entry.key === `mcp-client/${definition.id}`)
+      ? exactLegacyAccount ?? entries.find(entry => entry.key === `mcp-client/${definition.id}`)
       : entries.find(entry => entryMatchesDefinitionAuthorization(entry, definition))
     const account = managed === undefined
       ? catalogAccount
@@ -1667,13 +1689,17 @@ export function ConnectorsSettingsSection({ api,
           || (mcpRuntime?.status === 'ready' && mcpRuntime.toolNames.length > 0
           && !(['microsoft-personal','outlook-mail','outlook-calendar','microsoft-contacts',
             'onedrive','microsoft-teams','sharepoint','x'].includes(definition.id)))
-        : live?.callable === true || accountConnected)
-    return { definition, live, account, mcpRuntime, managed, openClaw: openClawRoute, connected }
+        : (definition.id === 'google-workspace' ? callableLive.length > 0 : live?.callable === true) || accountConnected)
+    return { definition, live, verifiedServices, account, mcpRuntime, managed, openClaw: openClawRoute, connected }
   }), [catalogDefinitions, entries, liveConnectors, mcpHub, openClaw, oddsApiSnapshot, pageScope])
 
-  // An exact registry identity already in the curated catalog is one connector.
+  // Deduplicate exact known identities only when their catalog card already has
+  // a real install or management route. Without the curated installer, preserve
+  // the explicit Host-verified registry result and its trust/setup information.
   const novelRegistryCandidates = (registrySnapshot?.candidates ?? []).filter(candidate =>
-    !CONNECTOR_CATALOG.some(definition => definition.registryName === candidate.name))
+    !catalogRows.some(row => row.definition.registryName === candidate.name
+      && (row.managed !== undefined || row.mcpRuntime !== undefined || row.account !== undefined
+        || (row.definition.curatedMcp === true && mcpRegistry?.installCurated !== undefined))))
 
   // A saved installation or grant is not proof of an operational connector.
   const needsAttention = (row: typeof catalogRows[number]): boolean => !row.connected && (
@@ -2306,6 +2332,7 @@ export function ConnectorsSettingsSection({ api,
                   key={row.definition.id}
                   definition={row.definition}
                   live={row.live}
+                  verifiedServices={row.verifiedServices}
                   account={row.account}
                   mcpRuntime={row.mcpRuntime}
                   managed={row.managed}
