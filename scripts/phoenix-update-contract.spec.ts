@@ -94,7 +94,7 @@ describe('prepared client self-update contract', () => {
       const PREPARED_FILE = 'phoenix-update-prepared.json'
       const ACTIVE_RUNTIME_FILE = 'phoenix-active-runtime.json'
       const prepared = (base: string) => {
-        writeFileSync(join(markers, PREPARED_FILE), JSON.stringify({ target, base, mode: 'full' }))
+        writeFileSync(join(markers, PREPARED_FILE), JSON.stringify({ target, base, mode: 'full', behaviorGate: 1 }))
       }
       const markActive = (healthyAt?: string, stampedSha = activeSha) => {
         writeFileSync(join(markers, ACTIVE_RUNTIME_FILE), JSON.stringify({ schema: 1, target: stampedSha, path: active, healthyAt }))
@@ -138,6 +138,9 @@ describe('prepared client self-update contract', () => {
       markActive(healthyAt, sourceSha)
       expect(stagedCandidateValid(checkout, target)).toBe(false)
       markActive(healthyAt)
+      writeFileSync(join(markers, PREPARED_FILE), JSON.stringify({ target, base: activeSha, mode: 'full' }))
+      expect(stagedCandidateValid(checkout, target)).toBe(false)
+      prepared(activeSha)
       expect(stagedCandidateValid(checkout, target)).toBe(true)
       expect(preparedCandidateValid(checkout, target)).toBe(true)
       prepared(sourceSha)
@@ -210,7 +213,10 @@ describe('prepared client self-update contract', () => {
     const supervisor = source('scripts/phoenix-windows-supervisor.mjs')
     expect(activator).toContain("const awaitingHost = process.env.PHOENIX_UPDATE_SUPERVISED === '1'")
     expect(activator).toContain("status: awaitingHost ? 'restarting' : 'updated'")
-    expect(supervisor).toContain("gitValue(runtimeRoot, ['rev-parse', 'HEAD']) === target")
+    expect(supervisor).toContain("const head = gitValue(path, ['rev-parse', 'HEAD'])")
+    expect(supervisor).toContain('assertRuntimeLaunchIdentity(hostRuntimeRoot, launchIdentity)')
+    expect(supervisor).toContain('launchIdentity?.sourceHead === target && launchIdentity.compiled')
+    expect(supervisor).toContain('gitClean(hostRuntimeRoot)')
     expect(supervisor).toContain("recordPhoenixUpdateStep(stateFile, 'health-check', 'ok', target, 0)")
     expect(supervisor).toContain("...updateState, status: 'updated', phase: 'complete'")
     expect(supervisor).toContain("status: 'error', phase: 'runtime-activation'")
