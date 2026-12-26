@@ -29,6 +29,27 @@ def compare_ambient_seam(preceding, following):
             "previousRms": old, "nextRms": new, "deltaDb": delta,
             "boundaryStep": jump}
 
+def compare_retained_ambient_seam(preceding, following, *, previous_end_frame, next_start_frame):
+    """Measure the actual editorial boundary, not discarded native handles.
+
+    Both PCM arrays are decoded at 32 kHz, frame zero based, 24 fps. The
+    preceding end frame is EXCLUSIVE; the following start is INCLUSIVE.
+    Callers must obtain these frame positions from the verified edit clock.
+    """
+    for frame in (previous_end_frame, next_start_frame):
+        if type(frame) is not int or frame < 0:
+            raise ValueError("Invalid retained editorial frame")
+    if preceding.ndim != 2 or following.ndim != 2:
+        raise ValueError("Invalid retained audio arrays")
+    previous_end = (previous_end_frame * RATE + 12) // 24
+    next_start = (next_start_frame * RATE + 12) // 24
+    if (previous_end < WINDOW or previous_end > preceding.shape[1]
+            or next_start + WINDOW > following.shape[1]):
+        raise ValueError("Retained boundary outside decoded audio")
+    result = compare_ambient_seam(preceding[:, :previous_end], following[:, next_start:])
+    return {**result, "previousEndFrame": previous_end_frame, "nextStartFrame": next_start_frame,
+            "previousEndSample": previous_end, "nextStartSample": next_start}
+
 def match_ambient_lead(preceding, ambient):
     """Plan a bounded gain ramp on the isolated ambience track before mixing.
     Caller must separately establish speech-free adjacent windows and that

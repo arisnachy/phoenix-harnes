@@ -4,7 +4,7 @@ import wave
 from pathlib import Path
 import numpy as np
 from protected_audio_probe import compare_audio, read_guide_clock, decode_native_audio
-from protected_ambient_seam import compare_ambient_seam, match_ambient_lead
+from protected_ambient_seam import compare_ambient_seam, match_ambient_lead, compare_retained_ambient_seam
 
 class ProtectedAudioProbeTests(unittest.TestCase):
     def setUp(self):
@@ -87,6 +87,21 @@ class ProtectedAudioProbeTests(unittest.TestCase):
         self.assertGreater(bad["deltaDb"], 20)
         corrected = following * (.0021 / .0267)
         self.assertTrue(compare_ambient_seam(preceding, corrected)["passed"])
+
+    def test_retained_edit_boundary_cannot_be_replaced_by_raw_clip_tail(self):
+        rng = np.random.default_rng(9)
+        previous = rng.normal(0, .002, (2, 210667))
+        previous[:, 184000:192000] *= 4
+        following = rng.normal(0, .002, (2, 210667))
+        self.assertTrue(compare_ambient_seam(previous, following)["passed"])
+        result = compare_retained_ambient_seam(previous, following, previous_end_frame=144, next_start_frame=0)
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["previousEndSample"], 192000)
+        self.assertLess(result["deltaDb"], -9)
+        self.assertTrue(compare_retained_ambient_seam(previous, following, previous_end_frame=158, next_start_frame=0)["passed"])
+        for bad in (-1, 0, 159, 143.5):
+            with self.assertRaises(ValueError):
+                compare_retained_ambient_seam(previous, following, previous_end_frame=bad, next_start_frame=0)
 
     def test_match_only_ambient_preserving_actor_and_tail(self):
         rng = np.random.default_rng(70)
