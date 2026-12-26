@@ -766,6 +766,20 @@ test('opening guide uses only the observed instant and camera, not a pending act
   assert.equal(buildNikoObservedOpeningPrompt(bridge,{ scene:'Hours later, new location.',cast:['Ana'] },'Same style.','Anime'),undefined)
 })
 
+test('deferred same-scene opening carries real eye state without requiring the literal word same',async()=>{
+  const { buildNikoObservedOpeningPrompt }=await import('../src/local-h3-niko-production.ts')
+  const scene='Medium wide two-shot. The cat puffs his chest and speaks. Static camera; distant thunder under steady rain.'
+  const bridge={ scene,opening:'The girl hugs her knees with eyes closed; the cat sits upright, and the blanket stays on the cushion.',
+    completed:['The girl flinched.'],pending:['The cat puffs his chest and speaks.'],reason:'Observed retained predecessor.' }
+  const anchor='Girl left hugging knees eyes wide, cat right stiff feigning calm, blanket folded on cushion, rain on window'
+  const clock={ scene,cast:['Girl','Cat'],anchor }
+  const result=buildNikoObservedOpeningPrompt(bridge,clock,anchor+' Anime. Still opening frame only.','Anime',true)
+  assert.ok(result)
+  assert.match(result.prompt,/eyes closed/u)
+  assert.match(result.prompt,/Static camera/u)
+  assert.doesNotMatch(result.prompt,/eyes wide|stiff feigning calm|puffs his chest/u)
+  assert.equal(buildNikoObservedOpeningPrompt(bridge,{ ...clock,scene:'Hours later, new location.' },anchor,'Anime',true),undefined)
+})
 test('verified returning identities are reused even when the new opening is not a paired scene edit',async()=>{
   const { prepareNikoAnchors }=await import('../src/local-h3-niko-anchors.ts')
   const root=await mkdtemp(join(tmpdir(),'phoenix-canonical-returning-'))

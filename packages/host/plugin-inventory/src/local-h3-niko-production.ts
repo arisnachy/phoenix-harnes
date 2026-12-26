@@ -327,10 +327,10 @@ function continuityContext(memory:Record<string,unknown>|undefined):string{
 /** Keep the still contract separate from the video action contract: a pending
  * action must not be completed in the first frame merely to please the reviewer. */
 export function buildNikoObservedOpeningPrompt(bridge:H3ActionBridge,clock:Pick<NikoShotClock,'scene'|'cast'>&Partial<Pick<NikoShotClock,'anchor'>>,
-  anchorPrompt:string,visualStyle:string|undefined):{ prompt:string;editorialDirection:string }|undefined{
+  anchorPrompt:string,visualStyle:string|undefined,deferredSameScene=false):{ prompt:string;editorialDirection:string }|undefined{
   const context=anchorPrompt+' '+clock.scene
   const normalized=context.normalize('NFD').replace(/\p{M}/gu,'')
-  if(!/\b(?:same|mismo|misma)\b/iu.test(normalized)||
+  if((!deferredSameScene&&!/\b(?:same|mismo|misma)\b/iu.test(normalized))||
     new RegExp(String.raw`\b(?:time skip|time jump|flashback|hours later|minutes later|days later|salto temporal|`
       +String.raw`horas despues|minutos despues|dias despues|new location|different location|nuevo lugar)\b`,'iu').test(normalized))return undefined
   const camera=clock.scene.replace(/\[(?:speaker|scene-id):[^\]]+\]/giu,'').split(/(?<=[.!?])\s+/u)
@@ -339,7 +339,7 @@ export function buildNikoObservedOpeningPrompt(bridge:H3ActionBridge,clock:Pick<
     +'. This is the physically observed opening. Do not require an action to have happened after the opening.'
   const prompt='Opening still only. '+editorialDirection+'. Visible cast: '+(clock.cast.join(', ')||'none')
     +'. Visual style: '+(visualStyle??'original')+'. Same scene, same physical state. '
-    +(camera?'Camera: '+camera:clock.anchor?.trim()?'Authored opening framing only (not physical state): '+clock.anchor.trim()+'. Use observed physical state above over any stale pose, lighting or prop state.':'Use the approved opening composition for the camera framing.')
+    +(camera?'Camera: '+camera:!deferredSameScene&&clock.anchor?.trim()?'Authored opening framing only (not physical state): '+clock.anchor.trim()+'. Use observed physical state above over any stale pose, lighting or prop state.':'Use the approved opening composition for the camera framing.')
     +' No later motion or speech belongs in this still.'
   return { prompt,editorialDirection }
 }
@@ -853,7 +853,8 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           await writeFile(guidePath,openingGuide,{ flag:'wx' })
           await writeFile(receiptPath,JSON.stringify({ ...identity,guideSha:hash(openingGuide) }),{ flag:'wx' })
         }else{
-          const observedStill=bridge?buildNikoObservedOpeningPrompt(bridge,clock,anchor.prompt,plan.visualStyle):undefined
+          const observedStill=bridge?buildNikoObservedOpeningPrompt(
+            bridge,clock,anchor.prompt,plan.visualStyle,anchor.deferredOpening===true):undefined
           const guidePrompt=observedStill?.prompt??(anchor.prompt+technicalExperience+continuityContext(previousMemory)+bridgeContext
             +(returningWide?' Historical scene-return wide anchor: accepted shot '+returningWide.ordinal+', frame '+returningWide.frame+'. It is prior staging evidence, not the current physical state.':'')
             +(repair?' Editorial continuity: '+repair.direction.trim():''))
@@ -1383,7 +1384,8 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
         +'. Visible cast: '+(clock.cast.join(', ')||'none')+'. Visual style: '+(plan.visualStyle??'original')
         +'. Editorial continuity: '+actualOpening
       : anchor.prompt+' Editorial continuity: '+actualOpening
-    const observedStill=actionBridge?buildNikoObservedOpeningPrompt(actionBridge,clock,anchor.prompt,plan.visualStyle):undefined
+    const observedStill=actionBridge?buildNikoObservedOpeningPrompt(
+      actionBridge,clock,anchor.prompt,plan.visualStyle,anchor.deferredOpening===true):undefined
     const guidePrompt=observedStill?.prompt??(prompt+continuityContext(previousMemory))
     if(guide||receipt){
       if(!guide||!receipt||receipt.toString()!==JSON.stringify({ ...identity,guideSha:hash(guide) }))
