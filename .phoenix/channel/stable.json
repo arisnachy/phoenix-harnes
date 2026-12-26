@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "1e3d56eebf43f62f6eb70c5c08ee5459fbdb1346",
-  "publishedAt": "2026-12-26T17:51:45Z",
+  "sourceCommit": "0344c4d9bd4b5182fa4cf73bfe5bd0c695a1e63a",
+  "publishedAt": "2026-12-26T21:37:04Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,21 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "0344c4d9bd4b5182fa4cf73bfe5bd0c695a1e63a",
+      "publishedAt": "2026-12-26T21:37:04Z",
+      "summary": "Merge pull request #2782 from arisnachy/fix/scoped-tool-fast-path",
+      "prNumber": 2782,
+      "changes": [
+        "fix(tools): preserve active tools across exact lookups and failed admissions",
+        "fix(tools): resolve explicit name lists serialized into local query text",
+        "fix(tools): offer direct file reads and occurrence checks on the first step",
+        "fix(tools): recover missing offers, batch continuity defects and stop terminal replays",
+        "fix(tools): route PowerShell and companion file reads directly",
+        "fix(tools): prepare explicit local capabilities and recover scoped offers without replay"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "1e3d56eebf43f62f6eb70c5c08ee5459fbdb1346",
       "publishedAt": "2026-12-26T17:51:45Z",
