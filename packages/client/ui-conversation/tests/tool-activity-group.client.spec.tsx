@@ -336,7 +336,7 @@ describe('chat tool activity grouping', () => {
   })
 
   it('labels assistant reasoning as analysis while leaving visible assistant prose outside', () => {
-    renderChat([assistantWithReasoning(1)])
+    const { container } = renderChat([assistantWithReasoning(1)])
 
     const disclosure = screen.getByRole('button', { name: 'context.analysis' })
     const assistant = screen.getByTestId('node-assistant-step')
@@ -346,6 +346,8 @@ describe('chat tool activity grouping', () => {
 
     fireEvent.click(disclosure)
     expect(screen.getByText('reasoning.title')).toBeTruthy()
+    expect(container.querySelector('[data-variant="think"][data-state="ok"]')).not.toBeNull()
+    expect(screen.queryByText('inspect the runtime first')).toBeNull()
   })
 
   it('keeps a reasoning-only assistant inside the analysis disclosure', () => {

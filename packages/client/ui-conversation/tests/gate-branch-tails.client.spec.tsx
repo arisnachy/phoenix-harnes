@@ -14,6 +14,7 @@ import { makeTranslate } from '@phoenix-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@phoenix-ai/dsh-client-locale/src/locales/zh.ts'
 import { createChatStore } from '../src/client/stores.ts'
 import { AssistantMarkdown, type AssistantMarkdownProps } from '../src/client/chat/AssistantMarkdown.tsx'
+import { ReasoningRow } from '../src/client/chat/ReasoningRow.tsx'
 import { StatsLine } from '../src/client/chat/StatsLine.tsx'
 import { DetailsPanel } from '../src/client/skeleton/DetailsPanel.tsx'
 import { zh } from '../src/client/locales.ts'
@@ -59,7 +60,7 @@ function snapshotBase(): ConversationSnapshot {
 }
 
 describe('render branch tails', () => {
-  it('AssistantMarkdown reasoning row is ok-state when not the streaming tail', () => {
+  it('settled reasoning uses the safe status row outside visible answer prose', () => {
     const view = render(
       <AssistantMarkdown
         t={t}
@@ -68,8 +69,13 @@ describe('render branch tails', () => {
         renderMessageImages={renderMessageImages}
       />,
     )
-    // reasoning at index 0 with a later block: running is false → ok state.
-    expect(view.container.querySelector('[data-state="ok"]')).not.toBeNull()
+    // The prose renderer does not own the activity status.
+    expect(view.container.querySelector('[data-state="ok"]')).toBeNull()
+    expect(view.getByText('answer')).toBeTruthy()
+    expect(view.queryByText('done thinking')).toBeNull()
+    const activity = render(<ReasoningRow t={t} text="done thinking" running={false} />)
+    expect(activity.container.querySelector('[data-state="ok"]')).not.toBeNull()
+    expect(activity.queryByText('done thinking')).toBeNull()
   })
 
   it('StatsLine falls back to window-node counts and drops every token group without projections', () => {
@@ -100,7 +106,7 @@ describe('render branch tails', () => {
     expect(view.container.textContent).toBe('2 轮 · 3 步')
   })
 
-  it('AssistantMarkdown reasoning as the streaming tail renders the running ring', () => {
+  it('running reasoning uses the safe status row without exposing reasoning prose', () => {
     const view = render(
       <AssistantMarkdown
         t={t}
@@ -109,7 +115,10 @@ describe('render branch tails', () => {
         renderMessageImages={renderMessageImages}
       />,
     )
-    expect(view.container.querySelector('[data-state="running"]')).not.toBeNull()
+    expect(view.container.firstChild).toBeNull()
+    const activity = render(<ReasoningRow t={t} text="still thinking" running />)
+    expect(activity.container.querySelector('[data-state="running"]')).not.toBeNull()
+    expect(activity.queryByText('still thinking')).toBeNull()
   })
 
   it('DetailsPanel title falls to 详情 when the selection has no toolName and no material', () => {
