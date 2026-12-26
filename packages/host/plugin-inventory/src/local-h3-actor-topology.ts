@@ -15,13 +15,13 @@ export const H3_ACTOR_TOPOLOGY_INSTRUCTIONS =
   + 'connection connected si las partes visibles conectan al mismo cuerpo; disconnected solo ante unión imposible, duplicación o parte flotante visible incompatible con el diseño/acción; '
   + 'occluded si no puede rastrearse una unión por oclusión normal (no es un defecto); unclear si los píxeles no permiten determinarlo. '
   + 'En ojos evalúa alineación anatómica y dirección real de la mirada, respetando perfil, expresión, estrabismo/diseño deliberado y perspectiva. '
-  + 'eyeAlignment defect solo ante deformación o mirada físicamente incoherente visible no autorizada; not-visible si ojos ocultos; '
-  + 'gaze mismatch solo si contradice una cita literal de la dirección del estado inicial (expected); nunca inventes objetivo de mirada. '
+  + 'eyeAlignment defect solo ante deformación o mirada físicamente incoherente visible no autorizada; closed si los parpados visibles estan cerrados; not-visible solo si no se ve ningun ojo ni parpado; '
+  + 'gaze mismatch solo si contradice una cita literal de la dirección del estado inicial (expected), copiada en su idioma original sin traducir; nunca inventes objetivo de mirada. '
   + 'Si no hay dirección de mirada exigida al inicio, gaze not-required, expected vacío; si se exige y no puede verificarse, unclear. '
   + 'Usa evidencia breve concreta para cada grupo, ojos, mirada. No declares vacío si hay actores visibles; empty solo con evidencia de encuadre sin actores. '
   + 'Devuelve JSON exacto {scene:"actors"|"empty",evidence:string,actors:[{actor:string,species:string,groups:[{kind:"limb"|"eye",part:string,'
   + 'basis:"canonical"|"scene"|"species"|"unknown",expected:number|null,visible:number,visibility:"complete"|"partial"|"hidden",'
-  + 'connection:"connected"|"disconnected"|"occluded"|"unclear",evidence:string}],eyeAlignment:{decision:"compatible"|"defect"|"not-visible"|"unclear",evidence:string},'
+  + 'connection:"connected"|"disconnected"|"occluded"|"unclear",evidence:string}],eyeAlignment:{decision:"compatible"|"defect"|"closed"|"not-visible"|"unclear",evidence:string},'
   + 'gaze:{decision:"match"|"mismatch"|"unclear"|"not-required",expected:string,observed:string}}]}. '
   + 'Cada actor incluye al menos un grupo limb y un grupo eye; si la especie carece de ellos, registra grupo correspondiente con expected=0 y visible=0, '
   + 'o expected=null si desconocido. Identifica actores distintos sin repetir la misma identidad. Máximo 12 actores y 8 grupos por actor. '
@@ -52,7 +52,8 @@ function canonical(value: string): string {
  * @returns Derived conservative verdict bound to the provided observation.
  */
 export function reviewH3ActorTopology(raw: unknown, plan: string, editorial = ''): H3ActorTopologyVerdict {
-  const malformed = (): H3ActorTopologyVerdict => ({ status: 'unclear', reason: 'Topología de actores sin evidencia estructurada válida.' })
+  const malformed = (detail=''): H3ActorTopologyVerdict => ({
+    status:'unclear',reason:'Topología de actores sin evidencia estructurada válida.'+(detail?' '+detail:'') })
   const observed = objectOf(raw)
   if (observed === undefined || !exact(observed, ['scene', 'evidence', 'actors'])
     || !label(observed.evidence, 320) || !Array.isArray(observed.actors) || observed.actors.length > 12
@@ -100,9 +101,13 @@ export function reviewH3ActorTopology(raw: unknown, plan: string, editorial = ''
     if (!hasLimb || !hasEye) return malformed()
     const eyes = objectOf(row.eyeAlignment)
     if (eyes === undefined || !exact(eyes, ['decision', 'evidence']) || !label(eyes.evidence, 240)
-      || (eyes.decision !== 'compatible' && eyes.decision !== 'defect' && eyes.decision !== 'not-visible' && eyes.decision !== 'unclear')
-      || (eyes.decision === 'not-visible' && visibleEyes !== 0)
-      || ((eyes.decision === 'compatible' || eyes.decision === 'defect') && visibleEyes === 0)) return malformed()
+      || (eyes.decision !== 'compatible' && eyes.decision !== 'defect' && eyes.decision !== 'closed'
+        && eyes.decision !== 'not-visible' && eyes.decision !== 'unclear')
+
+      || ((eyes.decision === 'compatible' || eyes.decision === 'defect' || eyes.decision === 'closed') && visibleEyes === 0))
+      return malformed('Alineacion ocular sin evidencia compatible.')
+    if(eyes.decision==='not-visible'&&visibleEyes!==0)
+      return malformed('eyeAlignment not-visible contradice ojos contados como visibles; si los parpados estan cerrados usa closed.')
     if (eyes.decision === 'defect') failures.push(row.actor + ': anomalía ocular visible. ' + eyes.evidence)
     if (eyes.decision === 'unclear') doubts.push(row.actor + ': alineación ocular no certificada. ' + eyes.evidence)
     const gaze = objectOf(row.gaze)

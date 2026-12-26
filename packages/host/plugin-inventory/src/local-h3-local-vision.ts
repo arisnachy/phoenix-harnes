@@ -1030,14 +1030,24 @@ export async function verifyH3Anchor(input: {
       if(input.anatomyRequired){
         // Independent, focused pass on the actual opening and identity references.
         // Do not spend this extra review on ordinary mismatch or reused historical approvals.
-        const result=await sendVision(localProxy(options.baseURL),options.fetcher??fetch,modelId,H3_ACTOR_TOPOLOGY_INSTRUCTIONS,
-          [text('Estado inicial esperado (datos): '+input.prompt),
-            ...(input.editorialDirection?[text('Corrección editorial (datos): '+input.editorialDirection)]:[]),
-            ...input.references.filter(ref=>!ref.role||ref.role==='character')
-              .flatMap(ref=>[text('Identidad canónica, no pose ni mirada: '+ref.name),image(ref.png)]),
-            text('Fotograma inicial REAL a inspeccionar:'),image(input.png)],signal,false,true)
+        const anatomyContent=[text('Estado inicial esperado (datos): '+input.prompt),
+          ...(input.editorialDirection?[text('Corrección editorial (datos): '+input.editorialDirection)]:[]),
+          ...input.references.filter(ref=>!ref.role||ref.role==='character')
+            .flatMap(ref=>[text('Identidad canónica, no pose ni mirada: '+ref.name),image(ref.png)]),
+          text('Fotograma inicial REAL a inspeccionar:'),image(input.png)]
+        const inspectAnatomy=(correction?:string)=>sendVision(localProxy(options.baseURL),options.fetcher??fetch,
+          modelId,H3_ACTOR_TOPOLOGY_INSTRUCTIONS,correction?[...anatomyContent,text(correction)]:anatomyContent,signal,false,true)
+        let result=await inspectAnatomy()
         if(!pinned())return unclear('La ruta visual cambió durante la comprobación anatómica.')
-        const anatomy=reviewH3ActorTopology(result,input.prompt,input.editorialDirection)
+        let anatomy=reviewH3ActorTopology(result,input.prompt,input.editorialDirection)
+        if(anatomy.status==='unclear'&&/evidencia estructurada válida|sin cita literal verificable/u.test(anatomy.reason??'')){
+          // A malformed observation is not a bad image. Reinspect the SAME pixels once; do not fabricate evidence.
+          result=await inspectAnatomy('La observación anterior no cumplió el contrato: '+anatomy.reason
+            +'. Revisa los mismos píxeles. Usa closed para párpados cerrados visibles; copia cualquier cita literal sin traducir. '
+            +'No declares match si la anatomía no es verificable.')
+          if(!pinned())return unclear('La ruta visual cambió durante la comprobación anatómica.')
+          anatomy=reviewH3ActorTopology(result,input.prompt,input.editorialDirection)
+        }
         if(anatomy.status!=='match')return anatomy.status==='mismatch'?{ ...anatomy,reason:'Topología de actores: '+(anatomy.reason??'defecto visible') }:anatomy
       }
       if(input.canonicalProportionRequired){

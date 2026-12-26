@@ -19,7 +19,7 @@ const actor = (limbs = group('legs', 4, 4), overrides: Record<string, unknown> =
 })
 const topology = (actors: unknown[], scene = 'actors') => ({ scene, evidence: 'Independent image observation.', actors })
 
-async function inspect(answer: unknown, overrides: Record<string, unknown> = {}, first: unknown = baseReply) {
+async function inspect(answer: unknown, overrides: Record<string, unknown> = {}, first: unknown = baseReply, retryAnswer?: unknown) {
   let calls = 0
   const signal = new AbortController().signal
   const fetcher: typeof fetch = async (url, options) => {
@@ -35,6 +35,7 @@ async function inspect(answer: unknown, overrides: Record<string, unknown> = {},
     assert.match(String(body.messages[0]?.content), /oclusi/i)
     assert.match(String(body.messages[0]?.content), /pose/i)
     assert.ok(JSON.stringify(body.messages[1]?.content).includes(png.toString('base64')))
+    if (calls===3 && retryAnswer!==undefined) return reply(retryAnswer)
     return reply(answer)
   }
   const result = await verifyH3Anchor({
@@ -86,6 +87,22 @@ void test('never rejects a fabricated gaze instruction and allows legitimately h
   })
   const result = await inspect(topology([rear]), { prompt: 'A character seen from behind.' })
   assert.equal(result.result.status, 'match')
+})
+void test('closed eyes are visible anatomy; retry malformed evidence on the same image without approving it', async () => {
+  const closed=actor(undefined,{ eyeAlignment:{ decision:'closed',evidence:'Both visible eyelids are closed.' },
+    gaze:{ decision:'not-required',expected:'',observed:'Both eyelids closed.' } })
+  const malformed=actor(undefined,{ eyeAlignment:{ decision:'not-visible',evidence:'Both visible eyelids are closed.' },
+    gaze:{ decision:'not-required',expected:'',observed:'Both eyelids closed.' } })
+  const { result,calls }=await inspect(topology([malformed]),{ prompt:'An animal rests with eyes closed.' },baseReply,topology([closed]))
+  assert.equal(calls,3)
+  assert.equal(result.status,'match')
+  const unresolved=await inspect(topology([malformed]),{ prompt:'An animal rests with eyes closed.' })
+  assert.equal(unresolved.result.status,'unclear')
+  assert.equal(unresolved.calls,3)
+  const defect=actor(undefined,{ eyeAlignment:{ decision:'defect',evidence:'Visible anatomical eye deformity.' } })
+  const rejected=await inspect(topology([defect]))
+  assert.equal(rejected.result.status,'mismatch')
+  assert.equal(rejected.calls,2)
 })
 void test('malformed or internally inconsistent evidence does not silently approve', async () => {
   for (const data of [{}, topology([]), topology([actor(group('legs', 4, 6, 'hidden', 'connected'))]),
