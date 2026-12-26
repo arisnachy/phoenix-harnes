@@ -1,5 +1,5 @@
 /** Fixed-picture final audio QA only; native Niko mix and render remain unchanged. */
-import type { H3SpeechEvidence } from './local-h3-dialogue.js'
+import { independentH3WordTrace, transcribeH3MasterContext, type H3IndependentTokenEvidence, type H3SpeechEvidence } from './local-h3-dialogue.js'
 
 export type NikoMasterQuietTail={
   readonly sampleRate:number
@@ -161,6 +161,45 @@ export function assessNikoMasterSegments(scope:NikoMasterSegmentScope,segments:r
     warning:(good?'Diálogo y ausencia de voz prevista corroborados en las '+scope.shots.length+' ventanas físicas del montaje.'
       :'Encontré un área de mejora pendiente de comprobar en la voz de las tomas '+checked.flatMap((v,i)=>v?[]:[i+1]).join(', ')+'.')
       +' Continuidad acústica y sincronía labial exacta no certificadas. El montaje se conserva intacto.' }
+}
+
+// A short isolated cut can change recognition of a syllable. Require the full
+// mix AND the timed large-model read to match, with no words crossing a cut.
+export function corroborateMasterContext(decision:ReturnType<typeof assessNikoMasterSegments>,
+  context:{ text:string;tokenClock?:readonly H3IndependentTokenEvidence[] }){
+  const { scope,segments }=decision
+  if(decision.status!=='needs-review'||segments.length!==scope.shots.length||scope.frames>1440)return decision
+  const tokens=(s:string)=>s.normalize('NFKC').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu)??[]
+  const trace=independentH3WordTrace(context.text,context.tokenClock,scope.frames/24+.5)
+  const words=trace?.words
+  if(!words?.length||words.some(w=>w.end>scope.frames/24||w.end<=w.start))return decision
+  if(tokens(scope.shots.map(s=>s.line).join(' ')).join(' ')!==tokens(context.text).join(' '))return decision
+  const windows=scope.shots.map(s=>words.filter(w=>w.start>=s.firstFrame/24&&w.end<=s.lastExclusive/24))
+  if(windows.flat().length!==words.length||windows.some((w,i)=>
+    tokens(w.map(t=>t.word).join(' ')).join(' ')!==tokens(scope.shots[i]?.line??'').join(' ')))return decision
+  return assessNikoMasterSegments(scope,segments.map((entry,i)=>{
+    const { shot,result }=entry
+    const group=windows[i],first=group?.[0],last=group?.at(-1)
+    if(!first||!last||result.voice!=='review'||!result.evidence)return entry
+    const evidence=result.evidence as H3SpeechEvidence
+    const large=evidence.second
+    const literal=tokens(shot.line).join(' ')
+    if(!large?.bounds||typeof large.text!=='string'||tokens(large.text).join(' ')!==literal
+      ||!large.words?.length||tokens(large.words.map(w=>w.word).join(' ')).join(' ')!==literal)return entry
+    if(large.words[0]?.start!==large.bounds.start||large.words.at(-1)?.end!==large.bounds.end)return entry
+    const a=first.start-shot.firstFrame/24,b=last.end-shot.firstFrame/24
+    const { start,end }=large.bounds
+    if(!(start>=0&&end>start&&Math.abs(start-a)<=.75&&Math.abs(end-b)<=.75&&Math.max(start,a)<Math.min(end,b)))return entry
+    if(large.words.some((w,j)=>!(w.start>=start&&w.end>=w.start&&w.end<=end&&w.start>=(large.words?.[j-1]?.start??0))))return entry
+    return { shot,result:{ voice:true as const,bounds:{ start:Math.min(start,a),end:Math.max(end,b) },
+      evidence:{ ...evidence,masterContext:context,clockSource:'full-mix-and-large' } } }
+  }))
+}
+
+export async function recheckH3MasterContext(decision:ReturnType<typeof assessNikoMasterSegments>,bytes:Buffer,signal:AbortSignal){
+  if(decision.status!=='needs-review'||!decision.segments.some(s=>s.result.voice==='review'&&s.shot.line.trim()))return decision
+  const context=await transcribeH3MasterContext(bytes,decision.scope.frames/24,signal)
+  return context?corroborateMasterContext(decision,context):decision
 }
 
 export async function reviewNikoMasterSegments(scope:NikoMasterSegmentScope,deps:{

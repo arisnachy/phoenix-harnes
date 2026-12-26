@@ -18,7 +18,8 @@ import { produceNikoDirector, repairNikoShot, type NikoProductionDeps, type Niko
 import { verifyLocalH3Dialogue, verifyLocalH3VoiceGuide, h3PronunciationAgreement, type NativeH3SpeechBounds, type H3SpeechEvidence } from './local-h3-dialogue.js'
 import { alignNgShotSpeech } from './local-h3-ng-speech.js'
 import { buildNiko12AudioScope, assessNiko12MasterAudio, reviewNikoMasterShotAudio,
-  buildNikoMasterSegmentScope, assessNikoMasterSegments, reviewNikoMasterSegments, recoverNikoQuietSpeechBounds, type NikoMasterQuietTail } from './local-h3-niko-master-audio.js'
+  buildNikoMasterSegmentScope, recheckH3MasterContext, assessNikoMasterSegments,
+  reviewNikoMasterSegments, recoverNikoQuietSpeechBounds, type NikoMasterQuietTail } from './local-h3-niko-master-audio.js'
 import { buildNikoBoundaryStoryboard, planNikoSeamReviews, assessNikoMasterVisualReview, planNikoSourceBoundary, combineNikoSourceBoundary, type NikoMasterVisualReview } from './local-h3-niko-master-visual.js'
 import { assessNgBoundaryPlan } from './local-h3-ng-continuity.js'
 import { reviewNikoPlanBatches } from './local-h3-niko-preflight.js'
@@ -750,6 +751,21 @@ print(json.dumps(measure_native_retained_seam(a,b,previous_sha=ah,following_sha=
           const candidateSha=hash(await readFile(master,{ signal }))
           const identity=hash(Buffer.from(JSON.stringify({ candidateSha,physical,language,policy:4 })))
           const path=master+'.audio-segments-v4-'+identity+'.json'
+          const recheck=async(decision:ReturnType<typeof assessNikoMasterSegments>)=>{
+            if(decision.status!=='needs-review'||physical.frames>1440)return decision
+            const bytes=await readFile(master,{ signal })
+            if(hash(bytes)!==candidateSha)return pending
+            const checked=await recheckH3MasterContext(decision,bytes,signal)
+            if(hash(await readFile(master,{ signal }))!==candidateSha)return pending
+            if(checked!==decision){
+              const body=JSON.stringify({ version:1,candidateSha,identity,decision:checked })
+              const proof=master+'.context-'+hash(Buffer.from(body))+'.json'
+              await writeFile(proof,body,{ flag:'wx',signal }).catch(async(error:NodeJS.ErrnoException)=>{
+                if(error.code!=='EEXIST'||await readFile(proof,'utf8')!==body)throw error
+              })
+            }
+            return checked
+          }
           const cached=await lstat(path).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
           if(cached){
             if(!cached.isFile()||cached.isSymbolicLink()||cached.size>4*1024*1024)return pending
@@ -761,7 +777,7 @@ print(json.dumps(measure_native_retained_seam(a,b,previous_sha=ah,following_sha=
             }
             if(saved.version!==4||saved.candidateSha!==candidateSha||saved.identity!==identity
               ||!Array.isArray(saved.decision?.segments))return pending
-            return assessNikoMasterSegments(physical,saved.decision.segments)
+            return await recheck(assessNikoMasterSegments(physical,saved.decision.segments))
           }
           const decision=await reviewNikoMasterSegments(physical,{
             extract:extractMasterSegment,
@@ -769,7 +785,7 @@ print(json.dumps(measure_native_retained_seam(a,b,previous_sha=ah,following_sha=
           })
           if(hash(await readFile(master,{ signal }))!==candidateSha)return pending
           await writeFile(path,JSON.stringify({ version:4,candidateSha,identity,decision }),{ flag:'wx',signal })
-          return decision
+          return await recheck(decision)
         }catch{signal.throwIfAborted();return pending}
       }
       const pending=assessNiko12MasterAudio(scope,'review',[])
