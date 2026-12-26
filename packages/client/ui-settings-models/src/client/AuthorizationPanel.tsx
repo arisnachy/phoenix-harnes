@@ -580,7 +580,7 @@ function CatalogCard({
   onRefreshOpenClaw, clawHubFeatured, telegram, oddsApi, oddsApiSnapshot, onOddsApiStatus,
   connected, reauthorizeCodex, t, authorizationProgress,
   onAuthorize, onDisconnect, onConfigure, onInstallCurated, onFindOfficial, onFindRegistry, onReconnect, onRepair, onRemove, onChanged,
-  pending, installingCurated, reconnecting,
+  pending, installingCurated, curatedInstallBlocked, reconnecting,
   repairing, removing }: {
   definition: ConnectorDefinition
   live?: ConnectorTelemetry | undefined
@@ -612,6 +612,7 @@ function CatalogCard({
   onRemove?: ((connector: ManagedMcpConnectorView) => void) | undefined
   pending: boolean
   installingCurated: boolean
+  curatedInstallBlocked: boolean
   reconnecting: boolean
   repairing: boolean
   removing: boolean
@@ -1052,7 +1053,7 @@ function CatalogCard({
               <button
                 className={connectorStyles['connectorPrimaryButton']}
                 type="button"
-                disabled={pending || installingCurated
+                disabled={pending || installingCurated || curatedInstallBlocked
                   || (microsoftRequiresBillingAcknowledgement && !microsoftBillingAcknowledged)}
                 onClick={onInstallCurated}
               >
@@ -2337,6 +2338,8 @@ export function ConnectorsSettingsSection({ api,
                   pending={rowAuthorizationPending || (row.definition.id === 'jev' && jevBusy)
                     || (disconnectingKey !== undefined && disconnectingKey === row.account?.key)}
                   installingCurated={installingCuratedId === row.definition.id}
+                  curatedInstallBlocked={installingCuratedId !== undefined
+                    || repairingEntryId !== undefined || removingEntryId !== undefined}
                   reconnecting={row.mcpRuntime !== undefined && reconnectingServerName === row.mcpRuntime.serverName}
                   repairing={row.managed !== undefined && repairingEntryId === row.managed.entryId}
                   removing={row.managed !== undefined && removingEntryId === row.managed.entryId}
