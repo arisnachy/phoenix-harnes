@@ -36,7 +36,10 @@ describe('KIRA mission-control layout regression', () => {
     expect(dockCss).not.toMatch(/grid-template-columns:\s*repeat\(2,/s)
     expect(avatarCss).toMatch(/\.avatar\s*{[^}]*width:\s*42px;[^}]*height:\s*42px/s)
     expect(companionCss).toMatch(/\.dock\s*{[^}]*position:\s*relative;[^}]*flex:\s*0 0 58px/s)
-    const narrow = companionCss.split('@container finix-workspace (max-width: 849px)')[1]
+    // Narrow rules appear in separate container blocks. Inspect each complete
+    // block without importing the unrelated desktop-only positioning rules.
+    const narrow = [...companionCss.matchAll(/@container finix-workspace \(max-width: 849px\)\s*\{((?:[^{}]|\{[^{}]*\})*)\}/gs)]
+      .map(match => match[1]).join('\n')
     expect(narrow).toMatch(/\.dock\s*{[^}]*order:\s*-1/s)
     expect(narrow).not.toMatch(/position:\s*(?:fixed|absolute)/)
   })
