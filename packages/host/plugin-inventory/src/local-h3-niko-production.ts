@@ -408,6 +408,14 @@ async function persistGuideEvidence(path:string,bytes:Buffer|string):Promise<voi
   }
 }
 async function optional(path: string) { return readFile(path).catch((e) => {if (!missing(e)) throw e; return undefined}) }
+/** Stable digest shared by intermediate and final independent repair. */
+function savedIndependentPlanSha(plan: Plan, deps: NikoProductionDeps): string {
+  const { characterReferences: refs = [], artReferences: art = [], ...plain } = plan
+  return hash(JSON.stringify({ plain, refs: refs.map(r => ({ name: r.name, sha: hash(r.png) })),
+    ...(art.length ? { art: art.map(({ png, ...ref }) => ({ ...ref, sha256: hash(png) })) } : {}),
+    pin: deps.pin, ...(deps.plainDialogue ? { promptDialect: 'original-plain-v1' } : {}),
+    profile: 'niko-pinned22-cuts-v1' }))
+}
 function anchoredNikoRevision(planSha:string,anchors:ReadonlyMap<number,SceneAnchor>){
   return hash(JSON.stringify({ planSha,anchors:[...anchors].map(([ordinal,a])=>({ ordinal,sha:a.sha,
     ...(a.deferredOpening?{ deferredOpening:true }:{}),
@@ -1265,10 +1273,7 @@ export async function repairNikoShot(root:string,plan:Plan,
   shotDelivery(plan.scenes[repair.ordinal-1]??clock.scene,originalLine,repair)
   if(repair.replacementScene!==undefined&&originalLine&&!/\[speaker:\s*[^\]]+\]/iu.test(clock.scene))
     throw Error('La toma original con diálogo no declara hablante; usa direction en su lugar.')
-  const { characterReferences:refs=[],artReferences:art=[],...plain }=plan
-  const planSha=hash(JSON.stringify({ plain,refs:refs.map(r=>({ name:r.name,sha:hash(r.png) })),
-    ...(art.length?{ art:art.map(({ png,...ref })=>({ ...ref,sha256:hash(png) })) }:{}),pin:deps.pin,...(deps.plainDialogue?{ promptDialect:'original-plain-v1' }:{}),
-    profile:'niko-pinned22-cuts-v1' }))
+  const planSha = savedIndependentPlanSha(plan, deps)
   const folder=join(root,planSha.slice(0,32))
   const savedFolder=await lstat(folder).catch((error)=>{if(!missing(error))throw error;return undefined})
   if(!savedFolder)throw Error('No hay una producción guardada de este plan para reparar.')
@@ -1327,10 +1332,7 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
     ||(repair.replacementScene!==undefined&&(repair.replacementScene.trim().length<8||repair.replacementScene.length>1400
       ||/\[(?:speaker|cast|anchor|cut)\b/iu.test(repair.replacementScene))))
     throw Error('La revisión actual requiere una última toma independiente; no se regenerarán tomas aprobadas.')
-  const { characterReferences:refs=[],artReferences:art=[],...plain }=plan
-  const planSha=hash(JSON.stringify({ plain,refs:refs.map(r=>({ name:r.name,sha:hash(r.png) })),
-    ...(art.length?{ art:art.map(({ png,...ref })=>({ ...ref,sha256:hash(png) })) }:{}),pin:deps.pin,...(deps.plainDialogue?{ promptDialect:'original-plain-v1' }:{}),
-    profile:'niko-pinned22-cuts-v1' }))
+  const planSha = savedIndependentPlanSha(plan, deps)
   const folder=join(root,planSha.slice(0,32))
   const originalMaster=await lstat(join(folder,'master.mp4')).catch((error)=>{if(!missing(error))throw error;return undefined})
   const noDraw=async()=>{throw Error('Falta una referencia original; no se regenerará un artefacto aceptado.')}
