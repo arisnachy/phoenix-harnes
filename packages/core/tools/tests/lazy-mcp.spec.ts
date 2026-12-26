@@ -587,6 +587,17 @@ describe('Phoenix Local universal discovery', () => {
     expect(constrained.sections.find(section => section.name === 'tools:sdk')?.text).toBe('')
   })
 
+  it('offers explicitly requested native and MCP names without discovery', async () => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    for (const name of ['report_compare', 'mcp__demo__lookup', 'report_compare_old']) ctx.tools.register(tool(name))
+    const assembly = await ctx.systemPrompt.assemble({ scope: agent,
+      incomingUserText: 'Usa mcp__demo__lookup y report_compare para comprobar los resultados.' })
+    const names = assembly.tools.map(item => item.name)
+    expect(names).toEqual(expect.arrayContaining(['report_compare', 'mcp__demo__lookup']))
+    expect(names).not.toContain('report_compare_old')
+  })
+
   it('routes PowerShell by its public name and prepares a subsequent file read', async () => {
     const { ctx, agent } = await mount()
     Object.assign(agent, { options: { provider: 'phoenix-local' } })
@@ -1389,7 +1400,7 @@ it('recovers a rejected local tool by exact name without replaying the action', 
     agent.followup(message('Busca mi recibo.', { kind: 'user' }))
     await idle
     expect(adapter.requests[0]?.tools?.map(item => item.name)).not.toContain(name)
-    expect(adapter.requests[1]?.tools?.map(item => item.name)).not.toContain(name)
+    expect(adapter.requests[1]?.tools?.map(item => item.name)).toContain(name)
     expect(adapter.requests[2]?.tools?.map(item => item.name)).toContain(name)
     expect(calls).toBe(1)
   } finally { await ctx.fiber.dispose() }
@@ -1468,7 +1479,7 @@ it('discovers pwsh by exact name, resolves its deferred schema, executes it, and
     expect(calls).toBe(2)
   } finally { await ctx.fiber.dispose() }
 })
-it.each(['read', 'pwsh'])('offers %s after a rejected first call without dispatching the rejected action', async (name) => {
+it.each(['read', 'pwsh', 'report_compare', 'mcp__demo__lookup'])('offers %s after a rejected first call without dispatching the rejected action', async (name) => {
   const adapter = new NavigationAdapter([
     { tool: { name, arguments: {} } },
     { tool: { name, arguments: {} } },
