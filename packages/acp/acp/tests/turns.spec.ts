@@ -32,7 +32,7 @@ describe('ACP prompt lifecycle', () => {
   })
 
   it('maps a max-token turn to end_turn without losing its committed text', async () => {
-    harness = await makeBridgeHarness({ script: [maxTokensResponse('cut off')] })
+    harness = await makeBridgeHarness({ script: [maxTokensResponse('cut off')], autoContinueMaxSegments: 0 })
     const sessionId = await newSession(harness)
     const result = await harness.client.prompt({ sessionId, prompt: [{ type: 'text', text: 'go' }] })
     // A token-limit turn ending is not a prompt-level stop reason (README):
@@ -41,6 +41,14 @@ describe('ACP prompt lifecycle', () => {
     await vi.waitFor(() => { expect(messageText(harness!)).toBe('cut off') })
   })
 
+  it('delivers both segments and settles once after default output-limit continuation', async () => {
+    harness = await makeBridgeHarness({ script: [maxTokensResponse('first part '), textResponse('final part')] })
+    const sessionId = await newSession(harness)
+    const result = await harness.client.prompt({ sessionId, prompt: [{ type: 'text', text: 'go' }] })
+    expect(result.stopReason).toBe('end_turn')
+    expect(harness.adapter.requests).toHaveLength(2)
+    await vi.waitFor(() => { expect(messageText(harness!)).toBe('first part final part') })
+  })
   it('delivers a committed assistant image as verified ACP base64', async () => {
     const script: StreamChunk[][] = []
     harness = await makeBridgeHarness({ script })
