@@ -73,7 +73,9 @@ function movePointer(column: HTMLElement, direction: 'in' | 'out'): void {
  * @param y - client y coordinate.
  */
 function movePointerOverDocument(x: number, y: number): void {
-  fireEvent.pointerMove(document, { clientX: x, clientY: y })
+  // Preserve geometry in jsdom and let the throttled layout read run first.
+  fireEvent(document, new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: y }))
+  act(() => { vi.advanceTimersToNextFrame() })
 }
 
 describe('SidebarRoot pointer-revealed scrollbars', () => {
@@ -114,7 +116,9 @@ describe('SidebarRoot pointer-revealed scrollbars', () => {
     movePointer(column, 'in')
     expect(quiet()).toBe(false)
     movePointerOverDocument(COLUMN_WIDTH + 400, 300)
-    act(() => { vi.advanceTimersByTime(2000) })
+    act(() => { vi.advanceTimersByTime(1999) })
+    expect(quiet()).toBe(false)
+    act(() => { vi.advanceTimersByTime(1) })
     expect(quiet()).toBe(true)
   })
 
