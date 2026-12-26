@@ -2046,7 +2046,22 @@ export class ToolRuntime extends Service {
     const view = this.view(scope, requestProvider)
     const local = localDiscovery(scope, requestProvider)
     const currentText = scope === undefined ? undefined : this.localHumanText.get(scope)
-    const args=typeof rawArgs==='object'&&rawArgs!==null&&!Array.isArray(rawArgs)?rawArgs as Record<string,unknown>:{}
+    const args=typeof rawArgs==='object'&&rawArgs!==null&&!Array.isArray(rawArgs)?{ ...rawArgs as Record<string,unknown> }:{}
+    // Some local adapters serialize the names field into query. Parse only
+    // a complete list, never names embedded in ordinary search prose.
+    if (local && args.names === undefined && typeof args.query === 'string') {
+      const list = /^\s*(?:names\s*:\s*)?(\[[^\]]*\])\s*$/iu.exec(args.query)?.[1]
+      if (list) {
+        try {
+          const parsed: unknown = JSON.parse(list)
+          if (Array.isArray(parsed) && parsed.length && parsed.every(name =>
+            typeof name === 'string' && /^[\w.-]+$/u.test(name))) {
+            args.names = parsed
+            delete args.query
+          }
+        } catch { /* Preserve free-text discovery for malformed queries. */ }
+      }
+    }
     const requestedName=typeof args.query==='string'?args.query.trim().toLowerCase():Array.isArray(args.names)&&args.names.length===1
       &&typeof args.names[0]==='string'?args.names[0]:undefined
     const nativeExact=requestedName===LOCAL_VIDEO_TOOL||requestedName===NATIVE_IMAGE_GENERATION_TOOL

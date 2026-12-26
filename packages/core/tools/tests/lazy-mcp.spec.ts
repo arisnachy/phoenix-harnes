@@ -605,6 +605,8 @@ describe('Phoenix Local universal discovery', () => {
     expect(offered).toContain('mcp__demo__lookup')
     expect(offered).not.toContain('file_check')
     expect((await invoke('resume', 'sheet_edit', {})).isError).toBe(false)
+    const wrapped = await invoke('wrapped', 'tool_search', { query: 'names: ["audit_log", "sheet_edit"]' })
+    expect(wrapped.value).toMatchObject({ matched: 2, selected: 2, tools: [{ name: 'audit_log' }, { name: 'sheet_edit' }] })
     const ordered = await invoke('priority', 'tool_search', { names: names.slice().reverse() })
     expect(ordered.value).toMatchObject({ tools: names.slice().reverse().slice(0, 3).map(name => ({ name })) })
   })
