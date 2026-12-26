@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Session, SessionId } from '@phoenix-ai/dsh-session'
 import { judgeGoalCompletion, recordGoalJudge } from '../src/judge.ts'
+import { buildVerificationContract } from '../src/verification-contract.ts'
 
 function provider() {
   return { capabilities: { outputSchema: true, toolFilter: true } }
@@ -9,6 +10,9 @@ function provider() {
 const passingGateDesign = {
   cases: [{ name: 'malformed-input', purpose: 'Reject malformed input without silent success.' }],
 }
+
+const objective = 'Make restart and configuration changes self-recovering'
+const contract = buildVerificationContract(objective)
 
 const passingGateExecution = {
   checks: {
@@ -19,13 +23,17 @@ const passingGateExecution = {
     artifact_integrity: 'pass',
     clean_room: 'pass',
   },
-  evidence_ledger: [{
-    criterion_id: 'REQ-001',
-    criterion: 'Keep the harness recoverable while satisfying the original request.',
-    mandatory: true,
+  evidence_ledger: contract.criteria.map(item => ({
+    criterion_id: item.id,
+    criterion: item.criterion,
+    mandatory: item.mandatory,
     status: 'verified',
-    evidence: ['clean-room verification'],
-  }],
+    evidence: ['synthetic clean-room verification for ' + item.id],
+  })),
+  builder_test_audit: contract.requiresBuilderTestAudit
+    ? [{ test: 'restart-regression', expected_source: 'specification', circular: false, evidence: ['objective-derived assertion'] }]
+    : [],
+  completion_report: { unverified_items: [], known_limitations: [] },
   artifact_fingerprint: 'sha256:judge-history-artifact',
   clean_room_evidence: 'verified extracted artifact in a clean temporary directory',
   findings: [],
@@ -75,7 +83,7 @@ describe('goal judge durable review memory', () => {
       subagents: { getProvider: () => provider() as never, start: start as never },
       provider: 'spawn',
       parent: { id: SessionId('judge-history-parent'), session, options: {} } as never,
-      objective: 'Make restart and configuration changes self-recovering',
+      objective,
       round: 2,
       signal: new AbortController().signal,
     })
