@@ -132,11 +132,29 @@ export function reviewH3ActorTopology(raw: unknown, plan: string, editorial = ''
   return { status: 'match' }
 }
 
-export const H3_CANONICAL_PROPORTION_INSTRUCTIONS = 'Inspect the expected initial composition and compare the body proportions and independent body ownership of the named actor in the actual candidate with its approved reference. The reference defines anatomy, number of appendages, characteristic body proportions and species, NOT pose or position. Find the actual head and trace its torso, legs, and tail; inspect all visible appendages even behind other actors. When the expected scene is independently seated or standing actors, their bodies must be physically separate, with coherent compact torso and their own space; touching or occlusion is permitted if the action requires it and the geometry remains plausible. A clearly elongated, duplicated or misplaced torso or limb inconsistent with the approved design is a defect, even if total limb count is correct. Do not infer defect merely because one part is hidden, or enforce generic body proportions on a stylized approved design. Return exactly JSON {decision:"match"|"defect"|"unclear",evidence:string}. Describe concrete observed candidate and reference geometry and where it differs, not a generic statement.'
-export function reviewH3CanonicalProportion(raw:unknown):H3ActorTopologyVerdict|undefined{
+/** Compare one reference-bound body, not the scene's aggregate appearance. */
+export const H3_CANONICAL_PROPORTION_INSTRUCTIONS =
+  'Inspect body geometry, not appearance. First identify the named target in approved image A by its species or fictional design. '
+  + 'Locate that same target in actual image B by visual identity, not by name order or position. Then independently trace the target from head to torso, all visible limbs and tail or other appendages. '
+  + 'Inspect the ENTIRE image B, including behind, below and to either side of other actors; trace every apparent target-colored extension to its actual owner. '
+  + 'Check whether any torso, leg or tail is elongated, duplicated, detached, merged, or emerges from another actor. Do not overlook abnormal extensions just because the face is correct. '
+  + 'Respect deliberate fictional anatomy, normal occlusion, and changes of pose. Return exact JSON {actor:string,referenceKind:string,candidateKind:string,referenceBody:string,candidateBody:string,decision:"match"|"defect"|"unclear",evidence:string}. '
+  + 'Use exact target name as actor; both kinds independently identified, same label if same species/design, max 80 characters. '
+  + 'Describe referenceBody from A and candidateBody from B independently: actual visible body/limb connections, location in B relative to surrounding actors, and any occlusion or extension. '
+  + 'Do NOT copy A description into B. Each body and evidence max 500 characters, aim for one concise sentence. '
+  + 'Match only when geometry and ownership are visibly compatible; if unclear use unclear; defect if any visible extension is physically impossible or wrong for this design. '
+  + 'Do not infer future movement or treat identity marks, clothes, color or expression as proof of body proportions.'
+export function reviewH3CanonicalProportion(raw:unknown,expectedActor:string,identicalImages=false):H3ActorTopologyVerdict|undefined{
   const value=objectOf(raw)
-  if(!value||!exact(value,['decision','evidence'])||!label(value.evidence,500))return undefined
-  if(value.decision==='match')return { status:'match' }
+  if(!value||!exact(value,['actor','referenceKind','candidateKind','referenceBody','candidateBody','decision','evidence'])
+    ||!label(value.actor,80)||canonical(value.actor)!==canonical(expectedActor)
+    ||!label(value.referenceKind,80)||!label(value.candidateKind,80)
+    ||!label(value.referenceBody,500)||!label(value.candidateBody,500)||!label(value.evidence,500))return undefined
+  if(value.decision==='match'){
+    if(canonical(value.referenceKind)!==canonical(value.candidateKind)
+      ||(!identicalImages&&canonical(value.referenceBody)===canonical(value.candidateBody)))return undefined
+    return { status:'match' }
+  }
   if(value.decision==='defect')return { status:'mismatch',reason:'Topología de actores: '+value.evidence }
   if(value.decision==='unclear')return { status:'unclear',reason:value.evidence }
   return undefined

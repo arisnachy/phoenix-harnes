@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { verifyH3Anchor } from '../src/local-h3-local-vision.ts'
+import { reviewH3CanonicalProportion } from '../src/local-h3-actor-topology.ts'
 
 // Synthetic wire fixtures only. These bytes prove routing/contract, not visual recognition.
 const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex')
@@ -140,7 +141,7 @@ void test('a canonical proportion defect rejects a false topology match',async()
     if(calls===2)return reply(topology([actor()]))
     assert.match(String(body.messages[0]?.content),/body proportions/i)
     assert.ok(JSON.stringify(body.messages[1]?.content).includes(canonical.toString('base64')))
-    return reply({ decision:'defect',evidence:'Actor torso extends beneath another actor, unlike canonical body.' })
+    return reply(proportions('animal', 'defect'))
   }
   const result=await verifyH3Anchor({
     png,prompt,references:[{ name:'animal',png:canonical }],ordinal:1,anatomyRequired:true,
@@ -153,4 +154,54 @@ void test('a canonical proportion defect rejects a false topology match',async()
   assert.equal(result.status,'mismatch')
   assert.equal(calls,3)
   assert.match(result.reason??'',/Topolog.a de actores:/)
+})
+
+const proportions=(name='animal',decision='match')=>({
+  actor:name,referenceKind:'fictional quadruped',candidateKind:'fictional quadruped',
+  referenceBody:'Rounded torso with four attached legs and compact head.',
+  candidateBody:'Torso and visible legs attach to the same compact body.',
+  decision,evidence:decision==='defect'?'Actor torso extends beneath another actor, unlike canonical body.':'Both observed body shapes are compatible.',
+})
+
+void test('canonical body evidence identifies the target independently and rejects unbound or conflicting matches',()=>{
+  assert.equal(reviewH3CanonicalProportion(proportions(),'animal')?.status,'match')
+  assert.equal(reviewH3CanonicalProportion(proportions('another actor'),'animal'),undefined)
+  assert.equal(reviewH3CanonicalProportion({ ...proportions(),candidateKind:'different creature' },'animal'),undefined)
+  assert.equal(reviewH3CanonicalProportion({ ...proportions(),referenceBody:'' },'animal'),undefined)
+  const copied={ ...proportions(),candidateBody:proportions().referenceBody }
+  assert.equal(reviewH3CanonicalProportion(copied,'animal'),undefined)
+  assert.equal(reviewH3CanonicalProportion(copied,'animal',true)?.status,'match')
+  assert.equal(reviewH3CanonicalProportion({ ...proportions(),evidence:('The body remains attached; '.repeat(11)).trim() },'animal')?.status,'match')
+  assert.equal(reviewH3CanonicalProportion({ ...proportions(),evidence:'x'.repeat(501) },'animal'),undefined)
+  assert.equal(reviewH3CanonicalProportion({ decision:'match',evidence:'A different actor looks right.' },'animal'),undefined)
+  assert.equal(reviewH3CanonicalProportion(proportions('animal','defect'),'animal')?.status,'mismatch')
+  assert.equal(reviewH3CanonicalProportion(proportions('animal','unclear'),'animal')?.status,'unclear')
+})
+
+void test('canonical mismatch of actor binding rechecks the same images once, not a new image',async()=>{
+  const canonical=Buffer.concat([png,Buffer.from('separate-canonical')])
+  let calls=0
+  const fetcher:typeof fetch=async(_url,options)=>{
+    calls++
+    if(calls===1)return reply(baseReply)
+    if(calls===2)return reply(topology([actor()]))
+    const body=JSON.parse(String(options?.body)) as { messages:Array<{ content:unknown }> }
+    assert.match(String(body.messages[0]?.content),/body proportions|body geometry/i)
+    const user=JSON.stringify(body.messages[1]?.content)
+    assert.ok(user.includes(canonical.toString('base64')))
+    assert.ok(user.includes(png.toString('base64')))
+    assert.match(user,/Target actor: animal/)
+    if(calls===3)return reply(proportions('another actor'))
+    assert.match(user,/exact target name|exact actor/i)
+    return reply(proportions())
+  }
+  const result=await verifyH3Anchor({
+    png,prompt,references:[{ name:'animal',png:canonical }],ordinal:1,anatomyRequired:true,canonicalProportionRequired:true,
+  },{
+    baseURL:'http://127.0.0.1:17842/v1',manager:{ snapshot:()=>({ phase:'running',selectedModelId }),
+      selectedModelMetadata:()=>({ backend:'strata',id:selectedModelId,vision:true }),waitForMediaRestore:async()=>{} },
+    mediaLeaseReleased:()=>true,fetcher,
+  },new AbortController().signal)
+  assert.equal(result.status,'match')
+  assert.equal(calls,4)
 })

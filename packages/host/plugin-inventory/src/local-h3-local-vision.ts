@@ -1054,17 +1054,17 @@ export async function verifyH3Anchor(input: {
         // The limb-count pass can miss a long/shared body even when every count is correct.
         // Compare every named canonical actor's actual body geometry independently.
         for(const ref of input.references.filter(r=>!r.role||r.role==='character')){
-          const content=[text('Named actor '+ref.name+'. Expected initial scene: '+input.prompt+' Approved design:'),image(ref.png),
-            text('Actual candidate:'),image(input.png)]
+          const content=[text('Target actor: '+ref.name+'. Image A: approved identity reference for '+ref.name+'.'),image(ref.png),
+            text('Image B: actual opening candidate. Identify ONLY '+ref.name+' by comparison with A. Expected initial scene (context only): '+input.prompt),image(input.png)]
           let result=await sendVision(localProxy(options.baseURL),options.fetcher??fetch,modelId,H3_CANONICAL_PROPORTION_INSTRUCTIONS,
             content,signal)
           if(!pinned())return unclear('La ruta visual cambió durante la revisión de proporciones.')
-          let verdict=reviewH3CanonicalProportion(result)
+          let verdict=reviewH3CanonicalProportion(result,ref.name,ref.png.equals(input.png))
           if(!verdict){
             result=await sendVision(localProxy(options.baseURL),options.fetcher??fetch,modelId,H3_CANONICAL_PROPORTION_INSTRUCTIONS,
-              [...content,text('Devuelve exactamente JSON con decision y evidence.')],signal)
+              [...content,text('Use the exact target name '+ref.name+' and all seven JSON fields. Inspect A and B separately; do not copy the body description. Report the actual visible geometry and location in B, use consistent kind labels for a match, maximum 500 characters per body/evidence field.')],signal)
             if(!pinned())return unclear('La ruta visual cambió durante la revisión de proporciones.')
-            verdict=reviewH3CanonicalProportion(result)
+            verdict=reviewH3CanonicalProportion(result,ref.name,ref.png.equals(input.png))
           }
           if(!verdict)return unclear('Proporciones de '+ref.name+' sin evidencia estructurada.')
           if(verdict.status!=='match')return verdict
