@@ -1390,11 +1390,12 @@ export class PluginInventoryGateway extends TypertRemoteService {
     const local = await this.localModel
     if (!local.withImageGpuTurn) throw new Error('Strata no puede ceder la GPU de manera segura.')
     const primaryFluxWorker=primaryFluxRoot?await loadFluxWorker():undefined
-    if(primaryFluxWorker&&primaryFluxRoot)await primaryFluxWorker.verifyFluxInstall(primaryFluxRoot)
+    const primaryFluxProfile=primaryFluxWorker&&primaryFluxRoot
+      ?(await primaryFluxWorker.verifyFluxInstall(primaryFluxRoot)).profile:undefined
     const worker = root?await loadQwenTrialWorker():undefined
     const files = worker&&root?await worker.verifyQwenTrial(root,signal):undefined
     const drawImage=async(input:FluxImageInput,editing=false)=>{
-      if(primaryFluxWorker&&primaryFluxRoot)return primaryFluxWorker.runFluxGpu(primaryFluxRoot,input,signal)
+      if(primaryFluxWorker&&primaryFluxRoot)return primaryFluxWorker.runFluxGpu(primaryFluxRoot,input,signal,undefined,primaryFluxProfile)
       if(!worker||!root||!files)throw Error('Motor de imagen local no disponible.')
       const selected=editing?await worker.verifyQwenTrial(root,signal,true):files
       return worker.runQwenTrial(root,selected,input,signal)
@@ -1457,10 +1458,12 @@ export class PluginInventoryGateway extends TypertRemoteService {
       }
       const fluxPortraitRoot=primaryFluxRoot??configuredFluxCinemaReferenceRoot()
       const fluxPortraitWorker=fluxPortraitRoot?await loadFluxWorker():undefined
-      if(fluxPortraitRoot&&fluxPortraitWorker)await fluxPortraitWorker.verifyFluxInstall(fluxPortraitRoot)
+      const fluxPortraitProfile=fluxPortraitRoot&&fluxPortraitWorker?
+        (fluxPortraitRoot===primaryFluxRoot?primaryFluxProfile
+          :(await fluxPortraitWorker.verifyFluxInstall(fluxPortraitRoot)).profile):undefined
       const drawPortrait=fluxPortraitRoot&&fluxPortraitWorker?async(input:import('./local-h3-niko-anchors.js').GeneratedPortraitInput)=>
         fluxPortraitWorker.runFluxGpu(fluxPortraitRoot,{ prompt:input.prompt,seed:42,width:1024,height:1024,
-          reference:new Blob([Uint8Array.from(input.source)],{ type:'image/png' }) },signal):undefined
+          reference:new Blob([Uint8Array.from(input.source)],{ type:'image/png' }) },signal,undefined,fluxPortraitProfile):undefined
       const drawReturnScene=fluxPortraitRoot&&fluxPortraitWorker?async(input:DrawSceneInput)=>{
         const primary=input.references[0]?.png,secondary=input.continuityReference
         if(input.references.length!==1||!primary?.length||!secondary?.length)throw Error('Faltan las dos referencias cinematograficas reales.')
@@ -1468,13 +1471,13 @@ export class PluginInventoryGateway extends TypertRemoteService {
           prompt:input.prompt,width:input.width??1536,height:input.height??1024,seed:input.seed,
           reference:new Blob([Uint8Array.from(primary)],{ type:'image/png' }),
           secondaryReference:new Blob([Uint8Array.from(secondary)],{ type:'image/png' }),
-        },signal)
+        },signal,undefined,fluxPortraitProfile)
       }:undefined
       const repairScene=primaryFluxRoot&&primaryFluxWorker?async(input:import('./local-h3-niko-anchors.js').RepairSceneInput)=>
         primaryFluxWorker.runFluxGpu(primaryFluxRoot,{
           prompt:buildNikoLocalizedRepairPrompt(input),
           seed:input.seed??44,width:1536,height:1024,reference:new Blob([Uint8Array.from(input.candidate)],{ type:'image/png' }),
-        },signal):undefined
+        },signal,undefined,primaryFluxProfile):undefined
       return await generateLocalNiko(media, brief, local, signal, draw, preview, drawScene, drawPortrait, drawReturnScene,repairScene)
     }
     if ('scenes' in brief && (brief.artReferences?.length||brief.universalCast))throw Error('Biblioteca visual requiere el director local Niko activo.')
