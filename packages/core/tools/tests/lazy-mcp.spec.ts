@@ -587,6 +587,47 @@ describe('Phoenix Local universal discovery', () => {
     expect(constrained.sections.find(section => section.name === 'tools:sdk')?.text).toBe('')
   })
 
+  it('keeps a working tool available across exact lookups and honors caller order', async () => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    const names = ['sheet_edit', 'file_check', 'mcp__demo__lookup', 'audit_log', 'audit_logs', 'audit_log_details']
+    for (const name of names) ctx.tools.register(tool(name, 'audit_log details'))
+    const invoke = (id: string, name: string, args: Record<string, string | string[]>) =>
+      ctx.tools.execute({ signal, callId: CallId(id), name, agent, arguments: args })
+    await invoke('start', 'tool_search', { names: names.slice(0, 3) })
+    expect((await invoke('edit', 'sheet_edit', {})).isError).toBe(false)
+    for (const id of ['lookup', 'again']) {
+      const search = await invoke(id, 'tool_search', { query: 'audit_log' })
+      expect(search.value).toMatchObject({ selected: 1, tools: [{ name: 'audit_log' }] })
+    }
+    const offered = (await ctx.systemPrompt.assemble({ scope: agent })).tools.map(item => item.name)
+    expect(offered).toContain('sheet_edit')
+    expect(offered).toContain('mcp__demo__lookup')
+    expect(offered).not.toContain('file_check')
+    expect((await invoke('resume', 'sheet_edit', {})).isError).toBe(false)
+    const ordered = await invoke('priority', 'tool_search', { names: names.slice().reverse() })
+    expect(ordered.value).toMatchObject({ tools: names.slice().reverse().slice(0, 3).map(name => ({ name })) })
+  })
+
+  it('does not evict a working connector for a batch entry that cannot fit', async () => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    ctx.tools.register(tool('mcp__demo__lookup'))
+    for (const name of ['report_read', 'report_edit']) {
+      ctx.tools.register({ ...tool(name), parameters: {
+        type: 'object', properties: { note: { type: 'string', description: 'x'.repeat(3400) } },
+      } })
+    }
+    const search = (id: string, names: string[]) =>
+      ctx.tools.execute({ signal, callId: CallId(id), name: 'tool_search', agent, arguments: { names } })
+    await search('first', ['mcp__demo__lookup'])
+    expect((await search('next', ['report_read', 'report_edit'])).value).toMatchObject({ selected: 1 })
+    const offered = (await ctx.systemPrompt.assemble({ scope: agent })).tools.map(item => item.name)
+    expect(offered).toContain('mcp__demo__lookup')
+    expect(offered).toContain('report_read')
+    expect(offered).not.toContain('report_edit')
+  })
+
   it('discovers native tools and executes them without exposing the full catalog to local models', async () => {
     const { ctx, agent } = await mount()
     Object.assign(agent, { options: { provider: 'phoenix-local' } })

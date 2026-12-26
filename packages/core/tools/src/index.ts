@@ -1494,6 +1494,12 @@ export class ToolRuntime extends Service {
     // image_generation owns Codex -> local -> free. Once the attempt settles,
     // restore the tools needed to inspect, integrate and publish its result.
     ctx.on('tools/result', (exec, result) => {
+      // Refresh recency only for a successful, previously selected tool.
+      // Never admit a new name from an execution event.
+      if (!result.isError && exec.agent !== undefined && localDiscovery(exec.agent)) {
+        const active = this.discoveredMcpTools.get(exec.agent)
+        if (active?.delete(exec.name)) active.add(exec.name)
+      }
       if (exec.name === LOCAL_VIDEO_TOOL && exec.agent !== undefined) {
         this.nativeVideoResume.delete(exec.agent)
         const human=this.actualHumanText.get(exec.agent),query=localDiscoveryText(human??'')
@@ -2080,8 +2086,16 @@ export class ToolRuntime extends Service {
       : MAX_DISCOVERED_MCP_SCHEMA_CHARS
     const resultBudget = local ? 2_000 : MAX_MCP_TOOL_SEARCH_RESULT_CHARS
     const descriptionBudget = local ? 160 : MAX_MCP_TOOL_SUMMARY_DESCRIPTION_CHARS
+    const definitionByName = new Map(candidates.map(definition => [definition.name, definition]))
+    // Resolve only against this request's admitted catalog. Exact lookups
+    // must not consume the remaining slots with fuzzy neighbours.
+    const exact = local && names === undefined && query !== ''
+      ? candidates.find(item => item.name.toLocaleLowerCase() === query)
+      : undefined
     const matched = local
-      ? names !== undefined ? candidates.filter(definition => names.has(definition.name)) : rankLocalDiscovery(candidates, query)
+      ? names !== undefined
+        ? [...names].map(name => definitionByName.get(name)).filter((item): item is ToolDefinition => item !== undefined)
+        : exact ? [exact] : rankLocalDiscovery(candidates, query)
       : candidates.filter((definition) => {
         if (names !== undefined && !names.has(definition.name)) return false
         if (queryTerms.length === 0) return true
@@ -2095,7 +2109,6 @@ export class ToolRuntime extends Service {
     }
 
     const schemaLengths = new Map<string, number>()
-    const definitionByName = new Map(candidates.map(definition => [definition.name, definition]))
     const schemaLength = (definition: ToolDefinition): number => {
       const cached = schemaLengths.get(definition.name)
       if (cached !== undefined) return cached
@@ -2135,6 +2148,7 @@ export class ToolRuntime extends Service {
     const selected: JsonValue[] = []
     const selectedNames: string[] = []
     const selectedThisBatch = new Set<string>()
+    let batchChars = 0
     for (const definition of selectionCandidates) {
       if (selectedNames.length >= limit) break
       const schema = this.schemaOf(definition, true)
@@ -2203,6 +2217,9 @@ export class ToolRuntime extends Service {
         // Evict only prior-window entries. Never evict a name selected earlier
         // in this same batch; otherwise `selected` would overstate the active
         // prompt window when many large schemas match one search.
+        // If even removing every prior entry cannot make room, leave
+        // the working set intact instead of evicting it for a failed add.
+        if (batchChars + candidateLength > schemaBudget) continue
         while (activeSchemaChars + candidateLength > schemaBudget) {
           const prior = [...discovered].filter(name => !selectedThisBatch.has(name))
           const oldest = prior.find(name => name !== PUBLIC_BROWSER_NAVIGATE && name !== 'computer') ?? prior[0]
@@ -2217,6 +2234,7 @@ export class ToolRuntime extends Service {
 
       discovered.delete(definition.name)
       discovered.add(definition.name)
+      batchChars += candidateLength
       selectedThisBatch.add(definition.name)
       selected.push(resultEntry)
       selectedNames.push(schema.name)
