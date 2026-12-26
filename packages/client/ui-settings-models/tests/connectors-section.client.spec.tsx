@@ -1088,31 +1088,51 @@ describe('connectors settings section', () => {
     const api = { list: vi.fn(async () => ok({ entries: [] })),
       begin: vi.fn(), status: vi.fn(), answer: vi.fn(), cancel: vi.fn(), disconnect: vi.fn(),
     } as unknown as IApiClient['authorization']
-    const installCurated = vi.fn(async ({ connectorId }: { connectorId: string }) => ({
-      status: 'installed' as const,
-      connector: { entryId: connectorId + '-entry', serverName: connectorId,
-        url: `stdio://${connectorId}`,
-        source: { kind: 'curated' as const, connectorId },
-      },
-    }))
+    const installed = new Set<string>()
+    const gate = Promise.withResolvers<undefined>()
+    const connector = (connectorId: string) => ({ entryId: connectorId + '-entry', serverName: connectorId,
+      url: `stdio://${connectorId}`, source: { kind: 'curated' as const, connectorId } })
+    const installCurated = vi.fn(async ({ connectorId }: { connectorId: string }) => {
+      if (connectorId === 'microsoft-workiq') await gate.promise
+      installed.add(connectorId)
+      return { status: 'installed' as const, connector: connector(connectorId) }
+    })
     renderHub(api, { mcpRegistry: {
-      state: vi.fn(async () => ({ managed: [], runtime: [] })),
+      state: vi.fn(async () => ({ managed: [...installed].map(connector), runtime: [...installed].map(serverName => ({
+        serverName, transport: 'stdio' as const, status: 'ready' as const, toolNames: ['mcp__' + serverName + '__read'],
+      })) })),
       install: vi.fn(), installCurated, search: vi.fn(),
     } })
-    for (const id of ['microsoft-workiq', 'microsoft-azure'] as const) {
+    const controls = (id: string) => {
       const card = document.querySelector(`[data-connector-id="${id}"]`)!
       const install = Array.from(card.querySelectorAll('button')).find(b => b.textContent === 'Install')!
       const checkbox = card.querySelector('input[type="checkbox"]') as HTMLInputElement
-      expect(install).toBeTruthy()
+      return { card, install, checkbox }
+    }
+    for (const id of ['microsoft-workiq', 'microsoft-azure']) {
+      const { card, install, checkbox } = controls(id)
       expect(install.disabled).toBe(true)
       expect(checkbox.checked).toBe(false)
       expect(card.textContent).toContain('Comprendo que debo autorizar los costes')
-      fireEvent.click(checkbox)
-      expect(checkbox.checked).toBe(true)
-      expect(install.disabled).toBe(false)
       fireEvent.click(install)
-      await waitFor(() => expect(installCurated).toHaveBeenCalledWith({ connectorId: id }))
     }
+    expect(installCurated).not.toHaveBeenCalled()
+    const workiq = controls('microsoft-workiq')
+    fireEvent.click(workiq.checkbox)
+    expect(workiq.install.disabled).toBe(false)
+    fireEvent.click(workiq.install)
+    await waitFor(() => expect(installCurated).toHaveBeenCalledWith({ connectorId: 'microsoft-workiq' }))
+    const azure = controls('microsoft-azure')
+    fireEvent.click(azure.checkbox)
+    expect(azure.checkbox.checked).toBe(true)
+    expect(azure.install.disabled).toBe(true)
+    fireEvent.click(azure.install)
+    expect(installCurated).toHaveBeenCalledTimes(1)
+    gate.resolve(undefined)
+    await waitFor(() => expect(controls('microsoft-azure').install.disabled).toBe(false))
+    fireEvent.click(controls('microsoft-azure').install)
+    await waitFor(() => expect(installCurated).toHaveBeenCalledWith({ connectorId: 'microsoft-azure' }))
+    expect(installCurated).toHaveBeenCalledTimes(2)
     expect(api.begin).not.toHaveBeenCalled()
   })
 
