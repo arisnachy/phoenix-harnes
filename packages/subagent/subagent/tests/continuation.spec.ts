@@ -65,7 +65,7 @@ afterEach(async () => {
 })
 
 /** Boot the full continuable stack: loop, persistence, providers, and subagents. */
-async function setupWith(adapter: LlmAdapter, options: { persistence?: boolean } = {}) {
+async function setupWith(adapter: LlmAdapter, options: { persistence?: boolean; autoContinueMaxSegments?: number } = {}) {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx)
   let disposePersistence: (() => Promise<void>) | undefined
@@ -80,7 +80,10 @@ async function setupWith(adapter: LlmAdapter, options: { persistence?: boolean }
       rmSync(persistedRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
     })
   }
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {
+    agents: [],
+    ...options.autoContinueMaxSegments === undefined ? {} : { autoContinueMaxSegments: options.autoContinueMaxSegments },
+  })
   await ctx.plugin(SubagentRuntime)
   await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
   await ctx.plugin(SubagentFork, { providerName: 'fork' })
@@ -89,7 +92,7 @@ async function setupWith(adapter: LlmAdapter, options: { persistence?: boolean }
   return { ctx, parent, disposePersistence, root }
 }
 
-async function setup(script: Script, options: { persistence?: boolean } = {}) {
+async function setup(script: Script, options: { persistence?: boolean; autoContinueMaxSegments?: number } = {}) {
   const adapter = new MockAdapter(script)
   const booted = await setupWith(adapter, options)
   return { ...booted, adapter }
@@ -1309,7 +1312,7 @@ describe('continuable review regressions', () => {
         { type: 'text-delta', index: 0, text: 'partial' },
         { type: 'block-end', index: 0, block: { type: 'text', text: 'partial' } },
         { type: 'finish', reason: { kind: 'max-tokens' } }],
-    ]))
+    ]), { autoContinueMaxSegments: 0 })
     const ends: SubagentRunEndInfo[] = []
     ctx.on('subagent/end', (info) => { ends.push(info) })
 
@@ -1319,6 +1322,24 @@ describe('continuable review regressions', () => {
     await vi.waitFor(() => { expect(ends).toHaveLength(1) })
     // Deriving this from disposal success would report the failure as completed.
     expect(ends[0]!.stopReason).toBe('max-tokens')
+  })
+
+  it('continues a truncated child by default before reporting its actual settlement', async () => {
+    const { ctx, parent, adapter } = await setup([maxTokensResponse('partial'), textResponse('completed answer')])
+    parkParent(ctx, parent)
+    const ends: SubagentRunEndInfo[] = []
+    ctx.on('subagent/end', (info) => { ends.push(info) })
+    const started = await ctx.subagents.startContinuable(startSpec(parent))
+    await waitNoActivation(ctx, started.childId)
+    await vi.waitFor(() => { expect(ends).toHaveLength(1) })
+    expect(adapter.requests).toHaveLength(2)
+    expect(ends[0]!.stopReason).toBe('completed')
+    expect(ends[0]!.lastAssistantMessage).toEqual([{ type: 'text', text: 'completed answer' }])
+    const loaded = await ctx.sessionPersistence.load(started.childId)
+    expect(loaded.events.filter(event => event.type === 'assistant/message').map(event => event.data.message.content))
+      .toEqual([[{ type: 'text', text: 'partial' }], [{ type: 'text', text: 'completed answer' }]])
+    expect(loaded.events.some(event => event.type === 'user/message' && event.data.source.kind === 'plugin'
+      && event.data.source.plugin === 'agent-loop-auto-continue')).toBe(true)
   })
 
   it('rejects a live delivery whose caller signal aborted before admission', async () => {
@@ -1377,7 +1398,7 @@ describe('continuable review regressions', () => {
         { type: 'usage', usage: { inputTokens: 20, outputTokens: 5 } },
         { type: 'finish', reason: { kind: 'max-tokens' } },
       ],
-    ])
+    ], { autoContinueMaxSegments: 0 })
     ctx.tools.register(defineTool({
       name: 'noop',
       description: 'does nothing',
@@ -1808,7 +1829,10 @@ describe('continuable settlement delivery', () => {
   })
 
   it('delivers the terminal reason when the child never had a chance to report', async () => {
-    const { ctx, parent } = await setup([maxTokensResponse('half an ans'), textResponse('parent ack')])
+    const { ctx, parent } = await setup(
+      [maxTokensResponse('half an ans'), textResponse('parent ack')],
+      { autoContinueMaxSegments: 0 },
+    )
     const started = await ctx.subagents.startContinuable(startSpec(parent))
     await waitNoActivation(ctx, started.childId)
 

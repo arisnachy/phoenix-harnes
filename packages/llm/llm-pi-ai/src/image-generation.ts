@@ -679,6 +679,7 @@ async function generateWithNativeFastSd(
 
 interface HostFluxImage {
   fluxGpuConfigured(): boolean
+  fluxImageModel?(): string
   generateFluxImage(
     args: { prompt: string; width: number; height: number; seed: number; reference?: Blob },
     signal: AbortSignal,
@@ -706,7 +707,7 @@ async function generateWithFluxGpu(
     throw new Error('FLUX no devolvió un PNG válido.')
   }
   const { path, attachment } = await persistProviderRaster(ctx, data, 'image/png', 'flux-gpu')
-  return { provider: 'local', model: 'FLUX.2 Klein 4B FP8', path, attachment }
+  return { provider: 'local', model: flux.fluxImageModel?.() ?? 'FLUX.2 Klein 4B FP8', path, attachment }
 }
 
 async function generateWithLocalProvider(

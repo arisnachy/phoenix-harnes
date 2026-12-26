@@ -23,11 +23,12 @@ async function mountInvariants(ctx: Context): Promise<void> {
   await ctx.plugin(AgentLoopInvariant)
 }
 
-async function setup(script: Script, parentOptions: Partial<AgentOptions> = {}) {
+async function setup(script: Script, parentOptions: Partial<AgentOptions> = {}, autoContinueMaxSegments?: number) {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx)
   await mountInvariants(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, { agents: [],
+    ...(autoContinueMaxSegments === undefined ? {} : { autoContinueMaxSegments }) })
   await ctx.plugin(SubagentRuntime)
   const adapter = new MockAdapter(script)
   ctx.llm.registerAdapter(['mock'], adapter)
@@ -146,7 +147,7 @@ describe('startInProcessRun', () => {
     expect(ctx.sessions.list()).toHaveLength(beforeSessions)
   })
   it('reports the turn outcome when later metadata is appended during flush', async () => {
-    const { ctx, parent } = await setup([maxTokensResponse('partial answer')])
+    const { ctx, parent } = await setup([maxTokensResponse('partial answer')], {}, 0)
     let injected = false
     ctx.on('session/flush', (session) => {
       if (injected || session.header.parentSession === undefined) return
@@ -182,7 +183,7 @@ describe('startInProcessRun', () => {
         { type: 'usage', usage: { inputTokens: 20, outputTokens: 5 } },
         { type: 'finish', reason: { kind: 'max-tokens' } },
       ],
-    ])
+    ], {}, 0)
     const disposeNoop = ctx.tools.register(defineContentToolFixture({
       name: 'noop', description: 'probe', parameters: {},
       execute() { return Promise.resolve([{ type: 'text', text: 'noop result' }]) },
@@ -193,6 +194,24 @@ describe('startInProcessRun', () => {
     expect(text(result.output)).toBe('partial one')
     await run.dispose()
     disposeNoop()
+  })
+
+  it('continues a truncated child with the default production recovery', async () => {
+    const { ctx, parent, adapter } = await setup([maxTokensResponse('partial answer'), textResponse('final answer')])
+    const run = await startInProcessRun(request(parent), {})
+    try {
+      const result = await run.result
+      const events = ctx.agents.get(run.id)!.session.events
+      expect(adapter.requests).toHaveLength(2)
+      expect(result.stopReason).toBe('completed')
+      expect(text(result.output)).toBe('final answer')
+      const messages = events.filter(event => event.type === 'assistant/message')
+      expect(JSON.stringify(messages)).toContain('partial answer')
+      expect(JSON.stringify(messages)).toContain('final answer')
+      expect(events.filter(event => event.type === 'turn/end')).toHaveLength(1)
+    } finally {
+      await run.dispose()
+    }
   })
 
   it('seeds a forked child but reads only the child-owned output', async () => {

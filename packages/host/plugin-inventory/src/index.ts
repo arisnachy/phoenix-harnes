@@ -6,7 +6,7 @@ import { localMediaJobState, localVideoMediaReady, setupMissingMediaForVideo, st
 import { configuredRef2vaRoot, loadRef2vaWorker, readRef2vaGuide } from './local-h3-ref2va.js'
 import { verifyLocalH3, renderLocalH3 } from './local-h3-video.js'
 import { configuredQwenTrialRoot, loadQwenTrialWorker, qwenImagePreferred, qwenImageTrialStatus } from './qwen-image-trial.js'
-import { configuredFluxRoot, loadFluxWorker, type FluxImageInput } from './flux-image.js'
+import { configuredFluxRoot, configuredFluxModel, loadFluxWorker, type FluxImageInput } from './flux-image.js'
 import { applyLocalContextPreference } from './local-model/context-preference.js'
 /** Read-only Loader inventory plus trusted PHOENIX update and local-model controls. */
 
@@ -1251,12 +1251,13 @@ export class PluginInventoryGateway extends TypertRemoteService {
     const local = await this.localModel
     if (!local.withImageGpuTurn) throw new Error('Strata no puede ceder la GPU de manera segura.')
     const worker = await loadFluxWorker()
-    await worker.verifyFluxInstall(root)
-    return await local.withImageGpuTurn(() => worker.runFluxGpu(root, args, signal), signal)
+    const { profile } = await worker.preflightFluxGpuRequest(root, args, signal)
+    return await local.withImageGpuTurn(() => worker.runFluxGpu(root, args, signal, undefined, profile), signal)
   }
 
   /** Owner-selected local image preference. */
   qwenImagePreferred(): boolean { return qwenImagePreferred() }
+  fluxImageModel(): string { return configuredFluxModel() }
 
   /** Read local Qwen image file presence without loading any model. */
   qwenImageTrialStatus(): ReturnType<typeof qwenImageTrialStatus> { return qwenImageTrialStatus() }

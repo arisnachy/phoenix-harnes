@@ -1088,31 +1088,51 @@ describe('connectors settings section', () => {
     const api = { list: vi.fn(async () => ok({ entries: [] })),
       begin: vi.fn(), status: vi.fn(), answer: vi.fn(), cancel: vi.fn(), disconnect: vi.fn(),
     } as unknown as IApiClient['authorization']
-    const installCurated = vi.fn(async ({ connectorId }: { connectorId: string }) => ({
-      status: 'installed' as const,
-      connector: { entryId: connectorId + '-entry', serverName: connectorId,
-        url: `stdio://${connectorId}`,
-        source: { kind: 'curated' as const, connectorId },
-      },
-    }))
+    const installed = new Set<string>()
+    const gate = Promise.withResolvers<undefined>()
+    const connector = (connectorId: string) => ({ entryId: connectorId + '-entry', serverName: connectorId,
+      url: `stdio://${connectorId}`, source: { kind: 'curated' as const, connectorId } })
+    const installCurated = vi.fn(async ({ connectorId }: { connectorId: string }) => {
+      if (connectorId === 'microsoft-workiq') await gate.promise
+      installed.add(connectorId)
+      return { status: 'installed' as const, connector: connector(connectorId) }
+    })
     renderHub(api, { mcpRegistry: {
-      state: vi.fn(async () => ({ managed: [], runtime: [] })),
+      state: vi.fn(async () => ({ managed: [...installed].map(connector), runtime: [...installed].map(serverName => ({
+        serverName, transport: 'stdio' as const, status: 'ready' as const, toolNames: ['mcp__' + serverName + '__read'],
+      })) })),
       install: vi.fn(), installCurated, search: vi.fn(),
     } })
-    for (const id of ['microsoft-workiq', 'microsoft-azure'] as const) {
+    const controls = (id: string) => {
       const card = document.querySelector(`[data-connector-id="${id}"]`)!
       const install = Array.from(card.querySelectorAll('button')).find(b => b.textContent === 'Install')!
       const checkbox = card.querySelector('input[type="checkbox"]') as HTMLInputElement
-      expect(install).toBeTruthy()
+      return { card, install, checkbox }
+    }
+    for (const id of ['microsoft-workiq', 'microsoft-azure']) {
+      const { card, install, checkbox } = controls(id)
       expect(install.disabled).toBe(true)
       expect(checkbox.checked).toBe(false)
       expect(card.textContent).toContain('Comprendo que debo autorizar los costes')
-      fireEvent.click(checkbox)
-      expect(checkbox.checked).toBe(true)
-      expect(install.disabled).toBe(false)
       fireEvent.click(install)
-      await waitFor(() => expect(installCurated).toHaveBeenCalledWith({ connectorId: id }))
     }
+    expect(installCurated).not.toHaveBeenCalled()
+    const workiq = controls('microsoft-workiq')
+    fireEvent.click(workiq.checkbox)
+    expect(workiq.install.disabled).toBe(false)
+    fireEvent.click(workiq.install)
+    await waitFor(() => expect(installCurated).toHaveBeenCalledWith({ connectorId: 'microsoft-workiq' }))
+    const azure = controls('microsoft-azure')
+    fireEvent.click(azure.checkbox)
+    expect(azure.checkbox.checked).toBe(true)
+    expect(azure.install.disabled).toBe(true)
+    fireEvent.click(azure.install)
+    expect(installCurated).toHaveBeenCalledTimes(1)
+    gate.resolve(undefined)
+    await waitFor(() => expect(controls('microsoft-azure').install.disabled).toBe(false))
+    fireEvent.click(controls('microsoft-azure').install)
+    await waitFor(() => expect(installCurated).toHaveBeenCalledWith({ connectorId: 'microsoft-azure' }))
+    expect(installCurated).toHaveBeenCalledTimes(2)
     expect(api.begin).not.toHaveBeenCalled()
   })
 
@@ -1281,7 +1301,7 @@ describe('connectors settings section', () => {
     } })
     const card = document.querySelector('[data-connector-id="neon"]')!
     const button = Array.from(card.querySelectorAll('button'))
-      .find(b => b.textContent === 'Find connector')
+      .find(b => b.textContent === connectorEn.findConnector)
     expect(button).toBeTruthy()
     fireEvent.click(button!)
     await waitFor(() => expect(search).toHaveBeenCalledWith({ query: 'Neon', limit: 12 }))
@@ -1713,7 +1733,7 @@ describe('connectors settings section', () => {
     })
   })
 
-  it('opens Notion directly when its provider consent URL arrives', async () => {
+  it('repairs missing Notion flow then opens consent only after explicit authorization', async () => {
     const consentUrl = 'https://www.notion.so/oauth/authorize?client_id=phoenix-test'
     const popupDocument = document.implementation.createHTMLDocument()
     const popup = {
@@ -1724,6 +1744,7 @@ describe('connectors settings section', () => {
     }
     const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
     const reconnect = vi.fn(async () => ({ accepted: true }))
+    const repair = vi.fn(async () => ({ status: 'already-installed' as const, connector: authRequired.managed[0]! }))
     const entry = {
       key: 'mcp-client/notion',
       label: 'MCP notion',
@@ -1731,7 +1752,7 @@ describe('connectors settings section', () => {
       inFlight: false,
     }
     const list = vi.fn(() => Promise.resolve(ok({
-      entries: reconnect.mock.calls.length === 0 ? [] : [entry],
+      entries: repair.mock.calls.length === 0 ? [] : [entry],
     })))
     const begin = vi.fn(() => Promise.resolve(ok({
       attemptId: 'de305d54-75b4-431b-adb2-eb6b9e546117',
@@ -1764,15 +1785,31 @@ describe('connectors settings section', () => {
     const mcpRegistry = {
       state: vi.fn(async () => authRequired),
       reconnect,
-      install: vi.fn(), search: vi.fn(), repair: vi.fn(), remove: vi.fn(),
+      install: vi.fn(), search: vi.fn(), repair, remove: vi.fn(),
     }
 
     try {
       renderHub(api, { mcpRegistry })
-      const card = (await screen.findByText('Notion')).closest('article')
-      const authorize = Array.from(card?.querySelectorAll('button') ?? [])
-        .find(button => button.textContent === 'Authorize')
-      expect(authorize).toBeTruthy()
+      const repairButton = await waitFor(() => {
+        const card = document.querySelector('[data-connector-id="notion"]')
+        const button = Array.from(card?.querySelectorAll('button') ?? [])
+          .find(button => button.textContent === connectorEn.repair)
+        expect(button).toBeTruthy()
+        return button!
+      })
+      expect(begin).not.toHaveBeenCalled()
+      fireEvent.click(repairButton)
+      await waitFor(() => expect(repair).toHaveBeenCalledWith({ entryId: 'managed-notion' }))
+      expect(begin).not.toHaveBeenCalled()
+      expect(open).not.toHaveBeenCalled()
+      expect(reconnect).not.toHaveBeenCalled()
+      const authorize = await waitFor(() => {
+        const card = document.querySelector('[data-connector-id="notion"]')
+        const button = Array.from(card?.querySelectorAll('button') ?? [])
+          .find(button => button.textContent === connectorEn.authorize)
+        expect(button).toBeTruthy()
+        return button!
+      })
 
       fireEvent.click(authorize!)
 
@@ -2061,6 +2098,10 @@ describe('connectors settings section', () => {
           kind: 'account' as const,
           provider: 'Google Workspace',
           connectors: [{
+            id: 'google-drive', name: 'Drive', description: 'Unverified drive.',
+            category: 'Productivity', accessible: true, enabled: true,
+            installed: true, callable: false,
+          }, {
             id: 'gmail', name: 'Gmail', description: 'Read and send mail.',
             category: 'Communication', accessible: true, enabled: true,
             installed: true, callable: true,
@@ -2074,6 +2115,7 @@ describe('connectors settings section', () => {
     await screen.findAllByText('Connected · callable')
     fireEvent.click(screen.getByRole('button', { name: 'Connected' }))
     expect(screen.getByText('Gmail')).toBeTruthy()
+    expect(screen.queryByText('Drive')).toBeNull()
     expect(screen.queryByText('Firebase')).toBeNull()
     expect(screen.queryByText('BigQuery')).toBeNull()
   })
@@ -2232,6 +2274,36 @@ describe('connectors settings section', () => {
     expect(screen.getByRole('button', { name: 'Reauthorize' })).toBeTruthy()
   })
 
+  it('does not bind a lookalike legacy runtime to the curated Figma authorization', async () => {
+    const api = {
+      list: vi.fn(() => Promise.resolve(ok({ entries: [{
+        key: 'mcp-client/figma-figma-lookalike',
+        label: 'Unverified Figma-like server',
+        methods: [{ id: 'oauth', label: 'Authorize lookalike' }],
+        inFlight: false,
+        stored: { kind: 'grant' as const },
+        disconnectable: true as const,
+      }] }))),
+      begin: vi.fn(), status: vi.fn(), answer: vi.fn(), cancel: vi.fn(), disconnect: vi.fn(),
+    } as unknown as IApiClient['authorization']
+    const mcpRegistry = {
+      search: vi.fn(), install: vi.fn(),
+      state: vi.fn(async () => ({
+        managed: [], runtime: [{
+          serverName: 'figma-figma-lookalike', transport: 'streamable-http' as const,
+          status: 'auth-required' as const, reasonCode: 'authorization-required' as const, toolNames: [],
+        }],
+      })),
+    }
+    renderHub(api, { mcpRegistry })
+    await waitFor(() => expect(document.querySelector('[data-connector-id="figma"]')?.textContent)
+      .toContain(connectorEn.authorizationRequiredStatus))
+    const card = document.querySelector('[data-connector-id="figma"]')!
+    expect(card.textContent).not.toContain(connectorEn.tokenExpiredStatus)
+    expect(Array.from(card.querySelectorAll('button')).some(b => b.textContent === connectorEn.reauthorize)).toBe(false)
+    expect(api.begin).not.toHaveBeenCalled()
+  })
+
   it('explains why header-protected registry remotes cannot be auto-installed', async () => {
     const api = {
       list: vi.fn(() => Promise.resolve(ok({ entries: [] }))),
@@ -2340,7 +2412,7 @@ describe('connectors settings section', () => {
     await waitFor(() => {
       const card = document.querySelector('[data-connector-id="notion"]')
       expect(card?.textContent).toContain('Authorization required')
-      expect(card?.textContent).not.toContain('Install')
+      expect(Array.from(card?.querySelectorAll('button') ?? []).some(b => b.textContent === connectorEn.install)).toBe(false)
     })
     const card = document.querySelector('[data-connector-id="notion"]')!
     const authorize = Array.from(card.querySelectorAll('button')).find(b => b.textContent === 'Authorize')
@@ -2416,13 +2488,22 @@ describe('connectors settings section', () => {
       list: vi.fn(() => Promise.resolve(ok({ entries: [] }))),
       begin: vi.fn(), status: vi.fn(), answer: vi.fn(), cancel: vi.fn(), disconnect: vi.fn(),
     } as unknown as IApiClient['authorization']
+    const connector = { entryId: 'empty-tools-entry', serverName: 'empty-tools-fixture',
+      url: 'https://mcp.example.com/empty-tools-fixture',
+      source: { kind: 'registry' as const, name: 'io.example/empty-tools-fixture', version: '1.0.0' } }
+    let tools: string[] = []
+    const repair = vi.fn(async () => {
+      tools = ['mcp__empty-tools-fixture__test']
+      return { status: 'already-installed' as const, connector }
+    })
     const mcpRegistry = {
+      repair,
       state: vi.fn(async () => ({
         runtime: [{
           serverName: 'empty-tools-fixture',
           transport: 'streamable-http' as const,
           status: 'ready' as const,
-          toolNames: [],
+          toolNames: tools,
         }],
         managed: [{
           entryId: 'empty-tools-entry',
@@ -2454,8 +2535,15 @@ describe('connectors settings section', () => {
     renderHub(api, { mcpRegistry })
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search connectors' }), { target: { value: 'empty-tools-fixture' } })
     const card = (await screen.findByText('Empty Tools MCP')).closest('article')
-    expect(card?.textContent).toContain('Connected · no tools exposed')
-    expect(card?.textContent).not.toContain('Connected · callable')
+    expect(card?.textContent).toContain(connectorEn.registryNoToolsStatus)
+    expect(card?.textContent).not.toContain(connectorEn.callableStatus)
+    expect(repair).not.toHaveBeenCalled()
+    const button = Array.from(card!.querySelectorAll('button')).find(b => b.textContent === connectorEn.repair)
+    expect(button).toBeDefined()
+    fireEvent.click(button!)
+    await waitFor(() => expect(repair).toHaveBeenCalledWith({ entryId: connector.entryId }))
+    await waitFor(() => expect(card?.textContent).toContain(connectorEn.callableStatus))
+    expect(repair).toHaveBeenCalledTimes(1)
   })
 
   it('marks a persisted registry connector with no runtime as broken and removable', async () => {
@@ -2593,7 +2681,8 @@ describe('connectors settings section', () => {
     fireEvent.click(screen.getByRole('button', { name: 'All' }))
     const search = screen.getByRole('searchbox', { name: 'Search connectors' })
     fireEvent.change(search, { target: { value: 'hackathons' } })
-    expect(screen.getByText('Devpost')).toBeTruthy()
-    expect(screen.queryByText('Gmail')).toBeNull()
+    const card = document.querySelector('[data-connector-id="devpost"]')
+    expect(card?.textContent).toContain('Devpost Hackathons')
+    expect(document.querySelector('[data-connector-id="google-workspace"]')).toBeNull()
   })
 })

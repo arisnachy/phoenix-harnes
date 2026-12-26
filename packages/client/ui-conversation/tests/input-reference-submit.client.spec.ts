@@ -112,9 +112,10 @@ describe('reference submission', () => {
 
     shell.submit('queue')
     await vi.waitFor(() => {
+      expect(sink).toHaveBeenNthCalledWith(2, mention, [], 'queue', expect.any(AbortSignal))
+      expect(shell.snapshot.phase).toBe('plain')
       expect(shell.snapshot.draft).toBe('')
     })
-    expect(sink).toHaveBeenNthCalledWith(2, mention, [], 'queue', expect.any(AbortSignal))
     expect(shell.snapshot.occurrences).toEqual([])
     expect(serializeReference).toHaveBeenCalledTimes(2)
   })
@@ -164,6 +165,36 @@ describe('reference submission', () => {
     expect(shell.snapshot.draft).toBe('send this')
   })
 
+  it('aborts reference serialization and restores the persisted canonical draft on teardown', async () => {
+    let signal: AbortSignal | undefined
+    const sink = vi.fn()
+    const mirror = vi.fn()
+    const inputTriggers = {
+      serializeReference: (_source: string, _ref: string, received: AbortSignal) => {
+        signal = received
+        return new Promise<string>(() => {})
+      },
+      track: vi.fn(),
+    } as unknown as InputTriggerController
+    const shell = new SessionInputShell({
+      actx: {} as ClientContext,
+      inputTriggers: () => inputTriggers,
+      defaultSink: sink,
+      commandImages,
+    })
+    shell.bindMirror(mirror)
+    chip(shell)
+    shell.submit()
+    expect(signal?.aborted).toBe(false)
+    expect(shell.snapshot.draft).toBe('')
+    shell.dispose()
+    expect(signal?.aborted).toBe(true)
+    expect(shell.snapshot.phase).toBe('plain')
+    expect(shell.snapshot.draft).toBe('@Research ')
+    expect(shell.snapshot.occurrences).toHaveLength(1)
+    expect(mirror).toHaveBeenLastCalledWith(mention + ' ')
+    expect(sink).not.toHaveBeenCalled()
+  })
   it('retains a rejected default message without duplicating its prompt error notice', async () => {
     const shell = new SessionInputShell({
       actx: {} as ClientContext,

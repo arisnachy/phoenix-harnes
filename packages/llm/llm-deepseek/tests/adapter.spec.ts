@@ -1831,7 +1831,6 @@ describe('plugin registration and config', () => {
     [[{ id: 'm', name: '' }], /empty name/],
     [[{ id: 'm', contextWindow: 0 }], /contextWindow/],
     [[{ id: 'm', contextWindow: 1.5 }], /contextWindow/],
-    [[{ id: 'm', inputModalities: [] }], /inputModalities/],
     [[{ id: 'm', inputModalities: ['text', 'text'] }], /inputModalities must not contain duplicates/],
     [[{
       id: 'm',
@@ -1851,12 +1850,32 @@ describe('plugin registration and config', () => {
   })
 
   const invalidProgrammaticModalities: Array<[LlmDeepSeek.DeepSeekCatalogModel[], RegExp]> = [
-    [[{ id: 'm', inputModalities: [] }], /inputModalities must not be empty/],
     [[{
       id: 'm',
       inputModalities: ['audio'] as unknown as NonNullable<LlmDeepSeek.DeepSeekCatalogModel['inputModalities']>,
     }], /inputModalities must contain only "text" and "image"/],
   ]
+
+  it('repairs empty programmatic legacy declarations using the vendor capabilities', () => {
+    const options = resolveAdapterOptions({ models: [
+      { id: 'm', inputModalities: [] },
+      { id: 'deepseek-flash', inputModalities: [] },
+    ] })
+    expect(options.models).toMatchObject([
+      { id: 'm', inputModalities: ['text'] },
+      { id: 'deepseek-flash', inputModalities: ['text', 'image'] },
+    ])
+  })
+
+  it.each([
+    [['text', 'text'], /must not contain duplicates/],
+    [['audio'], /must contain only "text" and "image"/],
+  ] as const)('rejects malformed declarations even on known vision aliases', (inputModalities, message) => {
+    expect(() => resolveAdapterOptions({ models: [{
+      id: 'deepseek-flash',
+      inputModalities: [...inputModalities] as unknown as NonNullable<LlmDeepSeek.DeepSeekCatalogModel['inputModalities']>,
+    }] })).toThrow(message)
+  })
 
   it.each(invalidProgrammaticModalities)('rejects programmatic modality config that bypasses the schema', (models, message) => {
     expect(() => resolveAdapterOptions({ models: [...models] })).toThrow(message)
