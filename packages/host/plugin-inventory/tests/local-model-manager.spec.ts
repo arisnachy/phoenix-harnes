@@ -1,3 +1,5 @@
+import * as strata from '../src/local-model/strata-runtime.ts'
+import * as strataMaintenance from '../src/local-model/strata-manager.ts'
 import * as rustingStrata from '../src/local-model/rustingstrata-runtime.js'
 import { describe, expect, it, vi } from 'vitest'
 import { createLocalModelPaths } from '../src/local-model/paths.js'
@@ -1465,4 +1467,99 @@ it('defers a foreign Ollama resident and retries a stale deferred profile withou
   await manager.refreshContextCalibration?.()
   expect(calibrate).toHaveBeenCalledTimes(2)
   expect(manager.snapshot().contextCalibration?.safeContext).toBe(16384)
+})
+
+describe('media GPU maintenance fence', () => {
+  const gib = 1024 ** 3
+  async function fixture() {
+    const model = { id: 'strata:memory-fixture', backend: 'strata', strataId: 'memory-fixture',
+      strataModelName: 'memory-fixture', displayName: 'Memory fixture', contextWindow: 131072,
+      maxTokens: 131071, sizeBytes: 20 * gib, estimatedRamBytes: 25 * gib, recommended: false,
+      profileHash: 'a'.repeat(64) } as const
+    const catalog = vi.spyOn(strata, 'listInstalledStrataModels').mockResolvedValue([model])
+    const { dependencies } = harness({ selectedModelId: model.id, installedModelIds: [model.id] })
+    dependencies.enableStrata = true
+    const events: string[] = []
+    let ram = 9 * gib
+    let releasedRam = 28 * gib
+    dependencies.freeMemoryBytes = () => { events.push('measure'); return ram }
+    const start = vi.spyOn(strata, 'startInstalledStrata').mockImplementation(async (entry) => {
+      events.push('start:' + String(entry.profileHash))
+      ram = 9 * gib
+      return { baseUrl: 'http://127.0.0.1:17842/v1', pid: 4242, releaseIfExited: () => false,
+        stop: async () => { events.push('stop'); ram = releasedRam } }
+    })
+    const manager = await createLocalModelRuntimeManager(dependencies)
+    await manager.start()
+    events.length = 0
+    return { manager, model, events, start, catalog,
+      setReleasedRam: (bytes: number) => { releasedRam = bytes },
+      cleanup: () => { start.mockRestore(); catalog.mockRestore() } }
+  }
+
+  it('fences Strata maintenance from before the media shutdown through model restoration', async () => {
+    const f = await fixture()
+    let held = false
+    const hold = vi.spyOn(strataMaintenance, 'holdStrataLifecycle').mockImplementation(() => {
+      held = true
+      f.events.push('hold')
+      return () => { held = false; f.events.push('release') }
+    })
+    const wait = vi.spyOn(strataMaintenance, 'waitForStrataMaintenance').mockImplementation(async () => {
+      expect(held).toBe(true)
+      f.events.push('wait')
+    })
+    try {
+      await expect(f.manager.withImageGpuTurn!(async () => {
+        f.events.push('render')
+        expect(held).toBe(true)
+        return 'png'
+      }, new AbortController().signal)).resolves.toBe('png')
+      expect(f.events).toEqual(['hold', 'wait', 'stop', 'render', 'start:' + f.model.profileHash, 'release'])
+      expect(held).toBe(false)
+      expect(f.manager.snapshot().phase).toBe('running')
+    } finally { hold.mockRestore(); wait.mockRestore(); f.cleanup() }
+  })
+
+  it('keeps the maintenance hold during early publication and releases after restoration fails', async () => {
+    const f = await fixture()
+    let held = false
+    const hold = vi.spyOn(strataMaintenance, 'holdStrataLifecycle').mockImplementation(() => {
+      held = true
+      return () => { held = false }
+    })
+    const wait = vi.spyOn(strataMaintenance, 'waitForStrataMaintenance').mockResolvedValue(undefined)
+    const restore = Promise.withResolvers<never>()
+    void restore.promise.catch(() => {})
+    f.start.mockImplementationOnce(async () => await restore.promise)
+    try {
+      const result = await f.manager.withImageGpuTurn!(async () => 'png', new AbortController().signal,
+        { publishBeforeRestore: true })
+      expect(result).toBe('png')
+      expect(held).toBe(true)
+      const finished = f.manager.waitForMediaRestore!(new AbortController().signal)
+      restore.reject(new Error('restoration failed'))
+      await expect(finished).rejects.toThrow()
+      expect(held).toBe(false)
+    } finally {
+      restore.reject(new Error('restore cancelled'))
+      await f.manager.waitForMediaRestore!(new AbortController().signal).catch(() => {})
+      hold.mockRestore(); wait.mockRestore(); f.cleanup()
+    }
+  })
+
+  it('leaves the runtime running when existing maintenance cannot finish and releases its reservation', async () => {
+    const f = await fixture()
+    const release = vi.fn()
+    const hold = vi.spyOn(strataMaintenance, 'holdStrataLifecycle').mockReturnValue(release)
+    const wait = vi.spyOn(strataMaintenance, 'waitForStrataMaintenance').mockRejectedValue(new Error('maintenance busy'))
+    const render = vi.fn(async () => 'png')
+    try {
+      await expect(f.manager.withImageGpuTurn!(render, new AbortController().signal)).rejects.toThrow('maintenance busy')
+      expect(render).not.toHaveBeenCalled()
+      expect(f.events).toEqual([])
+      expect(f.manager.snapshot().phase).toBe('running')
+      expect(release).toHaveBeenCalledTimes(1)
+    } finally { hold.mockRestore(); wait.mockRestore(); f.cleanup() }
+  })
 })
