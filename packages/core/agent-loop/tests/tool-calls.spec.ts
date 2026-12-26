@@ -5,7 +5,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@phoenix-ai/cordis'
-import { createUserMessage, CallId, StreamChunk  } from '@phoenix-ai/dsh-llm'
+import { createUserMessage, CallId, HarnessError, StreamChunk  } from '@phoenix-ai/dsh-llm'
 import SessionStore, { SessionEvent, SessionId } from '@phoenix-ai/dsh-session'
 import SystemPrompt from '@phoenix-ai/dsh-system-prompt'
 import LlmRuntime from '@phoenix-ai/dsh-llm'
@@ -965,4 +965,25 @@ describe('code-mode native-tool denial through the agent loop', () => {
       code: 'UNKNOWN_TOOL',
     })
   })
+})
+
+it('stops identical terminal video retries immediately but admits a changed repair', async () => {
+  const adapter = new MockAdapter([
+    ...['first', 'first', 'repair'].map((id, i) => toolCallResponse('video' + i, 'local_video_generation', { id })),
+    textResponse('done'),
+  ])
+  const ctx = await harness(adapter)
+  const attempts: string[] = []
+  ctx.tools.register(defineContentToolFixture({
+    name: 'local_video_generation', description: 'test', parameters: { id: { type: 'string', required: true } },
+    async execute(args) {
+      attempts.push(args.id)
+      if (args.id === 'first') throw new HarnessError('hold', 'PHOENIX_H3_QA_TERMINAL')
+      return [{ type: 'text', text: 'verified' }]
+    },
+  }))
+  const agent = ctx.agentLoop.create(SessionId('terminal-video'), { provider: 'mock', model: 'mock' })
+  agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Genera un video local de 30 segundos' }], source: { kind: 'user' } }))
+  await agent.whenIdle()
+  expect(attempts).toEqual(['first', 'repair'])
 })

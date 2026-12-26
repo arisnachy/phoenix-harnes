@@ -397,3 +397,8 @@ test('fresh critic can request safe replan only for simulator-proved exact exclu
     assert.doesNotMatch(notice,/entrega aprobada/)
   }
 })
+
+test('reports broken markers for every shot before asking for another plan',()=>{
+  assert.throws(()=>validateNgStateContract(['[state-in: start]', '[state-out: finish]']),
+    /Toma 1: .*state-out.*Toma 2: .*state-in/)
+})

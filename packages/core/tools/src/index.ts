@@ -2385,7 +2385,9 @@ export class ToolRuntime extends Service {
               }
             }
           }
-          if ((searched || previousSuccess) && view.visible.has(name)) this.repairSelection(scope, name)
+          if ((searched || previousSuccess || name === 'read' || name === 'pwsh'
+            || (name === LOCAL_VIDEO_TOOL && this.videoIntent(scope, this.localHumanText.get(scope))))
+            && view.visible.has(name)) this.repairSelection(scope, name)
           break
         }
         if (name !== TOOL_SEARCH_NAME) break

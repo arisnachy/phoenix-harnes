@@ -103,6 +103,11 @@ function rememberOutcome(state: FailureState, block: Pick<ToolCallBlock, 'name' 
     const oldest = state.counts.keys().next()
     if (!oldest.done) state.counts.delete(oldest.value)
   }
+  // A terminal quality decision cannot improve by replaying the same candidate.
+  if (block.name === 'local_video_generation' && code === 'PHOENIX_H3_QA_TERMINAL') {
+    state.counts.set(key, MAX_IDENTICAL_FAILURES + 1)
+    return
+  }
   const unknown = code === 'TOOL_OUTCOME_UNKNOWN'
     && ['local_video_generation', 'gmail_send', 'google_workspace_request'].includes(block.name)
   state.counts.set(key, unknown ? Infinity : Math.min(MAX_IDENTICAL_FAILURES, count + 1))
@@ -373,9 +378,13 @@ async function runGroup(
     const interrupted = call.offered && interruptedEffect(session, turn, call.block)
     if (interrupted || repeatedFailure(session, call.block)) {
       const unknown = interrupted || failureStreaks.get(session)?.counts.get(callFingerprint(call.block)) === Infinity
-      const guidance = !unknown ? repeated : language === 'es'
-        ? 'Resultado anterior incierto. No se repitió la operación. Verifica el estado o recibo con una consulta de lectura.'
-        : 'Previous outcome unknown. Not repeated. Check status or a receipt with a read-only operation.'
+      const held = failureStreaks.get(session)?.counts.get(callFingerprint(call.block)) === MAX_IDENTICAL_FAILURES + 1
+      const guidance = held ? (language === 'es'
+        ? 'La revisión de calidad detuvo esta toma. Conserva el candidato y comunica el defecto. No repitas la misma solicitud.'
+        : 'Quality review stopped this shot. Preserve the candidate and report the defect. Do not replay this request.')
+        : !unknown ? repeated : language === 'es'
+          ? 'Resultado anterior incierto. No se repitió la operación. Verifica el estado o recibo con una consulta de lectura.'
+          : 'Previous outcome unknown. Not repeated. Check status or a receipt with a read-only operation.'
       const result: ToolExecutionResult = {
         content: [{ type: 'text', text: guidance }],
         isError: true,
