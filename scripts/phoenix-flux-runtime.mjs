@@ -5,7 +5,7 @@ import { createServer } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { generateFluxPng } from './phoenix-flux-client.mjs'
+import { generateFluxPng, validateFluxRequest } from './phoenix-flux-client.mjs'
 
 const exec = promisify(execFile)
 export async function verifyFluxInstall(root) {
@@ -24,8 +24,19 @@ export async function verifyFluxInstall(root) {
   return { python, main, profile, modelRoot }
 }
 
-export async function runFluxGpu(root, args, signal, followup) {
-  const { python, main, profile, modelRoot } = await verifyFluxInstall(root)
+/** Host calls this before reserving VRAM; repeat admission inside the lease so
+ * a changed owner-selected profile cannot silently select new weights. */
+export async function preflightFluxGpuRequest(root, args, signal, expectedProfile) {
+  signal.throwIfAborted()
+  const installation = await verifyFluxInstall(root)
+  signal.throwIfAborted()
+  if (expectedProfile !== undefined && expectedProfile !== installation.profile) throw new Error('FLUX profile changed before render')
+  validateFluxRequest({ ...args, profile: installation.profile })
+  return installation
+}
+
+export async function runFluxGpu(root, args, signal, followup, expectedProfile) {
+  const { python, main, profile, modelRoot } = await preflightFluxGpuRequest(root, args, signal, expectedProfile)
   const probe = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
   for (;;) {
     probe.throwIfAborted()

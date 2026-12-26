@@ -34,8 +34,8 @@ export interface FluxImageInput {
 }
 
 interface FluxWorker {
-  verifyFluxInstall(root: string): Promise<unknown>
-  runFluxGpu(root: string, args: FluxImageInput, signal: AbortSignal): Promise<Buffer>
+  preflightFluxGpuRequest(root: string, args: FluxImageInput, signal: AbortSignal): Promise<{ profile: string }>
+  runFluxGpu(root: string, args: FluxImageInput, signal: AbortSignal, followup?: undefined, expectedProfile?: string): Promise<Buffer>
 }
 
 export async function loadFluxWorker(): Promise<FluxWorker> {

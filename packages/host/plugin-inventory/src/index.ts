@@ -1251,8 +1251,8 @@ export class PluginInventoryGateway extends TypertRemoteService {
     const local = await this.localModel
     if (!local.withImageGpuTurn) throw new Error('Strata no puede ceder la GPU de manera segura.')
     const worker = await loadFluxWorker()
-    await worker.verifyFluxInstall(root)
-    return await local.withImageGpuTurn(() => worker.runFluxGpu(root, args, signal), signal)
+    const { profile } = await worker.preflightFluxGpuRequest(root, args, signal)
+    return await local.withImageGpuTurn(() => worker.runFluxGpu(root, args, signal, undefined, profile), signal)
   }
 
   /** Owner-selected local image preference. */

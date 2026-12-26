@@ -64,3 +64,13 @@ test('FLUX3 supports a text-only scene without fabricating references', () => {
 test('unknown FLUX profile fails closed instead of selecting retired weights', () => {
   assert.throws(() => fluxWorkflow({ profile: 'unverified', prompt: 'portrait', width: 1024, height: 1024, seed: 42 }), /profile/i)
 })
+
+test('FLUX3 never compiles a reference marker that has no corresponding uploaded image',()=>{
+  const base={profile:'flux3-klein-int8',prompt:'Use <ref_image_1>.',width:1024,height:768,seed:42}
+  assert.throws(()=>fluxWorkflow({...base,reference:'phoenix-abc.png'}),/reference marker/i)
+  assert.throws(()=>fluxWorkflow({...base,prompt:'Use <ref_image_0>.'}),/reference marker/i)
+  assert.throws(()=>fluxWorkflow({...base,prompt:'Use <ref_image_01>.',reference:'phoenix-abc.png',secondaryReference:'phoenix-def.png'}),/reference marker/i)
+  const graph=fluxWorkflow({...base,reference:'phoenix-abc.png',secondaryReference:'phoenix-def.png'})
+  assert.match(graph.text.inputs.text,/<ref_image_0>/)
+  assert.match(graph.text.inputs.text,/<ref_image_1>/)
+})

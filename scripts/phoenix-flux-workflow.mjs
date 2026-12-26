@@ -16,6 +16,12 @@ export function fluxWorkflow({ prompt, width, height, seed, reference, secondary
   }
   if (!['flux2-klein-4b', 'flux3-klein-int8'].includes(profile)) throw new TypeError('Unknown FLUX profile')
   if (profile === 'flux3-klein-int8') {
+    const referenceCount = secondaryReference !== undefined ? 2 : reference !== undefined ? 1 : 0
+    for (const match of prompt.matchAll(/<ref_image_([^<>]*)>/gu)) {
+      if (!/^(0|1)$/u.test(match[1]) || Number(match[1]) >= referenceCount) {
+        throw new TypeError('FLUX reference marker has no supplied image')
+      }
+    }
     const conditioned = reference !== undefined
     const text = prompt + (reference === undefined || prompt.includes('<ref_image_0>') ? '' : '\nThe first supplied visual reference is <ref_image_0>.')
       + (secondaryReference === undefined || prompt.includes('<ref_image_1>') ? '' : '\nThe second supplied visual reference is <ref_image_1>.')

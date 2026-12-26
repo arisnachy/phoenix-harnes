@@ -94,10 +94,30 @@ function fluxExecutionError(status, promptId, graph) {
   if (nodeId !== undefined) error.nodeId = nodeId
   return error
 }
+function referenceSuffix(source) {
+  if (source === undefined) return undefined
+  if (!(source instanceof Blob)) throw new Error('Expected verified FLUX reference bytes')
+  const suffix = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[source.type]
+  if (!suffix || source.size === 0 || source.size > maxBytes) throw new Error('Invalid FLUX source image')
+  return suffix
+}
+
+/** Validate the complete request before any GPU lease, upload, or prompt POST.
+ * Placeholder names exercise the same graph compiler without touching ComfyUI. */
+export function validateFluxRequest(args) {
+  const primary = referenceSuffix(args.reference)
+  const secondary = referenceSuffix(args.secondaryReference)
+  fluxWorkflow({ ...args,
+    reference: primary === undefined ? undefined : 'phoenix-preflight-primary.' + primary,
+    secondaryReference: secondary === undefined ? undefined : 'phoenix-preflight-secondary.' + secondary,
+  })
+}
 /** Run the pinned generation graph against an isolated, local ComfyUI process. */
 export async function generateFluxPng(args, { port, signal, fetchImpl = fetch }) {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid local ComfyUI port')
   signal = AbortSignal.any([signal, AbortSignal.timeout(10 * 60_000)])
+  signal.throwIfAborted()
+  validateFluxRequest(args)
   const base = new URL('http://127.0.0.1:' + port)
   const request = async (path, init) => {
     signal.throwIfAborted()
@@ -105,12 +125,9 @@ export async function generateFluxPng(args, { port, signal, fetchImpl = fetch })
     if (!res.ok) throw new Error('Local ComfyUI HTTP ' + res.status + ' on ' + path.split('?')[0])
     return res
   }
-  if (args.secondaryReference !== undefined && !(args.reference instanceof Blob)) throw new Error('Secondary FLUX reference requires a primary image')
   const uploadReference = async source => {
-    if (source === undefined) return undefined
-    if (!(source instanceof Blob)) throw new Error('Expected verified reference bytes')
-    const suffix = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[source.type]
-    if (!suffix || source.size === 0 || source.size > maxBytes) throw new Error('Invalid FLUX source image')
+    const suffix = referenceSuffix(source)
+    if (suffix === undefined) return undefined
     const filename = 'phoenix-' + randomUUID() + '.' + suffix
     const form = new FormData()
     form.append('image', source, filename)
