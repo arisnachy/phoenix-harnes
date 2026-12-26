@@ -79,3 +79,35 @@ def match_ambient_lead(preceding, ambient):
     if not compare_ambient_seam(preceding, repaired)["passed"]:
         raise ValueError("Continuous ambience seam remains outside tolerance")
     return repaired
+def repair_retained_pcm_mix(preceding, mix, ambience, *, previous_end_frame, cue):
+    """Match independently supplied PCM ambience, preserving dialogue bit-exactly.
+
+    Caller must verify the preceding retained tail is speech-free. The existing
+    mix must equal the isolated ambience outside the approved speech cue.
+    """
+    if (mix.dtype != np.int16 or ambience.dtype != np.int16
+            or mix.shape != ambience.shape or mix.ndim != 2 or mix.shape[0] != 2
+            or mix.shape[1] < RATE or len(cue) != 2
+            or any(type(v) is not int for v in cue)
+            or not WINDOW <= cue[0] < cue[1] <= mix.shape[1]):
+        raise ValueError("Invalid protected PCM mix or cue")
+    scale = 32768.0
+    source = ambience.astype(np.float64) / scale
+    clock = compare_retained_ambient_seam(
+        preceding, source, previous_end_frame=previous_end_frame, next_start_frame=0)
+    actor = mix.astype(np.int32) - ambience.astype(np.int32)
+    if np.any(actor[:, :cue[0]]) or np.any(actor[:, cue[1]:]):
+        raise ValueError("Unexpected dialogue outside the approved cue")
+    adjusted = match_ambient_lead(preceding[:, :clock["previousEndSample"]], source)
+    corrected_ambience = np.rint(adjusted * scale).astype(np.int32)
+    corrected_mix = actor + corrected_ambience
+    if any(np.any(x < -32768) or np.any(x > 32767) for x in (corrected_ambience, corrected_mix)):
+        raise ValueError("Protected ambience repair would clip")
+    corrected_ambience = corrected_ambience.astype(np.int16)
+    corrected_mix = corrected_mix.astype(np.int16)
+    proof = compare_retained_ambient_seam(
+        preceding, corrected_mix.astype(np.float64) / scale,
+        previous_end_frame=previous_end_frame, next_start_frame=0)
+    if not proof["passed"]:
+        raise ValueError("Quantized protected mix fails retained seam")
+    return corrected_mix, corrected_ambience, proof

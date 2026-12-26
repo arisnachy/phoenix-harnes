@@ -3,6 +3,7 @@ import tempfile
 import wave
 from pathlib import Path
 import numpy as np
+import protected_ambient_seam
 from protected_audio_probe import compare_audio, read_guide_clock, decode_native_audio
 from protected_ambient_seam import compare_ambient_seam, match_ambient_lead, compare_retained_ambient_seam
 
@@ -102,6 +103,27 @@ class ProtectedAudioProbeTests(unittest.TestCase):
         for bad in (-1, 0, 159, 143.5):
             with self.assertRaises(ValueError):
                 compare_retained_ambient_seam(previous, following, previous_end_frame=bad, next_start_frame=0)
+
+    def test_retained_pcm_mix_preserves_exact_actor_residual_and_untouched_tail(self):
+        rng = np.random.default_rng(41)
+        previous = rng.normal(0, .002, (2, 210667))
+        previous[:, 184000:192000] *= 4
+        ambience = rng.integers(-1600, 1600, (2, 210667), dtype=np.int16)
+        actor = np.zeros_like(ambience)
+        actor[:, 13333:105493] = rng.integers(-2500, 2500, (2, 92160), dtype=np.int16)
+        mix = ambience + actor
+        repaired, repaired_ambience, proof = protected_ambient_seam.repair_retained_pcm_mix(
+            previous, mix, ambience, previous_end_frame=144, cue=(13333, 105493))
+        self.assertTrue(proof["passed"])
+        self.assertEqual(proof["previousEndSample"], 192000)
+        self.assertTrue(np.array_equal(repaired.astype(np.int32)-repaired_ambience.astype(np.int32), actor))
+        self.assertTrue(np.array_equal(repaired[:, 32000:], mix[:, 32000:]))
+        self.assertTrue(np.array_equal(repaired_ambience[:, 32000:], ambience[:, 32000:]))
+        damaged = mix.copy()
+        damaged[0, 10] += 1
+        with self.assertRaises(ValueError):
+            protected_ambient_seam.repair_retained_pcm_mix(
+                previous, damaged, ambience, previous_end_frame=144, cue=(13333, 105493))
 
     def test_match_only_ambient_preserving_actor_and_tail(self):
         rng = np.random.default_rng(70)
