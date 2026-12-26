@@ -785,6 +785,27 @@ test('observed completed watch action corrects a conflicting next direction befo
     new AbortController().signal),/Continuidad causal/u)
 })
 
+test('prior-state review requests causal rescheduling of an occluding action without rewriting protected speech',async()=>{
+  const input={ scene:'Ana raises a box in front of her face as she speaks.',line:'The delivery is here.',
+    memory:'Ana holds a box at waist height.',ordinal:2,images:[{ label:'Actual previous endpoint',png:pixel }] }
+  const response=(value:unknown)=>Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify(value) } }] })
+  const corrected='Ana holds the box at waist height while visibly speaking. After the line ends, she lifts the box onto the shelf.'
+  const fields={ opening:'Ana holds a box at waist height.',completed:[],pending:['Ana places the box on the shelf.'],reason:'The box would obstruct the mouth during speech.' }
+  let calls=0
+  const actual=await reviewH3ObservedActionBridge(input,{ ...common,fetcher:async(_url,options)=>{
+    const body=JSON.parse(String(options?.body)); calls++
+    if(calls===1)return response({ decision:'observed',opening:fields.opening })
+    assert.match(body.messages[0].content,/occlusion risk/u)
+    assert.match(body.messages[0].content,/after the complete line/u)
+    assert.match(body.messages[0].content,/preserve causal order/u)
+    if(calls===2)return response({ ...fields,decision:'repair',scene:corrected })
+    assert.match(JSON.stringify(body),/After the line ends/u)
+    return response({ ...fields,decision:'match',scene:'' })
+  } },new AbortController().signal)
+  assert.equal(actual.scene,corrected)
+  assert.equal(calls,3)
+})
+
 test('retries one malformed action-bridge result with exact schema feedback before accepting real evidence',async()=>{
   const input={ scene:'Ana looks at her watch again.',line:'Mira la puerta.',memory:'Ana already looked at her watch.',ordinal:2,
     images:[{ label:'Actual previous frame',png:pixel }] }

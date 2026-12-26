@@ -1364,6 +1364,12 @@ export async function reviewH3ObservedActionBridge(
       +'La camara puede cambiar si la puesta en escena lo pide, pero no el estado real. '
       +'Si se pide repetir una accion ya cumplida sin causa narrativa, corrige solamente ese fragmento y conserva el resto. '
       +'Una accion repetida con motivacion narrativa explicita es valida. No inventes un objeto, persona, accion, ni una palabra de dialogo. '
+      +(input.line.trim()
+        ? 'Check the planned visible speaker for occlusion risk during the protected line: props, hands, clothes, turns, foreground actors or camera framing. '
+          +'If the motion could obscure the speaking mouth, keep non-occluding acting during speech and schedule the occluding physical action after the complete line, where this can preserve causal order. '
+          +'When simultaneous action is narratively essential, preserve causal order and prescribe a clear face trajectory or camera composition instead. '
+          +'Treat a concrete visibility conflict as decision=repair; do not delete the action, change the spoken words, add another speaker, or move dialogue offscreen. '
+        : '')
       +'El campo scene es solo direccion visual en ingles sin etiquetas internas ni palabras habladas, conserva elenco, accion y camara. '
       +'Si la direccion propuesta es correcta, decision=match y scene="" (no reescribas). Si hay contradiccion concreta, '
       +'decision=repair, scene=texto visual completo corregido (max 1400 caracteres). Si no puedes comprobar, decision=unclear. '

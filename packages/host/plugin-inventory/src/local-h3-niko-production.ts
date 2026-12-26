@@ -517,7 +517,11 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
   // beats around speech to its one window, retaining earlier/later actions.
   const sentences=(value:string)=>[...value.matchAll(/[^.!?]+[.!?]*/gu)].map(m=>m[0].trim()).filter(Boolean)
   const vocalCue=(value:string)=>{
-    const positive=value.replace(/\b(?:without|never|not|no|sin|nunca)\s+(?:\w+\s+)?(?:speaking|talking|whispering|murmuring|hablar|susurrar|murmurar)\b/giu,'')
+    // A temporal connector ("After speaking, she lifts...") is not a new
+    // vocal action. Remove only that leading connector before classifying
+    // the remaining sentence; a genuine second speech verb still matches.
+    const positive=value.replace(/^(?:after (?:speaking|talking|the (?:complete )?(?:line|utterance|dialogue) (?:ends|finishes|is complete))|once the (?:complete )?(?:line|utterance|dialogue) (?:ends|finishes|is complete)|despu[eé]s de (?:hablar|decir la frase|terminar la frase)|al terminar (?:la frase|el di[aá]logo))\b\s*[,;:]?\s*/iu,'')
+      .replace(/\b(?:without|never|not|no|sin|nunca)\s+(?:\w+\s+)?(?:speaking|talking|whispering|murmuring|hablar|susurrar|murmurar)\b/giu,'')
       .replace(/\b(?:does not|do not|did not|never|no)\s+(?:speak|talk|say|whisper|murmur|reply|ask|habla|dice|susurra|murmura)\w*\b/giu,'')
     return new RegExp(String.raw`\b(?:speak(?:s|ing)?|whisper(?:s|ing)?|talk(?:s|ing)?|say(?:s|ing)?|answer(?:s|ing)?|repl(?:y|ies|ying)|`
       +String.raw`ask(?:s|ing)?|murmur(?:s|ing)?|mutter(?:s|ing)?|exclaim(?:s|ing)?|habla|susurra|dice|responde|pregunta|murmura|exclama)\b`,
@@ -546,6 +550,13 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
       +' All other characters listen with closed mouths.'
     : label+' uses this voice: '+(voice??audio.voice)+'. '+spokenDirection+' Says once <d>['+audio.language+'] '+line+'</d>.'
       +' The tagged line is the sole audible dialogue.'
+  // Keep the one visible speaker readable while props/gestures move. This is
+  // a rendering constraint, not a request to change the protected dialogue.
+  const visibleSpeech=' Keep the speaking mouth unobstructed throughout the entire supplied voice window. '
+    +'Only non-occluding gestures during speech; if a planned physical action would hide the mouth, '
+    +'hold the object or pose clear of the face. If simultaneous action is essential to causality, keep the same action and use a visible trajectory or framing. '
+  const deferredPhysicalAction=(finish:string)=>' After the complete line at '+finish
+    +' execute any deferred physical action in its original causal order, without inventing an event or repeating dialogue. '
   let detail=speaker&&line?`${beforeSpeech} ${utterance} Clearly visible mouth; lips settle closed after the line. ${afterSpeech}`
     :action+' No spoken dialogue. All mouths remain closed.'
   if(context&&speaker&&line){
@@ -572,13 +583,13 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
       const end=t(offset+seconds)
       detail=(context.continuation?'[0s-'+t(offset)+'s] Preserve the preceding motion and audio. ':'')
         +'['+t(offset)+'s-'+end+'s] '+beforeSpeech+' '+utterance
-        +' Match mouth movement to the supplied audio, including its pauses. '
-        +'['+end+'s-'+storyEnd+'s] '+afterSpeech+' Lips remain closed. Only physical ambience continues.'
+        +' Match mouth movement to the supplied audio, including its pauses. '+visibleSpeech
+        +'['+end+'s-'+storyEnd+'s] '+afterSpeech+deferredPhysicalAction(end+'s')+' Lips remain closed. Only physical ambience continues.'
     }else{
       detail='[0s-'+startRaw+'s] '+beforeSpeech+' The characters breathe quietly with lips closed. '
-        +'['+startRaw+'s-'+finishRaw+'s] '+utterance+' The speaker mouth is visible. '
+        +'['+startRaw+'s-'+finishRaw+'s] '+utterance+' The speaker mouth is visible. '+visibleSpeech.replace('supplied voice window','spoken window')
         +(longLine?'Begin the line promptly, at natural pace with brief punctuation pauses; articulate every vowel. Compatible gestures continue during speech. ':'')
-        +'['+finishRaw+'s-'+storyEnd+'s] '+afterSpeech+' The speaker settles with lips closed; physical ambience continues.'
+        +'['+finishRaw+'s-'+storyEnd+'s] '+afterSpeech+deferredPhysicalAction(finishRaw+'s')+' The speaker settles with lips closed; physical ambience continues.'
     }
   }
   if(plan.retainedEventContract&&context&&context.keepFrames<context.deliveredFrames){

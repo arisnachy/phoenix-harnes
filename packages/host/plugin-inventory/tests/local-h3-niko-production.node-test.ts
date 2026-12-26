@@ -606,6 +606,28 @@ test('original AnyFlow pilot emits one natural literal without token-like dialog
   assert.match(buildNikoShotPrompt(plan,1,scene,line,'Ana',undefined,{ ...context,plainDialogue:false }),/<d>\[Spanish\]/u)
 })
 
+test('speaker-safe shot compiler protects the actual vocal window and preserves later physical action',()=>{
+  const line='The delivery is here.'
+  const scene='[speaker: Ana] Ana faces the camera and says the line. After speaking, she raises the parcel to the shelf.'
+  const plan={ workspace:'test',imagePrompt:'Ana with a parcel',videoPrompt:'A quiet workshop',scenes:[scene,'The door opens.'],
+    dialogue:[line,''],durationSeconds:12,nativeAudio:{ language:'English',voice:'adult female',soundscape:'room tone',music:'N/A' } }
+  for(const continuation of [false,true]){
+    const prompt=buildNikoShotPrompt(plan,1,scene,line,'Ana',undefined,{
+      cast:['Ana'],speakerReference:true,continuation,deliveredFrames:158,keepFrames:144,followingContinuation:false,
+      actorSeconds:3.2,plainDialogue:true })
+    const detail=prompt.split('detailed_description:\n')[1]!.split('overall_soundscape:')[0]!
+    const finish=continuation?'4.12s':'3.20s'
+    assert.ok(detail.includes('Keep the speaking mouth unobstructed throughout the entire supplied voice window.'))
+    assert.ok(detail.includes('Only non-occluding gestures during speech'))
+    assert.ok(detail.includes('After the complete line at '+finish+' execute any deferred physical action'))
+    assert.ok(detail.indexOf('raises the parcel')>detail.indexOf('['+finish+'-'))
+    assert.equal(prompt.split(line).length-1,1)
+    assert.doesNotMatch(detail,/Mañango|blanket|manta/u)
+  }
+  const noVoice=buildNikoShotPrompt({ ...plan,dialogue:['',''] },1,'She raises the parcel.','')
+  assert.doesNotMatch(noVoice,/speaking mouth unobstructed/u)
+})
+
 test('a later murmur after a speaker marker is confined to the sole utterance, never the quiet tail',()=>{
   const scene="[speaker: Elena] The fluorescent light flickers and passengers drift past with closed lips. Elena's mouth is visible as she stares at the watch and murmurs to Tomas. The passengers keep walking. She closes her mouth."
   const line='Sus agujas van al revés.'
