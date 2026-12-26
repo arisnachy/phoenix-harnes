@@ -56,26 +56,28 @@ const publicError = (detail:string)=>new HarnessError('Area de mejora antes de g
 /** Explicit authored endpoint contracts; camera composition is separate from world state. */
 export function validateNgStateContract(scenes:readonly string[],checkEquality=true){
   const normalize=(s:string)=>s.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase()
+  const errors:string[]=[]
   const states=scenes.map((scene,i)=>{
-    if(scene.length>H3_PRODUCTION_LIMITS.scene)throw publicError('Toma '+(i+1)+': descripcion completa de '+scene.length
+    if(scene.length>H3_PRODUCTION_LIMITS.scene)errors.push('Toma '+(i+1)+': descripcion completa de '+scene.length
       +' caracteres; maximo '+H3_PRODUCTION_LIMITS.scene+'. Mueve detalles globales repetidos a visualStyle e imagePrompt.')
     const get=(tag:string,required:boolean)=>{
       const matches=[...scene.matchAll(new RegExp('\\['+tag+':\\s*([^\\]\\r\\n]+)\\]','giu'))]
-      if(matches.length>1||(required&&matches.length!==1)||(!checkEquality&&[...scene.matchAll(new RegExp('\\['+tag+':','giu'))].length!==matches.length))throw publicError('Toma '+(i+1)+': incluye exactamente una marca ['+tag+': estado fisico completo].')
+      if(matches.length>1||(required&&matches.length!==1)||(!checkEquality&&[...scene.matchAll(new RegExp('\\['+tag+':','giu'))].length!==matches.length))errors.push('Toma '+(i+1)+': incluye exactamente una marca ['+tag+': estado fisico completo].')
       const value=matches[0]?.[1]?.trim()??''
-      if(value.length>H3_PRODUCTION_LIMITS.state||(required&&value.length<4))throw publicError('Toma '+(i+1)+': ['+tag+'] tiene '+value.length
+      if(value.length>H3_PRODUCTION_LIMITS.state||(required&&value.length<4))errors.push('Toma '+(i+1)+': ['+tag+'] tiene '+value.length
         +' caracteres; entre 4 y '+H3_PRODUCTION_LIMITS.state+'. Resume solo detalles fisicos redundantes.')
       return value
     }
     const start=get('state-in',true),end=get('state-out',true),transition=get('transition',false)
     const sceneChange=/\[scene change\]/iu.test(scene)
-    if(sceneChange&&!transition)throw publicError('Toma '+(i+1)+': un cambio narrativo necesita [transition: elipsis o traslado motivado].')
+    if(sceneChange&&!transition)errors.push('Toma '+(i+1)+': un cambio narrativo necesita [transition: elipsis o traslado motivado].')
     return { ordinal:i+1,start,end,transition,sceneChange }
   })
   for(let i=1;i<states.length;i++){
     const before=requireDefined(states[i-1]),after=requireDefined(states[i])
-    if(checkEquality&&!after.sceneChange&&normalize(before.end)!==normalize(after.start))throw publicError('Toma '+before.ordinal+' a '+after.ordinal+': el estado de salida no coincide con el de entrada. Incluye la accion intermedia de forma visible antes de cambiar de plano.')
+    if(checkEquality&&before.end&&after.start&&!after.sceneChange&&normalize(before.end)!==normalize(after.start))errors.push('Toma '+before.ordinal+' a '+after.ordinal+': el estado de salida no coincide con el de entrada. Incluye la accion intermedia de forma visible antes de cambiar de plano.')
   }
+  if(errors.length)throw publicError(errors.join(' / '))
   return states
 }
 /** Compare explicit endpoints before any proposed normalization. */
@@ -248,14 +250,16 @@ function simulateBoundaryDraft(plan:Plan,draft:unknown,optionalGraphRecovery=fal
   const contradictions=result.issues.filter(i=>i.severity==='invalid')
   if(contradictions.length&&contradictions.every(i=>['invalid-shape','invalid-shot','invalid-stage','identity-duplicate','invalid-fantasy-rules'].includes(i.code)))return unavailable()
   const grounded=optionalGraphRecovery?contradictions.filter(i=>groundedOptionalIssue(plan,spec,i)):contradictions
-  if(grounded.length)throw publicError(grounded.slice(0,3).map(i=>'Toma '+i.shot+': '+i.detail).join(' / '))
+  const defects=grounded.map(i=>'Toma '+i.shot+': '+i.detail)
+  if(defects.length&&contradictions.some(i=>i.code==='invalid-shape'||i.code==='invalid-shot'))
+    throw publicError(defects.join(' / '))
   const extractionIssues:H3SimulationResult['issues'][number][]=[]
   for(const shot of spec.shots??[]){
     const literal=plan.dialogue?.[shot.ordinal-1]??''
     const events=shot.events?.filter(e=>e.kind==='speak')??[]
     const speaker=/\[speaker:\s*([^\]]+)\]/iu.exec(plan.scenes[shot.ordinal-1]??'')?.[1]?.trim()
     const derivedFailure=(code:string,detail:string)=>{
-      if(!optionalGraphRecovery)throw publicError('Toma '+shot.ordinal+': '+detail)
+      if(!optionalGraphRecovery){defects.push('Toma '+shot.ordinal+': '+detail);return}
       extractionIssues.push({ severity:'unclear',shot:shot.ordinal,time:0,code:'unverified-optional-graph',entity:'director',
         detail:code+': '+detail+' Reextrae solo el testigo opcional copiando exactamente duracion, linea y hablante del guion; no cambies el guion.' })
     }
@@ -266,6 +270,7 @@ function simulateBoundaryDraft(plan:Plan,draft:unknown,optionalGraphRecovery=fal
       ||(speaker&&(typeof spoken?.actor!=='string'||spoken.actor.toLowerCase()!==speaker.toLowerCase())):events.length!==0)
       derivedFailure('derived-dialogue','la simulacion cambio el dialogo literal o el interlocutor.')
   }
+  if(defects.length)throw publicError([...new Set(defects)].join(' / '))
   if(optionalGraphRecovery&&(contradictions.length||extractionIssues.length)){
     return { ...result,status:'needs-review',shots:[],issues:[...extractionIssues,...result.issues.map(i=>i.severity==='invalid'
       ?{ ...i,severity:'unclear' as const,code:'unverified-optional-graph',detail:i.code+': '+i.detail+' No hay prueba literal suficiente de esta contradiccion en el guion; corrige la extraccion, no la historia.' }:i)] }

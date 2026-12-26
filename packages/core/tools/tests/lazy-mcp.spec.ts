@@ -1456,6 +1456,26 @@ it('discovers pwsh by exact name, resolves its deferred schema, executes it, and
     expect(calls).toBe(2)
   } finally { await ctx.fiber.dispose() }
 })
+it.each(['read', 'pwsh'])('offers %s after a rejected first call without dispatching the rejected action', async (name) => {
+  const adapter = new NavigationAdapter([
+    { tool: { name, arguments: {} } },
+    { tool: { name, arguments: {} } },
+    { text: 'Done.' },
+  ])
+  const ctx = await mountAgentLoop(adapter)
+  let calls = 0
+  ctx.tools.register({ ...tool(name), execute: async () => { calls++; return 'ok' } })
+  const agent = ctx.agentLoop.create(SessionId('first-offer'), { provider: 'phoenix-local', model: 'navigation-test' })
+  try {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message('Verify the result.', { kind: 'user' }))
+    await idle
+    expect(adapter.requests[0]?.tools?.map(item => item.name)).not.toContain(name)
+    expect(adapter.requests[1]?.tools?.map(item => item.name)).toContain(name)
+    expect(calls).toBe(1)
+  } finally { await ctx.fiber.dispose() }
+})
+
 it.each([false, true])('restores a previously executed local tool after schema-budget eviction unless revoked: %s', async (revoked) => {
   const name = 'pwsh'
   const large = 'fixture_large_schema'
