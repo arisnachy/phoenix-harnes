@@ -117,7 +117,12 @@ function videoWithoutPlanPreservation(query:string):string{
   const positive=new RegExp(String.raw`(?:^|[.!?;:]\s*)(?:(?:por favor|fenix|finix|phoenix)[,\s]*)*`
     +String.raw`(?:continua|reanuda|retoma|sigue con)\s+(?:(?:el|la|ese|este)\s+)?`
     +String.raw`(?:(?:mismo|misma)\s+(?:corto|video|clip)\b|(?:plan|guion)\s+(?:guardado|conservado)\b)`, 'u')
-  if(!positive.test(query.trim())||!/\b(?:corto|video|clip|tomas?)\b/u.test(query))return query
+  // Only an affirmative numbered repair of the retained production can
+  // discard a plan-preservation clause; media prohibitions remain intact.
+  const savedTarget=new RegExp(String.raw`\btoma\s+\d{1,3}\s+`
+    +String.raw`(?:del mismo (?:video|corto|clip)|de este mismo (?:video|corto|clip)|del (?:video|corto|clip) original)\b`,'u')
+  const explicitSavedRepair=repairStart.test(query.trim())&&savedTarget.test(query)
+  if((!positive.test(query.trim())&&!explicitSavedRepair)||!/\b(?:corto|video|clip|tomas?)\b/u.test(query))return query
   return query.replace(/\bno\s+(?:hagas|crees|generes|inicies)\s+(?:(?:un\s+)?(?:nuevo plan|plan nuevo|nuevo guion|guion nuevo)|otro (?:plan|guion))\b/gu,' ')
 }
 function videoNegatedRequest(query: string): boolean {
