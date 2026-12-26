@@ -350,6 +350,7 @@ async function runGroup(
         }))
       }
       if (!concluded && result.isError && result.error.info?.code !== TOOL_NOT_OFFERED
+        && !(call.block.name === 'local_video_generation' && result.error.info?.code === 'PHOENIX_H3_QA_TERMINAL')
         && result.error.info?.code !== TOOL_ABORTED
         && result.error.info?.code !== TOOL_ABORTED_BEFORE_DISPATCH) {
         acceptContext(createUserMessage({
