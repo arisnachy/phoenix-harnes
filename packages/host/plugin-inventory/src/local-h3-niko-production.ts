@@ -407,6 +407,13 @@ async function persistGuideEvidence(path:string,bytes:Buffer|string):Promise<voi
     if((error as NodeJS.ErrnoException).code!=='EEXIST'||!(await readFile(path)).equals(Buffer.from(bytes)))throw error
   }
 }
+/** Preserve the exact image and content-addressed review record for any guide. */
+async function persistNikoGuideReview(root: string, sha: string, png: Buffer, record: object): Promise<void> {
+  await mkdir(root, { recursive: true })
+  await persistGuideEvidence(join(root, sha + '.png'), png)
+  const body = JSON.stringify(record)
+  await persistGuideEvidence(join(root, hash(body) + '.json'), body)
+}
 async function optional(path: string) { return readFile(path).catch((e) => {if (!missing(e)) throw e; return undefined}) }
 /** Stable digest shared by intermediate and final independent repair. */
 function savedIndependentPlanSha(plan: Plan, deps: NikoProductionDeps): string {
@@ -883,11 +890,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
               const sha=hash(review.png),reason=review.reason?.slice(0,500)
               const reviewRoot=guidePath+'.reviews'
               const record={ version:1,...identity,sha,stage:review.stage,status:review.status,reason,promptLength:guidePrompt.length }
-              await mkdir(reviewRoot,{ recursive:true })
-
-              await persistGuideEvidence(join(reviewRoot,sha+'.png'),review.png)
-              const body=JSON.stringify(record)
-              await persistGuideEvidence(join(reviewRoot,hash(body)+'.json'),body)
+              await persistNikoGuideReview(reviewRoot, sha, review.png, record)
               if(review.status!=='match')lastFinding=reason??review.status
             } })
           if(!openingGuide?.length||openingGuide.length>4*1024*1024)throw new HarnessError(
@@ -1435,11 +1438,7 @@ export async function repairNikoLastIndependent(root:string,plan:Plan,
           if(!review.png.length||review.png.length>4*1024*1024)throw Error('Invalid guide review image.')
           const sha=hash(review.png),reason=review.reason?.slice(0,500)
           const record={ version:1,sha,stage:review.stage,status:review.status,reason }
-          await mkdir(reviewRoot,{ recursive:true })
-
-          await persistGuideEvidence(join(reviewRoot,sha+'.png'),review.png)
-          const body=JSON.stringify(record)
-          await persistGuideEvidence(join(reviewRoot,hash(body)+'.json'),body)
+          await persistNikoGuideReview(reviewRoot, sha, review.png, record)
           if(review.status!=='match')lastFinding=reason??review.status
         } })
       if(!guide?.length||guide.length>4*1024*1024)throw new HarnessError(
