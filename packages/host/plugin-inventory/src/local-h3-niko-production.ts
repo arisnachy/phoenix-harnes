@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { selectH3Director, type DirectorInput, type NativeOriginalQualification } from './local-h3-director.js'
 import { createH3ReceiptStore, type H3Candidate } from './local-h3-receipts.js'
 import { buildAcceptedH3Continuity, verifyAcceptedH3Continuity, selectLastApprovedWideAnchor, type AcceptedH3Continuity } from './local-h3-accepted-continuity.ts'
+import { validateNikoAmbientMeasurement, verifyNikoAmbientSpeechProof, type NikoAmbientReview } from './local-h3-niko-ambient.ts'
 import { formatAcceptedCinemaExperience, formatPhysicalCustodyEvidence } from './local-h3-cinema-adaptive.ts'
 import type { H3ActionBridge,H3EditorialCut } from './local-h3-local-vision.js'
 import type { H3WorldReceipt } from './local-h3-world-state.ts'
@@ -153,6 +154,7 @@ export interface NikoProductionDeps extends AnchorDeps {
     voice:boolean
     tailSpeechFree:boolean
     tailSoundComplete?:boolean
+    ambientSeam?:NikoAmbientReview
     measuredSoundLoss?:true
     lateOverlap?:{ start:number;end:number }
     lateTail?:{ start:number;end:number }
@@ -1153,6 +1155,28 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           'Toma '+ordinal+': se conservó el candidato. No se pudo confirmar la revisión independiente acotada. '
           +(endedUnclear?.reason??'La revisión anterior fue interrumpida; no se genera otro video.'),
           'PHOENIX_H3_QA_TERMINAL')
+        // A verified ambience-only mismatch must not consume the generic
+        // full-shot retry or overwrite the valid dialogue/picture. The saved
+        // candidate remains available for a source-aware local audio repair.
+        const ambientPath=join(dir,'retained-ambient-seam-v1.json')
+        const ambientScope=previo&&prevDir&&priorClock?{
+          previous:{ ...previo.video,path:join(prevDir,'video.mp4'),frames:priorClock.deliveredFrames },
+          following:{ ...candidate.video,path:join(dir,'video.mp4'),frames:candidate.deliveredFrames },
+          previousEndFrame:priorClock.keepFrames,nextStartFrame:0 as const,
+        }:undefined
+        const ambientFailure=(delta:number):never=>{throw new HarnessError(
+          'Empalme acústico toma '+ordinal+': salto de ambiente '+delta.toFixed(2)+' dB en el fotograma retenido. '
+          +'Se conserva la toma y el diálogo; requiere reparación localizada del ambiente, sin regenerar el video.',
+          'PHOENIX_H3_QA_TERMINAL')}
+        const savedAmbient=await readJoinOverride(ambientPath)
+        if(savedAmbient){
+          const measured=ambientScope&&validateNikoAmbientMeasurement(savedAmbient.measurement,ambientScope)
+          if(!measured||!Object.entries(verdictId).every(([key,value])=>savedAmbient[key]===value)
+            ||savedAmbient.status!==(measured.passed?'match':'mismatch')
+            ||!ambientScope||!verifyNikoAmbientSpeechProof(savedAmbient.speechProof,ambientScope,plan.dialogue?.[ordinal-2]?.trim()??'',line))
+            throw Error('Recibo acústico de empalme alterado.')
+          if(!measured.passed)ambientFailure(measured.deltaDb)
+        }
         let check=recoveredAdaptation&&override ? { picture:true,voice:true,tailSpeechFree:false,confirmedMismatch:true,
           reason:undefined,lateOverlap:override.kind==='late-overlap-cut'?override.bounds as { start:number;end:number }:undefined,
           lateTail:override.kind==='late-tail-extension'?override.bounds as { start:number;end:number }:undefined }
@@ -1172,6 +1196,16 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         }
         if(reverify)await writeJoinOverride(recheckPath,{ ...verdictId,verifier:'labeled-visual-v3',status:'reverification-result',
           check:{ ...check,confirmedMismatch:check.confirmedMismatch===true,reason:check.reason?.slice(0,500) } })
+        if('ambientSeam' in check&&check.ambientSeam
+          &&(check.ambientSeam.status==='match'||check.ambientSeam.status==='mismatch')){
+          const measured=ambientScope&&validateNikoAmbientMeasurement(check.ambientSeam.measurement,ambientScope)
+          if(!measured||check.ambientSeam.status!==(measured.passed?'match':'mismatch')
+            ||!ambientScope||!verifyNikoAmbientSpeechProof(check.ambientSeam.speechProof,ambientScope,plan.dialogue?.[ordinal-2]?.trim()??'',line))
+            throw Error('Medición acústica de empalme inválida.')
+          if(!savedAmbient)await writeJoinOverride(ambientPath,{ ...verdictId,status:check.ambientSeam.status,
+            measurement:measured,speechProof:check.ambientSeam.speechProof })
+          if(!measured.passed)ambientFailure(measured.deltaDb)
+        }
         const lateBounds=check.lateOverlap??check.lateTail
         const adaptationKind=check.lateOverlap?'late-overlap-cut':'late-tail-extension'
         const adapted=check.picture&&check.voice&&!check.tailSpeechFree&&lateBounds&&check.confirmedMismatch===true

@@ -64,7 +64,7 @@ test('one lease per take, visual verdict follows lease, resume reuses accepted A
     assert.equal(trace.filter(x=>x.startsWith('render')).length,2)
   }finally{await rm(root,{ recursive:true,force:true })}
 })
-for(const mode of ['normal','prequeue','persistent','ambiguous','queued','foreign','candidate','postqueue'] as const){
+for(const mode of ['normal','prequeue','persistent','ambiguous','queued','foreign','candidate','postqueue','ambient'] as const){
   test('Niko resume: '+mode,async()=>{
     const root=await mkdtemp(join(tmpdir(),'phoenix-niko-'))
     try{
@@ -80,7 +80,7 @@ for(const mode of ['normal','prequeue','persistent','ambiguous','queued','foreig
         lease:async<T>(fn:()=>Promise<T>)=>{assert.ok(!inside);inside=true;try{return await fn()}finally{inside=false}},
         render:async(input)=>{
           assert.equal(inside,true)
-          if(mode!=='normal'&&(!priorAttempt||mode==='persistent')){
+          if(mode!=='normal'&&mode!=='ambient'&&(!priorAttempt||mode==='persistent')){
             if(failures++>0)assert.notEqual(priorAttempt,input.attemptId)
             assert.equal(input.seed,42)
             assert.equal(input.shotId,'shot-1')
@@ -111,7 +111,7 @@ for(const mode of ['normal','prequeue','persistent','ambiguous','queued','foreig
           const v=join(dir,'take.mp4'),l=join(dir,'clip.safetensors'),
             vb=Buffer.from('video '+input.shotId),lb=Buffer.from('latent '+input.shotId)
           await writeFile(v,vb);await writeFile(l,lb)
-          return { attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
+          const candidate={ attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
             graphSha:sha('actual graph'),modelSha:pin.checkpointSha,runtimeSha:pin.workerSha,
             previousAcceptedLatentSha:input.predecessor?.latent.sha??null,status:'candidate' as const,
             video:{ path:v,sha:sha(vb),bytes:vb.length },
@@ -119,11 +119,28 @@ for(const mode of ['normal','prequeue','persistent','ambiguous','queued','foreig
             fps:24,rawFrames:158,trimHeadFrames:input.predecessor?22:0,trimTailFrames:0,
             deliveredFrames:input.predecessor?136:158,audioSampleRate:32000,
             audioSamples:Math.round((input.predecessor?136:158)*32000/24) }
+          if(mode==='ambient')await writeFile(join(dir,'candidate.json'),JSON.stringify(candidate),{ flag:'wx' })
+          return candidate
         },
-        verify:async()=>{assert.equal(inside,false);trace.push('verify');return { picture:true,voice:true,tailSpeechFree:true }},
+        verify:async(input)=>{assert.equal(inside,false);trace.push('verify')
+          if(mode==='ambient'&&input.candidate.shotId==='shot-2')return {
+            picture:true,voice:true,tailSpeechFree:true,ambientSeam:{ status:'mismatch' as const,speechProof:{ prior:{ verified:true,line:'' },next:{ verified:true,line:'' } },measurement:{
+              version:1 as const,previousVideoSha:input.prior!.sha,followingVideoSha:input.candidate.video.sha,
+              previousFrames:158,followingFrames:136,speechFreeCertification:'caller-required' as const,
+              passed:false,windowSamples:8000,previousRms:.008,nextRms:.002,deltaDb:20*Math.log10(.002/.008),boundaryStep:.01,
+              previousEndFrame:158,nextStartFrame:0,previousEndSample:210667,nextStartSample:0 } } }
+          return { picture:true,voice:true,tailSpeechFree:true }
+        },
         assemble:async(paths,out)=>{assert.equal(inside,false);assert.equal(paths.length,2);await writeFile(out,'master')},
       }
       const signal=new AbortController().signal
+      if(mode==='ambient'){
+        assert.deepEqual(await produceNikoDirector(root,plan,signal,deps),{ completed:1,total:2 })
+        await assert.rejects(produceNikoDirector(root,plan,signal,deps),/Empalme ac[uú]stico.*reparaci[oó]n localizada/iu)
+        await assert.rejects(produceNikoDirector(root,plan,signal,deps),/Empalme ac[uú]stico.*reparaci[oó]n localizada/iu)
+        assert.deepEqual(trace,['rendershot-1','verify','rendershot-2','verify'])
+        return
+      }
       if(mode!=='normal'&&mode!=='prequeue'&&mode!=='postqueue')await assert.rejects(produceNikoDirector(root,plan,signal,deps),
         mode==='persistent' ? /reintento de arranque/u : /preflight failed/u)
       if(mode==='persistent'){

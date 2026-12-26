@@ -3,6 +3,8 @@ import { finishApprovedH3Original720p,planH3SeamFinish,type H3SeamFinishBoundary
 import { recoverH3OpeningGuide, h3SubjectContextRect, nikoVisualIdentityReferences, buildH3PortraitEditPrompt } from './local-h3-niko-anchors.js'
 import { reframeH3ApprovedPortrait } from './local-h3-reframe.js'
 import { assessDiscardedNikoEnding } from './local-h3-niko-tail.js'
+import { continuousNikoAmbientContract, reviewNikoRetainedAmbientSeam, canCorroborateEmptySpeechWindow, type NikoAmbientReview } from './local-h3-niko-ambient.ts'
+import { fileURLToPath } from 'node:url'
 import { nikoSpeechDeadline } from './local-h3-niko-timeline.js'
 import type { DrawSceneInput, GeneratedPortraitInput, RepairSceneInput } from './local-h3-niko-anchors.js'
 import { createHash, randomUUID } from 'node:crypto'
@@ -13,7 +15,7 @@ import { promisify } from 'node:util'
 import type { Plan } from './local-h3-production.js'
 import type { NativeOriginalQualification } from './local-h3-director.js'
 import { produceNikoDirector, repairNikoShot, type NikoProductionDeps, type NikoGuideReview, type NikoPreviewSink } from './local-h3-niko-production.js'
-import { verifyLocalH3Dialogue, verifyLocalH3VoiceGuide, type NativeH3SpeechBounds, type H3SpeechEvidence } from './local-h3-dialogue.js'
+import { verifyLocalH3Dialogue, verifyLocalH3VoiceGuide, h3PronunciationAgreement, type NativeH3SpeechBounds, type H3SpeechEvidence } from './local-h3-dialogue.js'
 import { alignNgShotSpeech } from './local-h3-ng-speech.js'
 import { buildNiko12AudioScope, assessNiko12MasterAudio, reviewNikoMasterShotAudio,
   buildNikoMasterSegmentScope, assessNikoMasterSegments, reviewNikoMasterSegments, recoverNikoQuietSpeechBounds, type NikoMasterQuietTail } from './local-h3-niko-master-audio.js'
@@ -637,7 +639,67 @@ print(json.dumps({'correlation':float(z[i]/den),'lagMs':lag/24}))`
           }
         }catch{signal.throwIfAborted()}
       }
+      let ambientSeam:NikoAmbientReview|undefined
+      const prior=input.prior,ordinal=input.timeline.ordinal
+      const audioPlan=originalPlan.nativeAudio
+      const contract={ priorScene:input.timeline.previousScene??'',nextScene:input.scene,
+        continuation:input.timeline.openingAnchor===undefined,
+        priorAudio:audioPlan?.shotAudio?.[ordinal-2]??audioPlan,
+        nextAudio:audioPlan?.shotAudio?.[ordinal-1]??audioPlan }
+      if(prior&&ordinal>1&&c.shotId==='shot-'+ordinal&&pictureGate.picture&&voice===true&&!lateSpeech
+        &&released&&continuousNikoAmbientContract(contract)){
+        try{
+          const strictSpeech=async(path:string,expectedSha:string,line:string,frames:number,edge:number,side:'head'|'tail')=>{
+            const bytes=await readFile(path,{ signal })
+            if(hash(bytes)!==expectedSha)throw Error('Ambient source changed')
+            let timed:NativeH3SpeechBounds|undefined,evidence:H3SpeechEvidence|undefined
+            const verified=await verifyLocalH3Dialogue(bytes,line,input.language,signal,undefined,
+              (b)=>{timed=b},undefined,undefined,'strict-pronunciation',(e)=>{evidence=e})
+            const result={ verified:verified===true,line,...(timed?{ bounds:timed }:{}) }
+            if(!result.verified||!line.trim()||!timed||!evidence)return result
+            const first=side==='head'?edge:edge-6,last=side==='head'?edge+6:edge
+            if(timed.end<=first/24||timed.start>=last/24)return result
+            // Enlarge the measured quarter second to eight frames, and do
+            // not reinterpret a real voice merely because VAD was uncertain.
+            const start=side==='head'?edge:edge-8,end=side==='head'?edge+8:edge
+            const exact=(text:string|undefined)=>text!==undefined&&h3PronunciationAgreement(line,text,text,input.language)
+            const thirdTokens=evidence.thirdTokenClock?.filter(token=>/[\p{L}\p{N}]/u.test(token.token))
+            const thirdBounds=thirdTokens?.length?{ start:Math.min(...thirdTokens.map(token=>token.start)),
+              end:Math.max(...thirdTokens.map(token=>token.end)) }:undefined
+            const reads=[{ exact:exact(evidence.first?.text),...(evidence.first?.bounds?{ bounds:evidence.first.bounds }:{}) },
+              { exact:exact(evidence.second?.text),...(evidence.second?.bounds?{ bounds:evidence.second.bounds }:{}) },
+              { exact:exact(evidence.third??undefined),...(thirdBounds?{ bounds:thirdBounds }:{}) }]
+            if(!canCorroborateEmptySpeechWindow(reads,start,end,frames))return result
+            const slice=Buffer.from((await run(media.python,['-I','-c',masterAudioSliceScript,path,String(start),String(end)],
+              { signal,windowsHide:true,timeout:30000,maxBuffer:2*1024*1024 })).stdout.trim(),'base64')
+            let empty:H3SpeechEvidence|undefined
+            const silent=await verifyLocalH3Dialogue(slice,'',input.language,signal,undefined,undefined,
+              undefined,undefined,'strict-pronunciation',(e)=>{empty=e})
+            const noWords=(text:string|undefined)=>text!==undefined&&!/[\p{L}\p{N}]/u.test(text)
+            if(silent!==true||!noWords(empty?.first?.text)||!noWords(empty?.second?.text)
+              ||hash(await readFile(path,{ signal }))!==expectedSha)return result
+            return { ...result,emptyWindow:{ sourceSha:expectedSha,sliceSha:hash(slice),firstFrame:start,lastExclusive:end,
+              twoIndependentEmpty:true as const,timedCorroboration:true as const } }
+          }
+          const previousSpeech=await strictSpeech(prior.path,prior.sha,originalPlan.dialogue?.[ordinal-2]??'',prior.frames,prior.lastKeptFrame+1,'tail')
+          const nextSpeech=await strictSpeech(c.video.path,c.video.sha,input.line,c.deliveredFrames,0,'head')
+          const portable=fileURLToPath(new URL('./phoenix-cinema/ng-portable/',url))
+          const probe=`import sys,json
+sys.path.insert(0,sys.argv[1])
+from protected_ambient_seam import measure_native_retained_seam
+a,b,ah,bh,n,m,end,start=sys.argv[2:]
+print(json.dumps(measure_native_retained_seam(a,b,previous_sha=ah,following_sha=bh,previous_frames=int(n),following_frames=int(m),previous_end_frame=int(end),next_start_frame=int(start)),allow_nan=False))`
+          ambientSeam=await reviewNikoRetainedAmbientSeam({ contract,prior,
+            next:{ ...c.video,frames:c.deliveredFrames },speech:{ prior:previousSpeech,next:nextSpeech } },{
+            measure:async scope=>JSON.parse((await run(media.python,['-I','-B','-c',probe,portable,
+              scope.previous.path,scope.following.path,scope.previous.sha,scope.following.sha,
+              String(scope.previous.frames),String(scope.following.frames),String(scope.previousEndFrame),String(scope.nextStartFrame)],
+            { signal,windowsHide:true,timeout:30000,maxBuffer:8192 })).stdout) as unknown,
+          })
+        }catch{signal.throwIfAborted();ambientSeam={ status:'not-observed' }}
+      }
       return { picture:pictureGate.picture,voice:voice===true||!!lateSpeech,continuityFindings,
+        ...(ambientSeam?{ ambientSeam }:{}),
         ...(worldObservation?{ worldObservation }:{}),
         tailSpeechFree:!input.line||!!bounds&&bounds.end<=tailEnd,
         ...(pictureGate.picture&&lateSpeech&&input.followingContinuation?{ lateOverlap:{ start:lateSpeech.start,end:lateSpeech.end } }:{}),
