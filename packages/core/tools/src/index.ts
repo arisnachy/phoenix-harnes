@@ -346,6 +346,14 @@ function localInitialCapability(text: string): readonly string[] {
   }
   const matched = LOCAL_DISCOVERY_DOMAINS.filter(domain => domain.words.test(query) && domain.preferred.length > 0)
   const [first] = matched
+  // A specific local file can be read without enumerating the directory.
+  // Only offer the schema. Normal path, scope and dispatch checks still apply.
+  if (!/https?:\/\//u.test(query)
+    && /^(?:por favor,?\s+|please\s+)?(?:lee|leeme|read|inspect|inspecciona)\s/u.test(query.trimStart())
+    && /(?:\b(?:archivo|fichero|file)\b|[\w-]+\.[a-z0-9]{1,12}\b)/u.test(query)) {
+    result.push('read')
+    if (/\b(?:cuantas veces|ocurrencias|coincidencias|how many times|occurrences|matches)\b/u.test(query)) result.push('grep')
+  }
   // A file topic alone does not imply a request to enumerate local paths.
   // Keep glob discoverable through tool_search even when it is not seeded.
   const fileAction = /\b(?:busca|encuentra|lista|enumera|muestra|localiza|explora|revisa|find|search|list|locate|scan|show|enumerate)\b/u
