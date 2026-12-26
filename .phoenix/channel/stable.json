@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "7dbe7f9d604cd87d356726ffabbe5f794517085e",
-  "publishedAt": "2026-12-23T20:44:46Z",
+  "sourceCommit": "f5a11f18b040dedfd06fd9c53477180699367c78",
+  "publishedAt": "2026-12-26T00:05:38Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "f5a11f18b040dedfd06fd9c53477180699367c78",
+      "publishedAt": "2026-12-26T00:05:38Z",
+      "summary": "Merge pull request #2773 from arisnachy/fix/visual-director-contract",
+      "prNumber": 2773,
+      "changes": [
+        "fix(cinema): plan visual continuity before GPU use and preserve actor eyelines"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "7dbe7f9d604cd87d356726ffabbe5f794517085e",
       "publishedAt": "2026-12-23T20:44:46Z",
