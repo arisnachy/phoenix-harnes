@@ -25,9 +25,10 @@ import { collectH3RetainedTail, composeH3TemporalContactSheet, composeH3FaceCont
 import type { LocalModelRuntimeManager } from './local-model/manager.js'
 import { renderQwenVoiceArtifact } from './qwen-voice-artifact.js'
 import { prepareNikoActorVoiceGuide } from './local-h3-actor-voice-guide.js'
+import { runNikoProtectedMaintenance, type ProtectedQualificationWorker } from './local-h3-niko-protected-maintenance.js'
 import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
 import { resolvePhoenixHome } from './local-model/node-runtime.js'
-import { configuredRef2vaProfile,originalH3Profile } from './local-h3-ref2va.js'
+import { configuredRef2vaProfile,configuredRef2vaRoot,originalH3Profile } from './local-h3-ref2va.js'
 
 const pin = {
   gpu: 'RTX 3060 12GB', core: '0.47.0',
@@ -75,6 +76,45 @@ async function readLocalNikoSelection():Promise<LocalNikoSelection|undefined> {
     runtimeSha:qualifiedPin.workerSha,graphPolicySha:qualifiedPin.graphSha },comfyDir:record.runtimeRoot,original:true }
 }
 
+/** Owner-local maintenance only; no public RPC or model tool can dispatch it.
+ * The existing Host manager holds the exclusive lease through worker close. */
+export function startNikoProtectedQualificationMaintenance(local:()=>Promise<LocalModelRuntimeManager>,
+  idle:()=>Promise<boolean>,report:(message:string)=>void):()=>Promise<void>{
+  if(process.platform!=='win32')return async()=>{}
+  const controller=new AbortController(),markerPath=join(resolvePhoenixHome(),'video-niko-protected-qualification-v1.json')
+  let running:Promise<void>|undefined,lastErrorMarker:string|undefined
+  const tick=async()=>{
+    if(controller.signal.aborted)return
+    const marker=await lstat(markerPath).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
+    if(!marker||!await idle())return
+    const markerKey=String(marker.mtimeMs)+':'+String(marker.size)
+    try{
+      if(!marker.isFile()||marker.isSymbolicLink()||marker.size>4096)throw Error('Invalid qualification marker')
+      const selection=await readLocalNikoSelection(),mediaRoot=configuredRef2vaRoot()
+      if(!selection?.original||!mediaRoot)throw Error('Original H3 is not the selected qualified runtime')
+      const url=new URL('../../../../scripts/phoenix-niko-av-worker.mjs',import.meta.url)
+      const worker=await import(url.href) as ProtectedQualificationWorker & { NIKO_ORIGINAL_PINNED22_GRAPH_POLICY_SHA:string }
+      if(selection.pin.graphSha!==worker.NIKO_ORIGINAL_PINNED22_GRAPH_POLICY_SHA)throw Error('Original H3 graph changed')
+      await runNikoProtectedMaintenance({ mediaRoot,markerPath,selection:{ baseDir:selection.comfyDir,
+        baseRuntimeSha:selection.pin.workerSha,modelSha:selection.pin.checkpointSha },
+      worker,local:await local(),idle,signal:controller.signal })
+      lastErrorMarker=undefined
+    }catch{
+      if(!controller.signal.aborted&&markerKey!==lastErrorMarker){
+        lastErrorMarker=markerKey
+        report('PHOENIX protected H3 qualification did not complete; the production ledger remains unchanged.')
+      }
+    }
+  }
+  const schedule=()=>{
+    if(running||controller.signal.aborted)return
+    running=tick().catch(()=>report('PHOENIX protected H3 maintenance could not inspect the owner marker.'))
+      .finally(()=>{running=undefined})
+  }
+  const first=setTimeout(schedule,5000),interval=setInterval(schedule,15000)
+  first.unref();interval.unref()
+  return async()=>{controller.abort();clearTimeout(first);clearInterval(interval);await running}
+}
 /** Absent marker means legacy untouched; present invalid marker fails closed. */
 export async function localNikoDirectorEnabled():Promise<boolean>{
   return Boolean(await readLocalNikoSelection())

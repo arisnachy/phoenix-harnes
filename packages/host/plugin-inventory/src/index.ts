@@ -3,7 +3,7 @@ import { composeH3FaceContactSheet } from './local-h3-visual-review.js'
 import { buildNikoLocalizedRepairPrompt, type DrawSceneInput } from './local-h3-niko-anchors.js'
 import type { NikoPreviewSink } from './local-h3-niko-production.js'
 import { generateLocalNgSingle15, generateLocalNg, localNgDirectorEnabled, ngQualificationEligible, ngSavedRetakeEligible } from './local-h3-ng-host.js'
-import { generateLocalNiko, localNikoDirectorEnabled } from './local-h3-niko-host.js'
+import { generateLocalNiko, localNikoDirectorEnabled, startNikoProtectedQualificationMaintenance } from './local-h3-niko-host.js'
 import { assertNgEditorialClock, assertNgEditorialClockBeforeFallback } from './local-h3-ng-clock-admission.js'
 import { directShots } from './local-h3-shot-contract.js'
 import { h3SpeakerVisualDirection, produce, type Plan } from './local-h3-production.js'
@@ -281,6 +281,14 @@ export class PluginInventoryGateway extends TypertRemoteService {
       const local = (await this.localModel).snapshot()
       return (local.activeRequests ?? 0) === 0 && (local.phase === 'ready' || local.phase === 'not-installed' || local.phase === 'error')
     }, (message) => { ctx.logger.warn(message) }, createLocalModelPaths(joinEnginePath(resolvePhoenixHome(), 'local-models'))), 'idle local engine maintenance')
+    ctx.effect(() => startNikoProtectedQualificationMaintenance(() => this.localModel, async () => {
+      const agents = (ctx.get as (key: string) => unknown)('agents') as {
+        list(): readonly { readonly status: string }[]
+      } | undefined
+      if (agents === undefined || agents.list().some(agent => agent.status !== 'idle')) return false
+      const local = (await this.localModel).snapshot()
+      return (local.activeRequests ?? 0) === 0 && local.mode !== 'off' && (local.phase === 'running' || local.phase === 'ready')
+    }, (message) => { ctx.logger.warn(message) }), 'owner-opt-in protected H3 qualification')
     void ctx.effect(() => {
       this.schedulePluginRestore()
       return () => undefined
