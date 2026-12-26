@@ -607,8 +607,15 @@ export class InputMachine {
 
   private onRelease(): InputEffect[] {
     if (this.inflight !== undefined) {
-      this.inflight.controller.abort()
+      const flight = this.inflight
+      flight.controller.abort()
       this.inflight = undefined
+      // An optimistic clear is not Host acceptance. Preserve an unacknowledged
+      // draft for manual review on remount; never automatically resubmit it.
+      if (this.phase === 'submitting' && this.claim === undefined && this.draft === '') {
+        this.occurrences = flight.occurrencesSnapshot
+        this.adopt(flight.attempt.draftSnapshot)
+      }
     }
     this.phase = 'plain'
     this.claim = undefined
