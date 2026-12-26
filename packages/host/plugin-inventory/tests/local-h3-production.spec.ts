@@ -39,7 +39,7 @@ it('does not feed the finale to the opening shot', async () => {
     expect(prompts[0]).toContain('Spoken dialogue (say exactly once): "Siente el viento"')
     const [job] = await readdir(root)
     const files = await readdir(join(root, job!))
-    expect(files.sort()).toEqual(['0.mp4', 'cast.png', 'script.json'])
+    expect(files.sort()).toEqual(['0.mp4', 'cast.png', 'script.json', 'visual-plan-v1.json'])
     const saved = JSON.parse(await readFile(join(root, job!, 'script.json'), 'utf8')) as { clips: unknown[] }
     expect(saved.clips).toEqual([
       { path: join(root, job!, '0.mp4'), keepFrames: 360 }, { path: join(root, job!, '1.mp4'), keepFrames: 240 },
@@ -80,6 +80,8 @@ it('passes literal native speech in a tagged track, not as camera directions or 
     expect(opening).toContain('Ken waves and then lowers his hand.')
     expect(opening).toContain('(S1)')
     expect(opening?.match(/<d>.*?<\/d>/gu)).toEqual(['<d>[Spanish] Hola, bienvenidos al show de Ken.</d>'])
+    expect(opening).not.toContain('faces camera')
+    expect(opening).toContain('established eyeline')
     expect(opening).toContain('overall_soundscape:\nQuiet room tone.')
     expect(opening).toContain('non_diegetic_music:\nN/A')
     expect(opening).not.toContain('Miren lo que encontré.')

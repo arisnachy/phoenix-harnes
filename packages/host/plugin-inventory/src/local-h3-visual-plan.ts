@@ -1,4 +1,4 @@
-import type { NikoShotClock } from './local-h3-niko-timeline.js'
+interface VisualShot { ordinal: number; anchor: string; cast: readonly string[]; scene: string }
 
 const single=/^(?:\s*\[[^\]]+\]\s*)*(?:tight\s+)?(?:close[- ]?up|close shot|primer plano)\s+(?:of|on|de)\s+([^.,;]+)/iu
 const knees=/\b(?:hug(?:s|ging)? (?:her |his |their )?knees|abraz\w* (?:sus |las )?rodillas)\b/iu
@@ -6,7 +6,7 @@ const stiff=/\b(?:stiff|rigid|r[ií]gid[oa]|ties[oa])\b/iu
 const norm=(s:string)=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
 
 /** Derive the still separately from the action. Future cues are editorial data only. */
-export function visualShot(shot:NikoShotClock,legacy=false){
+export function visualShot(shot:VisualShot,legacy=false){
   const { ordinal,anchor,cast,scene }=shot
   const issues:string[]=[]
   const actors=cast.map((name)=>{
@@ -42,7 +42,7 @@ export function visualShot(shot:NikoShotClock,legacy=false){
 }
 
 /** Collect every deterministic conflict before requesting any model work. */
-export function visualPlan(shots:readonly NikoShotClock[],legacy=false){
+export function visualPlan(shots:readonly VisualShot[],legacy=false){
   const contracts=shots.map(shot=>visualShot(shot,legacy))
   const issues=contracts.flatMap(c=>c.issues.map(detail=>'Toma '+c.ordinal+': '+detail))
   if(issues.length)throw Error('Revisa la puesta en escena antes de generar. '+issues.join('. '))
@@ -51,7 +51,7 @@ export function visualPlan(shots:readonly NikoShotClock[],legacy=false){
 }
 
 /** Only accept an older in-flight layout if every byte can be reproduced from the same plan. */
-export function stagingReceipt(shots:readonly NikoShotClock[],planSha:string,prior?:Buffer){
+export function stagingReceipt(shots:readonly VisualShot[],planSha:string,prior?:Buffer){
   const encode=(legacy:boolean)=>JSON.stringify({ version:1,planSha,shots:visualPlan(shots,legacy) })
   const body=encode(false)
   if(!prior||prior.toString()===body)return { body,legacy:false }

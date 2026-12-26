@@ -220,6 +220,13 @@ export function withMediaRoute(options: GenerateOptions, resolve?: () => ReturnT
     production && 'Para una serie conserva seriesId y episode. Para seguir consulta local_video_status(seriesId) y reanuda con '
       + 'resume=true, seriesId y episode si sigue pendiente.',
     production && 'Si piden programar, conserva serie, episodio y espacio en la tarea. Verifica el estado antes de repetir una toma.',
+    production && 'MiniMax H3 genera voz, efectos, ambiente y música. Usa nativeAudio y una frase literal en dialogue por toma.',
+    production && 'Planifica cada toma con posiciones, mirada, cámara, utilería, extras y voces. '
+      + 'Usa [cast: nombres visibles] y [anchor: instante inicial] antes de la acción. '
+      + 'Para movimientos entre tomas, copia [state-out: estado] como [state-in: estado] en la siguiente. '
+      + 'Un corte de cámara conserva el estado. Para una elipsis usa [scene change] [transition: motivo]. '
+      + 'Cada cruce ocurre una vez. Mantén el diálogo literal solo en dialogue.',
+    production && 'En scenes usa como máximo una marca [speaker: Nombre] por toma. Para silencio, sin marca y con dialogue vacío.',
     production && 'Prueba primero la recuperación automática. Usa repairShots solo si el Host lo pide y aún no hay tomas verificadas; '
       + 'no abras otro capítulo.',
     'PHOENIX · Preferencias actuales del Host. Tienen prioridad sobre el historial y catálogos.',
