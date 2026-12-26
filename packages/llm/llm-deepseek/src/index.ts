@@ -245,6 +245,14 @@ function resolveModels(models: readonly DeepSeekCatalogModel[] | undefined): Dee
       )
     }
     const declaredInputModalities = model.inputModalities
+    if (declaredInputModalities?.some(modality => !MODEL_MODALITIES.includes(modality))) {
+      throw new Error(
+        `llm-deepseek: catalog model "${model.id}" inputModalities must contain only "text" and "image"`,
+      )
+    }
+    if (declaredInputModalities !== undefined && new Set(declaredInputModalities).size !== declaredInputModalities.length) {
+      throw new Error(`llm-deepseek: catalog model "${model.id}" inputModalities must not contain duplicates`)
+    }
     // DeepSeek Flash's documented capability is authoritative. Older PHOENIX
     // configs persisted both [] and ['text'] while Flash vision support was
     // still hidden, so merely accepting the legacy value would keep the Host
@@ -254,14 +262,6 @@ function resolveModels(models: readonly DeepSeekCatalogModel[] | undefined): Dee
       : declaredInputModalities === undefined || declaredInputModalities.length === 0
         ? ['text']
         : declaredInputModalities
-    if (inputModalities.some(modality => !MODEL_MODALITIES.includes(modality))) {
-      throw new Error(
-        `llm-deepseek: catalog model "${model.id}" inputModalities must contain only "text" and "image"`,
-      )
-    }
-    if (new Set(inputModalities).size !== inputModalities.length) {
-      throw new Error(`llm-deepseek: catalog model "${model.id}" inputModalities must not contain duplicates`)
-    }
     const hasImage = inputModalities.includes('image')
     if (!hasImage && (model.imagePixelBudget !== undefined
       || model.imageMaxBytes !== undefined || model.imageDetail !== undefined)) {
