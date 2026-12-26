@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { IApiClient } from '@phoenix-ai/dsh-api-remotes/client'
 import { Modal } from '@phoenix-ai/dsh-client-ui-primitives'
 import css from './MessageItem.module.css'
@@ -37,15 +37,27 @@ export function CodexAuthRecovery({ api, open, onClose }: {
   const [url, setUrl] = useState<string | undefined>()
   const [notice, setNotice] = useState<string | undefined>()
   const [failure, setFailure] = useState<string | undefined>()
-  const polling = useRef(false)
+  const epoch = useRef(0)
+  const pending = useRef<{ api: AuthorizationApi;attemptId: string } | undefined>(undefined)
+  const retire = useCallback((): void => {
+    epoch.current += 1
+    const owned = pending.current
+    pending.current = undefined
+    if (owned !== undefined) void owned.api.cancel({ attemptId: owned.attemptId }).catch(() => undefined)
+  }, [])
+  // The popup can unmount or close through its parent while begin is pending.
+  // A late result is cancelled against the exact original attempt, never
+  // reopened or attached to a subsequent user click.
+  useEffect(() => () => { retire() }, [api, open, retire])
 
   useEffect(() => {
     if (!open || phase !== 'pending' || attemptId === undefined || api === undefined) return
     let active = true
+    let polling = false
     const timer = window.setInterval(() => {
-      if (polling.current) return
-      polling.current = true
-      void api.status({ attemptId, after: nextSeq }).then(response => {
+      if (polling) return
+      polling = true
+      void api.status({ attemptId, after: nextSeq }).then((response) => {
         if (!active) return
         if (!response.result.ok) {
           setFailure(response.result.error.message)
@@ -66,8 +78,12 @@ export function CodexAuthRecovery({ api, open, onClose }: {
             return
           }
         }
-        if (view.status === 'authorized') setPhase('authorized')
+        if (view.status === 'authorized') {
+          pending.current = undefined
+          setPhase('authorized')
+        }
         else if (view.status === 'failed' || view.status === 'cancelled') {
+          pending.current = undefined
           setFailure(view.error ?? 'No se completó la autenticación de Codex.')
           setPhase('failed')
         }
@@ -75,37 +91,50 @@ export function CodexAuthRecovery({ api, open, onClose }: {
         if (!active) return
         setFailure(String(error))
         setPhase('failed')
-      }).finally(() => { polling.current = false })
+      }).finally(() => { polling = false })
     }, 850)
     return () => { active = false; window.clearInterval(timer) }
   }, [api, attemptId, nextSeq, open, phase])
 
   const start = (): void => {
     if (api === undefined || phase === 'preparing' || phase === 'pending') return
+    const current = ++epoch.current
     setPhase('preparing')
     setFailure(undefined)
     setUrl(undefined)
     setNotice(undefined)
     setAttemptId(undefined)
     setNextSeq(0)
-    void api.begin({ key: CODEX_ACCOUNT_KEY, method: 'oauth' }).then(response => {
+    void api.begin({ key: CODEX_ACCOUNT_KEY, method: 'oauth' }).then((response) => {
+      if (current !== epoch.current) {
+        if (response.result.ok) {
+          void api.cancel({ attemptId: response.result.value.attemptId }).catch(() => undefined)
+        }
+        return
+      }
       if (!response.result.ok) {
         setFailure(response.result.error.message)
         setPhase('failed')
         return
       }
+      pending.current = { api, attemptId: response.result.value.attemptId }
       setAttemptId(response.result.value.attemptId)
       setPhase('pending')
     }, (error: unknown) => {
+      if (current !== epoch.current) return
       setFailure(String(error))
       setPhase('failed')
     })
   }
 
   const cancel = (): void => {
-    if (phase === 'pending' && api !== undefined && attemptId !== undefined) {
-      void api.cancel({ attemptId }).catch(() => undefined)
-    }
+    retire()
+    setPhase('idle')
+    setAttemptId(undefined)
+    setNextSeq(0)
+    setUrl(undefined)
+    setNotice(undefined)
+    setFailure(undefined)
     onClose()
   }
 
