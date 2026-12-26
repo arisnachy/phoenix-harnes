@@ -455,8 +455,10 @@ export function buildNikoSpeechTimingDirective(deliveredFrames:number,keepFrames
     +' Keep the planned ambient sound continuous.'
 }
 /** Compile only facts scheduled for this take. Episode synopsis and legacy audio are not shot directions. */
-export function shotDelivery(scene:string,line:string):string|undefined {
-  const notes=Array.from(scene.matchAll(/\[delivery:([^\]]*)\]/giu))
+export function shotDelivery(scene:string,line:string,repair?:NikoShotRepair):string|undefined {
+  const authoredRepair=repair?[repair.direction,repair.replacementScene??''].join(' '):''
+  const requested=Array.from(authoredRepair.matchAll(/\[delivery:([^\]]*)\]/giu))
+  const notes=requested.length?requested:Array.from(scene.matchAll(/\[delivery:([^\]]*)\]/giu))
   if(!notes.length)return undefined
   const cue=notes[0]?.[1]?.trim()
   if(notes.length!==1||!line.trim()||!cue||cue.length>140||/[<>\[\r\n"“”]/u.test(cue))
@@ -759,6 +761,8 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           : clock.scene+' Editorial repair: '+repair.direction.trim()
             +' Start from the locked opening frame; keep the camera axis and physical state.'
         : staging?visualShot(clock,staging.legacy).action:clock.scene
+      const delivery=repair?shotDelivery(plan.scenes[ordinal-1]??clock.scene,line,repair):deliveries[ordinal-1]
+      if(repair){scene=scene.replace(/\[delivery:[^\]]*\]/giu,' ');if(delivery)scene+=' [delivery: '+delivery+']'}
       const bridgePriorClock=timeline.shots[ordinal-2]
       const bridgePrior=previous?.candidate
       const bridge=bridgePrior&&bridgePriorClock?await resolveObservedActionBridge(
@@ -895,7 +899,6 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         if(!speaker||!voice||!deps.prepareActorVoice)throw Error('Falta identidad vocal del hablante.')
         const following=timeline.shots[ordinal]?.continuation===true
         const deadline=nikoSpeechDeadline(clock.deliveredFrames,clock.deliveredFrames-clock.keepFrames,following)
-        const delivery=deliveries[ordinal-1]
         actorGuide=await deps.prepareActorVoice({ folder,revision,ordinal,speaker,style:voice.voice,...(delivery?{ delivery }:{}),
           appearance:voice.speakerAppearance,language:plan.nativeAudio.language,line,
           maxSeconds:deadline-.10,recovered:!!await optional(pointer) },signal)
@@ -1095,26 +1098,56 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
             reverify=true
           }
         }
-        const check=recoveredAdaptation&&override ? { picture:true,voice:true,tailSpeechFree:false,confirmedMismatch:true,
+        const nativeAudioLanguage=plan.nativeAudio.language
+        const reviewCandidate=()=>deps.verify({ candidate:{ ...candidate,video:{ ...candidate.video,path:join(dir,'video.mp4') } }, ...(actorGuide?{ actorGuide }:{}),
+          scene,line,speaker,group:openingGuide??renderGroup,speakerPng,language:nativeAudioLanguage,
+          trimTailFrames:clock.deliveredFrames-clock.keepFrames,
+          followingContinuation:timeline.shots[ordinal]?.continuation===true,
+          timeline:{ ordinal,previousScene:timeline.shots[ordinal-2]?.scene,
+            ...(previousMemory?{
+              previousObservation:(bridgeContext+technicalExperience+continuityContext(previousMemory)).slice(0,4000),
+            }:{}),
+            futureScenes:timeline.shots.slice(ordinal,ordinal+3).map(s=>s.scene),
+            visualStyle:plan.visualStyle,...(timeline.cutAware?{ visibleCast:clock.cast }:{}),
+            ...(!clock.continuation?{ openingAnchor:clock.anchor }:{}) },
+          ...(anchor.returning.length?{ identityRefs:anchor.returning }:{}),
+          prior:previo&&prevDir?{ ...previo.video,path:join(prevDir,'video.mp4'),
+            frames:timeline.shots[ordinal-2]?.deliveredFrames??158,
+            lastKeptFrame:(timeline.shots[ordinal-2]?.keepFrames??158)-1 }:undefined })
+        // One independent recheck of a nonconclusive candidate, never another render.
+        // A durable terminal record prevents the same uncertainty from looping over turns.
+        const unclearStart=join(dir,'inconclusive-reverification-v1-start.json')
+        const unclearFinal=join(dir,'inconclusive-reverification-v1-result.json')
+        const unclearId={ ...verdictId,verifier:'same-candidate-v1' }
+        const beganUnclear=await readJoinOverride(unclearStart)
+        const endedUnclear=await readJoinOverride(unclearFinal)
+        const boundUnclear=(row:Record<string,unknown>)=>Object.entries(unclearId).every(([key,value])=>row[key]===value)
+        if(beganUnclear&&(!boundUnclear(beganUnclear)||beganUnclear.status!=='reverification-started'))
+          throw Error('Recibo de revisión no concluyente alterado.')
+        if(endedUnclear&&(!beganUnclear||!boundUnclear(endedUnclear)||endedUnclear.status!=='still-inconclusive'
+          ||typeof endedUnclear.reason!=='string'||endedUnclear.reason.length>500))
+          throw Error('Resultado de revisión no concluyente alterado.')
+        if(!stored&&beganUnclear)throw new HarnessError(
+          'Toma '+ordinal+': se conservó el candidato. No se pudo confirmar la revisión independiente acotada. '
+          +(endedUnclear?.reason??'La revisión anterior fue interrumpida; no se genera otro video.'),
+          'PHOENIX_H3_QA_TERMINAL')
+        let check=recoveredAdaptation&&override ? { picture:true,voice:true,tailSpeechFree:false,confirmedMismatch:true,
           reason:undefined,lateOverlap:override.kind==='late-overlap-cut'?override.bounds as { start:number;end:number }:undefined,
           lateTail:override.kind==='late-tail-extension'?override.bounds as { start:number;end:number }:undefined }
           : priorRecheck??(stored&&!reverify ? { picture:false,voice:false,tailSpeechFree:false,confirmedMismatch:true,
             reason:undefined,lateOverlap:undefined,lateTail:undefined }
-            : await deps.verify({ candidate:{ ...candidate,video:{ ...candidate.video,path:join(dir,'video.mp4') } }, ...(actorGuide?{ actorGuide }:{}),
-              scene,line,speaker,group:openingGuide??renderGroup,speakerPng,language:plan.nativeAudio.language,
-              trimTailFrames:clock.deliveredFrames-clock.keepFrames,
-              followingContinuation:timeline.shots[ordinal]?.continuation===true,
-              timeline:{ ordinal,previousScene:timeline.shots[ordinal-2]?.scene,
-                ...(previousMemory?{
-                  previousObservation:(bridgeContext+technicalExperience+continuityContext(previousMemory)).slice(0,4000),
-                }:{}),
-                futureScenes:timeline.shots.slice(ordinal,ordinal+3).map(s=>s.scene),
-                visualStyle:plan.visualStyle,...(timeline.cutAware?{ visibleCast:clock.cast }:{}),
-                ...(!clock.continuation?{ openingAnchor:clock.anchor }:{}) },
-              ...(anchor.returning.length?{ identityRefs:anchor.returning }:{}),
-              prior:previo&&prevDir?{ ...previo.video,path:join(prevDir,'video.mp4'),
-                frames:timeline.shots[ordinal-2]?.deliveredFrames??158,
-                lastKeptFrame:(timeline.shots[ordinal-2]?.keepFrames??158)-1 }:undefined }))
+            : await reviewCandidate())
+        if(!stored&&!reverify&&!priorRecheck&&!recoveredAdaptation&&check.confirmedMismatch!==true
+          &&(!check.picture||!check.voice||!check.tailSpeechFree||('tailSoundComplete' in check&&check.tailSoundComplete===false))){
+          await writeJoinOverride(unclearStart,{ ...unclearId,status:'reverification-started',
+            reason:check.reason?.replace(/[\u0000-\u001f]/gu,' ').slice(0,500)??'' })
+          signal.throwIfAborted()
+          check=await reviewCandidate()
+          if(check.confirmedMismatch!==true&&(!check.picture||!check.voice||!check.tailSpeechFree
+            ||('tailSoundComplete' in check&&check.tailSoundComplete===false)))
+            await writeJoinOverride(unclearFinal,{ ...unclearId,status:'still-inconclusive',
+              reason:check.reason?.replace(/[\u0000-\u001f]/gu,' ').slice(0,500)??'' })
+        }
         if(reverify)await writeJoinOverride(recheckPath,{ ...verdictId,verifier:'labeled-visual-v3',status:'reverification-result',
           check:{ ...check,confirmedMismatch:check.confirmedMismatch===true,reason:check.reason?.slice(0,500) } })
         const lateBounds=check.lateOverlap??check.lateTail
@@ -1229,6 +1262,7 @@ export async function repairNikoShot(root:string,plan:Plan,
   if(!clock||clock.continuation)
     throw Error('La toma indicada continúa la anterior; no admite reparación independiente.')
   const originalLine=plan.dialogue?.[repair.ordinal-1]?.trim()??''
+  shotDelivery(plan.scenes[repair.ordinal-1]??clock.scene,originalLine,repair)
   if(repair.replacementScene!==undefined&&originalLine&&!/\[speaker:\s*[^\]]+\]/iu.test(clock.scene))
     throw Error('La toma original con diálogo no declara hablante; usa direction en su lugar.')
   const { characterReferences:refs=[],artReferences:art=[],...plain }=plan

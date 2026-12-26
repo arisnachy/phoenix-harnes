@@ -4,7 +4,7 @@ import { mkdtemp,writeFile,mkdir,readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { buildNikoShotPrompt, buildNikoSpeechTimingDirective, produceNikoDirector, type NikoProductionDeps } from '../src/local-h3-niko-production.ts'
+import { buildNikoShotPrompt, buildNikoSpeechTimingDirective, produceNikoDirector, shotDelivery, type NikoProductionDeps } from '../src/local-h3-niko-production.ts'
 const sha=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex')
 test('one lease per take, visual verdict follows lease, resume reuses accepted AV',async()=>{
   const root=await mkdtemp(join(tmpdir(),'phoenix-niko-'))
@@ -193,7 +193,7 @@ for(const sample of [
   })
 }
 
-for(const mode of ['confirmed','uncertain','exhausted','restart'] as const){
+for(const mode of ['confirmed','uncertain','resolve-uncertain','exhausted','restart'] as const){
   test('bounded Niko quality retry: '+mode, async()=>{
     const root=await mkdtemp(join(tmpdir(),'niko-quality-'))
     const pin={ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:sha('model'),graphSha:sha('graph'),workerSha:sha('worker') }
@@ -203,6 +203,7 @@ for(const mode of ['confirmed','uncertain','exhausted','restart'] as const){
     const draws:number[]=[]
     const rendered:Array<{ seed:number;prompt:string;shotId:string;attemptId:string }>=[]
     const ctl=new AbortController()
+    let firstShotReviews=0
     const deps:NikoProductionDeps={
       pin,drawGroup:async()=>{draws.push(1);return Buffer.from('shared group')},
       lease:async fn=>fn(),
@@ -225,11 +226,12 @@ for(const mode of ['confirmed','uncertain','exhausted','restart'] as const){
         return candidate
       },
       verify:async ({ candidate })=>{
-        if(candidate.shotId==='shot-2' || (rendered.length===2 && mode!=='exhausted')){
+        if(candidate.shotId==='shot-1')firstShotReviews++
+        if(candidate.shotId==='shot-2' || (mode==='resolve-uncertain'&&firstShotReviews===2) || (rendered.length===2 && mode!=='exhausted')){
           return { picture:true,voice:true,tailSpeechFree:true }
         }
         if(mode==='restart')ctl.abort(new Error('checkpoint interruption'))
-        return { picture:false,voice:true,tailSpeechFree:true,confirmedMismatch:mode!=='uncertain',
+        return { picture:false,voice:true,tailSpeechFree:true,confirmedMismatch:mode!=='uncertain'&&mode!=='resolve-uncertain',
           reason:'Never put this reason or future lightning into the render.' }
       },
       assemble:async (_paths,out)=>{await writeFile(out,'master')},
@@ -245,13 +247,17 @@ for(const mode of ['confirmed','uncertain','exhausted','restart'] as const){
           message:mode==='uncertain'?/No se pudo confirmar/u:/único reintento/u }
         await assert.rejects(run(),expected)
         await assert.rejects(run(),expected)
+        if(mode==='uncertain'){await assert.rejects(run(),expected);assert.equal(firstShotReviews,2)}
         assert.deepEqual(rendered.map(r=>r.seed),mode==='uncertain'?[42]:[42,43])
+      }else if(mode==='resolve-uncertain'){
+        assert.equal((await run()).completed,1);assert.equal(firstShotReviews,2);assert.equal(rendered.length,1)
+        assert.equal((await run()).completed,2);assert.deepEqual(rendered.map(r=>r.seed),[42,42])
       }else{
         assert.equal((await run()).completed,1)
         assert.equal((await run()).completed,2)
         assert.deepEqual(rendered.map(r=>[r.shotId,r.seed]),[['shot-1',42],['shot-1',43],['shot-2',42]])
       }
-      if(rendered[1]){
+      if(rendered[1]&&mode!=='resolve-uncertain'){
         assert.equal(rendered[0]!.prompt,rendered[1].prompt)
         assert.notEqual(rendered[0]!.attemptId,rendered[1].attemptId)
       }
@@ -632,4 +638,12 @@ test('speech direction immediately before the marker is not a second pre-dialogu
   assert.ok(detail.indexOf('Ana whispers')>windows[1]!.index!&&detail.indexOf('Ana whispers')<windows[2]!.index!)
   assert.ok(detail.indexOf('Luis listens without speaking')>windows[2]!.index!)
   assert.equal(prompt.split(line).length-1,1)
+})
+
+test('targeted vocal repair can change only explicit delivery, never casting or spoken words',()=>{
+  const scene='Actor lowers head [delivery: gentle sadness].',line='Hola.'
+  assert.equal(shotDelivery(scene,line,{ ordinal:3,direction:'Keep body and camera exactly.' }),'gentle sadness')
+  assert.equal(shotDelivery(scene,line,{ ordinal:3,direction:'Preserve the scene. [delivery: measured clear articulation]' }),'measured clear articulation')
+  assert.equal(shotDelivery(scene,line,{ ordinal:3,direction:'Preserve action',replacementScene:'Actor lowers head. [delivery: warm reassurance]' }),'warm reassurance')
+  assert.throws(()=>shotDelivery(scene,line,{ ordinal:3,direction:'[delivery: slow]',replacementScene:'Actor pauses. [delivery: fast]' }),/indicaci.n/u)
 })
