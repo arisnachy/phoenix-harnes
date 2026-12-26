@@ -42,7 +42,8 @@ export function parseRecommendedLabel(label: string): { label: string; recommend
 
 /** Return whether a text-field key event belongs to an active IME composition. */
 function isComposing(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
-  return event.nativeEvent.isComposing || event.key === 'Process'
+  // Some IMEs report the committing Enter with code 229 and isComposing=false.
+  return event.nativeEvent.isComposing || event.key === 'Process' || event.nativeEvent.keyCode === 229
 }
 
 /** The free-text answer field shared by both question shapes. */
