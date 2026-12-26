@@ -21,8 +21,11 @@ const MAX_AUDIO_BYTES = 1_500_000
 const TRANSCRIBE_SCRIPT = [
   'import json, sys',
   'from faster_whisper import WhisperModel',
-  'model = WhisperModel(sys.argv[2], device="cpu", compute_type="int8")',
-  'segments, info = model.transcribe(sys.argv[1], beam_size=1, vad_filter=True, condition_on_previous_text=False)',
+  'try:',
+  '    model = WhisperModel(sys.argv[2], device="cpu", compute_type="int8", local_files_only=True, cpu_threads=2, num_workers=1)',
+  'except Exception:',
+  '    model = WhisperModel("tiny", device="cpu", compute_type="int8", local_files_only=True, cpu_threads=2, num_workers=1)',
+  'segments, info = model.transcribe(sys.argv[1], language=sys.argv[3] or None, beam_size=1, vad_filter=True, condition_on_previous_text=False)',
   'cues = [{"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()} for s in segments if s.text.strip()]',
   'print(json.dumps({"language": info.language, "cues": cues}, ensure_ascii=False))',
 ].join('\n')
@@ -82,22 +85,22 @@ export function videoAudioCaptureExpression(startSeconds: number, durationSecond
  */
 export function parseCapturedVideoAudio(value: unknown): CapturedVideoAudio {
   let parsed: unknown
-  try { parsed = JSON.parse(String(value)) } catch { return {ok:false,reason:'AUDIO_CAPTURE_RESPONSE_INVALID'} }
-  if (!parsed || typeof parsed !== 'object') return {ok:false,reason:'AUDIO_CAPTURE_RESPONSE_INVALID'}
+  try { parsed = JSON.parse(String(value)) } catch { return { ok:false,reason:'AUDIO_CAPTURE_RESPONSE_INVALID' } }
+  if (!parsed || typeof parsed !== 'object') return { ok:false,reason:'AUDIO_CAPTURE_RESPONSE_INVALID' }
   const item = parsed as Record<string, unknown>
-  if (item.ok !== true) return {ok:false,reason:typeof item.reason === 'string' ? item.reason.slice(0,96) : 'AUDIO_CAPTURE_FAILED'}
+  if (item.ok !== true) return { ok:false,reason:typeof item.reason === 'string' ? item.reason.slice(0,96) : 'AUDIO_CAPTURE_FAILED' }
   if (typeof item.base64 !== 'string' || item.base64.length > 2_100_000
     || item.base64.length < 172 || !/^[A-Za-z0-9+/]+={0,2}$/.test(item.base64)
     || typeof item.startSeconds !== 'number' || !Number.isFinite(item.startSeconds)
     || typeof item.durationSeconds !== 'number' || item.durationSeconds < 3 || item.durationSeconds > 9) {
-    return {ok:false,reason:'AUDIO_CAPTURE_RESPONSE_INVALID'}
+    return { ok:false,reason:'AUDIO_CAPTURE_RESPONSE_INVALID' }
   }
   const bytes = Buffer.from(item.base64,'base64')
   if (bytes.length < 128 || bytes.length > MAX_AUDIO_BYTES
     || bytes[0] !== 0x1a || bytes[1] !== 0x45 || bytes[2] !== 0xdf || bytes[3] !== 0xa3) {
-    return {ok:false,reason:'AUDIO_WEBM_INVALID'}
+    return { ok:false,reason:'AUDIO_WEBM_INVALID' }
   }
-  return {ok:true,base64:item.base64,startSeconds:item.startSeconds,durationSeconds:item.durationSeconds}
+  return { ok:true,base64:item.base64,startSeconds:item.startSeconds,durationSeconds:item.durationSeconds }
 }
 
 /**
@@ -110,44 +113,69 @@ export function parseCapturedVideoAudio(value: unknown): CapturedVideoAudio {
  * @param path - Caller-owned local WebM/WAV/media file to transcribe.
  * @returns Recognized timecoded speech segments and detected language.
  */
-export async function transcribeLocalMediaFile(path: string): Promise<AudioTranscript> {
-    const configuredModel=process.env.PHOENIX_VIDEO_WHISPER_MODEL
-    const model=['tiny','base','small'].includes(configuredModel ?? '') ? configuredModel! : 'base'
-    const configuredPython=process.env.PHOENIX_VIDEO_PYTHON?.trim()
-    const program=configuredPython || 'uv'
-    const args=configuredPython
-      ? ['-c',TRANSCRIBE_SCRIPT,path,model]
-      : ['run','--no-project','--with','faster-whisper','python','-c',TRANSCRIBE_SCRIPT,path,model]
-    const output=await new Promise<string>((resolve,reject)=>{
-      let stdout='',settled=false
-      const child=spawn(program,args,{stdio:['ignore','pipe','pipe'],windowsHide:true,shell:false,
-        env:{...process.env,PYTHONIOENCODING:'utf-8'}})
-      const finish=(error?:Error)=>{
-        if(settled)return
-        settled=true;clearTimeout(timer)
-        if(error)reject(error);else resolve(stdout)
-      }
-      const timer=setTimeout(()=>{child.kill();finish(new Error('LOCAL_TRANSCRIPTION_TIMEOUT'))},180_000)
-      child.stdout.setEncoding('utf8')
-      child.stdout.on('data',(chunk:string)=>{
-        stdout+=chunk
-        if(stdout.length>60_000){child.kill();finish(new Error('LOCAL_TRANSCRIPT_TOO_LONG'))}
-      })
-      child.once('error',()=>finish(new Error('LOCAL_TRANSCRIBER_UNAVAILABLE: install uv')))
-      child.once('close',code=>finish(code===0?undefined:new Error('LOCAL_TRANSCRIPTION_FAILED: check uv and model download')))
+const languageAliases:Record<string,string>={
+  spanish:'es',espanol:'es',castellano:'es',english:'en',ingles:'en',french:'fr',frances:'fr',
+  german:'de',aleman:'de',italian:'it',italiano:'it',portuguese:'pt',portugues:'pt',japanese:'ja',japones:'ja',
+  chinese:'zh',chino:'zh',korean:'ko',coreano:'ko',arabic:'ar',arabe:'ar',russian:'ru',ruso:'ru',
+}
+const whisperCodes=new Set('af am ar as az ba be bg bn bo br bs ca cs cy da de el en es et eu fa fi fo fr gl gu ha haw he hi hr ht hu hy id is it ja jw ka kk km kn ko la lb ln lo lt lv mg mi mk ml mn mr ms mt my ne nl nn no oc pa pl ps pt ro ru sa sd si sk sl sn so sq sr su sv sw ta te tg th tk tl tr tt uk ur uz vi yi yo zh'.split(' '))
+export function normalizeVideoSpeechLanguage(raw:string|undefined):string|undefined{
+  if(!raw)return undefined
+  const q=raw.trim().normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+  const code=languageAliases[q]??q.split(/[-_]/u)[0]
+  return code&&whisperCodes.has(code)?code:undefined
+}
+export function selectVideoSpeechLanguage(explicit:string|undefined,planned:string|undefined){
+  if(explicit!==undefined){
+    if(explicit.trim().toLowerCase()==='auto')return { source:'auto' as const }
+    const hint=normalizeVideoSpeechLanguage(explicit)
+    if(!hint)throw Error('VIDEO_AUDIO_LANGUAGE_INVALID')
+    return { hint,source:'explicit' as const }
+  }
+  const hint=normalizeVideoSpeechLanguage(planned)
+  return hint?{ hint,source:'production-plan' as const }:{ source:'auto' as const }
+}
+export async function transcribeLocalMediaFile(path: string,language?:string): Promise<AudioTranscript> {
+  const hint=language===undefined?'':normalizeVideoSpeechLanguage(language)
+  if(hint===undefined)throw Error('VIDEO_AUDIO_LANGUAGE_INVALID')
+  const configuredModel=process.env.PHOENIX_VIDEO_WHISPER_MODEL
+  const model=typeof configuredModel==='string' && ['tiny','base','small','large-v3'].includes(configuredModel)
+    ? configuredModel : 'large-v3'
+  const configuredPython=process.env.PHOENIX_VIDEO_PYTHON?.trim()
+  const program=configuredPython || 'uv'
+  const args=configuredPython
+    ? ['-c',TRANSCRIBE_SCRIPT,path,model,hint]
+    : ['run','--offline','--no-project','--with','faster-whisper','python','-c',TRANSCRIBE_SCRIPT,path,model,hint]
+  const output=await new Promise<string>((resolve,reject)=>{
+    let stdout='',settled=false
+    const child=spawn(program,args,{ stdio:['ignore','pipe','pipe'],windowsHide:true,shell:false,
+      env:{ ...process.env,PYTHONIOENCODING:'utf-8' } })
+    const finish=(error?:Error)=>{
+      if(settled)return
+      settled=true;clearTimeout(timer)
+      if(error)reject(error);else resolve(stdout)
+    }
+    const timer=setTimeout(()=>{child.kill();finish(new Error('LOCAL_TRANSCRIPTION_TIMEOUT'))},180_000)
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data',(chunk:string)=>{
+      stdout+=chunk
+      if(stdout.length>60_000){child.kill();finish(new Error('LOCAL_TRANSCRIPT_TOO_LONG'))}
     })
-    const parsed:unknown=JSON.parse(output)
-    if(!parsed||typeof parsed!=='object')throw new Error('LOCAL_TRANSCRIPT_INVALID')
-    const result=parsed as Record<string,unknown>
-    if(!Array.isArray(result.cues))throw new Error('LOCAL_TRANSCRIPT_INVALID')
-    const cues=result.cues.slice(0,150).filter((cue):cue is {start:number;end:number;text:string}=>{
-      if(!cue||typeof cue!=='object')return false
-      const item=cue as Record<string,unknown>
-      return typeof item.start==='number'&&Number.isFinite(item.start)
+    child.once('error',()=>finish(new Error('LOCAL_TRANSCRIBER_UNAVAILABLE: install uv')))
+    child.once('close',code=>finish(code===0?undefined:new Error('LOCAL_TRANSCRIPTION_FAILED: check uv and model download')))
+  })
+  const parsed:unknown=JSON.parse(output)
+  if(!parsed||typeof parsed!=='object')throw new Error('LOCAL_TRANSCRIPT_INVALID')
+  const result=parsed as Record<string,unknown>
+  if(!Array.isArray(result.cues))throw new Error('LOCAL_TRANSCRIPT_INVALID')
+  const cues=result.cues.slice(0,150).filter((cue):cue is { start:number;end:number;text:string }=>{
+    if(!cue||typeof cue!=='object')return false
+    const item=cue as Record<string,unknown>
+    return typeof item.start==='number'&&Number.isFinite(item.start)
         &&typeof item.end==='number'&&Number.isFinite(item.end)
         &&typeof item.text==='string'&&item.text.length<=2000
-    })
-    return {...(typeof result.language==='string' ? {language:result.language.slice(0,12)} : {}),cues}
+  })
+  return { ...(typeof result.language==='string' ? { language:result.language.slice(0,12) } : {}),cues }
 }
 
 /** Delete the private audio sample after transcribing it locally.
@@ -159,9 +187,9 @@ export async function transcribeCapturedVideoAudio(capture: CapturedVideoAudio):
   const directory = await mkdtemp(join(tmpdir(), 'phoenix-video-audio-'))
   const path = join(directory,'clip.webm')
   try {
-    await writeFile(path,Buffer.from(capture.base64,'base64'),{mode:0o600})
+    await writeFile(path,Buffer.from(capture.base64,'base64'),{ mode:0o600 })
     return await transcribeLocalMediaFile(path)
   } finally {
-    await rm(directory,{recursive:true,force:true})
+    await rm(directory,{ recursive:true,force:true })
   }
 }

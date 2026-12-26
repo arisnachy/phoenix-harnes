@@ -21,6 +21,7 @@ import { MAX_TIMER_DELAY_MS } from '@phoenix-ai/dsh-timeout'
 import {
   DEFAULT_MAX_LOCATIONS,
   DEFAULT_MAX_RESULT_CHARS,
+  formatCallEdges,
   formatHover,
   formatLocations,
   LSP_OPERATIONS,
@@ -32,6 +33,7 @@ import { sessionCwd } from './session-cwd.ts'
 export {
   DEFAULT_MAX_LOCATIONS,
   DEFAULT_MAX_RESULT_CHARS,
+  formatCallEdges,
   formatHover,
   formatLocations,
   LSP_OPERATIONS,
@@ -52,7 +54,7 @@ export const DEFAULT_LSP_TOOL_TIMEOUT_MS = 60_000
 
 /** The stable system-prompt guidance positioning LSP as a precision aid. */
 export const LSP_PROMPT_TEXT =
-  'Use search/read for ordinary navigation. Use lsp when textual matches are ambiguous or before a change requires precise definitions, implementations, or references. Positions are one-based line and character (UTF-16) at the cursor; an off-symbol position may return no results. findReferences always includes the declaration.'
+  'Use readSymbol with an exact name to obtain a whole declaration and its file version. For a structural replacement, first register a read using that expected_version, then use edit with exact declaration text and expected_version. Use search/read for ordinary navigation. Use lsp when textual matches are ambiguous or before a change requires precise definitions, implementations, or references. Positions are one-based line and character (UTF-16). Alternatively provide the exact symbol name in its defining file; it is resolved again on each query. findReferences includes declarations and references, not a certified call graph; inspect returned test files for linked tests. Use incomingCalls or outgoingCalls for actual direct caller/callee edges; these are server-reported and may be incomplete while its project index loads. After edits, requery changed files and verify affected callers with fresh evidence.'
 
 /** Plugin configuration: result caps and the timeout budget. */
 export interface Config {
@@ -90,6 +92,17 @@ const LSP_RANGE_OUTPUT_SCHEMA = {
   },
 } as const
 
+const LSP_CALL_NODE_SCHEMA = {
+  type: 'object',
+  required: true,
+  additionalProperties: false,
+  properties: {
+    name: { type: 'string', required: true },
+    uri: { type: 'string', required: true },
+    range: { ...LSP_RANGE_OUTPUT_SCHEMA, required: true },
+  },
+} as const
+
 /**
  * Register the `lsp` tool and its system-prompt guidance.
  * @param ctx - the plugin context (must inject `tools`, `lsp`, `systemPrompt`).
@@ -106,21 +119,43 @@ export function apply(ctx: Context, config: Config): void {
   ctx.tools.register(defineTool({
     name: 'lsp',
     description:
-      'Query a language server for precise code navigation. operation is one of goToDefinition, findReferences, goToImplementation, hover. line and character are one-based UTF-16 cursor coordinates. findReferences includes the declaration.',
+      'Query a language server for precise code navigation. operation is one of goToDefinition, findReferences, goToImplementation, hover, readSymbol, incomingCalls, outgoingCalls. Call hierarchy returns direct semantic calls only. Provide exact symbol name OR one-based UTF-16 line and character. findReferences includes the declaration.',
     parameters: {
       operation: {
         type: 'string',
         required: true,
         enum: [...LSP_OPERATIONS],
-        description: 'goToDefinition, findReferences, goToImplementation, or hover.',
+        description: 'goToDefinition, findReferences, goToImplementation, hover, readSymbol (symbol required), incomingCalls, or outgoingCalls.',
       },
       file_path: { type: 'string', required: true, description: 'The source file to query, relative to the workspace or absolute.' },
-      line: { type: 'number', required: true, description: 'One-based line of the cursor.' },
-      character: { type: 'number', required: true, description: 'One-based UTF-16 column of the cursor.' },
+      line: { type: 'number', description: 'One-based line of the cursor.' },
+      character: { type: 'number', description: 'One-based UTF-16 column of the cursor.' },
+      symbol: { type: 'string', description: 'Exact declaration name in file_path, in place of both coordinates.' },
     },
     output: {
       schema: {
         oneOf: [
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              kind: { type: 'string', required: true, const: 'calls' },
+              edges: {
+                type: 'array',
+                required: true,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    from: LSP_CALL_NODE_SCHEMA,
+                    to: LSP_CALL_NODE_SCHEMA,
+                    fromRanges: { type: 'array', required: true, items: LSP_RANGE_OUTPUT_SCHEMA },
+                  },
+                },
+              },
+              resolvedWorkspaceUri: { type: 'string', required: true },
+            },
+          },
           {
             type: 'object',
             additionalProperties: false,
@@ -139,6 +174,17 @@ export function apply(ctx: Context, config: Config): void {
                 },
               },
               resolvedWorkspaceUri: { type: 'string', required: true },
+            },
+          },
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              kind: { type: 'string', required: true, const: 'symbol' },
+              uri: { type: 'string', required: true },
+              range: { ...LSP_RANGE_OUTPUT_SCHEMA, required: true },
+              text: { type: 'string', required: true },
+              version: { type: 'string', required: true },
             },
           },
           {
@@ -166,10 +212,17 @@ export function apply(ctx: Context, config: Config): void {
       },
       render: (_args, value) => {
         switch (value.kind) {
+          case 'calls':
+            return [{ type: 'text', text: formatCallEdges(value.edges, value.resolvedWorkspaceUri, resolved.maxLocations, resolved.maxResultChars) }]
           case 'locations':
             return [{ type: 'text', text: formatLocations(value.locations, value.resolvedWorkspaceUri, resolved.maxLocations, resolved.maxResultChars) }]
           case 'hover':
             return [{ type: 'text', text: formatHover(value.hover, resolved.maxResultChars) }]
+          case 'symbol': {
+            const header = `Declaration lines ${value.range.start.line + 1}-${value.range.end.line + 1}; version: ${value.version}\n`
+            const text = header + value.text
+            return [{ type: 'text', text: text.length <= resolved.maxResultChars ? text : header + 'Declaration exceeds output limit; read exact version using pages before editing.' }]
+          }
           /* v8 ignore next -- exhaustive over the output schema's closed union; unreachable. */
           default:
             return assertNever(value, 'tool-lsp output')
@@ -187,9 +240,16 @@ export function apply(ctx: Context, config: Config): void {
         operation: input.operation,
         filePath: input.filePath,
         position: input.position,
+        ...(input.symbol === undefined ? {} : { symbol: input.symbol }),
         workspaceRoot,
       }, exec.signal)
       switch (result.kind) {
+        case 'calls':
+          return { kind: 'calls' as const, edges: result.edges.map(edge => ({
+            from: { ...edge.from, range: { start: { ...edge.from.range.start }, end: { ...edge.from.range.end } } },
+            to: { ...edge.to, range: { start: { ...edge.to.range.start }, end: { ...edge.to.range.end } } },
+            fromRanges: edge.fromRanges.map(range => ({ start: { ...range.start }, end: { ...range.end } })),
+          })), resolvedWorkspaceUri: result.resolvedWorkspaceUri }
         case 'locations':
           return {
             kind: 'locations' as const,
@@ -202,6 +262,8 @@ export function apply(ctx: Context, config: Config): void {
             })),
             resolvedWorkspaceUri: result.resolvedWorkspaceUri,
           }
+        case 'symbol':
+          return { kind: 'symbol' as const, uri: result.uri, range: { start: { ...result.range.start }, end: { ...result.range.end } }, text: result.text, version: result.version }
         case 'hover':
           return {
             kind: 'hover' as const,

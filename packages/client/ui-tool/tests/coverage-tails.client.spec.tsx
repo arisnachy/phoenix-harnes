@@ -76,7 +76,7 @@ describe('Tool presentation tails', () => {
     }
     const view = render(<BashRow {...bashProps(settled)} />)
     const row = view.container.querySelector('[data-sample="bash"]')!
-    expect(view.getByText('Ran')).toBeTruthy()
+    expect(view.getByText(t('toolTitle.ran'))).toBeTruthy()
     expect(view.getByText('Build')).toBeTruthy()
     expect(row.getAttribute('data-state')).toBe('ok')
     expect(row.getAttribute('aria-expanded')).toBeNull()
@@ -101,7 +101,7 @@ describe('Tool presentation tails', () => {
 
     const runningView = render(<BashRow {...bashProps(running)} />)
     expect(runningView.container.querySelector('[data-state="running"]')).not.toBeNull()
-    expect(runningView.getByText('Running')).toBeTruthy()
+    expect(runningView.getByText(t('toolTitle.running'))).toBeTruthy()
     expect(runningView.getByText('运行中')).toBeTruthy()
     expect(runningView.getByText('List')).toBeTruthy()
     runningView.unmount()

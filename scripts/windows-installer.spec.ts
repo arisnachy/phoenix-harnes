@@ -128,8 +128,10 @@ describe('PHOENIX managed Windows installation', () => {
   it('ships a deterministic managed-runtime repair that never targets user state', () => {
     const repair = read('repair-phoenix.ps1')
     expect(repair).toContain("'arisnachy/phoenix-harnes'")
-    expect(repair).toContain("'reset', '--hard', $target")
-    expect(repair).toContain("'phoenix-active-runtime.json'")
+    expect(repair).toContain("'reset', '--keep', $target")
+    expect(repair).toContain("'phoenix-host-restart-request.json'")
+    expect(repair).not.toContain("'reset', '--hard'")
+    expect(repair).not.toContain("'clean', '-fd'")
     expect(repair).toContain("'pnpm', 'run', 'build'")
     expect(repair).toContain('DSH_HOME, credentials, sessions, settings, and projects were not modified')
     expect(repair).not.toContain('Remove-Item $env:USERPROFILE')

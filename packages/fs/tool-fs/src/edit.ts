@@ -8,7 +8,7 @@
 import type { Context } from '@phoenix-ai/cordis'
 import { defineTool } from '@phoenix-ai/dsh-tools'
 import type { DiffCallView, DiffResultView, ToolResult } from '@phoenix-ai/dsh-tools'
-import type {} from '@phoenix-ai/dsh-fs'
+import { FsError } from '@phoenix-ai/dsh-fs'
 import type {} from '@phoenix-ai/dsh-system-prompt'
 import { computeHunkDiffs, diffsFromMeta } from './diff.ts'
 import { remediateFsError } from './error.ts'
@@ -33,6 +33,7 @@ interface EditToolArgs {
   old_string: string
   new_string: string
   replace_all?: boolean
+  expected_version?: string
   sandbox_permissions?: string
   justification?: string
 }
@@ -87,6 +88,7 @@ export function applyEditTool(ctx: Context, sandbox: FsSandboxController): void 
       file_path: { type: 'string', required: true, description: 'Path to edit, resolved by the filesystem backend.' },
       old_string: { type: 'string', required: true, description: 'Literal text to replace. Must match exactly.' },
       new_string: { type: 'string', required: true, description: 'Literal replacement text. Use an empty string to delete the match.' },
+      expected_version: { type: 'string', description: 'Require the same version returned by a verified read; never replaces the observation policy.' },
       replace_all: { type: 'boolean', description: 'Replace all matches. Defaults to false; when false, old_string must appear exactly once.' },
       ...sandbox.escalationModes.length > 0 ? sandbox.schemaFields() : {},
     },
@@ -124,6 +126,9 @@ export function applyEditTool(ctx: Context, sandbox: FsSandboxController): void 
       let outcome
       try {
         const intent = await ctx.waterfall('fs/edit-intent', target, exec, () => undefined)
+        if (args.expected_version !== undefined && intent?.version !== args.expected_version) {
+          throw new FsError('Expected edit version is not the current observed version; reread the intended declaration', 'FS_STALE_VERSION')
+        }
         outcome = await ctx.fs.editText(
           target,
           { oldString: input.oldString, newString: input.newString, replaceAll: input.replaceAll },

@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+*.safetensors
+*.mp4
+*.png
+*.raw
+*.npz

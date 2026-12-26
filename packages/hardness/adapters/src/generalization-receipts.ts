@@ -8,7 +8,7 @@ import {
   type GeneralizationMetrics,
   type GeneralizationTrial,
 } from '@phoenix-ai/dsh-hardness'
-import { replayMissionKernelSession } from './mission-kernel.ts'
+import { recoverCurrentMissionKernelSession } from './mission-kernel.ts'
 
 /** Result of an independent evaluation stored in the trusted Host, never provided by an LLM tool argument. */
 export interface TrustedEvaluationReceipt {
@@ -66,9 +66,10 @@ export function verifyTrustedMissionReceipt(
 ): boolean {
   if (!Number.isSafeInteger(receipt.missionRevision) || receipt.missionRevision < 0) return false
   if (receipt.evaluatorId === receipt.executorId || receipt.evaluatorId.trim() === '') return false
-  const state = replayMissionKernelSession(events, receipt.missionId as CallId, receipt.missionRevision)
-  if (state.status !== 'DONE' || state.terminalReason !== 'verified'
-    || state.judge?.verdict !== 'pass' || state.quality?.verdict !== 'pass') return false
+  const state = recoverCurrentMissionKernelSession(events, receipt.missionId as CallId, receipt.missionRevision)
+  if (state === undefined || state.status !== 'DONE' || state.terminalReason !== 'verified'
+    || state.judge?.verdict !== 'pass' || state.quality?.verdict !== 'pass'
+    || !state.judge.evidence.includes(receipt.evidenceId)) return false
   const audit = events
     .filter((event): event is SessionEvent<'hardness/mission'> => event.type === 'hardness/mission')
     .filter(event => String(event.data.callId) === receipt.callId)

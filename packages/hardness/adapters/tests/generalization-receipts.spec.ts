@@ -115,6 +115,21 @@ describe('HARDNESS trusted generalization receipt bridge', () => {
     })])).toBe(false)
   })
 
+  it('invalidates a persisted receipt after revision advance or lack of matching judge evidence', () => {
+    const candidate = receipt('code', 'novel', 'candidate')
+    const history = missionEvents(candidate)
+    const restored = JSON.parse(JSON.stringify(history)) as readonly SessionEvent[]
+    expect(verifyTrustedMissionReceipt(candidate, restored)).toBe(true)
+    expect(verifyTrustedMissionReceipt(candidate, [...restored, event('hardness/kernel', {
+      kind: 'started', missionId: candidate.missionId, revision: candidate.missionRevision + 1,
+      status: 'ACTIVE', goal: { objective: 'Revised task', deliverables: [], acceptanceCriteria: [], qualityRequirements: [] },
+    })])).toBe(false)
+    const mismatched = restored.map(entry => entry.type === 'hardness/kernel' && entry.data.kind === 'judge'
+      ? event('hardness/kernel', { ...entry.data, decision: { ...entry.data.decision, evidence: ['foreign-evidence'] } })
+      : entry)
+    expect(verifyTrustedMissionReceipt(candidate, mismatched)).toBe(false)
+  })
+
   it('rejects a forged artifact or call even if a model claims completion', async () => {
     const { reader, add, sessions } = makeReader()
     const base = receipt('research', 'unseen', 'baseline')

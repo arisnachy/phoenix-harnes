@@ -6,9 +6,12 @@
  */
 
 import type {
+  LspCallEdge,
+  LspCallNode,
   LspHover,
   LspLocation,
   LspOperation,
+  LspPosition,
   LspRange,
 } from '@phoenix-ai/dsh-lsp'
 import { LspError } from '@phoenix-ai/dsh-lsp'
@@ -35,6 +38,9 @@ export function requestMethod(operation: LspOperation): string {
     case 'findReferences': return 'textDocument/references'
     case 'goToImplementation': return 'textDocument/implementation'
     case 'hover': return 'textDocument/hover'
+    case 'incomingCalls':
+    case 'outgoingCalls': return 'textDocument/prepareCallHierarchy'
+    case 'readSymbol': return 'textDocument/documentSymbol'
     /* v8 ignore next -- exhaustive over the closed LspOperation union; unreachable. */
     default: return assertNever(operation, 'requestMethod')
   }
@@ -47,6 +53,9 @@ function capabilityValue(capabilities: WireServerCapabilities, operation: LspOpe
     case 'findReferences': return capabilities.referencesProvider
     case 'goToImplementation': return capabilities.implementationProvider
     case 'hover': return capabilities.hoverProvider
+    case 'incomingCalls':
+    case 'outgoingCalls': return capabilities.callHierarchyProvider
+    case 'readSymbol': return capabilities.documentSymbolProvider
     /* v8 ignore next -- exhaustive over the closed LspOperation union; unreachable. */
     default: return assertNever(operation, 'capabilityValue')
   }
@@ -105,6 +114,64 @@ function toRange(range: WireRange): LspRange {
     start: { line: range.start.line, character: range.start.character },
     end: { line: range.end.line, character: range.end.character },
   }
+}
+
+/** Resolve an exact declaration from hierarchical DocumentSymbols. A flat SymbolInformation
+ * has no guaranteed name cursor, so fail closed rather than guessing from a declaration range.
+ */
+export function resolveDocumentSymbol(payload: unknown, symbol: string): LspPosition {
+  if (!Array.isArray(payload) && payload !== null) throw malformedResponse('Expected document symbols')
+  return findDocumentSymbol(payload, symbol).selection.start
+}
+
+/** Resolve both the precise name cursor and complete declaration span, without text matching. */
+export function findDocumentSymbol(payload: unknown, symbol: string): { selection: LspRange; range: LspRange } {
+  if (!Array.isArray(payload) && payload !== null) throw malformedResponse('Expected document symbols')
+  const matches: { selection: LspRange; range: LspRange }[] = []
+  const pending: unknown[] = Array.isArray(payload) ? [...(payload as unknown[])] : []
+  while (pending.length > 0) {
+    const item = pending.pop()
+    if (item === null || typeof item !== 'object') throw malformedResponse('Malformed document symbol')
+    const record = item as Record<string, unknown>
+    if (typeof record.name !== 'string' || !isRange(record.selectionRange)) {
+      throw malformedResponse('Document symbol has no precise selection range')
+    }
+    if (record.name === symbol) {
+      if (!isRange(record.range)) throw malformedResponse('Document symbol has no declaration range')
+      matches.push({ selection: toRange(record.selectionRange), range: toRange(record.range) })
+    }
+    if (record.children !== undefined) {
+      if (!Array.isArray(record.children)) throw malformedResponse('Malformed document symbol children')
+      for (const child of record.children as unknown[]) pending.push(child)
+    }
+  }
+  const match = matches[0]
+  if (matches.length !== 1 || match === undefined) {
+    throw new LspError(`Expected one exact declaration named "${symbol}", found ${matches.length}; use cursor coordinates to disambiguate`, 'LSP_SYMBOL_AMBIGUOUS')
+  }
+  return match
+}
+
+/** Convert a protocol range to exact source bytes (UTF-16 offsets, CRLF aware). */
+export function sliceDeclaration(text: string, range: LspRange): string {
+  const starts = [0]
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) starts.push(i + 1)
+  }
+  const offset = (position: LspPosition): number => {
+    const start = starts[position.line]
+    const next = starts[position.line + 1] ?? text.length
+    if (start === undefined) throw malformedResponse('Declaration range is outside source')
+    let end = next
+    if (end > start && text.charCodeAt(end - 1) === 10) end--
+    if (end > start && text.charCodeAt(end - 1) === 13) end--
+    if (position.character > end - start) throw malformedResponse('Declaration column is outside source')
+    return start + position.character
+  }
+  const start = offset(range.start)
+  const end = offset(range.end)
+  if (end <= start) throw malformedResponse('Declaration range is empty or reversed')
+  return text.slice(start, end)
 }
 
 /** Whether a record is a `LocationLink` (has `targetUri` + `targetSelectionRange`). */
@@ -227,6 +294,46 @@ function isMarkedString(value: unknown): value is WireMarkedString {
   if (value === null || typeof value !== 'object') return false
   const record = value as Record<string, unknown>
   return typeof record.language === 'string' && typeof record.value === 'string'
+}
+
+/** Validate a hierarchy item while retaining its opaque server data only for the matching protocol call. */
+function callItem(value: unknown): { wire: Record<string, unknown>; node: LspCallNode } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw malformedResponse('Invalid call hierarchy item')
+  const wire = value as Record<string, unknown>
+  if (typeof wire.name !== 'string' || typeof wire.uri !== 'string' || !isRange(wire.range)
+    || !isRange(wire.selectionRange) || !isProtocolCoordinate(wire.kind)) {
+    throw malformedResponse('Invalid call hierarchy item fields')
+  }
+  return { wire, node: { name: wire.name, uri: wire.uri, range: toRange(wire.selectionRange) } }
+}
+
+export function prepareCallItems(payload: unknown): ReturnType<typeof callItem>[] {
+  if (payload === null) return []
+  if (!Array.isArray(payload)) throw malformedResponse('Invalid prepareCallHierarchy response')
+  if (payload.length > 16) throw new LspError('Too many call hierarchy targets; query an exact declaration', 'LSP_CALL_HIERARCHY_LIMIT')
+  return payload.map(callItem)
+}
+
+/** Normalize direct LSP edges; do not infer calls from references or text matches. */
+export function normalizeCallEdges(
+  payload: unknown, target: LspCallNode, incoming: boolean,
+): LspCallEdge[] {
+  if (payload === null) return []
+  if (!Array.isArray(payload)) throw malformedResponse('Invalid call hierarchy response')
+  if (payload.length > 5000) throw new LspError('Call hierarchy result exceeds the edge limit', 'LSP_CALL_HIERARCHY_LIMIT')
+  return payload.map((value: unknown) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw malformedResponse('Invalid call hierarchy edge')
+    const record = value as Record<string, unknown>
+    const other = callItem(incoming ? record.from : record.to).node
+    if (!Array.isArray(record.fromRanges) || !record.fromRanges.every(isRange)) {
+      throw malformedResponse('Invalid call hierarchy call-site ranges')
+    }
+    return {
+      from: incoming ? other : target,
+      to: incoming ? target : other,
+      fromRanges: record.fromRanges.map(toRange),
+    }
+  })
 }
 
 /** Create the stable structured error used for malformed server result payloads. */

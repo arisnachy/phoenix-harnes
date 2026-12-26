@@ -248,7 +248,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         type: 'string',
         required: true,
         description: 'Clear, concise description of what this command does in active voice, '
-          + '5-10 words (shown in the UI). Examples: "ls" → "List files in current directory"; '
+          + '5-10 words (shown in the UI). Use the user-requested language, otherwise configured conversation language or the latest user message. Use natural Latin-American Spanish for Spanish unless another variety is requested. Preserve commands, exact paths, identifiers and quoted literals. English examples (translate prose for other languages): "ls" → "List files in current directory"; '
           + '"git status" → "Show working tree status"; "npm install" → "Install package dependencies".',
       },
       timeoutMs: { type: 'number', description: 'Timeout in milliseconds. The executor applies its configured default and cap, and kills the command on expiry.' },

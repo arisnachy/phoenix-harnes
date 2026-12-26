@@ -3,18 +3,14 @@
  * {@link LspError} taxonomy and the {@link LspProviderId} brand factory are runtime and live in
  * `index.ts`. Positions and ranges are zero-based UTF-16, matching the protocol; the model-facing
  * tool owns the one-based cursor convention. The seam exposes no protocol types, process or document
- * controls, or generic JSON-RPC escape hatch — only the four semantic operations.
+ * controls, or generic JSON-RPC escape hatch — only explicit semantic operations.
  * @module @phoenix-ai/dsh-lsp/types
  */
 
 import type { LspProviderId } from './brand.ts'
 
-/**
- * The four semantic queries the seam and model expose. A closed union: adding an operation is a
- * compile-enforced change across the seam, providers, and the tool. Symbols and call hierarchy are
- * not operations here; they need different schemas.
- */
-export type LspOperation = 'goToDefinition' | 'findReferences' | 'goToImplementation' | 'hover'
+/** Closed semantic query union; adding an operation is compile-enforced across providers and the tool. */
+export type LspOperation = 'goToDefinition' | 'findReferences' | 'goToImplementation' | 'hover' | 'readSymbol' | 'incomingCalls' | 'outgoingCalls'
 
 /** A zero-based UTF-16 cursor coordinate, matching the LSP wire convention. */
 export interface LspPosition {
@@ -42,6 +38,8 @@ export interface LspQueryRequest {
   readonly filePath: string
   /** The zero-based UTF-16 cursor position to query at. */
   readonly position: LspPosition
+  /** Exact declaration name in filePath; resolve against the freshly opened document. */
+  readonly symbol?: string
   /** The workspace root the provider resolves against and indexes; required, never defaulted. */
   readonly workspaceRoot: string
 }
@@ -72,19 +70,30 @@ export interface LspHover {
   readonly range?: LspRange
 }
 
+/** A semantic declaration selection (symbol name range) from the language server, not a textual match. */
+export interface LspCallNode {
+  readonly name: string
+  readonly uri: string
+  readonly range: LspRange
+}
+
+/** A direct call, with precise call sites in the caller's document. */
+export interface LspCallEdge {
+  readonly from: LspCallNode
+  readonly to: LspCallNode
+  readonly fromRanges: readonly LspRange[]
+}
+
 /**
- * The closed result union. Navigation operations (`goToDefinition`, `findReferences`,
- * `goToImplementation`) normalize to `locations`; `hover` normalizes to content or `null`.
- * Consumers `switch` on `kind` to exhaustiveness so a new arm breaks compilation until handled.
- *
- * The `locations` variant carries `resolvedWorkspaceUri`: the provider's canonical `file:` URI for
- * the request's workspace root. A caller that relativizes location URIs MUST use this, not parse the
- * request's possibly symlinked process path with host-platform rules; the execution platform may
- * differ from the caller's.
+ * Closed semantic result union. Direct call edges are server-reported, not an
+ * exhaustive program graph. For locations and calls the resolvedWorkspaceUri
+ * is the provider's canonical workspace URI; use it for display relativity.
  */
 export type LspQueryResult =
   | { readonly kind: 'locations'; readonly locations: readonly LspLocation[]; readonly resolvedWorkspaceUri: string }
+  | { readonly kind: 'calls'; readonly edges: readonly LspCallEdge[]; readonly resolvedWorkspaceUri: string }
   | { readonly kind: 'hover'; readonly hover: LspHover | null }
+  | { readonly kind: 'symbol'; readonly uri: string; readonly range: LspRange; readonly text: string; readonly version: string }
 
 /**
  * A language-server backend registered on `ctx.lsp`. Each provider owns a stable {@link
@@ -97,6 +106,8 @@ export interface LspProvider {
   readonly id: LspProviderId
   /** Lowercase leading-dot extension → LSP language id (e.g. `{ '.ts': 'typescript' }`). */
   readonly extensionToLanguage: Readonly<Record<string, string>>
+  /** Provider can resolve a symbol name against freshly opened source. */
+  readonly supportsSymbolTarget?: boolean
   /**
    * Run one query. The seam has already selected this provider and derived `languageId`.
    * @param request - the resolved provider query (caller request + derived language id).
@@ -108,7 +119,7 @@ export interface LspProvider {
 
 /**
  * The LSP capability seam (`ctx.lsp`). Owns provider registration/selection and normalized query
- * execution; exposes exactly the four operations and no protocol escape hatch.
+ * execution; exposes only the declared semantic operations and no protocol escape hatch.
  */
 export interface LspService {
   /**

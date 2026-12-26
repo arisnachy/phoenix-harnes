@@ -589,12 +589,11 @@ export function installProceduralLearning(
         return
       }
       if (eventType === 'hardness/kernel' && isRecord(data)) {
-        if (data.kind === 'learning-recorded' && isRecord(data.learning) && typeof data.learning.solution === 'string') {
-          trace.recovery(ownerSessionId, data.learning.solution)
-          return
-        }
-        if (data.kind === 'route-selected' && typeof data.strategy === 'string') {
-          trace.decision(ownerSessionId, data.strategy)
+        // Route selection is an attempt; proposed solutions remain diagnostic hypotheses.
+        // Only the terminal independent judge's evidence-backed recovery is reusable.
+        const lesson = verifiedRecoveryLesson(data)
+        if (lesson !== undefined) {
+          trace.recovery(ownerSessionId, lesson)
           return
         }
       }
@@ -700,6 +699,18 @@ export function isLearnableToolResult(data: unknown): boolean {
     }
   }
   return true
+}
+
+/** Accept recovery learning only from the canonical end-of-mission judge, never proposed routes. */
+export function verifiedRecoveryLesson(data: unknown): string | undefined {
+  if (!isRecord(data) || data.kind !== 'judge' || data.status !== 'DONE' || data.terminalReason !== 'verified'
+    || !isRecord(data.decision) || data.decision.verdict !== 'pass'
+    || !isRecord(data.quality) || data.quality.verdict !== 'pass'
+    || !isRecord(data.recoveryLearning) || data.recoveryLearning.verification !== 'verified') return undefined
+  const learning = data.recoveryLearning
+  if (!Array.isArray(learning.evidence) || learning.evidence.length === 0
+    || !(learning.evidence as unknown[]).every(ref => typeof ref === 'string' && ref.trim().length > 0)) return undefined
+  return typeof learning.solution === 'string' && learning.solution.trim() !== '' ? learning.solution : undefined
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

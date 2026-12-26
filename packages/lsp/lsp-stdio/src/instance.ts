@@ -9,6 +9,7 @@
 
 import { LspError } from '@phoenix-ai/dsh-lsp'
 import type {
+  LspCallEdge,
   LspOperation,
   LspProviderQuery,
   LspQueryResult,
@@ -21,8 +22,13 @@ import type { HostSource } from './host.ts'
 import type { WireInitializeResult, WireServerCapabilities } from './protocol.ts'
 import {
   negotiatePositionEncoding,
+  normalizeCallEdges,
+  prepareCallItems,
   normalizeHover,
   normalizeLocations,
+  resolveDocumentSymbol,
+  findDocumentSymbol,
+  sliceDeclaration,
   requestMethod,
   supportsOperation,
   supportsTransientOpen,
@@ -166,7 +172,36 @@ export class LspInstance {
         throw error
       }
       opened = true
-      const payload = await this.sendRequest(request.operation, uri, request.position, signal)
+      let position = request.position
+      if (request.symbol !== undefined) {
+        if (!capabilities.documentSymbolProvider) {
+          throw new LspError('server does not support document symbols', 'LSP_UNSUPPORTED_OPERATION')
+        }
+        const requestId = this.connection.peekNextId()
+        const send = this.connection.request('textDocument/documentSymbol', { textDocument: { uri } })
+        const symbols = signal === undefined ? await send : await this.raceAbort(send, requestId, signal)
+        if (request.operation === 'readSymbol') {
+          if (source.version === undefined) throw new LspError('Missing verified source version', 'LSP_SOURCE_UNVERIFIED')
+          const { range } = findDocumentSymbol(symbols, request.symbol)
+          return { kind: 'symbol', uri, range, text: sliceDeclaration(source.text, range), version: source.version }
+        }
+        position = resolveDocumentSymbol(symbols, request.symbol)
+      }
+      const payload = await this.sendRequest(request.operation, uri, position, signal)
+      if (request.operation === 'incomingCalls' || request.operation === 'outgoingCalls') {
+        const incoming = request.operation === 'incomingCalls'
+        const edges: LspCallEdge[] = []
+        for (const item of prepareCallItems(payload)) {
+          signal?.throwIfAborted()
+          const id = this.connection.peekNextId()
+          const send = this.connection.request(incoming ? 'callHierarchy/incomingCalls' : 'callHierarchy/outgoingCalls', { item: item.wire })
+          const response = signal === undefined ? await send : await this.raceAbort(send, id, signal)
+          const next = normalizeCallEdges(response, item.node, incoming)
+          if (edges.length + next.length > 5000) throw new LspError('Call hierarchy result exceeds the edge limit; narrow the query', 'LSP_CALL_HIERARCHY_LIMIT')
+          edges.push(...next)
+        }
+        return { kind: 'calls', edges, resolvedWorkspaceUri: this.spec.workspaceUri }
+      }
       return this.normalize(request.operation, payload)
     } finally {
       // A disposed or closed instance (e.g. an aborted request whose server ignored
@@ -343,5 +378,7 @@ const CLIENT_CAPABILITIES = {
     definition: { linkSupport: true },
     implementation: { linkSupport: true },
     references: {},
+    callHierarchy: { dynamicRegistration: false },
+    documentSymbol: { hierarchicalDocumentSymbolSupport: true },
   },
 } as const

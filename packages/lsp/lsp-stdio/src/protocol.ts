@@ -72,6 +72,8 @@ export interface WireServerCapabilities {
   readonly referencesProvider?: WireProviderCapability
   readonly implementationProvider?: WireProviderCapability
   readonly hoverProvider?: WireProviderCapability
+  readonly callHierarchyProvider?: WireProviderCapability
+  readonly documentSymbolProvider?: WireProviderCapability
 }
 
 /** The `initialize` result envelope. */

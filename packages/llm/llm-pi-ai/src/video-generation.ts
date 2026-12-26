@@ -1,20 +1,27 @@
+import { normalizeH3ProductionText } from '@phoenix-ai/dsh-llm'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { join, resolve } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { basename, dirname, join, resolve } from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
 import { open, copyFile, readFile, lstat, mkdir, realpath, writeFile } from 'node:fs/promises'
+import { resolveDshHome } from '@phoenix-ai/dsh-home-paths'
 
 export function parseVideoBrief(value: unknown): { imagePrompt: string; videoPrompt: string } {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Falta el guion del video.')
   const args = value as Record<string, unknown>
   if (Object.keys(args).some(k => k !== 'imagePrompt' && k !== 'videoPrompt')) throw new Error('Argumento de video no admitido.')
-  function prompt(value: unknown): string {
-    if (typeof value !== 'string' || value.trim().length < 3 || value.length > 2500 || value.includes('\0')) {
-      throw new Error('El guion y la imagen de referencia deben tener entre 3 y 2500 caracteres.')
-    }
+  function prompt(field: 'imagePrompt' | 'videoPrompt'): string {
+    const value=args[field]
+    const label=field==='imagePrompt'?'Imagen de referencia (imagePrompt)':'Guion de video (videoPrompt)'
+    if(value===undefined)throw Error(label+': falta el campo obligatorio.')
+    if(typeof value!=='string')throw Error(label+': debe ser texto.')
+    if(value.includes('\0'))throw Error(label+': contiene un carácter nulo no permitido.')
+    if(!value.trim())throw Error(label+': está vacío.')
+    if(value.trim().length<3)throw Error(label+': mínimo 3 caracteres de texto.')
+    if(value.length>2500)throw Error(label+': contiene '+value.length+' caracteres; máximo 2500.')
     return value.trim()
   }
-  return { imagePrompt: prompt(args.imagePrompt), videoPrompt: prompt(args.videoPrompt) }
+  return { imagePrompt: prompt('imagePrompt'), videoPrompt: prompt('videoPrompt') }
 }
 
 export function isVideoMp4(bytes: Buffer): boolean {
@@ -22,7 +29,49 @@ export function isVideoMp4(bytes: Buffer): boolean {
     && bytes.toString('ascii', 4, 8) === 'ftyp'
 }
 
-export async function saveWorkspaceVideo(cwd: string, data: Buffer | string): Promise<string> {
+/** Record only a generated result in the Host's private receipt registry. */
+export async function recordWorkspaceVideoReceipt(path:string,spokenLanguage?:string):Promise<void>{
+  const actual=await realpath(path),filename=basename(actual),folder=dirname(actual)
+  if(!/^minimax-h3-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.mp4$/iu.test(filename)||basename(folder)!=='generated-videos'||basename(dirname(folder))!=='.artifacts')throw Error('Ruta de resultado de video no valida.')
+  const info=await lstat(actual)
+  if(!info.isFile()||info.isSymbolicLink()||info.nlink!==1||info.size<128||info.size>64*1024*1024)return
+  const data=await readFile(actual)
+  if(!isVideoMp4(data)||data.length!==info.size)throw Error('El resultado no es un MP4 registrado valido.')
+  const home=resolveDshHome();await mkdir(home,{ recursive:true })
+  const registry=join(await realpath(home),'generated-media-receipts')
+  await mkdir(registry).catch((error:unknown)=>{if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error})
+  const dir=await lstat(registry)
+  if(!dir.isDirectory()||dir.isSymbolicLink()||(await realpath(registry)).toLowerCase()!==registry.toLowerCase())throw Error('Registro de medios no seguro.')
+  const sha256=createHash('sha256').update(data).digest('hex')
+  const language=typeof spokenLanguage==='string'&&/^[A-Za-z][A-Za-z -]{1,30}[A-Za-z]$/u.test(spokenLanguage.trim())
+    ?spokenLanguage.trim():undefined
+  const receipt=JSON.stringify({ kind:'phoenix-generated-video-v1',path:actual,bytes:data.length,sha256,...(language?{ spokenLanguage:language }:{}) })
+  await writeFile(join(registry,filename+'.json'),receipt,{ flag:'wx' })
+}
+/** Attach planned spoken language to an older, already hash-bound output.
+ * Never overwrite the original media receipt, authorize another path or imply actual speech. */
+export async function recordWorkspaceVideoLanguage(path:string,spokenLanguage:string|undefined):Promise<void>{
+  if(!spokenLanguage||!/^[A-Za-z][A-Za-z -]{1,30}[A-Za-z]$/u.test(spokenLanguage.trim()))return
+  try{
+    const actual=await realpath(path),filename=basename(actual),folder=dirname(actual)
+    if(!/^minimax-h3-[0-9a-f-]{36}\.mp4$/iu.test(filename)||basename(folder)!=='generated-videos'||basename(dirname(folder))!=='.artifacts')return
+    const registry=join(await realpath(resolveDshHome()),'generated-media-receipts')
+    const dir=await lstat(registry),file=join(registry,filename+'.json'),info=await lstat(file)
+    if(!dir.isDirectory()||dir.isSymbolicLink()||(await realpath(registry)).toLowerCase()!==registry.toLowerCase()
+      ||!info.isFile()||info.isSymbolicLink()||info.nlink!==1||info.size>4096)return
+    const receipt=JSON.parse(await readFile(file,'utf8')) as { kind?:string;path?:string;bytes?:number;sha256?:string;spokenLanguage?:string }
+    const videoInfo=await lstat(actual)
+    if(!videoInfo.isFile()||videoInfo.isSymbolicLink()||videoInfo.nlink!==1
+      ||videoInfo.size>64*1024*1024||videoInfo.size!==receipt.bytes)return
+    const data=await readFile(actual)
+    if(receipt.kind!=='phoenix-generated-video-v1'||receipt.path!==actual||receipt.bytes!==data.length||data.length>64*1024*1024
+      ||receipt.sha256!==createHash('sha256').update(data).digest('hex')||receipt.spokenLanguage)return
+    await writeFile(join(registry,filename+'.language.json'),JSON.stringify({
+      kind:'phoenix-generated-video-language-v1',path:actual,sha256:receipt.sha256,spokenLanguage:spokenLanguage.trim(),
+    }),{ flag:'wx' })
+  }catch{ /* A missing or conflicting sidecar never prevents a verified review. */ }
+}
+export async function saveWorkspaceVideo(cwd: string, data: Buffer | string, spokenLanguage?:string): Promise<string> {
   if (typeof data !== 'string' && (!isVideoMp4(data) || data.length > 30_000_000)) throw new Error('MiniMax H3 no devolvió un MP4 válido.')
   let folder = await realpath(resolve(cwd))
   for (const part of ['.artifacts', 'generated-videos']) {
@@ -37,9 +86,11 @@ export async function saveWorkspaceVideo(cwd: string, data: Buffer | string): Pr
   const path = join(folder, 'minimax-h3-' + randomUUID() + '.mp4')
   if (typeof data === 'string') {
     await copyFile(data, path, 1)
+    await recordWorkspaceVideoReceipt(path,spokenLanguage)
     return path
   }
   await writeFile(path, data, { flag: 'wx' })
+  await recordWorkspaceVideoReceipt(path,spokenLanguage)
   return path
 }
 
@@ -97,6 +148,7 @@ export const H3_SPEAKER_APPEARANCES = ['adult-woman', 'adult-man', 'girl', 'boy'
 
 export interface NativeVideoAudio {
   speakerAppearance?: typeof H3_SPEAKER_APPEARANCES[number]
+  shotAudio?: readonly { soundscape: string; music: string }[]
   language: string
   voice: string
   soundscape: string
@@ -112,19 +164,105 @@ export function parseNativeVideoAudio(value: unknown): NativeVideoAudio | undefi
   if (value === undefined) return undefined
   const bad = () => Error('Indica idioma, voz, ambiente y música (N/A si no hay música) para el audio nativo.')
   if (typeof value !== 'object' || value === null || Array.isArray(value)
-    || Object.keys(value).some(key => !['language', 'voice', 'soundscape', 'music', 'speakerAppearance'].includes(key))) throw bad()
-  const { language, voice, soundscape, music, speakerAppearance } = value as Record<string, unknown>
+    || Object.keys(value).some(key => !['language', 'voice', 'soundscape', 'music', 'speakerAppearance', 'shotAudio'].includes(key))) throw bad()
+  const { language, voice, soundscape, music, speakerAppearance, shotAudio } = value as Record<string, unknown>
   const text = (input: unknown, max: number): string => {
     if (typeof input !== 'string' || !input.trim() || input.length > max || (/[<>]/u.test(input) || [...input].some(char => char.charCodeAt(0) < 32))) throw bad()
     return input.trim()
   }
   if (typeof language !== 'string' || !/^[A-Za-z][A-Za-z -]{1,30}[A-Za-z]$/u.test(language.trim())) throw bad()
+  let scoped: NativeVideoAudio['shotAudio']
+  if (shotAudio !== undefined) {
+    if (!Array.isArray(shotAudio) || !shotAudio.length || shotAudio.length > 240) throw bad()
+    scoped = shotAudio.map((entry:unknown) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)
+        || Object.keys(entry).some(key => key!=='soundscape' && key!=='music')) throw bad()
+      const { soundscape: ambience, music: score } = entry as Record<string,unknown>
+      return { soundscape:text(ambience,240), music:text(score,240) }
+    })
+  }
   const appearance = H3_SPEAKER_APPEARANCES.find(candidate => candidate === speakerAppearance)
   if (speakerAppearance !== undefined && appearance === undefined) throw bad()
   return {
     language: language.trim(), voice: text(voice, 160), soundscape: text(soundscape, 240), music: text(music, 240),
+    ...(scoped === undefined ? {} : { shotAudio: scoped }),
     ...(appearance === undefined ? {} : { speakerAppearance: appearance }),
   }
+}
+
+/** Optional strict production directions generated by Phoenix, never a free-form voice list. */
+export interface H3ProductionDirections {
+  visualStyle?: string
+  speakerVoices?: readonly { speaker: string; voice: string; speakerAppearance?: typeof H3_SPEAKER_APPEARANCES[number] }[]
+  speechQuality?: 'verified-series'
+}
+
+export function parseH3ProductionDirections(
+  raw: { visualStyle?: unknown; speakerVoices?: unknown; speechQuality?: unknown },
+): H3ProductionDirections {
+  const visualStyle = raw.visualStyle === undefined ? undefined : normalizeH3ProductionText(raw.visualStyle,'visualStyle')
+  if (raw.speechQuality !== undefined && raw.speechQuality !== 'verified-series') throw Error('Calidad de voz inválida.')
+  let speakerVoices: H3ProductionDirections['speakerVoices']
+  if (raw.speakerVoices !== undefined) {
+    if (!Array.isArray(raw.speakerVoices) || raw.speakerVoices.length < 1 || raw.speakerVoices.length > 12) throw Error('Falta el reparto de voces.')
+    const names = new Set<string>()
+    speakerVoices = raw.speakerVoices.map((entry: unknown) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)
+        || Object.keys(entry).some(k => !['speaker', 'voice', 'speakerAppearance'].includes(k))) throw Error('Ficha de voz inválida.')
+      const { speaker, voice, speakerAppearance } = entry as Record<string, unknown>
+      const name = normalizeH3ProductionText(speaker,'speaker')
+      const normalized = name.normalize('NFKC').toLowerCase()
+      if (names.has(normalized)) throw Error('Ficha de voz duplicada.')
+      names.add(normalized)
+      const appearance = H3_SPEAKER_APPEARANCES.find(value => value === speakerAppearance)
+      if (speakerAppearance !== undefined && appearance === undefined) throw Error('Apariencia de hablante inválida.')
+      return { speaker: name, voice: normalizeH3ProductionText(voice,'voice'), ...(appearance === undefined ? {} : { speakerAppearance: appearance }) }
+    })
+  }
+  if (raw.speechQuality === 'verified-series' && (!visualStyle || !speakerVoices)) throw Error('La serie verificada requiere estilo y voces individuales.')
+  return { ...(visualStyle === undefined ? {} : { visualStyle }), ...(speakerVoices === undefined ? {} : { speakerVoices }),
+    ...(raw.speechQuality === undefined ? {} : { speechQuality: raw.speechQuality }) }
+}
+/** Natural closure is preferred for non-exact productions. Explicit user clocks
+ * prevail; a deliberate flexible-closure request permits the final native handle. */
+export function preferNaturalH3Ending(request:string,mode:unknown):boolean{
+  if(mode!==undefined&&mode!=='natural'&&mode!=='exact')throw Error('Política de cierre inválida.')
+  const text=request.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+  const flexible=new RegExp(String.raw`\b(?:no importa.{0,45}(?:pase|segundos|dure)|puede.{0,35}(?:extender|durar|pasarse)|`
+    +String.raw`duracion flexible|allow.{0,35}(?:extra|longer)|flexible duration)\b`,'u').test(text)
+  if(flexible&&mode!=='exact')return true
+  if(/\b(?:exactamente|exact[oa]s?|exactly|precisely|estrictamente|sin exceder|no mas de|no longer than)\b/u.test(text))return false
+  return mode==='natural'||(mode===undefined&&!!text.trim())
+}
+
+/** Default new Spanish productions to Latin American pronunciation. The language
+ * marker stays Spanish; acoustic direction lives only in each voice card.
+ * Do not rewrite saved episodes or explicit regional requests. */
+export function applyH3SpanishVoiceDefault(audio:NativeVideoAudio|undefined,production:H3ProductionDirections,
+  humanRequest:string):{ nativeAudio:NativeVideoAudio|undefined;production:H3ProductionDirections }{
+  const norm=(v:string)=>v.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+  if(!audio||!/\bspanish\b/u.test(norm(audio.language)))return { nativeAudio:audio,production }
+  const latin=new RegExp(String.raw`\b(?:latin[- ]american|latinoamerican[oa]?|latam|dominican[oa]?|mexican[oa]?|colombian[oa]?|`
+    +String.raw`argentin[oa]?|caribbean|cariben[oa]?|puerto rican|chilean|peruvian|venezuelan|cuban[oa]?)\b`,'u')
+  const iberian=/\b(?:castilian|peninsular|iberian|spain|espana|european spanish)\b/u
+  const user=norm(humanRequest)
+  const iberianVoice=new RegExp(String.raw`\b(?:acento|voz|espanol|accent|voice|spanish)\s+(?:de\s+|from\s+)?`
+    +String.raw`(?:espana|spain|peninsular|castilian|iberian)\b`,'u')
+  const explicitIberian=!latin.test(user)&&iberianVoice.test(user)
+    &&!/\b(?:no|sin|evita|excepto|not|avoid|without)\b[^.!?]{0,35}\b(?:espana|spain|peninsular|castilian|iberian)\b/u.test(user)
+  const qualify=(voice:string,max:number)=>{
+    const v=norm(voice)
+    if(explicitIberian)return voice
+    if(iberian.test(v))throw Error('La voz del guion debe usar acento español latinoamericano, no peninsular, salvo petición expresa.')
+    if(latin.test(v))return voice
+    const qualified=voice+'; natural Latin American Spanish accent'
+    if(qualified.length>max)throw Error('Acorta la ficha de voz manteniendo el timbre y acento latinoamericano.')
+    return qualified
+  }
+  return { nativeAudio:{ ...audio,language:'Spanish',voice:qualify(audio.voice,160) },
+    production:{ ...production,...(production.speakerVoices?{
+      speakerVoices:production.speakerVoices.map(card=>({ ...card,voice:qualify(card.voice,480) })),
+    }:{}) } }
 }
 
 /** Read only MP4 box headers and track handlers, including extended sizes. No playback claims. */

@@ -85,7 +85,13 @@ export function nativeBrowserAction(name: string, argsRaw?: string): string | un
  * @param argsRaw - Optional wire arguments for native computer action classification only.
  * @returns Observed activity; unknown operations retain the generic label.
  */
+export function isLocalMediaInspectionTool(name: string): boolean {
+  // The connector decodes stored media with FFmpeg, not a Chromium page.
+  return /(?:^|__)video_media_inspect$/iu.test(name)
+}
+
 export function toolActivity(name: string, argsRaw?: string): TurnActivity {
+  if (isLocalMediaInspectionTool(name)) return 'verifying'
   if (nativeBrowserAction(name, argsRaw) !== undefined) return 'browsing'
   if (isImageGenerationTool(name)) return 'generating-image'
   const normalized = name.toLowerCase().replace(/[_.:/-]+/g, ' ').replace(/\s+/g, ' ').trim()

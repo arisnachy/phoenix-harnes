@@ -42,7 +42,9 @@
     "@phoenix-ai/cordis": "workspace:^"
   },
   "dependencies": {
-    "@phoenix-ai/schemastery": "workspace:^"
+    "@phoenix-ai/schemastery": "workspace:^",
+    "typescript": "6.0.3",
+    "typescript-language-server": "5.3.0"
   },
   "devDependencies": {
     "@phoenix-ai/dsh-brand": "workspace:^",
@@ -54,8 +56,6 @@
     "@phoenix-ai/dsh-subprocess": "workspace:^",
     "@phoenix-ai/dsh-subprocess-local": "workspace:^",
     "@phoenix-ai/dsh-timeout": "workspace:^",
-    "@phoenix-ai/cordis": "workspace:^",
-    "typescript": "^6.0.3",
-    "typescript-language-server": "^5.0.0"
+    "@phoenix-ai/cordis": "workspace:^"
   }
 }

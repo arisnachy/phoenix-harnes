@@ -15,16 +15,19 @@ The settings provider persists this user preference independently of the
 application version. Turning it off suppresses new summaries immediately at
 the next model call.
 
-The dedicated local Ollama sidecar must already be running on loopback,
-127.0.0.1:11449, with qwen2.5:1.5b installed. This feature does not install or
-download that model, does not contact an external provider, and asks the
-sidecar for CPU-only inference. Do not expose this port on the network or
-point it at a remote host. For a dedicated service, set OLLAMA_HOST to
-127.0.0.1:11449 in that service's environment before launching Ollama using
-its official executable. The service should be started by the operator's
-normal local startup management. The feature checks for model availability
-without blocking the main response; if the service is missing or slow, no
-summary is produced. Existing tools and model output are unaffected.
+The dedicated local Ollama sidecar uses loopback 127.0.0.1:11449 and an
+already provisioned qwen2.5:1.5b. On Windows the host starts it on demand
+only when a summary is requested and the port explicitly refuses a
+connection. It reuses a healthy existing sidecar without taking ownership.
+The host-owned process is stopped when the last agent-loop owner disposes;
+unexpected exits recover on a later summary after a bounded cooldown.
+Use PHOENIX_LOCAL_SUMMARY_MODELS for an existing absolute dedicated models
+directory, or the default ~/.phoenix/local-summary/models (the previously
+provisioned ~/p/phoenix-finix-summary-cpu-lab/models is also recognized).
+No model is downloaded and no cloud provider is contacted. Missing executable
+or model, an incompatible listener, or a slow sidecar simply skips summaries
+without stopping or modifying main inference. CPU-only settings apply to
+the sidecar, not to Strata or the user's ordinary Ollama service.
 
 Only validated public summaries are included in the conversation transcript.
 Internal reasoning is not displayed in the status card. The card expires

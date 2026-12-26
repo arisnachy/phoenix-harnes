@@ -109,6 +109,7 @@ class OverflowRecoveryAdapter extends LlmAdapter {
   constructor(
     private readonly delivery: 'thrown' | 'in-band',
     private readonly transientAfterOverflow = false,
+    private readonly auxiliaryOverflow = false,
   ) {
     super()
   }
@@ -134,6 +135,19 @@ class OverflowRecoveryAdapter extends LlmAdapter {
       .join('') ?? ''
     if (trailing.includes('acting as a compaction engine')) {
       this.summaryRequests.push(options)
+      if (this.auxiliaryOverflow && this.summaryRequests.length === 1) {
+        if (this.delivery === 'thrown') {
+          throw new LlmError('summary request exceeds context', CONTEXT_WINDOW_EXCEEDED_CODE)
+        }
+        yield {
+          type: 'finish',
+          reason: {
+            kind: 'error',
+            failure: { message: 'summary request exceeds context', code: CONTEXT_WINDOW_EXCEEDED_CODE },
+          },
+        }
+        return
+      }
       yield { type: 'block-start', index: 0, blockType: 'text' }
       yield { type: 'block-end', index: 0, block: { type: 'text', text: 'RECOVERY CHECKPOINT' } }
       yield { type: 'finish', reason: { kind: 'stop' } }
@@ -447,6 +461,51 @@ describe('context-overflow recovery across the real loop and compaction-basic', 
         expect(events.filter(event => event.type === 'step/start' && event.data.turn === 3))
           .toHaveLength(1)
         expect(events.at(-1)).toMatchObject({
+          type: 'turn/end',
+          data: { reason: { kind: 'completed' } },
+        })
+      } finally {
+        await ctx.fiber.dispose()
+      }
+    },
+  )
+
+  it.each(['thrown', 'in-band'] as const)(
+    'recovers a %s overflow from the real summarizer stream',
+    async (delivery) => {
+      const ctx = new Context()
+      const adapter = new OverflowRecoveryAdapter(delivery, false, true)
+      await mountAgentLoopTestDependencies(ctx)
+      await mountInvariants(ctx)
+      await ctx.plugin(AgentLoop, { agents: [] })
+      await ctx.plugin(TokenMeter)
+      ctx.llm.registerAdapter(['mock'], adapter)
+      await ctx.plugin(BasicCompactionEngine, {
+        thresholdRatio: 1,
+        retainTokens: 100,
+        maxTokens: 64,
+        compactionRetries: 0,
+        maxOverflowRetries: 1,
+      })
+      try {
+        const { agent } = await ctx.agentLoop.createAgent(ctx, {
+          sessionId: SessionId(`auxiliary-overflow-${delivery}`),
+          seed: overflowHistorySeed(),
+          agentOptions: { provider: 'mock', model: 'mock' },
+        })
+        agent.followup(createUserMessage({ content: [{ type: 'text', text: 'continue from history' }], source: { kind: 'user' } }))
+        await agent.whenIdle()
+        expect(adapter.summaryRequests).toHaveLength(2)
+        expect(adapter.summaryRequests[1]!.messages.length).toBeLessThan(adapter.summaryRequests[0]!.messages.length)
+        expect(adapter.conversationRequests).toHaveLength(2)
+        const retry = JSON.stringify(adapter.conversationRequests[1]!.messages)
+        expect(retry).toContain('RECOVERY CHECKPOINT')
+        expect(retry).toContain('RECENT HISTORY')
+        expect(retry).toContain('continue from history')
+        expect(agent.session.events.filter(event => event.type === 'compaction/start')).toHaveLength(2)
+        expect(agent.session.events.filter(event => event.type === 'compaction/end')).toHaveLength(2)
+        expect(agent.session.surface.replaceGeneration).toBe(1)
+        expect(agent.session.events.at(-1)).toMatchObject({
           type: 'turn/end',
           data: { reason: { kind: 'completed' } },
         })

@@ -1060,4 +1060,10 @@ interface PreparedDispatch {
   readonly dispatch: (options: GenerateOptions) => AsyncIterable<StreamChunk>
 }
 
+export { localVideoShotLengths, explicitStandaloneSplit24Request, explicitStandaloneSplit60Request, explicitStandaloneSingle15Request, explicitStandaloneSingle15Conversation } from './local-video-shot-lengths.js'
+export { classifyH3SavedIntent, explicitH3OrdinalRepair, H3_ORDINAL_REPAIR_DIRECTION, H3_ORDINAL_REPAIR_DIRECTION_V1 } from './local-h3-saved-intent.js'
+export { H3_PRODUCTION_LIMITS, normalizeH3ProductionText } from './local-h3-production-contract.js'
+
 export default LlmRuntime
+
+export { assertLocalH3Split60VoiceContract } from './local-h3-split60-voice-contract.js'

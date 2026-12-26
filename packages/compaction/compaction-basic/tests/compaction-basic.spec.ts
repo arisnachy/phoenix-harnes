@@ -1711,6 +1711,46 @@ describe('automatic listener and loader composition', () => {
     expect(calls).toBe(1)
   })
 
+  it('recovers when the summarization request itself exceeds the provider context', async () => {
+    const ctx = createContext(131_072)
+    const compact = new TestCompactionEngine(ctx)
+    const session = toolConversation()
+    const originalNodes = [...session.surface.nodes]
+    compact.mutateDuringSummary = () => {
+      compact.error = compact.calls.length === 1 ? overflow('summary prompt 134436 exceeds 131072') : undefined
+    }
+
+    expect(await recover(ctx, agent(session, MODEL), overflow())).toBe(true)
+    expect(compact.calls).toHaveLength(2)
+    expect(compact.calls[1]!.input.messages.length).toBeLessThan(compact.calls[0]!.input.messages.length)
+    const summary = session.events.findLast(event => event.type === 'compaction/summary')
+    expect(summary).toBeDefined()
+    const retained = originalNodes.filter(seq => !summary!.data.shadowedSeqs.includes(seq))
+    expect(retained.length).toBeGreaterThan(2)
+    for (const seq of retained) expect(session.surface.nodes).toContain(seq)
+    expect(toolPairingBalancedBefore(session, retained[0]!)).toBe(true)
+    expect(session.events.filter(event => event.type === 'compaction/start')).toHaveLength(2)
+    expect(session.events.filter(event => event.type === 'compaction/end')).toHaveLength(2)
+    expect(session.surface.replaceGeneration).toBe(1)
+  })
+
+  it('bounds repeated auxiliary overflow without losing any original history', async () => {
+    const ctx = createContext(131_072)
+    const compact = new TestCompactionEngine(ctx)
+    compact.error = overflow('summary itself exceeds the context')
+    const session = conversation(12, 'large history '.repeat(100))
+    const originalNodes = [...session.surface.nodes]
+    expect(await recover(ctx, agent(session, MODEL), overflow())).toBe(false)
+    expect(compact.calls.length).toBeGreaterThan(1)
+    expect(compact.calls.length).toBeLessThanOrEqual(3)
+    expect(compact.calls.map(call => call.input.messages.length)).toEqual(
+      compact.calls.map(call => call.input.messages.length).sort((a, b) => b - a),
+    )
+    expect(session.surface.nodes).toEqual(originalNodes)
+    expect(session.surface.replaceGeneration).toBe(0)
+    expect(session.events.filter(event => event.type === 'compaction/end')).toHaveLength(compact.calls.length)
+  })
+
   it('preserves the original provider error when recovery throws', async () => {
     const ctx = createContext()
     const warnings: string[] = []

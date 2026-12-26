@@ -1506,7 +1506,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   {
     key: 'lsp',
     summary: 'The LSP capability seam (`ctx.lsp`).',
-    description: 'The LSP capability seam (`ctx.lsp`). Owns provider registration/selection and normalized query execution; exposes exactly the four operations and no protocol escape hatch.',
+    description: 'The LSP capability seam (`ctx.lsp`). Owns provider registration/selection and normalized query execution; exposes only the declared semantic operations and no protocol escape hatch.',
     methods: [
       {
         signature: 'registerProvider(provider: LspProvider): () => void',
@@ -3603,12 +3603,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface AdapterRegistrationHandle {\n    (): void;\n    replace(providers: string[]): void;\n}',
   },
   {
+    name: 'AddForgeAuditRequest',
+    declaration: 'export interface AddForgeAuditRequest {\n    readonly stage: \'pre-reuse\' | \'post-modification\';\n    readonly sourceId?: string;\n    readonly license: ForgeSourceAuditStatus;\n    readonly dependencies: ForgeSourceAuditStatus;\n    readonly secrets: ForgeSourceAuditStatus;\n    readonly vulnerabilities: ForgeSourceAuditStatus;\n    readonly findings?: readonly string[];\n    readonly evidence?: readonly string[];\n}',
+  },
+  {
     name: 'AddForgeDeliverableRequest',
     declaration: 'export interface AddForgeDeliverableRequest {\n    readonly name: string;\n    readonly kind: ForgeDeliverableKind;\n    readonly artifactRef: string;\n}',
   },
   {
     name: 'AddForgeResearchRequest',
     declaration: 'export interface AddForgeResearchRequest {\n    readonly kind: ForgeResearchKind;\n    readonly title: string;\n    readonly locator: string;\n    readonly summary: string;\n    readonly relevance: string;\n    readonly evidence?: readonly string[];\n}',
+  },
+  {
+    name: 'AddForgeSourceRequest',
+    declaration: 'export interface AddForgeSourceRequest {\n    readonly title: string;\n    readonly locator: string;\n    readonly license: string;\n}',
   },
   {
     name: 'AddForgeWorkRequest',
@@ -4711,6 +4719,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export class LlmRuntime extends Service {\n    constructor(ctx: Context);\n    registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle;\n    listProviders(): LlmProviderInfo[];\n    registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): DirectoryRegistrationHandle;\n    listConfigurableProviders(): LlmConfigurableProvider[];\n    registerModelDiscovery(settingsNs: string, discover: (request: LlmModelDiscoveryRequest) => Promise<readonly LlmDiscoveredModel[]>): () => void;\n    async discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest): Promise<LlmDiscoveredModel[]>;\n    providerRetryPolicy(provider: string): ResolvedRetryPolicy;\n    async listModels(provider: string): Promise<LlmModelInfo[]>;\n    async resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async resolveCallConfig(config: LlmCallConfig, signal?: AbortSignal): Promise<LlmCallConfig>;\n    async prepareCall(config: LlmCallConfig, signal?: AbortSignal): Promise<PreparedLlmCall>;\n    stream(options: GenerateOptions): AsyncIterable<StreamChunk>;\n}',
   },
   {
+    name: 'LspCallEdge',
+    declaration: 'export interface LspCallEdge {\n    readonly from: LspCallNode;\n    readonly to: LspCallNode;\n    readonly fromRanges: readonly LspRange[];\n}',
+  },
+  {
+    name: 'LspCallNode',
+    declaration: 'export interface LspCallNode {\n    readonly name: string;\n    readonly uri: string;\n    readonly range: LspRange;\n}',
+  },
+  {
     name: 'LspHover',
     declaration: 'export interface LspHover {\n    readonly contents: string;\n    readonly range?: LspRange;\n}',
   },
@@ -4720,7 +4736,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LspOperation',
-    declaration: 'export type LspOperation = \'goToDefinition\' | \'findReferences\' | \'goToImplementation\' | \'hover\';',
+    declaration: 'export type LspOperation = \'goToDefinition\' | \'findReferences\' | \'goToImplementation\' | \'hover\' | \'readSymbol\' | \'incomingCalls\' | \'outgoingCalls\';',
   },
   {
     name: 'LspPosition',
@@ -4728,7 +4744,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LspProvider',
-    declaration: 'export interface LspProvider {\n    readonly id: LspProviderId;\n    readonly extensionToLanguage: Readonly<Record<string, string>>;\n    query(request: LspProviderQuery, signal?: AbortSignal): Promise<LspQueryResult>;\n}',
+    declaration: 'export interface LspProvider {\n    readonly id: LspProviderId;\n    readonly extensionToLanguage: Readonly<Record<string, string>>;\n    readonly supportsSymbolTarget?: boolean;\n    query(request: LspProviderQuery, signal?: AbortSignal): Promise<LspQueryResult>;\n}',
   },
   {
     name: 'LspProviderId',
@@ -4740,11 +4756,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LspQueryRequest',
-    declaration: 'export interface LspQueryRequest {\n    readonly operation: LspOperation;\n    readonly filePath: string;\n    readonly position: LspPosition;\n    readonly workspaceRoot: string;\n}',
+    declaration: 'export interface LspQueryRequest {\n    readonly operation: LspOperation;\n    readonly filePath: string;\n    readonly position: LspPosition;\n    readonly symbol?: string;\n    readonly workspaceRoot: string;\n}',
   },
   {
     name: 'LspQueryResult',
-    declaration: 'export type LspQueryResult = {\n    readonly kind: \'locations\';\n    readonly locations: readonly LspLocation[];\n    readonly resolvedWorkspaceUri: string;\n} | {\n    readonly kind: \'hover\';\n    readonly hover: LspHover | null;\n};',
+    declaration: 'export type LspQueryResult = {\n    readonly kind: \'locations\';\n    readonly locations: readonly LspLocation[];\n    readonly resolvedWorkspaceUri: string;\n} | {\n    readonly kind: \'calls\';\n    readonly edges: readonly LspCallEdge[];\n    readonly resolvedWorkspaceUri: string;\n} | {\n    readonly kind: \'hover\';\n    readonly hover: LspHover | null;\n} | {\n    readonly kind: \'symbol\';\n    readonly uri: string;\n    readonly range: LspRange;\n    readonly text: string;\n    readonly version: string;\n};',
   },
   {
     name: 'LspRange',
@@ -5288,7 +5304,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionEventMap',
-    declaration: 'export interface SessionEventMap {\n    \'turn/start\': {\n        turn: number;\n    };\n    \'turn/end\': {\n        turn: number;\n        reason: TurnEndReason;\n    };\n    \'step/start\': {\n        turn: number;\n        step: number;\n        historyProjection?: {\n            kind: \'conversational-tail\';\n            maxMessages: number;\n            maxChars: number;\n        };\n    };\n    \'step/end\': {\n        turn: number;\n        step: number;\n    };\n    \'user/message\': UserMessage;\n    \'assistant/chunk\': {\n        turn: number;\n        step: number;\n        chunk: StreamChunk;\n    };\n    \'assistant/message\': {\n        turn: number;\n        step: number;\n        message: AssistantMessage;\n        usage?: TokenUsage;\n        interrupted?: true;\n    };\n    \'tool/call\': {\n        turn: number;\n        step: number;\n        callId: CallId;\n        name: string;\n        arguments: string;\n    };\n    \'tool/result\': {\n        turn: number;\n        step: number;\n        message: ToolResultMessage;\n        error?: {\n            name: string;\n            code: string;\n        };\n        meta?: JsonValue;\n    };\n    \'todo/write\': {\n        todos: TodoItem[];\n    };\n    \'request/header\': {\n        header: EpochHeader;\n        reason: RequestHeaderReason;\n    };\n    \'request/context\': RequestContext;\n    \'session/end-seed\': Record<string, never>;\n}',
+    declaration: 'export interface SessionEventMap {\n    \'turn/start\': {\n        turn: number;\n    };\n    \'turn/end\': {\n        turn: number;\n        reason: TurnEndReason;\n    };\n    \'step/start\': {\n        turn: number;\n        step: number;\n        historyProjection?: {\n            kind: \'conversational-tail\';\n            maxMessages: number;\n            maxChars: number;\n        };\n    };\n    \'step/end\': {\n        turn: number;\n        step: number;\n    };\n    \'user/message\': UserMessage;\n    \'assistant/chunk\': {\n        turn: number;\n        step: number;\n        chunk: StreamChunk;\n    };\n    \'assistant/message\': {\n        turn: number;\n        step: number;\n        message: AssistantMessage;\n        usage?: TokenUsage;\n        interrupted?: true;\n    };\n    \'tool/call\': {\n        turn: number;\n        step: number;\n        callId: CallId;\n        name: string;\n        arguments: string;\n    };\n    \'tool/media-preview\': {\n        callId: CallId;\n        previewId: string;\n        kind: \'reference\' | \'candidate\' | \'accepted\' | \'rejected\' | \'assembly\' | \'progress\';\n        clipId?: string;\n        progress?: {\n            phase: \'references\' | \'rendering\' | \'review\' | \'assembly\' | \'done\';\n            startedAt: number;\n            phaseAt: number;\n            scope?: \'turn\' | \'production\';\n            step?: number;\n            steps?: number;\n            estimate?: {\n                activeSeconds: number;\n                renderSeconds: number;\n                samples: number;\n             /* …truncated — full shape in source */',
   },
   {
     name: 'SessionEventMetadataFilter',

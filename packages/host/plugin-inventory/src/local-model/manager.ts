@@ -11,6 +11,7 @@ import { applyLocalContextPreference, isLocalContextPreference } from './context
 import { admitCalibratedContext, isContextCalibration, needsContextCalibration } from './context-calibration.js'
 import { attemptedToolCalibration, isToolCalibration } from './tool-calibration.js'
 import { availableParallelism } from 'node:os'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { canRetryColdMemory } from './resource-plan.js'
 import { DEFAULT_LOCAL_MODEL_ID, comparableOllamaTag, getLocalModelCatalog, forgetOllamaCandidate, getLocalModel, getRuntimeManifest, registerOllamaCandidate, synchronizeOllamaCatalog, validOllamaTag, type OllamaDiscoveredModel } from './catalog.js'
 import {
@@ -111,8 +112,17 @@ export interface LocalContextNegotiation {
   detail?: string
 }
 
+export interface OwnedMemoryTurnOptions {
+  /** Required available physical RAM, including the caller's safety margin. */
+  minimumAvailableBytes: number
+  /** Maximum time waiting for an idle manager, 0 means fail immediately. */
+  waitMs?: number
+}
+
 /** Lifecycle API for installing, starting, stopping, and configuring Phoenix Local. */
 export interface LocalModelRuntimeManager {
+  /** Render-only jobs must settle their owned child processes before returning or throwing. */
+  withOwnedMemoryTurn?<T>(render: () => Promise<T>, signal: AbortSignal, options: OwnedMemoryTurnOptions): Promise<T>
   withImageGpuTurn?<T>(render: () => Promise<T>, signal: AbortSignal, options?: { publishBeforeRestore: boolean }): Promise<T>
   /** Internal only: access to the owned RustingStrata process. Never serialized. */
   rustingStrataAuthorization?(baseUrl: string, modelId: string): string | undefined
@@ -191,6 +201,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   private startJob: Promise<LocalModelRuntimeSnapshot> | undefined
   private inferenceCount = 0
   private imageGpuTurn = false
+  private persistentWrites = 0
   private imageGpuRestore: Promise<void> | undefined
   private lastInteractiveOllamaUseAt: number | undefined
   private readonly requestedContextByModel = new Map<string, number>()
@@ -817,6 +828,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
       throw new LocalModelRuntimeFault('local-model-busy', 'El modelo local está ocupado cambiando de estado.')
     }
     await this.refreshThinking()
+    this.assertNoRemoval()
     if (this.persistent.selectedModelId !== model.id) {
       throw new LocalModelRuntimeFault('local-model-busy', 'El modelo local cambió durante la selección.')
     }
@@ -861,10 +873,15 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   private async savePersistent(next: LocalModelPersistentState): Promise<void> {
-    await this.dependencies.stateStore.save(next)
-    if (this.persistent.selectedModelId !== next.selectedModelId) this.contextPlan = undefined
-    this.persistent = structuredClone(next)
-    this.current = { ...this.current, ...structuredClone(next) }
+    this.persistentWrites++
+    try {
+      await this.dependencies.stateStore.save(next)
+      if (this.persistent.selectedModelId !== next.selectedModelId) this.contextPlan = undefined
+      this.persistent = structuredClone(next)
+      this.current = { ...this.current, ...structuredClone(next) }
+    } finally {
+      this.persistentWrites--
+    }
   }
 
   private modelPath(modelId: string): string {
@@ -1079,7 +1096,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   private async installStrata(modelId: string): Promise<LocalModelRuntimeSnapshot> {
-    if (!this.dependencies.enableStrata || this.inferenceCount > 0 || ['installing','starting','stopping'].includes(this.current.phase)) {
+    if (this.imageGpuTurn || !this.dependencies.enableStrata || this.inferenceCount > 0 || ['installing','starting','stopping'].includes(this.current.phase)) {
       throw new LocalModelRuntimeFault('local-model-busy','No se puede preparar Strata durante otro cambio de modelo o una respuesta.')
     }
     if (this.current.phase === 'running' || this.server) await this.stop()
@@ -1126,7 +1143,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     return job
   }
 
-  private async startInternal(): Promise<LocalModelRuntimeSnapshot> {
+  private async startInternal(expectedProfile?: { id: string; hash: string }): Promise<LocalModelRuntimeSnapshot> {
     if (this.contextCalibrationController !== undefined || this.selectedRemoval) throw new LocalModelRuntimeFault('local-model-busy', 'Se está cambiando o calibrando el modelo local seleccionado.')
     // Refresh even the pinned Ollama model before its first request so the
     // effective runtime window reflects the installed tag and host memory.
@@ -1172,6 +1189,9 @@ class RuntimeManager implements LocalModelRuntimeManager {
       throw new LocalModelRuntimeFault('local-model-disabled', 'Phoenix Local está apagado en Settings.')
     }
     const model = this.selectedModelMetadata()
+    if (expectedProfile !== undefined && (model?.backend !== 'strata' || model.id !== expectedProfile.id || model.profileHash !== expectedProfile.hash)) {
+      throw new LocalModelRuntimeFault('strata-profile-changed', 'El perfil exacto de Strata cambió durante el relevo; no se inició otro perfil.')
+    }
     if (model === undefined) throw new LocalModelRuntimeFault('unknown-model', 'El modelo local seleccionado ya no existe en el catálogo.')
     const installed = model.backend === 'rustingstrata'
       ? Boolean(this.current.rustingStrataInstalledModelIds?.includes(model.id))
@@ -1413,28 +1433,85 @@ class RuntimeManager implements LocalModelRuntimeManager {
     throw runtimeError
   }
 
+  private mediaTurnBusy(): boolean {
+    return this.imageGpuTurn || this.disposed || this.inferenceCount > 0 || this.selectionInProgress
+      || this.startJob !== undefined || this.ensureRunningPromise !== undefined
+      || this.contextCalibrationController !== undefined || this.removalInProgress
+      || this.installJob !== undefined || this.strataInstallPromise !== undefined
+      || this.persistentWrites > 0 || this.current.phase !== 'running' || this.server === undefined
+  }
+
+  private exactMemoryOwner(id: string, hash: string): boolean {
+    const model = getLocalModel(id)
+    return !this.disposed && this.persistent.mode !== 'off' && this.persistent.selectedModelId === id
+      && model?.backend === 'strata' && model.profileHash === hash
+  }
+
+  /**
+   * Reserve the existing exclusive media turn for a heavy CPU render, not live TTS.
+   * The lease covers release, measured physical admission, child completion and restoration.
+   */
+  async withOwnedMemoryTurn<T>(
+    render: () => Promise<T>,
+    signal: AbortSignal,
+    options: OwnedMemoryTurnOptions,
+  ): Promise<T> {
+    const waitMs = options.waitMs ?? 30_000
+    const required = options.minimumAvailableBytes
+    if (!Number.isSafeInteger(required) || required <= 0 || !Number.isSafeInteger(waitMs)
+      || waitMs < 0 || waitMs > 120_000) throw new Error('Presupuesto de memoria o espera inválido.')
+    signal.throwIfAborted()
+    const selected = getLocalModel(this.persistent.selectedModelId)
+    if (selected?.backend !== 'strata' || !selected.profileHash || this.disposed || this.persistent.mode === 'off') {
+      throw new Error('El relevo de memoria requiere un perfil Strata administrado y verificable.')
+    }
+    const expected = { id: selected.id, hash: selected.profileHash }
+    const deadline = performance.now() + waitMs
+    while (true) {
+      signal.throwIfAborted()
+      if (!this.exactMemoryOwner(expected.id, expected.hash)) {
+        throw new Error('El perfil Strata cambió mientras se esperaba el relevo de memoria.')
+      }
+      if (!this.mediaTurnBusy()) break
+      const left = deadline - performance.now()
+      if (left <= 0) throw new LocalModelRuntimeFault('local-model-busy', 'Strata está ocupado: venció la espera de memoria multimedia.')
+      // No busy spin, no repeated shutdown requests.
+      await sleep(Math.min(100, left), undefined, { signal })
+    }
+    if (this.runningProfileHash !== expected.hash) throw new Error('No se confirmó el perfil Strata residente.')
+    return await this.withImageGpuTurn(async () => {
+      const available = this.dependencies.freeMemoryBytes()
+      if (!Number.isSafeInteger(available) || available < required) {
+        throw new LocalModelRuntimeFault('insufficient-memory', 'Memoria física insuficiente después de liberar Strata.')
+      }
+      signal.throwIfAborted()
+      const value = await render()
+      signal.throwIfAborted()
+      return value
+    }, signal, undefined, expected)
+  }
+
   /** Reserve the selected Strata runtime for a local image turn without changing its profile. */
   async withImageGpuTurn<T>(
     render: () => Promise<T>,
     signal: AbortSignal,
     options?: { publishBeforeRestore: boolean },
+    expectedProfile?: { id: string; hash: string },
   ): Promise<T> {
     const selected = this.persistent.selectedModelId
     if (getLocalModel(selected)?.backend !== 'strata') throw new Error('FLUX GPU por turnos requiere Strata administrado.')
-    if (this.imageGpuTurn || this.disposed || this.inferenceCount > 0 || this.selectionInProgress
-      || this.startJob || this.ensureRunningPromise || this.contextCalibrationController || this.removalInProgress
-      || this.installJob || this.strataInstallPromise || this.current.phase !== 'running' || this.server === undefined) {
+    if (this.mediaTurnBusy()) {
       throw new Error('Strata está ocupado o todavía no está listo para ceder la GPU.')
     }
     this.imageGpuTurn = true
     // An idle-looking phase during media rendering must not permit a control update.
     const releaseLifecycle = holdStrataLifecycle()
     const hooks = {
-      stop: () => this.stop(),
+      stop: () => this.stopInternal(),
       resume: async () => {
         if (this.disposed || this.persistent.mode === 'off' || this.persistent.selectedModelId !== selected) return
         // startInternal is owned by this reservation; public starts remain fenced.
-        await this.startInternal()
+        await this.startInternal(expectedProfile)
       },
     }
     try {
@@ -1540,6 +1617,11 @@ class RuntimeManager implements LocalModelRuntimeManager {
   }
 
   async stop(): Promise<LocalModelRuntimeSnapshot> {
+    if (this.imageGpuTurn && this.imageGpuRestore === undefined) throw new LocalModelRuntimeFault('local-model-busy', 'Hay un relevo multimedia en curso.')
+    return this.stopInternal()
+  }
+
+  private async stopInternal(): Promise<LocalModelRuntimeSnapshot> {
     if (this.imageGpuRestore !== undefined) await this.imageGpuRestore.catch(() => {})
     this.contextCalibrationController?.abort()
     if (this.rustingServer && this.inferenceCount > 0) throw new LocalModelRuntimeFault('local-model-busy', 'RustingStrata está respondiendo; no se detuvo el motor.')
@@ -1832,7 +1914,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     this.disposed = true
     if (this.calibrationScanTimer !== undefined) clearInterval(this.calibrationScanTimer)
     this.contextCalibrationController?.abort()
-    await this.stop()
+    await this.stopInternal()
     this.listeners.clear()
   }
 }

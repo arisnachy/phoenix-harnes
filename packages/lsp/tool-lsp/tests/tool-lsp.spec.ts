@@ -82,10 +82,10 @@ describe('tool-lsp registration', () => {
     expect(ctx.tools.get('lsp')?.timeoutMs).toBe(5000)
   })
 
-  it('exposes exactly the four operations in the schema enum', async () => {
+  it('exposes the supported semantic operations in the schema enum', async () => {
     const { ctx } = await mount(stubProvider(() => okLocations))
     const schema = ctx.tools.get('lsp')?.parameters as { properties: { operation: { enum: string[] } } }
-    expect(schema.properties.operation.enum).toEqual(['goToDefinition', 'findReferences', 'goToImplementation', 'hover'])
+    expect(schema.properties.operation.enum).toEqual(['goToDefinition', 'findReferences', 'goToImplementation', 'hover', 'readSymbol', 'incomingCalls', 'outgoingCalls'])
   })
 
   it('has no default export (namespace plugin shape)', () => {
@@ -110,6 +110,35 @@ describe('tool-lsp registration', () => {
 })
 
 describe('tool-lsp execution', () => {
+  it('returns actual caller and callee coordinates and call sites in a bounded presentation', async () => {
+    const range = { start: { line: 1, character: 2 }, end: { line: 1, character: 5 } }
+    const edge = {
+      from: { name: 'caller', uri: pathToFileURL(join(workspaceRoot, 'caller.ts')).href, range },
+      to: { name: 'callee', uri: pathToFileURL(join(workspaceRoot, 'callee.ts')).href, range },
+      fromRanges: [range],
+    }
+    const value = { kind: 'calls' as const, edges: [edge, edge], resolvedWorkspaceUri: pathToFileURL(workspaceRoot).href }
+    const provider = stubProvider(() => value)
+    const { ctx } = await mount(provider, { maxLocations: 1 })
+    const result = await call(ctx, { operation: 'incomingCalls', file_path: 'callee.ts', line: 3, character: 4 })
+    expect(result).toMatchObject({ isError: false, value })
+    expect(result.content[0]).toMatchObject({ type: 'text', text: expect.stringContaining('caller @ caller.ts:2:3 -> callee @ callee.ts:2:3; caller sites: 2:3') })
+    expect(result.content[0]).toMatchObject({ type: 'text', text: expect.stringContaining('1 more direct edges omitted') })
+    expect(provider.seen[0]).toMatchObject({ operation: 'incomingCalls', position: { line: 2, character: 3 } })
+  })
+  it('passes exact symbol targets only to providers opting in to this capability', async () => {
+    const provider = { ...stubProvider(() => okLocations), supportsSymbolTarget: true }
+    const { ctx } = await mount(provider)
+    const result = await call(ctx, { operation: 'findReferences', file_path: 'a.ts', symbol: 'execute' })
+    expect(result.isError).not.toBe(true)
+    expect(provider.seen[0]).toMatchObject({ symbol: 'execute', position: { line: 0, character: 0 } })
+    const unsupported = stubProvider(() => okLocations)
+    const other = await mount(unsupported)
+    const error = await call(other.ctx, { operation: 'findReferences', file_path: 'a.ts', symbol: 'execute' })
+    expect(error.isError).toBe(true)
+    expect(unsupported.seen).toHaveLength(0)
+  })
+
   it('converts one-based coordinates and passes the session cwd as workspaceRoot', async () => {
     const provider = stubProvider(() => okLocations)
     const { ctx } = await mount(provider)

@@ -1,6 +1,19 @@
+import { listSeriesMusicCatalogue, parseEpisodeMusicPlan, type NativeSeriesMusicWitness } from './series-music-library.js'
+import { H3_LIBRARY_RULES,readH3LibraryFile,searchH3Library } from './local-h3-reference-library.ts'
+import { assertOfficialH3PromptSkill,readOfficialH3PromptSkill } from './local-h3-official-skill.ts'
+import { extractSingle15RequiredLiterals,parseSingle15DialogueTurns,parseSingle15DialogueBeats } from './local-h3-single15-turns.js'
+import { deriveLocalH3VideoPrompt } from './local-h3-brief.js'
+import { normalizeStandaloneSplit60 } from './local-h3-split60-normalize.js'
+import { explicitTwoShotPreservation, findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation, findExplicitSplit24Draft, closeSingleTerminalStateOut } from './local-h3-standalone-resume.ts'
+import { localH3RequestHasTerminalQa } from './local-h3-qa-terminal.ts'
 import { mediaProof, recordMediaProof } from './media-generation-proof.ts'
-import { recallSeriesCharacter, rememberSeriesCharacter } from './series-character-refs.ts'
-import { hybridName, baseName, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './media-routing.ts'
+import { recallSeriesCharacter, rememberSeriesCharacter, stageSeriesVisualAsset, approveSeriesVisualAsset,
+  recallSeriesVisualAsset, parseSeriesCastSelector,parseSeriesArtSelections,resolveSeriesArtReferences,
+  UNIVERSAL_VISUAL_SCOPE,listUniversalVisualAssets,transferApprovedVisualToUniversal,
+  parseUniversalActorSelections,resolveUniversalActorReferences,readSeriesVisualDraft,
+  validateUniversalCreativeActorSelections,CHARACTER_VIEW_ROLES,type CharacterViewRole,
+  type SeriesVisualKey,type SeriesVisualKind,type SeriesArtReference } from './series-character-refs.ts'
+import { hybridName, baseName, originalH3Name as originalVideoName, localH3PreflightGuide, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './media-routing.ts'
 /**
  * Provider-aware real-raster image-generation bridge.
  *
@@ -13,17 +26,20 @@ import { hybridName, baseName, qwenName as LOCAL_QWEN_IMAGE_MODEL } from './medi
  * @module dsh-llm-pi-ai/image-generation
  */
 
-import { H3_SPEAKER_APPEARANCES, sampleVideo, inspectVideoTracks, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, type NativeVideoAudio } from './video-generation.ts'
-import { advanceStoredEpisode, currentEpisode, readStoredEpisodeStatus, type EpisodeStatus } from './video-episode-ledger.ts'
-import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { H3_SPEAKER_APPEARANCES, sampleVideo, inspectVideoTracks, preferNaturalH3Ending, applyH3SpanishVoiceDefault, parseH3ProductionDirections, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, recordWorkspaceVideoLanguage, type H3ProductionDirections, type NativeVideoAudio } from './video-generation.ts'
+import { parseStoryDraft, type HistoricalStoryQuery } from './story-bible-sqlite.js'
+import { advanceStoredEpisode, currentEpisode, readStoredEpisodeStatus, readSeriesStoryHistory, singularityShotPlanIssue, type EpisodeStatus } from './video-episode-ledger.ts'
+import { createHash, randomUUID } from 'node:crypto'
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@phoenix-ai/cordis'
 import type { AttachmentStore, FileAttachmentRef, ImageAttachmentRef, ImageMediaType, StoredImageAttachment } from '@phoenix-ai/dsh-attachment'
 import { credentialRef } from '@phoenix-ai/dsh-credentials'
-import type { ContentBlock } from '@phoenix-ai/dsh-llm'
+import { deadline,timeoutOf } from '@phoenix-ai/dsh-timeout'
+import { LOCAL_H3_QUALIFIED_TIMEOUT_MS,localH3ExecutionBudgetMs } from './local-h3-tool-budget.js'
+import { H3_PRODUCTION_LIMITS, explicitH3OrdinalRepair, H3_ORDINAL_REPAIR_DIRECTION, explicitStandaloneSplit24Request, explicitStandaloneSplit60Request, explicitStandaloneSingle15Request, explicitStandaloneSingle15Conversation, assertLocalH3Split60VoiceContract, HarnessError, type CallId, type ContentBlock } from '@phoenix-ai/dsh-llm'
 
 /** Stable failure classes used by the image bridge's diagnostics and tests. */
 export type CodexImageFailureKind = 'quota' | 'auth' | 'capability' | 'runtime'
@@ -76,7 +92,27 @@ interface ImageSubprocessService {
   }): ImageSubprocessHandle
 }
 
+interface LocalH3PreviewPublication {
+  readonly callId: CallId
+  readonly previewId: string
+  readonly clipId?: string
+  readonly progress?: {
+    phase: 'references' | 'rendering' | 'review' | 'assembly' | 'done'
+    startedAt: number
+    phaseAt: number
+    scope?: 'turn' | 'production'
+    step?:number
+    steps?:number
+    estimate?: { activeSeconds:number; renderSeconds:number; samples:number }
+  }
+  readonly kind: 'reference' | 'candidate' | 'accepted' | 'rejected' | 'assembly' | 'progress'
+  readonly ordinal: number
+  readonly total: number
+  readonly content?: Extract<ContentBlock,{ type: 'image' | 'file' }>
+}
 interface ImageExecutionContext {
+  readonly callId?: CallId
+  readonly rootCallId?: CallId
   readonly signal: AbortSignal
   readonly agent?: {
     readonly options: {
@@ -86,7 +122,8 @@ interface ImageExecutionContext {
       readonly header: {
         readonly cwd?: string
       }
-      readonly events?: readonly { readonly type: string; readonly data: unknown }[]
+      readonly events?: readonly { readonly type: string; readonly data: unknown; readonly time?: number }[]
+      append?(type: 'tool/media-preview', data: LocalH3PreviewPublication): unknown
       requestContext?(): { readonly provider?: string } | undefined
     }
   }
@@ -138,6 +175,21 @@ interface ImageGenerationValue {
   readonly path: string
   readonly attachment: ImageAttachmentRef
   readonly seriesCharacter?: SeriesImageRequest & { readonly id: string }
+  readonly seriesVisualAsset?: {
+    seriesId?:string
+    scope?:'universal'
+    entityId?:string
+    kind:SeriesVisualKind
+    name:string
+    version:string
+    id:string
+    sha256:string
+    status:'draft'|'approved'|'reference-reused'
+    sourceSeriesId?:string
+    targetSeriesId?:string
+    viewRole?:CharacterViewRole
+    baseVersion?:string
+  }
   readonly referenceSupplied?: true
 }
 
@@ -679,9 +731,9 @@ async function generateWithNativeFastSd(
 
 interface HostFluxImage {
   fluxGpuConfigured(): boolean
-  fluxImageModel?(): string
+  fluxImageModel?: () => string
   generateFluxImage(
-    args: { prompt: string; width: number; height: number; seed: number; reference?: Blob },
+    args: { prompt: string; width: number; height: number; seed: number; reference?: Blob; secondaryReference?: Blob },
     signal: AbortSignal,
   ): Promise<Buffer>
 }
@@ -1155,18 +1207,22 @@ export function latestProfileReference(events: readonly { type: string; data: un
 export function latestClinicalSourceReference(
   events: readonly { type: string; data: unknown }[],
 ): ImageAttachmentRef | undefined {
+  return latestCurrentImageReferences(events)[0]
+}
+
+/** Ordinary visual references explicitly supplied in this human turn, in attachment order. */
+function latestCurrentImageReferences(events: readonly { type: string; data: unknown }[]): ImageAttachmentRef[] {
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i]
-    if (event?.type === 'turn/start') return undefined
+    if (event?.type === 'turn/start') return []
     if (event?.type !== 'user/message' || typeof event.data !== 'object' || event.data === null) continue
     const msg = event.data as { source?: { kind?: string }; content?: readonly ContentBlock[] }
     if (msg.source?.kind !== 'user' || !Array.isArray(msg.content)) continue
     const blocks: readonly ContentBlock[] = msg.content
-    const picture = blocks.find(item =>
-      item.type === 'image' && item.attachment.name !== 'referencia-original-del-usuario.webp')
-    return picture?.type === 'image' ? picture.attachment : undefined
+    return blocks.flatMap(item => item.type === 'image' && item.attachment.name !== 'referencia-original-del-usuario.webp'
+      ? [item.attachment] : [])
   }
-  return undefined
+  return []
 }
 
 /**
@@ -1297,6 +1353,60 @@ function seriesImageRequest(raw: unknown, requestText: string): SeriesImageReque
   return { mode, seriesId, name: name.trim() }
 }
 
+
+interface SeriesVisualRequest extends SeriesVisualKey {
+  readonly mode:'draft'|'approve'|'reuse'|'transfer'
+  readonly sourceSeriesId?:string
+  readonly sourceVersion?:string
+  readonly candidateSha?:string
+  readonly viewRole?:CharacterViewRole
+}
+function seriesVisualRequest(raw:unknown,requestText:string):SeriesVisualRequest|undefined {
+  if(typeof raw!=='object'||raw===null||!('seriesVisualAsset'in raw))return undefined
+  const value=raw.seriesVisualAsset
+  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Solicitud visual inválida.')
+  const args=value as Record<string,unknown>
+  const { mode,scope,name,kind,version,sourceSeriesId,sourceVersion,candidateSha,viewRole }=args
+  const seriesId=scope==='universal'?UNIVERSAL_VISUAL_SCOPE:args.seriesId
+  const slug=(v:unknown):v is string=>typeof v==='string'&&/^[a-z0-9][a-z0-9_-]{0,63}$/u.test(v)
+  if(typeof mode!=='string'||!['draft','approve','reuse','transfer'].includes(mode)
+    ||(scope!==undefined&&(scope!=='universal'||args.seriesId!==undefined))
+    ||(scope===undefined&&!slug(seriesId))||!slug(version)||version.length>32
+    ||typeof name!=='string'||name.length>120||!/^[\p{L}\p{N}][\p{L}\p{M}\p{N} .'_-]*$/u.test(name.trim())
+    ||typeof kind!=='string'||!['character','scene','object'].includes(kind)
+    ||Object.keys(args).some(key=>![
+      'mode','scope','seriesId','name','kind','version','sourceSeriesId','sourceVersion','candidateSha','viewRole',
+    ].includes(key))
+    ||(viewRole!==undefined&&(mode!=='draft'||kind!=='character'||sourceSeriesId!==undefined||!slug(sourceVersion)||
+      !CHARACTER_VIEW_ROLES.includes(viewRole as CharacterViewRole)))
+    ||(mode==='transfer'&&(scope!=='universal'||!slug(sourceSeriesId)||!slug(sourceVersion)))
+    ||(sourceSeriesId!==undefined&&(!slug(sourceSeriesId)
+      ||(mode!=='reuse'&&mode!=='transfer'&&!(mode==='draft'&&sourceVersion!==undefined))))
+    ||(sourceVersion!==undefined&&(!['draft','transfer'].includes(mode)||!slug(sourceVersion)||sourceVersion.length>32
+      ||(mode==='draft'&&sourceVersion===version&&sourceSeriesId===undefined)))
+    ||(mode==='approve'?(typeof candidateSha!=='string'||!/^[a-f0-9]{64}$/u.test(candidateSha)):candidateSha!==undefined))
+    throw Error('Indica tipo, serie, nombre y versión visual; para aprobar, SHA exacto del candidato.')
+  const normalize=(text:string)=>text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+    .replace(/[^\p{L}\p{N}_-]+/gu,' ').trim()
+  const user=' '+normalize(requestText)+' '
+  const mentions=(text:string)=>user.includes(' '+normalize(text)+' ')
+  const verb=mode==='draft'?/\b(?:crea|crear|genera|generar|guarda|guardar|create|generate|save)\b/u
+    :mode==='approve'?/\b(?:aprueba|aprobar|aprobado|confirma|confirmar|approve|confirm)\b/u
+      :mode==='transfer'?/\b(?:traslada|trasladar|transfiere|transferir|importa|importar|guarda|guardar|transfer|import|save)\b/u
+        :/\b(?:usa|usar|reutiliza|reutilizar|use|reuse)\b/u
+  const denied=new RegExp(
+    String.raw`\b(?:no|never|not|sin)\s+(?:lo\s+)?(?:cre\w*|gener\w*|guard\w*|aprob\w*|aprue\w*`
+    +String.raw`|confirm\w*|us\w*|reutiliz\w*|sav\w*|approv\w*|reus\w*)\b`,'u')
+  const required=[...(scope==='universal'?[]:[String(seriesId)]),name,version,
+    ...(sourceSeriesId?[sourceSeriesId]:[]),...(sourceVersion?[sourceVersion]:[])]
+  if(scope==='universal'&&mode!=='reuse'&&!/\b(?:universal|global|biblioteca)\b/u.test(user))
+    throw Error('Solicita explícitamente guardar o aprobar en la biblioteca universal.')
+  if(!verb.test(user)||denied.test(user)||!required.every(mentions))
+    throw Error('La solicitud actual debe nombrar la serie, el recurso y la versión, y pedir esta acción explícitamente.')
+  return { mode:mode as SeriesVisualRequest['mode'],seriesId:String(seriesId),name:name.trim(),kind:kind as SeriesVisualKind,version,
+    ...(typeof sourceSeriesId==='string'?{ sourceSeriesId }:{}),...(typeof sourceVersion==='string'?{ sourceVersion }:{}),
+    ...(typeof candidateSha==='string'?{ candidateSha }:{}),...(viewRole?{ viewRole:viewRole as CharacterViewRole }:{}) }
+}
 function imageGenerationArgs(args: unknown): ImageGenerationArgs {
   if (typeof args !== 'object' || args === null || Array.isArray(args)) {
     throw new Error('image_generation: arguments must be an object')
@@ -1712,29 +1822,41 @@ export function installCodexAvatarTransform(ctx: Context): void {
  * @param ctx - Context whose image-related services were already injected.
  */
 
+const singularityVideoId = 'singularity-v3-turbofusion8'
+const singularityVideoName = 'MiniMax H3 SingularityV3 TurboFusion 8'
+const originalVideoId = 'original-anyflow4'
+
 function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): void {
   services.tools.register({
     name: 'local_video_status',
     description: 'Consulta de solo lectura de MiniMax H3. Úsala cuando pregunten si hay MiniMax o video local. '
-      + 'Con seriesId devuelve el primer capítulo pendiente o el último terminado. Añade episode para buscar uno concreto.',
+      + 'Con seriesId devuelve el primer capítulo pendiente o el último terminado, con memoria planificada si existe. Añade episode para buscar uno concreto. Usa storyAt para reconstruir la cronología prevista de cualquier capítulo o flashback.',
     parameters: {
       type: 'object', additionalProperties: false,
-      properties: { seriesId: { type: 'string' }, episode: { type: 'integer', minimum: 1 } },
+      properties: { seriesId: { type: 'string' }, episode: { type: 'integer', minimum: 1 }, includeMusicCatalogue:{ type:'boolean' },
+        storyAt:{ type:'object',additionalProperties:false,required:['storyTime','audienceThroughEpisode','audienceThroughPresentation'],
+          properties:{ storyTime:{ type:'integer',minimum:0 },audienceThroughEpisode:{ type:'integer',minimum:0 },
+            audienceThroughPresentation:{ type:'integer',minimum:0 } } } },
     },
     output: {
       schema: {
         type: 'object',
         required: ['model', 'availability', 'generationVerified'],
         properties: {
-          model: { type: 'string', enum: ['MiniMax H3', hybridName, baseName] },
+          model: { type: 'string', enum: ['MiniMax H3', hybridName, baseName, singularityVideoName, originalVideoName] },
+          modelId: { type: 'string' },
           availability: { type: 'string', enum: ['host_unavailable', 'no_listo', 'archivos_presentes'] },
           generationVerified: { type: 'boolean' },
           lastVerifiedAt: { type: 'string', description: 'Última salida comprobada en este proyecto. No garantiza disponibilidad actual.' },
+          storyHistory:{ type:'object',description:'Historia planificada, no canon verificado. Cronología narrativa y revelaciones del público independientes.' },
+          musicCatalogue:{ type:'object' },
           episodeStatus: { type: 'object', properties: {
+            musicStatus:{ type:'object' },
             state: { type: 'string', enum: ['not_found', 'pending', 'complete'] },
             seriesId: { type: 'string' }, episode: { type: 'integer' }, cast: { type: 'string' },
             completed: { type: 'integer' }, total: { type: 'integer' }, durationSeconds: { type: 'integer' },
             lastCompletedScene: { type: 'string' }, nextScene: { type: 'string' },
+            storyContext: { type: 'object', description: 'Contexto acotado del guion guardado, no observación ni canon aprobado.' },
             path: { type: 'string' }, requiresNativeAudio: { type: 'boolean', const: true }, blockedShot: { type: 'string' }, finishWarning: { type: 'string' },
           } },
         },
@@ -1745,94 +1867,255 @@ function installLocalVideoStatus(ctx: Context, services: ImageRuntimeContext): v
     async execute(raw, exec) {
       exec.signal.throwIfAborted()
       const inventory = typeof ctx.get === 'function'
-        ? (ctx.get as (name: string) => unknown)('pluginInventory') as { localH3Configured?: () => boolean; hybridVideoAvailable?: () => boolean } | undefined
+        ? (ctx.get as (name: string) => unknown)('pluginInventory') as {
+          localH3Configured?: () => boolean
+          hybridVideoAvailable?: () => boolean
+          videoModelProfile?: () => string | undefined
+        } | undefined
         : undefined
       const configured = inventory?.localH3Configured?.()
-      const { seriesId, episode } = (raw ?? {}) as { seriesId?: string; episode?: number }
+      const modelId = inventory?.videoModelProfile?.()
+      const hybrid = inventory?.hybridVideoAvailable?.() === true
+      const proofModel = modelId === singularityVideoId ? singularityVideoName
+        : modelId === originalVideoId ? originalVideoName : hybrid ? hybridName : baseName
+      const { seriesId, episode, storyAt, includeMusicCatalogue } = (raw ?? {}) as {
+        seriesId?:string
+        episode?:number
+        includeMusicCatalogue?:boolean
+        storyAt?:HistoricalStoryQuery }
       let episodeStatus: EpisodeStatus | { state: 'not_found'; seriesId: string; episode: number } | undefined
-      if (seriesId !== undefined || episode !== undefined) {
+      let storyHistory:Awaited<ReturnType<typeof readSeriesStoryHistory>>
+      if (seriesId !== undefined || episode !== undefined || storyAt !== undefined) {
         const cwd = exec.agent?.session?.header.cwd
         if (!cwd || typeof seriesId !== 'string' || (episode !== undefined && typeof episode !== 'number')) {
           throw Error('Indica la serie y el número de episodio en su espacio de trabajo.')
         }
-        episodeStatus = episode === undefined
+        if(storyAt!==undefined){
+          if(!storyAt||typeof storyAt!=='object'||Array.isArray(storyAt)
+            ||Object.keys(storyAt).some(k=>!['storyTime','audienceThroughEpisode','audienceThroughPresentation'].includes(k)))
+            throw Error('Consulta narrativa inválida.')
+          storyHistory=await readSeriesStoryHistory(cwd,seriesId,storyAt)
+        }
+        if(storyAt===undefined||episode!==undefined)episodeStatus = episode === undefined
           ? await currentEpisode(cwd, seriesId) ?? { state: 'not_found', seriesId, episode: 1 }
           : await readStoredEpisodeStatus(cwd, { seriesId, episode }) ?? { state: 'not_found', seriesId, episode }
       }
+      if(includeMusicCatalogue===true&&(!exec.agent?.session?.header.cwd||typeof seriesId!=='string'))
+        throw Error('Indica la serie en su espacio de trabajo.')
+      const musicCatalogue=includeMusicCatalogue===true
+        ? await listSeriesMusicCatalogue(exec.agent?.session?.header.cwd??'',seriesId??'',exec.signal)
+        :undefined
       return {
-        model: inventory?.hybridVideoAvailable?.() ? hybridName : 'MiniMax H3',
+        ...(musicCatalogue===undefined?{}:{ musicCatalogue }),
+        model: hybrid || modelId === singularityVideoId || modelId === originalVideoId ? proofModel : 'MiniMax H3',
+        ...(modelId ? { modelId } : {}),
         availability: configured === undefined ? 'host_unavailable' : configured ? 'archivos_presentes' : 'no_listo',
         ...(!configured || (episodeStatus !== undefined && !('path' in episodeStatus && episodeStatus.path))
           ? { generationVerified: false }
-          : await mediaProof(exec.agent?.session?.header.cwd, inventory?.hybridVideoAvailable?.() ? hybridName : baseName,
+          : await mediaProof(exec.agent?.session?.header.cwd, proofModel,
             episodeStatus && 'path' in episodeStatus ? episodeStatus.path : undefined)),
         ...(episodeStatus === undefined ? {} : { episodeStatus }),
+        ...(storyHistory===undefined?{}:{ storyHistory }),
       }
     },
   })
 }
 
-function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeContext): void {
+// A single native shot may need the two provider attempts, reference setup and
+// finishing. The soft checkpoint lease below keeps additional admissions bounded.
+const LOCAL_H3_EPISODE_LEASE_MS = 12 * 60_000
+
+/** Recover only the exact malformed alias observed in local model tool calls. */
+function localH3Arguments(raw: unknown): Record<string, unknown> {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw Error('Falta el guion del video.')
+  const args = raw as Record<string, unknown>
+  if (!Object.hasOwn(args, '/nativeAudio')) return args
+  if (Object.hasOwn(args, 'nativeAudio')) throw Error('No combines nativeAudio con /nativeAudio.')
+  const { '/nativeAudio': nativeAudio, ...rest } = args
+  return { ...rest, nativeAudio }
+}
+
+/** MiniMax reads each authored scene directly, including a single explicit shot. */
+function localH3Brief(script: Record<string, unknown>, scenes: readonly string[], hybrid: boolean): ReturnType<typeof parseVideoBrief> {
+  return parseVideoBrief(deriveLocalH3VideoPrompt(script,scenes,hybrid))
+}
+
+interface LocalH3Preview {
+  revision: string
+  sha: string
+  kind: 'reference' | 'candidate' | 'accepted' | 'rejected' | 'assembly' | 'progress'
+  ordinal: number
+  total: number
+  data: Buffer
+  progress?: {
+    phase: 'references' | 'rendering' | 'review' | 'assembly' | 'done'
+    startedAt: number
+    phaseAt: number
+    scope?: 'turn' | 'production'
+    step?:number
+    steps?:number
+    estimate?: { activeSeconds:number; renderSeconds:number; samples:number }
+  }
+}
+function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeContext, platform: NodeJS.Platform): void {
   const host = (): {
     hybridVideoAvailable?(): boolean
-    generateLocalH3?(brief: ReturnType<typeof parseVideoBrief> & { scenes?: string[]
+    videoModelProfile?(): string | undefined
+    generateLocalH3?(brief: ReturnType<typeof parseVideoBrief> & H3ProductionDirections & { scenes?: string[]
       dialogue?: string[]
       guideWav?: string
+      actorVoiceGuide?:true
       nativeAudio?: NativeVideoAudio
       characterReferences?: readonly { name: string; png: Buffer }[]
+      artReferences?:readonly SeriesArtReference[]
+      retainedEventContract?:true
+      naturalEnding?:true
+      universalCast?:true
       durationSeconds?: number
       workspace?: string
-      series?: { id: string; episode: number; cast: string } },
-      signal: AbortSignal): Promise<Buffer | { completed: number; total: number; master?: string; finishWarning?: string }>
+      series?: { id: string; episode: number; cast: string }
+      storyCheckpoint?: { revisionSha:string; completed:number }
+      standaloneRepair?:{ ordinal:number;direction:string;replacementScene?:string;resumeOnly?:true }
+      standaloneReview?:{ candidateSha:string }
+      standaloneMemoryQualification?:{ candidateSha:string }
+      standaloneSingle15?:true
+      standaloneSingle15Multi?:true
+      dialogueTurns?:readonly { speakerId:string;text:string;delivery?:string }[]
+      dialogueBeats?:readonly string[]
+      requiredDialogueLiterals?:readonly string[]
+      standalonePreencoderResume?:{ requestId:string;referenceSha:string } },
+      signal: AbortSignal, preview?: (item: LocalH3Preview) => Promise<void>): Promise<Buffer | {
+        completed: number
+        total: number
+        master?: string
+        finishWarning?: string
+        storyEvidence?: unknown
+        musicWitness?: NativeSeriesMusicWitness
+      }>
   } | undefined => (ctx.get as (name: string) => unknown)('pluginInventory') as ReturnType<typeof host>
-  if (process.platform !== 'win32') return
+  if (platform !== 'win32') return
   installLocalVideoStatus(ctx, services)
+  services.tools.register({
+    name:'local_h3_visual_catalog',
+    description:'Biblioteca visual universal local de actores, escenas y objetos. '
+      +'Solo consulta versiones y estados de aprobación; sin GPU.',
+    parameters:{ type:'object',additionalProperties:false,properties:{
+      query:{ type:'string',maxLength:120 },kind:{ type:'string',enum:['character','scene','object'] } } },
+    output:{ schema:{ type:'string' },render:(_args,value)=>[{ type:'text',text:String(value) }] },
+    timeoutMs:10_000,
+    async execute(raw,exec){
+      const workspace=exec.agent?.session?.header.cwd
+      const provider=exec.agent?.session?.requestContext?.()?.provider??exec.agent?.options.provider
+      if(!workspace||provider!=='phoenix-local')throw Error('Catálogo universal requiere espacio de trabajo local.')
+      const args=raw as { query?:string;kind?:SeriesVisualKind }
+      return JSON.stringify(await listUniversalVisualAssets(workspace,args.query??'',args.kind))
+    },
+  })
+  services.tools.register({
+    name:'local_h3_reference_read',
+    description:'Biblioteca MiniMax H3 local, solo lectura. Busca documentos oficiales y comunitarios con query o lee contenido original completo por id exacto. Sin red ni ejecución.',
+    parameters:{ type:'object',additionalProperties:false,properties:{ query:{ type:'string' },id:{ type:'string' },offset:{ type:'integer',minimum:0 },limit:{ type:'integer',minimum:1,maximum:100 } } },
+    output:{ schema:{ type:'string' },render:(_args,value)=>[{ type:'text',text:String(value) }] },
+    timeoutMs:5_000,
+    async execute(raw,exec){
+      exec.signal.throwIfAborted()
+      const args=raw as { query?:string;id?:string;offset?:number;limit?:number }
+      if(args.id)return H3_LIBRARY_RULES+'\nDOCUMENTO '+args.id+'\n'+readH3LibraryFile(args.id)
+      const catalog=searchH3Library(args.query),offset=Math.max(0,args.offset??0),limit=Math.min(100,Math.max(1,args.limit??40))
+      const documents=catalog.documents.slice(offset,offset+limit)
+      const nextOffset=offset+documents.length<catalog.documents.length?offset+documents.length:null
+      return JSON.stringify({ ...catalog,documents,total:catalog.documents.length,nextOffset })
+    },
+  })
   services.tools.register({
     name: 'local_video_generation',
     description: [
+      'Si el candidato anterior del Director NG rechazado conserva sus referencias y el usuario pide rehacer o corregir el mismo video, llama standaloneRepair con el ordinal de la toma visual afectada, direction en ingles que corrija los hallazgos y replacementScene fiel al guion original. El Host comprueba si existen tomas aprobadas y permite solo el alcance seguro; no inventes otro plan ni pidas otra confirmacion si el usuario ya autorizo la reparacion.',
+      'REVISA UNA TOMA GUARDADA: si el usuario pide conservar las anteriores, o el Host confirma dos defectos en el corte final independiente con prefijo aprobado, usa exclusivamente standaloneRepair {ordinal,direction} y solo incluye replacementScene si debe sustituirse la escena completa; nunca envíes otro guion completo.',
       'Usa MiniMax H3 primero para crear video. Para verificar disponibilidad sin renderizar usa local_video_status.',
+      'El Original AnyFlow2 admite solicitar una toma nativa independiente de 12 o 15 segundos con audio nativo y un hablante; '
+        +'el Host comprueba evidencia real para la duracion, tarjeta y runtime antes de renderizar. No conviertas esa solicitud en tomas de seis segundos. '
+        +'Si la accion precede al dialogo, reserva tiempo real para ambos. No se aceptan continuaciones latentes largas sin calificacion.',
       'Si falla, informa por qué y pide permiso antes de ofrecer otro motor. Primero planifica el guion y el reparto.',
+      ...localH3PreflightGuide,
       'Qwen Image dibuja la referencia fija. MiniMax H3 híbrido usa también el último fotograma de cada toma.',
       'Escribe en positivo. Para una serie, envía el plan completo una vez: el Host guardará cada toma hasta entregar el MP4.',
+      'Un progreso con PHOENIX_H3_CONTINUATION no es el resultado final ni un error. Invoca inmediatamente local_video_generation con solo los argumentos del bloque para continuar el mismo episodio sin pedir intervención; no lo repitas si el usuario cancela.',
       'Reanuda con resume=true, seriesId y episode. Solo si el estado indica requiresNativeAudio, añade nativeAudio.',
+      'Para un episodio guardado de Singularity sin tomas verificadas, reanuda solo con resume=true, seriesId y episode. '
+        + 'PHOENIX reencuadra un plan incompatible sin regenerar el guion; usa repairShots solo si indica que no puede hacerlo. ',
       'Si blockedShot indica un guion inválido y hay cero tomas verificadas, reanuda el mismo episodio con repairShots: scenes corregidas y dialogue literal por toma. Conserva reparto y voz. No crees otro episodio para esquivar un error.',
-      'Si el verificador agota sus dos intentos, no repitas el mismo plan automáticamente. Informa qué toma falló y conserva las tomas verificadas.',
+      'Si el verificador agota sus dos intentos, conserva las tomas verificadas. Si el Host permite revisión del corte final independiente, usa una vez standaloneRepair con corrección concreta y sin esperar otro mensaje; si no hay evidencia suficiente, informa sin volver a iniciar un plan.',
+      'Para corregir únicamente la última toma independiente de un video suelto entregado o del final rechazado dos veces con prefijo aprobado, llama solo con standaloneRepair (ordinal y dirección concreta de la corrección). El Host recupera el plan original, conserva los segmentos aprobados y entrega una revisión separada. Si debe sustituirse la escena completa, incluye replacementScene: descripción positiva completa de la toma corregida, con posición física, mirada y cámara coherentes, manteniendo el reparto visible original (un interlocutor fuera de cuadro no se añade al encuadre), sin instrucciones contradictorias; el host conserva diálogo y hablante. Nunca envíes un plan nuevo para esa solicitud. Para una toma intermedia con cortes independientes, standaloneRepair también admite un ordinal menor que el total: el Host repara en su lugar, conserva el prefijo aprobado y reanuda las pendientes automáticamente.',
+      'Antes de planificar el reparto de una producción nueva, consulta local_h3_visual_catalog con kind=character. Si el usuario delega casting, elige actores adecuados ya aprobados por identidad y versión exactas (actorAssets para video suelto; characters para serie). No inventes nombres/versiones de catálogo; respeta todo reparto o aspecto explícito del usuario. No cambies el reparto de una producción guardada. Si no encaja ningún actor, crea uno nuevo sin registrarlo automáticamente.',
       'Para un video suelto, aunque tenga varias tomas o personajes, omite seriesId, episode, cast y characters. Describe el reparto en imagePrompt y scenes; no inventes una serie ni referencias guardadas.',
-      'En un video suelto, repite los mismos argumentos solo si avanza el contador de tomas guardadas. Si falla o se estanca, consulta local_video_status antes de reintentar; si rechazó campos del plan, corrige los que señaló.',
+      'Si el usuario pide seguir el mismo video suelto sin cambios, revisar una toma guardada, conservar lo que está bien o terminar sin volver a generar, llama a local_video_generation sin argumentos. Esa llamada recupera el plan y reevalúa los candidatos guardados sin regenerar por defecto. No busques un inspector aparte ni solicites permisos de carpetas: la revisión se realiza dentro del Host con sus archivos ya autorizados. No reescribas el plan.',
+      'Para un video suelto, PHOENIX_H3_STANDALONE_CONTINUATION significa que la producción avanzó y falta el MP4. Repite de inmediato la llamada con sus argumentos idénticos, sin inventar una serie ni pedir al usuario, salvo si canceló. Si falla o no avanza, no repitas a ciegas.',
       'Para un capítulo nuevo, consulta local_video_status del episodio anterior y conserva lo que pasó y el reparto; no vuelvas a generar el episodio anterior.',
-      'Informa del avance en el idioma del usuario. Planifica acciones distintas y un desenlace solo en la última toma.',
+      'Informa del avance en el idioma del usuario. Planifica acciones distintas y revela cada acontecimiento cuando corresponda.',
       'Usa nativeAudio al planificar audio nativo. En los parámetros internos de MiniMax, redacta acción, ambiente y voz en inglés; conserva el diálogo literal y el texto visible en su idioma original.',
       'Para un solo hablante, conserva el mismo personaje en imagePrompt, scenes y nativeAudio; declara speakerAppearance y elige una voz acorde cuando el guion especifique edad y género.',
+      'Para todo video con varias tomas, incluida cada serie nueva, declara visualStyle fijo y speakerVoices por identidad, una sola voz por toma; no enumeres voces juntas en nativeAudio.voice.',
       'No escribas locuciones ni diálogo en las descripciones. Una sola persona habla por toma.',
       'MiniMax genera la voz nativa. Mantén ambientes físicos y música de fondo en sus respectivos campos de nativeAudio; no repitas la música en scenes. Si no se pidió música, usa music: N/A.',
+      'Para tomas múltiples, declara el ambiente y música de cada toma en nativeAudio.shotAudio. No adelantes el desenlace, efectos ni voces.',
       'Antes de renderizar, planifica cada unión: para acción continua mantén vestuario, lugar, luz, ritmo y ambiente de la toma anterior; si cambia el lugar, la hora o la luz intencionalmente, empieza scenes con [cut] y describe la transición.',
+      'Para una accion que sigue con la misma camara utiliza continuidad real. No hagas un corte casi identico que cambie escala o posicion por azar. Si necesitas otro plano, motiva el encuadre con un cambio cinematografico claro. No repitas acciones ya completadas; el estado observado tiene prioridad sobre la pose prevista.',
       'Ejemplo: Ken turns toward camera. [speaker: Ken] He smiles. En dialogue escribe solo la frase. Para una risa describe la acción.',
       'Usa nativeAudio y dialogue por toma, incluso para silencio verbal (cadena vacía). Mantén una sola boca visible al hablar.',
+      'Conversacion single15: solo si el usuario solicita expresamente una toma continua de 15s con intercambio entre personajes. Usa dialogueTurns ordenados (2–3 frases, cada speakerId exacto en speakerVoices), una scene visual sin marcas de hablante ni palabras habladas. Respeta las frases literales del usuario; el director calcula los tiempos antes de generar. Si no caben, acorta solo dialogo creativo, nunca las frases exigidas. ',
+      'Prueba single15: solo si el usuario pide explicitamente una sola toma continua de 15 segundos, usa durationSeconds=15, una scene con [cast: nombres exactos de la referencia aprobada], audio nativo y sin serie/WAV; no dividas. Requiere calificacion local separada y se entrega candidato sin certificar.',
+      'Prueba standalone de 60s: solo si el usuario pide explicitamente un minuto y quince tomas de 4s, usa durationSeconds=60 y 15 scenes, sin seriesId ni WAV. Mantén 100-180 caracteres por estado (copia literalmente state-out como siguiente state-in). Una sola frase breve o silencio por toma; para dos personas usa [cast: nombres] inicial y speakerVoices con nombre exacto y voz individual distinta para cada hablante. Ambiente único y continuo; omite música si no pedida. No dividas ni cambies el número de tomas.',
+      'Prueba local calificada de 24 segundos: solo si el usuario pide explicitamente 24 segundos y seis tomas, usa durationSeconds=24 y seis scenes de 4s; no uses seriesId ni WAV.',
     ].join(' '),
     parameters: {
       type: 'object', additionalProperties: false,
       properties: {
-        durationSeconds: { type: 'integer', minimum: 5, maximum: 3600, description: 'Duración total. Por defecto 15 segundos.' },
+        durationSeconds: { type: 'integer', minimum: 5, maximum: 3600, description: 'Duración total. Por defecto 15 segundos. Las pruebas standalone expandidas requieren petición explícita y perfil local calificado; single15 exige una sola toma continua.' },
+        actorVoiceGuide: { type:'boolean', description:'Prueba local explícitamente solicitada para voces diseñadas por Qwen3-TTS y guiadas nativamente por MiniMax Original. Usa true solo en el corto experimental de voz autorizado; exige speakerVoices individuales y diálogo literal breve por toma. No usar con guideWav, series ni perfil no calificado.' },
         guideWav: { type: 'string', maxLength: 124,
           description: 'Opcional: nombre del WAV PCM 16-bit en la raíz del espacio de trabajo, indicado por el usuario en este turno. Una toma híbrida de 5 a 15 s. El WAV guía la boca desde el inicio y es el audio final; no combines con dialogue.' },
         dialogue: { type: 'array', items: { type: 'string', maxLength: 500 }, maxItems: 240,
           description: 'Híbrido: frase literal e idioma solicitado por toma. Una línea vacía indica personajes en silencio y conserva ambiente, música y efectos. MiniMax genera la voz nativa.' },
         scenes: { type: 'array', items: { type: 'string' }, maxItems: 240,
-          description: 'Una descripción distinta por toma: normalmente cantidad = ceil(duración total / 15); de 6 a 15 s puedes pedir dos tomas cortas para probar un empalme. 30 s requiere dos. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
+          description: 'Dirección visual interna en inglés (diálogo literal exclusivamente en dialogue). Una descripción distinta por toma: reparte la duración total de forma equilibrada en tomas de 5 a 15 s (máximo 240). Con Singularity u original AnyFlow2 en RTX 3060, salvo prueba explicita single15 autorizada, usa tomas de 5–6 s a 480p y 50 tomas para 300 s. De 6 a 12 s se admiten dos tomas cortas. En el director local NG, para 8 s en dos cortes o 12 s en tres cortes solicitados, usa cuatro segundos útiles por toma. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
+        dialogueBeats:{ type:'array',minItems:5,maxItems:7,items:{ type:'string',maxLength:800 },description:'Solo single15 con dialogueTurns: N*2+1 acciones en inglés, apertura antes de voz, acción durante primera frase, reacción durante pausa, acción durante segunda frase, cierre silencioso; con tres turnos añade pausa y acción. scenes describe solo composición, vestuario, posiciones iniciales, luz y cámara; no repitas la acción futura ni frases en scenes, videoPrompt o dialogueBeats.' },
+        dialogueTurns:{ type:'array',minItems:2,maxItems:3,
+          description:'Solo conversacion single15 explicitamente solicitada. Frases literales en orden, sin tiempos inventados; no combines dialogue.',
+          items:{ type:'object',additionalProperties:false,required:['speakerId','text'],properties:{
+            speakerId:{ type:'string',maxLength:80 },text:{ type:'string',maxLength:500 },delivery:{ type:'string',maxLength:120 },
+          } } },
+        visualStyle: { type: 'string', maxLength: H3_PRODUCTION_LIMITS.visualStyle,
+          description: 'Estilo visual fijo para todos los planos de la producción: medio, líneas, paleta y técnica. Resume normalmente en 240 caracteres; conserva detalles esenciales, máximo 800. No describe la acción.' },
+        speakerVoices: { type: 'array', minItems: 1, maxItems: 12,
+          description: 'Una ficha de voz por personaje; el nombre coincide con su marca [speaker: Nombre]. Describe timbre, acento y entrega; para español usa latinoamericano salvo petición expresa; máximo 480 caracteres.',
+          items: { type: 'object', additionalProperties: false, required: ['speaker', 'voice'], properties: {
+            speaker: { type: 'string', maxLength: H3_PRODUCTION_LIMITS.speaker }, voice: { type: 'string', maxLength: H3_PRODUCTION_LIMITS.voice },
+            speakerAppearance: { type: 'string', enum: [...H3_SPEAKER_APPEARANCES] },
+          } } },
         nativeAudio: {
           type: 'object', additionalProperties: false, required: ['language', 'voice', 'soundscape', 'music'],
           description: 'Audio nativo de MiniMax. Obligatorio para un plan nuevo con diálogo. No se usa con un WAV.',
           properties: {
-            language: { type: 'string', maxLength: 32, description: 'Nombre del idioma hablado en inglés, por ejemplo Spanish. No es el idioma del chat.' },
+            language: { type: 'string', maxLength: 32, description: 'Nombre del idioma hablado en inglés, por ejemplo Spanish. Prioriza idioma explícito del usuario; si no, su idioma configurado y después el idioma de la solicitud. Para Spanish usa acento latinoamericano salvo petición regional expresa.' },
             speakerAppearance: { type: 'string', enum: [...H3_SPEAKER_APPEARANCES],
               description: 'Solo si el guion especifica un solo hablante: mujer adulta, hombre adulto, niña o niño. No deduzcas identidad de fotos.' },
-            voice: { type: 'string', maxLength: 160, description: 'Identidad y acento vocal en inglés, sin palabras habladas. Ejemplo: a relaxed adult Dominican Spanish voice.' },
+            voice: { type: 'string', maxLength: 160, description: 'Identidad y acento vocal en inglés, sin palabras habladas. Español latinoamericano por defecto. Ejemplo: a relaxed adult Dominican Spanish voice.' },
+            shotAudio: { type:'array', minItems:1, maxItems:240,
+              description:'Director: ambiente y música por toma, en orden. No adelantes sonidos, voces ni música de tomas futuras.',
+              items:{ type:'object',additionalProperties:false,required:['soundscape','music'],properties:{
+                soundscape:{ type:'string',maxLength:240 }, music:{ type:'string',maxLength:240 },
+              } } },
             soundscape: { type: 'string', maxLength: 240, description: 'Ambiente y efectos físicos en inglés, sin diálogo ni locución.' },
             music: { type: 'string', maxLength: 240, description: 'Música de fondo en inglés, sin voces. Usa N/A cuando no se quiere música.' },
           },
         },
         resume: { type: 'boolean',
           description: 'Con true, pasa seriesId y episode; añade nativeAudio solo si el plan antiguo lo necesita.' },
+        standaloneRepair: { type:'object',additionalProperties:false,required:['ordinal','direction'],
+          description:'Revisión de una toma guardada: la última independiente entregada o fallida con prefijo verificado, o una toma intermedia de un plan con cortes, sin regenerar lo aprobado. No se combina con otros parámetros.',
+          properties:{ ordinal:{ type:'integer',minimum:1,maximum:240 },direction:{ type:'string',minLength:1,maxLength:1000 },
+            replacementScene:{ type:'string',minLength:8,maxLength:1400,description:'Opcional; solo para sustituir la escena completa. Descripción positiva INTEGRAL en inglés de la toma corregida, sin marcas de diálogo ni de reparto. Conserva la acción narrativa y el reparto visible de la toma original; los interlocutores fuera de cuadro se representan por la mirada. Identifica posiciones, objetos, cámara y evita instrucciones contradictorias.' } } },
         repairShots: {
           type: 'object', additionalProperties: false, required: ['scenes', 'dialogue'],
           description: 'Solo con resume=true y cero tomas verificadas. Corrige las tomas del mismo episodio sin cambiar personajes, duración ni voz.',
@@ -1841,17 +2124,66 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
             dialogue: { type: 'array', items: { type: 'string', maxLength: 500 }, minItems: 1, maxItems: 240 },
           },
         },
+        storyDraft: {
+          type: 'object', additionalProperties: false, required: ['entities','beats','versions','facts','obligations'],
+          description: 'Solo para series: memoria planificada. Consulta local_video_status primero. Mantén IDs estables, cronología narrativa separada del orden de presentación, vestuario/voz/objetos y obligaciones. Nunca implica revisión aprobada.',
+          properties: {
+            entities: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id','kind','name'],
+              properties: { id:{ type:'string' }, kind:{ type:'string',enum:['character','extra','prop','location'] }, name:{ type:'string' } } } },
+            beats: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id','shot','storyTime','presentation'],
+              properties:{ id:{ type:'string' },shot:{ type:'integer',minimum:1 },storyTime:{ type:'integer',minimum:0 },
+                presentation:{ type:'integer',minimum:1 } } } },
+            versions:{ type:'array',items:{ type:'object',additionalProperties:false,required:['entityId','attribute','storyTime','value'],
+              properties:{ entityId:{ type:'string' },attribute:{ type:'string',enum:['wardrobe','voice','appearance','position','holder','state','physical','psychological','location',
+                'health','relationship','goal','life-status'] },
+              storyTime:{ type:'integer',minimum:0 },value:{ type:'string' } } } },
+            facts:{ type:'array',items:{ type:'object',additionalProperties:false,required:['id','text','knownBy','storyTime'],
+              properties:{ id:{ type:'string' },text:{ type:'string' },knownBy:{ type:'array',items:{ type:'string' } },
+                storyTime:{ type:'integer',minimum:0 },audienceRevealPresentation:{ type:'integer',minimum:1 } } } },
+            obligations:{ type:'array',items:{ type:'object',additionalProperties:false,required:['id','setup','resolution'],
+              properties:{ id:{ type:'string' },setup:{ type:'string' },resolution:{ anyOf:[{ type:'string' },{ type:'null' }] },
+                dueStoryTime:{ type:'integer',minimum:0 },dueEpisode:{ type:'integer',minimum:1 } } } },
+          },
+        },
         seriesId: { type: 'string', description: 'Slug estable de la serie, reutilizado en todos sus episodios.' },
         episode: { type: 'integer', minimum: 1, description: 'Número de episodio cuando se usa seriesId.' },
-        characters: { type: 'array', items: { type: 'string', maxLength: 64 }, minItems: 1, maxItems: 2,
-          description: 'Nombres o alias de uno o dos personajes guardados de esta serie; reutiliza sus referencias Qwen-Image.' },
+        characters: { type: 'array', items: { type: 'string', maxLength: 218 }, minItems: 1, maxItems: 2,
+          description: 'Personajes guardados de esta serie o referencia explícita origen::Nombre@version aprobada.'
+            +' No uses escenas u objetos como reparto.' },
+        actorAssets:{
+          type:'array',minItems:1,maxItems:2,
+          description:'Actores universales aprobados para un video suelto, sin crear una serie; nombra el reparto visible en [cast: nombres] de cada toma, elige nombre y versión exactos del catálogo.',
+          items:{ type:'object',additionalProperties:false,required:['scope','name','version'],
+            properties:{ scope:{ type:'string',const:'universal' },name:{ type:'string',maxLength:120 },
+              version:{ type:'string',maxLength:32 },entityId:{ type:'string',pattern:'^[a-f0-9]{64}$' } } },
+        },
+        musicPlan:{ type:'object',additionalProperties:false,required:['season','identity','cues'],properties:{
+          season:{ type:'integer',minimum:1 },identity:{ type:'object',additionalProperties:false,required:['version','sha256'],
+            properties:{ version:{ type:'string' },sha256:{ type:'string' } } },
+          cues:{ type:'array',items:{ type:'object',additionalProperties:false,
+            required:['id','slot','startFrame','endFrame','gainDb'],properties:{
+              id:{ type:'string' },slot:{ type:'string' },startFrame:{ type:'integer' },endFrame:{ type:'integer' },
+              gainDb:{ type:'number' },sourceStartFrame:{ type:'integer' },loop:{ type:'boolean' } } } },
+          editorialWindows:{ type:'object',additionalProperties:false,properties:{
+            opening:{ type:'array',items:{ type:'integer' },minItems:2,maxItems:2 },
+            ending:{ type:'array',items:{ type:'integer' },minItems:2,maxItems:2 } } },
+        },description:'Approved catalogue SHA/version and 24fps cue windows. No generation or implicit opening/ending.' },
+        visualAssets:{
+          type:'array',minItems:1,maxItems:6,
+          description:'Referencias visuales de escena/objeto ya aprobadas, por toma ordinal exacta. No son miembros del reparto.',
+          items:{ type:'object',additionalProperties:false,required:['kind','name','version','ordinal'],
+            properties:{ seriesId:{ type:'string',maxLength:64 },scope:{ type:'string',const:'universal' },
+              kind:{ type:'string',enum:['scene','object'] },
+              name:{ type:'string',maxLength:120 },version:{ type:'string',maxLength:32 },ordinal:{ type:'integer',minimum:1,maximum:240 } } },
+        },
         cast: { type: 'string', maxLength: 800, description: 'Solo al crear la serie. Nombres, rasgos, vestuario, voces y acentos.' },
-        imagePrompt: { type: 'string', description: 'Plano inicial coherente: personajes, encuadre y ambiente, sin instrucciones de movimiento.' },
-        videoPrompt: { type: 'string', description: 'Acción, cámara y sonidos de una toma única. Para varias tomas, usa scenes para acción y cámara, dialogue para frases exactas y nativeAudio para ambiente y música.' },
+        endingPolicy:{ type:'string',enum:['natural','exact'],description:'Natural preserves the full final cinematic beat and sound decay if duration can vary; exact only for a strict requested clock.' },
+        imagePrompt: { type: 'string', description: 'Descripción interna en inglés. Plano inicial coherente: personajes, encuadre y ambiente, sin instrucciones de movimiento.' },
+        videoPrompt: { type: 'string', description: 'Dirección técnica en inglés: acción, cámara y sonidos; requerido para una toma única. Para varias tomas híbridas con scenes explícitas puede omitirse. Mantén las frases exactas en dialogue y el ambiente y la música en nativeAudio.' },
       },
     },
     output: {
-      schema: { type: 'object', required: ['model'], properties: { receipt: { type: 'string' }, progress: { type: 'string' }, path: { type: 'string' }, model: { type: 'string' }, attachment: { type: 'object' }, finishWarning: { type: 'string' } } },
+      schema: { type: 'object', required: ['model'], properties: { receipt: { type: 'string' }, progress: { type: 'string' }, path: { type: 'string' }, model: { type: 'string' }, attachment: { type: 'object' }, musicStatus:{ type:'object' },finishWarning: { type: 'string' }, reviewComplete:{ type:'boolean',const:true } } },
       render(_args, value) {
         const video = value as { path: string; progress?: string; receipt?: string; attachment?: FileAttachmentRef; finishWarning?: string }
         if (video.progress) return [{ type: 'text', text: video.progress }]
@@ -1860,26 +2192,114 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         return [{ type: 'text', text: 'Video local generado: ' + video.path + warning }, { type: 'file', attachment: video.attachment }]
       },
     },
-    timeoutMs: 30 * 60_000,
+    timeoutMs: LOCAL_H3_QUALIFIED_TIMEOUT_MS,
     async execute(raw, exec) {
+      const toolStartedAt=performance.now()
       const cwd = exec.agent?.session?.header.cwd
       const gateway = host()
       if (exec.agent?.options.provider !== 'phoenix-local' || !cwd || !gateway?.generateLocalH3) {
         throw new Error('Usa un chat de PHOENIX Local con espacio de trabajo y Strata activo.')
       }
       exec.signal.throwIfAborted()
-      const generate = gateway.generateLocalH3.bind(gateway)
+      const session = exec.agent?.session
+      const callId = exec.rootCallId ?? exec.callId
+      // This is trusted local-host callback evidence, not a model-supplied tool
+      // argument or a model-facing result. Never expose latent or private paths.
+      const publish = async (item: LocalH3Preview) => {
+        // Only the actual tool execution's own session and existing call may
+        // publish. Headless/mocked execution contexts simply skip previews.
+        if (!session?.append || !session.events || typeof callId !== 'string' || !callId) return
+        const owner = session.events.find(event => event.type === 'tool/call' && typeof event.data === 'object'
+          && event.data !== null && 'callId' in event.data && event.data.callId === callId)
+        if (!owner) return
+        if(exec.signal.aborted || !/^[0-9a-f]{64}$/u.test(item.revision) || !/^[0-9a-f]{64}$/u.test(item.sha)
+          || !Number.isInteger(item.total) || item.total < 1 || item.total > 240
+          || !Buffer.isBuffer(item.data) || item.data.length>24_000_000
+          || createHash('sha256').update(item.data).digest('hex') !== item.sha) return
+        if (item.kind === 'progress') {
+          const row=item.progress
+          if (item.data.length || !row || !['references','rendering','review','assembly','done'].includes(row.phase)
+            || !Number.isSafeInteger(row.startedAt) || !Number.isSafeInteger(row.phaseAt) || row.startedAt<=0
+            || row.phaseAt<row.startedAt || row.phaseAt>Date.now()+1000
+            || !Number.isInteger(item.ordinal) || item.ordinal<0 || item.ordinal>item.total) return
+          const turn = owner.data && typeof owner.data==='object' && 'turn' in owner.data ? owner.data.turn : undefined
+          const at = session.events.find(event=>event.type==='turn/start' && event.data && typeof event.data==='object'
+            && 'turn' in event.data && event.data.turn===turn)?.time
+          const hasTurn = typeof turn==='number' && typeof at==='number' && Number.isSafeInteger(at) && at>0 && at<=row.startedAt
+          const previous = session.events.find(event=>event.type==='tool/media-preview' && event.data && typeof event.data==='object'
+            && 'callId' in event.data && event.data.callId===callId && 'kind' in event.data && event.data.kind==='progress')
+            ?.data as LocalH3PreviewPublication | undefined
+          const startedAt=hasTurn?at:previous?.progress?.startedAt??row.startedAt
+          const estimate=row.estimate && row.phase==='rendering' && Number.isFinite(row.estimate.activeSeconds)
+            && row.estimate.activeSeconds>0 && Number.isFinite(row.estimate.renderSeconds)
+            && row.estimate.renderSeconds>=row.estimate.activeSeconds && row.estimate.renderSeconds<=7200*item.total
+            && Number.isSafeInteger(row.estimate.samples) && row.estimate.samples>0 && row.estimate.samples<=32 ? row.estimate : undefined
+          const validStep=row.phase==='rendering'&&typeof row.step==='number'&&typeof row.steps==='number'
+            &&Number.isInteger(row.step)&&Number.isInteger(row.steps)
+            && row.step >= 0 && row.steps >= 1 && row.steps <= 100 && row.step <= row.steps
+          const previewId=item.revision+':progress:'+row.phase+':'+item.ordinal+':'+row.phaseAt+(validStep?':'+row.step:'')
+          session.append('tool/media-preview',{ callId,previewId,kind:item.kind,ordinal:item.ordinal,total:item.total,
+            progress:{ phase:row.phase,startedAt,phaseAt:row.phaseAt,scope:hasTurn?'turn':'production',...(validStep?{ step:row.step,steps:row.steps }:{}),...(estimate?{ estimate }:{}) } })
+          return
+        }
+        if (!Number.isInteger(item.ordinal) || (item.kind === 'reference' ? item.ordinal !== 0
+          : item.kind === 'assembly' ? item.ordinal !== item.total
+            : !['candidate','accepted','rejected'].includes(item.kind) || item.ordinal < 1 || item.ordinal > item.total)
+          || (item.kind==='assembly'?item.data.length!==0:item.data.length<12)) return
+        const clipId = item.kind==='reference' || item.kind==='assembly' ? undefined
+          : item.revision + ':' + String(item.ordinal) + ':' + item.sha
+        const previewId = item.revision + ':' + item.kind + ':' + String(item.ordinal) + ':' + item.sha
+        if (session.events.some(event=>event.type==='tool/media-preview' && typeof event.data==='object'
+          && event.data!==null && 'previewId' in event.data && event.data.previewId===previewId)) return
+        if(item.kind==='assembly'){
+          session.append('tool/media-preview',{ callId,previewId,kind:item.kind,ordinal:item.ordinal,total:item.total })
+          return
+        }
+        if (clipId && item.kind !== 'candidate') {
+          const hasPreliminary = session.events.some(event => event.type === 'tool/media-preview' && typeof event.data === 'object'
+            && event.data !== null && 'clipId' in event.data && event.data.clipId === clipId
+            && 'kind' in event.data && event.data.kind === 'candidate' && 'content' in event.data)
+          if (hasPreliminary) {
+            session.append('tool/media-preview',{ callId,previewId,kind:item.kind,ordinal:item.ordinal,total:item.total,clipId })
+            return
+          }
+          if (item.kind === 'rejected') return
+        }
+        let content: Extract<ContentBlock,{ type: 'image' | 'file' }>
+        if(item.kind==='reference'){
+          if(item.data.toString('hex',0,8)!=='89504e470d0a1a0a')return
+          const attachment=await services.attachments.saveImage({ data:item.data,mediaType:'image/png',name:'referencia.png' })
+          content={ type:'image',attachment }
+        }else{
+          if(item.data.toString('ascii',4,8)!=='ftyp')return
+          const attachment=await services.attachments.saveFile({ data:item.data,mediaType:'video/mp4',name:'toma-'+item.ordinal+'.mp4' })
+          content={ type:'file',attachment }
+        }
+        if(exec.signal.aborted)return
+        session.append('tool/media-preview',{ callId,previewId,kind:item.kind,ordinal:item.ordinal,total:item.total,...(clipId?{ clipId }:{}),content })
+      }
+      const localCallId = exec.callId ?? exec.rootCallId
+      const generateHost = gateway.generateLocalH3.bind(gateway)
+      const generate = (plan: Parameters<NonNullable<typeof gateway.generateLocalH3>>[0], signal: AbortSignal) =>
+        session?.append && session.events && typeof callId === 'string' && callId
+          ? generateHost(plan,signal,publish) : generateHost(plan,signal)
       const hybrid = gateway.hybridVideoAvailable?.() === true
-      const model = (hybrid ? hybridName : baseName) + ' + ' + LOCAL_QWEN_IMAGE_MODEL
-      const deliver = async (path: string) => {
+      const singularity = gateway.videoModelProfile?.() === singularityVideoId
+      const originalAnyFlow = gateway.videoModelProfile?.() === originalVideoId
+      const shortShotProfile = singularity || originalAnyFlow
+      const videoName = singularity ? singularityVideoName
+        : gateway.videoModelProfile?.() === originalVideoId ? originalVideoName : hybrid ? hybridName : baseName
+      const model = videoName + ' + ' + LOCAL_QWEN_IMAGE_MODEL
+      const deliver = async (path: string,nativeReview=false) => {
         exec.signal.throwIfAborted()
         const tracks = await inspectVideoTracks(path)
         const sample = await sampleVideo(path, tracks.audio, exec.signal)
-        if (sample.startsWith('Inicio decodificado')) await recordMediaProof(cwd, hybrid ? hybridName : baseName, path)
+        if (sample.startsWith('Inicio decodificado')) await recordMediaProof(cwd, videoName, path)
         const receipt = 'MP4 de ' + tracks.bytes + ' bytes. Pista de video presente. '
           + (tracks.audio ? 'Pista de audio presente.' : 'Sin pista de audio.')
           + ' ' + sample
-          + ' Sin comprobar diálogo, sincronía ni reproducción en altavoces.'
+          + (nativeReview?' Muestreo tecnico. Consulta la revision nativa adjunta; no equivale a una certificacion de labios.'
+            :' Sin comprobar diálogo, sincronía ni reproducción en altavoces.')
         if (tracks.bytes > 24_000_000) return { path, model, receipt }
         const data = await readFile(path)
         const attachment = await services.attachments.saveFile({ data, mediaType: 'video/mp4', name: basename(path) })
@@ -1888,81 +2308,360 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       const fromEpisode = async (value: EpisodeStatus) => {
         if (value.path !== undefined) {
           const output = await deliver(value.path)
-          return value.finishWarning ? { ...output, finishWarning: value.finishWarning } : output
+          return { ...output,...(value.finishWarning?{ finishWarning:value.finishWarning }:{}),
+            ...(value.musicStatus?{ musicStatus:value.musicStatus }:{}) }
         }
-        return { model, progress: 'Tomas listas ' + value.completed + '/' + value.total
-          + '. Reanuda con resume=true, seriesId=' + value.seriesId + ' y episode=' + value.episode + '.' }
+        const continuation = { resume: true, seriesId: value.seriesId, episode: value.episode }
+        const progress = 'Tomas listas ' + value.completed + '/' + value.total + '.'
+        if (value.leaseYielded === true) {
+          return { model, progress: progress + ' Punto de control guardado. Continúa ahora sin pedir confirmación.'
+            + '\nPHOENIX_H3_CONTINUATION ' + JSON.stringify(continuation) }
+        }
+        return { model, progress: progress
+          + ' Reanuda con resume=true, seriesId=' + value.seriesId + ' y episode=' + value.episode + '.' }
       }
-      const args = raw as Record<string, unknown>
-      if (args.resume === true) {
-        const { seriesId, episode } = args
-        if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
+      const savedOperation=session?.events&&localCallId?findH3SavedOperation(session.events,localCallId):undefined
+      if(savedOperation&&!savedOperation.args)throw Error('No se encontro el candidato NG exacto de este pedido. No se inicia otro video.')
+      const requested=localH3Arguments(raw)
+      if(['musicWitness','musicStatus','musicReceipt'].some(k=>Object.hasOwn(requested,k)))throw Error('Music evidence must come from the Host.')
+      if(Object.hasOwn(requested,'storyCheckpoint')||Object.hasOwn(requested,'storyEvidence'))throw Error('La evidencia narrativa procede del Host, no de argumentos del modelo.')
+      if(['standaloneSingle15','standaloneSingle15Multi','requiredDialogueLiterals'].some(k=>Object.hasOwn(requested,k)))throw Error('La prueba de toma nativa requiere peticion humana explicita; no acepta banderas del modelo.')
+      if(Object.hasOwn(requested,'standalonePreencoderResume'))
+        throw Error('La recuperacion previa al codificador requiere evidencia del Host; no admite argumentos del modelo.')
+      if(requested.standaloneMemoryQualification!==undefined)throw Error('La calificacion de memoria solo admite una solicitud humana explicita y el candidato guardado.')
+      const explicitOrdinal=session?.events?explicitH3OrdinalRepair(latestUserText(session.events)):undefined
+      if(!savedOperation&&explicitOrdinal===undefined&&!requested.standaloneRepair&&session?.events&&localCallId){
+        const artifact=findDeliveredH3Artifact(session.events,localCallId,Object.keys(requested).length>0)
+        if(artifact)return { model,progress:'Revision del candidato ya guardado: '+artifact+'. No se inicio ningun render ni se modifico la duracion. Usa video_media_inspect con este path exacto; el host registro el archivo generado. Verifica la evidencia, no inventes un guion ni pidas otra carpeta.' }
+      }
+      let standaloneRepair:{ ordinal:number;direction:string;replacementScene?:string;resumeOnly?:true }|undefined
+      if(requested.standaloneRepair!==undefined&&savedOperation?.kind!=='review'&&savedOperation?.kind!=='memory-proof'){
+        const edit=requested.standaloneRepair as Record<string,unknown>
+        if(!edit||typeof edit!=='object'||Array.isArray(edit)||Object.keys(requested).length!==1
+          ||Object.keys(edit).some(key=>!['ordinal','direction','replacementScene'].includes(key))||typeof edit.ordinal!=='number'
+          ||!Number.isSafeInteger(edit.ordinal)||edit.ordinal<1||edit.ordinal>240||typeof edit.direction!=='string'
+          ||!edit.direction.trim()||edit.direction.length>1000
+          ||(edit.replacementScene!==undefined&&(typeof edit.replacementScene!=='string'||edit.replacementScene.trim().length<8
+            ||edit.replacementScene.length>1400||/\[(?:speaker|cast|anchor|cut)\b/iu.test(edit.replacementScene))))throw Error('Revisión inválida. No se inició otro plan.')
+        standaloneRepair={ ordinal:edit.ordinal,direction:edit.direction,
+          ...(typeof edit.replacementScene==='string'?{ replacementScene:edit.replacementScene }:{}) }
+      }
+      if(explicitOrdinal!==undefined){
+        if(standaloneRepair&&standaloneRepair.ordinal!==explicitOrdinal)
+          throw Error('La solicitud autoriza solamente la toma indicada. No se inicio otro video.')
+        if(!standaloneRepair){
+          if(Object.keys(requested).length!==0)throw Error('La solicitud autoriza solamente la reparacion indicada. No se inicio otro video.')
+          standaloneRepair={ ordinal:explicitOrdinal,direction:H3_ORDINAL_REPAIR_DIRECTION }
+        }
+      }
+      if(savedOperation?.kind==='review'||savedOperation?.kind==='memory-proof')standaloneRepair=undefined
+      if(savedOperation?.kind==='last-repair'){
+        const ordinal=(savedOperation.args?.scenes as unknown[]).length
+        if(standaloneRepair&&standaloneRepair.ordinal!==ordinal)
+          throw Error('La solicitud autoriza solamente la ultima toma. No se inicio otro video.')
+        standaloneRepair??={ ordinal,direction:savedOperation.quote }
+      }
+      if (!savedOperation && (!standaloneRepair || explicitOrdinal!==undefined) && session?.events && localCallId
+        && localH3RequestHasTerminalQa(session.events, localCallId)) {
+        throw Error('Ya se conservó un candidato de este pedido. No se inició otro video ni se cambió de plan. Informa qué quedó pendiente y espera otra indicación del usuario.')
+      }
+      // An explicit preserve-only request is a host invariant, not just a prompting suggestion.
+      // Recover the original exact brief even if the model mistakenly sent every shot again.
+      if(!savedOperation&&!standaloneRepair&&session?.events&&localCallId){
+        const direction=explicitTwoShotPreservation(session.events,localCallId)
+        if(direction){
+          const prior=findLocalH3StandaloneResume(session.events,localCallId,true)
+          if(prior.kind!=='resume'||!Array.isArray(prior.args.scenes)||prior.args.scenes.length!==2)
+            throw Error('No se pudo confirmar la producción original de dos tomas; no se regenerará el video completo.')
+          standaloneRepair={ ordinal:2,direction }
+        }
+      }
+      const split24Draft=!savedOperation&&!standaloneRepair&&session?.events&&localCallId
+        ?findExplicitSplit24Draft(session.events,localCallId):undefined
+      const existing:ReturnType<typeof findLocalH3StandaloneResume>|undefined = split24Draft?{ kind:'resume' as const,args:split24Draft }:savedOperation?.args ? { kind:'resume' as const,args:savedOperation.args } : session?.events && localCallId
+        ? findLocalH3StandaloneResume(session.events, localCallId,Boolean(standaloneRepair)) : undefined
+      if(standaloneRepair&&existing?.kind!=='resume')throw Error('No se pudo recuperar el plan original. No se inició otro video.')
+      if (existing?.kind === 'blocked') {
+        throw Error('La composicion inicial no se pudo confirmar con las referencias actuales. Se conserva la produccion y todas las tomas aprobadas; no repitas la misma llamada ni generes otro plan en este turno.')
+      }
+      if (existing?.kind === 'unavailable') {
+        throw Error('No pude verificar un plan previo de este video suelto en este chat. No inicié otro video ni sustituí referencias.')
+      }
+      const preencoderResume=existing?.kind==='resume'?existing.preencoderResume:undefined
+      const humanQuote=session?.events?latestUserText(session.events):''
+      const replayHumanQuote=existing?.kind==='resume'?existing.replayHumanQuote:undefined
+      if(existing?.kind==='resume'&&existing.replayRepair)standaloneRepair={ ...existing.replayRepair,resumeOnly:true }
+      const explicitSplit24=explicitStandaloneSplit24Request(humanQuote)
+      const explicitSplit60=explicitStandaloneSplit60Request(humanQuote)
+      const explicitSingle15=explicitStandaloneSingle15Request(humanQuote)
+      const explicitSingle15Multi=explicitStandaloneSingle15Conversation(humanQuote)
+      const selected=localH3Arguments(existing?.kind === 'resume' ? existing.args : raw)
+      const selectedArgs=singularity&&hybrid&&!savedOperation&&!standaloneRepair
+        ?normalizeStandaloneSplit60(selected,humanQuote,explicitSplit60):selected
+      const args = shortShotProfile&&!savedOperation&&(!standaloneRepair||replayHumanQuote!==undefined)&&selectedArgs.seriesId===undefined
+        ?closeSingleTerminalStateOut(selectedArgs):selectedArgs
+      if(!Object.keys(args).length)throw Error('No hay un plan de video previo verificable para reanudar. No se iniciara una generacion con duracion por defecto. Si el video ya fue entregado, inspecciona el archivo exacto con video_media_inspect.')
+      // The outer registry cap covers the qualified one-minute standalone route.
+      // Ordinary calls retain the 60-minute deadline measured from tool entry.
+      const budget=localH3ExecutionBudgetMs({ explicitSplit60,explicitSingle15,hybrid,singularity,
+        savedOperation:!!savedOperation,standaloneRepair:!!standaloneRepair,args })
+      using operationDeadline=deadline(exec.signal,Math.max(1,budget-(performance.now()-toolStartedAt)),'LOCAL_H3_TIMEOUT')
+      exec={ ...exec,signal:operationDeadline.signal }
+      try {
+        if((args.dialogueTurns!==undefined||args.dialogueBeats!==undefined)&&!explicitSingle15Multi
+          ||explicitSingle15Multi&&(!Array.isArray(args.dialogueTurns)
+          ||args.dialogueTurns.length<2||args.dialogueTurns.length>3||args.dialogue!==undefined))
+          throw Error('Usa 2–3 dialogueTurns solo para la conversacion de una toma de 15 segundos explicitamente solicitada, sin dialogue.')
+        if(explicitSingle15&&(!hybrid||(!singularity&&(!originalAnyFlow||explicitSingle15Multi))||savedOperation||standaloneRepair||preencoderResume||(existing?.kind==='resume'&&!originalAnyFlow)
+          ||args.durationSeconds!==15||!Array.isArray(args.scenes)||args.scenes.length!==1||!args.nativeAudio
+          ||args.resume===true||args.seriesId!==undefined||args.episode!==undefined||args.cast!==undefined||args.guideWav!==undefined
+          ||args.characters!==undefined||args.repairShots!==undefined))
+          throw Error('La prueba nativa requiere una sola toma continua de 15 segundos, audio nativo y un pedido independiente sin serie o reparacion.')
+        if(explicitSplit60&&!savedOperation&&(args.durationSeconds!==60||!Array.isArray(args.scenes)||args.scenes.length!==15
+        ||args.resume===true||args.seriesId!==undefined||args.episode!==undefined||args.cast!==undefined||args.guideWav!==undefined
+        ||args.characters!==undefined||args.repairShots!==undefined||args.standaloneRepair!==undefined))
+          throw new HarnessError('Conserva exactamente 60 segundos y quince tomas de cuatro segundos; omite seriesId, episode, cast y WAV: es un video suelto, no inventes una serie.',
+            'PHOENIX_H3_SPLIT60_PLAN_REQUIRED')
+        if(explicitSplit24&&!savedOperation&&(args.durationSeconds!==24||!Array.isArray(args.scenes)||args.scenes.length!==6
+        ||args.resume===true||args.seriesId!==undefined||args.episode!==undefined||args.cast!==undefined||args.guideWav!==undefined))
+          throw new HarnessError('Conserva exactamente 24 segundos y seis tomas de cuatro segundos; reutiliza el plan original sin cambiarlo a cuatro tomas.',
+            'PHOENIX_H3_SPLIT24_PLAN_REQUIRED')
+        if (args.resume === true) {
+          const { seriesId, episode } = args
+          if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
           || Object.keys(args).some(k => k !== 'resume' && k !== 'seriesId' && k !== 'episode' && k !== 'nativeAudio' && k !== 'repairShots')) {
-          throw Error('Para reanudar indica resume=true, seriesId y episode; se requiere MiniMax híbrido.')
+            throw Error('Para reanudar indica resume=true, seriesId y episode; se requiere MiniMax híbrido.')
+          }
+          const legacyAudio = parseNativeVideoAudio(args.nativeAudio)
+          return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, undefined,
+            exec.signal, plan => generate(plan, exec.signal), {
+              finish: true, leaseBudgetMs: LOCAL_H3_EPISODE_LEASE_MS, singularity, ...(legacyAudio === undefined ? {} : { legacyAudio }),
+              ...(args.repairShots === undefined ? {} : { repairShots: args.repairShots }),
+            }))
         }
-        const legacyAudio = parseNativeVideoAudio(args.nativeAudio)
-        return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, undefined,
-          exec.signal, plan => generate(plan, exec.signal), {
-            finish: true, ...(legacyAudio === undefined ? {} : { legacyAudio }),
-            ...(args.repairShots === undefined ? {} : { repairShots: args.repairShots }),
-          }))
-      }
-      const { durationSeconds = hybrid ? 15 : 5, scenes = [''], dialogue, guideWav, resume, characters, nativeAudio: rawAudio, ...script } = args
-      if (script.repairShots !== undefined) throw Error('Usa repairShots con resume=true, seriesId y episode.')
-      const nativeAudio = parseNativeVideoAudio(rawAudio)
-      if (nativeAudio !== undefined && (!hybrid || guideWav !== undefined)) {
-        throw Error('Las direcciones de voz nativa requieren MiniMax híbrido sin WAV.')
-      }
-      if (characters !== undefined && (!Array.isArray(characters) || script.seriesId === undefined || guideWav !== undefined)) {
-        throw Error('Para video suelto omite characters, cast, seriesId y episode; describe los personajes en imagePrompt y scenes. Para reutilizar referencias guardadas indica la serie real, sin WAV.')
-      }
-      if (resume !== undefined && resume !== false) throw Error('Valor de resume inválido.')
-      if (typeof durationSeconds !== 'number' || !Array.isArray(scenes) || scenes.length > 240
+        const { durationSeconds = hybrid ? 15 : 5, scenes = [''], dialogue, dialogueTurns, dialogueBeats, guideWav, actorVoiceGuide, resume, characters, actorAssets, visualAssets, visualStyle, speakerVoices, storyDraft, musicPlan, endingPolicy, nativeAudio: rawAudio, ...script } = args
+        if(musicPlan!==undefined&&script.seriesId===undefined)throw Error('Music plan requires a series episode.')
+        const plannedMusic=parseEpisodeMusicPlan(musicPlan,typeof durationSeconds==='number'?durationSeconds*24:NaN)
+        if (storyDraft !== undefined && script.seriesId === undefined) throw Error('storyDraft solo se usa para un episodio de una serie real.')
+        if (script.repairShots !== undefined) throw Error('Usa repairShots con resume=true, seriesId y episode.')
+        const naturalEnding=preferNaturalH3Ending(replayHumanQuote??humanQuote,endingPolicy)
+        if(Array.isArray(visualAssets)&&visualAssets.some(v=>v?.seriesId===UNIVERSAL_VISUAL_SCOPE))
+          throw Error('Para la biblioteca universal usa scope=universal sin seriesId.')
+        const selectedArt=parseSeriesArtSelections(visualAssets,Array.isArray(scenes)?scenes.length:0)
+        const selectedActors=parseUniversalActorSelections(actorAssets)
+        if(selectedActors&&(script.seriesId!==undefined||characters!==undefined||!hybrid||guideWav!==undefined
+          ||explicitSingle15||explicitSingle15Multi||explicitSplit24||explicitSplit60))
+          throw Error('actorAssets se usa en video suelto híbrido ordinario; para series usa characters.')
+        if(selectedActors&&!savedOperation&&!standaloneRepair&&existing?.kind!=='resume')
+          await validateUniversalCreativeActorSelections(cwd,selectedActors)
+        if(selectedArt&&(!hybrid||guideWav!==undefined||explicitSingle15||explicitSingle15Multi||explicitSplit24||explicitSplit60))
+          throw Error('Las referencias artísticas aprobadas requieren producción híbrida ordinaria, sin WAV ni modos calificados.')
+        if(selectedArt&&!savedOperation&&!standaloneRepair&&existing?.kind!=='resume'){
+          const normalize=(v:string)=>v.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+            .replace(/[^\p{L}\p{N}_-]+/gu,' ').trim()
+          const user=' '+normalize(humanQuote)+' '
+          for(const item of selectedArt){
+            if(item.seriesId===UNIVERSAL_VISUAL_SCOPE){
+              const catalogue=await listUniversalVisualAssets(cwd,item.name,item.kind)
+              const matches=catalogue.references.filter(r=>r.status==='approved-record'&&normalize(r.name)===normalize(item.name))
+              if(!user.includes(' '+normalize(item.name)+' ')||(matches.length>1&&!user.includes(' '+item.version+' ')))
+                throw Error('Indica el recurso universal y su versión si existen varias aprobadas.')
+            }else if(item.seriesId!==script.seriesId&&(!user.includes(' '+normalize(item.seriesId)+' ')
+              ||!user.includes(' '+normalize(item.name)+' ')||!user.includes(' '+normalize(item.version)+' ')))
+              throw Error('Para una referencia externa, indica la serie, recurso y versión exactos en tu solicitud.')
+          }
+        }
+        const parsedAudio = parseNativeVideoAudio(rawAudio)
+        const parsedProduction = parseH3ProductionDirections({ visualStyle, speakerVoices,
+          ...(script.seriesId !== undefined && visualStyle !== undefined && speakerVoices !== undefined && parsedAudio !== undefined
+            ? { speechQuality: 'verified-series' } : {}) })
+        const { nativeAudio,production }=savedOperation||(standaloneRepair&&replayHumanQuote===undefined)||preencoderResume
+          ?{ nativeAudio:parsedAudio,production:parsedProduction }:applyH3SpanishVoiceDefault(
+            parsedAudio,parsedProduction,replayHumanQuote??humanQuote)
+        if (nativeAudio !== undefined && (!hybrid || guideWav !== undefined)) {
+          throw Error('Las direcciones de voz nativa requieren MiniMax híbrido sin WAV.')
+        }
+        if (characters !== undefined && (!Array.isArray(characters) || script.seriesId === undefined || guideWav !== undefined)) {
+          throw Error('Para video suelto omite characters, cast, seriesId y episode; describe los personajes en imagePrompt y scenes. Para reutilizar referencias guardadas indica la serie real, sin WAV.')
+        }
+        if (resume !== undefined && resume !== false) throw Error('Valor de resume inválido.')
+        if (typeof durationSeconds !== 'number' || !Array.isArray(scenes) || scenes.length > 240
         || scenes.some(s => typeof s !== 'string' || s.includes('\0') || (scenes.length > 1 && !s.trim()))) {
-        throw Error('Plan de tomas inválido.')
-      }
-      if (dialogue !== undefined && (!gateway.hybridVideoAvailable?.() || !Array.isArray(dialogue)
+          throw Error('Plan de tomas inválido.')
+        }
+        if (dialogue !== undefined && (!gateway.hybridVideoAvailable?.() || !Array.isArray(dialogue)
         || dialogue.length !== scenes.length || dialogue.some(line => typeof line !== 'string' || line.length > 500))) {
-        throw Error('El diálogo nativo requiere el perfil híbrido y una línea por toma.')
-      }
-      if (Array.isArray(dialogue) && dialogue.some(line => typeof line === 'string' && line.trim()) && nativeAudio === undefined) {
-        throw Error('Para diálogo nativo nuevo indica nativeAudio (idioma, voz, ambiente y música); conserva la frase literal en dialogue.')
-      }
-      if (guideWav !== undefined) {
-        const events = exec.agent?.session?.events
-        const request = events === undefined ? '' : latestUserText(events)
-        if (typeof guideWav !== 'string' || !guideWav || !request.includes(guideWav)
+          throw Error('El diálogo nativo requiere el perfil híbrido y una línea por toma.')
+        }
+        if (Array.isArray(dialogue) && dialogue.some(line => typeof line === 'string' && line.trim()) && nativeAudio === undefined) {
+          throw Error('Para diálogo nativo nuevo indica nativeAudio (idioma, voz, ambiente y música); conserva la frase literal en dialogue.')
+        }
+        if (hybrid && guideWav === undefined) {
+          const issues: string[] = []
+          for (const [i, scene] of scenes.entries()) {
+            const line = dialogue?.[i]?.trim()
+            if (/\[speaker\s*:/iu.test(scene) && !line) {
+              issues.push('Toma ' + (i+1) + ': escribe la frase literal en dialogue, o elimina la marca de hablante si no habla.')
+            }
+            const speaker = /\[speaker:\s*([^\]]+)\]/iu.exec(scene)?.[1]?.trim().normalize('NFKC').toLowerCase()
+            const direction = ' ' + scene.normalize('NFKC').toLowerCase()
+            if (speaker && production.speakerVoices?.some(({ speaker: name }) => {
+              const other = name.normalize('NFKC').toLowerCase().trim()
+              return other !== speaker && direction.split(' ' + other).slice(1)
+                .some(tail =>
+                  /^\s+(?:begins|starts)\s+to\s+(?:speak|answer|respond|talk)\b/u.test(tail)
+                || /^\s+(?:empieza|comienza)\s+a\s+(?:hablar|responder|contestar)\b/u.test(tail))
+            })) issues.push('Toma ' + (i+1) + ': no anticipes otra voz; reserva su respuesta a su propia toma.')
+            // A reverse-angle shot changes the camera, not the action/world. It must open a new base.
+            if (i > 0 && /\b(?:reverse (?:over[- ]the[- ]shoulder )?(?:angle|shot)|shot[- ]reverse[- ]shot|contraplano)\b/iu.test(scene)
+            && !/^\s*(?:\[(?:cut|scene change)\]|(?:cut\s+to|corte\s+a|cambio\s+de\s+escena)\b)/iu.test(scene)) {
+              issues.push('Toma ' + (i+1) + ': marca el corte de cámara con [cut], [cast: nombres] y [anchor: composición inicial];'
+              + ' conserva la misma acción y luz.')
+            }
+          }
+          if (issues.length) throw Error('El plan necesita una mejora antes de renderizar. ' + issues.join(' ')
+          + ' Corrige el guion y vuelve a llamar a la herramienta ahora, sin consultar al usuario ni cambiar el encargo.')
+        }
+        if(actorVoiceGuide!==undefined && (actorVoiceGuide!==true||!originalAnyFlow||!hybrid||!nativeAudio||guideWav!==undefined||script.seriesId!==undefined||!Array.isArray(dialogue)||!production.speakerVoices?.length||scenes.length<2||durationSeconds!==30))throw Error('La prueba de voz diseñada requiere Original local, 30s, reparto individual y diálogo por toma.')
+        if (guideWav !== undefined) {
+          const events = exec.agent?.session?.events
+          const request = events === undefined ? '' : latestUserText(events)
+          if (typeof guideWav !== 'string' || !guideWav || !request.includes(guideWav)
           || !gateway.hybridVideoAvailable?.() || dialogue !== undefined || script.seriesId !== undefined
           || scenes.length !== 1 || !Number.isInteger(durationSeconds) || durationSeconds < 5 || durationSeconds > 15) {
-          throw Error('Indica el nombre del WAV en tu mensaje. La guía requiere una toma híbrida de 5 a 15 segundos sin dialogue.')
+            throw Error('Indica el nombre del WAV en tu mensaje. La guía requiere una toma híbrida de 5 a 15 segundos sin dialogue.')
+          }
         }
-      }
-      if (script.seriesId !== undefined || script.episode !== undefined || script.cast !== undefined) {
-        const { seriesId, episode, cast, ...prompts } = script
-        if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
+        if (script.seriesId !== undefined || script.episode !== undefined || script.cast !== undefined) {
+          if(!savedOperation&&!standaloneRepair)assertOfficialH3PromptSkill(readOfficialH3PromptSkill(hybrid?'ref2va':'base'),false)
+          const { seriesId, episode, cast, ...prompts } = script
+          if (!hybrid || typeof seriesId !== 'string' || typeof episode !== 'number'
           || (cast !== undefined && typeof cast !== 'string')) throw Error('Un episodio requiere MiniMax híbrido, seriesId y episode. Para video suelto omite seriesId, episode, cast y characters; describe el reparto en imagePrompt y scenes.')
-        return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, {
-          ...parseVideoBrief(prompts), durationSeconds, scenes,
-          ...(cast === undefined ? {} : { cast }),
-          ...(Array.isArray(characters) ? { characters } : {}),
+          if(Array.isArray(characters)){
+            const normalize=(v:string)=>v.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+              .replace(/[^\p{L}\p{N}_-]+/gu,' ').trim()
+            const user=' '+normalize(session?.events?latestUserText(session.events):'')+' '
+            const mentions=(v:string)=>user.includes(' '+normalize(v)+' ')
+            for(const selector of characters){
+              const ref=parseSeriesCastSelector(seriesId,selector)
+              if(ref.origin===UNIVERSAL_VISUAL_SCOPE){
+                const catalogue=await listUniversalVisualAssets(cwd,ref.name,'character')
+                const matches=catalogue.references.filter(r=>r.status==='approved-record'&&normalize(r.name)===normalize(ref.name))
+                if(!ref.version||!mentions(ref.name)||(matches.length>1&&!mentions(ref.version)))
+                  throw Error('Indica el actor universal y su versión si existen varias aprobadas.')
+              }else if(ref.origin!==seriesId){
+                if(!mentions(ref.origin)||!mentions(ref.name)||!mentions(seriesId)
+                  ||(ref.version!==undefined&&!mentions(ref.version)))
+                  throw Error('Indica explícitamente la serie de origen, destino y personaje (y versión si corresponde).')
+              }
+            }
+          }
+          const plannedStory = storyDraft === undefined ? undefined : parseStoryDraft(storyDraft,scenes.length)
+          return await fromEpisode(await advanceStoredEpisode(cwd, { seriesId, episode }, {
+            ...localH3Brief(prompts, scenes, hybrid), ...production, durationSeconds, scenes,
+            ...(plannedStory === undefined ? {} : { storyDraft: plannedStory }),
+            ...(plannedMusic===undefined?{}:{ musicPlan:plannedMusic }),
+            ...(cast === undefined ? {} : { cast }),
+            ...(Array.isArray(characters) ? { characters } : {}),
+            ...(selectedArt===undefined?{}:{ visualAssets:selectedArt }),
+            ...(hybrid&&nativeAudio?{ retainedEventContract:true as const,...(naturalEnding?{ naturalEnding:true as const }:{}) }:{}),
+            ...(Array.isArray(dialogue) ? { dialogue } : {}),
+            ...(nativeAudio === undefined ? {} : { nativeAudio }),
+          }, exec.signal, plan => generate(plan, exec.signal), { finish: true, leaseBudgetMs: LOCAL_H3_EPISODE_LEASE_MS, singularity }))
+        }
+        const wantsSplit24=durationSeconds===24&&scenes.length===6
+        const qualifiedShape=wantsSplit24&&hybrid&&singularity&&!!nativeAudio&&guideWav===undefined
+        &&((explicitSplit24||!!split24Draft)&&!savedOperation||savedOperation?.kind==='review')
+        if(wantsSplit24&&!qualifiedShape)throw Error('Seis tomas de 4s solo se admiten para una solicitud explicita de 24s standalone y perfil local calificado.')
+        const wantsSplit60=durationSeconds===60&&scenes.length===15
+        const qualified60=wantsSplit60&&hybrid&&singularity&&!!nativeAudio&&guideWav===undefined&&explicitSplit60
+        &&!savedOperation&&!standaloneRepair
+        if(wantsSplit60&&!qualified60)
+          throw Error('Quince tomas de 4s requieren solicitud explicita de 60s y perfil local calificado.')
+        if(qualified60)assertLocalH3Split60VoiceContract({ durationSeconds,scenes,
+          ...(Array.isArray(dialogue)?{ dialogue }:{}),...(nativeAudio?{ nativeAudio }:{}),
+          ...(production.speakerVoices?{ speakerVoices:production.speakerVoices }:{}) })
+        const qualifiedSingle15=explicitSingle15&&durationSeconds===15&&scenes.length===1&&hybrid&&singularity&&!!nativeAudio
+          &&!savedOperation&&!standaloneRepair
+        const originalNativeSingle=originalAnyFlow&&hybrid&&(durationSeconds===12||durationSeconds===15)&&scenes.length===1
+          &&!!nativeAudio&&guideWav===undefined&&!savedOperation&&!standaloneRepair&&!explicitSingle15Multi
+        const unsupported = shortShotProfile&&!qualifiedSingle15&&!originalNativeSingle
+          ? singularityShotPlanIssue(durationSeconds, scenes.length,qualifiedShape,qualified60) : undefined
+        if (unsupported) throw Error(unsupported)
+        let reviewTarget:{ candidateSha:string }|undefined
+        if(savedOperation?.kind==='review'||savedOperation?.kind==='memory-proof'){
+          const path=savedOperation.path,expected=path&&resolve(cwd,'.artifacts','generated-videos',basename(path))
+          if(!path||!expected||resolve(path)!==expected||await realpath(path)!==expected)
+            throw Error('La ruta del candidato guardado no coincide con el espacio autorizado.')
+          const st=await lstat(path)
+          if(!st.isFile()||st.isSymbolicLink()||st.size>64*1024*1024)throw Error('El candidato guardado no es valido.')
+          reviewTarget={ candidateSha:createHash('sha256').update(await readFile(path,{ signal:exec.signal })).digest('hex') }
+        }
+        const typedTurns=explicitSingle15Multi?parseSingle15DialogueTurns(dialogueTurns):undefined
+        const typedBeats=typedTurns?parseSingle15DialogueBeats(dialogueBeats,typedTurns):undefined
+        const requiredDialogueLiterals=explicitSingle15Multi?extractSingle15RequiredLiterals(humanQuote):undefined
+        const artReferences=await resolveSeriesArtReferences(cwd,selectedArt)
+        const actorReferences=await resolveUniversalActorReferences(cwd,selectedActors)
+        const plan = {
+          ...localH3Brief(script, scenes, hybrid), ...production, durationSeconds, scenes, workspace: cwd,
+          ...(artReferences===undefined?{}:{ artReferences }),
+          ...(actorReferences===undefined?{}:{ characterReferences:actorReferences,universalCast:true as const }),
+          ...(hybrid&&nativeAudio&&!savedOperation&&(!standaloneRepair||replayHumanQuote!==undefined)&&!preencoderResume
+            &&!qualifiedSingle15&&!qualifiedShape&&!qualified60
+            ?{ retainedEventContract:true as const,...(naturalEnding?{ naturalEnding:true as const }:{}) }:{}),
+          ...(standaloneRepair?{ standaloneRepair }:{}),
+          ...(preencoderResume?{ standalonePreencoderResume:preencoderResume }:{}),
+          ...(qualifiedSingle15?{ standaloneSingle15:true as const }:{}),
+          ...(typedTurns?{ standaloneSingle15Multi:true as const,dialogueTurns:typedTurns,dialogueBeats:typedBeats??[],
+            requiredDialogueLiterals:requiredDialogueLiterals??[] }:{}),
+          ...(reviewTarget?(savedOperation?.kind==='memory-proof'?{ standaloneMemoryQualification:reviewTarget }:{ standaloneReview:reviewTarget }):{}),
           ...(Array.isArray(dialogue) ? { dialogue } : {}),
+          ...(typeof guideWav === 'string' ? { guideWav } : {}),
+          ...(actorVoiceGuide===true?{ actorVoiceGuide:true as const }:{}),
           ...(nativeAudio === undefined ? {} : { nativeAudio }),
-        }, exec.signal, plan => generate(plan, exec.signal), { finish: true }))
+        }
+        // The Host derives the loose production's durable identity from this
+        // exact plan, and each dispatch advances at most one verified shot.
+        const deadline = hybrid && durationSeconds > 60 ? performance.now() + LOCAL_H3_EPISODE_LEASE_MS : undefined
+        if(!savedOperation&&!standaloneRepair)assertOfficialH3PromptSkill(readOfficialH3PromptSkill(hybrid?'ref2va':'base'),explicitSingle15||explicitSingle15Multi)
+        let result = await generate(plan, exec.signal)
+        exec.signal.throwIfAborted()
+        let previous = 0
+        while (!Buffer.isBuffer(result) && !result.master) {
+          if (!Number.isSafeInteger(result.completed) || result.completed <= previous
+          || result.total !== scenes.length || result.completed >= result.total) {
+            throw Error('MiniMax no avanzó en el video suelto: progreso inválido. Se conservaron las tomas verificadas.')
+          }
+          if (deadline !== undefined && performance.now() >= deadline) {
+            return { model, progress: 'Tomas listas ' + result.completed + '/' + result.total
+            + '. PHOENIX_H3_STANDALONE_CONTINUATION: continúa ahora con los mismos argumentos, sin cambiar el plan.' }
+          }
+          previous = result.completed
+          result = await generate(plan, exec.signal)
+          exec.signal.throwIfAborted()
+        }
+        const source = Buffer.isBuffer(result) ? result : result.master
+        if (!source) throw Error('Falta el montaje.')
+        let output
+        if(savedOperation?.kind==='review'){
+          const path=savedOperation.path
+          const expected=path&&resolve(cwd,'.artifacts','generated-videos',basename(path))
+          if(!path||!expected||resolve(path)!==expected||await realpath(path)!==expected)
+            throw Error('La ruta del candidato guardado no coincide con el espacio autorizado.')
+          const original=await readFile(path,{ signal:exec.signal })
+          const reviewedBytes=Buffer.isBuffer(source)?source:await readFile(source,{ signal:exec.signal })
+          if(!original.equals(reviewedBytes))throw Error('El resultado revisado no coincide con el candidato original; no se entregara otra copia.')
+          await recordWorkspaceVideoLanguage(path,nativeAudio?.language)
+          output=await deliver(path,true)
+        }else output = await deliver(await saveWorkspaceVideo(cwd, source,nativeAudio?.language))
+        return !Buffer.isBuffer(result) && result.finishWarning ? { ...output,
+          ...(savedOperation?.kind==='review'?{ reviewComplete:true as const }:{}),finishWarning:result.finishWarning
+        +(savedOperation?.kind==='review'?' Revision nativa finalizada sobre el candidato exacto; comunica estos hallazgos y las limitaciones. '
+          +'No sustituyas la evidencia por otra transcripcion automatica sin solicitud explicita.':'') } : output
+      }finally{
+        if(timeoutOf(operationDeadline.signal,'LOCAL_H3_TIMEOUT')!==undefined)
+          throw new HarnessError('tool call timed out after '+budget+'ms','TOOL_TIMEOUT')
       }
-      const result = await generate({
-        ...parseVideoBrief(script), durationSeconds, scenes, workspace: cwd,
-        ...(Array.isArray(dialogue) ? { dialogue } : {}),
-        ...(typeof guideWav === 'string' ? { guideWav } : {}),
-        ...(nativeAudio === undefined ? {} : { nativeAudio }),
-      }, exec.signal)
-      exec.signal.throwIfAborted()
-      if (!Buffer.isBuffer(result) && !result.master) {
-        return { model, progress: 'Tomas listas ' + result.completed + '/' + result.total + '. Continúa con los mismos argumentos.' }
-      }
-      const source = Buffer.isBuffer(result) ? result : result.master
-      if (!source) throw Error('Falta el montaje.')
-      const output = await deliver(await saveWorkspaceVideo(cwd, source))
-      return !Buffer.isBuffer(result) && result.finishWarning ? { ...output, finishWarning: result.finishWarning } : output
     },
   })
 }
@@ -1972,7 +2671,7 @@ type QwenImageAvailability = 'no_configurado' | 'archivos_incompletos' | 'archiv
 function installLocalImageStatus(ctx: Context, services: ImageRuntimeContext): void {
   services.tools.register({
     name: 'local_image_status',
-    description: 'Read-only live status for the local Qwen-Image GPU image generator. '
+    description: 'Read-only status for local image availability and the selected primary image engine. '
       + 'Use when asked what image model is installed or preferred. This does not start a model, test the GPU or generate an image.',
     parameters: { type: 'object', additionalProperties: false, properties: {} },
     output: {
@@ -1981,7 +2680,7 @@ function installLocalImageStatus(ctx: Context, services: ImageRuntimeContext): v
         additionalProperties: false,
         required: ['model', 'availability', 'preferred', 'generationVerified'],
         properties: {
-          model: { type: 'string', const: LOCAL_QWEN_IMAGE_MODEL },
+          model: { type: 'string' },
           availability: { type: 'string', enum: ['host_unavailable', 'no_configurado', 'archivos_incompletos', 'archivos_presentes'] },
           preferred: { oneOf: [{ type: 'boolean' }, { type: 'null' }] },
           generationVerified: { type: 'boolean' },
@@ -1997,34 +2696,42 @@ function installLocalImageStatus(ctx: Context, services: ImageRuntimeContext): v
       const inventory = typeof ctx.get === 'function'
         ? (ctx.get as (name: string) => unknown)('pluginInventory') as {
           qwenImageTrialStatus?: () => QwenImageAvailability
+          fluxImageStatus?: () => Promise<QwenImageAvailability>
           qwenImagePreferred?: () => boolean
+          fluxImagePreferred?: () => boolean
+          fluxImageModel?: () => string
         } | undefined
         : undefined
-      const availability = inventory?.qwenImageTrialStatus?.() ?? 'host_unavailable'
+      const selectedFlux=inventory?.fluxImagePreferred?.()===true
+      const model=selectedFlux?(inventory?.fluxImageModel?.()??'FLUX.2 Klein 4B FP8'):LOCAL_QWEN_IMAGE_MODEL
+      const availability=selectedFlux?(await inventory?.fluxImageStatus?.()??'host_unavailable')
+        :inventory?.qwenImageTrialStatus?.()??'host_unavailable'
       return Promise.resolve({
-        model: LOCAL_QWEN_IMAGE_MODEL,
+        model,
         availability,
-        preferred: inventory === undefined ? null : process.platform === 'win32'
+        preferred: inventory === undefined ? null : selectedFlux ? true : process.platform === 'win32'
           && (exec.agent?.session?.requestContext?.()?.provider ?? exec.agent?.options.provider) === 'phoenix-local'
           ? true : inventory.qwenImagePreferred?.() ?? null,
         ...(availability === 'archivos_presentes'
-          ? await mediaProof(exec.agent?.session?.header.cwd, LOCAL_QWEN_IMAGE_MODEL) : { generationVerified: false }),
+          ? await mediaProof(exec.agent?.session?.header.cwd, model) : { generationVerified: false }),
       })
     },
   })
 }
 
-export function installCodexImageGeneration(ctx: Context): void {
+// The host defaults to its actual platform. Contract tests can supply the mocked Host target.
+export function installCodexImageGeneration(ctx: Context, platform: NodeJS.Platform = process.platform): void {
   const services = servicesOf(ctx)
   installLocalImageStatus(ctx, services)
-  installLocalH3VideoGeneration(ctx, services)
+  installLocalH3VideoGeneration(ctx, services, platform)
   const inventory = typeof ctx.get === 'function'
-    ? (ctx.get as (key: string) => unknown)('pluginInventory') as { qwenImagePreferred?: () => boolean } | undefined
+    ? (ctx.get as (key: string) => unknown)('pluginInventory') as { qwenImagePreferred?: () => boolean; fluxImagePreferred?: () => boolean } | undefined
     : undefined
   const qwenOnly = inventory?.qwenImagePreferred?.() === true
+  const fluxPrimary = inventory?.fluxImagePreferred?.() === true
   services.tools.register({
     name: 'image_generation',
-    description: qwenOnly
+    description: fluxPrimary ? 'Use the configured local FLUX profile as the owner-selected primary image engine, including character references. Do not switch engines without the human choosing another. ' + imageGenerationToolDescription : qwenOnly
       ? 'Use local Qwen-Image. Call local_image_status to check file presence and preference. Do not switch without the user choosing a different engine. ' + imageGenerationToolDescription
       : 'In Windows PHOENIX Local, use Qwen-Image first. If unavailable, report the problem before using another engine. ' + imageGenerationToolDescription,
     parameters: {
@@ -2058,6 +2765,20 @@ export function installCodexImageGeneration(ctx: Context): void {
           enum: ['auto', 'opaque', 'transparent'],
           description: 'Requested background guidance. Omit for auto.',
         },
+        seriesVisualAsset: {
+          type:'object',additionalProperties:false,required:['mode','name','kind','version'],
+          description:'Local Qwen visual sheets. draft saves a candidate, approve uses an exact SHA with explicit human approval.'
+            +' reuse consumes only an approved version. Explicit sourceSeriesId for cross-series reuse.',
+          properties:{
+            mode:{ type:'string',enum:['draft','approve','reuse','transfer'] },
+            scope:{ type:'string',const:'universal' },
+            seriesId:{ type:'string',maxLength:64 },name:{ type:'string',maxLength:120 },
+            kind:{ type:'string',enum:['character','scene','object'] },version:{ type:'string',maxLength:32 },
+            sourceSeriesId:{ type:'string',maxLength:64 },sourceVersion:{ type:'string',maxLength:32 },
+            candidateSha:{ type:'string',pattern:'^[a-f0-9]{64}$' },
+            viewRole:{ type:'string',enum:[...CHARACTER_VIEW_ROLES],description:'Draft only; use an approved canonical sourceVersion. Render the requested character view, never a new identity.' },
+          },
+        },
         seriesCharacter: {
           type: 'object',
           additionalProperties: false,
@@ -2085,6 +2806,13 @@ export function installCodexImageGeneration(ctx: Context): void {
           model: { type: 'string' },
           path: { type: 'string' },
           referenceSupplied: { type: 'boolean', const: true },
+          seriesVisualAsset:{
+            type:'object',additionalProperties:false,required:['kind','name','version','id','sha256','status'],
+            properties:{ seriesId:{ type:'string' },scope:{ type:'string',const:'universal' },entityId:{ type:'string' },
+              kind:{ type:'string' },name:{ type:'string' },version:{ type:'string' },
+              id:{ type:'string' },sha256:{ type:'string' },status:{ type:'string',enum:['draft','approved','reference-reused'] },
+              sourceSeriesId:{ type:'string' },targetSeriesId:{ type:'string' },viewRole:{ type:'string' },baseVersion:{ type:'string' } },
+          },
           seriesCharacter: {
             type: 'object', additionalProperties: false, required: ['mode', 'seriesId', 'name', 'id'],
             properties: {
@@ -2128,20 +2856,31 @@ export function installCodexImageGeneration(ctx: Context): void {
       const prompt = args.prompt.trim()
       if (prompt.length === 0) throw new Error('image_generation: prompt must not be empty')
       if (prompt.length > 32_000) throw new Error('image_generation: prompt exceeds the 32,000-character safety bound')
+      const noOpPrompt = new RegExp(
+        '^(?:placeholder(?: image)?(?: check)?|test image|comprobaci[oó]n|imagen de prueba)\\s*'
+        + '[-:–—]?\\s*(?:not needed|unnecessary|no hace falta|innecesari[oa])[\\s.!]*$', 'iu',
+      )
+      if (noOpPrompt.test(prompt)) {
+        throw new Error('Imagen innecesaria: el propio prompt indica que no hace falta generarla. '
+          + 'Continúa la solicitud actual sin ocupar la GPU; para el video usa local_video_generation.')
+      }
 
       const events = exec.agent?.session?.events
       const requestText = events === undefined ? '' : latestUserText(events)
       const series = seriesImageRequest(rawArgs, requestText)
+      const visual=seriesVisualRequest(rawArgs,requestText)
+      if(series&&visual)throw Error('Usa una referencia de serie por solicitud.')
+      const seriesRequest=series!==undefined||visual!==undefined
       const workspace = exec.agent?.session?.header.cwd
       const provider = exec.agent?.session?.requestContext?.()?.provider ?? exec.agent?.options.provider
-      if (series !== undefined && (!workspace || provider !== 'phoenix-local'
-        || (args.backend !== undefined && !['qwen-image', 'auto', 'local'].includes(args.backend)))) {
+      if (seriesRequest && (!workspace || provider !== 'phoenix-local'
+        || (args.backend !== undefined && !['qwen-image', 'flux', 'auto', 'local'].includes(args.backend)))) {
         throw new Error('Los personajes de una serie requieren Qwen-Image local y un espacio de trabajo local.')
       }
-      const rawProfileReference = series !== undefined || events === undefined ? undefined : latestProfileReference(events)
+      const rawProfileReference = seriesRequest || events === undefined ? undefined : latestProfileReference(events)
       const wantsProfile = requestsProfileLikeness(requestText)
       const currentPhoto = events === undefined ? undefined : latestClinicalSourceReference(events)
-      if (series !== undefined && (wantsProfile || currentPhoto !== undefined || requestsMedicalSourceFidelity(requestText, prompt))) {
+      if (seriesRequest && (wantsProfile || currentPhoto !== undefined || requestsMedicalSourceFidelity(requestText, prompt))) {
         throw new Error('Guarda o reutiliza un personaje por separado, sin fotos personales ni imágenes adjuntas.')
       }
       const profileReference = wantsProfile ? currentPhoto ?? rawProfileReference : undefined
@@ -2159,17 +2898,19 @@ export function installCodexImageGeneration(ctx: Context): void {
       const sourceText = requestText.normalize('NFD').replace(/[\u0300-\u036f]/gu, '').toLowerCase()
       const ignoresPhoto = new RegExp(
         String.raw`\b(?:sin\s+(?:usar|utilizar)|no\s+(?:uses|utilices|usar)|without\s+using|do\s+not\s+use)` +
-        String.raw`\s+(?:la\s+|esta\s+|the\s+|this\s+)?(?:foto|imagen|referencia|photo|image|reference)\b`, 'u',
+        String.raw`\s+(?:las?\s+|estas?\s+|the\s+|this\s+|these\s+)?(?:(?:dos|tres|two|three|\d+)\s+)?(?:(?:attached|provided)\s+)?(?:fotos?|imagen(?:es)?|referencias?|photos?|images?|references?)\b`, 'u',
       )
       const sourcePhrase = new RegExp(
-        String.raw`\b(?:esta\s+(?:foto|imagen|referencia)|(?:foto|imagen)\s+(?:adjunta|anterior|que\s+(?:te\s+)?` +
+        String.raw`\b(?:esta\s+(?:foto|imagen|referencia)|(?:foto|imagen)\s+(?:(?:real|original)\s+)?(?:adjunta|anterior|que\s+(?:te\s+)?` +
         String.raw`(?:mande|envie|adjunte|subi))|(?:(?:tal\s+)?como|igual\s+(?:a|que)|fiel\s+a|segun|a\s+partir\s+de|` +
         String.raw`basad[oa]s?\s+en|basandote\s+en|usa(?:r|ndo)?|utiliza|toma)\s+(?:la|esta)\s+(?:foto|imagen|referencia)|` +
         String.raw`attached\s+(?:image|photo)|this\s+(?:image|photo|reference)|(?:like|based\s+on|using|use|match)\s+` +
         String.raw`(?:the\s+)?(?:original|provided|reference|attached)\s+(?:image|photo))\b`, 'u',
       )
       const usesPhoto = !ignoresPhoto.test(sourceText)
-      const expectsSource = usesPhoto && sourcePhrase.test(sourceText)
+      const pluralSource = /\b(?:referencias|imagenes|fotos)\s+(?:(?:visuales|reales|originales)\s+)?adjuntas\b/u.test(sourceText)
+        || /\b(?:attached|provided)\s+(?:images|photos|references)\b/u.test(sourceText)
+      const expectsSource = usesPhoto && (sourcePhrase.test(sourceText) || pluralSource)
       const usesCurrentPhoto = usesPhoto && (expectsSource || /\b(?:edita|retoca|caricatura)\b/u.test(sourceText))
       const qwenReference = reference ?? (usesCurrentPhoto ? currentPhoto : undefined)
       const referenceKind: 'profile' | 'clinical' = clinicalReference === undefined ? 'profile' : 'clinical'
@@ -2179,6 +2920,8 @@ export function installCodexImageGeneration(ctx: Context): void {
           signal: AbortSignal,
         ) => Promise<Buffer>
         qwenImagePreferred?: () => boolean
+        fluxImagePreferred?: () => boolean
+        fluxImageModel?: () => string
       } : undefined
       const explicitFlux = args.backend === 'flux' || /\b(?:con|usando|using|with)\s+flux\b/iu.test(requestText)
       const explicitQwen = args.backend === 'qwen-image' || /\b(?:con|usa|usando|using|use|with)\s+qwen[\s-]+image\b/iu.test(requestText)
@@ -2190,49 +2933,118 @@ export function installCodexImageGeneration(ctx: Context): void {
       const pickedAlternative = /\b(?:con|usando|usa|usar|using|with|use)\s+(flux|fastsd|codex)\b/iu
         .exec(requestText)?.[1]?.toLowerCase()
       const authorizedAlternative = /\b(?:no|not|never|sin)\b/iu.test(requestText) ? undefined : pickedAlternative
-      if (series !== undefined && authorizedAlternative !== undefined) throw new Error('Los personajes requieren Qwen-Image local.')
-      const useQwen = series !== undefined || explicitQwen || ((localFirst || gateway?.qwenImagePreferred?.() === true)
-        && authorizedAlternative === undefined)
-      if (useQwen) {
+      if (seriesRequest && authorizedAlternative !== undefined && authorizedAlternative!=='flux') throw new Error('Los personajes requieren Qwen-Image o FLUX local.')
+      const humanQwen=/\b(?:con|usa|usando|using|use|with)\s+qwen[\s-]+image\b/iu.test(requestText)
+      const ownerFlux=gateway?.fluxImagePreferred?.()===true
+      const selectedFlux=!humanQwen&&(authorizedAlternative==='flux'||(ownerFlux&&authorizedAlternative===undefined))
+      const useQwen = !selectedFlux&&(seriesRequest || explicitQwen || ((localFirst || gateway?.qwenImagePreferred?.() === true)
+        && authorizedAlternative === undefined))
+      if (useQwen||selectedFlux) {
+        const model=selectedFlux?(gateway?.fluxImageModel?.()??'FLUX.2 Klein 4B FP8'):LOCAL_QWEN_IMAGE_MODEL
+        const engine=selectedFlux?'FLUX':'Qwen-Image'
+        const flux=selectedFlux?hostFluxImage(ctx):undefined
         if (clinicalReference !== undefined) throw new Error('Qwen-Image no est├í validado para editar estudios cl├¡nicos.')
-        if (series === undefined && expectsSource && qwenReference === undefined) {
+        if (!seriesRequest && expectsSource && qwenReference === undefined) {
           throw new Error('Adjunta la foto en este turno para que Qwen-Image pueda usarla.')
         }
         if (args.background === 'transparent') throw new Error('Qwen-Image no ofrece transparencia en este perfil.')
-        if (!gateway?.generateQwenTrialImage) {
-          throw new Error('Qwen-Image no est├í disponible en este equipo. No se us├│ otro motor; pide permiso antes de cambiarlo.')
+        if (!(selectedFlux?flux?.generateFluxImage:gateway?.generateQwenTrialImage) && visual?.mode!=='approve'&&visual?.mode!=='transfer'&&visual?.mode!=='draft') {
+          throw new Error(engine+' no disponible en este equipo. No se uso otro motor; pide permiso antes de cambiarlo.')
         }
         exec.signal.throwIfAborted()
         const saved = series !== undefined && workspace !== undefined
           ? await recallSeriesCharacter(workspace, series.seriesId, series.name) : undefined
         if (series?.mode === 'reuse' && saved === undefined) throw new Error('No hay una referencia guardada para ese personaje.')
         if (series?.mode === 'save' && saved !== undefined) throw new Error('Ya hay una referencia guardada para ese personaje; usa reutilizar.')
-        const identity = saved === undefined && qwenReference === undefined ? '' : '\nPreserve the same character identity, face, hair and distinctive features from the supplied reference. Change only what the prompt requests.'
-        const qualityBrief = prompt + identity
+        const needsVisualSource=visual?.mode==='reuse'||(visual?.mode==='draft'&&visual?.sourceVersion!==undefined)
+        const savedVisual=needsVisualSource&&visual&&workspace
+          ?await recallSeriesVisualAsset(workspace,{ ...visual,seriesId:visual.sourceSeriesId??visual.seriesId,
+            version:visual.sourceVersion??visual.version }):undefined
+        if(needsVisualSource&&!savedVisual)throw Error('La versión visual no está aprobada o no existe.')
+        const retainedDraft=visual?.mode==='draft'&&workspace?await readSeriesVisualDraft(workspace,visual):undefined
+        if(retainedDraft&&(!['qwen-generated','flux-generated'].includes(retainedDraft.asset.origin?.kind??'')
+          ||retainedDraft.asset.derivedFrom?.id!==savedVisual?.asset.id
+          ||retainedDraft.asset.derivedFrom?.sha256!==savedVisual?.asset.sha256||retainedDraft.asset.viewRole!==visual?.viewRole))
+          throw Error('La versión ya existe con otro origen. Usa una versión nueva; no se repite la generación.')
+        const identity=savedVisual
+          ?'\nPreserve the exact approved '+visual?.kind+' design, proportions, distinctive features and style from the reference.'
+            +' Change only what the prompt requests.'
+          :saved===undefined&&qwenReference===undefined?''
+            :'\nPreserve the same character identity, face, hair and distinctive features from the supplied reference.'
+              +' Change only what the prompt requests.'
+        const viewDirections:Record<CharacterViewRole,string>={
+          front:'full-body straight frontal view, neutral pose',
+          'profile-left':'full-body true left profile, facing left',
+          'profile-right':'full-body true right profile, facing right',
+          back:'full-body rear view, looking away',
+          'three-quarter-left':'full-body left three-quarter view',
+          'three-quarter-right':'full-body right three-quarter view',
+          'face-closeup':'close-up of the same face in neutral expression',
+          'full-body':'complete body from head to shoes, natural neutral pose',
+          expressions:'close-up expression reference sheet of the exact same face: neutral, joy, sadness, fear, anger and surprise',
+          wardrobe:'full body with the exact same clothes, footwear and accessories, clear material details',
+        }
+        const viewDirection=visual?.viewRole?'\nCreate '+viewDirections[visual.viewRole]+'. Isolated character reference with neutral background; preserve exact identity, proportions, wardrobe, accessories and artistic style of the approved source. No scene or other characters.':''
+        const qualityBrief = prompt + identity + viewDirection
           + '\n\nKeep the requested style. Use clean contours, crisp edges, and clear details on the main subjects; no halos or artificial grain.'
-        const sourcePhoto = series !== undefined || qwenReference === undefined
+        const sourcePhoto = seriesRequest || qwenReference === undefined
           ? undefined : await servicesOf(ctx).attachments.readImage(qwenReference, exec.signal)
-        const referenceImage = saved !== undefined ? new Blob([new Uint8Array(saved.png)], { type: 'image/png' })
-          : sourcePhoto === undefined ? undefined : new Blob([Buffer.from(sourcePhoto.data)], { type: sourcePhoto.ref.mediaType })
+        const referenceImage = savedVisual ? new Blob([new Uint8Array(savedVisual.png)],{ type:'image/png' })
+          : saved !== undefined ? new Blob([new Uint8Array(saved.png)], { type: 'image/png' })
+            : sourcePhoto === undefined ? undefined : new Blob([Buffer.from(sourcePhoto.data)], { type: sourcePhoto.ref.mediaType })
+        const ordinaryRefs = !seriesRequest && profileReference === undefined && clinicalReference === undefined
+          && usesCurrentPhoto && events !== undefined ? latestCurrentImageReferences(events) : []
+        if (ordinaryRefs.length > (selectedFlux ? 2 : 1)) {
+          throw new Error('El motor local no admite todas las referencias de esta solicitud; selecciona las necesarias antes de generar.')
+        }
+        const secondarySource = selectedFlux && ordinaryRefs[1] !== undefined
+          ? await servicesOf(ctx).attachments.readImage(ordinaryRefs[1], exec.signal) : undefined
+        const secondaryImage = secondarySource === undefined ? undefined
+          : new Blob([Buffer.from(secondarySource.data)], { type: secondarySource.ref.mediaType })
         const dims = args.size === '1536x1024' ? { width: 1536, height: 1024 }
           : args.size === '1024x1536' ? { width: 1024, height: 1536 } : { width: 1024, height: 1024 }
-        const data = await gateway.generateQwenTrialImage({
-          ...dims, prompt: qualityBrief, seed: Math.floor(Math.random() * 0xFFFF_FFFF),
-          ...(referenceImage === undefined ? {} : { reference: referenceImage }),
-        }, exec.signal)
+        const approved=visual?.mode==='approve'&&workspace
+          ?await approveSeriesVisualAsset(workspace,visual,visual.candidateSha??'',exec.signal)
+          :visual?.mode==='transfer'&&workspace
+            ?await transferApprovedVisualToUniversal(workspace,{ ...visual,seriesId:visual.sourceSeriesId??'',
+              version:visual.sourceVersion??'' },visual,exec.signal):undefined
+        const draw=selectedFlux?flux?.generateFluxImage.bind(flux):gateway?.generateQwenTrialImage?.bind(gateway)
+        const retained=approved??retainedDraft
+        const data=retained?retained.png:await (async()=>{
+          if(!draw)throw Error(engine+' local no disponible.')
+          return await draw({
+            ...dims,prompt:qualityBrief,seed:Math.floor(Math.random()*0xFFFF_FFFF),
+            ...(referenceImage===undefined?{}:{ reference:referenceImage }),
+            ...(secondaryImage===undefined?{}:{ secondaryReference:secondaryImage }),
+          },exec.signal)
+        })()
         exec.signal.throwIfAborted()
         if (data.length > MAX_FREE_IMAGE_BYTES || imageMediaTypeFromBytes(data) !== 'image/png') {
-          throw new Error('Qwen-Image did not return a valid PNG.')
+          throw new Error(engine+' did not return a valid PNG.')
         }
         const character = series?.mode === 'save' && workspace !== undefined
           ? await rememberSeriesCharacter(workspace, series.seriesId, { name: series.name }, data, exec.signal) : saved?.character
-        const { path, attachment } = await persistProviderRaster(ctx, data, 'image/png', 'qwen-image-gpu')
+        const visualAsset=retained?.asset??(visual?.mode==='draft'&&workspace
+          ?await stageSeriesVisualAsset(workspace,visual,data,exec.signal,savedVisual?.asset,visual.viewRole,selectedFlux?'flux-generated':'qwen-generated'):savedVisual?.asset)
+        const { path, attachment } = await persistProviderRaster(ctx,data,'image/png',
+          retained?'retained-visual-reference':selectedFlux?'flux-gpu':'qwen-image-gpu')
         const result = await materializeGeneratedImageInWorkspace(
-          servicesOf(ctx).attachments, { provider: 'local', model: LOCAL_QWEN_IMAGE_MODEL, path, attachment,
-            ...(referenceImage === undefined ? {} : { referenceSupplied: true as const }) },
+          servicesOf(ctx).attachments, { provider:'local',model:retained?'local-visual-reference':model,path,attachment,
+            ...(referenceImage===undefined||retained?{}:{ referenceSupplied:true as const }) },
           workspace, exec.signal,
         )
-        if (workspace && result.path) await recordMediaProof(workspace, LOCAL_QWEN_IMAGE_MODEL, result.path)
+        if(workspace&&result.path&&!retained)await recordMediaProof(workspace,model,result.path)
+        if(visual&&visualAsset)return { ...result,seriesVisualAsset:{
+          ...(visualAsset.seriesId===UNIVERSAL_VISUAL_SCOPE?{ scope:'universal' as const }:{ seriesId:visualAsset.seriesId }),
+          ...(visualAsset.entityId?{ entityId:visualAsset.entityId }:{}),
+          kind:visualAsset.kind,name:visualAsset.name,version:visualAsset.version,id:visualAsset.id,sha256:visualAsset.sha256,
+          ...(visualAsset.viewRole&&visualAsset.derivedFrom?
+            { viewRole:visualAsset.viewRole,baseVersion:visualAsset.derivedFrom.version }:{}),
+          status:visual.mode==='draft'?(retainedDraft?.approved?'approved' as const:'draft' as const):visual.mode==='approve'||visual.mode==='transfer'
+            ?'approved' as const:'reference-reused' as const,
+          ...(visual.sourceSeriesId?{ sourceSeriesId:visual.sourceSeriesId }:{}),
+          ...(visual.sourceSeriesId&&visual.seriesId!==UNIVERSAL_VISUAL_SCOPE?{ targetSeriesId:visual.seriesId }:{}),
+        } }
         return series !== undefined && character !== undefined
           ? { ...result, seriesCharacter: { ...series, name: character.name, id: character.id } } : result
       }
@@ -2245,7 +3057,7 @@ export function installCodexImageGeneration(ctx: Context): void {
         : authorizedAlternative === 'fastsd' || useFlux ? 'local'
           : args.backend === undefined || args.backend === 'auto'
             ? (flux !== undefined && exec.agent?.options.provider === 'phoenix-local' ? 'local' : 'auto')
-            : args.backend === 'flux' ? 'local' : args.backend
+            : args.backend === 'flux'||args.backend==='qwen-image' ? 'local' : args.backend
       // Validate private reference and routing before invoking any paid or remote
       // provider. The same verified normalized bytes are used for all attempts.
       const backends = clinicalReference !== undefined

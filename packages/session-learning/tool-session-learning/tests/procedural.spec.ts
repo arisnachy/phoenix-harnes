@@ -3,6 +3,7 @@ import {
   ProceduralExperienceTrace,
   ProceduralLearningEngine,
   isLearnableToolResult,
+  verifiedRecoveryLesson,
   filterProceduralSearchHits,
   type ProceduralMemoryStore,
   type ProceduralMemoryWrite,
@@ -246,6 +247,20 @@ describe('ProceduralLearningEngine', () => {
       taskContext: 'Prepare a neuropsychology literature review with citations.',
       limit: 4,
     })).toEqual([])
+  })
+})
+
+describe('verified recovery lesson', () => {
+  it('does not teach mere route proposals, old hypothesis events, or unverified judge outcomes', () => {
+    const recoveryLearning = { solution: 'Use the alternate capability', verification: 'verified', evidence: ['receipt'] }
+    const accepted = { kind: 'judge', status: 'DONE', terminalReason: 'verified',
+      decision: { verdict: 'pass' }, quality: { verdict: 'pass' }, recoveryLearning }
+    expect(verifiedRecoveryLesson({ kind: 'route-selected', strategy: 'alternate-tool' })).toBeUndefined()
+    expect(verifiedRecoveryLesson({ kind: 'learning-recorded', learning: recoveryLearning })).toBeUndefined()
+    expect(verifiedRecoveryLesson({ ...accepted, status: 'ACTIVE' })).toBeUndefined()
+    expect(verifiedRecoveryLesson({ ...accepted, quality: { verdict: 'fail' } })).toBeUndefined()
+    expect(verifiedRecoveryLesson({ ...accepted, recoveryLearning: { ...recoveryLearning, evidence: [] } })).toBeUndefined()
+    expect(verifiedRecoveryLesson(accepted)).toBe('Use the alternate capability')
   })
 })
 

@@ -49,7 +49,7 @@ describe('canonicalizeWorkspace', () => {
 
   it('resolves a symlinked workspace to its target so aliases share identity', async () => {
     const link = join(root, 'ws-link')
-    await symlink(ws, link)
+    await symlink(ws, link, process.platform === 'win32' ? 'junction' : 'dir')
     expect((await canonicalizeWorkspace(fs, link)).canonicalPath).toBe(ws)
   })
 
@@ -102,12 +102,23 @@ describe('readHostSource', () => {
   it('accepts a source reached through a symlink that stays inside the workspace', async () => {
     await mkdir(join(ws, 'real'))
     await writeFile(join(ws, 'real', 'c.ts'), 'c')
-    await symlink(join(ws, 'real'), join(ws, 'linked'))
+    await symlink(join(ws, 'real'), join(ws, 'linked'), process.platform === 'win32' ? 'junction' : 'dir')
     const source = await readSource('linked/c.ts')
     expect(source.fileUrl).toBe(pathToFileURL(join(ws, 'real', 'c.ts')).href)
   })
 
   it('rejects a source whose canonical path escapes the workspace via symlink', async () => {
+    // Windows file symlinks require elevation/Developer Mode. A junction
+    // crossing the same workspace boundary tests canonical containment
+    // without requesting extra OS privileges or weakening the assertion.
+    if (process.platform === 'win32') {
+      const outsideDirectory = join(root, 'outside')
+      await mkdir(outsideDirectory)
+      await writeFile(join(outsideDirectory, 'outside.ts'), 'secret')
+      await symlink(outsideDirectory, join(ws, 'escape'), 'junction')
+      await expect(readSource('escape/outside.ts')).rejects.toThrow(/outside the workspace/)
+      return
+    }
     const outside = join(root, 'outside.ts')
     await writeFile(outside, 'secret')
     await symlink(outside, join(ws, 'escape.ts'))

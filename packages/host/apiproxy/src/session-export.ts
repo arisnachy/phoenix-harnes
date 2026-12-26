@@ -1,3 +1,4 @@
+import { previewAttachmentContent } from './preview-attachment.ts'
 /**
  * Host-side session-log download: streams one ZIP archive whose files are the
  * sessions' stored artifact text verbatim plus every referenced media object.
@@ -162,6 +163,10 @@ function collectAttachmentRefs(content: unknown, refs: Map<string, ExportAttachm
  * @param refs - the dedupe map being filled (keyed by attachment id).
  */
 function collectEventAttachmentRefs(event: unknown, refs: Map<string, ExportAttachmentRef>): void {
+  if (event && typeof event === 'object' && 'type' in event && event.type === 'tool/media-preview') {
+    collectAttachmentRefs(previewAttachmentContent(event), refs)
+    return
+  }
   const data = (event as { data?: unknown }).data
   if (typeof data !== 'object' || data === null) return
   const carrier = data as {

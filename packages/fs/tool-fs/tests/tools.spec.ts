@@ -192,16 +192,17 @@ describe('registration', () => {
     await ctx.plugin(ToolRuntime)
     await ctx.plugin(FakeFs)
     await ctx.plugin(FsPolicy)
+    const sectionNames = (a: { sections: { name: string }[] }) => a.sections.map(s => s.name).sort()
+    const baseline = sectionNames(await ctx.systemPrompt.assemble())
     const fiber = await ctx.plugin(ToolFs)
     // Each tool contributes BOTH a schema and a prompt section; disposal must
     // withdraw both, not just the schemas.
     expect(ctx.tools.schemas()).toHaveLength(4)
-    const sectionNames = (a: { sections: { name: string }[] }) => a.sections.map(s => s.name).sort()
-    expect(sectionNames(await ctx.systemPrompt.assemble())).toEqual(['deployment:persona', 'harness:identity', 'tool:edit', 'tool:fs-status', 'tool:read', 'tool:write'])
+    expect(sectionNames(await ctx.systemPrompt.assemble())).toEqual([...baseline, 'tool:edit', 'tool:fs-status', 'tool:read', 'tool:write'].sort())
     await fiber.dispose()
     expect(ctx.tools.schemas()).toHaveLength(0)
-    // Only the system-prompt plugin's own built-in sections remain.
-    expect(sectionNames(await ctx.systemPrompt.assemble())).toEqual(['deployment:persona', 'harness:identity'])
+    // The other mounted plugins remain intact, but ToolFs contributes nothing.
+    expect(sectionNames(await ctx.systemPrompt.assemble())).toEqual(baseline)
   })
 })
 
@@ -452,6 +453,18 @@ describe('write tool', () => {
 })
 
 describe('edit tool', () => {
+  it('requires the pinned observed version for an edit without authorizing an unread file', async () => {
+    const { ctx, fs } = await setup()
+    fs.files.set('key:a.ts', 'function run() { return 1 }')
+    const session = { header: {} }
+    const edit = { file_path: 'a.ts', old_string: 'function run() { return 1 }', new_string: 'function run() { return 2 }', expected_version: 'v1' }
+    expect((await call(ctx, 'edit', edit, { session })).isError).toBe(true)
+    expect((await call(ctx, 'read', { file_path: 'a.ts', include_version: true }, { session })).isError).toBe(false)
+    expect((await call(ctx, 'edit', { ...edit, expected_version: 'old' }, { session })).isError).toBe(true)
+    expect((await call(ctx, 'edit', edit, { session })).isError).toBe(false)
+    expect(fs.editIntents).toEqual([{ version: 'v1' }])
+  })
+
   it('formats a single-replacement success after a read', async () => {
     const { ctx, fs } = await setup()
     const session = { header: {} }
@@ -764,7 +777,7 @@ describe('read caps are plugin config', () => {
 
   it('pages local file reads using the effective model context without changing cloud reads', async () => {
     const { ctx, fs } = await setupWith({})
-    fs.files.set('key:a.txt', Array.from({ length: 300 }, (_, index) => 'line ' + index + ' ' + 'x'.repeat(80)).join('\n'))
+    fs.files.set('key:a.txt', Array.from({ length: 300 }, (_, index) => 'line ' + String(index) + ' ' + 'x'.repeat(80)).join('\n'))
     const local = { session: { header: {}, requestContext: () => ({ provider: 'phoenix-local', contextWindow: 4096 }) } }
     const first = await call(ctx, 'read', { file_path: 'a.txt' }, local)
     if (first.isError) throw new Error('expected local read success')
@@ -792,6 +805,42 @@ describe('read caps are plugin config', () => {
     expect(text(result)).toContain('Use offset=2 to continue')
     const next = await call(ctx, 'read', { file_path: 'a.txt', offset: 2 }, local)
     expect(text(next)).toContain('2: next line')
+  })
+
+  it('reads a whole ordinary function-sized file in a large local context without the old 256 line ceiling', async () => {
+    const { ctx, fs } = await setupWith({})
+    fs.files.set('key:director.ts', Array.from({ length: 500 }, (_, index) => `line ${index}`).join('\n'))
+    const local = { session: { header: {}, requestContext: () => ({ provider: 'phoenix-local', contextWindow: 131072 }) } }
+    const result = await call(ctx, 'read', { file_path: 'director.ts' }, local)
+    expect(result.isError).toBe(false)
+    expect(text(result)).toContain('500: line 499')
+    expect(text(result)).toContain('End of file - total 500 lines')
+  })
+
+  it('pins observed source pages and refuses stale evidence after a change', async () => {
+    const { ctx, fs } = await setupWith({})
+    fs.files.set('key:director.ts', 'alpha\nbeta')
+    const first = await call(ctx, 'read', { file_path: 'director.ts', limit: 1, include_version: true })
+    expect(first.isError).toBe(false)
+    expect(text(first)).toContain('File version: "v1"')
+    const second = await call(ctx, 'read', { file_path: 'director.ts', offset: 2, expected_version: 'v1' })
+    expect(second.isError).toBe(false)
+    expect(text(second)).toContain('2: beta')
+    vi.spyOn(fs, 'stat').mockResolvedValue({ version: FsVersion('v2'), type: 'file', size: 10 })
+    const stale = await call(ctx, 'read', { file_path: 'director.ts', offset: 2, expected_version: 'v1' })
+    expect(stale.isError).toBe(true)
+    expect(text(stale)).toContain('evidence version is stale')
+  })
+
+  it('rejects a pinned page if the file changes during the read', async () => {
+    const { ctx, fs } = await setupWith({})
+    fs.files.set('key:director.ts', 'alpha\nbeta')
+    vi.spyOn(fs, 'stat')
+      .mockResolvedValueOnce({ version: FsVersion('v1'), type: 'file', size: 10 })
+      .mockResolvedValueOnce({ version: FsVersion('v2'), type: 'file', size: 10 })
+    const result = await call(ctx, 'read', { file_path: 'director.ts', include_version: true })
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('file changed during the evidence read')
   })
 
   it('a configured readStreamMinSize routes smaller files to the streaming path', async () => {

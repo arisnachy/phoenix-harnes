@@ -81,7 +81,7 @@ describe('default deployment (with dsh-fs-observation-policy)', () => {
       await writeFile(join(dir, 'a.txt'), 'original')
       expect((await call('read', { file_path: 'a.txt' })).isError).toBe(false)
       const result = await call('write', { file_path: 'a.txt', content: 'replaced' })
-      expect(result.isError).toBe(false)
+      expect(result.isError, JSON.stringify(result.error)).toBe(false)
       expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('replaced')
     })
 

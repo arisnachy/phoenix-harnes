@@ -340,18 +340,19 @@ export class CordisCatalogProjector {
         ambiguous.add(declaration.name)
         continue
       }
-      declarations.set(
-        declaration.name,
-        declaration.text.length > MAX_DECL_CHARS
-          ? `${declaration.text.slice(0, MAX_DECL_CHARS)} /* …truncated — full shape in source */`
-          : declaration.text,
-      )
+      declarations.set(declaration.name, declaration.text)
     }
     for (const name of ambiguous) declarations.delete(name)
     return referencedTypes([
       ...services.flatMap(service => service.methods.map(method => method.signature)),
       ...events.map(event => event.signature),
-    ], declarations)
+    ], declarations).map(({ name, declaration }) => ({
+      name,
+      // Bound the displayed declaration only after resolving its full dependency closure.
+      declaration: declaration.length > MAX_DECL_CHARS
+        ? `${declaration.slice(0, MAX_DECL_CHARS)} /* …truncated — full shape in source */`
+        : declaration,
+    }))
   }
 }
 

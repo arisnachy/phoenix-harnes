@@ -98,6 +98,14 @@ it('advertises Qwen and checks live file presence even when the host arrives aft
     model: 'Qwen-Image-2.1-Turbo Q5_K_S', preferred: true,
     availability: 'archivos_presentes', generationVerified: false,
   })
+  host.inventory={ fluxImagePreferred:()=>true,fluxImageStatus:async()=> 'archivos_presentes',generateFluxImage:generate }
+  await expect(status.execute({},exec)).resolves.toMatchObject({
+    model:'FLUX.2 Klein 4B FP8',preferred:true,availability:'archivos_presentes',generationVerified:false,
+  })
+  host.inventory={ fluxImagePreferred:()=>true,fluxImageStatus:async()=> 'archivos_presentes',fluxImageModel:()=> 'FLUX.3 Image Klein 5.6B INT8',generateFluxImage:generate }
+  await expect(status.execute({},exec)).resolves.toMatchObject({
+    model:'FLUX.3 Image Klein 5.6B INT8',preferred:true,availability:'archivos_presentes',generationVerified:false,
+  })
   expect(generate).not.toHaveBeenCalled()
 })
 

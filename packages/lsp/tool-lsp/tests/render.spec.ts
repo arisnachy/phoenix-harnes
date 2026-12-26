@@ -23,10 +23,16 @@ function loc(uri: string, line: number, character = 0): LspLocation {
 describe('parseLspArgs', () => {
   it('accepts the four operations and converts one-based to zero-based', () => {
     for (const operation of LSP_OPERATIONS) {
+      if (operation === 'readSymbol') continue
       const input = parseLspArgs({ operation, file_path: 'a.ts', line: 3, character: 5 })
       expect(input.operation).toBe(operation)
       expect(input.position).toEqual({ line: 2, character: 4 })
     }
+  })
+
+  it('accepts an exact name instead of cursor coordinates, never both', () => {
+    expect(parseLspArgs({ operation: 'findReferences', file_path: 'a.ts', symbol: 'execute' })).toMatchObject({ symbol: 'execute' })
+    expect(() => parseLspArgs({ operation: 'findReferences', file_path: 'a.ts', symbol: 'execute', line: 1, character: 1 })).toThrow(/OR/)
   })
 
   it('rejects an unknown operation', () => {

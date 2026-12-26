@@ -7,7 +7,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import process from 'node:process'
 
 const root = resolve(process.cwd())
-const result = spawnSync('git', ['rev-parse', '--git-dir'], {
+const result = spawnSync('git', ['rev-parse', '--git-common-dir'], {
   cwd: root,
   encoding: 'utf8',
   windowsHide: true,

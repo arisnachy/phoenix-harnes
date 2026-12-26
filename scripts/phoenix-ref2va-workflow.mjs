@@ -1,3 +1,7 @@
+export const H3_SINGULARITY_PROFILE = 'singularity-v3-turbofusion8';
+export const H3_ORIGINAL_PROFILE = 'original-anyflow4';
+export const H3_ORIGINAL_CHECKPOINT = 'minimax_h3_ref2va_pruned_int8_convrot.safetensors';
+export const H3_SINGULARITY_CHECKPOINT = 'Minimax-h3_SingularityV3_x_10ErosMaxRaw_ref2va_TurboFusion8s_pruned_int8_convrot.safetensors';
 export const H3_DESKTOP_CHECKPOINT = 'minimax_h3_hybrid_fl2va_ref2va_b30-49-int8.safetensors';
 const TEMPLATE = {
   "1": {
@@ -253,9 +257,18 @@ export function prepareRef2vaWav(input, seconds) {
   return output;
 }
 
-export function buildRef2vaGraph(prompt, seed, seconds=5, continuation=false, guide=false, namedRefs=0, resolution='480p') {
+export function buildRef2vaGraph(prompt, seed, seconds=5, continuation=false, guide=false, namedRefs=0, resolution='480p', profile='hybrid-anyflow4', promptBudget='legacy') {
+  if (profile !== 'hybrid-anyflow4' && profile !== H3_SINGULARITY_PROFILE && profile !== H3_ORIGINAL_PROFILE) throw Error('Unknown H3 profile');
+  const singularity = profile === H3_SINGULARITY_PROFILE;
+  const original = profile === H3_ORIGINAL_PROFILE;
+  if (original && (seconds > 6 || resolution !== '480p')) throw Error('Original AnyFlow2 Desktop pilot supports up to six seconds per 480p shot');
+  if (singularity && (seconds > 6 || resolution !== '480p')) throw Error('Singularity profile supports up to six seconds per 480p shot on RTX 3060');
   if(!Number.isInteger(seconds)||seconds<5||seconds>15) throw Error('Invalid shot duration');
-  if (typeof prompt!=='string' || prompt.trim().length<3 || prompt.length>2500 || prompt.includes('\0')
+  // The director emits an English six-section shot contract, not a legacy short prompt.
+  if (promptBudget !== 'legacy' && (promptBudget !== 'niko-structured' || (!singularity && !original))) throw Error('Invalid prompt budget');
+  const promptLimit = promptBudget === 'niko-structured' ? 8192 : 2500;
+  if (typeof prompt==='string' && prompt.length>promptLimit) throw Error('Prompt exceeds '+promptLimit+' characters');
+  if (typeof prompt!=='string' || prompt.trim().length<3 || prompt.includes('\0')
     || !Number.isSafeInteger(seed) || seed<0) throw new Error('Prompt or seed invalid');
   const g=structuredClone(TEMPLATE);
   if (resolution === '768p') {
@@ -264,7 +277,19 @@ export function buildRef2vaGraph(prompt, seed, seconds=5, continuation=false, gu
   } else if (resolution !== '480p') throw Error('Invalid H3 resolution');
   g['5'].inputs.prompt=prompt.trim();
   g['5'].inputs.length=shotFrames(seconds);
-  if(continuation){
+  if (original) g['1'].inputs.unet_name = H3_ORIGINAL_CHECKPOINT;
+  if (singularity) {
+    g['1'].inputs.unet_name = H3_SINGULARITY_CHECKPOINT;
+    delete g['8'];
+    g['9'] = { class_type: 'BasicScheduler', inputs: { model: ['7', 0], scheduler: 'simple', steps: 8, denoise: 1 } };
+    g['20'].inputs.model = ['7', 0];
+    g['20'].inputs.steps = 8;
+  }
+  if (continuation && singularity) {
+    g['90'] = { class_type: 'LoadVideo', inputs: { file: 'previous.mp4' } };
+    g['95'] = { class_type: 'GetVideoComponents', inputs: { video: ['90', 0] } };
+    g['5'].inputs['ref_videos.ref_video_0'] = ['95', 0];
+  } else if(continuation){
     g['90']={class_type:'LoadImage',inputs:{image:'previous.png'}};
     g['5'].inputs['ref_images.ref_image_1']=['90',0];
   }
@@ -272,12 +297,12 @@ export function buildRef2vaGraph(prompt, seed, seconds=5, continuation=false, gu
   for (let i = 0; i < namedRefs; i++) {
     const node = String(93 + i);
     g[node] = { class_type: 'LoadImage', inputs: { image: 'character-ref-' + i + '.png' } };
-    g['5'].inputs['ref_images.ref_image_' + (1 + Number(continuation) + i)] = [node, 0];
+    g['5'].inputs['ref_images.ref_image_' + (1 + Number(continuation && !singularity) + i)] = [node, 0];
   }
-  if (continuation || guide) {
+  if ((continuation && !singularity) || guide) {
     g['92'] = { class_type: 'MiniMaxH3AddGuide', inputs: {
       positive: ['5', 0], latent: ['5', 1], frame_idx: 0,
-      ...(continuation ? { vae: ['3', 0], image: ['90', 0] } : {}),
+      ...(continuation && !singularity ? { vae: ['3', 0], image: ['90', 0] } : {}),
       ...(guide ? { audio_vae: ['4', 0], audio: ['91', 0] } : {}),
     } };
     g['11'].inputs.positive = ['92', 0];

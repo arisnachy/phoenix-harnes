@@ -16,7 +16,7 @@ import { IconSearchOutline16 } from '@phoenix-ai/dsh-client-ui-primitives'
 import type { PropsLocale } from '@phoenix-ai/dsh-client-ui-slots'
 import type { ToolCallViewProps } from '../../contract/slots.ts'
 import { searchCardModel } from '../models/search-card-model.ts'
-import { toolRowModel } from '../models/tool-call-model.ts'
+import { localizedToolTitle, toolRowModel } from '../models/tool-call-model.ts'
 import { ToolRow } from '../components/ToolRow.tsx'
 import { CONVERSATION_NS as NS } from '../../locale.ts'
 
@@ -37,7 +37,7 @@ const SEARCH_TITLES: Record<string, string> = {
  * ToolRow's Output section, since the keyed SearchRow owns this render slot.
  */
 export function SearchRow({ toolName, block, inspect, t }: SearchRowProps) {
-  const model = toolRowModel(toolName, block)
+  const model = toolRowModel(toolName, block, undefined, undefined, t)
   const search = searchCardModel(block)
   return (
     <ToolRow
@@ -46,7 +46,7 @@ export function SearchRow({ toolName, block, inspect, t }: SearchRowProps) {
       toolName={toolName}
       sourceBlock={block}
       icon={<IconSearchOutline16 size={14} />}
-      title={SEARCH_TITLES[toolName] ?? model.title}
+      title={SEARCH_TITLES[toolName] === undefined ? model.title : localizedToolTitle(toolName, SEARCH_TITLES[toolName], t)}
       // The result view's replacement title outranks the args-derived summary,
       // matching the terminal card's description precedence.
       summary={search?.title ?? model.summary}

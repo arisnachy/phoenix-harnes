@@ -133,9 +133,9 @@ function auditEntry(
 function auditUnavailable(): HardnessMissionResult {
   return {
     kind: 'blocked',
-    reason: 'HARDNESS audit could not be recorded',
+    reason: 'HARDNESS audit could not be recorded; reconcile any side effect before retrying',
     status: 'RECOVERING',
-    nextAction: 'retry_with_alternative',
+    nextAction: 'repair_and_replan',
   }
 }
 
@@ -150,7 +150,7 @@ function blocked(
 ): HardnessMissionResult {
   if (!auditEntry(input, { step, outcome: 'blocked', reasonCode, ...extras })) return auditUnavailable()
   if (!auditEntry(input, { step: 'audit', outcome: 'completed', reasonCode: 'mission-blocked', ...extras })) return auditUnavailable()
-  return { kind: 'blocked', reason, status, nextAction, ...(status === 'RECOVERING' ? { retryable: true } : {}) }
+  return { kind: 'blocked', reason, status, nextAction, ...(status === 'RECOVERING' && nextAction === 'retry_with_alternative' ? { retryable: true } : {}) }
 }
 
 function quarantine(
@@ -307,11 +307,11 @@ function executionNeedAfterAcquisition(need: CapabilityNeed, preparedStatus: str
  * @param input - Live services, declared need, arguments, and execution context.
  * @returns Completed rendered artifact or the governed reason the mission was blocked.
  */
-async function runHardnessMissionAttempt(input: HardnessMissionInput): Promise<HardnessMissionResult> {
+async function runHardnessMissionAttempt(
+  input: HardnessMissionInput, kernel: MissionPersistenceKernel, attempted: Set<string>,
+): Promise<HardnessMissionResult> {
   input.context.signal.throwIfAborted()
-  const lockedGoal = input.goal ?? missionGoal(input)
-  const kernel = missionKernel(input, lockedGoal)
-  kernel.start()
+  const lockedGoal = kernel.snapshot().goal
   if (!auditEntry(input, { step: 'inspect', outcome: 'completed' })) return auditUnavailable()
   const initial = input.hardness.route(input.need)
   let executionNeed = input.need
@@ -342,6 +342,10 @@ async function runHardnessMissionAttempt(input: HardnessMissionInput): Promise<H
     return blocked(input, 'resolve', reason, 'surface-unavailable')
   }
   const capability = { capabilityId: resolvedSurface.capabilityId, descriptorVersion: resolvedSurface.capabilityVersion }
+  const strategy = `capability:${resolvedSurface.capabilityId}@${resolvedSurface.capabilityVersion}`
+  if (attempted.has(strategy)) {
+    return blocked(input, 'resolve', 'The selected capability already failed in this recovery; a materially different route is required', 'unchanged-recovery-route', capability, 'RECOVERING', 'repair_and_replan')
+  }
   if (!auditEntry(input, { step: 'resolve', outcome: 'completed', ...capability })) return auditUnavailable()
   if (!auditEntry(input, { step: 'plan', outcome: 'completed', ...capability })) return auditUnavailable()
 
@@ -356,22 +360,34 @@ async function runHardnessMissionAttempt(input: HardnessMissionInput): Promise<H
       input.args,
       input.context,
       input.executor,
-      { beforeExecute: () => auditEntry(input, { step: 'approve', outcome: 'completed', ...capability }) },
+      { beforeExecute: (surface) => {
+        // Bind the approval, audit and execution to the same actual versioned route. Never count a proposal as execution.
+        if (surface.capabilityId !== resolvedSurface.capabilityId
+          || surface.capabilityVersion !== resolvedSurface.capabilityVersion) return false
+        if (!auditEntry(input, { step: 'approve', outcome: 'completed', ...capability })) return false
+        if (attempted.size > 0) {
+          const actual = { id: strategy, strategy, rationale: 'ATLAS resolved a distinct executable capability after failure', priority: 0 }
+          kernel.propose([actual, ...kernel.snapshot().routes])
+          kernel.select(actual.id)
+        }
+        attempted.add(strategy)
+        return true
+      } },
     )
     input.context.signal.throwIfAborted()
   } catch {
     // Aborted tool calls are terminal, not eligible for recovery.
     input.context.signal.throwIfAborted()
-    kernel.fail({ scope: 'attempt', strategy: 'baseline', cause: 'capability execution threw', rootCause: 'executor raised an unclassified failure',
+    kernel.fail({ scope: 'attempt', strategy, cause: 'capability execution threw without a result receipt', rootCause: 'outcome unconfirmed; reconcile execution before retry',
       fingerprint: 'execution-threw', blocked: false, routes: recoveryRoutes('execution') })
     return blocked(
       input,
       'execute',
-      'HARDNESS capability execution failed',
+      'HARDNESS capability execution outcome is unconfirmed; inspect the effect and replan before another attempt',
       'execution-threw',
-      {},
+      capability,
       'RECOVERING',
-      'retry_with_alternative',
+      'repair_and_replan',
     )
   }
   if (execution.kind !== 'executed') {
@@ -384,11 +400,11 @@ async function runHardnessMissionAttempt(input: HardnessMissionInput): Promise<H
     }
     if (execution.kind === 'denied') {
       kernel.recordAuthorityConflict({ left: 'approval', right: 'executor', reason: 'approval was not granted; execution cannot override the broker decision' })
-      kernel.fail({ scope: 'plan', strategy: 'baseline', cause: execution.reason, rootCause: 'approval was not granted',
+      kernel.fail({ scope: 'plan', strategy, cause: execution.reason, rootCause: 'approval was not granted',
         fingerprint: 'approval-denied', blocked: true, routes: recoveryRoutes('approval') })
       return blocked(input, 'approve', execution.reason, 'approval-denied', capability)
     }
-    kernel.fail({ scope: 'tool', strategy: 'baseline', cause: execution.reason, rootCause: 'no executor owns the routed capability',
+    kernel.fail({ scope: 'tool', strategy, cause: execution.reason, rootCause: 'no executor owns the routed capability',
       fingerprint: 'executor-unavailable', blocked: true, routes: recoveryRoutes('executor') })
     return blocked(input, 'execute', execution.reason, 'executor-unavailable', capability)
   }
@@ -397,7 +413,16 @@ async function runHardnessMissionAttempt(input: HardnessMissionInput): Promise<H
   if (!auditEntry(input, { step: 'execute', outcome: 'completed', ...capability })) return auditUnavailable()
 
   if (execution.result.isError) {
-    kernel.fail({ scope: 'tool', strategy: 'baseline', cause: execution.result.error.message, rootCause: 'tool returned an error result',
+    const code = execution.result.error.info?.code
+    // Runtime-normalized failures can also lack a usable effect receipt. Do not equate
+    // timeout, cancellation after dispatch, or output projection failure with a safe retry.
+    if (code === 'TOOL_OUTCOME_UNKNOWN' || code === 'TOOL_TIMEOUT' || code === 'ABORTED' || code === 'INVALID_TOOL_OUTPUT') {
+      kernel.fail({ scope: 'attempt', strategy, cause: 'tool outcome requires reconciliation', rootCause: code,
+        fingerprint: `outcome-unconfirmed:${surface.capabilityId}`, routes: recoveryRoutes('execution') })
+      return blocked(input, 'execute', 'HARDNESS tool effect or receipt is unconfirmed; inspect the existing result before another attempt',
+        'outcome-unconfirmed', capability, 'RECOVERING', 'repair_and_replan')
+    }
+    kernel.fail({ scope: 'tool', strategy, cause: execution.result.error.message, rootCause: 'tool returned an error result',
       fingerprint: `tool-result:${surface.capabilityId}`, blocked: false, routes: recoveryRoutes('tool') })
     return quarantine(input, surface, startedAt, 'execute', execution.result.error.message)
   }
@@ -405,15 +430,17 @@ async function runHardnessMissionAttempt(input: HardnessMissionInput): Promise<H
   input.context.signal.throwIfAborted()
   const artifact = artifactFromToolResult(execution.result)
   if (artifact === undefined) {
-    kernel.fail({ scope: 'plan', strategy: 'baseline', cause: 'mission produced no valid artifact', rootCause: 'execution output did not satisfy artifact validation',
+    kernel.fail({ scope: 'plan', strategy, cause: 'mission produced no valid artifact', rootCause: 'execution output did not satisfy artifact validation',
       fingerprint: 'artifact-invalid', blocked: false, routes: recoveryRoutes('artifact') })
-    return quarantine(input, surface, startedAt, 'verify', 'mission produced no valid artifact')
+    return blocked(input, 'verify', 'The tool returned successfully but no valid artifact receipt; inspect the existing result before retrying',
+      'artifact-invalid', capability, 'RECOVERING', 'repair_and_replan')
   }
   const rendered = input.artifacts.render(artifact)
   if (rendered === undefined) {
-    kernel.fail({ scope: 'strategy', strategy: 'baseline', cause: `no renderer registered for ${artifact.mime}`, rootCause: 'artifact presentation capability is unavailable',
+    kernel.fail({ scope: 'strategy', strategy, cause: `no renderer registered for ${artifact.mime}`, rootCause: 'artifact presentation capability is unavailable',
       fingerprint: `renderer-unavailable:${artifact.mime}`, blocked: true, routes: recoveryRoutes('renderer') })
-    return quarantine(input, surface, startedAt, 'verify', `no renderer registered for ${artifact.mime}`, [artifact.id])
+    return blocked(input, 'verify', `No renderer registered for ${artifact.mime}; retain artifact ${artifact.id} and resolve presentation before retrying`,
+      'renderer-unavailable', { ...capability, artifactId: artifact.id })
   }
   kernel.markCriterion('artifact-produced', 'IMPLEMENTED', [artifact.id])
   kernel.markCriterion('artifact-rendered', 'IMPLEMENTED', [artifact.id])
@@ -452,7 +479,7 @@ async function runHardnessMissionAttempt(input: HardnessMissionInput): Promise<H
   kernel.beginVerification()
   const decision = await judgeMission(input, lockedGoal, kernel.snapshot().criteria, artifact, rendered, evidence.id)
   input.context.signal.throwIfAborted()
-  const judged = kernel.judge(decision)
+  const judged = kernel.judge(decision, { evidenceId: evidence.id, strategy })
   if (judged.status !== 'DONE') {
     const reviewed = judged.judge ?? decision
     const changes = reviewed.requiredChanges.length === 0 ? '' : ` Required changes: ${reviewed.requiredChanges.join('; ')}`
@@ -486,12 +513,15 @@ async function runHardnessMissionAttempt(input: HardnessMissionInput): Promise<H
  */
 export async function runHardnessMission(input: HardnessMissionInput): Promise<HardnessMissionResult> {
   input.context.signal.throwIfAborted()
-  let result = await runHardnessMissionAttempt(input)
+  const kernel = missionKernel(input, input.goal ?? missionGoal(input))
+  kernel.start()
+  const attempted = new Set<string>()
+  let result = await runHardnessMissionAttempt(input, kernel, attempted)
   let attempts = 1
   while (result.kind === 'blocked' && result.retryable === true && attempts < MAX_AUTOMATIC_RECOVERY_ATTEMPTS) {
     input.context.signal.throwIfAborted()
     attempts += 1
-    result = await runHardnessMissionAttempt(input)
+    result = await runHardnessMissionAttempt(input, kernel, attempted)
   }
   input.context.signal.throwIfAborted()
   if (result.kind === 'blocked' && result.retryable === true) {

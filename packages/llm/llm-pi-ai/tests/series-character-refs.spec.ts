@@ -80,3 +80,22 @@ it('does not commit a reference from a cancelled render', async () => {
     .rejects.toMatchObject({ name: 'AbortError' })
   expect(await recallSeriesCharacter(root, 'neon-city', 'Aika')).toBeUndefined()
 })
+
+it('stores typed character views in the existing universal catalog and ties them to the exact approved base', async () => {
+  const { stageSeriesVisualAsset, approveSeriesVisualAsset, listUniversalVisualAssets, readSeriesVisualDraft, UNIVERSAL_VISUAL_SCOPE } = await import('../src/series-character-refs.ts')
+  const base = { seriesId: UNIVERSAL_VISUAL_SCOPE, kind: 'character' as const, name: 'Marco', version: 'v1' }
+  const original = await stageSeriesVisualAsset(root, base, png)
+  const ref = await approveSeriesVisualAsset(root, base, original.sha256)
+  const view = { ...base, version: 'v1-profile-left' }
+  const alternate = Buffer.from(png)
+  alternate.writeUInt8(alternate.readUInt8(42) ^ 1, 42)
+  const staged = await stageSeriesVisualAsset(root, view, alternate, undefined, ref.asset, 'profile-left')
+  expect(staged).toMatchObject({ entityId: original.entityId, viewRole: 'profile-left', derivedFrom: { id: original.id, sha256: original.sha256 } })
+  const durable = await readSeriesVisualDraft(root, view)
+  expect(durable?.asset.viewRole).toBe('profile-left')
+  expect(durable?.approved).toBe(false)
+  const catalog = await listUniversalVisualAssets(root, 'Marco', 'character')
+  expect(catalog.references.find(r => r.version === view.version)).toMatchObject({ viewRole: 'profile-left', status: 'draft', baseVersion: 'v1' })
+  await expect(stageSeriesVisualAsset(root, { ...base, version: 'v1-reused' }, png, undefined, ref.asset, 'profile-left')).rejects.toThrow()
+  await expect(stageSeriesVisualAsset(root, { ...base, name: 'Other', version: 'v1-profile-left' }, alternate, undefined, ref.asset, 'profile-left')).rejects.toThrow()
+})

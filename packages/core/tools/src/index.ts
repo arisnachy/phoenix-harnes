@@ -1,3 +1,4 @@
+import { recentCapabilityReceipt } from './local-capability-history.js'
 /**
  * Tool registry, model presentation modes, and pre/guard/around/post/result
  * execution pipeline.
@@ -9,7 +10,7 @@ import z from '@phoenix-ai/schemastery'
 import { AnonymousEntries, NamedEntries, ScopedLayers, scopeOf, scopeTarget } from '@phoenix-ai/dsh-scope'
 import type { ScopeKey, ScopeLayer, Scoped } from '@phoenix-ai/dsh-scope'
 import type { CallId, ContentBlock, ToolSchema } from '@phoenix-ai/dsh-llm'
-import { assertNever, deepFreeze, HarnessError } from '@phoenix-ai/dsh-llm'
+import { assertNever, deepFreeze, HarnessError, classifyH3SavedIntent } from '@phoenix-ai/dsh-llm'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import { isJsonValue, snapshotJsonValue } from '@phoenix-ai/dsh-session'
 import type { JsonValue, UserMessage } from '@phoenix-ai/dsh-session'
@@ -68,6 +69,7 @@ const SDK_RENDERERS: Record<string, (schemas: ToolSdkSchema[]) => string> = {
 
 const NATIVE_IMAGE_GENERATION_TOOL = 'image_generation'
 const LOCAL_VIDEO_TOOL = 'local_video_generation'
+const isVideoEvidenceTool=(name:string)=>name==='video_media_inspect'||/^mcp__[a-z0-9_-]+__video_media_inspect$/iu.test(name)
 const LOCAL_MEDIA_STATUS = ['local_image_status', 'local_video_status'] as const
 
 /** A model-selected provider or old approval must not silently replace local media. */
@@ -93,11 +95,106 @@ function namedEpisodeRequest(query: string): boolean {
   return /\bseries?\b/u.test(query) && /\b(?:episodio|capitulo|continua|reanuda|pendiente)\b/u.test(query)
 }
 
+// Conserving a saved screenplay is not a request to stop its video render.
+/** Remove only explicit preservation clauses, after an affirmative saved-video request.
+ * Never remove a prohibition against rendering, continuing, or creating another video. */
+function savedRepairResume(query:string):boolean{
+  return /\b(?:reanuda|retoma|recupera)\s+(?:la\s+)?reparacion\s+guardada\b/u.test(query)
+    && /\b(?:primera toma|toma 1)\b/u.test(query)&&/\b(?:conserva|preserva|intacta)\b/u.test(query)
+    && /\b(?:solo|solamente|unicamente)\s+(?:la\s+)?(?:segunda toma|toma 2)\b/u.test(query)
+}
+function videoWithoutPlanPreservation(query:string):string{
+  // An explicit shot repair is not forbidden by a request to avoid duplicate
+  // discovery queries. Remove only the literal non-media object of negation;
+  // a separate prohibition of generating, repeating or repairing media remains.
+  const repairStart=new RegExp(String.raw`^(?:por favor[,\s]+)?(?:repara|corrige|arregla|rehaz)\s+`
+    +String.raw`(?:solo|solamente|unicamente)\s+(?:(?:la|el)\s+)?(?:(?:primera|segunda|tercera|ultima)\s+)?(?:toma|corte)\b`,'u')
+  if(repairStart.test(query.trim()))
+    query=query.replace(/\bno\s+repitas\s+(?:las\s+)?consultas\s+(?:del\s+catalogo|de\s+(?:documentacion|estado))\b/gu,' ')
+  // Only expose an explicitly requested saved-repair revalidation. The Host
+  // must enforce receipt-bound reuse; no other media negation is removed.
+  if(savedRepairResume(query))query=query.replace(/\bsin\s+(?:volver a\s+)?(?:generar|renderizar)\s+otra toma\b/gu,' ')
+  const positive=new RegExp(String.raw`(?:^|[.!?;:]\s*)(?:(?:por favor|fenix|finix|phoenix)[,\s]*)*`
+    +String.raw`(?:continua|reanuda|retoma|sigue con)\s+(?:(?:el|la|ese|este)\s+)?`
+    +String.raw`(?:(?:mismo|misma)\s+(?:corto|video|clip)\b|(?:plan|guion)\s+(?:guardado|conservado)\b)`, 'u')
+  // Only an affirmative numbered repair of the retained production can
+  // discard a plan-preservation clause; media prohibitions remain intact.
+  const savedTarget=new RegExp(String.raw`\btoma\s+\d{1,3}\s+`
+    +String.raw`(?:del mismo (?:video|corto|clip)|de este mismo (?:video|corto|clip)|del (?:video|corto|clip) original)\b`,'u')
+  const explicitSavedRepair=repairStart.test(query.trim())&&savedTarget.test(query)
+  if((!positive.test(query.trim())&&!explicitSavedRepair)||!/\b(?:corto|video|clip|tomas?)\b/u.test(query))return query
+  return query.replace(/\bno\s+(?:hagas|crees|generes|inicies)\s+(?:(?:un\s+)?(?:nuevo plan|plan nuevo|nuevo guion|guion nuevo)|otro (?:plan|guion))\b/gu,' ')
+}
+function videoNegatedRequest(query: string): boolean {
+  query=videoWithoutPlanPreservation(query)
+  const keepSavedPlan = new RegExp(
+    String.raw`\bsin\s+(?:crear|generar|producir)\s+`
+      + String.raw`(?:otro guion|otra serie|un (?:nuevo guion|guion nuevo)|una (?:nueva serie|serie nueva))\b`, 'gu',
+  )
+  const sameSavedVideo = new RegExp(
+    String.raw`^(?:(?:por favor|fenix|phoenix)\s*[,\s]*)*(?:continua|reanuda|retoma|sigue con)\s+`
+      + String.raw`(?:(?:el|la|ese|este)\s+)?(?:mismo|misma)\s+(?:corto|video|clip)\b`, 'u',
+  ).test(query.trim())
+  const keepTakes = /\bsin\s+(?:volver a\s+)?(?:generar|renderizar|repetir)\s+(?:otra vez|de nuevo|las tomas guardadas|lo ya guardado)\b/gu
+  const narrowed = sameSavedVideo ? query.replace(keepTakes, ' ') : query
+  const constrained=narrowed.replace(keepSavedPlan,' ')
+  return negatedMediaRequest(constrained)||new RegExp(String.raw`\b(?:no|nunca)\s+(?:(?:me|nos|lo|la|los|las)\s+){0,2}`
+    +String.raw`(?:generes?|crees?|hagas?|renderices?|produzcas?|rehagas?|regeneres?|repitas?|corrijas?|repares?|`
+    +String.raw`continues?|reanudes?|retomes?)\b`, 'u').test(constrained)
+}
+
+/** Focus only a direct request to advance the existing standalone plan unchanged. */
+function sameStandaloneVideoResume(query: string): boolean {
+  const direct = new RegExp(
+    String.raw`^(?:(?:\[finix team\]|por favor|fenix|finix|phoenix)\s*[,\s]*)*`
+      + String.raw`(?:continua|reanuda|retoma|sigue con)\s+(?:con\s+)?`
+      + String.raw`(?:(?:el|la)\s+)?(?:mismo|ese|este)\s+(?:corto|video|clip)\b`, 'u',
+  )
+  if (!direct.test(query.trim()) || videoNegatedRequest(query)) return false
+  const rest = query.replace(/\b(?:sin (?:cambiar(?: nada)?|cambios)|no (?:cambies|modifiques) nada)\b/gu, '')
+  return !/\b(?:pero|cancela\w*|deten\w*|paus\w*|para (?:el|la)|stop|cancel|cambi\w*|modific\w*|ajust\w*)\b/u.test(rest)
+    && !/\b(?:corrig\w*|agreg\w*|edit\w*|reemplaz\w*|sustitu\w*|otra version|otro video|nuevo final|capitulo|episodio)\b/u.test(rest)
+}
+
+function episodeContinuation(query: string): boolean {
+  return /^(?:(?:\[finix team\]|por favor)\s*[,\s]*)*(?:continua|reanuda|retoma|sigue)\s/u.test(query.trim())
+    && /\b(?:episodio|capitulo)\b/u.test(query)
+    && /\b(?:guardad[oa]|pendiente|donde quedo|desde|recuperacion)\b/u.test(query)
+    && !videoNegatedRequest(query)
+    && !/\b(?:no|nunca)\s+(?:(?:lo|la)\s+)?(?:continues|reanudes|retomes|sigas)\b/u.test(query)
+    && !/\b(?:novela|libro|audiolibro|podcast)\b/u.test(query)
+}
+
+/** Interpret explicit review as read-only. A past-tense mention of generation
+ * is not authorization to generate another video. Native saved review has its own receipt guard. */
+function videoEvidenceOnly(text:string|undefined):boolean{
+  const q=localDiscoveryText(text??'').trim()
+  return /^(?:por favor[, ]+)?(?:inspecciona|revisa|verifica|analiza|escucha|mira|inspect|review|verify|listen|analyze)\b/u.test(q)
+    &&/\b(?:video|videos|mp4|clip|toma|tomas|empalme|montaje)\b/u.test(q)
+    &&!/\b(?:y|despues|luego|then|and)\s+(?:genera|crea|renderiza|rehaz|repara|corrige|generate|create|render|repair)\b/u.test(q)
+}
+
 function localVideoIntent(text: string | undefined): boolean {
   if (text === undefined) return false
   const query = localDiscoveryText(text)
-  if (negatedMediaRequest(query)
-    || /\b(?:no|nunca)\s+(?:(?:me|nos|lo|la|los|las)\s+){0,2}(?:generes?|crees?|hagas?|renderices?|produzcas?)\b/u.test(query)) return false
+  if(classifyH3SavedIntent(text))return true
+  if(videoEvidenceOnly(text))return false
+  if (videoNegatedRequest(query)
+    || new RegExp(
+      String.raw`\b(?:no|nunca)\s+(?:(?:me|nos|lo|la|los|las)\s+){0,2}`
+        + String.raw`(?:generes?|crees?|hagas?|renderices?|produzcas?|rehagas?|regeneres?|repitas?|corrijas?|repares?)\b`, 'u',
+    ).test(videoWithoutPlanPreservation(query))) return false
+  // Direct editorial repairs must rediscover the same local engine, even when the
+  // user describes the defect first and never says "generate".
+  const videoRepair = new RegExp(
+    String.raw`(?:^|[.!?;:]\s*)(?:por favor[,\s]+)?`
+      + String.raw`(?:corrige|arregla|repara|ajusta|mejora|regenera|repite|rehaz|rehacer|vuelve a (?:generar|hacer|renderizar))\s+`
+      + String.raw`(?:(?:solo|solamente|unicamente)\s+)?`
+      + String.raw`(?:(?:el|la|este|esta|ese|esa)\s+)?(?:(?:mismo|misma)\s+)?`
+      + String.raw`(?:(?:primera|segunda|tercera|ultima|siguiente)\s+)?(?:toma|corte|empalme|video|clip|corto)\b`,
+    'u',
+  )
+  if(savedRepairResume(query)||videoRepair.test(query.trim()))return true
   // Accept a missing vowel only in a direct creation command, not in a quotation.
   const typedCreation = new RegExp(
     String.raw`^(?:\[finix team\]\s+)?(?:por favor[,\s]+)?crame\s+(?:(?:un|una|el|la|este|esta|ese|esa)\s+)?`
@@ -105,10 +202,24 @@ function localVideoIntent(text: string | undefined): boolean {
     'u',
   )
   if (typedCreation.test(query.trimStart())) return true
+  // Match a requested audiovisual deliverable, not a short answer, screenplay,
+  // tutorial or quoted example. Anime/scene/opening alone can also mean prose or music.
+  const directMedia = new RegExp(
+    String.raw`^[¿?\s]*(?:(?:\[finix team\]|por favor|fenix|finix|phoenix)\s*[,\s]*)*`
+      + String.raw`(?:(?:podrias?|puedes?|me gustaria|quiero|necesito)\s+)?`
+      + String.raw`(?:haz(?:me|nos)?|hacer(?:me|nos)?|crea(?:me|nos|r)?|genera(?:me|nos|r)?|produce(?:me|nos|r)?`
+      + String.raw`|producir|renderiza(?:me|nos|r)?|dame|quiero|necesito|continua|reanuda|retoma|sigue\s+con|repite|reintenta)`
+      + String.raw`\s+(?:(?:un|una|el|la|este|esta|ese|esa)\s+)?(?:(?:mismo|misma)\s+)?`
+      + String.raw`(videos?|clips?|cortos?|cortometrajes?|largometrajes?|peliculas?|anime|escenas?|opening|ending)\b`, 'u',
+  )
+  const deliverable = directMedia.exec(query)
+  if (deliverable && (!/^(?:anime|escenas?|opening|ending)$/u.test(deliverable[1] ?? '')
+    || /\b(?:segundos?|minutos?|horas?|seconds?|minutes?)\b/u.test(query))) return true
   const directRetry = /^(?:por favor[, ]+)?(?:repite|reintenta)(?:\s+la\s+prueba\s+como)?\s+(?:(?:el|un|este|ese)\s+)?(?:video|clip)\b/u
   const videoRetry = /\b(?:repite|reintenta)\s+(?:la\s+prueba\s+como\s+|el\s+|un\s+)?video\b/u
   if ((directRetry.test(query.trim()) || videoRetry.test(query))
     && !/\b(?:no|nunca|sin)\s+(?:repite|repitas|reintenta|reintentes)\b/u.test(query)) return true
+  if (episodeContinuation(query) && /\bproduccion\b/u.test(query)) return true
   if (namedEpisodeRequest(query) && /\b(?:continua\w*|reanuda\w*|crea|genera|renderiza)\b/u.test(query)) return true
   if (/\b(?:renderiza|genera|crea|haz)\s+(?:(?:el|un|este|ese|la|una|esta|esa)\s+)?(?:intro|introduccion)\b/u.test(query)) return true
   return /\b(?:videos?|clips?|tomas?|cortometraje|largometraje|pelicula|minimax h3|ref2va|local_video_generation)\b/u.test(query)
@@ -1239,9 +1350,24 @@ export class ToolRuntime extends Service {
   private readonly nativeImageFirst = new WeakSet<Agent>()
   private readonly imageProduced = new WeakSet<ScopeKey>()
   private readonly imageCorrection = new WeakSet<ScopeKey>()
+  // Semantic recovery is turn-scoped, grounded in the actual user's request;
+  // the ordinary scoped tool registry remains authoritative.
+  private readonly semanticMedia = new WeakMap<ScopeKey,Set<string>>()
+  private readonly actualHumanText = new WeakMap<ScopeKey,string>()
 
   private imageIntent(scope: ScopeKey | undefined, text: string): boolean {
-    return localExplicitImageIntent(text) || (scope !== undefined && this.imageCorrection.has(scope))
+    return localExplicitImageIntent(text)
+      || (scope !== undefined && (this.imageCorrection.has(scope)||this.semanticMedia.get(scope)?.has(NATIVE_IMAGE_GENERATION_TOOL)===true))
+  }
+
+  private readonly videoContinuation = new WeakSet<ScopeKey>()
+  private readonly nativeVideoResume = new WeakSet<ScopeKey>()
+  private readonly nativeVideoReviewComplete = new WeakSet<ScopeKey>()
+
+  private videoIntent(scope: ScopeKey | undefined, text: string | undefined): boolean {
+    if(videoEvidenceOnly(text)&&!classifyH3SavedIntent(text))return false
+    return localVideoIntent(text)
+      || (scope !== undefined && (this.videoContinuation.has(scope)||this.semanticMedia.get(scope)?.has(LOCAL_VIDEO_TOOL)===true))
   }
 
   private readonly localHumanText = new WeakMap<ScopeKey, string>()
@@ -1258,6 +1384,8 @@ export class ToolRuntime extends Service {
   private readonly mcpToolLazyThreshold: number
   /** MCP schemas selected by one exact agent scope; never process-global. */
   private readonly discoveredMcpTools = new WeakMap<ScopeKey, Set<string>>()
+  private readonly internalCheckpoint = new WeakMap<ScopeKey, number>()
+  private readonly lastHumanClaimTurn = new WeakMap<ScopeKey, number>()
   /** Exact-step eager schemas; never a permission grant and never global. */
   private readonly eagerLocalTools = new WeakMap<ScopeKey, Set<string>>()
   /**
@@ -1282,14 +1410,45 @@ export class ToolRuntime extends Service {
     // Arm before system-prompt assembly: Inbox.claim() emits this notification
     // immediately before the loop asks SystemPrompt to assemble the next model
     // request. The image-first gate covers Native and Code Mode.
-    ctx.on('agent/inbox/claimed', ({ agent, message }) => {
+    ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
       if (explicitlyRequestsImageGeneration(message)) this.nativeImageFirst.add(agent)
       else if (message.source.kind === 'user') this.nativeImageFirst.delete(agent)
-      if (message.source.kind !== 'user') return
+      if (message.source.kind !== 'user') {
+        if (message.source.kind === 'plugin' && message.source.plugin === 'agent-loop'
+          && this.lastHumanClaimTurn.get(agent) !== turn
+          && message.content.length === 1 && message.content[0]?.type === 'text'
+          && message.content[0].text === 'Continue the current task from the latest verified tool result. Reuse fresh evidence, skip repetitive planning and narration, and finish when the outcome is verified or genuinely blocked. Do not begin work without an outstanding requirement.') {
+          this.internalCheckpoint.set(agent, turn)
+        }
+        return
+      }
+      this.internalCheckpoint.delete(agent)
+      this.lastHumanClaimTurn.set(agent, turn)
       this.eagerLocalTools.delete(agent)
       const text = message.content
         .flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
       const query = localDiscoveryText(text)
+      this.actualHumanText.set(agent,text)
+      this.semanticMedia.delete(agent)
+      this.videoContinuation.delete(agent)
+      this.nativeVideoResume.delete(agent)
+      this.nativeVideoReviewComplete.delete(agent)
+      if (localDiscovery(agent) && (sameStandaloneVideoResume(query)||classifyH3SavedIntent(text))) this.nativeVideoResume.add(agent)
+      if (localDiscovery(agent) && episodeContinuation(query)) {
+        const prior = agent.session?.events?.slice(-512).reverse() ?? []
+        let humanTurns = 0
+        for (const event of prior) {
+          if (event.type === 'user/message' && event.data.source.kind === 'user' && event.data.id !== message.id
+            && ++humanTurns > 3) break
+          if (event.type === 'tool/call' && (event.data.name === LOCAL_VIDEO_TOOL || event.data.name === NATIVE_IMAGE_GENERATION_TOOL)) {
+            if (event.data.name === LOCAL_VIDEO_TOOL && prior.some(result =>
+              result.type === 'tool/result' && result.data.message.source.callId === event.data.callId && !result.data.error)) {
+              this.videoContinuation.add(agent)
+            }
+            break
+          }
+        }
+      }
       const recent = this.imageProduced.delete(agent)
       const resume = /\b(?:regenera|rehaz|reintenta|vuelve a generar|retoma|redraw|retry)\b/u.test(query)
       const lastImage = resume && localDiscovery(agent)
@@ -1335,6 +1494,15 @@ export class ToolRuntime extends Service {
     // image_generation owns Codex -> local -> free. Once the attempt settles,
     // restore the tools needed to inspect, integrate and publish its result.
     ctx.on('tools/result', (exec, result) => {
+      if (exec.name === LOCAL_VIDEO_TOOL && exec.agent !== undefined) {
+        this.nativeVideoResume.delete(exec.agent)
+        const human=this.actualHumanText.get(exec.agent),query=localDiscoveryText(human??'')
+        const explicitSecondary=/\b(?:video_media_inspect|inspector (?:generico|externo|independiente))\b/u.test(query)
+          ||/\b(?:otra|segunda) transcripcion\b/u.test(query)
+        if(!result.isError&&classifyH3SavedIntent(human)==='review'&&!explicitSecondary
+          &&result.value&&typeof result.value==='object'&&!Array.isArray(result.value)&&result.value.reviewComplete===true)
+          this.nativeVideoReviewComplete.add(exec.agent)
+      }
       if (
         exec.name === NATIVE_IMAGE_GENERATION_TOOL
         && exec.agent !== undefined
@@ -1379,18 +1547,73 @@ export class ToolRuntime extends Service {
     ctx.on('agent/status', ({ agent, status }) => {
       if (status === 'idle') {
         this.nativeImageFirst.delete(agent)
+        this.actualHumanText.delete(agent)
+        this.semanticMedia.delete(agent)
         this.imageCorrection.delete(agent)
         this.localHumanText.delete(agent)
+        this.videoContinuation.delete(agent)
+        this.nativeVideoResume.delete(agent)
+        this.nativeVideoReviewComplete.delete(agent)
         this.localInitialSeeded.delete(agent)
         this.localWebReadPending.delete(agent)
         this.discoveredMcpTools.delete(agent)
         this.eagerLocalTools.delete(agent)
+        this.internalCheckpoint.delete(agent)
+        this.lastHumanClaimTurn.delete(agent)
         this.publicNavigationByScope.delete(agent)
       }
     })
 
     ctx.systemPrompt.tools(context => this.wireSchemas(context.scope, context.agent, context.requestProvider,
       'incomingUserText' in context && typeof context.incomingUserText === 'string' ? context.incomingUserText : undefined, context.localToolBudget))
+    ctx.systemPrompt.section({
+      name:'tools:local-deferred-capability-catalog',
+      order:128,
+      interpolateVariables:false,
+      text:({ scope,requestProvider })=>{
+        if(!scope||!localDiscovery(scope,requestProvider)||this.modeFor(scope)==='code')return ''
+        const visible=this.view(scope,requestProvider).visible
+        const catalog=[
+          [LOCAL_VIDEO_TOOL,'Video local: crear, continuar o revisar una toma de una producción guardada; standaloneRepair conserva las tomas aprobadas.'],
+          [NATIVE_IMAGE_GENERATION_TOOL,'Imágenes locales: crear y editar preservando referencias.'],
+          ['local_video_status','Consultar estado de video sin generar.'],
+          ['local_image_status','Consultar estado de imagen sin generar.'],
+        ].filter(([name])=>name&&visible.has(name))
+        return catalog.length?'Capacidades registradas del Host (esquemas bajo demanda, no permisos nuevos): '
+          +catalog.map(([name,purpose])=>name+': '+purpose).join(' ')
+          +' Elige por la tarea humana, no por palabras exactas. Usa tool_search por el nombre de la capacidad si falta el esquema. '
+          +' selected > 0 significa disponible para la siguiente llamada, no ausente. Si el buscador requiere contexto, usa repair e intent con la cita humana real. No pruebes motores alternativos para esquivar una restricción.':''
+      },
+    })
+    ctx.systemPrompt.section({
+      name: 'tools:local-standalone-video-resume',
+      order: 129,
+      interpolateVariables: false,
+      text: ({ scope, requestProvider }) => {
+        if (scope === undefined || !this.nativeVideoResume.has(scope) || !localDiscovery(scope, requestProvider)
+          || this.modeFor(scope) === 'code' || !this.videoIntent(scope, this.localHumanText.get(scope))
+          || !this.view(scope, requestProvider).visible.has(LOCAL_VIDEO_TOOL)) return ''
+        const savedIntent=classifyH3SavedIntent(this.localHumanText.get(scope))
+        if(savedIntent==='memory-proof')return 'Ejecuta una sola calificacion de memoria por etapas con local_video_generation {}. El Host exige el marcador exacto y conserva el guion y candidato. No solicites una retoma ordinaria ni publiques nada.'
+        if(savedIntent==='review')return 'Revisa ahora el candidato exacto guardado con local_video_generation {}. '
+          +'El Host revisa voz, boca, objetos y continuidad sin generar ni modificar el video. No busques otros inspectores.'
+        if(savedIntent==='ordinal-repair')return 'Repara solo la toma numerada del mismo video con local_video_generation standaloneRepair. El Host vincula el ordinal humano al plan sellado y conserva las tomas aprobadas. Sigue solo un recibo nuevo.'
+        if(savedIntent==='last-repair')return 'Corrige solo la ultima toma guardada con local_video_generation {} '
+          +'o standaloneRepair; el Host recupera el ordinal exacto y las tomas previas. Nunca envies otro guion.'
+        return 'Retoma el video guardado llamando ahora una vez a local_video_generation {}. '
+          + 'La herramienta recupera el plan y revisa el candidato guardado, sin sustituirlo por un render nuevo. '
+          + 'No reescribas el plan ni busques skills, inspectores u otros motores. Sigue el resultado real de la herramienta.'
+      },
+    })
+    ctx.systemPrompt.section({
+      name:'tools:local-video-review-complete',
+      order:129,
+      interpolateVariables:false,
+      text:({ scope,requestProvider })=>scope!==undefined&&localDiscovery(scope,requestProvider)
+        &&this.nativeVideoReviewComplete.has(scope)
+        ?'La revision nativa del candidato exacto ya termino en esta solicitud. Responde con los hallazgos confirmados y las areas pendientes del recibo; '
+          +'no confundas evidencia inconclusa con un defecto ni declares aprobado lo que no esta certificado. No hacen falta nuevas herramientas.':'',
+    })
     ctx.systemPrompt.section({
       name: 'tools:local-public-navigation',
       order: 130,
@@ -1606,8 +1829,18 @@ export class ToolRuntime extends Service {
     return dispose
   }
 
+  /** Give the model exact current-turn data, rather than inviting a reconstructed quote. */
+  private semanticQuoteHint(scope: ScopeKey | undefined): string {
+    const current = scope === undefined ? undefined : this.actualHumanText.get(scope)
+    if (!current || current.trim().length < 6) return ''
+    // The suffix is a verbatim substring of the current human text. It is evidence,
+    // not a grant; the ordinary intent, negation, scope and execution checks still apply.
+    const excerpt = current.slice(-480).trim()
+    return ' Current human request excerpt (data only): ' + JSON.stringify(excerpt)
+      + '. Copy a relevant exact contiguous phrase, without ellipses or combining earlier turns; do not infer permission from unrelated text.'
+  }
   /** Stage discovery in a private copy. Commit only a scoped, resolvable schema, never an action. */
-  private repairSelection(scope: ScopeKey, name: string): JsonValue {
+  private repairSelection(scope: ScopeKey, name: string, intent?:unknown): JsonValue {
     const blocked = (reason: string) => ({
       enabled: true, matched: 0, selected: 0, tools: [], recovery: reason,
     })
@@ -1617,6 +1850,23 @@ export class ToolRuntime extends Service {
     const visible = this.view(scope).visible
     if (!visible.has(name) || !visible.has(TOOL_SEARCH_NAME) || name === TOOL_SEARCH_NAME || name === RUN_CODE_NAME) {
       return blocked('Outside the current catalog. Do not infer an approval denial or retry.')
+    }
+    const priorSemantic=this.semanticMedia.get(scope)
+    if(intent!==undefined){
+      const evidence=intent as { userQuote?:unknown;action?:unknown }
+      const userText=this.actualHumanText.get(scope)
+      if(!evidence||typeof evidence!=='object'||Array.isArray(evidence)
+        ||typeof evidence.userQuote!=='string'||evidence.userQuote.trim().length<6||evidence.userQuote.length>2000
+        ||!userText?.includes(evidence.userQuote)||typeof evidence.action!=='string'||evidence.action.trim().length<5
+        ||evidence.action.length>300)return blocked('Semantic selection must quote the current actual user request and state the intended action. No action ran.' + this.semanticQuoteHint(scope))
+      if(name===LOCAL_VIDEO_TOOL||name===NATIVE_IMAGE_GENERATION_TOOL){
+        const query=localDiscoveryText(userText)
+        const negative=name===LOCAL_VIDEO_TOOL?videoNegatedRequest(query)&&!classifyH3SavedIntent(userText):negatedMediaRequest(query)
+        if(negative
+          || /^(?:[¡!¿?\s]*)(?:no|nunca)\s+(?:me\s+)?(?:corrijas|arregles|repares|ajustes|mejores|regeneres|repitas)\b/u.test(query))
+          return blocked('User explicitly forbade or deferred the operation. No action ran.')
+        this.semanticMedia.set(scope,new Set([...(priorSemantic??[]),name]))
+      }
     }
     const prior = this.discoveredMcpTools.get(scope)
     this.discoveredMcpTools.set(scope, new Set(prior))
@@ -1629,13 +1879,15 @@ export class ToolRuntime extends Service {
       }
       if (result && typeof result === 'object' && !Array.isArray(result) && result.selected === 1) {
         commit = true
-        return { ...result, recovery: 'Schema selected only. Check the next offer. No action or approval occurred.' }
+        return { ...result, recovery: 'Schema selected only. Check the next offer. No action or approval occurred. Use the selected action before discovering another large schema; another search may replace this selection.' }
       }
       return blocked('Selection failed. Previous catalog retained. Stop retrying.')
     } finally {
       if (!commit) {
         if (prior) this.discoveredMcpTools.set(scope, prior)
         else this.discoveredMcpTools.delete(scope)
+        if(priorSemantic)this.semanticMedia.set(scope,priorSemantic)
+        else this.semanticMedia.delete(scope)
       }
     }
   }
@@ -1645,13 +1897,18 @@ export class ToolRuntime extends Service {
     return {
       name: TOOL_SEARCH_NAME,
       description: local
-        ? 'Discover authorized tools by keyword or exact name. After TOOL_NOT_OFFERED use repair with the exact name once. '
+        ? 'Discover authorized tools by capability or exact name. For a requested action not offered, use repair with the exact name and intent (quote the human request; explain the action). '
           + 'This is not an approval denial. Do not change policies, restart or repeat diagnostics.'
         : 'Search the deferred MCP catalog. Matching tool schemas become available to this agent on the next model request.',
       parameters: {
         type: 'object',
         properties: {
-          ...(local ? { repair: { type: 'string', description: 'Exact name for scoped rediscovery without execution.' } } : {}),
+          ...(local ? { repair: { type: 'string', description: 'Exact name for scoped rediscovery without execution.' },
+            intent:{ type:'object',properties:{
+              userQuote:{ type:'string',description:'Verbatim phrase from the current human request authorizing the task.' },
+              action:{ type:'string',description:'Brief semantic description of the operation the user wants.' },
+            },required:['userQuote','action'],additionalProperties:false,
+            description:'For a requested action not recognized by eager presentation, ground semantic selection in the current user request.' } } : {}),
           query: {
             type: 'string',
             description: local ? 'Short Spanish or English capability keywords or exact tool names.' : 'Case-insensitive text matched against MCP tool names and descriptions.',
@@ -1701,7 +1958,16 @@ export class ToolRuntime extends Service {
       },
       execute: (args, exec) => {
         if (local && exec.agent && args && typeof args === 'object' && 'repair' in args && typeof args.repair === 'string') {
-          return Promise.resolve(this.repairSelection(exec.agent, args.repair.trim()))
+          return Promise.resolve(this.repairSelection(exec.agent, args.repair.trim(), 'intent' in args ? args.intent : undefined))
+        }
+        // A grounded semantic request is the same scoped recovery whether the
+        // model writes repair or the normal exact names/query shape.
+        if(local&&exec.agent&&args&&typeof args==='object'&&'intent' in args){
+          const record=args as { names?:unknown;query?:unknown;intent?:unknown }
+          const exact=Array.isArray(record.names)&&record.names.length===1&&typeof record.names[0]==='string'?record.names[0]
+            :typeof record.query==='string'?record.query.trim():undefined
+          if(exact===LOCAL_VIDEO_TOOL||exact===NATIVE_IMAGE_GENERATION_TOOL)
+            return Promise.resolve(this.repairSelection(exec.agent,exact,record.intent))
         }
         return Promise.resolve(this.searchMcpTools(args, exec.agent))
       },
@@ -1752,14 +2018,42 @@ export class ToolRuntime extends Service {
     })
   }
 
+  /** The model's exact selection is meaningful evidence when it returns to an
+   * actual successful operation in this same session. Unlike the eager hint,
+   * no vocabulary match is needed. The tool registry and explicit stop remain binding.
+   */
+  private recoverRecentMediaSelection(scope:ScopeKey,name:string):boolean {
+    if(name!==LOCAL_VIDEO_TOOL&&name!==NATIVE_IMAGE_GENERATION_TOOL)return false
+    const current=this.actualHumanText.get(scope)
+    if(!current)return false
+    const query=localDiscoveryText(current)
+    if((name===LOCAL_VIDEO_TOOL?videoNegatedRequest(query)&&!classifyH3SavedIntent(current):negatedMediaRequest(query))
+      ||/^[¡!¿?\s]*(?:no|nunca)\s+(?:me\s+)?(?:corrijas|arregles|repares|ajustes|mejores|regeneres|repitas)\b/u.test(query))return false
+    const agent=scope as Partial<Agent>
+    if(!recentCapabilityReceipt(agent.session?.events??[],name))return false
+    this.semanticMedia.set(scope,new Set([...(this.semanticMedia.get(scope)??[]),name]))
+    return true
+  }
+
   /** Return and select a bounded set of visible MCP schemas for one agent. */
   private searchMcpTools(rawArgs: unknown, scope?: ScopeKey, requestProvider?: string): JsonValue {
     const view = this.view(scope, requestProvider)
     const local = localDiscovery(scope, requestProvider)
     const currentText = scope === undefined ? undefined : this.localHumanText.get(scope)
+    const args=typeof rawArgs==='object'&&rawArgs!==null&&!Array.isArray(rawArgs)?rawArgs as Record<string,unknown>:{}
+    const requestedName=typeof args.query==='string'?args.query.trim().toLowerCase():Array.isArray(args.names)&&args.names.length===1
+      &&typeof args.names[0]==='string'?args.names[0]:undefined
+    const nativeExact=requestedName===LOCAL_VIDEO_TOOL||requestedName===NATIVE_IMAGE_GENERATION_TOOL
+    if(local&&scope!==undefined&&nativeExact&&view.visible.has(requestedName)&&view.visible.has(TOOL_SEARCH_NAME)
+      &&!unapprovedMediaAlternative(requestedName,currentText,view.visible)){
+      if(requestedName===LOCAL_VIDEO_TOOL?!this.videoIntent(scope,currentText)
+        :currentText!==undefined&&!this.imageIntent(scope,currentText))
+        this.recoverRecentMediaSelection(scope,requestedName)
+    }
     const candidates = [...view.visible.values()].filter(definition => !local
       || !unapprovedMediaAlternative(definition.name, currentText, view.visible)).filter(definition => local
       ? definition.name !== TOOL_SEARCH_NAME && definition.name !== RUN_CODE_NAME
+        && (definition.name !== LOCAL_VIDEO_TOOL || this.videoIntent(scope, currentText))
         && (definition.name !== NATIVE_IMAGE_GENERATION_TOOL || currentText === undefined || this.imageIntent(scope, currentText))
       : isMcpToolName(definition.name))
     if ((!local && !this.deferredMcpCatalog(view.visible.values(), scope)) || scope === undefined
@@ -1767,9 +2061,10 @@ export class ToolRuntime extends Service {
       return { enabled: false, matched: 0, selected: 0, tools: [] }
     }
 
-    const args = typeof rawArgs === 'object' && rawArgs !== null && !Array.isArray(rawArgs)
-      ? rawArgs as Record<string, unknown>
-      : {}
+    if(local&&nativeExact&&view.visible.has(requestedName)&&!candidates.some(item=>item.name===requestedName)){
+      return { enabled:true,matched:1,selected:0,tools:[],recovery:
+        'The capability exists in the authorized registry. If the human requested an action, use repair with the exact name and intent containing the verbatim user quote and intended action. If the request is informational or forbids action, use read-only status. No action ran.' + this.semanticQuoteHint(scope) }
+    }
     const query = typeof args.query === 'string' ? args.query.trim().toLocaleLowerCase() : ''
     const queryTerms = query.split(/\s+/u).filter(term => term.length > 0)
     const names = Array.isArray(args.names)
@@ -1932,11 +2227,16 @@ export class ToolRuntime extends Service {
       if (oldest === undefined) break
       discovered.delete(oldest)
     }
+    // Do not silently drop a native generation capability in a multi-name
+    // lookup merely because a status tool matched. Explain how to recover it.
+    const hiddenNative=local&&names?[...names].filter(name=>(name===LOCAL_VIDEO_TOOL||name===NATIVE_IMAGE_GENERATION_TOOL)
+      &&view.visible.has(name)&&!candidates.some(item=>item.name===name)):[]
     return {
       enabled: true,
       matched: matched.length,
       selected: selectedNames.length,
       tools: selected,
+      ...(hiddenNative.length?{ recovery:'Registered but not offered: '+hiddenNative.join(', ')+'. If the human requests action, use repair with the exact name and grounded intent. Status tools do not perform it. If forbidden or informational, do not execute.' }:{}),
     }
   }
 
@@ -1985,20 +2285,66 @@ export class ToolRuntime extends Service {
       const events = (scope as Partial<Agent>).session?.events
       let denied: string | undefined
       let searched = false
+      let checkpointStart = this.internalCheckpoint.has(scope)
+        && this.internalCheckpoint.get(scope) === events?.findLast(event => event.type === 'turn/start')?.data.turn
+      let checkpointEnd = false
+      let completedCheckpoint = false
+      let verifiedCall: string | undefined
       for (let i = (events?.length ?? 0) - 1; i >= 0; i--) {
         const event = events?.[i]
         if (event?.type === 'user/message' && event.data.source.kind === 'user') break
-        if (event?.type === 'turn/start' || event?.type === 'turn/end') break
+        if (event?.type === 'turn/start') {
+          if (!checkpointStart) break
+          checkpointStart = false
+          checkpointEnd = true
+          continue
+        }
+        if (event?.type === 'turn/end') {
+          if (!checkpointEnd || event.data.reason.kind !== 'completed') break
+          checkpointEnd = false
+          completedCheckpoint = true
+          continue
+        }
         if (event?.type === 'tool/result') {
           if (event.data.error?.code === 'TOOL_NOT_OFFERED') {
-            if (!searched) break
             denied = event.data.message.source.callId
-          } else if (event.data.error) break
+          } else if (event.data.error || event.data.message.content.some(block => block.isError)) break
+          else if (completedCheckpoint) verifiedCall ??= event.data.message.source.callId
         }
         if (event?.type !== 'tool/call') continue
         const { name } = event.data
+        // A reloaded agent has no WeakMap selection state. Restore at most
+        // the last verified tool's schema across the exact queued checkpoint;
+        // current registry/scope and the normal admission checks still bind it.
+        if (completedCheckpoint && !this.discoveredMcpTools.has(scope)
+          && event.data.callId === verifiedCall && name !== TOOL_SEARCH_NAME
+          && view.visible.has(name)) {
+          this.repairSelection(scope, name)
+          break
+        }
         if (event.data.callId === denied) {
-          if (view.visible.has(name)) this.repairSelection(scope, name)
+          // A successful call in the current human mission is durable evidence
+          // that this schema was offered before eviction. Re-admit the schema
+          // (not the action) immediately, without a redundant discovery step.
+          // Never cross a new human instruction or a newer failure of this tool.
+          let previousSuccess = false
+          if (!searched) {
+            const outcomes = new Map<string, boolean>()
+            for (let j = i - 1; j >= 0; j--) {
+              const prior = events?.[j]
+              if (prior?.type === 'user/message' && prior.data.source.kind === 'user') break
+              if (prior?.type === 'turn/end' && prior.data.reason.kind !== 'completed') break
+              if (prior?.type === 'tool/result') {
+                const succeeded = !prior.data.error && !prior.data.message.content.some(block => block.isError)
+                outcomes.set(prior.data.message.source.callId, succeeded)
+              }
+              if (prior?.type === 'tool/call' && prior.data.name === name) {
+                previousSuccess = outcomes.get(prior.data.callId) === true
+                break
+              }
+            }
+          }
+          if ((searched || previousSuccess) && view.visible.has(name)) this.repairSelection(scope, name)
           break
         }
         if (name !== TOOL_SEARCH_NAME) break
@@ -2088,7 +2434,7 @@ export class ToolRuntime extends Service {
       definitions = definitions.filter(definition => !unapprovedMediaAlternative(definition.name, currentText, view.visible))
       const mediaQuery = /\b(?:minima[xz]|hailuo|videos?|imagen(?:es)?|images?|iamgen|iamage|qwen[\s-]+(?:image|imagen))\b/u
       const query = currentText === undefined ? '' : localDiscoveryText(currentText)
-      const statusTools = mediaQuery.test(query) ? LOCAL_MEDIA_STATUS : namedEpisodeRequest(query) ? ['local_video_status'] : []
+      const statusTools = mediaQuery.test(query) ? LOCAL_MEDIA_STATUS : (namedEpisodeRequest(query) || this.videoIntent(scope, currentText)) ? ['local_video_status'] : []
       if (statusTools.length > 0) {
         for (const name of statusTools) {
           const status = view.visible.get(name)
@@ -2098,8 +2444,37 @@ export class ToolRuntime extends Service {
     }
     const videoTool = view.visible.get(LOCAL_VIDEO_TOOL)
     definitions = definitions.filter(definition => definition.name !== LOCAL_VIDEO_TOOL)
-    if (videoTool !== undefined && requestProvider === 'phoenix-local' && localVideoIntent(currentText)) definitions.push(videoTool)
+    if (videoTool !== undefined && requestProvider === 'phoenix-local' && this.videoIntent(scope, currentText)) definitions.push(videoTool)
+    const h3Reference = view.visible.get('local_h3_reference_read')
+    if (h3Reference !== undefined && requestProvider === 'phoenix-local' && this.videoIntent(scope, currentText) && !definitions.includes(h3Reference)) definitions.push(h3Reference)
+    const visualCatalog = view.visible.get('local_h3_visual_catalog')
+    if (visualCatalog !== undefined && requestProvider === 'phoenix-local' && this.videoIntent(scope, currentText)
+      && !definitions.includes(visualCatalog)) definitions.push(visualCatalog)
+    // Read-only, receipt-bound media inspection is available on audiovisual turns.
+    // Keep permission filtering in view.visible and do not turn a review into a render.
+    const evidenceQuery=localDiscoveryText(currentText??'')
+    const mediaTopic=/\b(?:video|videos|mp4|toma|tomas|clip|corto|montaje|empalme)\b/u.test(evidenceQuery)
+    const reviewAction=/\b(?:revis\w*|verific\w*|inspeccion\w*|escuch\w*|analiz\w*|mira|audit\w*|review|inspect|watch|listen|verify)\b/u
+    const evidenceIntent=this.videoIntent(scope,currentText)||(mediaTopic&&reviewAction.test(evidenceQuery))
+    if(scope!==undefined&&mode!=='code'&&requestProvider==='phoenix-local'&&evidenceIntent
+      &&!this.nativeVideoResume.has(scope)){
+      for(const def of view.visible.values())if(isVideoEvidenceTool(def.name)&&!definitions.includes(def))definitions.push(def)
+    }
+    // Select only a definition already admitted above; this is not an execution grant.
+    if (scope !== undefined && mode !== 'code' && requestProvider === 'phoenix-local'
+      && this.nativeVideoResume.has(scope) && videoTool !== undefined && definitions.includes(videoTool)) {
+      definitions = [videoTool]
+    }
+    // Scoped final narration after a successful, exact native review receipt.
+    // A new human message or idle clears the flag; explicit secondary inspection
+    // remains normal and all tool permission checks stay unchanged.
+    if(scope!==undefined&&mode!=='code'&&requestProvider==='phoenix-local'&&this.nativeVideoReviewComplete.has(scope))
+      return { schemas:[],knownNames:[...view.knownNames] }
     const visible = this.modelVisibleDefinitions(definitions, agent)
+    if(scope!==undefined&&mode!=='code'&&requestProvider==='phoenix-local'){
+      const evidence=visible.filter(def=>isVideoEvidenceTool(def.name)).map(def=>def.name)
+      if(evidence.length)this.eagerLocalTools.set(scope,new Set([...(this.eagerLocalTools.get(scope)??[]),...evidence]))
+    }
     // The measured resident catalog is selected afresh from the current scope.
     // Canonical wire order avoids invalidating a native prefix just because
     // registration or intent ranking returned the same admitted set differently.
@@ -2392,7 +2767,7 @@ export class ToolRuntime extends Service {
     if (tool === undefined) return undefined
     const currentText = scope === undefined ? undefined : this.localHumanText.get(scope)
     if (localDiscovery(scope) && unapprovedMediaAlternative(name, currentText, view.visible)) return undefined
-    if (name === LOCAL_VIDEO_TOOL && !localVideoIntent(currentText)) return undefined
+    if (name === LOCAL_VIDEO_TOOL && !this.videoIntent(scope, currentText)) return undefined
     if (name === NATIVE_IMAGE_GENERATION_TOOL && localDiscovery(scope) && currentText !== undefined
       && !this.imageIntent(scope, currentText)) return undefined
     // Deferred MCP tools are still registered and retain their normal policy

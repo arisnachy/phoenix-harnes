@@ -30,7 +30,7 @@ type FileMutationRowProps = ToolCallViewProps & PropsLocale<'conversation'>
  * collapsed summary instead.
  */
 export function FileMutationRow({ toolName, block, cwd, home, openFile, inspect, t }: FileMutationRowProps) {
-  const model = toolRowModel(toolName, block, cwd, home)
+  const model = toolRowModel(toolName, block, cwd, home, t)
   const diff = diffCardModel(block)
   return (
     <ToolRow

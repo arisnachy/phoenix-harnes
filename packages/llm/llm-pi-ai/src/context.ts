@@ -307,6 +307,12 @@ function selectToolsForPressureBudget(options: GenerateOptions, inputBudgetToken
     if (options.provider === 'phoenix-local') {
       if (tool.name === 'tool_search') score += 100_000
       else if (recent.has(tool.name)) score += 80_000
+      // ToolRuntime already gated native media against the current genuine
+      // human intent and scope. Keep that admitted action ahead of old tool
+      // receipts and unrelated catalog items in the smaller wire projection.
+      else if (tool.name === 'local_video_generation' || tool.name === 'image_generation') score += 65_000
+      else if (tool.name === 'local_h3_reference_read' || tool.name === 'local_h3_visual_catalog') score += 62_000
+      else if (tool.name==='video_media_inspect'||tool.name.endsWith('__video_media_inspect')) score += 61_000
       else if (tool.name === 'skill_search') score += 60_000
       else if (tool.name === 'run_code') score += 50_000
     }

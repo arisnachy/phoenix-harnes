@@ -144,7 +144,7 @@ describe('chat row web body', () => {
     const globe = render(<IconGlobeOutline14 />).container.querySelector('svg')!.outerHTML
     const view = render(<WebRow {...rowProps(settledSearch(), 'web_search')} />)
     // Collapsed: the summary row alone, no card in the DOM.
-    expect(view.getByText('Search')).toBeTruthy()
+    expect(view.getByText(t('toolTitle.search'))).toBeTruthy()
     const icon = view.container.querySelector<HTMLImageElement>('[data-source-favicon="example.com"]')
     expect(icon?.getAttribute('src')).toBe('https://example.com/favicon.ico')
     fireEvent.error(icon!)
@@ -162,7 +162,7 @@ describe('chat row web body', () => {
 
   it('the WebRow expands to the fetch card, titled Fetch', () => {
     const view = render(<WebRow {...rowProps(settledFetch(), 'web_fetch')} />)
-    expect(view.getByText('Fetch')).toBeTruthy()
+    expect(view.getByText(t('toolTitle.fetch'))).toBeTruthy()
     expect(view.container.querySelector('[data-web]')).toBeNull()
     toggleRow(view)
     // The url shows as the card's link; scope to the card.
@@ -173,7 +173,7 @@ describe('chat row web body', () => {
 
   it('a running web call is the summary row alone, with nothing to expand', () => {
     const view = render(<WebRow {...rowProps(runningSearch(), 'web_search')} />)
-    expect(view.getByText('Search')).toBeTruthy()
+    expect(view.getByText(t('toolTitle.search'))).toBeTruthy()
     expect(view.queryByText('Titled')).toBeNull()
     // No card material and no expandable body: clicking the row reveals nothing.
     expect(view.container.querySelector('[data-expandable]')).toBeNull()
@@ -184,7 +184,7 @@ describe('chat row web body', () => {
     const view = render(<WebRow {...rowProps(settledSearch({
       isError: true, resultView: { card: 'generic' },
     }), 'web_search')} />)
-    expect(view.getByText('Search')).toBeTruthy()
+    expect(view.getByText(t('toolTitle.search'))).toBeTruthy()
     expect(view.container.querySelector('[data-web]')).toBeNull()
     // The row reflects the error state so the summary line still reads as failed.
     expect(view.container.querySelector('[data-state="error"]')).not.toBeNull()

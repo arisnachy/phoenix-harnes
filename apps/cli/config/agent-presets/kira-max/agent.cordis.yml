@@ -235,6 +235,10 @@
   config:
     sampleOverCapGlobResults: false
 
+# Discover semantic references / whole declarations when relevant. The host provider is lazy.
+- id: tool-lsp
+  name: '@phoenix-ai/dsh-tool-lsp'
+
 # ── background jobs ────────────────────────────────────────────────────────
 
 # Only the model-facing controls. The task REGISTRY stays on the host plane:

@@ -406,8 +406,8 @@ describe('GenericToolCard', () => {
 
   it('renders the classified variant row from the frozen slice', () => {
     const view = render(<GenericToolCard {...props('bash', result())} />)
-    expect(view.getByText('Ran')).toBeTruthy()
-    expect(view.getByText('List files')).toBeTruthy()
+    expect(view.getByText(t('toolTitle.ran'))).toBeTruthy()
+    expect(view.getByText(t('toolDescription.shell'))).toBeTruthy()
     expect(view.container.querySelector('[data-variant="bash"]')).not.toBeNull()
   })
 
@@ -427,7 +427,7 @@ describe('GenericToolCard', () => {
         argsRaw: '{"file_path":"src/x.ts","old_string":"before","new_string":"after"}',
       }))} />,
     )
-    expect(view.getByText('Editing')).toBeTruthy()
+    expect(view.getByText(t('toolTitle.editing'))).toBeTruthy()
     expect(view.getByText('src/x.ts')).toBeTruthy()
     expect(view.container.querySelector('[data-variant="edit"]')).not.toBeNull()
     expect(view.container.querySelector('svg')).not.toBeNull()
@@ -440,7 +440,7 @@ describe('GenericToolCard', () => {
         argsRaw: '{"file_path":"src/x.ts","content":"hello"}',
       }))} />,
     )
-    expect(view.getByText('Write')).toBeTruthy()
+    expect(view.getByText(t('toolTitle.write'))).toBeTruthy()
     expect(view.getByText('src/x.ts')).toBeTruthy()
     expect(view.container.querySelector('[data-variant="write"]')).not.toBeNull()
     expect(view.container.querySelector('svg')).not.toBeNull()
@@ -449,7 +449,7 @@ describe('GenericToolCard', () => {
   it('passes the owner inspect callback through to the expanded row pill', () => {
     const inspect = vi.fn()
     const view = render(<GenericToolCard {...props('bash', result())} inspect={inspect} />)
-    fireEvent.click(view.getByRole('button', { name: /Ran/ }))
+    fireEvent.click(view.getByRole('button', { name: new RegExp(t('toolTitle.ran')) }))
     fireEvent.click(view.getByText('Inspect'))
     expect(inspect).toHaveBeenCalledTimes(1)
   })
@@ -462,7 +462,7 @@ describe('GenericToolCard', () => {
 
     const bash = props('bash', result())
     const bashView = render(<GenericToolCard {...bash} />)
-    fireEvent.click(bashView.getByText('List files'))
+    fireEvent.click(bashView.getByText(t('toolDescription.shell')))
     expect(bash.openFile).not.toHaveBeenCalled()
   })
 })

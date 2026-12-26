@@ -1,30 +1,44 @@
-import { randomUUID } from 'node:crypto'
+import { localVideoShotLengths } from '@phoenix-ai/dsh-llm'
+import { createHash,randomUUID } from 'node:crypto'
 import { copyFile, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { isVideoMp4, parseNativeVideoAudio, parseVideoBrief, prepareEpisode, type NativeVideoAudio } from './video-generation.js'
-import { recallSeriesCharacter } from './series-character-refs.js'
+import { isVideoMp4, recordWorkspaceVideoReceipt, recordWorkspaceVideoLanguage, parseH3ProductionDirections, parseNativeVideoAudio, parseVideoBrief, prepareEpisode, type H3ProductionDirections, type NativeVideoAudio } from './video-generation.js'
+import { recallSeriesCastReference,parseSeriesCastSelector,parseSeriesArtSelections,resolveSeriesArtReferences,
+  type SeriesArtSelection,type SeriesArtReference } from './series-character-refs.js'
+import { parseStoryDraft, readHistoricalStoryPlan, readStoryContext, recordAcceptedStoryEvidence, recordStoryCheckpoint, storyCheckpointRevisionSha, type StoryDraft, type HistoricalStoryQuery } from './story-bible-sqlite.js'
+
+import { parseEpisodeMusicPlan, pinEpisodeMusic, stageNativeEpisodeMusic, type EpisodeMusicPlan, type NativeSeriesMusicWitness } from './series-music-library.js'
 
 export interface EpisodeKey {
   seriesId: string
   episode: number
 }
 
-export interface EpisodeDraft {
+export interface EpisodeDraft extends H3ProductionDirections {
   cast?: string
   characters?: string[]
+  visualAssets?:SeriesArtSelection[]
+  retainedEventContract?:true
+  naturalEnding?:true
   imagePrompt: string
   videoPrompt: string
   scenes: string[]
   dialogue?: string[]
   nativeAudio?: NativeVideoAudio
   durationSeconds: number
+  musicPlan?: EpisodeMusicPlan
+  storyDraft?: StoryDraft
 }
 
-export interface EpisodeRenderJob extends Omit<EpisodeDraft, 'cast' | 'characters'> {
+export interface EpisodeRenderJob extends Omit<EpisodeDraft, 'cast' | 'characters' | 'storyDraft' | 'visualAssets' | 'musicPlan'> {
   characterReferences?: readonly { name: string; png: Buffer }[]
+  artReferences?:readonly SeriesArtReference[]
+  universalCast?:true
   workspace: string
   series: { id: string; episode: number; cast: string }
+  /** Internal production correlation, excluded from the Host render identity. */
+  storyCheckpoint?: { revisionSha:string; completed:number }
 }
 
 export interface EpisodeStatus extends EpisodeKey {
@@ -39,7 +53,13 @@ export interface EpisodeStatus extends EpisodeKey {
   requiresNativeAudio?: true
   blockedShot?: string
   finishWarning?: string
+  musicStatus?: EpisodeMusicStatus
+  storyContext?: NonNullable<Awaited<ReturnType<typeof readStoryContext>>>
+  /** This call stopped safely at a durable checkpoint; storage status has no transient marker. */
+  leaseYielded?: true
 }
+
+type EpisodeMusicStatus = { status:'pinned'|'pending-evidence'|'pending-mixer'; identity:EpisodeMusicPlan['identity']; season:number; reason?:string }
 
 type StoredEpisode = EpisodeKey & {
   version: 1
@@ -48,10 +68,18 @@ type StoredEpisode = EpisodeKey & {
   completed: number
   artifact: string
   published: boolean
+  musicStatus?: EpisodeMusicStatus
   finishWarning?: string
 }
 
-type Render = (plan: EpisodeRenderJob) => Promise<Buffer | { completed: number; total: number; master?: string; finishWarning?: string }>
+type Render = (plan: EpisodeRenderJob) => Promise<Buffer | {
+  completed: number
+  total: number
+  master?: string
+  finishWarning?: string
+  storyEvidence?: unknown
+  musicWitness?: NativeSeriesMusicWitness
+}>
 const episodeLocks = new Set<string>()
 const transientRenderCodes = new Set(['EAGAIN', 'EBUSY', 'ETIMEDOUT'])
 
@@ -96,12 +124,16 @@ function checkedCast(cast: unknown): string {
 function checkDraft(draft: EpisodeDraft): Omit<EpisodeDraft, 'cast'> {
   const { durationSeconds, scenes, dialogue, imagePrompt, videoPrompt, characters } = draft
   const nativeAudio = parseNativeVideoAudio(draft.nativeAudio)
+  const production = parseH3ProductionDirections(draft)
+  if (production.speechQuality && !nativeAudio) throw Error('La serie verificada requiere audio nativo.')
   if (!Number.isInteger(durationSeconds) || durationSeconds < 5 || durationSeconds > 3600) {
     throw Error('Duración de episodio inválida.')
   }
-  // Match the Host's explicit two-shot option without changing standard episode splits.
-  const shortPair = durationSeconds >= 6 && durationSeconds <= 15 && Array.isArray(scenes) && scenes.length === 2
-  const total = shortPair ? 2 : Math.ceil(durationSeconds / 15)
+  const musicPlan=parseEpisodeMusicPlan(draft.musicPlan,durationSeconds*24)
+  if(musicPlan&&(!nativeAudio||![nativeAudio.music,...(nativeAudio.shotAudio??[]).map(a=>a.music)]
+    .every(m=>/^(?:N\/A|none|no music|sin m[uú]sica)\.?$/iu.test(m.trim()))))
+    throw Error('La musica editorial necesita audio nativo sin musica incorporada.')
+  const total = localVideoShotLengths(durationSeconds, Array.isArray(scenes) ? scenes.length : undefined).length
   if (!Array.isArray(scenes) || scenes.length !== total || scenes.some(s => typeof s !== 'string' || s.length > 2000
     || s.includes('\0') || (total > 1 && !s.trim()))) throw Error('Se requiere una descripción por toma.')
   if (dialogue !== undefined && (!Array.isArray(dialogue) || dialogue.length !== total
@@ -110,10 +142,18 @@ function checkDraft(draft: EpisodeDraft): Omit<EpisodeDraft, 'cast'> {
   }
   if (draft.cast !== undefined) checkedCast(draft.cast)
   if (characters !== undefined && (!Array.isArray(characters) || characters.length < 1 || characters.length > 2
-    || characters.some(name => typeof name !== 'string' || !name.trim() || name.length > 64))) {
+    || characters.some(name => typeof name !== 'string' || !name.trim() || name.length > 218))) {
     throw Error('Indica uno o dos nombres o alias de personajes de la serie.')
   }
-  return { ...parseVideoBrief({ imagePrompt, videoPrompt }), durationSeconds, scenes,
+  for(const selector of characters??[])parseSeriesCastSelector('local',selector)
+  const visualAssets=parseSeriesArtSelections(draft.visualAssets,total)
+  const storyDraft = draft.storyDraft === undefined ? undefined : parseStoryDraft(draft.storyDraft,total)
+  return { ...parseVideoBrief({ imagePrompt, videoPrompt }), ...production, durationSeconds, scenes,
+    ...(storyDraft === undefined ? {} : { storyDraft }),
+    ...(musicPlan===undefined?{}:{ musicPlan }),
+    ...(visualAssets===undefined?{}:{ visualAssets }),
+    ...(draft.retainedEventContract===true?{ retainedEventContract:true as const }:{}),
+    ...(draft.retainedEventContract===true&&draft.naturalEnding===true?{ naturalEnding:true as const }:{}),
     ...(dialogue === undefined ? {} : { dialogue }), ...(characters === undefined ? {} : { characters }),
     ...(nativeAudio === undefined ? {} : { nativeAudio }) }
 }
@@ -133,6 +173,12 @@ function shotPlanIssue(draft: StoredEpisode['draft']): string | undefined {
     if (/<\s*\/?\s*d\b/iu.test(direction) || (line && /<\s*\/?\s*d\b/iu.test(line))) {
       return label + 'separa la frase literal de las acotaciones y no incluyas marcas <d>.'
     }
+    if (line && (draft.speechQuality === 'verified-series' || draft.speakerVoices !== undefined)) {
+      const speaker = marks[0]?.[1]?.trim().normalize('NFKC').toLowerCase()
+      if (!speaker || !draft.speakerVoices?.some(voice => voice.speaker.normalize('NFKC').toLowerCase() === speaker)) {
+        return label + 'la voz debe corresponder a un hablante registrado de la serie.'
+      }
+    }
     const action = direction.toLowerCase()
     if (seen.has(action)) return label + 'describe una acción distinta para esta toma.'
     seen.add(action)
@@ -140,14 +186,37 @@ function shotPlanIssue(draft: StoredEpisode['draft']): string | undefined {
   return undefined
 }
 
-function repairShotDraft(value: StoredEpisode, raw: unknown): StoredEpisode['draft'] {
+/** Reject an unsupported Singularity timeline before saving or dispatching it. */
+export function singularityShotPlanIssue(seconds: number, count: number, allowStandaloneSplit24=false,
+  allowStandaloneSplit60=false): string | undefined {
+  if (localVideoShotLengths(seconds, count,allowStandaloneSplit24,allowStandaloneSplit60).every(length => length <= 6)) return undefined
+  const required = Math.ceil(seconds / 6)
+  if (required > 240 || Math.floor(seconds / required) < 5) {
+    return 'SINGULARITY_SHOT_LIMIT: el perfil admite 5–6 s por toma, hasta 240 tomas; la duración de '
+      + seconds + ' s no cabe en una sola producción con este perfil.'
+  }
+  return 'SINGULARITY_SHOT_LIMIT: conserva durationSeconds=' + seconds + ' y el mismo guion. Envía scenes con '
+    + required + (seconds % 6 === 0 ? ' tomas de 6 s' : ' tomas de 5–6 s') + ' y dialogue con ' + required + ' entradas (usa "" en tomas sin habla). '
+    + 'Distribuye las acciones y frases literales en el nuevo plan; no repitas el plan de ' + count + ' tomas.'
+}
+
+function repairShotDraft(value: StoredEpisode, raw: unknown, singularity: boolean): StoredEpisode['draft'] {
   if (value.completed !== 0 || value.published) throw Error('No se puede reemplazar un plan con tomas verificadas.')
   if (value.draft.nativeAudio === undefined) throw Error('Repara primero el audio nativo del plan guardado.')
   if (!raw || typeof raw !== 'object' || !('scenes' in raw) || !('dialogue' in raw)
     || Object.keys(raw).some(k => k !== 'scenes' && k !== 'dialogue')
     || !Array.isArray(raw.scenes) || !Array.isArray(raw.dialogue)) throw Error('repairShots requiere scenes y dialogue.')
-  if (raw.scenes.length !== value.draft.scenes.length) throw Error('Conserva el número de tomas del episodio al reparar.')
-  const next = checkDraft({ ...value.draft, scenes: raw.scenes, dialogue: raw.dialogue })
+  const needsRepartition = singularity
+    && singularityShotPlanIssue(value.draft.durationSeconds, value.draft.scenes.length) !== undefined
+  if (!needsRepartition && raw.scenes.length !== value.draft.scenes.length) throw Error('Conserva el número de tomas del episodio al reparar.')
+  const { storyDraft: _previousStory, ...previousDraft } = value.draft
+  const next = checkDraft({ ...previousDraft, scenes: raw.scenes, dialogue: raw.dialogue })
+  if (needsRepartition) {
+    const spoken = (lines?: string[]) => (lines ?? []).map(line => line.trim()).filter(Boolean).join(' ')
+    if (spoken(next.dialogue) !== spoken(value.draft.dialogue)) {
+      throw Error('Conserva el diálogo literal y su orden al repartir el mismo episodio en más tomas.')
+    }
+  }
   if (value.draft.dialogue?.some(line => line.trim()) && !next.dialogue?.some(line => line.trim())) {
     throw Error('Conserva el diálogo nativo en el guion corregido.')
   }
@@ -155,19 +224,85 @@ function repairShotDraft(value: StoredEpisode, raw: unknown): StoredEpisode['dra
     && JSON.stringify(next.dialogue) === JSON.stringify(value.draft.dialogue)) {
     throw Error('Corrige la toma antes de reenviar el plan; no repitas los mismos argumentos.')
   }
-  const issue = shotPlanIssue(next)
+  const issue = (singularity ? singularityShotPlanIssue(next.durationSeconds, next.scenes.length) : undefined)
+    ?? shotPlanIssue(next)
   if (issue) throw Error(issue)
   return next
+}
+
+/** Reframe existing beats without changing story events or spoken text. */
+function reframeSingularityDraft(value: StoredEpisode): StoredEpisode['draft'] {
+  const { durationSeconds, scenes, dialogue, videoPrompt } = value.draft
+  const wanted = Math.ceil(durationSeconds / 6)
+  const baseIssue = shotPlanIssue(value.draft)
+  if (baseIssue) throw Error(baseIssue)
+  if (wanted > 240 || Math.floor(durationSeconds / wanted) < 5) {
+    throw Error(singularityShotPlanIssue(durationSeconds, scenes.length))
+  }
+  const lengths = localVideoShotLengths(durationSeconds, wanted)
+  const reframed: string[] = []
+  const speech: string[] = []
+  const marker = /\[speaker:\s*[^\[\]\r\n<>]{1,80}\]/giu
+  for (const [beat, original] of scenes.entries()) {
+    const from = Math.floor(beat * wanted / scenes.length)
+    const until = Math.floor((beat + 1) * wanted / scenes.length)
+    const count = until - from
+    const direction = original.trim() || videoPrompt
+    const cut = direction.match(/^\[(?:cut|scene change)\]\s*/iu)?.[0].trim()
+    const speakers = Array.from(direction.matchAll(marker), match => match[0])
+    const line = dialogue?.[beat] ?? ''
+    if (speakers.length > 1 || (speakers.length && !line.trim())) {
+      throw Error('SINGULARITY_REFRAME_REVIEW: corrige manualmente el hablante de la toma ' + (beat + 1) + '.')
+    }
+    const action = direction.replace(/^\[(?:cut|scene change)\]\s*/iu, '').replace(marker, '').trim()
+    const talk = Math.floor(count / 2)
+    const speechSeconds = lengths[from + talk]
+    if (speechSeconds === undefined) throw Error('SINGULARITY_REFRAME_REVIEW: encuadre fuera del plan.')
+    const words = line.match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu)?.length ?? 0
+    const letters = line.match(/[\p{L}\p{N}]/gu)?.length ?? 0
+    // A conservative planning heuristic, not a claim about decoded speech duration.
+    if (words > Math.floor(2.4 * speechSeconds) || letters > 9 * speechSeconds) {
+      throw Error('SINGULARITY_REFRAME_REVIEW: la frase literal de la toma ' + (beat + 1)
+        + ' no cabe con margen en ' + speechSeconds + ' s. Revisa con repairShots sin truncar ni duplicar el diálogo.')
+    }
+    if (count === 1) {
+      reframed.push(original)
+      speech.push(line)
+      continue
+    }
+    for (let part = 0; part < count; part++) {
+      const framing = part === talk
+        ? 'Frame the central action of this beat once.'
+        : part < talk ? 'Frame the setup immediately before the central action; do not perform it yet.'
+          : 'Hold on the immediate aftermath or an existing detail; do not repeat the central action.'
+      const prefix = part === 0 && cut ? cut + ' ' : ''
+      const label = 'Beat ' + (beat + 1) + ', framing ' + (part + 1) + '/' + count + '. '
+      const suffix = part === talk && speakers[0] ? ' ' + speakers[0] : ''
+      const shot = prefix + label + framing + ' Keep the same continuity; add no event or character. Existing beat: ' + action + suffix
+      if (shot.length > 2000) {
+        throw Error('SINGULARITY_REFRAME_REVIEW: la toma ' + (beat + 1) + ' requiere un encuadre manual para no truncarla.')
+      }
+      reframed.push(shot)
+      speech.push(part === talk ? line : '')
+    }
+  }
+  const { storyDraft: _previousStory, ...previousDraft } = value.draft
+  const plan = checkDraft({ ...previousDraft, scenes: reframed, ...(dialogue === undefined ? {} : { dialogue: speech }) })
+  const issue = singularityShotPlanIssue(plan.durationSeconds, plan.scenes.length) ?? shotPlanIssue(plan)
+  if (issue) throw Error(issue)
+  return plan
 }
 
 async function namedReferences(root: string, seriesId: string, selectors: string[] | undefined) {
   if (!selectors) return undefined
   const refs = await Promise.all(selectors.map(async (selector) => {
-    const result = await recallSeriesCharacter(root, seriesId, selector)
+    const result = await recallSeriesCastReference(root, seriesId, selector)
     if (!result) throw Error('No hay referencia guardada para el personaje ' + selector + '. Créala primero con Qwen-Image.')
     return result
   }))
-  if (new Set(refs.map(r => r.character.id)).size !== refs.length) throw Error('No repitas un personaje con otro alias.')
+  if (new Set(refs.map(r => r.character.id)).size !== refs.length
+    ||new Set(refs.map(r=>r.character.name.normalize('NFKC').toLowerCase())).size!==refs.length)
+    throw Error('No repitas un personaje con otro alias.')
   return refs.map(r => ({ name: r.character.name, png: r.png }))
 }
 
@@ -217,6 +352,9 @@ async function writeEpisode(folder: string, value: StoredEpisode): Promise<void>
   try {
     await writeFile(temp, JSON.stringify(value), { flag: 'wx', mode: 0o600 })
     await rename(temp, file)
+    // The legacy episode JSON remains the authoritative operational checkpoint.
+    // Reconcile its SQLite story index immediately, before another render.
+    await recordStoryCheckpoint(folder, value)
   } finally {
     await rm(temp, { force: true })
   }
@@ -241,7 +379,10 @@ async function publish(root: string, value: StoredEpisode, source: Buffer | stri
   const folder = await childFolder(root, ['.artifacts', 'generated-videos'], true)
   if (folder === undefined) throw Error('No se encontró una carpeta de videos válida.')
   const target = join(folder, value.artifact)
-  if (await validMaster(target)) return
+  if (await validMaster(target)) {
+    await recordWorkspaceVideoLanguage(target,value.draft.nativeAudio?.language)
+    return
+  }
   const temp = join(folder, randomUUID() + '.tmp')
   try {
     if (typeof source === 'string') {
@@ -253,6 +394,7 @@ async function publish(root: string, value: StoredEpisode, source: Buffer | stri
     }
     signal.throwIfAborted()
     await rename(temp, target)
+    await recordWorkspaceVideoReceipt(target,value.draft.nativeAudio?.language).catch(()=>{})
   } finally {
     await rm(temp, { force: true })
   }
@@ -269,9 +411,15 @@ async function view(root: string, value: StoredEpisode): Promise<EpisodeStatus> 
     durationSeconds: draft.durationSeconds, state: 'pending', requiresNativeAudio: true,
     ...(draft.scenes[0] === undefined ? {} : { nextScene: draft.scenes[0] }),
   }
+  const series = await childFolder(root, ['.artifacts', 'series', 'show-' + seriesId], false)
+  const storyContext = series === undefined ? undefined
+    : await readStoryContext(series, seriesId, episode, { revisionSha:storyCheckpointRevisionSha(value),
+      completed:value.completed,published:value.published })
   const status: EpisodeStatus = {
     seriesId, episode, cast, completed, total: draft.scenes.length,
     durationSeconds: draft.durationSeconds, state: value.published ? 'complete' : 'pending',
+    ...(storyContext === undefined ? {} : { storyContext }),
+    ...(value.musicStatus===undefined?{}:{ musicStatus:value.musicStatus }),
     ...(completed > 0 ? { lastCompletedScene: draft.scenes[completed - 1] } : {}),
     ...(completed < draft.scenes.length ? { nextScene: draft.scenes[completed] } : {}),
   }
@@ -307,6 +455,19 @@ export async function currentEpisode(cwd: string, seriesId: string): Promise<Epi
   return latest ? view(root, latest) : undefined
 }
 
+/** Read the authored universe at a story clock and separate audience cursor.
+ * @param cwd - Authorized workspace.
+ * @param seriesId - Stable project slug.
+ * @param query - Narrative and presentation clocks.
+ * @returns Scoped planned history, never a canon certificate.
+ */
+export async function readSeriesStoryHistory(cwd:string,seriesId:string,query:HistoricalStoryQuery){
+  validateKey({ seriesId,episode:1 })
+  const root=await realpath(resolve(cwd))
+  const folder=await childFolder(root,['.artifacts','series','show-'+seriesId],false)
+  return folder===undefined?undefined:await readHistoricalStoryPlan(folder,seriesId,query)
+}
+
 /**
  * Read one episode's saved progress, without creating files or renting the GPU.
  * @param cwd - Authorized workspace.
@@ -322,6 +483,29 @@ export async function readStoredEpisodeStatus(cwd: string, key: EpisodeKey): Pro
   return value === undefined ? undefined : await view(root, value)
 }
 
+function episodePlanIdentity(value: StoredEpisode,references?:readonly { name:string;png:Buffer }[]): string {
+  return createHash('sha256').update(JSON.stringify({
+    version:value.version,seriesId:value.seriesId,episode:value.episode,draft:value.draft,cast:value.cast,artifact:value.artifact,
+    references:references?.map(r=>({ name:r.name,sha:createHash('sha256').update(r.png).digest('hex') }))??[],
+  })).digest('hex')
+}
+
+/** Read the exact saved plan identity and current verified ledger checkpoint.
+ * @param cwd - Authorized workspace.
+ * @param key - Existing series and episode.
+ * @returns Immutable plan identity and current ledger status, or absent.
+ */
+export async function readStoredEpisodeCheckpoint(cwd:string,key:EpisodeKey):Promise<{ planSha:string;status:EpisodeStatus }|undefined>{
+  validateKey(key)
+  const root=await realpath(resolve(cwd))
+  const folder=await childFolder(root,['.artifacts','series','show-'+key.seriesId],false)
+  if(!folder)return undefined
+  const value=await readEpisode(folder,key)
+  if(!value)return undefined
+  const references=await namedReferences(root,key.seriesId,value.draft.characters)
+  return { planSha:episodePlanIdentity(value,references),status:await view(root,value) }
+}
+
 /**
  * Save a complete episode plan once and continue it in bounded render calls.
  * @param cwd - Authorized workspace.
@@ -334,10 +518,29 @@ export async function readStoredEpisodeStatus(cwd: string, key: EpisodeKey): Pro
  */
 export async function advanceStoredEpisode(
   cwd: string, key: EpisodeKey, input: EpisodeDraft | undefined, signal: AbortSignal, render: Render,
-  options: { finish?: boolean; legacyAudio?: NativeVideoAudio; repairShots?: unknown } = {},
+  options: {
+    finish?: boolean
+    legacyAudio?: NativeVideoAudio
+    repairShots?: unknown
+    singularity?: boolean
+    /** Soft admission budget; an already dispatched shot may finish and persist. */
+    leaseBudgetMs?: number
+    /** Host/test clock, never a model-provided tool argument. */
+    monotonicNow?: () => number
+    /** Host-owned queue pin; never a model-supplied revision. */
+    expectedPlanSha?: string
+  } = {},
 ): Promise<EpisodeStatus> {
   validateKey(key)
   signal.throwIfAborted()
+  const { leaseBudgetMs, monotonicNow = () => performance.now() } = options
+  if (leaseBudgetMs !== undefined && (!Number.isSafeInteger(leaseBudgetMs) || leaseBudgetMs <= 0)) {
+    throw Error('Presupuesto de render inválido.')
+  }
+  if(options.expectedPlanSha!==undefined&&(!/^[a-f0-9]{64}$/u.test(options.expectedPlanSha)
+    ||input!==undefined||options.repairShots!==undefined||options.legacyAudio!==undefined)){
+    throw Error('La cola requiere el plan exacto guardado, sin reemplazos.')
+  }
   const checked = input === undefined ? undefined : checkDraft(input)
   const legacyAudio = parseNativeVideoAudio(options.legacyAudio)
   if (legacyAudio !== undefined && checked !== undefined) {
@@ -350,7 +553,10 @@ export async function advanceStoredEpisode(
   if (repair !== undefined && (checked !== undefined || legacyAudio !== undefined)) {
     throw Error('Usa repairShots solo al reanudar, sin reemplazar el reparto ni el audio nativo.')
   }
-  const preflight = checked === undefined ? undefined : shotPlanIssue(checked)
+  const singularity = options.singularity === true
+  const preflight = checked === undefined ? undefined
+    : (singularity ? singularityShotPlanIssue(checked.durationSeconds, checked.scenes.length) : undefined)
+      ?? shotPlanIssue(checked)
   if (preflight !== undefined) throw Error(preflight)
   const root = await realpath(resolve(cwd))
   const parts = ['.artifacts', 'series', 'show-' + key.seriesId]
@@ -362,10 +568,16 @@ export async function advanceStoredEpisode(
     const folder = await childFolder(root, parts, checked !== undefined)
     if (folder === undefined) throw Error('No hay plan guardado para este episodio.')
     let value = await readEpisode(folder, key)
+    // Recover an interrupted JSON-to-index projection only on the authorized
+    // advance path. Status queries remain read-only and never create a Bible.
+    if (value !== undefined) await recordStoryCheckpoint(folder, value)
     let references
+    let artReferences:SeriesArtReference[]|undefined
     if (value === undefined) {
       if (checked === undefined) throw Error('No hay plan guardado para este episodio.')
       references = await namedReferences(root, key.seriesId, checked.characters)
+      artReferences=await resolveSeriesArtReferences(root,checked.visualAssets)
+      if(checked.musicPlan)await pinEpisodeMusic(root,key.seriesId,key.episode,checked.musicPlan.season,checked.musicPlan.identity,signal)
       const seeded = await prepareEpisode(root, {
         ...key, cast: input?.cast, imagePrompt: checked.imagePrompt, videoPrompt: checked.videoPrompt,
       })
@@ -373,12 +585,13 @@ export async function advanceStoredEpisode(
       value = {
         ...key, version: 1, draft: checked, cast: seeded.series.cast, completed: 0,
         artifact: 'minimax-h3-' + randomUUID() + '.mp4', published: false,
+        ...(checked.musicPlan?{ musicStatus:{ status:'pinned' as const,identity:checked.musicPlan.identity,season:checked.musicPlan.season } }:{}),
       }
       await writeEpisode(folder, value)
     } else if (checked !== undefined && (JSON.stringify(checked) !== JSON.stringify(value.draft)
       || (input?.cast !== undefined && input.cast !== value.cast))) throw Error('Este episodio ya tiene otro plan guardado.')
     if (repair !== undefined) {
-      const draft = repairShotDraft(value, repair)
+      const draft = repairShotDraft(value, repair, singularity)
       signal.throwIfAborted()
       value = { ...value, draft, artifact: 'minimax-h3-' + randomUUID() + '.mp4' }
       await writeEpisode(folder, value)
@@ -398,30 +611,75 @@ export async function advanceStoredEpisode(
     } else if (legacyAudio !== undefined) {
       throw Error('El episodio ya tiene audio nativo o no contiene diálogo; reanuda sin nativeAudio.')
     }
+    if (singularity && checked === undefined && repair === undefined && legacyAudio === undefined
+      && !value.published && value.completed === 0
+      && singularityShotPlanIssue(value.draft.durationSeconds, value.draft.scenes.length) !== undefined) {
+      if(options.expectedPlanSha!==undefined)throw Error('La cola requiere una revisión explícita del plan incompatible.')
+      const draft = reframeSingularityDraft(value)
+      signal.throwIfAborted()
+      value = { ...value, draft, artifact: 'minimax-h3-' + randomUUID() + '.mp4' }
+      await writeEpisode(folder, value)
+    }
     const total = value.draft.scenes.length
     if (value.published) return await view(root, value)
-    const blocked = shotPlanIssue(value.draft)
-    if (blocked) throw Error(blocked + (value.completed === 0 ? ' Reanuda este episodio con repairShots corregido.' : ' Conserva las tomas verificadas.'))
+    const blocked = (singularity ? singularityShotPlanIssue(value.draft.durationSeconds, total) : undefined)
+      ?? shotPlanIssue(value.draft)
+    if (blocked) throw Error(blocked + (value.completed === 0
+      ? ' Reanuda el mismo episodio con resume=true, seriesId=' + key.seriesId + ', episode=' + key.episode
+        + ' y repairShots={scenes, dialogue}. No vuelvas a crear la serie.'
+      : ' Conserva las tomas verificadas; no reemplaces el plan guardado.'))
     const brief = parseVideoBrief({
       imagePrompt: value.cast + '\n' + value.draft.imagePrompt,
       videoPrompt: value.cast + '\n' + value.draft.videoPrompt,
     })
     references ??= await namedReferences(root, key.seriesId, value.draft.characters)
-    const { characters: _characters, ...renderDraft } = value.draft
+    artReferences??=await resolveSeriesArtReferences(root,value.draft.visualAssets)
+    const { characters: _characters, storyDraft: _storyDraft, visualAssets:_visualAssets,
+      musicPlan:_musicPlan, ...renderDraft } = value.draft
     const job = {
       ...renderDraft, ...brief, workspace: root,
       ...(references === undefined ? {} : { characterReferences: references }),
+      ...(value.draft.characters?.some(name=>name.startsWith('@universal::'))?{ universalCast:true as const }:{}),
+      ...(artReferences===undefined?{}:{ artReferences }),
       series: { id: key.seriesId, episode: key.episode, cast: value.cast },
     }
+    // The first shot always starts. Yield only between verified checkpoints,
+    // never abort a good take just because this tool lease is almost spent.
+    const deadline = options.finish && leaseBudgetMs !== undefined ? monotonicNow() + leaseBudgetMs : undefined
     do {
-      const result = await renderEpisodeStep(render, job, signal, options.finish === true, value.completed, total)
+      const revisionSha=storyCheckpointRevisionSha(value)
+      const result = await renderEpisodeStep(render, { ...job,storyCheckpoint:{ revisionSha,completed:value.completed } },
+        signal, options.finish === true, value.completed, total)
       signal.throwIfAborted()
       const source = Buffer.isBuffer(result) ? result : result.master
+      if (!Buffer.isBuffer(result) && result.storyEvidence !== undefined) {
+        if (!Number.isSafeInteger(result.completed)||result.completed<value.completed||result.completed>total||result.total!==total)
+          throw Error('Progreso de evidencia narrativa inválido.')
+        await recordAcceptedStoryEvidence(folder,key.seriesId,key.episode,revisionSha,result.completed,result.storyEvidence)
+      }
       if (source !== undefined) {
         await publish(root, value, source, signal)
         const warning = Buffer.isBuffer(result) ? undefined : result.finishWarning
         value = { ...value, published: true, completed: total,
           ...(validFinishWarning(warning) ? { finishWarning: warning } : {}),
+        }
+        const music:EpisodeMusicPlan|undefined=value.draft.musicPlan
+        if(music){
+          const base:{ identity:EpisodeMusicPlan['identity']; season:number }={ identity:music.identity,season:music.season }
+          value={ ...value,musicStatus:{ ...base,status:'pending-evidence',
+            reason:'Montaje nativo conservado; faltan evidencias audiovisuales independientes.' } }
+          await writeEpisode(folder,value)
+          if(!Buffer.isBuffer(result)&&result.musicWitness?.frames===value.draft.durationSeconds*24){
+            try{
+              const published=join(root,'.artifacts','generated-videos',value.artifact)
+              const info=await lstat(published)
+              if(!info.isFile()||info.isSymbolicLink()||info.size>128*1024*1024)throw Error('Unsafe native master.')
+              await stageNativeEpisodeMusic(root,key.seriesId,key.episode,music,await readFile(published,{ signal }),
+                value.draft.dialogue??[],result.musicWitness,signal)
+              value={ ...value,musicStatus:{ ...base,status:'pending-mixer',
+                reason:'Musica aprobada preparada; falta calificar el mezclador local.' } }
+            }catch{signal.throwIfAborted()}
+          }
         }
       } else {
         if (Buffer.isBuffer(result) || result.total !== total || !Number.isSafeInteger(result.completed)
@@ -432,6 +690,10 @@ export async function advanceStoredEpisode(
         value = { ...value, completed: result.completed }
       }
       await writeEpisode(folder, value)
+      signal.throwIfAborted()
+      if (!value.published && deadline !== undefined && monotonicNow() >= deadline) {
+        return { ...await view(root, value), leaseYielded: true }
+      }
     } while (options.finish && !value.published)
     return await view(root, value)
   } finally {

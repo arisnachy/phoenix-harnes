@@ -16,7 +16,7 @@ import { MockAdapter, textResponse, toolCallResponse } from './mock-adapter.ts'
 import { CodeRuntime } from '@phoenix-ai/dsh-code-runtime'
 import type { CodeRunRequest, CodeRunResult } from '@phoenix-ai/dsh-code-runtime'
 
-async function harness(adapter: MockAdapter, maxParallelToolCalls?: number) {
+async function harness(adapter: MockAdapter, maxParallelToolCalls?: number, maxStepsPerTurn?: number) {
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
@@ -26,6 +26,7 @@ async function harness(adapter: MockAdapter, maxParallelToolCalls?: number) {
   await ctx.plugin(AgentLoop, {
     agents: [],
     ...maxParallelToolCalls === undefined ? {} : { maxParallelToolCalls },
+    ...maxStepsPerTurn === undefined ? {} : { maxStepsPerTurn },
   })
   ctx.llm.registerAdapter(['mock'], adapter)
   return ctx
@@ -97,6 +98,48 @@ async function until(predicate: () => boolean): Promise<void> {
 }
 
 describe('tool-call scheduler: grouping and barriers', () => {
+  it('uses repeated unchanged read evidence to request a new strategy without blocking a legitimate reread', async () => {
+    const adapter = new MockAdapter([
+      ...Array.from({ length: 4 }, (_, i) => toolCallResponse(`read-${i}`, 'read', { path: 'file.ts' })),
+      textResponse('verified'),
+    ])
+    const ctx = await harness(adapter)
+    let reads = 0
+    ctx.tools.register(defineContentToolFixture({
+      name: 'read', description: 'read fixture', parameters: { path: { type: 'string', required: true } },
+      async execute() { reads++; return [{ type: 'text', text: reads === 4 ? 'changed' : 'unchanged' }] },
+    }))
+    const agent = ctx.agentLoop.create(SessionId('evidence-adaptive-repetition'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Inspect and fix the code.' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    expect(reads).toBe(4)
+    const hints = events(agent).filter(event => event.type === 'user/message'
+      && event.data.source.kind === 'plugin' && event.data.source.plugin === 'agent-loop-evidence-strategy')
+    expect(hints).toHaveLength(1)
+    expect(adapter.requests[3]?.messages.some(message => message.role === 'user'
+      && message.source.kind === 'plugin' && message.source.plugin === 'agent-loop-evidence-strategy')).toBe(true)
+  })
+  it('keeps the failure budget across internal checkpoints without blocking a new human mission', async () => {
+    const adapter = new MockAdapter([
+      ...Array.from({ length: 5 }, (_, i) => toolCallResponse(`checkpoint-${i}`, 'checkpoint_flaky', { id: 'same' })),
+      textResponse('failed after bounded attempts'),
+      toolCallResponse('new-human', 'checkpoint_flaky', { id: 'same' }), textResponse('checked'),
+    ])
+    const ctx = await harness(adapter, undefined, 2)
+    let dispatches = 0
+    ctx.tools.register(defineContentToolFixture({
+      name: 'checkpoint_flaky', description: 'fixture', parameters: { id: { type: 'string', required: true } },
+      async execute() { dispatches++; throw Error('fixture unavailable') },
+    }))
+    const agent = ctx.agentLoop.create(SessionId('mission-checkpoint-retry'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Recover the task.' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    expect(dispatches).toBe(3)
+    expect(events(agent).filter(event => event.type === 'tool/result' && event.data.error?.code === 'PHOENIX_REPEATED_TOOL_FAILURE')).toHaveLength(2)
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Try again as a new task.' }], source: { kind: 'user' } }))
+    await agent.whenIdle()
+    expect(dispatches).toBe(4)
+  })
   it.each([
     { input: ['bad', 'bad', 'bad', 'bad', 'good'], dispatched: ['bad', 'bad', 'bad', 'good'], blocked: [3] },
     { input: ['bad', 'other', 'bad', 'good', 'bad', 'other', 'bad', 'other', 'other', 'good'], dispatched: ['bad', 'other', 'bad', 'good', 'bad', 'other', 'other', 'good'], blocked: [6, 8] },

@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import {mkdtempSync,writeFileSync,readFileSync,readdirSync,existsSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join,dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import {verifyHostConfig,MODEL_ASSETS,UPSTREAM_COMMIT} from './provision-contract.mjs';
+const root=dirname(fileURLToPath(import.meta.url)),sha=x=>createHash('sha256').update(x).digest('hex');
+assert.equal(UPSTREAM_COMMIT,'6664d75f459d06a9672ac8fbf28ffec59fbaf71a');assert.equal(MODEL_ASSETS.length,4);
+assert(MODEL_ASSETS.every(m=>/^[0-9a-f]{64}$/.test(m[3])&&m[2]>0));
+const tmp=mkdtempSync(join(tmpdir(),'phoenix-portable-test-'));
+const p=join(tmp,'untrusted.json'),body=JSON.stringify({schemaVersion:1,runtimeRoot:'relative-path'});writeFileSync(p,body);
+await assert.rejects(()=>verifyHostConfig(p,sha('wrong')),/digest mismatch/);
+await assert.rejects(()=>verifyHostConfig(p,sha(body)),/canonical local absolute path/);
+const noConfig=spawnSync(process.execPath,[join(root,'ng-worker-preview.mjs'),'--dry-run',p],{env:{...process.env,PHOENIX_NG_HOST_CONFIG:'',PHOENIX_NG_HOST_CONFIG_SHA256:''},encoding:'utf8'});
+assert.notEqual(noConfig.status,0);assert.match(noConfig.stderr,/Trusted host config digest required/);
+const noLease=spawnSync(process.execPath,[join(root,'ng-worker-preview.mjs'),'--render',p],{env:{...process.env,PHOENIX_NG_GPU_LEASE:''},encoding:'utf8'});assert.notEqual(noLease.status,0);assert.match(noLease.stderr,/controlled GPU lease/);
+for(const f of readdirSync(root,{withFileTypes:true}).filter(e=>e.isFile()&&/\.(mjs|py)$/.test(e.name))){const s=readFileSync(join(root,f.name),'utf8');assert(!/[A-Za-z]:[\\/]Users[\\/]/i.test(s));}
+console.log('PASS pinned source/models, wrong config hash, unsafe relative path, worker without trusted config, render without GPU lease, no personal paths. Full positive attestation requires separate provisioned runtime.');

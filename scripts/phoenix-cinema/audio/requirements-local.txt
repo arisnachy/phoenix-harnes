@@ -1,0 +1,4 @@
+# Existing local Python runtime; these pins reproduce the tested environment.
+# Never auto-install at render time or download from network.
+numpy==2.5.5
+imageio-ffmpeg==0.8.2

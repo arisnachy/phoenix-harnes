@@ -1,109 +1,5 @@
-/** CPU-only PyAV assembly of an exact, bounded scene plan. */
-export const assembleLocalH3Scenes = String.raw`import json, sys
-from fractions import Fraction
-import av
-import numpy as np
-from PIL import Image
-
-FPS = 24
-SR = 48000
-clips = json.load(open(sys.argv[1], encoding="utf-8-sig"))
-assert 1 <= len(clips) <= 240
-with av.open(clips[0]["path"]) as first:
-    stream = first.streams.video[0]
-    WIDTH, HEIGHT = stream.width, stream.height
-    assert (WIDTH, HEIGHT) in ((864, 480), (1344, 768))
-wanted = sum(x["keepFrames"] for x in clips)
-anchor = None
-if len(sys.argv) >= 4:
-    with Image.open(sys.argv[3]) as im:
-        anchor = np.asarray(im.convert('RGB').resize((96, 54)), dtype=np.float32)
-
-def small(frame):
-    return np.asarray(frame.to_image().resize((96, 54)), dtype=np.float32)
-
-def delta(a, b):
-    return float(np.abs(a - b).mean())
-
-def choose_join_offset(tail, incoming, maximum):
-    # A verified ambient-only continuation may discard a replayed action prefix.
-    # Compare both appearance and signed motion; no overlap proof, no automatic trim.
-    if maximum < 1 or len(tail) < 4 or len(incoming) < 5:
-        return 0
-    target = tail[-1]
-    prefix = incoming[0]
-    if delta(target, prefix) > 26:
-        return 0
-    velocity = (target - tail[0]) / (len(tail) - 1)
-    difference = np.abs(target - prefix).mean(axis=2)
-    moving = (difference >= 5) | (np.abs(velocity).mean(axis=2) >= 1.5)
-    fraction = float(moving.mean())
-    if fraction < .004 or fraction > .65:
-        return 0
-    def score(frame, after):
-        visual = delta(target[moving], frame[moving])
-        change = (after - frame) / 2
-        effort = delta(velocity[moving], change[moving])
-        return visual + .25 * effort
-    baseline = score(prefix, incoming[2])
-    if baseline < 2.5:
-        return 0
-    options = []
-    for i in range(1, min(maximum, len(incoming)-3) + 1):
-        frame = incoming[i]
-        distance = delta(target, frame)
-        if distance <= 10:
-            options.append((score(frame, incoming[i+2]), i))
-    if not options:
-        return 0
-    best, i = min(options)
-    return i if best <= baseline * .73 and baseline - best >= 2.5 else 0
-
-def motion_reference(frame):
-    return np.asarray(frame.to_image().resize((128, 72)), dtype=np.float32)
-
-def match_opening(path, tail, start, maximum):
-    if not tail or maximum < 1:
-        return start
-    frames = []
-    with av.open(path) as source:
-        for i, frame in enumerate(source.decode(video=0)):
-            if i >= start:
-                frames.append(motion_reference(frame))
-            if i >= start + maximum + 2:
-                break
-    return start + choose_join_offset(tail, frames, maximum)
-
-def anchor_prefix(path, prior):
-    # A deliberately held opening, or a proper continuation, is not a cast flash.
-    if anchor is None or prior is None or delta(anchor, prior) < 12:
-        return 0
-    with av.open(path) as source:
-        for i, frame in enumerate(source.decode(video=0)):
-            if i > 12:
-                return 0
-            distance = delta(small(frame), anchor)
-            if distance > 7:
-                if i < 2 or distance < 16:
-                    return 0
-                break
-        else:
-            return 0
-    # Fail closed when the prefix is audible: never clip uncertain speech.
-    with av.open(path) as source:
-        rs = av.AudioResampler(format='fltp', layout='stereo', rate=SR)
-        left = i * SR // FPS
-        for frame in source.decode(audio=0):
-            frame.pts = None
-            for block in rs.resample(frame):
-                count = min(left, block.samples)
-                values = block.to_ndarray()[:, :count]
-                if count and (not np.isfinite(values).all() or float(np.max(np.abs(values))) > .02):
-                    return 0
-                left -= count
-                if left == 0:
-                    return i
-    return 0
+/** Shared PR #2743 exposure and color equalization; only actual matching textures qualify. */
+export const localH3ContinuityGrade=String.raw`
 # Shot-local CPU finishing: fail closed on intentional edits or unmatched geometry.
 def surface(frame):
     return frame.reformat(width=96, height=54, format="yuv420p").to_ndarray().reshape(-1).copy()
@@ -211,6 +107,129 @@ def apply_tables(frame, tables):
         target.update(data)
     return graded
 
+`
+
+/** CPU-only PyAV assembly of an exact, bounded scene plan. */
+export const assembleLocalH3Scenes = String.raw`import json, sys
+from fractions import Fraction
+import av
+import numpy as np
+from PIL import Image
+
+FPS = 24
+SR = 48000
+clips = json.load(open(sys.argv[1], encoding="utf-8-sig"))
+assert 1 <= len(clips) <= 240
+with av.open(clips[0]["path"]) as first:
+    stream = first.streams.video[0]
+    WIDTH, HEIGHT = stream.width, stream.height
+    assert (WIDTH, HEIGHT) in ((864, 480), (1344, 768))
+wanted = sum(x["keepFrames"] for x in clips)
+bed = clips[0].get("bed")
+if bed not in (None, "rain", "wind") or any(clip.get("bed") != bed for clip in clips):
+    raise ValueError("Invalid continuous sound bed")
+bed_rng = np.random.default_rng(24103)
+kernel = np.hanning(35 if bed == "wind" else 11).astype(np.float32)
+kernel /= np.linalg.norm(kernel)
+bed_history = np.zeros(len(kernel)-1, dtype=np.float32)
+
+def room_bed(count):
+    global bed_history
+    raw = bed_rng.standard_normal(count, dtype=np.float32)
+    stitched = np.concatenate((bed_history, raw))
+    bed_history = stitched[-(len(kernel)-1):]
+    return np.convolve(stitched, kernel, mode="valid") * .008
+anchor = None
+if len(sys.argv) >= 4:
+    with Image.open(sys.argv[3]) as im:
+        anchor = np.asarray(im.convert('RGB').resize((96, 54)), dtype=np.float32)
+
+def small(frame):
+    return np.asarray(frame.to_image().resize((96, 54)), dtype=np.float32)
+
+def delta(a, b):
+    return float(np.abs(a - b).mean())
+
+def choose_join_offset(tail, incoming, maximum):
+    # A verified ambient-only continuation may discard a replayed action prefix.
+    # Compare both appearance and signed motion; no overlap proof, no automatic trim.
+    if maximum < 1 or len(tail) < 4 or len(incoming) < 5:
+        return 0
+    target = tail[-1]
+    prefix = incoming[0]
+    if delta(target, prefix) > 26:
+        return 0
+    velocity = (target - tail[0]) / (len(tail) - 1)
+    difference = np.abs(target - prefix).mean(axis=2)
+    moving = (difference >= 5) | (np.abs(velocity).mean(axis=2) >= 1.5)
+    fraction = float(moving.mean())
+    if fraction < .004 or fraction > .65:
+        return 0
+    def score(frame, after):
+        visual = delta(target[moving], frame[moving])
+        change = (after - frame) / 2
+        effort = delta(velocity[moving], change[moving])
+        return visual + .25 * effort
+    baseline = score(prefix, incoming[2])
+    if baseline < 2.5:
+        return 0
+    options = []
+    for i in range(1, min(maximum, len(incoming)-3) + 1):
+        frame = incoming[i]
+        distance = delta(target, frame)
+        if distance <= 10:
+            options.append((score(frame, incoming[i+2]), i))
+    if not options:
+        return 0
+    best, i = min(options)
+    return i if best <= baseline * .73 and baseline - best >= 2.5 else 0
+
+def motion_reference(frame):
+    return np.asarray(frame.to_image().resize((128, 72)), dtype=np.float32)
+
+def match_opening(path, tail, start, maximum):
+    if not tail or maximum < 1:
+        return start
+    frames = []
+    with av.open(path) as source:
+        for i, frame in enumerate(source.decode(video=0)):
+            if i >= start:
+                frames.append(motion_reference(frame))
+            if i >= start + maximum + 2:
+                break
+    return start + choose_join_offset(tail, frames, maximum)
+
+def anchor_prefix(path, prior):
+    # A deliberately held opening, or a proper continuation, is not a cast flash.
+    if anchor is None or prior is None or delta(anchor, prior) < 12:
+        return 0
+    with av.open(path) as source:
+        for i, frame in enumerate(source.decode(video=0)):
+            if i > 12:
+                return 0
+            distance = delta(small(frame), anchor)
+            if distance > 7:
+                if i < 2 or distance < 16:
+                    return 0
+                break
+        else:
+            return 0
+    # Fail closed when the prefix is audible: never clip uncertain speech.
+    with av.open(path) as source:
+        rs = av.AudioResampler(format='fltp', layout='stereo', rate=SR)
+        left = i * SR // FPS
+        for frame in source.decode(audio=0):
+            frame.pts = None
+            for block in rs.resample(frame):
+                count = min(left, block.samples)
+                values = block.to_ndarray()[:, :count]
+                if count and (not np.isfinite(values).all() or float(np.max(np.abs(values))) > .02):
+                    return 0
+                left -= count
+                if left == 0:
+                    return i
+    return 0
+`+localH3ContinuityGrade+String.raw`
 def read_handle(path, start, count):
     start = max(0, start)
     with av.open(path) as source:
@@ -304,7 +323,7 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
                         break
                 tables, transient = opening_grade(previous_surface, opening, initial_colors[1] == 1, previous_edge)
         # The visual gate also protects deliberate cuts from level matching.
-        if tables is not None and flags[i] & 2 and previous_audio is not None:
+        if bed is None and tables is not None and flags[i] & 2 and previous_audio is not None:
             path, end, previous_flags, previous_gain = previous_audio
             tail = read_handle(path, end - SR, SR) * previous_gain
             head = read_handle(clip["path"], skip * SR // FPS, SR)
@@ -341,6 +360,16 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
                         pts = np.arange(audio_pts, audio_pts + count)
                         ramp = np.minimum(1., np.minimum((pts - audio_start) / 240, (audio_end - 1 - pts) / 240))
                         values *= ramp
+                    if bed is not None:
+                        voice = clip.get("speech")
+                        if voice is None:
+                            values.fill(0)
+                        else:
+                            relative = (audio_pts - audio_start + np.arange(count)) / SR + video_skip / FPS
+                            rise = np.clip((relative - (float(voice["start"]) - .18)) / .10, 0, 1)
+                            fall = np.clip(((float(voice["end"]) + .22) - relative) / .12, 0, 1)
+                            values *= (rise * fall).astype(np.float32)
+                        values += room_bed(count)
                     write_audio(np.ascontiguousarray(values))
         with av.open(clip["path"]) as source:
             if not source.streams.audio:
@@ -381,7 +410,10 @@ with av.open(sys.argv[2], "w", options={"movflags":"+faststart"}) as output:
         if audio_pts == audio_end - keep * SR // FPS:
             raise ValueError("Empty native MiniMax audio: " + clip["path"])
         while audio_pts < audio_end:
-            write_audio(np.zeros((2, min(1024, audio_end - audio_pts)), dtype=np.float32))
+            padding = np.zeros((2, min(1024, audio_end - audio_pts)), dtype=np.float32)
+            if bed is not None:
+                padding += room_bed(padding.shape[1])
+            write_audio(padding)
         previous_audio = (clip["path"], (skip + keep) * SR // FPS, flags[i], gain)
     for stream in (video, audio):
         for packet in stream.encode():

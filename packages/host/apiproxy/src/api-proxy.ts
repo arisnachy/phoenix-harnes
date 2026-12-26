@@ -1,3 +1,4 @@
+import { previewAttachmentContent } from './preview-attachment.ts'
 /**
  * Host-side ApiProxy implementation. Signature discipline: unary takes the
  * narrow RpcRequest<P> and echoes request.rpcId on the RpcResponse<T>.
@@ -263,6 +264,7 @@ function fileBlockIn(content: unknown, match: (ref: FileAttachmentRef) => boolea
 
 /** Search every durable event carrier that can own model-visible content. */
 function imageInEvent(event: SessionEvent, match: (ref: ImageAttachmentRef) => boolean): ImageAttachmentRef | undefined {
+  if (event.type === 'tool/media-preview') return imageBlockIn(previewAttachmentContent(event), match)
   const data = event.data as {
     content?: unknown
     message?: { content?: unknown }
@@ -299,6 +301,11 @@ function referencedImage(events: readonly SessionEvent[], attachmentId: string):
 /** Resolve one arbitrary-file reference matching an opaque attachment id. */
 function referencedFile(events: readonly SessionEvent[], attachmentId: string): FileAttachmentRef | undefined {
   for (const event of events) {
+    if (event.type === 'tool/media-preview') {
+      const found = fileBlockIn(previewAttachmentContent(event), ref => String(ref.attachmentId) === attachmentId)
+      if (found !== undefined) return found
+      continue
+    }
     const data = event.data as {
       content?: unknown
       message?: { content?: unknown }
@@ -427,10 +434,11 @@ async function buildModelCatalog(ctx: Context): Promise<{
       // A single stale model must not hide every other model of this provider.
       const entries = outcomes.flatMap(outcome => outcome.status === 'fulfilled' ? [outcome.value] : [])
       const rejected = outcomes.filter(outcome => outcome.status === 'rejected')
-      if (entries.length === 0 && rejected.length > 0) throw rejected[0]!.reason
+      const firstRejected = rejected[0]
+      if (entries.length === 0 && firstRejected !== undefined) throw firstRejected.reason
       const warning: ModelCatalogFailure | undefined = rejected.length === 0 ? undefined : {
         id: provider.id, name: provider.name,
-        message: `${rejected.length} model(s) unavailable: ${String(rejected[0]!.reason)}`,
+        message: `${rejected.length} model(s) unavailable: ${String(firstRejected?.reason)}`,
       }
       const hasPhoenixAutoPair = provider.id === 'openai-codex'
         && entries.some(model => model.id === PHOENIX_CODEX_AUTO_PLANNER_MODEL)
@@ -2314,7 +2322,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     try {
       return await Promise.race([
         probe(),
-        new Promise<undefined>(resolve => {
+        new Promise<undefined>((resolve) => {
           timeout = setTimeout(() => resolve(undefined), AUTHORIZATION_INSPECTION_UI_BUDGET_MS)
           timeout.unref?.()
         }),

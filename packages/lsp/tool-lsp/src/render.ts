@@ -7,12 +7,12 @@
  */
 
 import type { GenericCallView } from '@phoenix-ai/dsh-tools'
-import type { LspHover, LspLocation, LspOperation, LspPosition } from '@phoenix-ai/dsh-lsp'
+import type { LspCallEdge, LspHover, LspLocation, LspOperation, LspPosition } from '@phoenix-ai/dsh-lsp'
 import { posix, win32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-/** The four operations the tool exposes, as a runtime tuple for schema enum + validation. */
-export const LSP_OPERATIONS: readonly LspOperation[] = ['goToDefinition', 'findReferences', 'goToImplementation', 'hover']
+/** The semantic operations the tool exposes, as a runtime tuple for schema enum + validation. */
+export const LSP_OPERATIONS: readonly LspOperation[] = ['goToDefinition', 'findReferences', 'goToImplementation', 'hover', 'readSymbol', 'incomingCalls', 'outgoingCalls']
 
 /** Default cap on rendered locations before an omission marker is appended. */
 export const DEFAULT_MAX_LOCATIONS = 100
@@ -26,18 +26,20 @@ export interface LspToolInput {
   readonly filePath: string
   /** Zero-based UTF-16 position converted from the one-based model coordinates. */
   readonly position: LspPosition
+  readonly symbol?: string
 }
 
 /** The raw, schema-typed argument shape. */
 export interface LspToolArgs {
   readonly operation: string
   readonly file_path: string
-  readonly line: number
-  readonly character: number
+  readonly line?: number
+  readonly character?: number
+  readonly symbol?: string
 }
 
 /**
- * Validate and convert model arguments: `operation` must be one of the four; `line`/`character` are
+ * Validate and convert model arguments: `operation` must be one of the supported operations; `line`/`character` are
  * positive one-based integers converted to the seam's zero-based position.
  * @param args - the schema-validated raw arguments.
  * @returns the validated input with a zero-based position.
@@ -48,6 +50,13 @@ export function parseLspArgs(args: LspToolArgs): LspToolInput {
     throw new Error(`operation must be one of ${LSP_OPERATIONS.join(', ')}`)
   }
   if (args.file_path.trim().length === 0) throw new Error('file_path must be a non-empty string')
+  if (args.symbol !== undefined) {
+    if (args.symbol.trim() === '' || args.line !== undefined || args.character !== undefined) {
+      throw new Error('Provide one exact symbol name OR both cursor coordinates')
+    }
+    return { operation: args.operation, filePath: args.file_path, symbol: args.symbol, position: { line: 0, character: 0 } }
+  }
+  if (args.operation === 'readSymbol') throw new Error('readSymbol requires an exact symbol name')
   const line = oneBased(args.line, 'line')
   const character = oneBased(args.character, 'character')
   return {
@@ -58,14 +67,14 @@ export function parseLspArgs(args: LspToolArgs): LspToolInput {
   }
 }
 
-/** Whether a string is one of the four operations. */
+/** Whether a string is one of the supported operations operations. */
 function isOperation(value: string): value is LspOperation {
   return (LSP_OPERATIONS as readonly string[]).includes(value)
 }
 
 /** Validate a one-based coordinate is a positive integer. */
-function oneBased(value: number, name: string): number {
-  if (!Number.isInteger(value) || value < 1) {
+function oneBased(value: number | undefined, name: string): number {
+  if (value === undefined || !Number.isInteger(value) || value < 1) {
     throw new Error(`${name} must be a positive integer (one-based)`)
   }
   return value
@@ -117,6 +126,22 @@ export function formatLocations(
 export function formatHover(hover: LspHover | null, maxResultChars: number): string {
   const text = hover === null ? 'No hover information.' : hover.contents
   return boundResult(text, maxResultChars, 'hover')
+}
+
+/** Render both semantic endpoints and call-site coordinates, bounded like reference results. */
+export function formatCallEdges(
+  edges: readonly LspCallEdge[], workspaceUri: string, maxLocations: number, maxResultChars: number,
+): string {
+  const label = (node: LspCallEdge['from']): string =>
+    node.name + ' @ ' + renderUri(node.uri, workspaceUri) + ':' + (node.range.start.line + 1) + ':' + (node.range.start.character + 1)
+  const lines = ['Direct calls reported by the current language server; not an exhaustive repository graph.']
+  if (edges.length === 0) lines.push('No direct calls reported.')
+  for (const edge of edges.slice(0, maxLocations)) {
+    const sites = edge.fromRanges.map(range => (range.start.line + 1) + ':' + (range.start.character + 1)).join(', ')
+    lines.push(label(edge.from) + ' -> ' + label(edge.to) + '; caller sites: ' + sites)
+  }
+  if (edges.length > maxLocations) lines.push((edges.length - maxLocations) + ' more direct edges omitted.')
+  return boundResult(lines.join('\n'), maxResultChars, 'call hierarchy')
 }
 
 /** Bound a complete rendered result, including the truncation notice itself. */
@@ -185,7 +210,7 @@ export function presentLspCall(args: LspToolArgs): GenericCallView {
   return {
     card: 'generic',
     kind: 'search',
-    title: `LSP ${args.operation} ${args.file_path}:${args.line}:${args.character}`,
-    locations: [{ path: args.file_path, line: args.line }],
+    title: `LSP ${args.operation} ${args.file_path}:${args.symbol ?? `${args.line}:${args.character}`}`,
+    locations: [{ path: args.file_path, ...(args.line === undefined ? {} : { line: args.line }) }],
   }
 }

@@ -1,9 +1,9 @@
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect, it } from 'vitest'
-import { localH3FinishPlan, localH3MotionFlags, produce, shotLengths } from '../src/local-h3-production.js'
+import { localH3ContinuousBed, localH3FinishPlan, localH3MotionFlags, produce, resolveH3SpeakerVoice, shotLengths } from '../src/local-h3-production.js'
 
 it('keeps a single timeline for shorts and hour-long productions', () => {
   expect(shotLengths(6, 2)).toEqual([3, 3])
@@ -322,4 +322,120 @@ it('protects start and end speech when deciding whether to replace transition fr
   expect(localH3MotionFlags(plan, [5, 5, 5], [{ start: 1.1, end: 4.85 }, { start: 1.2, end: 2.9 }])).toBe('000')
   expect(localH3MotionFlags(plan, [5, 5, 5], [{ start: 1.1, end: 3.1 }, { start: .1, end: 2.9 }])).toBe('000')
   expect(localH3MotionFlags(plan, [5, 5, 5], [])).toBe('000')
+})
+
+it('balances explicit five-minute plans while preserving the 240-shot limit', () => {
+  expect(shotLengths(300, 50)).toEqual(Array(50).fill(6))
+  expect(shotLengths(300, 40)).toEqual([...Array(20).fill(8), ...Array(20).fill(7)])
+  expect(shotLengths(25, 2)).toEqual([15, 10])
+  expect(() => shotLengths(300, 61)).toThrow(/toma/)
+  expect(() => shotLengths(3600, 241)).toThrow(/toma/)
+})
+
+it('uses one scene bed only for supported ambience and verified dialogue timings', () => {
+  const rain = { language: 'Spanish', voice: 'Male reader', soundscape: 'Gentle rain on the bridge', music: 'N/A' }
+  const speech = { start: 1, end: 3 }
+  expect(localH3ContinuousBed(rain, ['Hola', ''], [speech, undefined])).toBe('rain')
+  expect(localH3ContinuousBed(rain, ['Hola'], [undefined])).toBeUndefined()
+  expect(localH3ContinuousBed({ ...rain, music: 'String quartet' }, ['Hola'], [speech])).toBeUndefined()
+  expect(localH3ContinuousBed({ ...rain, soundscape: 'Rain and a loud door slam' }, ['Hola'], [speech])).toBeUndefined()
+})
+
+
+it('checkpoints repaired silent audio after two rejected candidates and keeps the source', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-silent-repair-'))
+  let attempts = 0
+  let repairs = 0
+  try {
+    const result = await produce({
+      root, python: 'unused',
+      repairSilentAudio: async (source, target, _seconds, ambience) => {
+        expect(await readFile(source, 'utf8')).toBe('invented speech 1')
+        expect(ambience).toBe('wind')
+        repairs++
+        await writeFile(target, 'same video with wind')
+      },
+    }, {
+      workspace: root, imagePrompt: 'Stage', videoPrompt: 'Scene',
+      scenes: ['The boy appears.', '[cut] The hall darkens.'], dialogue: ['', ''], durationSeconds: 16,
+      nativeAudio: { language: 'Spanish', voice: 'N/A', soundscape: 'Wind and footsteps.', music: 'Strings.', speakerAppearance: 'adult-man' },
+    }, AbortSignal.timeout(5000), async () => Buffer.from('cast'),
+    async (_image, prompt) => {
+      expect(prompt).not.toMatch(/speaking character|speaks once|<d>/iu)
+      expect(prompt).toContain('Wind and footsteps.')
+      expect(prompt).toContain('Strings.')
+      expect(prompt).toContain('strictly instrumental')
+      return Buffer.from('invented speech ' + ++attempts)
+    },
+    async (video, expected) => expected === '' && video.toString() === 'same video with wind')
+    expect(result).toEqual({ completed: 1, total: 2 })
+    expect([attempts, repairs]).toEqual([2, 1])
+    const [folder] = await readdir(root)
+    expect(await readFile(join(root, folder!, '0.mp4'), 'utf8')).toBe('same video with wind')
+    expect(await readFile(join(root, folder!, '0.rejected-voice.mp4'), 'utf8')).toBe('invented speech 1')
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it('keeps the selected cast voice and refuses to promote uncertain speech to a series final', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-series-voices-'))
+  const voices = [
+    { speaker: 'Abril', voice: 'clear Dominican Spanish female voice' },
+    { speaker: 'Mentor', voice: 'raspy elderly Spanish male voice' },
+  ]
+  const plan = {
+    workspace: root, imagePrompt: 'Stage', videoPrompt: 'Scene', durationSeconds: 16,
+    scenes: ['Two characters look at the sky. [speaker: Abril]', 'Clouds part.'],
+    dialogue: ['Mira el cielo.', ''], speakerVoices: voices, speechQuality: 'verified-series' as const,
+    nativeAudio: { language: 'Spanish', voice: 'global female, mentor male, boy, villain', soundscape: 'Quiet', music: 'N/A' },
+  }
+  const prompts: string[] = []
+  const render = async (_image: Buffer, prompt: string) => {
+    prompts.push(prompt)
+    return Buffer.from('take')
+  }
+  const review = async () => 'review' as const
+  try {
+    await expect(produce({ root, python: 'unused' }, plan, AbortSignal.timeout(5000),
+      async () => Buffer.from('cast'), render, review)).rejects.toThrow('No se pudo verificar')
+    expect(prompts).toHaveLength(2)
+    for (const prompt of prompts) {
+      expect(prompt).toContain(voices[0]!.voice)
+      expect(prompt).not.toContain(voices[1]!.voice)
+      expect(prompt).not.toContain(plan.nativeAudio.voice)
+    }
+    const folder = join(root, (await readdir(root))[0]!)
+    expect(await readdir(folder)).toContain('0.review.mp4')
+    expect(await readdir(folder)).not.toContain('0.mp4')
+    await expect(produce({ root, python: 'unused' }, plan, AbortSignal.timeout(5000),
+      async () => Buffer.from('cast'), render, review)).rejects.toThrow('No se pudo verificar')
+    expect(prompts).toHaveLength(2)
+    expect(resolveH3SpeakerVoice(voices, ' MENTOR ', true)).toStrictEqual(voices[1])
+    expect(() => resolveH3SpeakerVoice(voices, 'Invitado', true)).toThrow('ficha de voz')
+    expect(() => resolveH3SpeakerVoice([...voices, voices[0]!], 'Abril', true)).toThrow('duplicada')
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it('locks the production visual style through spoken and silent intentional cuts', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'h3-style-lock-'))
+  const prompts: string[] = []
+  const plan = {
+    workspace: root, imagePrompt: 'Elena with a green coat', videoPrompt: 'A mystery',
+    visualStyle: '2D hand-drawn anime, ink outlines, flat cel colors, never live action',
+    scenes: ['Elena points sideways. [speaker: Elena]', '[cut] A clock on the wall.', '[cut] The empty street.'],
+    dialogue: ['Mira.', '', ''], durationSeconds: 18,
+    nativeAudio: { language: 'Spanish', voice: 'young female voice', soundscape: 'wind', music: 'N/A' },
+  }
+  const render = async (_image: Buffer, prompt: string) => {
+    prompts.push(prompt)
+    return Buffer.from('fixture video')
+  }
+  try {
+    for (let i = 0; i < 2; i++) await produce({ root, python: 'unused' }, plan,
+      AbortSignal.timeout(5000), async () => Buffer.from('reference'), render, async () => true)
+    expect(prompts).toHaveLength(2)
+    for (const prompt of prompts) expect(prompt).toContain(plan.visualStyle)
+    expect(prompts[0]).not.toContain('A clock on the wall')
+    expect(prompts[1]).not.toContain('Elena points sideways')
+    expect(prompts[1]).not.toContain('young female voice')
+  } finally { await rm(root, { recursive: true, force: true }) }
 })

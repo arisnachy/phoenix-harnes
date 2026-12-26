@@ -1,8 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentProps } from 'react'
 import type { FileAttachmentRef, ImageAttachmentRef } from '@phoenix-ai/dsh-attachment'
-import type { ToolCallBlock } from '@phoenix-ai/dsh-client-runtime/client'
+import type { ConversationLocation, ToolCallBlock } from '@phoenix-ai/dsh-client-runtime/client'
 import { MarkdownText } from '@phoenix-ai/dsh-client-ui-primitives'
+import type { MediaPreviewData } from '../conversation-nodes/media-preview.ts'
 import type { AssistantChatData, ToolChatData } from '../contract/chat-nodes.ts'
 import { isRunningTool, isSettledTool } from '../contract/chat-nodes.ts'
 import type { ChatViewSlotProps } from '../contract/slots.ts'
@@ -21,16 +22,22 @@ import { TradingDashboard } from './TradingDashboard.tsx'
 import { TradingMarketChart } from './TradingMarketChart.tsx'
 import { tradingDashboardFromToolResult, tradingMarketFromToolResult, type TradingDashboardSnapshot, type TradingMarketSelection } from './trading-tool-cards.ts'
 import {
-  isNativeVideoContinuation, isNativeVideoReceipt, nativeBrowserAction, toolActivity, type TurnActivity, type TurnProgress,
+  isNativeVideoContinuation, isNativeVideoReceipt, isLocalMediaInspectionTool, nativeBrowserAction,
+  toolActivity, type TurnActivity, type TurnProgress,
 } from './turn-progress.ts'
-import { LivingMascot, mascotPose } from './LivingMascot.tsx'
+import { LivingMascot, mascotPose, type FinixMediaPhase } from './LivingMascot.tsx'
 import { FinixSummaryDisclosure } from './FinixSummaryDisclosure.tsx'
 import chatCss from './ChatView.module.css'
 import css from './ToolActivityFlow.module.css'
+import { videoPendingReview, videoRecovery, type VideoPendingReview, type VideoRecovery } from './video-recovery.ts'
 
-function GeneratedVideo({ attachment, load }: {
+type VideoShotPreview = { readonly shot: string; readonly status: 'candidate' | 'accepted' | 'rejected' }
+
+export function GeneratedVideo({ attachment, load, preview, t }: {
   readonly attachment: FileAttachmentRef
   readonly load: (attachment: FileAttachmentRef) => Promise<string>
+  readonly preview?: VideoShotPreview | undefined
+  readonly t: ChatViewSlotProps['t']
 }) {
   const [state, setState] = useState<{ url?: string; failed?: boolean }>({})
   useEffect(() => {
@@ -40,11 +47,23 @@ function GeneratedVideo({ attachment, load }: {
     }, () => { if (alive) setState({ failed: true }) })
     return () => { alive = false }
   }, [attachment, load])
-  return <figure data-chat-flow-kind="generated-video" style={{ margin: '12px 0', width: 'min(100%, 640px)' }}>
-    <figcaption>Video local · MiniMax H3</figcaption>
-    {state.failed ? <p role="status">No se pudo reproducir el video.</p>
-      : state.url === undefined ? <p role="status">Cargando video…</p>
-        : <video aria-label="Video generado por MiniMax H3" controls playsInline preload="metadata" src={state.url}
+  const title = preview ? t('video.card.shot').replace('{shot}',preview.shot) : t('video.card.video')
+  const badge = preview?.status==='accepted'?'video.card.accepted':preview?.status==='rejected'?'video.card.rejected':'video.card.candidate'
+  return <figure data-chat-flow-kind="generated-video" className={css.videoPreviewCard}>
+    <figcaption className={css.videoPreviewHeader}>
+      <span className={css.videoPreviewIcon}><VideoTimingGlyph kind="rendering" /></span>
+      <span className={css.videoPreviewInfo}>
+        <strong>{title}</strong>
+        <span>{t('video.card.engine')}</span>
+      </span>
+      {preview && <span className={css.videoPreviewState} data-status={preview.status}>
+        {preview.status==='accepted' && <VideoTimingGlyph kind="done" />}
+        {t(badge)}
+      </span>}
+    </figcaption>
+    {state.failed ? <p role="status" className={css.videoPreviewMessage}>{t('video.card.failed')}</p>
+      : state.url === undefined ? <p role="status" className={css.videoPreviewMessage}>{t('video.card.loading')}</p>
+        : <video aria-label={t('video.card.player')} controls playsInline preload="metadata" src={state.url}
           onError={() =>{  setState({ failed: true }) }} style={{ width: '100%', borderRadius: 12 }} />}
   </figure>
 }
@@ -52,6 +71,7 @@ function GeneratedVideo({ attachment, load }: {
 type SeatProps = Omit<ComponentProps<typeof ChatNodeSeat>, 'nodeKey'>
 
 interface OrderedChatNode {
+  readonly location?: ConversationLocation
   readonly key: string
   readonly kind: string
   readonly data: unknown
@@ -80,7 +100,19 @@ interface ToolActivityFlowProps extends SeatProps {
 }
 
 type ActivityItem =
-  | { readonly kind: 'node'; readonly key: string; readonly liveTool: boolean; readonly receipt?: { readonly activity: TurnActivity; readonly failed: boolean; readonly toolName: string; readonly proof?: Proof | undefined } }
+  | {
+    readonly kind: 'node'
+    readonly key: string
+    readonly liveTool: boolean
+    readonly receipt?: {
+      readonly activity: TurnActivity
+      readonly failed: boolean
+      readonly toolName: string
+      readonly recovery?: VideoRecovery
+      readonly pendingReview?: VideoPendingReview
+      readonly proof?: Proof | undefined
+    }
+  }
   | {
     readonly kind: 'reasoning'
     readonly key: string
@@ -105,8 +137,17 @@ type FlowItem =
     readonly kind: 'images'
     readonly key: string
     readonly images: readonly { readonly attachment: ImageAttachmentRef }[]
+    readonly previewLabel?: string
   }
-  | { readonly kind: 'local-video'; readonly key: string; readonly attachment: FileAttachmentRef }
+  | { readonly kind: 'local-video'; readonly key: string; readonly attachment: FileAttachmentRef; readonly preview?: VideoShotPreview }
+  | {
+    readonly kind: 'media-timing'
+    readonly key: string
+    readonly preview: MediaPreviewData
+    readonly live: boolean
+    readonly terminalAt?: number | undefined
+  }
+  | { readonly kind: 'media-status'; readonly key: string; readonly text: string }
   | { readonly kind: 'local-image'; readonly key: string; readonly markdown: string }
   | { readonly kind: 'sports'; readonly key: string; readonly blocks: readonly GenerativeUiBlock[] }
   | { readonly kind: 'healthia'; readonly key: string; readonly blocks: readonly GenerativeUiBlock[] }
@@ -213,16 +254,19 @@ function toolProof(root: ToolCallBlock): Proof | undefined {
   } catch { /* Unstructured content cannot substantiate delivery. */ }
 }
 
-function activityNode(node: OrderedChatNode): ActivityItem {
+function activityNode(node: OrderedChatNode, recovery?: VideoRecovery): ActivityItem {
   if (node.kind !== 'tool-call') return { kind: 'node', key: node.key, liveTool: false }
   const root = (node.data as ToolChatData).root
   if (isRunningTool(root)) return { kind: 'node', key: node.key, liveTool: true }
+  const pendingReview=videoPendingReview(root)
   return {
     kind: 'node', key: node.key, liveTool: false,
     ...(isSettledTool(root) ? { receipt: {
       activity: toolActivity(root.call?.name ?? '', root.call?.argsRaw),
       toolName: root.call?.name ?? '',
-      failed: root.isError,
+      failed: root.isError && !recovery && !pendingReview,
+      ...(pendingReview?{ pendingReview }:{}),
+      ...(recovery?{ recovery }:{}),
       proof: toolProof(root),
     } } : {}),
   }
@@ -327,6 +371,7 @@ function isBrowserRequest(node: OrderedChatNode): boolean {
  * @returns Whether that tool operates on an embedded Chromium page.
  */
 export function isEmbeddedNavigationTool(name: string): boolean {
+  if (isLocalMediaInspectionTool(name)) return false
   const value = name.toLowerCase()
   // MCP browser bridges add operations over time (read_page, fill_form,
   // screenshot, and similar). The namespace is the stable signal; restricting
@@ -522,7 +567,66 @@ function repeatedImageArtifact(
   return typeof attachmentId === 'string' && toolImageIds.get(artifact.callId)?.has(attachmentId) === true
 }
 
+function observedVideoRecoveries(nodes:readonly OrderedChatNode[]) {
+  const rendered = new Map<string,number>()
+  const recovered = new Map<string,VideoRecovery>()
+  const later = new Map<number,{ name:string; args:string|undefined; resolved:boolean; allShots:boolean; startedAt:number }[]>()
+  for (const node of nodes) {
+    if (node.kind!=='media-preview') continue
+    const event=node.data as MediaPreviewData
+    if(event.kind==='candidate'||event.kind==='accepted'||(event.kind==='progress'&&event.progress?.phase==='rendering')){
+      rendered.set(event.callId,Math.max(rendered.get(event.callId)??0,event.ordinal===event.total?2:1))
+    }
+  }
+  for (let i=nodes.length-1;i>=0;i--) {
+    const node=nodes[i]
+    if (!node || node.kind!=='tool-call'||(node.location?.kind!=='step'&&node.location?.kind!=='turn')) continue
+    const turn=node.location.turn.turn
+    const root=(node.data as ToolChatData).root
+    const call=isSettledTool(root)?root.call:root
+    if (!call || call.name!=='local_video_generation') continue
+    const choices=later.get(turn)??[]
+    if (isSettledTool(root)&&root.isError) {
+      for (const successor of [...choices].sort((a,b)=>Number(b.resolved)-Number(a.resolved))) {
+        if(successor.startedAt<root.time)continue
+        const candidate=videoRecovery(root,successor.name,successor.args,successor.resolved)
+        const adjustment=candidate?.category==='speaker'&&!successor.allShots
+          ?videoRecovery(root,successor.name,successor.args,false):candidate
+        if (adjustment) { recovered.set(node.key,adjustment);break }
+      }
+    }
+    const final=isSettledTool(root)&&!root.isError&&root.content.some(block=>block.type==='file'&&block.attachment.mediaType==='video/mp4')
+    const resolved=rendered.has(root.callId)||final
+    const startedAt=isSettledTool(root)?root.callTime:root.time
+    if ((resolved||isRunningTool(root)) && startedAt!==null && Number.isSafeInteger(startedAt)) {
+      choices.unshift({ name:call.name,args:call.argsRaw,resolved,allShots:final||rendered.get(root.callId)===2,startedAt })
+      later.set(turn,choices.slice(0,16))
+    }
+  }
+  return recovered
+}
+
 export function buildFlow(nodes: readonly OrderedChatNode[]): FlowItem[] {
+  const statuses = new Map<string, 'accepted' | 'rejected'>()
+  const recoveries=observedVideoRecoveries(nodes)
+  const lastProgress=new Map<string,string>(), runningCalls=new Set<string>(), terminalCalls=new Map<string,number>()
+  for(const node of nodes){
+    if(node.kind==='media-preview'){
+      const preview=node.data as MediaPreviewData
+      if(preview.kind==='progress'&&preview.progress)lastProgress.set(preview.callId,preview.previewId)
+    }else if(node.kind==='tool-call'){
+      const root=(node.data as ToolChatData).root
+      if(root&&isRunningTool(root))runningCalls.add(root.callId)
+      else if(root && Number.isSafeInteger(root.time))terminalCalls.set(root.callId,root.time)
+    }
+  }
+  for (const node of nodes) {
+    if (node.kind !== 'media-preview') continue
+    const item = node.data as MediaPreviewData
+    if (item.clipId && (item.kind === 'accepted' || item.kind === 'rejected') && statuses.get(item.clipId) !== 'accepted') {
+      statuses.set(item.clipId,item.kind)
+    }
+  }
   // A generated image is the primary UI. Keep the artifact only when it holds
   // genuinely different media or there is no native image in that tool call.
   // Correlating by call AND attachment prevents cross-turn/cross-tool hiding.
@@ -543,6 +647,7 @@ export function buildFlow(nodes: readonly OrderedChatNode[]): FlowItem[] {
   let pendingAnchorKey: string | undefined
   let sportsCards: GenerativeUiBlock[] = []
   const videosShown = new Set<string>()
+  const videoClipsShown = new Set<string>()
   let tradingVisible = false
   const sportsLocations = new Map<string, { flowIndex: number; blockIndex: number }>()
   // The current human turn owns the display domain. Incidental Binance reads
@@ -565,6 +670,34 @@ export function buildFlow(nodes: readonly OrderedChatNode[]): FlowItem[] {
   }
 
   for (const node of nodes) {
+    if (node.kind === 'media-preview') {
+      const preview=node.data as MediaPreviewData
+      const block=preview.content
+      if(preview.kind==='progress' && preview.progress && lastProgress.get(preview.callId)===preview.previewId){
+        flush()
+        flow.push({ kind:'media-timing',key:'timing:'+preview.callId,preview,live:runningCalls.has(preview.callId),
+          terminalAt:terminalCalls.get(preview.callId) })
+      }else if (preview.kind==='reference' && block?.type==='image') {
+        flush()
+        flow.push({ kind:'images',key:'reference:'+preview.previewId,images:[{ attachment:block.attachment }],
+          previewLabel:'Imagen de referencia generada' })
+      } else if ((preview.kind==='accepted' || preview.kind==='candidate') && block?.type==='file' && block.attachment.mediaType==='video/mp4'
+        && block.attachment.bytes>0 && block.attachment.bytes<=24_000_000
+        && (preview.clipId ? !videoClipsShown.has(preview.clipId) : !videosShown.has(block.attachment.attachmentId))) {
+        videosShown.add(block.attachment.attachmentId)
+        if (preview.clipId) videoClipsShown.add(preview.clipId)
+        flush()
+        const status = (preview.clipId && statuses.get(preview.clipId)) || preview.kind
+        const shot = preview.ordinal+'/'+preview.total
+        flow.push({ kind:'local-video',key:'preview:'+(preview.clipId ?? preview.previewId),attachment:block.attachment,
+          preview:{ shot,status } })
+      }
+      else if (preview.kind==='assembly') {
+        flush()
+        flow.push({ kind:'media-status',key:'assembly:'+preview.previewId,text:'Montando las tomas verificadas' })
+      }
+      continue
+    }
     if (node.kind === 'user' || node.kind === 'steering' || node.kind === 'turn-tail') followsNativeVideoReceipt = false
     if (node.kind === 'tool-call') followsNativeVideoReceipt = isNativeVideoReceipt((node.data as ToolChatData).root)
     if (repeatedImageArtifact(node, toolImageIds)) continue
@@ -640,7 +773,7 @@ export function buildFlow(nodes: readonly OrderedChatNode[]): FlowItem[] {
         flush()
         flow.push({ kind: 'images', key: `images:${node.key}`, images })
       } else {
-        pending.push(activityNode(node))
+        pending.push(activityNode(node,recoveries.get(node.key)))
         pendingAnchorKey ??= node.key
       }
       continue
@@ -977,11 +1110,46 @@ function precedingActivitySummary(items: readonly ActivityItem[], index: number,
     item.kind === 'node' && item.receipt !== undefined ? [item.receipt] : [])
   const latest = receipts.at(-1)
   if (latest === undefined) return undefined
-  const action = t(activityReceiptKey(latest.activity))
+  const action = latest.pendingReview?t('video.reviewPending.label'):
+    latest.recovery?recoveryLabel(latest.recovery,t):t(activityReceiptKey(latest.activity))
   const summary = receipts.length === 1
     ? t('activity.latestOne', { action })
     : t('activity.latest', { count: receipts.length, action })
   return latest.failed ? `${summary} · ${t('activity.failed')}` : summary
+}
+
+const recoveryKey=(recovery:VideoRecovery)=>recovery.category+':'+(recovery.speaker??'')+':'+String(recovery.resolved)
+
+function recoveryLabel(recovery:VideoRecovery,t:ChatViewSlotProps['t']):string {
+  if(recovery.category==='speaker'&&recovery.speaker) {
+    return t(recovery.resolved?'video.recovery.namedSpeaker':'video.recovery.pendingNamedSpeaker').replace('{speaker}',recovery.speaker)
+  }
+  if(recovery.category==='dialogue')return t(recovery.resolved?'video.recovery.dialogue':'video.recovery.pendingDialogue')
+  if(recovery.category==='cast')return t(recovery.resolved?'video.recovery.cast':'video.recovery.pendingCast')
+  if(!recovery.resolved)return t(recovery.category==='action'?'video.recovery.pendingAction':
+    recovery.category==='brief'?'video.recovery.pendingBrief':'video.recovery.pendingSpeaker')
+  return t('video.recovery.'+recovery.category as 'video.recovery.action'|'video.recovery.brief'|'video.recovery.speaker')
+}
+
+export function VideoPendingReviewRow({ review,nodeKey,t }:{
+  review: VideoPendingReview
+  nodeKey: string
+  t: ChatViewSlotProps['t']
+}){
+  const checks=review.checks.map(check=>t('video.reviewPending.'+check as
+    'video.reviewPending.picture'|'video.reviewPending.speech'|'video.reviewPending.margin')).join(', ')
+  return <details className={css.videoReviewPendingRow} data-review-pending data-chat-anchor-key={nodeKey}>
+    <summary className={css.toggle} title={t('video.recovery.details')}>
+      <ToolActivityIcon />
+      <span className={css.receipt}>
+        <span className={css.videoReviewPendingLabel}>{t('video.reviewPending.label')}</span>
+        {' · '}<span>{t('video.reviewPending.shot').replace('{shot}',String(review.shot))}</span>
+        {' · '}{t('video.reviewPending.findings')}: {checks}.
+      </span>
+      <ToolActivityChevron open={false} />
+    </summary>
+    <div className={css.videoReviewPendingEvidence}>{review.evidence.replace(/^Error:\s*/u,'')}</div>
+  </details>
 }
 
 function ToolActivityGroup({
@@ -1004,10 +1172,22 @@ function ToolActivityGroup({
     item.kind === 'node' && item.receipt !== undefined ? [item.receipt] : [])
   const latest = receipts.at(-1)
   const previousErrors = receipts.slice(0, -1).filter(item => item.failed).length
+  const recovered = new Map<string,string[]>()
+  for (const item of history) {
+    if (item.kind!=='node'||!item.receipt?.recovery) continue
+    const key=recoveryKey(item.receipt.recovery)
+    const items=recovered.get(key)??[]
+    items.push(item.key)
+    recovered.set(key,items)
+  }
   const uncertain = receipts.slice(0, -1).some(item => item.proof === 'activity.unconfirmed')
+  const resolvedCount = new Set(receipts.flatMap(item=>item.recovery?.resolved?[recoveryKey(item.recovery)]:[])).size
   const groupTitle = t(history.every(item => item.kind === 'reasoning') ? 'context.analysis' : 'context.tools')
   const connector = latest === undefined ? null : connectorReceipt(latest.toolName)
-  const activityKey = activityReceiptKey(latest?.activity)
+  const latestLabel = latest?.pendingReview?t('video.reviewPending.label'):
+    latest?.recovery?recoveryLabel(latest.recovery,t):t(activityReceiptKey(latest?.activity))
+  const recoveryCountLabel=resolvedCount>0
+    ?t(resolvedCount===1?'video.recovery.one':'video.recovery.count').replace('{count}',String(resolvedCount)):undefined
 
   return (
     <div
@@ -1038,8 +1218,9 @@ function ToolActivityGroup({
             <span className={css.receipt} data-testid="tool-activity-receipt">
               {connector ? <>{connector.provider} · {connector.action}{receipts.length > 1 && <> · {receipts.length}</>}</>
                 : receipts.length === 1
-                  ? t('activity.latestOne', { action: t(activityKey) })
-                  : t('activity.latest', { count: receipts.length, action: t(activityKey) })}
+                  ? t('activity.latestOne', { action: latestLabel })
+                  : t('activity.latest', { count: receipts.length, action: latestLabel })}
+              {recoveryCountLabel && <> · {recoveryCountLabel}</>}
               {latest.proof ? <> · {t(latest.proof)}</> : latest.failed && <> · {t('activity.failed')}</>}
               {uncertain ? <> · {t('activity.priorUnknown')}</>
                 : previousErrors > 0 && <> · {t('activity.priorErrors', { count: previousErrors })}</>}
@@ -1051,7 +1232,26 @@ function ToolActivityGroup({
       {open && hasHistory && (
         <div className={css.body}>
           {history.map((item, index) => item.kind === 'node'
-            ? (
+            ? item.receipt?.pendingReview ? (
+              <VideoPendingReviewRow key={item.key} review={item.receipt.pendingReview} nodeKey={item.key} t={t} />
+            ) : item.receipt?.recovery ? recovered.get(recoveryKey(item.receipt.recovery))?.[0]===item.key && (
+              <details key={item.key} className={css.videoReviewPendingRow} data-chat-anchor-key={item.key}>
+                <summary className={css.toggle} title={t('video.recovery.details')}>
+                  <ToolActivityIcon />
+                  <span className={css.receipt}>
+                    <span className={item.receipt.recovery.resolved?css.videoRecoveryResolved:css.videoReviewPendingLabel}>
+                      {item.receipt.recovery.resolved?<>✓ {t('video.recovery.resolved')}</>:t('video.reviewPending.label')}
+                    </span>
+                    {' · '}{recoveryLabel(item.receipt.recovery,t)}
+                  </span>
+                  <ToolActivityChevron open={false} />
+                </summary>
+                <div className={css.videoReviewPendingEvidence}>
+                  {recovered.get(recoveryKey(item.receipt.recovery))?.map(key=>
+                    <ChatNodeSeat key={key} nodeKey={key} t={t} {...seatProps} />)}
+                </div>
+              </details>
+            ) : (
               <ChatNodeSeat
                 key={item.key}
                 nodeKey={item.key}
@@ -1075,7 +1275,86 @@ function ToolActivityGroup({
 }
 
 /** Turn-level model activity label retained across first-token, tool, and streaming phases. */
-function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, observedUrl }: {
+/** Measure elapsed against the owning tool result, never the start of its last phase. */
+export function videoTimingElapsedMs(row: NonNullable<MediaPreviewData['progress']>,
+  running: boolean, now: number, terminalAt?: number): number | undefined {
+  const end = !running && terminalAt !== undefined && terminalAt >= row.phaseAt
+    ? terminalAt : running ? now : row.phase==='done' ? row.phaseAt : undefined
+  return end===undefined ? undefined : Math.max(0,end-row.startedAt)
+}
+
+function VideoTimingGlyph({ kind }:{ kind:NonNullable<MediaPreviewData['progress']>['phase']|'elapsed'|'remaining' }){
+  const paths={
+    references:'M5 15H3V5h12v2 M7 8h10v10H7z M8 15l3-3 2 2 1-1 2 2',
+    rendering:'M3 7h10v9H3z M13 10l4-2v7l-4-2 M6 4h4',
+    review:'M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5z M10 8v4m-2-2h4',
+    assembly:'M3 5h14v10H3z M3 8h14 M7 5v3m6-3v3 M8 11h4',
+    done:'M4 10l4 4 8-8',
+    elapsed:'M10 6v4l2.7 1.7 M10 3a7 7 0 1 1 0 14 7 7 0 0 1 0-14z',
+    remaining:'M5 3h10M5 17h10 M6 3v2l4 5-4 5v2 M14 3v2l-4 5 4 5v2',
+  } as const
+  return <svg aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none"
+    stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round">
+    <path d={paths[kind]} />
+  </svg>
+}
+
+export function VideoTiming({ preview,live,t,terminalAt }:{
+  preview: MediaPreviewData
+  live: boolean
+  t: ChatViewSlotProps['t']
+  terminalAt?: number | undefined
+}){
+  const [now,setNow]=useState(Date.now)
+  const row=preview.progress
+  const running=live && row?.phase!=='done'
+  useEffect(()=>{
+    if(!running)return
+    setNow(Date.now())
+    const timer=setInterval(()=>setNow(Date.now()),1000)
+    return ()=>clearInterval(timer)
+  },[running])
+  if(!row)return null
+  const shot=preview.ordinal+'/'+preview.total
+  const phase=t(`video.timing.${row.phase}` as const).replace('{shot}',shot)
+  const stepLabel=row.phase==='rendering'&&Number.isInteger(row.step)&&Number.isInteger(row.steps)
+    ?' · '+t('video.timing.step').replace('{step}',String(row.step)).replace('{steps}',String(row.steps)):''
+  const elapsedMs=videoTimingElapsedMs(row,running,now,terminalAt)
+  const elapsed=elapsedMs===undefined?undefined:formatRunDuration(elapsedMs,t)
+  const phaseSeconds=Math.max(0,(now-row.phaseAt)/1000)
+  const estimate=running&&row.phase==='rendering'&&row.estimate&&phaseSeconds<row.estimate.activeSeconds
+    ? formatRunDuration((row.estimate.renderSeconds-phaseSeconds)*1000,t):undefined
+  const prefix=!running&&row.phase!=='done'?t('video.timing.lastPhase')+' ':''
+  const elapsedLabel=t(row.scope==='turn'?'video.timing.elapsed':'video.timing.elapsedProduction')
+  const etaLabel=t('video.timing.eta')
+  return <div className={css.videoTiming} data-phase={row.phase} data-live={running || undefined}>
+    <span className={css.videoTimingIdentity}>
+      <span className={css.videoTimingIcon}><VideoTimingGlyph kind={row.phase} /></span>
+      <span role="status" className={css.videoTimingPhase}>{prefix}{phase}{stepLabel}</span>
+    </span>
+    {(elapsed !== undefined || estimate) && <span className={css.videoTimingMetrics}>
+      {elapsed !== undefined && <span role="timer" className={css.videoTimingElapsed} aria-label={elapsedLabel} title={elapsedLabel}>
+        <VideoTimingGlyph kind="elapsed" />
+        <span className={css.videoTimingMetricLabel}>{t('video.timing.elapsedShort')}</span>
+        <strong>{elapsed}</strong>
+      </span>}
+      {estimate && <span role="note" className={css.videoTimingEstimate} title={etaLabel} aria-label={etaLabel}>
+        <VideoTimingGlyph kind="remaining" />
+        <span className={css.videoTimingMetricLabel}>{t('video.timing.remainingShort')}</span>
+        <strong>≈ {estimate}</strong>
+      </span>}
+    </span>}
+  </div>
+}
+
+/** Keep mascot props tied to the current owning video tool, not stale previews or model prose. */
+export function activeVideoMascotPhase(items: readonly FlowItem[]): FinixMediaPhase | undefined {
+  const owned=items.findLast(item=>item.kind==='media-timing'&&item.live)
+  const phase=owned?.kind==='media-timing'?owned.preview.progress?.phase:undefined
+  return phase==='done'?undefined:phase
+}
+
+function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, observedUrl, hideClock = false, videoPhase }: {
   /** The running turn's logged `turn/start` time; null falls back to mount
    *  time when that boundary is outside the window. */
   readonly startTime: number | null
@@ -1086,6 +1365,8 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, 
   /** Use the reference hero-like position only for the first unfinished reply. */
   readonly centered?: boolean
   readonly observedUrl?: string | undefined
+  readonly hideClock?: boolean
+  readonly videoPhase?: FinixMediaPhase | undefined
   /** The owning view's locale seat. */
   readonly t: ChatViewSlotProps['t']
 }) {
@@ -1128,7 +1409,8 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, 
   const summaryAge = candidateSummary?.receivedAt === undefined ? 0 : Date.now() - candidateSummary.receivedAt
   const publicSummary = summaryAge < 24_000 ? candidateSummary : undefined
   const quiet = candidateSummary !== undefined && publicSummary === undefined && progress.activity === 'thinking'
-  const showClock = quiet || elapsedMs >= 15_000
+  const mediaPhase=videoPhase??(progress.detail==='local_video_generation'?'video':undefined)
+  const showClock = !hideClock && (quiet || elapsedMs >= 15_000)
   const technicalTitle = progress.detail === undefined || progress.detail === ''
     ? label
     : `${label} · ${progress.detail}`
@@ -1173,7 +1455,8 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, 
       aria-live="polite"
       title={quiet ? undefined : publicSummary?.title ?? technicalTitle}
     >
-      <LivingMascot pose={mascotPose(progress)} activity={progress.activity} toolName={progress.detail} observedUrl={observedUrl} />
+      <LivingMascot pose={mascotPose(progress)} activity={progress.activity} toolName={progress.detail} observedUrl={observedUrl}
+        mediaPhase={mediaPhase} />
       {publicSummary !== undefined ? <FinixSummaryDisclosure key={publicSummary.title} section={publicSummary} /> : quiet ? null : (
         <span className={chatCss.turnStatusText}
           style={progress.plan || progress.operations || waiting ? { flex: '0 1 auto', whiteSpace: 'normal', lineHeight: 1.35 } : undefined}>
@@ -1400,27 +1683,34 @@ function BrowserWorkspace({
                         ? <ToolActivityGroup items={item.items} anchorKey={item.anchorKey} {...seatProps} />
                         : item.kind === 'local-video'
                           ? (seatProps.loadImage === undefined ? null
-                            : <GeneratedVideo attachment={item.attachment} load={seatProps.loadImage} />)
-                          : item.kind === 'local-image'
-                            ? <div data-chat-flow-kind="generated-image"><MarkdownText text={item.markdown} /></div>
-                            : item.kind === 'images'
-                              ? <div data-chat-flow-kind="generated-image">
-                                {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
-                              </div>
-                              : item.kind === 'optimistic'
-                                ? <PendingSteeringBubble
-                                  content={[{ type: 'text', text: item.text }]}
-                                  renderMessageImages={seatProps.renderMessageImages}
-                                  t={seatProps.t}
-                                />
-                                : null}
+                            : <GeneratedVideo attachment={item.attachment} load={seatProps.loadImage}
+                              preview={item.preview} t={seatProps.t} />)
+                          : item.kind === 'media-timing'
+                            ? <VideoTiming preview={item.preview} live={item.live} terminalAt={item.terminalAt} t={seatProps.t} />
+                            : item.kind === 'media-status'
+                              ? <div role='status'>{item.text}</div>
+                              : item.kind === 'local-image'
+                                ? <div data-chat-flow-kind="generated-image"><MarkdownText text={item.markdown} /></div>
+                                : item.kind === 'images'
+                                  ? <div data-chat-flow-kind="generated-image">
+                                    {item.previewLabel && <div className={css.referencePreviewHeader}><span className={css.videoTimingIcon}><VideoTimingGlyph kind="references" /></span><span>{seatProps.t('video.card.reference')}</span></div>}
+                                    {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
+                                  </div>
+                                  : item.kind === 'optimistic'
+                                    ? <PendingSteeringBubble
+                                      content={[{ type: 'text', text: item.text }]}
+                                      renderMessageImages={seatProps.renderMessageImages}
+                                      t={seatProps.t}
+                                    />
+                                    : null}
             </Fragment>
           ))}
         </div>
         <div className={css.activityFooter}>
           {turnStatus?.progress != null && (
             <TurnStatus startTime={turnStatus.startTime} progress={turnStatus.progress}
-              expiresAfterMs={turnStatus.expiresAfterMs} t={seatProps.t} observedUrl={live && active ? page?.url : undefined} />
+              expiresAfterMs={turnStatus.expiresAfterMs} t={seatProps.t} observedUrl={live && active ? page?.url : undefined}
+              hideClock={items.some(item=>item.kind==='media-timing'&&item.live)} videoPhase={activeVideoMascotPhase(items)} />
           )}
         </div>
         {!following && <button type="button" className={css.followLatest}
@@ -1568,6 +1858,8 @@ export function ToolActivityFlow({
       : item)
   }, [ordinaryFlow, newestBrowserKey, nodes, activeBrowserTurn, visibleBrowserKey])
   const hasBrowserWorkspace = flow.some(item => item.kind === 'browser-workspace' && item.live)
+  const hasLiveVideoTiming = flow.some(item=>item.kind==='media-timing'&&item.live)
+  const videoPhase=activeVideoMascotPhase(flow)
   // The screenshot-like centered preparation state is confined to a blank
   // conversation's first pending answer, never to a continuing transcript.
   const centeredPreparing = turnStatus?.progress?.phase === 'preparing'
@@ -1592,6 +1884,7 @@ export function ToolActivityFlow({
               progress={turnStatus.progress}
               expiresAfterMs={turnStatus.expiresAfterMs}
               centered={centeredPreparing}
+              hideClock={hasLiveVideoTiming} videoPhase={videoPhase}
               t={seatProps.t}
             />
           )}
@@ -1653,22 +1946,28 @@ export function ToolActivityFlow({
                         )
                         : item.kind === 'local-video'
                           ? (seatProps.loadImage === undefined ? null
-                            : <GeneratedVideo attachment={item.attachment} load={seatProps.loadImage} />)
-                          : item.kind === 'local-image'
-                            ? <div data-chat-flow-kind="generated-image"><MarkdownText text={item.markdown} /></div>
-                            : item.kind === 'images'
-                              ? (
-                                <div data-chat-flow-kind="generated-image">
-                                  {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
-                                </div>
-                              )
-                              : (
-                                <ToolActivityGroup
-                                  items={item.items}
-                                  anchorKey={item.anchorKey}
-                                  {...seatProps}
-                                />
-                              )}
+                            : <GeneratedVideo attachment={item.attachment} load={seatProps.loadImage}
+                              preview={item.preview} t={seatProps.t} />)
+                          : item.kind === 'media-timing'
+                            ? <VideoTiming preview={item.preview} live={item.live} terminalAt={item.terminalAt} t={seatProps.t} />
+                            : item.kind === 'media-status'
+                              ? <div role='status'>{item.text}</div>
+                              : item.kind === 'local-image'
+                                ? <div data-chat-flow-kind="generated-image"><MarkdownText text={item.markdown} /></div>
+                                : item.kind === 'images'
+                                  ? (
+                                    <div data-chat-flow-kind="generated-image">
+                                      {item.previewLabel && <div className={css.referencePreviewHeader}><span className={css.videoTimingIcon}><VideoTimingGlyph kind="references" /></span><span>{seatProps.t('video.card.reference')}</span></div>}
+                                      {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
+                                    </div>
+                                  )
+                                  : (
+                                    <ToolActivityGroup
+                                      items={item.items}
+                                      anchorKey={item.anchorKey}
+                                      {...seatProps}
+                                    />
+                                  )}
         </Fragment>
       ))}
       {secureRequest !== null && secureRequest.browserKey === visibleBrowserKey && (
@@ -1689,6 +1988,7 @@ export function ToolActivityFlow({
           progress={turnStatus.progress}
           expiresAfterMs={turnStatus.expiresAfterMs}
           centered={centeredPreparing}
+          hideClock={hasLiveVideoTiming} videoPhase={videoPhase}
           t={seatProps.t}
         />
       )}

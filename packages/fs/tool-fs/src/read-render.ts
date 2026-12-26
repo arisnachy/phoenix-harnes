@@ -53,6 +53,8 @@ export interface FileReadOutcome {
   totalLines: number
   /** Whether selected output hit the byte cap. */
   truncatedByBytes?: true
+  /** Verified version for evidence reads; never inferred from the path. */
+  version?: string
 }
 
 interface WindowAccumulator {
@@ -159,6 +161,7 @@ export function formatReadOutput(displayPath: string, outcome: FileReadOutcome):
   } else {
     footer = `(End of file - total ${outcome.totalLines} lines)`
   }
+  if (outcome.version !== undefined) footer += `\n(File version: ${JSON.stringify(outcome.version)}. Use expected_version to pin a later read.)`
   const body = outcome.lines.length > 0
     ? `${outcome.lines.map(line => `${line.number}: ${line.text}`).join('\n')}\n\n${footer}`
     : footer

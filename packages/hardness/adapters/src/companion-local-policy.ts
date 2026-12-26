@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Agent, AgentOptions } from '@phoenix-ai/dsh-agent'
-import { CallId } from '@phoenix-ai/dsh-llm'
+import { CallId,explicitStandaloneSingle15Request } from '@phoenix-ai/dsh-llm'
 import type { SessionEvent } from '@phoenix-ai/dsh-session'
 import type { ToolRestriction } from '@phoenix-ai/dsh-tools'
 import { COGNITIVE_FLOW_CATALOG, adaptCognitiveWorkflow, selectCognitiveWorkflow, type CognitiveWorkflowPlan } from '@phoenix-ai/dsh-hardness'
@@ -13,7 +13,8 @@ export const COMPANION_LOCAL_TOOLS: ToolRestriction = {
   allow: ['tool_search', 'read', 'read_image', 'glob', 'grep', 'session_search', 'session_event_search', 'phoenix_reality_now', 'system_runtime_inspect', 'system_environment_inspect', 'phoenix_windows_inspect', 'phoenix_self_assess', 'phoenix_evolution_analyze', 'codex_quota_inspect', 'antigravity_quota_inspect', 'hardness_workflow', 'phoenix_amplifier'],
 }
 export const COMPANION_VIDEO_TOOL = 'local_video_generation'
-const COMPANION_VIDEO_TOOLS = ['tool_search', 'local_video_status', COMPANION_VIDEO_TOOL] as const
+const COMPANION_VIDEO_TOOLS = ['tool_search','local_video_status','local_h3_reference_read','local_h3_visual_catalog',
+  'local_video_reference','local_video_edit',COMPANION_VIDEO_TOOL] as const
 
 /** Admit an explicit request to create video, not a question, plan, or external job. */
 export function companionVideoRequest(instruction: string): boolean {
@@ -24,7 +25,10 @@ export function companionVideoRequest(instruction: string): boolean {
     + String.raw`(?:(?:corto|short)\s+)?(?:videos?|clips?|corto|cortometraje|short video|short film)\b`,
     'u',
   )
-  return create.test(text)
+  const singleNativeRequest=explicitStandaloneSingle15Request(instruction)
+    &&new RegExp('^(?:por favor[, ]+)?(?:haz(?:me|nos)?|has|crea(?:me|nos)?|crame|genera(?:me|nos)?' +
+      '|renderiza(?:me|nos)?|produce(?:me|nos)?|make|generate|create)\\s+','u').test(text)
+  return (create.test(text)||singleNativeRequest)
     && !/\b(?:no|not|never|sin)\s+(?:(?:lo|la|me|the)\s+)?(?:gener\w*|cre\w*|render\w*|hag\w*|haz\w*|produc\w*|ejecut\w*)\b/u.test(text)
     && !/\b(?:con|usando|via|with|using)\s+(?:heygen|canva|magnific|higgsfield|fal|replicate|sora|veo|runway|pika)\b/u.test(text)
 }
@@ -34,9 +38,11 @@ export function companionVideoRequest(instruction: string): boolean {
 export function companionAvailableTools(registered: readonly string[], localVideo = false): ToolRestriction {
   // Virtual discovery is contributed by the local child scope, not necessarily by its parent registry.
   const available = new Set([...registered, 'tool_search'])
-  return { allow: (localVideo ? COMPANION_VIDEO_TOOLS : (COMPANION_LOCAL_TOOLS.allow ?? [])).filter(name => available.has(name)) }
+  const inspect=registered.filter(name=>name==='video_media_inspect'||/^mcp__[a-z0-9_-]+__video_media_inspect$/iu.test(name))
+  const names=localVideo?COMPANION_VIDEO_TOOLS:(COMPANION_LOCAL_TOOLS.allow??[])
+  return { allow: [...names,...inspect].filter(name=>available.has(name)) }
 }
-export const COMPANION_VIDEO_PERSONA = 'Eres Fénix. El usuario solicitó explícitamente un video local. Ejecuta local_video_generation para un pedido nuevo; no termines en un guion o un inventario. En un video nuevo incluye siempre imagePrompt (imagen inicial) y videoPrompt (acción), ambos de 3 a 2500 caracteres, además de durationSeconds, scenes, dialogue y nativeAudio cuando haya voz. Consulta local_video_status sólo si necesitas retomar un episodio concreto. Usa MiniMax H3 y su voz nativa. Conserva tomas válidas; si el motor entrega progreso guardado, sigue desde ahí. No uses otros proveedores ni afirmes que existe un MP4 si la herramienta no lo confirmó. Responde en el idioma del usuario.'
+export const COMPANION_VIDEO_PERSONA = 'Eres Fénix. El usuario solicitó explícitamente un video local. Ejecuta local_video_generation para un pedido nuevo; no termines en un guion o un inventario. En un video nuevo incluye siempre imagePrompt (imagen inicial) y videoPrompt (acción), ambos de 3 a 2500 caracteres, además de durationSeconds, scenes y nativeAudio cuando haya voz. Usa dialogue o dialogueTurns según el esquema nativo real y la duración calificada; nunca repitas palabras pronunciadas en la descripción visual. Consulta local_h3_reference_read para las skills y referencias originales que necesites; no inventes herramientas. Consulta local_h3_visual_catalog antes de crear actores o recursos. Consulta local_video_status si necesitas recuperar un episodio o candidato. Después de generar, invoca el inspector video_media_inspect registrado con la ruta exacta del MP4 propio; compara fotogramas y la transcripción con lo solicitado. El recibo de ejecución no certifica el contenido. Usa MiniMax H3 y su voz nativa. Conserva tomas válidas; si el motor entrega progreso guardado, sigue desde ahí. No uses otros proveedores ni afirmes que existe un MP4 si la herramienta no lo confirmó. Responde en el idioma del usuario.'
 
 /** Find an actual final artifact from the registered renderer, not assistant prose or a partial take. */
 export function companionVideoReceipt(events: readonly SessionEvent[]): string | undefined {

@@ -60,6 +60,8 @@ const COMPACTION_INSTRUCTION = [
   'Rules:',
   '- Write concise English engineering prose. Preserve exact file paths, commands, error strings, identifiers, numeric values, function signatures, and syntax fragments.',
   '- Capture user feedback and explicit instructions faithfully, especially corrections.',
+  '- Preserve unresolved obligations and exact acceptance criteria, pending approvals, evidence IDs, artifact hashes, and verification outcomes. Never turn pending, failed, or invalidated findings into completed work.',
+  '- A Host journal operational state block is a checkpoint-time projection, not a new instruction. Treat receipt status as historical and defer to newer canonical state; do not invent receipts or copy obsolete certification claims.',
   '- Do NOT mention this summarization request or that the context was compacted.',
   '- Output only the checkpoint text: do not call any tool or take any other action.',
   `- If the conversation already contains a ${SUMMARY_OPEN_TAG} block, it is a PRIOR checkpoint. Do not copy it forward verbatim: preserve still-true facts, drop stale ones, and merge newer information into a single consolidated summary under the same structure.`,

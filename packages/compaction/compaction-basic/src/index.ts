@@ -353,9 +353,36 @@ export class BasicCompactionEngine extends CompactionEngine {
         prune.pruneSession(agent.session)
         measurement = meter.measure(agent.session)
       }
-      const range = selectCompactableRange(agent.session, measurement, 0)
+      let range = selectCompactableRange(agent.session, measurement, 0)
       if (range === null) return null
-      return this.compactRegion(range.start, range.end, agent, signal)
+      const generation = agent.session.surface.replaceGeneration
+      const originalNodes = [...agent.session.surface.nodes]
+      // The auxiliary request adds a summary directive/output budget to its
+      // replayed header. It can independently exceed the provider window even
+      // when the selected prefix is smaller than the failed original request.
+      // Back off on that exact provider error, never on arbitrary failures.
+      // Retain all excluded messages verbatim and preserve balanced tool pairs.
+      for (let attempt = 0; ; attempt += 1) {
+        signal.throwIfAborted()
+        try {
+          return await this.compactRegion(range.start, range.end, agent, signal)
+        } catch (error: unknown) {
+          if (signal.aborted || attempt >= 2 || !(error instanceof Error)
+            || !('code' in error) || error.code !== CONTEXT_WINDOW_EXCEEDED_CODE
+            || agent.session.surface.replaceGeneration !== generation
+            || agent.session.surface.nodes.length !== originalNodes.length
+            || agent.session.surface.nodes.some((seq, index) => seq !== originalNodes[index])) throw error
+          const shadowedTokens = pressureRangeTokenCount(measurement, range)
+          const nextBudget = Math.floor(shadowedTokens / 2)
+          if (nextBudget <= minimumCheckpointTokens(meter)) throw error
+          const totalSurfaceTokens = measurement.nodes.reduce((total, node) => total + node.tokens, 0)
+          const smaller = selectCompactableRange(agent.session, measurement, totalSurfaceTokens - nextBudget)
+          if (smaller === null || smaller.start !== range.start || smaller.end === range.end
+            || pressureRangeTokenCount(measurement, smaller) <= minimumCheckpointTokens(meter)
+            || pressureRangeTokenCount(measurement, smaller) >= shadowedTokens) throw error
+          range = smaller
+        }
+      }
     }
 
     const context = (await this.ctx.llm.resolveModelInfo(target.provider, target.model, signal)).context

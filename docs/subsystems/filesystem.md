@@ -234,6 +234,8 @@ interface FileReadOutcome {
   totalLines: number
   /** Whether selected output hit the byte cap. */
   truncatedByBytes?: true
+  /** Verified version for evidence reads; never inferred from the path. */
+  version?: string
 }
 ```
 

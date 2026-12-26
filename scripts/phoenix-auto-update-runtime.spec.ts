@@ -1066,10 +1066,16 @@ describe('managed updater activation and rollback', () => {
   function bench(failure?: 'live' | 'recovery') {
     const start = managedUpdater.indexOf('function blockStaleStartup(reason)')
     const stop = managedUpdater.indexOf('function normalizeMode(value)', start)
-    const recovery = managedUpdater.indexOf('function restorePrevious(root')
+    const recovery = managedUpdater.indexOf('function assertCheckoutIdentity(root')
     const main = managedUpdater.indexOf('async function main()', recovery)
     const process = { exitCode: 0 }
-    const git = vi.fn()
+    let head = previous
+    const git = vi.fn((_root: string, args: string[]) => {
+      if (args[0] === 'rev-parse') return { stdout: head }
+      if (args[0] === 'branch') return { stdout: 'stable' }
+      if (args[0] === 'merge' || args[0] === 'reset') head = args[2] ?? head
+      return { stdout: '' }
+    })
     const writeState = vi.fn()
     const stageCandidate = vi.fn()
     const cleanWorktree = vi.fn(() => true)
@@ -1083,8 +1089,8 @@ describe('managed updater activation and rollback', () => {
         cleanWorktree, stageCandidate, git, writeState, buildAndSmoke, process,
         STARTUP_CHECK: true, UPDATE_MODE: 'auto', console: { error: () => {} },
       },
-    ) as { applyStable: (root: string, previous: string, next: string, metadata: typeof manifest, state: string) => void }
-    const apply = () => { applyStable(root, previous, target, manifest, 'upgrade') }
+    ) as { applyStable: (root: string, previous: string, next: string, metadata: typeof manifest, state: string, branch: string) => void }
+    const apply = () => { applyStable(root, previous, target, manifest, 'upgrade', 'stable') }
     return { apply, git, process, writeState, stageCandidate, buildAndSmoke, cleanWorktree }
   }
 
@@ -1092,7 +1098,7 @@ describe('managed updater activation and rollback', () => {
     const run = bench()
     run.apply()
     expect(run.stageCandidate).toHaveBeenCalledExactlyOnceWith(root, target)
-    expect(run.git).toHaveBeenNthCalledWith(3, root, ['merge', '--ff-only', target], { inherit: true })
+    expect(run.git).toHaveBeenCalledWith(root, ['merge', '--ff-only', target], { inherit: true })
     expect(run.git).toHaveBeenLastCalledWith(root, ['update-ref', 'refs/phoenix/recovery/last-good', target])
     expect(run.buildAndSmoke).toHaveBeenCalledExactlyOnceWith(root, 'live stable bbbbbbbbbbbb')
     expect(run.writeState).toHaveBeenCalledExactlyOnceWith(root, expect.objectContaining({
@@ -1104,7 +1110,7 @@ describe('managed updater activation and rollback', () => {
   it('restores the exact previous revision when activation fails and blocks stale startup', () => {
     const run = bench('live')
     run.apply()
-    expect(run.git).toHaveBeenLastCalledWith(root, ['reset', '--hard', previous], { inherit: true })
+    expect(run.git).toHaveBeenLastCalledWith(root, ['reset', '--keep', previous], { inherit: true })
     expect(run.buildAndSmoke).toHaveBeenLastCalledWith(root, 'recovery aaaaaaaaaaaa')
     expect(run.writeState).toHaveBeenCalledExactlyOnceWith(root, expect.objectContaining({
       status: 'rolled-back', previous, failedTarget: target,
@@ -1124,9 +1130,10 @@ describe('managed updater activation and rollback', () => {
   it('refuses live writes if the checkout becomes dirty during preflight', () => {
     const run = bench()
     run.cleanWorktree.mockReturnValueOnce(true).mockReturnValueOnce(false)
-    expect(run.apply).toThrow(/worktree changed/u)
+    expect(run.apply).toThrow(/Checkout changed/u)
     expect(run.stageCandidate).toHaveBeenCalledExactlyOnceWith(root, target)
-    expect(run.git).toHaveBeenCalledExactlyOnceWith(root, ['diff', '--check', previous, target])
+    expect(run.git).toHaveBeenCalledWith(root, ['diff', '--check', previous, target])
+    expect(run.git).not.toHaveBeenCalledWith(root, ['merge', '--ff-only', target], { inherit: true })
     expect(run.buildAndSmoke).not.toHaveBeenCalled()
     expect(run.writeState).not.toHaveBeenCalled()
   })

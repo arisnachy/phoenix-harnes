@@ -1397,6 +1397,38 @@ function compiledRuntimeEntrypoint(path) {
   return existsSync(workspaceBuild) ? workspaceBuild : undefined
 }
 
+/** Bind the executable bytes and exact source commit at launch.
+ * This attests the launcher, not every dynamically loaded dependency. */
+function runtimeLaunchIdentity(path) {
+  const head = gitValue(path, ['rev-parse', 'HEAD'])
+  const compiled = compiledRuntimeEntrypoint(path)
+  const entrypoint = compiled ?? join(path, 'apps', 'cli', 'src', 'bin.ts')
+  if (typeof head !== 'string' || !/^[a-f0-9]{40}$/iu.test(head)) return undefined
+  try {
+    const entrypointSha256 = createHash('sha256').update(readFileSync(entrypoint)).digest('hex')
+    return { sourceHead: head, entrypointPath: runtimePathKey(entrypoint), entrypointSha256, compiled: compiled !== undefined }
+  } catch {
+    return undefined
+  }
+}
+
+function sameRuntimeLaunchIdentity(expected, observed) {
+  return expected !== null && observed !== null
+    && typeof expected === 'object' && typeof observed === 'object'
+    && expected.sourceHead === observed.sourceHead
+    && expected.entrypointPath === observed.entrypointPath
+    && expected.entrypointSha256 === observed.entrypointSha256
+    && expected.compiled === observed.compiled
+}
+
+function assertRuntimeLaunchIdentity(path, expected) {
+  const observed = runtimeLaunchIdentity(path)
+  if (!sameRuntimeLaunchIdentity(expected, observed)) {
+    throw new Error('Host launch identity mismatch: expected ' + JSON.stringify(expected ?? null)
+      + '; observed ' + JSON.stringify(observed ?? null))
+  }
+}
+
 function runtimeNodeArgs(path, args) {
   const compiled = compiledRuntimeEntrypoint(path)
   if (compiled !== undefined) return [compiled, ...args]
@@ -1428,9 +1460,10 @@ function runtimeBootPreflight(path, { refresh = false } = {}) {
   // the same expensive --dump-config probe repeatedly. Reuse only success,
   // and invalidate it on code/config changes or after repairing build outputs.
   const fingerprint = configurationFingerprint(captureBootCriticalConfiguration())
-  const currentHead = gitValue(path, ['rev-parse', 'HEAD'])
-  const key = `${runtimePathKey(path)}:${currentHead ?? 'unknown'}:${fingerprint}`
-  if (!refresh && lastSuccessfulBootPreflight?.key === key) {
+  const launchIdentity = runtimeLaunchIdentity(path)
+  const currentHead = launchIdentity?.sourceHead
+  const key = `${runtimePathKey(path)}:${currentHead ?? 'unknown'}:${launchIdentity?.entrypointPath ?? 'unknown'}:${launchIdentity?.entrypointSha256 ?? 'unknown'}:${fingerprint}`
+  if (!refresh && launchIdentity !== undefined && lastSuccessfulBootPreflight?.key === key) {
     console.error('[PHOENIX STARTUP] reused successful boot preflight for unchanged runtime/configuration.')
     return lastSuccessfulBootPreflight.result
   }
@@ -1455,9 +1488,14 @@ function runtimeBootPreflight(path, { refresh = false } = {}) {
     .filter(value => typeof value === 'string' && value.trim().length > 0)
     .join('\n')
     .trim()
-  const preflight = { ok: result.error === undefined && result.status === 0, detail }
+  const identityUnchanged = sameRuntimeLaunchIdentity(launchIdentity, runtimeLaunchIdentity(path))
+  const changedDuringPreflight = launchIdentity !== undefined && !identityUnchanged
+  const preflight = {
+    ok: result.error === undefined && result.status === 0 && !changedDuringPreflight,
+    detail: changedDuringPreflight ? detail + '\nHost launch identity changed during boot preflight.' : detail,
+  }
   startupDuration(`configuration preflight (${preflight.ok ? 'passed' : 'failed'})`, preflightStartedAt)
-  lastSuccessfulBootPreflight = preflight.ok ? { key, result: preflight } : undefined
+  lastSuccessfulBootPreflight = preflight.ok && identityUnchanged ? { key, result: preflight } : undefined
   return preflight
 }
 
@@ -1583,7 +1621,7 @@ function writeActiveRuntime(target, path) {
   }, undefined, 2) + '\n', 'utf8')
 }
 
-function confirmActiveRuntimeHealth() {
+function confirmActiveRuntimeHealth(launchIdentity, hostPid) {
   const active = readActiveRuntimeRecord()
   const path = activeRuntimePath()
   if (active === undefined || path === undefined
@@ -1595,6 +1633,8 @@ function confirmActiveRuntimeHealth() {
   writeFileSync(path, JSON.stringify({
     ...active,
     healthyAt: new Date().toISOString(),
+    launchIdentity,
+    hostPid,
   }, undefined, 2) + '\n', 'utf8')
 }
 
@@ -1698,7 +1738,8 @@ function restoreActiveRuntime() {
       return
     }
     const candidate = resolve(value.path)
-    if (!runtimeIsHealthy(candidate, value.target)) {
+    if (!runtimeIsHealthy(candidate, value.target)
+      || (value.launchIdentity !== undefined && !sameRuntimeLaunchIdentity(value.launchIdentity, runtimeLaunchIdentity(candidate)))) {
       clearActiveRuntime()
       return
     }
@@ -1847,7 +1888,7 @@ function readLastKnownGoodConfiguration() {
   }
 }
 
-function persistLastKnownGoodConfiguration(snapshot = captureBootCriticalConfiguration()) {
+function persistLastKnownGoodConfiguration(snapshot = captureBootCriticalConfiguration(), launchIdentity) {
   const payload = {
     ...snapshot,
     fingerprint: configurationFingerprint(snapshot),
@@ -1855,7 +1896,8 @@ function persistLastKnownGoodConfiguration(snapshot = captureBootCriticalConfigu
     // Only the same validated code generation may reuse this checkpoint on
     // its next startup. An update or runtime handoff requires a real preflight.
     runtimePath: runtimePathKey(runtimeRoot),
-    runtimeHead: gitValue(runtimeRoot, ['rev-parse', 'HEAD']),
+    runtimeHead: launchIdentity?.sourceHead,
+    launchIdentity,
     nodeVersion: process.version,
   }
   mkdirSync(recoveryDirectory(), { recursive: true })
@@ -1917,6 +1959,7 @@ function verifiedHealthyStartupCheckpoint(path = runtimeRoot) {
     || checkpoint?.nodeVersion !== process.version
     || typeof checkpoint.runtimeHead !== 'string'
     || checkpoint.runtimeHead !== gitValue(path, ['rev-parse', 'HEAD'])
+    || !sameRuntimeLaunchIdentity(checkpoint.launchIdentity, runtimeLaunchIdentity(path))
     || checkpoint.fingerprint !== configurationFingerprint(captureBootCriticalConfiguration())
     || compiledRuntimeEntrypoint(path) === undefined
     || profileFallbackHasMissingRuntimeArtifact()) return false
@@ -1930,7 +1973,7 @@ function recoverConfigurationBeforeFirstBoot() {
   }
   const preflight = preflightBootConfiguration()
   if (preflight.ok) {
-    if (readLastKnownGoodConfiguration() === undefined) persistLastKnownGoodConfiguration()
+    // A successful probe is not a healthy running Host; only the stable timer records it.
     return
   }
   if (!restoreLastKnownGoodConfiguration()) {
@@ -2609,6 +2652,7 @@ while (true) {
   if (watcherSupervisor === undefined) watcherSupervisor = superviseWatcher()
   const startedAt = Date.now()
   const hostRuntimeRoot = runtimeRoot
+  const launchIdentity = runtimeLaunchIdentity(hostRuntimeRoot)
   const host = await startHost()
   reportSupervisorHeartbeat(host, hostRuntimeRoot)
   // Forward the real Host console as usual, but retain a bounded stderr tail
@@ -2638,8 +2682,11 @@ while (true) {
     // pending (especially when Windows holds the port after termination).
     if (host.exitCode !== null || shutdownRequested || intentionalHandoffRequested) return
     try {
-      persistLastKnownGoodConfiguration(launchConfiguration)
-      confirmActiveRuntimeHealth()
+      if (runtimePathKey(runtimeRoot) !== runtimePathKey(hostRuntimeRoot)) throw new Error('Host runtime path changed after spawn')
+      assertRuntimeLaunchIdentity(hostRuntimeRoot, launchIdentity)
+      if (host.pid === undefined) throw new Error('Host launch identity lacks a process ID')
+      persistLastKnownGoodConfiguration(launchConfiguration, launchIdentity)
+      confirmActiveRuntimeHealth(launchIdentity, host.pid)
       healthyCheckpointWritten = true
       console.error('[PHOENIX RECOVERY] healthy Host checkpoint recorded as last-known-good configuration.')
       // Only the actual target checkout running beyond the health checkpoint
@@ -2653,7 +2700,8 @@ while (true) {
         && updateState.phase === 'supervisor-timeout'
       if ((updateState?.status === 'restarting' || updateState?.status === 'applying' || recoverableTimeout)
         && typeof target === 'string' && /^[a-f0-9]{40}$/iu.test(target)
-        && gitValue(runtimeRoot, ['rev-parse', 'HEAD']) === target) {
+        && launchIdentity?.sourceHead === target && launchIdentity.compiled
+        && gitClean(hostRuntimeRoot)) {
         const stateFile = updateStatePath()
         if (stateFile !== undefined) {
           recordPhoenixUpdateStep(stateFile, 'health-check', 'ok', target, 0)

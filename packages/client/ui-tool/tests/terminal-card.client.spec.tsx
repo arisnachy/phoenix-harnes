@@ -253,7 +253,7 @@ describe('chat row terminal body', () => {
   it('the expanded body is the command output inside the row scroll container', () => {
     const view = render(<GenericToolCard {...ownerProps(settled())} />)
     // Collapsed: the one-line summary row only, no output.
-    expect(view.getByText('List files')).toBeTruthy()
+    expect(view.getByText(t('toolDescription.shell'))).toBeTruthy()
     expect(view.queryByText(/a\.ts/)).toBeNull()
     toggleRow(view)
     expect(view.getByText('a.ts  b.ts', RAW)).toBeTruthy()
@@ -360,7 +360,7 @@ describe('BashRow terminal card', () => {
 
   it('collapses to the summary row; the whole row toggles the command output', () => {
     const view = render(<BashRow {...rowProps(settled())} />)
-    expect(view.getByText('List files')).toBeTruthy()
+    expect(view.getByText(t('toolDescription.shell'))).toBeTruthy()
     expect(view.queryByText(/a\.ts/)).toBeNull()
     fireEvent.click(view.container.querySelector('[data-expandable]')!)
     expect(view.getByText('a.ts  b.ts', RAW)).toBeTruthy()
@@ -368,7 +368,7 @@ describe('BashRow terminal card', () => {
     // Collapse back in place: the summary row returns, the card unmounts.
     fireEvent.click(view.container.querySelector('[data-expandable]')!)
     expect(view.queryByText(/a\.ts/)).toBeNull()
-    expect(view.getByText('List files')).toBeTruthy()
+    expect(view.getByText(t('toolDescription.shell'))).toBeTruthy()
   })
 
   // The row's leading StateDot and the card's run-state dot describe the same
@@ -407,7 +407,7 @@ describe('BashRow terminal card', () => {
     const view = render(<BashRow {...rowProps(settled({
       callView: { card: 'terminal', title: 'ls -la' },
     }))} />)
-    expect(view.getByText('List files')).toBeTruthy()
+    expect(view.getByText(t('toolDescription.shell'))).toBeTruthy()
   })
 
   it('a non-terminal bash call (background start) renders the summary row alone', () => {
@@ -415,9 +415,13 @@ describe('BashRow terminal card', () => {
       callView: { card: 'generic', title: 'sleep 30', kind: 'execute' },
       resultView: { card: 'generic' },
     }))} />)
-    expect(view.getByText('List files')).toBeTruthy()
+    expect(view.getByText(t('toolDescription.shell'))).toBeTruthy()
     expect(view.queryByText(/a\.ts/)).toBeNull()
-    expect(view.container.querySelector('[data-sample="bash"]')?.getAttribute('role')).toBeNull()
+    const row = view.container.querySelector('[data-sample="bash"]')!
+    expect(row.getAttribute('role')).toBe('button')
+    fireEvent.click(row)
+    expect(view.getByText(t('toolDescription.original') + ': List files')).toBeTruthy()
+    expect(view.queryByText(/a\.ts/)).toBeNull()
   })
 
   it('expands a generic execution error to its original args and full output', () => {
@@ -447,7 +451,7 @@ describe('BashRow terminal card', () => {
       resultView: null,
     })
     const view = render(<BashRow {...rowProps(block)} />)
-    const row = view.getByRole('button', { name: /List files/ })
+    const row = view.getByRole('button', { name: new RegExp(t('toolDescription.shell')) })
     expect(row.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(row)
     expect(view.getByText('OUT')).toBeTruthy()

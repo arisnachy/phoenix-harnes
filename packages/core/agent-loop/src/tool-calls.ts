@@ -59,11 +59,13 @@ const TOOL_FAILURE_RECOVERY_PROMPT = (toolName: string, language?: VisibleLangua
 const TOOL_NOT_OFFERED = 'TOOL_NOT_OFFERED'
 const TOOL_NOT_OFFERED_GUIDANCE = 'PHOENIX did not dispatch this call because the tool was not offered for this step. '
   + 'Use an offered tool for the current user request, or use tool_search if offered to discover the needed capability.'
-// Bounded per-turn observations: unrelated tool outcomes cannot erase a failing fingerprint.
+// Bounded per-human-mission observations: internal turn checkpoints must not
+// reset the retry budget. Reconstruct the cache from durable receipts on restart.
 const REPEATED_TOOL_FAILURE = 'PHOENIX_REPEATED_TOOL_FAILURE'
 const MAX_IDENTICAL_FAILURES = 3
 const MAX_TRACKED_FAILURES = 128
-const failureStreaks = new WeakMap<Session, { turn: number; counts: Map<string, number> }>()
+type FailureState = { boundary: number; counts: Map<string, number> }
+const failureStreaks = new WeakMap<Session, FailureState>()
 
 // Normalize harmless JSON serialization differences, not genuinely different inputs.
 // Bound parsing and recursion; large or malformed payloads retain the original digest.
@@ -87,19 +89,13 @@ function callFingerprint(block: Pick<ToolCallBlock, 'name' | 'arguments'>): stri
   return createHash('sha256').update(block.name).update('\0').update(canonicalToolArguments(block.arguments)).digest('hex')
 }
 
-function recordToolOutcome(session: Session, turn: number, block: ToolCallBlock, result: ToolExecutionResult): void {
-  let state = failureStreaks.get(session)
-  if (!result.isError) {
-    if (state?.turn === turn) state.counts.delete(callFingerprint(block))
+function rememberOutcome(state: FailureState, block: Pick<ToolCallBlock, 'name' | 'arguments'>, isError: boolean, code?: string): void {
+  const key = callFingerprint(block)
+  if (!isError) {
+    state.counts.delete(key)
     return
   }
-  const code = result.error.info?.code
   if (code === TOOL_NOT_OFFERED || code === TOOL_ABORTED || code === TOOL_ABORTED_BEFORE_DISPATCH || code === REPEATED_TOOL_FAILURE) return
-  if (state?.turn !== turn) {
-    state = { turn, counts: new Map() }
-    failureStreaks.set(session, state)
-  }
-  const key = callFingerprint(block)
   const count = state.counts.get(key) ?? 0
   // Refresh recency and evict the oldest fingerprint if the bounded map is full.
   state.counts.delete(key)
@@ -110,6 +106,38 @@ function recordToolOutcome(session: Session, turn: number, block: ToolCallBlock,
   const unknown = code === 'TOOL_OUTCOME_UNKNOWN'
     && ['local_video_generation', 'gmail_send', 'google_workspace_request'].includes(block.name)
   state.counts.set(key, unknown ? Infinity : Math.min(MAX_IDENTICAL_FAILURES, count + 1))
+}
+
+function currentFailureState(session: Session): FailureState {
+  const events = session.events
+  const human = events.findLast(event => event.type === 'user/message' && event.data.source.kind === 'user')
+  const boundary = human?.seq ?? -1
+  const cached = failureStreaks.get(session)
+  if (cached?.boundary === boundary) return cached
+  const state: FailureState = { boundary, counts: new Map() }
+  const calls = new Map<string, Pick<ToolCallBlock, 'name' | 'arguments'>>()
+  for (const event of events) {
+    if (event.seq <= boundary) continue
+    if (event.type === 'tool/call') calls.set(event.data.callId, event.data)
+    else if (event.type === 'tool/result') {
+      const callId = event.data.message.source.callId
+      const block = calls.get(callId)
+      if (!block) continue
+      calls.delete(callId)
+      const isError = event.data.message.content[0].isError === true || event.data.error !== undefined
+      rememberOutcome(state, block, isError, event.data.error?.code)
+    }
+  }
+  failureStreaks.set(session, state)
+  return state
+}
+
+function recordToolOutcome(session: Session, block: ToolCallBlock, result: ToolExecutionResult): void {
+  const previous = failureStreaks.get(session)
+  const state = currentFailureState(session)
+  // On a cache rebuild the just-appended receipt has already been replayed.
+  if (state !== previous) return
+  rememberOutcome(state, block, result.isError, result.isError ? result.error.info?.code : undefined)
 }
 
 // An interrupted Host writes TOOL_OUTCOME_UNKNOWN directly into the durable session.
@@ -130,15 +158,46 @@ function interruptedEffect(session: Session, turn: number, block: ToolCallBlock)
   return false
 }
 
-function repeatedFailure(session: Session, turn: number, block: ToolCallBlock): boolean {
-  const state = failureStreaks.get(session)
-  return state !== undefined && state.turn === turn
-    && (state.counts.get(callFingerprint(block)) ?? 0) >= MAX_IDENTICAL_FAILURES
+function repeatedFailure(session: Session, block: ToolCallBlock): boolean {
+  return (currentFailureState(session).counts.get(callFingerprint(block)) ?? 0) >= MAX_IDENTICAL_FAILURES
 }
 
-const REPEATED_FAILURE_GUIDANCE = 'The same tool and arguments failed three times in this turn. '
+const REPEATED_FAILURE_GUIDANCE = 'The same tool and arguments failed three times in this task. '
   + 'PHOENIX did not dispatch this repeated attempt. Change inputs, inspect the cause, use an authorized alternative, '
   + 'or report the exact unresolved blocker. Do not claim success or blindly retry.'
+
+// Use only externally observable receipts, never the model's private reasoning.
+// A hint does not deny a read (the file can genuinely change at any time).
+const adaptiveReadTools = new Set(['read', 'glob', 'grep'])
+function repeatedUnchangedRead(session: Session, block: ToolCallBlock): boolean {
+  if (!adaptiveReadTools.has(block.name)) return false
+  const latestFingerprint = callFingerprint(block)
+  const outcomes = new Map<string, string | undefined>()
+  let priorDigest: string | undefined
+  let matching = 0
+  const events = session.events
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i]
+    if (event?.type === 'user/message' && (event.data.source.kind === 'user'
+      || event.data.source.kind === 'plugin' && event.data.source.plugin === 'agent-loop-evidence-strategy')) break
+    if (event?.type === 'tool/result') {
+      const result = event.data.message.content[0]
+      const texts = result.content
+      if (event.data.error || result.isError || texts.some(item => item.type !== 'text')) break
+      const bytes = JSON.stringify(texts)
+      if (bytes.length > 65_536) break
+      outcomes.set(event.data.message.source.callId, createHash('sha256').update(bytes).digest('hex'))
+    }
+    if (event?.type !== 'tool/call') continue
+    const digest = outcomes.get(event.data.callId)
+    if (!digest) continue // an uncommitted concurrent call supplies no evidence
+    if (callFingerprint(event.data) !== latestFingerprint || priorDigest !== undefined && digest !== priorDigest) break
+    priorDigest = digest
+    matching++
+    if (matching >= 4) return false
+  }
+  return matching === 3
+}
 
 /**
  * Schedule one assistant step's tool calls by their live concurrency mode.
@@ -277,9 +336,19 @@ async function runGroup(
           : ctx.tools[TOOL_RUNTIME_SCHEDULER].finish(slot.exec, slot.result)
       }
       appendToolResult(session, turn, step, call.block, result, callSeq)
-      recordToolOutcome(session, turn, call.block, result)
+      recordToolOutcome(session, call.block, result)
       for (const context of result.additionalContexts ?? []) acceptContext(context)
       concluded ||= result.concludesTurn === true
+      if (!concluded && !result.isError && repeatedUnchangedRead(session, call.block)) {
+        acceptContext(createUserMessage({
+          content: [{ type: 'text', text: language === 'es'
+            ? 'Tres consultas consecutivas devolvieron la misma evidencia. Conserva lo ya comprobado y pasa a una acci\u00f3n verificable '
+              + 'o cambia la consulta para resolver una incertidumbre concreta. Puedes releer si una modificaci\u00f3n real lo exige.'
+            : 'Three consecutive reads returned the same evidence. Reuse that evidence and take a verifiable next step or change '
+              + 'the query to resolve a specific uncertainty. Reread if a real change requires it.' }],
+          source: { kind: 'plugin', plugin: 'agent-loop-evidence-strategy' },
+        }))
+      }
       if (!concluded && result.isError && result.error.info?.code !== TOOL_NOT_OFFERED
         && result.error.info?.code !== TOOL_ABORTED
         && result.error.info?.code !== TOOL_ABORTED_BEFORE_DISPATCH) {
@@ -301,7 +370,7 @@ async function runGroup(
     callSeqs[index] = appendToolCall(session, turn, step, call.block)
     started++
     const interrupted = call.offered && interruptedEffect(session, turn, call.block)
-    if (interrupted || repeatedFailure(session, turn, call.block)) {
+    if (interrupted || repeatedFailure(session, call.block)) {
       const unknown = interrupted || failureStreaks.get(session)?.counts.get(callFingerprint(call.block)) === Infinity
       const guidance = !unknown ? repeated : language === 'es'
         ? 'Resultado anterior incierto. No se repitió la operación. Verifica el estado o recibo con una consulta de lectura.'

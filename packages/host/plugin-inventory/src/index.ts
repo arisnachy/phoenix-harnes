@@ -1,12 +1,19 @@
+import { renderQwenVoiceArtifact, type QwenVoiceArtifactInput, type QwenVoiceArtifactReceipt } from './qwen-voice-artifact.js'
+import { composeH3FaceContactSheet } from './local-h3-visual-review.js'
+import { buildNikoLocalizedRepairPrompt, type DrawSceneInput } from './local-h3-niko-anchors.js'
+import type { NikoPreviewSink } from './local-h3-niko-production.js'
+import { generateLocalNgSingle15, generateLocalNg, localNgDirectorEnabled, ngQualificationEligible, ngSavedRetakeEligible } from './local-h3-ng-host.js'
+import { generateLocalNiko, localNikoDirectorEnabled, startNikoProtectedQualificationMaintenance } from './local-h3-niko-host.js'
+import { assertNgEditorialClock, assertNgEditorialClockBeforeFallback } from './local-h3-ng-clock-admission.js'
 import { directShots } from './local-h3-shot-contract.js'
 import { h3SpeakerVisualDirection, produce, type Plan } from './local-h3-production.js'
 import { resolveLocalH3FinishProfile, provisionLocalH3FinishProfile } from './local-h3-finish-runtime.js'
 import { verifyLocalH3Dialogue } from './local-h3-dialogue.js'
 import { localMediaJobState, localVideoMediaReady, setupMissingMediaForVideo, startLocalMediaJob } from './local-media-job.js'
-import { configuredRef2vaRoot, loadRef2vaWorker, readRef2vaGuide } from './local-h3-ref2va.js'
+import { configuredRef2vaProfile, configuredRef2vaRoot, loadRef2vaWorker, readRef2vaGuide, singularityH3Profile,originalH3Profile } from './local-h3-ref2va.js'
 import { verifyLocalH3, renderLocalH3 } from './local-h3-video.js'
 import { configuredQwenTrialRoot, loadQwenTrialWorker, qwenImagePreferred, qwenImageTrialStatus } from './qwen-image-trial.js'
-import { configuredFluxRoot, configuredFluxModel, loadFluxWorker, type FluxImageInput } from './flux-image.js'
+import { configuredFluxRoot, configuredFluxCinemaReferenceRoot, configuredFluxModel, fluxImagePreferred, loadFluxWorker, type FluxImageInput } from './flux-image.js'
 import { applyLocalContextPreference } from './local-model/context-preference.js'
 /** Read-only Loader inventory plus trusted PHOENIX update and local-model controls. */
 
@@ -274,6 +281,14 @@ export class PluginInventoryGateway extends TypertRemoteService {
       const local = (await this.localModel).snapshot()
       return (local.activeRequests ?? 0) === 0 && (local.phase === 'ready' || local.phase === 'not-installed' || local.phase === 'error')
     }, (message) => { ctx.logger.warn(message) }, createLocalModelPaths(joinEnginePath(resolvePhoenixHome(), 'local-models'))), 'idle local engine maintenance')
+    ctx.effect(() => startNikoProtectedQualificationMaintenance(() => this.localModel, async () => {
+      const agents = (ctx.get as (key: string) => unknown)('agents') as {
+        list(): readonly { readonly status: string }[]
+      } | undefined
+      if (agents === undefined || agents.list().some(agent => agent.status !== 'idle')) return false
+      const local = (await this.localModel).snapshot()
+      return (local.activeRequests ?? 0) === 0 && local.mode !== 'off' && (local.phase === 'running' || local.phase === 'ready')
+    }, (message) => { ctx.logger.warn(message) }), 'owner-opt-in protected H3 qualification')
     void ctx.effect(() => {
       this.schedulePluginRestore()
       return () => undefined
@@ -1255,9 +1270,20 @@ export class PluginInventoryGateway extends TypertRemoteService {
     return await local.withImageGpuTurn(() => worker.runFluxGpu(root, args, signal, undefined, profile), signal)
   }
 
+  /** Host-only actor voice artifact; never routes to interactive speech or RPC. */
+  async generateQwenVoiceArtifact(input: QwenVoiceArtifactInput, signal: AbortSignal): Promise<QwenVoiceArtifactReceipt> {
+    return await renderQwenVoiceArtifact(await this.localModel, input, signal)
+  }
   /** Owner-selected local image preference. */
   qwenImagePreferred(): boolean { return qwenImagePreferred() }
+  fluxImagePreferred(): boolean { return fluxImagePreferred() }
   fluxImageModel(): string { return configuredFluxModel() }
+  async fluxImageStatus():Promise<'no_configurado'|'archivos_incompletos'|'archivos_presentes'>{
+    const root=configuredFluxRoot()
+    if(!root)return 'no_configurado'
+    try{await (await loadFluxWorker()).verifyFluxInstall(root);return 'archivos_presentes'}
+    catch{return 'archivos_incompletos'}
+  }
 
   /** Read local Qwen image file presence without loading any model. */
   qwenImageTrialStatus(): ReturnType<typeof qwenImageTrialStatus> { return qwenImageTrialStatus() }
@@ -1281,13 +1307,85 @@ export class PluginInventoryGateway extends TypertRemoteService {
 
   hybridVideoAvailable(): boolean { return configuredRef2vaRoot() !== undefined }
 
-  localH3Configured(): boolean { return localVideoMediaReady() }
+  videoModelProfile(): string | undefined {
+    try {
+      const requested = configuredRef2vaProfile().id
+      return requested === singularityH3Profile || requested === originalH3Profile || configuredRef2vaRoot() ? requested : undefined
+    } catch { return undefined }
+  }
 
-  async generateLocalH3(brief: { imagePrompt: string; videoPrompt: string } | Plan, signal: AbortSignal) {
+  localH3Configured(): boolean {
+    if ([singularityH3Profile,originalH3Profile].includes(this.videoModelProfile()??'') && !configuredRef2vaRoot()) return false
+    return localVideoMediaReady()
+  }
+
+  async generateLocalH3(brief: { imagePrompt: string; videoPrompt: string } | Plan, signal: AbortSignal, preview?: NikoPreviewSink) {
     const opening = directShots(brief)[0]
     if (!('scenes' in brief) && opening) brief = { ...brief, videoPrompt: opening.direction }
-    const root = configuredQwenTrialRoot()
-    if (root === undefined || !this.localH3Configured()) {
+    const profile = configuredRef2vaProfile()
+    const requestedRef2va = configuredRef2vaRoot()
+    if('scenes' in brief&&brief.standaloneSingle15){
+      if(profile.id!==singularityH3Profile||!requestedRef2va)throw Error('La prueba single15 requiere Singularity Ref2VA local; no se inicia otro video.')
+      const local=await this.localModel,ref=await loadRef2vaWorker()
+      const media=await ref.verifyRef2va(requestedRef2va,signal,profile)
+      return await generateLocalNgSingle15(brief,local,signal,media,preview)
+    }
+    if('scenes' in brief&&brief.standalonePreencoderResume){
+      if(brief.standaloneReview||brief.standaloneRepair||brief.standaloneMemoryQualification||brief.durationSeconds!==60
+        ||profile.id!==singularityH3Profile||!requestedRef2va||!await localNgDirectorEnabled(60))
+        throw Error('No hay reanudacion local exacta de 60s; no se inicia otro render.')
+      const local=await this.localModel,ref=await loadRef2vaWorker()
+      const media=await ref.verifyRef2va(requestedRef2va,signal,profile)
+      return await generateLocalNg(brief,local,signal,async()=>{throw Error('Reanudacion: no se permite regenerar referencias.')},media,preview)
+    }
+    if('scenes' in brief&&brief.standaloneMemoryQualification){
+      if(brief.standaloneReview||brief.standaloneRepair||brief.durationSeconds!==16||profile.id!==singularityH3Profile
+        ||!requestedRef2va||!await localNgDirectorEnabled(16))
+        throw Error('La calificacion local de memoria no esta disponible. No se inicia otro render.')
+      const local=await this.localModel,ref=await loadRef2vaWorker()
+      const media=await ref.verifyRef2va(requestedRef2va,signal,profile)
+      return await generateLocalNg(brief,local,signal,async()=>{throw Error('Calificacion de memoria: no se permite regenerar referencias.')},media,preview)
+    }
+    if('scenes' in brief&&brief.standaloneRepair&&brief.durationSeconds===16){
+      if(profile.id!==singularityH3Profile||!requestedRef2va||!await localNgDirectorEnabled(16)||!await ngSavedRetakeEligible(brief))
+        throw Error('La ultima toma de 16 segundos no tiene calificacion local para retoma selectiva; no se inicia otro video.')
+      const local=await this.localModel,ref=await loadRef2vaWorker()
+      const media=await ref.verifyRef2va(requestedRef2va,signal,profile)
+      return await generateLocalNg(brief,local,signal,async()=>{throw Error('No se permite regenerar la referencia original.')},media,preview)
+    }
+    if('scenes' in brief&&brief.standaloneRepair&&(![singularityH3Profile,originalH3Profile].includes(profile.id)||!requestedRef2va||!await localNikoDirectorEnabled()))
+      throw Error('El director local de revisión está indisponible; no se regenerarán tomas.')
+    if (profile.id===originalH3Profile&&(!requestedRef2va||!await localNikoDirectorEnabled()))
+      throw Error('El perfil original AnyFlow2 necesita sus pesos y director local calificados; no se usará otro modelo.')
+    if (profile.id === singularityH3Profile && requestedRef2va === undefined) {
+      throw Error('Singularity está seleccionado pero no se encontró su instalación; no se sustituyó el modelo.')
+    }
+    if('scenes' in brief&&brief.standaloneReview){
+      if(profile.id!==singularityH3Profile||!requestedRef2va||!await localNgDirectorEnabled(brief.durationSeconds))
+        throw Error('No esta disponible el revisor del candidato NG. No se inicia otro render.')
+      const local=await this.localModel,ref=await loadRef2vaWorker()
+      const media=await ref.verifyRef2va(requestedRef2va,signal,profile)
+      return await generateLocalNg(brief,local,signal,async()=>{throw Error('Revision de solo lectura: no se permite generar referencias.')},media,preview)
+    }
+    // The 12/3 and 16/4 four-second clocks are NG-only. Ordinary shot plans
+    // retain the existing route; a special clock must qualify before setup.
+    if ('scenes' in brief) await assertNgEditorialClock(brief, {
+      singularity: profile.id === singularityH3Profile,
+      ref2vaAvailable: requestedRef2va !== undefined,
+      eligible: async () => ngQualificationEligible(brief) || await ngSavedRetakeEligible(brief),
+      enabled: localNgDirectorEnabled,
+    })
+    // Never let the experimental six-cut clock fall through to Niko/legacy.
+    // The Host, not model arguments, owns and revalidates the exact qualification.
+    if('scenes' in brief&&brief.durationSeconds===24&&brief.scenes.length===6){
+      if(profile.id!==singularityH3Profile||!requestedRef2va||!ngQualificationEligible(brief)||!await localNgDirectorEnabled(24))
+        throw Error('El perfil local calificado de 24 segundos y seis tomas no esta disponible. No se inicia otro render.')
+    }
+    const useFlux=fluxImagePreferred()
+    const primaryFluxRoot=useFlux?configuredFluxRoot():undefined
+    if(useFlux&&!primaryFluxRoot)throw Error('FLUX principal no configurado; no se usara otro motor.')
+    const root = useFlux?undefined:configuredQwenTrialRoot()
+    if ((!primaryFluxRoot&&root===undefined) || !this.localH3Configured()) {
       const setup = setupMissingMediaForVideo()
       if (setup.phase === 'running') {
         throw new Error('PHOENIX está descargando los archivos que faltan. Consulta Ajustes → Modelos.')
@@ -1299,24 +1397,98 @@ export class PluginInventoryGateway extends TypertRemoteService {
     }
     const local = await this.localModel
     if (!local.withImageGpuTurn) throw new Error('Strata no puede ceder la GPU de manera segura.')
-    const worker = await loadQwenTrialWorker()
-    const files = await worker.verifyQwenTrial(root, signal)
-    const ref2vaRoot = configuredRef2vaRoot()
+    const primaryFluxWorker=primaryFluxRoot?await loadFluxWorker():undefined
+    const primaryFluxProfile=primaryFluxWorker&&primaryFluxRoot
+      ?(await primaryFluxWorker.verifyFluxInstall(primaryFluxRoot)).profile:undefined
+    const worker = root?await loadQwenTrialWorker():undefined
+    const files = worker&&root?await worker.verifyQwenTrial(root,signal):undefined
+    const drawImage=async(input:FluxImageInput,editing=false)=>{
+      if(primaryFluxWorker&&primaryFluxRoot)return primaryFluxWorker.runFluxGpu(primaryFluxRoot,input,signal,undefined,primaryFluxProfile)
+      if(!worker||!root||!files)throw Error('Motor de imagen local no disponible.')
+      const selected=editing?await worker.verifyQwenTrial(root,signal,true):files
+      return worker.runQwenTrial(root,selected,input,signal)
+    }
+    const ref2vaRoot = requestedRef2va
     if ('scenes' in brief && brief.guideWav !== undefined && (
       ref2vaRoot === undefined || brief.dialogue !== undefined || brief.series !== undefined
       || brief.scenes.length !== 1 || brief.durationSeconds < 5 || brief.durationSeconds > 15
     )) throw Error('La guía WAV requiere MiniMax híbrido y una sola toma de 5 a 15 segundos sin doblaje.')
     const speakerDirection = 'scenes' in brief ? h3SpeakerVisualDirection(brief.nativeAudio?.speakerAppearance) : ''
-    const draw = () => worker.runQwenTrial(root, files, {
+    const draw = () => drawImage({
       prompt: [opening?.staging, speakerDirection, brief.imagePrompt].filter(Boolean).join(' '), width: 1536, height: 1024, seed: 42,
-    }, signal)
+    })
     if (ref2vaRoot === undefined) {
       if ('scenes' in brief && (brief.durationSeconds !== 5 || brief.scenes.some(Boolean))) throw Error('El montaje por tomas requiere el perfil híbrido Ref2VA.')
       const video = await verifyLocalH3(signal)
       return local.withImageGpuTurn(async () => renderLocalH3(video, await draw(), brief.videoPrompt, signal), signal)
     }
     const ref = await loadRef2vaWorker()
-    const media = await ref.verifyRef2va(ref2vaRoot, signal)
+    const media = await ref.verifyRef2va(ref2vaRoot, signal, profile)
+    if('scenes' in brief&&brief.actorVoiceGuide&&(profile.id!==originalH3Profile||!await localNikoDirectorEnabled()))throw Error('La prueba de voz requiere el director Original local; no habrá sustitución.')
+    if ('scenes' in brief && profile.id === singularityH3Profile && !brief.artReferences?.length && !brief.universalCast && (ngQualificationEligible(brief)||await ngSavedRetakeEligible(brief)) && await localNgDirectorEnabled(brief.durationSeconds)) {
+      return await generateLocalNg(brief, local, signal, draw, media, preview)
+    }
+    if('scenes' in brief&&brief.durationSeconds===24&&brief.scenes.length===6)
+      throw Error('La calificacion de seis tomas cambio antes de la generacion. No se usara otro director.')
+    if ('scenes' in brief) assertNgEditorialClockBeforeFallback(brief)
+    if ('scenes' in brief && await localNikoDirectorEnabled()) {
+      if (![singularityH3Profile,originalH3Profile].includes(profile.id)) throw Error('El director activo requiere un perfil Ref2VA validado.')
+      const hasCuts=brief.scenes.slice(1).some(scene=>/^\s*\[(?:cut|scene change)\]/iu.test(scene))
+      const editing=Boolean(hasCuts||brief.artReferences?.length||brief.universalCast)
+      const drawScene=async(input:DrawSceneInput)=>{
+        const art=input.artReferences??[]
+        const composite=art.length>0||!!input.universalCast||!!input.continuityReference||input.references.length>1
+        const units=[...input.references.map(r=>({ ...r,role:input.continuityReference?'composition':'character' })),...art.map(r=>({ ...r,role:r.kind })),
+          ...(input.continuityReference?[{ name:'Actual previous retained frame',png:input.continuityReference,role:'continuity' }]:[])]
+        const labels=units.map((r,i)=>({ label:String.fromCharCode(65+i),png:r.png,name:r.name,role:r.role }))
+        const reference=input.pairedSceneReference??(composite&&labels.length>1
+          ?await composeH3FaceContactSheet(media.python,labels,signal,576):units[0]?.png)
+        const instructions=input.pairedSceneReference?' Edit the supplied single approved shared scene. Preserve both identities, clothing, proportions, actual relative positions, scenery, props and style. Change camera, poses and gaze to the new opening instructions; do not copy the original pose. One continuous cinematic frame, no panels, labels, collage or split screen.':composite?' Reference identity and design by role: '+labels.map(r=>r.label+' '+r.role+' '+r.name).join('; ')
+          +(input.continuityReference?'. Composition panel is target framing only; continuity panel is the real prior physical state of the actor and props. Preserve exact continuing objects and their holder, respecting the requested new camera.':'. Use these references only as visual design evidence.')
+          +' Create one cinematic opening frame, not a collage or labels. Only the requested cast appears.':''
+        const blob=(png:Buffer)=>new Blob([Uint8Array.from(png)],{ type:'image/png' })
+        const [firstRef,secondRef]=labels
+        if(useFlux&&!input.pairedSceneReference&&labels.length===2&&firstRef&&secondRef){
+          return drawImage({ prompt:input.prompt
+            +' First reference: '+firstRef.role+' '+firstRef.name
+            +'. Second reference: '+secondRef.role+' '+secondRef.name
+            +(firstRef.role==='character'&&secondRef.role==='character'
+              ?'. Match face, markings, proportions and clothing only. Use the requested opening pose, placement and expression. '
+              +'One cinematic frame with subjects inside the central 16:9 safe area.'
+              :'. Preserve identities, current physical state, environment and style, one cinematic frame, no collage or labels.'),
+          width:input.width??1536,height:input.height??1024,seed:input.seed,
+          reference:blob(firstRef.png),secondaryReference:blob(secondRef.png) },true)
+        }
+        return drawImage({
+          prompt:input.prompt+instructions,width:input.width??1536,height:input.height??1024,seed:input.seed,
+          ...(reference?{ reference:blob(reference) }:{}),
+        },editing)
+      }
+      const fluxPortraitRoot=primaryFluxRoot??configuredFluxCinemaReferenceRoot()
+      const fluxPortraitWorker=fluxPortraitRoot?await loadFluxWorker():undefined
+      const fluxPortraitProfile=fluxPortraitRoot&&fluxPortraitWorker?
+        (fluxPortraitRoot===primaryFluxRoot?primaryFluxProfile
+          :(await fluxPortraitWorker.verifyFluxInstall(fluxPortraitRoot)).profile):undefined
+      const drawPortrait=fluxPortraitRoot&&fluxPortraitWorker?async(input:import('./local-h3-niko-anchors.js').GeneratedPortraitInput)=>
+        fluxPortraitWorker.runFluxGpu(fluxPortraitRoot,{ prompt:input.prompt,seed:42,width:1024,height:1024,
+          reference:new Blob([Uint8Array.from(input.source)],{ type:'image/png' }) },signal,undefined,fluxPortraitProfile):undefined
+      const drawReturnScene=fluxPortraitRoot&&fluxPortraitWorker?async(input:DrawSceneInput)=>{
+        const primary=input.references[0]?.png,secondary=input.continuityReference
+        if(input.references.length!==1||!primary?.length||!secondary?.length)throw Error('Faltan las dos referencias cinematograficas reales.')
+        return fluxPortraitWorker.runFluxGpu(fluxPortraitRoot,{
+          prompt:input.prompt,width:input.width??1536,height:input.height??1024,seed:input.seed,
+          reference:new Blob([Uint8Array.from(primary)],{ type:'image/png' }),
+          secondaryReference:new Blob([Uint8Array.from(secondary)],{ type:'image/png' }),
+        },signal,undefined,fluxPortraitProfile)
+      }:undefined
+      const repairScene=primaryFluxRoot&&primaryFluxWorker?async(input:import('./local-h3-niko-anchors.js').RepairSceneInput)=>
+        primaryFluxWorker.runFluxGpu(primaryFluxRoot,{
+          prompt:buildNikoLocalizedRepairPrompt(input),
+          seed:input.seed??44,width:1536,height:1024,reference:new Blob([Uint8Array.from(input.candidate)],{ type:'image/png' }),
+        },signal,undefined,primaryFluxProfile):undefined
+      return await generateLocalNiko(media, brief, local, signal, draw, preview, drawScene, drawPortrait, drawReturnScene,repairScene)
+    }
+    if ('scenes' in brief && (brief.artReferences?.length||brief.universalCast))throw Error('Biblioteca visual requiere el director local Niko activo.')
     if ('scenes' in brief && brief.guideWav !== undefined) {
       const input = await readRef2vaGuide(brief.workspace, brief.guideWav, signal)
       const wav = ref.prepareRef2vaWav(input, brief.durationSeconds)
@@ -1339,8 +1511,8 @@ export class PluginInventoryGateway extends TypertRemoteService {
       } catch { signal.throwIfAborted() }
     }
     return local.withImageGpuTurn(() => produce(media, brief, signal, draw,
-      (image, prompt, seconds, previous, namedRefs, seed) =>
-        ref.renderRef2vaTakes(media, image, prompt, signal, seconds, previous, undefined, namedRefs, seed),
+      (image, prompt, seconds, previous, namedRefs, seed, previousTail) =>
+        ref.renderRef2vaTakes(media, image, prompt, signal, seconds, previous, undefined, namedRefs, seed, previousTail),
       verifyLocalH3Dialogue, finishProfile), signal)
   }
 

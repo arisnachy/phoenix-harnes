@@ -209,7 +209,8 @@ export class InputHub implements SessionInputResolver {
     if (addressed !== undefined) return addressed
     // A known but not yet spawned member is delegated by the real Lead.
     const explicitFriend = /^\s*@(lulu|lulú|timo|nubi|milo|pipa)(?=\s|$)/iu.test(text)
-    const useTeam = teamLead || (finixTeam && (!/^\s*[@/]/u.test(text) || explicitFriend))
+    // Avatar appearance is not a routing decision: only an explicit team address delegates.
+    const useTeam = teamLead || (finixTeam && explicitFriend)
     const body = teamLead ? text.replace(/^\s*@(?:finix-team|finix)(?=\s|$)\s*/iu, '') : text
     if (useTeam && body.trim() === '' && imageIds.length === 0) return { kind: 'error', text: 'Escribe una tarea para Finix Team.' }
     const outgoing = useTeam ? '[Finix Team]\n' + body : text

@@ -14,7 +14,7 @@ import { IconBrowseOutline16, IconGlobeOutline14 } from '@phoenix-ai/dsh-client-
 import type { PropsLocale } from '@phoenix-ai/dsh-client-ui-slots'
 import type { ToolCallViewProps } from '../../contract/slots.ts'
 import { webCardModel } from '../models/web-card-model.ts'
-import { toolRowModel } from '../models/tool-call-model.ts'
+import { localizedToolTitle, toolRowModel } from '../models/tool-call-model.ts'
 import { ToolRow } from '../components/ToolRow.tsx'
 import { CONVERSATION_NS as NS } from '../../locale.ts'
 
@@ -33,7 +33,7 @@ const WEB_TITLES: Record<string, string> = {
  * body. The row discriminates on `toolName` only to pick its icon and title.
  */
 export function WebRow({ toolName, block, inspect, t }: WebRowProps) {
-  const model = toolRowModel(toolName, block)
+  const model = toolRowModel(toolName, block, undefined, undefined, t)
   const web = webCardModel(block)
   // Web search uses a globe; local grep/glob keep the magnifier family.
   const icon = toolName === 'web_fetch' ? <IconBrowseOutline16 size={14} /> : <IconGlobeOutline14 size={14} />
@@ -44,7 +44,7 @@ export function WebRow({ toolName, block, inspect, t }: WebRowProps) {
       toolName={toolName}
       sourceBlock={block}
       icon={icon}
-      title={WEB_TITLES[toolName] ?? model.title}
+      title={WEB_TITLES[toolName] === undefined ? model.title : localizedToolTitle(toolName, WEB_TITLES[toolName], t)}
       summary={model.summary}
       body={null}
       output={model.output}

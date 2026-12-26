@@ -140,3 +140,11 @@ describe('Finix direct local video work', () => {
     expect(companionAvailableTools([], true).allow).toEqual(['tool_search'])
   })
 })
+
+it('routes the actual natural native 15-second conversation through the companion video lane, not read-only chat',()=>{
+  const instruction='Haz una sola toma continua de 15 segundos en video, con una conversación entre Elena y Tomás en el faro.'
+  const base={ sessionId:'session-test',instruction }
+  expect(parseFinixChat(base,0).companionLocalVideo).toBe(true)
+  for(const text of ['Explica cómo hacer una sola toma continua de 15 segundos','No hagas una sola toma continua de 15 segundos','Haz una sola toma continua de 15 segundos con HeyGen','Haz una sola toma continua de 15 segundos pero no la generes todavía'])expect(parseFinixChat({ ...base,instruction:text },0).companionLocalVideo).toBeUndefined()
+  expect(companionAvailableTools(['local_h3_reference_read','local_video_generation','pwsh','bash','mcp__heygen__generate_video'],true).allow).toEqual(['tool_search','local_h3_reference_read','local_video_generation'])
+})

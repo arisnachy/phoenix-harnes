@@ -24,6 +24,20 @@ export function configuredFluxModel(): string {
     : profile === 'flux2-klein-4b' ? 'FLUX.2 Klein 4B FP8' : 'FLUX (perfil no reconocido)'
 }
 
+/** Independent, owner-local experimental portrait lane; never changes the image default. */
+export function configuredFluxCinemaReferenceRoot():string|undefined{
+  if(process.platform!=='win32')return undefined
+  try{
+    const root=readFileSync(join(resolvePhoenixHome(),'flux-cinema-reference-root.txt'),'utf8').trim()
+    return isAbsolute(root)&&/^[a-z]:[\\/]/iu.test(root)?root:undefined
+  }catch{return undefined}
+}
+/** Explicit owner choice, not merely presence of an experimental FLUX install. */
+export function fluxImagePreferred():boolean{
+  if(process.platform!=='win32')return false
+  try{return readFileSync(join(resolvePhoenixHome(),'image-backend-preference.txt'),'utf8').trim()==='flux'}
+  catch{return false}
+}
 export interface FluxImageInput {
   prompt: string
   width: number
@@ -34,6 +48,7 @@ export interface FluxImageInput {
 }
 
 interface FluxWorker {
+  verifyFluxInstall(root: string): Promise<{ profile: string }>
   preflightFluxGpuRequest(root: string, args: FluxImageInput, signal: AbortSignal): Promise<{ profile: string }>
   runFluxGpu(root: string, args: FluxImageInput, signal: AbortSignal, followup?: undefined, expectedProfile?: string): Promise<Buffer>
 }
