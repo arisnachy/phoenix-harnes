@@ -126,8 +126,8 @@ describe('SidebarRoot shell', () => {
 
   it('switches contextual navigation without losing the original PHOENIX menu', () => {
     mountShell()
-    const intents: Array<{app?: string; role?: string; section?: string}> = []
-    const onIntent = (event: Event) => { intents.push((event as CustomEvent<{app?: string; role?: string; section?: string}>).detail) }
+    const intents: Array<{ app?: string; role?: string; section?: string }> = []
+    const onIntent = (event: Event) => { intents.push((event as CustomEvent<{ app?: string; role?: string; section?: string }>).detail) }
     window.addEventListener('phoenix:adaptive-workspace', onIntent)
     try {
       act(() => {
@@ -136,11 +136,11 @@ describe('SidebarRoot shell', () => {
         }))
       })
       expect(screen.getByRole('navigation', { name: 'Navegación Healthia' })).toBeTruthy()
-      expect(screen.getByRole('button', { name: 'Herramientas' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Capacidades' })).toBeTruthy()
       expect(screen.queryByRole('button', { name: 'Scheduled tasks' })).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: 'Capacidades' }))
-      expect(intents.at(-1)).toEqual({ app: 'healthia', role: 'doctor', section: 'tools' })
-      fireEvent.click(screen.getByRole('button', { name: 'PHOENIX · General' }))
+      expect(intents.at(-1)).toEqual({ app: 'healthia', role: 'doctor', section: 'capabilities' })
+      fireEvent.click(screen.getByRole('button', { name: 'Volver a PHOENIX General' }))
       expect(intents.at(-1)?.app).toBe('general')
       act(() => {
         window.dispatchEvent(new CustomEvent('phoenix:adaptive-workspace-state', {
@@ -171,9 +171,9 @@ describe('SidebarRoot shell', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Home' }))
       expect(b.startSession).toHaveBeenCalledOnce()
       fireEvent.click(screen.getByRole('button', { name: 'Scheduled tasks' }))
-      expect(screen.getByRole('dialog', { name: 'Tareas programadas' })).toBeTruthy()
-      fireEvent.click(screen.getByRole('button', { name: 'Cerrar tareas programadas' }))
-      expect(screen.queryByRole('dialog', { name: 'Tareas programadas' })).toBeNull()
+      expect(screen.getByRole('region', { name: 'Tareas' })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Volver al chat' }))
+      expect(screen.queryByRole('region', { name: 'Tareas' })).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: 'Connectors' }))
       fireEvent.click(screen.getByRole('button', { name: 'Team' }))
       fireEvent.click(screen.getByRole('button', { name: 'Library' }))
@@ -218,7 +218,7 @@ describe('SidebarRoot shell', () => {
 
   it('uses the warm premium sidebar geometry and maintains the accessible collapse control', () => {
     const css = readFileSync(resolve(process.cwd(), 'packages/client/ui-sidebar/src/client/SidebarRoot.module.css'), 'utf8')
-    expect(css).toContain('--phoenix-side-ember: #e76020')
+    expect(css).toContain('--phoenix-side-ember: var(--dsw-specific-phoenix-nav-action)')
     expect(css).toContain('border-radius: 0 22px 22px 0')
     expect(css).toContain('background: var(--phoenix-side-ember)')
     expect(css).toContain('.root:not(.collapsed) .navLink:first-child')
@@ -264,7 +264,10 @@ describe('SidebarRoot shell', () => {
     window.addEventListener('phoenix:toggle-team-directory', onTeam)
     try {
       fireEvent.click(screen.getByRole('button', { name: 'Home' }))
-      fireEvent.click(screen.getByRole('button', { name: 'Discover' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Scheduled tasks' }))
+      expect(screen.getByRole('region', { name: 'Tareas' })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Volver al chat' }))
+      expect(screen.queryByRole('region', { name: 'Tareas' })).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: 'Connectors' }))
       fireEvent.click(screen.getByRole('button', { name: 'Team' }))
       fireEvent.click(screen.getByRole('button', { name: 'Library' }))
