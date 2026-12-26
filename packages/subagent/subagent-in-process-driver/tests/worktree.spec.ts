@@ -29,6 +29,8 @@ async function repository(): Promise<{ root: string; repo: string }> {
   const repo = join(root, 'repo')
   await mkdir(repo)
   await git(repo, ['init'])
+  // The fixture asserts exact seed bytes independently of the user's Git settings.
+  await git(repo, ['config', 'core.autocrlf', 'false'])
   await git(repo, ['config', 'user.email', 'phoenix-test@example.invalid'])
   await git(repo, ['config', 'user.name', 'PHOENIX Test'])
   await writeFile(join(repo, 'seed.txt'), 'seed\n')
