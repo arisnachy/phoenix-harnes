@@ -615,6 +615,11 @@ print(json.dumps({'correlation':float(z[i]/den),'lagMs':lag/24}))`
       const scope=buildNiko12AudioScope(originalPlan.durationSeconds,targetFrames,clocks,
         originalPlan.dialogue,originalPlan.naturalEnding===true)
       const language=originalPlan.nativeAudio?.language
+      const extractMasterSegment=async(firstFrame:number,lastExclusive:number):Promise<Buffer>=>{
+        const result=await run(media.python,['-I','-c',masterAudioSliceScript,master,String(firstFrame),String(lastExclusive)],
+          { signal,windowsHide:true,timeout:60_000,maxBuffer:16*1024*1024 })
+        return Buffer.from(result.stdout.trim(),'base64')
+      }
       const verifyMasterSegment=async(bytes:Buffer,
         shot:{ firstFrame:number;lastExclusive:number;line:string;speaker:string|null },locale:string)=>{
         let bounds:NativeH3SpeechBounds|undefined,evidence:H3SpeechEvidence|undefined
@@ -657,11 +662,7 @@ print(json.dumps({'correlation':float(z[i]/den),'lagMs':lag/24}))`
             return assessNikoMasterSegments(physical,saved.decision.segments)
           }
           const decision=await reviewNikoMasterSegments(physical,{
-            extract:async(firstFrame,lastExclusive)=>{
-              const result=await run(media.python,['-I','-c',masterAudioSliceScript,master,String(firstFrame),String(lastExclusive)],
-                { signal,windowsHide:true,timeout:60_000,maxBuffer:16*1024*1024 })
-              return Buffer.from(result.stdout.trim(),'base64')
-            },
+            extract:extractMasterSegment,
             verify:(bytes,shot)=>verifyMasterSegment(bytes,shot,language),
           })
           if(hash(await readFile(master,{ signal }))!==candidateSha)return pending
@@ -705,11 +706,7 @@ print(json.dumps({'correlation':float(z[i]/den),'lagMs':lag/24}))`
           evidence?.third,16,evidence?.thirdTokenClock)
         const preliminary=assessNiko12MasterAudio(scope,voice,bounds)
         const segmented=preliminary.status==='needs-review'&&voice!==false?await reviewNikoMasterShotAudio(scope,voice,{
-          extract:async(firstFrame,lastExclusive)=>{
-            const result=await run(media.python,['-I','-c',masterAudioSliceScript,master,String(firstFrame),String(lastExclusive)],
-              { signal,windowsHide:true,timeout:60_000,maxBuffer:16*1024*1024 })
-            return Buffer.from(result.stdout.trim(),'base64')
-          },
+          extract:extractMasterSegment,
           verify:(bytes,shot)=>verifyMasterSegment(bytes,shot,language),
         }):undefined
         const decision=assessNiko12MasterAudio(scope,segmented?.voice??voice,segmented?.bounds??bounds)

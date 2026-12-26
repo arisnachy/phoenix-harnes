@@ -142,6 +142,23 @@ async function cleanup(path: string): Promise<void> {
   await rmdir(path)
 }
 
+/** Commit a reference and its identity card together, using the caller's folder write lock. */
+async function writeStagedReference<T extends { id:string }>(folder:string,record:T,bytes:Buffer,signal?:AbortSignal):Promise<T>{
+  const stage=join(folder,'.stage-'+randomUUID())
+  await mkdir(stage,{ mode:0o700 })
+  let committed=false
+  try{
+    const options={ flag:'wx' as const,mode:0o600,...(signal===undefined?{}:{ signal }) }
+    await writeFile(join(stage,'reference.png'),bytes,options)
+    await writeFile(join(stage,'card.json'),JSON.stringify(record),options)
+    await safeDirectory(folder)
+    signal?.throwIfAborted()
+    await rename(stage,join(folder,record.id))
+    committed=true
+    return record
+  }finally{if(!committed)await cleanup(stage)}
+}
+
 /**
  * Commit an exact Qwen-produced PNG and its immutable cast identity.
  * @param workspace - Trusted workspace root from the current authorized session.
@@ -176,20 +193,7 @@ export async function rememberSeriesCharacter(
     }
     if (conflicts.length > 0) throw new Error('El nombre o alias ya tiene una referencia en esta serie.')
     if (saved.length >= maxRecords) throw new Error('El reparto de la serie excede el límite.')
-    const stage = join(folder, '.stage-' + randomUUID())
-    await mkdir(stage, { mode: 0o700 })
-    let committed = false
-    try {
-      await writeFile(join(stage, 'reference.png'), bytes, { flag: 'wx', mode: 0o600, ...(signal === undefined ? {} : { signal }) })
-      await writeFile(join(stage, 'card.json'), JSON.stringify(record), { flag: 'wx', mode: 0o600, ...(signal === undefined ? {} : { signal }) })
-      await safeDirectory(folder)
-      signal?.throwIfAborted()
-      await rename(stage, join(folder, record.id))
-      committed = true
-      return record
-    } finally {
-      if (!committed) await cleanup(stage)
-    }
+    return await writeStagedReference(folder,record,bytes,signal)
   } finally {
     writing.delete(folder)
   }
@@ -379,18 +383,7 @@ async function stageVisualAsset(workspace:string,input:SeriesVisualKey,png:Buffe
   if(writing.has(folder))throw Error('Ya se está guardando una referencia visual.')
   writing.add(folder)
   try{
-    const stage=join(folder,'.stage-'+randomUUID())
-    await mkdir(stage,{ mode:0o700 })
-    let committed=false
-    try{
-      await writeFile(join(stage,'reference.png'),bytes,{ flag:'wx',mode:0o600,...(signal?{ signal }:{}) })
-      await writeFile(join(stage,'card.json'),JSON.stringify(record),{ flag:'wx',mode:0o600,...(signal?{ signal }:{}) })
-      await safeDirectory(folder)
-      signal?.throwIfAborted()
-      await rename(stage,join(folder,record.id))
-      committed=true
-      return record
-    }finally{if(!committed)await cleanup(stage)}
+    return await writeStagedReference(folder,record,bytes,signal)
   }finally{writing.delete(folder)}
 }
 /** Caller must have verified current explicit human approval of this exact draft.

@@ -327,6 +327,19 @@ export function approvedCinemaMemory(entries:readonly CinemaLedgerEntry[],
     audienceFacts:[...audienceFacts],lessons:[...lessons.values()].slice(-100) }
 }
 
+function recentAcceptedCinemaObservations(records:readonly AcceptedH3Continuity[],query:{
+  revisionSha:string
+  beforeOrdinal:number
+  sceneKey?:string
+},sameSceneOnly:boolean):AcceptedH3Continuity[]{
+  if(!hex.test(query.revisionSha)||!Number.isSafeInteger(query.beforeOrdinal)||query.beforeOrdinal<2)return []
+  const valid=records.filter(r=>verifyAcceptedH3Continuity(r)&&r.status==='observed-samples'&&r.endpoint
+    &&r.accepted.candidate.planSha===query.revisionSha&&r.accepted.candidate.ordinal<query.beforeOrdinal
+    &&(!sameSceneOnly||query.sceneKey===undefined||r.sceneKey===undefined||r.sceneKey===query.sceneKey))
+  return valid.filter(r=>!valid.some(other=>other!==r&&other.accepted.candidate.ordinal===r.accepted.candidate.ordinal
+    &&other.receiptSha!==r.receiptSha)).sort((a,b)=>b.accepted.candidate.ordinal-a.accepted.candidate.ordinal)
+}
+
 /** A technical observation is not approval of the art, sound or canon. Only use sealed
  * same-revision accepted endpoint receipts, read by the production receipt store.
  * Cross-scene observations are staging history, never asserted current physical state. */
@@ -335,12 +348,7 @@ export function formatAcceptedCinemaExperience(records:readonly AcceptedH3Contin
   beforeOrdinal:number
   sceneKey?:string
 }):string {
-  if(!hex.test(query.revisionSha)||!Number.isSafeInteger(query.beforeOrdinal)||query.beforeOrdinal<2)return ''
-  const valid=records.filter(r=>verifyAcceptedH3Continuity(r)&&r.status==='observed-samples'
-    &&r.endpoint&&r.accepted.candidate.planSha===query.revisionSha
-    &&r.accepted.candidate.ordinal<query.beforeOrdinal)
-  const rows=valid.filter(r=>!valid.some(other=>other!==r&&other.accepted.candidate.ordinal===r.accepted.candidate.ordinal
-    &&other.receiptSha!==r.receiptSha)).sort((a,b)=>b.accepted.candidate.ordinal-a.accepted.candidate.ordinal)
+  const rows=recentAcceptedCinemaObservations(records,query,false)
   const selected=rows.filter(r=>r.accepted.candidate.ordinal===query.beforeOrdinal-1
     ||(query.sceneKey!==undefined&&r.sceneKey===query.sceneKey)).slice(0,2)
   const data:unknown[]=[]
@@ -374,12 +382,7 @@ export function formatPhysicalCustodyEvidence(records:readonly AcceptedH3Continu
   beforeOrdinal:number
   sceneKey?:string
 }):string {
-  if(!hex.test(query.revisionSha)||!Number.isSafeInteger(query.beforeOrdinal)||query.beforeOrdinal<2)return ''
-  const valid=records.filter(r=>verifyAcceptedH3Continuity(r)&&r.status==='observed-samples'&&r.endpoint
-    &&r.accepted.candidate.planSha===query.revisionSha&&r.accepted.candidate.ordinal<query.beforeOrdinal
-    &&(query.sceneKey===undefined||r.sceneKey===undefined||r.sceneKey===query.sceneKey))
-  const recent=valid.filter(r=>!valid.some(other=>other!==r&&other.accepted.candidate.ordinal===r.accepted.candidate.ordinal
-    &&other.receiptSha!==r.receiptSha)).sort((a,b)=>b.accepted.candidate.ordinal-a.accepted.candidate.ordinal).slice(0,4)
+  const recent=recentAcceptedCinemaObservations(records,query,true).slice(0,4)
   const cleanLabel=(value:string)=>value.normalize('NFKC').replace(/[^\p{L}\p{N} -]/gu,' ').replace(/\s+/gu,' ').trim().slice(0,70)
   const custody=new Map<string,string>()
   for(const r of recent){

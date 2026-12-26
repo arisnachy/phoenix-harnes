@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { lstat, readFile, realpath, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { freemem } from 'node:os'
 import type { LocalModelRuntimeManager } from './local-model/manager.js'
 import { verifyLocalH3Dialogue } from './local-h3-dialogue.js'
@@ -114,6 +114,24 @@ export async function prepareMaintenancePaths(
   }
   return { job,worker,request,originalReceiptSha:sha(await checked(join(job,'receipt.json'),65536)),
     proofPath:join(requestFolder,operation+'-candidate-'+marker.requestSha+'.json') }
+}
+
+/** Shared immutable request contract for both maintenance routes. */
+export interface MaintenanceInput<M extends MaintenanceMarker> {
+  root:string
+  python:string
+  marker:M
+  requestFolder:string
+  originalMaster:string
+  expectedDialogue:string
+  language:string
+}
+
+/** Reject unavailable GPU handover before decoding any saved paths. */
+export async function prepareMaintenanceAdmission<M extends MaintenanceMarker>(input:MaintenanceInput<M>,
+  local:LocalModelRuntimeManager,operation:'stream16'|'retake4'){
+  if(!local.withImageGpuTurn||!isAbsolute(input.python))throw Error('Falta el relevo de GPU del Host.')
+  return await prepareMaintenancePaths(input,operation)
 }
 
 /** Reuse the exact saved candidate, or hold the manager-owned GPU lease

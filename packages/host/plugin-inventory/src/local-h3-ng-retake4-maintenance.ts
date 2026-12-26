@@ -1,8 +1,8 @@
 import { readdir } from 'node:fs/promises'
-import { dirname, isAbsolute, join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { LocalModelRuntimeManager } from './local-model/manager.js'
-import { checked,hex,same,sha,verifyMaintenanceMedia,readMaintenanceMarker,prepareMaintenancePaths,finishMaintenance,
-  type MaintenanceMarker,type MaintenanceMedia } from './local-h3-ng-maintenance-common.js'
+import { checked,hex,same,sha,verifyMaintenanceMedia,readMaintenanceMarker,prepareMaintenanceAdmission,finishMaintenance,
+  type MaintenanceMarker,type MaintenanceMedia,type MaintenanceInput } from './local-h3-ng-maintenance-common.js'
 interface RetakeMaintenance extends MaintenanceMarker {
   readonly streamNodeSha:string
 }
@@ -74,18 +74,9 @@ async function validateCandidate(c:RetakeCandidate,job:string,originalReceiptSha
 /** Internal host route only. Caller first proves chat/ASR are idle and the
  * maintenance marker binds the existing saved request. GPU release/restore is
  * performed by the actual model manager, never by a loose environment token. */
-export async function qualifyRetakeNgNative4(input:{
-  root:string
-  python:string
-  marker:RetakeMaintenance
-  requestFolder:string
-  originalMaster:string
-  expectedDialogue:string
-  language:string
-},local:LocalModelRuntimeManager,signal:AbortSignal):Promise<{ master:string;finishWarning:string }>{
-  const { python }=input
-  if(!local.withImageGpuTurn||!isAbsolute(python))throw Error('Falta el relevo de GPU del Host.')
-  const { job,worker,request,originalReceiptSha,proofPath }=await prepareMaintenancePaths(input,'retake4')
+export async function qualifyRetakeNgNative4(input:MaintenanceInput<RetakeMaintenance>,
+  local:LocalModelRuntimeManager,signal:AbortSignal):Promise<{ master:string;finishWarning:string }>{
+  const { job,worker,request,originalReceiptSha,proofPath }=await prepareMaintenanceAdmission(input,local,'retake4')
   const summary=(candidate:RetakeCandidate,voice:boolean|'review')=>({ master:candidate.exactMaster,finishWarning:'Se conservaron los tres latentes originales y solo se remuestreo la ultima parte nativa. '
     +(voice===true?'Dialogo corroborado en la nueva candidata. ':'Revision de audio pendiente. ')
     +'Candidato conservado: no es entrega aprobada. Falta revision visual, continuidad y calidad final.' })

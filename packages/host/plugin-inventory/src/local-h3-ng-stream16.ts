@@ -1,7 +1,6 @@
-import { isAbsolute } from 'node:path'
 import type { LocalModelRuntimeManager } from './local-model/manager.js'
-import { verifyMaintenanceMedia,readMaintenanceMarker,prepareMaintenancePaths,finishMaintenance,
-  type MaintenanceMarker,type MaintenanceMedia } from './local-h3-ng-maintenance-common.js'
+import { verifyMaintenanceMedia,readMaintenanceMarker,prepareMaintenanceAdmission,finishMaintenance,
+  type MaintenanceMarker,type MaintenanceMedia,type MaintenanceInput } from './local-h3-ng-maintenance-common.js'
 type StreamMaintenance=MaintenanceMarker
 interface StreamCandidate extends MaintenanceMedia {
   state:'stream16-candidate'
@@ -28,18 +27,9 @@ async function validateCandidate(c:StreamCandidate,job:string,originalReceiptSha
 /** Internal host route only. Caller first proves chat/ASR are idle and the
  * maintenance marker binds the existing saved request. GPU release/restore is
  * performed by the actual model manager, never by a loose environment token. */
-export async function qualifyCachedNgStream16(input:{
-  root:string
-  python:string
-  marker:StreamMaintenance
-  requestFolder:string
-  originalMaster:string
-  expectedDialogue:string
-  language:string
-},local:LocalModelRuntimeManager,signal:AbortSignal):Promise<{ master:string;finishWarning:string }>{
-  const { python }=input
-  if(!local.withImageGpuTurn||!isAbsolute(python))throw Error('Falta el relevo de GPU del Host.')
-  const { job,worker,request,originalReceiptSha,proofPath }=await prepareMaintenancePaths(input,'stream16')
+export async function qualifyCachedNgStream16(input:MaintenanceInput<StreamMaintenance>,
+  local:LocalModelRuntimeManager,signal:AbortSignal):Promise<{ master:string;finishWarning:string }>{
+  const { job,worker,request,originalReceiptSha,proofPath }=await prepareMaintenanceAdmission(input,local,'stream16')
   const summary=(candidate:StreamCandidate,voice:boolean|'review')=>({ master:candidate.exactMaster,finishWarning:'Recodificacion continua de las cuatro partes AV conservadas, sin muestreo nuevo. '
     +(voice===true?'Dialogo corroborado en la recodificacion. ':'Revision de audio pendiente. ')
     +'Candidato conservado: no es entrega aprobada. Falta revision visual, continuidad y calidad final.' })

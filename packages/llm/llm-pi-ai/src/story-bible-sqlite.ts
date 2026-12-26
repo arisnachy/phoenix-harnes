@@ -360,8 +360,7 @@ export function storyCheckpointRevisionSha(value:StoryCheckpoint):string {
   return digest([value.cast,value.draft,value.artifact])
 }
 
-function putObservation(db:DatabaseSync, input:StoryObservation):void {
-  const serialized=JSON.stringify(input)
+function putObservation(db:DatabaseSync, input:StoryObservation,serialized=JSON.stringify(input)):void {
   if(serialized.length>500_000)throw Error('Observation too large')
   const prior=db.prepare('SELECT evidence FROM evidence WHERE episode=? AND revision_sha=? AND shot=? AND receipt_sha=?')
     .get(input.episode,input.revisionSha,input.shot,input.receiptSha)
@@ -443,14 +442,7 @@ export async function recordStoryObservation(folder:string, project:string, inpu
   await withWrite(folder,project,(db) => {
     const current = currentRevision(db,input.episode)
     if (current?.sha !== input.revisionSha || input.shot > Number(current.total)) throw Error('Evidence revision mismatch')
-    const prior = db.prepare('SELECT evidence FROM evidence WHERE episode=? AND revision_sha=? AND shot=? AND receipt_sha=?')
-      .get(input.episode,input.revisionSha,input.shot,input.receiptSha)
-    if (prior) {
-      if (prior.evidence !== serialized) throw Error('Conflicting evidence receipt')
-      return
-    }
-    db.prepare('INSERT INTO evidence VALUES(?,?,?,?,?,?,?)').run(input.episode,input.revisionSha,input.shot,input.receiptSha,
-      input.candidateSha,input.status,serialized)
+    putObservation(db,input,serialized)
   })
 }
 
