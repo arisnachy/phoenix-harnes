@@ -72,6 +72,12 @@ async function transcribeIndependent(
     input.end(video)
   })
 }
+export async function transcribeH3MasterContext(video:Buffer,seconds:number,signal:AbortSignal){
+  if(!Number.isFinite(seconds)||seconds<=0||seconds>60||video.length>48*1024*1024)return null
+  const dir=await resolveH3IndependentAsrDirectory(signal)
+  return dir?transcribeIndependent(video,dir,signal,seconds+.5):null
+}
+
 export interface NativeH3SpeechBounds {
   start: number
   end: number
@@ -115,7 +121,7 @@ export function repeatedH3Tail(expected:string,first:Transcript,second:Transcrip
 export function independentH3WordTrace(
   text:string,clock:readonly H3IndependentTokenEvidence[]|undefined,maxSeconds:number,
 ):Transcript|undefined{
-  if(!clock?.length||clock.length>320||!Number.isFinite(maxSeconds)||maxSeconds<=0||maxSeconds>24.5)return undefined
+  if(!clock?.length||clock.length>320||!Number.isFinite(maxSeconds)||maxSeconds<=0||maxSeconds>60.5)return undefined
   const words:H3WordEvidence[]=[]
   let pending:H3WordEvidence|undefined
   const flush=()=>{if(pending){words.push(pending);pending=undefined}}
