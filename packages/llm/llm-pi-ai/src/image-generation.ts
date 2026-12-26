@@ -2092,6 +2092,10 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           items: { type: 'object', additionalProperties: false, required: ['speaker', 'voice'], properties: {
             speaker: { type: 'string', maxLength: H3_PRODUCTION_LIMITS.speaker }, voice: { type: 'string', maxLength: H3_PRODUCTION_LIMITS.voice },
             speakerAppearance: { type: 'string', enum: [...H3_SPEAKER_APPEARANCES] },
+            ageYears: { type: 'integer', minimum: 0, maximum: 125, description: 'Edad vocal aparente según la ficha. Omite si se desconoce.' },
+            actingStyle: { type: 'string', enum: ['serious', 'comic', 'playful', 'tender', 'dramatic', 'reserved'],
+              description: 'Registro estable para voces nuevas. La emoción puntual se dirige por toma.' },
+
           } } },
         nativeAudio: {
           type: 'object', additionalProperties: false, required: ['language', 'voice', 'soundscape', 'music'],

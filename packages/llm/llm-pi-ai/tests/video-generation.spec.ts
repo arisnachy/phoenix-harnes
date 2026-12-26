@@ -92,3 +92,15 @@ it('identifies the exact invalid video brief field and cause without disclosing 
   expect(()=>parseVideoBrief({ imagePrompt:'Valid reference',videoPrompt:'X'.repeat(2501) })).toThrow(/videoPrompt.*2501.*2500/iu)
   expect(()=>parseVideoBrief({ imagePrompt:'abc\0def',videoPrompt:'Valid script' })).toThrow(/imagePrompt.*carácter nulo/iu)
 })
+
+it('casts age and personality once and preserves stable voices on episode replay', () => {
+  const base = { speaker: 'Luz', voice: 'Soft Latin American Spanish', speakerAppearance: 'girl', ageYears: 8, actingStyle: 'comic' }
+  const cast = (card: object) => parseH3ProductionDirections({ visualStyle: 'Anime', speakerVoices: [card] })
+  const plan = cast(base)
+  expect(plan.speakerVoices?.[0]?.voice).toContain('Anime voice acting, girl, sounding age 8, playful timing')
+  expect(parseH3ProductionDirections(plan)).toEqual(plan)
+  expect(cast({ ...base, speakerAppearance: 'adult-man', ageYears: 64, actingStyle: 'serious' })
+    .speakerVoices?.[0]?.voice).toContain('adult man, sounding age 64, deliberate rhythm')
+  expect(() => cast({ ...base, ageYears: 32 })).toThrow()
+  expect(() => cast({ ...base, actingStyle: 'constructor' })).toThrow()
+})
