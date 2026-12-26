@@ -104,6 +104,35 @@ class ProtectedAudioProbeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare_retained_ambient_seam(previous, following, previous_end_frame=bad, next_start_frame=0)
 
+    def test_native_seam_proof_binds_exact_artifacts_and_editorial_clock(self):
+        from unittest.mock import patch
+        rng = np.random.default_rng(27)
+        previous = rng.normal(0, .002, (2, 210667))
+        previous[:, 184000:192000] *= 4
+        following = rng.normal(0, .002, (2, 210667))
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / "prior.mp4", Path(tmp) / "next.mp4"
+            a.write_bytes(b"actual prior"); b.write_bytes(b"actual next")
+            import hashlib
+            ah, bh = hashlib.sha256(a.read_bytes()).hexdigest(), hashlib.sha256(b.read_bytes()).hexdigest()
+            with patch("protected_ambient_seam.decode_native_seam_audio", side_effect=[previous, following]) as decode:
+                result = protected_ambient_seam.measure_native_retained_seam(
+                    a, b, previous_sha=ah, following_sha=bh, previous_frames=158, following_frames=158,
+                    previous_end_frame=144, next_start_frame=0)
+            self.assertEqual(decode.call_count, 2)
+            self.assertEqual(result["previousVideoSha"], ah)
+            self.assertEqual(result["followingVideoSha"], bh)
+            self.assertEqual(result["previousEndSample"], 192000)
+            self.assertFalse(result["passed"])
+            self.assertEqual(result["speechFreeCertification"], "caller-required")
+            b.write_bytes(b"tampered")
+            with patch("protected_ambient_seam.decode_native_seam_audio") as decode:
+                with self.assertRaises(ValueError):
+                    protected_ambient_seam.measure_native_retained_seam(
+                        a, b, previous_sha=ah, following_sha=bh, previous_frames=158, following_frames=158,
+                        previous_end_frame=144, next_start_frame=0)
+                decode.assert_not_called()
+
     def test_retained_pcm_mix_preserves_exact_actor_residual_and_untouched_tail(self):
         rng = np.random.default_rng(41)
         previous = rng.normal(0, .002, (2, 210667))

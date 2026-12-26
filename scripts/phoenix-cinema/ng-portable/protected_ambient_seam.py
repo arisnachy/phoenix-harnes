@@ -111,3 +111,47 @@ def repair_retained_pcm_mix(preceding, mix, ambience, *, previous_end_frame, cue
     if not proof["passed"]:
         raise ValueError("Quantized protected mix fails retained seam")
     return corrected_mix, corrected_ambience, proof
+
+
+def decode_native_seam_audio(path, frames):
+    # Keep the separately qualified 158-frame protected probe byte-identical.
+    # The normal native seam measurement has its own strict physical clock.
+    import av
+    from fractions import Fraction
+    if type(frames) is not int or not 1 <= frames <= 384:
+        raise ValueError("Invalid native video clock")
+    expected = (frames * RATE + 12) // 24
+    chunks = []
+    offset = 0
+    with av.open(str(path)) as media:
+        if len(media.streams.video) != 1 or len(media.streams.audio) != 1:
+            raise ValueError("Expected one native video and audio stream")
+        v, a = media.streams.video[0], media.streams.audio[0]
+        if v.frames != frames or v.average_rate != Fraction(24, 1) or a.codec_context.name != "aac" or a.rate != RATE or a.layout.name != "stereo" or a.start_time != 0 or a.duration * a.time_base != Fraction(expected, RATE):
+            raise ValueError("Invalid native media clock")
+        for f in media.decode(a):
+            if f.sample_rate != RATE or f.layout.name != "stereo" or f.format.name != "fltp" or f.pts is None or f.pts * f.time_base != Fraction(offset, RATE) or offset + f.samples > expected:
+                raise ValueError("Discontinuous native decoded audio")
+            chunks.append(f.to_ndarray())
+            offset += f.samples
+    if offset != expected:
+        raise ValueError("Incomplete native decoded audio")
+    return np.concatenate(chunks, axis=1)
+
+def measure_native_retained_seam(previous, following, *, previous_sha, following_sha,
+                                 previous_frames, following_frames, previous_end_frame, next_start_frame):
+    """Measure the exact source AV boundary. The caller must verify that the
+    authored transition has continuous ambience and speech-free adjacent windows.
+    """
+    from protected_audio_probe import digest
+    if digest(previous) != previous_sha or digest(following) != following_sha:
+        raise ValueError("Native retained evidence changed")
+    a = decode_native_seam_audio(previous, previous_frames)
+    b = decode_native_seam_audio(following, following_frames)
+    result = compare_retained_ambient_seam(a, b, previous_end_frame=previous_end_frame,
+                                           next_start_frame=next_start_frame)
+    if digest(previous) != previous_sha or digest(following) != following_sha:
+        raise ValueError("Native retained evidence changed during measurement")
+    return {"version": 1, "previousVideoSha": previous_sha, "followingVideoSha": following_sha,
+            "previousFrames": previous_frames, "followingFrames": following_frames,
+            "speechFreeCertification": "caller-required", **result}
