@@ -477,6 +477,15 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
           prompt:'Use the supplied historical approved frame ONLY for the original spatial geometry and cast. Apply the latest observed physical state below; do not reuse an obsolete object state. '+input.prompt },
         drawReturn,deps.lease,edited=>candidate(edited,'reference-edit'),()=>editFinding)
       }
+      // Test the full retained frame before any portrait crop changes lens or head size.
+      if(input.lockCamera&&sameLocation&&!explicitEllipsis&&!input.requireDistinctOpening){
+        const full=await candidate(priorFrame,'prior-crop')
+        if(full||!drawScene)return full
+        const framing='Start at exactly the supplied framing, subject size, horizon, exposure and white balance. '
+          +'Keep the lens and screen coordinates fixed at frame zero. Begin any planned camera movement afterwards. '
+        return await recoverH3OpeningGuide({ ...input,prompt:framing+input.prompt,previousFrame:priorFrame,previousFrameOnly:true },
+          drawScene,deps.lease,edited=>candidate(edited,'reference-edit'),()=>editFinding)
+      }
       let subjectContext:Buffer|undefined
       if(samePlace&&priorFrame&&input.cast.length===1&&input.references.length===1){
         const name=input.cast[0]

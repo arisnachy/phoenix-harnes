@@ -766,6 +766,33 @@ def jump_apply(im,boxes,i):
     from PIL import Image
     return im.resize(im.size,Image.Resampling.LANCZOS,box=tuple(boxes[i]*np.array(im.size*2)))
 
+class JumpLight:
+    # Estimate a bounded RGB offset on aligned tiles, never a dissolve between shots.
+    def __init__(self,proof):
+        self.cuts={p['frame']:p for p in proof}
+        self.last=None;self.bias=None
+    def apply(self,im,i):
+        from PIL import Image
+        def tiles(im):return np.array(im.resize((24,14),Image.Resampling.BOX),np.float32)
+        if i in self.cuts:
+            self.bias=None
+            if self.last is not None:
+                diff=self.last-tiles(im)
+                good=np.max(np.abs(diff),axis=2)<23
+                if good.mean()>.65:
+                    mean=np.mean(diff[good],axis=0)
+                    if np.max(np.abs(mean))<=14:
+                        self.bias=np.clip(mean,-12,12)
+                        self.start=i;self.span=self.cuts[i]['radius']
+        if self.bias is not None:
+            u=min(1.,(i-self.start)/self.span)
+            if u>=1:self.bias=None
+            else:
+                lut=np.arange(256)[None,:]+self.bias[:,None]*(1-u*u*(3-2*u))
+                im=im.point(np.clip(np.rint(lut),0,255).astype(int).ravel().tolist())
+        if i+1 in self.cuts:self.last=tiles(im)
+        return im
+
 def check_jumps(path,proof):
     for b,(a,z) in jump_pairs(path,[p['frame'] for p in proof]).items():
         fit=register_jump(a,z,True)
@@ -785,6 +812,7 @@ verify_video(src,864,480,expected)
 seam_plan=json.loads(sys.argv[3]) if len(sys.argv)>3 else []
 grades,transforms,aperture=seam_prepare(src,seam_plan,expected)
 boxes,reframes=jump_plan(src,seam_plan,expected)
+jump_light=JumpLight(reframes)
 coef=np.array([.2126,.7152,.0722],dtype=np.float32)
 knots=[0,.047,.07,.242,.812,.96,1]
 vals=[0,.047,.07,.249,.823,.963,1]
@@ -808,6 +836,7 @@ def frames():
                 entry,settled,detail=correction
                 alpha=min(1.,(i-start)/4.)
                 im=background_grade(im,entry*(1-alpha)+settled*alpha,detail)
+            im=jump_light.apply(im,i)
             yield rf.reformat(av.VideoFrame.from_image(im),format='yuv420p',dst_colorspace='ITU709',dst_color_range='MPEG',dst_color_trc=13,dst_color_primaries=1)
 try:
     count=write_video(frames(),1280,720,{'crf':'16','preset':'fast','tune':'animation'},
@@ -919,7 +948,7 @@ export async function finishApprovedH3Original720p(
   }
   const useOptical=needsOptical&&!!opticalInfo?.isDirectory()&&!opticalInfo.isSymbolicLink()
   if(needsOptical&&!useOptical)throw Error('El perfil optico verificado no esta disponible; se conserva el master nativo.')
-  const variant=seamPlan.length?(useOptical?'optical-v9-':'color-v7-')+createHash('sha256').update(JSON.stringify(seamPlan)).digest('hex').slice(0,12):'color-v1'
+  const variant=seamPlan.length?(useOptical?'optical-v10-':'color-v8-')+createHash('sha256').update(JSON.stringify(seamPlan)).digest('hex').slice(0,12):'color-v1'
   const output=join(folder,'master-hd720-'+variant+'-'+sourceSha.slice(0,16)+'.mp4'),receipt=output+'.json'
   const bound=(proof:H3Original720pProof)=>
     JSON.stringify(proof.seams?.map(({ frame,match })=>({ frame,match }))??[])

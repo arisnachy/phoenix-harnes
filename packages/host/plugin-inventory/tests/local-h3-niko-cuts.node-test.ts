@@ -1582,3 +1582,11 @@ void test('new same-setting one-actor cuts carry the exact approved object desig
     assert.equal(draws[0]?.designReference,undefined)
   }finally{await rm(root,{ recursive:true,force:true })}
 })
+
+void test('opening holds the camera before a move but respects editorial discontinuities',async()=>{
+  const { lockH3OpeningCamera }=await import('../src/local-h3-niko-production.ts')
+  assert.equal(lockH3OpeningCamera('Mismo lugar. Acercamiento lento al reloj.'),true)
+  assert.equal(lockH3OpeningCamera('Camera cuts to a wider angle.'),false)
+  assert.equal(lockH3OpeningCamera('Contraplano del actor.'),false)
+  assert.equal(lockH3OpeningCamera('Salto temporal.'),false)
+})

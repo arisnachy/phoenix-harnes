@@ -181,6 +181,7 @@ edges=[0,*boundaries,expected]
 if any(not 14<=b-a<=384 for a,b in zip(edges,edges[1:])):raise ValueError('Unsupported optical shot duration')
 matched=[p['frame'] for p in plan if p['match']]
 boxes,reframes=jump_plan(src,plan,expected)
+jump_light=JumpLight(reframes)
 samples=windows(src,matched)
 measured={b:analyze(samples,b) for b in matched}
 W,H=1280,720;dims=np.array([W,H],float);center=dims/2;native=np.array([864,480],float)
@@ -223,7 +224,7 @@ def frames():
                 q,m=at(transforms[j],a+k);z=base*q;m=base*m
                 if a+k in boxes:
                     from PIL import Image
-                    f=np.asarray(jump_apply(Image.fromarray(f),boxes,a+k))
+                    f=np.asarray(jump_light.apply(jump_apply(Image.fromarray(f),boxes,a+k),a+k))
                 rgb=cv.resize(f,(W,H),interpolation=cv.INTER_LANCZOS4)
                 matrix=np.array([[z[0],0,(1-z[0])*center[0]+m[0]],[0,z[1],(1-z[1])*center[1]+m[1]]],np.float32)
                 yield av.VideoFrame.from_ndarray(cv.warpAffine(rgb,matrix,(W,H),flags=cv.INTER_CUBIC,borderMode=cv.BORDER_REPLICATE),format='rgb24')
