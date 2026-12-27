@@ -239,6 +239,7 @@ const sceneReviewInstructions='Compara referencias aprobadas y el storyboard con
   +'Los extras ambientales sin diálogo no son protagonistas: identifica visualmente su vestuario, posición física, actividad y trayectoria entre inicio, mitad y final; '
   +'compara su cantidad y desplazamientos con el plano previo cuando sean visibles. No confundas cambios de pantalla por cámara u oclusión con desplazamiento real. '
   +'En los hallazgos cast y continuity describe hechos observados (incluidos extras) y el estado de salida de los actores; en props describe ubicación y acción real de objetos. '
+  +'En props contrasta cantidad y ubicación antes y después de manipular cada objeto. Señala apariciones, duplicados o cambios de manos sin causa visible con fotogramas concretos. Distingue oclusión, entrada desde fuera de campo y elipsis prevista; si faltan muestras indica incertidumbre. '
   +'Detecta extras que aparecen sin motivo, cambian de aspecto, se teletransportan o reinician una acción. Las entradas y salidas naturales son válidas. '
   +'Los cambios de posición o entrada deben estar motivados por el storyboard. '
   +'En props y continuity distingue un objeto fuera de encuadre, oculto o desplazado por la perspectiva de una desaparición o deformación real. '

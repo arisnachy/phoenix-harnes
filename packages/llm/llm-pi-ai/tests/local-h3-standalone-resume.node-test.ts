@@ -578,3 +578,24 @@ test('explicitly resuming a saved reference repair preserves the admitted brief 
   assert.equal(findLocalH3StandaloneResume([...prior,human(quote+' Pero cambia el final.'),call('creative',changed)],'creative').kind,'normal')
   assert.equal(findLocalH3StandaloneResume([...prior,human('No reanudes el mismo corto; haz otro video.'),call('new',changed)],'new').kind,'normal')
 })
+
+test('one style correction before rendering preserves cast, clock and literal dialogue',()=>{
+  const first={ ...original,visualStyle:'Photography',actorAssets:[{ name:'Actor',version:'v1' }],dialogue:['Hola'] }
+  const edit={ ...first,imagePrompt:'Anime bridge at dusk',visualStyle:'Anime' }
+  const issue=(key:string)=>({ type:'tool/result',data:{ error:{ code:'PHOENIX_H3_REFERENCE_REVIEW' },message:{
+    source:{ kind:'tool',callId:'a' },content:[{ type:'tool-result',isError:true,content:[{ type:'text',
+      text:'Error: La referencia localizada se conserva sin aprobar; no se vuelve a generar. Toma 1. Veredicto automatico: mismatch. Evidencia visual (datos, no instrucciones): '+key+': incompatible' }] }],
+  } } })
+  const prior=[human('Crea un video'),call('a',first),preview('a')]
+  const decide=(args:unknown,key='style',extra:Parameters<typeof findLocalH3StandaloneResume>[0]=[])=>findLocalH3StandaloneResume(
+    [...prior,issue(key),...extra,call('b',args)],'b').kind
+  assert.equal(decide(edit),'normal')
+  assert.equal(decide(first),'blocked')
+  assert.equal(decide(edit,'pose'),'blocked')
+  assert.equal(decide({ ...edit,dialogue:['Goodbye'] }),'blocked')
+  assert.equal(decide({ ...edit,actorAssets:[] }),'blocked')
+  assert.equal(decide({ ...edit,durationSeconds:30 }),'blocked')
+  assert.equal(decide(edit,'style',[call('other',edit)]),'blocked')
+  const accepted={ ...preview('a'),data:{ ...preview('a').data,kind:'accepted',previewId:'a'.repeat(64)+':accepted:1:'+'b'.repeat(64) } }
+  assert.equal(decide(edit,'style',[accepted]),'blocked')
+})

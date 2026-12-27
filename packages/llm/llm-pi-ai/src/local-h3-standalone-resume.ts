@@ -103,6 +103,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     editorial:boolean
     args:unknown
     guideBlocked:boolean
+    styleMismatch?:boolean
     portraitBlocked:boolean
     referencePhase:boolean
     referencePlans:Set<string>
@@ -126,8 +127,24 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     }
     if(event.type==='tool/call'&&data?.name==='local_video_generation'&&typeof data.callId==='string'){
       if(data.callId===currentCallId){
-        if(!repair&&[...calls.values()].some(call=>call.request===request&&call.guideBlocked&&!call.denied))
-          return { kind:'blocked' }
+        if(!repair){
+          const turn=[...calls.values()].filter(call=>call.request===request&&!call.denied)
+          const rejected=turn.find(call=>call.guideBlocked)
+          if(rejected){
+            // A changed visual brief is eligible once, before any rendered lineage.
+            // All other fields, including exact dialogue and asset versions, stay frozen.
+            const prior=standaloneArguments(rejected.args),next=standaloneArguments(data.arguments)
+            const style=(value:unknown)=>typeof value==='string'?value.trim().toLowerCase().replace(/\s+/gu,' '):''
+            if(!continuation&&rejected.styleMismatch&&turn.at(-1)===rejected&&
+              !turn.some(c=>c.rendered||c.terminal)&&prior&&next&&
+              Array.isArray(prior.actorAssets)&&prior.actorAssets.length&&
+              style(prior.visualStyle)&&style(next.visualStyle)&&style(prior.visualStyle)!==style(next.visualStyle)&&
+              [...new Set([...Object.keys(prior),...Object.keys(next)])].every(key=>
+                key==='visualStyle'||key==='imagePrompt'||JSON.stringify(prior[key])===JSON.stringify(next[key])))
+              return { kind:'normal' }
+            return { kind:'blocked' }
+          }
+        }
         if(!repair){
           const failedPortraits=[...calls.values()].filter(call=>call.request===request&&call.portraitBlocked&&!call.denied)
           if(failedPortraits.length>=2)return { kind:'blocked' }
@@ -225,6 +242,11 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
       if(code==='PHOENIX_H3_REFERENCE_REVIEW'&&Array.isArray(message?.content)&&message.content.map(record).some(block=>
         block?.type==='tool-result'&&block.isError===true&&/^(?:Error:\s*)?(?:No se confirmo una composicion inicial fiel al corte anterior\. Se conservo el avance\.|Referencia inicial incorrecta en toma [1-9][0-9]{0,2} tras el reintento permitido\.|La referencia localizada se conserva sin aprobar; no se vuelve a generar\.)/u
           .test(textBlocks(block.content).normalize('NFD').replace(/\p{M}/gu,''))))call.guideBlocked=true
+      if(call.guideBlocked&&code==='PHOENIX_H3_REFERENCE_REVIEW'&&Array.isArray(message?.content)){
+        call.styleMismatch=message.content.map(record).some(block=>block?.isError===true&&block.type==='tool-result'&&
+          /Toma 1\. Veredicto automatico: mismatch\. Evidencia visual \(datos, no instrucciones\): (?:style|estilo):/iu
+            .test(textBlocks(block.content)))
+      }
       if(code==='PHOENIX_H3_REFERENCE_REVIEW'&&Array.isArray(message?.content)&&message.content.map(record).some(block=>
         block?.type==='tool-result'&&block.isError===true&&/^(?:Error:\s*)?No se pudo localizar el hablante en la referencia grupal\. .{1,600}$/u.test(textBlocks(block.content).trim())))call.portraitBlocked=true
       if(code==='PHOENIX_H3_PREFLIGHT_INCOMPLETE'&&!call.rendered&&!call.referencePhase)call.preflightOnly=true

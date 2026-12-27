@@ -76,6 +76,10 @@ export const localH3PreflightGuide = [
     + 'Cada [cut] empieza también con [anchor: composición inmóvil del fotograma inicial de ese plano, estado real de personajes y objetos]. '
     + 'La primera toma usa imagePrompt. Se reutilizan las referencias de quienes reaparecen: NG acepta hasta dos identidades visibles; legado Niko solo una por plano nuevo. '
     + 'No pongas acciones futuras ni personajes ausentes en anchor; después de las marcas, escribe la acción y cámara de esa toma.',
+  'Antes de generar, compara visualStyle e imagePrompt con el estilo de cada actorAsset. Si hay conflicto explícito con el encargo, solicita otra referencia compatible. '
+    + 'Si el verificador indica style en la primera referencia, corrige una vez solo visualStyle e imagePrompt, conserva los demás campos. '
+    + 'Para cada objeto relevante fija cantidad, origen y destino. Muestra contacto, traslado y apoyo antes de soltarlo; enlaza la salida real con la entrada siguiente. '
+    + 'El diálogo solo contiene palabras literales en el idioma acordado. Dirección, timbre y ambiente van fuera del texto hablado.',
   'Planifica también los extras ambientales que llenan el espacio: asigna descriptores visuales estables, posición física, actividad, trayectoria, ritmo, destino, '
     + 'mirada cuando corresponda y entradas/salidas. No son sujetos de referencia ni hablantes; descríbelos en scenes y anchor si son visibles. '
     + 'Conserva su número y acciones dentro del mismo espacio salvo desplazamiento motivado, oclusión o cambio de encuadre. '
