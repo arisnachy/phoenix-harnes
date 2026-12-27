@@ -6,10 +6,15 @@ import { installModelSelection, PHOENIX_CODEX_AUTO_MODEL }
 import { agentEvents } from '../src/dispatch.ts'
 import type { Agent } from '../src/runtime-types.ts'
 
-async function fixture() {
+async function fixture(structured = false) {
   const ctx=new Context()
   await ctx.plugin(SystemPrompt)
-  ctx.systemPrompt.tools(()=>({schemas:[{name:'read',description:'read evidence',parameters:{}}]}))
+  ctx.systemPrompt.tools(()=>({schemas:[
+    {name:'read',description:'read evidence',parameters:{}},
+    ...(structured ? ['hardness_workflow','skill','todo_write'].map(name=>({
+      name,description:name,parameters:{},
+    })) : []),
+  ]}))
   const events:Array<{type:string;data:unknown}>=[
     {type:'turn/start',data:{turn:1}},
     {type:'user/message',data:{source:{kind:'user'},content:[{
@@ -136,5 +141,69 @@ describe('Eclipse Sol plan → Luna execution → Sol supervision',()=>{
       await s.stop()
       expect(s.steered).toHaveLength(0)
     }finally{await s.close()}
+  })
+})
+
+describe('Eclipse strict JSON cognitive handoff',()=>{
+  const request='Devuelve únicamente un objeto JSON válido con las claves s1, s2, s3, s4 y checksum, sin texto fuera del JSON.'
+  it('keeps Sol until a current-turn structured plan exists and only then hands it to Luna',async()=>{
+    const s=await fixture(true)
+    try {
+      s.events.splice(2)
+      s.events[1]={type:'user/message',data:{source:{kind:'user'},content:[{type:'text',text:request}]}}
+      const initial=await s.assemble()
+      expect(initial.tools.map(tool=>tool.name)).toEqual(['hardness_workflow','skill','todo_write'])
+      expect(initial.sections.find(x=>x.name==='phoenix:auto-visible-handoff')?.text)
+        .toContain('Do NOT emit any assistant prose')
+      expect((await s.request(1)).model).toBe('gpt-6.2-sol')
+      s.events.push({type:'step/start',data:{turn:1,step:1}})
+      await s.assemble()
+      expect((await s.request(2)).model).toBe('gpt-6.2-sol')
+      s.events.push(
+        {type:'step/start',data:{turn:1,step:2}},
+        {type:'todo/write',data:{todos:[
+          {content:'Preserve all cross-constraints; enumerate assignments',status:'in_progress'},
+          {content:'Check satisfiability and checksum; never invent a solution',status:'pending'},
+        ]}},
+      )
+      const worker=await s.assemble()
+      expect(worker.tools.map(tool=>tool.name)).toContain('read')
+      expect(worker.sections.find(x=>x.name==='phoenix:eclipse-execution-contract')?.text)
+        .toContain('Check satisfiability and checksum')
+      expect((await s.request(3)).model).toBe('gpt-6-luna')
+      s.events.push({type:'assistant/message',data:{turn:1,step:3,message:{
+        source:{kind:'model',model:'gpt-6-luna'},
+        content:[{type:'text',text:'{"error":"unsatisfiable"}'}],
+      }}})
+      await s.stop()
+      expect(s.steered).toHaveLength(0)
+    } finally {await s.close()}
+  })
+  it('keeps one Sol response when the structured planner tool is absent',async()=>{
+    const s=await fixture()
+    try {
+      s.events.splice(2)
+      s.events[1]={type:'user/message',data:{source:{kind:'user'},content:[{type:'text',text:request}]}}
+      const assembled=await s.assemble()
+      expect(assembled.tools.map(tool=>tool.name)).toContain('read')
+      expect(assembled.sections.find(x=>x.name==='phoenix:auto-visible-handoff')?.text)
+        .toContain('Return the final JSON object only')
+      expect((await s.request(1)).model).toBe('gpt-6.2-sol')
+      await s.stop()
+      expect(s.steered).toHaveLength(0)
+    } finally {await s.close()}
+  })
+  it('does not reuse a prior turn todo plan',async()=>{
+    const s=await fixture(true)
+    try {
+      s.events.splice(2)
+      s.events.splice(0,0,{type:'todo/write',data:{todos:[
+        {content:'Old plan',status:'in_progress'},{content:'Old verification',status:'pending'},
+      ]}})
+      s.events[2]={type:'user/message',data:{source:{kind:'user'},content:[{type:'text',text:request}]}}
+      const assembled=await s.assemble()
+      expect(assembled.sections.find(x=>x.name==='phoenix:eclipse-execution-contract')).toBeUndefined()
+      expect((await s.request(1)).model).toBe('gpt-6.2-sol')
+    } finally {await s.close()}
   })
 })
