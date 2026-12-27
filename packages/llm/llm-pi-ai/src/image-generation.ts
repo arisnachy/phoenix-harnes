@@ -26,7 +26,7 @@ import { hybridName, baseName, originalH3Name as originalVideoName, localH3Prefl
  * @module dsh-llm-pi-ai/image-generation
  */
 
-import { H3_SPEAKER_APPEARANCES, sampleVideo, inspectVideoTracks, preferNaturalH3Ending, applyH3SpanishVoiceDefault, parseH3ProductionDirections, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, recordWorkspaceVideoLanguage, type H3ProductionDirections, type NativeVideoAudio } from './video-generation.ts'
+import { H3_SPEAKER_APPEARANCES, sampleVideo, inspectVideoTracks, preferNaturalH3Ending, applyH3SpanishVoiceDefault, assertH3DialogueLanguage, sanitizeH3DialogueLine, parseH3ProductionDirections, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, recordWorkspaceVideoLanguage, type H3ProductionDirections, type NativeVideoAudio } from './video-generation.ts'
 import { parseStoryDraft, type HistoricalStoryQuery } from './story-bible-sqlite.js'
 import { advanceStoredEpisode, currentEpisode, readStoredEpisodeStatus, readSeriesStoryHistory, singularityShotPlanIssue, type EpisodeStatus } from './video-episode-ledger.ts'
 import { createHash, randomUUID } from 'node:crypto'
@@ -2033,6 +2033,9 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Si el candidato anterior del Director NG rechazado conserva sus referencias y el usuario pide rehacer o corregir el mismo video, llama standaloneRepair con el ordinal de la toma visual afectada, direction en ingles que corrija los hallazgos y replacementScene fiel al guion original. El Host comprueba si existen tomas aprobadas y permite solo el alcance seguro; no inventes otro plan ni pidas otra confirmacion si el usuario ya autorizo la reparacion.',
       'REVISA UNA TOMA GUARDADA: si el usuario pide conservar las anteriores, o el Host confirma dos defectos en el corte final independiente con prefijo aprobado, usa exclusivamente standaloneRepair {ordinal,direction} y solo incluye replacementScene si debe sustituirse la escena completa; nunca envíes otro guion completo.',
       'Usa MiniMax H3 primero para crear video. Para verificar disponibilidad sin renderizar usa local_video_status.',
+      'Antes de llamar, comprueba duración y número de tomas. Original admite cortes independientes de 15 s cada uno con audio nativo y reparto explícito, [cut] y [anchor: ...] desde la segunda toma. '
+        + '15 s totales en dos tomas no caben en el perfil 5–6 s. Si el usuario fijó ambos valores, pregunta si prefiere 3×5 s o 2×6 s antes de renderizar. '
+        + 'No cambies duración ni cantidad sin acuerdo. Un rechazo del plan o de la exposición de una herramienta no demuestra que falte el motor.',
       'El Original AnyFlow2 admite solicitar una toma nativa independiente de 12 o 15 segundos con audio nativo y un hablante; '
         +'el Host comprueba evidencia real para la duracion, tarjeta y runtime antes de renderizar. No conviertas esa solicitud en tomas de seis segundos. '
         +'Si la accion precede al dialogo, reserva tiempo real para ambos. No se aceptan continuaciones latentes largas sin calificacion.',
@@ -2053,7 +2056,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Para un video suelto, PHOENIX_H3_STANDALONE_CONTINUATION significa que la producción avanzó y falta el MP4. Repite de inmediato la llamada con sus argumentos idénticos, sin inventar una serie ni pedir al usuario, salvo si canceló. Si falla o no avanza, no repitas a ciegas.',
       'Para un capítulo nuevo, consulta local_video_status del episodio anterior y conserva lo que pasó y el reparto; no vuelvas a generar el episodio anterior.',
       'Informa del avance en el idioma del usuario. Planifica acciones distintas y revela cada acontecimiento cuando corresponda.',
-      'Usa nativeAudio al planificar audio nativo. En los parámetros internos de MiniMax, redacta acción, ambiente y voz en inglés; conserva el diálogo literal y el texto visible en su idioma original.',
+      'Usa nativeAudio al planificar audio nativo. En los parámetros internos de MiniMax, redacta acción, ambiente y voz en inglés; conserva el diálogo literal y el texto visible en su idioma original. El inglés de la dirección visual NO se aplica a dialogue ni dialogueTurns.text: escribe cada frase en el idioma hablado que declara nativeAudio.language. Si el usuario escribe en español y no pide otro idioma hablado, declara nativeAudio.language: Spanish y escribe las frases en español latino; no confundas el idioma de las frases con el inglés técnico.',
       'Para un solo hablante, conserva el mismo personaje en imagePrompt, scenes y nativeAudio; declara speakerAppearance y elige una voz acorde cuando el guion especifique edad y género.',
       'Para todo video con varias tomas, incluida cada serie nueva, declara visualStyle fijo y speakerVoices por identidad, una sola voz por toma; no enumeres voces juntas en nativeAudio.voice.',
       'No escribas locuciones ni diálogo en las descripciones. Una sola persona habla por toma.',
@@ -2076,12 +2079,12 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         guideWav: { type: 'string', maxLength: 124,
           description: 'Opcional: nombre del WAV PCM 16-bit en la raíz del espacio de trabajo, indicado por el usuario en este turno. Una toma híbrida de 5 a 15 s. El WAV guía la boca desde el inicio y es el audio final; no combines con dialogue.' },
         dialogue: { type: 'array', items: { type: 'string', maxLength: 500 }, maxItems: 240,
-          description: 'Híbrido: frase literal e idioma solicitado por toma. Una línea vacía indica personajes en silencio y conserva ambiente, música y efectos. MiniMax genera la voz nativa.' },
+          description: 'Híbrido: frase literal en el idioma hablado indicado por nativeAudio.language, nunca inglés por copiar la dirección visual. Una línea vacía indica personajes en silencio y conserva ambiente, música y efectos. MiniMax genera la voz nativa.' },
         scenes: { type: 'array', items: { type: 'string' }, maxItems: 240,
           description: 'Dirección visual interna en inglés (diálogo literal exclusivamente en dialogue). Una descripción distinta por toma: reparte la duración total de forma equilibrada en tomas de 5 a 15 s (máximo 240). Para un vídeo suelto en Original AnyFlow2 con audio nativo y perfil de 15 s verificado, conserva tomas independientes de 15 s (60 s = 4 tomas). Incluye [cast: nombres] en cada una y [cut] [anchor: estado inicial] desde la segunda. Sin continuación latente ni WAV externo. Para Singularity sin prueba single15 autorizada y episodios usa tomas de 5–6 s a 480p. De 6 a 12 s se admiten dos tomas cortas. En el director local NG, para 8 s en dos cortes o 12 s en tres cortes solicitados, usa cuatro segundos útiles por toma. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
         dialogueBeats:{ type:'array',minItems:5,maxItems:7,items:{ type:'string',maxLength:800 },description:'Solo single15 con dialogueTurns: N*2+1 acciones en inglés, apertura antes de voz, acción durante primera frase, reacción durante pausa, acción durante segunda frase, cierre silencioso; con tres turnos añade pausa y acción. scenes describe solo composición, vestuario, posiciones iniciales, luz y cámara; no repitas la acción futura ni frases en scenes, videoPrompt o dialogueBeats.' },
         dialogueTurns:{ type:'array',minItems:2,maxItems:3,
-          description:'Solo conversacion single15 explicitamente solicitada. Frases literales en orden, sin tiempos inventados; no combines dialogue.',
+          description:'Solo conversacion single15 explicitamente solicitada. Frases literales en el idioma de nativeAudio.language, en orden, sin tiempos inventados; no combines dialogue.',
           items:{ type:'object',additionalProperties:false,required:['speakerId','text'],properties:{
             speakerId:{ type:'string',maxLength:80 },text:{ type:'string',maxLength:500 },delivery:{ type:'string',maxLength:120 },
           } } },
@@ -2501,6 +2504,9 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         if (Array.isArray(dialogue) && dialogue.some(line => typeof line === 'string' && line.trim()) && nativeAudio === undefined) {
           throw Error('Para diálogo nativo nuevo indica nativeAudio (idioma, voz, ambiente y música); conserva la frase literal en dialogue.')
         }
+        const cleanDialogue = Array.isArray(dialogue) ? dialogue.map(line => sanitizeH3DialogueLine(line)) : undefined
+        if (!savedOperation && !standaloneRepair && !preencoderResume && Array.isArray(cleanDialogue))
+          assertH3DialogueLanguage(nativeAudio,cleanDialogue)
         if (hybrid && guideWav === undefined) {
           const issues: string[] = []
           for (const [i, scene] of scenes.entries()) {
@@ -2570,7 +2576,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
             ...(Array.isArray(characters) ? { characters } : {}),
             ...(selectedArt===undefined?{}:{ visualAssets:selectedArt }),
             ...(hybrid&&nativeAudio?{ retainedEventContract:true as const,...(naturalEnding?{ naturalEnding:true as const }:{}) }:{}),
-            ...(Array.isArray(dialogue) ? { dialogue } : {}),
+            ...(Array.isArray(cleanDialogue) ? { dialogue: cleanDialogue } : {}),
             ...(nativeAudio === undefined ? {} : { nativeAudio }),
           }, exec.signal, plan => generate(plan, exec.signal), { finish: true, leaseBudgetMs: LOCAL_H3_EPISODE_LEASE_MS, singularity }))
         }
@@ -2605,6 +2611,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           reviewTarget={ candidateSha:createHash('sha256').update(await readFile(path,{ signal:exec.signal })).digest('hex') }
         }
         const typedTurns=explicitSingle15Multi?parseSingle15DialogueTurns(dialogueTurns):undefined
+        if (!savedOperation && !standaloneRepair && !preencoderResume && typedTurns) assertH3DialogueLanguage(nativeAudio,typedTurns.map(turn=>turn.text),'Turno')
         const typedBeats=typedTurns?parseSingle15DialogueBeats(dialogueBeats,typedTurns):undefined
         const requiredDialogueLiterals=explicitSingle15Multi?extractSingle15RequiredLiterals(humanQuote):undefined
         const artReferences=await resolveSeriesArtReferences(cwd,selectedArt)
@@ -2622,7 +2629,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           ...(typedTurns?{ standaloneSingle15Multi:true as const,dialogueTurns:typedTurns,dialogueBeats:typedBeats??[],
             requiredDialogueLiterals:requiredDialogueLiterals??[] }:{}),
           ...(reviewTarget?(savedOperation?.kind==='memory-proof'?{ standaloneMemoryQualification:reviewTarget }:{ standaloneReview:reviewTarget }):{}),
-          ...(Array.isArray(dialogue) ? { dialogue } : {}),
+          ...(Array.isArray(cleanDialogue) ? { dialogue: cleanDialogue } : {}),
           ...(typeof guideWav === 'string' ? { guideWav } : {}),
           ...(actorVoiceGuide===true?{ actorVoiceGuide:true as const }:{}),
           ...(nativeAudio === undefined ? {} : { nativeAudio }),

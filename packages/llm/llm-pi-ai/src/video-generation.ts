@@ -209,7 +209,8 @@ const actingStyles = {
 /** Compile new casting notes once. Saved voices return unchanged on replay. */
 function castVoice(entry: Record<string, unknown>, visualStyle?: string): string {
   const base = normalizeH3ProductionText(entry.voice, 'voice')
-  const { actingStyle, ageYears, speakerAppearance } = entry
+  const { ageYears, speakerAppearance } = entry
+  const actingStyle = entry.actingStyle === 'playful-cartoon' ? 'playful' : entry.actingStyle
   if (actingStyle === undefined && ageYears === undefined) return base
   if (actingStyle !== undefined && (typeof actingStyle !== 'string' || !Object.hasOwn(actingStyles, actingStyle))) {
     throw Error('Registro de interpretación desconocido.')
@@ -266,13 +267,69 @@ export function preferNaturalH3Ending(request:string,mode:unknown):boolean{
   return mode==='natural'||(mode===undefined&&!!text.trim())
 }
 
+const DIALOGUE_SCRIPT_LEAK_RE = new RegExp(
+  String.raw`\[(?:speaker|cast|anchor|cut|scene\s+change|delivery|shot|stage)\b[^\]]*\]|`
+    + String.raw`<(?:Picture|Video|Audio|Subject|d)\b[^>]*>|`
+    + String.raw`\b(?:Voice|Acting|Prompt|Camera|Lighting|Soundscape|Music|Subject|Picture)\s*:`,
+  'iu',
+)
+
+/** Strip pure parenthetical/bracketed stage directions so MiniMax never vocalizes script cues. */
+export function sanitizeH3DialogueLine(line: string): string {
+  const cleaned = line
+    .replace(/\((?:susurrando|en voz baja|riendo|ri[eé]ndose|llorando|gritando|pausa|whispering|laughing|crying|sighing|smiling|softly|angrily|sadly)[^)]*\)/giu, ' ')
+    .replace(/\*[^*]{1,60}\*/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim()
+  return cleaned
+}
+
+/** Reject unmistakable English clauses declared as Spanish before a new render.
+ * This is a conservative language-consistency guard, not a general language detector:
+ * names, brief ambiguous interjections and Spanish code-switching are preserved. */
+export function assertH3DialogueLanguage(audio:NativeVideoAudio|undefined,lines:readonly string[],field='Toma'):void {
+  const issues:string[]=[]
+  for(const [index,line] of lines.entries()){
+    if(!line.trim())continue
+    if(DIALOGUE_SCRIPT_LEAK_RE.test(line)){
+      issues.push(`${field} ${index+1}: dialogue contiene instrucciones internas o etiquetas del guion. Escribe únicamente lo que pronuncia el personaje.`)
+      continue
+    }
+  }
+  if(!audio||!/(?:^|\b)(?:spanish|español|espanol)(?:\b|$)/iu.test(audio.language)){
+    if(issues.length)throw Error('Replanifica antes de generar. '+issues.join(' '))
+    return
+  }
+  for(const [index,line] of lines.entries()){
+    const text=line.normalize('NFKC').toLowerCase().replace(/[’‘]/gu,"'")
+    if(!text.trim())continue
+    const spanishWords=new RegExp(String.raw`\b(?:el|la|los|las|del|de|que|para|por|con|porque|se|me|te|nos|mi|tu|su|ya|`
+      +String.raw`usted|ustedes|yo|ella|pero|esto|eso|vamos|aquí|allá|ahora)\b`,'gu')
+    const spanish=new Set(text.match(spanishWords)??[])
+    const englishClause=new RegExp(String.raw`\b(?:i (?:am|was|were|will|can|could|just|have|had|need|want|know|think|`
+      +String.raw`love|feel|don't|didn't|can't|won't)|(?:you|we|they) (?:are|were|will|can|have|need|want|know|think|`
+      +String.raw`don't|can't)|(?:he|she|it) (?:is|was|will|can|has|had|doesn't)|(?:has|have|had) (?:nothing|something|`
+      +String.raw`anything|to|been)|(?:i'm|i've|i'll|you're|we're|they're|it's|that's|what's|there's)\s+[a-z]+|`
+      +String.raw`thank you|good morning|good night|get out|come here|let's go)\b`,'u').test(text)
+    if(spanish.size<2&&(englishClause||/^(?:hello|goodbye|thanks)[.!?…\s]*$/u.test(text)))
+      issues.push(`${field} ${index+1}: dialogue contradice el idioma español declarado. Conserva la intención y escribe la frase literal en español; no cambies el idioma ni las tomas.`)
+  }
+  if(issues.length)throw Error('Replanifica antes de generar. '+issues.join(' '))
+}
 /** Default new Spanish productions to Latin American pronunciation. The language
  * marker stays Spanish; acoustic direction lives only in each voice card.
  * Do not rewrite saved episodes or explicit regional requests. */
 export function applyH3SpanishVoiceDefault(audio:NativeVideoAudio|undefined,production:H3ProductionDirections,
   humanRequest:string):{ nativeAudio:NativeVideoAudio|undefined;production:H3ProductionDirections }{
   const norm=(v:string)=>v.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
-  if(!audio||!/\bspanish\b/u.test(norm(audio.language)))return { nativeAudio:audio,production }
+  if(!audio)return { nativeAudio:audio,production }
+  const requested=norm(humanRequest)
+  const explicitSpanish=/\b(?:en|in)\s+(?:espanol|spanish|castellano)\b/u.test(requested)
+    &&!/\b(?:no|sin|not|without)\s+(?:en|in)\s+(?:espanol|spanish|castellano)\b/u.test(requested)
+    &&!/\b(?:bilingue|bilingual|multilingue|multilingual|ingles|english|frances|french|portugues|portuguese)\b/u.test(requested)
+  const spanishLanguage=/\b(?:spanish|espanol|castellano)\b/u.test(norm(audio.language))
+  if(explicitSpanish&&!spanishLanguage)throw Error('Replanifica antes de generar: el idioma del audio debe ser español, como indicó el usuario. No traduzcas el diálogo a inglés.')
+  if(!spanishLanguage)return { nativeAudio:audio,production }
   const latin=new RegExp(String.raw`\b(?:latin[- ]american|latinoamerican[oa]?|latam|dominican[oa]?|mexican[oa]?|colombian[oa]?|`
     +String.raw`argentin[oa]?|caribbean|cariben[oa]?|puerto rican|chilean|peruvian|venezuelan|cuban[oa]?)\b`,'u')
   const iberian=/\b(?:castilian|peninsular|iberian|spain|espana|european spanish)\b/u

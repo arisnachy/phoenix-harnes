@@ -1780,3 +1780,47 @@ it('recovers the explicitly empty legacy hybrid videoPrompt from exact validated
   expect(generate.mock.calls[0]?.[0]).toEqual(generate.mock.calls[1]?.[0])
   expect(generate.mock.calls[0]?.[0]).toMatchObject({ videoPrompt:scenes[0],scenes,dialogue:plan.dialogue })
 })
+
+it('rejects obvious English dialogue declared Spanish before Host admission without changing authored words',async()=>{
+  const generate=vi.fn(async(_plan:unknown)=>{throw Error('Host reached')})
+  const tool=nativeVideoToolForTest(generate)
+  const plan={ imagePrompt:'Two adult actors in a still plaza.',videoPrompt:'Two distinct shots.',durationSeconds:12,
+    scenes:['[speaker: Mei] Mei looks at Ruka.','[speaker: Ruka] Ruka smiles.'],
+    nativeAudio:{ language:'Spanish',voice:'Latin American Spanish',soundscape:'Wind',music:'N/A' },
+    dialogue:["Mei has nothing left, Ruka. It's over.",'No... I just began.'] }
+  await expect(tool.execute(plan,videoToolExecutionForTest())).rejects.toThrow(/Toma 1.*idioma.*Toma 2/iu)
+  expect(generate).not.toHaveBeenCalled()
+  const spanish=['Ruka, ya no me queda nada. Se acabó.','No... apenas comienzo.']
+  await expect(tool.execute({ ...plan,dialogue:spanish },videoToolExecutionForTest())).rejects.toThrow('Host reached')
+  expect(generate.mock.calls[0]?.[0]).toMatchObject({ dialogue:spanish })
+  await expect(tool.execute({ ...plan,nativeAudio:{ ...plan.nativeAudio,language:'English',voice:'Adult English' } },videoToolExecutionForTest())).rejects.toThrow('Host reached')
+  expect(generate.mock.calls[1]?.[0]).toMatchObject({ dialogue:plan.dialogue })
+})
+
+it('does not let English voice metadata override an explicit Spanish dialogue request',async()=>{
+  const generate=vi.fn(async(_plan:unknown)=>{throw Error('Host reached')})
+  const tool=nativeVideoToolForTest(generate)
+  const plan={ imagePrompt:'Two adult actors in a still plaza.',videoPrompt:'Ana smiles.',durationSeconds:6,
+    scenes:['[speaker: Ana] Ana smiles.'],dialogue:['Good morning.'],
+    nativeAudio:{ language:'English',voice:'Adult English female',soundscape:'Wind',music:'N/A' } }
+  const request=(text:string)=>({ signal:new AbortController().signal,agent:{ options:{ provider:'phoenix-local' },
+    session:{ header:{ cwd:tmpdir() },events:[{ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',text }] } }] } } })
+  await expect(tool.execute(plan,request('Haz un video con diálogo en español latino.'))).rejects.toThrow(/idioma.*español/iu)
+  expect(generate).not.toHaveBeenCalled()
+  await expect(tool.execute(plan,request('Haz un video con diálogo en inglés.'))).rejects.toThrow('Host reached')
+  expect(generate.mock.calls[0]?.[0]).toMatchObject({ nativeAudio:plan.nativeAudio,dialogue:plan.dialogue })
+})
+
+it('sanitizes stage directions and rejects script/tag leaks inside dialogue before Host admission',async()=>{
+  const generate=vi.fn(async(_plan:unknown)=>{throw Error('Host reached')})
+  const tool=nativeVideoToolForTest(generate)
+  const plan={ imagePrompt:'Two adult actors in a still plaza.',videoPrompt:'Ana speaks.',durationSeconds:6,
+    scenes:['[speaker: Ana] Ana smiles.'],dialogue:['(susurrando) Hola, ya llegué al estudio.'],
+    nativeAudio:{ language:'Spanish',voice:'Latin American Spanish',soundscape:'Wind',music:'N/A' } }
+  await expect(tool.execute(plan,videoToolExecutionForTest())).rejects.toThrow('Host reached')
+  expect(generate.mock.calls[0]?.[0]).toMatchObject({ dialogue:['Hola, ya llegué al estudio.'] })
+
+  await expect(tool.execute({ ...plan,dialogue:['Voice: Adult Spanish. Hola, ya llegué.'] },videoToolExecutionForTest()))
+    .rejects.toThrow(/instrucciones internas o etiquetas del guion/iu)
+  expect(generate).toHaveBeenCalledTimes(1)
+})
