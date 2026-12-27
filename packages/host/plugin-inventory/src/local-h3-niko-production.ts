@@ -1100,6 +1100,8 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         await timing.record(nikoRenderClass(clock.continuation,!!line),attemptId,candidate.wallSeconds)
         const previewBytes=deps.preview && candidate.video.bytes<=24_000_000 ? await readFile(join(dir,'video.mp4')) : undefined
         if(previewBytes)await preview('candidate',ordinal,previewBytes,candidate.video.sha)
+        const inspection=' Candidato local sin aprobar. Para inspeccionarlo no pidas la ruta al usuario. '
+          +'Usa video_media_inspect si está disponible. Archivo: '+JSON.stringify(join(dir,'video.mp4'))+' SHA-256: '+candidate.video.sha
         const verdictPath=join(dir,'confirmed-mismatch.json')
         const priorVerdict=await optional(verdictPath)
         const verdictId={ attemptId,shotId,planRevisionSha:revision,
@@ -1172,7 +1174,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         if(speechUpgrade)await writeJoinOverride(upgrade,{ ...verdictId,verifier:'timed-dialogue-v2' })
         if(!stored&&beganUnclear&&!speechUpgrade)throw new HarnessError(
           'Toma '+ordinal+': se conservó el candidato. No se pudo confirmar la revisión independiente acotada. '
-          +(endedUnclear?.reason??'La revisión anterior fue interrumpida; no se genera otro video.'),
+          +(endedUnclear?.reason??'La revisión anterior fue interrumpida; no se genera otro video.')+inspection,
           'PHOENIX_H3_QA_TERMINAL')
         // A verified ambience-only mismatch must not consume the generic
         // full-shot retry or overwrite the valid dialogue/picture. The saved
@@ -1249,7 +1251,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
             ].filter(Boolean).join(', ')
             throw new HarnessError('Toma '+ordinal+': se conservó el candidato. No se pudo confirmar '+pending
               +'. '+(check.reason?.replace(/[\u0000-\u001f]/gu,' ').slice(0,240)??'')
-              +' Esto no implica que la toma esté mal. No iniciar otro plan; informar al usuario.',
+              +' Esto no implica que la toma esté mal. No iniciar otro plan; informar al usuario.'+inspection,
             'PHOENIX_H3_QA_TERMINAL')
           }
           if(!stored){

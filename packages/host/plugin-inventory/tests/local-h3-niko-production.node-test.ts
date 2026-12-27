@@ -346,7 +346,7 @@ for(const mode of ['fresh','legacy','legacy-started','tampered','uncertain'] as 
       const run=()=>produceNikoDirector(root,plan,new AbortController().signal,deps)
       assert.deepEqual(await run(),{ completed:1,total:3 })
       if(mode==='uncertain'){
-        await assert.rejects(run(),/No se pudo confirmar/u)
+        await assert.rejects(run(),/No se pudo confirmar.*video_media_inspect.*video\.mp4.*SHA-256: [a-f0-9]{64}/u)
         assert.deepEqual(trace,['shot-1','shot-2']);return
       }
       if(old){
