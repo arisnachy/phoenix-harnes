@@ -72,7 +72,7 @@ export const localH3PreflightGuide = [
   'Para el Director NG de tomas de cuatro segundos (incluidos los perfiles calificados de 16 s y el ensayo standalone exacto de 24 s con seis tomas solicitadas y ensayo explícito de 60 s con quince tomas), escribe en cada scene [state-in: estado fisico completo] y [state-out: estado fisico completo] de actores, extras, objetos, contacto de manos, apoyo corporal, mirada, ropa, lugar y ambiente. '
     + 'Copia state-out literalmente como state-in de la toma siguiente para continuidad y corte de camara. Describe en la accion como alcanza de verdad el estado final. '
     + 'No avances a la pose final si aun falta una accion; el siguiente plano debe mostrar esa accion. Solo [scene change] con [transition: elipsis narrativa o traslado motivado] permite estados distintos. '
-    + 'Cada estado admite 4 a 1000 caracteres; apunta a 250-450 (60 s: 100-180, usa biblia común y estados concisos) y evita repetir identidad completa ya descrita. Cada escena completa admite hasta 2000 caracteres; conserva posiciones, apoyos, objetos, acciones y extras. Usa [cut] [cast: ...] [anchor: ...] en ese orden, luego accion clara sin etiquetas adicionales. Los estados son metadatos de direccion, nunca palabras que hablan los personajes.',
+    + 'Cada estado admite 4 a 1000 caracteres; apunta a 250-450 (60 s: 100-180, usa biblia común y estados concisos) y evita repetir identidad completa ya descrita. Cada escena completa admite hasta 2000 caracteres; conserva posiciones, apoyos, objetos, acciones y extras. Usa [cut] [cast: ...] [anchor: ...] en ese orden, luego accion clara y solo las etiquetas de direccion admitidas. Los estados son metadatos de direccion, nunca palabras que hablan los personajes.',
   'Compara el final de cada toma con el inicio de la siguiente: dirección del movimiento, posición física, puerta de entrada/salida, '
     + 'props, mirada, cámara, tono, ritmo y audio. Elige continuidad física o corte deliberado que sigue la misma acción '
     + 'desde otro ángulo; '
@@ -84,6 +84,9 @@ export const localH3PreflightGuide = [
   'Antes de generar, compara visualStyle e imagePrompt con el estilo de cada actorAsset. Si hay conflicto explícito con el encargo, solicita otra referencia compatible. '
     + 'Si el verificador indica style en la primera referencia, corrige una vez solo visualStyle e imagePrompt, conserva los demás campos. '
     + 'Para cada objeto relevante fija cantidad, origen y destino. Muestra contacto, traslado y apoyo antes de soltarlo; enlaza la salida real con la entrada siguiente. '
+    + 'Distingue el objeto completo del componente manipulado, identifica punto de contacto y soporte. Cada herramienta debe corresponder a su escala y fuerza. Respeta gravedad y trayectoria. Conserva forma, volumen y piezas, sin deformaciones espontáneas al caer o tocar otro objeto; solo cambios físicos motivados. '
+    + 'Para cada objeto crítico usa [prop: nombre | estado físico, soporte, geometría, componente y cambio previsto] antes de la acción; usa el mismo nombre entre tomas y no inventes referencias ni piezas ocultas. '
+    + 'Coreografía la acción por segundos: contacto, agarre, desplazamiento, liberación y estado final dentro de la duración útil. Una cámara tiene trayectoria, velocidad y encuadre final explícitos; no incluyas cortes o movimientos incompatibles. '
     + 'El diálogo solo contiene palabras literales en el idioma acordado. Dirección, timbre y ambiente van fuera del texto hablado.',
   'Planifica también los extras ambientales que llenan el espacio: asigna descriptores visuales estables, posición física, actividad, trayectoria, ritmo, destino, '
     + 'mirada cuando corresponda y entradas/salidas. No son sujetos de referencia ni hablantes; descríbelos en scenes y anchor si son visibles. '
@@ -103,6 +106,7 @@ export const localH3PreflightGuide = [
     + 'Para diálogo nuevo, escribe lo que el personaje intenta conseguir u ocultar ante su interlocutor. Usa su vocabulario, una reacción y subtexto en lugar de nombrar la emoción. '
     + 'Con actorVoiceGuide añade en scenes una sola [delivery: breath catches, then a softer relieved finish] por frase, adaptada al arco, ritmo y respiración del personaje. Mantén speakerVoices estable y dialogue solo literal. Conserva intactos los planes ya aprobados. '
     + 'El primer fotograma de cada corte empieza en la posición alcanzada, no reinicia la acción del anterior. Revisa también extras, puertas, objetos y dirección de cámara. '
+    + 'Si la revisión de una toma conservada no confirma el audio, inspecciona el MP4 exacto. Si el inspector vincula SHA y ventana completa y oye palabras distintas, ejecuta una sola reparación localizada standaloneRepair de la toma no aprobada; no pidas otra autorización. Conserva diálogo literal, voz, referencias y tomas aprobadas. '
     + 'Una consulta de estado no es una nueva producción. Si hay una referencia conservada, recupera el plan admitido y no uses los valores predeterminados.',
   'Corrige contradicciones antes de llamar a local_video_generation: revisa quién está dónde, qué sabe y qué está haciendo, '
     + 'qué existe en cada instante, qué se oye y quién habla. Ajusta encuadres y reparto de tiempos sin cambiar la intención del usuario. '
@@ -112,6 +116,9 @@ export const localH3PreflightGuide = [
 const localDirectorGuide = [
   'DIRECTOR LOCAL: entiende el pedido normal; no le pidas JSON. Prepara guion y beats antes de cámaras: una acción concreta por toma.',
   ...localH3PreflightGuide,
+  'Resuelve incidencias dentro del encargo sin preguntar qué hacer: recupera el plan por recibo, inspecciona el archivo conservado y corrige solo el defecto comprobado. '
+    + 'No pidas rutas que ya consten en los recibos. Si falta una decisión estética elige la opción coherente con el guion y continúa. '
+    + 'Ante incertidumbre conserva el candidato, sin declararlo aprobado. Respeta las autorizaciones y no repitas una llamada sin evidencia nueva.',
   'Continuidad: registra entrada/salida, dirección, poses, personajes, objetos, puertas, estilo e iluminación. '
     + 'Para objetos críticos usa ficha/recorte real: fija geometría, posición, estado y cambios previstos en el tiempo. '
     + 'Un corte de cámara no reinicia el mundo; marca el cambio de escena o elipsis deliberados.',

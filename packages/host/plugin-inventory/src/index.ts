@@ -3,7 +3,7 @@ import { composeH3FaceContactSheet } from './local-h3-visual-review.js'
 import { buildNikoLocalizedRepairPrompt, type DrawSceneInput } from './local-h3-niko-anchors.js'
 import type { NikoPreviewSink } from './local-h3-niko-production.js'
 import { generateLocalNgSingle15, generateLocalNg, localNgDirectorEnabled, ngQualificationEligible, ngSavedRetakeEligible } from './local-h3-ng-host.js'
-import { generateLocalNiko, localNikoDirectorEnabled, startNikoProtectedQualificationMaintenance } from './local-h3-niko-host.js'
+import { generateLocalNiko, localNikoDirectorEnabled, localNikoGuidedShortCandidateEnabled, startNikoProtectedQualificationMaintenance } from './local-h3-niko-host.js'
 import { assertNgEditorialClock, assertNgEditorialClockBeforeFallback } from './local-h3-ng-clock-admission.js'
 import { directShots } from './local-h3-shot-contract.js'
 import { h3SpeakerVisualDirection, produce, type Plan } from './local-h3-production.js'
@@ -1306,6 +1306,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
 
 
   hybridVideoAvailable(): boolean { return configuredRef2vaRoot() !== undefined }
+  guidedShortVoiceCandidateAvailable(): Promise<boolean> { return localNikoGuidedShortCandidateEnabled() }
 
   videoModelProfile(): string | undefined {
     try {
@@ -1437,19 +1438,21 @@ export class PluginInventoryGateway extends TypertRemoteService {
       const editing=Boolean(hasCuts||brief.artReferences?.length||brief.universalCast)
       const drawScene=async(input:DrawSceneInput)=>{
         const art=input.artReferences??[]
-        const composite=art.length>0||!!input.universalCast||!!input.continuityReference||input.references.length>1
+        const composite=art.length>0||!!input.universalCast||!!input.continuityReference||!!input.designReference||input.references.length>1
         const units=[...input.references.map(r=>({ ...r,role:input.continuityReference?'composition':'character' })),...art.map(r=>({ ...r,role:r.kind })),
-          ...(input.continuityReference?[{ name:'Actual previous retained frame',png:input.continuityReference,role:'continuity' }]:[])]
+          ...(input.continuityReference?[{ name:'Actual previous retained frame',png:input.continuityReference,role:'continuity' }]:[]),
+          ...(input.designReference?[{ name:'Approved prior object design, not prior pose',png:input.designReference,role:'object-design' }]:[])]
         const labels=units.map((r,i)=>({ label:String.fromCharCode(65+i),png:r.png,name:r.name,role:r.role }))
         const reference=input.pairedSceneReference??(composite&&labels.length>1
           ?await composeH3FaceContactSheet(media.python,labels,signal,576):units[0]?.png)
+        const designInstruction=input.designReference?' Preserve exact continuing object geometry, component count, shape, scale, materials and features from the approved prior design reference; its pose and state are NOT the target state. Obey the new opening action and camera. ':''
         const instructions=input.pairedSceneReference?' Edit the supplied single approved shared scene. Preserve both identities, clothing, proportions, actual relative positions, scenery, props and style. Change camera, poses and gaze to the new opening instructions; do not copy the original pose. One continuous cinematic frame, no panels, labels, collage or split screen.':composite?' Reference identity and design by role: '+labels.map(r=>r.label+' '+r.role+' '+r.name).join('; ')
           +(input.continuityReference?'. Composition panel is target framing only; continuity panel is the real prior physical state of the actor and props. Preserve exact continuing objects and their holder, respecting the requested new camera.':'. Use these references only as visual design evidence.')
           +' Create one cinematic opening frame, not a collage or labels. Only the requested cast appears.':''
         const blob=(png:Buffer)=>new Blob([Uint8Array.from(png)],{ type:'image/png' })
         const [firstRef,secondRef]=labels
         if(useFlux&&!input.pairedSceneReference&&labels.length===2&&firstRef&&secondRef){
-          return drawImage({ prompt:input.prompt
+          return drawImage({ prompt:input.prompt+designInstruction
             +' First reference: '+firstRef.role+' '+firstRef.name
             +'. Second reference: '+secondRef.role+' '+secondRef.name
             +(firstRef.role==='character'&&secondRef.role==='character'
@@ -1460,7 +1463,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
           reference:blob(firstRef.png),secondaryReference:blob(secondRef.png) },true)
         }
         return drawImage({
-          prompt:input.prompt+instructions,width:input.width??1536,height:input.height??1024,seed:input.seed,
+          prompt:input.prompt+instructions+designInstruction,width:input.width??1536,height:input.height??1024,seed:input.seed,
           ...(reference?{ reference:blob(reference) }:{}),
         },editing)
       }
@@ -1483,8 +1486,9 @@ export class PluginInventoryGateway extends TypertRemoteService {
       }:undefined
       const repairScene=primaryFluxRoot&&primaryFluxWorker?async(input:import('./local-h3-niko-anchors.js').RepairSceneInput)=>
         primaryFluxWorker.runFluxGpu(primaryFluxRoot,{
-          prompt:buildNikoLocalizedRepairPrompt(input),
+          prompt:buildNikoLocalizedRepairPrompt(input)+(input.designReference?' Second image is the prior approved object design only; restore the original component geometry and size, not its old pose.':''),
           seed:input.seed??44,width:1536,height:1024,reference:new Blob([Uint8Array.from(input.candidate)],{ type:'image/png' }),
+          ...(input.designReference?{ secondaryReference:new Blob([Uint8Array.from(input.designReference)],{ type:'image/png' }) }:{}),
         },signal,undefined,primaryFluxProfile):undefined
       return await generateLocalNiko(media, brief, local, signal, draw, preview, drawScene, drawPortrait, drawReturnScene,repairScene)
     }

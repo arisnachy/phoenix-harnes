@@ -735,3 +735,19 @@ test('camera and expressive staging stay outside the single literal voice cue',(
   assert.equal(text.split(line).length,2)
   assert.equal(text.split('quiet relief').length,2)
 })
+
+test('confirmed dialogue defect uses a guide-only rendering instruction, not a second text-to-speech cue',()=>{
+  const line='Con cuidado.'
+  const scene='Maritza stands by the box. [speaker: Maritza] Maritza says the line and lifts the lid. She holds it level.'
+  const plan={ workspace:'test',imagePrompt:'Maritza by a blue box',videoPrompt:scene,scenes:[scene],durationSeconds:6,dialogue:[line],nativeAudio:{ language:'Spanish',voice:'adult female',soundscape:'room tone',music:'N/A' } }
+  const context={ cast:['Maritza'],speakerReference:true,continuation:false,deliveredFrames:158,keepFrames:144,followingContinuation:false,actorSeconds:0.96,plainDialogue:true }
+  const ordinary=buildNikoShotPrompt(plan,1,scene,line,'Maritza',undefined,context)
+  assert.ok(ordinary.includes(JSON.stringify(line)))
+  const repaired=buildNikoShotPrompt(plan,1,scene,line,'Maritza',undefined,{ ...context,guideOnlyRepair:true })
+  assert.ok(!repaired.includes(line))
+  assert.match(repaired,/supplied audio.*sole audible dialogue/iu)
+  assert.match(repaired,/\[0\.96s-/u)
+  assert.match(repaired,/lifts the lid/u)
+  assert.match(repaired,/Lips remain closed/u)
+  assert.throws(()=>buildNikoShotPrompt(plan,1,scene,line,'Maritza',undefined,{ cast:context.cast,speakerReference:true,continuation:false,deliveredFrames:158,keepFrames:144,followingContinuation:false,plainDialogue:true,guideOnlyRepair:true }),/guía vocal/u)
+})

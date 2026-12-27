@@ -27,7 +27,7 @@ import { observeH3WorldSamples, reviewH3ObservedActionBridge, createH3LocalVisio
 import { collectH3RetainedTail, composeH3TemporalContactSheet, composeH3FaceContactSheet, extractH3VisualFrames, h3ConfirmedReviewMismatch } from './local-h3-visual-review.js'
 import type { LocalModelRuntimeManager } from './local-model/manager.js'
 import { renderQwenVoiceArtifact } from './qwen-voice-artifact.js'
-import { prepareNikoActorVoiceGuide } from './local-h3-actor-voice-guide.js'
+import { prepareNikoActorVoiceGuide, assessNikoGuidedVoiceAlignment, validGuidedShortCandidateAuthorization } from './local-h3-actor-voice-guide.js'
 import { runNikoProtectedMaintenance, type ProtectedQualificationWorker } from './local-h3-niko-protected-maintenance.js'
 import { PHOENIX_LOCAL_PROXY_BASE_URL } from './local-model/proxy.js'
 import { resolvePhoenixHome } from './local-model/node-runtime.js'
@@ -77,6 +77,24 @@ async function readLocalNikoSelection():Promise<LocalNikoSelection|undefined> {
   const qualifiedPin={ ...pin,checkpointSha:originalCheckpointSha,workerSha:record.runtimeSha,graphSha:record.graphSha }
   return { pin:qualifiedPin,runtime:{ ...runtime,profile:originalH3Profile,modelSha:qualifiedPin.checkpointSha,
     runtimeSha:qualifiedPin.workerSha,graphPolicySha:qualifiedPin.graphSha },comfyDir:record.runtimeRoot,original:true }
+}
+
+/** Owner-authorized candidate scope, separate from qualification-only protected graphs.
+ * No candidate is approved by this record; the ordinary pronunciation, correlation and visual gates still run. */
+async function guidedShortVoiceCandidateAuthorized(selection:LocalNikoSelection):Promise<boolean> {
+  if(!selection.original)return false
+  const marker=join(resolvePhoenixHome(),'video-niko-actor-voice-guided-candidate-v1.json')
+  const info=await lstat(marker).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
+  if(!info||!info.isFile()||info.isSymbolicLink()||info.size>4096||info.nlink!==1)return false
+  const record:unknown=JSON.parse((await readFile(marker,'utf8')).replace(/^\uFEFF/u,''))
+  return validGuidedShortCandidateAuthorization(record,{ profile:selection.runtime.profile,
+    runtimeSha:selection.pin.workerSha,graphSha:selection.pin.graphSha })
+}
+export async function localNikoGuidedShortCandidateEnabled():Promise<boolean>{
+  try{
+    const selection=await readLocalNikoSelection()
+    return !!selection&&await guidedShortVoiceCandidateAuthorized(selection)
+  }catch{return false}
 }
 
 /** Owner-local maintenance only; no public RPC or model tool can dispatch it.
@@ -271,7 +289,11 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
   const selection=await readLocalNikoSelection()
   if(!selection)throw Error('Director local no calificado.')
   const { comfyDir,pin,runtime,original }=selection
-  if(plan.actorVoiceGuide){
+  const guidedShortShape=original&&!plan.series&&!plan.guideWav&&plan.scenes.length>0
+    &&plan.durationSeconds>=4*plan.scenes.length&&plan.durationSeconds<=158/24*plan.scenes.length
+    &&!!plan.dialogue?.some(line=>line.trim())&&!!plan.speakerVoices?.length
+  const guidedShortAuthorized=guidedShortShape&&await guidedShortVoiceCandidateAuthorized(selection)
+  if(plan.actorVoiceGuide&&!guidedShortAuthorized){
     const marker=join(resolvePhoenixHome(),'video-niko-actor-voice-trial.json')
     const info=await lstat(marker)
     if(!info.isFile()||info.isSymbolicLink()||info.size>4096)throw Error('Prueba de voz local no autorizada.')
@@ -341,6 +363,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
   let approvedSeamFinish:{ sha:string;plan:H3SeamFinishBoundary[] }|undefined
   const deps:NikoProductionDeps = {
     pin,...(original?{ plainDialogue:true }:{}),...(nativeQualification?{ nativeQualification }:{}),drawGroup:draw,
+    propDesignContinuityV1:true as const,
     ...(preview ? { preview } : {}),...(drawScene ? { drawScene }:{}),
     ...(repairScene?{ repairScene,repairPromptV2:true as const }:{}),
     ...(drawPortrait?{ focusedIdentityReviewV2:true as const,resolveGeneratedPortrait:async(input:GeneratedPortraitInput)=>{
@@ -500,7 +523,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
         ...(subjectContext?{ subjectContext }:{}),singleSubject:input.cast.length===1 },
       drawScene,deps.lease,edited=>candidate(edited,'reference-edit'),()=>editFinding)
     },
-    ...(plan.actorVoiceGuide?{ prepareActorVoice:(input,turn)=>
+    ...(plan.actorVoiceGuide||guidedShortAuthorized?{ prepareActorVoice:(input,turn)=>
       prepareNikoActorVoiceGuide(input,turn,(request,voiceSignal)=>renderQwenVoiceArtifact(local,request,voiceSignal),
         async(guide,voiceSignal)=>verifyLocalH3VoiceGuide(guide.wav,input.line,input.language,voiceSignal,input.maxSeconds)
           .catch(()=>{voiceSignal.throwIfAborted();return 'review' as const})) }:{}),
@@ -540,8 +563,11 @@ if not den: raise RuntimeError('Silent waveform')
 z=np.fft.irfft(np.fft.rfft(a,2*m)*np.conj(np.fft.rfft(b,2*m))); k=2880; candidates=np.r_[0:k+1,2*m-k:2*m]; i=int(candidates[np.argmax(z[candidates])]); lag=i if i<=m else i-2*m
 print(json.dumps({'correlation':float(z[i]/den),'lagMs':lag/24}))`
         const measured=JSON.parse((await run(media.python,['-I','-c',scoreScript,input.actorGuide.path,c.video.path],{ signal,windowsHide:true,timeout:30000,maxBuffer:8192 })).stdout) as { correlation:number;lagMs:number }
-        if(!Number.isFinite(measured.correlation)||!Number.isFinite(measured.lagMs)||measured.correlation<.65||Math.abs(measured.lagMs)>100)
-          return { picture:false,voice:false,tailSpeechFree:false,reason:'La voz nativa se apartó de su guía. Se conserva el candidato para revisión, sin certificar identidad vocal.' }
+        const alignment=assessNikoGuidedVoiceAlignment(measured)
+        if(alignment!=='match')return { picture:false,voice:false,tailSpeechFree:false,
+          confirmedMismatch:alignment==='mismatch',reason:alignment==='mismatch'
+            ?'Desviación vocal medida frente a la guía exacta; reparar solo esta toma conservando voz, texto y referencias.'
+            :'Alineación vocal no concluyente; se conserva el candidato sin certificar identidad vocal.' }
       }
       const tailEnd=nikoSpeechDeadline(c.deliveredFrames,input.trimTailFrames??0,input.followingContinuation)
       let bounds:NativeH3SpeechBounds|undefined,lateSpeech:NativeH3SpeechBounds|undefined

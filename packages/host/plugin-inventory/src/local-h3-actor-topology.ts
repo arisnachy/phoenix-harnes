@@ -14,6 +14,7 @@ export const H3_ACTOR_TOPOLOGY_INSTRUCTIONS =
   + 'visibility complete solo si toda la región pertinente permite verificar ausencia real; partial si parte está ocluida o fuera del encuadre; hidden si no se ve ninguna. '
   + 'connection connected si las partes visibles conectan al mismo cuerpo; disconnected solo ante unión imposible, duplicación o parte flotante visible incompatible con el diseño/acción; '
   + 'occluded si no puede rastrearse una unión por oclusión normal (no es un defecto); unclear si los píxeles no permiten determinarlo. '
+  + 'Si visibility=hidden y visible=0, usa connection=occluded: no hay ninguna conexion visible que evaluar. No deduzcas ni certifiques partes ocultas. '
   + 'En ojos evalúa alineación anatómica y dirección real de la mirada, respetando perfil, expresión, estrabismo/diseño deliberado y perspectiva. '
   + 'eyeAlignment defect solo ante deformación o mirada físicamente incoherente visible no autorizada; closed si los parpados visibles estan cerrados; not-visible solo si no se ve ningun ojo ni parpado; '
   + 'gaze mismatch solo si contradice una cita literal de la dirección del estado inicial (expected), copiada en su idioma original sin traducir; nunca inventes objetivo de mirada. '
@@ -86,7 +87,7 @@ export function reviewH3ActorTopology(raw: unknown, plan: string, editorial = ''
       const partKey = part.kind + ':' + canonical(part.part)
       if (parts.has(partKey) || (part.visibility === 'hidden' && part.visible !== 0)
         || (part.visible === 0 && (part.connection === 'connected' || part.connection === 'disconnected'))
-        || (part.visibility === 'hidden' && part.connection !== 'occluded')
+        || (part.visibility === 'hidden' && part.connection !== 'occluded' && part.connection !== 'unclear')
         || (part.visibility === 'complete' && part.visible > 0 && part.connection === 'occluded')) return malformed()
       parts.add(partKey)
       if (part.kind === 'limb') hasLimb = true
@@ -96,7 +97,7 @@ export function reviewH3ActorTopology(raw: unknown, plan: string, editorial = ''
         failures.push(`${subject}${part.visible} visibles, ${part.expected} esperadas. ${part.evidence}`)
       }
       if (part.connection === 'disconnected') failures.push(subject + 'conexión incompatible. ' + part.evidence)
-      if (part.connection === 'unclear') doubts.push(subject + 'conexión no certificada. ' + part.evidence)
+      if (part.connection === 'unclear' && part.visibility !== 'hidden') doubts.push(subject + 'conexión no certificada. ' + part.evidence)
     }
     if (!hasLimb || !hasEye) return malformed()
     const eyes = objectOf(row.eyeAlignment)

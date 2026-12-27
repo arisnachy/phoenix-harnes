@@ -6,6 +6,18 @@ import { NgBoundaryPreflightIncomplete } from './local-h3-ng-continuity.js'
 /** The reference ordinal belongs to the compiler; an authored Plan names identities. */
 export const nikoIdentityKey = (name:string):string => name.normalize('NFKC').trim().toLowerCase()
 
+/** Optional authored physical-state metadata, never interpreted as spoken words or a new reference socket. */
+export function nikoPhysicalProps(scene:string):readonly { name:string;state:string }[] {
+  const markers=[...scene.matchAll(/\[prop\s*:/giu)]
+  if(!markers.length)return []
+  const matches=[...scene.matchAll(/\[prop:\s*([^|\[\]<>\r\n]+)\|([^|\[\]<>\r\n]+)\]/giu)]
+  if(matches.length!==markers.length||matches.length>8)throw Error('Metadato prop inv\u00e1lido: usa [prop: nombre | estado f\u00edsico].')
+  const props=matches.map(m=>({ name:(m[1]??'').trim(),state:(m[2]??'').trim() }))
+  if(props.some(p=>!p.name||p.name.length>80||p.state.length<4||p.state.length>350))throw Error('Metadato prop inv\u00e1lido.')
+  if(new Set(props.map(p=>nikoIdentityKey(p.name))).size!==props.length)throw Error('Metadato prop duplicado.')
+  return props
+}
+
 interface DirectorIssue {
   severity:'error'|'warning'
   message:string
@@ -39,7 +51,7 @@ export function lintNikoPlan(plan:Plan):readonly DirectorIssue[] {
   for(const ref of art){
     const id=ref.ordinal+'|'+ref.kind+'|'+nikoIdentityKey(ref.name)
     if(!Number.isSafeInteger(ref.ordinal)||ref.ordinal<1||ref.ordinal>plan.scenes.length
-      ||!['scene','object'].includes(ref.kind)||!ref.name.trim()||ref.name.length>80
+      ||!['scene','object'].includes(ref.kind)||!ref.name.trim()||ref.name.length>80||/[<>\[\]\r\n]/u.test(ref.name)
       ||!ref.seriesId.trim()||!ref.version.trim()||!ref.png.length
       ||createHash('sha256').update(ref.png).digest('hex')!==ref.sha256
       ||artKeys.has(id)||art.filter(r=>r.ordinal===ref.ordinal).length>3
@@ -75,9 +87,10 @@ export function lintNikoPlan(plan:Plan):readonly DirectorIssue[] {
         error(field+': marca ['+tag+'] duplicada o incompleta.')
     }
     authored(field,scene)
+    try{nikoPhysicalProps(scene)}catch(e){error(field+': '+(e instanceof Error?e.message:'Metadato prop inv\u00e1lido.'))}
     const line=plan.dialogue?.[index]??''
     authored(field+' dialogue',line)
-    if(/\[(?:speaker|cast|anchor)\s*:|\[cut\]|\(S\d+\)/iu.test(line))
+    if(/\[(?:speaker|cast|anchor|prop)\s*:|\[cut\]|\(S\d+\)/iu.test(line))
       error(field+' dialogue: conserva solo las palabras pronunciadas, sin etiquetas de dirección.')
   }
   // Extra voice cards are harmless: a future shot or an intentionally silent cast member

@@ -1961,6 +1961,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
   const host = (): {
     hybridVideoAvailable?(): boolean
     videoModelProfile?(): string | undefined
+    guidedShortVoiceCandidateAvailable?(): Promise<boolean>
     generateLocalH3?(brief: ReturnType<typeof parseVideoBrief> & H3ProductionDirections & { scenes?: string[]
       dialogue?: string[]
       guideWav?: string
@@ -2049,6 +2050,8 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         + 'PHOENIX reencuadra un plan incompatible sin regenerar el guion; usa repairShots solo si indica que no puede hacerlo. ',
       'Si blockedShot indica un guion inválido y hay cero tomas verificadas, reanuda el mismo episodio con repairShots: scenes corregidas y dialogue literal por toma. Conserva reparto y voz. No crees otro episodio para esquivar un error.',
       'Si el verificador agota sus dos intentos, conserva las tomas verificadas. Si el Host permite revisión del corte final independiente, usa una vez standaloneRepair con corrección concreta y sin esperar otro mensaje; si no hay evidencia suficiente, informa sin volver a iniciar un plan.',
+      'Si la Toma 1 tiene un rechazo de referencia inicial de props/composition antes de cualquier render, no existe aun un video que reparar. '
+        +'Corrige una sola vez imagePrompt y scenes[0], con la accion fisica necesaria para enlazar al segundo corte. Conserva dialogos, voces, reparto, duracion, estilo, audio, referencias y las otras scenes literalmente. Envia el plan completo corregido, no standaloneRepair ni argumentos vacios. El Host lo revalida; no apruebes la referencia rechazada.',
       'Para corregir únicamente la última toma independiente de un video suelto entregado o del final rechazado dos veces con prefijo aprobado, llama solo con standaloneRepair (ordinal y dirección concreta de la corrección). El Host recupera el plan original, conserva los segmentos aprobados y entrega una revisión separada. Si debe sustituirse la escena completa, incluye replacementScene: descripción positiva completa de la toma corregida, con posición física, mirada y cámara coherentes, manteniendo el reparto visible original (un interlocutor fuera de cuadro no se añade al encuadre), sin instrucciones contradictorias; el host conserva diálogo y hablante. Nunca envíes un plan nuevo para esa solicitud. Para una toma intermedia con cortes independientes, standaloneRepair también admite un ordinal menor que el total: el Host repara en su lugar, conserva el prefijo aprobado y reanuda las pendientes automáticamente.',
       'Antes de planificar el reparto de una producción nueva, consulta local_h3_visual_catalog con kind=character. Si el usuario delega casting, elige actores adecuados ya aprobados por identidad y versión exactas (actorAssets para video suelto; characters para serie). No inventes nombres/versiones de catálogo; respeta todo reparto o aspecto explícito del usuario. No cambies el reparto de una producción guardada. Si no encaja ningún actor, crea uno nuevo sin registrarlo automáticamente.',
       'Para un video suelto, aunque tenga varias tomas o personajes, omite seriesId, episode, cast y characters. Describe el reparto en imagePrompt y scenes; no inventes una serie ni referencias guardadas.',
@@ -2075,7 +2078,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       type: 'object', additionalProperties: false,
       properties: {
         durationSeconds: { type: 'integer', minimum: 5, maximum: 3600, description: 'Duración total. Por defecto 15 segundos. Las pruebas standalone expandidas requieren petición explícita y perfil local calificado; single15 exige una sola toma continua.' },
-        actorVoiceGuide: { type:'boolean', description:'Prueba local explícitamente solicitada para voces diseñadas por Qwen3-TTS y guiadas nativamente por MiniMax Original. Usa true solo en el corto experimental de voz autorizado; exige speakerVoices individuales y diálogo literal breve por toma. No usar con guideWav, series ni perfil no calificado.' },
+        actorVoiceGuide: { type:'boolean', description:'Guía vocal local de Qwen3-TTS para MiniMax Original. Cuando el Host admite candidatos guiados cortos, usa true para cada producción nueva con diálogo de tomas cortas; exige speakerVoices individuales y texto literal. Conserva el valor original al recuperar un plan. No usar con guideWav, series ni perfil/duración no calificados.' },
         guideWav: { type: 'string', maxLength: 124,
           description: 'Opcional: nombre del WAV PCM 16-bit en la raíz del espacio de trabajo, indicado por el usuario en este turno. Una toma híbrida de 5 a 15 s. El WAV guía la boca desde el inicio y es el audio final; no combines con dialogue.' },
         dialogue: { type: 'array', items: { type: 'string', maxLength: 500 }, maxItems: 240,
@@ -2388,8 +2391,17 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         ?findExplicitSplit24Draft(session.events,localCallId):undefined
       const existing:ReturnType<typeof findLocalH3StandaloneResume>|undefined = split24Draft?{ kind:'resume' as const,args:split24Draft }:savedOperation?.args ? { kind:'resume' as const,args:savedOperation.args } : session?.events && localCallId
         ? findLocalH3StandaloneResume(session.events, localCallId,Boolean(standaloneRepair)) : undefined
-      if(standaloneRepair&&existing?.kind!=='resume')throw Error('No se pudo recuperar el plan original. No se inició otro video.')
+      const preRenderRecovery='La referencia inicial fue rechazada antes de renderizar: no existe una toma de video que reparar. '
+        +'Corrige una sola vez imagePrompt y scenes[0] para resolver el defecto fisico comprobado, con la accion necesaria antes del corte. '
+        +'Conserva literalmente duracion, dialogos, voces, reparto, estilo, audio, referencias y todas las otras scenes, incluido [cut]. '
+        +'Envia el plan completo corregido, no standaloneRepair ni argumentos vacios. El Host volvera a validarlo; no apruebes la imagen rechazada.'
+      if(standaloneRepair){
+        const referenceOnly=session?.events&&localCallId?findLocalH3StandaloneResume(session.events,localCallId,false):undefined
+        if(referenceOnly?.kind==='blocked'&&referenceOnly.openingRepair)throw Error(preRenderRecovery)
+        if(existing?.kind!=='resume')throw Error('No se pudo recuperar el plan original. No se inició otro video.')
+      }
       if (existing?.kind === 'blocked') {
+        if(existing.openingRepair)throw Error(preRenderRecovery)
         throw Error('La composicion inicial no se pudo confirmar con las referencias actuales. Se conserva la produccion y todas las tomas aprobadas; no repitas la misma llamada ni generes otro plan en este turno.')
       }
       if (existing?.kind === 'unavailable') {
@@ -2533,7 +2545,15 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           if (issues.length) throw Error('El plan necesita una mejora antes de renderizar. ' + issues.join(' ')
           + ' Corrige el guion y vuelve a llamar a la herramienta ahora, sin consultar al usuario ni cambiar el encargo.')
         }
-        if(actorVoiceGuide!==undefined && (actorVoiceGuide!==true||!originalAnyFlow||!hybrid||!nativeAudio||guideWav!==undefined||script.seriesId!==undefined||!Array.isArray(dialogue)||!production.speakerVoices?.length||scenes.length<2||durationSeconds!==30))throw Error('La prueba de voz diseñada requiere Original local, 30s, reparto individual y diálogo por toma.')
+        const guidedShortShape=originalAnyFlow&&hybrid&&!!nativeAudio&&guideWav===undefined&&script.seriesId===undefined
+          &&Array.isArray(cleanDialogue)&&cleanDialogue.some(line=>line.trim())&&scenes.length>0
+          &&durationSeconds>=4*scenes.length&&durationSeconds<=158/24*scenes.length
+        const guidedShortReady=guidedShortShape&&await gateway.guidedShortVoiceCandidateAvailable?.()===true
+        // Explicit arguments are durable, unlike an implicit default that changes a resumed plan hash.
+        if(guidedShortReady&&!savedOperation&&!standaloneRepair&&!preencoderResume&&existing?.kind!=='resume'&&actorVoiceGuide!==true)
+          throw Error('Corrige el plan antes de renderizar: usa actorVoiceGuide: true y speakerVoices por hablante. Conserva duración, escenas y diálogo; reintenta sin pedir otra autorización al usuario.')
+        const legacyVoiceTrial=scenes.length>=2&&durationSeconds===30
+        if(actorVoiceGuide!==undefined && (actorVoiceGuide!==true||!originalAnyFlow||!hybrid||!nativeAudio||guideWav!==undefined||script.seriesId!==undefined||!Array.isArray(dialogue)||!production.speakerVoices?.length||(!legacyVoiceTrial&&!guidedShortReady)))throw Error('La guía vocal requiere Original local, reparto individual, diálogo literal y reloj guiado calificado.')
         if (guideWav !== undefined) {
           const events = exec.agent?.session?.events
           const request = events === undefined ? '' : latestUserText(events)

@@ -95,3 +95,13 @@ test('ninguna duración permite omitir el contrato de continuidad',()=>{
     assert.throws(()=>assertSharedContinuityGuards(['Elena entra.','[scene change] Outro.']),/transition/i,'duración '+durationSeconds)
   }
 })
+
+test('an explicit misplaced cut must never become a latent continuation before rendering',()=>{
+  const scenes=['[cast: Elena] Elena watches the storm from the gallery.',
+    '[cast: Elena] [cut] [anchor: Elena stands at the lighthouse door.] Elena steps inside.']
+  assert.throws(()=>assertSharedContinuityGuards(scenes),/\[cut\].*inicio/u)
+  assert.throws(()=>compileNikoTimeline({ ...plan,scenes,dialogue:['',''],durationSeconds:12 }),/\[cut\].*inicio/u)
+  const canonical=compileNikoTimeline({ ...plan,scenes:[scenes[0]!,'[cut] [cast: Elena] [anchor: Elena stands at the lighthouse door.] Elena steps inside.'],dialogue:['',''],durationSeconds:12 })
+  assert.deepEqual(canonical.shots.map(s=>s.continuation),[false,false])
+  assert.deepEqual(canonical.shots.map(s=>s.keepFrames),[144,144])
+})

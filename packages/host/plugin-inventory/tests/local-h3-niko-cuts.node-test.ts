@@ -611,7 +611,7 @@ test('publishes each saved reference immediately even when a later anchor cannot
       pin:{ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:hash('model'),graphSha:hash('graph'),workerSha:hash('worker') },
       drawGroup:async()=>{throw Error('unexpected legacy image')},
       drawScene:async({ ordinal })=>{trace.push('draw-'+ordinal);return Buffer.from('image-'+ordinal)},
-      verifyAnchor:async({ ordinal })=>{trace.push('verify-'+ordinal);return { status:ordinal===1?'match':'unclear' }},
+      verifyAnchor:async({ ordinal })=>{trace.push('verify-'+ordinal);return { status:ordinal===1?'match':'unclear',reason:'encuadre incierto' }},
       resolveSpeaker:async()=>Buffer.from('portrait'),
       lease:async<T>(fn:()=>Promise<T>)=>fn(),
       render:async()=>{throw Error('must not render without verified anchors')},
@@ -620,7 +620,7 @@ test('publishes each saved reference immediately even when a later anchor cannot
       preview:async(item)=>{if(item.kind==='reference')trace.push('preview-'+item.data.toString())},
     }
     await assert.rejects(produceNikoDirector(root,two,new AbortController().signal,deps),/Referencia conservada/u)
-    assert.deepEqual(trace,['draw-1','preview-image-1','verify-1','draw-2','preview-image-2','verify-2'])
+    assert.deepEqual(trace,['draw-1','preview-image-1','verify-1','draw-2','preview-image-2','verify-2','verify-2'])
   }finally{await rm(root,{ recursive:true,force:true })}
 })
 
@@ -1531,4 +1531,54 @@ test('four qualified independent 15s shots preserve 60s and never reuse a short 
   assert.throws(()=>compileNikoTimeline(request))
   assert.throws(()=>compileNikoTimeline({ ...request,scenes:scenes.map(s=>s.replace('[cut]','')) },
     { nativeOriginalSeconds:15 }),/independientes/)
+})
+
+test('native video prompt preserves rigid object geometry, component contact and support throughout the shot',()=>{
+  const p={ ...plan,scenes:['Aitana adjusts a small mechanism with a tool.'],dialogue:[''],durationSeconds:6 }
+  const prompt=buildNikoShotPrompt(p,1,p.scenes[0]??'Aitana adjusts a mechanism.','',undefined,undefined)
+  assert.match(prompt,/whole object.*component/iu)
+  assert.match(prompt,/tool.*scale/iu)
+  assert.match(prompt,/gravity/iu)
+  assert.match(prompt,/shape.*deform/iu)
+})
+
+
+test('the native compiler binds only scoped approved prop designs to the actual composition and retains authored physical states outside dialogue',()=>{
+  const png=Buffer.from('approved object'),sha256=createHash('sha256').update(png).digest('hex')
+  const scene='[prop: small gear | brass rigid gear on the bench; component moves, housing stays supported] Aitana lifts the gear.'
+  const p={ ...plan,scenes:[scene,plan.scenes[1]??'Other scene'],dialogue:['',''],durationSeconds:12,
+    artReferences:[{ kind:'object' as const,name:'small gear',png,sha256,seriesId:'demo',version:'1',ordinal:1 },
+      { kind:'object' as const,name:'later suitcase',png,sha256,seriesId:'demo',version:'1',ordinal:2 }] }
+  const prompt=buildNikoShotPrompt(p,1,scene,'',undefined,undefined)
+  assert.match(prompt,/<Subject 1> is the object small gear.*<Picture 1>/u)
+  assert.match(prompt,/<Subject 1>.*fully_preserved.*design/u)
+  assert.match(prompt,/small gear: brass rigid gear on the bench; component moves, housing stays supported/u)
+  assert.doesNotMatch(prompt,/\[prop:|later suitcase|<Picture 3>/u)
+})
+
+test('rejects malformed or duplicate physical prop metadata before a GPU lease',()=>{
+  const p={ ...plan,scenes:['[prop: gear | brass][prop: gear | wooden] Aitana waits.'],dialogue:[''],durationSeconds:6 }
+  assert.throws(()=>compileNikoTimeline(p),/prop.*duplicad/iu)
+  assert.throws(()=>compileNikoTimeline({ ...p,scenes:['[prop: gear] Aitana waits.'] }),/prop.*inválid/iu)
+})
+
+
+test('new same-setting one-actor cuts carry the exact approved object design into generation and verification',async()=>{
+  const { prepareNikoAnchors }=await import('../src/local-h3-niko-anchors.ts')
+  type Input=import('../src/local-h3-niko-anchors.ts').DrawSceneInput
+  type Review=import('../src/local-h3-niko-anchors.ts').VerifyAnchorInput
+  const root=await mkdtemp(join(tmpdir(),'phoenix-object-design-'))
+  try{
+    const p={ ...plan,durationSeconds:12,scenes:['[cast: Aitana] Aitana lifts only the lid.',
+      '[cut] [cast: Aitana] [anchor: Same workshop, Aitana holds the round lid above the original box.] Aitana lowers the lid.'],dialogue:['',''] }
+    const draws:Input[]=[],reviews:Review[]=[]
+    const deps={ propDesignContinuityV1:true as const,drawGroup:async()=>Buffer.from('unexpected'),
+      drawScene:async(input:Input)=>{draws.push(input);return Buffer.from('scene-'+input.ordinal)},
+      verifyAnchor:async(input:Review)=>{reviews.push(input);return { status:'match' as const }},
+      resolveSpeaker:async()=>Buffer.from('portrait'),lease:async<T>(fn:()=>Promise<T>)=>fn() }
+    await prepareNikoAnchors(root,p,compileNikoTimeline(p),deps,new AbortController().signal)
+    assert.equal(draws[1]?.designReference?.toString(),'scene-1')
+    assert.equal(reviews.find(r=>r.ordinal===2)?.designReference?.toString(),'scene-1')
+    assert.equal(draws[0]?.designReference,undefined)
+  }finally{await rm(root,{ recursive:true,force:true })}
 })

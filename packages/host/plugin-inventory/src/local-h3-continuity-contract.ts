@@ -89,6 +89,8 @@ export function assertSharedContinuityGuards(scenes:readonly string[],options?:{
   if(!scenes.length)throw publicError('El plan no tiene tomas.')
   const markers=scenes.map(scene=>parseContinuityMarkers(scene))
   markers.forEach((marker,index)=>{
+    if(index>0&&!marker.cut&&/\[(?:cut|scene change)\]/iu.test(scenes[index]??''))
+      throw publicError('Toma '+(index+1)+': coloca [cut] o [scene change] al inicio, antes de [cast] y [anchor]; no se admite como continuacion latente.')
     if(marker.sceneChange&&!marker.transition)throw publicError('Toma '+(index+1)+': un cambio narrativo necesita [transition: elipsis o traslado motivado]. La continuidad no depende de la calificacion del perfil ni de la duracion.')
   })
   const authored=markers.some(marker=>marker.stateIn||marker.stateOut)
