@@ -751,3 +751,49 @@ void test('confirmed dialogue defect uses a guide-only rendering instruction, no
   assert.match(repaired,/Lips remain closed/u)
   assert.throws(()=>buildNikoShotPrompt(plan,1,scene,line,'Maritza',undefined,{ cast:context.cast,speakerReference:true,continuation:false,deliveredFrames:158,keepFrames:144,followingContinuation:false,plainDialogue:true,guideOnlyRepair:true }),/guía vocal/u)
 })
+
+for(const resolves of [true,false]) void test('a versioned narrative verifier reopens one exact old inconclusive candidate without another render: '+String(resolves),async()=>{
+  const root=await mkdtemp(join(tmpdir(),'phoenix-niko-'))
+  try{
+    const pin={ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:sha('model'),graphSha:sha('graph'),workerSha:sha('worker') }
+    const plan={ workspace:root,imagePrompt:'Anime railway at dusk',videoPrompt:'Observe railway',
+      scenes:['Look at the railway','Continue looking'],dialogue:['',''],
+      nativeAudio:{ language:'Spanish',voice:'none',soundscape:'wind',music:'N/A' },durationSeconds:12 }
+    let rendered=0,reviews=0,clear=false
+    const deps:NikoProductionDeps={
+      pin,drawGroup:async()=>Buffer.from('group'),lease:async fn=>fn(),
+      render:async (input)=>{
+        rendered++
+        await mkdir(input.attemptRoot,{ recursive:true });const dir=join(input.attemptRoot,input.attemptId);await mkdir(dir)
+        const vb=Buffer.from('video'),lb=Buffer.from('latent'),v=join(dir,'take.mp4'),l=join(dir,'clip.safetensors')
+        await writeFile(v,vb);await writeFile(l,lb)
+        const candidate={ attemptId:input.attemptId,episodeId:input.episodeId,shotId:input.shotId,planRevisionSha:input.planRevisionSha,
+          graphSha:sha('actual graph'),modelSha:pin.checkpointSha,runtimeSha:pin.workerSha,previousAcceptedLatentSha:null,
+          status:'candidate' as const,video:{ path:v,sha:sha(vb),bytes:vb.length },
+          latent:{ path:l,sha:sha(lb),bytes:lb.length,format:'niko-h3-av-safetensors' as const },
+          fps:24,rawFrames:158,trimHeadFrames:0,trimTailFrames:0,deliveredFrames:158,audioSampleRate:32000,
+          audioSamples:Math.round(158*32000/24) }
+        await writeFile(join(dir,'candidate.json'),JSON.stringify(candidate));return candidate
+      },
+      verify:async (input)=>{
+        reviews++
+        assert.equal(input.candidate.video.sha,sha('video'))
+        return { picture:clear,voice:true,tailSpeechFree:true,confirmedMismatch:false,reason:'narrative: Required action not distinguishable.' }
+      },
+      assemble:async()=>{throw Error('Do not assemble a partial test')},
+    }
+    const signal=new AbortController().signal
+    await assert.rejects(produceNikoDirector(root,plan,signal,deps),/comprobaci.n visual/u)
+    assert.equal(reviews,2);assert.equal(rendered,1)
+    await assert.rejects(produceNikoDirector(root,plan,signal,deps),/revisi.n independiente acotada/u)
+    assert.equal(reviews,2)
+    clear=resolves
+    const upgraded={ ...deps,denseNarrativeRecovery:true as const }
+    if(resolves)assert.deepEqual(await produceNikoDirector(root,plan,signal,upgraded),{ completed:1,total:2 })
+    else {
+      await assert.rejects(produceNikoDirector(root,plan,signal,upgraded),/comprobaci.n visual/u)
+      await assert.rejects(produceNikoDirector(root,plan,signal,upgraded),/revisi.n independiente acotada/u)
+    }
+    assert.equal(reviews,3);assert.equal(rendered,1)
+  }finally{await rm(root,{ recursive:true,force:true })}
+})

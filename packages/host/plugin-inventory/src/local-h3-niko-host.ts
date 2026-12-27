@@ -363,6 +363,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
   }
   let approvedSeamFinish:{ sha:string;plan:H3SeamFinishBoundary[] }|undefined
   const deps:NikoProductionDeps = {
+    denseNarrativeRecovery:true,
     pin,...(original?{ plainDialogue:true }:{}),...(nativeQualification?{ nativeQualification }:{}),drawGroup:draw,
     propDesignContinuityV1:true as const,
     ...(preview ? { preview } : {}),...(drawScene ? { drawScene }:{}),
