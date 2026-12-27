@@ -910,6 +910,18 @@ export async function describeH3PortraitSubject(input:{ source:Buffer;subject:st
  * Evidence is bound to actual image bytes and never certifies a video or a crop. */
 export async function verifyH3FocusedPortrait(input:{ source:Buffer;portrait:Buffer;subject:string;scene:string },
   options:Pick<Options,'baseURL'|'manager'|'mediaLeaseReleased'|'fetcher'>,signal:AbortSignal){
+  const first=await inspectFocusedPortrait(input,options,signal)
+  if(first.status!=='unclear'||!options.mediaLeaseReleased()||
+    options.manager.snapshot().selectedModelId!==first.modelId)return first
+  signal.throwIfAborted()
+  // Retry the two immutable images once, never the entire generation.
+  const second=await inspectFocusedPortrait(input,options,signal)
+  return second.sourceSha===first.sourceSha&&second.portraitSha===first.portraitSha&&second.modelId===first.modelId
+    ?second:first
+}
+
+async function inspectFocusedPortrait(input:{ source:Buffer;portrait:Buffer;subject:string;scene:string },
+  options:Pick<Options,'baseURL'|'manager'|'mediaLeaseReleased'|'fetcher'>,signal:AbortSignal){
   signal.throwIfAborted()
   const { manager,mediaLeaseReleased }=options
   const modelId=manager.snapshot().selectedModelId
