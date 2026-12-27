@@ -1520,3 +1520,15 @@ test('universal cast defers later same-scene images and qualifies the actual ret
     assert.deepEqual(renders,[1,2])
   }finally{await rm(root,{ recursive:true,force:true })}
 })
+
+test('four qualified independent 15s shots preserve 60s and never reuse a short latent',()=>{
+  const scenes=[...plan.scenes,'[cut] [cast: Aitana] [anchor: Aitana waits by the train.] Aitana waves goodbye.']
+  const request={ ...plan,durationSeconds:60,scenes,dialogue:['','','',''] }
+  const timeline=compileNikoTimeline(request,{ nativeOriginalSeconds:15 })
+  assert.equal(timeline.targetFrames,1440)
+  assert.deepEqual(timeline.shots.map(s=>[s.deliveredFrames,s.keepFrames,s.continuation]),
+    Array.from({ length:4 },()=>[362,360,false]))
+  assert.throws(()=>compileNikoTimeline(request))
+  assert.throws(()=>compileNikoTimeline({ ...request,scenes:scenes.map(s=>s.replace('[cut]','')) },
+    { nativeOriginalSeconds:15 }),/independientes/)
+})

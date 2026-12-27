@@ -1646,6 +1646,28 @@ it('dispatches one autonomous final cut repair after terminal QA without a new h
   expect(generate.mock.calls[0]?.[0]).toMatchObject({ ...plan,standaloneRepair:repair.standaloneRepair })
 })
 
+it('routes four native 15-second Original shots to Host admission without silently repartitioning them',async()=>{
+  const registered=new Map<string,CapturedImageTool>()
+  const generate=vi.fn(async(_plan:unknown)=>{throw Error('Host native qualification check')})
+  const ctx={
+    tools:{ register:(tool:CapturedImageTool&{ name:string })=>{registered.set(tool.name,tool)} },
+    get:()=>({ hybridVideoAvailable:()=>true,videoModelProfile:()=> 'original-anyflow4',generateLocalH3:generate }),
+  } as unknown as Context
+  installCodexImageGeneration(ctx, 'win32')
+  const tool=registered.get('local_video_generation')!
+  const scenes=[
+    '[cast: Ana] Ana waits beside a window.',
+    '[cut] [cast: Ana] [anchor: Ana faces the window.] Ana waves.',
+    '[cut] [cast: Ana] [anchor: Ana holds the handle.] Ana opens the window.',
+    '[cut] [cast: Ana] [anchor: Ana watches the street.] Ana smiles.',
+  ]
+  const raw={ imagePrompt:'Ana waits beside a window.',durationSeconds:60,scenes,dialogue:['','','',''],
+    nativeAudio:{ language:'Spanish',voice:'none',soundscape:'Wind',music:'N/A' } }
+  await expect(tool.execute(raw,videoToolExecutionForTest())).rejects.toThrow('Host native qualification check')
+  expect(generate).toHaveBeenCalledTimes(1)
+  expect(generate.mock.calls[0]?.[0]).toMatchObject({ durationSeconds:60,scenes,dialogue:raw.dialogue })
+})
+
 it('routes a 12-second native Original standalone shot to Host admission without silently splitting it',async()=>{
   const registered=new Map<string,CapturedImageTool>()
   const generate=vi.fn(async(_plan:unknown)=>{throw Error('Host native qualification check')})

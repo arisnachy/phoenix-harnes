@@ -283,8 +283,8 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
   if(original&&pin.graphSha!==worker.NIKO_ORIGINAL_PINNED22_GRAPH_POLICY_SHA)throw Error('Cambió el grafo aprobado del perfil original.')
   if (await worker.fingerprintNikoRuntime(comfyDir,signal,runtime.profile) !== pin.workerSha) throw Error('Cambió el runtime aprobado de dirección.')
   const { standaloneRepair,...originalPlan }=plan
-  const nativeSeconds=original&&plan.scenes.length===1&&(plan.durationSeconds===12||plan.durationSeconds===15)
-    ?plan.durationSeconds:undefined
+  const nativeSeconds=original&&plan.scenes.length>0&&plan.durationSeconds===15*plan.scenes.length
+    ?15:original&&plan.scenes.length===1&&plan.durationSeconds===12?12:undefined
   if(nativeSeconds&&(plan.series||plan.guideWav||standaloneRepair))
     throw Error('Long native Original is only qualified for an independent shot.')
   const nativeQualification=nativeSeconds?await worker.readNikoNativeQualification(media.root,nativeSeconds,runtime,signal):undefined

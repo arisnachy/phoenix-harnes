@@ -269,8 +269,8 @@ def run():
         background.inputs["Color"].default_value = color(scene.get("background", "#f5f5f5"))
         background.inputs["Strength"].default_value = .45
     ctx.cycles.use_denoising = True
-    bpy.ops.wm.save_as_mainfile(filepath=str(target / "scene.blend"))
-    bpy.ops.wm.gltf_export(filepath=str(target / "scene.glb"), export_format="GLB",
+    bpy.ops.wm.save_as_mainfile(filepath=str(target / "scene.blend"), compress=False)
+    bpy.ops.export_scene.gltf(filepath=str(target / "scene.glb"), export_format="GLB",
                            export_animations=bool(scene.get("animations") or args.asset_glb))
     bpy.ops.render.render(write_still=True)
     if args.animation_preview:
