@@ -353,6 +353,11 @@ function localInitialCapability(text: string): readonly string[] {
     result.push('pwsh')
     if (/\b(?:lee|leer|read)\b/u.test(query) && !/https?:\/\//u.test(query)) result.push('read')
   }
+  if (/\b(?:3d|glb|gltf|tridimensional)\b/u.test(query)
+    && /\b(?:crea|crear|haz|modela|disena|construye|anima|create|make|build|animate|design)\b/u.test(query)
+    && !/\b(?:no 3d|sin 3d|juego|game|mapa|map|grafico|chart)\b/u.test(query)) {
+    result.push(/\b(?:blockout|boceto|prototipo|preview)\b/u.test(query) ? 'phoenix_3d' : 'phoenix_studio3d')
+  }
   // A specific local file can be read without enumerating the directory.
   // Only offer the schema. Normal path, scope and dispatch checks still apply.
   if (!/https?:\/\//u.test(query)

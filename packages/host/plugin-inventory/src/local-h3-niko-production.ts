@@ -711,7 +711,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
     const guidePolicyPath=join(folder,'opening-guide-policy-v1.json')
     const guidePolicy=await optional(guidePolicyPath)
     if(guidePolicy&&guidePolicy.toString()!=='{"version":1}')throw Error('Política de ancla inicial alterada.')
-    const guideEnabled=Boolean(guidePolicy)||Boolean(timeline.cutAware&&deps.prepareOpeningGuide&&!await optional(join(folder,'shot-1.json')))
+    const guideEnabled=Boolean(guidePolicy)||Boolean(!native&&timeline.cutAware&&deps.prepareOpeningGuide&&!await optional(join(folder,'shot-1.json')))
     if(guideEnabled&&!guidePolicy)await writeFile(guidePolicyPath,'{"version":1}',{ flag:'wx' })
     const store = createH3ReceiptStore(folder)
     await progress('references',0)

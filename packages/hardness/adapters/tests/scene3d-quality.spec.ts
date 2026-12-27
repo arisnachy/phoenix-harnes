@@ -30,13 +30,15 @@ describe('general-purpose 3D production admission', () => {
     expect(requestedScene3DLevel('Casa con exactitud 1:1 y planos')).toBe('fidelity')
     expect(choosePhoenix3DPipeline('Personaje animado fotorrealista')).toBe('blender-studio')
     expect(choosePhoenix3DPipeline('Reconstrucción exacta de vehículo')).toBe('reference-reconstruction')
+    expect(choosePhoenix3DPipeline('Crea un modelo 3D de un reloj')).toBe('blender-studio')
+    expect(choosePhoenix3DPipeline('Animated GLB')).toBe('blender-studio')
     expect(choosePhoenix3DPipeline('Showroom interactivo simple 3D')).toBe('preview')
   })
   it('requires necessary semantic parts and warns about missing organic detail', () => {
-    const scene={nodes:[
-      {type:'box',name:'Cuerpo',objectId:'character'},
-      {type:'box',name:'Piso',objectId:'stage'},
-    ]}
+    const scene={ nodes:[
+      { type:'box',name:'Cuerpo',objectId:'character' },
+      { type:'box',name:'Piso',objectId:'stage' },
+    ] }
     const audit=auditScene3DQuality(scene,'Personaje anime', ['character','stage','hair'])
     expect(audit.domain).toBe('character')
     expect(audit.structuralChecksPassed).toBe(false)
@@ -45,9 +47,9 @@ describe('general-purpose 3D production admission', () => {
     expect(audit.deliveredLevel).toBe('preview')
   })
   it('does not certify studio production from a primitive mesh even with many faces', () => {
-    const scene={environment:'studio',nodes:[
-      {type:'mesh',name:'Character',objectId:'character',vertices:new Array(900).fill(0)},
-    ]}
+    const scene={ environment:'studio',nodes:[
+      { type:'mesh',name:'Character',objectId:'character',vertices:new Array(900).fill(0) },
+    ] }
     const audit=auditScene3DQuality(scene,'Personaje profesional', ['character'])
     expect(audit.requestedLevel).toBe('studio')
     expect(audit.structuralChecksPassed).toBe(false)
@@ -55,13 +57,13 @@ describe('general-purpose 3D production admission', () => {
   })
   it('rejects professional and exact output claims inside the native 3D tool', async () => {
     const tool=createPhoenix3DTool()
-    const scene={nodes:[{type:'box',name:'Objeto',position:[0,0,0],size:[1,1,1],color:'#eeeeee'}]}
-    await expect(tool.execute({title:'Personaje profesional',scene},execution()))
+    const scene={ nodes:[{ type:'box',name:'Objeto',position:[0,0,0],size:[1,1,1],color:'#eeeeee' }] }
+    await expect(tool.execute({ title:'Personaje profesional',scene },execution()))
       .rejects.toThrow(/Blender Lab MCP/u)
-    await expect(tool.execute({title:'Objeto',qualityMode:'fidelity',scene},execution()))
+    await expect(tool.execute({ title:'Objeto',qualityMode:'fidelity',scene },execution()))
       .rejects.toThrow(/Fidelidad exacta/u)
-    const preview=await tool.execute({title:'Objeto de prueba',scene},execution()) as {
-      qualityReport:{deliveredLevel:string;structuralChecksPassed:boolean}
+    const preview=await tool.execute({ title:'Objeto de prueba',scene },execution()) as {
+      qualityReport:{ deliveredLevel:string;structuralChecksPassed:boolean }
     }
     expect(preview.qualityReport.deliveredLevel).toBe('preview')
     expect(preview.qualityReport.structuralChecksPassed).toBe(true)

@@ -49,6 +49,8 @@ export function requestedScene3DLevel(prompt: string): Scene3DLevel {
   const text = normalize(prompt)
   if (/\b(?:exactitud|exacto|exacta|identic\w*|fidelidad|fidelity|precis\w*|1\s*:\s*1|medidas exactas|reconstruccion)\b/u.test(text)) return 'fidelity'
   if (/\b(?:profesional|alta calidad|high quality|fotorreal\w*|hiperreal\w*|realista|studio|blender|rigging|riggeado|esculp\w*|animacion profesional|production ready|perfect[oa]s?|calidad premium|calidad maxima|cinematic\w*|cinematograf\w*|ultra detallad\w*)\b/u.test(text)) return 'studio'
+  if (!explicitlyLowPoly3D(text) && !/\b(?:simple|boceto|blockout|prototipo|preview|esquema)\b/u.test(text)
+    && /\b(?:glb|gltf|modelo 3d|3d model|malla 3d|3d asset|animacion 3d|3d animation)\b/u.test(text)) return 'studio'
   // Recognizable and humanoid characters should not silently fall through to a 24-primitive preview.
   if (isHumanoidCharacterRequest(text) && !explicitlyLowPoly3D(text)) return 'studio'
   return 'preview'

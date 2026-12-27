@@ -19,17 +19,33 @@ export type DesignMedium='scene3d'|'image'|'chart'|'app'|'undetermined'
  */
 export function choosePhoenixDesignMedium(request:string):DesignMedium{
   const text=request.normalize('NFKD').replace(/[\u0300-\u036f]/gu,'').toLowerCase()
-  const spatial=/\b(?:3d|tridimensional|orbitar?|rotar|girarl[oa]?|girable|recorrid[oa]|model[oa]|malla|gltf|glb|blender|cad|mesh|arquitectura|interior|habitacion|muebl\w*|volumen|planta|maqueta|showroom|configurador)\b/u.test(text)
-  const interactive=/\b(?:interactiv\w*|manipul\w*|rotar|girar|orbitar|zoom|explorar|recorrido|configurador|viewer|glb|gltf|importar|exportar|modelo\s+3d)\b/u.test(text)
+  const spatial=new RegExp(
+    String.raw`\b(?:3d|tridimensional|orbitar?|rotar|girarl[oa]?|girable|recorrid[oa]|model[oa]|malla|gltf|glb|blender|` +
+    String.raw`cad|mesh|arquitectura|interior|habitacion|muebl\w*|volumen|planta|maqueta|showroom|configurador)\b`, 'u',
+  ).test(text)
+  const interactive=new RegExp(
+    String.raw`\b(?:interactiv\w*|manipul\w*|rotar|girar|orbitar|zoom|explorar|recorrido|configurador|viewer|glb|gltf|` +
+    String.raw`importar|exportar|modelo\s+3d)\b`, 'u',
+  ).test(text)
   const app=/\b(?:app|aplicacion|videojuego|juego|sitio|web|catalogo|tienda|producto|escaparate|simulador|editor)\b/u.test(text)
-  const appSpatial=/\b(?:showroom|configurador|recorrido|inmueble|arquitectura|muebl\w*|pieza|vehiculo|avatar|escena|motor|habitacion|producto\s+3d|modelo\s+3d)\b/u.test(text)
+  const appSpatial=new RegExp(
+    String.raw`\b(?:showroom|configurador|recorrido|inmueble|arquitectura|muebl\w*|pieza|vehiculo|avatar|escena|motor|` +
+    String.raw`habitacion|producto\s+3d|modelo\s+3d)\b`, 'u',
+  ).test(text)
   const staticImage=/\b(?:png|jpg|jpeg|fotograf\w*|foto|poster|flyer|banner|portada|imagen|render|ilustracion)\b/u.test(text)
   const data=/\b(?:grafic\w*|grafica|dashboard|analitic\w*|estadistic\w*|diagrama\s+de\s+barras|velas|pie\s+chart)\b/u.test(text)
   const ui=/\b(?:formulario|login|tabla|panel\s+de\s+control|botones|pagina\s+web|pagina\s+de\s+inicio)\b/u.test(text)
   // A negated 3D mention is a rejection, never positive spatial intent.
   // Medical atlas/still-image requests must not turn into primitive anatomical meshes.
-  const clinical = /\b(?:anatom\w*|medic\w*|clinic\w*|pleur\w*|neumotorax|pneumothorax|pulmon\w*|pulmonary|thorax|torax|cavidad\s+toracica|bronqu\w*|corazon|cardiac\w*|arteri\w*|venas|venos\w*|inervac\w*|irrigac\w*|organos|higado|rinon|cerebro|nervi\w*)\b/u.test(text)
-  const reject3D = /\b(?:no|sin|evitar|evita|en\s+vez\s+de|en\s+lugar\s+de)\s+(?:(?:un|el|la|modelo|render|escena|visualizacion)\s+){0,3}(?:3d|tridimensional)\b/u.test(text)
+  const clinical = new RegExp(
+    String.raw`\b(?:anatom\w*|medic\w*|clinic\w*|pleur\w*|neumotorax|pneumothorax|pulmon\w*|pulmonary|thorax|torax|` +
+    String.raw`cavidad\s+toracica|bronqu\w*|corazon|cardiac\w*|arteri\w*|venas|venos\w*|inervac\w*|irrigac\w*|organos|` +
+    String.raw`higado|rinon|cerebro|nervi\w*)\b`, 'u',
+  ).test(text)
+  const reject3D = new RegExp(
+    String.raw`\b(?:no|sin|evitar|evita|en\s+vez\s+de|en\s+lugar\s+de)\s+(?:(?:un|el|la|modelo|render|escena|` +
+    String.raw`visualizacion)\s+){0,3}(?:3d|tridimensional)\b`, 'u',
+  ).test(text)
   const positive3D = /\b(?:3d|tridimensional|glb|gltf)\b/u.test(text) && !reject3D
   const medicalStill = staticImage || /\b(?:lamina|atlas|hiperrealista|hiperrealismo)\b/u.test(text)
   if (clinical && (reject3D || (medicalStill && !positive3D))) return 'image'
@@ -45,8 +61,7 @@ export function choosePhoenixDesignMedium(request:string):DesignMedium{
 /** Instructions preventing accidental 3D renders for non-spatial tasks. */
 export const PHOENIX_3D_ROUTING_PROTOCOL =
   'Phoenix design routing: select the artifact medium based on user intent and spatial value, not visual fashion. '+
-  'Use phoenix_3d when a request needs orbit/zoom/rotation, spatial volume, a walkable/showroom/product configurator, '+
-  'reusable 3D assets in an application, or explicit .gltf/.glb; use native portable scene geometry, not image_generation. '+
+  'Default to phoenix_studio3d for finished models, interactive assets and animation. Author the detailed mesh first. Preserve scale, pivots, normals, UVs, materials, rigs and named animation clips in a self-contained GLB. Inspect silhouette and articulation from multiple angles. Camera rotation alone is not animation. '+
   'For a still photograph, poster, concept render or moodboard use image generation; for graphs use phoenix_visualize; '+
   'For medical anatomy, HealthIA, pleural air and pathology atlas requests, prefer the true image_generation raster backend: 2D hyperrealistic stills with accurate anatomy, relative scale, arteries, veins, innervation and evidenced findings. Never interpret "no 3D" as a request for phoenix_3d. Keep patient-specific findings bounded to reviewed sources, not invented geometry. Use interactive phoenix_3d for clinical anatomy only when the user explicitly requests a manipulable spatial model. '+
   'for normal forms, dashboards and web UI use phoenix_canvas or UI tools. Never add 3D to ordinary apps merely because it looks impressive. '+
@@ -56,7 +71,7 @@ export const PHOENIX_3D_ROUTING_PROTOCOL =
   'Only choose the native primitive path if the user explicitly requests a low-poly prototype/blockout. '+
   'For organic 3D use triangular mesh geometry or identifiable anatomical parts, not a single cube. '+
   'For every imagined 3D subject, no matter the category, decompose the prompt into all essential objects, parts, materials and relationships. '+
-  'Use compositionContract to require named objectIds, minimum parts, actual mesh faces, animation and spatial relations. '+
+  'Only for explicit blockouts use compositionContract to require named objectIds, minimum parts, actual mesh faces, animation and spatial relations. '+
   'Validate those relations before presenting a scene; do not call an assembled preview professional or exact. '+
   'For complex scenes never substitute a single-subject preset: build every subject and companion object. '+
   'Set objectId on each node and requiredObjects on the tool call so missing items are rejected. '+

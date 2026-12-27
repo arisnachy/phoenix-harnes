@@ -2078,7 +2078,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         dialogue: { type: 'array', items: { type: 'string', maxLength: 500 }, maxItems: 240,
           description: 'Híbrido: frase literal e idioma solicitado por toma. Una línea vacía indica personajes en silencio y conserva ambiente, música y efectos. MiniMax genera la voz nativa.' },
         scenes: { type: 'array', items: { type: 'string' }, maxItems: 240,
-          description: 'Dirección visual interna en inglés (diálogo literal exclusivamente en dialogue). Una descripción distinta por toma: reparte la duración total de forma equilibrada en tomas de 5 a 15 s (máximo 240). Con Singularity u original AnyFlow2 en RTX 3060, salvo prueba explicita single15 autorizada, usa tomas de 5–6 s a 480p y 50 tomas para 300 s. De 6 a 12 s se admiten dos tomas cortas. En el director local NG, para 8 s en dos cortes o 12 s en tres cortes solicitados, usa cuatro segundos útiles por toma. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
+          description: 'Dirección visual interna en inglés (diálogo literal exclusivamente en dialogue). Una descripción distinta por toma: reparte la duración total de forma equilibrada en tomas de 5 a 15 s (máximo 240). Para un vídeo suelto en Original AnyFlow2 con audio nativo y perfil de 15 s verificado, conserva tomas independientes de 15 s (60 s = 4 tomas). Incluye [cast: nombres] en cada una y [cut] [anchor: estado inicial] desde la segunda. Sin continuación latente ni WAV externo. Para Singularity sin prueba single15 autorizada y episodios usa tomas de 5–6 s a 480p. De 6 a 12 s se admiten dos tomas cortas. En el director local NG, para 8 s en dos cortes o 12 s en tres cortes solicitados, usa cuatro segundos útiles por toma. Usa como máximo una marca [speaker: Nombre] por toma hablada y ninguna para tomas silenciosas. Deja la frase en dialogue.' },
         dialogueBeats:{ type:'array',minItems:5,maxItems:7,items:{ type:'string',maxLength:800 },description:'Solo single15 con dialogueTurns: N*2+1 acciones en inglés, apertura antes de voz, acción durante primera frase, reacción durante pausa, acción durante segunda frase, cierre silencioso; con tres turnos añade pausa y acción. scenes describe solo composición, vestuario, posiciones iniciales, luz y cámara; no repitas la acción futura ni frases en scenes, videoPrompt o dialogueBeats.' },
         dialogueTurns:{ type:'array',minItems:2,maxItems:3,
           description:'Solo conversacion single15 explicitamente solicitada. Frases literales en orden, sin tiempos inventados; no combines dialogue.',
@@ -2588,9 +2588,11 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           ...(production.speakerVoices?{ speakerVoices:production.speakerVoices }:{}) })
         const qualifiedSingle15=explicitSingle15&&durationSeconds===15&&scenes.length===1&&hybrid&&singularity&&!!nativeAudio
           &&!savedOperation&&!standaloneRepair
-        const originalNativeSingle=originalAnyFlow&&hybrid&&(durationSeconds===12||durationSeconds===15)&&scenes.length===1
+        const originalNativeShots=originalAnyFlow&&hybrid&&scenes.length>0
+          &&((durationSeconds===12&&scenes.length===1)||durationSeconds===15*scenes.length)
+          &&script.seriesId===undefined
           &&!!nativeAudio&&guideWav===undefined&&!savedOperation&&!standaloneRepair&&!explicitSingle15Multi
-        const unsupported = shortShotProfile&&!qualifiedSingle15&&!originalNativeSingle
+        const unsupported = shortShotProfile&&!qualifiedSingle15&&!originalNativeShots
           ? singularityShotPlanIssue(durationSeconds, scenes.length,qualifiedShape,qualified60) : undefined
         if (unsupported) throw Error(unsupported)
         let reviewTarget:{ candidateSha:string }|undefined

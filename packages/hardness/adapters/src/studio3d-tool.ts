@@ -41,7 +41,7 @@ export function inspectStudio3DModel(file: string): Studio3DModelAudit {
   if (data===null || typeof data!=='object' || Array.isArray(data)) throw Error('GLB: raíz inválida.')
   const root=data as Record<string,unknown>
   if (root.asset===null || typeof root.asset!=='object'
-    || (root.asset as {version?:unknown}).version!=='2.0') throw Error('GLB: requiere glTF 2.0.')
+    || (root.asset as { version?:unknown }).version!=='2.0') throw Error('GLB: requiere glTF 2.0.')
   const meshes=Array.isArray(root.meshes)?root.meshes:[]
   const accessors=Array.isArray(root.accessors)?root.accessors:[]
   const materials=Array.isArray(root.materials)?root.materials:[]
@@ -50,35 +50,35 @@ export function inspectStudio3DModel(file: string): Studio3DModelAudit {
   // GLB is self-contained: never let Blender import arbitrary remote/local dependencies.
   const buffers=Array.isArray(root.buffers)?root.buffers:[]
   const images=Array.isArray(root.images)?root.images:[]
-  if (buffers.some(v=>v!==null&&typeof v==='object'&&typeof (v as {uri?:unknown}).uri==='string')) {
+  if (buffers.some(v=>v!==null&&typeof v==='object'&&typeof (v as { uri?:unknown }).uri==='string')) {
     throw Error('GLB Studio: no se admiten buffers externos.')
   }
-  if (images.some(v=>{
-    const uri=v!==null&&typeof v==='object'?(v as {uri?:unknown}).uri:undefined
+  if (images.some((v)=>{
+    const uri=v!==null&&typeof v==='object'?(v as { uri?:unknown }).uri:undefined
     return typeof uri==='string'&&!/^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/]+={0,2}$/iu.test(uri)
   })) throw Error('GLB Studio: texturas deben estar incrustadas en el GLB.')
 
   let triangles=0
   for (const item of meshes) {
     if (item===null || typeof item!=='object') continue
-    const primitives=(item as {primitives?:unknown}).primitives
+    const primitives=(item as { primitives?:unknown }).primitives
     if (!Array.isArray(primitives)) continue
     for (const primitive of primitives) {
       if (primitive===null || typeof primitive!=='object') continue
-      const p=primitive as {mode?:number;indices?:number;attributes?:{POSITION?:number}}
+      const p=primitive as { mode?:number;indices?:number;attributes?:{ POSITION?:number } }
       if (p.mode!==undefined && p.mode!==4) continue
       const index=p.indices ?? p.attributes?.POSITION
       const accessor=typeof index==='number'?accessors[index]:undefined
       const n=accessor!==null && typeof accessor==='object'
-        ?(accessor as {count?:unknown}).count:undefined
+        ?(accessor as { count?:unknown }).count:undefined
       if(typeof n==='number' && Number.isSafeInteger(n) && n>=3)triangles+=Math.floor(n/3)
     }
   }
   if (meshes.length===0 || triangles<300) {
     throw new Error('Studio 3D: la malla tiene menos de 300 triángulos o no contiene meshes. Las primitivas son solo un boceto; crea una malla real antes de publicar.')
   }
-  return {meshes:meshes.length,triangles,materials:materials.length,skins:skins.length,
-    animations:animations.length,sourceGeometryVerified:true,appearanceReviewed:false}
+  return { meshes:meshes.length,triangles,materials:materials.length,skins:skins.length,
+    animations:animations.length,sourceGeometryVerified:true,appearanceReviewed:false }
 }
 export function studio3DBlenderScript(root:string):string {
   const configured=process.env.PHOENIX_STUDIO3D_SCRIPT?.trim()
@@ -128,7 +128,7 @@ export async function renderStudio3D(input:Studio3DRunInput):Promise<void> {
   const blender=studio3DBlenderExecutable()
   const script=studio3DBlenderScript(input.workspace)
   const argv=[
-    '--background','--factory-startup','--python',script,'--',
+    '--background','--factory-startup','--python-exit-code','1','--python',script,'--',
     '--output',input.outputDir,
     '--asset-glb',input.modelPath,
     '--resolution',String(input.resolution),
@@ -164,34 +164,34 @@ export async function renderStudio3D(input:Studio3DRunInput):Promise<void> {
 export function createPhoenixStudio3DTool():ToolDefinition {
   return defineTool({
     name:'phoenix_studio3d',
-    description:'PHOENIX 3D Studio PRODUCTION: for any requested high-quality 3D model, character, animation, architecture, anatomy, game asset or professional 3D project, use REAL MESH ASSETS and Blender, never the primitive-only phoenix_3d preview. First plan and CREATE an actual detailed .glb inside the agent workspace using available coding/Blender/model-creation tools and/or authorized locally stored assets. The Blender Studio publisher takes model_path to that real GLB, validates its triangulated structure, runs the trusted Blender Cycles offline renderer, saves real scene.blend/scene.glb/render.png, optionally animation.mp4, and publishes a true visual chat artifact with download links. Use this tool AFTER generating the GLB; do not submit fake paths or JSON primitives. Blender is detected via PATH or PHOENIX_BLENDER_PATH; if unavailable, report installation/configuration explicitly and do not downgrade silently. The published image proves a render was generated, NOT that geometry matches a medical reference or that the artwork is artistically approved. Rigging and skeletal animation live in the original GLB/Blender project; the quick native viewer is only for simple blockouts. Never claim production completion from a primitive preview. For reference reconstruction request authoritative geometry and measurements.',
+    description:'PHOENIX 3D Studio PRODUCTION: for any requested high-quality 3D model, character, animation, architecture, anatomy, game asset or professional 3D project, use REAL MESH ASSETS and Blender, never the primitive-only phoenix_3d preview. First plan and CREATE an actual detailed .glb inside the agent workspace using available coding/Blender/model-creation tools and/or authorized locally stored assets. For Blender PBR set Principled BSDF node inputs, not just viewport diffuse_color. Export using bpy.ops.export_scene.gltf, inspect the GLB clips and materials. The Blender Studio publisher takes model_path to that real GLB, validates its triangulated structure, runs the trusted Blender Cycles offline renderer, saves real scene.blend/scene.glb/render.png, optionally animation.mp4, and publishes a true visual chat artifact with download links. Use this tool AFTER generating the GLB; do not submit fake paths or JSON primitives. Blender is detected via PATH or PHOENIX_BLENDER_PATH; if unavailable, report installation/configuration explicitly and do not downgrade silently. The published image proves a render was generated, NOT that geometry matches a medical reference or that the artwork is artistically approved. Rigging and skeletal animation live in the original GLB/Blender project; the quick native viewer is only for simple blockouts. Never claim production completion from a primitive preview. For reference reconstruction request authoritative geometry and measurements.',
     timeoutMs:600_000,
     parameters:{
-      title:{type:'string',required:true,description:'Name of the real Blender production asset.'},
-      model_path:{type:'string',required:true,description:'Workspace-relative .glb produced by Blender or asset pipeline; must contain substantial mesh geometry.'},
-      scene_path:{type:'string',description:'Optional workspace-relative PHOENIX scene3d.json additional environment objects.'},
-      resolution:{type:'number',description:'Blender Cycles render width/height in px (512-2560, default 1280).'},
-      samples:{type:'number',description:'Cycles render samples (8-256, default 64).'},
-      animation_preview:{type:'boolean',description:'Also render a real MP4 preview of supplied animation.'},
-      continueAfterDisplay:{type:'boolean',description:'Continue work after production output; default false.'},
+      title:{ type:'string',required:true,description:'Name of the real Blender production asset.' },
+      model_path:{ type:'string',required:true,description:'Workspace-relative .glb produced by Blender or asset pipeline; must contain substantial mesh geometry.' },
+      scene_path:{ type:'string',description:'Optional workspace-relative PHOENIX scene3d.json additional environment objects.' },
+      resolution:{ type:'number',description:'Blender Cycles render width/height in px (512-2560, default 1280).' },
+      samples:{ type:'number',description:'Cycles render samples (8-256, default 64).' },
+      animation_preview:{ type:'boolean',description:'Also render a real MP4 preview of supplied animation.' },
+      continueAfterDisplay:{ type:'boolean',description:'Continue work after production output; default false.' },
     },
     output:{
-      schema:{type:'object',additionalProperties:false,properties:{
-        artifactId:{type:'string',required:true},
-        title:{type:'string',required:true},
-        renderUrl:{type:'string',required:true},
-        modelUrl:{type:'string',required:true},
-        projectUrl:{type:'string',required:true},
-        animationUrl:{type:'string'},
-        audit:{type:'json',required:true},
-      }},
-      render:(_args,value)=>[{type:'text',text:'Blender Studio: render Cycles y activos GLB/BLEND reales verificados estructuralmente. '+String(value.title)+'. Inspección visual humana pendiente; no se afirma calidad fotográfica automáticamente.'}],
-      presentationMeta:(_args,value)=>({artifact:{
+      schema:{ type:'object',additionalProperties:false,properties:{
+        artifactId:{ type:'string',required:true },
+        title:{ type:'string',required:true },
+        renderUrl:{ type:'string',required:true },
+        modelUrl:{ type:'string',required:true },
+        projectUrl:{ type:'string',required:true },
+        animationUrl:{ type:'string' },
+        audit:{ type:'json',required:true },
+      } },
+      render:(_args,value)=>[{ type:'text',text:'Blender Studio: render Cycles y activos GLB/BLEND reales verificados estructuralmente. '+String(value.title)+'. Inspección visual humana pendiente; no se afirma calidad fotográfica automáticamente.' }],
+      presentationMeta:(_args,value)=>({ artifact:{
         id:value.artifactId,mime:PHOENIX_STUDIO3D_MIME,title:value.title,
-        data:{renderUrl:value.renderUrl,modelUrl:value.modelUrl,projectUrl:value.projectUrl,
-          ...(value.animationUrl===undefined?{}:{animationUrl:value.animationUrl}),
-          audit:value.audit},executable:false,
-      }}),
+        data:{ renderUrl:value.renderUrl,modelUrl:value.modelUrl,projectUrl:value.projectUrl,
+          ...(value.animationUrl===undefined?{}:{ animationUrl:value.animationUrl }),
+          audit:value.audit },executable:false,
+      } }),
     },
     async execute(args,exec){
       const title=args.title.trim()
@@ -215,23 +215,23 @@ export function createPhoenixStudio3DTool():ToolDefinition {
         throw new ToolArgsError(['Studio 3D: resolución 512-2560 y samples 8-256.'])
       }
       const outputDir=join(workspace,'.artifacts','studio3d-'+randomBytes(8).toString('hex'))
-      mkdirSync(outputDir,{recursive:true})
-      await renderStudio3D({modelPath,outputDir,workspace,
-        ...(scenePath===undefined?{}:{scenePath}),
-        resolution,samples,animationPreview:args.animation_preview===true,signal:exec.signal})
+      mkdirSync(outputDir,{ recursive:true })
+      await renderStudio3D({ modelPath,outputDir,workspace,
+        ...(scenePath===undefined?{}:{ scenePath }),
+        resolution,samples,animationPreview:args.animation_preview===true,signal:exec.signal })
       exec.signal.throwIfAborted()
       const receipt=publishStudio3DAssets(outputDir,workspace)
       if(args.continueAfterDisplay!==true)exec.concludeTurn()
       return {
         artifactId:'phoenix-studio3d:'+String(exec.callId),title,
         renderUrl:receipt.renderUrl,modelUrl:receipt.modelUrl,projectUrl:receipt.projectUrl,
-        ...(receipt.animationUrl===undefined?{}:{animationUrl:receipt.animationUrl}),
-        audit:{...audit,renderer:'Blender Cycles',renderGenerated:true,visualQualityCertified:false},
+        ...(receipt.animationUrl===undefined?{}:{ animationUrl:receipt.animationUrl }),
+        audit:{ ...audit,renderer:'Blender Cycles',renderGenerated:true,visualQualityCertified:false },
       }
     },
     presentCall(args){
-      return {card:'generic',title:'Blender Studio · '+args.title,kind:'read',
-        rawInput:'Construcción de activos 3D profesionales y render Cycles en PHOENIX'}
+      return { card:'generic',title:'Blender Studio · '+args.title,kind:'read',
+        rawInput:'Construcción de activos 3D profesionales y render Cycles en PHOENIX' }
     },
   })
 }

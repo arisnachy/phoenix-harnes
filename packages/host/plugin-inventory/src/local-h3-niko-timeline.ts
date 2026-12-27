@@ -104,9 +104,10 @@ export function compileNikoTimeline(plan: Plan,
   const native=options&&'nativeOriginalSeconds' in options?options.nativeOriginalSeconds:undefined
   const editorial=options&&'exactEditorialFrames' in options?options:undefined
   if(native!==undefined){
-    if(![12,15].includes(native)||total!==1||plan.series||plan.guideWav||plan.standaloneRepair)
-      throw Error('Native Original requires a single independent shot.')
-    if(plan.durationSeconds!==native)throw Error('Native Original duration differs from qualification.')
+    if(![12,15].includes(native)||(total!==1&&native!==15)||plan.series||plan.guideWav||plan.standaloneRepair
+      ||plan.scenes.slice(1).some(scene=>!cut.test(scene)))
+      throw Error('Native Original requiere tomas independientes. Conserva la duración y marca cada corte posterior con [cut], [cast: ...] y [anchor: ...].')
+    if(plan.durationSeconds!==native*total)throw Error('Native Original duration differs from qualification.')
   }
   if(editorial && (plan.durationSeconds!==total*4 || total<2 || (total>4&&total!==6&&!(editorial.qualifiedSplit60===true&&total===15))))throw Error('El director NG requiere tomas editoriales exactas de cuatro segundos.')
   assertNikoPlanPreflight(plan)

@@ -48,6 +48,7 @@
   },
   "license": "MIT",
   "dependencies": {
+    "@google/model-viewer": "4.4.0",
     "clsx": "^2.0.0",
     "@phoenix-ai/schemastery": "workspace:^",
     "three": "^0.183.2"
