@@ -28,7 +28,7 @@ export function Studio3DGLBViewer({ modelUrl,title,onError }:Studio3DGLBViewerPr
     const { signal } = abort
     let timer: number | undefined
     const fail = () => { if (!signal.aborted) error.current?.() }
-    document.addEventListener('fullscreenchange',()=>setExpanded(document.fullscreenElement === root.parentElement),{ signal })
+    document.addEventListener('fullscreenchange',()=>{setExpanded(document.fullscreenElement === root.parentElement)},{ signal })
     void import('@google/model-viewer').then(()=>{
       if (signal.aborted) return
       const model = document.createElement('model-viewer')
@@ -48,7 +48,7 @@ export function Studio3DGLBViewer({ modelUrl,title,onError }:Studio3DGLBViewerPr
         setClips(names)
         if (names.length) {
           model.animationName = names[0]
-          if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) model.play()
+          if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) model.play()
           timer = window.setInterval(()=>{
             if (!document.hidden) {
               setTime(model.currentTime)
@@ -72,7 +72,7 @@ export function Studio3DGLBViewer({ modelUrl,title,onError }:Studio3DGLBViewerPr
   return <section className={styles['viewer']} aria-label={'Visor 3D: '+title}>
     <div className={styles['bar']}>
       <strong>{!ready?'Cargando 3D…':clips.length?'Animación 3D':'Modelo estático'}</strong>
-      <button type="button" onClick={()=>setLight(!light)}>{light?'Fondo oscuro':'Fondo claro'}</button>
+      <button type="button" onClick={()=>{setLight(!light)}}>{light?'Fondo oscuro':'Fondo claro'}</button>
       <button type="button" disabled={!ready} aria-pressed={spin} onClick={()=>{
         if(player.current) player.current.autoRotate=!spin
         setSpin(!spin)
@@ -104,7 +104,7 @@ export function Studio3DGLBViewer({ modelUrl,title,onError }:Studio3DGLBViewerPr
       <select aria-label="Animación" onChange={(e)=>{
         const m=player.current
         if(m){m.animationName=e.target.value;m.currentTime=0;m.play()}
-      }}>{clips.map((clip,i)=><option key={i} value={clip}>{clip || 'Clip '+(i+1)}</option>)}</select>
+      }}>{clips.map((clip,i)=><option key={i} value={clip}>{clip || 'Clip '+String(i+1)}</option>)}</select>
       <input type="range" aria-label="Tiempo de animación" min={0} max={duration} step={0.01} value={time}
         onChange={(e)=>{const m=player.current;if(m){m.pause();m.currentTime=e.target.valueAsNumber;setTime(m.currentTime)}}}/>
       <output>{time.toFixed(1)} / {duration.toFixed(1)} s</output>
