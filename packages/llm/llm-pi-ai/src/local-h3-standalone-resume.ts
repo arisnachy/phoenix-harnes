@@ -231,8 +231,18 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
           const failedPortraits=[...calls.values()].filter(call=>call.request===request&&call.portraitBlocked&&!call.denied)
           if(failedPortraits.length>=2)return { kind:'blocked' }
           if(failedPortraits.length===1&&!isEditorialRevision(data.arguments)){
-            const original=standaloneArguments(failedPortraits[0]?.args)
-            if(original)return { kind:'resume',args:original }
+            // The portrait error belongs to the effective dispatch, not the raw
+            // proposal. Replay that invocation against its earlier evidence:
+            // a recovered short guide may have omitted duration in raw args.
+            const failed=failedPortraits[0]
+            if(!failed)return { kind:'unavailable' }
+            const index=events.findIndex(event=>event.type==='tool/call'&&record(event.data)?.callId===failed.callId)
+            if(index<0)return { kind:'unavailable' }
+            const selected=findLocalH3StandaloneResume(events.slice(0,index+1),failed.callId,false)
+            const original=selected.kind==='resume'?selected.args
+              :selected.kind==='normal'?standaloneArguments(failed.args):undefined
+            return original?{ kind:'resume',args:original,...(selected.kind==='resume'&&selected.replayHumanQuote!==undefined
+              ?{ replayHumanQuote:selected.replayHumanQuote }:{}) }:{ kind:'unavailable' }
           }
         }
         if(!continuation&&!repair){

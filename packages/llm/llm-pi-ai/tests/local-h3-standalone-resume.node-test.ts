@@ -710,3 +710,22 @@ void test('generic correction of a defective part reuses the immutable saved vid
   assert.equal(findLocalH3StandaloneResume([...start,human(prompt),call('resume',{})],'resume').kind,'resume')
   assert.equal(findLocalH3StandaloneResume([...start,human(prompt+' Cambia el final.'),call('new',{})],'new').kind,'normal')
 })
+
+// A model proposal without duration may have actually dispatched a previous
+// six-second guide. A later portrait rejection must not resurrect that raw
+// incomplete proposal and default it to fifteen seconds.
+test('portrait retry keeps the actually admitted guided shot and its literal line, not raw omitted clock',()=>{
+  const plan={ imagePrompt:'A toy boy in a workshop',durationSeconds:6,scenes:['[speaker: Ken] Ken smiles.'],
+    actorVoiceGuide:true,dialogue:['Hola, soy Ken.'],speakerVoices:[{ speaker:'Ken',voice:'Childlike Latin American Spanish',speakerAppearance:'boy' }],
+    nativeAudio:{ language:'Spanish',voice:'Latin American Spanish boy',soundscape:'Room tone',music:'N/A' } }
+  const { durationSeconds:_clock,...missingClock }=plan
+  const proposal={ ...missingClock,dialogue:['Hola, amigo.'] }
+  const failed={ type:'tool/result',data:{ error:{ code:'PHOENIX_H3_REFERENCE_REVIEW' },message:{
+    source:{ kind:'tool',callId:'proposal' },content:[{ type:'tool-result',isError:true,content:[{ type:'text',text:'Error: No se pudo localizar el hablante en la referencia grupal. No hay panel individual e identidad inequívoca.' }] }],
+  } } }
+  const start=[human('Haz un video de seis segundos.'),call('admitted',plan),preview('admitted'),call('proposal',proposal)]
+  assert.deepEqual(findLocalH3StandaloneResume(start,'proposal'),{ kind:'resume',args:plan })
+  for(const retry of [{ ...proposal,durationSeconds:5 }, { ...proposal,durationSeconds:6,actorVoiceGuide:undefined }, {},{ ...proposal,durationSeconds:6,dialogue:[''] }]){
+    assert.deepEqual(findLocalH3StandaloneResume([...start,failed,call('retry',retry)],'retry'),{ kind:'resume',args:plan })
+  }
+})
