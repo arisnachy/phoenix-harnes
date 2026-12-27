@@ -720,3 +720,18 @@ test('non-plainDialogue mode places no extra prose after </d>.',()=>{
   assert.ok(!afterTag.includes('The tagged line is the sole audible dialogue'))
   assert.match(afterTag,/^\s*\[\d+(?:\.\d+)?s-/u)
 })
+
+test('camera and expressive staging stay outside the single literal voice cue',()=>{
+  const scene='Camera tracks a hand lifting a book. [speaker: Ada] [delivery: quiet relief] She speaks.'
+  const line='Lo encontré.'
+  const plan={ workspace:'test',imagePrompt:'Library',videoPrompt:scene,scenes:[scene],dialogue:[line],durationSeconds:6,
+    retainedEventContract:true as const,nativeAudio:{ language:'Spanish',voice:'Adult',soundscape:'Room',music:'N/A' } }
+  const text=buildNikoShotPrompt(plan,1,scene,line,'Ada',undefined,{ cast:['Ada'],speakerReference:true,continuation:false,
+    deliveredFrames:158,keepFrames:144,followingContinuation:false,plainDialogue:true })
+  const retention=text.split('retention_analysis:')[1]?.split('detailed_description:')[0]??''
+  assert.match(retention,/preserve eyelines/u)
+  assert.match(retention,/facial tension/u)
+  assert.match(retention,/preserve occluded objects/u)
+  assert.equal(text.split(line).length,2)
+  assert.equal(text.split('quiet relief').length,2)
+})

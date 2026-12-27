@@ -612,12 +612,18 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
     detail+=' Complete the planned action before '+(context.keepFrames/24).toFixed(2)+'s. '
       +'Hold the final physical state through the remaining generated tail; closed lips and continuous ambience.'
   }
+  const movingCamera=/\b(?:camera|dolly|tracking shot|push.in|pan|tilt|zoom|cámara|travelling)\b/iu.test(action)
+  const staging=context&&plan.retainedEventContract
+    ? ' Keep object count and screen direction consistent. Show grip, motion and release for each transfer; preserve occluded objects.'
+      +(movingCamera?' Follow the specified camera path smoothly and preserve eyelines, without adding a second move or a hidden cut.':'')
+      +(line&&shotDelivery(scene,line)?' Match gaze, facial tension and breathing to the indicated delivery.':'')
+    :''
   const definitions=nikoReferenceDirective(cast,(context?.speakerReference??!!speaker)?speaker:undefined)
   return [
     'subject_definitions:\n'+definitions+voiceCard,
     'summary:\n'+(context?.continuation?'[video continuation + reference generation] Continue the accepted AV motion and ambience.'
       :'[reference generation] One audiovisual shot from the approved opening composition.'),
-    'retention_analysis:\n<Picture 1>: fully_preserved - approved composition, wardrobe, persistent objects, light and visual medium.'
+    'retention_analysis:\n<Picture 1>: fully_preserved - approved composition, wardrobe, persistent objects, light and visual medium.'+staging
       +(anchorDescription?'\nApproved opening details: '+clean(anchorDescription):'')
       +(context?.physicalCustody?'\nObserved visual custody: '+clean(context.physicalCustody):'')
       +(context?.repairCustody?'\nMaintain the previous prop holder through the entire continuing action; only the authored visible handover changes possession.':'')

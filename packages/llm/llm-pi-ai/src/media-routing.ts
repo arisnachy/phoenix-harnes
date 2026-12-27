@@ -44,6 +44,11 @@ export const localH3PreflightGuide = [
   'Mantén cámara, acción y efectos puntuales en la descripción temporal de su propia toma. La descripción técnica puede ir en inglés, '
     + 'pero reproduce cada diálogo en el idioma y las palabras solicitadas. El idioma explícito prevalece sobre el idioma configurado; si no existe ninguno, usa el de la solicitud. Para español, acento latinoamericano natural por defecto, con la región específica solo si corresponde a la identidad canónica o petición expresa. No cambies el idioma de otras producciones. Conserva ambiente y música como campos separados, incluso al pedir silencio o ausencia de música.',
   'Tras generar, inspecciona el MP4 real mediante video_media_inspect si está admitido. Usa la ruta exacta registrada; compara fotogramas y audio con guion, identidades, continuidad y cierre. Un recibo de render no prueba el contenido audiovisual. Si falta evidencia, explica cuál, sin afirmar éxito ni repetir la generación a ciegas.',
+  'En ficción, da al personaje un objetivo, un obstáculo y una decisión que cambie algo. Abre con una pregunta visual y paga la expectativa con una consecuencia. '
+    + 'Por toma conecta detonante, mirada o gesto y reacción. Escribe diálogo con subtexto, sin narrar lo visible. Mantén el timbre de speakerVoices y modula intención, ritmo y respiración con [delivery: ...] de hasta 140 caracteres, sin palabras del diálogo. '
+    + 'Sitúa [speaker: Nombre] justo antes de hablar. Reserva tiempo para escuchar, hablar y reaccionar; reparte las acciones si compiten por ese tiempo. '
+    + 'Elige un encuadre y un movimiento motivado por toma, con inicio y destino. Establece geografía, conserva eje y mirada, corta sobre acción y deja respirar la reacción. Un plano fijo también es válido. '
+    + 'Mantén un mismo motivo instrumental cuando proceda, por debajo de la voz; sincroniza efectos con su fuente y deja espacio para el silencio.',
   'ANTES DE LA PRIMERA GENERACIÓN: prepara una línea temporal completa por toma con inicio, desarrollo y final; '
     + 'distribuye los acontecimientos y la duración real. No lances un render para averiguar qué ocurrirá después.',
   'Por cada toma define el estado inicial y estado final de cada actor y objeto: identidad, vestuario, '
