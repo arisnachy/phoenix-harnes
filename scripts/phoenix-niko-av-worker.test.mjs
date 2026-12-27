@@ -524,3 +524,17 @@ test('protected probe pins match the canonical checked-in scripts before renderi
   assert.equal(createHash('sha256').update(source.replace(/\r\n/gu,'\n')).digest('hex'),pin[i],file)
  }
 })
+test('native voice recovery never touches an existing candidate or qualification',async()=>{
+  const {restoreProtectedTimeline}=await import('./phoenix-niko-av-worker.mjs')
+  const {mkdtemp,writeFile,readFile,rm}=await import('node:fs/promises')
+  const {tmpdir}=await import('node:os')
+  const {join}=await import('node:path')
+  for(const name of ['candidate.json','protected-audio-proof.json','accepted.json']){
+    const work=await mkdtemp(join(tmpdir(),'protected-voice-'))
+    try{
+      await writeFile(join(work,name),'original')
+      await assert.rejects(restoreProtectedTimeline({work}),/committed candidate/)
+      assert.equal(await readFile(join(work,name),'utf8'),'original')
+    }finally{await rm(work,{recursive:true,force:true})}
+  }
+})

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { copyFile, lstat, mkdir, open, realpath, writeFile, readdir, readFile } from 'node:fs/promises'
+import { rename, copyFile, lstat, mkdir, open, realpath, writeFile, readdir, readFile } from 'node:fs/promises'
 import { execFile, spawn } from 'node:child_process'
 import { createServer } from 'node:net'
 import { isAbsolute, join, relative, win32, dirname, basename } from 'node:path'
@@ -925,6 +925,11 @@ async function renderNikoCandidate({mediaRoot,comfyDir,attemptRoot,attemptId,epi
       gpu,signal:deadline,history:async()=>(await call('/history/'+promptId))[promptId]
     })
     const names=parseNikoOutputs(job)
+    if(longProtected&&names.video==='take_00001_.mp4'){
+      await fileReceipt(output,names.video,100,25*1024*1024,signal)
+      await restoreProtectedTimeline({python:media.python,work,voiceStartFrame:protectedAudio.voiceStartFrame,
+        timelineSha:protectedAudio.sha,guideSha:voiceGuide.sha,signal})
+    }
     const video=await fileReceipt(output,names.video,100,25*1024*1024,signal)
     const latent=await fileReceipt(output,names.latent,100,nativeSeconds===6?9*1024*1024:layout.bytes+65544,signal)
     await validateSidecar(latent.path,latent.bytes,trim,nativeSeconds)
@@ -964,3 +969,72 @@ async function renderNikoCandidate({mediaRoot,comfyDir,attemptRoot,attemptId,epi
     }
   }
 }
+
+// Only an uncommitted native candidate may be repaired. Keep the original
+// and require the same pinned comparator on the replacement before promotion.
+export async function restoreProtectedTimeline({python,work,voiceStartFrame,timelineSha,guideSha,signal}){
+  const probe=fileURLToPath(new URL('./phoenix-cinema/ng-portable/protected_audio_probe_native15.py',import.meta.url))
+  const input=join(work,'input'),output=join(work,'output')
+  const timeline=join(input,'timeline.wav'),guide=join(input,'voice-guide.wav')
+  const original=join(output,'take_00001_.mp4'),replacement=join(work,'recovered.mp4')
+  const requireUncommitted=async()=>{
+    const entries=await readdir(work)
+    if(entries.some(name=>['candidate.json','protected-audio-proof.json','accepted.json'].includes(name.toLowerCase())))
+      throw Error('Cannot modify a committed candidate')
+  }
+  await requireUncommitted()
+  const options={windowsHide:true,timeout:30000,maxBuffer:128*1024,signal}
+  const check=async path=>{
+    if(sha(await readFile(probe,{signal}))!==protectedAudioProbeSha(true))throw Error('Native comparator changed')
+    const args=['-I','-B',probe,path,timeline,guide,String(voiceStartFrame)]
+    const {stdout}=await exec(python,args,options).catch(error=>{
+      if(error.code!==1||!error.stdout)throw error
+      return error
+    })
+    const evidence=JSON.parse(stdout)
+    if(evidence.timelineSha!==timelineSha||evidence.voiceGuideSha!==guideSha||
+      evidence.videoSha!==sha(await readFile(path,{signal}))||evidence.voiceStartFrame!==voiceStartFrame)
+      throw Error('Protected track identity changed')
+    return evidence
+  }
+  const before=await check(original)
+  if(before.passed===true)return
+  if(before.passed!==false)throw Error('Missing native audio verdict')
+  await writeFile(join(work,'original-audio-failure.json'),JSON.stringify(before),{flag:'wx',signal})
+  await exec(python,['-I','-B','-c',restoreScript,original,timeline,replacement],options)
+  if((await check(replacement)).passed!==true)throw Error('Restored audio failed independent comparison')
+  await requireUncommitted()
+  await copyFile(original,join(work,'original-before-repair.mp4'),1)
+  await rename(replacement,original)
+}
+const restoreScript=String.raw`import av, sys, hashlib
+from pathlib import Path
+
+def video_packets(path):
+    digest = hashlib.sha256()
+    with av.open(str(path)) as source:
+        for packet in source.demux(video=0):
+            if packet.size:
+                digest.update(str((packet.pts * packet.time_base, packet.dts * packet.time_base, packet.size)).encode())
+                digest.update(bytes(packet))
+    return digest.digest()
+
+def restore(original, timeline, target):
+    with target.open("xb") as file, av.open(str(original)) as source, av.open(str(timeline)) as track, av.open(file, "w", format="mp4") as out:
+        video = out.add_stream_from_template(source.streams.video[0])
+        audio = out.add_stream("aac", rate=32000)
+        audio.layout = "stereo"
+        audio.bit_rate = 320000
+        for packet in source.demux(video=0):
+            if packet.size:
+                packet.stream = video
+                out.mux(packet)
+        for frame in track.decode(audio=0):
+            out.mux(audio.encode(frame))
+        out.mux(audio.encode(None))
+    if video_packets(original) != video_packets(target):
+        raise ValueError("Video packets or timestamps changed")
+
+if __name__ == "__main__":
+    restore(*map(Path, sys.argv[1:]))
+`
