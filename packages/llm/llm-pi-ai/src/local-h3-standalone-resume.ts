@@ -417,7 +417,22 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     return { kind:'unavailable' }
   // A later reference-only attempt cannot shadow the already rendered production
   // from the same request. Do not cross into a different human request to rank.
-  if(originating[0]&&!standaloneArguments(originating[0].args))return { kind:'unavailable' }
+  const retry=originating[0]
+  if(retry&&!standaloneArguments(retry.args)){
+    // An empty retry can own the rendered candidate, but never its authored brief.
+    // Bind both calls to one actual reference plan in the same human request.
+    if(!repair&&retry.rendered&&retry.terminal&&retry.referencePlans.size===1
+      &&typeof retry.args==='string'&&/^\s*\{\s*\}\s*$/u.test(retry.args)){
+      const hash=[...retry.referencePlans][0]
+      const matches=originating.slice(1).filter(c=>!c.rendered&&!c.terminal&&c.referencePlans.size===1
+        &&hash!==undefined&&c.referencePlans.has(hash)&&c.byRevision.has(hash)&&standaloneArguments(c.args))
+      const original=matches.length===1?matches[0]:undefined
+      const args=standaloneArguments(original?.args)
+      if(original&&args&&record(args.nativeAudio)&&original.humanQuote.trim())
+        return { kind:'resume',args,replayHumanQuote:original.humanQuote }
+    }
+    return { kind:'unavailable' }
+  }
   const source=originating.find(call=>call.rendered||call.terminal)??originating[0]
   // A repeated reference rejection may have been internally replayed with the first
   // admitted brief even though the model proposed different arguments. Bind the

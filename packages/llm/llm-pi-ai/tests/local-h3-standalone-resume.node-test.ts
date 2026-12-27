@@ -599,3 +599,16 @@ test('one style correction before rendering preserves cast, clock and literal di
   const accepted={ ...preview('a'),data:{ ...preview('a').data,kind:'accepted',previewId:'a'.repeat(64)+':accepted:1:'+'b'.repeat(64) } }
   assert.equal(decide(edit,'style',[accepted]),'blocked')
 })
+
+test('empty retry with candidate recovers only its uniquely bound initial reference plan',()=>{
+  const brief='Crea un corto con sonido'
+  const plan={ ...original,nativeAudio:{ language:'Spanish',voice:'Adult',soundscape:'Rain',music:'N/A' } }
+  const phase=(callId:string,key:string)=>({ type:'tool/media-preview',data:{ callId,kind:'progress',
+    previewId:key.repeat(64)+':progress:references:0:1234',progress:{ phase:'references' } } })
+  const candidate={ type:'tool/media-preview',data:{ callId:'retry',kind:'candidate',previewId:'c'.repeat(64)+':candidate:1:'+'d'.repeat(64) } }
+  const check=(key:string)=>findLocalH3StandaloneResume([human(brief),call('first',plan),phase('first','a'),preview('first'),
+    result('first','PHOENIX_H3_REFERENCE_REVIEW'),call('retry',{}),phase('retry',key),candidate,result('retry','PHOENIX_H3_QA_TERMINAL'),
+    resume,call('now',{})],'now')
+  assert.deepEqual(check('a'),{ kind:'resume',args:plan,replayHumanQuote:brief })
+  assert.deepEqual(check('b'),{ kind:'unavailable' })
+})
