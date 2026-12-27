@@ -639,8 +639,8 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
       +(context?.physicalCustody?'\nObserved visual custody: '+clean(context.physicalCustody):'')
       +(context?.repairCustody?'\nMaintain the previous prop holder through the entire continuing action; only the authored visible handover changes possession.':'')
       +(context?'\nMaintain physical continuity for environmental extras: same attire, seats, movement direction, pace and ongoing activity within this setting. Let planned movement continue naturally; only planned entrances or exits. Extras are silent background, not new speaking subjects.':'')
-      +cast.map((name,index)=>'\n<Subject '+(index+1)+'> ('+name+'): fully_preserved - the same visible identity, hair, costume and physical relation.').join('')
-      +objects.map((name,index)=>'\n<Subject '+(cast.length+index+1)+'> ('+name+'): fully_preserved - preserve the approved object design and geometry; change only the authored physical state.').join(''),
+      +cast.map((name,index)=>'\n<Subject '+String(index+1)+'> ('+name+'): fully_preserved - the same visible identity, hair, costume and physical relation.').join('')
+      +objects.map((name,index)=>'\n<Subject '+String(cast.length+index+1)+'> ('+name+'): fully_preserved - preserve the approved object design and geometry; change only the authored physical state.').join(''),
     'detailed_description:\n'+(plan.visualStyle?plan.visualStyle+'\n':'')+'[Shot 1] '
       +(context?.openingGuide?'Intentional camera cut. Start from <Picture 1>; retain the approved camera axis and physical state. ':'')
       +(authoredProps?'Authored physical continuity for this shot: '+authoredProps+'. ':'')
@@ -656,7 +656,7 @@ export function nikoReferenceDirective(cast:readonly string[],speaker?:string,ob
     '<Picture 1> is the approved opening composition, scene, clothing and positions for this camera angle.',
     ...cast.map((name,index)=>'<Subject '+(index+1)+'> is '+name+' in <Picture 1>'
       +(speaker&&nikoIdentityKey(name)===nikoIdentityKey(speaker)?', whose individual face, hair and wardrobe reference is <Picture 2>.':'.')),
-    ...objects.map((name,index)=>'<Subject '+(cast.length+index+1)+'> is the object '+name+' by its approved design in <Picture 1>; preserve its geometry and identity.'),
+    ...objects.map((name,index)=>'<Subject '+String(cast.length+index+1)+'> is the object '+name+' by its approved design in <Picture 1>; preserve its geometry and identity.'),
     (cast.length?'Keep each visible character distinct: '+cast.join(', ')+'.':'Preserve the visible cast from <Picture 1>.')
       +' Preserve props, ambient light and rendering style.',
     ...(speaker?['Use <Picture 2> for this character only; each identity remains distinct.']:[]),
@@ -1193,7 +1193,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         if(speechUpgrade)await writeJoinOverride(upgrade,{ ...verdictId,verifier:'timed-dialogue-v2' })
         if(!stored&&beganUnclear&&!speechUpgrade)throw new HarnessError(
           'Toma '+ordinal+': se conservó el candidato. No se pudo confirmar la revisión independiente acotada. '
-          +(endedUnclear?.reason??'La revisión anterior fue interrumpida; no se genera otro video.')+inspection,
+          +(typeof endedUnclear?.reason==='string'?endedUnclear.reason:'La revisión anterior fue interrumpida; no se genera otro video.')+inspection,
           'PHOENIX_H3_QA_TERMINAL')
         // A verified ambience-only mismatch must not consume the generic
         // full-shot retry or overwrite the valid dialogue/picture. The saved

@@ -20,7 +20,7 @@ test('multi-clip delivery uses original clips and blocks an unresolved seam inst
   assert.match(guide,/no corrijas sobre un video ya corregido/u)
 })
 
-test('the director plans realistic part-whole manipulation and constant object geometry before rendering',()=>{
+void test('the director plans realistic part-whole manipulation and constant object geometry before rendering',()=>{
   const guide=localH3PreflightGuide.join(' ')
   assert.match(guide,/objeto completo.*componente/u)
   assert.match(guide,/herramienta.*escala/u)
@@ -29,7 +29,7 @@ test('the director plans realistic part-whole manipulation and constant object g
 })
 
 
-test('the local compiler requests scoped physical props and observable camera-relative beats',()=>{
+void test('the local compiler requests scoped physical props and observable camera-relative beats',()=>{
   const guide=localH3PreflightGuide.join(' ')
   assert.match(guide,/\[prop: nombre \| estado físico/iu)
   assert.match(guide,/por segundos.*contacto.*agarre.*liberación/iu)

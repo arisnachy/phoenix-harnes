@@ -79,7 +79,7 @@ test('adaptive lenses stay in the original one-call boundary protocol and record
   const reply=options({ boundaries:[continuous] })
   const receipt=await assessNgBoundaryPlan(current,{ ...reply,fetcher:async(_url,init)=>{
     calls++
-    const request=JSON.parse(init?.body as string)
+    const request=JSON.parse(init?.body as string) as { messages:[{ content:string },{ content:string }] }
     assert.match(request.messages[0].content,/camera: Check camera geography/)
     assert.match(request.messages[0].content,/sound: Check literal dialogue/)
     assert.match(request.messages[0].content,/TOD[AO] la imagen: primer plano, fondo, extras, objetos, vehiculos/i)

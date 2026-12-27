@@ -102,12 +102,12 @@ function safeFirstOpeningCorrection(
   for(let i=0;i<priorScenes.length;i++){
     const before:unknown=priorScenes[i],after:unknown=nextScenes[i]
     if(typeof before!=='string'||typeof after!=='string'||!isDeepStrictEqual(markers(before),markers(after)))return undefined
-    const line=Array.isArray(prior.dialogue)?prior.dialogue[i]:undefined
+    const line:unknown=Array.isArray(prior.dialogue)?prior.dialogue[i]:undefined
     if(typeof line==='string'&&line.trim()&&before.includes(line)&&!after.includes(line))return undefined
   }
   // The proposal may accidentally restate later visuals; use ONLY the
   // authorized opening fields. Copy all other bytes from the admitted brief.
-  return { ...prior,imagePrompt:next.imagePrompt,scenes:[nextScenes[0],...priorScenes.slice(1)] }
+  return { ...prior,imagePrompt:next.imagePrompt,scenes:[nextScenes[0] as unknown,...(priorScenes as unknown[]).slice(1)] }
 }
 
 export function findLocalH3StandaloneResume(events:readonly Event[], currentCallId:string, repair=false):Selection {
@@ -154,7 +154,7 @@ export function findLocalH3StandaloneResume(events:readonly Event[], currentCall
     .toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim()
   const inspectedVoiceDefect=(call:CallEvidence,proof:{ candidates:Map<number,string>;accepted:Set<number> },ordinal:number):boolean=>{
     const sha=proof.candidates.get(ordinal),args=standaloneArguments(call.args)
-    const line=Array.isArray(args?.dialogue)?args.dialogue[ordinal-1]:undefined
+    const line:unknown=Array.isArray(args?.dialogue)?args.dialogue[ordinal-1]:undefined
     const actual=sha?inspectedTranscripts.get(sha):undefined
     if(proof.accepted.has(ordinal)||typeof line!=='string'||!line.trim()||!actual)return false
     const expected=normalizeSpeech(line),heard=normalizeSpeech(actual)

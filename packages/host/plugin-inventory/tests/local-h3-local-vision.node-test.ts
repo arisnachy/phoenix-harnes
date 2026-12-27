@@ -1082,10 +1082,11 @@ test('opening mismatch summary retains every failed criterion when descriptions 
 })
 
 
-test('an authentic preceding design rejects a smaller replacement lid even when ordinary composition and identity match',async()=>{
+void test('an authentic preceding design rejects a smaller replacement lid even when ordinary composition and identity match',async()=>{
   const request={ png:pixel,prompt:'Same workshop; hold the lid open.',references:[],ordinal:2,designReference:pixel }
   const fetcher:typeof fetch=async(_url,options)=>{
-    const body=JSON.parse(String(options?.body))
+    assert.ok(typeof options?.body==='string')
+    const body=JSON.parse(options.body) as { messages:[{ content:string },{ content:{ text?:string }[] }] }
     assert.match(body.messages[0].content,/propDesignContinuity/)
     assert.ok(body.messages[1].content.some((item:{ text?:string })=>item.text?.includes('Diseño aprobado previo A')))
     return Response.json({ choices:[{ finish_reason:'stop',message:{ content:JSON.stringify({ findings:['cast','props','style','composition','propDesignContinuity'].map(check=>[check,check==='propDesignContinuity'?'mismatch':'match',check==='propDesignContinuity'?'The lid lost the knob and became narrower.':'Visible match.']) }) } }] })

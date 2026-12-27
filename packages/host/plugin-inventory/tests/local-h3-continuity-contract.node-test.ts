@@ -96,7 +96,7 @@ test('ninguna duración permite omitir el contrato de continuidad',()=>{
   }
 })
 
-test('an explicit misplaced cut must never become a latent continuation before rendering',()=>{
+void test('an explicit misplaced cut must never become a latent continuation before rendering',()=>{
   const scenes=['[cast: Elena] Elena watches the storm from the gallery.',
     '[cast: Elena] [cut] [anchor: Elena stands at the lighthouse door.] Elena steps inside.']
   assert.throws(()=>assertSharedContinuityGuards(scenes),/\[cut\].*inicio/u)

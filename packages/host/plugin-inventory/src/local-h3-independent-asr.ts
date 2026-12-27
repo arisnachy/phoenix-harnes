@@ -81,7 +81,7 @@ export async function resolveH3Cohere(parakeet:string,signal:AbortSignal):Promis
     const path=join(dir,file),stat=await lstat(path)
     if(!stat.isFile()||stat.isSymbolicLink())throw Error('Missing Cohere weights')
     const hash=createHash('sha256')
-    for await(const chunk of createReadStream(path,{ signal }))hash.update(chunk)
+    for await(const chunk of createReadStream(path,{ signal })){if(!Buffer.isBuffer(chunk))throw Error('Invalid weight block');hash.update(chunk)}
     if(hash.digest('hex')!==expected||!sameFile(stat,await lstat(path)))throw Error('Cohere weights changed')
   }
   return dir
