@@ -690,7 +690,7 @@ void test('a saved reference-only empty retry recovers the uniquely bound origin
   assert.equal(findLocalH3StandaloneResume([...base,human('Continua la misma produccion pero cambia el final'),call('next',changed)],'next').kind,'normal')
 })
 
-test('a fresh two-shot production with ambient-only audio and retained receipts is not a repair request',()=>{
+void test('a fresh two-shot production with ambient-only audio and retained receipts is not a repair request',()=>{
   const quote='Genera un video local de 12 segundos. Primera toma: sale vapor. Segunda toma: cae una gota. Solo sonido ambiente de lluvia, sin voz. Conserva la produccion y sus recibos si falla una verificacion.'
   assert.equal(explicitTwoShotPreservation([human(quote),call('fresh',original)],'fresh'),undefined)
   const repair='Ahora deja el corto con la primera toma intacta y solo la segunda bien empalmada.'

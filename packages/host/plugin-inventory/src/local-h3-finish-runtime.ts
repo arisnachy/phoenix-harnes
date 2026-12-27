@@ -916,10 +916,17 @@ export function h3Original720pProof(value:unknown):H3Original720pProof|undefined
   }
   if(v.reframes!==undefined){
     const seams=v.seams
-    if(!Array.isArray(seams)||!Array.isArray(v.reframes)||v.reframes.length>seams.length
-      ||v.reframes.some(p=>!p||!seams.some(s=>s.frame===p.frame&&!s.match)
-        ||!Number.isInteger(p.radius)||p.radius<12||p.radius>43||!Number.isFinite(p.scale)||Math.abs(p.scale-1)>.025
-        ||!Number.isFinite(p.dx)||!Number.isFinite(p.dy)||Math.abs(p.dx)>51||Math.abs(p.dy)>29))return undefined
+    if(!Array.isArray(seams)||!Array.isArray(v.reframes)||v.reframes.length>seams.length)return undefined
+    const verifiedSeams=seams as H3SeamFinishProof[]
+    if(v.reframes.some((raw:unknown)=>{
+      if(!raw||typeof raw!=='object'||Array.isArray(raw))return true
+      const p=raw as Record<string,unknown>
+      return !verifiedSeams.some(s=>s.frame===p.frame&&!s.match)
+        ||typeof p.radius!=='number'||!Number.isInteger(p.radius)||p.radius<12||p.radius>43
+        ||typeof p.scale!=='number'||!Number.isFinite(p.scale)||Math.abs(p.scale-1)>.025
+        ||typeof p.dx!=='number'||typeof p.dy!=='number'||!Number.isFinite(p.dx)||!Number.isFinite(p.dy)
+        ||Math.abs(p.dx)>51||Math.abs(p.dy)>29
+    }))return undefined
   }
   if(v.optical!==undefined){
     if(!Array.isArray(v.optical)||!Array.isArray(v.seams))return undefined
@@ -947,7 +954,7 @@ const existsFile=async(path:string)=>{
 export async function ensureSeamTools(python:string,signal:AbortSignal):Promise<void>{
   const opticalRoot=join(dirname(python),'phoenix-h3-finish-tools-v1')
 
-  const opticalStat=()=>lstat(opticalRoot).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
+  const opticalStat=()=>lstat(opticalRoot).catch((e:unknown)=>{if(e&&typeof e==='object'&&'code' in e&&e.code==='ENOENT')return undefined;throw e})
   let opticalInfo=await opticalStat()
   if(process.platform==='win32'&&process.arch==='x64'&&!opticalInfo){
     // One-time dependency acquisition; actual video, audio and inference remain local.

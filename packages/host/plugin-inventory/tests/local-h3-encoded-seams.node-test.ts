@@ -14,13 +14,13 @@ void test('preflight rejects a displaced or enlarged opening before rendering',(
 })
 void test('independent proof rejects missing, darkened, flickering and disproportionate seams',()=>{
   const plan=[{ frame:144,match:false,probe:true }]
-  const audit=(after:Parameters<typeof openingMismatch>[0])=>verifySeamAudit({
+  const audit=(after:Parameters<typeof openingMismatch>[0])=>{verifySeamAudit({
     audio:'a'.repeat(64),frames:302,results:[{ frame:144,before:sample,after }],
-  },302,plan)
+  },302,plan)}
   audit(sample)
   for(const bad of [{ center:null },{ deltaE:9 },{ chroma:9 },{ flicker:8 },{ sharpness:[300,500] },
     { background:{ ...region,scaleY:1.1 } }])
-    assert.throws(()=>audit({ ...sample,...bad }))
+    assert.throws(()=>{audit({ ...sample,...bad })})
 })
 void test('scene contract takes priority over reused props and camera terms',()=>{
   const shots=['Opening','[scene change] same wooden bench, same axis'].map(scene=>({ scene,anchor:'same room',continuation:false,keepFrames:144 }))

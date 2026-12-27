@@ -929,7 +929,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           openingGuide=await deps.prepareOpeningGuide({ ordinal,group,prompt:guidePrompt,cast:clock.cast,
             ...(anchor.deferredOpening?{ deferredOpening:true as const }:{}),
             prior,references:anchor.returning,
-            ...(observedStill&&!returningCast&&!historicalWide&&lockH3OpeningCamera(clock.scene+' '+(clock.anchor??''))
+            ...(observedStill&&!returningCast&&!historicalWide&&lockH3OpeningCamera(clock.scene+' '+clock.anchor)
               ?{ lockCamera:true as const }:{}),
             ...(returningCast?{ requireDistinctOpening:true as const }:{}),
             ...(historicalWide?{ historicalWide }:{}),

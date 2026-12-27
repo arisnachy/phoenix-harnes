@@ -458,7 +458,7 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
           top=Math.max(0,Math.min(H-h,Math.round((center?.y??H/2)-h/2)))
         const crop=await cropPng(source,{ left,top,width:w,height:h },signal)
         const png=await resizePng(crop,864,480,signal)
-        if(input.lockCamera&&stage!=='prior-crop'&&priorFrame){
+        if(input.lockCamera&&stage!=='prior-crop'){
           await ensureSeamTools(media.python,signal)
           const a=join(root,randomUUID()+'.png'),b=join(root,randomUUID()+'.png')
           try{
