@@ -69,7 +69,7 @@ const SDK_RENDERERS: Record<string, (schemas: ToolSdkSchema[]) => string> = {
 
 const NATIVE_IMAGE_GENERATION_TOOL = 'image_generation'
 const LOCAL_VIDEO_TOOL = 'local_video_generation'
-const LOCAL_EXPERT_TOOLS = new Set(['local_expert_status','local_ecg_expert','local_anatomy_segmentation','local_music_generation'])
+const LOCAL_EXPERT_TOOLS = new Set(['local_expert_status','local_ecg_expert','local_ecg_image_expert','local_anatomy_segmentation','local_music_generation'])
 /** High-confidence first offer; semantic tool discovery remains available for other wording. */
 function localExpertOffers(text:string|undefined,attachments?:LocalExpertAttachmentHints):string[]{
   const query=localDiscoveryText(text??'')
@@ -90,7 +90,8 @@ function localExpertOffers(text:string|undefined,attachments?:LocalExpertAttachm
   const intent=classifyLocalMedicalIntent(text,attachments)
   if(intent==='segment'||intent==='conditional-volume')return ['local_anatomy_segmentation','local_expert_status']
   if(intent==='ecg'||intent==='conditional-signal')return ['local_ecg_expert','local_expert_status']
-  if(/\b(?:ecg-fm|totalsegmentator|ace-step|expertos locales)\b/u.test(query))return ['local_expert_status']
+  if(intent==='ecg-image'||(intent==='conditional-medical'&&attachments?.image))return ['local_ecg_image_expert','local_expert_status']
+  if(/\b(?:ecg-fm|pulse-7b|totalsegmentator|ace-step|expertos locales)\b/u.test(query))return ['local_expert_status']
   return []
 }
 
@@ -1657,7 +1658,8 @@ export class ToolRuntime extends Service {
           ['local_video_status','Consultar estado de video sin generar.'],
           ['local_image_status','Consultar estado de imagen sin generar.'],
           ['local_expert_status','Expertos locales: comprueba calificacion sin cargar pesos.'],
-          ['local_ecg_expert','ECG-FM solo senal digital actual; imagen de EKG con vision del modelo base.'],
+          ['local_ecg_expert','PULSE-7B: senal ECG digital actual, grafica fiel, informe local.'],
+          ['local_ecg_image_expert','PULSE-7B: foto ECG actual, evidencia visual e informe local; no sustituye diagnostico clinico.'],
           ['local_anatomy_segmentation','TC/RM NIfTI o ZIP DICOM de serie unica, segmentacion local a resolucion completa.'],
           ['local_music_generation','Musica original local separada del video.'],
         ].filter(([name])=>name&&visible.has(name))
