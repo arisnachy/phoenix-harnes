@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-Persistent, provenance-aware cognitive memory for PHOENIX. The service observes every durable session event, retains the raw session log as the canonical autobiographical archive, and maintains a redacted cognitive JSONL index with working, episodic, semantic, procedural, prospective, associative, and temporal layers.
+Persistent, provenance-aware cognitive memory for PHOENIX. The service observes meaningful durable session events, retains the raw session log as the canonical autobiographical archive, and maintains a redacted cognitive JSONL index with working, episodic, semantic, procedural, prospective, associative, and temporal layers.
 
 ## Composition
 
@@ -14,6 +14,18 @@ Persistent, provenance-aware cognitive memory for PHOENIX. The service observes 
 ```
 
 The path is explicit because memory records contain user-provided text. The service requires `sessions`, exposes `ctx.learningMemory`, and writes a sibling `<path>.cognitive.jsonl` ledger. Cognitive records are deduplicated by source event, consolidated by subject, and ranked through lexical, entity, relation, project, temporal, importance, confidence, and frequency signals. `forget()` appends an auditable tombstone; no automatic limit removes canonical records.
+
+## Storage maintenance
+
+Assistant token deltas (`assistant/chunk`) and derived runtime-context snapshots remain in canonical sessions, but are not learned again. The completed assistant message is indexed instead. The cognitive index loads incrementally with a bounded row size. If either ledger cannot be loaded, automatic replay and all new writes are suspended; Phoenix remains available. The cognitive index refuses writes that would exceed 512 MiB, with a maintenance warning, without truncating existing records.
+
+Offline compaction of a frozen, independently verified backup (never the live journal) can create a **new** cognitive index:
+
+```sh
+node --import tsx scripts/phoenix-compact-cognitive-memory.ts --frozen-backup <source-backup.jsonl> <new-destination.jsonl>
+```
+
+The tool uses exclusive destination creation, preserves all non-chunk rows (including lifecycle/tombstones), checks source stability, emits SHA-256 and byte counts, and verifies that the new index loads. Activate only a verified result while the Host is stopped and keep the original backup. Canonical sessions are not modified. For a larger long-term index, a transactional persisted source checkpoint and disk-backed search are future work.
 
 ## Safety and model experience
 

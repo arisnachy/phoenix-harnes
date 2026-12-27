@@ -1,8 +1,8 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { CognitiveMemoryLedger } from '../src/cognitive.ts'
+import { CognitiveMemoryLedger, compactCognitiveLedger } from '../src/cognitive.ts'
 import type { CognitiveMemoryInput } from '../src/cognitive.ts'
 
 const roots: string[] = []
@@ -191,10 +191,10 @@ describe('CognitiveMemoryLedger', () => {
 
   it('does not inflate storage when reinforced events replay concurrently or after restart', async () => {
     const value = await ledger()
-    const initial = await Promise.all(Array.from({length: 12}, () => value.remember(input())))
+    const initial = await Promise.all(Array.from({ length: 12 }, () => value.remember(input())))
     expect(new Set(initial.map(record => record.id)).size).toBe(1)
     const repeated = input({ sessionId: 'session-2', eventSeq: 4, occurredAt: 400 })
-    await Promise.all(Array.from({length: 12}, () => value.remember(repeated)))
+    await Promise.all(Array.from({ length: 12 }, () => value.remember(repeated)))
     expect(value.allRecords()[0]?.frequency).toBe(2)
     const before = await readFile(value.path, 'utf8')
     expect(before.trim().split('\n')).toHaveLength(2)
@@ -207,4 +207,61 @@ describe('CognitiveMemoryLedger', () => {
     expect((await restored.remember(repeated)).status).toBe('forgotten')
   })
 
+})
+
+it('compacts only redundant chunk rows into a new file, preserves durable facts and tombstones, and stays idempotent after restart', async () => {
+  const original = await ledger()
+  const preferred = await original.remember(input())
+  const { subject: _subject, value: _value, ...chunk } = input({
+    eventSeq: 2, kind: 'event', layers: ['autobiographical', 'working', 'episodic', 'temporal'],
+    sourceEventType: 'assistant/chunk', content: 'partial', summary: 'partial',
+  })
+  await original.remember(chunk)
+  await original.forget(preferred.id)
+  const before = await readFile(original.path)
+  const destination = original.path + '.compact'
+  const receipt = await compactCognitiveLedger(original.path, destination)
+  expect(receipt.skippedChunks).toBe(1)
+  expect(receipt.retainedRows).toBe(2)
+  expect(receipt.destinationBytes).toBeLessThan(receipt.sourceBytes)
+  expect(await readFile(original.path)).toEqual(before)
+  await expect(compactCognitiveLedger(original.path, destination)).rejects.toThrow()
+  const restored = new CognitiveMemoryLedger(destination)
+  await restored.load()
+  expect(restored.allRecords()).toHaveLength(1)
+  expect(restored.allRecords()[0]?.status).toBe('forgotten')
+  const sizeBeforeReplay = (await readFile(destination)).length
+  await restored.remember(input())
+  expect((await readFile(destination)).length).toBe(sizeBeforeReplay)
+  const oldIndex = new CognitiveMemoryLedger(original.path)
+  await oldIndex.load()
+  expect(oldIndex.allRecords()).toHaveLength(1)
+  expect(await readFile(original.path)).toEqual(before)
+})
+
+it('blocks writes after corrupted or oversized rows, and never overwrites a compaction destination', async () => {
+  const original = await ledger()
+  await original.remember(input())
+  const corruption = (await readFile(original.path, 'utf8')) + 'x'.repeat(1024 * 1024 + 1)
+  await writeFile(original.path, corruption)
+  const restored = new CognitiveMemoryLedger(original.path)
+  await expect(restored.load()).rejects.toThrow('exceeds size limit')
+  expect(restored.allRecords()).toHaveLength(0)
+  await expect(restored.remember(input())).rejects.toThrow('initial ledger load failed')
+  const destination = original.path + '.compact'
+  await expect(compactCognitiveLedger(original.path, destination)).rejects.toThrow()
+  await expect(compactCognitiveLedger(original.path, destination)).rejects.toThrow()
+  expect(await readFile(original.path, 'utf8')).toBe(corruption)
+})
+it('rejects a write that would exceed the cognitive storage budget without changing the index or its source checkpoint', async () => {
+  const original = await ledger()
+  const first = await original.remember(input())
+  const before = await readFile(original.path)
+  const limited = new CognitiveMemoryLedger(original.path, before.length + 20)
+  await limited.load()
+  await expect(limited.remember(input({ eventSeq: 2, subject: 'user.preference.other', value: 'new' }))).rejects.toThrow('storage limit')
+  expect(await readFile(original.path)).toEqual(before)
+  expect(limited.allRecords()).toHaveLength(1)
+  expect((await limited.remember(input())).id).toBe(first.id)
+  expect(await readFile(original.path)).toEqual(before)
 })

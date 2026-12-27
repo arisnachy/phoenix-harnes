@@ -2,14 +2,15 @@
  * Event-sourced cognitive memory for PHOENIX.
  *
  * The session log remains the canonical conversation archive. This ledger is
- * a durable, redacted index of every observed event and its derived memory
- * layers. It never compacts or physically removes canonical rows.
+ * a durable, redacted index of meaningful events and their derived memory
+ * layers. Offline compaction creates a separate index, not a modified session archive.
  *
  * @module @phoenix-ai/dsh-session-learning/cognitive
  */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { appendFile, mkdir, readFile } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { mkdir, open, stat } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import type { EventEmitter } from 'node:events'
 import type { MemoryId, MemoryKind } from './ledger.ts'
@@ -176,6 +177,15 @@ const MAX_SUMMARY_LENGTH = 4_096
 const MAX_ENTITIES = 32
 const MAX_RELATIONS = 64
 const DEFAULT_LIMIT = 50
+const DEFAULT_COGNITIVE_MAX_BYTES = 512 * 1024 * 1024
+
+/** New cognitive writes are blocked at the configured storage ceiling, not silently pruned. */
+export class CognitiveMemoryCapacityError extends Error {
+  constructor(maxBytes: number) {
+    super('cognitive memory storage limit (' + maxBytes + ' bytes) reached; offline compaction or administrator cleanup required')
+    this.name = 'CognitiveMemoryCapacityError'
+  }
+}
 const STOP_WORDS = new Set([
   'a', 'about', 'after', 'all', 'and', 'are', 'at', 'be', 'been', 'by', 'de', 'del', 'el', 'en', 'es', 'for', 'from', 'has', 'have',
   'i', 'in', 'is', 'it', 'la', 'las', 'los', 'my', 'of', 'on', 'or', 'que', 'the', 'to', 'un', 'una', 'with', 'y',
@@ -206,6 +216,7 @@ export class CognitiveMemoryLedger {
   private readonly sourceIndex = new Map<string, MemoryId>()
   private writeChain: Promise<void> = Promise.resolve()
   private operationChain: Promise<void> = Promise.resolve()
+  private loadFailed = false
 
   private serialize<T>(operation: () => Promise<T>): Promise<T> {
     const pending = this.operationChain.then(operation)
@@ -213,9 +224,13 @@ export class CognitiveMemoryLedger {
     return pending
   }
 
-  /** @param path - JSONL path owned by this ledger. */
-  constructor(path: string) {
+  /**
+   * @param path - JSONL path owned by this ledger.
+   * @param maxBytes - Hard write ceiling; existing records remain readable.
+   */
+  constructor(path: string, private readonly maxBytes = DEFAULT_COGNITIVE_MAX_BYTES) {
     if (path.trim() === '') throw new TypeError('cognitive memory ledger path must be non-empty')
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new TypeError('cognitive memory byte limit must be a positive safe integer')
     this.path = resolve(path)
   }
 
@@ -228,22 +243,17 @@ export class CognitiveMemoryLedger {
     await this.writeChain
     this.records.clear()
     this.sourceIndex.clear()
-    let text: string
+    this.loadFailed = false
     try {
-      text = await readFile(this.path, 'utf8')
+      for await (const { row } of readCognitiveRows(this.path)) {
+        if (row !== undefined && !isTransientChunkRow(row)) this.applyRow(row)
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+      this.loadFailed = true
+      this.records.clear()
+      this.sourceIndex.clear()
       throw error
-    }
-    for (const [index, line] of text.split('\n').entries()) {
-      if (line.trim() === '') continue
-      let raw: unknown
-      try {
-        raw = JSON.parse(line)
-      } catch (error) {
-        throw new Error(`cognitive memory row ${index + 1} is not valid JSON`, { cause: error })
-      }
-      this.applyRow(validateRow(raw, index + 1))
     }
   }
 
@@ -258,6 +268,7 @@ export class CognitiveMemoryLedger {
   }
 
   private async rememberInternal(input: CognitiveMemoryInput): Promise<CognitiveMemoryRecord> {
+    if (this.loadFailed) throw new Error('cognitive memory: initial ledger load failed; writes suspended')
     validateInput(input)
     const sourceKey = sourceKeyOf(input)
     const existingId = this.sourceIndex.get(sourceKey)
@@ -431,6 +442,7 @@ export class CognitiveMemoryLedger {
   }
 
   private async forgetInternal(id: MemoryId): Promise<void> {
+    if (this.loadFailed) throw new Error('cognitive memory: initial ledger load failed; writes suspended')
     const record = this.records.get(id)
     if (record === undefined || record.status === 'forgotten') return
     const row: CognitiveLedgerRow = { op: 'forget', id, forgottenAt: Date.now() }
@@ -456,10 +468,22 @@ export class CognitiveMemoryLedger {
   }
 
   private async appendRows(rows: readonly CognitiveLedgerRow[]): Promise<void> {
-    const text = rows.map(row => JSON.stringify(row)).join('\n') + '\n'
+    const lines = rows.map(row => JSON.stringify(row) + '\n')
+    if (lines.some(line => Buffer.byteLength(line) > MAX_COGNITIVE_ROW_BYTES)) throw new Error('cognitive memory row exceeds size limit')
+    const text = lines.join('')
     const task = this.writeChain.then(async () => {
       await mkdir(dirname(this.path), { recursive: true, mode: 0o700 })
-      await appendFile(this.path, text, { encoding: 'utf8', mode: 0o600 })
+      // All writes to this owner-only index are serialized. Check the actual
+      // file size before each append, including old indexes above the ceiling.
+      const file = await open(this.path, 'a', 0o600)
+      try {
+        if ((await file.stat()).size + Buffer.byteLength(text) > this.maxBytes) {
+          throw new CognitiveMemoryCapacityError(this.maxBytes)
+        }
+        await file.writeFile(text, 'utf8')
+      } finally {
+        await file.close()
+      }
     })
     this.writeChain = task.then(() => undefined, () => undefined)
     await task
@@ -589,6 +613,119 @@ function validateInput(input: CognitiveMemoryInput): void {
   if (input.value !== undefined && (typeof input.value !== 'string' || input.value.length > MAX_SUMMARY_LENGTH)) throw new TypeError('cognitive memory value is invalid')
   if (input.entities !== undefined && (!Array.isArray(input.entities) || input.entities.length > MAX_ENTITIES)) throw new TypeError('cognitive memory entities are invalid')
   if (input.relations !== undefined && (!Array.isArray(input.relations) || input.relations.length > MAX_RELATIONS)) throw new TypeError('cognitive memory relations are invalid')
+}
+
+/** Legacy auto-generated chunk index rows are redundant, never canonical messages or explicit facts. */
+function isTransientChunkRow(row: CognitiveLedgerRow): boolean {
+  return row.op === 'event'
+    && row.record.provenance.sourceEventType === 'assistant/chunk'
+    && row.record.subject === undefined
+    && row.record.layers.includes('working')
+    && !row.record.layers.includes('semantic')
+    && ['event', 'error', 'pending'].includes(row.record.kind)
+}
+
+const MAX_COGNITIVE_ROW_BYTES = 1024 * 1024
+
+/** Bounded streaming decoder; a corrupt/oversized row fails closed instead of replaying into an empty index. */
+async function* readCognitiveRows(
+  path: string, onBytes?: (bytes: Buffer) => void,
+): AsyncGenerator<{ row: CognitiveLedgerRow | undefined; bytes: Buffer }> {
+  let pending = Buffer.alloc(0)
+  let line = 0
+  const decode = (bytes: Buffer) => {
+    line++
+    if (bytes.length > MAX_COGNITIVE_ROW_BYTES) throw new Error('cognitive memory row ' + line + ' exceeds size limit')
+    const text = bytes.toString('utf8').trim()
+    if (text === '') return { row: undefined, bytes }
+    let raw: unknown
+    try {
+      raw = JSON.parse(text)
+    } catch {
+      throw new Error('cognitive memory row ' + line + ' is not valid JSON')
+    }
+    return { row: validateRow(raw, line), bytes }
+  }
+  for await (const chunk of createReadStream(path, { highWaterMark: 64 * 1024 })) {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    onBytes?.(bytes)
+    const data = pending.length === 0 ? bytes : Buffer.concat([pending, bytes])
+    let offset = 0
+    for (let end = data.indexOf(10, offset); end !== -1; end = data.indexOf(10, offset)) {
+      yield decode(data.subarray(offset, end + 1))
+      offset = end + 1
+    }
+    pending = Buffer.from(data.subarray(offset))
+    if (pending.length > MAX_COGNITIVE_ROW_BYTES) throw new Error('cognitive memory row ' + (line + 1) + ' exceeds size limit')
+  }
+  if (pending.length > 0) yield decode(pending)
+}
+
+/**
+ * Offline compaction from a frozen, independently backed-up source. Exclusive
+ * destination creation never replaces a journal; failure leaves no success
+ * receipt and the administrator must not activate the incomplete destination.
+ */
+export async function compactCognitiveLedger(source: string, destination: string): Promise<{
+  sourceBytes: number
+  destinationBytes: number
+  retainedRows: number
+  skippedChunks: number
+  sourceSha256: string
+  destinationSha256: string
+}> {
+  const before = await stat(source)
+  if (!before.isFile()) throw new Error('cognitive source must be a regular file')
+  const sourceHash = createHash('sha256')
+  const destinationHash = createHash('sha256')
+  let sourceBytes = 0
+  let destinationBytes = 0
+  let retainedRows = 0
+  let skippedChunks = 0
+  const output = await open(destination, 'wx', 0o600)
+  let batch: Buffer[] = []
+  let batchBytes = 0
+  const flush = async () => {
+    if (batchBytes === 0) return
+    const bytes = Buffer.concat(batch, batchBytes)
+    await output.writeFile(bytes)
+    destinationHash.update(bytes)
+    destinationBytes += bytes.length
+    batch = []
+    batchBytes = 0
+  }
+  try {
+    for await (const { row, bytes } of readCognitiveRows(source, (data) => {
+      sourceBytes += data.length
+      sourceHash.update(data)
+    })) {
+      if (row !== undefined && isTransientChunkRow(row)) {
+        skippedChunks++
+        continue
+      }
+      if (row !== undefined) retainedRows++
+      // The old loader accepts an unterminated final valid row. Ensure the
+      // new index is append-safe even when such a source is compacted.
+      const appendSafe = bytes.at(-1) === 10 ? bytes : Buffer.concat([bytes, Buffer.from('\n')])
+      batch.push(appendSafe)
+      batchBytes += appendSafe.length
+      if (batchBytes >= MAX_COGNITIVE_ROW_BYTES) await flush()
+    }
+    await flush()
+    await output.sync()
+    const after = await stat(source)
+    if (before.size !== sourceBytes || before.size !== after.size || before.mtimeMs !== after.mtimeMs
+      || before.ino !== after.ino || before.dev !== after.dev) {
+      throw new Error('cognitive source changed during offline compaction')
+    }
+    if ((await output.stat()).size !== destinationBytes) throw new Error('cognitive destination size verification failed')
+    return {
+      sourceBytes, destinationBytes, retainedRows, skippedChunks,
+      sourceSha256: sourceHash.digest('hex'), destinationSha256: destinationHash.digest('hex'),
+    }
+  } finally {
+    await output.close()
+  }
 }
 
 function validateRow(value: unknown, line: number): CognitiveLedgerRow {
