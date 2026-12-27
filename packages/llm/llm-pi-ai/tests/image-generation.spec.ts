@@ -1810,3 +1810,17 @@ it('does not let English voice metadata override an explicit Spanish dialogue re
   await expect(tool.execute(plan,request('Haz un video con diálogo en inglés.'))).rejects.toThrow('Host reached')
   expect(generate.mock.calls[0]?.[0]).toMatchObject({ nativeAudio:plan.nativeAudio,dialogue:plan.dialogue })
 })
+
+it('sanitizes stage directions and rejects script/tag leaks inside dialogue before Host admission',async()=>{
+  const generate=vi.fn(async(_plan:unknown)=>{throw Error('Host reached')})
+  const tool=nativeVideoToolForTest(generate)
+  const plan={ imagePrompt:'Two adult actors in a still plaza.',videoPrompt:'Ana speaks.',durationSeconds:6,
+    scenes:['[speaker: Ana] Ana smiles.'],dialogue:['(susurrando) Hola, ya llegué al estudio.'],
+    nativeAudio:{ language:'Spanish',voice:'Latin American Spanish',soundscape:'Wind',music:'N/A' } }
+  await expect(tool.execute(plan,videoToolExecutionForTest())).rejects.toThrow('Host reached')
+  expect(generate.mock.calls[0]?.[0]).toMatchObject({ dialogue:['Hola, ya llegué al estudio.'] })
+
+  await expect(tool.execute({ ...plan,dialogue:['Voice: Adult Spanish. Hola, ya llegué.'] },videoToolExecutionForTest()))
+    .rejects.toThrow(/instrucciones internas o etiquetas del guion/iu)
+  expect(generate).toHaveBeenCalledTimes(1)
+})

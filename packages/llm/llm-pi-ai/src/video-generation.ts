@@ -267,12 +267,39 @@ export function preferNaturalH3Ending(request:string,mode:unknown):boolean{
   return mode==='natural'||(mode===undefined&&!!text.trim())
 }
 
+const DIALOGUE_SCRIPT_LEAK_RE = new RegExp(
+  String.raw`\[(?:speaker|cast|anchor|cut|scene\s+change|delivery|shot|stage)\b[^\]]*\]|`
+    + String.raw`<(?:Picture|Video|Audio|Subject|d)\b[^>]*>|`
+    + String.raw`\b(?:Voice|Acting|Prompt|Camera|Lighting|Soundscape|Music|Subject|Picture)\s*:`,
+  'iu',
+)
+
+/** Strip pure parenthetical/bracketed stage directions so MiniMax never vocalizes script cues. */
+export function sanitizeH3DialogueLine(line: string): string {
+  const cleaned = line
+    .replace(/\((?:susurrando|en voz baja|riendo|ri[eé]ndose|llorando|gritando|pausa|whispering|laughing|crying|sighing|smiling|softly|angrily|sadly)[^)]*\)/giu, ' ')
+    .replace(/\*[^*]{1,60}\*/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim()
+  return cleaned
+}
+
 /** Reject unmistakable English clauses declared as Spanish before a new render.
  * This is a conservative language-consistency guard, not a general language detector:
  * names, brief ambiguous interjections and Spanish code-switching are preserved. */
 export function assertH3DialogueLanguage(audio:NativeVideoAudio|undefined,lines:readonly string[],field='Toma'):void {
-  if(!audio||!/(?:^|\b)(?:spanish|español|espanol)(?:\b|$)/iu.test(audio.language))return
   const issues:string[]=[]
+  for(const [index,line] of lines.entries()){
+    if(!line.trim())continue
+    if(DIALOGUE_SCRIPT_LEAK_RE.test(line)){
+      issues.push(`${field} ${index+1}: dialogue contiene instrucciones internas o etiquetas del guion. Escribe únicamente lo que pronuncia el personaje.`)
+      continue
+    }
+  }
+  if(!audio||!/(?:^|\b)(?:spanish|español|espanol)(?:\b|$)/iu.test(audio.language)){
+    if(issues.length)throw Error('Replanifica antes de generar. '+issues.join(' '))
+    return
+  }
   for(const [index,line] of lines.entries()){
     const text=line.normalize('NFKC').toLowerCase().replace(/[’‘]/gu,"'")
     if(!text.trim())continue

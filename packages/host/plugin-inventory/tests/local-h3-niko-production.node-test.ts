@@ -702,3 +702,16 @@ test('Original keeps voice metadata outside speech and ends the speaking interva
     assert.match(prompt.split(JSON.stringify(line))[1]??'',/^\s*\[\d+(?:\.\d+)?s-/u)
   }
 })
+
+test('non-plainDialogue mode places no extra prose after </d>.',()=>{
+  const line='Hola, ya estamos listos.'
+  const scene='Ken smiles. [speaker: Ken] Ken habla claro.'
+  const voice='Voz masculina latinoamericana.'
+  const plan={ workspace:'test',imagePrompt:'Ken',videoPrompt:'Ken smiles.',scenes:[scene],dialogue:[line],durationSeconds:6,
+    nativeAudio:{ language:'Spanish',voice,soundscape:'Room tone',music:'N/A' } }
+  const prompt=buildNikoShotPrompt(plan,1,scene,line,'Ken',voice,{ cast:['Ken'],speakerReference:true,continuation:false,
+    deliveredFrames:158,keepFrames:144,followingContinuation:false,plainDialogue:false })
+  const afterTag=prompt.split('</d>.')[1]??''
+  assert.ok(!afterTag.includes('The tagged line is the sole audible dialogue'))
+  assert.match(afterTag,/^\s*\[\d+(?:\.\d+)?s-/u)
+})

@@ -554,8 +554,7 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
   const utterance=context?.plainDialogue
     ? (spokenDirection?'Acting and delivery during that same single utterance, not extra dialogue: '+spokenDirection+' ':'')
       +'All other characters listen with closed mouths. '+actor+(speaker??'The visible speaker')+' says exactly once in '+audio.language+': '+JSON.stringify(line)
-    : label+' uses this voice: '+(voice??audio.voice)+'. '+spokenDirection+' Says once <d>['+audio.language+'] '+line+'</d>.'
-      +' The tagged line is the sole audible dialogue.'
+    : 'The tagged line is the sole audible dialogue. '+label+' uses this voice: '+(voice??audio.voice)+'. '+spokenDirection+' Says once <d>['+audio.language+'] '+line+'</d>.'
   // Keep the one visible speaker readable while props/gestures move. This is
   // a rendering constraint, not a request to change the protected dialogue.
   const visibleSpeech=' Keep the speaking mouth unobstructed throughout the entire supplied voice window. '

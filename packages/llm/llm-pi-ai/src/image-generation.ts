@@ -26,7 +26,7 @@ import { hybridName, baseName, originalH3Name as originalVideoName, localH3Prefl
  * @module dsh-llm-pi-ai/image-generation
  */
 
-import { H3_SPEAKER_APPEARANCES, sampleVideo, inspectVideoTracks, preferNaturalH3Ending, applyH3SpanishVoiceDefault, assertH3DialogueLanguage, parseH3ProductionDirections, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, recordWorkspaceVideoLanguage, type H3ProductionDirections, type NativeVideoAudio } from './video-generation.ts'
+import { H3_SPEAKER_APPEARANCES, sampleVideo, inspectVideoTracks, preferNaturalH3Ending, applyH3SpanishVoiceDefault, assertH3DialogueLanguage, sanitizeH3DialogueLine, parseH3ProductionDirections, parseNativeVideoAudio, parseVideoBrief, saveWorkspaceVideo, recordWorkspaceVideoLanguage, type H3ProductionDirections, type NativeVideoAudio } from './video-generation.ts'
 import { parseStoryDraft, type HistoricalStoryQuery } from './story-bible-sqlite.js'
 import { advanceStoredEpisode, currentEpisode, readStoredEpisodeStatus, readSeriesStoryHistory, singularityShotPlanIssue, type EpisodeStatus } from './video-episode-ledger.ts'
 import { createHash, randomUUID } from 'node:crypto'
@@ -2504,8 +2504,9 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
         if (Array.isArray(dialogue) && dialogue.some(line => typeof line === 'string' && line.trim()) && nativeAudio === undefined) {
           throw Error('Para diálogo nativo nuevo indica nativeAudio (idioma, voz, ambiente y música); conserva la frase literal en dialogue.')
         }
-        if (!savedOperation && !standaloneRepair && !preencoderResume && Array.isArray(dialogue))
-          assertH3DialogueLanguage(nativeAudio,dialogue)
+        const cleanDialogue = Array.isArray(dialogue) ? dialogue.map(line => sanitizeH3DialogueLine(line)) : undefined
+        if (!savedOperation && !standaloneRepair && !preencoderResume && Array.isArray(cleanDialogue))
+          assertH3DialogueLanguage(nativeAudio,cleanDialogue)
         if (hybrid && guideWav === undefined) {
           const issues: string[] = []
           for (const [i, scene] of scenes.entries()) {
@@ -2575,7 +2576,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
             ...(Array.isArray(characters) ? { characters } : {}),
             ...(selectedArt===undefined?{}:{ visualAssets:selectedArt }),
             ...(hybrid&&nativeAudio?{ retainedEventContract:true as const,...(naturalEnding?{ naturalEnding:true as const }:{}) }:{}),
-            ...(Array.isArray(dialogue) ? { dialogue } : {}),
+            ...(Array.isArray(cleanDialogue) ? { dialogue: cleanDialogue } : {}),
             ...(nativeAudio === undefined ? {} : { nativeAudio }),
           }, exec.signal, plan => generate(plan, exec.signal), { finish: true, leaseBudgetMs: LOCAL_H3_EPISODE_LEASE_MS, singularity }))
         }
@@ -2628,7 +2629,7 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
           ...(typedTurns?{ standaloneSingle15Multi:true as const,dialogueTurns:typedTurns,dialogueBeats:typedBeats??[],
             requiredDialogueLiterals:requiredDialogueLiterals??[] }:{}),
           ...(reviewTarget?(savedOperation?.kind==='memory-proof'?{ standaloneMemoryQualification:reviewTarget }:{ standaloneReview:reviewTarget }):{}),
-          ...(Array.isArray(dialogue) ? { dialogue } : {}),
+          ...(Array.isArray(cleanDialogue) ? { dialogue: cleanDialogue } : {}),
           ...(typeof guideWav === 'string' ? { guideWav } : {}),
           ...(actorVoiceGuide===true?{ actorVoiceGuide:true as const }:{}),
           ...(nativeAudio === undefined ? {} : { nativeAudio }),
