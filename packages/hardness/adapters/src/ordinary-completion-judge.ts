@@ -20,6 +20,7 @@ import type {
 import { resolveStructuredProvider, type SubagentRuntime } from '@phoenix-ai/dsh-subagent'
 import { combineMetaVerdicts, META_REVIEW_PROTOCOL, validMetaVerdict, type MetaReviewRoute } from './meta-review.ts'
 import { abstractGameReview, isAbstractGameNeed, isGameDevelopmentNeed, qualityRequirementsForNeed, requestsGameAssets } from './quality-contract.ts'
+import { parseStrictOutputConstraints, verifyStrictOutputPayload } from './strict-output-postcheck.ts'
 
 const OUTPUT_SCHEMA: ObjectJsonSchema = {
   type: 'object',
@@ -179,6 +180,7 @@ interface BridgeState {
   assetDiscoveryObserved: boolean
   assetProductionObserved: boolean
   assetProvenanceObserved: boolean
+  postcheckRetries: number
 }
 
 function operationName(toolName: string): string {
@@ -528,6 +530,7 @@ export function installOrdinaryCompletionJudgeBridge(
       assetDiscoveryObserved: false,
       assetProductionObserved: false,
       assetProvenanceObserved: false,
+      postcheckRetries: 0,
     })
   }))
 
@@ -588,7 +591,27 @@ export function installOrdinaryCompletionJudgeBridge(
   disposers.push(ctx.on('agent/turn-stopping', async ({ agent, signal }) => {
     if (signal.aborted) return
     const state = states.get(agent)
-    if (state === undefined || state.generation === 0) return
+    if (state === undefined) return
+    const strictConstraints = parseStrictOutputConstraints(state.request)
+    if (strictConstraints !== undefined && state.postcheckRetries < 2) {
+      const lastAssistant = agent.session.events.findLast(event => event.type === 'assistant/message')
+      if (lastAssistant?.type === 'assistant/message') {
+        const rawText = lastAssistant.data.message.content
+          .filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text')
+          .map(block => block.text)
+          .join('\n')
+        const postcheck = verifyStrictOutputPayload(rawText, strictConstraints)
+        if (!postcheck.ok && postcheck.microRetryPrompt) {
+          state.postcheckRetries += 1
+          agent.steer(createUserMessage({
+            content: [{ type: 'text', text: postcheck.microRetryPrompt }],
+            source: { kind: 'plugin', plugin: 'ordinary-completion-judge', form: 'notice', summary: 'deterministic strict output postcheck' },
+          }))
+          return
+        }
+      }
+    }
+    if (state.generation === 0) return
     if (isGameDevelopmentNeed({ description: state.request })) {
       const missing: string[] = []
       if (needsGameAssetPipeline(state.request)) {

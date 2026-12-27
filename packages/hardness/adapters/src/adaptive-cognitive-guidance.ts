@@ -214,6 +214,11 @@ export function renderAdaptiveCognitiveGuidance(
   const review = deep || /\b(?:phoenix-egm|egm|ele(?:phant|fant)[ -]+goldfish)\b/u.test(request)
     || (/\b(?:constraints|restricciones|subject to|reglas)\b/u.test(request)
       && /\b(?:minim\w*|maxim\w*|optim\w*|exact\w*|verific\w*)\b/u.test(request))
+  const optimizationCsp = new RegExp(
+    '\\b(?:optimiz\\w*|csp|scheduling|horario|asignacion|tareas|restricciones|checksum|'
+      + 'firma_numerica|valor_maximo|mochila|knapsack|ruta\\s+optima)\\b',
+    'u',
+  ).test(request)
   const learning = /\b(?:aprende|aprendas|aprender|autoaprendizaje|remember how|learn how|qlora)\b/u.test(request)
   const followUp = /\b(?:pendiente|pendientes|resultados|respuesta pendiente|pending|awaiting|results)\b/u.test(request)
     && /\b(?:verifica|revisa|revisar|espera|vigila|comprueba|check|monitor|track)\b/u.test(request)
@@ -236,7 +241,7 @@ export function renderAdaptiveCognitiveGuidance(
     || /\b(?:clima|temperatura|pronostico|weather|servicio)\b.*\b(?:hoy|today|actual|disponible|caido)\b/u.test(request)
   const physical = /\b(?:domotica|enchufe|sensor|bombilla|home assistant|smart plug|cable fisico)\b/u.test(request)
   if (!now && !creative && !physical && !project && !website && !learning && !persistent && !connector && !review
-    && !needs.grounding && !needs.verification && !needs.recovery && !needs.caseSearch && !toolGuideNeeded) return ''
+    && !optimizationCsp && !needs.grounding && !needs.verification && !needs.recovery && !needs.caseSearch && !toolGuideNeeded) return ''
 
   const local = providerFor(assembly) === 'phoenix-local'
   const guidance: string[] = []
@@ -305,6 +310,9 @@ export function renderAdaptiveCognitiveGuidance(
   )
   if (review) {
     guidance.push('Apply Elephant-Goldfish now. Elephant: track objective, constraints and acceptance checks. Load phoenix-egm if available. For finite optimization enumerate feasible alternatives with an authorized solver when possible. Recompute the best value, derived fields and format. Goldfish: request an independent fresh review under HARDNESS when authorized and affordable. Otherwise self-check without claiming independent review. Preserve strict output formats.')
+  }
+  if (optimizationCsp) {
+    guidance.push('DETERMINISTIC_SOLVER: For optimization, CSP, scheduling or checksum problems, translate the constraints into a quick Python/Node verification script via an authorized execution tool and read the verified output before constructing the final answer. Never rely on mental token arithmetic alone. Keep reasoning/scratchpad isolated from the final user payload.')
   }
   if (local) {
     if (needs.grounding) guidance.push('Use the narrowest authorized source; keep evidence reads small.')
