@@ -1844,3 +1844,27 @@ it('requires a verified guided candidate for fresh short Original dialogue when 
   expect(generate).toHaveBeenCalledOnce()
   expect(generate.mock.calls[0]?.[0]).toMatchObject({ durationSeconds:12,dialogue:raw.dialogue,actorVoiceGuide:true })
 })
+
+it('dispatches the actual short guided plan after a portrait rejection of a resumed proposal with no duration',async()=>{
+  const registered=new Map<string,CapturedImageTool>()
+  const generate=vi.fn(async(_plan:unknown)=>{throw Error('Host exact guided plan reached')})
+  installCodexImageGeneration({
+    tools:{ register:(tool:CapturedImageTool&{ name:string })=>{registered.set(tool.name,tool)} },
+    get:()=>({ hybridVideoAvailable:()=>true,videoModelProfile:()=> 'original-anyflow4',guidedShortVoiceCandidateAvailable:async()=>true,generateLocalH3:generate }),
+  } as unknown as Context,'win32')
+  const tool=registered.get('local_video_generation')!
+  const raw={ imagePrompt:'One boy standing at a workbench.',durationSeconds:6,scenes:['[cast: Ken] [speaker: Ken] Ken speaks and smiles.'],
+    dialogue:['Hola, soy Ken.'],actorVoiceGuide:true,speakerVoices:[{ speaker:'Ken',voice:'Playful Latin American Spanish boy',speakerAppearance:'boy' }],
+    nativeAudio:{ language:'Spanish',voice:'Latin American Spanish boy',soundscape:'Quiet room',music:'N/A' } }
+  const { durationSeconds:_clock,...proposal }=raw
+  const call=(callId:string,args:unknown)=>({ type:'tool/call',data:{ callId,name:'local_video_generation',arguments:JSON.stringify(args) } })
+  const events=[{ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',text:'Haz un video de seis segundos.' }] } },call('admitted',raw),
+    { type:'tool/media-preview',data:{ callId:'admitted',kind:'reference',previewId:'a'.repeat(64)+':reference:0:'+'b'.repeat(64) } },
+    call('proposal',{ ...proposal,dialogue:['Hola, amigo.'] }),
+    { type:'tool/result',data:{ error:{ code:'PHOENIX_H3_REFERENCE_REVIEW' },message:{ source:{ kind:'tool',callId:'proposal' },content:[{ type:'tool-result',isError:true,content:[{ type:'text',text:'Error: No se pudo localizar el hablante en la referencia grupal. Retrato no confirmado.' }] }] } } },
+    call('retry',{})]
+  const exec={ callId:'retry',signal:new AbortController().signal,agent:{ options:{ provider:'phoenix-local' },session:{ header:{ cwd:tmpdir() },events } } }
+  await expect(tool.execute({},exec)).rejects.toThrow('Host exact guided plan reached')
+  expect(generate).toHaveBeenCalledOnce()
+  expect(generate.mock.calls[0]?.[0]).toMatchObject({ durationSeconds:6,dialogue:raw.dialogue,actorVoiceGuide:true })
+})
