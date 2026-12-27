@@ -68,6 +68,36 @@ export function GeneratedVideo({ attachment, load, preview, t }: {
   </figure>
 }
 
+/** Play the exact session-authorized WAV, using the browser's native controls. */
+export function GeneratedAudio({ attachment, load, t }: {
+  readonly attachment: FileAttachmentRef
+  readonly load: (attachment: FileAttachmentRef) => Promise<string>
+  readonly t: ChatViewSlotProps['t']
+}) {
+  const [state, setState] = useState<{ url?: string; failed?: boolean }>({})
+  useEffect(() => {
+    let alive = true
+    void load(attachment).then((url) => {
+      if (alive) setState(url.startsWith('blob:') || url.startsWith('data:audio/wav;') ? { url } : { failed: true })
+    }, () => { if (alive) setState({ failed: true }) })
+    return () => { alive = false }
+  }, [attachment, load])
+  return <figure data-chat-flow-kind="generated-audio" className={css.videoPreviewCard}>
+    <figcaption className={css.videoPreviewHeader}>
+      <span className={css.videoPreviewIcon} aria-hidden="true">&#9835;</span>
+      <span className={css.videoPreviewInfo}>
+        <strong>{attachment.name ?? t('audio.card.title')}</strong>
+        <span>{t('audio.card.engine')}</span>
+      </span>
+      {state.url && <a href={state.url} download={attachment.name ?? 'musica-original.wav'}>{t('audio.card.download')}</a>}
+    </figcaption>
+    {state.failed ? <p role="status" className={css.videoPreviewMessage}>{t('audio.card.failed')}</p>
+      : state.url === undefined ? <p role="status" className={css.videoPreviewMessage}>{t('audio.card.loading')}</p>
+        : <audio aria-label={t('audio.card.player')} controls preload="metadata" src={state.url}
+          onError={() => setState(previous => ({ ...previous, failed: true }))} style={{ width:'100%' }} />}
+  </figure>
+}
+
 type SeatProps = Omit<ComponentProps<typeof ChatNodeSeat>, 'nodeKey'>
 
 interface OrderedChatNode {
@@ -139,6 +169,7 @@ type FlowItem =
     readonly images: readonly { readonly attachment: ImageAttachmentRef }[]
     readonly previewLabel?: string
   }
+  | { readonly kind: 'local-audio'; readonly key: string; readonly attachment: FileAttachmentRef }
   | { readonly kind: 'local-video'; readonly key: string; readonly attachment: FileAttachmentRef; readonly preview?: VideoShotPreview }
   | {
     readonly kind: 'media-timing'
@@ -646,6 +677,7 @@ export function buildFlow(nodes: readonly OrderedChatNode[]): FlowItem[] {
   let pending: ActivityItem[] = []
   let pendingAnchorKey: string | undefined
   let sportsCards: GenerativeUiBlock[] = []
+  const audioShown = new Set<string>()
   const videosShown = new Set<string>()
   const videoClipsShown = new Set<string>()
   let tradingVisible = false
@@ -720,6 +752,15 @@ export function buildFlow(nodes: readonly OrderedChatNode[]): FlowItem[] {
             videosShown.add(block.attachment.attachmentId)
             flush()
             flow.push({ kind: 'local-video', key: 'video:' + block.attachment.attachmentId, attachment: block.attachment })
+          }
+        }
+        if (isSettledTool(result) && !result.isError && result.call?.name === 'local_music_generation') {
+          for (const block of result.content) {
+            if (block.type !== 'file' || block.attachment.mediaType !== 'audio/wav'
+              || block.attachment.bytes <= 0 || audioShown.has(block.attachment.attachmentId)) continue
+            audioShown.add(block.attachment.attachmentId)
+            flush()
+            flow.push({ kind: 'local-audio', key: 'audio:' + block.attachment.attachmentId, attachment: block.attachment })
           }
         }
         for (const markdown of fastSdImageReceipts(result)) {
@@ -1681,28 +1722,31 @@ function BrowserWorkspace({
                       ? <ChatNodeSeat nodeKey={item.key} {...seatProps} />
                       : item.kind === 'activity'
                         ? <ToolActivityGroup items={item.items} anchorKey={item.anchorKey} {...seatProps} />
-                        : item.kind === 'local-video'
+                        : item.kind === 'local-audio'
                           ? (seatProps.loadImage === undefined ? null
-                            : <GeneratedVideo attachment={item.attachment} load={seatProps.loadImage}
-                              preview={item.preview} t={seatProps.t} />)
-                          : item.kind === 'media-timing'
-                            ? <VideoTiming preview={item.preview} live={item.live} terminalAt={item.terminalAt} t={seatProps.t} />
-                            : item.kind === 'media-status'
-                              ? <div role='status'>{item.text}</div>
-                              : item.kind === 'local-image'
-                                ? <div data-chat-flow-kind="generated-image"><MarkdownText text={item.markdown} /></div>
-                                : item.kind === 'images'
-                                  ? <div data-chat-flow-kind="generated-image">
-                                    {item.previewLabel && <div className={css.referencePreviewHeader}><span className={css.videoTimingIcon}><VideoTimingGlyph kind="references" /></span><span>{seatProps.t('video.card.reference')}</span></div>}
-                                    {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
-                                  </div>
-                                  : item.kind === 'optimistic'
-                                    ? <PendingSteeringBubble
-                                      content={[{ type: 'text', text: item.text }]}
-                                      renderMessageImages={seatProps.renderMessageImages}
-                                      t={seatProps.t}
-                                    />
-                                    : null}
+                            : <GeneratedAudio attachment={item.attachment} load={seatProps.loadImage} t={seatProps.t} />)
+                          : item.kind === 'local-video'
+                            ? (seatProps.loadImage === undefined ? null
+                              : <GeneratedVideo attachment={item.attachment} load={seatProps.loadImage}
+                                preview={item.preview} t={seatProps.t} />)
+                            : item.kind === 'media-timing'
+                              ? <VideoTiming preview={item.preview} live={item.live} terminalAt={item.terminalAt} t={seatProps.t} />
+                              : item.kind === 'media-status'
+                                ? <div role='status'>{item.text}</div>
+                                : item.kind === 'local-image'
+                                  ? <div data-chat-flow-kind="generated-image"><MarkdownText text={item.markdown} /></div>
+                                  : item.kind === 'images'
+                                    ? <div data-chat-flow-kind="generated-image">
+                                      {item.previewLabel && <div className={css.referencePreviewHeader}><span className={css.videoTimingIcon}><VideoTimingGlyph kind="references" /></span><span>{seatProps.t('video.card.reference')}</span></div>}
+                                      {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
+                                    </div>
+                                    : item.kind === 'optimistic'
+                                      ? <PendingSteeringBubble
+                                        content={[{ type: 'text', text: item.text }]}
+                                        renderMessageImages={seatProps.renderMessageImages}
+                                        t={seatProps.t}
+                                      />
+                                      : null}
             </Fragment>
           ))}
         </div>
@@ -1944,30 +1988,33 @@ export function ToolActivityFlow({
                             t={seatProps.t}
                           />
                         )
-                        : item.kind === 'local-video'
+                        : item.kind === 'local-audio'
                           ? (seatProps.loadImage === undefined ? null
-                            : <GeneratedVideo attachment={item.attachment} load={seatProps.loadImage}
-                              preview={item.preview} t={seatProps.t} />)
-                          : item.kind === 'media-timing'
-                            ? <VideoTiming preview={item.preview} live={item.live} terminalAt={item.terminalAt} t={seatProps.t} />
-                            : item.kind === 'media-status'
-                              ? <div role='status'>{item.text}</div>
-                              : item.kind === 'local-image'
-                                ? <div data-chat-flow-kind="generated-image"><MarkdownText text={item.markdown} /></div>
-                                : item.kind === 'images'
-                                  ? (
-                                    <div data-chat-flow-kind="generated-image">
-                                      {item.previewLabel && <div className={css.referencePreviewHeader}><span className={css.videoTimingIcon}><VideoTimingGlyph kind="references" /></span><span>{seatProps.t('video.card.reference')}</span></div>}
-                                      {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
-                                    </div>
-                                  )
-                                  : (
-                                    <ToolActivityGroup
-                                      items={item.items}
-                                      anchorKey={item.anchorKey}
-                                      {...seatProps}
-                                    />
-                                  )}
+                            : <GeneratedAudio attachment={item.attachment} load={seatProps.loadImage} t={seatProps.t} />)
+                          : item.kind === 'local-video'
+                            ? (seatProps.loadImage === undefined ? null
+                              : <GeneratedVideo attachment={item.attachment} load={seatProps.loadImage}
+                                preview={item.preview} t={seatProps.t} />)
+                            : item.kind === 'media-timing'
+                              ? <VideoTiming preview={item.preview} live={item.live} terminalAt={item.terminalAt} t={seatProps.t} />
+                              : item.kind === 'media-status'
+                                ? <div role='status'>{item.text}</div>
+                                : item.kind === 'local-image'
+                                  ? <div data-chat-flow-kind="generated-image"><MarkdownText text={item.markdown} /></div>
+                                  : item.kind === 'images'
+                                    ? (
+                                      <div data-chat-flow-kind="generated-image">
+                                        {item.previewLabel && <div className={css.referencePreviewHeader}><span className={css.videoTimingIcon}><VideoTimingGlyph kind="references" /></span><span>{seatProps.t('video.card.reference')}</span></div>}
+                                        {seatProps.renderMessageImages({ images: item.images, align: 'start' })}
+                                      </div>
+                                    )
+                                    : (
+                                      <ToolActivityGroup
+                                        items={item.items}
+                                        anchorKey={item.anchorKey}
+                                        {...seatProps}
+                                      />
+                                    )}
         </Fragment>
       ))}
       {secureRequest !== null && secureRequest.browserKey === visibleBrowserKey && (

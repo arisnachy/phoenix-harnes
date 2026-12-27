@@ -1,3 +1,4 @@
+import { runExpertGpuTurn } from '../src/local-experts/runner.ts'
 import * as strata from '../src/local-model/strata-runtime.ts'
 import * as strataMaintenance from '../src/local-model/strata-manager.ts'
 import * as rustingStrata from '../src/local-model/rustingstrata-runtime.js'
@@ -1658,4 +1659,72 @@ describe('owned memory turn', () => {
       expect(f.start).toHaveBeenCalledTimes(1)
     } finally { f.cleanup() }
   })
+  it('runs an admitted expert on the existing GPU handoff and publishes only verified output', async () => {
+    const f = await fixture()
+    try {
+      const request = { expertId: 'music-original', intent: 'generate-original', modality: 'text', locale: 'es-DO', attachments: [] } as const
+      const available = [{ expertId: 'music-original', status: 'qualified', assets: [] }] as const
+      const result = await runExpertGpuTurn(f.manager, request, available, {
+        minimumAvailableBytes: 14 * gib, minimumGpuBytes: 9 * gib, waitMs: 1000,
+        measureGpuBytes: async () => { f.events.push('gpu'); return 10 * gib },
+        execute: async () => { f.events.push('expert'); return 'wav' },
+        verifyOutput: async (value) => { f.events.push('verify'); return value === 'wav' },
+      }, new AbortController().signal)
+      expect(result).toBe('wav')
+      expect(f.events).toEqual(['stop', 'measure', 'gpu', 'expert', 'verify', 'start:' + f.model.profileHash])
+      expect(f.manager.snapshot().phase).toBe('running')
+    } finally { f.cleanup() }
+  })
+
+  it('waits inside the owned GPU fence for delayed dedicated memory release', async () => {
+    const f = await fixture()
+    try {
+      const request = { expertId:'music-original',intent:'generate-original',modality:'text',locale:'es-DO',attachments:[] } as const
+      const available = [{ expertId:'music-original',status:'qualified',assets:[] }] as const
+      let reads=0
+      const result=await runExpertGpuTurn(f.manager,request,available,{
+        minimumAvailableBytes:14*gib,minimumGpuBytes:9*gib,waitMs:1000,gpuWaitMs:1000,
+        measureGpuBytes:async()=>{f.events.push('gpu');return ++reads===1?8*gib:10*gib},
+        execute:async()=>{f.events.push('expert');return 'wav'},
+        verifyOutput:async()=>true,
+      },new AbortController().signal)
+      expect(result).toBe('wav')
+      expect(f.events).toEqual(['stop','measure','gpu','gpu','expert','start:'+f.model.profileHash])
+    } finally { f.cleanup() }
+  })
+
+  it('does not hand over GPU for unqualified experts or start with insufficient VRAM', async () => {
+    const f = await fixture()
+    try {
+      const request = { expertId: 'music-original', intent: 'generate-original', modality: 'text', locale: 'es-DO', attachments: [] } as const
+      const execute = vi.fn(async () => 'wav')
+      const job = { minimumAvailableBytes: 14 * gib, minimumGpuBytes: 9 * gib, waitMs: 0, gpuWaitMs: 0,
+        measureGpuBytes: async () => 8 * gib, execute, verifyOutput: async () => true }
+      await expect(runExpertGpuTurn(f.manager, request, [{ expertId:'music-original',status:'downloaded',assets:[] }], job,
+        new AbortController().signal)).rejects.toThrow('expert-not-qualified')
+      expect(f.events).toEqual([])
+      await expect(runExpertGpuTurn(f.manager, request, [{ expertId:'music-original',status:'qualified',assets:[] }], job,
+        new AbortController().signal)).rejects.toThrow('expert-insufficient-vram')
+      expect(execute).not.toHaveBeenCalled()
+      expect(f.manager.snapshot().phase).toBe('running')
+      expect(f.events).toEqual(['stop','measure','start:' + f.model.profileHash])
+    } finally { f.cleanup() }
+  })
+
+  it('restores on invalid expert output and cancellation before returning an artifact', async () => {
+    const f = await fixture()
+    try {
+      const request = { expertId: 'music-original', intent: 'generate-original', modality: 'text', locale: 'es-DO', attachments: [] } as const
+      const available = [{ expertId: 'music-original', status: 'qualified', assets: [] }] as const
+      const job = { minimumAvailableBytes: 14 * gib, minimumGpuBytes: 9 * gib, waitMs: 0, gpuWaitMs: 0,
+        measureGpuBytes: async () => 10 * gib, execute: async () => 'wav', verifyOutput: async () => false }
+      await expect(runExpertGpuTurn(f.manager, request, available, job, new AbortController().signal)).rejects.toThrow('expert-output-invalid')
+      const controller = new AbortController()
+      await expect(runExpertGpuTurn(f.manager, request, available, { ...job, execute: async () => { controller.abort(); return 'wav' } },
+        controller.signal)).rejects.toMatchObject({ name:'AbortError' })
+      expect(f.manager.snapshot().phase).toBe('running')
+      expect(f.start).toHaveBeenCalledTimes(3)
+    } finally { f.cleanup() }
+  })
+
 })

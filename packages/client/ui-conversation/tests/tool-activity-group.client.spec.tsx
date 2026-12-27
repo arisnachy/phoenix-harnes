@@ -12,7 +12,7 @@ import type { ChatNodeOwnerProps, ChatViewSlotProps, RenderMessageImages } from 
 import type { InputState } from '../src/client/input/contract.ts'
 import { createChatStore } from '../src/client/stores.ts'
 import { ChatView } from '../src/client/chat/ChatView.tsx'
-import { activeVideoMascotPhase, buildFlow, GeneratedVideo, VideoPendingReviewRow, VideoTiming, videoTimingElapsedMs } from '../src/client/chat/ToolActivityFlow.tsx'
+import { activeVideoMascotPhase, buildFlow, GeneratedAudio, GeneratedVideo, VideoPendingReviewRow, VideoTiming, videoTimingElapsedMs } from '../src/client/chat/ToolActivityFlow.tsx'
 import { LivingMascot, type FinixMediaPhase } from '../src/client/chat/LivingMascot.tsx'
 import { chatSnapshotFixture } from './chat-snapshot-fixture.client.ts'
 
@@ -981,4 +981,21 @@ it('uses Finix film props only for the current observed local media phase, witho
   expect(body?.querySelector('[data-finix-media-prop="video"]')).not.toBeNull()
   ui.rerender(<LivingMascot pose="tools" />)
   expect(body?.querySelector('[data-finix-media-prop]')).toBeNull()
+})
+
+it('plays and downloads the exact session WAV without autoplay', async () => {
+  const labels:Record<string,string>={ 'audio.card.player':'Music player','audio.card.download':'Download WAV' }
+  const t=((key:string)=>labels[key]??key) as ChatViewSlotProps['t']
+  const attachment={ attachmentId:AttachmentId('sha256:'+'b'.repeat(64)),mediaType:'audio/wav' as const,bytes:23_000_000,name:'musica-original.wav' }
+  const load=vi.fn(async()=> 'blob:verified-wav')
+  render(<GeneratedAudio attachment={attachment} load={load} t={t} />)
+  const player=await screen.findByLabelText('Music player') as HTMLAudioElement
+  expect(player.controls).toBe(true)
+  expect(player.autoplay).toBe(false)
+  expect(player.preload).toBe('metadata')
+  expect(player.getAttribute('src')).toBe('blob:verified-wav')
+  const link=screen.getByRole('link',{ name:'Download WAV' })
+  expect(link.getAttribute('href')).toBe('blob:verified-wav')
+  expect(link.getAttribute('download')).toBe('musica-original.wav')
+  expect(load).toHaveBeenCalledWith(attachment)
 })

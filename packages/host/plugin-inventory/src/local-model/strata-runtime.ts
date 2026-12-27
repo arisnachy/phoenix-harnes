@@ -1,7 +1,7 @@
 /** Exact Strata artifacts; never infer identity from Ollama names or quantization. */
 import { freemem } from 'node:os'
 import { readdir, realpath, stat, readFile, writeFile, rename, rm } from 'node:fs/promises'
-import { basename, resolve, join } from 'node:path'
+import { basename, resolve, join, isAbsolute } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { callStrataTool, invalidateStrataLibrary } from './strata-library.ts'
 import { assertNoUntrackedStrata, recoverPreviousOwnedStrata, rememberStrataOwnerReceipt } from './strata-duplicate-recovery.ts'
@@ -90,6 +90,20 @@ async function discoverProfiles(catalog: unknown, status: unknown): Promise<Stra
   return [...result.values()].sort((a,b) => Number(b.strataId === b.strataModelName) - Number(a.strataId === a.strataModelName))
 }
 
+/** Session caching is opt-in and can only use the locally configured private
+ * checkpoint directory. Never change model, quantization or inference flags. */
+export async function configuredStrataRelayRoot(model:StrataEntry):Promise<string|undefined>{
+  const requested=process.env.PHOENIX_STRATA_RELAY_ROOT?.trim()
+  if(!requested||!isAbsolute(requested)||!idOk(model.strataId))return undefined
+  try{
+    const configPath=join(discoverStrata().installRoot,'strata-'+model.strataId+'.json')
+    if((await stat(configPath)).size>2**20)return undefined
+    const config=obj(JSON.parse((await readFile(configPath,'utf8')).replace(/^\uFEFF/u,'')))
+    if(typeof config.slot_save_path!=='string'||!isAbsolute(config.slot_save_path))return undefined
+    const configured=await realpath(config.slot_save_path)
+    return configured===(await realpath(requested))?configured:undefined
+  }catch{return undefined}
+}
 function positiveRate(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
 }

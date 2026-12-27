@@ -1,11 +1,12 @@
 import { runGpuTurn, runGpuTurnEarly } from './image-gpu-turn.js'
+import { saveRelayCheckpoint, restoreRelayCheckpoint, discardRelayCheckpoint, wrapRelayCheckpointHooks } from './strata-relay-checkpoint.ts'
 import { holdStrataLifecycle, waitForStrataMaintenance } from './strata-manager.ts'
 import { prismFiles, prismModel } from './prism-runtime.ts'
 import path from 'node:path'
 import { listRustingStrataModels, startInstalledRustingStrata } from './rustingstrata-runtime.js'
 
 import { synchronizeRustingStrataCatalog, synchronizeStrataCatalog } from './catalog.js'
-import { checkStrataHealth, listInstalledStrataModels, startInstalledStrata, installStrataArtifact, recoverOwnedStrata } from './strata-runtime.ts'
+import { checkStrataHealth, listInstalledStrataModels, startInstalledStrata, installStrataArtifact, recoverOwnedStrata, configuredStrataRelayRoot } from './strata-runtime.ts'
 import { managedRequiredMemory } from './context-plan.js'
 import { applyLocalContextPreference, isLocalContextPreference } from './context-preference.js'
 import { admitCalibratedContext, isContextCalibration, needsContextCalibration } from './context-calibration.js'
@@ -1506,7 +1507,7 @@ class RuntimeManager implements LocalModelRuntimeManager {
     this.imageGpuTurn = true
     // An idle-looking phase during media rendering must not permit a control update.
     const releaseLifecycle = holdStrataLifecycle()
-    const hooks = {
+    const baseHooks = {
       stop: () => this.stopInternal(),
       resume: async () => {
         if (this.disposed || this.persistent.mode === 'off' || this.persistent.selectedModelId !== selected) return
@@ -1518,6 +1519,26 @@ class RuntimeManager implements LocalModelRuntimeManager {
       signal.throwIfAborted()
       await waitForStrataMaintenance(180_000)
       signal.throwIfAborted()
+      const model=this.selectedModelMetadata()
+      const cacheRoot=expectedProfile&&model?.backend==='strata'&&model.id===expectedProfile.id&&model.profileHash===expectedProfile.hash
+        ?await configuredStrataRelayRoot(model):undefined
+      const hooks=cacheRoot&&expectedProfile?wrapRelayCheckpointHooks({
+        ...baseHooks,
+        current:()=>this.current.phase==='running'&&this.current.baseUrl&&this.runningProfileHash===expectedProfile.hash
+          &&this.exactMemoryOwner(expectedProfile.id,expectedProfile.hash)
+          ?{ baseUrl:this.current.baseUrl,owner:expectedProfile }:undefined,
+        save:async(current,jobSignal)=>{
+          const saved=await saveRelayCheckpoint(cacheRoot,current.baseUrl,current.owner,jobSignal)
+          if(saved)console.info('[PHOENIX Strata relay] saved '+saved.tokens+' tokens in '+Math.round(saved.saveMs)+' ms')
+          return saved
+        },
+        restore:async(saved,current,jobSignal)=>{
+          const ms=await restoreRelayCheckpoint(saved,current.baseUrl,current.owner,jobSignal)
+          console.info('[PHOENIX Strata relay] restored '+saved.tokens+' tokens in '+Math.round(ms)+' ms')
+        },
+        discard:discardRelayCheckpoint,
+        notice:phase=>console.warn('[PHOENIX Strata relay] '+phase+'; native cold-prefix recovery remains available'),
+      },signal):baseHooks
       if (options?.publishBeforeRestore !== true) return await runGpuTurn(hooks, render, signal)
       const finished = await runGpuTurnEarly(hooks, render, signal)
       const pending = finished.restored.finally(() => {
