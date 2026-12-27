@@ -407,6 +407,28 @@ function localExplicitImageIntent(text: string): boolean {
     && !/\b(?:no|not|never|sin)\s+(?:genera(?:r|s)?|crea(?:r|s)?|hagas|edita(?:r|s)?|generate|create|edit)\b/u.test(query)
 }
 
+// A visual correction can follow a rejected plan. Only carry discovery across
+// the immediate human boundary, never saved arguments or permission to execute.
+function followsVideoPlan(agent: Agent, query: string, id: UserMessage['id']): boolean {
+  if (videoNegatedRequest(query) || localExplicitImageIntent(query)
+    || /\b(?:imagen|foto|image|photo|3d|juego|game|correo|email|solo texto|solo explica)\b/u.test(query)
+    || !/\b(?:hazlo|haslo|cambialo|corrigelo|make it|ponle|quitale)\b/u.test(query)
+    || !/\b(?:color|cabello|pelo|ropa|estilo|caricatura|cartoon|anime|hair|style|personaje|camisa|sombrero)\b/u.test(query)) return false
+  const events = agent.session?.events ?? []
+  let attempted = false
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i]
+    if (event?.type === 'tool/call') {
+      if (event.data.name === NATIVE_IMAGE_GENERATION_TOOL) return false
+      if (event.data.name === LOCAL_VIDEO_TOOL) attempted = true
+    }
+    if (event?.type !== 'user/message' || event.data.source.kind !== 'user' || event.data.id === id) continue
+    const prior = event.data.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
+    return attempted && localVideoIntent(prior)
+  }
+  return false
+}
+
 /** Resolve a short retry only from recent human turns in the exact agent session. */
 function localImageRetryContext(agent: Agent, text: string, id: UserMessage['id']): string | undefined {
   const normalize = (value: string) => localDiscoveryText(value).trim().replace(/^\[finix team\]\s*/u, '')
@@ -1454,6 +1476,7 @@ export class ToolRuntime extends Service {
       this.nativeVideoResume.delete(agent)
       this.nativeVideoReviewComplete.delete(agent)
       if (localDiscovery(agent) && (sameStandaloneVideoResume(query)||classifyH3SavedIntent(text))) this.nativeVideoResume.add(agent)
+      if (localDiscovery(agent) && followsVideoPlan(agent, query, message.id)) this.videoContinuation.add(agent)
       if (localDiscovery(agent) && episodeContinuation(query)) {
         const prior = agent.session?.events?.slice(-512).reverse() ?? []
         let humanTurns = 0
@@ -2488,7 +2511,9 @@ export class ToolRuntime extends Service {
       definitions = definitions.filter(definition => !unapprovedMediaAlternative(definition.name, currentText, view.visible))
       const mediaQuery = /\b(?:minima[xz]|hailuo|videos?|imagen(?:es)?|images?|iamgen|iamage|qwen[\s-]+(?:image|imagen))\b/u
       const query = currentText === undefined ? '' : localDiscoveryText(currentText)
-      const statusTools = mediaQuery.test(query) ? LOCAL_MEDIA_STATUS : (namedEpisodeRequest(query) || this.videoIntent(scope, currentText)) ? ['local_video_status'] : []
+      // Keep the same authorized schema prefix for the plan and its corrections.
+      const statusTools = mediaQuery.test(query) || this.videoIntent(scope, currentText)
+        ? LOCAL_MEDIA_STATUS : namedEpisodeRequest(query) ? ['local_video_status'] : []
       if (statusTools.length > 0) {
         for (const name of statusTools) {
           const status = view.visible.get(name)

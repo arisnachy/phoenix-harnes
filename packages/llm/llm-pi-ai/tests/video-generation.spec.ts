@@ -96,6 +96,7 @@ it('identifies the exact invalid video brief field and cause without disclosing 
 it('casts age and personality once and preserves stable voices on episode replay', () => {
   const base = { speaker: 'Luz', voice: 'Soft Latin American Spanish', speakerAppearance: 'girl', ageYears: 8, actingStyle: 'comic' }
   const cast = (card: object) => parseH3ProductionDirections({ visualStyle: 'Anime', speakerVoices: [card] })
+  expect(cast({ ...base, actingStyle: 'playful-cartoon' })).toEqual(cast({ ...base, actingStyle: 'playful' }))
   const plan = cast(base)
   expect(plan.speakerVoices?.[0]?.voice).toContain('Anime voice acting, girl, sounding age 8, playful timing')
   expect(parseH3ProductionDirections(plan)).toEqual(plan)

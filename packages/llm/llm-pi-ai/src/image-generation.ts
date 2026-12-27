@@ -2033,6 +2033,9 @@ function installLocalH3VideoGeneration(ctx: Context, services: ImageRuntimeConte
       'Si el candidato anterior del Director NG rechazado conserva sus referencias y el usuario pide rehacer o corregir el mismo video, llama standaloneRepair con el ordinal de la toma visual afectada, direction en ingles que corrija los hallazgos y replacementScene fiel al guion original. El Host comprueba si existen tomas aprobadas y permite solo el alcance seguro; no inventes otro plan ni pidas otra confirmacion si el usuario ya autorizo la reparacion.',
       'REVISA UNA TOMA GUARDADA: si el usuario pide conservar las anteriores, o el Host confirma dos defectos en el corte final independiente con prefijo aprobado, usa exclusivamente standaloneRepair {ordinal,direction} y solo incluye replacementScene si debe sustituirse la escena completa; nunca envíes otro guion completo.',
       'Usa MiniMax H3 primero para crear video. Para verificar disponibilidad sin renderizar usa local_video_status.',
+      'Antes de llamar, comprueba duración y número de tomas. Original admite cortes independientes de 15 s cada uno con audio nativo y reparto explícito, [cut] y [anchor: ...] desde la segunda toma. '
+        + '15 s totales en dos tomas no caben en el perfil 5–6 s. Si el usuario fijó ambos valores, pregunta si prefiere 3×5 s o 2×6 s antes de renderizar. '
+        + 'No cambies duración ni cantidad sin acuerdo. Un rechazo del plan o de la exposición de una herramienta no demuestra que falte el motor.',
       'El Original AnyFlow2 admite solicitar una toma nativa independiente de 12 o 15 segundos con audio nativo y un hablante; '
         +'el Host comprueba evidencia real para la duracion, tarjeta y runtime antes de renderizar. No conviertas esa solicitud en tomas de seis segundos. '
         +'Si la accion precede al dialogo, reserva tiempo real para ambos. No se aceptan continuaciones latentes largas sin calificacion.',

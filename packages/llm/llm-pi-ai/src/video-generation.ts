@@ -209,7 +209,8 @@ const actingStyles = {
 /** Compile new casting notes once. Saved voices return unchanged on replay. */
 function castVoice(entry: Record<string, unknown>, visualStyle?: string): string {
   const base = normalizeH3ProductionText(entry.voice, 'voice')
-  const { actingStyle, ageYears, speakerAppearance } = entry
+  const { ageYears, speakerAppearance } = entry
+  const actingStyle = entry.actingStyle === 'playful-cartoon' ? 'playful' : entry.actingStyle
   if (actingStyle === undefined && ageYears === undefined) return base
   if (actingStyle !== undefined && (typeof actingStyle !== 'string' || !Object.hasOwn(actingStyles, actingStyle))) {
     throw Error('Registro de interpretación desconocido.')
