@@ -267,7 +267,9 @@ finishProfile?: string) {
     const continuation = finish[i]?.matchPrevious === true
     const line = lines?.[i]?.trim()
     if (plan.nativeAudio !== undefined) {
-      const { language, soundscape, music } = plan.nativeAudio
+      const { language, shotAudio } = plan.nativeAudio
+      if (shotAudio && shotAudio.length !== scenes.length) throw Error('Indica un bloque de audio por toma.')
+      const { soundscape, music } = shotAudio?.[i] ?? plan.nativeAudio
       const direction = scene || (scenes.length === 1 ? plan.videoPrompt : '')
       if ([direction, line].some(text => text && /<\s*\/?\s*d\b/iu.test(text))) {
         throw Error('Deja el diálogo literal separado y sin marcas dentro de las acotaciones.')

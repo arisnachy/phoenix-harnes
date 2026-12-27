@@ -506,6 +506,11 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
   const single=plan.scenes.length===1
   if(audio.shotAudio && audio.shotAudio.length!==plan.scenes.length)throw Error('Indica un bloque de audio por toma.')
   const scoped=audio.shotAudio?.[ordinal-1]??(single?audio:undefined)
+  // Never advance a reveal cue or copy global effects into every shot.
+  const bed=audio.music.trim()
+  const continuous=/\b(?:throughout|continuous|all shots|every shot|background|de fondo|todas las tomas|continu[ao])\b/iu.test(bed)
+    && !/\b(?:then|after|before|until|only|reveal|ending|final|outro|luego|despu[eé]s|antes|hasta|solo|toma \d+|shot \d+)\b/iu.test(bed)
+    && !/[<>\r\n]/u.test(bed)
   const clean=(value:string)=>value.replace(/\[(?:speaker|cast|anchor|delivery):[^\]]+\]|\[cut\]/giu,' ')
     .split(line||'\0').join('').trim()
   const anchorDescription=context?.anchorDescription??/\[anchor:\s*([^\]]+)\]/iu.exec(scene)?.[1]
@@ -622,7 +627,7 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
       +(context?.openingGuide?'Intentional camera cut. Start from <Picture 1>; retain the approved camera axis and physical state. ':'')
       +(overview&&overview!==action?overview+' ':'')+detail,
     'overall_soundscape:\n'+(scoped?scoped.soundscape:'Physical sounds described in the current shot.' )+' Continuous ambient bed.',
-    'non_diegetic_music:\n'+(scoped?.music??'N/A'),
+    'non_diegetic_music:\n'+(scoped?.music??(continuous?bed:'N/A')),
   ].join('\n\n')
 }
 

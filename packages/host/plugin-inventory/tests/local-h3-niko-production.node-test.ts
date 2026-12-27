@@ -203,6 +203,11 @@ for(const sample of [
     const third=buildNikoShotPrompt(plan,3,sample.future,'Adiós.',speaker,sample.voice)
     assert.ok(third.includes(sample.prop) && third.includes(sample.effect) && third.includes('Reveal orchestra'))
     const { shotAudio,...legacy }=plan.nativeAudio
+    const score={ ...legacy,music:'Soft instrumental background throughout' }
+    assert.ok(buildNikoShotPrompt({ ...plan,nativeAudio:score },2,sample.present,'').includes(score.music))
+    assert.ok(!buildNikoShotPrompt({ ...plan,nativeAudio:{ ...score,shotAudio } },2,sample.present,'').includes(score.music))
+    const late={ ...legacy,music:'Background only after reveal' }
+    assert.ok(!buildNikoShotPrompt({ ...plan,nativeAudio:late },1,sample.past,'Hola.',speaker,sample.voice).includes(late.music))
     const old=buildNikoShotPrompt({ ...plan,nativeAudio:legacy },1,sample.past,'Hola.',speaker,sample.voice)
     assert.ok(!old.includes(sample.effect) && !old.includes('Reveal orchestra') && old.includes(sample.style))
     assert.throws(()=>buildNikoShotPrompt({ ...plan,nativeAudio:{ ...legacy,shotAudio:shotAudio.slice(0,1) } },1,sample.past,'Hola.'),
