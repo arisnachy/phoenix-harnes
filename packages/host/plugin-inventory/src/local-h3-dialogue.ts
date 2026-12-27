@@ -380,7 +380,11 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
   })
   signal.throwIfAborted()
   const checked = second === null ? [] : tokens(second.text)
-  if(policy==='strict-pronunciation'){
+  // A split word in Tiny plus a written accent in Large can hide an
+  // otherwise exact line. Require a second timed reader, including the cut.
+  const disputed=!!second&&!primaryExact&&!exact(checked)&&wanted.length>0&&retainedEnd!==undefined
+    &&h3PronunciationAgreement(expected,second.text,second.text,language)
+  if(policy==='strict-pronunciation'||disputed){
     let independent:H3IndependentSpeech|null|undefined
     if(second&&((wanted.length>0&&!h3PronunciationAgreement(expected,primary.text,second.text,language))
       ||(wanted.length===0&&heard.length>0&&checked.length>0))){

@@ -1158,7 +1158,13 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         if(endedUnclear&&(!beganUnclear||!boundUnclear(endedUnclear)||endedUnclear.status!=='still-inconclusive'
           ||typeof endedUnclear.reason!=='string'||endedUnclear.reason.length>500))
           throw Error('Resultado de revisión no concluyente alterado.')
-        if(!stored&&beganUnclear)throw new HarnessError(
+        // A pre-upgrade inconclusive speech receipt can be reopened once
+        // against the exact same bytes. Keep both historical receipts intact.
+        const upgrade=join(dir,'timed-dialogue-v2-start.json')
+        const speechUpgrade=!stored&&beganUnclear&&endedUnclear?.reason==='Audio no concluyente.'
+          &&line.trim()&&!await readJoinOverride(upgrade)
+        if(speechUpgrade)await writeJoinOverride(upgrade,{ ...verdictId,verifier:'timed-dialogue-v2' })
+        if(!stored&&beganUnclear&&!speechUpgrade)throw new HarnessError(
           'Toma '+ordinal+': se conservó el candidato. No se pudo confirmar la revisión independiente acotada. '
           +(endedUnclear?.reason??'La revisión anterior fue interrumpida; no se genera otro video.'),
           'PHOENIX_H3_QA_TERMINAL')
@@ -1190,7 +1196,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           : priorRecheck??(stored&&!reverify ? { picture:false,voice:false,tailSpeechFree:false,confirmedMismatch:true,
             reason:undefined,lateOverlap:undefined,lateTail:undefined }
             : await reviewCandidate())
-        if(!stored&&!reverify&&!priorRecheck&&!recoveredAdaptation&&check.confirmedMismatch!==true
+        if(!stored&&!beganUnclear&&!reverify&&!priorRecheck&&!recoveredAdaptation&&check.confirmedMismatch!==true
           &&(!check.picture||!check.voice||!check.tailSpeechFree||('tailSoundComplete' in check&&check.tailSoundComplete===false))){
           await writeJoinOverride(unclearStart,{ ...unclearId,status:'reverification-started',
             reason:check.reason?.replace(/[\u0000-\u001f]/gu,' ').slice(0,500)??'' })

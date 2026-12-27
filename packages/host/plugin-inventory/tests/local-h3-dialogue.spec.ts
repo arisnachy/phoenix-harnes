@@ -308,3 +308,24 @@ it('never marks a single late exact read as safe; independent timed exact speech
     expect(evidence).toHaveBeenLastCalledWith(expect.objectContaining({ third:literal,thirdTokenClock:clock }))
   }finally{vi.unstubAllEnvs();speech.receipt=undefined;speech.fallback=undefined;speech.independent=undefined}
 })
+
+it('recovers a split word plus missing written accent only with two timed readings inside the retained cut',async()=>{
+  vi.stubEnv('PHOENIX_H3_PARAKEET_DIR','test-model-dir')
+  const clip=Buffer.from('0000ftypisom'),bounds=vi.fn()
+  const text='Todavía hay tiempo.'
+  const check=(end:number)=>verifyLocalH3Dialogue(clip,'Todavia hay tiempo.','Spanish',AbortSignal.timeout(5000),'Vera',bounds,end)
+  try{
+    speech.receipt={ text:'¿Toda vía y tiempo?',start:4.2,end:5.88 }
+    const timed={ text,start:4.6,end:5.64,words:[{ word:'Todavía',start:4.6,end:5.14 },
+      { word:'hay',start:5.14,end:5.3 },{ word:'tiempo.',start:5.3,end:5.64 }] }
+    speech.fallback=timed
+    speech.independent=undefined
+    expect(await check(5.92)).toBe('review')
+    speech.independent={ text,tokenClock:[{ token:' Todavía',start:4.48,end:5.28 },
+      { token:' hay',start:5.28,end:5.6 },{ token:' tiempo',start:5.6,end:5.92 }] }
+    expect(await check(5.8)).toBe('review')
+    expect(bounds).not.toHaveBeenCalled()
+    expect(await check(5.92)).toBe(true)
+    expect(bounds).toHaveBeenCalledWith({ start:4.48,end:5.92 })
+  }finally{vi.unstubAllEnvs();speech.receipt=undefined;speech.fallback=undefined;speech.independent=undefined}
+})
