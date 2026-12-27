@@ -137,7 +137,12 @@ export function renderResidentLocalPrompt(
   })
   const repair = repairToolFormat ? localToolFormatRepair(chosenLanguage) : ''
   const boundary = visibleLanguageInstruction(chosenLanguage)
-  const strict = /\b(?:solo|solamente|unicamente|únicamente|only)\s+(?:(?:un|a)\s+)?(?:objeto\s+)?json\b/iu.test(incomingUserText)
+  const replyText = incomingUserText.normalize('NFC').replace(
+    /\b(?:guard[ae]|save|store)\s+(?:(?:solo|solamente|[úu]nicamente|only)\s+)?(?:(?:un|a)\s+)?(?:objeto\s+)?json\b/giu,
+    ' ',
+  )
+  const strict = /\b(?:solo|solamente|únicamente|unicamente|only)\s+(?:(?:en|in)\s+)?(?:(?:un|a)\s+)?(?:objeto\s+)?json\b/iu
+    .test(replyText)
     ? 'Output contract: emit exactly one valid JSON object. No markdown fences, preamble or trailing notes. Check keys and arithmetic silently.'
     : ''
   const address = addresses.join('\n\n')
