@@ -67,7 +67,7 @@ export function parseGgufMetadata(buffer) {
     const type = u32()
     const keep = key === 'general.architecture' || key === 'general.file_type' ||
       key === 'tokenizer.chat_template' || key.startsWith('split.') ||
-      /\.(block_count|context_length|embedding_length|full_attention_interval|attention\.(head_count|head_count_kv|key_length|value_length|sliding_window|kv_lora_rank|q_lora_rank))$/u.test(key)
+      /\.(block_count|context_length|embedding_length|nextn_predict_layers|full_attention_interval|attention\.(head_count|head_count_kv|key_length|value_length|sliding_window|kv_lora_rank|q_lora_rank))$/u.test(key)
     if (type !== 9) {
       const value = scalar(type, keep)
       if (keep) values[key] = value
