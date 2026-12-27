@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "692b159ac3f0a4f44a86f3a0ae58a2791bad907a",
-  "publishedAt": "2026-12-27T07:02:09Z",
+  "sourceCommit": "985868a579025ac9e6d0509a0ba329b2219cc60b",
+  "publishedAt": "2026-12-27T19:02:29Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,27 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "985868a579025ac9e6d0509a0ba329b2219cc60b",
+      "publishedAt": "2026-12-27T19:02:29Z",
+      "summary": "Merge pull request #2790 from arisnachy/fix/h3-recovery-types",
+      "prNumber": 2790,
+      "changes": [
+        "fix(h3): corroborate full Spanish dialogue and restore isolated native 15s qualification",
+        "fix(h3): recover failed native audio from the measured track before signing a candidate",
+        "fix(director): admit one pre-render style correction and track physical prop transitions",
+        "fix(video): preserve continuous score and honor per-shot sound cues",
+        "fix(director): recheck an inconclusive portrait without restarting the video task",
+        "fix(h3): resolve timed accent disagreements and recheck saved speech once",
+        "feat(director): align story beats, vocal performance and camera continuity",
+        "fix(video): provide persisted candidate location and digest for inconclusive reviews",
+        "fix(video): recover the original plan for an empty retry with a bound candidate",
+        "feat(hardness): add deterministic lexical/schema postcheck, CSP solver guidance, and strict output isolation",
+        "fix(director): integrate physical continuity, guided voice, resumable inspections and scoped autonomous recovery",
+        "fix(h3): validate verification inputs and type autonomous recovery evidence"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "692b159ac3f0a4f44a86f3a0ae58a2791bad907a",
       "publishedAt": "2026-12-27T07:02:09Z",
