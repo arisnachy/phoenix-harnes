@@ -176,6 +176,16 @@ export { recoverEvolutionCheckpoint, runEvolutionProbe } from './evolution-runti
 export type { EvolutionProbeHost, EvolutionProbeResult } from './evolution-runtime.ts'
 export { installOrdinaryCompletionJudgeBridge, reviewOrdinaryCompletion } from './ordinary-completion-judge.ts'
 export type { OrdinaryCompletionJudgeDecision } from './ordinary-completion-judge.ts'
+export {
+  parseStrictOutputConstraints,
+  sanitizeStrictJsonOutput,
+  verifyStrictOutputPayload,
+} from './strict-output-postcheck.ts'
+export type {
+  StrictOutputCheckResult,
+  StrictOutputConstraints,
+  StrictOutputViolation,
+} from './strict-output-postcheck.ts'
 export { createConnectorListTool } from './connector-list-tool.ts'
 export { createConnectorDiscoverTool } from './connector-discover-tool.ts'
 export { createConnectorInstallTool, createXMcpActivateTool } from './connector-install-tool.ts'
