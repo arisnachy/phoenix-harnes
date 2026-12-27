@@ -339,6 +339,11 @@ function rankLocalDiscovery<T extends { name: string; description: string }>(def
 function localInitialCapability(text: string): readonly string[] {
   const query = localDiscoveryText(text)
   const result: string[] = []
+  // Offer read-only metadata before discovery for a concrete file. Authorization
+  // and path checks still run on dispatch; never preselect shell or file content.
+  const localFile = /(?:[\w-]+\.[a-z0-9]{1,12}\b|[a-z]:[\\/]|(?:^|\s)\.{0,2}\/\S+)/iu
+  if (localFile.test(text) && !/https?:\/\//iu.test(text)
+    && /\b(?:existe|existen|tamano|pesa|peso|bytes|exists?|size|metadata|metadatos)\b/u.test(query)) result.push('fs_status')
   if (/\b(?:computer|escritorio|skydive|skidive|desktop live|captura de ventana)\b/u.test(query)
     && /\b(?:usa|abre|captura\w*|muestra|localiza\w*|controla|escribe|clic|use|open|click|screenshot)\b/u.test(query)) {
     result.push('computer')

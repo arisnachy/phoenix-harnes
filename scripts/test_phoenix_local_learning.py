@@ -12,6 +12,23 @@ spec.loader.exec_module(learning)
 
 
 class AcademyTests(unittest.TestCase):
+    def test_real_curriculum_grouped_and_audited(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "pilot"
+            learning.academy(out)
+            manifest = learning.json.loads((out / "manifest.json").read_text(encoding="utf8"))
+            self.assertEqual(manifest["state"], "compiled-only")
+            used = set()
+            for part in ("train", "validation", "eval"):
+                rows, keys = learning.read_examples(out / (part + ".jsonl"))
+                self.assertEqual(manifest[part], len(rows))
+                self.assertTrue(used.isdisjoint(keys))
+                used.update(keys)
+                for _, completion in rows:
+                    fields = learning.contract_fields(completion)
+                    if fields:
+                        self.assertEqual(manifest["contracts"][fields[0]]["split"], part)
+
     def test_incremental_lineage_rejects_weight_changes_and_holdout_leaks(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

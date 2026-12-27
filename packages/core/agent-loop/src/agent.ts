@@ -87,7 +87,9 @@ function hasFocusedPublicNavigation(assembly: PromptAssembly): boolean {
  * @param repairToolFormat - Whether the previous tool call needs a localized retry.
  * @returns Complete rendered text in cache-friendly local order.
  */
-export function renderResidentLocalPrompt(assembly: PromptAssembly, localePreference?: unknown, incomingUserText = '', repairToolFormat = false): string {
+export function renderResidentLocalPrompt(
+  assembly: PromptAssembly, localePreference?: unknown, incomingUserText = '', repairToolFormat = false, stableRules = '',
+): string {
   const capabilities = new Set(LOCAL_DYNAMIC_GUIDANCE)
   // Task directives, live environment identifiers and discovered schemas
   // belong after long-lived capability guidance. Re-render them every time;
@@ -132,10 +134,14 @@ export function renderResidentLocalPrompt(assembly: PromptAssembly, localePrefer
     && (!conflictingTeam || section.name !== 'team:language-lock'))
   const prompt = LOCAL_ROLE_BOUNDARY + '\n\n' + renderCacheFriendlyPrompt({
     ...assembly, sections: [...identity, ...stable, ...tail, ...active, ...checkout],
-  }) + addresses.map(address => '\n\n' + address).join('')
+  })
   const repair = repairToolFormat ? localToolFormatRepair(chosenLanguage) : ''
   const boundary = visibleLanguageInstruction(chosenLanguage)
-  return [prompt, repair, boundary].filter(Boolean).join('\n\n')
+  const strict = /\b(?:solo|solamente|unicamente|únicamente|only)\s+(?:(?:un|a)\s+)?(?:objeto\s+)?json\b/iu.test(incomingUserText)
+    ? 'Output contract: emit exactly one valid JSON object. No markdown fences, preamble or trailing notes. Check keys and arithmetic silently.'
+    : ''
+  const address = addresses.join('\n\n')
+  return [prompt, stableRules, repair, boundary, address, strict].filter(Boolean).join('\n\n')
 }
 
 /**
@@ -439,8 +445,15 @@ export class ReactLoopAgent implements Agent {
       } else if (event?.type === 'tool/result') {
         const id = event.data.message.source.callId
         const name = pending.get(id)
-        if (!name || event.data.error || event.data.message.content.some(block => block.isError)) return false
+        if (!name) return false
         pending.delete(id)
+        if (event.data.error || event.data.message.content.some(block => block.isError)) {
+          // A failed catalog lookup has no external effect. Only a later verified
+          // operation can requalify this pending checkpoint. Never replay a write.
+          if (name !== 'tool_search' || event.data.error?.code === 'TOOL_OUTCOME_UNKNOWN') return false
+          verifiedEffect = false
+          continue
+        }
         if (index > lastStart && index < insertion && name !== 'tool_search'
           && event.data.message.content.some(block => block.content.length > 0)) verifiedEffect = true
       }
@@ -513,7 +526,7 @@ export class ReactLoopAgent implements Agent {
       .slice(-12).map(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' '))
     const remembered = visibleLanguage(this.localePreference(), assembly.sections.find(section => section.name === 'team:language-lock')?.text,
       incomingUserText, priorHuman)
-    let system = renderResidentLocalPrompt(assembly, remembered ?? this.localePreference(), incomingUserText, repairToolFormat)
+    let system = ''
     system += '\nUse the current runtime date for relative-date requests; never invent another date. If unavailable, inspect authorized runtime before claiming recency.'
     if (tools.some(tool => tool.name === 'tool_search')) {
       system += '\nYou are the configured PHOENIX agent, not a standalone offline chatbot.'
@@ -521,7 +534,7 @@ export class ReactLoopAgent implements Agent {
         + ' For prior facts discover memory_search; for earlier conversations discover session_search or session_event_search.'
         + ' Discover missing authorized tool signatures as needed. Never claim an unavailable capability or bypass permissions.'
     }
-    return system
+    return renderResidentLocalPrompt(assembly, remembered ?? this.localePreference(), incomingUserText, repairToolFormat, system.trim())
   }
 
   private localePreference(): unknown {

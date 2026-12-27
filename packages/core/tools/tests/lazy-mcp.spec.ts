@@ -1959,3 +1959,21 @@ it('never reoffers retired MedGemma even when a stale schema remains registered'
     expect(await claim('No analices esta imagen',9,image)).not.toContain('local_ecg_image_expert')
   }finally{await ctx.fiber.dispose()}
 })
+
+it.each([
+  ['Comprueba si existe Vera-720p-v9.mp4 y dime su tamaño exacto en bytes.', true],
+  ['Check the size of report.csv', true],
+  ['Check the size of https://example.org/a.mp4', false],
+  ['Gracias por el reporte.', false],
+] as const)('selects file metadata without a discovery round trip for %s',async (text,expected)=>{
+  const adapter=new NavigationAdapter([{ text:'Done.' }])
+  const ctx=await mountAgentLoop(adapter)
+  ctx.tools.register(tool('fs_status'))
+  const agent=ctx.agentLoop.create(SessionId('first-stat'),{ provider:'phoenix-local',model:'navigation-test' })
+  try {
+    const idle=waitForIdle(ctx,agent)
+    agent.followup(message(text,{ kind:'user' }))
+    await idle
+    expect(adapter.requests[0]?.tools?.some(item=>item.name==='fs_status')).toBe(expected)
+  } finally { await ctx.fiber.dispose() }
+})
