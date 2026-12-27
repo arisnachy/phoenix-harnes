@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "0344c4d9bd4b5182fa4cf73bfe5bd0c695a1e63a",
-  "publishedAt": "2026-12-26T21:37:04Z",
+  "sourceCommit": "692b159ac3f0a4f44a86f3a0ae58a2791bad907a",
+  "publishedAt": "2026-12-27T07:02:09Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,23 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "692b159ac3f0a4f44a86f3a0ae58a2791bad907a",
+      "publishedAt": "2026-12-27T07:02:09Z",
+      "summary": "Merge pull request #2786 from arisnachy/feat/phoenix-director-clean-20261226",
+      "prNumber": 2786,
+      "changes": [
+        "fix(studio): play animated GLBs, repair Blender publishing and preserve qualified 15s Original cuts",
+        "fix(studio): verify clip playback independent of camera motion",
+        "fix(local): preserve video discovery and schema prefix on visual corrections",
+        "fix(tools): use the required session event log for visual followups",
+        "fix(video): isolate casting metadata from the native spoken line",
+        "fix(cinema): reject mismatched spoken dialogue language before render",
+        "fix(cinema): sanitize stage cues, reject script leaks in dialogue, and isolate </d> prose",
+        "chore: run main CI checks for PR 2786"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "0344c4d9bd4b5182fa4cf73bfe5bd0c695a1e63a",
       "publishedAt": "2026-12-26T21:37:04Z",
