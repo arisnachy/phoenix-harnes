@@ -29,6 +29,7 @@ export interface VisualInput {
   readonly trimHead: number
   readonly trimTail: number
   readonly sampleOrdinals?: readonly number[]
+  readonly recheckUnclearNarrative?: true
   readonly boundaryFrame?: number
   readonly visualOnly?: boolean
   readonly speechExpected?: boolean
@@ -204,7 +205,17 @@ function asFindings(raw: unknown, frames: readonly number[], speech: VisualInput
  * @param signal - Cancellation for the review.
  * @returns Sample evidence; no result certifies lipsync or authorizes acceptance.
  */
-export async function inspectH3CandidateVisual(input: VisualInput, deps: VisualDeps, signal: AbortSignal) {
+type H3VisualReviewResult =
+  | { candidateSha:string;lipSyncVerified:false;status:'not-certified';reason:string }
+  | {
+    candidateSha:string
+    lipSyncVerified:false
+    status:'not-certified'|'visual-mismatch'|'consistent-samples'
+    frames:number[]
+    findings:Evidence[]
+    reason?:string
+  }
+export async function inspectH3CandidateVisual(input: VisualInput, deps: VisualDeps, signal: AbortSignal):Promise<H3VisualReviewResult> {
   const base = { candidateSha: input.candidateSha, lipSyncVerified: false as const }
   const unavailable = (reason: string) => ({ ...base, status: 'not-certified' as const, reason })
   signal.throwIfAborted()
@@ -240,7 +251,7 @@ export async function inspectH3CandidateVisual(input: VisualInput, deps: VisualD
       return unavailable('Faltan fotogramas reales en la ventana retenida.')
     }
     signal.throwIfAborted()
-    const findings = asFindings(await deps.reviewLocal({
+    let findings = asFindings(await deps.reviewLocal({
       instructions: instructions + (input.timeline
         ? ' Añade un hallazgo obligatorio narrative. Inspecciona principio, mitad y final de la toma actual: '
           + 'si una acción, personaje, objeto, movimiento, cambio de estado o revelación reservada para otro plano aparece antes de tiempo, '
@@ -257,9 +268,32 @@ export async function inspectH3CandidateVisual(input: VisualInput, deps: VisualD
     signal.throwIfAborted()
     if (!findings) return unavailable('La respuesta visual no incluye evidencia válida de los fotogramas.')
     const missingSpeechBounds=input.speechExpected===true&&!input.speech
+    let examinedFrames=frames
+    // An unclear action is not a confirmed defect. Re-read the same retained
+    // candidate once with two additional chronological samples, never a new render.
+    // Keep the original actor, mouth, and speech evidence; do not use image-only
+    // evidence to clear a dialogue or identity failure.
+    if(input.recheckUnclearNarrative&&input.timeline&&boundary===undefined&&!missingSpeechBounds
+      &&findings.some(f=>f.check==='narrative'&&f.decision==='unclear')
+      &&findings.every(f=>f.check==='narrative'||f.decision==='match')){
+      const end=input.rawFrames-input.trimTail-1
+      const ordinals=[...new Set([0,.25,.5,.75,1].map(t=>input.trimHead+Math.floor((end-input.trimHead)*t)))]
+      if(ordinals.length===5&&ordinals.some(n=>!frames.includes(n))){
+        const { speech:_speech,speechExpected:_expected,speechIdentityPending:_identity,
+          recheckUnclearNarrative:_recheck,...visualInput }=input
+        const second=await inspectH3CandidateVisual({ ...visualInput,visualOnly:true,sampleOrdinals:ordinals },deps,signal)
+        if('findings' in second){
+          const narrative=second.findings.find(f=>f.check==='narrative')
+          if(narrative&&narrative.decision!=='unclear'&&second.findings.every(f=>f.check==='narrative'||f.decision==='match')){
+            findings=findings.map(f=>f.check==='narrative'?narrative:f)
+            examinedFrames=[...new Set([...frames,...ordinals])].sort((a,b)=>a-b)
+          }
+        }
+      }
+    }
     const status = findings.some(item => item.decision === 'mismatch') ? 'visual-mismatch' as const
       : missingSpeechBounds||findings.some(item => item.decision === 'unclear') ? 'not-certified' as const : 'consistent-samples' as const
-    return { ...base, status, frames, findings, ...(status==='not-certified'?{
+    return { ...base, status, frames:examinedFrames, findings, ...(status==='not-certified'?{
       reason:[...(missingSpeechBounds?[input.speechIdentityPending?'Boca: intervalo ASR verificado; falta retrato individual canónico confirmado para identificar al hablante.':'Boca: falta intervalo ASR verificado para el diálogo esperado.']:[]),
         ...findings.filter(f=>f.decision==='unclear').map(f=>(f.check==='mouth'?'Boca':f.check)+': '+f.reason)].join('; ').slice(0,500),
     }:{}) }

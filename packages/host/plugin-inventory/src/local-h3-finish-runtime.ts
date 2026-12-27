@@ -1,3 +1,6 @@
+import { encodedSeamAudit,verifySeamAudit,type SeamAudit } from './local-h3-encoded-seams.js'
+import type { ContinuityContractReceipt } from './local-h3-continuity-contract.js'
+import { deflateSync } from 'node:zlib'
 import { localH3ContinuityGrade } from './local-h3-assembly.js'
 import { localH3OpticalFinish,provisionH3OpticalFinishProfile } from './local-h3-optical-finish-runtime.js'
 import { lstat, readFile, writeFile, realpath, copyFile, unlink } from 'node:fs/promises'
@@ -411,12 +414,13 @@ finally:
 /** Original H3 lab-verified HD finish: each frame remains in its original time and audio is remuxed bit-identically. */
 
 /** Only shot boundaries verified against a real native master may enter finishing. */
-export type H3SeamFinishBoundary={ frame:number;match:boolean }
+export type H3SeamFinishBoundary={ frame:number;match:boolean;probe?:true }
 export type H3SeamMeasuredMetric={ frame:number;pixelDifference:number;histogramDifference:number;colorShift:number }
 export function planH3SeamFinish(
   shots:readonly { keepFrames:number;continuation:boolean;scene:string;anchor:string }[],
   verifiedBoundaries:readonly number[],
   measured:readonly H3SeamMeasuredMetric[]=[],
+  contract?:ContinuityContractReceipt,
 ):H3SeamFinishBoundary[]{
   let frame=0
   return shots.slice(1).map((shot,i)=>{
@@ -434,8 +438,16 @@ export function planH3SeamFinish(
     // flow still checks the geometry and rejects unsafe transforms afterwards.
     const sameMeasured=measured.some(m=>m?.frame===frame&&[m.pixelDifference,m.histogramDifference,m.colorShift]
       .every(v=>Number.isFinite(v)&&v>=0)&&m.pixelDifference<=.04&&m.histogramDifference<=.16&&m.colorShift<=.06)
-    return { frame,match:verifiedBoundaries.includes(frame)&&!deliberate.test(direction)
-      &&(shot.continuation||explicitSame.test(direction)||stableLight.test(direction)||sameAxis||sameMeasured) }
+    const edge=contract?.boundaries[i+1]
+    const physical=edge?.from===i&&edge.to===i+1&&(edge.kind==='continuous'||edge.kind==='camera-cut')
+    const verified=verifiedBoundaries.includes(frame)&&!deliberate.test(direction)&&(!contract||physical)
+    const jump=measured.some(m=>m.frame===frame&&m.pixelDifference>.04&&m.pixelDifference<=.14
+        &&m.histogramDifference>=0&&m.histogramDifference<=.16&&m.colorShift>=0&&m.colorShift<=.06)
+    const intentional=/\b(?:hard cut|smash cut|jump cut|corte brusco|corte seco|whip pan|contraplano|reverse angle)\b/iu.test(direction)
+    const probe=verified&&!intentional&&jump
+    const match=verified&&!intentional&&!probe&&(shot.continuation||explicitSame.test(direction)
+      ||stableLight.test(direction)||sameAxis||sameMeasured||edge?.kind==='continuous')
+    return { frame,match,...(probe?{ probe:true as const }:{}) }
   })
 }
 
@@ -491,7 +503,7 @@ def grade_surface(data,tables):
 
 def seam_prepare(path,plan,expected):
     if not plan:return {},{},None
-    if len(plan)>239 or any(not isinstance(item,dict) or set(item)!= {'frame','match'}
+    if len(plan)>239 or any(not isinstance(item,dict) or set(item) not in ({'frame','match'},{'frame','match','probe'})
         or type(item['frame']) is not int or type(item['match']) is not bool for item in plan):
         raise ValueError('Invalid seam plan')
     boundaries=[p['frame'] for p in plan]
@@ -694,7 +706,117 @@ def verify_background(output,corrections):
         if min(seam[2])>=60 and (min(seam[1])>1.10 or max(seam[1])<.90):
             raise ValueError('Background sharpness mismatch after finish')
 `
-export const finishLocalH3Original720p=videoOnlyLocalH3+localH3ContinuityGrade+localH3SeamGeometry+localH3SeamBackground+String.raw`
+export const localH3JumpRegistration=String.raw`
+def register_jump(a,b,check=False):
+    # Cross-correlate independent textured tiles. Fit uniform scale + translation.
+    h,w=a.shape
+    pts=[]
+    for x in (w//6,w//2,5*w//6):
+        for y in (h//4,h//2,3*h//4):
+            r=36
+            u=a[y-r:y+r,x-r:x+r];v=b[y-r:y+r,x-r:x+r]
+            if min(u.std(),v.std())<6:continue
+            f=np.fft.rfft2(u-u.mean());g=np.fft.rfft2(v-v.mean())
+            z=g*f.conjugate()
+            corr=np.fft.irfft2(z/(np.abs(z)+1.e-6))
+            j,i=np.unravel_index(corr.argmax(),corr.shape)
+            if corr[j,i]<max(.075,5*corr.std()):continue
+            pts.append((x-w/2,y-h/2,(i+r)%(2*r)-r,(j+r)%(2*r)-r))
+    if len(pts)<5:return
+    p=np.array(pts,float)
+    p=p[np.linalg.norm(p[:,2:]-np.median(p[:,2:],axis=0),axis=1)<6]
+    if len(p)<5 or min(sum(p[:,0]<0),sum(p[:,0]>0))<2:return
+    m=p.mean(0);q=p-m
+    ds=np.sum(q[:,:2]*q[:,2:])/np.sum(q[:,:2]**2)
+    d=m[2:]-ds*m[:2]
+    if abs(ds)>.025 or np.max(np.abs(p[:,2:]-p[:,:2]*ds-d))>2:return
+    if max(abs(d[0])/w,abs(d[1])/h)>.118 or (not check and np.linalg.norm(d)<2 and abs(ds)<.008):return
+    return 1+ds,d
+
+def jump_pairs(path,keys):
+    wanted={i for b in keys for i in (b-1,b)}
+    if not wanted:return {}
+    samples={}
+    with av.open(str(path)) as c:
+        for i,f in enumerate(c.decode(video=0)):
+            if i in wanted:
+                samples[i]=np.asarray(f.to_image().convert('L').resize((432,240)),np.float32)
+                if len(samples)==len(wanted):break
+    return {b:(samples[b-1],samples[b]) for b in keys}
+
+def jump_plan(path,items,count):
+    edges=[0]+[p['frame'] for p in items]+[count]
+    radii={p['frame']:min(43,(edges[i+1]-edges[i])//2,(edges[i+2]-edges[i+1])//2)
+        for i,p in enumerate(items) if p.get('probe') and not p['match']}
+    boxes={};proof=[]
+    dims=np.array([432.,240.])
+    for b,(a,z) in jump_pairs(path,radii).items():
+        fit=register_jump(a,z);r=radii[b]
+        if fit is None or r<12:continue
+        s,d=fit;off=(1-s)*dims/2+d
+        lo=np.maximum(0,-off/s);hi=np.minimum(dims,(dims-off)/s)
+        size=min((hi-lo)/dims)-.003
+        if size<.875:continue
+        start=(hi+lo-size*dims)/2
+        for i in range(b-r,b+r):
+            t=1-abs(i-b+.5)/r;t=t*t*(3-2*t)
+            pos=start if i<b else s*start+off
+            zoom=size if i<b else size*s
+            boxes[i]=np.r_[t*pos/dims,t*pos/dims+1+t*(zoom-1)]
+        proof.append(dict(frame=b,scale=float(s),dx=float(d[0]),dy=float(d[1]),radius=r))
+    return boxes,proof
+
+def jump_apply(im,boxes,i):
+    if i not in boxes:return im
+    from PIL import Image
+    return im.resize(im.size,Image.Resampling.LANCZOS,box=tuple(boxes[i]*np.array(im.size*2)))
+
+class JumpLight:
+    # Estimate a bounded RGB offset on aligned tiles, never a dissolve between shots.
+    def __init__(self,proof):
+        self.cuts={p['frame']:p for p in proof}
+        self.last=None;self.bias=None
+    def apply(self,im,i):
+        from PIL import Image
+        def tiles(im):return np.array(im.resize((24,14),Image.Resampling.BOX),np.float32)
+        if i in self.cuts:
+            self.bias=None
+            if self.last is not None:
+                diff=self.last-tiles(im)
+                good=np.max(np.abs(diff),axis=2)<23
+                if good.mean()>.65:
+                    mean=np.mean(diff[good],axis=0)
+                    if np.max(np.abs(mean))<=14:
+                        self.bias=np.clip(mean,-12,12)
+                        self.start=i;self.span=self.cuts[i]['radius']
+        if self.bias is not None:
+            u=min(1.,(i-self.start)/self.span)
+            if u>=1:self.bias=None
+            else:
+                lut=np.arange(256)[None,:]+self.bias[:,None]*(1-u*u*(3-2*u))
+                im=im.point(np.clip(np.rint(lut),0,255).astype(int).ravel().tolist())
+        from PIL import ImageFilter
+        def detail(im):
+            x=np.asarray(im.convert('L').resize((640,360),Image.Resampling.BOX),np.float32)
+            return float((x[1:-1,:-2]+x[1:-1,2:]+x[:-2,1:-1]+x[2:,1:-1]-4*x[1:-1,1:-1]).var())
+        if i in self.cuts and self.last is not None:
+            self.radius=0.
+            if self.target>12 and detail(im)>1.2*self.target:
+                options=[.2,.35,.5,.65,.8]
+                self.radius=min(options,key=lambda r:abs(detail(im.filter(ImageFilter.GaussianBlur(r)))-self.target))
+            self.edge=i
+        if getattr(self,'radius',0)>0:
+            t=min(1.,(i-self.edge)/self.cuts[self.edge]['radius'])
+            if t<1:im=im.filter(ImageFilter.GaussianBlur(self.radius*(1-t*t*(3-2*t))))
+        if i+1 in self.cuts:self.last=tiles(im);self.target=detail(im)
+        return im
+
+def check_jumps(path,proof):
+    for b,(a,z) in jump_pairs(path,[p['frame'] for p in proof]).items():
+        fit=register_jump(a,z,True)
+        if fit is None or abs(fit[0]-1)>.006 or np.linalg.norm(fit[1])>1.5:raise ValueError('Residual reframe jump at '+str(b))
+`
+export const finishLocalH3Original720p=videoOnlyLocalH3+localH3JumpRegistration+localH3ContinuityGrade+localH3SeamGeometry+localH3SeamBackground+String.raw`
 from PIL import Image,ImageFilter
 from av.video.reformatter import VideoReformatter
 import json
@@ -707,6 +829,8 @@ with av.open(str(src)) as c:
 verify_video(src,864,480,expected)
 seam_plan=json.loads(sys.argv[3]) if len(sys.argv)>3 else []
 grades,transforms,aperture=seam_prepare(src,seam_plan,expected)
+boxes,reframes=jump_plan(src,seam_plan,expected)
+jump_light=JumpLight(reframes)
 coef=np.array([.2126,.7152,.0722],dtype=np.float32)
 knots=[0,.047,.07,.242,.812,.96,1]
 vals=[0,.047,.07,.249,.823,.963,1]
@@ -725,11 +849,12 @@ def frames():
             if i in grades:
                 grade,pulses=grades[i];transform=transforms[i];start=i
                 correction=background.get(i)
-            im=tone_image(seam_apply(f,i,grade,pulses,i-start,transform,aperture))
+            im=jump_apply(tone_image(seam_apply(f,i,grade,pulses,i-start,transform,aperture)),boxes,i)
             if correction:
                 entry,settled,detail=correction
                 alpha=min(1.,(i-start)/4.)
                 im=background_grade(im,entry*(1-alpha)+settled*alpha,detail)
+            im=jump_light.apply(im,i)
             yield rf.reformat(av.VideoFrame.from_image(im),format='yuv420p',dst_colorspace='ITU709',dst_color_range='MPEG',dst_color_trc=13,dst_color_primaries=1)
 try:
     count=write_video(frames(),1280,720,{'crf':'16','preset':'fast','tune':'animation'},
@@ -737,7 +862,9 @@ try:
     if count!=expected: raise ValueError('HD finish changed the editorial frame clock')
     verify_seam_finish(src,dst,seam_plan,grades,transforms)
     verify_background(dst,background)
+    check_jumps(dst,reframes)
     proof={'frames':count,'fps':24,'width':1280,'height':720,'audioPacketsIdentical':True,'native720p':False}
+    if reframes:proof['reframes']=reframes
     if seam_plan:
         proof['seams']=[{'frame':p['frame'],'match':p['match'],
             'color':any(t is not None for t in grades.get(p['frame'],(None,{}))[0] or []) or p['frame'] in background,
@@ -770,12 +897,13 @@ export type H3Original720pProof={
   audioPacketsIdentical:true
   native720p:false
   seams?:H3SeamFinishProof[]
+  reframes?:{ frame:number;scale:number;dx:number;dy:number;radius:number }[]
   optical?:H3OpticalSeamProof[]
 }
 export function h3Original720pProof(value:unknown):H3Original720pProof|undefined{
   if(!value||typeof value!=='object'||Array.isArray(value))return undefined
   const v=value as Record<string,unknown>
-  if(Object.keys(v).length!==6+Number(v.seams!==undefined)+Number(v.optical!==undefined)
+  if(Object.keys(v).length!==6+Number(v.reframes!==undefined)+Number(v.seams!==undefined)+Number(v.optical!==undefined)
     ||!Number.isSafeInteger(v.frames)||Number(v.frames)<1||Number(v.frames)>172800||
     v.fps!==24||v.width!==1280||v.height!==720||v.audioPacketsIdentical!==true||v.native720p!==false)return undefined
   if(v.seams!==undefined){
@@ -785,6 +913,20 @@ export function h3Original720pProof(value:unknown):H3Original720pProof|undefined
       ||typeof p.match!=='boolean'||typeof p.color!=='boolean'||!Number.isFinite(p.scale)||Math.abs(p.scale-1)>.025
       ||!Number.isFinite(p.dx)||Math.abs(p.dx)>32||!Number.isFinite(p.dy)||Math.abs(p.dy)>32
       ||!p.match&&(p.color||p.scale!==1||p.dx!==0||p.dy!==0)))return undefined
+  }
+  if(v.reframes!==undefined){
+    const seams=v.seams
+    if(!Array.isArray(seams)||!Array.isArray(v.reframes)||v.reframes.length>seams.length)return undefined
+    const verifiedSeams=seams as H3SeamFinishProof[]
+    if(v.reframes.some((raw:unknown)=>{
+      if(!raw||typeof raw!=='object'||Array.isArray(raw))return true
+      const p=raw as Record<string,unknown>
+      return !verifiedSeams.some(s=>s.frame===p.frame&&!s.match)
+        ||typeof p.radius!=='number'||!Number.isInteger(p.radius)||p.radius<12||p.radius>43
+        ||typeof p.scale!=='number'||!Number.isFinite(p.scale)||Math.abs(p.scale-1)>.025
+        ||typeof p.dx!=='number'||typeof p.dy!=='number'||!Number.isFinite(p.dx)||!Number.isFinite(p.dy)
+        ||Math.abs(p.dx)>51||Math.abs(p.dy)>29
+    }))return undefined
   }
   if(v.optical!==undefined){
     if(!Array.isArray(v.optical)||!Array.isArray(v.seams))return undefined
@@ -809,6 +951,21 @@ const existsFile=async(path:string)=>{
   try{const st=await lstat(path);if(!st.isFile()||st.isSymbolicLink())throw Error('Artefacto de acabado invalido.');return true}
   catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return false;throw e}
 }
+export async function ensureSeamTools(python:string,signal:AbortSignal):Promise<void>{
+  const opticalRoot=join(dirname(python),'phoenix-h3-finish-tools-v1')
+
+  const opticalStat=()=>lstat(opticalRoot).catch((e:unknown)=>{if(e&&typeof e==='object'&&'code' in e&&e.code==='ENOENT')return undefined;throw e})
+  let opticalInfo=await opticalStat()
+  if(process.platform==='win32'&&process.arch==='x64'&&!opticalInfo){
+    // One-time dependency acquisition; actual video, audio and inference remain local.
+    await promisify(execFile)(python,['-I','-c',provisionH3OpticalFinishProfile,opticalRoot],
+      { signal,windowsHide:true,timeout:190_000,maxBuffer:64*1024,encoding:'utf8' })
+    opticalInfo=await opticalStat()
+  }
+  const usable=!!opticalInfo?.isDirectory()&&!opticalInfo.isSymbolicLink()
+  if(!usable)throw Error('El perfil optico verificado no esta disponible; se conserva el master nativo.')
+}
+
 /** Creates a separate HD delivery copy after native QA. Never overwrites either source or a previous finish. */
 export async function finishApprovedH3Original720p(
   python:string,root:string,source:string,signal:AbortSignal,seamPlan:readonly H3SeamFinishBoundary[]=[],
@@ -819,22 +976,14 @@ export async function finishApprovedH3Original720p(
   if(!rel||rel==='..'||rel.startsWith('..'+sep)||isAbsolute(rel)||file.toLowerCase()!==source.toLowerCase()||!await existsFile(source))
     throw Error('Master fuera del espacio de produccion autorizado.')
   const sourceSha=await digestFile(source,signal),folder=dirname(source)
-  const opticalRoot=join(dirname(python),'phoenix-h3-finish-tools-v1')
-  const needsOptical=seamPlan.some(p=>p.match)&&process.platform==='win32'&&process.arch==='x64'
-  const opticalStat=()=>lstat(opticalRoot).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
-  let opticalInfo=await opticalStat()
-  if(needsOptical&&!opticalInfo){
-    // One-time dependency acquisition; actual video, audio and inference remain local.
-    await promisify(execFile)(python,['-I','-c',provisionH3OpticalFinishProfile,opticalRoot],
-      { signal,windowsHide:true,timeout:190_000,maxBuffer:64*1024,encoding:'utf8' })
-    opticalInfo=await opticalStat()
-  }
-  const useOptical=needsOptical&&!!opticalInfo?.isDirectory()&&!opticalInfo.isSymbolicLink()
-  if(needsOptical&&!useOptical)throw Error('El perfil optico verificado no esta disponible; se conserva el master nativo.')
-  const variant=seamPlan.length?(useOptical?'optical-v8-':'color-v6-')+createHash('sha256').update(JSON.stringify(seamPlan)).digest('hex').slice(0,12):'color-v1'
+  if(seamPlan.length)await ensureSeamTools(python,signal)
+  const useOptical=seamPlan.some(p=>p.match)&&process.platform==='win32'&&process.arch==='x64'
+  const variant=seamPlan.length?(useOptical?'optical-v11-':'color-v9-')+createHash('sha256').update(JSON.stringify(seamPlan)).digest('hex').slice(0,12):'color-v1'
   const output=join(folder,'master-hd720-'+variant+'-'+sourceSha.slice(0,16)+'.mp4'),receipt=output+'.json'
   const bound=(proof:H3Original720pProof)=>
-    JSON.stringify(proof.seams?.map(({ frame,match })=>({ frame,match }))??[])===JSON.stringify(seamPlan)
+    JSON.stringify(proof.seams?.map(({ frame,match })=>({ frame,match }))??[])
+      ===JSON.stringify(seamPlan.map(({ frame,match })=>({ frame,match })))
+    &&(proof.reframes??[]).every(r=>seamPlan.some(p=>p.frame===r.frame&&p.probe))
     &&(!useOptical||proof.optical!==undefined)
   const readExisting=async()=>{
     if(!await existsFile(output)||!await existsFile(receipt))throw Error('Acabado sin recibo completo; se conserva el master nativo.')
@@ -843,12 +992,25 @@ export async function finishApprovedH3Original720p(
     const proof=h3Original720pProof(r.proof)
     if(Object.keys(r).length!==4||r.version!==1||r.sourceSha!==sourceSha||!proof||!bound(proof)||
       r.outputSha!==await digestFile(output,signal))throw Error('Recibo HD o contenido alterado.')
+    if(seamPlan.length){
+      const auditPath=output+'.encoded-seams-v1.json'
+      const encoded=await promisify(execFile)(python,['-I','-c',encodedSeamAudit,source,output,JSON.stringify(seamPlan.map(({ frame })=>({ frame })))],
+        { signal,windowsHide:true,timeout:3600000,maxBuffer:2097152,encoding:'utf8' })
+      const report=JSON.parse(encoded.stdout) as SeamAudit
+      if(await digestFile(output,signal)!==r.outputSha||await digestFile(source,signal)!==sourceSha)throw Error('Changed during seam audit')
+      const evidence=JSON.stringify({ sourceSha,outputSha:r.outputSha,analysisWidth:640,analysisHeight:360,plan:seamPlan,report })
+      if(!await existsFile(auditPath))await writeFile(auditPath,evidence,{ flag:'wx',signal })
+      verifySeamAudit(report,proof.frames,seamPlan)
+    }
     return output
   }
   if(await existsFile(output)||await existsFile(receipt))return readExisting()
   const temp=join(folder,'hd720-'+randomUUID()+'.pending.mp4')
   try{
-    const result=await promisify(execFile)(python,['-I','-c',useOptical?videoOnlyLocalH3+localH3OpticalFinish:finishLocalH3Original720p,source,temp,JSON.stringify(seamPlan)],
+    const program=useOptical?videoOnlyLocalH3+localH3JumpRegistration+localH3OpticalFinish:finishLocalH3Original720p
+    const packed=deflateSync(JSON.stringify([program,seamPlan])).toString('base64')
+    const bootstrap='import sys,json,zlib,base64;code,plan=json.loads(zlib.decompress(base64.b64decode(sys.argv.pop())));sys.argv.append(json.dumps(plan));exec(code)'
+    const result=await promisify(execFile)(python,['-I','-c',bootstrap,source,temp,packed],
       { signal,windowsHide:true,timeout:60*60_000,maxBuffer:64*1024,encoding:'utf8' })
     const proof=h3Original720pProof(JSON.parse(result.stdout.trim()))
     if(!proof||!bound(proof)||!await existsFile(temp)||await digestFile(source,signal)!==sourceSha)throw Error('El acabado no conservo la fuente.')

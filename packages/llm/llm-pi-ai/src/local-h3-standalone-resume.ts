@@ -30,6 +30,7 @@ function sameVideoRequest(text:string):boolean {
     '\\b(?:corrige|repara|arregla|soluciona)\\s+(?:automaticamente\\s+)?(?:cualquier|los|las|todos los|todas las)\\s+'
     +'(?:defectos?|errores?|fallos?|problemas?|incoherencias)(?:\\s+que\\s+(?:encuentres|detectes|identifiques))?\\b','gu')
   let creativeRequest=request.replace(genericSpanish,'')
+    .replace(/\b(?:corrige|repara|arregla|soluciona)\s+(?:(?:solo|automaticamente)\s+)?(?:la parte|la toma|el fragmento|el tramo)\s+defectuos[ao]\b/gu,'')
     .replace(/\b(?:fix|repair|correct)\s+(?:any|all|the)\s+(?:defects?|errors?|issues?|problems?)(?:\s+you\s+(?:find|detect))?\b/gu,'')
   // A reference-only quality repair is not an editorial rewrite when the human
   // explicitly requires the same script and forbids creating another plan.
@@ -572,7 +573,12 @@ function hasExplicitPreservationQuote(quote:string):boolean {
   const preserve=/\b(?:intact[ao]|intact|igual|conserv\w*|preserv\w*|unchanged|keep|sin tocar|no tocar)\b/u
   const second=/\b(?:segunda toma|segundo corte|segunda|second shot|second cut|toma 2|shot 2|ultima toma|last shot)\b/u
   const only=/\b(?:solo|solamente|unicamente|only|just)\b/u
-  return quote.length<=1000&&first.test(words)&&preserve.test(words)&&second.test(words)&&only.test(words)
+  // Require preservation to refer to the first shot and exclusivity to the second.
+  // Unrelated instructions such as "only ambient sound" or "preserve the receipts"
+  // must not convert a fresh storyboard into an unresolvable repair.
+  const close=(a:RegExp,b:RegExp)=>new RegExp('(?:'+a.source+')[^.;:!?]{0,30}(?:'+b.source+')','u').test(words)
+  return quote.length<=1000&&(close(first,preserve)||close(preserve,first))
+    &&(close(only,second)||close(second,only))
 }
 
 /** Guard for an explicit preservation contract when the model mistakenly submits a whole brief.

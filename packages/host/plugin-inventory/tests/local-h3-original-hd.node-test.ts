@@ -71,3 +71,30 @@ test('verified adjacent pixel evidence qualifies continuous framing without a sc
   const change=[shots[0]!,{ ...shots[1]!,scene:'The lights go out.' }]
   assert.deepEqual(planH3SeamFinish(change,[144],measured),[{ frame:144,match:false }])
 })
+
+void test('a verified translated background is probed without authorizing a color match or intentional cut',()=>{
+  const a={ keepFrames:144,continuation:false,scene:'Waiting',anchor:'Daylight' }
+  const metric=[{ frame:144,pixelDifference:.093275,histogramDifference:.105967,colorShift:.024183 }]
+  const probe=(scene:string,verified=[144])=>planH3SeamFinish([a,{ ...a,scene }],verified,metric)[0]
+  assert.deepEqual(probe('Static shot'),{ frame:144,match:false,probe:true })
+  assert.equal(probe('Static shot',[])?.probe,undefined)
+  assert.equal(probe('Hard cut')?.probe,undefined)
+  assert.equal(probe('Cambio de lugar')?.probe,undefined)
+})
+
+import { execFileSync } from 'node:child_process'
+import { localH3JumpRegistration } from '../src/local-h3-finish-runtime.ts'
+const py=process.env.PHOENIX_H3_TEST_PYTHON
+void test('registers coherent motion across both sides and ignores flat, unrelated and already stable images',{ skip:!py },()=>{
+  execFileSync(py!,['-I','-c','import numpy as np\n'+localH3JumpRegistration+String.raw`
+r=np.random.default_rng(12)
+a=r.normal(100,35,(240,432))
+b=np.roll(a,-25,axis=0)
+s,d=register_jump(a,b)
+assert abs(s-1)<.001 and abs(d[1]+25)<.1
+assert register_jump(a,a) is None
+assert register_jump(a,r.normal(100,35,a.shape)) is None
+assert register_jump(a,np.zeros_like(a)) is None
+assert register_jump(a,np.roll(a,31,axis=0)) is None
+`])
+})

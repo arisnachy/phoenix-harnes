@@ -180,6 +180,8 @@ if sorted(set(boundaries))!=boundaries or any(b<=0 or b>=expected for b in bound
 edges=[0,*boundaries,expected]
 if any(not 14<=b-a<=384 for a,b in zip(edges,edges[1:])):raise ValueError('Unsupported optical shot duration')
 matched=[p['frame'] for p in plan if p['match']]
+boxes,reframes=jump_plan(src,plan,expected)
+jump_light=JumpLight(reframes)
 samples=windows(src,matched)
 measured={b:analyze(samples,b) for b in matched}
 W,H=1280,720;dims=np.array([W,H],float);center=dims/2;native=np.array([864,480],float)
@@ -220,12 +222,16 @@ def frames():
             previous=torch.from_numpy(raw[-8:].copy()).float().div_(255)
             for k,f in enumerate(raw):
                 q,m=at(transforms[j],a+k);z=base*q;m=base*m
+                if a+k in boxes:
+                    from PIL import Image
+                    f=np.asarray(jump_light.apply(jump_apply(Image.fromarray(f),boxes,a+k),a+k))
                 rgb=cv.resize(f,(W,H),interpolation=cv.INTER_LANCZOS4)
                 matrix=np.array([[z[0],0,(1-z[0])*center[0]+m[0]],[0,z[1],(1-z[1])*center[1]+m[1]]],np.float32)
                 yield av.VideoFrame.from_ndarray(cv.warpAffine(rgb,matrix,(W,H),flags=cv.INTER_CUBIC,borderMode=cv.BORDER_REPLICATE),format='rgb24')
 try:
     count=write_video(frames(),W,H,{'crf':'16','preset':'fast'})
     if count!=expected:raise ValueError('Optical finish changed clock')
+    check_jumps(dst,reframes)
     observed=windows(dst,matched);optical=[];seams=[]
     for p in plan:
         b=p['frame']
@@ -242,7 +248,7 @@ try:
             velocityY=float(v[1]),residualX=float(residual[0]),residualY=float(residual[1]),
             displacement=displacement,support=m[2]))
         seams.append(dict(frame=b,match=True,color=True,scale=float(s[0]),dx=float(d[0]),dy=float(d[1])))
-    print(json.dumps(dict(frames=count,fps=24,width=W,height=H,audioPacketsIdentical=True,native720p=False,seams=seams,optical=optical)))
+    print(json.dumps(dict(frames=count,fps=24,width=W,height=H,audioPacketsIdentical=True,native720p=False,seams=seams,optical=optical,reframes=reframes)))
 except BaseException:
     dst.unlink(missing_ok=True)
     raise

@@ -1,5 +1,6 @@
+import { openingGeometry,openingMismatch } from './local-h3-encoded-seams.js'
 import { HarnessError } from '@phoenix-ai/dsh-llm'
-import { finishApprovedH3Original720p,planH3SeamFinish,type H3SeamFinishBoundary,type H3SeamMeasuredMetric } from './local-h3-finish-runtime.js'
+import { ensureSeamTools,finishApprovedH3Original720p,planH3SeamFinish,type H3SeamFinishBoundary,type H3SeamMeasuredMetric } from './local-h3-finish-runtime.js'
 import { recoverH3OpeningGuide, h3SubjectContextRect, nikoVisualIdentityReferences, buildH3PortraitEditPrompt } from './local-h3-niko-anchors.js'
 import { reframeH3ApprovedPortrait } from './local-h3-reframe.js'
 import { assessDiscardedNikoEnding } from './local-h3-niko-tail.js'
@@ -457,6 +458,21 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
           top=Math.max(0,Math.min(H-h,Math.round((center?.y??H/2)-h/2)))
         const crop=await cropPng(source,{ left,top,width:w,height:h },signal)
         const png=await resizePng(crop,864,480,signal)
+        if(input.lockCamera&&stage!=='prior-crop'){
+          await ensureSeamTools(media.python,signal)
+          const a=join(root,randomUUID()+'.png'),b=join(root,randomUUID()+'.png')
+          try{
+            await writeFile(a,priorFrame,{ flag:'wx',signal })
+            await writeFile(b,png,{ flag:'wx',signal })
+            const result=await run(media.python,['-I','-c',openingGeometry,a,b],{ signal,windowsHide:true,timeout:20000 })
+            const reason=openingMismatch(JSON.parse(result.stdout) as Parameters<typeof openingMismatch>[0])
+            if(reason){
+              if(stage==='reference-edit')editFinding={ png,reason }
+              await input.onCandidate?.({ png,stage,status:'mismatch',reason })
+              return undefined
+            }
+          }finally{await unlink(a).catch(()=>{});await unlink(b).catch(()=>{})}
+        }
         const check=await verifyH3Anchor({ png,prompt:input.prompt,references:input.references,ordinal:input.ordinal,
           anatomyRequired:true,canonicalProportionRequired:true,
           ...(priorFrame?{ priorFrame }:{}),
@@ -476,6 +492,15 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
           ...(drawReturnScene?{ currentPhysicalReference:priorFrame }:{}),
           prompt:'Use the supplied historical approved frame ONLY for the original spatial geometry and cast. Apply the latest observed physical state below; do not reuse an obsolete object state. '+input.prompt },
         drawReturn,deps.lease,edited=>candidate(edited,'reference-edit'),()=>editFinding)
+      }
+      // Test the full retained frame before any portrait crop changes lens or head size.
+      if(input.lockCamera&&sameLocation&&!explicitEllipsis&&!input.requireDistinctOpening){
+        const full=await candidate(priorFrame,'prior-crop')
+        if(full||!drawScene)return full
+        const framing='Start at exactly the supplied framing, subject size, horizon, exposure and white balance. '
+          +'Keep the lens and screen coordinates fixed at frame zero. Begin any planned camera movement afterwards. '
+        return await recoverH3OpeningGuide({ ...input,prompt:framing+input.prompt,previousFrame:priorFrame,previousFrameOnly:true },
+          drawScene,deps.lease,edited=>candidate(edited,'reference-edit'),()=>editFinding)
       }
       let subjectContext:Buffer|undefined
       if(samePlace&&priorFrame&&input.cast.length===1&&input.references.length===1){
@@ -613,6 +638,7 @@ print(json.dumps({'correlation':float(z[i]/den),'lagMs':lag/24}))`
       const visual=await check({ candidateSha:c.video.sha,storyBoard:input.scene,timeline:input.timeline,
         references:refs,
         rawFrames:c.deliveredFrames,trimHead:0,trimTail:visualTrim,speechExpected:!!input.line.trim(),
+        recheckUnclearNarrative:true,
         ...(spokenBounds&&input.speaker?{ speech:{ speaker:input.speaker,startFrame:Math.floor(spokenBounds.start*24),
           endFrame:Math.ceil(spokenBounds.end*24) } }:{}) },signal)
       // Full-scene review cannot establish an exact cut. Compare the retained source pixels
@@ -866,7 +892,7 @@ print(json.dumps(measure_native_retained_seam(a,b,previous_sha=ah,following_sha=
         return decision
       }catch{signal.throwIfAborted();return pending}
     },
-    reviewAssembledVisual:async(master,targetFrames,clocks,references)=>{
+    reviewAssembledVisual:async(master,targetFrames,clocks,references,contract)=>{
       let endFrame=0
       const shots=clocks.map((clock,i)=>{
         const startFrame=endFrame;endFrame+=clock.keepFrames
@@ -926,7 +952,7 @@ print(json.dumps(measure_native_retained_seam(a,b,previous_sha=ah,following_sha=
         const receipt=master+'.seam-review-v3-'+candidateSha+'.json'
         await writeFile(receipt,JSON.stringify(report),{ flag:'wx',signal }).catch((e)=>{if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e})
         const decision=assessNikoMasterVisualReview(report,review.windows)
-        if(decision.status==='consistent-samples')approvedSeamFinish={ sha:candidateSha,plan:planH3SeamFinish(clocks,decision.boundaries,measured.status==='measured'&&measured.candidateSha===candidateSha?measured.boundaryMetrics:undefined) }
+        if(decision.status==='consistent-samples')approvedSeamFinish={ sha:candidateSha,plan:planH3SeamFinish(clocks,decision.boundaries,measured.status==='measured'&&measured.candidateSha===candidateSha?measured.boundaryMetrics:undefined,contract) }
         if(decision.status==='consistent-samples'&&originalPlan.series&&targetFrames===288){
           const persisted=await readFile(receipt,{ signal })
           if(hash(persisted)===hash(Buffer.from(JSON.stringify(report))))

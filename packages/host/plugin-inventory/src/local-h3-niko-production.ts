@@ -144,6 +144,7 @@ export interface NikoProductionDeps extends AnchorDeps {
     prior:Asset & { frames:number;lastKeptFrame:number }
     references:readonly IdentityRef[]
     editorialDirection?:string
+    lockCamera?:true
     requireDistinctOpening?:true
     historicalWide?:Asset & { frames:number;lastKeptFrame:number }
     deferredOpening?:true
@@ -169,7 +170,7 @@ export interface NikoProductionDeps extends AnchorDeps {
   reviewAssembledAudio?: (master:string,targetFrames:number,clocks:readonly NikoShotClock[]) =>
   Promise<string|NikoMasterAudioReview|undefined>
   reviewAssembledVisual?: (master:string,targetFrames:number,clocks:readonly NikoShotClock[],
-    references:readonly { label:string;png:Buffer;sha:string }[]) => Promise<NikoMasterVisualReview>
+    references:readonly { label:string;png:Buffer;sha:string }[],contract?:NikoTimeline['continuity']) => Promise<NikoMasterVisualReview>
 }
 export type NikoMasterAudioReview={ status:'dialogue-corroborated'|'needs-review';warning:string }
 /** Keep coated evidence and accepted takes; review is not approval or a command to regenerate. */
@@ -325,6 +326,13 @@ function continuityContext(memory:Record<string,unknown>|undefined):string{
     +'Carry physical state only for shared entities and the same location. Track background extras, their positions, directions, actions and motion as well as protagonists. '
     +'Visible extras do not become speaking subjects. Account for occlusion, perspective or motivated exits; do not invent unrelated props or characters in a new scene. '
     +'Future action is planned, not observed; the opening must remain compatible with it.'
+}
+
+export function lockH3OpeningCamera(direction:string):boolean{
+  const text=direction.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+  const changed=/\b(?:cut to|cuts to|hard cut|reverse|contraplano|wider|new angle|different angle|otro angulo|corte a|cambio de plano)\b/u
+  const reset=/\b(?:flashback|time jump|time skip|salto temporal|new location|different location|nuevo lugar|otra escena)\b/u
+  return !changed.test(text)&&!reset.test(text)
 }
 
 /** Keep the still contract separate from the video action contract: a pending
@@ -921,6 +929,8 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           openingGuide=await deps.prepareOpeningGuide({ ordinal,group,prompt:guidePrompt,cast:clock.cast,
             ...(anchor.deferredOpening?{ deferredOpening:true as const }:{}),
             prior,references:anchor.returning,
+            ...(observedStill&&!returningCast&&!historicalWide&&lockH3OpeningCamera(clock.scene+' '+clock.anchor)
+              ?{ lockCamera:true as const }:{}),
             ...(returningCast?{ requireDistinctOpening:true as const }:{}),
             ...(historicalWide?{ historicalWide }:{}),
             ...(observedStill?{ editorialDirection:observedStill.editorialDirection }
@@ -1325,7 +1335,8 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
     const anchorRefs=await masterAnchorReferences(folder,anchors,revision,repairs)
     const canReviewSeam=deps.reviewAssembledVisual&&total>1
     if(canReviewSeam&&!joinedSpeech)await progress('review',total)
-    const visualReview=canReviewSeam?await deps.reviewAssembledVisual?.(output,timeline.targetFrames,timeline.shots,anchorRefs):undefined
+    const visualReview=canReviewSeam
+      ?await deps.reviewAssembledVisual?.(output,timeline.targetFrames,timeline.shots,anchorRefs,timeline.continuity):undefined
     if(canReviewSeam&&visualReview?.status!=='consistent-samples')throw new HarnessError(
       'Area de mejora: el candidato montado y sus tomas se conservaron, pero NO ES ENTREGA APROBADA. '
       +'Continuidad fisica del montaje pendiente: '+(visualReview?.reason??'No se pudo verificar el montaje.')

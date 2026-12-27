@@ -1,7 +1,7 @@
 import { explicitH3OrdinalRepair } from '@phoenix-ai/dsh-llm'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation, findExplicitSplit24Draft, findExplicitSplit60Draft, findExplicitSplit60PreencoderResume, closeSingleTerminalStateOut } from '../src/local-h3-standalone-resume.ts'
+import { explicitTwoShotPreservation, findLocalH3StandaloneResume, findDeliveredH3Artifact, findH3SavedOperation, findExplicitSplit24Draft, findExplicitSplit60Draft, findExplicitSplit60PreencoderResume, closeSingleTerminalStateOut } from '../src/local-h3-standalone-resume.ts'
 
 const human=(text:string)=>({ type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'text',text }] } })
 const call=(callId:string,args:unknown)=>({ type:'tool/call',data:{
@@ -688,4 +688,25 @@ void test('a saved reference-only empty retry recovers the uniquely bound origin
   assert.deepEqual(findLocalH3StandaloneResume([...base,natural,call('next',{})],'next'),{ kind:'resume',args:plan,replayHumanQuote:'Crea un corto con dos tomas' })
   assert.equal(findLocalH3StandaloneResume([...base.slice(0,-2),progress('empty','f'.repeat(64)),unclear('empty'),natural,call('next',{})],'next').kind,'unavailable')
   assert.equal(findLocalH3StandaloneResume([...base,human('Continua la misma produccion pero cambia el final'),call('next',changed)],'next').kind,'normal')
+})
+
+void test('a fresh two-shot production with ambient-only audio and retained receipts is not a repair request',()=>{
+  const quote='Genera un video local de 12 segundos. Primera toma: sale vapor. Segunda toma: cae una gota. Solo sonido ambiente de lluvia, sin voz. Conserva la produccion y sus recibos si falla una verificacion.'
+  assert.equal(explicitTwoShotPreservation([human(quote),call('fresh',original)],'fresh'),undefined)
+  const repair='Ahora deja el corto con la primera toma intacta y solo la segunda bien empalmada.'
+  assert.equal(explicitTwoShotPreservation([human(repair),call('edit',original)],'edit'),repair)
+  const other='Conserva la primera toma y corrige solamente la segunda toma.'
+  assert.equal(explicitTwoShotPreservation([human(other),call('edit',original)],'edit'),other)
+})
+
+void test('generic correction of a defective part reuses the immutable saved video rather than blocking the resume',()=>{
+  const plan={ ...original,nativeAudio:{ language:'Spanish',voice:'none',soundscape:'Rain',music:'N/A' } }
+  const revision='a'.repeat(64),sha='b'.repeat(64)
+  const start=[human('Genera el video'),call('first',plan),
+    { type:'tool/media-preview',data:{ callId:'first',kind:'accepted',previewId:revision+':accepted:1:'+sha } },
+    { type:'tool/media-preview',data:{ callId:'first',kind:'candidate',previewId:revision+':candidate:2:'+sha } },
+    result('first','PHOENIX_H3_QA_TERMINAL')]
+  const prompt='Reanuda el mismo video sin cambios. Vuelve a evaluar el candidato guardado con la evidencia visual ampliada. Conserva literalmente el guion, la duracion, las referencias y la toma ya aprobada. No generes otro plan; si se confirma un defecto, corrige la parte defectuosa y continua autonomamente.'
+  assert.equal(findLocalH3StandaloneResume([...start,human(prompt),call('resume',{})],'resume').kind,'resume')
+  assert.equal(findLocalH3StandaloneResume([...start,human(prompt+' Cambia el final.'),call('new',{})],'new').kind,'normal')
 })
