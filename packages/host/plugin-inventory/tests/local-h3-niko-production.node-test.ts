@@ -686,3 +686,19 @@ test('targeted vocal repair can change only explicit delivery, never casting or 
   assert.equal(shotDelivery(scene,line,{ ordinal:3,direction:'Preserve action',replacementScene:'Actor lowers head. [delivery: warm reassurance]' }),'warm reassurance')
   assert.throws(()=>shotDelivery(scene,line,{ ordinal:3,direction:'[delivery: slow]',replacementScene:'Actor pauses. [delivery: fast]' }),/indicaci.n/u)
 })
+
+test('Original keeps voice metadata outside speech and ends the speaking interval on the exact literal',()=>{
+  const line='Hola, soy Ken. Hoy armo algo grande.'
+  const scene='Ken turns. [speaker: Ken] Ken habla con los brazos alzados.'
+  const voice='Voz masculina de caricatura, tono jugueton, espanol latinoamericano neutro.'
+  const plan={ workspace:'test',imagePrompt:'Ken',videoPrompt:'Ken turns.',scenes:[scene],dialogue:[line],durationSeconds:6,
+    nativeAudio:{ language:'Spanish',voice,soundscape:'Room tone',music:'N/A' } }
+  for(const guide of [{},{ actorSeconds:3 }]){
+    const prompt=buildNikoShotPrompt(plan,1,scene,line,'Ken',voice,{ ...guide,cast:['Ken'],speakerReference:true,continuation:false,
+      deliveredFrames:158,keepFrames:144,followingContinuation:false,plainDialogue:true })
+    assert.equal(prompt.split(line).length,2)
+    assert.ok(prompt.split('summary:')[0]?.includes(voice))
+    assert.ok(!prompt.split('detailed_description:')[1]?.includes(voice))
+    assert.match(prompt.split(JSON.stringify(line))[1]??'',/^\s*\[\d+(?:\.\d+)?s-/u)
+  }
+})

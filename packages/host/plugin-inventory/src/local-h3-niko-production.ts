@@ -546,10 +546,14 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
   const actor=speakerIndex>=0?'<Subject '+(speakerIndex+1)+'> ':''
   const id='(S'+(voiceIndex>=0?voiceIndex+1:1)+')'
   const label=speaker?actor+id:''
+  // Original can vocalize prose appended after a quoted line. Keep the
+  // voice card outside the timed track and end the cue on the literal.
+  const voiceCard=context?.plainDialogue&&speaker&&line
+    ? '\n'+actor+speaker+' vocal characteristics (metadata): '+clean(voice??audio.voice).replace(/["“”]/gu,'').replace(/\s+/gu,' ')
+    :''
   const utterance=context?.plainDialogue
-    ? actor+(speaker??'The visible speaker')+' says exactly once in '+audio.language+': '+JSON.stringify(line)+'. Voice: '+(voice??audio.voice)+'.'
-      +(spokenDirection?' Acting and delivery during that same single utterance, not extra dialogue: '+spokenDirection:'')
-      +' All other characters listen with closed mouths.'
+    ? (spokenDirection?'Acting and delivery during that same single utterance, not extra dialogue: '+spokenDirection+' ':'')
+      +'All other characters listen with closed mouths. '+actor+(speaker??'The visible speaker')+' says exactly once in '+audio.language+': '+JSON.stringify(line)
     : label+' uses this voice: '+(voice??audio.voice)+'. '+spokenDirection+' Says once <d>['+audio.language+'] '+line+'</d>.'
       +' The tagged line is the sole audible dialogue.'
   // Keep the one visible speaker readable while props/gestures move. This is
@@ -584,14 +588,13 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
       if(!Number.isFinite(seconds)||seconds<=0||seconds>speechLimit-.10+1e-6)throw Error('La guía vocal no cabe en el tiempo útil de la toma.')
       const end=t(offset+seconds)
       detail=(context.continuation?'[0s-'+t(offset)+'s] Preserve the preceding motion and audio. ':'')
-        +'['+t(offset)+'s-'+end+'s] '+beforeSpeech+' '+utterance
-        +' Match mouth movement to the supplied audio, including its pauses. '+visibleSpeech
+        +'['+t(offset)+'s-'+end+'s] '+beforeSpeech+' Match mouth movement to the supplied audio, including its pauses. '+visibleSpeech+utterance+' '
         +'['+end+'s-'+storyEnd+'s] '+afterSpeech+deferredPhysicalAction(end+'s')+' Lips remain closed. Only physical ambience continues.'
     }else{
       detail='[0s-'+startRaw+'s] '+beforeSpeech+' The characters breathe quietly with lips closed. '
-        +'['+startRaw+'s-'+finishRaw+'s] '+utterance+' The speaker mouth is visible. '+visibleSpeech.replace('supplied voice window','spoken window')
+        +'['+startRaw+'s-'+finishRaw+'s] The speaker mouth is visible. '+visibleSpeech.replace('supplied voice window','spoken window')
         +(longLine?'Begin the line promptly, at natural pace with brief punctuation pauses; articulate every vowel. Compatible gestures continue during speech. ':'')
-        +'['+finishRaw+'s-'+storyEnd+'s] '+afterSpeech+deferredPhysicalAction(finishRaw+'s')+' The speaker settles with lips closed; physical ambience continues.'
+        +utterance+' ['+finishRaw+'s-'+storyEnd+'s] '+afterSpeech+deferredPhysicalAction(finishRaw+'s')+' The speaker settles with lips closed; physical ambience continues.'
     }
   }
   if(plan.retainedEventContract&&context&&context.keepFrames<context.deliveredFrames){
@@ -607,7 +610,7 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
   }
   const definitions=nikoReferenceDirective(cast,(context?.speakerReference??!!speaker)?speaker:undefined)
   return [
-    'subject_definitions:\n'+definitions,
+    'subject_definitions:\n'+definitions+voiceCard,
     'summary:\n'+(context?.continuation?'[video continuation + reference generation] Continue the accepted AV motion and ambience.'
       :'[reference generation] One audiovisual shot from the approved opening composition.'),
     'retention_analysis:\n<Picture 1>: fully_preserved - approved composition, wardrobe, persistent objects, light and visual medium.'
