@@ -6,7 +6,7 @@ import { localSpeech } from './local-speech.ts'
  */
 
 import { createHash } from 'node:crypto'
-import { CallId, contentHasFile, contentHasImage, createUserMessage, LlmError, offloadRequestImagesWithPolicy, requestImageHandleText } from '@phoenix-ai/dsh-llm'
+import { CallId, classifyLocalMedicalIntent, localExpertAttachmentHints, contentHasFile, contentHasImage, createUserMessage, LlmError, offloadRequestImagesWithPolicy, requestImageHandleText } from '@phoenix-ai/dsh-llm'
 import type { ContentBlock, GenerateOptions, Message } from '@phoenix-ai/dsh-llm'
 import type {
   AttachmentId,
@@ -73,6 +73,40 @@ function estimateToolsChars(tools: NonNullable<GenerateOptions['tools']>): numbe
   return chars
 }
 
+/** An explicit local ECG task delegates the original digital attachment, not a transcription of its samples. */
+function ecgCandidate(message: Message): { file: FileAttachmentRef; explicit: boolean } | undefined {
+  if (message.role !== 'user' || message.source.kind !== 'user') return undefined
+  const files=message.content.filter(block=>block.type==='file')
+  const file=files[0]?.attachment
+  if (files.length!==1 || file?.mediaType!=='application/json' || message.content.some(block=>block.type==='image')) return undefined
+  const intent=classifyLocalMedicalIntent(flattenText(message),localExpertAttachmentHints(message.content))
+  return intent==='ecg'||intent==='conditional-signal' ? { file,explicit:intent==='ecg' } : undefined
+}
+
+function dedicatedEcgFile(message:Message):FileAttachmentRef|undefined {
+  const candidate=ecgCandidate(message)
+  return candidate?.explicit?candidate.file:undefined
+}
+
+/** Recognize the digital envelope, not its clinical validity. Exact samples and final validation stay in the Host. */
+function isDigitalEcgEnvelope(data:Uint8Array):boolean {
+  if (data.byteLength>12*1024**2) return false
+  try {
+    const value:unknown=JSON.parse(new TextDecoder('utf-8',{ fatal:true }).decode(data))
+    if (typeof value!=='object'||value===null||Array.isArray(value)) return false
+    const v=value as Record<string,unknown>
+    if (typeof v['sampleRateHz']!=='number'||!['mV','uV'].includes(String(v['unit']))||!Array.isArray(v['leads'])||v['leads'].length!==12) return false
+    const names=new Set<string>()
+    for (const lead of v['leads'] as unknown[]) {
+      if (typeof lead!=='object'||lead===null||Array.isArray(lead)) return false
+      const l=lead as Record<string,unknown>
+      if (typeof l['name']!=='string'||!Array.isArray(l['samples'])||!l['samples'].length) return false
+      names.add(l['name'])
+    }
+    return ['I','II','III','aVR','aVL','aVF','V1','V2','V3','V4','V5','V6'].every(name=>names.has(name))
+  } catch { return false }
+}
+
 const CONTENT_BLOCKS_CHAR_CACHE = new WeakMap<object, number>()
 
 function estimateContentBlocksChars(blocks: readonly ContentBlock[]): number {
@@ -113,7 +147,11 @@ function estimateContentBlocksChars(blocks: readonly ContentBlock[]): number {
  */
 export function estimateGenerateOptionsTokens(options: GenerateOptions): number {
   let chars = options.system?.length ?? 0
-  for (const message of options.messages) chars += estimateContentBlocksChars(message.content)
+  for (const message of options.messages) {
+    const signal=options.provider==='phoenix-local'?dedicatedEcgFile(message):undefined
+    chars += estimateContentBlocksChars(message.content)
+    if (signal) chars += 512-Math.min(signal.bytes,DEFAULT_MAX_INLINE_FILE_BYTES)
+  }
   if (options.tools !== undefined && options.tools.length > 0) {
     chars += estimateToolsChars(options.tools)
   }
@@ -993,7 +1031,7 @@ function assertSupportedImageRoles(messages: readonly Message[]): void {
 async function userContent(
   blocks: readonly ContentBlock[],
   requestImages: ReadonlyMap<AttachmentId, RequestImageAttachment>,
-  requestFiles: ReadonlyMap<AttachmentId, StoredFileAttachment & { speech?: string }>,
+  requestFiles: ReadonlyMap<AttachmentId, StoredFileAttachment & { speech?: string; expertNote?: string }>,
   maxInlineFileBytes: number,
 ): Promise<string | (TextContent | ImageContent)[]> {
   const content: (TextContent | ImageContent)[] = []
@@ -1024,6 +1062,10 @@ async function userContent(
           )
         }
         const name = safeFileName(block.attachment)
+        if (stored.expertNote) {
+          content.push({ type:'text',text:`Attached file "${name}" (${block.attachment.mediaType}, ${block.attachment.bytes} bytes). ${stored.expertNote}\n` })
+          break
+        }
         if (stored.speech) {
           content.push({ type: 'text', text: name + '\n' + stored.speech + '\n' })
           break
@@ -1125,11 +1167,16 @@ async function prepareRequestFiles(
   attachments: AttachmentStore,
   signal?: AbortSignal,
   local = false,
-): Promise<Map<AttachmentId, StoredFileAttachment & { speech?: string }>> {
+): Promise<Map<AttachmentId, StoredFileAttachment & { speech?: string; expertNote?: string }>> {
   const human = new Map<AttachmentId, FileAttachmentRef>()
+  const delegatedEcg = new Set<AttachmentId>()
+  const possibleEcg = new Set<AttachmentId>()
   if (local) {
     for (const msg of messages) {
-      if (msg.role === 'user' && msg.source.kind === 'user') collectFileRefs(msg.content, human)
+      if (msg.role !== 'user' || msg.source.kind !== 'user') continue
+      collectFileRefs(msg.content, human)
+      const candidate=ecgCandidate(msg)
+      if (candidate) (candidate.explicit?delegatedEcg:possibleEcg).add(candidate.file.attachmentId)
     }
   }
   const refs = new Map<AttachmentId, FileAttachmentRef>()
@@ -1137,6 +1184,10 @@ async function prepareRequestFiles(
   const entries = await Promise.all([...refs.values()].map(async (ref) => {
     const stored = await attachments.readFile(ref, signal)
     if (human.has(ref.attachmentId) && stored.ref.attachmentId === ref.attachmentId && stored.data.byteLength === ref.bytes) {
+      if (delegatedEcg.has(ref.attachmentId)
+        || possibleEcg.has(ref.attachmentId)&&isDigitalEcgEnvelope(stored.data)) return [ref.attachmentId, {
+        ...stored, expertNote:'Digital ECG attachment reserved for local_ecg_expert. The exact original samples remain available to the Host; call the expert only for a current authorized attachment, never a historical one. Do not infer results from this descriptor or invent samples.',
+      }] as const
       const speech = await localSpeech(ref.mediaType, stored.data, signal)
       if (speech) return [ref.attachmentId, { ...stored, speech }] as const
     }

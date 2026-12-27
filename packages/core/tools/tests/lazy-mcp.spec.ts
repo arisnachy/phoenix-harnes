@@ -1913,3 +1913,42 @@ it('offers the authorized native-media inspector on audiovisual review without o
   const verdict=await ctx.tools.execute({ signal,callId:CallId('actual-inspect-offered'),name:inspect,agent:local,arguments:{} })
   expect(verdict.isError).toBe(false)
 })
+
+
+it('offers exact local expert schemas up front under a small catalog and does not substitute video for music',async()=>{
+  const { ctx,agent }=await mount()
+  try{
+    for(const name of ['local_expert_status','local_medical_expert','local_ecg_expert','local_anatomy_segmentation','local_music_generation','local_video_generation'])ctx.tools.register(tool(name))
+    const local=Object.assign(agent,{ options:{ provider:'phoenix-local' } })
+    const assemble=(text:string)=>ctx.systemPrompt.assemble({ scope:local,requestProvider:'phoenix-local',incomingUserText:text,
+      localToolBudget:{ maxTools:2,maxSchemaChars:800 } })
+    const music=(await assemble('Crea una pista musical original para mi video')).tools.map(t=>t.name)
+    expect(music).toContain('local_music_generation')
+    expect(music).not.toContain('local_video_generation')
+    expect((await assemble('Analiza esta radiografia')).tools.map(t=>t.name)).not.toContain('local_medical_expert')
+    expect((await assemble('Analiza esta señal digital de ECG')).tools.map(t=>t.name)).toContain('local_ecg_expert')
+    expect((await assemble('Segmenta esta TC')).tools.map(t=>t.name)).toContain('local_anatomy_segmentation')
+    expect((await assemble('Hola')).tools.map(t=>t.name)).not.toContain('local_music_generation')
+  }finally{await ctx.fiber.dispose()}
+})
+
+
+it('never reoffers retired MedGemma even when a stale schema remains registered',async()=>{
+  const { ctx,agent }=await mount()
+  try{
+    for(const name of ['local_medical_expert','local_ecg_expert','local_anatomy_segmentation','local_expert_status','image_generation'])ctx.tools.register(tool(name))
+    const local=Object.assign(agent,{ options:{ provider:'phoenix-local' } })
+    const image={ type:'image',attachment:{ attachmentId:'current-image',mediaType:'image/webp',bytes:500,width:64,height:64 } }
+    const claim=async(text:string,turn:number,attachment?:unknown)=>{
+      const msg=createUserMessage({ source:{ kind:'user' },content:[{ type:'text',text },...(attachment?[attachment as never]:[])] })
+      emitAgentEvent(ctx,local,'agent/inbox/claimed',{ message:msg,turn })
+      return (await ctx.systemPrompt.assemble({ scope:local,requestProvider:'phoenix-local',incomingUserText:text,localToolBudget:{ maxTools:2,maxSchemaChars:800 } })).tools.map(t=>t.name)
+    }
+    expect(await claim('Que ves aqui?',1,image)).not.toContain('local_medical_expert')
+    expect(await claim('Hola',2)).not.toContain('local_medical_expert')
+    expect(await claim('Que significa hemoglobina 10 g/dL?',3)).not.toContain('local_medical_expert')
+    expect(await claim('Que es MedGemma?',4)).not.toContain('local_medical_expert')
+    expect(await claim('Crea una imagen de un medico',5,image)).not.toContain('local_medical_expert')
+    expect(await claim('No analices esta imagen',6,image)).not.toContain('local_medical_expert')
+  }finally{await ctx.fiber.dispose()}
+})

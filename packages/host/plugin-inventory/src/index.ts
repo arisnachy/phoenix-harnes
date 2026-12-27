@@ -1,3 +1,8 @@
+import { createLocalExpertHost } from './local-experts/default-host.ts'
+import type { HostExpertCall, HostExpertResult } from './local-experts/host.ts'
+import type { ExpertTreeSpawner } from './local-experts/python-worker.ts'
+import type { ExpertId, ExpertModality } from './local-experts/contracts.ts'
+import { fileURLToPath } from 'node:url'
 import { renderQwenVoiceArtifact, type QwenVoiceArtifactInput, type QwenVoiceArtifactReceipt } from './qwen-voice-artifact.js'
 import { composeH3FaceContactSheet } from './local-h3-visual-review.js'
 import { buildNikoLocalizedRepairPrompt, type DrawSceneInput } from './local-h3-niko-anchors.js'
@@ -230,6 +235,7 @@ export class PluginInventoryGateway extends TypertRemoteService {
   static inject = ['loader']
 
   private readonly localModel: Promise<LocalModelRuntimeManager>
+  private readonly localExperts: ReturnType<typeof createLocalExpertHost>
   private readonly chatGptWeb: ChatGptWebIntegration
   private readonly managedMcp: ManagedMcpController
   private readonly openClawConnectors: OpenClawConnectorBridge
@@ -241,6 +247,17 @@ export class PluginInventoryGateway extends TypertRemoteService {
   constructor(ctx: Context) {
     super(ctx, 'pluginInventory')
     this.localModel = createNodeLocalModelRuntimeManager()
+    this.localExperts = createLocalExpertHost({
+      root: process.env.PHOENIX_EXPERT_ROOT ?? 'E:\PHOENIX-Experts',
+      scriptsRoot: fileURLToPath(new URL('../workers/', import.meta.url)),
+      manager: this.localModel,
+      spawner: () => {
+        try {
+          const service = (ctx.get as (key: string) => unknown)('subprocess') as ExpertTreeSpawner | undefined
+          return typeof service?.spawn === 'function' ? service : undefined
+        } catch { return undefined }
+      },
+    })
     this.chatGptWeb = createChatGptWebIntegration()
     this.managedMcp = new ManagedMcpController(ctx.loader)
     this.openClawConnectors = new OpenClawConnectorBridge()
@@ -1255,6 +1272,18 @@ export class PluginInventoryGateway extends TypertRemoteService {
    * Stop local inference while leaving the Phoenix Host itself running.
    * @returns Updated sanitized Phoenix Local state.
    */
+  /** In-process expert tools only; no arbitrary process or qualification RPC. */
+  localExpertStatus(signal: AbortSignal) { return this.localExperts.status(signal) }
+
+  async executeLocalExpert(call: HostExpertCall, signal: AbortSignal): Promise<HostExpertResult> {
+    return await this.localExperts.executeForAuthorizedRequest(call, signal)
+  }
+
+  /** Local operator qualification harness only; deliberately not a language-model tool or Remote method. */
+  qualifyLocalExpert(id: ExpertId, modality: ExpertModality, signal: AbortSignal) {
+    return this.localExperts.qualifyGpu(id, modality, signal)
+  }
+
   /** Host-only bridge, not exposed to RPC callers. */
   fluxGpuConfigured(): boolean { return !qwenImagePreferred() && configuredFluxRoot() !== undefined }
 

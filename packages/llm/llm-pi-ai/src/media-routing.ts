@@ -1,5 +1,5 @@
 import { h3LibraryContext,readH3LibraryFile } from './local-h3-reference-library.ts'
-import type { GenerateOptions } from '@phoenix-ai/dsh-llm'
+import { classifyLocalMedicalIntent,localExpertAttachmentHints,type GenerateOptions } from '@phoenix-ai/dsh-llm'
 import { H3_OFFICIAL_SKILL_COMMIT,readOfficialH3PromptSkill,type OfficialH3Mode,type OfficialH3SkillResult } from './local-h3-official-skill.ts'
 
 export const qwenName = 'Qwen-Image-2.1-Turbo Q5_K_S'
@@ -182,17 +182,31 @@ export function withMediaRoute(options: GenerateOptions, resolve?: () => ReturnT
   // Keep the original composition skill available without offering H3 as a music generator.
   const musicRequest=new RegExp(
     String.raw`\b(?:haz(?:me)?|crea(?:me)?|genera(?:me)?|compone(?:me)?|compon(?:me)?|produce|quiero|make|create|compose|generate)`
-    + String.raw`\s+(?:(?:un|una|el|la|a|an|the)\s+)?(?:cancion|tema musical|musica|banda sonora|song|soundtrack|score)\b`, 'u',
+    + String.raw`\s+(?:(?:un|una|el|la|a|an|the)\s+)?(?:cancion|tema musical|tema instrumental|pista musical|pista de musica|musica|banda sonora|song|soundtrack|score)\b`, 'u',
   )
-  const audioOnly=musicRequest.test(query)
-    &&!/\b(?:video|videos|videoclip|clip|clips|movie|film|storyboard)\b/u.test(query)
-    &&!videoInquiry.test(query)
+  const explicitVideo = new RegExp(
+    String.raw`\b(?:haz(?:me)?|crea(?:me)?|genera(?:me)?|produce|renderiza|quiero|make|create|generate)`
+      +String.raw`\s+(?:(?:un|una|el|la|a|the)\s+)?(?:video|videoclip|clip|pelicula|corto|film|movie)\b`, 'u',
+  ).test(query)
+    || /\b(?:y|and)\s+(?:(?:un|una|a)\s+)?(?:video|videoclip|clip|film|movie)\b/u.test(query)
+  const audioOnly=musicRequest.test(query)&&!explicitVideo&&!videoInquiry.test(query)
   if(audioOnly){
     const id='phoenix/skills/music-composition/SKILL.md'
     const system=[options.system,'Solicitud de musica, no de video. No uses local_video_generation para sustituir el compositor. '
-      +'Usa solo una herramienta musical local con capacidad verificada; en su ausencia entrega la partitura/brief y reporta que la generacion de audio sigue pendiente.',
+      +'Usa local_music_generation. La primera solicitud explicita permite una prueba fija local del Host; si falla, indica el bloqueo sin sustituir el compositor. Solo musica original.',
     'FUENTE H3 DE REFERENCIA '+id+'\n'+readH3LibraryFile(id)+'\nFIN FUENTE '+id].filter(Boolean).join('\n')
     return { ...options,system }
+  }
+  const medicalIntent=classifyLocalMedicalIntent(text,localExpertAttachmentHints(message?.content??[]))
+  if(!explicitVideo&&medicalIntent){
+    if(medicalIntent==='medical'||medicalIntent==='conditional-medical')return options
+    const expert=medicalIntent==='segment'||medicalIntent==='conditional-volume'?'local_anatomy_segmentation':'local_ecg_expert'
+    const conditional=medicalIntent.startsWith('conditional-')
+    const guidance=conditional
+      ?'Adjunto actual potencialmente pertinente: considera '+expert+' solo si los datos reales coinciden con su modalidad y el usuario solicita esa tarea. Si no, responde con el modelo base.'
+      :'Experto local pertinente: '+expert+'. Usa la herramienta si su modalidad coincide; si faltan los datos reales, no los inventes.'
+    return { ...options,system:[options.system,guidance,
+      'La primera solicitud explicita permite una prueba fija local. Si falla, indica el bloqueo sin repetir ni sustituir el experto. Nunca conviertas una foto de ECG en senal digital; usa la vision del modelo base. Resultados preliminares para revision profesional.'].filter(Boolean).join('\n') }
   }
   const visual =
     /\b(?:imagen(?:es)?|imag(?:ne|es?)|iamgen|fotos?|videos?|clips?|peliculas?|minima[xz]|heygen|flux|iamage|series?|episodios?)\b/u

@@ -10,7 +10,7 @@ import z from '@phoenix-ai/schemastery'
 import { AnonymousEntries, NamedEntries, ScopedLayers, scopeOf, scopeTarget } from '@phoenix-ai/dsh-scope'
 import type { ScopeKey, ScopeLayer, Scoped } from '@phoenix-ai/dsh-scope'
 import type { CallId, ContentBlock, ToolSchema } from '@phoenix-ai/dsh-llm'
-import { assertNever, deepFreeze, HarnessError, classifyH3SavedIntent } from '@phoenix-ai/dsh-llm'
+import { assertNever, deepFreeze, HarnessError, classifyH3SavedIntent, classifyLocalMedicalIntent, localExpertAttachmentHints, type LocalExpertAttachmentHints } from '@phoenix-ai/dsh-llm'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import { isJsonValue, snapshotJsonValue } from '@phoenix-ai/dsh-session'
 import type { JsonValue, UserMessage } from '@phoenix-ai/dsh-session'
@@ -69,6 +69,31 @@ const SDK_RENDERERS: Record<string, (schemas: ToolSdkSchema[]) => string> = {
 
 const NATIVE_IMAGE_GENERATION_TOOL = 'image_generation'
 const LOCAL_VIDEO_TOOL = 'local_video_generation'
+const LOCAL_EXPERT_TOOLS = new Set(['local_expert_status','local_ecg_expert','local_anatomy_segmentation','local_music_generation'])
+/** High-confidence first offer; semantic tool discovery remains available for other wording. */
+function localExpertOffers(text:string|undefined,attachments?:LocalExpertAttachmentHints):string[]{
+  const query=localDiscoveryText(text??'')
+  const directMusic=new RegExp(
+    String.raw`\b(?:haz(?:me)?|crea(?:me)?|genera(?:me)?|compone(?:me)?|compon(?:me)?|produce|quiero|make|create|compose|generate)`
+      + String.raw`\s+(?:(?:un|una|el|la|a|an|the)\s+)?(?:cancion|tema musical|tema instrumental|pista musical|pista de musica|`
+      + String.raw`musica|banda sonora|song|soundtrack|score)\b`, 'u',
+  )
+  const directVideo=new RegExp(
+    String.raw`\b(?:haz(?:me)?|crea(?:me)?|genera(?:me)?|produce|renderiza|quiero|make|create|generate)`
+      + String.raw`\s+(?:(?:un|una|el|la|a|the)\s+)?(?:video|videoclip|clip|pelicula|corto|film|movie)\b`, 'u',
+  )
+  const alsoVideo=/\b(?:y|and)\s+(?:(?:un|una|a)\s+)?(?:video|videoclip|clip|film|movie)\b/u
+  const forbidden=/\b(?:no|nunca)\s+(?:me\s+)?(?:analices|interpretes|segmentes|generes|crees|hagas|compongas|produzcas)\b/u.test(query)
+  if(forbidden) return []
+  if(directMusic.test(query)&&!directVideo.test(query)&&!alsoVideo.test(query))return ['local_music_generation','local_expert_status']
+  if(directVideo.test(query))return []
+  const intent=classifyLocalMedicalIntent(text,attachments)
+  if(intent==='segment'||intent==='conditional-volume')return ['local_anatomy_segmentation','local_expert_status']
+  if(intent==='ecg'||intent==='conditional-signal')return ['local_ecg_expert','local_expert_status']
+  if(/\b(?:ecg-fm|totalsegmentator|ace-step|expertos locales)\b/u.test(query))return ['local_expert_status']
+  return []
+}
+
 const isVideoEvidenceTool=(name:string)=>name==='video_media_inspect'||/^mcp__[a-z0-9_-]+__video_media_inspect$/iu.test(name)
 const LOCAL_MEDIA_STATUS = ['local_image_status', 'local_video_status'] as const
 
@@ -179,6 +204,7 @@ function localVideoIntent(text: string | undefined): boolean {
   const query = localDiscoveryText(text)
   if(classifyH3SavedIntent(text))return true
   if(videoEvidenceOnly(text))return false
+  if(localExpertOffers(text).includes('local_music_generation'))return false
   if (videoNegatedRequest(query)
     || new RegExp(
       String.raw`\b(?:no|nunca)\s+(?:(?:me|nos|lo|la|los|las)\s+){0,2}`
@@ -1413,6 +1439,7 @@ export class ToolRuntime extends Service {
   }
 
   private readonly localHumanText = new WeakMap<ScopeKey, string>()
+  private readonly localExpertAttachments = new WeakMap<ScopeKey, LocalExpertAttachmentHints>()
   private readonly localInitialSeeded = new WeakSet<ScopeKey>()
   private readonly localWebReadPending = new WeakMap<ScopeKey, { fallbackUrl?: string; failed: boolean }>()
   private readonly publicNavigationByScope = new WeakMap<ScopeKey, PublicNavigation>()
@@ -1513,6 +1540,7 @@ export class ToolRuntime extends Service {
       const retryImage = localDiscovery(agent) ? localImageRetryContext(agent, text, message.id) : undefined
       const policyText = retryImage ?? text
       this.localHumanText.set(agent, policyText)
+      this.localExpertAttachments.set(agent,localExpertAttachmentHints(message.content))
       if (retryImage !== undefined) this.nativeImageFirst.add(agent)
       this.localInitialSeeded.delete(agent)
       this.localWebReadPending.delete(agent)
@@ -1600,6 +1628,7 @@ export class ToolRuntime extends Service {
         this.semanticMedia.delete(agent)
         this.imageCorrection.delete(agent)
         this.localHumanText.delete(agent)
+        this.localExpertAttachments.delete(agent)
         this.videoContinuation.delete(agent)
         this.nativeVideoResume.delete(agent)
         this.nativeVideoReviewComplete.delete(agent)
@@ -1627,6 +1656,10 @@ export class ToolRuntime extends Service {
           [NATIVE_IMAGE_GENERATION_TOOL,'Imágenes locales: crear y editar preservando referencias.'],
           ['local_video_status','Consultar estado de video sin generar.'],
           ['local_image_status','Consultar estado de imagen sin generar.'],
+          ['local_expert_status','Expertos locales: comprueba calificacion sin cargar pesos.'],
+          ['local_ecg_expert','ECG-FM solo senal digital actual; imagen de EKG con vision del modelo base.'],
+          ['local_anatomy_segmentation','TC/RM NIfTI o ZIP DICOM de serie unica, segmentacion local a resolucion completa.'],
+          ['local_music_generation','Musica original local separada del video.'],
         ].filter(([name])=>name&&visible.has(name))
         return catalog.length?'Capacidades registradas del Host (esquemas bajo demanda, no permisos nuevos): '
           +catalog.map(([name,purpose])=>name+': '+purpose).join(' ')
@@ -2521,6 +2554,18 @@ export class ToolRuntime extends Service {
         }
       }
     }
+    // Offer only contextual or deliberately discovered expert capabilities. The Host still verifies qualification and authority.
+    const expertOffers=requestProvider==='phoenix-local'?new Set(localExpertOffers(currentText,scope===undefined?undefined:this.localExpertAttachments.get(scope))):new Set<string>()
+    if(scope!==undefined&&requestProvider==='phoenix-local'){
+      for(const name of this.discoveredMcpTools.get(scope)??[])if(LOCAL_EXPERT_TOOLS.has(name))expertOffers.add(name)
+    }
+    definitions=definitions.filter(def=>def.name!=='local_medical_expert'&&(!LOCAL_EXPERT_TOOLS.has(def.name)||expertOffers.has(def.name)))
+    if(mode!=='code'&&requestProvider==='phoenix-local'){
+      for(const name of expertOffers){
+        const expert=view.visible.get(name)
+        if(expert&&!definitions.includes(expert))definitions.push(expert)
+      }
+    }
     const videoTool = view.visible.get(LOCAL_VIDEO_TOOL)
     definitions = definitions.filter(definition => definition.name !== LOCAL_VIDEO_TOOL)
     if (videoTool !== undefined && requestProvider === 'phoenix-local' && this.videoIntent(scope, currentText)) definitions.push(videoTool)
@@ -2551,7 +2596,7 @@ export class ToolRuntime extends Service {
       return { schemas:[],knownNames:[...view.knownNames] }
     const visible = this.modelVisibleDefinitions(definitions, agent)
     if(scope!==undefined&&mode!=='code'&&requestProvider==='phoenix-local'){
-      const evidence=visible.filter(def=>isVideoEvidenceTool(def.name)).map(def=>def.name)
+      const evidence=visible.filter(def=>isVideoEvidenceTool(def.name)||LOCAL_EXPERT_TOOLS.has(def.name)).map(def=>def.name)
       if(evidence.length)this.eagerLocalTools.set(scope,new Set([...(this.eagerLocalTools.get(scope)??[]),...evidence]))
     }
     // The measured resident catalog is selected afresh from the current scope.

@@ -1374,3 +1374,36 @@ it('retains the complete synthetic 38744-character native video guide in real lo
   // admitted schemas even when a larger context must be negotiated first.
   expect(measurePhoenixLocalTextTurn(options,8192,2048,0.65).options.tools).toEqual(tools)
 })
+
+describe('local digital ECG attachment projection', () => {
+  const raw=JSON.stringify({ sampleRateHz:500,unit:'mV',leads:['I','II','III','aVR','aVL','aVF','V1','V2','V3','V4','V5','V6'].map(name=>({ name,samples:Array.from({ length:2500 },(_,j)=>j/1234) })) })
+  const data=new TextEncoder().encode(raw)
+  const attachment=fileRef({ mediaType:'application/json',name:'signal.json',bytes:data.length })
+  const input=createUserMessage({ source:{ kind:'user' },content:[{ type:'file',attachment },{ type:'text',text:'Analiza este ECG digital de 12 derivaciones' }] })
+  it('keeps the exact signal available to ECG-FM without projecting its samples into Qwen or inflating its context budget',async()=>{
+    const opts={ ...request([input]),provider:'phoenix-local',model:'phoenix-local' }
+    const ctx=await toPiContext(opts,fileStore(async value=>({ ref:value,data })))
+    const body=JSON.stringify(ctx.messages)
+    expect(body).toContain('local_ecg_expert')
+    expect(body).not.toContain('0.0008103727714748784')
+    expect(body.length).toBeLessThan(2000)
+    expect(estimateGenerateOptionsTokens(opts)).toBeLessThan(1000)
+    expect(input.content[0]).toEqual({ type:'file',attachment })
+  })
+  it('recognizes a genuine digital signal on a generic review request without hiding ordinary JSON',async()=>{
+    const human=createUserMessage({ source:{ kind:'user' },content:[{ type:'file',attachment },{ type:'text',text:'Que ves aqui?' }] })
+    const ctx=await toPiContext({ ...request([human]),provider:'phoenix-local' },fileStore(async value=>({ ref:value,data })))
+    const body=JSON.stringify(ctx.messages)
+    expect(body.includes('local_ecg_expert')).toBe(true)
+    expect(body.length).toBeLessThan(2000)
+  })
+  it('preserves ordinary JSON and limits the expert projection to a genuine local human ECG request',async()=>{
+    const json=new TextEncoder().encode('{"config":"keep this exact field"}')
+    const normal=fileRef({ mediaType:'application/json',bytes:json.length,name:'settings.json' })
+    const human=createUserMessage({ source:{ kind:'user' },content:[{ type:'file',attachment:normal },{ type:'text',text:'Explica el JSON' }] })
+    const ctx=await toPiContext({ ...request([human]),provider:'phoenix-local' },fileStore(async value=>({ ref:value,data:json })))
+    expect(JSON.stringify(ctx.messages)).toContain('keep this exact field')
+    const cloud=await toPiContext(request([input]),fileStore(async value=>({ ref:value,data })))
+    expect(JSON.stringify(cloud.messages)).toContain('0.0008103727714748784')
+  })
+})

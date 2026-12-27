@@ -352,3 +352,20 @@ it('keeps local video inspection in the conversation without opening an empty br
   }
   expect(isEmbeddedNavigationTool('mcp__phoenix_browser__youtube_video_inspect')).toBe(true)
 })
+
+describe('Local ACE-Step music playback', () => {
+  const attachment = { attachmentId: 'music-fixture', mediaType: 'audio/wav', bytes: 23_000_000, name: 'musica-original.wav' }
+  const node = (key: string, name: string, isError = false, mediaType = 'audio/wav', bytes = attachment.bytes): BrowserFlowNode => ({
+    key, kind: 'tool-call', data: { root: {
+      kind: 'tool-result', callId: key, call: { name, argsRaw: '{}' },
+      content: [{ type: 'file', attachment: { ...attachment, mediaType, bytes } }], isError, subCalls: [],
+    } },
+  })
+  it('shows the exact successful WAV once, not failed, empty or unrelated files', () => {
+    expect(buildFlow([node('music-1', 'local_music_generation'), node('music-2', 'local_music_generation')])
+      .filter(item => item.kind === 'local-audio')).toMatchObject([{ attachment }])
+    expect(buildFlow([node('a','other_tool'), node('b','local_music_generation',true),
+      node('c','local_music_generation',false,'text/html'), node('d','local_music_generation',false,'audio/wav',0)])
+      .filter(item => item.kind === 'local-audio')).toEqual([])
+  })
+})
