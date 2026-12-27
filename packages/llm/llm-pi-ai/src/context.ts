@@ -747,9 +747,85 @@ function positionTaskMemory(messages: Message[]): Message[] {
  * @param promptTokensPerChar - Calibrated tokenizer ratio.
  * @returns Model-facing request and measured budget. Durable records are unchanged.
  */
+/** Local-only wire projection of source-bound, completed PULSE reports.
+ * The specialist has already consumed the original raster and generated its
+ * durable PDF. Keep the tool result and hash-linked descriptors; never send
+ * those same binary bytes through the base model again just to summarize.
+ * Unprocessed or mismatched images are retained intact.
+ */
+export function projectCompletedLocalEcg(options:GenerateOptions):GenerateOptions{
+  if(options.provider!=='phoenix-local')return options
+  const images=new Map<number,string>()
+  const calls=new Map<string,{ humanIndex:number;sourceId:string }>()
+  const complete=new Map<number,string>()
+  const reports=new Map<number,Map<string,string>>()
+  let humanIndex=-1
+  for(let index=0;index<options.messages.length;index++){
+    const message=options.messages[index]
+    if(!message)continue
+    if(message.role==='user'&&message.source.kind==='user'){
+      humanIndex=index
+      const imagesHere=message.content.filter(b=>b.type==='image')
+      if(imagesHere.length===1&&imagesHere[0]?.type==='image')images.set(index,String(imagesHere[0].attachment.attachmentId))
+    }
+    if(message.role==='assistant'){
+      for(const block of message.content){
+        if(block.type==='tool-call'&&block.name==='local_ecg_image_expert'){
+          const sourceId=images.get(humanIndex)
+          if(sourceId)calls.set(String(block.id),{ humanIndex,sourceId })
+        }
+      }
+    }
+    for(const block of message.content){
+      if(block.type!=='tool-result'||block.isError!==false)continue
+      const call=calls.get(String(block.toolCallId))
+      if(!call)continue
+      const raw=block.content.filter(b=>b.type==='text').map(b=>b.text).join('')
+      const jsonStart=raw.indexOf('{')
+      if(jsonStart<0||raw.length>20_000)continue
+      let receipt:unknown
+      try{receipt=JSON.parse(raw.slice(jsonStart))}catch{continue}
+      if(!receipt||typeof receipt!=='object')continue
+      const r=receipt as Record<string,unknown>
+      if(r['backend']!=='PULSE-7B'||r['medicalUse']!=='research-support-only'||r['specialistExecuted']!==true
+        ||'sha256:'+r['sourceSha256']!==call.sourceId||typeof r['reportSha256']!=='string'
+        ||!/^[a-f0-9]{64}$/u.test(r['reportSha256']))continue
+      const reportId='sha256:'+r['reportSha256']
+      const report=block.content.find(b=>b.type==='file'&&b.attachment.mediaType==='application/pdf'&&String(b.attachment.attachmentId)===reportId)
+      if(!report||report.type!=='file')continue
+      complete.set(call.humanIndex,call.sourceId)
+      const ids=reports.get(index)??new Map<string,string>()
+      ids.set(reportId,String(report.attachment.name??'ECG report.pdf'))
+      reports.set(index,ids)
+    }
+  }
+  if(!complete.size)return options
+  const messages=options.messages.map((message,index)=>{
+    const processed=complete.get(index),reportIds=reports.get(index)
+    const content=message.content.map((block)=>{
+      if(block.type==='image'&&processed===String(block.attachment.attachmentId)){
+        return { type:'text' as const,text:'[ECG image processed by the verified local PULSE expert; '
+          +'original source attachment retained in this conversation: '+processed+'. Use the exact tool receipt, not a new visual interpretation.]' }
+      }
+      if(block.type==='tool-result'&&reportIds){
+        const nested=block.content.map((b)=>{
+          if(b.type!=='file'||!reportIds.has(String(b.attachment.attachmentId)))return b
+          return { type:'text' as const,text:'[Verified generated PDF attached to this result: '+reportIds.get(String(b.attachment.attachmentId))
+            +' ('+b.attachment.bytes+' bytes, '+String(b.attachment.attachmentId)+'). The user can open it; use the accompanying receipt.]' }
+        })
+        if(nested.some((b,i)=>b!==block.content[i]))return { ...block,content:nested }
+      }
+      return block
+    })
+    return content.some((b,i)=>b!==message.content[i])?{ ...message,content }:message
+  })
+  return { ...options,messages }
+}
+
 export function measurePhoenixLocalTextTurn(
   options: GenerateOptions, contextWindow: number, desiredMaxOutput: number, promptTokensPerChar = 1 / 3.5,
 ): ContextBudgetFit {
+  options=projectCompletedLocalEcg(options)
   const ratio = Number.isFinite(promptTokensPerChar)
     ? Math.min(2, Math.max(1 / 3.5, promptTokensPerChar)) : 1 / 3.5
   const discovery = options.provider === 'phoenix-local' && options.tools?.some(tool => tool.name === 'tool_search')
@@ -1331,7 +1407,7 @@ export function toPiContext(
   requestImagePolicy?: ImageRequestPolicy,
   maxInlineFileBytes?: number,
 ): PiContext | Promise<PiContext> {
-  const projected = projectLocalHumanBoundary(options)
+  const projected = projectLocalHumanBoundary(projectCompletedLocalEcg(options))
   return attachments === undefined
     ? textOnlyContext(projected, onReplayDegrade)
     : toPiContextWithImages(projected, attachments, onReplayDegrade, maxRequestImageBytes, requestImagePolicy, maxInlineFileBytes)

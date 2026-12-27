@@ -11,7 +11,7 @@ import type {
 } from '@phoenix-ai/dsh-attachment'
 import { CallId, createMessage, createUserMessage, OFFLOADED_IMAGE_TEXT } from '@phoenix-ai/dsh-llm'
 import type { ContentBlock, GenerateOptions, Message } from '@phoenix-ai/dsh-llm'
-import { measurePhoenixLocalTextTurn, estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, minimumPhoenixLocalRecoveryContext, minimumPhoenixLocalWorkingContext, recoverPhoenixLocalVirtualHistory, toPiContext } from '../src/context.ts'
+import { projectCompletedLocalEcg, measurePhoenixLocalTextTurn, estimateGenerateOptionsTokens, fitGenerateOptionsToContext, fitPhoenixLocalTextTurn, minimumPhoenixLocalRecoveryContext, minimumPhoenixLocalWorkingContext, recoverPhoenixLocalVirtualHistory, toPiContext } from '../src/context.ts'
 import { toPiAssistant } from '../src/replay.ts'
 
 describe('local recovery window sizing', () => {
@@ -1405,5 +1405,58 @@ describe('local digital ECG attachment projection', () => {
     expect(JSON.stringify(ctx.messages)).toContain('keep this exact field')
     const cloud=await toPiContext(request([input]),fileStore(async value=>({ ref:value,data })))
     expect(JSON.stringify(cloud.messages)).toContain('0.0008103727714748784')
+  })
+})
+
+describe('completed local PULSE report context projection',()=>{
+  const photo=(hex:string,bytes:number)=>({ ...ref,attachmentId:AttachmentId('sha256:'+hex.repeat(64)),bytes,width:726,height:422 })
+  const first=photo('1',134292),second=photo('2',583169)
+  const report=(hex:string,bytes:number)=>fileRef({ attachmentId:AttachmentId('sha256:'+hex.repeat(64)),
+    mediaType:'application/pdf',name:'informe-ecg-imagen.pdf',bytes })
+  const completed=(image:ImageAttachmentRef,pdf:FileAttachmentRef,id:string,wrongSource=false,error=false)=>{
+    const callId=CallId(id)
+    const human=createUserMessage({ source:{ kind:'user' },content:[{ type:'image',attachment:image }] })
+    const assistant=history('assistant',[{ type:'tool-call',name:'local_ecg_image_expert',id:callId,arguments:'{}' }])
+    const receipt={ backend:'PULSE-7B',medicalUse:'research-support-only',specialistExecuted:true,
+      sourceSha256:wrongSource?'a'.repeat(64):String(image.attachmentId).slice(7),
+      reportSha256:String(pdf.attachmentId).slice(7),status:'insufficient-image-resolution' }
+    const result=createUserMessage({ source:{ kind:'tool',callId },content:[{ type:'tool-result',toolCallId:callId,isError:error,content:[
+      { type:'text',text:'Verified PULSE receipt: '+JSON.stringify(receipt) },{ type:'file',attachment:pdf },
+    ] }] })
+    return [human,assistant,result]
+  }
+  const local=(messages:Message[])=>({ ...request(messages),provider:'phoenix-local',model:'phoenix-local' })
+  it('two completed ECG turns keep both original attachments durably but send no raster or PDF bytes to Swift',async()=>{
+    const messages=[...completed(first,report('3',219976),'ecg-one'),...completed(second,report('4',676943),'ecg-two')]
+    const opts=local(messages)
+    const readImageRequest=vi.fn(async()=>{throw Error('completed image read')})
+    const readFile=vi.fn(async()=>{throw Error('completed report read')})
+    const store={ readImageRequest,readFile } as unknown as AttachmentStore
+    const fitted=measurePhoenixLocalTextTurn(opts,131072,4096)
+    const body=JSON.stringify(await toPiContext(fitted.options,store))
+    expect(body).toContain('Verified generated PDF attached')
+    expect(body).toContain('ECG image processed by the verified local PULSE expert')
+    expect(body).toContain('insufficient-image-resolution')
+    expect(body.length).toBeLessThan(6000)
+    expect(readImageRequest).not.toHaveBeenCalled();expect(readFile).not.toHaveBeenCalled()
+    expect(messages[0]?.content[0]).toMatchObject({ type:'image',attachment:first })
+    expect(messages[3]?.content[0]).toMatchObject({ type:'image',attachment:second })
+    expect(messages[5]?.content[0]).toMatchObject({ type:'tool-result',content:[{ type:'text' },{ type:'file' }] })
+    expect(fitted.estimatedTokens).toBeLessThan(fitted.inputBudgetTokens)
+  })
+  it('a new untreated image remains available for visual recognition, without previous completed rasters',()=>{
+    const fresh=createUserMessage({ source:{ kind:'user' },content:[{ type:'image',attachment:second }] })
+    const opts=local([...completed(first,report('3',219976),'ecg-one'),fresh])
+    const result=projectCompletedLocalEcg(opts)
+    expect(result.messages[0]?.content[0]?.type).toBe('text')
+    expect(result.messages.at(-1)?.content[0]).toMatchObject({ type:'image',attachment:second })
+  })
+  it('mismatched receipt, failed tool or cloud request never removes original evidence',()=>{
+    const mismatched=local(completed(first,report('3',219976),'wrong',true))
+    expect(projectCompletedLocalEcg(mismatched)).toBe(mismatched)
+    const failed=local(completed(first,report('3',219976),'failed',false,true))
+    expect(projectCompletedLocalEcg(failed)).toBe(failed)
+    const cloud=request(completed(first,report('3',219976),'cloud'))
+    expect(projectCompletedLocalEcg(cloud)).toBe(cloud)
   })
 })
