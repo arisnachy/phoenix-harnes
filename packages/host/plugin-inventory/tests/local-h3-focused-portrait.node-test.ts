@@ -54,3 +54,15 @@ test('focused identity recognizes named animal actors and counts them instead of
     } },signal)
   assert.equal(result.status,'match')
 })
+
+test('retry only inconclusive portrait comparisons once without a new render',async()=>{
+  for(const [decisions,expected,count] of [
+    [['unclear','match'],'match',2], [['unclear','unclear'],'unclear',2],
+    [['mismatch','match'],'mismatch',1], [['match'],'match',1],
+  ] as const){
+    let calls=0
+    const result=await verifyH3FocusedPortrait(input,{ ...common,fetcher:async()=>answer({ ...proof,decision:decisions[calls++] }) },signal)
+    assert.equal(result.status,expected)
+    assert.equal(calls,count)
+  }
+})

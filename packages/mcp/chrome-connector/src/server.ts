@@ -1100,6 +1100,8 @@ server.registerTool('video_media_inspect', {
       type: 'text',
       text: JSON.stringify({
         source: media.source,
+        sourceSha:media.sourceSha,
+        audioWindowSeconds:media.audioWindowSeconds,
         durationSeconds: media.durationSeconds,
         evidenceFrames: media.frames.length,
         audio: media.audio,

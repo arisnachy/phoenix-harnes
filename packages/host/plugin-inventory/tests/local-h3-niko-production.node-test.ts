@@ -203,6 +203,11 @@ for(const sample of [
     const third=buildNikoShotPrompt(plan,3,sample.future,'Adiós.',speaker,sample.voice)
     assert.ok(third.includes(sample.prop) && third.includes(sample.effect) && third.includes('Reveal orchestra'))
     const { shotAudio,...legacy }=plan.nativeAudio
+    const score={ ...legacy,music:'Soft instrumental background throughout' }
+    assert.ok(buildNikoShotPrompt({ ...plan,nativeAudio:score },2,sample.present,'').includes(score.music))
+    assert.ok(!buildNikoShotPrompt({ ...plan,nativeAudio:{ ...score,shotAudio } },2,sample.present,'').includes(score.music))
+    const late={ ...legacy,music:'Background only after reveal' }
+    assert.ok(!buildNikoShotPrompt({ ...plan,nativeAudio:late },1,sample.past,'Hola.',speaker,sample.voice).includes(late.music))
     const old=buildNikoShotPrompt({ ...plan,nativeAudio:legacy },1,sample.past,'Hola.',speaker,sample.voice)
     assert.ok(!old.includes(sample.effect) && !old.includes('Reveal orchestra') && old.includes(sample.style))
     assert.throws(()=>buildNikoShotPrompt({ ...plan,nativeAudio:{ ...legacy,shotAudio:shotAudio.slice(0,1) } },1,sample.past,'Hola.'),
@@ -341,7 +346,7 @@ for(const mode of ['fresh','legacy','legacy-started','tampered','uncertain'] as 
       const run=()=>produceNikoDirector(root,plan,new AbortController().signal,deps)
       assert.deepEqual(await run(),{ completed:1,total:3 })
       if(mode==='uncertain'){
-        await assert.rejects(run(),/No se pudo confirmar/u)
+        await assert.rejects(run(),/No se pudo confirmar.*video_media_inspect.*video\.mp4.*SHA-256: [a-f0-9]{64}/u)
         assert.deepEqual(trace,['shot-1','shot-2']);return
       }
       if(old){
@@ -714,4 +719,35 @@ test('non-plainDialogue mode places no extra prose after </d>.',()=>{
   const afterTag=prompt.split('</d>.')[1]??''
   assert.ok(!afterTag.includes('The tagged line is the sole audible dialogue'))
   assert.match(afterTag,/^\s*\[\d+(?:\.\d+)?s-/u)
+})
+
+test('camera and expressive staging stay outside the single literal voice cue',()=>{
+  const scene='Camera tracks a hand lifting a book. [speaker: Ada] [delivery: quiet relief] She speaks.'
+  const line='Lo encontré.'
+  const plan={ workspace:'test',imagePrompt:'Library',videoPrompt:scene,scenes:[scene],dialogue:[line],durationSeconds:6,
+    retainedEventContract:true as const,nativeAudio:{ language:'Spanish',voice:'Adult',soundscape:'Room',music:'N/A' } }
+  const text=buildNikoShotPrompt(plan,1,scene,line,'Ada',undefined,{ cast:['Ada'],speakerReference:true,continuation:false,
+    deliveredFrames:158,keepFrames:144,followingContinuation:false,plainDialogue:true })
+  const retention=text.split('retention_analysis:')[1]?.split('detailed_description:')[0]??''
+  assert.match(retention,/preserve eyelines/u)
+  assert.match(retention,/facial tension/u)
+  assert.match(retention,/preserve occluded objects/u)
+  assert.equal(text.split(line).length,2)
+  assert.equal(text.split('quiet relief').length,2)
+})
+
+test('confirmed dialogue defect uses a guide-only rendering instruction, not a second text-to-speech cue',()=>{
+  const line='Con cuidado.'
+  const scene='Maritza stands by the box. [speaker: Maritza] Maritza says the line and lifts the lid. She holds it level.'
+  const plan={ workspace:'test',imagePrompt:'Maritza by a blue box',videoPrompt:scene,scenes:[scene],durationSeconds:6,dialogue:[line],nativeAudio:{ language:'Spanish',voice:'adult female',soundscape:'room tone',music:'N/A' } }
+  const context={ cast:['Maritza'],speakerReference:true,continuation:false,deliveredFrames:158,keepFrames:144,followingContinuation:false,actorSeconds:0.96,plainDialogue:true }
+  const ordinary=buildNikoShotPrompt(plan,1,scene,line,'Maritza',undefined,context)
+  assert.ok(ordinary.includes(JSON.stringify(line)))
+  const repaired=buildNikoShotPrompt(plan,1,scene,line,'Maritza',undefined,{ ...context,guideOnlyRepair:true })
+  assert.ok(!repaired.includes(line))
+  assert.match(repaired,/supplied audio.*sole audible dialogue/iu)
+  assert.match(repaired,/\[0\.96s-/u)
+  assert.match(repaired,/lifts the lid/u)
+  assert.match(repaired,/Lips remain closed/u)
+  assert.throws(()=>buildNikoShotPrompt(plan,1,scene,line,'Maritza',undefined,{ cast:context.cast,speakerReference:true,continuation:false,deliveredFrames:158,keepFrames:144,followingContinuation:false,plainDialogue:true,guideOnlyRepair:true }),/guía vocal/u)
 })

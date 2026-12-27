@@ -205,3 +205,18 @@ void test('canonical mismatch of actor binding rechecks the same images once, no
   assert.equal(result.status,'match')
   assert.equal(calls,4)
 })
+
+void test('a fully off-frame limb group with zero observed parts has no observable connection', async () => {
+  // Real Desktop wire failure: arms/hands and eyes were visible, but legs were outside the frame.
+  const cropped=actor(group('arms',2,2,'partial','connected'),{
+    groups:[group('arms',2,2,'partial','connected'),group('hands',2,2),group('legs',2,0,'hidden','unclear'),group('eyes',2,2)],
+  })
+  const verdict=await inspect(topology([cropped]))
+  assert.equal(verdict.result.status,'match')
+  assert.equal(verdict.calls,2)
+  // Visible but uncertain connections still block, and contradictory hidden counts still fail closed.
+  const uncertain=actor(group('legs',4,2,'partial','unclear'))
+  assert.equal((await inspect(topology([uncertain]))).result.status,'unclear')
+  const contradictory=actor(group('legs',4,1,'hidden','unclear'))
+  assert.equal((await inspect(topology([contradictory]))).result.status,'unclear')
+})

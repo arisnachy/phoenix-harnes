@@ -62,3 +62,34 @@ test('protected mix must audibly contain the full exact guide, at the declared c
  const shifted=pcm(2,32000,210667);mix.copy(shifted,44+(start+800)*4,44+start*4,44+(start+64000)*4)
  assert.throws(()=>validateNikoProtectedTimeline({...timeline(shifted),ambience:'verified-source',ambientSourceSha:'b'.repeat(64)},voice),/protected audio/i)
 })
+test('isolated native 15s protected graph binds the full clock and both guides without opening ordinary admission',async()=>{
+ const {buildNikoProtectedLongQualificationGraph,nikoProtectedLongGraphPolicySha,nikoProtectedGraphPolicySha}=await import('./phoenix-niko-av-worker.mjs')
+ const recipe={prompt:'A new long shot',seed:42,speakerRef:true,openingGuide:true,voiceStartFrame:28}
+ const graph=buildNikoProtectedLongQualificationGraph(recipe)
+ assert.equal(graph['5'].inputs.length,362)
+ assert.deepEqual(graph['38'].inputs.image,['37',0])
+ assert.equal(graph['40'].inputs.frame_idx,28)
+ assert.deepEqual(graph['40'].inputs.positive,['38',0])
+ assert.equal(graph['41'].inputs.frames,362)
+ assert.deepEqual(graph['11'].inputs.latent_image,['41',0])
+ assert.notEqual(nikoProtectedLongGraphPolicySha(true,true),nikoProtectedGraphPolicySha(true,true))
+ assert.throws(()=>buildNikoProtectedLongQualificationGraph({...recipe,voiceStartFrame:362}))
+ assert.throws(()=>buildNikoPinned22Graph({...base,continuation:false,openingGuide:true,voiceGuide:true,nativeSeconds:15,protectedAudio:{voiceStartFrame:28}}))
+})
+
+test('isolated long protected timeline checks 482667 native samples and speech within the 360 retained frames',async()=>{
+ const {validateNikoProtectedLongTimeline,validateNikoProtectedTimeline}=await import('./phoenix-niko-av-worker.mjs')
+ const {createHash}=await import('node:crypto')
+ const digest=b=>createHash('sha256').update(b).digest('hex')
+ const pcm=(ch,n)=>{const b=Buffer.alloc(44+n*ch*2);b.write('RIFF',0);b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(ch,22);b.writeUInt32LE(32000,24);b.writeUInt32LE(32000*ch*2,28);b.writeUInt16LE(ch*2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(b.length-44,40);return b}
+ const guide=pcm(1,16000),voice={wav:guide,sha:''}
+ for(let i=0;i<16000;i++)guide.writeInt16LE(Math.round(900*Math.sin(i*.089)),44+2*i)
+ voice.sha=digest(guide)
+ const mixAt=frame=>{const mix=pcm(2,482667),start=Math.round(frame*32000/24);for(let i=0;i<16000;i++){const v=guide.readInt16LE(44+2*i);mix.writeInt16LE(v,44+(start+i)*4);mix.writeInt16LE(v,46+(start+i)*4)}return {wav:mix,sha:digest(mix),voiceGuideSha:voice.sha,voiceStartFrame:frame,preflightSha:'a'.repeat(64),ambience:'explicit-silence'}}
+ const valid=mixAt(28)
+ assert.deepEqual(validateNikoProtectedLongTimeline(valid,voice),{voiceStartFrame:28,audioSamples:482667})
+ assert.throws(()=>validateNikoProtectedTimeline(valid,voice),/protected audio/i)
+ assert.throws(()=>validateNikoProtectedLongTimeline(mixAt(348),voice),/protected audio/i)
+ const short=pcm(2,480000)
+ assert.throws(()=>validateNikoProtectedLongTimeline({...valid,wav:short,sha:digest(short)},voice),/protected audio/i)
+})

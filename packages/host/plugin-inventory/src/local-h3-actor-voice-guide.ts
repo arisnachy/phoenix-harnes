@@ -16,6 +16,24 @@ export interface NikoActorVoiceInput {
   maxSeconds:number
   recovered:boolean
 }
+/** Authorization permits generating a candidate only; it is not a protected-production proof. */
+export function validGuidedShortCandidateAuthorization(value:unknown,
+  expected:{ profile:string|undefined;runtimeSha:string;graphSha:string }):boolean {
+  if(!value||typeof value!=='object'||Array.isArray(value))return false
+  const row=value as Record<string,unknown>
+  return Object.keys(row).every(k=>['version','mode','scope','profile','runtimeSha','graphSha'].includes(k))
+    &&row['version']===1&&row['mode']==='owner-authorized-guided-short-candidate'&&row['scope']==='native-short-6'
+    &&expected.profile==='original-anyflow4'&&row['profile']===expected.profile
+    &&/^[a-f0-9]{64}$/u.test(expected.runtimeSha)&&row['runtimeSha']===expected.runtimeSha
+    &&/^[a-f0-9]{64}$/u.test(expected.graphSha)&&row['graphSha']===expected.graphSha
+}
+
+/** A real measured deviation is repairable; malformed metrics are not proof of a defect. */
+export function assessNikoGuidedVoiceAlignment(measured:{ correlation:number;lagMs:number }):'match'|'mismatch'|'unclear'{
+  if(!Number.isFinite(measured.correlation)||!Number.isFinite(measured.lagMs)
+    ||measured.correlation< -1||measured.correlation>1.000001)return 'unclear'
+  return measured.correlation<.65||Math.abs(measured.lagMs)>100?'mismatch':'match'
+}
 export interface NikoActorVoiceGuide { wav:Buffer;sha:string;seconds:number;path:string }
 const digest=(bytes:Buffer|string)=>createHash('sha256').update(bytes).digest('hex')
 const missing=(e:unknown)=>(e as NodeJS.ErrnoException)?.code==='ENOENT'

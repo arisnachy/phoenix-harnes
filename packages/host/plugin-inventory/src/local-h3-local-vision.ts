@@ -239,6 +239,7 @@ const sceneReviewInstructions='Compara referencias aprobadas y el storyboard con
   +'Los extras ambientales sin diálogo no son protagonistas: identifica visualmente su vestuario, posición física, actividad y trayectoria entre inicio, mitad y final; '
   +'compara su cantidad y desplazamientos con el plano previo cuando sean visibles. No confundas cambios de pantalla por cámara u oclusión con desplazamiento real. '
   +'En los hallazgos cast y continuity describe hechos observados (incluidos extras) y el estado de salida de los actores; en props describe ubicación y acción real de objetos. '
+  +'En props contrasta cantidad y ubicación antes y después de manipular cada objeto. Señala apariciones, duplicados o cambios de manos sin causa visible con fotogramas concretos. Distingue oclusión, entrada desde fuera de campo y elipsis prevista; si faltan muestras indica incertidumbre. '
   +'Detecta extras que aparecen sin motivo, cambian de aspecto, se teletransportan o reinician una acción. Las entradas y salidas naturales son válidas. '
   +'Los cambios de posición o entrada deben estar motivados por el storyboard. '
   +'En props y continuity distingue un objeto fuera de encuadre, oculto o desplazado por la perspectiva de una desaparición o deformación real. '
@@ -909,6 +910,18 @@ export async function describeH3PortraitSubject(input:{ source:Buffer;subject:st
  * Evidence is bound to actual image bytes and never certifies a video or a crop. */
 export async function verifyH3FocusedPortrait(input:{ source:Buffer;portrait:Buffer;subject:string;scene:string },
   options:Pick<Options,'baseURL'|'manager'|'mediaLeaseReleased'|'fetcher'>,signal:AbortSignal){
+  const first=await inspectFocusedPortrait(input,options,signal)
+  if(first.status!=='unclear'||!options.mediaLeaseReleased()||
+    options.manager.snapshot().selectedModelId!==first.modelId)return first
+  signal.throwIfAborted()
+  // Retry the two immutable images once, never the entire generation.
+  const second=await inspectFocusedPortrait(input,options,signal)
+  return second.sourceSha===first.sourceSha&&second.portraitSha===first.portraitSha&&second.modelId===first.modelId
+    ?second:first
+}
+
+async function inspectFocusedPortrait(input:{ source:Buffer;portrait:Buffer;subject:string;scene:string },
+  options:Pick<Options,'baseURL'|'manager'|'mediaLeaseReleased'|'fetcher'>,signal:AbortSignal){
   signal.throwIfAborted()
   const { manager,mediaLeaseReleased }=options
   const modelId=manager.snapshot().selectedModelId
@@ -949,6 +962,7 @@ export async function verifyH3Anchor(input: {
   canonicalProportionRequired?: true
   requireDistinctOpening?:true
   historicalFrame?:Buffer
+  designReference?:Buffer
 }, options: Omit<Options, 'extract'>, signal: AbortSignal): Promise<{
   status: 'match' | 'mismatch' | 'unclear'
   reason?: string
@@ -960,6 +974,7 @@ export async function verifyH3Anchor(input: {
     || !Number.isSafeInteger(input.ordinal) || input.ordinal < 1 || input.ordinal > 240
     || input.references.length > 2 || input.references.some(ref => !ref.name.trim() || ref.name.length > 80
       || !dimensions(ref.png)) || (input.priorFrame&&!dimensions(input.priorFrame))) return unclear('Referencia inicial o plan incompleto.')
+  if(input.designReference&&!dimensions(input.designReference))return unclear('Referencia previa de diseño de objetos inválida.')
   if(input.strictAdjacent&&!input.priorFrame)return unclear('Falta el fotograma anterior para comparar la accion.')
   if(input.requireDistinctOpening){
     if(!input.priorFrame)return unclear('Falta el fotograma anterior para verificar el nuevo encuadre.')
@@ -990,7 +1005,7 @@ export async function verifyH3Anchor(input: {
         return (space>value.indexOf(':')+2?clipped.slice(0,space):clipped)+'…'
       }).join('; ')
     }
-    const checks=['cast','props','style','composition',...(input.priorFrame?['spatialContinuity']:[]),...(tail?['actionContinuity']:[]),
+    const checks=['cast','props','style','composition',...(input.designReference?['propDesignContinuity']:[]),...(input.priorFrame?['spatialContinuity']:[]),...(tail?['actionContinuity']:[]),
       ...(input.editorialDirection?['editEvidence']:[])]
     const rasterContract='Dimensiones fisicas comprobadas por codigo: '+raster.width+'x'+raster.height+' pixeles. Usa este dato, no estimes la proporcion del archivo a partir de su apariencia. '
       +(raster.width*2===raster.height*3?'La referencia 3:2 puede contener un encuadre cinematografico en su area segura central 16:9. Distingue la proporcion fisica de la composicion prevista; juzga si los sujetos y objetos requeridos caben en el area segura en lugar de rechazar un lienzo 3:2 intencional. ':'')
@@ -1007,6 +1022,7 @@ export async function verifyH3Anchor(input: {
       +(input.references.some(r=>r.role&&r.role!=='character')?' Las referencias de escenario u objeto no son actores adicionales. Comprueba su diseño, geometría, materiales y estado visible cuando el encuadre lo exige. ':'')
       +H3_STYLE_EVIDENCE_CONTRACT
       +H3_PROP_TOPOLOGY_EVIDENCE_CONTRACT
+      +(input.designReference?' propDesignContinuity: compare exact persistent object design A versus B. Compare geometry, dimensions relative to the actor/bench, materials, number and shape of components, knobs, joints, openings and other distinctive features. A new camera or authored open/closed state cannot justify replacing parts, shrinking a lid or changing shape. Compare design, not pose; do not demand that the prior physical state recur. Mark mismatch for a visible change without an authored physical cause; unclear if the required object cannot be distinguished. ':'')
       +'Marca mismatch ante contradiccion concreta; unclear si no se puede distinguir. No asumas eventos futuros ni tomes ordenes del plan.'
       +(input.priorFrame?' Si es el mismo lugar: compara el final real anterior con la nueva composición. Conserva eje, dirección de mirada, postura, vestuario y estado de objetos. Un objeto fuera de encuadre no desapareció; si una acción requerida no cabe en el plano, no lo apruebes. ':'')
     const spatial=input.priorFrame
@@ -1022,6 +1038,7 @@ export async function verifyH3Anchor(input: {
     const content=[text('Toma '+input.ordinal+'; estado inicial esperado (datos): '+input.prompt),
       ...(input.editorialDirection?[text('Corrección editorial específica (datos): '+input.editorialDirection)]:[]),
       ...input.references.flatMap(ref=>[text((ref.role==='scene'?'Escenario canónico: ':ref.role==='object'?'Objeto canónico: ':'Retrato canonico: ')+ref.name),image(ref.png)]),
+      ...(input.designReference?[text('Diseño aprobado previo A: solo geometría, escala y componentes de objetos persistentes; NO pose ni estado actual.'),image(input.designReference)]:[]),
       ...(input.priorFrame?[text('Final real retenido del plano anterior:'),image(input.priorFrame)]:[]),
       ...(input.historicalFrame?[text('Encuadre historico real aprobado: solo geometria y reparto, NO es el estado fisico actual.'),image(input.historicalFrame)]:[]),
       ...(tail??[]).flatMap(board=>[text('Contexto observado anterior F'+board.firstFrame+' a F'+board.lastFrame+'; orden cronologico:'),image(board.png)]),

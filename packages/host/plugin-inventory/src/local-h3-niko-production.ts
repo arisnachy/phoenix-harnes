@@ -1,7 +1,8 @@
+import { H3_PROP_PHYSICS_RENDER_CONTRACT } from './local-h3-style-contract.js'
 import { stagingReceipt, visualShot } from './local-h3-visual-plan.js'
 import { HarnessError, H3_ORDINAL_REPAIR_DIRECTION, H3_ORDINAL_REPAIR_DIRECTION_V1 } from '@phoenix-ai/dsh-llm'
 import type { NikoMasterVisualReview } from './local-h3-niko-master-visual.js'
-import { nikoIdentityKey } from './local-h3-niko-preflight.js'
+import { nikoIdentityKey, nikoPhysicalProps } from './local-h3-niko-preflight.js'
 import { createNikoTiming, nikoRenderClass } from './local-h3-niko-timing.js'
 import { adaptNikoLateOverlap, adaptNikoLateTail, compileNikoTimeline, nikoSpeechDeadline, type NikoShotClock, type NikoTimeline } from './local-h3-niko-timeline.js'
 import { prepareNikoAnchors, type AnchorDeps, type IdentityRef, type SceneAnchor } from './local-h3-niko-anchors.js'
@@ -485,6 +486,7 @@ export function shotDelivery(scene:string,line:string,repair?:NikoShotRepair):st
 
 interface NikoPromptContext {
   actorSeconds?:number
+  guideOnlyRepair?:boolean
   cast:readonly string[]
   speakerReference:boolean
   continuation:boolean
@@ -506,7 +508,12 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
   const single=plan.scenes.length===1
   if(audio.shotAudio && audio.shotAudio.length!==plan.scenes.length)throw Error('Indica un bloque de audio por toma.')
   const scoped=audio.shotAudio?.[ordinal-1]??(single?audio:undefined)
-  const clean=(value:string)=>value.replace(/\[(?:speaker|cast|anchor|delivery):[^\]]+\]|\[cut\]/giu,' ')
+  // Never advance a reveal cue or copy global effects into every shot.
+  const bed=audio.music.trim()
+  const continuous=/\b(?:throughout|continuous|all shots|every shot|background|de fondo|todas las tomas|continu[ao])\b/iu.test(bed)
+    && !/\b(?:then|after|before|until|only|reveal|ending|final|outro|luego|despu[eé]s|antes|hasta|solo|toma \d+|shot \d+)\b/iu.test(bed)
+    && !/[<>\r\n]/u.test(bed)
+  const clean=(value:string)=>value.replace(/\[(?:speaker|cast|anchor|delivery|prop):[^\]]+\]|\[cut\]/giu,' ')
     .split(line||'\0').join('').trim()
   const anchorDescription=context?.anchorDescription??/\[anchor:\s*([^\]]+)\]/iu.exec(scene)?.[1]
   const action=clean(scene),overview=single?clean(plan.videoPrompt):''
@@ -551,10 +558,15 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
   const voiceCard=context?.plainDialogue&&speaker&&line
     ? '\n'+actor+speaker+' vocal characteristics (metadata): '+clean(voice??audio.voice).replace(/["“”]/gu,'').replace(/\s+/gu,' ')
     :''
-  const utterance=context?.plainDialogue
-    ? (spokenDirection?'Acting and delivery during that same single utterance, not extra dialogue: '+spokenDirection+' ':'')
+  if(context?.guideOnlyRepair&&(context.actorSeconds===undefined||!speaker||!line.trim()))throw Error('La reparación requiere una guía vocal exacta verificada.')
+  const utterance=context?.guideOnlyRepair
+    ? actor+(speaker??'The visible speaker')+' performs the single supplied audio waveform; the supplied audio is the sole audible dialogue. '+
+      (spokenDirection?'Physical acting and delivery for this same audio only: '+spokenDirection+' ':'')+
+      'Animate lips to the guide only. Do not synthesize, echo, repeat, or extend speech.'
+    :context?.plainDialogue
+      ? (spokenDirection?'Acting and delivery during that same single utterance, not extra dialogue: '+spokenDirection+' ':'')
       +'All other characters listen with closed mouths. '+actor+(speaker??'The visible speaker')+' says exactly once in '+audio.language+': '+JSON.stringify(line)
-    : 'The tagged line is the sole audible dialogue. '+label+' uses this voice: '+(voice??audio.voice)+'. '+spokenDirection+' Says once <d>['+audio.language+'] '+line+'</d>.'
+      : 'The tagged line is the sole audible dialogue. '+label+' uses this voice: '+(voice??audio.voice)+'. '+spokenDirection+' Says once <d>['+audio.language+'] '+line+'</d>.'
   // Keep the one visible speaker readable while props/gestures move. This is
   // a rendering constraint, not a request to change the protected dialogue.
   const visibleSpeech=' Keep the speaking mouth unobstructed throughout the entire supplied voice window. '
@@ -607,31 +619,44 @@ export function buildNikoShotPrompt(plan:Plan,ordinal:number,scene:string,line:s
     detail+=' Complete the planned action before '+(context.keepFrames/24).toFixed(2)+'s. '
       +'Hold the final physical state through the remaining generated tail; closed lips and continuous ambience.'
   }
-  const definitions=nikoReferenceDirective(cast,(context?.speakerReference??!!speaker)?speaker:undefined)
+  const movingCamera=/\b(?:camera|dolly|tracking shot|push.in|pan|tilt|zoom|cámara|travelling)\b/iu.test(action)
+  const staging=context&&plan.retainedEventContract
+    ? ' Keep object count and screen direction consistent. Show grip, motion and release for each transfer; preserve occluded objects.'
+      +(movingCamera?' Follow the specified camera path smoothly and preserve eyelines, without adding a second move or a hidden cut.':'')
+      +(line&&shotDelivery(scene,line)?' Match gaze, facial tension and breathing to the indicated delivery.':'')
+    :''
+  const props=nikoPhysicalProps(scene)
+  const objects=(plan.artReferences??[]).filter(r=>r.ordinal===ordinal&&r.kind==='object').map(r=>r.name)
+  const definitions=nikoReferenceDirective(cast,(context?.speakerReference??!!speaker)?speaker:undefined,objects)
+  const authoredProps=props.map(p=>p.name+': '+p.state).join('; ')
   return [
     'subject_definitions:\n'+definitions+voiceCard,
     'summary:\n'+(context?.continuation?'[video continuation + reference generation] Continue the accepted AV motion and ambience.'
       :'[reference generation] One audiovisual shot from the approved opening composition.'),
-    'retention_analysis:\n<Picture 1>: fully_preserved - approved composition, wardrobe, persistent objects, light and visual medium.'
+    'retention_analysis:\n<Picture 1>: fully_preserved - approved composition, wardrobe, persistent objects, light and visual medium.'+staging
+      +'\n'+H3_PROP_PHYSICS_RENDER_CONTRACT
       +(anchorDescription?'\nApproved opening details: '+clean(anchorDescription):'')
       +(context?.physicalCustody?'\nObserved visual custody: '+clean(context.physicalCustody):'')
       +(context?.repairCustody?'\nMaintain the previous prop holder through the entire continuing action; only the authored visible handover changes possession.':'')
       +(context?'\nMaintain physical continuity for environmental extras: same attire, seats, movement direction, pace and ongoing activity within this setting. Let planned movement continue naturally; only planned entrances or exits. Extras are silent background, not new speaking subjects.':'')
-      +cast.map((name,index)=>'\n<Subject '+(index+1)+'> ('+name+'): fully_preserved - the same visible identity, hair, costume and physical relation.').join(''),
+      +cast.map((name,index)=>'\n<Subject '+(index+1)+'> ('+name+'): fully_preserved - the same visible identity, hair, costume and physical relation.').join('')
+      +objects.map((name,index)=>'\n<Subject '+(cast.length+index+1)+'> ('+name+'): fully_preserved - preserve the approved object design and geometry; change only the authored physical state.').join(''),
     'detailed_description:\n'+(plan.visualStyle?plan.visualStyle+'\n':'')+'[Shot 1] '
       +(context?.openingGuide?'Intentional camera cut. Start from <Picture 1>; retain the approved camera axis and physical state. ':'')
+      +(authoredProps?'Authored physical continuity for this shot: '+authoredProps+'. ':'')
       +(overview&&overview!==action?overview+' ':'')+detail,
     'overall_soundscape:\n'+(scoped?scoped.soundscape:'Physical sounds described in the current shot.' )+' Continuous ambient bed.',
-    'non_diegetic_music:\n'+(scoped?.music??'N/A'),
+    'non_diegetic_music:\n'+(scoped?.music??(continuous?bed:'N/A')),
   ].join('\n\n')
 }
 
 /** Roles match the exact ordered Ref2VA sockets, not a guessed subject grouping. */
-export function nikoReferenceDirective(cast:readonly string[],speaker?:string):string {
+export function nikoReferenceDirective(cast:readonly string[],speaker?:string,objects:readonly string[]=[]):string {
   return [
     '<Picture 1> is the approved opening composition, scene, clothing and positions for this camera angle.',
     ...cast.map((name,index)=>'<Subject '+(index+1)+'> is '+name+' in <Picture 1>'
       +(speaker&&nikoIdentityKey(name)===nikoIdentityKey(speaker)?', whose individual face, hair and wardrobe reference is <Picture 2>.':'.')),
+    ...objects.map((name,index)=>'<Subject '+(cast.length+index+1)+'> is the object '+name+' by its approved design in <Picture 1>; preserve its geometry and identity.'),
     (cast.length?'Keep each visible character distinct: '+cast.join(', ')+'.':'Preserve the visible cast from <Picture 1>.')
       +' Preserve props, ambient light and rendering style.',
     ...(speaker?['Use <Picture 2> for this character only; each identity remains distinct.']:[]),
@@ -921,7 +946,11 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
       const pointer=join(folder,shotId+(repair?'-repair-'+repairLineage(repair):'')+'.json'), renderRoot=join(folder,'renders')
       await mkdir(renderRoot,{ recursive:true })
       let actorGuide:NikoActorVoiceGuide|undefined
-      if(plan.actorVoiceGuide&&line){
+      // A repaired, previously unapproved spoken shot can use the separately
+      // authorized short guide without changing the original plan fingerprint.
+      // Later untouched pending shots in that repair lineage use the same policy.
+      const guidedRepair=!!deps.prepareActorVoice&&!!repairs&&Object.values(repairs.repairs).some(r=>r.ordinal<=ordinal)
+      if((plan.actorVoiceGuide||guidedRepair)&&line){
         if(!speaker||!voice||!deps.prepareActorVoice)throw Error('Falta identidad vocal del hablante.')
         const following=timeline.shots[ordinal]?.continuation===true
         const deadline=nikoSpeechDeadline(clock.deliveredFrames,clock.deliveredFrames-clock.keepFrames,following)
@@ -1014,12 +1043,13 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
             continue
           }
         }else{attemptId=randomUUID();await writeFile(pointer,JSON.stringify({ attemptId }),{ flag:'wx' })}
-        let protectEarlierSound=false,repairCustody=false
+        let protectEarlierSound=false,repairCustody=false,guideOnlyRepair=false
         if(retryOf){
           const prior=await optional(join(folder,'h3-receipts-v1','attempts',retryOf,'confirmed-mismatch.json'))
           if(prior){
             const mismatch=JSON.parse(prior.toString()) as { measuredSoundLoss?:unknown;reason?:unknown }
             protectEarlierSound=mismatch.measuredSoundLoss===true
+            guideOnlyRepair=!!actorGuide&&typeof mismatch.reason==='string'&&/Diálogo incorrecto corroborado\./u.test(mismatch.reason)
             // The verified receipt identifies the defect class. Do not pass
             // free-form reviewer instructions or quoted dialogue to MiniMax.
             repairCustody=typeof mismatch.reason==='string'&&/^props:|\b(?:ownership transferred|unmotivated handover|holder changed)\b/iu.test(mismatch.reason)
@@ -1029,7 +1059,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         if(recovered){candidate=JSON.parse(recovered.toString()) as Candidate}
         else {
           const prompt=buildNikoShotPrompt(plan,ordinal,scene,line,speaker,voice?.voice,{
-            ...(actorGuide?{ actorSeconds:actorGuide.seconds }:{}),
+            ...(actorGuide?{ actorSeconds:actorGuide.seconds,...(guideOnlyRepair?{ guideOnlyRepair:true }:{} ) }:{}),
             cast:clock.cast,speakerReference:!!speakerPng,continuation:clock.continuation,
             ...(deps.plainDialogue?{ plainDialogue:true }:{}),
             deliveredFrames:clock.deliveredFrames,keepFrames:clock.keepFrames,
@@ -1089,6 +1119,8 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         await timing.record(nikoRenderClass(clock.continuation,!!line),attemptId,candidate.wallSeconds)
         const previewBytes=deps.preview && candidate.video.bytes<=24_000_000 ? await readFile(join(dir,'video.mp4')) : undefined
         if(previewBytes)await preview('candidate',ordinal,previewBytes,candidate.video.sha)
+        const inspection=' Candidato local sin aprobar. Para inspeccionarlo no pidas la ruta al usuario. '
+          +'Usa video_media_inspect si está disponible. Archivo: '+JSON.stringify(join(dir,'video.mp4'))+' SHA-256: '+candidate.video.sha
         const verdictPath=join(dir,'confirmed-mismatch.json')
         const priorVerdict=await optional(verdictPath)
         const verdictId={ attemptId,shotId,planRevisionSha:revision,
@@ -1153,9 +1185,15 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         if(endedUnclear&&(!beganUnclear||!boundUnclear(endedUnclear)||endedUnclear.status!=='still-inconclusive'
           ||typeof endedUnclear.reason!=='string'||endedUnclear.reason.length>500))
           throw Error('Resultado de revisión no concluyente alterado.')
-        if(!stored&&beganUnclear)throw new HarnessError(
+        // A pre-upgrade inconclusive speech receipt can be reopened once
+        // against the exact same bytes. Keep both historical receipts intact.
+        const upgrade=join(dir,'timed-dialogue-v2-start.json')
+        const speechUpgrade=!stored&&beganUnclear&&endedUnclear?.reason==='Audio no concluyente.'
+          &&line.trim()&&!await readJoinOverride(upgrade)
+        if(speechUpgrade)await writeJoinOverride(upgrade,{ ...verdictId,verifier:'timed-dialogue-v2' })
+        if(!stored&&beganUnclear&&!speechUpgrade)throw new HarnessError(
           'Toma '+ordinal+': se conservó el candidato. No se pudo confirmar la revisión independiente acotada. '
-          +(endedUnclear?.reason??'La revisión anterior fue interrumpida; no se genera otro video.'),
+          +(endedUnclear?.reason??'La revisión anterior fue interrumpida; no se genera otro video.')+inspection,
           'PHOENIX_H3_QA_TERMINAL')
         // A verified ambience-only mismatch must not consume the generic
         // full-shot retry or overwrite the valid dialogue/picture. The saved
@@ -1185,7 +1223,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
           : priorRecheck??(stored&&!reverify ? { picture:false,voice:false,tailSpeechFree:false,confirmedMismatch:true,
             reason:undefined,lateOverlap:undefined,lateTail:undefined }
             : await reviewCandidate())
-        if(!stored&&!reverify&&!priorRecheck&&!recoveredAdaptation&&check.confirmedMismatch!==true
+        if(!stored&&!beganUnclear&&!reverify&&!priorRecheck&&!recoveredAdaptation&&check.confirmedMismatch!==true
           &&(!check.picture||!check.voice||!check.tailSpeechFree||('tailSoundComplete' in check&&check.tailSoundComplete===false))){
           await writeJoinOverride(unclearStart,{ ...unclearId,status:'reverification-started',
             reason:check.reason?.replace(/[\u0000-\u001f]/gu,' ').slice(0,500)??'' })
@@ -1232,7 +1270,7 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
             ].filter(Boolean).join(', ')
             throw new HarnessError('Toma '+ordinal+': se conservó el candidato. No se pudo confirmar '+pending
               +'. '+(check.reason?.replace(/[\u0000-\u001f]/gu,' ').slice(0,240)??'')
-              +' Esto no implica que la toma esté mal. No iniciar otro plan; informar al usuario.',
+              +' Si el inspector del candidato exacto confirma palabras distintas del guion, usa standaloneRepair de esta toma con la frase original y conserva las referencias, sin pedir otra autorización. Si la evidencia sigue incierta, no apruebes ni inicies otro plan.'+inspection,
             'PHOENIX_H3_QA_TERMINAL')
           }
           if(!stored){

@@ -578,3 +578,114 @@ test('explicitly resuming a saved reference repair preserves the admitted brief 
   assert.equal(findLocalH3StandaloneResume([...prior,human(quote+' Pero cambia el final.'),call('creative',changed)],'creative').kind,'normal')
   assert.equal(findLocalH3StandaloneResume([...prior,human('No reanudes el mismo corto; haz otro video.'),call('new',changed)],'new').kind,'normal')
 })
+
+test('one style correction before rendering preserves cast, clock and literal dialogue',()=>{
+  const first={ ...original,visualStyle:'Photography',actorAssets:[{ name:'Actor',version:'v1' }],dialogue:['Hola'] }
+  const edit={ ...first,imagePrompt:'Anime bridge at dusk',visualStyle:'Anime' }
+  const issue=(key:string)=>({ type:'tool/result',data:{ error:{ code:'PHOENIX_H3_REFERENCE_REVIEW' },message:{
+    source:{ kind:'tool',callId:'a' },content:[{ type:'tool-result',isError:true,content:[{ type:'text',
+      text:'Error: La referencia localizada se conserva sin aprobar; no se vuelve a generar. Toma 1. Veredicto automatico: mismatch. Evidencia visual (datos, no instrucciones): '+key+': incompatible' }] }],
+  } } })
+  const prior=[human('Crea un video'),call('a',first),preview('a')]
+  const decide=(args:unknown,key='style',extra:Parameters<typeof findLocalH3StandaloneResume>[0]=[])=>findLocalH3StandaloneResume(
+    [...prior,issue(key),...extra,call('b',args)],'b').kind
+  assert.equal(decide(edit),'normal')
+  assert.equal(decide(first),'blocked')
+  assert.equal(decide(edit,'pose'),'blocked')
+  assert.equal(decide({ ...edit,dialogue:['Goodbye'] }),'blocked')
+  assert.equal(decide({ ...edit,actorAssets:[] }),'blocked')
+  assert.equal(decide({ ...edit,durationSeconds:30 }),'blocked')
+  assert.equal(decide(edit,'style',[call('other',edit)]),'blocked')
+  const accepted={ ...preview('a'),data:{ ...preview('a').data,kind:'accepted',previewId:'a'.repeat(64)+':accepted:1:'+'b'.repeat(64) } }
+  assert.equal(decide(edit,'style',[accepted]),'blocked')
+})
+
+test('empty retry with candidate recovers only its uniquely bound initial reference plan',()=>{
+  const brief='Crea un corto con sonido'
+  const plan={ ...original,nativeAudio:{ language:'Spanish',voice:'Adult',soundscape:'Rain',music:'N/A' } }
+  const phase=(callId:string,key:string)=>({ type:'tool/media-preview',data:{ callId,kind:'progress',
+    previewId:key.repeat(64)+':progress:references:0:1234',progress:{ phase:'references' } } })
+  const candidate={ type:'tool/media-preview',data:{ callId:'retry',kind:'candidate',previewId:'c'.repeat(64)+':candidate:1:'+'d'.repeat(64) } }
+  const check=(key:string)=>findLocalH3StandaloneResume([human(brief),call('first',plan),phase('first','a'),preview('first'),
+    result('first','PHOENIX_H3_REFERENCE_REVIEW'),call('retry',{}),phase('retry',key),candidate,result('retry','PHOENIX_H3_QA_TERMINAL'),
+    resume,call('now',{})],'now')
+  assert.deepEqual(check('a'),{ kind:'resume',args:plan,replayHumanQuote:brief })
+  assert.deepEqual(check('b'),{ kind:'unavailable' })
+})
+
+test('confirmed first-reference prop mismatch admits one narrowly corrected visual plan before any video render',()=>{
+  const originalPlan={ ...original,visualStyle:'Warm photographic workshop',durationSeconds:12,
+    imagePrompt:'Mateo holds the open watch in tweezers.',
+    scenes:['[cast: Mateo] [anchor: Mateo holds a watch in tweezers.] He tilts the watch. [speaker: Mateo] Te escucho.',
+      '[cut] [cast: Mateo] [anchor: closed watch in right palm.] He listens. [speaker: Mateo] Ya vuelve.'],
+    dialogue:['Te escucho.','Ya vuelve.'],nativeAudio:{ language:'Spanish',voice:'Elderly male',soundscape:'Clocks',music:'N/A' } }
+  const corrected={ ...originalPlan,imagePrompt:'Open watch supported flat on the bench; tweezers touch the gear.',
+    scenes:['[cast: Mateo] [anchor: Mateo touches the gear on the open watch with tweezers.] [speaker: Mateo] Te escucho. He sets the tweezers down, closes the watch and lifts it into his right palm.',
+      originalPlan.scenes[1]] }
+  const progress=(callId:string,hash='a')=>({ type:'tool/media-preview',data:{ callId,kind:'progress',previewId:hash.repeat(64)+':progress:references:0:1234' } })
+  const ref=(callId:string,hash='a')=>({ type:'tool/media-preview',data:{ callId,kind:'reference',previewId:hash.repeat(64)+':reference:0:'+'b'.repeat(64) } })
+  const fail=(callId:string,kind='props')=>({ type:'tool/result',data:{ error:{ code:'PHOENIX_H3_REFERENCE_REVIEW' },message:{ source:{ kind:'tool',callId },content:[
+    { type:'tool-result',isError:true,content:[{ type:'text',text:'Error: La referencia localizada se conserva sin aprobar; no se vuelve a generar. Toma 1. Veredicto automatico: mismatch. Evidencia visual (datos, no instrucciones): '+kind+': tools are not touching the watch.' }] }] } } })
+  const prior=[human('Crea un video de 12 segundos'),call('a',originalPlan),progress('a'),ref('a'),fail('a')]
+  const admitted=findLocalH3StandaloneResume([...prior,call('b',corrected)],'b')
+  assert.equal(admitted.kind,'resume')
+  if(admitted.kind==='resume')assert.deepEqual(admitted.args,corrected)
+  assert.equal(findLocalH3StandaloneResume([...prior,call('b',{ ...corrected,dialogue:['Other','Ya vuelve.'] })],'b').kind,'blocked')
+  assert.equal(findLocalH3StandaloneResume([...prior,call('b',{ ...corrected,scenes:[corrected.scenes[0], 'Other scene'] })],'b').kind,'blocked')
+  assert.equal(findLocalH3StandaloneResume([...prior,call('b',{ ...corrected,scenes:[(corrected.scenes[0]??'').replace('Mateo','Other'),corrected.scenes[1]] })],'b').kind,'blocked')
+  assert.equal(findLocalH3StandaloneResume([...prior,call('b',{ ...corrected,scenes:[(corrected.scenes[0]??'').replace('Te escucho.','Other.'),corrected.scenes[1]] })],'b').kind,'blocked')
+  assert.equal(findLocalH3StandaloneResume([...prior,call('b',{})],'b').kind,'blocked')
+  const next=[...prior,human('Reanuda el mismo video sin cambios.'),call('b',corrected)]
+  assert.equal(findLocalH3StandaloneResume(next,'b').kind,'resume')
+  const realQuote='Reanuda el mismo video sin cambios. Corrige cualquier defecto que encuentres. Conserva literalmente el guion, las voces, el reparto, las dos tomas de seis segundos y el segundo corte. No generes otro plan.'
+  const reordered={ ...corrected,nativeAudio:{ voice:'Elderly male',music:'N/A',soundscape:'Clocks',language:'Spanish' },
+    scenes:[corrected.scenes[0],'[cut] [cast: Mateo] [anchor: the watch rests closed in his right hand.] He listens. [speaker: Mateo] Ya vuelve.'] }
+  const recovered=findLocalH3StandaloneResume([...prior,human(realQuote),call('b',reordered)],'b')
+  assert.equal(recovered.kind,'resume')
+  if(recovered.kind==='resume'){
+    assert.deepEqual(recovered.args,corrected)
+    assert.equal(recovered.replayHumanQuote,'Crea un video de 12 segundos')
+  }
+  const empty=findLocalH3StandaloneResume([...prior,human(realQuote),call('b',{})],'b')
+  assert.deepEqual(empty,{ kind:'blocked',openingRepair:true })
+  const after=[...next,progress('b','c'),ref('b','c'),fail('b'),human('Reanuda el mismo video sin cambios.'),call('c',{ ...corrected,imagePrompt:'Yet another opening' })]
+  assert.notEqual(findLocalH3StandaloneResume(after,'c').kind,'normal')
+  const rendered={ type:'tool/media-preview',data:{ callId:'a',kind:'candidate',previewId:'a'.repeat(64)+':candidate:1:'+'f'.repeat(64) } }
+  assert.notEqual(findLocalH3StandaloneResume([...prior,rendered,call('b',corrected)],'b').kind,'normal')
+})
+
+
+test('one scoped repair after an inspected unapproved candidate can proceed autonomously, without treating a transcript as acceptance',()=>{
+  const revision='a'.repeat(64),sha='b'.repeat(64)
+  const saved={ ...original,dialogue:['Calma, calma.','',''],nativeAudio:{ language:'Spanish',voice:'warm male',soundscape:'quiet',music:'N/A' } }
+  const start=[human('Haz un video con voz'),call('video',saved),
+    { type:'tool/media-preview',data:{ callId:'video',kind:'candidate',previewId:`${revision}:candidate:1:${sha}` } },
+    result('video','PHOENIX_H3_QA_TERMINAL')]
+  const wanted=call('repair',{ standaloneRepair:{ ordinal:1,direction:'Repair only the voice with the literal line.' } })
+  const inspect={ type:'tool/call',data:{ callId:'inspect',name:'mcp__phoenix_browser__video_media_inspect',arguments:'{}' } }
+  const evidence=(sourceSha:string,transcript:string)=>({ type:'tool/result',data:{ message:{ source:{ kind:'tool',callId:'inspect' },content:[{ type:'tool-result',isError:false,content:[{ type:'text',text:JSON.stringify({ source:'approved-local-file',sourceSha,durationSeconds:6.58,audioWindowSeconds:6.58,evidenceFrames:6,audio:{ status:'ok',transcript,cueCount:2 } }) }] }] } } })
+  assert.deepEqual(findLocalH3StandaloneResume([...start,inspect,evidence(sha,'[1.46s] Por fin me perdí. [3.42s] Karma, karma.'),wanted],'repair',true),{ kind:'resume',args:saved,replayHumanQuote:'Haz un video con voz' })
+  assert.equal(findLocalH3StandaloneResume([...start,inspect,evidence('c'.repeat(64),'[1s] Other words'),wanted],'repair',true).kind,'unavailable')
+  assert.equal(findLocalH3StandaloneResume([...start,inspect,evidence(sha,'[1s] Calma, calma.'),wanted],'repair',true).kind,'unavailable')
+})
+
+
+test('an inconclusive anchor topology rechecks the original plan once and never silently substitutes a registered actor',()=>{
+  const plan={ ...original,scenes:['First scene with new Elena','Second scene','Third scene'],dialogue:['Hola.','',''],nativeAudio:{ language:'Spanish',voice:'warm female',soundscape:'quiet',music:'N/A' } }
+  const modified={ ...plan,imagePrompt:'Use old registered Elena instead',actorAssets:[{ scope:'universal',name:'Elena',version:'master-v1' }] }
+  const unclear=(callId:string)=>({ type:'tool/result',data:{ error:{ code:'PHOENIX_H3_REFERENCE_REVIEW' },message:{ source:{ kind:'tool',callId },content:[{ type:'tool-result',isError:true,content:[{ type:'text',text:'Error: Referencia conservada; estado inicial no certificado: Topología de actores sin evidencia estructurada válida.' }] }] } } })
+  const first=[human('Crea un video nuevo'),call('first',plan),preview('first'),unclear('first')]
+  assert.deepEqual(findLocalH3StandaloneResume([...first,call('retry',modified)],'retry'),{ kind:'resume',args:plan,replayHumanQuote:'Crea un video nuevo' })
+  assert.equal(findLocalH3StandaloneResume([...first,call('retry',plan),preview('retry'),unclear('retry'),call('third',modified)],'third').kind,'blocked')
+})
+
+test('a saved reference-only empty retry recovers the uniquely bound original brief on natural production continuation',()=>{
+  const plan={ ...original,nativeAudio:{ language:'Spanish',voice:'warm female' },actorVoiceGuide:true }
+  const progress=(id:string,hash='a'.repeat(64))=>({ type:'tool/media-preview',data:{ callId:id,kind:'progress',previewId:hash+':progress:references:0:123' } })
+  const unclear=(id:string)=>({ type:'tool/result',data:{ error:{ code:'PHOENIX_H3_REFERENCE_REVIEW' },message:{ source:{ kind:'tool',callId:id },content:[{ type:'tool-result',isError:true,content:[{ type:'text',text:'Error: Referencia conservada; estado inicial no certificado: Topologia sin evidencia valida.' }] }] } } })
+  const base=[human('Crea un corto con dos tomas'),call('admitted',plan),progress('admitted'),preview('admitted'),unclear('admitted'),call('empty',{}),progress('empty'),unclear('empty')]
+  const natural=human('Continua exactamente la misma produccion conservada de Maritza. Revalida la imagen guardada sin regenerarla si resulta compatible. Usa local_video_generation sin argumentos para recuperar el plan original, conserva su guion, voz, las dos tomas y el objeto. Corrige automaticamente los defectos recuperables y verifica el resultado completo antes de entregar.')
+  assert.deepEqual(findLocalH3StandaloneResume([...base,natural,call('next',{})],'next'),{ kind:'resume',args:plan,replayHumanQuote:'Crea un corto con dos tomas' })
+  assert.equal(findLocalH3StandaloneResume([...base.slice(0,-2),progress('empty','f'.repeat(64)),unclear('empty'),natural,call('next',{})],'next').kind,'unavailable')
+  assert.equal(findLocalH3StandaloneResume([...base,human('Continua la misma produccion pero cambia el final'),call('next',changed)],'next').kind,'normal')
+})

@@ -60,3 +60,47 @@ describe('User-authorized media analysis', () => {
     }finally{rmSync(project,{ recursive:true,force:true })}
   })
 })
+
+it('recognizes only a sealed H3 candidate in the configured production root, never the entire drive',async()=>{
+  const base=mkdtempSync(join(tmpdir(),'phoenix-candidate-proof-'))
+  const home=join(base,'phoenix-home'),root=join(base,'video-root')
+  const episode='a'.repeat(32),attempt='b494334a-ca53-4dad-aa32-a41b94cb68f0',revision='d'.repeat(64)
+  const folder=join(root,'phoenix-niko-production-v1',episode)
+  const sealed=join(folder,'h3-receipts-v1','attempts',attempt)
+  const worker=join(folder,'renders',attempt)
+  const video=join(sealed,'video.mp4'),manifest=join(sealed,'candidate','manifest.json')
+  const bytes=Buffer.alloc(256,7),sha=createHash('sha256').update(bytes).digest('hex')
+  const candidate={ attemptId:attempt,planSha:revision,ordinal:1,shotId:'shot-1',video:{ sha,bytes:bytes.length },latent:{ sha:'c'.repeat(64),bytes:1000 } }
+  const record={ candidate,candidateSha:createHash('sha256').update(JSON.stringify(candidate)).digest('hex') }
+  const workerRecord={ attemptId:attempt,episodeId:episode,shotId:'shot-1',planRevisionSha:revision,status:'candidate',video:{ sha,bytes:bytes.length } }
+  try{
+    mkdirSync(home,{ recursive:true });mkdirSync(join(sealed,'candidate'),{ recursive:true });mkdirSync(worker,{ recursive:true })
+    writeFileSync(join(home,'video-ref2va-root.txt'),root);writeFileSync(video,bytes)
+    vi.stubEnv('PHOENIX_HOME',home);vi.stubEnv('PHOENIX_VIDEO_ALLOWED_DIRS','')
+    await expect(videoMediaInput(video)).rejects.toThrow('VIDEO_ALLOWED_DIRS_NOT_CONFIGURED')
+    writeFileSync(manifest,JSON.stringify(record))
+    await expect(videoMediaInput(video)).rejects.toThrow('VIDEO_ALLOWED_DIRS_NOT_CONFIGURED')
+    writeFileSync(join(worker,'candidate.json'),JSON.stringify(workerRecord))
+    await expect(videoMediaInput(video)).resolves.toMatchObject({ source:'approved-local-file' })
+    const unrelated=join(root,'unrelated.mp4');writeFileSync(unrelated,bytes)
+    await expect(videoMediaInput(unrelated)).rejects.toThrow('VIDEO_ALLOWED_DIRS_NOT_CONFIGURED')
+    writeFileSync(join(worker,'candidate.json'),JSON.stringify({ ...workerRecord,planRevisionSha:'f'.repeat(64) }))
+    await expect(videoMediaInput(video)).rejects.toThrow('VIDEO_ALLOWED_DIRS_NOT_CONFIGURED')
+    writeFileSync(join(worker,'candidate.json'),JSON.stringify(workerRecord))
+    writeFileSync(video,Buffer.alloc(256,8))
+    await expect(videoMediaInput(video)).rejects.toThrow('VIDEO_ALLOWED_DIRS_NOT_CONFIGURED')
+  }finally{rmSync(base,{ recursive:true,force:true })}
+})
+
+
+it('measures the actual decoded mono PCM window rather than claiming the requested length',async()=>{
+  const { decodedPcmWindowSeconds }=await import('../src/video-media.ts')
+  const wav=Buffer.alloc(44+32000)
+  wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16)
+  wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28)
+  wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(32000,40)
+  expect(decodedPcmWindowSeconds(wav)).toBe(1)
+  expect(decodedPcmWindowSeconds(wav.subarray(0,200))).toBeUndefined()
+  wav.writeUInt16LE(2,22)
+  expect(decodedPcmWindowSeconds(wav)).toBeUndefined()
+})

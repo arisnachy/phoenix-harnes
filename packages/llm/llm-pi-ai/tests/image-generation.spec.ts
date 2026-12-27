@@ -1824,3 +1824,23 @@ it('sanitizes stage directions and rejects script/tag leaks inside dialogue befo
     .rejects.toThrow(/instrucciones internas o etiquetas del guion/iu)
   expect(generate).toHaveBeenCalledTimes(1)
 })
+
+
+it('requires a verified guided candidate for fresh short Original dialogue when the Host enables it, and accepts the same 12s plan without user reauthorization',async()=>{
+  const registered=new Map<string,CapturedImageTool>()
+  const generate=vi.fn(async(_plan:unknown)=>{throw Error('Host guided candidate reached')})
+  installCodexImageGeneration({
+    tools:{ register:(tool:CapturedImageTool&{ name:string })=>{registered.set(tool.name,tool)} },
+    get:()=>({ hybridVideoAvailable:()=>true,videoModelProfile:()=> 'original-anyflow4',guidedShortVoiceCandidateAvailable:async()=>true,generateLocalH3:generate }),
+  } as unknown as Context,'win32')
+  const tool=registered.get('local_video_generation')!
+  const raw={ imagePrompt:'Ana stands beside a workbench.',durationSeconds:12,
+    scenes:['[cast: Ana] [speaker: Ana] Ana speaks, then closes her mouth.','[cut] [cast: Ana] [anchor: Ana faces the bench.] [speaker: Ana] Ana speaks, then smiles.'],
+    dialogue:['Calma, calma.','Ya funciona.'],speakerVoices:[{ speaker:'Ana',voice:'Warm adult Latin American Spanish female voice',speakerAppearance:'adult-woman' }],
+    nativeAudio:{ language:'Spanish',voice:'Latin American Spanish female voice',soundscape:'Quiet room',music:'N/A' } }
+  await expect(tool.execute(raw,videoToolExecutionForTest())).rejects.toThrow(/actorVoiceGuide: true.*sin pedir otra autorizaci[oó]n/iu)
+  expect(generate).not.toHaveBeenCalled()
+  await expect(tool.execute({ ...raw,actorVoiceGuide:true },videoToolExecutionForTest())).rejects.toThrow('Host guided candidate reached')
+  expect(generate).toHaveBeenCalledOnce()
+  expect(generate.mock.calls[0]?.[0]).toMatchObject({ durationSeconds:12,dialogue:raw.dialogue,actorVoiceGuide:true })
+})
