@@ -611,7 +611,7 @@ test('publishes each saved reference immediately even when a later anchor cannot
       pin:{ gpu:'RTX 3060 12GB',core:'0.47.0',checkpointSha:hash('model'),graphSha:hash('graph'),workerSha:hash('worker') },
       drawGroup:async()=>{throw Error('unexpected legacy image')},
       drawScene:async({ ordinal })=>{trace.push('draw-'+ordinal);return Buffer.from('image-'+ordinal)},
-      verifyAnchor:async({ ordinal })=>{trace.push('verify-'+ordinal);return { status:ordinal===1?'match':'unclear',reason:'encuadre incierto' }},
+      verifyAnchor:async({ ordinal })=>{trace.push('verify-'+String(ordinal));return { status:ordinal===1?'match':'unclear',reason:'encuadre incierto' }},
       resolveSpeaker:async()=>Buffer.from('portrait'),
       lease:async<T>(fn:()=>Promise<T>)=>fn(),
       render:async()=>{throw Error('must not render without verified anchors')},
@@ -1533,7 +1533,7 @@ test('four qualified independent 15s shots preserve 60s and never reuse a short 
     { nativeOriginalSeconds:15 }),/independientes/)
 })
 
-test('native video prompt preserves rigid object geometry, component contact and support throughout the shot',()=>{
+void test('native video prompt preserves rigid object geometry, component contact and support throughout the shot',()=>{
   const p={ ...plan,scenes:['Aitana adjusts a small mechanism with a tool.'],dialogue:[''],durationSeconds:6 }
   const prompt=buildNikoShotPrompt(p,1,p.scenes[0]??'Aitana adjusts a mechanism.','',undefined,undefined)
   assert.match(prompt,/whole object.*component/iu)
@@ -1543,7 +1543,7 @@ test('native video prompt preserves rigid object geometry, component contact and
 })
 
 
-test('the native compiler binds only scoped approved prop designs to the actual composition and retains authored physical states outside dialogue',()=>{
+void test('the native compiler binds only scoped approved prop designs to the actual composition and retains authored physical states outside dialogue',()=>{
   const png=Buffer.from('approved object'),sha256=createHash('sha256').update(png).digest('hex')
   const scene='[prop: small gear | brass rigid gear on the bench; component moves, housing stays supported] Aitana lifts the gear.'
   const p={ ...plan,scenes:[scene,plan.scenes[1]??'Other scene'],dialogue:['',''],durationSeconds:12,
@@ -1556,14 +1556,14 @@ test('the native compiler binds only scoped approved prop designs to the actual 
   assert.doesNotMatch(prompt,/\[prop:|later suitcase|<Picture 3>/u)
 })
 
-test('rejects malformed or duplicate physical prop metadata before a GPU lease',()=>{
+void test('rejects malformed or duplicate physical prop metadata before a GPU lease',()=>{
   const p={ ...plan,scenes:['[prop: gear | brass][prop: gear | wooden] Aitana waits.'],dialogue:[''],durationSeconds:6 }
   assert.throws(()=>compileNikoTimeline(p),/prop.*duplicad/iu)
   assert.throws(()=>compileNikoTimeline({ ...p,scenes:['[prop: gear] Aitana waits.'] }),/prop.*inválid/iu)
 })
 
 
-test('new same-setting one-actor cuts carry the exact approved object design into generation and verification',async()=>{
+void test('new same-setting one-actor cuts carry the exact approved object design into generation and verification',async()=>{
   const { prepareNikoAnchors }=await import('../src/local-h3-niko-anchors.ts')
   type Input=import('../src/local-h3-niko-anchors.ts').DrawSceneInput
   type Review=import('../src/local-h3-niko-anchors.ts').VerifyAnchorInput

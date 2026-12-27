@@ -119,7 +119,7 @@ async function registeredNikoCandidate(actual:string):Promise<boolean>{
     if(!candidate||typeof candidate!=='object'||Array.isArray(candidate)
       ||r['candidateSha']!==createHash('sha256').update(JSON.stringify(candidate)).digest('hex')
       ||candidate['attemptId']!==id||typeof candidate['ordinal']!=='number'||!Number.isSafeInteger(candidate['ordinal'])
-      ||candidate['ordinal']<1||candidate['ordinal']>240||candidate['shotId']!=='shot-'+candidate['ordinal']
+      ||candidate['ordinal']<1||candidate['ordinal']>240||candidate['shotId']!=='shot-'+String(candidate['ordinal'])
       ||typeof candidate['planSha']!=='string'||!/^[0-9a-f]{64}$/u.test(candidate['planSha'])
       ||w['attemptId']!==id||w['episodeId']!==episode||w['shotId']!==candidate['shotId']
       ||w['planRevisionSha']!==candidate['planSha']||w['status']!=='candidate')return false

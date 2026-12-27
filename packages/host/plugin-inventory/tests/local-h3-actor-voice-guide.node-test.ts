@@ -67,7 +67,7 @@ test('two inconclusive pronunciation trials block GPU admission durably without 
 })
 
 
-test('a measured guide mismatch is actionable, while missing or invalid evidence stays inconclusive',async()=>{
+void test('a measured guide mismatch is actionable, while missing or invalid evidence stays inconclusive',async()=>{
   const { assessNikoGuidedVoiceAlignment }=await import('../src/local-h3-actor-voice-guide.js')
   assert.equal(assessNikoGuidedVoiceAlignment({ correlation:.2,lagMs:0 }),'mismatch')
   assert.equal(assessNikoGuidedVoiceAlignment({ correlation:.9,lagMs:101 }),'mismatch')
@@ -76,7 +76,7 @@ test('a measured guide mismatch is actionable, while missing or invalid evidence
 })
 
 
-test('short candidate authorization never accepts other runtimes, protected lab proofs, or the old 30s marker',async()=>{
+void test('short candidate authorization never accepts other runtimes, protected lab proofs, or the old 30s marker',async()=>{
   const { validGuidedShortCandidateAuthorization }=await import('../src/local-h3-actor-voice-guide.js')
   const expected={ profile:'original-anyflow4',runtimeSha:'a'.repeat(64),graphSha:'b'.repeat(64) }
   const permit={ version:1,mode:'owner-authorized-guided-short-candidate',scope:'native-short-6',...expected }

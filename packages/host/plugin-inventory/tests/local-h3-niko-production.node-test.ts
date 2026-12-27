@@ -721,7 +721,7 @@ test('non-plainDialogue mode places no extra prose after </d>.',()=>{
   assert.match(afterTag,/^\s*\[\d+(?:\.\d+)?s-/u)
 })
 
-test('camera and expressive staging stay outside the single literal voice cue',()=>{
+void test('camera and expressive staging stay outside the single literal voice cue',()=>{
   const scene='Camera tracks a hand lifting a book. [speaker: Ada] [delivery: quiet relief] She speaks.'
   const line='Lo encontré.'
   const plan={ workspace:'test',imagePrompt:'Library',videoPrompt:scene,scenes:[scene],dialogue:[line],durationSeconds:6,
@@ -736,7 +736,7 @@ test('camera and expressive staging stay outside the single literal voice cue',(
   assert.equal(text.split('quiet relief').length,2)
 })
 
-test('confirmed dialogue defect uses a guide-only rendering instruction, not a second text-to-speech cue',()=>{
+void test('confirmed dialogue defect uses a guide-only rendering instruction, not a second text-to-speech cue',()=>{
   const line='Con cuidado.'
   const scene='Maritza stands by the box. [speaker: Maritza] Maritza says the line and lifts the lid. She holds it level.'
   const plan={ workspace:'test',imagePrompt:'Maritza by a blue box',videoPrompt:scene,scenes:[scene],durationSeconds:6,dialogue:[line],nativeAudio:{ language:'Spanish',voice:'adult female',soundscape:'room tone',music:'N/A' } }

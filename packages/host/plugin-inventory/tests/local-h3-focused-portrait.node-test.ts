@@ -55,7 +55,7 @@ test('focused identity recognizes named animal actors and counts them instead of
   assert.equal(result.status,'match')
 })
 
-test('retry only inconclusive portrait comparisons once without a new render',async()=>{
+void test('retry only inconclusive portrait comparisons once without a new render',async()=>{
   for(const [decisions,expected,count] of [
     [['unclear','match'],'match',2], [['unclear','unclear'],'unclear',2],
     [['mismatch','match'],'mismatch',1], [['match'],'match',1],

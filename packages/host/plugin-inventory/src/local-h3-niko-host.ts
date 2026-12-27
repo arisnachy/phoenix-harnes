@@ -84,7 +84,7 @@ async function readLocalNikoSelection():Promise<LocalNikoSelection|undefined> {
 async function guidedShortVoiceCandidateAuthorized(selection:LocalNikoSelection):Promise<boolean> {
   if(!selection.original)return false
   const marker=join(resolvePhoenixHome(),'video-niko-actor-voice-guided-candidate-v1.json')
-  const info=await lstat(marker).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
+  const info=await lstat(marker).catch((e:unknown)=>{if(e instanceof Error&&'code' in e&&e.code==='ENOENT')return undefined;throw e})
   if(!info||!info.isFile()||info.isSymbolicLink()||info.size>4096||info.nlink!==1)return false
   const record:unknown=JSON.parse((await readFile(marker,'utf8')).replace(/^\uFEFF/u,''))
   return validGuidedShortCandidateAuthorization(record,{ profile:selection.runtime.profile,

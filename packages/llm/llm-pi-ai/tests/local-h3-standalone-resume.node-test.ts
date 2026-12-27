@@ -579,7 +579,7 @@ test('explicitly resuming a saved reference repair preserves the admitted brief 
   assert.equal(findLocalH3StandaloneResume([...prior,human('No reanudes el mismo corto; haz otro video.'),call('new',changed)],'new').kind,'normal')
 })
 
-test('one style correction before rendering preserves cast, clock and literal dialogue',()=>{
+void test('one style correction before rendering preserves cast, clock and literal dialogue',()=>{
   const first={ ...original,visualStyle:'Photography',actorAssets:[{ name:'Actor',version:'v1' }],dialogue:['Hola'] }
   const edit={ ...first,imagePrompt:'Anime bridge at dusk',visualStyle:'Anime' }
   const issue=(key:string)=>({ type:'tool/result',data:{ error:{ code:'PHOENIX_H3_REFERENCE_REVIEW' },message:{
@@ -600,7 +600,7 @@ test('one style correction before rendering preserves cast, clock and literal di
   assert.equal(decide(edit,'style',[accepted]),'blocked')
 })
 
-test('empty retry with candidate recovers only its uniquely bound initial reference plan',()=>{
+void test('empty retry with candidate recovers only its uniquely bound initial reference plan',()=>{
   const brief='Crea un corto con sonido'
   const plan={ ...original,nativeAudio:{ language:'Spanish',voice:'Adult',soundscape:'Rain',music:'N/A' } }
   const phase=(callId:string,key:string)=>({ type:'tool/media-preview',data:{ callId,kind:'progress',
@@ -613,7 +613,7 @@ test('empty retry with candidate recovers only its uniquely bound initial refere
   assert.deepEqual(check('b'),{ kind:'unavailable' })
 })
 
-test('confirmed first-reference prop mismatch admits one narrowly corrected visual plan before any video render',()=>{
+void test('confirmed first-reference prop mismatch admits one narrowly corrected visual plan before any video render',()=>{
   const originalPlan={ ...original,visualStyle:'Warm photographic workshop',durationSeconds:12,
     imagePrompt:'Mateo holds the open watch in tweezers.',
     scenes:['[cast: Mateo] [anchor: Mateo holds a watch in tweezers.] He tilts the watch. [speaker: Mateo] Te escucho.',
@@ -655,7 +655,7 @@ test('confirmed first-reference prop mismatch admits one narrowly corrected visu
 })
 
 
-test('one scoped repair after an inspected unapproved candidate can proceed autonomously, without treating a transcript as acceptance',()=>{
+void test('one scoped repair after an inspected unapproved candidate can proceed autonomously, without treating a transcript as acceptance',()=>{
   const revision='a'.repeat(64),sha='b'.repeat(64)
   const saved={ ...original,dialogue:['Calma, calma.','',''],nativeAudio:{ language:'Spanish',voice:'warm male',soundscape:'quiet',music:'N/A' } }
   const start=[human('Haz un video con voz'),call('video',saved),
@@ -670,7 +670,7 @@ test('one scoped repair after an inspected unapproved candidate can proceed auto
 })
 
 
-test('an inconclusive anchor topology rechecks the original plan once and never silently substitutes a registered actor',()=>{
+void test('an inconclusive anchor topology rechecks the original plan once and never silently substitutes a registered actor',()=>{
   const plan={ ...original,scenes:['First scene with new Elena','Second scene','Third scene'],dialogue:['Hola.','',''],nativeAudio:{ language:'Spanish',voice:'warm female',soundscape:'quiet',music:'N/A' } }
   const modified={ ...plan,imagePrompt:'Use old registered Elena instead',actorAssets:[{ scope:'universal',name:'Elena',version:'master-v1' }] }
   const unclear=(callId:string)=>({ type:'tool/result',data:{ error:{ code:'PHOENIX_H3_REFERENCE_REVIEW' },message:{ source:{ kind:'tool',callId },content:[{ type:'tool-result',isError:true,content:[{ type:'text',text:'Error: Referencia conservada; estado inicial no certificado: Topología de actores sin evidencia estructurada válida.' }] }] } } })
@@ -679,7 +679,7 @@ test('an inconclusive anchor topology rechecks the original plan once and never 
   assert.equal(findLocalH3StandaloneResume([...first,call('retry',plan),preview('retry'),unclear('retry'),call('third',modified)],'third').kind,'blocked')
 })
 
-test('a saved reference-only empty retry recovers the uniquely bound original brief on natural production continuation',()=>{
+void test('a saved reference-only empty retry recovers the uniquely bound original brief on natural production continuation',()=>{
   const plan={ ...original,nativeAudio:{ language:'Spanish',voice:'warm female' },actorVoiceGuide:true }
   const progress=(id:string,hash='a'.repeat(64))=>({ type:'tool/media-preview',data:{ callId:id,kind:'progress',previewId:hash+':progress:references:0:123' } })
   const unclear=(id:string)=>({ type:'tool/result',data:{ error:{ code:'PHOENIX_H3_REFERENCE_REVIEW' },message:{ source:{ kind:'tool',callId:id },content:[{ type:'tool-result',isError:true,content:[{ type:'text',text:'Error: Referencia conservada; estado inicial no certificado: Topologia sin evidencia valida.' }] }] } } })
