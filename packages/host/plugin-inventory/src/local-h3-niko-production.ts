@@ -170,7 +170,7 @@ export interface NikoProductionDeps extends AnchorDeps {
   reviewAssembledAudio?: (master:string,targetFrames:number,clocks:readonly NikoShotClock[]) =>
   Promise<string|NikoMasterAudioReview|undefined>
   reviewAssembledVisual?: (master:string,targetFrames:number,clocks:readonly NikoShotClock[],
-    references:readonly { label:string;png:Buffer;sha:string }[]) => Promise<NikoMasterVisualReview>
+    references:readonly { label:string;png:Buffer;sha:string }[],contract?:NikoTimeline['continuity']) => Promise<NikoMasterVisualReview>
 }
 export type NikoMasterAudioReview={ status:'dialogue-corroborated'|'needs-review';warning:string }
 /** Keep coated evidence and accepted takes; review is not approval or a command to regenerate. */
@@ -1335,7 +1335,8 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
     const anchorRefs=await masterAnchorReferences(folder,anchors,revision,repairs)
     const canReviewSeam=deps.reviewAssembledVisual&&total>1
     if(canReviewSeam&&!joinedSpeech)await progress('review',total)
-    const visualReview=canReviewSeam?await deps.reviewAssembledVisual?.(output,timeline.targetFrames,timeline.shots,anchorRefs):undefined
+    const visualReview=canReviewSeam
+      ?await deps.reviewAssembledVisual?.(output,timeline.targetFrames,timeline.shots,anchorRefs,timeline.continuity):undefined
     if(canReviewSeam&&visualReview?.status!=='consistent-samples')throw new HarnessError(
       'Area de mejora: el candidato montado y sus tomas se conservaron, pero NO ES ENTREGA APROBADA. '
       +'Continuidad fisica del montaje pendiente: '+(visualReview?.reason??'No se pudo verificar el montaje.')

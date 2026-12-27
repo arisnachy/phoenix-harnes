@@ -1,5 +1,6 @@
+import { openingGeometry,openingMismatch } from './local-h3-encoded-seams.js'
 import { HarnessError } from '@phoenix-ai/dsh-llm'
-import { finishApprovedH3Original720p,planH3SeamFinish,type H3SeamFinishBoundary,type H3SeamMeasuredMetric } from './local-h3-finish-runtime.js'
+import { ensureSeamTools,finishApprovedH3Original720p,planH3SeamFinish,type H3SeamFinishBoundary,type H3SeamMeasuredMetric } from './local-h3-finish-runtime.js'
 import { recoverH3OpeningGuide, h3SubjectContextRect, nikoVisualIdentityReferences, buildH3PortraitEditPrompt } from './local-h3-niko-anchors.js'
 import { reframeH3ApprovedPortrait } from './local-h3-reframe.js'
 import { assessDiscardedNikoEnding } from './local-h3-niko-tail.js'
@@ -457,6 +458,21 @@ export async function generateLocalNiko(media: { root: string;python: string }, 
           top=Math.max(0,Math.min(H-h,Math.round((center?.y??H/2)-h/2)))
         const crop=await cropPng(source,{ left,top,width:w,height:h },signal)
         const png=await resizePng(crop,864,480,signal)
+        if(input.lockCamera&&stage!=='prior-crop'&&priorFrame){
+          await ensureSeamTools(media.python,signal)
+          const a=join(root,randomUUID()+'.png'),b=join(root,randomUUID()+'.png')
+          try{
+            await writeFile(a,priorFrame,{ flag:'wx',signal })
+            await writeFile(b,png,{ flag:'wx',signal })
+            const result=await run(media.python,['-I','-c',openingGeometry,a,b],{ signal,windowsHide:true,timeout:20000 })
+            const reason=openingMismatch(JSON.parse(result.stdout) as Parameters<typeof openingMismatch>[0])
+            if(reason){
+              if(stage==='reference-edit')editFinding={ png,reason }
+              await input.onCandidate?.({ png,stage,status:'mismatch',reason })
+              return undefined
+            }
+          }finally{await unlink(a).catch(()=>{});await unlink(b).catch(()=>{})}
+        }
         const check=await verifyH3Anchor({ png,prompt:input.prompt,references:input.references,ordinal:input.ordinal,
           anatomyRequired:true,canonicalProportionRequired:true,
           ...(priorFrame?{ priorFrame }:{}),
@@ -875,7 +891,7 @@ print(json.dumps(measure_native_retained_seam(a,b,previous_sha=ah,following_sha=
         return decision
       }catch{signal.throwIfAborted();return pending}
     },
-    reviewAssembledVisual:async(master,targetFrames,clocks,references)=>{
+    reviewAssembledVisual:async(master,targetFrames,clocks,references,contract)=>{
       let endFrame=0
       const shots=clocks.map((clock,i)=>{
         const startFrame=endFrame;endFrame+=clock.keepFrames
@@ -935,7 +951,7 @@ print(json.dumps(measure_native_retained_seam(a,b,previous_sha=ah,following_sha=
         const receipt=master+'.seam-review-v3-'+candidateSha+'.json'
         await writeFile(receipt,JSON.stringify(report),{ flag:'wx',signal }).catch((e)=>{if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e})
         const decision=assessNikoMasterVisualReview(report,review.windows)
-        if(decision.status==='consistent-samples')approvedSeamFinish={ sha:candidateSha,plan:planH3SeamFinish(clocks,decision.boundaries,measured.status==='measured'&&measured.candidateSha===candidateSha?measured.boundaryMetrics:undefined) }
+        if(decision.status==='consistent-samples')approvedSeamFinish={ sha:candidateSha,plan:planH3SeamFinish(clocks,decision.boundaries,measured.status==='measured'&&measured.candidateSha===candidateSha?measured.boundaryMetrics:undefined,contract) }
         if(decision.status==='consistent-samples'&&originalPlan.series&&targetFrames===288){
           const persisted=await readFile(receipt,{ signal })
           if(hash(persisted)===hash(Buffer.from(JSON.stringify(report))))

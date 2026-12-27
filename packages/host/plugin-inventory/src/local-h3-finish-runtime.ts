@@ -1,3 +1,5 @@
+import { encodedSeamAudit,verifySeamAudit,type SeamAudit } from './local-h3-encoded-seams.js'
+import type { ContinuityContractReceipt } from './local-h3-continuity-contract.js'
 import { deflateSync } from 'node:zlib'
 import { localH3ContinuityGrade } from './local-h3-assembly.js'
 import { localH3OpticalFinish,provisionH3OpticalFinishProfile } from './local-h3-optical-finish-runtime.js'
@@ -418,6 +420,7 @@ export function planH3SeamFinish(
   shots:readonly { keepFrames:number;continuation:boolean;scene:string;anchor:string }[],
   verifiedBoundaries:readonly number[],
   measured:readonly H3SeamMeasuredMetric[]=[],
+  contract?:ContinuityContractReceipt,
 ):H3SeamFinishBoundary[]{
   let frame=0
   return shots.slice(1).map((shot,i)=>{
@@ -435,13 +438,15 @@ export function planH3SeamFinish(
     // flow still checks the geometry and rejects unsafe transforms afterwards.
     const sameMeasured=measured.some(m=>m?.frame===frame&&[m.pixelDifference,m.histogramDifference,m.colorShift]
       .every(v=>Number.isFinite(v)&&v>=0)&&m.pixelDifference<=.04&&m.histogramDifference<=.16&&m.colorShift<=.06)
-    const verified=verifiedBoundaries.includes(frame)&&!deliberate.test(direction)
-    const match=verified
-      &&(shot.continuation||explicitSame.test(direction)||stableLight.test(direction)||sameAxis||sameMeasured)
-    // A translated background can have a high pixel delta despite nearly identical colors.
-    const probe=verified&&!match&&!/\b(?:hard cut|smash cut|jump cut|corte brusco|corte seco|whip pan)\b/iu.test(direction)
-      &&measured.some(m=>m.frame===frame&&m.pixelDifference>.04&&m.pixelDifference<=.14
+    const edge=contract?.boundaries[i+1]
+    const physical=edge?.from===i&&edge.to===i+1&&(edge.kind==='continuous'||edge.kind==='camera-cut')
+    const verified=verifiedBoundaries.includes(frame)&&!deliberate.test(direction)&&(!contract||physical)
+    const jump=measured.some(m=>m.frame===frame&&m.pixelDifference>.04&&m.pixelDifference<=.14
         &&m.histogramDifference>=0&&m.histogramDifference<=.16&&m.colorShift>=0&&m.colorShift<=.06)
+    const intentional=/\b(?:hard cut|smash cut|jump cut|corte brusco|corte seco|whip pan|contraplano|reverse angle)\b/iu.test(direction)
+    const probe=verified&&!intentional&&jump
+    const match=verified&&!intentional&&!probe&&(shot.continuation||explicitSame.test(direction)
+      ||stableLight.test(direction)||sameAxis||sameMeasured||edge?.kind==='continuous')
     return { frame,match,...(probe?{ probe:true as const }:{}) }
   })
 }
@@ -790,7 +795,20 @@ class JumpLight:
             else:
                 lut=np.arange(256)[None,:]+self.bias[:,None]*(1-u*u*(3-2*u))
                 im=im.point(np.clip(np.rint(lut),0,255).astype(int).ravel().tolist())
-        if i+1 in self.cuts:self.last=tiles(im)
+        from PIL import ImageFilter
+        def detail(im):
+            x=np.asarray(im.convert('L').resize((640,360),Image.Resampling.BOX),np.float32)
+            return float((x[1:-1,:-2]+x[1:-1,2:]+x[:-2,1:-1]+x[2:,1:-1]-4*x[1:-1,1:-1]).var())
+        if i in self.cuts and self.last is not None:
+            self.radius=0.
+            if self.target>12 and detail(im)>1.2*self.target:
+                options=[.2,.35,.5,.65,.8]
+                self.radius=min(options,key=lambda r:abs(detail(im.filter(ImageFilter.GaussianBlur(r)))-self.target))
+            self.edge=i
+        if getattr(self,'radius',0)>0:
+            t=min(1.,(i-self.edge)/self.cuts[self.edge]['radius'])
+            if t<1:im=im.filter(ImageFilter.GaussianBlur(self.radius*(1-t*t*(3-2*t))))
+        if i+1 in self.cuts:self.last=tiles(im);self.target=detail(im)
         return im
 
 def check_jumps(path,proof):
@@ -926,6 +944,21 @@ const existsFile=async(path:string)=>{
   try{const st=await lstat(path);if(!st.isFile()||st.isSymbolicLink())throw Error('Artefacto de acabado invalido.');return true}
   catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return false;throw e}
 }
+export async function ensureSeamTools(python:string,signal:AbortSignal):Promise<void>{
+  const opticalRoot=join(dirname(python),'phoenix-h3-finish-tools-v1')
+
+  const opticalStat=()=>lstat(opticalRoot).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
+  let opticalInfo=await opticalStat()
+  if(process.platform==='win32'&&process.arch==='x64'&&!opticalInfo){
+    // One-time dependency acquisition; actual video, audio and inference remain local.
+    await promisify(execFile)(python,['-I','-c',provisionH3OpticalFinishProfile,opticalRoot],
+      { signal,windowsHide:true,timeout:190_000,maxBuffer:64*1024,encoding:'utf8' })
+    opticalInfo=await opticalStat()
+  }
+  const usable=!!opticalInfo?.isDirectory()&&!opticalInfo.isSymbolicLink()
+  if(!usable)throw Error('El perfil optico verificado no esta disponible; se conserva el master nativo.')
+}
+
 /** Creates a separate HD delivery copy after native QA. Never overwrites either source or a previous finish. */
 export async function finishApprovedH3Original720p(
   python:string,root:string,source:string,signal:AbortSignal,seamPlan:readonly H3SeamFinishBoundary[]=[],
@@ -936,19 +969,9 @@ export async function finishApprovedH3Original720p(
   if(!rel||rel==='..'||rel.startsWith('..'+sep)||isAbsolute(rel)||file.toLowerCase()!==source.toLowerCase()||!await existsFile(source))
     throw Error('Master fuera del espacio de produccion autorizado.')
   const sourceSha=await digestFile(source,signal),folder=dirname(source)
-  const opticalRoot=join(dirname(python),'phoenix-h3-finish-tools-v1')
-  const needsOptical=seamPlan.some(p=>p.match)&&process.platform==='win32'&&process.arch==='x64'
-  const opticalStat=()=>lstat(opticalRoot).catch((e:NodeJS.ErrnoException)=>{if(e.code==='ENOENT')return undefined;throw e})
-  let opticalInfo=await opticalStat()
-  if(needsOptical&&!opticalInfo){
-    // One-time dependency acquisition; actual video, audio and inference remain local.
-    await promisify(execFile)(python,['-I','-c',provisionH3OpticalFinishProfile,opticalRoot],
-      { signal,windowsHide:true,timeout:190_000,maxBuffer:64*1024,encoding:'utf8' })
-    opticalInfo=await opticalStat()
-  }
-  const useOptical=needsOptical&&!!opticalInfo?.isDirectory()&&!opticalInfo.isSymbolicLink()
-  if(needsOptical&&!useOptical)throw Error('El perfil optico verificado no esta disponible; se conserva el master nativo.')
-  const variant=seamPlan.length?(useOptical?'optical-v10-':'color-v8-')+createHash('sha256').update(JSON.stringify(seamPlan)).digest('hex').slice(0,12):'color-v1'
+  if(seamPlan.length)await ensureSeamTools(python,signal)
+  const useOptical=seamPlan.some(p=>p.match)&&process.platform==='win32'&&process.arch==='x64'
+  const variant=seamPlan.length?(useOptical?'optical-v11-':'color-v9-')+createHash('sha256').update(JSON.stringify(seamPlan)).digest('hex').slice(0,12):'color-v1'
   const output=join(folder,'master-hd720-'+variant+'-'+sourceSha.slice(0,16)+'.mp4'),receipt=output+'.json'
   const bound=(proof:H3Original720pProof)=>
     JSON.stringify(proof.seams?.map(({ frame,match })=>({ frame,match }))??[])
@@ -962,6 +985,16 @@ export async function finishApprovedH3Original720p(
     const proof=h3Original720pProof(r.proof)
     if(Object.keys(r).length!==4||r.version!==1||r.sourceSha!==sourceSha||!proof||!bound(proof)||
       r.outputSha!==await digestFile(output,signal))throw Error('Recibo HD o contenido alterado.')
+    if(seamPlan.length){
+      const auditPath=output+'.encoded-seams-v1.json'
+      const encoded=await promisify(execFile)(python,['-I','-c',encodedSeamAudit,source,output,JSON.stringify(seamPlan.map(({ frame })=>({ frame })))],
+        { signal,windowsHide:true,timeout:3600000,maxBuffer:2097152,encoding:'utf8' })
+      const report=JSON.parse(encoded.stdout) as SeamAudit
+      if(await digestFile(output,signal)!==r.outputSha||await digestFile(source,signal)!==sourceSha)throw Error('Changed during seam audit')
+      const evidence=JSON.stringify({ sourceSha,outputSha:r.outputSha,analysisWidth:640,analysisHeight:360,plan:seamPlan,report })
+      if(!await existsFile(auditPath))await writeFile(auditPath,evidence,{ flag:'wx',signal })
+      verifySeamAudit(report,proof.frames,seamPlan)
+    }
     return output
   }
   if(await existsFile(output)||await existsFile(receipt))return readExisting()
