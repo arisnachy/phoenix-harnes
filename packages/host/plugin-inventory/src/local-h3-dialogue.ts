@@ -1,4 +1,4 @@
-import { resolveH3IndependentAsrDirectory } from './local-h3-independent-asr.ts'
+import { resolveH3IndependentAsrDirectory, resolveH3Cohere } from './local-h3-independent-asr.ts'
 import { execFile } from 'node:child_process'
 import { inspectWav } from './qwen-voice-artifact.js'
 
@@ -36,6 +36,34 @@ const independentScript = 'import av, io, json, math, numpy as np, pathlib, sher
   '    parts=[o.to_ndarray().flatten() for f in c.decode(audio=0) for o in res.resample(f)]\n' +
   '    parts.extend(o.to_ndarray().flatten() for o in res.resample(None))\n' +
   'pcm=np.concatenate(parts).astype(np.float32)\n' +
+  `if sys.argv[1]=="cohere":
+    import subprocess, tempfile, wave, hashlib
+    binaries={
+      "sherpa-onnx-offline.exe":"4a530821b4b9fbb0541e3db01af7f76b1eb227a8fc20db7b1e34196545a36e0d",
+      "onnxruntime.dll":"7f66f939a881baf4f46a2216496798edf4a1429878b646d12674aa62f27d8a25",
+      "onnxruntime_providers_shared.dll":"551d0e1fe4c227d8542314ba718d52f4379e0c7bfe729a37c59833a884e27b4d"}
+    # sherpa-onnx 2.0.4 silently returns empty text on a v2 KV shape error.
+    # Only execute the pinned compatible build from an isolated directory.
+    with tempfile.TemporaryDirectory() as tmp:
+        folder=pathlib.Path(tmp)
+        for name,digest in binaries.items():
+            data=(root.parent/"sherpa-onnx-nightly-windows-x64-shared"/"bin"/name).read_bytes()
+            if hashlib.sha256(data).hexdigest()!=digest: raise ValueError("Unverified ASR runtime")
+            (folder/name).write_bytes(data)
+        with wave.open(str(folder/"mix.wav"),"wb") as w:
+            w.setparams((1,2,16000,0,"NONE",""))
+            w.writeframes((np.clip(pcm,-1,1)*32767).astype("<i2").tobytes())
+        cmd=[str(folder/"sherpa-onnx-offline.exe"),"--tokens="+str(root/"tokens.txt"),
+            "--cohere-transcribe-encoder="+str(root/"cohere-encoder.int8.onnx"),
+            "--cohere-transcribe-decoder="+str(root/"cohere-decoder.int8.onnx"),
+            "--cohere-transcribe-language=es","mix.wav"]
+        result=subprocess.run(cmd,cwd=tmp,timeout=32,capture_output=True,check=True,creationflags=0x08000000)
+        out=(result.stdout+b"\\n"+result.stderr).decode("utf8",errors="replace")
+        if "Caught exception" in out: raise ValueError("ASR failed")
+        row=next(json.loads(x) for x in out.splitlines() if x.startswith("{") and '"text"' in x)
+        print(json.dumps({"text":row["text"]}))
+    sys.exit(0)
+`+
   'rec=sherpa_onnx.OfflineRecognizer.from_transducer(tokens=str(root/"tokens.txt"),encoder=str(root/"encoder.int8.onnx"),' +
   'decoder=str(root/"decoder.int8.onnx"),joiner=str(root/"joiner.int8.onnx"),num_threads=2,sample_rate=16000,' +
   'feature_dim=80,model_type="nemo_transducer",provider="cpu")\n' +
@@ -46,11 +74,11 @@ const independentScript = 'import av, io, json, math, numpy as np, pathlib, sher
 
 /** Optional locally provisioned independent hearing check; never assigns a fabricated time. */
 async function transcribeIndependent(
-  video:Buffer,modelDir:string,signal:AbortSignal,maxEvidenceSeconds=16.5,
+  video:Buffer,modelDir:string,signal:AbortSignal,maxEvidenceSeconds=16.5,engine:'parakeet'|'cohere'='parakeet',
 ):Promise<H3IndependentSpeech|null> {
   return new Promise((resolve,reject)=>{
     const child=execFile('uv',['run','--offline','--no-project','--with','sherpa-onnx==2.0.4','--with','faster-whisper',
-      'python','-I','-X','utf8','-c',independentScript,'parakeet',modelDir],{
+      'python','-I','-X','utf8','-c',independentScript,engine,modelDir],{
       signal,windowsHide:true,timeout:45_000,maxBuffer:65_536,encoding:'utf8',
     },(error,stdout)=>{
       if(signal.aborted){reject(signal.reason);return}
@@ -72,6 +100,38 @@ async function transcribeIndependent(
     input.end(video)
   })
 }
+/** Never infer a time from an untimed transcript. This additional veto cannot
+ * authorize an otherwise rejected render or replace the retained-seam check. */
+export function h3CastVote(expected:string,language:string,reads:readonly string[]):boolean|'review'{
+  const matches=reads.filter(text=>h3PronunciationAgreement(expected,text,text,language)).length
+  if(matches>=2)return true
+  const mistakes=reads.filter(text=>!h3PronunciationAgreement(expected,text,text,language))
+  const size=tokens(expected).length
+  if(mistakes.some((a,i)=>mistakes.slice(i+1).some(b=>
+    h3PronunciationAgreement(a,b,b,language)||h3PronunciationAgreement(b,a,a,language)||
+    (tokens(a).length>size&&tokens(b).length>size&&
+      h3PronunciationAgreement(expected,tokens(a).slice(0,size).join(' '),tokens(b).slice(0,size).join(' '),language)))))return false
+  return 'review'
+}
+
+export async function hearH3Cast(bytes:Buffer,expected:string,language:string,signal:AbortSignal){
+  if(!/^(es(?:-[a-z0-9]+)*|español|spanish)$/iu.test(language.trim()))return undefined
+  const dir=await resolveH3IndependentAsrDirectory(signal)
+  if(!dir)return undefined
+  const cohere=await resolveH3Cohere(dir,signal)
+  if(!cohere)return undefined
+  const reads:string[]=[]
+  for(const [engine,path] of [['cohere',cohere],['parakeet',dir]] as const){
+    const result=await transcribeIndependent(bytes,path,signal,16.5,engine)
+    if(result)reads.push(result.text)
+  }
+  if(h3CastVote(expected,language,reads)==='review'||tokens(reads[0]??'').join(' ')!==tokens(reads[1]??'').join(' ')){
+    const third=await transcribe(bytes,language,'speech','large-v3',signal,16.5)
+    if(third)reads.push(third.text)
+  }
+  return { reads,verdict:h3CastVote(expected,language,reads) }
+}
+
 export async function transcribeH3MasterContext(video:Buffer,seconds:number,signal:AbortSignal){
   if(!Number.isFinite(seconds)||seconds<=0||seconds>60||video.length>48*1024*1024)return null
   const dir=await resolveH3IndependentAsrDirectory(signal)
@@ -476,6 +536,8 @@ export async function verifyLocalH3Dialogue(video: Buffer, expected: string, lan
 /** Strict independent hearing of the actual PCM guide before any expensive video render. */
 export async function verifyLocalH3VoiceGuide(wav:Buffer,expected:string,language:string,signal:AbortSignal,maxSeconds:number):Promise<boolean|'review'>{
   if(!expected.trim()||!Number.isFinite(maxSeconds)||maxSeconds<=0)throw Error('Contrato de pronunciación inválido.')
+  const cast=await hearH3Cast(wav,expected,language,signal)
+  if(cast&&cast.verdict!==true)return cast.verdict
   return await verifyLocalH3Dialogue(wav,expected,language,signal,undefined,undefined,maxSeconds,undefined,'strict-pronunciation',undefined,16,'voice-guide')
 }
 

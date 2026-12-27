@@ -61,3 +61,28 @@ export async function resolveH3IndependentAsrDirectory(signal:AbortSignal,option
     return undefined
   }
 }
+
+// Resolve only the pinned, CPU-only Spanish transcriber. A different installation
+// may provide the same verified weights on another drive.
+const cohereFiles = {
+  'cohere-decoder.int8.onnx':'2cf352c3c11f894d5bee528a5adbaa66751dd541655996085e3fb0d7a52ed706',
+  'cohere-encoder.int8.onnx':'7625f9d004119645e2060e4838ac89eeece62b7908d69b210a4d33af56723104',
+  'tokens.txt':'21ab6cd6f8e45f78021764f2e904e66434ff3a82508463a7f0a218eada320899',
+}
+export async function resolveH3Cohere(parakeet:string,signal:AbortSignal):Promise<string|undefined>{
+  const dir=process.env.PHOENIX_H3_COHERE_DIR?.trim()||resolve(parakeet,'../..','cohere-v2-nano-int8-trial','sherpa-onnx-cohere-transcribe-2.0-nano-int8')
+  if(!localAbsolute(dir))throw Error('Invalid Cohere directory')
+  try{await lstat(dir)}catch(error){
+    if((error as NodeJS.ErrnoException).code==='ENOENT'&&!process.env.PHOENIX_H3_COHERE_DIR)return undefined
+    throw error
+  }
+  if(!samePath(await realpath(dir),dir))throw Error('Cohere directory changed')
+  for(const [file,expected] of Object.entries(cohereFiles)){
+    const path=join(dir,file),stat=await lstat(path)
+    if(!stat.isFile()||stat.isSymbolicLink())throw Error('Missing Cohere weights')
+    const hash=createHash('sha256')
+    for await(const chunk of createReadStream(path,{ signal }))hash.update(chunk)
+    if(hash.digest('hex')!==expected||!sameFile(stat,await lstat(path)))throw Error('Cohere weights changed')
+  }
+  return dir
+}

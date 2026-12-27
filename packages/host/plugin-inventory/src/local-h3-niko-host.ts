@@ -15,7 +15,7 @@ import { promisify } from 'node:util'
 import type { Plan } from './local-h3-production.js'
 import type { NativeOriginalQualification } from './local-h3-director.js'
 import { produceNikoDirector, repairNikoShot, type NikoProductionDeps, type NikoGuideReview, type NikoPreviewSink } from './local-h3-niko-production.js'
-import { verifyLocalH3Dialogue, verifyLocalH3VoiceGuide, h3PronunciationAgreement, type NativeH3SpeechBounds, type H3SpeechEvidence } from './local-h3-dialogue.js'
+import { hearH3Cast, verifyLocalH3Dialogue, verifyLocalH3VoiceGuide, h3PronunciationAgreement, type NativeH3SpeechBounds, type H3SpeechEvidence } from './local-h3-dialogue.js'
 import { alignNgShotSpeech } from './local-h3-ng-speech.js'
 import { buildNiko12AudioScope, assessNiko12MasterAudio, reviewNikoMasterShotAudio,
   buildNikoMasterSegmentScope, recheckH3MasterContext, assessNikoMasterSegments,
@@ -545,8 +545,13 @@ print(json.dumps({'correlation':float(z[i]/den),'lagMs':lag/24}))`
       }
       const tailEnd=nikoSpeechDeadline(c.deliveredFrames,input.trimTailFrames??0,input.followingContinuation)
       let bounds:NativeH3SpeechBounds|undefined,lateSpeech:NativeH3SpeechBounds|undefined
-      const voice=await verifyLocalH3Dialogue(await readFile(c.video.path),input.line,input.language,signal,input.speaker,
+      const audioCandidate=await readFile(c.video.path,{ signal })
+      const independent=await hearH3Cast(audioCandidate,input.line,input.language,signal)
+        .catch(()=>{signal.throwIfAborted();return { verdict:'review' as const }})
+      const measuredVoice=await verifyLocalH3Dialogue(audioCandidate,input.line,input.language,signal,input.speaker,
         (b)=>{bounds=b},tailEnd,(b)=>{lateSpeech=b}).catch(() => { signal.throwIfAborted(); return 'review' as const })
+      const voice=measuredVoice!==false&&independent&&independent.verdict!==true?independent.verdict:measuredVoice
+      if(independent&&independent.verdict!==true)lateSpeech=undefined
       let priorFrame:Buffer|undefined
       if(input.prior){
         const frames=input.prior.frames

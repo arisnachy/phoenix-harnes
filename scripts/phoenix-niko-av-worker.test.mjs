@@ -467,3 +467,60 @@ test('ordinary production worker refuses any unqualified protected-audio argumen
  await assert.rejects(renderNikoPinned22Candidate({runtime:{scope:'protected-audio-qualification-only'}}),/not qualified for production/i)
  await assert.rejects(renderNikoProtectedQualificationCandidate({runtime:{approved:true}}),/protected audio qualification/i)
 })
+test('native 15 protected qualification binds separate scope, base proof, full retained audio and preflight hashes',async()=>{
+ const {validateNikoProtectedQualificationInput,nikoProtectedLongGraphPolicySha,ORIGINAL_MODEL_SHA}=await import('./phoenix-niko-av-worker.mjs')
+ const {createHash}=await import('node:crypto')
+ const digest=b=>createHash('sha256').update(b).digest('hex')
+ const pcm=(ch,n)=>{const b=Buffer.alloc(44+n*ch*2);b.write('RIFF',0);b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(ch,22);b.writeUInt32LE(32000,24);b.writeUInt32LE(64000*ch,28);b.writeUInt16LE(ch*2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(b.length-44,40);return b}
+ const guide=pcm(1,32000),mix=pcm(2,482667),start=Math.round(28*32000/24)
+ for(let i=0;i<32000;i++){const v=Math.round(900*Math.sin(i*.061));guide.writeInt16LE(v,44+i*2);mix.writeInt16LE(v,44+(start+i)*4);mix.writeInt16LE(v,46+(start+i)*4)}
+ const voiceGuide={wav:guide,sha:digest(guide)},baseNativeProofSha=digest('base-15-proof')
+ const proof={version:1,scope:'isolated-native15-qualification-input',nativeSeconds:15,baseNativeProofSha,timelineSha:digest(mix),voiceGuideSha:voiceGuide.sha,voiceStartFrame:28,ambience:'explicit-silence'}
+ const preflight=Buffer.from(JSON.stringify(proof)),protectedAudio={...proof,wav:mix,sha:proof.timelineSha,preflightSha:digest(preflight),preflight}
+ const runtime={profile:'original-anyflow4',modelSha:ORIGINAL_MODEL_SHA,baseRuntimeSha:digest('base'),runtimeSha:digest('variant'),scope:'protected-native15-qualification-only',protectedNativeSeconds:15,baseNativeProofSha,approved:false,actorVoiceTrial:true,graphPolicySha:nikoProtectedLongGraphPolicySha(true,true)}
+ const input={runtime,voiceGuide,protectedAudio,speakerRef:true,openingGuide:true}
+ assert.deepEqual(validateNikoProtectedQualificationInput(input),{voiceStartFrame:28,audioSamples:482667})
+ for(const change of [{runtime:{...runtime,approved:true}},{runtime:{...runtime,scope:'protected-audio-qualification-only'}},{runtime:{...runtime,baseNativeProofSha:digest('different-proof')}},{runtime:{...runtime,protectedNativeSeconds:12}},{predecessor:{}},{openingGuide:false}])assert.throws(()=>validateNikoProtectedQualificationInput({...input,...change}),/protected.*qualification|protected audio/i)
+})
+
+test('native15 decoded and graph evidence reject a shortened or unqualified candidate clock',async()=>{
+ const {validateNikoProtectedDecodedEvidence,verifyNikoProtectedGraphEvidence,buildNikoProtectedLongQualificationGraph,
+  nikoProtectedLongGraphPolicySha,ORIGINAL_MODEL_SHA}=await import('./phoenix-niko-av-worker.mjs')
+ const {createHash}=await import('node:crypto'),digest=b=>createHash('sha256').update(b).digest('hex')
+ const voiceGuideSha=digest('guide'),baseNativeProofSha=digest('base-proof')
+ const recipe={prompt:'Long scene',seed:42,speakerRef:true,openingGuide:true,voiceStartFrame:180}
+ const runtime={scope:'protected-native15-qualification-only',protectedNativeSeconds:15,baseNativeProofSha,profile:'original-anyflow4',
+  modelSha:ORIGINAL_MODEL_SHA,baseRuntimeSha:digest('base'),runtimeSha:digest('variant'),graphPolicySha:nikoProtectedLongGraphPolicySha(true,true)}
+ const candidate={status:'candidate',scope:runtime.scope,modelSha:runtime.modelSha,runtimeSha:runtime.runtimeSha,
+  baseRuntimeSha:runtime.baseRuntimeSha,baseNativeProofSha,previousAcceptedLatentSha:null,actorVoiceGuideSha:voiceGuideSha,
+  graphSha:digest(JSON.stringify(buildNikoProtectedLongQualificationGraph(recipe))),fps:24,rawFrames:362,deliveredFrames:362,
+  trimHeadFrames:0,trimTailFrames:0,audioSampleRate:32000,audioSamples:482667,telemetryMisses:0,peakVRAM:10800}
+ assert.equal(verifyNikoProtectedGraphEvidence({recipe,runtime,candidate,voiceGuideSha}).graphPolicySha,runtime.graphPolicySha)
+ assert.throws(()=>verifyNikoProtectedGraphEvidence({recipe,runtime,candidate:{...candidate,rawFrames:158},voiceGuideSha}))
+ assert.throws(()=>verifyNikoProtectedGraphEvidence({recipe,runtime:{...runtime,baseNativeProofSha:digest('wrong')},candidate,voiceGuideSha}))
+ const expected={nativeSeconds:15,videoSha:digest('video'),timelineSha:digest('timeline'),voiceGuideSha,voiceStartFrame:180,cueStart:240000,cueSamples:32000}
+ const metrics={correlation:.99,gain:1,referenceRms:.02,outputRms:.02},regions=[]
+ for(const [region,start,end] of [['lead',0,240000],['voice',240000,272000],['tail',272000,482667]]){
+  for(let lo=start;lo<end;lo+=16000){const hi=Math.min(lo+16000,end);if(hi-lo>=640)regions.push({region,start:lo,end:hi,...metrics,passed:true})}
+ }
+ const measured={version:1,...expected,audioSamples:482667,sampleRate:32000,lagSamples:0,peak:.6,full:metrics,speech:metrics,regions,passed:true}
+ assert.doesNotThrow(()=>validateNikoProtectedDecodedEvidence(measured,expected))
+ assert.throws(()=>validateNikoProtectedDecodedEvidence({...measured,audioSamples:210667},expected))
+ assert.throws(()=>validateNikoProtectedDecodedEvidence({...measured,regions:regions.slice(0,-1)},expected))
+})
+
+test('ordinary production worker rejects the native15 lab scope even without an audio argument',async()=>{
+ const {renderNikoPinned22Candidate}=await import('./phoenix-niko-av-worker.mjs')
+ await assert.rejects(renderNikoPinned22Candidate({runtime:{scope:'protected-native15-qualification-only',protectedNativeSeconds:15}}),/not qualified for production/i)
+})
+
+test('protected probe pins match the canonical checked-in scripts before rendering',async()=>{
+ const {readFile}=await import('node:fs/promises'),{createHash}=await import('node:crypto')
+ const worker=await readFile(new URL('./phoenix-niko-av-worker.mjs',import.meta.url),'utf8')
+ const pin=worker.match(/probeSha=longProtected\?'([a-f0-9]{64})':'([a-f0-9]{64})'/u)
+ assert.ok(pin,'missing protected probe pins')
+ for(const [i,file] of [[1,'protected_audio_probe_native15.py'],[2,'protected_audio_probe.py']]){
+  const source=await readFile(new URL('./phoenix-cinema/ng-portable/'+file,import.meta.url),'utf8')
+  assert.equal(createHash('sha256').update(source.replace(/\r\n/gu,'\n')).digest('hex'),pin[i],file)
+ }
+})
