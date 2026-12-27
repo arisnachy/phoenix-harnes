@@ -19,7 +19,7 @@ type ToolDefinition={
 type Runtime={ tools:{ register(d:ToolDefinition):unknown };attachments:AttachmentStore }
 type HostResult={ kind:'medical';text:string;medicalUse:string;outputHash:string }
   |{ kind:'segment';mask:Buffer;receipt:unknown;outputHash:string }
-  |{ kind:'ecg';result:unknown;outputHash:string }
+  |{ kind:'ecg';result:unknown;report:Buffer;outputHash:string }
   |{ kind:'music';audio:Buffer;receipt:unknown;outputHash:string }
 type ExpertBridge={
   localExpertStatus(signal:AbortSignal):Promise<unknown>
@@ -91,7 +91,7 @@ export function installLocalExpertTools(ctx:Context,platform:NodeJS.Platform=pro
     parameters:schema({}),timeoutMs:60_000,async execute(_raw,exec){
       onlyLocal(exec);return { text:JSON.stringify(await bridge(ctx).localExpertStatus(exec.signal)) }
     } })
-  register({ name:'local_ecg_expert',description:'Analiza ECG-FM local SOLO para un adjunto actual de señal ECG digital 12 derivaciones a 500 Hz, mV/uV. Una foto o PDF de EKG se interpreta con el modelo base; no extraigas muestras inventadas.',
+  register({ name:'local_ecg_expert',description:'Analiza ECG-FM local SOLO para un adjunto actual de señal ECG digital 12 derivaciones a 500 Hz, mV/uV. Entrega un PDF profesional del trazado original y puntuaciones no calibradas. No inventa mediciones ni localización. Una foto o PDF de EKG se interpreta con el modelo base; no extraigas muestras inventadas.',
     parameters:schema({ locale:localeField }),timeoutMs:480_000,async execute(raw,exec){
       onlyLocal(exec);const a=args(raw),refs=current(exec),file=refs.files[0]
       if(refs.images.length||refs.files.length!==1||!file||file.mediaType!=='application/json') throw Error('Se requiere señal ECG digital JSON autorizada de 12 derivaciones, no una foto ni texto inventado.')
@@ -99,7 +99,9 @@ export function installLocalExpertTools(ctx:Context,platform:NodeJS.Platform=pro
       const value=await bridge(ctx).executeLocalExpert({ request:{ expertId:'ecg-signal',modality:'ecg-signal',intent:'analyze',
         locale:locale(a),attachments:[{ ref:file.attachmentId,kind:'ecg-signal' }] },payload:{ kind:'ecg',digital } },exec.signal)
       if(value.kind!=='ecg') throw Error('Respuesta de experto inválida.')
-      return { text:'Puntuaciones preliminares de ECG-FM local, no diagnóstico: '+JSON.stringify(value.result) }
+      exec.signal.throwIfAborted()
+      const attachment=await runtime.attachments.saveFile({ data:value.report,mediaType:'application/pdf',name:'informe-ecg.pdf' })
+      return { text:'Informe de investigación ECG-FM local; puntuaciones no calibradas, no diagnóstico ni localización anatómica confirmada: '+JSON.stringify(value.result),attachment }
     } })
   register({ name:'local_anatomy_segmentation',description:'Segmenta un volumen actual TC o RM NIfTI (.nii o .nii.gz) o ZIP de una sola serie DICOM convencional sin compresion de pixeles con TotalSegmentator local a resolución completa 1.5mm. No acepta radiografias aisladas, series mezcladas o DICOM multiframe; el Host convierte y verifica la geometria localmente.',
     parameters:schema({ modality:{ type:'string',enum:['ct-volume','mr-volume'] },locale:localeField },['modality']),timeoutMs:2_000_000,

@@ -15,7 +15,7 @@ export type HostExpertCall={ request:ExpertRequest;payload:ExpertPayload }
 export type HostExpertResult=
   | { kind:'medical';text:string;medicalUse:'research-support-only';outputHash:string }
   | { kind:'segment';mask:Buffer;receipt:Record<string,unknown>;outputHash:string }
-  | { kind:'ecg';result:Record<string,unknown>;outputHash:string }
+  | { kind:'ecg';result:Record<string,unknown>;report:Buffer;outputHash:string }
   | { kind:'music';audio:Buffer;receipt:Record<string,unknown>;outputHash:string }
 
 type ExpertOwner={ id:string;profileHash:string;running:boolean }

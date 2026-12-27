@@ -44,6 +44,15 @@ export function verifyEcgReceipt(value:unknown,inputHash:string,seconds:number) 
   return validateEcgScores(value['scores'] as number[][],seconds)
 }
 
+export function verifyCardioReportReceipt(value:unknown,inputHash:string,seconds:number,pdf:Buffer) {
+  if(!object(value)||value['medicalUse']!=='research-support-only'||value['inputSha256']!==inputHash
+    ||value['leadCount']!==12||value['durationSeconds']!==seconds||value['pages']!==1+seconds/5
+    ||value['bytes']!==pdf.length||value['reportSha256']!==sha(pdf)
+    ||pdf.length<20||pdf.length>32*1024**2||pdf.toString('ascii',0,5)!=='%PDF-'
+    ||!pdf.subarray(-32).toString('ascii').includes('%%EOF'))throw Error('expert-invalid-cardio-report')
+  return { medicalUse:'research-support-only' as const,inputHash,reportSha256:sha(pdf),pages:value['pages'] }
+}
+
 async function createJob(root:string) {
   const base=await realpath(root)
   const jobs=join(base,'jobs')
@@ -171,5 +180,9 @@ export async function runEcgLocal(ctx:PythonAdapterContext,digital:DigitalEcg,si
   await runExpertTree(ctx.spawner,{ python:await pythonExecutable(base,'ecg-fm'),script:join(ctx.scriptsRoot,'phoenix-local-expert-ecg.py'),
     cwd:job,root:base,input:{ jobId:id },timeoutMs:300_000 },signal)
   const out=await readOwnedFile(job,'ecg-scores.json',1024**2,signal)
-  return { result:verifyEcgReceipt(JSON.parse(out.toString('utf8')) as unknown,inputHash,prepared.seconds),outputHash:sha(out) }
+  const receipt:unknown=JSON.parse(out.toString('utf8'))
+  const scores=verifyEcgReceipt(receipt,inputHash,prepared.seconds)
+  const report=await readOwnedFile(job,'ecg-report.pdf',32*1024**2,signal)
+  const reportReceipt=verifyCardioReportReceipt(object(receipt)?receipt['report']:undefined,inputHash,prepared.seconds,report)
+  return { result:{ ...scores,report:reportReceipt },report,outputHash:sha(out) }
 }

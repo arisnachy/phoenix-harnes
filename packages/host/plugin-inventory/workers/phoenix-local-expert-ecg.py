@@ -121,6 +121,107 @@ def score(model,data,device):
             result.append(torch.sigmoid(logits)[0].cpu().tolist())
     return result
 
+
+REPORT_LABELS_ES=[
+    "Calidad deficiente de datos","Ritmo sinusal","Extrasístole ventricular","Taquicardia",
+    "Taquicardia ventricular","Taquicardia supraventricular con aberrancia","Fibrilación auricular",
+    "Aleteo auricular","Bradicardia","Conducción por vía accesoria","Bloqueo auriculoventricular",
+    "Bloqueo AV de primer grado","Bloqueo bifascicular","Bloqueo de rama derecha",
+    "Bloqueo de rama izquierda","Infarto (categoría general)","Marcapasos electrónico",
+]
+
+def render_cardio_report(data,scores,input_sha,path):
+    """Research-only report of actual signal and uncalibrated model output."""
+    n=validate_source(data)
+    if not re.fullmatch(r"[a-f0-9]{64}",input_sha):
+        raise ValueError("invalid-report-input-hash")
+    if not isinstance(scores,list) or len(scores)!=n//2500:
+        raise ValueError("invalid-report-score-windows")
+    for row in scores:
+        if not isinstance(row,list) or len(row)!=17 or any(type(v) not in (float,int) or not math.isfinite(v) or not 0<=v<=1 for v in row):
+            raise ValueError("invalid-report-score-values")
+    if path.exists():
+        raise ValueError("existing-report-preserved")
+    import matplotlib
+    matplotlib.use("Agg")
+    from matplotlib import pyplot as plt
+    from matplotlib.backends.backend_pdf import PdfPages
+    from matplotlib.ticker import MultipleLocator
+    import numpy as np
+    navy="#163348"
+    muted="#526a77"
+    red="#a9313c"
+    teal="#257b81"
+    width_mm,height_mm=420,297
+    size=(width_mm/25.4,height_mm/25.4)
+    flat=[x["name"] for x in data["leads"] if all(v==x["samples"][0] for v in x["samples"])]
+    def heading(fig,title,subtitle):
+        fig.text(.055,.94,"PHOENIX   |   CARDIO REPORT",fontsize=13,color=teal,weight="bold")
+        fig.text(.055,.885,title,fontsize=27,color=navy,weight="bold")
+        fig.text(.055,.84,subtitle,fontsize=12,color=muted)
+        fig.text(.055,.025,"SOLO APOYO A INVESTIGACIÓN • NO DIAGNÓSTICO CLÍNICO • Correlación profesional necesaria",fontsize=10,color=red,weight="bold")
+    with path.open("xb") as handle, PdfPages(handle,metadata={"Title":"PHOENIX Cardio Report","Author":"PHOENIX Local","Subject":"Trazado real y puntuaciones preliminares ECG-FM"}) as pdf:
+        fig=plt.figure(figsize=size,facecolor="#f5f8fa")
+        try:
+            heading(fig,"Informe electrocardiográfico","Registro digital original • Análisis local • 12 derivaciones")
+            fig.text(.055,.765,f"{n/500:g} s     |     500 Hz     |     mV     |     {len(scores)} {'ventana' if len(scores)==1 else 'ventanas'} de 5 s",fontsize=19,color=navy,weight="bold")
+            fig.text(.055,.705,"Calidad técnica: "+("derivaciones constantes: "+", ".join(flat) if flat else "sin canales totalmente constantes; artefactos no descartados"),fontsize=11,color=muted)
+            fig.text(.055,.655,"Resultados de ECG-FM (mín.–máx. por ventana)",fontsize=15,color=navy,weight="bold")
+            for i,label in enumerate(REPORT_LABELS_ES):
+                col,row=divmod(i,9)
+                x=.06+.45*col
+                y=.60-.042*row
+                vals=[r[i] for r in scores]
+                fig.text(x,y,label,fontsize=11,color=navy)
+                fig.text(x+.37,y,f"{min(vals):.3f} – {max(vals):.3f}",fontsize=11,color=teal,ha="right")
+            fig.text(.055,.185,"Mediciones y localización: no determinadas en esta versión.",fontsize=15,color=navy,weight="bold")
+            fig.text(.055,.15,"FC, PR, QRS, QT/QTc y eje requieren delineación validada. La categoría «infarto» no demuestra una oclusión ni su ubicación.",fontsize=11,color=muted)
+            fig.text(.055,.115,"Las puntuaciones no son probabilidades clínicas calibradas. No se aplican umbrales diagnósticos; no descartan patología.",fontsize=11,color=muted)
+            fig.text(.055,.077,"SHA-256 de señal: "+input_sha,fontsize=9,color=muted)
+            pdf.savefig(fig)
+        finally:
+            plt.close(fig)
+        for w,values in enumerate(scores):
+            fig=plt.figure(figsize=size,facecolor="#ffffff")
+            try:
+                heading(fig,f"Trazado {w+1} / {len(scores)}",f"Ventana {w*5}–{(w+1)*5} s • 25 mm/s, escala vertical indicada por derivación")
+                t=np.arange(2500)/500
+                for i,lead in enumerate(data["leads"]):
+                    col,row=divmod(i,6)
+                    x_mm=23+col*138
+                    y_mm=218-row*32
+                    ax=fig.add_axes([x_mm/width_mm,y_mm/height_mm,125/width_mm,24/height_mm])
+                    samples=np.asarray(lead["samples"][w*2500:(w+1)*2500],dtype=float)
+                    bottom,top=float(np.min(samples)),float(np.max(samples))
+                    center=(top+bottom)/2
+                    gain=10.0 if top-bottom<=2.2 else min(10.0,22.0/(top-bottom))
+                    span=24.0/gain
+                    ax.plot(t,samples,color=navy,linewidth=.55)
+                    ax.set_xlim(0,5)
+                    ax.set_ylim(center-span/2,center+span/2)
+                    ax.xaxis.set_major_locator(MultipleLocator(.2))
+                    ax.xaxis.set_minor_locator(MultipleLocator(.04))
+                    ax.yaxis.set_major_locator(MultipleLocator(5/gain))
+                    ax.yaxis.set_minor_locator(MultipleLocator(1/gain))
+                    ax.grid(which="major",color="#e2a0a7",linewidth=.5)
+                    ax.grid(which="minor",color="#f3d6da",linewidth=.25)
+                    ax.tick_params(axis="both",which="both",length=0,labelsize=6,pad=1)
+                    ax.set_title(lead["name"]+f"  |  {gain:.2f} mm/mV",fontsize=9,color=navy,loc="left",pad=3)
+                    for spine in ax.spines.values(): spine.set_color("#e2a0a7")
+                fig.text(.735,.77,"Puntuaciones por ventana",fontsize=13,color=navy,weight="bold")
+                for i,(label,value) in enumerate(zip(REPORT_LABELS_ES,values)):
+                    y=.73-i*.032
+                    fig.text(.735,y,label,fontsize=8.6,color=navy)
+                    fig.text(.95,y,f"{value:.3f}",fontsize=9,color=teal,ha="right")
+                fig.text(.735,.135,"Sin umbral diagnóstico validado.",fontsize=10,color=muted)
+                fig.text(.735,.105,"Sin localización anatómica confirmada.",fontsize=10,color=muted)
+                pdf.savefig(fig)
+            finally:
+                plt.close(fig)
+    return {"medicalUse":"research-support-only","inputSha256":input_sha,
+            "reportSha256":digest(path),"pages":1+len(scores),
+            "leadCount":12,"durationSeconds":n//500,"bytes":path.stat().st_size}
+
 def run_job(root,request):
     job_id=request.get("jobId")
     if not isinstance(job_id,str) or not re.fullmatch(r"[a-f0-9-]{36}",job_id):
@@ -139,10 +240,12 @@ def run_job(root,request):
     start=time.monotonic()
     model=load_model(root,"cuda")
     scores=score(model,data,"cuda")
+    del model
+    report=render_cardio_report(data,scores,digest(input_file),job/"ecg-report.pdf")
     with output.open("x",encoding="utf-8") as f:
         json.dump({"medicalUse":"research-support-only","windowSeconds":5,"durationSeconds":n//500,
             "inputSha256":digest(input_file),"modelSha256":MODEL_SHA,"labelSha256":LABEL_SHA,
-            "scores":scores,"elapsedMs":round((time.monotonic()-start)*1000)},f,separators=(",",":"))
+            "scores":scores,"report":report,"elapsedMs":round((time.monotonic()-start)*1000)},f,separators=(",",":"))
 
 if __name__=="__main__":
     disable_external_network()

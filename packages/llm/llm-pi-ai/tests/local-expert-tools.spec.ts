@@ -61,13 +61,13 @@ describe('expert current-turn authorization',()=>{
     const tools=new Map<string,{ execute:(raw:unknown,exec:unknown)=>Promise<unknown> }>()
     const data=Buffer.from('{"a":10}')
     const readFile=vi.fn(async()=>({ ref:file.attachment,data }))
-    const executeLocalExpert=vi.fn(async()=>({ kind:'ecg',result:{ window:1 },outputHash:'a'.repeat(64) }))
+    const pdf=Buffer.from('%PDF-1.4 test'); const saveFile=vi.fn(async()=>({ attachmentId:'report',mediaType:'application/pdf',bytes:pdf.length,name:'informe-ecg.pdf' })); const executeLocalExpert=vi.fn(async()=>({ kind:'ecg',result:{ window:1 },report:pdf,outputHash:'a'.repeat(64) }))
     const ctx={ get:()=>({ localExpertStatus:async()=>[],executeLocalExpert }),
       tools:{ register:(d:{ name:string;execute:(raw:unknown,exec:unknown)=>Promise<unknown> })=>{tools.set(d.name,d)} },
-      attachments:{ readFile } } as unknown as Context
+      attachments:{ readFile,saveFile } } as unknown as Context
     installLocalExpertTools(ctx,'win32')
     const e={ signal:new AbortController().signal,agent:{ options:{ provider:'phoenix-local' },session:{ events:events([file]) } } }
-    await tools.get('local_ecg_expert')?.execute({},e)
+    const result=await tools.get('local_ecg_expert')?.execute({},e); expect(saveFile).toHaveBeenCalledWith({ data:pdf,mediaType:'application/pdf',name:'informe-ecg.pdf' }); expect(result).toMatchObject({ attachment:{ attachmentId:'report' } })
     expect(executeLocalExpert).toHaveBeenCalledWith(expect.objectContaining({ request:expect.objectContaining({
       expertId:'ecg-signal',modality:'ecg-signal',attachments:[{ ref:file.attachment.attachmentId,kind:'ecg-signal' }],
     }),payload:{ kind:'ecg',digital:{ a:10 } } }),e.signal)
