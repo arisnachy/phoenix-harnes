@@ -16,7 +16,7 @@ export function localExpertAttachmentHints(content:readonly ContentBlock[]):Loca
   }
   return out
 }
-export type LocalMedicalIntent='medical'|'ecg'|'segment'|'conditional-medical'|'conditional-volume'|'conditional-signal'
+export type LocalMedicalIntent='medical'|'ecg'|'ecg-image'|'segment'|'conditional-medical'|'conditional-volume'|'conditional-signal'
 const empty:LocalExpertAttachmentHints={ image:false,file:false,document:false,volume:false,signal:false }
 const negation=new RegExp('\\b(?:no|nunca|never|do not|don\'t)\\s+(?:me\\s+)?'
   +'(?:analices|interpretes|segmentes|revises|expliques|generes|crees|hagas|analyze|interpret|segment)\\b','u')
@@ -43,6 +43,7 @@ export function classifyLocalMedicalIntent(
   const question=requestTerms.test(query)
   const volumeDomain=/\b(?:tc|ct|rm|mr|tomografia|resonancia|volumen|nifti|dicom)\b/u.test(query)
   if(/\b(?:segmenta(?:me)?|segmentar|segmentacion|segment)\b/u.test(query)&&(volumeDomain||attachments.volume))return 'segment'
+  if(attachments.image&&/\b(?:ecg|ekg|electrocardiograma)\b/u.test(query))return 'ecg-image'
   if(question&&/\b(?:ecg|ekg|electrocardiograma)\b/u.test(query)
     &&(attachments.signal||/\b(?:senal|digital|derivaciones)\b/u.test(query))&&!attachments.image)return 'ecg'
   if(question&&(medical||(attachments.image||attachments.document)&&volumeDomain))return 'medical'

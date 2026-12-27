@@ -1918,7 +1918,7 @@ it('offers the authorized native-media inspector on audiovisual review without o
 it('offers exact local expert schemas up front under a small catalog and does not substitute video for music',async()=>{
   const { ctx,agent }=await mount()
   try{
-    for(const name of ['local_expert_status','local_medical_expert','local_ecg_expert','local_anatomy_segmentation','local_music_generation','local_video_generation'])ctx.tools.register(tool(name))
+    for(const name of ['local_expert_status','local_medical_expert','local_ecg_expert','local_ecg_image_expert','local_anatomy_segmentation','local_music_generation','local_video_generation'])ctx.tools.register(tool(name))
     const local=Object.assign(agent,{ options:{ provider:'phoenix-local' } })
     const assemble=(text:string)=>ctx.systemPrompt.assemble({ scope:local,requestProvider:'phoenix-local',incomingUserText:text,
       localToolBudget:{ maxTools:2,maxSchemaChars:800 } })
@@ -1936,7 +1936,7 @@ it('offers exact local expert schemas up front under a small catalog and does no
 it('never reoffers retired MedGemma even when a stale schema remains registered',async()=>{
   const { ctx,agent }=await mount()
   try{
-    for(const name of ['local_medical_expert','local_ecg_expert','local_anatomy_segmentation','local_expert_status','image_generation'])ctx.tools.register(tool(name))
+    for(const name of ['local_medical_expert','local_ecg_expert','local_ecg_image_expert','local_anatomy_segmentation','local_expert_status','image_generation'])ctx.tools.register(tool(name))
     const local=Object.assign(agent,{ options:{ provider:'phoenix-local' } })
     const image={ type:'image',attachment:{ attachmentId:'current-image',mediaType:'image/webp',bytes:500,width:64,height:64 } }
     const claim=async(text:string,turn:number,attachment?:unknown)=>{
@@ -1944,11 +1944,18 @@ it('never reoffers retired MedGemma even when a stale schema remains registered'
       emitAgentEvent(ctx,local,'agent/inbox/claimed',{ message:msg,turn })
       return (await ctx.systemPrompt.assemble({ scope:local,requestProvider:'phoenix-local',incomingUserText:text,localToolBudget:{ maxTools:2,maxSchemaChars:800 } })).tools.map(t=>t.name)
     }
-    expect(await claim('Que ves aqui?',1,image)).not.toContain('local_medical_expert')
+    const generic=await claim('Que ves aqui?',1,image)
+    expect(generic).not.toContain('local_medical_expert')
+    expect(generic).toContain('local_ecg_image_expert')
     expect(await claim('Hola',2)).not.toContain('local_medical_expert')
     expect(await claim('Que significa hemoglobina 10 g/dL?',3)).not.toContain('local_medical_expert')
     expect(await claim('Que es MedGemma?',4)).not.toContain('local_medical_expert')
     expect(await claim('Crea una imagen de un medico',5,image)).not.toContain('local_medical_expert')
     expect(await claim('No analices esta imagen',6,image)).not.toContain('local_medical_expert')
+    const ecg=await claim('Analiza este EKG',7,image)
+    expect(ecg).toContain('local_ecg_image_expert')
+    expect(ecg).not.toContain('local_ecg_expert')
+    expect(await claim('Crea una imagen de un medico',8,image)).not.toContain('local_ecg_image_expert')
+    expect(await claim('No analices esta imagen',9,image)).not.toContain('local_ecg_image_expert')
   }finally{await ctx.fiber.dispose()}
 })

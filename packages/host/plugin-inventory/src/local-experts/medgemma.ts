@@ -82,7 +82,7 @@ function within(root:string,path:string):boolean {
   return r!=='' && r!=='..' && !r.startsWith('..'+sep) && !isAbsolute(r)
 }
 
-export async function verifyMedGemmaRuntime(root:string,id:MedGemmaId,signal:AbortSignal):Promise<MedGemmaPaths> {
+export async function verifyLlamaExpertRuntime(root:string,signal:AbortSignal):Promise<string> {
   if (process.platform!=='win32') throw Error('medgemma-runtime-windows-only')
   const base=await realpath(root)
   const runtime=await realpath(join(base,'runtime',runtimeDir))
@@ -95,6 +95,11 @@ export async function verifyMedGemmaRuntime(root:string,id:MedGemmaId,signal:Abo
     const asset={ directory:'bin',file,bytes,sha256,revision:runtimeRevision,provenance:'local-sha256' as const }
     if((await verifyExpertAsset(runtime,asset,signal)).status!=='verified') throw Error('medgemma-runtime-integrity')
   }
+  return join(bin,'llama-server.exe')
+}
+export async function verifyMedGemmaRuntime(root:string,id:MedGemmaId,signal:AbortSignal):Promise<MedGemmaPaths> {
+  const base=await realpath(root)
+  const executable=await verifyLlamaExpertRuntime(root,signal)
   const spec=expertCatalog.find(s=>s.id===id)
   if(!spec) throw Error('medgemma-invalid-profile')
   for(const asset of spec.assets) {
@@ -103,7 +108,7 @@ export async function verifyMedGemmaRuntime(root:string,id:MedGemmaId,signal:Abo
   const weights=spec.assets.find(a=>a.file!=='mmproj-F16.gguf')
   const projector=spec.assets.find(a=>a.file==='mmproj-F16.gguf')
   if(!weights||!projector) throw Error('medgemma-weight-integrity')
-  return { executable:join(bin,'llama-server.exe'),model:join(base,weights.directory,weights.file),projector:join(base,projector.directory,projector.file) }
+  return { executable,model:join(base,weights.directory,weights.file),projector:join(base,projector.directory,projector.file) }
 }
 
 /** Qualification profiles: preserve the chosen weights; no silent downgrade. */
@@ -148,7 +153,7 @@ export function parseMedGemmaReply(body:unknown):MedGemmaResult {
   return { text:content.trim(),medicalUse:'research-support-only' }
 }
 
-async function allocatePort():Promise<number> {
+export async function allocatePort():Promise<number> {
   return await new Promise((resolve,reject)=>{
     const server=createServer()
     server.once('error',reject)
@@ -161,7 +166,7 @@ async function allocatePort():Promise<number> {
 }
 type LocalReply={ status:number;body:string }
 /** Only literal loopback; no HTTP proxy, redirects, request logging or external URL. */
-async function localJson(port:number,path:'/health'|'/v1/chat/completions',signal:AbortSignal,key?:string,body?:unknown):Promise<LocalReply> {
+export async function localJson(port:number,path:'/health'|'/v1/chat/completions'|'/props'|'/completion',signal:AbortSignal,key?:string,body?:unknown):Promise<LocalReply> {
   const data=body===undefined?undefined:JSON.stringify(body)
   return await new Promise((resolve,reject)=>{
     const req=request({ hostname:'127.0.0.1',port,path,method:data===undefined?'GET':'POST',agent:false,signal,
@@ -181,7 +186,7 @@ async function localJson(port:number,path:'/health'|'/v1/chat/completions',signa
     req.end(data)
   })
 }
-async function ownsListener(pid:number,port:number,exe:string):Promise<boolean> {
+export async function ownsListener(pid:number,port:number,exe:string):Promise<boolean> {
   const listeners=await windowsStrataListeners([pid])
   const expected=(await realpath(exe)).toLowerCase()
   return listeners.some(l=>l.pid===pid&&l.port===port&&l.executable.toLowerCase()===expected)

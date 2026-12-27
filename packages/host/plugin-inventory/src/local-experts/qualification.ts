@@ -25,7 +25,7 @@ export type ExpertQualificationReceipt={
 }
 const modalities:Record<ExpertId,readonly ExpertModality[]>={
   'medgemma-fast':[],'medgemma-image':[],
-  'anatomy-segment':['ct-volume','mr-volume'],'ecg-signal':['ecg-signal'],'music-original':['text'],
+  'anatomy-segment':['ct-volume','mr-volume'],'ecg-signal':[],'ecg-image':['image','ecg-signal'],'music-original':['text'],
 }
 const object=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v)
 const hash=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v)

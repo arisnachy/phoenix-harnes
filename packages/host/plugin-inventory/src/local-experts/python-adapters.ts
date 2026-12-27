@@ -44,6 +44,15 @@ export function verifyEcgReceipt(value:unknown,inputHash:string,seconds:number) 
   return validateEcgScores(value['scores'] as number[][],seconds)
 }
 
+export function verifyCardioReportReceipt(value:unknown,inputHash:string,seconds:number,pdf:Buffer) {
+  if(!object(value)||value['medicalUse']!=='research-support-only'||value['inputSha256']!==inputHash
+    ||value['leadCount']!==12||value['durationSeconds']!==seconds||value['pages']!==1+seconds/5
+    ||value['bytes']!==pdf.length||value['reportSha256']!==sha(pdf)
+    ||pdf.length<20||pdf.length>32*1024**2||pdf.toString('ascii',0,5)!=='%PDF-'
+    ||!pdf.subarray(-32).toString('ascii').includes('%%EOF'))throw Error('expert-invalid-cardio-report')
+  return { medicalUse:'research-support-only' as const,inputHash,reportSha256:sha(pdf),pages:value['pages'] }
+}
+
 async function createJob(root:string) {
   const base=await realpath(root)
   const jobs=join(base,'jobs')
@@ -171,5 +180,90 @@ export async function runEcgLocal(ctx:PythonAdapterContext,digital:DigitalEcg,si
   await runExpertTree(ctx.spawner,{ python:await pythonExecutable(base,'ecg-fm'),script:join(ctx.scriptsRoot,'phoenix-local-expert-ecg.py'),
     cwd:job,root:base,input:{ jobId:id },timeoutMs:300_000 },signal)
   const out=await readOwnedFile(job,'ecg-scores.json',1024**2,signal)
-  return { result:verifyEcgReceipt(JSON.parse(out.toString('utf8')) as unknown,inputHash,prepared.seconds),outputHash:sha(out) }
+  const receipt:unknown=JSON.parse(out.toString('utf8'))
+  const scores=verifyEcgReceipt(receipt,inputHash,prepared.seconds)
+  const report=await readOwnedFile(job,'ecg-report.pdf',32*1024**2,signal)
+  const reportReceipt=verifyCardioReportReceipt(object(receipt)?receipt['report']:undefined,inputHash,prepared.seconds,report)
+  return { result:{ ...scores,report:reportReceipt },report,outputHash:sha(out) }
+}
+
+export function verifyEcgImageReportReceipt(value:unknown,inputHash:string,pdf:Buffer){
+  if(!object(value)||value['medicalUse']!=='research-support-only'||value['sourceSha256']!==inputHash
+    ||value['reportSha256']!==sha(pdf)||value['bytes']!==pdf.length||value['specialistExecuted']!==true
+    ||value['measurements']!==null||value['anatomicalLocalization']!==null
+    ||!Number.isSafeInteger(value['pages'])||Number(value['pages'])<1||Number(value['pages'])>10
+    ||pdf.length<20||pdf.length>32*1024**2||pdf.toString('ascii',0,5)!=='%PDF-'||!pdf.subarray(-32).toString('ascii').includes('%%EOF')
+    ||!Array.isArray(value['resolution'])||value['resolution'].length!==2
+    ||!value['resolution'].every(x=>Number.isSafeInteger(x)&&x>0)||value['resolution'][0]*value['resolution'][1]>20_000_000)throw Error('expert-invalid-ecg-image-report')
+  const low=value['resolution'][0]<1000||value['resolution'][1]<500
+  const range=value['contrastRange']
+  if(!Number.isInteger(range)||Number(range)<0||Number(range)>255)throw Error('expert-invalid-ecg-image-contrast')
+  const noContrast=Number(range)<16
+  if(value['status']!==(low?'insufficient-image-resolution':noContrast?'insufficient-image-content':'research-only')||value['modelObservationsIncluded']!==(!low&&!noContrast))throw Error('expert-invalid-ecg-image-quality')
+  return { medicalUse:'research-support-only' as const,sourceSha256:inputHash,reportSha256:sha(pdf),pages:value['pages'],
+    resolution:value['resolution'],status:value['status'],specialistExecuted:true,contrastRange:range,modelObservationsIncluded:!low&&!noContrast,measurements:null,anatomicalLocalization:null }
+}
+
+export async function runPulseImageReportLocal(ctx:PythonAdapterContext,original:Buffer,qualitativeText:string,signal:AbortSignal){
+  if(!Buffer.isBuffer(original)||original.length<8||original.length>20*1024**2||!qualitativeText.trim()||qualitativeText.length>4000)throw Error('expert-invalid-image-report-input')
+  const { base,id,job }=await createJob(ctx.root)
+  const inputHash=sha(original)
+  try{
+    await writeFile(join(job,'ecg-image.bin'),original,{ flag:'wx',signal })
+    await writeFile(join(job,'image-inference.json'),JSON.stringify({ backend:'PULSE-7B',revision:'3b497b425ade2717f76ba0b14202823b83668011',
+      status:'succeeded',inputSha256:inputHash,qualitativeText,outputSha256:sha(Buffer.from(qualitativeText)) }),{ flag:'wx',signal })
+    await runExpertTree(ctx.spawner,{ python:await pythonExecutable(base,'ecg-fm'),script:join(ctx.scriptsRoot,'phoenix-local-expert-ecg-image-report.py'),
+      cwd:job,root:base,input:{ jobId:id },timeoutMs:60_000,cpuOnly:true },signal)
+    const pdf=await readOwnedFile(job,'ecg-image-report.pdf',32*1024**2,signal)
+    const receipt=verifyEcgImageReportReceipt(JSON.parse((await readOwnedFile(job,'image-report-receipt.json',8192,signal)).toString('utf8')) as unknown,inputHash,pdf)
+    return { report:pdf,result:{ ...receipt,backend:'PULSE-7B',revision:'3b497b425ade2717f76ba0b14202823b83668011',unverifiedModelObservations:receipt.modelObservationsIncluded?qualitativeText:null },outputHash:sha(pdf) }
+  }finally{
+    // Only this newly-created job's known files, not a user attachment or other job.
+    for(const file of ['ecg-image.bin','image-inference.json','ecg-image-report.pdf','image-report-receipt.json'])await unlink(join(job,file)).catch(()=>undefined)
+    await rmdir(job).catch(()=>undefined)
+  }
+}
+
+/** Render actual digital samples, run every window with one PULSE process, and
+ * produce a source-bound research PDF. Never infer samples from a photo. */
+export async function runPulseDigitalLocal(ctx:PythonAdapterContext,digital:DigitalEcg,run:(images:readonly { mime:'image/png';bytes:Buffer }[],signal:AbortSignal)=>Promise<string[]>,signal:AbortSignal){
+  const prepared=prepareDigitalEcg(digital)
+  const input=Buffer.from(JSON.stringify(prepared)),inputHash=sha(input),count=prepared.seconds/5
+  const { base,id,job }=await createJob(ctx.root)
+  const script=join(ctx.scriptsRoot,'phoenix-local-expert-pulse-digital.py')
+  const files=['digital.json','charts.json','pulse-results.json','pulse-digital-report.pdf','pulse-digital-receipt.json',...Array.from({ length:count },(_,i)=>'window-'+(i+1)+'.png')]
+  try{
+    await writeFile(join(job,'digital.json'),input,{ flag:'wx',signal })
+    const python=await pythonExecutable(base,'ecg-fm')
+    const step=(mode:string)=>runExpertTree(ctx.spawner,{ python,script,cwd:job,root:base,
+      input:{ jobId:id,mode },timeoutMs:120_000,cpuOnly:true },signal)
+    await step('chart')
+    const charts:unknown=JSON.parse((await readOwnedFile(job,'charts.json',16384,signal)).toString('utf8'))
+    if(!object(charts)||charts['sourceSha256']!==inputHash||!Array.isArray(charts['windows'])||charts['windows'].length!==count)throw Error('pulse-digital-invalid-charts')
+    const images:{ mime:'image/png';bytes:Buffer }[]=[]
+    for(let i=0;i<count;i++){
+      const chart=charts['windows'][i] as unknown
+      const bytes=await readOwnedFile(job,'window-'+(i+1)+'.png',12*1024**2,signal)
+      if(!object(chart)||chart['index']!==i+1||chart['startSeconds']!==i*5||chart['endSeconds']!==(i+1)*5||chart['sha256']!==sha(bytes)||chart['bytes']!==bytes.length||bytes.subarray(0,8).toString('hex')!=='89504e470d0a1a0a')throw Error('pulse-digital-invalid-window')
+      images.push({ mime:'image/png',bytes })
+    }
+    const outputs=await run(images,signal)
+    if(outputs.length!==count||outputs.some(t=>typeof t!=='string'||!t.trim()||t.length>4000))throw Error('pulse-digital-invalid-inference')
+    const windows=outputs.map((qualitativeText,i)=>{
+      const image=images[i]
+      if(!image)throw Error('pulse-digital-missing-window')
+      return { inputSha256:sha(image.bytes),outputSha256:sha(Buffer.from(qualitativeText)),qualitativeText }
+    })
+    await writeFile(join(job,'pulse-results.json'),JSON.stringify({
+      sourceSha256:inputHash,backend:'PULSE-7B',revision:'3b497b425ade2717f76ba0b14202823b83668011',windows,
+    }),{ flag:'wx',signal })
+    await step('report')
+    const report=await readOwnedFile(job,'pulse-digital-report.pdf',32*1024**2,signal)
+    const r:unknown=JSON.parse((await readOwnedFile(job,'pulse-digital-receipt.json',8192,signal)).toString('utf8'))
+    if(!object(r)||r['sourceSha256']!==inputHash||r['reportSha256']!==sha(report)||r['bytes']!==report.length||r['windows']!==count||r['medicalUse']!=='research-support-only'||r['specialistExecuted']!==true||r['measurements']!==null||r['anatomicalLocalization']!==null||!Number.isSafeInteger(r['pages'])||Number(r['pages'])<count*2||Number(r['pages'])>count*10||report.toString('ascii',0,5)!=='%PDF-'||!report.subarray(-32).toString('ascii').includes('%%EOF'))throw Error('pulse-digital-invalid-report')
+    return { report,result:{ ...r,backend:'PULSE-7B',revision:'3b497b425ade2717f76ba0b14202823b83668011',durationSeconds:prepared.seconds,windowSeconds:5,leadCount:12,unverifiedModelObservations:outputs.map((text,i)=>({ startSeconds:i*5,endSeconds:(i+1)*5,text })) },outputHash:sha(report) }
+  }finally{
+    for(const file of files)await unlink(join(job,file)).catch(()=>undefined)
+    await rmdir(job).catch(()=>undefined)
+  }
 }
