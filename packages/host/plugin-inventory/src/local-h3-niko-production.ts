@@ -136,6 +136,7 @@ export interface NikoProductionDeps extends AnchorDeps {
   pin: DirectorInput['pin']
   nativeQualification?:NativeOriginalQualification
   plainDialogue?:boolean
+  denseNarrativeRecovery?:true
   prepareOpeningGuide?:(input:{
     ordinal:number
     group:Buffer
@@ -1201,7 +1202,15 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         const speechUpgrade=!stored&&beganUnclear&&endedUnclear?.reason==='Audio no concluyente.'
           &&line.trim()&&!await readJoinOverride(upgrade)
         if(speechUpgrade)await writeJoinOverride(upgrade,{ ...verdictId,verifier:'timed-dialogue-v2' })
-        if(!stored&&beganUnclear&&!speechUpgrade)throw new HarnessError(
+        // A candidate sealed by the earlier coarse verifier may receive one
+        // exact-byte review by the newer dense narrative verifier. Keep the old
+        // receipts intact; new-version inconclusive results remain terminal.
+        const narrativeUpgradePath=join(dir,'dense-narrative-v2-start.json')
+        const narrativeUpgrade=!stored&&deps.denseNarrativeRecovery===true&&!!beganUnclear
+          &&typeof endedUnclear?.reason==='string'&&/^narrative:/iu.test(endedUnclear.reason)
+          &&endedUnclear.denseNarrativeRecovery!==true&&!await readJoinOverride(narrativeUpgradePath)
+        if(narrativeUpgrade)await writeJoinOverride(narrativeUpgradePath,{ ...verdictId,verifier:'dense-narrative-v2' })
+        if(!stored&&beganUnclear&&!speechUpgrade&&!narrativeUpgrade)throw new HarnessError(
           'Toma '+ordinal+': se conservó el candidato. No se pudo confirmar la revisión independiente acotada. '
           +(typeof endedUnclear?.reason==='string'?endedUnclear.reason:'La revisión anterior fue interrumpida; no se genera otro video.')+inspection,
           'PHOENIX_H3_QA_TERMINAL')
@@ -1236,13 +1245,15 @@ export async function produceNikoDirector(root: string, plan: Plan, signal: Abor
         if(!stored&&!beganUnclear&&!reverify&&!priorRecheck&&!recoveredAdaptation&&check.confirmedMismatch!==true
           &&(!check.picture||!check.voice||!check.tailSpeechFree||('tailSoundComplete' in check&&check.tailSoundComplete===false))){
           await writeJoinOverride(unclearStart,{ ...unclearId,status:'reverification-started',
-            reason:check.reason?.replace(/[\u0000-\u001f]/gu,' ').slice(0,500)??'' })
+            reason:check.reason?.replace(/[\u0000-\u001f]/gu,' ').slice(0,500)??'',
+            ...(deps.denseNarrativeRecovery?{ denseNarrativeRecovery:true }:{}) })
           signal.throwIfAborted()
           check=await reviewCandidate()
           if(check.confirmedMismatch!==true&&(!check.picture||!check.voice||!check.tailSpeechFree
             ||('tailSoundComplete' in check&&check.tailSoundComplete===false)))
             await writeJoinOverride(unclearFinal,{ ...unclearId,status:'still-inconclusive',
-              reason:check.reason?.replace(/[\u0000-\u001f]/gu,' ').slice(0,500)??'' })
+              reason:check.reason?.replace(/[\u0000-\u001f]/gu,' ').slice(0,500)??'',
+              ...(deps.denseNarrativeRecovery?{ denseNarrativeRecovery:true }:{}) })
         }
         if(reverify)await writeJoinOverride(recheckPath,{ ...verdictId,verifier:'labeled-visual-v3',status:'reverification-result',
           check:{ ...check,confirmedMismatch:check.confirmedMismatch===true,reason:check.reason?.slice(0,500) } })
