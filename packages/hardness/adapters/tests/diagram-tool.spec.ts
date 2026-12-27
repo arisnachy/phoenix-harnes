@@ -73,3 +73,19 @@ describe('governed universal diagram publication', () => {
     expect(JSON.stringify(result)).not.toMatch(/<script|fetch\(|https?:\/\//i)
   })
 })
+
+describe('semantic diagram admission', () => {
+  it('accepts topology without coordinates for automatic flows', () => {
+    const result = admitPhoenixDiagram({ kind: 'flowchart',
+      nodes: [{ id: 'a', label: 'Inicio' }, { id: 'b', label: 'Revisión' }],
+      edges: [{ from: 'a', to: 'b' }, { from: 'b', to: 'a' }],
+    }, 'Ciclo')
+    expect(result.props.nodes).toHaveLength(2)
+    expect(result.props.edges).toHaveLength(2)
+  })
+  it('rejects omitted clinical coordinates and partial positions', () => {
+    const nodes = [{ id: 'a', label: 'A', x: 500 }, { id: 'b', label: 'B' }]
+    expect(() => admitPhoenixDiagram({ kind: 'genogram', nodes }, 'Familia')).toThrow()
+    expect(() => admitPhoenixDiagram({ kind: 'flowchart', nodes }, 'Flujo')).toThrow()
+  })
+})

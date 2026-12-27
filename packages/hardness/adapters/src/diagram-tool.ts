@@ -68,6 +68,10 @@ export function admitPhoenixDiagram(raw: unknown, title: string): PhoenixDiagram
   if (!Array.isArray(raw.nodes) || raw.nodes.length < 2 || raw.nodes.length > 70)
     invalid('Un diagrama requiere entre 2 y 70 nodos.')
 
+  const automatic = (raw.kind === 'flowchart' || raw.kind === 'mindmap' || raw.kind === 'network')
+    && raw.nodes.every((node: unknown) => record(node) && (node.shape === undefined || node.shape === 'rectangle' || node.shape === 'diamond'))
+    && (raw.edges === undefined || (Array.isArray(raw.edges) && raw.edges.every((edge: unknown) =>
+      record(edge) && edge.via === undefined && edge.fromPort === undefined && edge.toPort === undefined)))
   const nodes: DiagramNode[] = []
   const ids = new Set<string>()
   for (const [index, node] of raw.nodes.entries()) {
@@ -75,14 +79,15 @@ export function admitPhoenixDiagram(raw: unknown, title: string): PhoenixDiagram
       || !text(node.id, 80) || ids.has(node.id)
       || !text(node.label, 100)
       || (node.shape !== undefined && !shapes.includes(node.shape as Shape))
-      || !between(node.x, node.shape === 'point' ? 0 : 95, node.shape === 'point' ? 1000 : 905)
-      || !between(node.y, node.shape === 'point' ? 0 : 80, node.shape === 'point' ? 620 : 520)
+      || (!(automatic && node.x === undefined && node.y === undefined)
+        && (!between(node.x, node.shape === 'point' ? 0 : 95, node.shape === 'point' ? 1000 : 905)
+          || !between(node.y, node.shape === 'point' ? 0 : 80, node.shape === 'point' ? 620 : 520)))
       || (node.detail !== undefined && !text(node.detail, 650)))
       invalid('Nodo ' + (index + 1) + ': id único, label y coordenadas x=95..905/y=80..520; junction point admite 0..1000/0..620.')
     ids.add(node.id as string)
     nodes.push({
       id: node.id as string, label: node.label as string,
-      x: node.x as number, y: node.y as number,
+      x: node.x === undefined ? 500 : node.x as number, y: node.y === undefined ? 300 : node.y as number,
       ...(node.shape === undefined ? {} : { shape: node.shape as Shape }),
       ...(node.detail === undefined ? {} : { detail: node.detail as string }),
     })
@@ -136,11 +141,11 @@ export function admitPhoenixDiagram(raw: unknown, title: string): PhoenixDiagram
 export function createPhoenixDiagramTool(): ToolDefinition {
   return defineTool({
     name: 'phoenix_diagram',
-    description: 'MOTOR UNIVERSAL DE DIAGRAMAS: para crear o mostrar GENOGRAMAS familiares, diagramas de flujo, organigramas, mapas mentales, relaciones, redes, procesos o esquemas, llamar directamente esta herramienta y mostrar un artefacto nativo real EN EL CHAT. No sustituirlo con texto, JSON en prosa, navegador, localhost ni una declaración de éxito. Ejemplo: title="Genograma familiar", diagram={kind:"genogram",nodes:[{id:"padre",label:"Padre",x:260,y:145,shape:"square"},{id:"madre",label:"Madre",x:740,y:145,shape:"circle"},{id:"union",label:"Unión",x:500,y:145,shape:"point"},{id:"hijo",label:"Hijo",x:500,y:450,shape:"square"}],edges:[{from:"padre",to:"union",fromPort:"right"},{from:"union",to:"madre",toPort:"left"},{from:"union",to:"hijo",toPort:"top",via:[{x:500,y:330}]}]}. Canvas SVG 1000x620; nodos visibles x=95..905 y=80..520; junctions point y conectores via permiten todo el espacio. shape square=masculino, circle=femenino en genogramas, rectangle y diamond para flujos. Puertos top/bottom/left/right/center; conexiones kind solid/dashed/arrow. Añadir información clínica SOLO si se proporcionó y representarla claramente; nunca inventar antecedentes. Publicar una vez y permitir una respuesta final concisa del asistente; no repetir herramientas. Un artifactId acredita emisión, NO demuestra inspección del render visual del usuario. Para mapas geográficos usar geo; mapas ficticios usar phoenix_scene_map; gráficos cuantitativos phoenix_visualize; para imagen ilustrada usar generación de imágenes.',
+    description: 'MOTOR UNIVERSAL DE DIAGRAMAS: para crear o mostrar GENOGRAMAS familiares, diagramas de flujo, organigramas, mapas mentales, relaciones, redes, procesos o esquemas, llamar directamente esta herramienta y mostrar un artefacto nativo real EN EL CHAT. No sustituirlo con texto, JSON en prosa, navegador, localhost ni una declaración de éxito. Ejemplo: title="Genograma familiar", diagram={kind:"genogram",nodes:[{id:"padre",label:"Padre",x:260,y:145,shape:"square"},{id:"madre",label:"Madre",x:740,y:145,shape:"circle"},{id:"union",label:"Unión",x:500,y:145,shape:"point"},{id:"hijo",label:"Hijo",x:500,y:450,shape:"square"}],edges:[{from:"padre",to:"union",fromPort:"right"},{from:"union",to:"madre",toPort:"left"},{from:"union",to:"hijo",toPort:"top",via:[{x:500,y:330}]}]}. Para flowchart, mindmap y network simples, omite x/y: PHOENIX calcula la distribución, incluso con ciclos. En genogramas o rutas manuales conserva coordenadas explícitas. Canvas SVG 1000x620; nodos visibles x=95..905 y=80..520; junctions point y conectores via permiten todo el espacio. shape square=masculino, circle=femenino en genogramas, rectangle y diamond para flujos. Puertos top/bottom/left/right/center; conexiones kind solid/dashed/arrow. Añadir información clínica SOLO si se proporcionó y representarla claramente; nunca inventar antecedentes. Publicar una vez y permitir una respuesta final concisa del asistente; no repetir herramientas. Un artifactId acredita emisión, NO demuestra inspección del render visual del usuario. Para mapas geográficos usar geo; mapas ficticios usar phoenix_scene_map; gráficos cuantitativos phoenix_visualize; para imagen ilustrada usar generación de imágenes.',
     parameters: {
       title: { type: 'string', required: true, description: 'Título visible del genograma o diagrama.' },
       diagram: { type: 'object', required: true, additionalProperties: true,
-        description: 'Grafo declarativo: kind?; nodes:[{id,label,x,y,shape?,detail?}]; edges?:[{from,to,fromPort?,toPort?,via?:[{x,y}],kind?,label?}]; subtitle?; note?.' },
+        description: 'Grafo declarativo: kind?; nodes:[{id,label,x?,y?,shape?,detail?}] (x/y obligatorios salvo grafos semánticos simples); edges?:[{from,to,fromPort?,toPort?,via?:[{x,y}],kind?,label?}]; subtitle?; note?.' },
       continueAfterDisplay: { type: 'boolean', description: 'True solo si el usuario pidió trabajo después del diagrama.' },
     },
     output: {
