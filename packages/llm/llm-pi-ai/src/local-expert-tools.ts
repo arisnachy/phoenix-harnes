@@ -117,7 +117,7 @@ export function installLocalExpertTools(ctx:Context,platform:NodeJS.Platform=pro
       const attachment=await runtime.attachments.saveFile({ data:value.mask,mediaType:'application/gzip',name:'segmentacion.nii.gz' })
       return { text:'Máscara volumétrica local para revisión profesional. Recibo: '+JSON.stringify(value.receipt),attachment }
     } })
-  register({ name:'local_music_generation',description:'Compone música o pista instrumental ORIGINAL local con ACE-Step 1.5 (incluye intro, ambiente y canción original). No uses MiniMax/H3 para sustituir música. No reconstruyas obras, melodías o grabaciones existentes ni adjuntes fuentes protegidas.',
+  register({ name:'local_music_generation',description:'Compone música o pista instrumental ORIGINAL local con ACE-Step 1.5 (incluye intro, ambiente y canción original). No uses MiniMax/H3 para sustituir música. No reconstruyas obras, melodías o grabaciones existentes ni adjuntes fuentes protegidas. Conserva siempre los segundos solicitados. El Host ajusta el reloj de códigos antes de sintetizar; si falla la calificación o el WAV, informa el motivo medido, no lo atribuyas a la letra ni hagas una pista más corta.',
     parameters:schema({ description:textField,seconds:{ type:'integer',minimum:5,maximum:180 },originalLyrics:textField,
       vocalLanguage:{ type:'string',description:'Código de idioma de letras originales, si aplica.' },locale:localeField },['description','seconds']),
     timeoutMs:3_600_000,async execute(raw,exec){

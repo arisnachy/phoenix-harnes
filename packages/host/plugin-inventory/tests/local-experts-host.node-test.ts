@@ -120,3 +120,17 @@ test('retired medical expert cannot prepare an adapter or take GPU even with an 
     assert.deepEqual(f.events,[])
   }finally{await rm(root,{ recursive:true,force:true })}
 })
+
+test('music qualification duration error identifies the internal fixture, not the user lyrics',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'phoenix-expert-host-'))
+  try{
+    const f=fixture(root)
+    let actual=false
+    const host=new LocalExpertHost({ ...f.deps,prepare:async input=>({ inputHash:hash('d'),execute:async()=>{
+      if(input.payload.kind==='music'&&input.payload.seed!==42)actual=true
+      throw Error('music-duration-mismatch: requested 15s, actual 11.600s')
+    } }) })
+    await assert.rejects(host.executeForAuthorizedRequest({ ...call,payload:{ kind:'music',description:'Original user request',seconds:60,seed:43 } },new AbortController().signal),/prueba interna.*no se inició la pista solicitada.*11\.600s/u)
+    assert.equal(actual,false)
+  }finally{await rm(root,{ recursive:true,force:true })}
+})
