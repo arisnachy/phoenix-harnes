@@ -1746,6 +1746,38 @@ it.each([{ request:'Que el empalme no se note y deja la toma anterior como está
     expect(calls).toBe(admitted?1:0)
   }finally{await ctx.fiber.dispose()}
 })
+it('keeps the director directly callable for an immediate visual correction after a rejected plan', async () => {
+  const name = 'local_video_generation'
+  const adapter = new NavigationAdapter([
+    { tool: { name, arguments: {} } }, { text: 'Revisa el plan' },
+    { tool: { name, arguments: {} } }, { text: 'Corregido' },
+    { tool: { name, arguments: {} } }, { text: 'Sin cambio' },
+  ])
+  const ctx = await mountAgentLoop(adapter)
+  let calls = 0
+  ctx.tools.register({ ...tool(name), execute: async () => {
+    calls++
+    if (calls === 1) throw Error('SINGULARITY_SHOT_LIMIT')
+    return 'fixture receipt'
+  } })
+  for (const status of ['local_image_status', 'local_video_status']) ctx.tools.register(tool(status))
+  const agent = ctx.agentLoop.create(SessionId('director-followup'), { provider: 'phoenix-local', model: 'navigation-test' })
+  const run = async (text: string) => {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message(text, { kind: 'user' }))
+    await idle
+    expect(adapter.requests.length).toBeGreaterThan(0)
+  }
+  try {
+    await run('Crea un video de 15 segundos de 2 tomas de Ken')
+    await run('Ken es un muñeco sin cabello de color azul haslo tipo caricatura')
+    expect(calls).toBe(2)
+    expect(adapter.requests[2]?.tools).toEqual(adapter.requests[0]?.tools)
+    await run('No generes otro video')
+    expect(calls).toBe(2)
+  } finally { await ctx.fiber.dispose() }
+})
+
 it('recovers the exact previously used native video capability from the model selection without keyword matching',async()=>{
   const name='local_video_generation'
   const adapter=new NavigationAdapter([
