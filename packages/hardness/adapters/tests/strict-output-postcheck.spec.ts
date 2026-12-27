@@ -60,3 +60,10 @@ describe('strict-output-postcheck & deterministic solver guidance', () => {
     expect(guide).toContain('DETERMINISTIC_SOLVER')
   })
 })
+
+it('requires raw JSON for common Spanish object requests',()=>{
+  const rules=parseStrictOutputConstraints('Devuelve solo un objeto JSON con las claves producto y prueba.')
+  expect(rules?.jsonOnly).toBe(true)
+  expect(verifyStrictOutputPayload('{"producto":391,"prueba":391}',rules!).ok).toBe(true)
+  expect(verifyStrictOutputPayload('{"producto":391} Nota: listo',rules!).ok).toBe(false)
+})

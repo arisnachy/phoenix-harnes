@@ -202,6 +202,8 @@ export interface RealitySnapshot {
 }
 
 interface RealityAssemblyContext {
+  readonly requestProvider?: string
+  readonly incomingUserText?: string
   readonly agent?: {
     readonly id?: unknown
     readonly options: {
@@ -1824,6 +1826,23 @@ export class RealityContextEngine {
         detailsTool: 'phoenix_reality_now',
       },
       ai: { ...aiStatus, accountLimitCount: Array.isArray(accountLimits) ? accountLimits.length : 0 },
+    }
+    // Static inventories can dominate every uncached turn. Keep current status, events,
+    // provenance and quotas. The scoped live tool still returns the complete snapshot.
+    const inventory = /provider|proveedor|modelo|model\b|mcp|conector|connector|calendar|agenda|auth|cuenta|account|quota|cuota/iu
+    if ((assembly?.requestProvider ?? assembly?.agent?.options.provider) === 'phoenix-local'
+        && !inventory.test(assembly?.incomingUserText ?? '')) {
+      const summarize = (value: Record<string, unknown>, names: string[]) => {
+        const summary: Record<string, unknown> = {}
+        for (const [key, list] of Object.entries(value)) {
+          if (!names.includes(key) || !Array.isArray(list) || !list.length) { summary[key] = list; continue }
+          summary[key + 'Count'] = list.length
+          summary.detailsTool = 'phoenix_reality_now'
+        }
+        return summary
+      }
+      projected = { ...projected, ai: summarize(projected.ai, ['registeredProviders', 'configurableProviders']),
+        calendar: summarize(projected.calendar, ['connectorCandidates']) }
     }
     if (update !== undefined && (Array.isArray(update.console) || Array.isArray(update.events))) {
       const { console: consoleLines, events, ...status } = update

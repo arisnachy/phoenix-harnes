@@ -73,21 +73,61 @@ def catalog_examples(text):
     return records
 
 
+def compile_lessons(records):
+    """Split by tool identity before expansion; no session data or runtime grants."""
+    groups = {"train": [], "validation": [], "eval": []}
+    facts = {}
+    for row in records:
+        contract, _ = json.JSONDecoder().raw_decode(row["completion"])
+        tool = contract["tool"]
+        required = contract["required"]
+        arguments = contract["arguments"]
+        if not all(isinstance(k, str) and k in arguments for k in required):
+            raise ValueError("Invalid published required field: " + tool)
+        canonical = json.dumps(contract, ensure_ascii=False, sort_keys=True)
+        digest = hashlib.sha256(canonical.encode()).hexdigest()
+        bucket = int(hashlib.sha256(tool.encode()).hexdigest(), 16) % 10
+        split = "eval" if bucket == 0 else "validation" if bucket == 1 else "train"
+        facts[tool] = {"split": split, "sha256": digest}
+        rows = groups[split]
+        rows.append(row)
+        rows.append({"prompt": f"¿Cuál es el contrato publicado de {tool} en PHOENIX?",
+                     "completion": canonical + "\nConfirma el esquema vigente y la autorización antes de actuar."})
+        rows.append({"prompt": f"El registro menciona {tool}, pero el paso actual no la ofrece. ¿Cómo continúas?",
+                     "completion": f"Consulta una vez el esquema autorizado de {tool} con tool_search. "
+                     "Si no aparece, comprueba permisos y disponibilidad. Conserva el avance verificado. "
+                     "Usa otra vía autorizada si satisface el objetivo. No repitas la búsqueda sin cambios ni afirmes que se ejecutó."})
+        rows.append({"prompt": f"Se interrumpió {tool} tras despachar una acción. No llegó el recibo. ¿Se completó?",
+                     "completion": "Estado desconocido. Comprueba el identificador de operación y el resultado real antes "
+                     "de reintentar. Evita duplicar efectos y reanuda desde la última evidencia comprobada."})
+        if required:
+            rows.append({"prompt": f"Validate an empty argument object for {tool}.",
+                         "completion": "Missing required fields: " + json.dumps(required, ensure_ascii=False)
+                         + ". Resolve them from authorized evidence before dispatch. Do not invent values."})
+    if not all(groups.values()):
+        raise ValueError("Insufficient independent tool families for three splits")
+    return groups, facts
+
+
 def academy(out):
     text = CATALOG.read_text(encoding="utf-8")
     records = catalog_examples(text)
     if len(records) < 10:
         raise ValueError("Insufficient published tool contracts")
+    groups, facts = compile_lessons(records)
     out.mkdir(parents=True, exist_ok=False)
-    records.sort(key=lambda row: hashlib.sha256(row["prompt"].encode()).digest())
-    n = max(2, len(records) // 5)
-    for name, rows in [("eval.jsonl", records[:n]), ("train.jsonl", records[n:])]:
+    counts = {}
+    for split, rows in groups.items():
+        rows.sort(key=lambda row: hashlib.sha256(row["prompt"].encode()).digest())
+        name = split + ".jsonl"
         with (out / name).open("x", encoding="utf-8") as handle:
             for row in rows:
                 handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+        counts[split] = len(read_examples(out / name)[0])
     write_json(out / "manifest.json", {
-        "catalogSha256": hashlib.sha256(text.encode()).hexdigest(),
-        "train": len(records) - n, "eval": n, "source": "published-tool-catalog",
+        "catalogSha256": hashlib.sha256(text.encode()).hexdigest(), **counts,
+        "source": "published-tool-catalog", "contracts": facts, "version": 2,
+        "state": "compiled-only", "splitBy": "tool-name",
     })
 
 
