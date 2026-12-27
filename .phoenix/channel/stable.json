@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "985868a579025ac9e6d0509a0ba329b2219cc60b",
-  "publishedAt": "2026-12-27T19:02:29Z",
+  "sourceCommit": "6d230eb44a976fbe9fa808132593bb957c4dc6d2",
+  "publishedAt": "2026-12-27T21:47:17Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,21 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "6d230eb44a976fbe9fa808132593bb957c4dc6d2",
+      "publishedAt": "2026-12-27T21:47:17Z",
+      "summary": "fix(memory): bound cognitive ledger growth and suspend unsafe replay (#2796)",
+      "prNumber": 2796,
+      "changes": [
+        "fix(h3): prevent framing, exposure and storyboard regressions (#2791)",
+        "fix(h3): recheck legacy inconclusive narrative once with upgraded verifier (#2792)",
+        "feat(local-experts): preserve qualified Desktop expert routing and media tools (#2793)",
+        "fix(video): recover the effective guided plan after portrait rejection (#2794)",
+        "fix(music): verify the ACE-Step code clock before synthesis (#2795)",
+        "fix(memory): bound cognitive ledger growth and suspend unsafe replay (#2796)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "985868a579025ac9e6d0509a0ba329b2219cc60b",
       "publishedAt": "2026-12-27T19:02:29Z",
