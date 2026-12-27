@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -288,4 +288,77 @@ describe('LearningMemoryService', () => {
     expect(ctx.learningMemory.allCognitiveRecords()).toHaveLength(recordsBefore)
   })
 
+})
+
+it('keeps streaming chunks in the canonical session, never the learning index, including replay', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'phoenix-learning-chunk-growth-'))
+  roots.push(root)
+  const ctx = new Context()
+  await ctx.plugin(SessionStore)
+  const session = ctx.sessions.create(SessionId('chunk-growth'), { meta: {} })
+  for (let index = 0; index < 1000; index++) {
+    session.append('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: 'x' } })
+  }
+  await ctx.plugin(LearningMemoryService, { path: join(root, 'memory.jsonl') })
+  await ctx.learningMemory.ready()
+  for (let index = 0; index < 1000; index++) {
+    session.append('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: 'y' } })
+  }
+  session.append('user/message', createUserMessage({
+    content: [{ type: 'text', text: 'Remember that I prefer concise answers.' }],
+    source: { kind: 'user' },
+  }), { surfaceOp: 'append' })
+  await ctx.learningMemory.ready()
+  expect(session.events.filter(event => event.type === 'assistant/chunk')).toHaveLength(2000)
+  expect(ctx.learningMemory.allCognitiveRecords().filter(record => record.provenance.sourceEventType === 'assistant/chunk')).toHaveLength(0)
+  expect(ctx.learningMemory.allCognitiveRecords().some(record => record.kind === 'preference')).toBe(true)
+  const completed = createAssistantMessage({
+    content: [{ type: 'text', text: 'A completed durable answer.' }],
+    source: { provider: 'test', model: 'test-model' },
+  })
+  session.append('assistant/message', { turn: 1, step: 1, message: completed }, { surfaceOp: 'append' })
+  await ctx.learningMemory.ready()
+  expect(ctx.learningMemory.allCognitiveRecords().filter(record => record.provenance.sourceEventType === 'assistant/message')).toHaveLength(1)
+  const journalBeforeRestart = await readFile(ctx.learningMemory.cognitiveStoragePath)
+  expect(journalBeforeRestart.length).toBeLessThan(12000)
+
+  const restarted = new Context()
+  await restarted.plugin(SessionStore)
+  const replayed = restarted.sessions.create(SessionId('chunk-growth'), { meta: {} })
+  for (let index = 0; index < 2000; index++) {
+    replayed.append('assistant/chunk', { turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: 'x' } })
+  }
+  replayed.append('user/message', createUserMessage({
+    content: [{ type: 'text', text: 'Remember that I prefer concise answers.' }],
+    source: { kind: 'user' },
+  }), { surfaceOp: 'append' })
+  replayed.append('assistant/message', { turn: 1, step: 1, message: completed }, { surfaceOp: 'append' })
+  await restarted.plugin(LearningMemoryService, { path: join(root, 'memory.jsonl') })
+  await restarted.learningMemory.ready()
+  expect(await readFile(restarted.learningMemory.cognitiveStoragePath)).toEqual(journalBeforeRestart)
+  expect(restarted.learningMemory.allCognitiveRecords().some(record => record.kind === 'preference')).toBe(true)
+  expect(restarted.learningMemory.allCognitiveRecords().filter(record => record.provenance.sourceEventType === 'assistant/message')).toHaveLength(1)
+})
+
+it('never appends or replays when the initial cognitive index cannot be loaded', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'phoenix-learning-failed-load-'))
+  roots.push(root)
+  const path = join(root, 'memory.jsonl')
+  const cognitivePath = join(root, 'memory.cognitive.jsonl')
+  const corrupt = '{incomplete row}\n'
+  await writeFile(cognitivePath, corrupt)
+  const ctx = new Context()
+  await ctx.plugin(SessionStore)
+  const session = ctx.sessions.create(SessionId('failed-load'), { meta: {} })
+  session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  await ctx.plugin(LearningMemoryService, { path })
+  await ctx.learningMemory.ready()
+  session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+  await ctx.learningMemory.ready()
+  await expect(ctx.learningMemory.remember({
+    sessionId: String(session.id), eventSeq: session.seq, kind: 'lesson',
+    summary: 'An explicit memory.', sourceEventType: 'memory/explicit',
+    confidence: 0.95, occurredAt: Date.now(),
+  })).rejects.toThrow('initial ledger load failed')
+  expect(await readFile(cognitivePath, 'utf8')).toBe(corrupt)
 })
