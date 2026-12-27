@@ -60,6 +60,8 @@ import { isExplicitUserStop } from './user-stop.ts'
 import { localImageDirectPrompt, runLocalImageDirect } from './local-image-direct.ts'
 import { parsePublicNavigation, parsePublicReading, PUBLIC_BROWSER_NAVIGATE } from '@phoenix-ai/dsh-tools'
 import { runLocalPublicNavigation, runLocalReadingStep, type KnownPublicNavigation } from './local-web-navigation.ts'
+import { candidateRecognizesEcg,ecgImageRoute,ECG_IMAGE_TOOL } from './local-ecg-routing.ts'
+import type { StreamChunk } from '@phoenix-ai/dsh-llm'
 
 // Provider-side caching is automatic; track repeatable prefixes without retaining text.
 const systemPrefixObserver = new SystemPrefixObserver()
@@ -1044,6 +1046,31 @@ export class ReactLoopAgent implements Agent {
           }
         }
       }
+      // Native ECG routing: explicit photo requests do not depend on the base
+      // model remembering to call a tool. For an unlabeled photo, the visual
+      // candidate identifies the modality but cannot publish clinical prose
+      // before the specialist has run.
+      const currentEvents=this.session.events.slice(this.session.events.findLastIndex(e=>e.type==='turn/start'&&e.data.turn===turn)+1)
+      const currentHumans=currentEvents.flatMap(e=>e.type==='user/message'&&e.data.source.kind==='user'?[e.data]:[])
+      const ecgMode=ecgImageRoute(request.provider,request.tools?.map(t=>t.name)??[],currentHumans,
+        currentEvents.some(e=>e.type==='tool/call'&&e.data.name===ECG_IMAGE_TOOL))
+      const routeEcg=async():Promise<StepEndReason|null>=>{
+        signal.throwIfAborted()
+        const call={ type:'tool-call' as const,id:CallId(randomUUID()),name:ECG_IMAGE_TOOL,arguments:JSON.stringify({ locale:'es-DO' }) }
+        this.session.append('assistant/message',{
+          turn,step,message:createAssistantMessage({ content:[call],source:{ provider:'phoenix-host',model:'ecg-image-router' } }),
+        },{ surfaceOp:'append',sourceEventSeqs:[] })
+        this.toolBoundaryActive=true
+        try{
+          const { concluded }=await executeToolCalls(this.loopCtx,turn,step,[call],signal,
+            context=>this.inbox.splice('next-step',this.inbox.nextStep.length,0,[context]),new Set([ECG_IMAGE_TOOL]),language)
+          signal.throwIfAborted()
+          return concluded?{ kind:'completed' }:null
+        }finally{this.toolBoundaryActive=false}
+      }
+      if(ecgMode==='explicit'&&this.inbox.nextStep.length===0)return await routeEcg()
+      const holdEcgCandidate=ecgMode==='conditional'
+      const heldEcgChunks:StreamChunk[]=[]
       const streamStartedAt = Date.now()
       const localLatency = request.provider === 'phoenix-local'
       const traceLocalLatency = localLatency && process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1'
@@ -1057,7 +1084,7 @@ export class ReactLoopAgent implements Agent {
       const summarySettings = this.loopCtx.get('settings')?.get(settingsNamespace('agent-loop'))
       const summaryEnabled = typeof summarySettings === 'object' && summarySettings !== null && 'localReasoningSummary' in summarySettings
         ? summarySettings.localReasoningSummary === true : process.env.PHOENIX_LOCAL_SUMMARY_CPU === '1'
-      const localSummary = localLatency && summaryEnabled
+      const localSummary = localLatency && summaryEnabled && !holdEcgCandidate
         ? new LocalReasoningSummary(typeof locale === 'string' && locale ? locale : language ?? 'en', (index, publicSummary) => {
           if (signal.aborted) return
           const chunk = { type: 'reasoning-delta' as const, index, text: '', publicSummary }
@@ -1120,7 +1147,8 @@ export class ReactLoopAgent implements Agent {
             streamOutcome = reason.kind === 'error' || reason.kind === 'aborted' ? reason.kind : 'completed'
             if (reason.kind === 'error' || reason.kind === 'aborted') failureCode = reason.failure.code
           }
-          chunkSeqs.push(this.session.append('assistant/chunk', { turn, step, chunk }).seq)
+          if(holdEcgCandidate)heldEcgChunks.push(chunk)
+          else chunkSeqs.push(this.session.append('assistant/chunk', { turn, step, chunk }).seq)
           assembler.push(chunk)
           if (chunk.type === 'reasoning-delta') localSummary?.push(chunk.index, chunk.text)
           else if (chunk.type === 'block-end' && chunk.block.type === 'reasoning') localSummary?.end(chunk.index)
@@ -1132,7 +1160,7 @@ export class ReactLoopAgent implements Agent {
         failureCode = error instanceof LlmError ? error.code : signal.aborted ? 'ABORTED' : 'STREAM_EXCEPTION'
         if (signal.aborted) {
           const content = assembler.interruptedBlocks()
-          if (content.length > 0) {
+          if (content.length > 0 && !holdEcgCandidate) {
             this.session.append('assistant/message', {
               turn,
               step,
@@ -1183,6 +1211,17 @@ export class ReactLoopAgent implements Agent {
       }
 
       const blocks = assembler.blocks()
+      if(holdEcgCandidate){
+        const recognition=blocks.flatMap(block=>block.type==='text'?[block.text]:[]).join('')
+        const noCalls=blocks.every(block=>block.type!=='tool-call')
+        if(noCalls&&candidateRecognizesEcg(recognition)&&this.inbox.nextStep.length===0
+          &&localOfferedTools(request)?.has(ECG_IMAGE_TOOL)){
+          // Host-authored deterministic call; do not store or display the
+          // discarded base model clinical candidate as an approved response.
+          return await routeEcg()
+        }
+        for(const chunk of heldEcgChunks)chunkSeqs.push(this.session.append('assistant/chunk',{ turn,step,chunk }).seq)
+      }
       // Retry the original request once. Never parse model prose into executable arguments.
       if (localLatency && finish.kind === 'stop' && blocks.every(block => block.type !== 'tool-call')) {
         const prose = blocks.map(block => block.type === 'text' ? block.text : '').join('')

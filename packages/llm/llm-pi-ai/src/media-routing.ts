@@ -204,8 +204,8 @@ export function withMediaRoute(options: GenerateOptions, resolve?: () => ReturnT
       return { ...options,system:[options.system,
         explicit
           ?'ECG en imagen actual: usa local_ecg_image_expert, no el experto de señal digital ni la visión base como sustituto.'
-          :'Adjunto visual: considera local_ecg_image_expert solo si puedes reconocer un electrocardiograma real y el usuario solicita interpretarlo; para otras imágenes responde con el modelo base.',
-        'El especialista visual debe devolver su recibo y un informe con la imagen original. Si no está calificado, informa el bloqueo real. No inventes mediciones ni muestras digitales; no afirmes localización anatómica exacta ni diagnósticos definitivos.'].filter(Boolean).join('\n') }
+          :'Adjunto visual actual: si reconoces un electrocardiograma real, incluso si el usuario solo adjuntó la foto, debes llamar a local_ecg_image_expert antes de responder. No des una lectura ECG con la visión base. Para otras imágenes responde normalmente.',
+        'El especialista visual debe devolver su recibo y un informe con la imagen original. Si ya lo llamaste en esta petición, no repitas: usa el recibo o informa el fallo real, sin sustituirlo por lectura de visión base. No inventes mediciones ni muestras digitales; no afirmes localización anatómica exacta ni diagnósticos definitivos.'].filter(Boolean).join('\n') }
     }
     if(medicalIntent==='medical'||medicalIntent==='conditional-medical')return options
     const expert=medicalIntent==='segment'||medicalIntent==='conditional-volume'?'local_anatomy_segmentation':'local_ecg_expert'
@@ -214,7 +214,7 @@ export function withMediaRoute(options: GenerateOptions, resolve?: () => ReturnT
       ?'Adjunto actual potencialmente pertinente: considera '+expert+' solo si los datos reales coinciden con su modalidad y el usuario solicita esa tarea. Si no, responde con el modelo base.'
       :'Experto local pertinente: '+expert+'. Usa la herramienta si su modalidad coincide; si faltan los datos reales, no los inventes.'
     return { ...options,system:[options.system,guidance,
-      'La primera solicitud explicita permite una prueba fija local. Si falla, indica el bloqueo sin repetir ni sustituir el experto. Nunca conviertas una foto de ECG en senal digital; usa la vision del modelo base. Resultados preliminares para revision profesional.'].filter(Boolean).join('\n') }
+      'La primera solicitud explicita permite una prueba fija local. Si falla, indica el bloqueo sin repetir ni sustituir el experto. Nunca conviertas una foto de ECG en señal digital; usa local_ecg_image_expert para fotografías. Resultados preliminares para revision profesional.'].filter(Boolean).join('\n') }
   }
   const visual =
     /\b(?:imagen(?:es)?|imag(?:ne|es?)|iamgen|fotos?|videos?|clips?|peliculas?|minima[xz]|heygen|flux|iamage|series?|episodios?)\b/u

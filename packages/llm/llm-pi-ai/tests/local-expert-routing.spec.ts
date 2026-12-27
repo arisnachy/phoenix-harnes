@@ -23,7 +23,7 @@ describe('local expert routing',()=>{
   it('generic images and natural medical questions use the base without expert guidance',()=>{
     const generic=withMediaRoute(msg('Que ves aqui?','image'),route).system
     expect(generic).toContain('local_ecg_image_expert')
-    expect(generic).toContain('solo si')
+    expect(generic).toContain('debes llamar')
     expect(withMediaRoute(msg('Que significa hemoglobina 10 g/dL?'),route).system).toBe('BASE')
     expect(withMediaRoute(msg('Crea una imagen de un medico','image'),route).system).not.toContain('local_medical_expert')
     expect(withMediaRoute(msg('No analices esta imagen','image'),route).system).not.toContain('local_medical_expert')
