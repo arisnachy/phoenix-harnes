@@ -414,7 +414,7 @@ function followsVideoPlan(agent: Agent, query: string, id: UserMessage['id']): b
     || /\b(?:imagen|foto|image|photo|3d|juego|game|correo|email|solo texto|solo explica)\b/u.test(query)
     || !/\b(?:hazlo|haslo|cambialo|corrigelo|make it|ponle|quitale)\b/u.test(query)
     || !/\b(?:color|cabello|pelo|ropa|estilo|caricatura|cartoon|anime|hair|style|personaje|camisa|sombrero)\b/u.test(query)) return false
-  const events = agent.session?.events ?? []
+  const events = agent.session.events
   let attempted = false
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i]
