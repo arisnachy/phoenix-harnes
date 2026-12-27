@@ -1977,3 +1977,17 @@ it.each([
     expect(adapter.requests[0]?.tools?.some(item=>item.name==='fs_status')).toBe(expected)
   } finally { await ctx.fiber.dispose() }
 })
+
+it('offers a complete authorized no-overwrite file workflow on the first step', async () => {
+  const adapter = new NavigationAdapter([{ text: 'Done.' }])
+  const ctx = await mountAgentLoop(adapter)
+  const names = ['fs_status', 'write', 'read']
+  for (const name of names) ctx.tools.register(tool(name))
+  const agent = ctx.agentLoop.create(SessionId('file-workflow'), { provider: 'phoenix-local', model: 'navigation-test' })
+  try {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message('Guarda el total en resultado.json sin sobrescribir y verifica.', { kind: 'user' }))
+    await idle
+    expect(adapter.requests[0]?.tools?.map(item => item.name)).toEqual(expect.arrayContaining(names))
+  } finally { await ctx.fiber.dispose() }
+})
