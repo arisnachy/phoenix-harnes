@@ -601,7 +601,9 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
     await ctx2.fiber.dispose()
   })
 
-  it.each(['verified', 'revoked', 'canceled', 'aborted', 'interrupted', 'unknown', 'wrong-marker', 'no-effect'] as const)(
+  it.each([
+    'verified', 'revoked', 'canceled', 'aborted', 'interrupted', 'unknown', 'wrong-marker', 'no-effect', 'recovered-lookup',
+  ] as const)(
     'reloads only an exact pending local checkpoint with verified effects: %s', async (mode) => {
       const sourceRoot = await mkdtemp(join(tmpdir(), 'dsh-checkpoint-source-'))
       const targetRoot = await mkdtemp(join(tmpdir(), 'dsh-checkpoint-target-'))
@@ -642,6 +644,11 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
         if (outcome?.type !== 'tool/result') throw new Error('missing tool receipt')
         const ending = prefix.at(-1)
         if (ending?.type !== 'turn/end') throw new Error('missing turn ending')
+        if (mode === 'recovered-lookup') {
+          const discovery = prefix.find(event => event.type === 'tool/result')
+          if (discovery?.type !== 'tool/result' || discovery === outcome) throw Error('missing lookup')
+          discovery.data.error = { name: 'ToolError', code: 'TOOL_NOT_FOUND' }
+        }
         if (mode === 'canceled') {
           prefix.push({ type: 'agent/inbox/spliced', seq: ending.seq + 1, time: ending.time + 1,
             data: { target: 'next-turn', start: 0, removedCount: 1, inserted: [], outcome: 'canceled' } })
@@ -675,10 +682,10 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
             setup: async (inner) => { if (mode === 'revoked') inner.tools.restrict({ deny: ['pwsh'] }) },
           })).agent
           await a2.whenIdle()
-          expect(adapter2.requests).toHaveLength(mode === 'verified' || mode === 'revoked' ? 1 : 0)
+          expect(adapter2.requests).toHaveLength(mode === 'verified' || mode === 'revoked' || mode === 'recovered-lookup' ? 1 : 0)
           expect(repeatedCalls).toBe(0)
-          if (mode === 'verified' || mode === 'revoked') {
-            expect(adapter2.requests[0]?.tools?.some(tool => tool.name === 'pwsh')).toBe(mode === 'verified')
+          if (mode === 'verified' || mode === 'revoked' || mode === 'recovered-lookup') {
+            expect(adapter2.requests[0]?.tools?.some(tool => tool.name === 'pwsh')).toBe(mode !== 'revoked')
             expect(JSON.stringify(adapter2.requests[0]?.messages)).toContain('verified fixture receipt')
             expect(a2.inbox.nextTurn).toEqual([])
           }

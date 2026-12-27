@@ -445,8 +445,15 @@ export class ReactLoopAgent implements Agent {
       } else if (event?.type === 'tool/result') {
         const id = event.data.message.source.callId
         const name = pending.get(id)
-        if (!name || event.data.error || event.data.message.content.some(block => block.isError)) return false
+        if (!name) return false
         pending.delete(id)
+        if (event.data.error || event.data.message.content.some(block => block.isError)) {
+          // A failed catalog lookup has no external effect. Only a later verified
+          // operation can requalify this pending checkpoint. Never replay a write.
+          if (name !== 'tool_search' || event.data.error?.code === 'TOOL_OUTCOME_UNKNOWN') return false
+          verifiedEffect = false
+          continue
+        }
         if (index > lastStart && index < insertion && name !== 'tool_search'
           && event.data.message.content.some(block => block.content.length > 0)) verifiedEffect = true
       }
