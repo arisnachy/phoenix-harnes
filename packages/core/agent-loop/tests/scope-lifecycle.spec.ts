@@ -1477,3 +1477,10 @@ describe('local capability prompt hydration', () => {
     expect(renderResidentLocalPrompt(assembly)).toBe(full)
   })
 })
+
+it('keeps file output instructions out of the local JSON reply contract', () => {
+  const assembly = { sections: [], contexts: [], variables: {}, tools: [] }
+  const task = 'Guarda solo un objeto JSON en resultado.json. '
+  expect(renderResidentLocalPrompt(assembly, 'es', task + 'Dime el total.')).not.toContain('Output contract:')
+  expect(renderResidentLocalPrompt(assembly, 'es', task + 'Responde solo en JSON.')).toContain('Output contract:')
+})

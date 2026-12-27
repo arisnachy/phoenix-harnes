@@ -67,3 +67,10 @@ it('requires raw JSON for common Spanish object requests',()=>{
   expect(verifyStrictOutputPayload('{"producto":391,"prueba":391}',rules!).ok).toBe(true)
   expect(verifyStrictOutputPayload('{"producto":391} Nota: listo',rules!).ok).toBe(false)
 })
+
+it('distinguishes file serialization from the requested chat format', () => {
+  const task = 'Guarda solo un objeto JSON con la clave total en resultado.json.'
+  expect(parseStrictOutputConstraints(task + ' Dime el total.')).toBeUndefined()
+  expect(parseStrictOutputConstraints('Save only JSON to result.json. Report the total.')).toBeUndefined()
+  expect(parseStrictOutputConstraints(task + ' Responde solo en JSON.')?.jsonOnly).toBe(true)
+})

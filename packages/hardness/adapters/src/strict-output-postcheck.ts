@@ -48,9 +48,15 @@ function normalizeLetterVariants(letter: string): string[] {
 
 export function parseStrictOutputConstraints(requestText: string): StrictOutputConstraints | undefined {
   const normalized = requestText.normalize('NFC')
-  const jsonOnly = /\b(?:solo|solamente|únicamente|unicamente|only)\s+(?:(?:un|a)\s+)?(?:objeto\s+)?json\b/iu.test(normalized)
+  // A file's serialization format does not constrain the chat reply.
+  const replyText = normalized.replace(
+    /\b(?:guard[ae]|save|store)\s+(?:(?:solo|solamente|[úu]nicamente|only)\s+)?(?:(?:un|a)\s+)?(?:objeto\s+)?json\b/giu,
+    ' ',
+  )
+  const jsonOnly = /\b(?:solo|solamente|únicamente|unicamente|only)\s+(?:(?:en|in)\s+)?(?:(?:un|a)\s+)?(?:objeto\s+)?json\b/iu
+    .test(replyText)
     || /\b(?:json\s+puro|devuelve\s+(?:un\s+)?json|responde\s+(?:en|con)\s+json|strict\s+json|valid\s+json)\b/iu
-      .test(normalized)
+      .test(replyText)
   const wordMatch = /\b(?:exactamente|exactly|de)\s+(\d{1,3})\s+(?:palabras|words)\b/iu.exec(normalized)
   const exactWordCount = wordMatch ? Number(wordMatch[1]) : undefined
 
