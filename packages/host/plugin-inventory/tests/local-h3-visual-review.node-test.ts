@@ -157,3 +157,48 @@ test('review accepts complete bounded repair anchor and reports oversized fields
   assert.equal(called,false)
   assert.match(rejected.reason??'',/apertura/iu)
 })
+
+void test('one denser retained-frame review resolves narrative uncertainty without accepting unobserved action',async()=>{
+  const { speech:_speech,...silentShot }=shot
+  const input:VisualInput={ ...silentShot,trimHead:0,trimTail:14,
+    timeline:{ ordinal:2,futureScenes:[] },recheckUnclearNarrative:true }
+  for(const verdict of ['mismatch','match','unclear'] as const){
+    const windows:number[][]=[]
+    const res=await inspectH3CandidateVisual(input,{
+      waitForMediaRestore:async()=>true,localVisionAvailable:async()=>true,
+      extract:async (numbers)=>{windows.push([...numbers]);return numbers.map(frame=>({ frame,png:tinyPng }))},
+      reviewLocal:async (req)=>{
+        const frames=req.frames.map(f=>f.frame)
+        return { findings:['cast','props','style','continuity','narrative'].map(check=>({
+          check,decision:check==='narrative'?(windows.length===1?'unclear':verdict):'match',
+          frames,reason:'Observed retained frame evidence.',
+        })) }
+      },
+    },signal)
+    assert.deepEqual(windows,[[0,71,143],[0,35,71,107,143]])
+    assert.equal(res.status,verdict==='mismatch'?'visual-mismatch':verdict==='match'?'consistent-samples':'not-certified')
+    assert.equal(res.candidateSha,input.candidateSha)
+    assert.equal(res.lipSyncVerified,false)
+  }
+})
+void test('a denser narrative review cannot override another visual failure or certify missing speech bounds',async()=>{
+  const { speech:_speech,...silentShot }=shot
+  const input:VisualInput={ ...silentShot,trimHead:0,trimTail:14,
+    timeline:{ ordinal:2,futureScenes:[] },recheckUnclearNarrative:true }
+  for(const speechExpected of [false,true]){
+    let reviews=0
+    const verdict=await inspectH3CandidateVisual({ ...input,speechExpected },{
+      waitForMediaRestore:async()=>true,localVisionAvailable:async()=>true,
+      extract:async numbers=>numbers.map(frame=>({ frame,png:tinyPng })),
+      reviewLocal:async (req)=>{
+        reviews++
+        return { findings:['cast','props','style','continuity','narrative'].map(check=>({
+          check,decision:reviews===1&&check==='narrative'?'unclear':reviews===2&&check==='props'?'mismatch':'match',
+          frames:req.frames.map(f=>f.frame),reason:'Observed evidence.',
+        })) }
+      },
+    },signal)
+    assert.equal(verdict.status,'not-certified')
+    assert.equal(reviews,speechExpected?1:2)
+  }
+})

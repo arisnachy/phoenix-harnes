@@ -638,6 +638,7 @@ print(json.dumps({'correlation':float(z[i]/den),'lagMs':lag/24}))`
       const visual=await check({ candidateSha:c.video.sha,storyBoard:input.scene,timeline:input.timeline,
         references:refs,
         rawFrames:c.deliveredFrames,trimHead:0,trimTail:visualTrim,speechExpected:!!input.line.trim(),
+        recheckUnclearNarrative:true,
         ...(spokenBounds&&input.speaker?{ speech:{ speaker:input.speaker,startFrame:Math.floor(spokenBounds.start*24),
           endFrame:Math.ceil(spokenBounds.end*24) } }:{}) },signal)
       // Full-scene review cannot establish an exact cut. Compare the retained source pixels
