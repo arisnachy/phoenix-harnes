@@ -13,7 +13,7 @@ import z from '@phoenix-ai/schemastery'
 import type {} from '@phoenix-ai/dsh-agent'
 import { SessionId } from '@phoenix-ai/dsh-session'
 import type { Session, SessionEvent } from '@phoenix-ai/dsh-session'
-import { CognitiveMemoryLedger } from './cognitive.ts'
+import { CognitiveMemoryCapacityError, CognitiveMemoryLedger } from './cognitive.ts'
 import type { CognitiveMemoryEntity, CognitiveMemoryInput, CognitiveMemoryLayer, CognitiveMemoryKind, CognitiveMemoryQuery, CognitiveMemoryRecord, CognitiveMemoryHit } from './cognitive.ts'
 import { MemoryLedger } from './ledger.ts'
 import type { MemoryId, MemoryKind, MemoryRecord, MemoryRecordInput } from './ledger.ts'
@@ -69,6 +69,8 @@ export class LearningMemoryService extends Service {
   private readonly ledger: MemoryLedger
   private readonly cognitive: CognitiveMemoryLedger
   private operationTail: Promise<void> = Promise.resolve()
+  private loadFailed = false
+  private capacityWarning = false
   private currentProject: string | undefined
   private currentSession: string | undefined
   private currentSessionCreatedAt = -1
@@ -84,17 +86,21 @@ export class LearningMemoryService extends Service {
   protected async [Service.init](): Promise<void> {
     for (const session of this.ctx.sessions.list()) this.setCurrentSession(session)
 
-    const loading = Promise.all([this.ledger.load(), this.cognitive.load()])
-      .then(() => undefined)
-      .catch((error: unknown) => {
-        this.ctx.logger.warn(`learning-memory: startup load degraded but Phoenix will remain available: ${String(error)}`)
+    const loading = Promise.allSettled([this.ledger.load(), this.cognitive.load()])
+      .then((results) => {
+        if (results.some(result => result.status === 'rejected')) {
+          this.loadFailed = true
+          this.ctx.logger.warn('learning-memory: initial ledger load failed; writes and historical replay suspended, Phoenix remains available')
+        }
       })
     this.operationTail = loading
 
     this.ctx.on('session/created', (session) => { this.observeSession(session) })
-    this.ctx.on('session/event', (session, event) => { void this.queue(() => this.observeEvent(session, event)) })
+    this.ctx.on('session/event', (session, event) => {
+      if (shouldObserveMemoryEvent(event)) this.queueAutomatic(() => this.observeEvent(session, event))
+    })
     this.ctx.on('agent/error', ({ agent, turn, step, error }) => {
-      void this.queue(() => this.observeAgentError(agent.session, turn, step, error))
+      this.queueAutomatic(() => this.observeAgentError(agent.session, turn, step, error))
     })
     this.ctx.effect(() => async () => this.ready(), 'learningMemory.flush')
 
@@ -102,6 +108,7 @@ export class LearningMemoryService extends Service {
     // scheduled after loading instead of blocking Service.init. This keeps the
     // web/client bootstrap responsive even with a very large memory archive.
     void loading.then(() => {
+      if (this.loadFailed) return
       for (const session of this.ctx.sessions.list()) this.observeSession(session)
     })
   }
@@ -322,7 +329,10 @@ export class LearningMemoryService extends Service {
 
   private observeSession(session: Session): void {
     this.setCurrentSession(session)
-    for (const event of session.events) void this.queue(() => this.observeEvent(session, event))
+    if (this.loadFailed) return
+    for (const event of session.events) {
+      if (shouldObserveMemoryEvent(event)) this.queueAutomatic(() => this.observeEvent(session, event))
+    }
   }
 
   private observeEvent(session: Session, event: SessionEvent): Promise<void> {
@@ -332,7 +342,7 @@ export class LearningMemoryService extends Service {
     // new autobiographical memories creates a feedback loop in which memory
     // learns its own prompt projection. The canonical session log still keeps
     // the snapshot for replay/diagnostics; the learning index ignores it.
-    if (isDerivedRuntimeContextEvent(event)) return Promise.resolve()
+    if (!shouldObserveMemoryEvent(event)) return Promise.resolve()
     const observation = observationFor(session, event)
     const cognitiveObservation = cognitiveObservationFor(session, event)
     // A separate derived row also backfills older model decisions during
@@ -343,6 +353,7 @@ export class LearningMemoryService extends Service {
       ...decision === undefined ? [] : [this.cognitive.remember(decision)],
       ...observation === undefined ? [] : [this.ledger.remember(observation)],
     ]).then(() => undefined).catch((error: unknown) => {
+      if (this.reportCapacity(error)) return
       this.ctx.logger.warn(`learning-memory: ignored event ${event.type} in ${String(session.id)}: ${String(error)}`)
     })
   }
@@ -375,6 +386,7 @@ export class LearningMemoryService extends Service {
       }),
       this.cognitive.remember(cognitiveError),
     ]).then(() => undefined).catch((failure: unknown) => {
+      if (this.reportCapacity(failure)) return
       this.ctx.logger.warn(`learning-memory: ignored agent error in ${String(session.id)}: ${String(failure)}`)
     })
   }
@@ -393,11 +405,35 @@ export class LearningMemoryService extends Service {
       : projectIdFor(session)
   }
 
+  private reportCapacity(error: unknown): boolean {
+    if (!(error instanceof CognitiveMemoryCapacityError)) return false
+    if (!this.capacityWarning) {
+      this.capacityWarning = true
+      this.ctx.logger.warn(error.message)
+    }
+    return true
+  }
+
+  private queueAutomatic(operation: () => Promise<void>): void {
+    if (this.loadFailed) return
+    void this.queue(operation).catch(() => {
+      if (!this.loadFailed) this.ctx.logger.warn('learning-memory: automatic write failed')
+    })
+  }
+
   private queue<T>(operation: () => Promise<T>): Promise<T> {
-    const next = this.operationTail.then(operation)
+    const next = this.operationTail.then(() => {
+      if (this.loadFailed) throw new Error('learning-memory: initial ledger load failed; writes suspended')
+      return operation()
+    })
     this.operationTail = next.then(() => undefined, () => undefined)
     return next
   }
+}
+
+/** Streaming token deltas are already preserved in the canonical session; only assembled messages are memories. */
+function shouldObserveMemoryEvent(event: SessionEvent): boolean {
+  return event.type !== 'assistant/chunk' && !isDerivedRuntimeContextEvent(event)
 }
 
 const RUNTIME_CONTEXT_PLUGIN = '@phoenix-ai/dsh-system-prompt'
@@ -502,9 +538,12 @@ function assistantDecisionObservationFor(session: Session, event: SessionEvent):
 
 function isExplicitAssistantDecision(text: string): boolean {
   const normalized = text.normalize('NFKD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase()
-  if (/\b(?:no tengo (?:un |una )?(?:favorito|pronostico|seleccion)|no puedo elegir|sin (?:favorito|seleccion))\b/u.test(normalized)) return false
-  return /\b(?:mi|nuestro|nuestra|el|la)\s+(?:favorito|pronostico|pick|seleccion|eleccion)\s*(?:es\b|sera\b|para\b|del\b|:)/u.test(normalized)
-    || /\b(?:elijo|elegimos|escogi|escogimos|selecciono|seleccionamos|me inclino por|nos quedamos con|voy con|vamos con)\b/u.test(normalized)
+  if (/\b(?:no tengo (?:un |una )?(?:favorito|pronostico|seleccion)|no puedo elegir|sin (?:favorito|seleccion))\b/u
+    .test(normalized)) return false
+  return /\b(?:mi|nuestro|nuestra|el|la)\s+(?:favorito|pronostico|pick|seleccion|eleccion)\s*(?:es\b|sera\b|para\b|del\b|:)/u
+    .test(normalized)
+    || /\b(?:elijo|elegimos|escogi|escogimos|selecciono|seleccionamos|me inclino por|nos quedamos con|voy con|vamos con)\b/u
+      .test(normalized)
 }
 
 function explicitCognitiveInput(input: MemoryRecordInput, projectId: string | undefined): CognitiveMemoryInput {
