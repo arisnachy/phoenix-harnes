@@ -38,7 +38,7 @@ const gib=1024**3
  */
 export function expertResourceProfile(id:ExpertId) {
   const budgets:Record<ExpertId,readonly [number,number]> = {
-    'medgemma-fast':[10,10.5],'medgemma-image':[20,8.5],'anatomy-segment':[14,9],'ecg-signal':[8,2],'music-original':[12,10.5],
+    'medgemma-fast':[10,10.5],'medgemma-image':[20,8.5],'anatomy-segment':[14,9],'ecg-signal':[8,2],'ecg-image':[12,9],'music-original':[12,10.5],
   }
   const [ram,gpu]=budgets[id]
   return { minimumAvailableBytes:ram*gib,minimumGpuBytes:gpu*gib,waitMs:120_000,gpuWaitMs:5000 }

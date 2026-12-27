@@ -199,6 +199,14 @@ export function withMediaRoute(options: GenerateOptions, resolve?: () => ReturnT
   }
   const medicalIntent=classifyLocalMedicalIntent(text,localExpertAttachmentHints(message?.content??[]))
   if(!explicitVideo&&medicalIntent){
+    if(medicalIntent==='ecg-image'||(medicalIntent==='conditional-medical'&&localExpertAttachmentHints(message?.content??[]).image)){
+      const explicit=medicalIntent==='ecg-image'
+      return { ...options,system:[options.system,
+        explicit
+          ?'ECG en imagen actual: usa local_ecg_image_expert, no el experto de señal digital ni la visión base como sustituto.'
+          :'Adjunto visual: considera local_ecg_image_expert solo si puedes reconocer un electrocardiograma real y el usuario solicita interpretarlo; para otras imágenes responde con el modelo base.',
+        'El especialista visual debe devolver su recibo y un informe con la imagen original. Si no está calificado, informa el bloqueo real. No inventes mediciones ni muestras digitales; no afirmes localización anatómica exacta ni diagnósticos definitivos.'].filter(Boolean).join('\n') }
+    }
     if(medicalIntent==='medical'||medicalIntent==='conditional-medical')return options
     const expert=medicalIntent==='segment'||medicalIntent==='conditional-volume'?'local_anatomy_segmentation':'local_ecg_expert'
     const conditional=medicalIntent.startsWith('conditional-')

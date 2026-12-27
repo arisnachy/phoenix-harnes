@@ -1,4 +1,4 @@
-export type ExpertId = 'medgemma-fast' | 'medgemma-image' | 'anatomy-segment' | 'ecg-signal' | 'music-original'
+export type ExpertId = 'medgemma-fast' | 'medgemma-image' | 'anatomy-segment' | 'ecg-signal' | 'ecg-image' | 'music-original'
 export type ExpertModality = 'text' | 'image' | 'document' | 'ct-volume' | 'mr-volume' | 'ecg-signal'
 export type ExpertIntent = 'analyze' | 'segment' | 'generate-original' | 'describe'
 export type ExpertAsset = { readonly directory: string; readonly file: string; readonly bytes: number; readonly sha256: string; readonly revision: string; readonly provenance: 'publisher-sha256' | 'local-sha256' }

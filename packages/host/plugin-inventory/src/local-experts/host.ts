@@ -10,12 +10,14 @@ export type ExpertPayload=
   | { kind:'medical';question:string;images:readonly { mime:'image/png'|'image/jpeg'|'image/webp';bytes:Buffer }[];documentText?:string;pdf?:Buffer }
   | { kind:'segment';volume:Buffer }
   | { kind:'ecg';digital:DigitalEcg }
+  | { kind:'ecg-image';image:{ mime:'image/png'|'image/jpeg'|'image/webp';bytes:Buffer } }
   | { kind:'music';description:string;seconds:number;seed:number;originalLyrics?:string;vocalLanguage?:string }
 export type HostExpertCall={ request:ExpertRequest;payload:ExpertPayload }
 export type HostExpertResult=
   | { kind:'medical';text:string;medicalUse:'research-support-only';outputHash:string }
   | { kind:'segment';mask:Buffer;receipt:Record<string,unknown>;outputHash:string }
   | { kind:'ecg';result:Record<string,unknown>;report:Buffer;outputHash:string }
+  | { kind:'ecg-image';result:Record<string,unknown>;report:Buffer;outputHash:string }
   | { kind:'music';audio:Buffer;receipt:Record<string,unknown>;outputHash:string }
 
 type ExpertOwner={ id:string;profileHash:string;running:boolean }
@@ -56,7 +58,8 @@ function assertPayload(call:HostExpertCall):void {
           ||(r.modality==='document'&&p.images.length===0&&r.attachments.length===1&&((typeof p.documentText==='string'&&p.pdf===undefined)||(p.documentText===undefined&&Buffer.isBuffer(p.pdf)))))
       break
     case 'anatomy-segment':valid=p.kind==='segment'&&Buffer.isBuffer(p.volume)&&r.attachments.length===1;break
-    case 'ecg-signal':valid=p.kind==='ecg'&&r.attachments.length===1;break
+    case 'ecg-signal':valid=false;break
+    case 'ecg-image':valid=r.attachments.length===1&&((r.modality==='image'&&p.kind==='ecg-image'&&Buffer.isBuffer(p.image?.bytes)&&['image/png','image/jpeg','image/webp'].includes(p.image.mime))||(r.modality==='ecg-signal'&&p.kind==='ecg'));break
     case 'music-original':valid=p.kind==='music'&&r.attachments.length===0;break
   }
   if(!valid) throw Error('expert-invalid-payload')
@@ -68,7 +71,7 @@ function configHash(id:ExpertId):string {
   return expertFingerprint(id==='music-original'?'local-experts-music-clock-v2':'local-experts-adapter-contract-v1',id,JSON.stringify(options))
 }
 const capabilityPairs:readonly [ExpertId,ExpertModality][]=[
-  ['anatomy-segment','ct-volume'],['anatomy-segment','mr-volume'],['ecg-signal','ecg-signal'],['music-original','text'],
+  ['anatomy-segment','ct-volume'],['anatomy-segment','mr-volume'],['ecg-image','image'],['ecg-image','ecg-signal'],['music-original','text'],
 ]
 
 /** Host-owned non-RPC service. The language model cannot set qualification or choose a remote adapter. */

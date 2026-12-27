@@ -69,23 +69,23 @@ export const expertCatalog: readonly ExpertSpec[] = [
     ],
   },
   {
-    'id': 'ecg-signal',
-    'backend': 'fairseq-signals',
+    'id': 'ecg-image',
+    'backend': 'llama-cpp',
     'assets': [
       {
-        'directory': 'ECG-FM',
-        'file': 'mimic_iv_ecg_finetuned.pt',
-        'bytes': 1081641499,
-        'sha256': 'f3e07588ee808d7e1e9e5608a997c9132883239518349f0565fd890590617b3d',
-        'revision': 'wanglab/ecg-fm@584219ea492cdeef2e19ffbdf9c6ecc874ba427e',
-        'provenance': 'publisher-sha256',
+        'directory': 'PULSE-ECG-7B',
+        'file': 'PULSE-7B-Q5_K_M.gguf',
+        'bytes': 4783162592,
+        'sha256': 'b9ca436b26b4cbcb150d339bf634c54330fa8e48b0695ef5d0ac8fd0c2c97ce1',
+        'revision': 'PULSE-ECG/PULSE-7B@3b497b425ade2717f76ba0b14202823b83668011+llama.cpp-b13726-Q5_K_M',
+        'provenance': 'local-sha256',
       },
       {
-        'directory': 'ECG-FM',
-        'file': 'mimic_iv_ecg_finetuned.yaml',
-        'bytes': 3428,
-        'sha256': '131c884cd5dd2105adc4c059a4e31be0d390eef59de0c1cf5a077423df4aefae',
-        'revision': 'wanglab/ecg-fm@584219ea492cdeef2e19ffbdf9c6ecc874ba427e',
+        'directory': 'PULSE-ECG-7B',
+        'file': 'mmproj-F16.gguf',
+        'bytes': 624451200,
+        'sha256': 'bdf81944c935f70f3bfde1b3e284aac5d54166889e271eb5a83f9d76fbf268b2',
+        'revision': 'PULSE-ECG/PULSE-7B@3b497b425ade2717f76ba0b14202823b83668011+llama.cpp-b13726-F16',
         'provenance': 'local-sha256',
       },
     ],
@@ -218,7 +218,9 @@ export function validateExpertRequest(input: ExpertRequest, available: readonly 
   const matching = input.attachments.length > 0 && input.attachments.every(a=>a.kind === input.modality)
   switch (input.expertId) {
     case 'ecg-signal':
-      return input.intent==='analyze' && input.modality==='ecg-signal' && matching ? { ok:true }:deny('digital-ecg-required')
+      return deny('unknown-expert')
+    case 'ecg-image':
+      return input.intent==='analyze' && (input.modality==='image'||input.modality==='ecg-signal') && input.attachments.length===1 && matching ? { ok:true }:deny('ecg-attachment-required')
     case 'anatomy-segment':
       return input.intent==='segment' && (input.modality==='ct-volume'||input.modality==='mr-volume') && matching ? { ok:true }:deny('volume-required')
     case 'music-original':

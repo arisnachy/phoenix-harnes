@@ -9,9 +9,9 @@ describe('local expert routing',()=>{
     expect(withMediaRoute(msg('Crea una pista musical original para mi video'),route).system).toContain('local_music_generation')
     expect(withMediaRoute(msg('Crea una pista musical original para mi video'),route).system).not.toContain('DIRECTOR LOCAL')
   })
-  it('medical images stay with base; digital signal and volume route to retained experts',()=>{
+  it('ordinary medical images stay with base; ECG photos, digital signals and volumes route to specialists',()=>{
     expect(withMediaRoute(msg('Analiza esta radiografía','image'),route).system).toBe('BASE')
-    expect(withMediaRoute(msg('Analiza este EKG','image'),route).system).toBe('BASE')
+    expect(withMediaRoute(msg('Analiza este EKG','image'),route).system).toContain('local_ecg_image_expert')
     expect(withMediaRoute(msg('Analiza esta señal digital de ECG','file'),route).system).toContain('local_ecg_expert')
     expect(withMediaRoute(msg('Segmenta esta TC','file'),route).system).toContain('local_anatomy_segmentation')
   })
@@ -22,14 +22,18 @@ describe('local expert routing',()=>{
   })
   it('generic images and natural medical questions use the base without expert guidance',()=>{
     const generic=withMediaRoute(msg('Que ves aqui?','image'),route).system
-    expect(generic).toBe('BASE')
+    expect(generic).toContain('local_ecg_image_expert')
+    expect(generic).toContain('solo si')
     expect(withMediaRoute(msg('Que significa hemoglobina 10 g/dL?'),route).system).toBe('BASE')
     expect(withMediaRoute(msg('Crea una imagen de un medico','image'),route).system).not.toContain('local_medical_expert')
     expect(withMediaRoute(msg('No analices esta imagen','image'),route).system).not.toContain('local_medical_expert')
   })
   it('does not offer an ECG signal expert for a photo',()=>{
     const image=withMediaRoute(msg('EKG','image'),route).system
-    expect(image).toBe('BASE')
+    expect(image).toContain('local_ecg_image_expert')
+    expect(image).not.toContain('Usa local_ecg_expert')
     expect(withMediaRoute(msg('EKG'),route).system).toBe('BASE')
+    expect(withMediaRoute(msg('EKG','image','openai'),route).system).toBe('BASE')
+    expect(withMediaRoute(msg('No analices este EKG','image'),route).system).not.toContain('local_ecg_image_expert')
   })
 })

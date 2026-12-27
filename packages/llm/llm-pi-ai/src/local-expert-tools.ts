@@ -20,6 +20,7 @@ type Runtime={ tools:{ register(d:ToolDefinition):unknown };attachments:Attachme
 type HostResult={ kind:'medical';text:string;medicalUse:string;outputHash:string }
   |{ kind:'segment';mask:Buffer;receipt:unknown;outputHash:string }
   |{ kind:'ecg';result:unknown;report:Buffer;outputHash:string }
+  |{ kind:'ecg-image';result:unknown;report:Buffer;outputHash:string }
   |{ kind:'music';audio:Buffer;receipt:unknown;outputHash:string }
 type ExpertBridge={
   localExpertStatus(signal:AbortSignal):Promise<unknown>
@@ -87,21 +88,34 @@ export function installLocalExpertTools(ctx:Context,platform:NodeJS.Platform=pro
   if(platform!=='win32') return
   const runtime=ctx as unknown as Runtime
   function register(d:Omit<ToolDefinition,'output'>){runtime.tools.register({ ...d,output })}
-  register({ name:'local_expert_status',description:'Estado real de expertos: ECG-FM, TotalSegmentator y ACE-Step. No carga modelos; verifica la calificación local.',
+  register({ name:'local_expert_status',description:'Estado real de expertos: PULSE-7B, TotalSegmentator y ACE-Step. No carga modelos; verifica la calificación local.',
     parameters:schema({}),timeoutMs:60_000,async execute(_raw,exec){
       onlyLocal(exec);return { text:JSON.stringify(await bridge(ctx).localExpertStatus(exec.signal)) }
     } })
-  register({ name:'local_ecg_expert',description:'Analiza ECG-FM local SOLO para un adjunto actual de señal ECG digital 12 derivaciones a 500 Hz, mV/uV. Entrega un PDF profesional del trazado original y puntuaciones no calibradas. No inventa mediciones ni localización. Una foto o PDF de EKG se interpreta con el modelo base; no extraigas muestras inventadas.',
-    parameters:schema({ locale:localeField }),timeoutMs:480_000,async execute(raw,exec){
+  register({ name:'local_ecg_expert',description:'Analiza con PULSE-7B local a través de gráficos fieles SOLO para un adjunto actual de señal ECG digital 12 derivaciones a 500 Hz, mV/uV. Entrega un PDF profesional del trazado original y observaciones cualitativas de investigación. No inventa mediciones ni localización. Para una foto de EKG usa local_ecg_image_expert; no extraigas muestras inventadas.',
+    parameters:schema({ locale:localeField }),timeoutMs:1_500_000,async execute(raw,exec){
       onlyLocal(exec);const a=args(raw),refs=current(exec),file=refs.files[0]
       if(refs.images.length||refs.files.length!==1||!file||file.mediaType!=='application/json') throw Error('Se requiere señal ECG digital JSON autorizada de 12 derivaciones, no una foto ni texto inventado.')
       const digital:unknown=JSON.parse(decodeUtf8(await readExactFile(runtime.attachments,file,12*1024**2,exec.signal)))
-      const value=await bridge(ctx).executeLocalExpert({ request:{ expertId:'ecg-signal',modality:'ecg-signal',intent:'analyze',
+      const value=await bridge(ctx).executeLocalExpert({ request:{ expertId:'ecg-image',modality:'ecg-signal',intent:'analyze',
         locale:locale(a),attachments:[{ ref:file.attachmentId,kind:'ecg-signal' }] },payload:{ kind:'ecg',digital } },exec.signal)
       if(value.kind!=='ecg') throw Error('Respuesta de experto inválida.')
       exec.signal.throwIfAborted()
       const attachment=await runtime.attachments.saveFile({ data:value.report,mediaType:'application/pdf',name:'informe-ecg.pdf' })
-      return { text:'Informe de investigación ECG-FM local; puntuaciones no calibradas, no diagnóstico ni localización anatómica confirmada: '+JSON.stringify(value.result),attachment }
+      return { text:'Informe de investigación PULSE-7B local; resume en español las observaciones cualitativas (no verificadas), sin añadir mediciones ni certeza clínica: '+JSON.stringify(value.result),attachment }
+    } })
+  register({ name:'local_ecg_image_expert',description:'Interpreta con el especialista visual PULSE-7B una imagen actual de ECG autorizada. Devuelve informe PDF con imagen original, calidad y evidencia; no inventa muestras, intervalos ni lesión anatómica exacta. Si no es ECG o el usuario no solicita interpretación, no llames.',
+    parameters:schema({ locale:localeField }),timeoutMs:600_000,async execute(raw,exec){
+      onlyLocal(exec);const a=args(raw),refs=current(exec),image=refs.images[0]
+      if(refs.images.length!==1||refs.files.length||!image||!['image/png','image/jpeg','image/webp'].includes(image.mediaType)||image.bytes>20*1024**2) throw Error('Se requiere una sola imagen actual de ECG autorizada.')
+      const stored=await runtime.attachments.readImage(image,exec.signal)
+      if(stored.ref.attachmentId!==image.attachmentId||stored.ref.mediaType!==image.mediaType||stored.data.byteLength!==image.bytes) throw Error('Adjunto no coincide.')
+      const value=await bridge(ctx).executeLocalExpert({ request:{ expertId:'ecg-image',modality:'image',intent:'analyze',
+        locale:locale(a),attachments:[{ ref:image.attachmentId,kind:'image' }] },payload:{ kind:'ecg-image',image:{ mime:image.mediaType,bytes:Buffer.from(stored.data) } } },exec.signal)
+      if(value.kind!=='ecg-image') throw Error('Respuesta de experto inválida.')
+      exec.signal.throwIfAborted()
+      const attachment=await runtime.attachments.saveFile({ data:value.report,mediaType:'application/pdf',name:'informe-ecg-imagen.pdf' })
+      return { text:'Informe visual de ECG local, solo investigación y revisión profesional. Resume las observaciones del especialista en español sin añadir datos ni presentar certeza diagnóstica. Si unverifiedModelObservations es null, abstente: '+JSON.stringify(value.result),attachment }
     } })
   register({ name:'local_anatomy_segmentation',description:'Segmenta un volumen actual TC o RM NIfTI (.nii o .nii.gz) o ZIP de una sola serie DICOM convencional sin compresion de pixeles con TotalSegmentator local a resolución completa 1.5mm. No acepta radiografias aisladas, series mezcladas o DICOM multiframe; el Host convierte y verifica la geometria localmente.',
     parameters:schema({ modality:{ type:'string',enum:['ct-volume','mr-volume'] },locale:localeField },['modality']),timeoutMs:2_000_000,

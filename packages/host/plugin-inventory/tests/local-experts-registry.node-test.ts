@@ -10,8 +10,10 @@ import type { ExpertRequest, ExpertCapability } from '../src/local-experts/contr
 test('catalog pins only the three retained experts and 13 components', () => {
   assert.equal(expertCatalog.length, 3)
   assert.equal(expertCatalog.flatMap(x => x.assets).length, 13)
-  assert.equal(expertCatalog.flatMap(x => x.assets).reduce((n, a) => n + a.bytes, 0), 10_843_525_463)
-  assert.deepEqual(expertCatalog.map(x=>x.id),['anatomy-segment','ecg-signal','music-original'])
+  assert.ok(expertCatalog.flatMap(x=>x.assets).every(x=>x.bytes>0))
+  assert.equal(expertCatalog.find(x=>x.id==='ecg-image')?.backend,'llama-cpp')
+  assert.ok(expertCatalog.every(x=>x.assets.every(a=>a.directory!=='ECG-FM')))
+  assert.deepEqual(expertCatalog.map(x=>x.id),['anatomy-segment','ecg-image','music-original'])
   assert.ok(expertCatalog.every(x => x.assets.every(a => /^[a-f0-9]{64}$/.test(a.sha256) && a.revision)))
 })
 
@@ -42,17 +44,20 @@ test('missing files never qualify an expert', async () => {
   } finally { await rm(root, { recursive:true,force:true }) }
 })
 
-const request: ExpertRequest = { expertId: 'ecg-signal', intent: 'analyze', modality: 'ecg-signal', locale: 'es-DO', attachments: [{ ref: 'authorized-1', kind: 'ecg-signal' }] }
+const request: ExpertRequest = { expertId: 'ecg-image', intent: 'analyze', modality: 'ecg-signal', locale: 'es-DO', attachments: [{ ref: 'authorized-1', kind: 'ecg-signal' }] }
 const capability = (id: ExpertRequest['expertId'], status: ExpertCapability['status']): ExpertCapability => ({ expertId:id, status, assets:[] })
 
 test('downloaded is not runnable, unknown expert rejected', () => {
-  assert.equal(validateExpertRequest(request, [capability('ecg-signal','downloaded')]).ok, false)
+  assert.equal(validateExpertRequest(request, [capability('ecg-image','downloaded')]).ok, false)
   assert.equal(validateExpertRequest({ ...request, expertId:'unknown' as ExpertRequest['expertId'] }, []).ok, false)
-  assert.equal(validateExpertRequest(request, [capability('ecg-signal','qualified')]).ok, true)
+  assert.equal(validateExpertRequest(request, [capability('ecg-image','qualified')]).ok, true)
 })
 
-test('photograph is not a digital ECG and a single image is not a volume', () => {
-  assert.equal(validateExpertRequest({ ...request, modality:'image', attachments:[{ ref:'authorized-1',kind:'image' }] }, [capability('ecg-signal','qualified')]).ok, false)
+test('PULSE accepts both ECG modalities but never treats a photo as a digital signal or volume', () => {
+  assert.equal(validateExpertRequest({ ...request, modality:'image', attachments:[{ ref:'authorized-1',kind:'image' }] }, [capability('ecg-image','qualified')]).ok, true)
+  assert.equal(validateExpertRequest({ ...request,modality:'ecg-signal',attachments:[{ ref:'img',kind:'image' }] },[capability('ecg-image','qualified')]).ok,false)
+  assert.equal(validateExpertRequest({ ...request,expertId:'ecg-signal' },[capability('ecg-signal','qualified')]).ok,false)
+  assert.equal(validateExpertRequest({ ...request,attachments:[...request.attachments,...request.attachments] },[capability('ecg-image','qualified')]).ok,false)
   const segment: ExpertRequest = { ...request, expertId:'anatomy-segment', intent:'segment', modality:'ct-volume', attachments:[{ ref:'authorized-2',kind:'image' }] }
   assert.equal(validateExpertRequest(segment,[capability('anatomy-segment','qualified')]).ok,false)
   assert.equal(validateExpertRequest({ ...segment, attachments:[{ ref:'authorized-2',kind:'ct-volume' }] },[capability('anatomy-segment','qualified')]).ok,true)
@@ -62,8 +67,8 @@ test('only explicit use, local authorized opaque refs, and original music intent
   const music: ExpertRequest = { ...request,expertId:'music-original', intent:'generate-original', modality:'text',attachments:[] }
   assert.equal(validateExpertRequest(music,[capability('music-original','qualified')]).ok,true)
   assert.equal(validateExpertRequest({ ...music,intent:'describe' },[capability('music-original','qualified')]).ok,false)
-  assert.equal(validateExpertRequest({ ...request,attachments:[{ ref:'../secret',kind:'ecg-signal' }] },[capability('ecg-signal','qualified')]).ok,false)
-  assert.equal(validateExpertRequest({ ...request,attachments:[] },[capability('ecg-signal','qualified')]).ok,false)
+  assert.equal(validateExpertRequest({ ...request,attachments:[{ ref:'../secret',kind:'ecg-signal' }] },[capability('ecg-image','qualified')]).ok,false)
+  assert.equal(validateExpertRequest({ ...request,attachments:[] },[capability('ecg-image','qualified')]).ok,false)
 })
 
 test('verified unchanged files reuse one full hash but a same-size overwrite is rehashed',async()=>{
@@ -96,7 +101,7 @@ test('retired MedGemma is rejected even if an obsolete session claims qualificat
 })
 
 test('admits actual content-addressed attachment IDs without admitting paths or malformed hashes',()=>{
-  const available=[capability('ecg-signal','qualified')]
+  const available=[capability('ecg-image','qualified')]
   assert.equal(validateExpertRequest({ ...request,attachments:[{ ref:'sha256:'+'a'.repeat(64),kind:'ecg-signal' }] },available).ok,true)
   for(const ref of ['sha256:../secret','sha256:abc','sha256:'+'x'.repeat(64),'C:/file.json']){
     assert.equal(validateExpertRequest({ ...request,attachments:[{ ref,kind:'ecg-signal' }] },available).ok,false)

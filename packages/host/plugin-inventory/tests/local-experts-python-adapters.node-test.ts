@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
-import { niftiInputName, volumeInputName, verifySegmentationReceipt, verifyEcgReceipt, verifyCardioReportReceipt, verifyPdfReceipt, verifyWebpReceipt } from '../src/local-experts/python-adapters.ts'
+import { niftiInputName, volumeInputName, verifySegmentationReceipt, verifyEcgReceipt, verifyCardioReportReceipt,verifyEcgImageReportReceipt, verifyPdfReceipt, verifyWebpReceipt } from '../src/local-experts/python-adapters.ts'
 
 const sha=(b:Buffer)=>createHash('sha256').update(b).digest('hex')
 test('NIfTI input name follows real header not a user path or image',()=>{
@@ -75,4 +75,14 @@ test('cardio PDF receipt binds the complete signal and exact output bytes',()=>{
   assert.throws(()=>verifyCardioReportReceipt({ ...r,pages:2 },input,10,pdf),/cardio/)
   assert.throws(()=>verifyCardioReportReceipt(r,'b'.repeat(64),10,pdf),/cardio/)
   assert.throws(()=>verifyCardioReportReceipt(r,input,10,Buffer.from('%PDF-fake')),/cardio/)
+})
+
+test('photo report receipt binds original image, PDF, specialist execution and abstains on small raster',()=>{
+  const pdf=Buffer.from('%PDF-1.4 mock report bytes\n%%EOF')
+  const inputHash='a'.repeat(64)
+  const receipt={ medicalUse:'research-support-only',sourceSha256:inputHash,reportSha256:createHash('sha256').update(pdf).digest('hex'),bytes:pdf.length,pages:1,resolution:[576,300],contrastRange:255,status:'insufficient-image-resolution',specialistExecuted:true,modelObservationsIncluded:false,measurements:null,anatomicalLocalization:null }
+  assert.equal(verifyEcgImageReportReceipt(receipt,inputHash,pdf).status,'insufficient-image-resolution')
+  assert.throws(()=>verifyEcgImageReportReceipt({ ...receipt,specialistExecuted:false },inputHash,pdf))
+  assert.throws(()=>verifyEcgImageReportReceipt({ ...receipt,modelObservationsIncluded:true },inputHash,pdf))
+  assert.throws(()=>verifyEcgImageReportReceipt({ ...receipt,measurements:{ pr:120 } },inputHash,pdf))
 })
