@@ -60,6 +60,72 @@ export function validateEnrichedMusicRequest(value:unknown,original:MusicRequest
   return { ...metadata,...original,audio_codes:value['audio_codes'] }
 }
 
+/** The pinned ACE-Step synthesizer takes its latent clock from 5 Hz codes,
+ * not the JSON duration. Never pad or repeat missing musical codes.
+ * @param audioCodes Original generated semantic codes from the validated LM.
+ * @param seconds Requested render clock in whole seconds.
+ * @returns An admissible clock, or undefined when the LM ended too early.
+ */
+export function fitMusicCodeClock(audioCodes:string,seconds:number):
+  { audioCodes:string;sourceCodeCount:number;renderCodeCount:number }|undefined {
+  if(!Number.isSafeInteger(seconds)||seconds<5||seconds>180||typeof audioCodes!=='string'||audioCodes.length>1_000_000)
+    throw Error('music-invalid-code-clock')
+  const codes=audioCodes.split(',').map(code=>code.trim())
+  if(!codes.length||codes.length>1000||codes.some(code=>!/^\d{1,5}$/.test(code)||Number(code)>=65535))
+    throw Error('music-invalid-enriched-audio-codes')
+  const target=seconds*5
+  // One code is 0.2 seconds; the VAE may round a frame. WAV verification
+  // remains authoritative and keeps the existing 0.25-second tolerance.
+  if(codes.length<target-1)return undefined
+  const rendered=codes.slice(0,target)
+  return { audioCodes:rendered.join(','),sourceCodeCount:codes.length,renderCodeCount:rendered.length }
+}
+
+/** Adapt only the LM planning horizon, never the user's render duration.
+ * @param requested Exact requested seconds.
+ * @param sourceCodeCount Number of valid codes produced in the prior trial.
+ * @param previousSeconds Prior LM-only planning horizon.
+ * @returns Bounded next horizon supported by the local engine.
+ */
+export function nextMusicLmDuration(requested:number,sourceCodeCount:number,previousSeconds:number):number {
+  if(!Number.isSafeInteger(requested)||requested<5||requested>180
+    ||!Number.isSafeInteger(previousSeconds)||previousSeconds<requested||previousSeconds>180
+    ||!Number.isSafeInteger(sourceCodeCount)||sourceCodeCount<1)throw Error('music-invalid-code-clock')
+  return Math.min(180,Math.max(previousSeconds+1,Math.ceil(previousSeconds*requested*5/sourceCodeCount)))
+}
+
+type TimedMusicRequest={ request:MusicRequest&{ audio_codes:string };conditioning:'lm-guided'|'direct-text-fallback';attempts:{ plannedSeconds:number;codeCount:number }[];renderCodeCount:number }
+/** Select a usable code clock before spending GPU time on synthesis. If two
+ * original LM plans end early, use the pinned synthesizer's documented
+ * direct text2music clock with the SAME caption and lyrics (no fabricated codes).
+ * @param original Fixed user-authorized music request.
+ * @param generate Original-only LM invocation, once per planning attempt.
+ * @param signal Cancellation for the owned expert turn.
+ * @returns One validated synthesis request and transparent clock evidence.
+ */
+export async function prepareMusicCodeClock(
+  original:MusicRequest,generate:(plan:MusicRequest,attempt:number)=>Promise<unknown>,signal:AbortSignal,
+):Promise<TimedMusicRequest> {
+  const attempts:TimedMusicRequest['attempts']=[]
+  let planned=original
+  let latest:ReturnType<typeof validateEnrichedMusicRequest>|undefined
+  for(let attempt=1;attempt<=2;attempt++){
+    signal.throwIfAborted()
+    latest=validateEnrichedMusicRequest(await generate(planned,attempt),planned)
+    signal.throwIfAborted()
+    const fit=fitMusicCodeClock(latest.audio_codes,original.duration)
+    const codeCount=latest.audio_codes.split(',').length
+    attempts.push({ plannedSeconds:planned.duration,codeCount })
+    if(fit)return { request:{ ...latest,...original,audio_codes:fit.audioCodes },conditioning:'lm-guided',attempts,renderCodeCount:fit.renderCodeCount }
+    planned={ ...original,duration:nextMusicLmDuration(original.duration,codeCount,planned.duration),
+      seed:(original.seed+attempt)%0x80000000 }
+  }
+  if(!latest)throw Error('music-invalid-enriched-request')
+  // With no code context, the verified ACE-Step text2music path uses duration.
+  // Keep the original content and seed rather than padding a short composition.
+  signal.throwIfAborted()
+  return { request:{ ...latest,...original,audio_codes:'' },conditioning:'direct-text-fallback',attempts,renderCodeCount:0 }
+}
 export function inspectOriginalMusicWav(audio:Buffer,seconds:number) {
   if(audio.length<44||audio.toString('ascii',0,4)!=='RIFF'||audio.toString('ascii',8,12)!=='WAVE'
     ||audio.readUInt32LE(4)+8!==audio.length) throw Error('music-invalid-wav')
@@ -87,7 +153,7 @@ export function inspectOriginalMusicWav(audio:Buffer,seconds:number) {
   }
   if(cursor!==audio.length||!fmt||dataOffset===0) throw Error('music-invalid-wav')
   const duration=dataBytes/384000
-  if(Math.abs(duration-seconds)>0.25) throw Error('music-duration-mismatch')
+  if(Math.abs(duration-seconds)>0.25) throw Error('music-duration-mismatch: requested '+seconds+'s, actual '+duration.toFixed(3)+'s')
   let nonzero=false
   for(let i=dataOffset;i<dataOffset+dataBytes;i+=4) {
     const sample=audio.readFloatLE(i)
@@ -139,18 +205,21 @@ export async function runAceOriginalLocal(
   if(!within(root,await realpath(jobs))) throw Error('music-invalid-job-root')
   const job=join(jobs,randomUUID())
   await mkdir(job)
-  const promptFile=join(job,'request.json')
-  await writeFile(promptFile,JSON.stringify(original),{ flag:'wx',signal })
   const env:NodeJS.ProcessEnv={ SystemRoot:process.env.SystemRoot,PATH:[paths.bin,paths.cuda].join(delimiter) }
-  const args=['--models',paths.models,'--device','CUDA0','--request',promptFile]
   const started=performance.now()
-  await runOwnedExpertCommand(join(paths.bin,'ace-lm.exe'),args,{ cwd:job,env },signal,900_000)
-  const enrichedFile=join(job,'request0.json')
-  const info=await stat(enrichedFile)
-  if(!info.isFile()||info.size>2*1024**2) throw Error('music-invalid-enriched-request')
-  const enriched=validateEnrichedMusicRequest(JSON.parse(await readFile(enrichedFile,{ encoding:'utf8',signal })) as unknown,original)
+  const timed=await prepareMusicCodeClock(original,async(planned,attempt)=>{
+    const stem=attempt===1?'request':'request-lm-retry'
+    const promptFile=join(job,stem+'.json')
+    await writeFile(promptFile,JSON.stringify(planned),{ flag:'wx',signal })
+    await runOwnedExpertCommand(join(paths.bin,'ace-lm.exe'),['--models',paths.models,'--device','CUDA0','--request',promptFile],
+      { cwd:job,env },signal,900_000)
+    const enrichedFile=join(job,stem+'0.json')
+    const info=await stat(enrichedFile)
+    if(!info.isFile()||info.size>2*1024**2)throw Error('music-invalid-enriched-request')
+    return JSON.parse(await readFile(enrichedFile,{ encoding:'utf8',signal })) as unknown
+  },signal)
   const synth=join(job,'synth-request.json')
-  await writeFile(synth,JSON.stringify(enriched),{ flag:'wx',signal })
+  await writeFile(synth,JSON.stringify(timed.request),{ flag:'wx',signal })
   await runOwnedExpertCommand(join(paths.bin,'ace-synth.exe'),['--models',paths.models,'--device','CUDA0','--request',synth],
     { cwd:job,env },signal,1_800_000)
   const file=join(job,'synth-request0.wav')
@@ -158,7 +227,7 @@ export async function runAceOriginalLocal(
   if(!completed.isFile()||completed.size>80*1024**2) throw Error('music-invalid-wav')
   const audio=await readFile(file,{ signal })
   const verified=inspectOriginalMusicWav(audio,input.seconds)
-  const receipt={ revision,sha256:createHash('sha256').update(audio).digest('hex'),...verified,elapsedMs:Math.round(performance.now()-started) }
+  const receipt={ revision,sha256:createHash('sha256').update(audio).digest('hex'),...verified,requestedSeconds:input.seconds,conditioning:timed.conditioning,clockAttempts:timed.attempts,renderCodeCount:timed.renderCodeCount,elapsedMs:Math.round(performance.now()-started) }
   await writeFile(join(job,'receipt.json'),JSON.stringify(receipt),{ flag:'wx',signal })
   return { file,receipt }
 }

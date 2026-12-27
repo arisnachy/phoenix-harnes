@@ -65,7 +65,7 @@ function assertPayload(call:HostExpertCall):void {
 function configHash(id:ExpertId):string {
   const options=expertResourceProfile(id)
   // Bump the adapter contract identity when any fixed launch/quality policy changes.
-  return expertFingerprint('local-experts-adapter-contract-v1',id,JSON.stringify(options))
+  return expertFingerprint(id==='music-original'?'local-experts-music-clock-v2':'local-experts-adapter-contract-v1',id,JSON.stringify(options))
 }
 const capabilityPairs:readonly [ExpertId,ExpertModality][]=[
   ['anatomy-segment','ct-volume'],['anatomy-segment','mr-volume'],['ecg-signal','ecg-signal'],['music-original','text'],
@@ -190,7 +190,12 @@ export class LocalExpertHost {
           return result
         }
         if(!first||!second)throw Error('expert-invalid-preparation')
-        const qualified=await first.execute(s)
+        const qualified=await first.execute(s).catch((error:unknown)=>{
+          s.throwIfAborted()
+          if(binding.expertId==='music-original'&&error instanceof Error&&error.message.startsWith('music-duration-mismatch'))
+            throw Error('ACE-Step: falló la prueba interna de duración de 15 s; no se inició la pista solicitada. '+error.message,{ cause:error })
+          throw error
+        })
         checkFixture(qualified)
         const value=await second.execute(s)
         return { qualified,value }
