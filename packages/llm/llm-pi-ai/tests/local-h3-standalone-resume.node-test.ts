@@ -698,3 +698,15 @@ void test('a fresh two-shot production with ambient-only audio and retained rece
   const other='Conserva la primera toma y corrige solamente la segunda toma.'
   assert.equal(explicitTwoShotPreservation([human(other),call('edit',original)],'edit'),other)
 })
+
+void test('generic correction of a defective part reuses the immutable saved video rather than blocking the resume',()=>{
+  const plan={ ...original,nativeAudio:{ language:'Spanish',voice:'none',soundscape:'Rain',music:'N/A' } }
+  const revision='a'.repeat(64),sha='b'.repeat(64)
+  const start=[human('Genera el video'),call('first',plan),
+    { type:'tool/media-preview',data:{ callId:'first',kind:'accepted',previewId:revision+':accepted:1:'+sha } },
+    { type:'tool/media-preview',data:{ callId:'first',kind:'candidate',previewId:revision+':candidate:2:'+sha } },
+    result('first','PHOENIX_H3_QA_TERMINAL')]
+  const prompt='Reanuda el mismo video sin cambios. Vuelve a evaluar el candidato guardado con la evidencia visual ampliada. Conserva literalmente el guion, la duracion, las referencias y la toma ya aprobada. No generes otro plan; si se confirma un defecto, corrige la parte defectuosa y continua autonomamente.'
+  assert.equal(findLocalH3StandaloneResume([...start,human(prompt),call('resume',{})],'resume').kind,'resume')
+  assert.equal(findLocalH3StandaloneResume([...start,human(prompt+' Cambia el final.'),call('new',{})],'new').kind,'normal')
+})

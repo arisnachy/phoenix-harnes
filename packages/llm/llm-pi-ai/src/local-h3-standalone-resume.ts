@@ -30,6 +30,7 @@ function sameVideoRequest(text:string):boolean {
     '\\b(?:corrige|repara|arregla|soluciona)\\s+(?:automaticamente\\s+)?(?:cualquier|los|las|todos los|todas las)\\s+'
     +'(?:defectos?|errores?|fallos?|problemas?|incoherencias)(?:\\s+que\\s+(?:encuentres|detectes|identifiques))?\\b','gu')
   let creativeRequest=request.replace(genericSpanish,'')
+    .replace(/\b(?:corrige|repara|arregla|soluciona)\s+(?:(?:solo|automaticamente)\s+)?(?:la parte|la toma|el fragmento|el tramo)\s+defectuos[ao]\b/gu,'')
     .replace(/\b(?:fix|repair|correct)\s+(?:any|all|the)\s+(?:defects?|errors?|issues?|problems?)(?:\s+you\s+(?:find|detect))?\b/gu,'')
   // A reference-only quality repair is not an editorial rewrite when the human
   // explicitly requires the same script and forbids creating another plan.
