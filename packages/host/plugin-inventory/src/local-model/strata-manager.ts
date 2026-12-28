@@ -27,19 +27,39 @@ function dataRoot(): string {
 function privatePython(root: string): string {
   return process.platform === 'win32' ? join(root, 'python', 'python.exe') : join(root, 'python', 'bin', 'python3')
 }
-function activeControl(): string | undefined {
+function validatedControl(parent: string, marker: unknown, previous = false): string | undefined {
   try {
-    const parent = realpathSync(join(dataRoot(), 'components', 'control'))
-    const marker: unknown = JSON.parse(readFileSync(join(parent, 'active.json'), 'utf8'))
     if (!marker || typeof marker !== 'object' || !('version' in marker) || !('folder' in marker)) return
     if (typeof marker.folder !== 'string' || !/^\d+\.\d+\.\d+$/u.test(marker.folder) || marker.folder !== marker.version) return
+    if (previous && (!('sha256' in marker) || typeof marker.sha256 !== 'string' || !/^[a-f0-9]{64}$/iu.test(marker.sha256))) return
     const path = realpathSync(join(parent, marker.folder))
-    if (relative(parent, path) !== marker.folder || !existsSync(privatePython(path)) || !existsSync(join(path, 'strata.py'))) return
+    if (relative(parent, path) !== marker.folder) return
+    if (![privatePython(path), join(path, 'strata.py'), join(path, 'setup.py'),
+      join(path, 'tools', 'strata_mcp.py'), join(path, 'serve', 'server.py')].every(existsSync)) return
     const manifest: unknown = JSON.parse(readFileSync(join(path, 'BUNDLE.json'), 'utf8'))
     if (!manifest || typeof manifest !== 'object' || !('version' in manifest) || !('component' in manifest)) return
     if (manifest.component === 'strata-control' && manifest.version === marker.version) return path
+  } catch { /* A partial or missing bundle cannot be selected. */ }
+}
+
+function activeControl(): string | undefined {
+  try {
+    const parent = realpathSync(join(dataRoot(), 'components', 'control'))
+    try {
+      const active = validatedControl(parent, JSON.parse(readFileSync(join(parent, 'active.json'), 'utf8')))
+      if (active) return active
+    } catch { /* An interrupted update may leave an unreadable marker. */ }
+    // The official updater records the previous verified component identity.
+    // Resolve it without mutating the updater's marker or racing its update lock.
+    // An incomplete new control must not send model discovery to a stale Terminal.
+    const state: unknown = JSON.parse(readFileSync(join(parent, '..', '.updates', 'state.json'), 'utf8'))
+    if (!state || typeof state !== 'object' || !('control' in state)) return
+    const control = state.control
+    if (!control || typeof control !== 'object' || !('previous' in control)) return
+    return validatedControl(parent, control.previous, true)
   } catch { /* The original Terminal remains usable before the first managed update. */ }
 }
+
 
 /** Discover the official terminal bundle, including the Windows current.txt fallback. */
 export function discoverStrata(): StrataControl {
