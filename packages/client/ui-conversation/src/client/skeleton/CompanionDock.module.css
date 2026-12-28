@@ -79,3 +79,6 @@
 }
 .dock[data-open='true'] .launcher { display: none; }
 @media (prefers-reduced-motion: reduce) { .dock svg, .dock svg * { animation: none !important; } }
+.shortcuts { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; }
+.shortcuts button { border: 1px solid var(--dsw-alias-border-l2); border-radius: 14px; padding: 5px 9px; font: inherit; font-size: 12px; color: inherit; background: transparent; cursor: pointer; }
+.shortcuts button:is(:hover, :focus-visible) { background: color-mix(in srgb, currentColor 8%, transparent); }

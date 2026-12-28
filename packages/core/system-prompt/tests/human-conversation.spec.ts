@@ -9,6 +9,8 @@ describe('human conversational contract', () => {
 
     const prompt = renderPrompt(await ctx.systemPrompt.assemble())
 
+    expect(prompt).toContain('Everyday affection is welcome')
+    expect(prompt).toContain('respect a request for formality immediately')
     expect(prompt).toContain('Write naturally and conversationally')
     expect(prompt).toContain('dry wit, mild sarcasm or irony, friendly teasing')
     expect(prompt).toContain('do not force humor')
