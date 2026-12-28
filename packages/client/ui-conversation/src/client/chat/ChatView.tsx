@@ -17,6 +17,7 @@ import { Button, IconChevronDownOutline14, Modal } from '@phoenix-ai/dsh-client-
 import type { ChatViewSlotProps, RenderMessageImages } from '../contract/slots.ts'
 import { PendingSteeringBubble } from './MessageItem.tsx'
 import { matchesSubmittedUserText } from './team-recipient.ts'
+import { watchQuietTurn } from './watch-quiet-turn.ts'
 import { taskIntent, turnProgress } from './turn-progress.ts'
 import type { AssistantChatData } from '../contract/chat-nodes.ts'
 import { ToolActivityFlow } from './ToolActivityFlow.tsx'
@@ -129,7 +130,7 @@ function userMessageText(node: UserMessageNode): string {
  */
 export function ChatView({
   useSession, useSessions, useInput, useStore, renderSlot, sessionId, openFile,
-  stopDesktopTurn, loadOlder, loadImage, inspectCall, chatScroll, forkAt,
+  refreshTurnStatus, stopDesktopTurn, loadOlder, loadImage, inspectCall, chatScroll, forkAt,
   fileMentions, workspaceFileMentions, openCanvas, runArtifact, inputActions, t,
 }: ChatViewSlotProps) {
   const order = useSession(s => s.chat.order)
@@ -312,6 +313,14 @@ export function ChatView({
   // activity animation alive after the runtime has declared the turn finished.
   // The optimistic submit remains independent so the immediate post-Enter
   // feedback still appears before running flips true.
+  // Quiet turns may have missed a terminal event. Refresh the authoritative
+  // running bit, never replay a tool or cancel a slow render.
+  const refreshRef = useRef(refreshTurnStatus)
+  useEffect(() => { refreshRef.current = refreshTurnStatus }, [refreshTurnStatus])
+  useEffect(() => {
+    if (!running || !refreshRef.current) return
+    return watchQuietTurn(() => refreshRef.current?.() ?? Promise.resolve())
+  }, [running, sessionId, timeline, order, liveProseKey])
   const activeProgress = running ? progress : null
   const admissionInFlight = inputPhase === 'adjudicating' || inputPhase === 'submitting'
   // Keep the optimistic user bubble until the durable transcript takes over,

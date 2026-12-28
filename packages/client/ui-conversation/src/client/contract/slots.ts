@@ -868,6 +868,7 @@ export interface ChatViewInjected {
   openFile: (path: string) => Promise<void>
   loadOlder: () => void
   /** Cancel this session when the user takes control. */
+  refreshTurnStatus?: (() => Promise<void>) | undefined
   stopDesktopTurn?: (() => void) | undefined
   /** Resolve a session-authorized historical image for inline display. */
   loadImage: (attachment: ImageAttachmentRef | FileAttachmentRef) => Promise<string>

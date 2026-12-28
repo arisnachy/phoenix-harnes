@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { watchQuietTurn } from '../src/client/chat/watch-quiet-turn.ts'
 import { TurnStatus } from '../src/client/chat/ToolActivityFlow.tsx'
 
 afterEach(cleanup)
@@ -34,4 +35,24 @@ it('jumps to the last operation and focuses the draft without changing it', () =
   fireEvent.click(view.getByRole('button', { name: 'status.steer' }))
   expect(document.activeElement).toBe(view.getByRole('textbox'))
   expect(view.getByDisplayValue('pending')).toBeTruthy()
+})
+
+it('checks a quiet turn without retrying the work and stops on cleanup', async () => {
+  vi.useFakeTimers()
+  const refresh = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined)
+  const stop = watchQuietTurn(refresh)
+  try {
+    await vi.advanceTimersByTimeAsync(89_999)
+    expect(refresh).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(refresh).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(refresh).toHaveBeenCalledTimes(2)
+    stop()
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(refresh).toHaveBeenCalledTimes(2)
+  } finally {
+    stop()
+    vi.useRealTimers()
+  }
 })
