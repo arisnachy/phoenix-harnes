@@ -96,6 +96,33 @@ export function planGameAssets(manifest, verifiedAssets = { images: [], audio: [
   if (!cues.length) missing.push('design actual sound effects and runtime cue triggers')
   if (isShooter || isBrawler) add('audio', 'music', ['intro', 'loop', 'pause', 'resume'], 'audio/qa', 'audio-or-WebAudio')
   if (todo.length === 0) missing.push('define gameplay and scene assets for the requested genre')
+  const native = manifest.production?.engine === 'godot'
+  const native3D = native && manifest.production?.dimension === 3
+  if (native) {
+    const actors = todo.filter(task=>['hero','enemies','bosses'].includes(task.family))
+    if (native3D) {
+      for (const actor of actors) {
+        actor.media='rigged-glb'
+        actor.acceptance='Detailed mesh, correct rig and scale, skin weights and animation clips imported; compare rendered gameplay against reference.'
+        add('materials', actor.id, ['albedo','normal','roughness','metalness'], '3d-materials','pbr-materials')
+        add('animations', actor.id, actor.animations, 'motion/rigging','godot-animation')
+      }
+      for (const task of todo) {
+        if (['backgrounds','zones'].includes(task.family)) task.media='godot-scene'
+        if (['props','weapons','projectiles'].includes(task.family)) task.media='glb'
+        if (['abilities','powers','effects','boss-attacks'].includes(task.family)) task.media='godot-vfx'
+      }
+    }
+    // A story's explicit intro is a separate playable/timed scene, not a still.
+    if (manifest.production.intro===true || manifest.story?.intro) {
+      add('cinematics','intro',['storyboard','camera','animation','sound','skip','transition'], 'cinematic-direction','godot-cinematic')
+    }
+    add('ui','main-menu',['navigation','start','settings','input','responsive-layout'],'ui/ux','godot-scene')
+    add('ui','game-hud',['readability','feedback','pause','resume'],'ui/ux','godot-scene')
+    for (const task of todo) {
+      if (task.media==='audio-or-WebAudio') task.media='original-sampled-audio'
+    }
+  }
   const art = manifest.art && typeof manifest.art === 'object' ? manifest.art : {}
   const readyImages = new Set(verifiedAssets.images || [])
   const readyAudio = new Set(verifiedAssets.audio || [])
@@ -126,7 +153,7 @@ export function planGameAssets(manifest, verifiedAssets = { images: [], audio: [
       'boss phases, weapons, powers, objects and level layers have distinct visual identities',
       'animation, collisions, input, audio events and responsive camera exercised in a running game',
       'real browser screenshots at gameplay scale compared with source artwork',
-      'publish with phoenix_game only after executable HTML and truthful JSON preflight'],
+      'publish the real native Godot Web bundle or executable HTML as routed, only after actual gameplay and truthful preflight'],
   }
 }
 

@@ -468,6 +468,21 @@
   background: #10101b;
 }
 
+.gameViewport:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  border-radius: 0;
+  display: grid;
+  place-items: center;
+}
+.gameViewport:fullscreen > iframe {
+  height: 100vh !important;
+  max-height: 100vh !important;
+}
+.gameViewport:fullscreen > img {
+  max-height: 100vh !important;
+}
+
 .gameError {
   margin: 0;
   color: #a82c35;

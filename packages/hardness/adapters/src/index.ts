@@ -68,6 +68,7 @@ import { createPhoenixCanvasTool } from './canvas-tool.ts'
 import { createPhoenixGameTool } from './game-tool.ts'
 import { createPhoenixComicTool } from './comic-tool.ts'
 import { mountGodotWebRoute, type GameWebRouteHost } from './godot-web-bundle.ts'
+import { mountGodotLiveRoute } from './godot-live-bundle.ts'
 import { createPhoenix3DTool } from './scene3d-tool.ts'
 import { createPhoenixStudio3DTool } from './studio3d-tool.ts'
 import { mountStudio3DAssets } from './studio3d-bundle.ts'
@@ -387,7 +388,11 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
     const attachGodotRoute = (): void => {
       if (removeGodotRoute !== undefined) return
       const service = (ctx.get as unknown as (name: string) => unknown)('webServer') as GameWebRouteHost | undefined
-      if (service && typeof service.register === 'function') removeGodotRoute = mountGodotWebRoute(service)
+      if (service && typeof service.register === 'function') {
+        const web = mountGodotWebRoute(service)
+        const live = mountGodotLiveRoute(service)
+        removeGodotRoute = () => { live(); web() }
+      }
     }
     attachGodotRoute()
     disposers.push(ctx.on('internal/service', (name) => {

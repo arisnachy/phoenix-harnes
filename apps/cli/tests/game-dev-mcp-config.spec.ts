@@ -40,7 +40,7 @@ describe('game development connector pack', () => {
   it('pins only the official Blender source and keeps community engines command-configured', () => {
     const source = readFileSync(baseConfig, 'utf8')
 
-    expect(source).toContain('projects.blender.org/lab/blender_mcp.git@v1.0.0')
+    expect(source).toContain('projects.blender.org/lab/blender_mcp.git@v1.0.2#subdirectory=mcp')
     expect(source).toContain('PHOENIX_UNITY_MCP_COMMAND')
     expect(source).toContain('PHOENIX_UNREAL_MCP_COMMAND')
     expect(source).toContain('PHOENIX_GODOT_MCP_COMMAND')

@@ -14,7 +14,7 @@ const RETRO_FAMILIES = Object.freeze([
   { family: 'cards', pattern: /\b(?:solitaire|solitario|uno.cards|juego.de.cartas|memory.cards)\b/u },
   { family: 'logic', pattern: /\b(?:2048|sudoku|minesweeper|buscaminas|sopa.de.letras|nonogram|picross|rompecabezas|jigsaw)\b/u },
 ])
-const ADVANCED = /\b(?:3d|2\.5d|tridimensional|third.person|first.person|primera.persona|tercera.persona|mundo.abierto|open.world|multiplayer|multijugador|online|cooperativo|coop|networked|realista|realistic|simulador|simulation|fisica.avanzada|advanced.physics|ragdoll|fps|mmorpg|rpg|plataformas|platformer|combate|combat|lucha|fighting|beat.em.up|shooter|disparos|boss|jefe.final|cinematico|cinematic|metaverso|vr|realidad.virtual|realidad.aumentada|procedural.world|mundo.procedural)\b/u
+const ADVANCED = /\b(?:3d|2\.5d|tridimensional|third.person|first.person|primera.persona|tercera.persona|mundo.abierto|open.world|multiplayer|multijugador|online|cooperativo|coop|networked|realista|realistic|simulador|simulation|fisica.avanzada|advanced.physics|ragdoll|fps|mmorpg|rpg|plataformas|platformer|combate|combat|lucha|fighting|beat.em.up|shooter|disparos|boss|jefe.final|cinematico|cinematic|metaverso|vr|realidad.virtual|realidad.aumentada|procedural.world|mundo.procedural|consola|console.grade|aaa|calidad.cinematografica)\b/u
 const THREE_D = /\b(?:3d|tridimensional|third.person|first.person|primera.persona|tercera.persona|open.world|mundo.abierto|vr|realidad.virtual)\b/u
 
 /** Determine the minimum *authoring* engine without fabricating gameplay. */
@@ -32,9 +32,8 @@ export function classifyGameRequest(genre) {
 }
 
 /**
- * Selects engine and *truthful* publishing contract. Only a self-contained HTML
- * game can currently be submitted through phoenix_game. Godot's web export is a
- * bundle (HTML+JS+WASM+PCK), requiring a separate host/player integration.
+ * Selects engine and truthful publishing contract. Native Godot Web bundles
+ * are supported in the chat; availability of the route is not a playtest.
  */
 export function routeGame(genre, delivery, quality) {
   if (!['chat', 'desktop', 'web'].includes(delivery)) throw new Error('Delivery must be chat, desktop or web.')
@@ -45,9 +44,9 @@ export function routeGame(genre, delivery, quality) {
   const tools = internal ? [] : ['godot', classification.is3d ? 'blender' : 'tiled', 'ffmpeg']
   const inChat = delivery === 'chat'
   const publishFormat = internal ? 'standalone-html' : 'godot-web-export-bundle'
-  const chatPublisherReady = internal && inChat
+  const chatPublisherReady = inChat
   const renderer = inChat
-    ? (internal ? 'phoenix_game-single-file-html' : 'godot-web-bundle-host-required')
+    ? (internal ? 'phoenix_game-single-file-html' : 'phoenix_game-godot-web-bundle')
     : (internal ? 'standalone-web-html' : 'native-project-or-hosted-godot-export')
   return {
     genre, delivery, quality, engine, authoringEngine: engine, tools, renderer, publishFormat,
@@ -55,12 +54,12 @@ export function routeGame(genre, delivery, quality) {
     chatPublisherReady, requiresWebBundlePublisher: inChat && !internal,
     action: internal
       ? 'Create and test a standalone playable retro/board/logic HTML game, with complete rules, accessible controls, responsive sizing and an authored manifest. Publish directly with phoenix_game.'
-      : 'Author and test the real Godot project. For chat, export the SAME game to a multi-file Godot Web package. Never silently rewrite the game as a separate HTML5 imitation; do not report in-chat publication without a real bundle host and playback evidence.',
+      : 'Author and test the real Godot project with GDA. Use phoenix_game godot_live_dir for native capture progress and godot_export_dir for the SAME game as a multi-file Godot Web package. Never silently rewrite the game as a separate HTML5 imitation; do not report in-chat publication without a real bundle host and playback evidence.',
     authoringRule: internal
       ? 'Use Phoenix internal engine only for genuinely lightweight retro/board/puzzle experiences; original art and real rule validation are still required.'
       : 'Godot is the sole source of gameplay for this request. Use verified scenes, character art, physics, audio and automated plus actual playtests.',
     godotWebNote: !internal
-      ? 'Web playback needs a genuine Godot Web export (HTML, JS, WASM, PCK and companion files), secure HTTP hosting, WebGL2 and the Compatibility renderer. Prefer single-threaded export. Godot 4 C# projects cannot currently target Web. Existing phoenix_game only accepts self-contained HTML, so this route is NOT certified for in-chat Godot playback yet.'
+      ? 'Web playback needs a genuine Godot Web export (HTML, JS, WASM, PCK and companion files), secure HTTP hosting, WebGL2 and the Compatibility renderer. Prefer single-threaded export. Godot 4 C# projects cannot currently target Web. Phoenix supports this native Web bundle; runtime playback still requires verification.'
       : undefined,
     gate: internal
       ? 'Verify playable rules, controls, scoring, restart, responsive sizing and the real in-chat iframe; publishing metadata is not gameplay proof.'

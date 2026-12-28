@@ -1,0 +1,172 @@
+#!/usr/bin/env node
+/**
+ * Native Godot Agent bridge. Run via PHOENIX's authorized shell, not an
+ * unrestricted host subprocess. No auto-install, shell interpolation or
+ * arbitrary CLI arguments. The workspace contains the user's authored game.
+ */
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+const exec = promisify(execFile)
+const configPath = join(homedir(), '.dsh', 'game-studio-runtime.json')
+const pause = ms => new Promise(done => setTimeout(done, ms))
+const maxPngBytes = 8 * 1024 * 1024
+export function resolveGameProject(workspace, project) {
+  if (!workspace || !project) throw new Error('workspace and project required')
+  const root = realpathSync(workspace)
+  const target = realpathSync(resolve(root, project))
+  const child = relative(root, target)
+  if (child === '..' || child.startsWith('..' + sep) || isAbsolute(child)) throw new Error('Godot project must remain inside workspace')
+  const manifest = join(target, 'project.godot')
+  if (!existsSync(manifest) || lstatSync(manifest).isSymbolicLink() || !statSync(manifest).isFile()) throw new Error('Missing project.godot')
+  return target
+}
+export function buildGdaOperation(op, params = {}) {
+  switch (op) {
+    case 'validate': return ['script', 'validate', '--all']
+    case 'scene': {
+      const scene = params.scene
+      if (typeof scene !== 'string' || !/^res:\/\/(?:[A-Za-z0-9_. -]+\/)*[A-Za-z0-9_. -]+\.tscn$/u.test(scene) || scene.includes('..')) {
+        throw new Error('Use a local res:// scene file')
+      }
+      return ['scene', 'validate', scene]
+    }
+    case 'start': return ['daemon', 'start', '--windowed']
+    case 'ready': return ['daemon', 'wait-ready', '--timeout', '40']
+    case 'status': return ['daemon', 'status']
+    case 'stop': return ['daemon', 'stop']
+    case 'tree': return ['game', 'tree', '--max-depth', '4']
+    case 'perf': return ['perf', 'monitors', '--frames', '60', '--monitor', 'fps', '--monitor', 'draw_calls', '--summary']
+    case 'errors': return ['diag', 'errors', '--limit', '20']
+    case 'input': {
+      if (typeof params.action !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/u.test(params.action)) throw new Error('Invalid Godot InputMap action')
+      if (!Number.isInteger(params.frames) || params.frames < 1 || params.frames > 120) throw new Error('hold frames must be 1-120')
+      return ['input', 'tap', '--action', params.action, '--hold-frames', String(params.frames)]
+    }
+    default: throw new Error('Unsupported GDA operation: ' + op)
+  }
+}
+export function assertGdaResult(op, result) {
+  if (result === null || typeof result !== 'object' || Array.isArray(result)) throw new Error('GDA returned invalid JSON')
+  if (result.error) throw new Error('GDA failure: ' + String(result.error.code ?? result.error.message ?? 'unknown'))
+  if (['validate','scene'].includes(op) && result.valid !== true) throw new Error('GDA validation failed: ' + JSON.stringify(result).slice(0,4000))
+  if (op === 'ready' && result.clean_start !== true) throw new Error('GDA startup did not pass: ' + JSON.stringify(result).slice(0,4000))
+  return result
+}
+function configuredRuntime() {
+  let file = {}
+  if (existsSync(configPath)) file = JSON.parse(readFileSync(configPath,'utf8'))
+  const gda = process.env.PHOENIX_GDA_BIN || file.gda || 'gda'
+  const godot = process.env.PHOENIX_GODOT_BIN || file.godot
+  if (typeof gda !== 'string' || !godot || typeof godot !== 'string' || !isAbsolute(godot) || !existsSync(godot)) {
+    throw new Error('Configure PHOENIX_GDA_BIN and PHOENIX_GODOT_BIN or game-studio-runtime.json; no automatic installation')
+  }
+  if (gda !== 'gda' && (!isAbsolute(gda) || !existsSync(gda))) throw new Error('Configured GDA executable is missing')
+  return {gda,godot}
+}
+async function invoke(runtime, operation, args, project) {
+  const command = [...args, ...(project ? ['--project',project] : []), '--godot',runtime.godot,'--json']
+  const {stdout} = await exec(runtime.gda, command, {windowsHide:true,timeout:60_000,maxBuffer:16*1024*1024, encoding:'utf8', shell:false})
+  return assertGdaResult(operation,JSON.parse(stdout))
+}
+function safeRuntimeFolder(project) {
+  const folder = join(project,'.phoenix-game-runtime')
+  mkdirSync(folder,{recursive:true})
+  if (realpathSync(folder)!==folder || lstatSync(folder).isSymbolicLink()) throw new Error('Runtime evidence directory cannot be a symlink')
+  return folder
+}
+function atomicFile(path,bytes) {
+  const tmp = path + '.' + randomBytes(6).toString('hex') + '.tmp'
+  writeFileSync(tmp,bytes,{flag:'wx'})
+  renameSync(tmp,path)
+}
+async function capture(runtime,project) {
+  const folder=safeRuntimeFolder(project)
+  const staging=join(folder,'capture-'+randomBytes(8).toString('hex')+'.png')
+  const receipt=await invoke(runtime,'capture',['screen','capture','--output',staging,'--settle-frames','1'],project)
+  const image=realpathSync(staging)
+  if (dirname(image)!==folder || lstatSync(staging).isSymbolicLink()) throw new Error('Capture escaped runtime evidence directory')
+  const size=statSync(image).size
+  if (size<32 || size>maxPngBytes) throw new Error('Capture size invalid')
+  const png=readFileSync(image)
+  const hash=createHash('sha256').update(png).digest('hex')
+  if (png.subarray(0,8).toString('hex')!=='89504e470d0a1a0a' || receipt.receipt?.sha256!==hash) throw new Error('GDA capture hash or PNG invalid')
+  // Replace the latest image only after the native capture receipt matches.
+  renameSync(staging,join(folder,'latest.png'))
+  const state={schemaVersion:1,engine:'godot',status:'running',capturedAt:Date.now(),
+    width:receipt.width,height:receipt.height,bytes:png.length,sha256:hash,
+    sessionId:receipt.receipt.session_id,renderFrame:receipt.receipt.render_frame,
+    scene:receipt.receipt.scene_path}
+  atomicFile(join(folder,'state.json'),JSON.stringify(state))
+  return { ...state, frame:join(folder,'latest.png'), state:join(folder,'state.json') }
+}
+function writeStopped(project,status) {
+  const folder=safeRuntimeFolder(project), stateFile=join(folder,'state.json')
+  if (!existsSync(stateFile)) return
+  const state=JSON.parse(readFileSync(stateFile,'utf8'))
+  atomicFile(stateFile,JSON.stringify({...state,status}))
+}
+function parseArgs(args) {
+  const op=args.shift(), params={}
+  const known=new Set(['workspace','project','scene','action','frames','seconds'])
+  while(args.length) {
+    const option=args.shift()
+    if(!option?.startsWith('--')||!known.has(option.slice(2))||!args.length) throw new Error('Unexpected option: '+option)
+    const key=option.slice(2)
+    if(Object.hasOwn(params,key)) throw new Error('Repeated option: '+key)
+    params[key]=args.shift()
+  }
+  if(params.frames!==undefined) params.frames=Number(params.frames)
+  if(params.seconds!==undefined) params.seconds=Number(params.seconds)
+  return {op,params}
+}
+async function main() {
+  const {op,params}=parseArgs(process.argv.slice(2))
+  const runtime=configuredRuntime()
+  if(op==='doctor') {
+    const engine=await invoke(runtime,'doctor',['info'])
+    if(engine.major!==4||engine.minor<6) throw new Error('Godot 4.6+ required')
+    const {stdout}=await exec(runtime.gda,['version','--json'],{windowsHide:true,timeout:15_000,maxBuffer:1024*1024})
+    console.log(JSON.stringify({ready:true,gda:JSON.parse(stdout),godot:engine}))
+    return
+  }
+  const project=resolveGameProject(params.workspace,params.project)
+  if(op==='capture'){console.log(JSON.stringify(await capture(runtime,project)));return}
+  if(op==='watch'){
+    const seconds=params.seconds??60
+    if(!Number.isInteger(seconds)||seconds<1||seconds>600)throw new Error('Watch duration 1-600 seconds')
+    const until=Date.now()+seconds*1000
+    try {
+      do {
+        const status=await invoke(runtime,'status',buildGdaOperation('status'),project)
+        if(status.running!==true)throw new Error('GDA session no longer running')
+        const frame=await capture(runtime,project)
+        console.log(JSON.stringify(frame))
+        await pause(1500)
+      } while(Date.now()<until)
+      writeStopped(project,'paused')
+    } catch(error) {writeStopped(project,'stopped');throw error}
+    return
+  }
+  const result=await invoke(runtime,op,buildGdaOperation(op,params),project)
+  if(op==='start'){
+    try {
+      const ready=await invoke(runtime,'ready',buildGdaOperation('ready'),project)
+      const frame=await capture(runtime,project)
+      console.log(JSON.stringify({result,ready,frame}))
+    } catch(error) {
+      if(result.already_running===false) await invoke(runtime,'stop',buildGdaOperation('stop'),project).catch(()=>{})
+      throw error
+    }
+    return
+  }
+  if(op==='stop')writeStopped(project,'stopped')
+  console.log(JSON.stringify(result))
+}
+if(process.argv[1] && fileURLToPath(import.meta.url)===resolve(process.argv[1])) {
+  main().catch(error=>{ console.error(JSON.stringify({error:String(error.message??error)}));process.exitCode=1 })
+}

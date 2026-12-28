@@ -25,6 +25,7 @@ function artifactKind(mime: string, data: HardnessArtifactValue): ArtifactKind {
     || mime === 'application/vnd.phoenix.game+html'
     || mime === 'application/vnd.phoenix.comic+html'
     || mime === 'application/vnd.phoenix.game+godot-web'
+    || mime === 'application/vnd.phoenix.game+godot-live'
     || mime === 'application/vnd.hardness.app+html'
     || mime === 'application/vnd.phoenix.web-preview+json'
     || mime === 'application/vnd.hardness.web-preview+json') return 'html'

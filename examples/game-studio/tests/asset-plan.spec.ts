@@ -52,3 +52,25 @@ describe('Game Studio whole-scene art plan', () => {
     ]))
   })
 })
+
+
+describe('Native console-grade game asset planning', () => {
+  it('plans rigged mesh actors, environments, effects and a cinematic intro instead of placeholder PNGs', () => {
+    const manifest = {
+      title: 'Original adventure', genre: '3D action RPG', production: { engine: 'godot', dimension: 3, intro: true },
+      player: { id: 'hero', abilities: [{ id:'dash' }] }, enemies: [{ id:'guardian' }], bosses: [{ id:'overlord' }],
+      level: { layers: [{ id:'citadel' }] }, audio: { cues: ['dash','hit'] },
+    }
+    const plan = planGameAssets(manifest)
+    for (const family of ['hero','enemies','bosses']) {
+      expect(plan.tasks.find(t=>t.family===family)?.media).toBe('rigged-glb')
+    }
+    expect(plan.tasks.find(t=>t.family==='backgrounds')?.media).toBe('godot-scene')
+    expect(plan.tasks.find(t=>t.family==='abilities')?.media).toBe('godot-vfx')
+    expect(plan.tasks.find(t=>t.family==='cinematics'&&t.id==='intro')?.media).toBe('godot-cinematic')
+    expect(plan.tasks.some(t=>t.family==='materials'&&t.id==='hero')).toBe(true)
+    expect(plan.tasks.some(t=>t.family==='animations'&&t.id==='guardian')).toBe(true)
+    expect(plan.tasks.some(t=>t.family==='ui'&&t.id==='main-menu')).toBe(true)
+    expect(plan.tasks.every(t=>t.status==='pending')).toBe(true)
+  })
+})

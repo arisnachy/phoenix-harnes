@@ -54,15 +54,20 @@ describe('PHOENIX Godot Game Studio native engine provisioning', () => {
       const chat = route(genre, 'chat', 'prototype')
       expect(chat).toMatchObject({
         engine: 'godot', authoringEngine: 'godot',
-        renderer: 'godot-web-bundle-host-required',
-        chatPublisherReady: false,
+        renderer: 'phoenix_game-godot-web-bundle',
+        chatPublisherReady: true,
         requiresWebBundlePublisher: true,
       })
       expect(chat.tools).toContain('godot')
       expect(chat.authoringRule).toContain('Godot')
-      expect(chat.godotWebNote).toContain('NOT certified')
+      expect(chat.godotWebNote).toContain('runtime playback still requires verification')
     }
     expect(route('mundo abierto 3D', 'desktop', 'production').tools).toEqual(['godot', 'blender', 'ffmpeg'])
+  })
+
+  it('uses Godot instead of default retro HTML when a user requests console-grade production', () => {
+    expect(route('Tetris calidad de consola', 'chat', 'production')).toMatchObject({ engine:'godot',renderer:'phoenix_game-godot-web-bundle' })
+    expect(route('plataformas 3D con personajes poderes intro', 'chat', 'production').action).toContain('godot_live_dir')
   })
 
   it('never claims Godot Web playback is available through the single-file publisher', () => {
