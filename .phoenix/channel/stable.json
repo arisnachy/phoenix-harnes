@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "d81d5ddaf7e6537649f4638ce8e83580022c6180",
-  "publishedAt": "2026-12-28T01:35:32Z",
+  "sourceCommit": "90cc328e8366ddc18c665ed37bb3050f6240ee23",
+  "publishedAt": "2026-12-28T02:45:09Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,18 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "90cc328e8366ddc18c665ed37bb3050f6240ee23",
+      "publishedAt": "2026-12-28T02:45:09Z",
+      "summary": "Merge pull request #2805 from arisnachy/fix/tool-match-1227",
+      "prNumber": 2805,
+      "changes": [
+        "fix(tools): rank scoped operations by service and action and offer unique reads directly",
+        "fix(tools): disambiguate explicitly named PHOENIX reads from team catalogs",
+        "fix(tools): preserve verified array length in bounded result previews"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "d81d5ddaf7e6537649f4638ce8e83580022c6180",
       "publishedAt": "2026-12-28T01:35:32Z",
