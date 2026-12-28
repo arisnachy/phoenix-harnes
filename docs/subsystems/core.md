@@ -896,8 +896,10 @@ Reject a proposed step or replace the messages that enter it. Calling `next()` p
  * @param payload.turn - the turn that will own the step.
  * @param payload.step - the step proposed by the loop.
  * @param payload.signal - the current turn's cancellation signal.
- * @param payload.fastConversation - true for strict small talk that omits runtime context and auxiliary refresh; local tool discovery may remain available.
- * @param payload.toolFreeConversation - true for any low-latency conversational turn that must not expose tools; contextual openers may still retain memory/runtime context.
+ * @param payload.fastConversation - true for strict small talk that omits runtime context and auxiliary refresh;
+ *   local tool discovery may remain available.
+ * @param payload.toolFreeConversation - true for any low-latency conversational turn that must not expose tools;
+ *   contextual openers may still retain memory/runtime context.
  * Scope-filtered dispatch (`@phoenix-ai/dsh-scope`): agent-scoped listeners receive only that agent.
  * @mode waterfall
  */
@@ -961,6 +963,30 @@ Handle one failed model-request attempt before the loop retries or closes its st
 ```
 
 Types: [LlmFailure](llm-streaming.md) · [ResolvedRetryPolicy](llm-streaming.md) · [Scoped](scope.md)
+
+Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
+
+<a id="agentresponse-review--waterfall"></a>
+
+#### `agent/response-review` — waterfall
+
+Prepare an optional deterministic final-text reviewer before streaming. A reviewer may return a private correction message for another step or throw a terminal failure. The engine holds candidate chunks until reviewed; tool-call responses still publish and execute normally.
+
+```ts cordis-catalog
+/**
+ * Prepare an optional deterministic final-text reviewer before streaming.
+ * A reviewer may return a private correction message for another step or
+ * throw a terminal failure. The engine holds candidate chunks until reviewed;
+ * tool-call responses still publish and execute normally.
+ * @param payload - agent and current request coordinates.
+ * @param next - downstream review policy.
+ * Scope-filtered dispatch: agent-scoped listeners receive only that agent.
+ * @mode waterfall
+ */
+'agent/response-review'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; signal: AbortSignal }, next: () => Promise<((text: string) => UserMessage | undefined) | undefined>, ): Promise<((text: string) => UserMessage | undefined) | undefined>
+```
+
+Types: [Scoped](scope.md) · [UserMessage](session.md)
 
 Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
 
