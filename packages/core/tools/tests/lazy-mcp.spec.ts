@@ -2040,3 +2040,14 @@ it('resolves late catalog entries and leaves ambiguous MCP reads to discovery', 
     expect(result).toMatchObject({ value: { tools: [{ name: 'mcp__vendor' + String(vendor) + '__list_projects' }] } })
   }
 })
+
+it('distinguishes Phoenix schedules from team tasks while respecting output privacy', async () => {
+  const { ctx, agent } = await mount()
+  Object.assign(agent, { options: { provider: 'phoenix-local' } })
+  for (const name of ['team_task_list', 'phoenix_task_list']) ctx.tools.register(tool(name))
+  const assembly = await ctx.systemPrompt.assemble({ scope: agent,
+    incomingUserText: 'Lista las tareas programadas de PHOENIX, sin nombres ni detalles.' })
+  const offered = assembly.tools.map(item => item.name)
+  expect(offered).toContain('phoenix_task_list')
+  expect(offered).not.toContain('team_task_list')
+})

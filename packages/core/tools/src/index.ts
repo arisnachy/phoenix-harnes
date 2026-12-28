@@ -314,15 +314,17 @@ function operationMatch(name: string, query: ReturnType<typeof operationQuery>):
   for (const part of parts) {
     if (part.length >= 3 && !discoveryActions.has(part) && part !== 'mcp' && part !== 'phoenix' && query.words.has(part)) matches++
   }
-  return matches ? 1100 + Math.min(4, matches) * 400 : 0
+  const native = parts.has('phoenix') && query.words.has('phoenix')
+  return matches ? 1100 + Math.min(4, matches) * 400 + (native ? 100 : 0) : 0
 }
 
 // Only suggest an unambiguous read schema. Authorization, validation and
 // dispatch still go through the same scoped gateway as tool_search.
 function initialReadMatch(text: string, names: Iterable<string>): string[] {
-  const query = operationQuery(text)
+  const intent = localDiscoveryText(text).replace(/\b(?:sin|without) (?:nombres|detalles|names|details)\b/gu, '')
+  const query = operationQuery(intent)
   if (query.actions.length !== 1 || !query.actions.every(action => readActions.has(action))
-    || /\b(?:no|not|never|sin|without|como|how|explica|explain)\b/u.test(localDiscoveryText(text))) return []
+    || /\b(?:no|not|never|sin|without|como|how|explica|explain)\b/u.test(intent)) return []
   let best = 0
   let selected = ''
   for (const name of names) {
