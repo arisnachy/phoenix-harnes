@@ -1088,7 +1088,11 @@ export class ReactLoopAgent implements Agent {
       }
       if(ecgMode==='explicit'&&this.inbox.nextStep.length===0)return await routeEcg()
       const holdEcgCandidate=ecgMode==='conditional'
-      const heldEcgChunks:StreamChunk[]=[]
+      const reviewResponse = await this.dispatch.waterfall('agent/response-review', { turn, step, signal },
+        () => Promise.resolve(undefined))
+      signal.throwIfAborted()
+      const holdCandidate = holdEcgCandidate || reviewResponse !== undefined
+      const heldCandidateChunks: StreamChunk[] = []
       const streamStartedAt = Date.now()
       const localLatency = request.provider === 'phoenix-local'
       const traceLocalLatency = localLatency && process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1'
@@ -1102,7 +1106,7 @@ export class ReactLoopAgent implements Agent {
       const summarySettings = this.loopCtx.get('settings')?.get(settingsNamespace('agent-loop'))
       const summaryEnabled = typeof summarySettings === 'object' && summarySettings !== null && 'localReasoningSummary' in summarySettings
         ? summarySettings.localReasoningSummary === true : process.env.PHOENIX_LOCAL_SUMMARY_CPU === '1'
-      const localSummary = localLatency && summaryEnabled && !holdEcgCandidate
+      const localSummary = localLatency && summaryEnabled && !holdCandidate
         ? new LocalReasoningSummary(typeof locale === 'string' && locale ? locale : language ?? 'en', (index, publicSummary) => {
           if (signal.aborted) return
           const chunk = { type: 'reasoning-delta' as const, index, text: '', publicSummary }
@@ -1165,7 +1169,7 @@ export class ReactLoopAgent implements Agent {
             streamOutcome = reason.kind === 'error' || reason.kind === 'aborted' ? reason.kind : 'completed'
             if (reason.kind === 'error' || reason.kind === 'aborted') failureCode = reason.failure.code
           }
-          if(holdEcgCandidate)heldEcgChunks.push(chunk)
+          if (holdCandidate) heldCandidateChunks.push(chunk)
           else chunkSeqs.push(this.session.append('assistant/chunk', { turn, step, chunk }).seq)
           assembler.push(chunk)
           if (chunk.type === 'reasoning-delta') localSummary?.push(chunk.index, chunk.text)
@@ -1178,7 +1182,7 @@ export class ReactLoopAgent implements Agent {
         failureCode = error instanceof LlmError ? error.code : signal.aborted ? 'ABORTED' : 'STREAM_EXCEPTION'
         if (signal.aborted) {
           const content = assembler.interruptedBlocks()
-          if (content.length > 0 && !holdEcgCandidate) {
+          if (content.length > 0 && !holdCandidate) {
             this.session.append('assistant/message', {
               turn,
               step,
@@ -1238,7 +1242,20 @@ export class ReactLoopAgent implements Agent {
           // discarded base model clinical candidate as an approved response.
           return await routeEcg()
         }
-        for(const chunk of heldEcgChunks)chunkSeqs.push(this.session.append('assistant/chunk',{ turn,step,chunk }).seq)
+
+      }
+      if (reviewResponse !== undefined && blocks.every(block => block.type !== 'tool-call')) {
+        if (finish.kind === 'max-tokens') return { kind: 'max-tokens' }
+        const text = blocks.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
+        const correction = reviewResponse(text)
+        signal.throwIfAborted()
+        if (correction !== undefined) {
+          this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [correction])
+          return null
+        }
+      }
+      if (holdCandidate) {
+        for (const chunk of heldCandidateChunks) chunkSeqs.push(this.session.append('assistant/chunk', { turn, step, chunk }).seq)
       }
       // Retry the original request once. Never parse model prose into executable arguments.
       if (localLatency && finish.kind === 'stop' && blocks.every(block => block.type !== 'tool-call')) {

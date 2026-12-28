@@ -229,8 +229,10 @@ declare module '@phoenix-ai/cordis' {
      * @param payload.turn - the turn that will own the step.
      * @param payload.step - the step proposed by the loop.
      * @param payload.signal - the current turn's cancellation signal.
-     * @param payload.fastConversation - true for strict small talk that omits runtime context and auxiliary refresh; local tool discovery may remain available.
-     * @param payload.toolFreeConversation - true for any low-latency conversational turn that must not expose tools; contextual openers may still retain memory/runtime context.
+     * @param payload.fastConversation - true for strict small talk that omits runtime context and auxiliary refresh;
+     *   local tool discovery may remain available.
+     * @param payload.toolFreeConversation - true for any low-latency conversational turn that must not expose tools;
+     *   contextual openers may still retain memory/runtime context.
      * Scope-filtered dispatch (`@phoenix-ai/dsh-scope`): agent-scoped listeners receive only that agent.
      * @mode waterfall
      */
@@ -283,6 +285,18 @@ declare module '@phoenix-ai/cordis' {
      * @mode serial
      */
     'agent/turn-stopping'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; signal: AbortSignal }): Promise<void> | void
+    /**
+     * Prepare an optional deterministic final-text reviewer before streaming.
+     * A reviewer may return a private correction message for another step or
+     * throw a terminal failure. The engine holds candidate chunks until reviewed;
+     * tool-call responses still publish and execute normally.
+     * @param payload - agent and current request coordinates.
+     * @param next - downstream review policy.
+     * @mode waterfall
+     */
+    'agent/response-review'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; signal: AbortSignal },
+      next: () => Promise<((text: string) => UserMessage | undefined) | undefined>,
+    ): Promise<((text: string) => UserMessage | undefined) | undefined>
     // ---- error notifications (emit) ----
     /**
      * A step or turn errored. The machine reports a failure here even when

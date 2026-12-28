@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Agent } from '@phoenix-ai/dsh-agent'
+import { agentEvents, type Agent } from '@phoenix-ai/dsh-agent'
+import { Context } from '@phoenix-ai/cordis'
+import { createUserMessage } from '@phoenix-ai/dsh-llm'
 import type { SubagentRuntime } from '@phoenix-ai/dsh-subagent'
 import {
+  installOrdinaryCompletionJudgeBridge,
   independentReviewNeedsFollowup,
   isGameAssetDiscovery,
   isGameAssetProduction,
@@ -16,6 +19,22 @@ import {
 const parent = { id: 'parent' } as unknown as Agent
 
 describe('ordinary completion judge', () => {
+  it('allows two private strict-output corrections, then fails closed without a third retry', async () => {
+    const ctx = new Context()
+    const dispatch = agentEvents(ctx, parent)
+    const dispose = installOrdinaryCompletionJudgeBridge(ctx, { subagents: {} as SubagentRuntime, provider: 'mock' })
+    const signal = new AbortController().signal
+    dispatch.emit('agent/inbox/claimed', {
+      turn: 1, message: createUserMessage({ content: [{ type: 'text', text: 'Responde solo en JSON.' }], source: { kind: 'user' } }),
+    })
+    const prepare = () => dispatch.waterfall('agent/response-review', { turn: 1, step: 1, signal }, async () => undefined)
+    expect((await prepare())?.('not JSON')).toBeDefined()
+    expect((await prepare())?.('still not JSON')).toBeDefined()
+    const reviewer = await prepare()
+    expect(() => reviewer?.('not JSON again')).toThrow('No se pudo verificar')
+    dispose()
+  })
+
   it('skips the independent judge for bounded verified routine work', () => {
     expect(ordinaryCompletionReviewBudget({
       request: 'Crea una mini app web en un solo archivo HTML con reloj, clima simulado y 3 tareas con localStorage.',
@@ -365,7 +384,8 @@ describe('META live independent reviewer receipts', () => {
       } }), dispose,
     }))
     const review = () => reviewOrdinaryCompletion({
-      subagents: { getProvider: () => ({ inheritsParentContext: false, capabilities: { outputSchema: true, toolFilter: true } }) as never, start },
+      subagents: { getProvider: () => ({ inheritsParentContext: false,
+        capabilities: { outputSchema: true, toolFilter: true } }) as never, start },
       provider: 'spawn', parent, request: 'review architecture', mutations: ['write'], verifications: ['test'],
       signal: new AbortController().signal, route,
     })

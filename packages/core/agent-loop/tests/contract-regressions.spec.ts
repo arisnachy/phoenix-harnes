@@ -314,6 +314,69 @@ describe('abort during tool execution ends the turn', () => {
   })
 })
 
+describe('strict response publication', () => {
+  it('never publishes discarded candidates and only publishes a verified response', async () => {
+    const adapter = new MockAdapter([textResponse('invalid candidate'), textResponse('verified candidate')])
+    const ctx = await harness(adapter)
+    const agent = ctx.agentLoop.create(SessionId('strict-review'), { provider: 'mock', model: 'mock' })
+    ctx.on('agent/response-review', async () => (text: string) => text === 'verified candidate'
+      ? undefined : createUserMessage({ content: [{ type: 'text', text: 'correct candidate' }],
+        source: { kind: 'plugin', plugin: 'review-test' } }))
+    send(agent, 'go')
+    await waitForIdle(ctx, agent)
+    expect(adapter.requests).toHaveLength(2)
+    const publication = agent.session.events.filter(event => event.type === 'assistant/message' || event.type === 'assistant/chunk')
+    expect(JSON.stringify(publication)).not.toContain('invalid candidate')
+    expect(publication.filter(event => event.type === 'assistant/message')).toHaveLength(1)
+    expect(JSON.stringify(publication)).toContain('verified candidate')
+  })
+})
+describe('held response review failure and tool evidence', () => {
+  it('does not lose or retry tool calls while a reviewer is installed', async () => {
+    const adapter = new MockAdapter([toolCallResponse('c1', 'inspect', {}), textResponse('verified')])
+    const ctx = await harness(adapter)
+    const agent = ctx.agentLoop.create(SessionId('strict-review-tool'), { provider: 'mock', model: 'mock' })
+    ctx.tools.register(defineContentToolFixture({
+      name: 'inspect', description: '', parameters: {},
+      async execute() { return [{ type: 'text', text: 'evidence' }] },
+    }))
+    let checked = 0
+    ctx.on('agent/response-review', async () => () => { checked++; return undefined })
+    send(agent, 'go')
+    await waitForIdle(ctx, agent)
+    expect(checked).toBe(1)
+    expect(adapter.requests).toHaveLength(2)
+    expect(agent.session.events.some(event => event.type === 'tool/result')).toBe(true)
+    expect(agent.session.events.filter(event => event.type === 'assistant/message')).toHaveLength(2)
+  })
+  it('does not review or publish a truncated candidate', async () => {
+    const response = textResponse('truncated candidate')
+    response[response.length - 1] = { type: 'finish', reason: { kind: 'max-tokens' } }
+    const adapter = new MockAdapter([response])
+    const ctx = await harness(adapter)
+    const agent = ctx.agentLoop.create(SessionId('strict-review-truncated'), { provider: 'mock', model: 'mock' })
+    let checked = 0
+    ctx.on('agent/response-review', async () => () => { checked++; return undefined })
+    send(agent, 'go')
+    await waitForIdle(ctx, agent)
+    expect(checked).toBe(0)
+    expect(adapter.requests).toHaveLength(1)
+    expect(agent.session.events.some(event => event.type === 'assistant/message' || event.type === 'assistant/chunk')).toBe(false)
+    const ended = agent.session.events.find(event => event.type === 'turn/end')
+    expect(ended?.type === 'turn/end' && ended.data.reason.kind).toBe('max-tokens')
+  })
+  it('does not publish a rejected candidate on terminal verifier failure', async () => {
+    const adapter = new MockAdapter([textResponse('rejected')])
+    const ctx = await harness(adapter)
+    const agent = ctx.agentLoop.create(SessionId('strict-review-failure'), { provider: 'mock', model: 'mock' })
+    ctx.on('agent/response-review', async () => () => { throw Error('verification failed') })
+    send(agent, 'go')
+    await waitForIdle(ctx, agent)
+    expect(agent.session.events.some(event => event.type === 'assistant/message' || event.type === 'assistant/chunk')).toBe(false)
+    const ended = agent.session.events.find(event => event.type === 'turn/end')
+    expect(ended?.type === 'turn/end' && ended.data.reason.kind).toBe('error')
+  })
+})
 describe('steering from late extension points is never stranded', () => {
   it('steer() from an agent/turn-stopping listener continues the same turn', async () => {
     const adapter = new MockAdapter([
