@@ -279,6 +279,63 @@ function localDiscoveryText(value: string): string {
   return value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
 }
 
+// Normalize action and object separately, so service-name matches alone
+// cannot outrank an equally scoped tool that actually does the requested work.
+const discoveryWords = new Map<string, string>()
+for (const group of [
+  'search buscar busca encuentra encontrar buscarme', 'list listar lista enumera enumerar muestra mostrar',
+  'read leer lee lectura', 'inspect inspecciona inspeccionar', 'status estado disponibilidad',
+  'get obtener obten consulta consultar', 'create crear crea', 'send enviar envia',
+  'update actualiza actualizar', 'edit editar edita modifica modificar', 'delete eliminar elimina borra borrar',
+  'download descarga descargar', 'upload sube subir', 'open abre abrir', 'close cierra cerrar',
+  'calendar calendario agenda', 'gmail correo buzon', 'spreadsheet hoja', 'printer impresora',
+  'invoice invoices factura facturas', 'project projects proyecto proyectos', 'event events evento eventos',
+  'task tasks tarea tareas', 'file files archivo archivos fichero ficheros', 'folder folders carpeta carpetas',
+  'message messages mensaje mensajes', 'contact contacts contacto contactos', 'image images imagen imagenes',
+]) {
+  const [key, ...aliases] = group.split(' ')
+  if (key) for (const alias of aliases) discoveryWords.set(alias, key)
+}
+const discoveryActions = new Set('search list read inspect status get create send update edit delete download upload open close'.split(' '))
+const readActions = new Set(['search', 'list', 'read', 'inspect', 'status', 'get'])
+
+function operationQuery(value: string) {
+  const raw = localDiscoveryText(value).match(/[\p{L}\p{N}]+/gu) ?? []
+  const words = new Set(raw.map(word => discoveryWords.get(word) ?? word))
+  const actions = [...words].filter(word => discoveryActions.has(word))
+  return { words, actions }
+}
+
+function operationMatch(name: string, query: ReturnType<typeof operationQuery>): number {
+  if (!query.actions.length) return 0
+  const parts = new Set(name.split(/[^a-z0-9]+/u).map(word => discoveryWords.get(word) ?? word))
+  if (!query.actions.some(action => parts.has(action))) return 0
+  let matches = 0
+  for (const part of parts) {
+    if (part.length >= 3 && !discoveryActions.has(part) && part !== 'mcp' && part !== 'phoenix' && query.words.has(part)) matches++
+  }
+  const native = parts.has('phoenix') && query.words.has('phoenix')
+  return matches ? 1100 + Math.min(4, matches) * 400 + (native ? 100 : 0) : 0
+}
+
+// Only suggest an unambiguous read schema. Authorization, validation and
+// dispatch still go through the same scoped gateway as tool_search.
+function initialReadMatch(text: string, names: Iterable<string>): string[] {
+  const intent = localDiscoveryText(text).replace(/\b(?:sin|without) (?:nombres|detalles|names|details)\b/gu, '')
+  const query = operationQuery(intent)
+  if (query.actions.length !== 1 || !query.actions.every(action => readActions.has(action))
+    || /\b(?:no|not|never|sin|without|como|how|explica|explain)\b/u.test(intent)) return []
+  let best = 0
+  let selected = ''
+  for (const name of names) {
+    if (/(?:^|_)(?:delete|remove|send|create|write|update|edit|execute|run|reset|publish|drop|upload)(?:_|$)/iu.test(name)) continue
+    const score = operationMatch(name.toLowerCase(), query)
+    if (score > best) { best = score; selected = name }
+    else if (score === best) selected = ''
+  }
+  return selected ? [selected] : []
+}
+
 const LOCAL_DISCOVERY_DOMAINS: readonly { words: RegExp; names: RegExp; preferred: readonly string[] }[] = [
   { words: /\b(?:powershell|pwsh)\b/u, names: /^(?:pwsh|powershell)$/u, preferred: [] },
   { words: /\b(?:herramientas?|capacidades?|capabilities|tools|inventario|inventory)\b/u, names: /runtime_inspect|tool_search|self_assess/u, preferred: ['system_runtime_inspect'] },
@@ -308,12 +365,13 @@ function rankLocalDiscovery<T extends { name: string; description: string }>(def
   if (query === '') return [...definitions]
   const words = [...new Set(query.match(/[\p{L}\p{N}_-]{3,}/gu) ?? [])]
     .filter(word => !/^(?:que|como|para|con|del|las|los|una|the|and|for|use|puedes|quiero|phoenix)$/u.test(word))
+  const intent = operationQuery(query)
   const domains = LOCAL_DISCOVERY_DOMAINS.filter(domain => domain.words.test(query))
   return definitions.map((definition, index) => {
     const name = localDiscoveryText(definition.name)
     const desc = localDiscoveryText(definition.description)
     const nameWords = name.split(/[^\p{L}\p{N}]+/u)
-    let score = query === name ? 100_000 : 0
+    let score = query === name ? 100_000 : operationMatch(name, intent)
     if (/\b(?:models?|modelos?|backend|default|status|instalados?|motor|generador)\b/u.test(query)) {
       if (name === 'local_image_status' && /image|imagen|qwen|iamage|iamgen/u.test(query)) score += 9000
       if (name === 'local_video_status' && /video|minimax|hailuo/u.test(query)) score += 9000
@@ -2482,7 +2540,8 @@ export class ToolRuntime extends Service {
       const suggested = localInitialCapability(human)
         .filter(name => view.visible.has(name)
           && (!isMcpToolName(name) || name === PUBLIC_BROWSER_NAVIGATE || name === READ_BROWSER_TAB))
-      const initial = [...new Set([...explicit, ...suggested])].slice(0, LOCAL_DISCOVERY_LIMIT)
+      const direct = explicit.length || suggested.length ? [] : initialReadMatch(human, view.visible.keys())
+      const initial = [...new Set([...explicit, ...suggested, ...direct])].slice(0, LOCAL_DISCOVERY_LIMIT)
       if (initial.length > 0) this.searchMcpTools({ names: initial, limit: initial.length }, scope, requestProvider)
       // Only a claimed human mission gets a durable seed marker. Synthetic
       // assembly callers may provide a different explicit incoming request.

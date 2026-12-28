@@ -1991,3 +1991,63 @@ it('offers a complete authorized no-overwrite file workflow on the first step', 
     expect(adapter.requests[0]?.tools?.map(item => item.name)).toEqual(expect.arrayContaining(names))
   } finally { await ctx.fiber.dispose() }
 })
+
+it.each([
+  ['busca en Gmail', 'gmail_send', 'gmail_search'],
+  ['lista los eventos del calendario', 'calendar_delete_event', 'calendar_list_events'],
+  ['leer hoja de calculo', 'spreadsheet_edit', 'spreadsheet_read'],
+  ['estado de la impresora', 'printer_reset', 'printer_status'],
+  ['buscar facturas en acme', 'mcp__acme__delete_invoice', 'mcp__acme__search_invoices'],
+  ['atlas list projects', 'mcp__atlas__delete_project', 'mcp__atlas__list_projects'],
+  ['listar proyectos de atlas', 'mcp__atlas__delete_project', 'mcp__atlas__list_projects'],
+  ['inspect somenewservice', 'somenewservice_update', 'somenewservice_inspect'],
+] as const)('matches operation and service in the admitted registry: %s', async (query, other, expected) => {
+  const { ctx, agent } = await mount()
+  Object.assign(agent, { options: { provider: 'phoenix-local' } })
+  for (const name of [other, expected]) ctx.tools.register(tool(name))
+  const result = await ctx.tools.execute({ signal, callId: CallId('operation-search'), name: 'tool_search', agent,
+    arguments: { query, limit: 1 } })
+  expect(result).toMatchObject({ isError: false, value: { selected: 1, tools: [{ name: expected }] } })
+})
+
+it.each([
+  ['Lista proyectos de Atlas', true],
+  ['No listes nada. No listar proyectos de Atlas', false],
+  ['Explica cómo listar proyectos de Atlas', false],
+  ['Lista proyectos de Atlas y elimina uno', false],
+] as const)('offers an unambiguous new MCP read on step one without executing: %s', async (request, expected) => {
+  const { ctx, agent } = await mount()
+  Object.assign(agent, { options: { provider: 'phoenix-local' } })
+  for (const name of ['mcp__atlas__list_projects', 'mcp__atlas__delete_project']) ctx.tools.register(tool(name))
+  const assembly = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: request })
+  const names = assembly.tools.map(item => item.name)
+  expect(names.includes('mcp__atlas__list_projects')).toBe(expected)
+  expect(names).not.toContain('mcp__atlas__delete_project')
+})
+
+it('resolves late catalog entries and leaves ambiguous MCP reads to discovery', async () => {
+  const { ctx, agent } = await mount()
+  Object.assign(agent, { options: { provider: 'phoenix-local' } })
+  for (let i = 0; i < 500; i++) {
+    ctx.tools.register(tool('mcp__vendor' + String(i) + '__delete_project'))
+    ctx.tools.register(tool('mcp__vendor' + String(i) + '__list_projects'))
+  }
+  const ambiguous = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: 'Lista proyectos' })
+  expect(ambiguous.tools.some(item => item.name.startsWith('mcp__vendor'))).toBe(false)
+  for (const vendor of [499, 312, 40, 218, 78]) {
+    const result = await ctx.tools.execute({ signal, callId: CallId('lookup-' + String(vendor)), name: 'tool_search', agent,
+      arguments: { query: 'Lista proyectos de vendor' + String(vendor), limit: 1 } })
+    expect(result).toMatchObject({ value: { tools: [{ name: 'mcp__vendor' + String(vendor) + '__list_projects' }] } })
+  }
+})
+
+it('distinguishes Phoenix schedules from team tasks while respecting output privacy', async () => {
+  const { ctx, agent } = await mount()
+  Object.assign(agent, { options: { provider: 'phoenix-local' } })
+  for (const name of ['team_task_list', 'phoenix_task_list']) ctx.tools.register(tool(name))
+  const assembly = await ctx.systemPrompt.assemble({ scope: agent,
+    incomingUserText: 'Lista las tareas programadas de PHOENIX, sin nombres ni detalles.' })
+  const offered = assembly.tools.map(item => item.name)
+  expect(offered).toContain('phoenix_task_list')
+  expect(offered).not.toContain('team_task_list')
+})
