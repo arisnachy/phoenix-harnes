@@ -8,6 +8,12 @@ describe('Finix visible language across tool continuation', () => {
     expect(visibleLanguage('es','Team conversational language: English (en).','')).toBe('es')
     expect(localToolFormatRepair('es')).toContain('No se ejecutó nada')
   })
+  it('guides recovery through exact discovery and one native action before other searches', () => {
+    expect(localToolFormatRepair('es')).toContain('nombre exacto')
+    expect(localToolFormatRepair('es')).toContain('antes de otra búsqueda')
+    expect(localToolFormatRepair('en')).toContain('exact name')
+    expect(localToolFormatRepair('en')).toContain('before another search')
+  })
   it('honors an explicit human request for a different response language', () => {
     expect(visibleLanguage('es','', 'Respóndeme en inglés.')).toBe('en')
     expect(visibleLanguage('en','', 'Answer in Spanish, please.')).toBe('es')
