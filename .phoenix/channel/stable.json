@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "032b33e0708d99dac39ea7c3c988e2c20c987229",
-  "publishedAt": "2026-12-28T00:29:50Z",
+  "sourceCommit": "d81d5ddaf7e6537649f4638ce8e83580022c6180",
+  "publishedAt": "2026-12-28T01:35:32Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,20 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "d81d5ddaf7e6537649f4638ce8e83580022c6180",
+      "publishedAt": "2026-12-28T01:35:32Z",
+      "summary": "fix(local-ecg): keep completed digital reports out of model context (#2804)",
+      "prNumber": 2804,
+      "changes": [
+        "perf(agent): preserve current mission checks across local tool results",
+        "fix(quality): distinguish numeric filenames from requested workload sizes",
+        "fix(memory): separate current write verification from prior work recall",
+        "feat(learning): train and independently score offline low-rank GGUF tool retrieval candidates",
+        "fix(local-ecg): keep completed digital reports out of model context (#2804)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "032b33e0708d99dac39ea7c3c988e2c20c987229",
       "publishedAt": "2026-12-28T00:29:50Z",
