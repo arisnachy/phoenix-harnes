@@ -12,6 +12,21 @@ spec.loader.exec_module(learning)
 
 
 class AcademyTests(unittest.TestCase):
+    def test_more_passes_cannot_mask_lost_contract(self):
+        cases = [("private query", ""), ("second", ""), ("third", "")]
+        result = learning.compare_contracts(cases, [True, False, False], [False, True, True])
+        self.assertEqual(result["candidateContractPass"], 2)
+        self.assertFalse(result["contractRetentionPassed"])
+        self.assertEqual(len(result["contractRegressions"]), 1)
+        self.assertEqual(len(result["contractGains"]), 2)
+        self.assertNotIn("private query", json.dumps(result))
+        self.assertTrue(learning.compare_contracts(cases, [True] * 3, [True] * 3)["contractRetentionPassed"])
+
+    def test_incomplete_evidence(self):
+        for before, after in [([], []), ([True], []), ([None], [True])]:
+            with self.assertRaises(ValueError):
+                learning.compare_contracts([("one", "")], before, after)
+
     def test_real_curriculum_grouped_and_audited(self):
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder) / "pilot"
@@ -45,6 +60,12 @@ class AcademyTests(unittest.TestCase):
             learning.write_json(adapter / "phoenix-lineage.json", {
                 "base": base, "training": ["a"], "evaluation": ["b"],
                 "weights": learning.file_digest(delta), "config": learning.file_digest(config)})
+            lineage = adapter / "phoenix-lineage.json"
+            original = json.loads(lineage.read_text())
+            learning.write_json(lineage, dict(original, contractRetentionPassed=False))
+            with self.assertRaisesRegex(ValueError, "lost previously"):
+                learning.checked_parent(adapter, base, {"c"}, {"d"})
+            learning.write_json(lineage, original)
             self.assertEqual(learning.checked_parent(adapter, base, {"c"}, {"d"}),
                              ({"a", "c"}, {"b", "d"}))
             with self.assertRaises(ValueError):
