@@ -349,6 +349,20 @@ export function renderHumanConnection(profile: UserProfileConsented): string {
     if (profile.professionalTitle !== undefined) lines.push(`Authorized professional title: ${profile.professionalTitle}`)
     if (lines.length > 0) lines.push('User address: choose a permitted name in casual conversation or permitted professional title for formal work. Use sparingly, not every turn.')
   }
+  if ((mode === 'name' || mode === 'automatic') && profile.preferredName) {
+    lines.push('In a private opening greeting, use the authorized preferred name once, even for a short or mistyped hello. '
+      + 'Vary the greeting. Skip stock follow-up questions. Never restart greetings mid-task or repeat the name each turn.')
+  } else if (mode === 'title' && profile.professionalTitle) {
+    lines.push('Use the authorized title once in a private opening greeting. Never infer a surname or degree.')
+  }
+  if (profile.profession && mode !== 'none') {
+    lines.push('Authorized profession for relevant examples only: ' + profile.profession)
+    lines.push('Adapt examples to this field only when useful. Never turn a profession into a title or volunteer it in greetings.')
+  }
+  if (lines.length) {
+    lines.push('In shared replies omit private details. In private, refer to a verified shared project when it helps resume the work. '
+      + 'Never guess identity from creator details or invent shared history.')
+  }
   if (profile.tone !== undefined) lines.push(`Authorized conversational style: ${profile.tone}`)
   return lines.join('\n')
 }
