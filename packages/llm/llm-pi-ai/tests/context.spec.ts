@@ -1460,3 +1460,42 @@ describe('completed local PULSE report context projection',()=>{
     expect(projectCompletedLocalEcg(cloud)).toBe(cloud)
   })
 })
+
+describe('completed digital PULSE report context projection',()=>{
+  const input=fileRef({ attachmentId:AttachmentId('sha256:'+'1'.repeat(64)),mediaType:'application/json',name:'PTB-XL-172.json',bytes:372081 })
+  const pdf=fileRef({ attachmentId:AttachmentId('sha256:'+'2'.repeat(64)),mediaType:'application/pdf',name:'informe-ecg.pdf',bytes:397636 })
+  const callId=CallId('digital-ecg')
+  const messages=(sourceAttachmentSha256='1'.repeat(64),reportSha256='2'.repeat(64),isError=false)=>[
+    createUserMessage({ source:{ kind:'user' },content:[{ type:'file',attachment:input }] }),
+    history('assistant',[{ type:'tool-call',name:'local_ecg_expert',id:callId,arguments:'{}' }]),
+    createUserMessage({ source:{ kind:'tool',callId },content:[{ type:'tool-result',toolCallId:callId,isError,content:[
+      { type:'text',text:'PULSE digital receipt: '+JSON.stringify({ backend:'PULSE-7B',medicalUse:'research-support-only',specialistExecuted:true,
+        sourceSha256:'3'.repeat(64),sourceAttachmentSha256,reportSha256,windows:2 }) },
+      { type:'file',attachment:pdf },
+    ] }] }),
+  ]
+  const local=(items:Message[])=>({ ...request(items),provider:'phoenix-local',model:'phoenix-local' })
+  it('projects the exact raw digital source and verified PDF without reading either binary again',async()=>{
+    const original=messages()
+    const opts=local(original)
+    const readFile=vi.fn(async()=>{throw Error('completed digital source or PDF was read')})
+    const projected=projectCompletedLocalEcg(opts)
+    expect(projected.messages[0]?.content[0]?.type).toBe('text')
+    expect(projected.messages[2]?.content[0]).toMatchObject({ type:'tool-result',content:[{ type:'text' },{ type:'text' }] })
+    const fit=measurePhoenixLocalTextTurn(opts,131072,4096)
+    const body=JSON.stringify(await toPiContext(fit.options,{ readFile } as unknown as AttachmentStore))
+    expect(body).toContain('Verified generated PDF attached')
+    expect(body).toContain('windows')
+    expect(readFile).not.toHaveBeenCalled()
+    expect(original[0]?.content[0]).toMatchObject({ type:'file',attachment:input })
+    expect(original[2]?.content[0]).toMatchObject({ type:'tool-result',content:[{ type:'text' },{ type:'file',attachment:pdf }] })
+  })
+  it('does not project a mismatched raw input hash, report hash, failed receipt or cloud turn',()=>{
+    for(const items of [messages('a'.repeat(64)),messages('1'.repeat(64),'b'.repeat(64)),messages('1'.repeat(64),'2'.repeat(64),true)]){
+      const opts=local(items)
+      expect(projectCompletedLocalEcg(opts)).toBe(opts)
+    }
+    const cloud=request(messages())
+    expect(projectCompletedLocalEcg(cloud)).toBe(cloud)
+  })
+})

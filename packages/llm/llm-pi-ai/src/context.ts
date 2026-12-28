@@ -748,15 +748,15 @@ function positionTaskMemory(messages: Message[]): Message[] {
  * @returns Model-facing request and measured budget. Durable records are unchanged.
  */
 /** Local-only wire projection of source-bound, completed PULSE reports.
- * The specialist has already consumed the original raster and generated its
+ * The specialist has already consumed the original raster or digital signal and generated its
  * durable PDF. Keep the tool result and hash-linked descriptors; never send
  * those same binary bytes through the base model again just to summarize.
- * Unprocessed or mismatched images are retained intact.
+ * Unprocessed or mismatched sources are retained intact.
  */
 export function projectCompletedLocalEcg(options:GenerateOptions):GenerateOptions{
   if(options.provider!=='phoenix-local')return options
-  const images=new Map<number,string>()
-  const calls=new Map<string,{ humanIndex:number;sourceId:string }>()
+  const sources=new Map<number,{ kind:'image'|'digital';sourceId:string }>()
+  const calls=new Map<string,{ humanIndex:number;sourceId:string;kind:'image'|'digital' }>()
   const complete=new Map<number,string>()
   const reports=new Map<number,Map<string,string>>()
   let humanIndex=-1
@@ -766,13 +766,17 @@ export function projectCompletedLocalEcg(options:GenerateOptions):GenerateOption
     if(message.role==='user'&&message.source.kind==='user'){
       humanIndex=index
       const imagesHere=message.content.filter(b=>b.type==='image')
-      if(imagesHere.length===1&&imagesHere[0]?.type==='image')images.set(index,String(imagesHere[0].attachment.attachmentId))
+      const filesHere=message.content.filter(b=>b.type==='file')
+      if(imagesHere.length===1&&filesHere.length===0&&imagesHere[0]?.type==='image')
+        sources.set(index,{ kind:'image',sourceId:String(imagesHere[0].attachment.attachmentId) })
+      if(imagesHere.length===0&&filesHere.length===1&&filesHere[0]?.type==='file'&&filesHere[0].attachment.mediaType==='application/json')
+        sources.set(index,{ kind:'digital',sourceId:String(filesHere[0].attachment.attachmentId) })
     }
     if(message.role==='assistant'){
       for(const block of message.content){
-        if(block.type==='tool-call'&&block.name==='local_ecg_image_expert'){
-          const sourceId=images.get(humanIndex)
-          if(sourceId)calls.set(String(block.id),{ humanIndex,sourceId })
+        if(block.type==='tool-call'&&(block.name==='local_ecg_image_expert'||block.name==='local_ecg_expert')){
+          const source=sources.get(humanIndex)
+          if(source&&source.kind===(block.name==='local_ecg_image_expert'?'image':'digital'))calls.set(String(block.id),{ humanIndex,...source })
         }
       }
     }
@@ -788,7 +792,7 @@ export function projectCompletedLocalEcg(options:GenerateOptions):GenerateOption
       if(!receipt||typeof receipt!=='object')continue
       const r=receipt as Record<string,unknown>
       if(r['backend']!=='PULSE-7B'||r['medicalUse']!=='research-support-only'||r['specialistExecuted']!==true
-        ||'sha256:'+r['sourceSha256']!==call.sourceId||typeof r['reportSha256']!=='string'
+        ||'sha256:'+r[call.kind==='digital'?'sourceAttachmentSha256':'sourceSha256']!==call.sourceId||typeof r['reportSha256']!=='string'
         ||!/^[a-f0-9]{64}$/u.test(r['reportSha256']))continue
       const reportId='sha256:'+r['reportSha256']
       const report=block.content.find(b=>b.type==='file'&&b.attachment.mediaType==='application/pdf'&&String(b.attachment.attachmentId)===reportId)
@@ -803,8 +807,8 @@ export function projectCompletedLocalEcg(options:GenerateOptions):GenerateOption
   const messages=options.messages.map((message,index)=>{
     const processed=complete.get(index),reportIds=reports.get(index)
     const content=message.content.map((block)=>{
-      if(block.type==='image'&&processed===String(block.attachment.attachmentId)){
-        return { type:'text' as const,text:'[ECG image processed by the verified local PULSE expert; '
+      if((block.type==='image'||block.type==='file')&&processed===String(block.attachment.attachmentId)){
+        return { type:'text' as const,text:'[ECG '+(block.type==='image'?'image':'digital source')+' processed by the verified local PULSE expert; '
           +'original source attachment retained in this conversation: '+processed+'. Use the exact tool receipt, not a new visual interpretation.]' }
       }
       if(block.type==='tool-result'&&reportIds){

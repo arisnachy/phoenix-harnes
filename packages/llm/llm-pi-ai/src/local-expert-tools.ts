@@ -1,7 +1,7 @@
 import type { Context } from '@phoenix-ai/cordis'
 import type { AttachmentStore,FileAttachmentRef,ImageAttachmentRef } from '@phoenix-ai/dsh-attachment'
 import type { ContentBlock } from '@phoenix-ai/dsh-llm'
-import { randomInt } from 'node:crypto'
+import { createHash,randomInt } from 'node:crypto'
 
 type EventLike={ type:string;data:unknown }
 type Execution={
@@ -96,13 +96,15 @@ export function installLocalExpertTools(ctx:Context,platform:NodeJS.Platform=pro
     parameters:schema({ locale:localeField }),timeoutMs:1_500_000,async execute(raw,exec){
       onlyLocal(exec);const a=args(raw),refs=current(exec),file=refs.files[0]
       if(refs.images.length||refs.files.length!==1||!file||file.mediaType!=='application/json') throw Error('Se requiere señal ECG digital JSON autorizada de 12 derivaciones, no una foto ni texto inventado.')
-      const digital:unknown=JSON.parse(decodeUtf8(await readExactFile(runtime.attachments,file,12*1024**2,exec.signal)))
+      const original=await readExactFile(runtime.attachments,file,12*1024**2,exec.signal)
+      const sourceAttachmentSha256=createHash('sha256').update(original).digest('hex')
+      const digital:unknown=JSON.parse(decodeUtf8(original))
       const value=await bridge(ctx).executeLocalExpert({ request:{ expertId:'ecg-image',modality:'ecg-signal',intent:'analyze',
         locale:locale(a),attachments:[{ ref:file.attachmentId,kind:'ecg-signal' }] },payload:{ kind:'ecg',digital } },exec.signal)
-      if(value.kind!=='ecg') throw Error('Respuesta de experto inválida.')
+      if(value.kind!=='ecg'||!object(value.result)) throw Error('Respuesta de experto inválida.')
       exec.signal.throwIfAborted()
       const attachment=await runtime.attachments.saveFile({ data:value.report,mediaType:'application/pdf',name:'informe-ecg.pdf' })
-      return { text:'Informe de investigación PULSE-7B local; resume en español las observaciones cualitativas (no verificadas), sin añadir mediciones ni certeza clínica: '+JSON.stringify(value.result),attachment }
+      return { text:'Informe de investigación PULSE-7B local; resume en español las observaciones cualitativas (no verificadas), sin añadir mediciones ni certeza clínica: '+JSON.stringify({ ...value.result,sourceAttachmentSha256 }),attachment }
     } })
   register({ name:'local_ecg_image_expert',description:'Interpreta con el especialista visual PULSE-7B una imagen actual de ECG autorizada. Devuelve informe PDF con imagen original, calidad y evidencia; no inventa muestras, intervalos ni lesión anatómica exacta. Si no es ECG o el usuario no solicita interpretación, no llames.',
     parameters:schema({ locale:localeField }),timeoutMs:600_000,async execute(raw,exec){

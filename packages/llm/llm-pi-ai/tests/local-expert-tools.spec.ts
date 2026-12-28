@@ -1,4 +1,5 @@
 import { describe,expect,it,vi } from 'vitest'
+import { createHash } from 'node:crypto'
 import { currentExpertReferences, installLocalExpertTools } from '../src/local-expert-tools.ts'
 import type { Context } from '@phoenix-ai/cordis'
 
@@ -72,6 +73,7 @@ describe('expert current-turn authorization',()=>{
       expertId:'ecg-image',modality:'ecg-signal',attachments:[{ ref:file.attachment.attachmentId,kind:'ecg-signal' }],
     }),payload:{ kind:'ecg',digital:{ a:10 } } }),e.signal)
     expect(readFile).toHaveBeenCalledOnce()
+    expect(result).toMatchObject({ text:expect.stringContaining(createHash('sha256').update(data).digest('hex')) })
     expect(tools.has('local_medical_expert')).toBe(false)
   })
   it('routes the exact current photo to the visual ECG expert and returns the native report',async()=>{
