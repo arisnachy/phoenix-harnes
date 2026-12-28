@@ -1395,7 +1395,7 @@ export function activeVideoMascotPhase(items: readonly FlowItem[]): FinixMediaPh
   return phase==='done'?undefined:phase
 }
 
-function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, observedUrl, hideClock = false, videoPhase }: {
+export function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, observedUrl, hideClock = false, videoPhase }: {
   /** The running turn's logged `turn/start` time; null falls back to mount
    *  time when that boundary is outside the window. */
   readonly startTime: number | null
@@ -1411,6 +1411,7 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, 
   /** The owning view's locale seat. */
   readonly t: ChatViewSlotProps['t']
 }) {
+  const [expanded, setExpanded] = useState(false)
   const [mountedAt] = useState(() => Date.now())
   const anchor = startTime ?? mountedAt
   const [elapsedMs, setElapsedMs] = useState(() => Math.max(0, Date.now() - anchor))
@@ -1445,7 +1446,9 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, 
   const videoStatusKey = progress.detail === 'local_video_generation' ? 'status.generatingVideo'
     : progress.detail === 'local_video_status' ? 'status.checkingVideo' : undefined
   const message = t(progress.activity === 'preparing' ? 'status.preparing' : videoStatusKey ?? progress.plan ?? statusKey)
-  const label = progress.operations ? message + ' · ' + t('status.operations') + ' ' + progress.operations : message
+  const showWait = waiting && !progress.operations && !progress.plan && !videoStatusKey
+  const label = progress.operations ? message + ' · ' + t('status.operations') + ' ' + progress.operations
+    : showWait ? t(progress.phase === 'preparing' ? 'status.awaitingFirst' : 'status.awaitingResult') : message
   const candidateSummary = progress.activity === 'thinking' ? progress.publicReasoningSummary : undefined
   const summaryAge = candidateSummary?.receivedAt === undefined ? 0 : Date.now() - candidateSummary.receivedAt
   const publicSummary = summaryAge < 24_000 ? candidateSummary : undefined
@@ -1494,11 +1497,20 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, 
       data-activity={progress.activity}
       role="status"
       aria-live="polite"
-      title={quiet ? undefined : publicSummary?.title ?? technicalTitle}
+      title={publicSummary?.title ?? technicalTitle}
     >
-      <LivingMascot pose={mascotPose(progress)} activity={progress.activity} toolName={progress.detail} observedUrl={observedUrl}
-        mediaPhase={mediaPhase} />
-      {publicSummary !== undefined ? <FinixSummaryDisclosure key={publicSummary.title} section={publicSummary} /> : quiet ? null : (
+      <button type="button" className={chatCss.finixActivityButton} aria-expanded={expanded}
+        aria-label={t('status.activityDetails')} title={t('status.activityDetails')}
+        onClick={() => setExpanded(value => !value)}>
+        <LivingMascot pose={mascotPose(progress)} activity={progress.activity} toolName={progress.detail} observedUrl={observedUrl}
+          mediaPhase={mediaPhase} />
+      </button>
+      {expanded && <span className={chatCss.finixActivityDetails}>
+        <span>{t(statusKey)}</span>
+        {progress.operations !== undefined && <span>{t('status.operations')} · {progress.operations}</span>}
+        <span aria-live="off">{formatRunDuration(elapsedMs, t)}</span>
+      </span>}
+      {expanded ? null : publicSummary !== undefined ? <FinixSummaryDisclosure key={publicSummary.title} section={publicSummary} /> : (
         <span className={chatCss.turnStatusText}
           style={progress.plan || progress.operations || waiting ? { flex: '0 1 auto', whiteSpace: 'normal', lineHeight: 1.35 } : undefined}>
           {label.startsWith('Phoenix ') || label.startsWith('PHOENIX ')
@@ -1506,7 +1518,7 @@ function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = false, 
             : label}
         </span>
       )}
-      {showClock && (
+      {showClock && !expanded && (
         <span className={chatCss.turnStatusClock} aria-hidden>
           {formatRunDuration(elapsedMs, t)}
         </span>

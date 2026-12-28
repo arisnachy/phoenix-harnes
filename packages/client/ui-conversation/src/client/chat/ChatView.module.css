@@ -1346,3 +1346,6 @@
 }
 @keyframes finix-media-settle { from { opacity: .65; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 @keyframes finix-media-glint { 0%, 100% { opacity: .55; } 54% { opacity: 1; } }
+.finixActivityButton { padding: 0; flex: none; display: inline-flex; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; }
+.finixActivityButton:is(:hover, :focus-visible, [aria-expanded='true']) { background: color-mix(in srgb, currentColor 8%, transparent); }
+.finixActivityDetails { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 7px 12px; border-radius: 12px; background: color-mix(in srgb, currentColor 5%, transparent); font-variant-numeric: tabular-nums; }

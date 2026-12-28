@@ -102,3 +102,31 @@ it('surfaces a failed resident task without waiting for an initiative summary', 
   const view = render(<CompanionDock open={false} onToggle={vi.fn()} loadOutput={loadOutput} />)
   await waitFor(() => expect(view.getByText('Necesita atención · Monitor')).toBeTruthy())
 })
+
+it('prepares a scoped question without sending or replacing a draft', () => {
+  const submitMessage = vi.fn(async () => {})
+  const view = render(<CompanionDock open onToggle={vi.fn()} composerSession="session-a" submitMessage={submitMessage} />)
+  fireEvent.click(view.getByRole('button', { name: 'Pendientes' }))
+  const field = view.getByRole('textbox', { name: 'Mensaje para Finix' }) as HTMLTextAreaElement
+  expect(field.value).toContain('No las modifiques')
+  expect(document.activeElement).toBe(field)
+  expect(view.queryByRole('group', { name: 'Consultas rápidas' })).toBeNull()
+  expect(submitMessage).not.toHaveBeenCalled()
+})
+
+it('silences and re-enables initiative bubbles without clearing activity', async () => {
+  const loadOutput = async () => [{ id: 'r', title: 'Monitor', status: 'failed', resident: true, recentHistory: [] }]
+  const props = { loadOutput, onToggle: vi.fn() }
+  const view = render(<CompanionDock open={false} {...props} />)
+  await waitFor(() => expect(view.getByText('Necesita atención · Monitor')).toBeTruthy())
+  view.rerender(<CompanionDock open {...props} />)
+  fireEvent.click(view.getByRole('button', { name: 'Silenciar avisos 1 h' }))
+  view.rerender(<CompanionDock open={false} {...props} />)
+  expect(view.queryByText('Necesita atención · Monitor')).toBeNull()
+  view.rerender(<CompanionDock open {...props} />)
+  fireEvent.click(view.getByRole('button', { name: 'Reactivar avisos' }))
+  const next = async () => [{ id: 'new', title: 'Informe', status: 'failed', resident: true, recentHistory: [] }]
+  view.rerender(<CompanionDock open={false} {...props} loadOutput={next} />)
+  await waitFor(() => expect(view.getByText('Necesita atención · Informe')).toBeTruthy())
+  expect(view.queryByText('Necesita atención · Monitor')).toBeNull()
+})
