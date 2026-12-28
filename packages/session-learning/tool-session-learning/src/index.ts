@@ -612,7 +612,15 @@ function normalizedMemoryRequest(text: string): string {
 }
 
 function requestsPriorMemory(text: string): boolean {
-  const normalized = normalizedMemoryRequest(text)
+  const request = normalizedMemoryRequest(text)
+  // Checking the output of a requested write is not a history lookup. Keep
+  // independent recall cues, including requests to compare with earlier work.
+  const normalized = /\b(?:guarda|guardar|escribe|escribir|crea|crear|exporta|exportar)\b/u.test(request)
+    ? request.replace(
+      /\b(?:verifica|comprueba|valida|revisa|lee)\s+(?:el |la )?(?:contenido|archivo|resultado|copia|salida) guardad[oa]\b/gu,
+      ' ',
+    )
+    : request
   return /\b(?:recuerd\p{L}*|record\p{L}*|memoria|recordatorio|anterior\p{L}*|previo\p{L}*|antes)\b/iu.test(normalized)
     || /\b(?:pasado|histor\p{L}*|habia|dijiste|dije|elegiste|escogiste|elegimos|guardad\p{L}*)\b/iu.test(normalized)
     || /\b(?:preferencias?|costumbre\p{L}*|usual|siempre|repetimos|funciono|funcionaba)\b/iu.test(normalized)

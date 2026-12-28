@@ -133,6 +133,17 @@ describe('durable experiential recall across restart', () => {
     expect(snapshot).not.toContain('experience-before-restart')
     expect(snapshot).not.toContain('adaptive/verified-correction')
 
+    const recallFor = async (incomingUserText: string) => {
+      const assembly = await restartedRuntime.systemPrompt.assemble({
+        agent: { id: String(session.id), session }, incomingUserText,
+      } as never)
+      return assembly.contexts.some(section => section.name === 'context:recent-learning-memory' && section.text.length > 0)
+    }
+    const current = 'Guarda el JSON en el working directory y verifica el contenido guardado.'
+    expect(await recallFor(current)).toBe(false)
+    expect(await recallFor(current + ' Recuerda lo que aprendimos sobre file operations.')).toBe(true)
+    expect(await recallFor('Revisa lo guardado sobre working directory.')).toBe(true)
+
     const unrelated = restartedRuntime.sessions.create(SessionId('memory-fresh-scope'), { meta: {} })
     unrelated.append('user/message', createUserMessage({
       content: [{ type: 'text', text: 'Describe a sunrise in two sentences.' }],
