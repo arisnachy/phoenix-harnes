@@ -8,6 +8,8 @@ export interface StrictOutputConstraints {
   readonly jsonOnly: boolean
   readonly expectedKeys: readonly string[]
   readonly exactWordCount?: number
+  readonly maximumWordCount?: number
+  readonly minimumWordCount?: number
   readonly targetTextField?: string
   readonly forbiddenLetters: readonly string[]
 }
@@ -32,7 +34,7 @@ export interface StrictOutputCheckResult {
   readonly sanitizedJson?: string
 }
 
-const SCRATCHPAD_LEAK_RE = /\b(?:Kira|gpt-6-luna|phoenix_cognitive_execution|scratchpad|tool_call)\b|<phoenix_cognitive_execution>/iu
+const SCRATCHPAD_LEAK_RE = /<\/?(?:phoenix_cognitive_execution|scratchpad|tool_call)(?:\s[^<>]*?)?>/iu
 
 function normalizeLetterVariants(letter: string): string[] {
   const base = letter.toLowerCase()
@@ -46,35 +48,82 @@ function normalizeLetterVariants(letter: string): string[] {
   }
 }
 
+function maskQuotedClauses(text: string): string {
+  // Quoted examples and code are data, not instructions. Keep quoted single
+  // letters available for explicit lipogram constraints.
+  return text.replace(/\x60{3}[\s\S]*?(?:\x60{3}|$)|\x60[^\x60\r\n]*\x60/gu, ' ').replace(/"(?:\\.|[^"\\])*"|(?<![\p{L}\p{N}])'[^'\r\n]*'(?![\p{L}\p{N}])|“[^”]*”|‘[^’]*’|«[^»]*»/gu, (quoted) => {
+    const literal = quoted.slice(1, -1)
+    return /^[a-záéíóúü]$/iu.test(literal) ? ' ' + literal + ' ' : ' '
+  })
+}
+
 export function parseStrictOutputConstraints(requestText: string): StrictOutputConstraints | undefined {
   const normalized = requestText.normalize('NFC')
-  // A file's serialization format does not constrain the chat reply.
-  const replyText = normalized.replace(
+  const instructions = maskQuotedClauses(normalized)
+  // A file's serialization format and explicit negations do not constrain the chat reply.
+  const negatedJson = new RegExp(
+    "\\b(?:no|not|never|don't|do not)\\s+"
+      + '(?:(?:devuelv[ae]s?|responde|respondas|entreg[ae]s?|gener[ae]s?|quiero|return|respond|output|emit|write)\\s+)?'
+      + '(?:(?:solo|solamente|[úu]nicamente|only)\\s+)?(?:(?:en|con|in|with)\\s+)?'
+      + '(?:(?:un|a)\\s+)?(?:objeto\\s+)?json\\b',
+    'giu',
+  )
+  const replyText = instructions.replace(
     /\b(?:guard[ae]|save|store)\s+(?:(?:solo|solamente|[úu]nicamente|only)\s+)?(?:(?:un|a)\s+)?(?:objeto\s+)?json\b/giu,
     ' ',
-  )
+  ).replace(negatedJson, ' ')
   const jsonOnly = /\b(?:solo|solamente|únicamente|unicamente|only)\s+(?:(?:en|in)\s+)?(?:(?:un|a)\s+)?(?:objeto\s+)?json\b/iu
     .test(replyText)
     || /\b(?:json\s+puro|devuelve\s+(?:un\s+)?json|responde\s+(?:en|con)\s+json|strict\s+json|valid\s+json)\b/iu
       .test(replyText)
-  const wordMatch = /\b(?:exactamente|exactly|de)\s+(\d{1,3})\s+(?:palabras|words)\b/iu.exec(normalized)
+
+  const wordCountSuffix = '\\s+(\\d{1,5})\\s+(?:palabras|words)\\b'
+  const maximumPattern = new RegExp(
+    '\\b(?:m[aá]ximo(?:\\s+de)?|hasta|no\\s+m[aá]s\\s+de|at\\s+most|maximum(?:\\s+of)?|up\\s+to)' + wordCountSuffix, 'iu',
+  )
+  const minimumPattern = new RegExp(
+    '\\b(?:m[ií]nimo(?:\\s+de)?|al\\s+menos|no\\s+menos\\s+de|at\\s+least|minimum(?:\\s+of)?)' + wordCountSuffix, 'iu',
+  )
+  const maxMatch = maximumPattern.exec(instructions)
+  const minMatch = minimumPattern.exec(instructions)
+  // Strip bounded and negated/approximate phrases before the legacy "de N palabras" form.
+  const exactInstructions = instructions.replace(maximumPattern, ' ').replace(minimumPattern, ' ')
+    .replace(/\b(?:m[aá]s|menos|cerca|alrededor|aproximadamente)\s+de\s+\d{1,5}\s+(?:palabras|words)\b/giu, ' ')
+    .replace(/\b(?:no|not)\s+(?:exactamente|exactly|de)\s+\d{1,5}\s+(?:palabras|words)\b/giu, ' ')
+  const wordMatch = /\b(?:exactamente|exactly|de)\s+(\d{1,5})\s+(?:palabras|words)\b/iu.exec(exactInstructions)
   const exactWordCount = wordMatch ? Number(wordMatch[1]) : undefined
+  const maximumWordCount = maxMatch ? Number(maxMatch[1]) : undefined
+  const minimumWordCount = minMatch ? Number(minMatch[1]) : undefined
 
   const forbidden = new Set<string>()
+  // Match complete single-letter tokens, never prefixes of nouns.
+  const letter = '[a-záéíóúü](?![\\p{L}\\p{M}\\p{N}_])'
   const forbiddenClauseRe = new RegExp(
-    '\\b(?:sin(?:\\s+usar)?|prohibid[oa]s?|no\\s+uses?|without)\\s+(?:las?\\s+(?:letras?|vocales?)\\s+)?'
-      + '([a-záéíóúñ](?:\\s*(?:,|\\/|y|ni|o|and|or)\\s*[a-záéíóúñ])*)',
+    '\\b(?:sin(?:\\s+usar)?|prohibid[oa]s?|no\\s+uses?|without)\\s+'
+      + '(?:(?:las?\\s+)?(?:letras?|vocales?|letters?|vowels?)\\s+)?'
+      + '(' + letter + '(?:\\s*(?:,|/|\\by\\b|\\bni\\b|\\bo\\b|\\band\\b|\\bor\\b)\\s*' + letter + ')*)',
     'giu',
   )
-  for (const match of normalized.matchAll(forbiddenClauseRe)) {
+  for (const match of instructions.matchAll(forbiddenClauseRe)) {
     const rawList = match[1] ?? ''
+    // English "without a number" is an article, not a forbidden A.
+    const following = instructions.slice(match.index + match[0].length)
+    if (/^without\s+a$/iu.test(match[0]) && /^\s+\p{L}/u.test(following)) continue
     for (const token of rawList.split(/[,/]|(?:\s+(?:y|ni|o|and|or)\s+)/iu)) {
       const ch = token.trim().normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
       if (/^[a-z]$/u.test(ch)) forbidden.add(ch)
     }
   }
 
-  const keyMatches = [...normalized.matchAll(/["']([a-z_][a-z0-9_]{1,48})["']/giu)]
+  // Only a declared list of JSON keys is a schema. Quoted values/examples are not keys.
+  const quotedKey = '["\']([a-z_][a-z0-9_]{1,48})["\']'
+  const keyListPattern = new RegExp(
+    '\\b(?:json\\s+con(?:\\s+las?\\s+(?:claves|llaves|campos))?|(?:claves|llaves|campos|keys|fields))'
+      + '\\s*:?[ \\t]*(' + quotedKey + '(?:\\s*(?:,|\\by\\b|\\be\\b|\\band\\b)\\s*' + quotedKey + ')*)',
+    'iu',
+  )
+  const keyList = jsonOnly ? keyListPattern.exec(normalized)?.[1] : undefined
+  const keyMatches = [...(keyList ?? '').matchAll(new RegExp(quotedKey, 'giu'))]
     .map(m => m[1] ?? '')
     .filter(Boolean)
   const expectedKeys = [...new Set(keyMatches)]
@@ -82,11 +131,14 @@ export function parseStrictOutputConstraints(requestText: string): StrictOutputC
   const targetTextField = fieldHint
     ?? (expectedKeys.includes('dictamen') ? 'dictamen' : undefined)
 
-  if (!jsonOnly && exactWordCount === undefined && forbidden.size === 0) return undefined
+  if (!jsonOnly && exactWordCount === undefined && maximumWordCount === undefined
+    && minimumWordCount === undefined && forbidden.size === 0) return undefined
   return {
     jsonOnly,
     expectedKeys,
     ...(exactWordCount !== undefined && Number.isSafeInteger(exactWordCount) ? { exactWordCount } : {}),
+    ...(maximumWordCount !== undefined && Number.isSafeInteger(maximumWordCount) ? { maximumWordCount } : {}),
+    ...(minimumWordCount !== undefined && Number.isSafeInteger(minimumWordCount) ? { minimumWordCount } : {}),
     ...(targetTextField ? { targetTextField } : {}),
     forbiddenLetters: [...forbidden],
   }
@@ -193,6 +245,20 @@ export function verifyStrictOutputPayload(
         message: `El campo '${targetFieldName ?? 'texto'}' tiene ${words.length} palabras en vez de exactamente ${constraints.exactWordCount}.`,
       })
     }
+    if (constraints.maximumWordCount !== undefined && words.length > constraints.maximumWordCount) {
+      violations.push({
+        code: 'WORD_COUNT_MISMATCH',
+        ...(targetFieldName ? { field: targetFieldName } : {}),
+        message: 'La respuesta supera el máximo de ' + constraints.maximumWordCount + ' palabras.',
+      })
+    }
+    if (constraints.minimumWordCount !== undefined && words.length < constraints.minimumWordCount) {
+      violations.push({
+        code: 'WORD_COUNT_MISMATCH',
+        ...(targetFieldName ? { field: targetFieldName } : {}),
+        message: 'La respuesta no alcanza el mínimo de ' + constraints.minimumWordCount + ' palabras.',
+      })
+    }
     if (constraints.forbiddenLetters.length > 0) {
       const variants = constraints.forbiddenLetters.flatMap(normalizeLetterVariants)
       const offendingWord = words.find(word => variants.some(v => word.includes(v)))
@@ -224,10 +290,12 @@ export function verifyStrictOutputPayload(
   const countSummary = constraints.exactWordCount !== undefined
     ? ` de exactamente ${constraints.exactWordCount} palabras`
     : ''
-  const microRetryPrompt = onlyTextFieldFailed && targetFieldName
-    ? `Micro-corrección requerida: ${details} No re-ejecutes todo el problema; reescribe únicamente el campo '${targetFieldName}'`
+  const microRetryPrompt = !constraints.jsonOnly
+    ? 'Corrige únicamente los requisitos incumplidos de la respuesta: ' + details
+    : onlyTextFieldFailed && targetFieldName
+      ? `Micro-corrección requerida: ${details} No re-ejecutes todo el problema; reescribe únicamente el campo '${targetFieldName}'`
       + `${countSummary}${forbiddenSummary}, manteniendo intactos los demás valores del JSON y devuelve solo el JSON.`
-    : `Post-check determinista falló: ${details} Devuelve únicamente el JSON exacto solicitado, `
+      : `Post-check determinista falló: ${details} Devuelve únicamente el JSON exacto solicitado, `
       + 'sin metadatos internos ni texto fuera del JSON.'
 
   return { ok: false, violations, microRetryPrompt }
