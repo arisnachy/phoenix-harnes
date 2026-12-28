@@ -634,6 +634,25 @@ describe('Phoenix Local universal discovery', () => {
     expect(ordered.value).toMatchObject({ tools: names.slice().reverse().slice(0, 3).map(name => ({ name })) })
   })
 
+  it('reports the current bounded next-request selection and names displaced by a later search', async () => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    const initial = ['mcp__fixture__read_1', 'mcp__fixture__read_2', 'mcp__fixture__read_3']
+    const replacement = ['mcp__fixture__mail_1', 'mcp__fixture__mail_2', 'mcp__fixture__mail_3']
+    for (const name of [...initial, ...replacement]) ctx.tools.register(tool(name))
+    const select = (id: string, names: string[]) =>
+      ctx.tools.execute({ signal, callId: CallId(id), name: 'tool_search', agent, arguments: { names } })
+    expect((await select('first', initial)).value).toMatchObject({ activeSelection: initial, evictedSelection: [] })
+    expect((await select('second', replacement)).value).toMatchObject({
+      selected: 3, activeSelection: replacement, evictedSelection: initial,
+    })
+    const next = (await ctx.systemPrompt.assemble({ scope: agent })).tools.map(item => item.name)
+    expect(next).toEqual(expect.arrayContaining(replacement))
+    expect(next).not.toEqual(expect.arrayContaining(initial))
+    const hostDirect = await ctx.tools.execute({ signal, callId: CallId('host-direct-evicted'),
+      name: initial[0]!, agent, arguments: {} })
+    expect(hostDirect).toMatchObject({ isError: true, error: { info: { code: 'UNKNOWN_TOOL' } } })
+  })
   it('does not evict a working connector for a batch entry that cannot fit', async () => {
     const { ctx, agent } = await mount()
     Object.assign(agent, { options: { provider: 'phoenix-local' } })

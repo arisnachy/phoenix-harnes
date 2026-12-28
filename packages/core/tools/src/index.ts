@@ -1094,7 +1094,9 @@ export type ScheduledToolDispatch =
  */
 export interface ToolRuntimeScheduler {
   /** Materialize input, run the ordered pre-execute/guard gate, and decide what stage follows. */
-  prepare(exec: ToolExecutionInput): Promise<ScheduledToolPreparation>
+  prepare(exec: ToolExecutionInput, wireOffered?: boolean): Promise<ScheduledToolPreparation>
+  /** Classify using the same immutable wire admission as prepare. */
+  classify(exec: ToolExecutionInput, wireOffered?: boolean): ToolExecutionMode
   /** Run only the around-dispatch/body stage. */
   dispatch(exec: ToolRunContext): Promise<ScheduledToolDispatch>
   /** Run post-execute and definition-owned content finalization, then materialize and notify. */
@@ -1463,7 +1465,8 @@ export class ToolRuntime extends Service {
 
   /** Internal staged view consumed by `dsh-agent-loop`'s parallel scheduler. */
   readonly [TOOL_RUNTIME_SCHEDULER]: ToolRuntimeScheduler = {
-    prepare: exec => this.prepareScheduledExecution(exec),
+    prepare: (exec, wireOffered) => this.prepareScheduledExecution(exec, wireOffered),
+    classify: (exec, wireOffered) => this.classifyExecution(exec, wireOffered),
     dispatch: exec => this.dispatchScheduledExecution(exec),
     finalize: (exec, result) => this.finalizeScheduledExecution(exec, result),
     finish: (exec, result) => this.finishScheduledExecution(exec, result),
@@ -1475,6 +1478,8 @@ export class ToolRuntime extends Service {
   private concludingExecutions = new WeakSet<ToolExecution>()
   /** Original caller cancellation, kept outside the wrapper-mutable execution object. */
   private cancellationStates = new WeakMap<ToolRunContext, ToolCancellationState>()
+  /** Only the internal scheduler can preserve admission for a wire-offered call. */
+  private readonly wireOfferedExecutions = new WeakMap<ToolExecution, { name: string; agent: Agent | undefined }>()
   /** Definition-owned final content transform snapshotted before policy begins. */
   private contentFinalizers = new WeakMap<ToolRunContext, ToolDefinition['finalizeContent']>()
   /**
@@ -2050,6 +2055,8 @@ export class ToolRuntime extends Service {
       name: TOOL_SEARCH_NAME,
       description: local
         ? 'Discover authorized tools by capability or exact name. For a requested action not offered, use repair with the exact name and intent (quote the human request; explain the action). '
+          + 'Search prepares the next request only. The latest activeSelection supersedes older search receipts; use the actual tool offer. '
+          + 'Use an already offered action before searching another group of tools. '
           + 'This is not an approval denial. Do not change policies, restart or repeat diagnostics.'
         : 'Search the deferred MCP catalog. Matching tool schemas become available to this agent on the next model request.',
       parameters: {
@@ -2084,6 +2091,8 @@ export class ToolRuntime extends Service {
           type: 'object',
           properties: {
             recovery: { type: 'string' },
+            activeSelection: { type: 'array', items: { type: 'string' } },
+            evictedSelection: { type: 'array', items: { type: 'string' } },
             enabled: { type: 'boolean' },
             matched: { type: 'integer' },
             selected: { type: 'integer' },
@@ -2269,6 +2278,8 @@ export class ToolRuntime extends Service {
       this.discoveredMcpTools.set(scope, discovered)
     }
 
+    const previousSelection = [...discovered]
+
     const schemaLengths = new Map<string, number>()
     const schemaLength = (definition: ToolDefinition): number => {
       const cached = schemaLengths.get(definition.name)
@@ -2415,6 +2426,7 @@ export class ToolRuntime extends Service {
       matched: matched.length,
       selected: selectedNames.length,
       tools: selected,
+      ...(local ? { activeSelection: [...discovered], evictedSelection: previousSelection.filter(name => !discovered.has(name)) } : {}),
       ...(hiddenNative.length?{ recovery:'Registered but not offered: '+hiddenNative.join(', ')+'. If the human requests action, use repair with the exact name and grounded intent. Status tools do not perform it. If forbidden or informational, do not execute.' }:{}),
     }
   }
@@ -2954,9 +2966,10 @@ export class ToolRuntime extends Service {
    * @param name - the tool name as registered.
    * @param scope - the viewing scope (the agent); omitted = the global view.
    * @param nested - whether the call is a transport sub-dispatch, not a model-direct call.
+   * @param wireOffered - exact request admission, supplied only by the internal scheduler.
    * @returns the definition that may run, or undefined when the call must be rejected.
    */
-  private resolveExecution(name: string, scope: ScopeKey | undefined, nested: boolean): ToolDefinition | undefined {
+  private resolveExecution(name: string, scope: ScopeKey | undefined, nested: boolean, wireOffered = false): ToolDefinition | undefined {
     const view = this.view(scope)
     const tool = view.visible.get(name)
     if (tool === undefined) return undefined
@@ -2972,6 +2985,7 @@ export class ToolRuntime extends Service {
       && view.visible.has(TOOL_SEARCH_NAME)
       && this.deferredMcpCatalog(view.visible.values(), scope)
       && !nested
+      && !wireOffered
       && !this.selectedMcpTools(scope).has(name)
       && !(scope !== undefined && localDiscovery(scope) && this.eagerLocalTools.get(scope)?.has(name))) {
       // Focused navigation offers this MCP schema directly for the current step.
@@ -3056,7 +3070,11 @@ export class ToolRuntime extends Service {
    * @returns the fail-closed scheduling mode.
    */
   executionMode(exec: ToolExecutionInput): ToolExecutionMode {
-    const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined)
+    return this.classifyExecution(exec)
+  }
+
+  private classifyExecution(exec: ToolExecutionInput, wireOffered = false): ToolExecutionMode {
+    const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined, wireOffered)
     if (!tool?.isConcurrencySafe) return { kind: 'exclusive' }
     try {
       const concurrencySafe: unknown = tool.isConcurrencySafe(exec.arguments)
@@ -3143,7 +3161,7 @@ export class ToolRuntime extends Service {
     }
   }
 
-  private createExecution(exec: ToolExecutionInput): ScheduledToolPreparation | { kind: 'ready'; exec: MutableToolRunContext } {
+  private createExecution(exec: ToolExecutionInput, wireOffered = false): ScheduledToolPreparation | { kind: 'ready'; exec: MutableToolRunContext } {
     const deferredContexts: UserMessage[] = []
     const token = createExecutionToken()
     const callId = exec.callId
@@ -3196,6 +3214,7 @@ export class ToolRuntime extends Service {
         throw new TypeError('tool execution arguments must be losslessly JSON-serializable')
       }
       const execution: MutableToolRunContext = { ...base, arguments: deepFreeze(detached) }
+      if (wireOffered) this.wireOfferedExecutions.set(execution, { name, agent })
       this.deferredContexts.set(execution, deferredContexts)
       this.contentFinalizers.set(execution, finalizerFor())
       this.cancellationStates.set(execution, {
@@ -3238,15 +3257,16 @@ export class ToolRuntime extends Service {
    * @returns the prepared execution plus the next scheduler stage.
    * @internal
    */
-  private async prepareScheduledExecution(input: ToolExecutionInput): Promise<ScheduledToolPreparation> {
-    return this.prepareExecution(input, prepared => prepared)
+  private async prepareScheduledExecution(input: ToolExecutionInput, wireOffered = false): Promise<ScheduledToolPreparation> {
+    return this.prepareExecution(input, prepared => prepared, wireOffered)
   }
 
   private async prepareExecution<T>(
     input: ToolExecutionInput,
     next: (prepared: ScheduledToolPreparation) => T | PromiseLike<T>,
+    wireOffered = false,
   ): Promise<T> {
-    const created = this.createExecution(input)
+    const created = this.createExecution(input, wireOffered)
     if (created.kind !== 'ready') return next(created)
     const exec = created.exec
     if (this.callerCancelled(exec)) {
@@ -3296,6 +3316,10 @@ export class ToolRuntime extends Service {
     return state.callerSignal.aborted
   }
 
+  private wasWireOffered(exec: ToolExecution): boolean {
+    const admission = this.wireOfferedExecutions.get(exec)
+    return admission !== undefined && admission.name === exec.name && admission.agent === exec.agent
+  }
   /** Canonical cancellation outcome selected by whether the tool body started. */
   private cancellationResult(exec: ToolRunContext, prior?: ToolExecutionResult): ToolExecutionResult {
     const state = this.cancellationStates.get(exec)
@@ -3325,7 +3349,7 @@ export class ToolRuntime extends Service {
     }
     exec.signal = signal
     try {
-      const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined)
+      const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined, this.wasWireOffered(exec))
       if (!tool) throw new ToolNotFoundError(exec.name)
       state.bodyInvoked = true
       const returned = await tool.execute(exec.arguments, exec)
@@ -3549,7 +3573,7 @@ export class ToolRuntime extends Service {
       if (result.isError) {
         throw new TypeError('tools/post-execute cannot replace the value of a failed result')
       }
-      const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined)
+      const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined, this.wasWireOffered(exec))
       if (tool === undefined) throw new ToolNotFoundError(exec.name)
       const replaced = this.createSuccessResult(exec, tool, decision.value)
       return this.markCanonical(exec, {
@@ -3619,7 +3643,7 @@ export class ToolRuntime extends Service {
         ...result.additionalContexts !== undefined ? { additionalContexts: result.additionalContexts } : {},
       })
     }
-    const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined)
+    const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined, this.wasWireOffered(exec))
     if (tool === undefined) throw new ToolNotFoundError(exec.name)
     const normalized = this.createSuccessResult(exec, tool, result.value)
     return this.markCanonical(exec, {

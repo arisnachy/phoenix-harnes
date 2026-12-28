@@ -24,6 +24,7 @@ interface PlannedCall {
   block: ToolCallBlock
   exec: ToolExecutionInput
   offered: boolean
+  wireOffered: boolean
 }
 
 /** Settled dispatch awaiting model-order finalization. */
@@ -242,6 +243,7 @@ export async function executeToolCalls(
   const planned: PlannedCall[] = toolCalls.map(block => ({
     block,
     offered: offeredTools?.has(block.name) ?? true,
+    wireOffered: offeredTools?.has(block.name) === true,
     exec: {
       callId: block.id,
       name: block.name,
@@ -257,7 +259,7 @@ export async function executeToolCalls(
     // Commit before classifying again so registry changes affect unstarted calls.
     // oxlint-disable-next-line typescript/no-non-null-assertion -- bounded by the loop condition
     const first = planned[next]!
-    const mode = first.offered ? ctx.tools.executionMode(first.exec).kind : 'parallel'
+    const mode = first.offered ? ctx.tools[TOOL_RUNTIME_SCHEDULER].classify(first.exec, first.wireOffered).kind : 'parallel'
     const group = mode === 'parallel' ? planned.slice(next) : [first]
     const outcome = await runGroup(
       ctx, turn, step, group, mode, signal, acceptContext, concluded, language,
@@ -405,7 +407,7 @@ async function runGroup(
       }
       return
     }
-    const prepared = await ctx.tools[TOOL_RUNTIME_SCHEDULER].prepare(call.exec)
+    const prepared = await ctx.tools[TOOL_RUNTIME_SCHEDULER].prepare(call.exec, call.wireOffered)
     throwSchedulerFailure()
     switch (prepared.kind) {
       case 'dispatch': {
@@ -440,7 +442,7 @@ async function runGroup(
       // oxlint-disable-next-line typescript/no-non-null-assertion -- bounded by the loop condition
       const nextCall = group[nextToStart]!
       if (nextToStart > 0 && mode === 'parallel' && nextCall.offered
-        && ctx.tools.executionMode(nextCall.exec).kind !== 'parallel') break
+        && ctx.tools[TOOL_RUNTIME_SCHEDULER].classify(nextCall.exec, nextCall.wireOffered).kind !== 'parallel') break
       await startCall(nextToStart)
       nextToStart++
       throwSchedulerFailure()

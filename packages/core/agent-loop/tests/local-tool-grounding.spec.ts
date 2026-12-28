@@ -39,6 +39,56 @@ function waitForIdle(ctx: Context, agent: Agent): Promise<void> {
 }
 
 describe('local model tool grounding', () => {
+  it.each(['allow', 'deny', 'revoke'] as const)('honors the exact wire offer and current permissions (%s)', async (policy) => {
+    const target = 'mcp__fixture__navigate'
+    const first = ['mcp__fixture__read_1', 'mcp__fixture__read_2', 'mcp__fixture__read_3']
+    const second = ['mcp__fixture__mail_1', 'mcp__fixture__mail_2', 'mcp__fixture__mail_3']
+    const siblings = [
+      toolCallResponse('find-first', 'tool_search', { names: first }),
+      toolCallResponse('find-second', 'tool_search', { names: second }),
+      toolCallResponse('offered-navigation', target, {}),
+      toolCallResponse('guessed-mail', second[0]!, {}),
+    ].flatMap((chunks, index) => chunks.slice(0, -2).map(chunk => 'index' in chunk ? { ...chunk, index } : chunk))
+    const adapter = new MockAdapter([
+      toolCallResponse('find-target', 'tool_search', { names: [target] }),
+      [...siblings, { type: 'finish', reason: { kind: 'tool-calls' } }],
+      textResponse('done'),
+    ])
+    const ctx = await harness(adapter, new MockAdapter([]))
+    const dispatched: string[] = []
+    const checked: string[] = []
+    try {
+      for (const name of [target, ...first, ...second, ...Array.from({ length: 17 }, (_, i) => `mcp__fixture__filler_${i}`)]) ctx.tools.register(defineContentToolFixture({
+        name, description: name, parameters: {},
+        async execute() { dispatched.push(name); return [{ type: 'text', text: name }] },
+      }))
+      ctx.on('tools/pre-execute', async (execution, next) => {
+        checked.push(String(execution.callId))
+        if (execution.callId === CallId('offered-navigation')) {
+          if (policy === 'deny') return { kind: 'deny', reason: 'test-permission-denied' }
+          if (policy === 'revoke') execution.agent?.ctx.tools.restrict({ deny: [target] })
+        }
+        return next()
+      })
+      const agent = ctx.agentLoop.create(SessionId('local-wire-offer'), { provider: 'phoenix-local', model: 'phoenix-local' })
+      send(agent, 'Help me organize my tasks.')
+      await waitForIdle(ctx, agent)
+      expect(adapter.requests[1]?.tools?.map(tool => tool.name)).toContain(target)
+      expect(adapter.requests[1]?.tools?.map(tool => tool.name)).not.toContain(second[0])
+      expect(dispatched).toEqual(policy === 'allow' ? [target] : [])
+      expect(checked).toEqual(expect.arrayContaining(['offered-navigation']))
+      expect(checked).not.toContain('guessed-mail')
+      const results = agent.session.events.filter(event => event.type === 'tool/result')
+      const navigation = results.find(event => event.data.message.source.callId === 'offered-navigation')
+      expect(navigation?.data.message.content[0]).toMatchObject({ isError: policy !== 'allow' })
+      if (policy === 'deny') expect(JSON.stringify(navigation?.data.message.content)).toContain('test-permission-denied')
+      if (policy === 'revoke') expect(navigation?.data.error?.code).toBe('UNKNOWN_TOOL')
+      expect(results.find(event => event.data.message.source.callId === 'guessed-mail')?.data.error?.code).toBe('TOOL_NOT_OFFERED')
+      expect(adapter.requests[2]?.tools?.map(tool => tool.name)).toEqual(expect.arrayContaining(second))
+      expect(adapter.requests[2]?.tools?.map(tool => tool.name)).not.toContain(target)
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('retries leaked local tool markup without executing the printed arguments', async () => {
     const adapter = new MockAdapter([
       textResponse('Voy a revisar.<tool_call><function=gmail_search><parameter=query>x</parameter></function></tool_call>'),
