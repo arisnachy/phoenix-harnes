@@ -22,10 +22,12 @@ import type {
 } from '@phoenix-ai/dsh-client-ui-conversation/client'
 import { makeTranslate } from '@phoenix-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@phoenix-ai/dsh-client-locale/src/locales/zh.ts'
+import { es as commonEs } from '@phoenix-ai/dsh-client-locale/src/locales/es.ts'
+import { en as commonEn } from '@phoenix-ai/dsh-client-locale/src/locales/en.ts'
 import { createChatStore } from '../src/client/stores.ts'
 import type { InputState } from '../src/client/input/contract.ts'
 import { ChatView } from '../src/client/chat/ChatView.tsx'
-import { zh } from '../src/client/locales.ts'
+import { en, es, zh } from '../src/client/locales.ts'
 import { AssistantNodeView } from '../src/client/chat/AssistantNodeView.tsx'
 import { CommandNodeView, ManualCompactionNodeView } from '../src/client/chat/CommandNodeView.tsx'
 import {
@@ -163,7 +165,7 @@ function emptyWorkspaces() {
   return bindSnapshotSelector(store)
 }
 
-function makeHarness(init?: Partial<ConversationSnapshot>, inputInit?: Partial<InputState>) {
+function makeHarness(init?: Partial<ConversationSnapshot>, inputInit?: Partial<InputState>, translate = makeTranslate(zh, commonZh)) {
   const { set, source } = makeSource(init)
   const input = createSnapshotStore<InputState>({ ...inputBase(), ...inputInit })
   const openDetails = vi.fn<(t: SelectionTarget) => void>()
@@ -180,7 +182,7 @@ function makeHarness(init?: Partial<ConversationSnapshot>, inputInit?: Partial<I
   // Selection rides the REAL chat store (same construction path as
   // production; the view reads it through the PropsStore useStore share).
   const chat = createChatStore().create()
-  const t = makeTranslate(zh, commonZh)
+  const t = translate
   const toolOwners: Array<{
     callId: string
     toolName: string
@@ -1133,6 +1135,30 @@ describe('ChatView', () => {
     expect(buttons[0]!.getAttribute('aria-disabled')).toBe('true')
     fireEvent.click(buttons[0]!)
     expect(h.forkAt).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['es', makeTranslate(es, commonEs)],
+    ['en', makeTranslate(en, commonEn)],
+    ['zh', makeTranslate(zh, commonZh)],
+  ] as const)('localizes code copy and confirmation in user and assistant bubbles (%s)', async (_language, translate) => {
+    const fence = String.fromCharCode(96).repeat(3)
+    const markdown = fence + '\nprint(1)\n' + fence
+    const h = makeHarness({ nodes: [user(1, markdown), assistant(2, markdown)] }, undefined, translate)
+    const view = render(<h.ChatView {...h.props} />)
+    const buttons = [...view.container.querySelectorAll<HTMLButtonElement>('.md-code-block button')]
+    expect(buttons.map(button => button.textContent)).toEqual([translate('copy'), translate('copy')])
+    const descriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    try {
+      fireEvent.click(buttons[0]!)
+      await waitFor(() => expect(buttons[0]!.textContent).toBe(translate('copied')))
+      expect(writeText).toHaveBeenCalledWith('print(1)')
+    } finally {
+      if (descriptor === undefined) Reflect.deleteProperty(navigator, 'clipboard')
+      else Object.defineProperty(navigator, 'clipboard', descriptor)
+    }
   })
 
   it('renders Markdown across history, streaming, final, and interrupted states for assistant and reference-free user messages alike', () => {
