@@ -267,9 +267,9 @@ def contract_cases(rows, limit):
     return sorted(candidates, key=lambda row: hashlib.sha256(row[0].encode()).digest())[:limit]
 
 
-def contract_accuracy(model, tokenizer, rows, seq_len, torch):
+def contract_results(model, tokenizer, rows, seq_len, torch):
     """Greedy held-out generated answers; compare the exact structured contract."""
-    correct = 0
+    correct = []
     model.eval()
     with torch.no_grad():
         for prompt, completion in rows:
@@ -285,8 +285,23 @@ def contract_accuracy(model, tokenizer, rows, seq_len, torch):
                                     max_new_tokens=answer_budget, do_sample=False,
                                     use_cache=False, pad_token_id=tokenizer.eos_token_id)
             actual = tokenizer.decode(result[0, len(ids):], skip_special_tokens=True)
-            correct += int(contract_fields(actual) == contract_fields(completion))
+            correct.append(contract_fields(actual) == contract_fields(completion))
     return correct
+
+
+def compare_contracts(cases, before, after):
+    """A gain on one tool must never cancel a regression on another."""
+    if not cases or len(cases) != len(before) or len(before) != len(after):
+        raise ValueError("Incomplete paired contract evaluation")
+    lost = []
+    gained = []
+    for (prompt, _), old, new in zip(cases, before, after):
+        if type(old) is not bool or type(new) is not bool:
+            raise ValueError("Missing contract verdict")
+        if old != new:
+            (lost if old else gained).append(hashlib.sha256(prompt.encode()).hexdigest())
+    return {"candidateContractPass": sum(after), "contractRegressions": lost,
+            "contractGains": gained, "contractRetentionPassed": not lost}
 
 
 def file_digest(path):
@@ -314,6 +329,8 @@ def checked_parent(adapter, base_id, train_ids, eval_ids):
             meta.get("weights") != file_digest(adapter / "adapter_model.safetensors") or
             meta.get("config") != file_digest(adapter / "adapter_config.json")):
         raise ValueError("Adapter or base checkpoint identity changed")
+    if meta.get("contractRetentionPassed") is False:
+        raise ValueError("Adapter lost previously verified contracts")
     previous_train = set(meta["training"])
     previous_eval = set(meta["evaluation"])
     if previous_eval & train_ids or previous_train & eval_ids:
@@ -360,7 +377,7 @@ def run_qlora(args, torch, report):
                                          local_files_only=True, use_safetensors=True)
     baseline = heldout_loss(model, testing, torch)
     cases = contract_cases(heldout, args.contract_eval_cases)
-    baseline_pass = contract_accuracy(model, tokenizer, cases, args.seq_len, torch) if cases else None
+    before = contract_results(model, tokenizer, cases, args.seq_len, torch) if cases else None
     if not args.resume_adapter:
         model = get_peft_model(model, LoraConfig(
             r=args.rank, lora_alpha=2 * args.rank, lora_dropout=0.05,
@@ -373,7 +390,7 @@ def run_qlora(args, torch, report):
     started = time.monotonic()
     optimizer = torch.optim.AdamW(trainable, lr=1e-4)
     model.train()
-    evidence = {"contractCases": len(cases), "baselineContractPass": baseline_pass} if cases else {}
+    evidence = {"contractCases": len(cases), "baselineContractPass": sum(before)} if cases else {}
     report("running", 0, args.steps, baselineLoss=baseline, evalExamples=len(testing),
            trainableParameters=trainable_count, **evidence)
     for step in range(args.steps):
@@ -398,7 +415,8 @@ def run_qlora(args, torch, report):
                peakVramMiB=torch.cuda.max_memory_allocated(0) / (1024 ** 2))
     final = heldout_loss(model, testing, torch)
     if cases:
-        evidence["candidateContractPass"] = contract_accuracy(model, tokenizer, cases, args.seq_len, torch)
+        after = contract_results(model, tokenizer, cases, args.seq_len, torch)
+        evidence.update(compare_contracts(cases, before, after))
     destination = args.output / "candidate"
     model.save_pretrained(str(destination), safe_serialization=True)
     write_json(destination / "phoenix-lineage.json", {
@@ -406,6 +424,7 @@ def run_qlora(args, torch, report):
         "config": file_digest(destination / "adapter_config.json"),
         "training": sorted(train_ids), "evaluation": sorted(eval_ids),
         "resumed": bool(args.resume_adapter),
+        "contractRetentionPassed": evidence.get("contractRetentionPassed"),
     })
     write_json(args.output / "evaluation.json", {
         "baselineLoss": baseline, "evalLoss": final, "evalExamples": len(testing),
