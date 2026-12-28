@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "6d230eb44a976fbe9fa808132593bb957c4dc6d2",
-  "publishedAt": "2026-12-27T21:47:17Z",
+  "sourceCommit": "41d460d558abb68eb768ab13ae040098a305460d",
+  "publishedAt": "2026-12-28T00:00:18Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,20 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "41d460d558abb68eb768ab13ae040098a305460d",
+      "publishedAt": "2026-12-28T00:00:18Z",
+      "summary": "Merge pull request #2799 from arisnachy/fix/local-cognition-1227",
+      "prNumber": 2799,
+      "changes": [
+        "feat(ecg): replace ECG-FM with local PULSE image and signal specialist (#2797)",
+        "fix(ecg): retain verified report receipts without reloading binary context (#2798)",
+        "perf(local): share scoped prefix, defer provider inventories and compile grouped operational lessons",
+        "perf(tools): expose authorized file metadata on first local request",
+        "fix(agent): retain verified pending work after a recovered discovery failure"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "6d230eb44a976fbe9fa808132593bb957c4dc6d2",
       "publishedAt": "2026-12-27T21:47:17Z",
