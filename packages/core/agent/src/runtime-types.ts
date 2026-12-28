@@ -292,6 +292,7 @@ declare module '@phoenix-ai/cordis' {
      * tool-call responses still publish and execute normally.
      * @param payload - agent and current request coordinates.
      * @param next - downstream review policy.
+     * Scope-filtered dispatch: agent-scoped listeners receive only that agent.
      * @mode waterfall
      */
     'agent/response-review'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; signal: AbortSignal },
