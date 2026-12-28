@@ -326,7 +326,7 @@
 
 /* A blank tab is not a web page. Keep only a small preparation indicator. */
 .browserWorkspace:not([data-browser-workspace-visible='true']) .browserPane {
-  max-height: 164px;
+  overflow: hidden;
 }
 @container (max-width: 760px) {
   .browserWorkspace[data-browser-workspace-active][data-activity-open='true'] {

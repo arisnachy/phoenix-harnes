@@ -933,7 +933,8 @@ export function MiniBrowser({
   // A deliberate request or an existing real Chromium tab is required.
   if (!show) return null
   const viewer = (
-    <section className={css.browser} data-mini-browser data-expanded={expanded ? 'true' : undefined} aria-label="Navegador de Kira">
+    <section className={css.browser} data-mini-browser data-expanded={expanded ? 'true' : undefined}
+      data-browser-pending={compact && !hasPage && !expanded ? 'true' : undefined} aria-label="Navegador de Kira">
       <div className={css.titlebar}>
         <span className={css.brand}><PhoenixLogo size={17} />
           <span title={snapshot.title || snapshot.url || 'Navegador'}>{hasPage ? snapshot.title || siteOrigin || 'Navegador' : 'Navegador de Kira'}</span>
