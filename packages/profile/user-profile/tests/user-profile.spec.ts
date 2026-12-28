@@ -167,6 +167,18 @@ describe('user profile validation and projection helpers', () => {
     expect(guidance).not.toContain('Authorized preferred name:')
   })
 
+  it('warms private greetings without guessing titles or disclosing profile fields', () => {
+    const permitted = { preferredName: 'Ari', professionalTitle: 'Dr.', profession: 'Medicina' }
+    expect(renderHumanConnection(permitted)).toContain('mistyped hello')
+    expect(renderHumanConnection(permitted)).toContain('relevant examples only: Medicina')
+    const formal = renderHumanConnection({ ...permitted, addressingMode: 'title' })
+    expect(formal).toContain('authorized title once')
+    expect(formal).not.toContain('Ari')
+    const none = renderHumanConnection({ ...permitted, addressingMode: 'none' })
+    expect(none).not.toMatch(/Ari|Medicina|Dr\.|mistyped hello/)
+    expect(renderHumanConnection({})).toBe('')
+  })
+
   it('places consent-filtered address in the durable system section, including fast turns', () => {
     const configured = mergeUserProfile(profile(), {
       preferredName: 'Aris', professionalTitle: 'Dr.', profession: 'Médico',
