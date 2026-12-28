@@ -3147,6 +3147,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'payload', description: '.signal - the turn abort signal. Scope-filtered dispatch (`@phoenix-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
   },
   {
+    name: 'agent/response-review',
+    mode: 'waterfall',
+    signature: '\'agent/response-review\'(this: Scoped<Agent>, payload: { agent: Agent; turn: number; step: number; signal: AbortSignal }, next: () => Promise<((text: string) => UserMessage | undefined) | undefined>, ): Promise<((text: string) => UserMessage | undefined) | undefined>',
+    summary: 'Prepare an optional deterministic final-text reviewer before streaming.',
+    description: 'Prepare an optional deterministic final-text reviewer before streaming. A reviewer may return a private correction message for another step or throw a terminal failure. The engine holds candidate chunks until reviewed; tool-call responses still publish and execute normally.',
+    parameters: [{ name: 'payload', description: 'agent and current request coordinates.' }, { name: 'next', description: 'downstream review policy. Scope-filtered dispatch: agent-scoped listeners receive only that agent.' }],
+  },
+  {
     name: 'agent/session-start',
     mode: 'emit',
     signature: '\'agent/session-start\'(this: Scoped<Agent>, payload: { agent: Agent; source: SessionStartSource }): void',
