@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { LivingMascot } from '../src/client/chat/LivingMascot.tsx'
+import { LivingMascot, mascotPose } from '../src/client/chat/LivingMascot.tsx'
 
 afterEach(() => {
   cleanup()
@@ -69,7 +69,7 @@ it('changes welcome rituals with local time and yields to work and calendar even
   const { container, rerender } = render(<LivingMascot pose="coffee" large hour={6} />)
   const ritual = () => container.querySelector('[data-finix-ritual]')?.getAttribute('data-finix-ritual')
   expect(ritual()).toBe('coffee')
-  for (const [hour, name] of [[12,'butterfly'],[19,'fireflies'],[22,'moon'],[5,'moon']] as const) {
+  for (const [hour, name] of [[12,'sketch'],[15,'ukulele'],[19,'storybook'],[22,'pillow'],[5,'pillow']] as const) {
     rerender(<LivingMascot pose="welcome" large hour={hour} />)
     expect(ritual()).toBe(name)
   }
@@ -77,4 +77,13 @@ it('changes welcome rituals with local time and yields to work and calendar even
     rerender(<LivingMascot pose={pose} large hour={14} />)
     expect(ritual()).toBeUndefined()
   }
+})
+
+it('distinguishes actual modeling and training tools from ordinary chat', () => {
+  const running = { phase: 'running-tools', activity: 'executing' } as const
+  expect(mascotPose({ ...running, detail: 'phoenix_3d' })).toBe('hologram')
+  expect(mascotPose({ ...running, detail: 'memory_teach' })).toBe('study')
+  expect(mascotPose({ phase: 'thinking', activity: 'thinking', detail: 'phoenix_3d' })).toBe('thinking')
+  const view = render(<LivingMascot pose="hologram" activity="executing" />)
+  expect(view.container.querySelector('[data-finix-ritual="hologram"]')).toBeTruthy()
 })

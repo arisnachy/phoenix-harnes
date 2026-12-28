@@ -1,4 +1,4 @@
-import { finixFriendName, useFinixAvatarStyle } from './FinixFriends.tsx'
+import { FinixFriend, friendFor, finixFriendName, useFinixAvatarStyle } from './FinixFriends.tsx'
 import { memo } from 'react'
 import { MarkdownText } from '@phoenix-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime } from '@phoenix-ai/dsh-client-ui-slots'
@@ -240,7 +240,12 @@ export const KiraTeamMessageView = memo(function KiraTeamMessageView({
                 data-team-target-status={targetStatus ?? 'provisioning'}
                 role="status"
               >
-                <span className={css.statusDot} aria-hidden="true" />
+                {finix && target && target.kind !== 'kira' && runningStatus(targetStatus) && targetStatus !== 'provisioning' ? (
+                  <span className={css.handoff} aria-hidden="true">
+                    <span>✉</span>
+                    <FinixFriend id={friendFor(target.kind)} state="work" />
+                  </span>
+                ) : <span className={css.statusDot} aria-hidden="true" />}
                 {t?.(targetStatusKey) ?? STATUS_FALLBACK[targetStatusKey] ?? targetStatusKey}
               </span>
             )}

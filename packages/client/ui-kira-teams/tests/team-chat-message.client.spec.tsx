@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { setFinixAvatarStyle } from '../src/client/FinixFriends.tsx'
 import { cleanup, render } from '@testing-library/react'
 import type { ComponentType } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -88,6 +89,23 @@ describe('KIRA Team chat message', () => {
     expect(view.container.querySelector('[data-engine-model="gpt-6.1-sol"]')).toBeNull()
   })
 
+  it('brings the specialist into an active Finix handoff only while working', () => {
+    setFinixAvatarStyle(true)
+    try {
+      const assignment = node({ senderId: 'root', senderName: 'lead', targetId: 'a',
+        targetName: 'la-forja', purpose: 'assignment' })
+      const show = (status: 'working' | 'done') => <View node={assignment} useProjection={() => ({
+        a: { id: 'a', name: 'La Forja', avatar: 'atlas', role: 'skill.engineering', status },
+      })} />
+      const view = render(show('working'))
+      expect(view.container.querySelector('[data-team-target-status] [data-friend="timo"]')).toBeTruthy()
+      view.rerender(show('done'))
+      expect(view.container.querySelector('[data-team-target-status]')).toBeNull()
+    } finally {
+      cleanup()
+      setFinixAvatarStyle(false)
+    }
+  })
   it('shows Kira with her avatar when a real teammate delegation enters chat', () => {
     const view = render(<View node={node({
       senderId: 'root',

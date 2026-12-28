@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render } from '@testing-library/react'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { TurnStatus } from '../src/client/chat/ToolActivityFlow.tsx'
 
 afterEach(cleanup)
@@ -17,4 +17,21 @@ it('keeps Finix informative when the public summary expires and shows activity o
   expect(view.getByText('status.thinking')).toBeTruthy()
   fireEvent.click(button)
   expect(view.getByText('status.awaitingResult')).toBeTruthy()
+})
+
+it('jumps to the last operation and focuses the draft without changing it', () => {
+  const view = render(<div data-conversation-scroll="">
+    <div data-chat-flow-kind="tool-activity" data-testid="ops" />
+    <TurnStatus startTime={Date.now() - 5000} expiresAfterMs={null}
+      t={key => String(key)} progress={{ phase: 'running-tools', activity: 'executing', operations: 1 }} />
+    <div data-composer-seat=""><textarea defaultValue="pending" /></div>
+  </div>)
+  const scroll = vi.fn()
+  view.getByTestId('ops').scrollIntoView = scroll
+  fireEvent.click(view.getByRole('button', { name: 'status.activityDetails' }))
+  fireEvent.click(view.getByRole('button', { name: 'status.viewActivity' }))
+  expect(scroll).toHaveBeenCalledTimes(1)
+  fireEvent.click(view.getByRole('button', { name: 'status.steer' }))
+  expect(document.activeElement).toBe(view.getByRole('textbox'))
+  expect(view.getByDisplayValue('pending')).toBeTruthy()
 })
