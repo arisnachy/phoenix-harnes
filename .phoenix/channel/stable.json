@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "19064ff137737690dfaaa91f46b1f558bae81f88",
-  "publishedAt": "2026-12-28T10:26:49Z",
+  "sourceCommit": "f0874d0e1a8885ccabe3f7c278ee23e54f646179",
+  "publishedAt": "2026-12-28T21:02:58Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,25 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "f0874d0e1a8885ccabe3f7c278ee23e54f646179",
+      "publishedAt": "2026-12-28T21:02:58Z",
+      "summary": "Merge pull request #2814 from arisnachy/fix/finix-warm-address-1228",
+      "prNumber": 2814,
+      "changes": [
+        "fix(academy): block continued training on lost tool contracts",
+        "fix(chat): localize copy controls in user markdown (#2808)",
+        "fix(harness): validate explicit response contracts before publication (#2809)",
+        "fix(harness): remove artificial response blocks and preserve tool offers (#2810)",
+        "fix(finix): keep activity visible, add draft shortcuts and welcome everyday warmth",
+        "feat(finix): animate daily rituals, live work and specialist handoffs",
+        "fix(finix): reconcile quiet running sessions without replaying actions",
+        "fix(tools): expose authorized reader for explicit local document analysis",
+        "feat(profile): personalize private greetings and relevant professional examples",
+        "test(finix): assert long wait copy and continuous clock after steering"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "19064ff137737690dfaaa91f46b1f558bae81f88",
       "publishedAt": "2026-12-28T10:26:49Z",
