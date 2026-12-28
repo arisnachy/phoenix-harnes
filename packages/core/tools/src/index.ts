@@ -455,9 +455,13 @@ function localInitialCapability(text: string): readonly string[] {
   }
   // A specific local file can be read without enumerating the directory.
   // Only offer the schema. Normal path, scope and dispatch checks still apply.
-  if (!/https?:\/\//u.test(query)
-    && /^(?:por favor,?\s+|please\s+)?(?:lee|leeme|read|inspect|inspecciona)\s/u.test(query.trimStart())
-    && /(?:\b(?:archivo|fichero|file)\b|[\w-]+\.[a-z0-9]{1,12}\b)/u.test(query)) {
+  const explicitRead = /^(?:por favor,?\s+|please\s+)?(?:lee|leeme|read|inspect|inspecciona)\s/u.test(query.trimStart())
+    && /(?:\b(?:archivo|fichero|file)\b|[\w-]+\.[a-z0-9]{1,12}\b)/u.test(query)
+  // Analysis of a named local document needs the reader, not connector discovery.
+  const documentAnalysis = /(?:^|\s)(?:revisar?|analizar?|resume|resumir|examina|review|analy[sz]e|summarize|examine)\s/u.test(query)
+    && /(?:[a-z]:[\\/]|(?:^|[\s"'])(?:\.{0,2}\/|~\/))[^?\r\n]*\.[a-z0-9]{1,12}\b/u.test(query)
+    && !/\b(?:no|nunca|sin|never|without|don't)\s+(?:lo\s+)?(?:rev\w*|anal\w*|le[ae]\w*|abr\w*|read|open|inspect|exam\w*)\b/u.test(query)
+  if (!/\w+:\/\//u.test(query) && (explicitRead || documentAnalysis)) {
     result.push('read')
     if (/\b(?:cuantas veces|ocurrencias|coincidencias|how many times|occurrences|matches)\b/u.test(query)) result.push('grep')
   }
