@@ -203,7 +203,7 @@ function TurnMaxTokensItem({ t }: {
  * scan as the composer, minus the lexicon: sent tokens were validated at
  * compose time, so shape alone decorates).
  */
-function projectUserText(text: string, sessionLabels: readonly string[]): ReactNode {
+function projectUserText(text: string, sessionLabels: readonly string[], t: ChatViewSlotProps['t']): ReactNode {
   const ranges: { start: number; end: number; label: string; kind: 'session' | 'plain' }[] = []
   for (const rawLabel of [...new Set(sessionLabels)].sort((a, b) => b.length - a.length)) {
     const label = `@${rawLabel}`
@@ -229,7 +229,7 @@ function projectUserText(text: string, sessionLabels: readonly string[]): ReactN
   // sees their **bold**, lists, and code blocks instead of the raw source.
   // Bubbles that DO carry reference chips keep the exact plain-segment flow:
   // per-segment block rendering would break chip inline geometry.
-  if (ranges.length === 0) return <MarkdownText text={text} />
+  if (ranges.length === 0) return <MarkdownText text={text} codeLabels={{ copyLabel: t('copy'), copiedLabel: t('copied') }} />
   ranges.sort((a, b) => a.start - b.start
     || (a.kind === b.kind ? b.end - a.end : a.kind === 'session' ? -1 : 1))
   const parts: ReactNode[] = []
@@ -359,10 +359,14 @@ function UserStyleBubble({
           </div>
         )}
         {showBubble && <div className={css.bubble}>
-          {projectUserText(visibleText, referenceLabels)}
+          {projectUserText(visibleText, referenceLabels, t)}
           {rest.map((block, i) => <JsonBlock key={i} label={t('message.extraBlock')} payload={block} truncatedLabel={truncated} />)}
         </div>}
-        {sheetMessage.attachment&&<div className={css.referenceSummary}>▤ {sheetMessage.attachment.title} · revisión {sheetMessage.attachment.revision} adjunta</div>}
+        {sheetMessage.attachment && (
+          <div className={css.referenceSummary}>
+            ▤ {sheetMessage.attachment.title} · revisión {sheetMessage.attachment.revision} adjunta
+          </div>
+        )}
         {referenceLabels.length > 0 && (
           <div className={css.referenceSummary}>
             {t('message.referenceSummary', { labels: referenceLabels.join(t('message.referenceSeparator')) })}
