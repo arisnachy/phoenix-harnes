@@ -1997,6 +1997,30 @@ it.each([
   } finally { await ctx.fiber.dispose() }
 })
 
+it.each([
+  ['Revisa el CSV local C:\\Temp\\ventas.csv y dime el total. No modifiques nada.', true],
+  ['¿Puedes analizar el documento /tmp/report.txt?', true],
+  ['Please summarize ./samples/annual report.md', true],
+  ['Review https://example.org/report.csv', false],
+  ['No revises C:\\Temp\\ventas.csv', false],
+  ['Analiza el problema sin abrir /tmp/private.txt', false],
+  ['Revisa el diseño de example.com', false],
+] as const)('seeds only an authorized local reader for document analysis: %s', async (text, expected) => {
+  const adapter = new NavigationAdapter([{ text: 'Done.' }])
+  const ctx = await mountAgentLoop(adapter)
+  for (const name of ['read', 'pwsh', 'mcp__supabase__run_notebook']) ctx.tools.register(tool(name))
+  const agent = ctx.agentLoop.create(SessionId('local-analysis'), { provider: 'phoenix-local', model: 'navigation-test' })
+  try {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message(text, { kind: 'user' }))
+    await idle
+    const names = adapter.requests[0]?.tools?.map(item => item.name) ?? []
+    expect(names.includes('read')).toBe(expected)
+    expect(names).not.toContain('mcp__supabase__run_notebook')
+    expect(names).not.toContain('pwsh')
+  } finally { await ctx.fiber.dispose() }
+})
+
 it('offers a complete authorized no-overwrite file workflow on the first step', async () => {
   const adapter = new NavigationAdapter([{ text: 'Done.' }])
   const ctx = await mountAgentLoop(adapter)
