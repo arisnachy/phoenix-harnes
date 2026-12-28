@@ -726,3 +726,17 @@ describe('bounded local spill projection', () => {
     expect(textOf(result.content)).toContain('/spill/mixed_context-part-0.txt')
   })
 })
+
+it('counts complete JSON array results without guessing from previews, nested rows or invalid JSON', async () => {
+  const { ctx, spill } = await setup({ maxInlineBytes: 256 })
+  const body = JSON.stringify(Array.from({ length: 117 }, () => ({ nested: [1, 2], text: '],[' })))
+  for (const [name, value] of [['rows', body], ['partial', body.slice(0, -1)], ['wrapped', JSON.stringify({ rows: body })]] as const) {
+    ctx.tools.register(textTool(name, value))
+    const result = await ctx.tools.execute(exec(name))
+    const preview = textOf(result.content)
+    expect(Buffer.byteLength(preview)).toBeLessThanOrEqual(256)
+    expect(spill?.saves.at(-1)?.content).toBe(value)
+    if (name === 'rows') expect(preview).toContain('Returned JSON array length: 117.')
+    else expect(preview).not.toContain('Returned JSON array length')
+  }
+})

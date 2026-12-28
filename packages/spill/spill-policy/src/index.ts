@@ -101,10 +101,20 @@ function preview(text: string, budget: number): { text: string; omitted: Omitted
   return { text: kept.text, omitted: kept.omittedBytes }
 }
 
+// Count the returned page, not a remote collection. Never guess cardinality
+// from a partial preview or parse unbounded tool output on the host thread.
+function arraySummary(text: string, bytes: number): string {
+  if (bytes > 2 * 1024 * 1024 || !/^\s*\[/u.test(text)) return ''
+  try {
+    const payload: unknown = JSON.parse(text)
+    return Array.isArray(payload) ? 'Returned JSON array length: ' + String(payload.length) + '. ' : ''
+  } catch { return '' }
+}
+
 /** The spill-notice line for a given omission + saved reference (no preview, no leading blank line). */
-function spillNotice(omitted: Omitted, ref: SpillRef): string {
+function spillNotice(omitted: Omitted, ref: SpillRef, summary: string): string {
   const omission = describeOmitted(omitted, 'bytes')
-  return `(${omission} Full formatted result stored at: ${ref.locator}. ${ref.retrievalHint})`
+  return `(${omission} ${summary}Full formatted result stored at: ${ref.locator}. ${ref.retrievalHint})`
 }
 
 export function apply(ctx: Context, config: Config): void {
@@ -182,10 +192,13 @@ export function apply(ctx: Context, config: Config): void {
     // count (the full byte total): its digit count bounds the real count's, so
     // the reserved size is a safe upper bound and the final notice is never
     // longer than what we reserved. `\n\n` is the 2-byte join.
-    const reserve = Buffer.byteLength(spillNotice({ kind: 'exact', count: totalBytes }, ref), 'utf8') + 2
+    const base = Buffer.byteLength(spillNotice({ kind: 'exact', count: totalBytes }, ref, ''), 'utf8') + 2
+    const candidate = arraySummary(text, totalBytes)
+    const summary = base + candidate.length <= cap ? candidate : ''
+    const reserve = base + summary.length
     const previewBudget = Math.max(0, cap - reserve)
     const { text: previewText, omitted } = preview(text, previewBudget)
-    const notice = spillNotice(omitted, ref)
+    const notice = spillNotice(omitted, ref, summary)
     const replacedText = previewText.length > 0 ? `${previewText}\n\n${notice}` : notice
     // Invariant: the policy NEVER emits a replacement larger than the cap. When
     // the notice alone exceeds maxInlineBytes (a tiny cap or a long spill root),
