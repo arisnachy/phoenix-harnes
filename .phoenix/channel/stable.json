@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "90cc328e8366ddc18c665ed37bb3050f6240ee23",
-  "publishedAt": "2026-12-28T02:45:09Z",
+  "sourceCommit": "19064ff137737690dfaaa91f46b1f558bae81f88",
+  "publishedAt": "2026-12-28T10:26:49Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "19064ff137737690dfaaa91f46b1f558bae81f88",
+      "publishedAt": "2026-12-28T10:26:49Z",
+      "summary": "fix(strata): recover last verified control after incomplete update (#2806)",
+      "prNumber": 2806,
+      "changes": [
+        "fix(strata): recover last verified control after incomplete update (#2806)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "90cc328e8366ddc18c665ed37bb3050f6240ee23",
       "publishedAt": "2026-12-28T02:45:09Z",
