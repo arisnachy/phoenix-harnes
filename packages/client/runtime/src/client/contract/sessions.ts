@@ -92,6 +92,8 @@ export interface SessionProvideDescriptor {
 
 /** The sessions-service face injected as `ctx.sessions`. */
 export interface ISessions {
+  /** Reconcile the selected running session after a quiet interval. */
+  checkQuietTurn?(sessionId: SessionId): Promise<void>
   /** The useSessions standard feed (list rows + current selection; read face — writes stay inside the domain). */
   readonly list: ObservableSnapshot<SessionListState>
   /** Atomic current-session provide projection (the renderer host's `sessions.provideInfo` feed). */

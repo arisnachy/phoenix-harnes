@@ -398,6 +398,11 @@ export class SessionRuntime implements ISessions {
    * Refresh one direct-child catalog.
    * @param parentSessionId - catalog owner.
    */
+  async checkQuietTurn(sessionId: SessionId): Promise<void> {
+    const state = this.list.getSnapshot()
+    if (state.current === sessionId && state.byId[sessionId]?.running) await this.refresh()
+  }
+
   refreshSubagents(parentSessionId: SessionId): Promise<void> {
     return this.manager.refreshSubagents(parentSessionId)
   }

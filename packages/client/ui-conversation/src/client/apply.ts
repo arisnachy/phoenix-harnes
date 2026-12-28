@@ -719,6 +719,7 @@ export function apply(ctx: Context): void {
           return workspaces.openPath(resolveWorkspacePath(cwd, path))
         },
         loadOlder: () => { void scoped.loadOlder() },
+        refreshTurnStatus: sessions.checkQuietTurn?.bind(sessions, sessionId),
         stopDesktopTurn: () => { void scoped.cancel().catch(() => undefined) },
         loadImage: attachment => conversation.resolveImage(sessionId, attachment),
         // Unregistered 'trajectory' id is safe: the tab ring falls back to

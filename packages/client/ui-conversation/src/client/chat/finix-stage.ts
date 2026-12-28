@@ -3,7 +3,7 @@ import { AmbientLight, Color, DirectionalLight, Group, Mesh, MeshBasicMaterial, 
 import type { AmbientSeason } from '../skeleton/AmbientLiving.tsx'
 import type { MascotPose } from './LivingMascot.tsx'
 
-type State = { pose: MascotPose; motion: string }
+type State = { pose: MascotPose; motion: string; ritual?: string | undefined }
 const tau = Math.PI * 2
 let active = 0
 
@@ -115,7 +115,7 @@ export function mountFinix(canvas: HTMLCanvasElement, season: AmbientSeason, cur
     if(now-previous<1000/30-1)return
     elapsed+=Math.min(60,now-previous)/1000
     previous=now
-    const { pose,motion }=current()
+    const { pose,motion,ritual }=current()
     if(action!==motion+pose){action=motion+pose;start=elapsed}
     const t=elapsed-start
     const dancing=motion==='dance'&&t<2.4
@@ -132,6 +132,16 @@ export function mountFinix(canvas: HTMLCanvasElement, season: AmbientSeason, cur
     head.rotation.y=scan?.17*Math.sin(t*3):rest?0:.17*gaze+.14*Math.sin(elapsed*1.7)
     head.rotation.x=scan?.21+.05*Math.cos(4*t):work?.14+.1*Math.sin(6*t):.045*Math.sin(2*t)
     head.rotation.z=rest?-.15:.08*Math.sin(t*2)-.08*beat
+    if (ritual==='sketch' || ritual==='storybook' || pose==='study' || pose==='hologram') {
+      head.rotation.x=.15+.045*Math.sin(t*4)
+      head.rotation.y=.12*Math.sin(t*2.5)
+    } else if (ritual==='ukulele') {
+      head.rotation.z=.12*Math.sin(t*tau/1.6)
+      root.rotation.z=.04*Math.sin(t*tau/.8)
+    } else if (ritual==='pillow') {
+      head.rotation.z=-.14+.04*Math.cos(t*tau/5)
+      head.rotation.x=.12
+    }
     if (pose === 'coffee') {
       const sip = Math.max(0, -Math.cos(t*tau/6))
       head.rotation.x += .16*sip
@@ -139,7 +149,7 @@ export function mountFinix(canvas: HTMLCanvasElement, season: AmbientSeason, cur
     }
     tail.rotation.z=.18*Math.sin(elapsed*3)
     crest.rotation.z=.12*Math.sin(elapsed*4)
-    const blink=pose==='sleep'?.065:Math.max(.07,Math.min(1,Math.abs(elapsed%4.7-3.9)*10))
+    const blink=pose==='sleep'||(ritual==='pillow' && t%5>3.4)?.065:Math.max(.07,Math.min(1,Math.abs(elapsed%4.7-3.9)*10))
     for(const { s,eye,wing,foot } of sides){
       eye.scale.y=blink
       wing.rotation.z=s*(.14+.12*Math.sin(elapsed*3)+jump*.84+Math.abs(beat)*.94)

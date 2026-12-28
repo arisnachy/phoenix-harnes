@@ -1412,6 +1412,16 @@ export function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = 
   readonly t: ChatViewSlotProps['t']
 }) {
   const [expanded, setExpanded] = useState(false)
+  const panel = useRef<HTMLDivElement>(null)
+  const [targets, setTargets] = useState<{ composer?: HTMLTextAreaElement; activity?: HTMLElement }>({})
+  useEffect(() => {
+    if (!expanded) return
+    const root = panel.current?.closest('[data-conversation-scroll]')
+    const composer = root?.querySelector<HTMLTextAreaElement>('[data-composer-seat] textarea:not(:disabled)')
+    const activity = root?.querySelectorAll<HTMLElement>('[data-chat-flow-kind="tool-activity"]')
+    const last = progress.operations ? activity?.item(activity.length - 1) : null
+    setTargets({ ...(composer ? { composer } : {}), ...(last ? { activity: last } : {}) })
+  }, [expanded, progress.operations, progress.activity])
   const [mountedAt] = useState(() => Date.now())
   const anchor = startTime ?? mountedAt
   const [elapsedMs, setElapsedMs] = useState(() => Math.max(0, Date.now() - anchor))
@@ -1491,6 +1501,7 @@ export function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = 
   }
   return (
     <div
+      ref={panel}
       className={chatCss.turnStatus + ' ' + chatCss.livingStatus}
       data-centered={centered ? 'true' : undefined}
       data-phase={progress.phase}
@@ -1509,6 +1520,13 @@ export function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = 
         <span>{t(statusKey)}</span>
         {progress.operations !== undefined && <span>{t('status.operations')} · {progress.operations}</span>}
         <span aria-live="off">{formatRunDuration(elapsedMs, t)}</span>
+        {targets.activity && <button type="button" onClick={() => targets.activity?.scrollIntoView({ block: 'center' })}>
+          {t('status.viewActivity')}
+        </button>}
+        {targets.composer && <button type="button" onClick={() => {
+          targets.composer?.focus()
+          setExpanded(false)
+        }}>{t('status.steer')}</button>}
       </span>}
       {expanded ? null : publicSummary !== undefined ? <FinixSummaryDisclosure key={publicSummary.title} section={publicSummary} /> : (
         <span className={chatCss.turnStatusText}
