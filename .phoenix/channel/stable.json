@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "41d460d558abb68eb768ab13ae040098a305460d",
-  "publishedAt": "2026-12-28T00:00:18Z",
+  "sourceCommit": "032b33e0708d99dac39ea7c3c988e2c20c987229",
+  "publishedAt": "2026-12-28T00:29:50Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,18 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "032b33e0708d99dac39ea7c3c988e2c20c987229",
+      "publishedAt": "2026-12-28T00:29:50Z",
+      "summary": "Merge pull request #2800 from arisnachy/fix/file-output-scope-1227",
+      "prNumber": 2800,
+      "changes": [
+        "fix(agent): separate JSON file instructions from the chat response contract",
+        "perf(local): seed authorized file operations together for no-overwrite tasks",
+        "fix(local): align the initial response instruction with file output validation"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "41d460d558abb68eb768ab13ae040098a305460d",
       "publishedAt": "2026-12-28T00:00:18Z",
