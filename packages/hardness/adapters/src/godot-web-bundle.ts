@@ -73,11 +73,12 @@ function magic(file: string): Buffer {
 }
 function validateExport(exportDir: string): { files: Array<{ name: string; source: string; bytes: number }>; bytes: number } {
   const names = readdirSync(exportDir)
+  if (names.includes('play.html')) throw new Error('play.html is reserved for the trusted Phoenix game window.')
   if (names.length < 4 || names.length > MAX_FILES) throw new Error('Godot export must contain 4–40 flat resource files.')
   for (const name of ['index.html', 'index.js', 'index.wasm', 'index.pck']) {
     if (!names.includes(name)) throw new Error('Missing Godot Web export file: ' + name)
   }
-  const files = names.map(name => {
+  const files = names.map((name) => {
     const source = exactFile(exportDir, name)
     const bytes = statSync(source).size
     if (bytes <= 0) throw new Error('Empty Godot Web asset: ' + name)
@@ -162,6 +163,26 @@ export function serveGodotWebFile(req: IncomingMessage, res: ServerResponse): vo
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405).end(); return }
   const root = join(ROOT, token)
+  if (name === 'play.html') {
+    try { exactFile(realpathSync(root), 'index.html') }
+    catch { res.writeHead(404).end(); return }
+    // Never navigate directly into untrusted same-origin game JavaScript.
+    // The trusted standalone player has no script of its own and the game
+    // retains the same opaque iframe origin used inside the chat.
+    const page = '<!doctype html><html lang="es"><head><meta charset="utf-8">' +
+      '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+      '<title>PHOENIX Game Studio</title><style>html,body{margin:0;width:100%;height:100%;background:#10141d}' +
+      'iframe{display:block;width:100%;height:100%;border:0}</style></head><body>' +
+      '<iframe title="PHOENIX Game Studio" src="index.html" sandbox="allow-scripts allow-pointer-lock" ' +
+      'allow="autoplay; fullscreen" allowfullscreen referrerpolicy="no-referrer"></iframe></body></html>'
+    res.setHeader('Content-Type','text/html; charset=utf-8')
+    res.setHeader('Content-Security-Policy',"default-src 'none';script-src 'none';style-src 'unsafe-inline';frame-src 'self';frame-ancestors 'none';base-uri 'none';form-action 'none'")
+    res.setHeader('Cache-Control','no-store')
+    res.setHeader('X-Content-Type-Options','nosniff')
+    res.setHeader('Referrer-Policy','no-referrer')
+    res.writeHead(200).end(req.method==='HEAD'?undefined:page)
+    return
+  }
   let target: string
   try {
     target = exactFile(realpathSync(root), name)
@@ -184,8 +205,8 @@ export function serveGodotWebFile(req: IncomingMessage, res: ServerResponse): vo
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
   if (extname(name).toLowerCase() === '.html') {
-    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src " + origin + " 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; " +
-      "style-src " + origin + " 'unsafe-inline'; img-src " + origin + " data: blob:; font-src " + origin + " data:; media-src " + origin + " data: blob:; " +
+    res.setHeader('Content-Security-Policy', "sandbox allow-scripts allow-pointer-lock; default-src 'none'; script-src " + origin + " 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; " +
+      'style-src ' + origin + " 'unsafe-inline'; img-src " + origin + ' data: blob:; font-src ' + origin + ' data:; media-src ' + origin + ' data: blob:; ' +
       'connect-src ' + origin + "; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
   }
   res.statusCode = 200

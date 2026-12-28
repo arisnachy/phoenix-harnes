@@ -36,7 +36,7 @@ Para una demo de un solo nivel ya existe `examples/game-studio/street-brawler-de
 
 ## Godot Game Studio: instalación y uso real obligatorios cuando corresponda
 
-Kira debe abrir primero `.agents/skills/phoenix-game-studio/SKILL.md` y usar el router real `game-tools.mjs route`. Para juegos de acción, lucha o 3D de calidad de producción, el motor de autoría es **Godot**, incluso si el resultado debe jugarse dentro del chat en HTML5 independiente. No basta con mencionar el motor ni publicar una imagen. Ejecuta realmente el flujo oficial para un proyecto nuevo:
+Kira debe abrir primero `.agents/skills/phoenix-game-studio/SKILL.md` y usar el router real `game-tools.mjs route`. Para juegos de acción, lucha o 3D de calidad de producción, el motor de autoría es **Godot**, también cuando el resultado se juega dentro del chat mediante un export Godot Web nativo. No basta con mencionar el motor ni publicar una imagen. Ejecuta realmente el flujo oficial para un proyecto nuevo:
 
 ```sh
 node examples/game-studio/godot/bootstrap.mjs doctor
@@ -45,7 +45,7 @@ node examples/game-studio/godot/bootstrap.mjs setup --project "RUTA/NUEVO-JUEGO"
 
 `setup` instala Godot por un gestor autorizado solo si falta, verifica `--version`, crea escenas/scripts reales y ejecuta importación, prueba `tests/smoke.gd` y 120 fotogramas headless. Requiere permiso para instalar herramientas concedido por la misión; no se ejecuta al inicio de Phoenix. Con un proyecto existente el generador **no sobrescribe archivos**. Si la misión no autoriza software nuevo, ejecuta `doctor` y solicita autorización antes de usar `--allow-install`. Si la verificación devuelve bloqueo, no digas «Godot instalado y funcionando».
 
-La demo nativa es un andamiaje técnico con animaciones procedurales, héroe y jefe de dos fases; no contiene arte ni audio de producción. Transforma los presets ilustrados de todos los actores, ataques, escenarios y efectos en `AnimatedSprite2D/AnimationPlayer`, escenas, colisiones y sonidos realmente utilizados; ejecuta el editor y prueba visual/sonoramente. Si Godot AI MCP está conectado, utiliza las herramientas verdaderas de Godot AI; si no, usa el CLI de Godot, sin fingir que hay MCP. Para juegos dentro del chat, entrega **además** HTML5 autocontenido, porque la exportación de Godot usa varios archivos.
+La demo nativa es un andamiaje técnico con animaciones procedurales, héroe y jefe de dos fases; no contiene arte ni audio de producción. Transforma los presets ilustrados de todos los actores, ataques, escenarios y efectos en `AnimatedSprite2D/AnimationPlayer`, escenas, colisiones y sonidos realmente utilizados; ejecuta el editor y prueba visual/sonoramente. Si Godot AI MCP está conectado, utiliza las herramientas verdaderas de Godot AI; si no, usa el CLI de Godot, sin fingir que hay MCP. Para juegos Godot dentro del chat, exporta el mismo proyecto a Web con Compatibility y monohilo, y publica el directorio con phoenix_game godot_export_dir. Usa godot_live_dir para el progreso visual real. No conviertas el juego en un HTML independiente.
 
 ## Kira: el manifiesto y el preflight van PRIMERO, nunca después del rechazo
 

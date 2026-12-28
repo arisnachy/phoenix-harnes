@@ -57,6 +57,12 @@ describe('Godot Web project playback host', () => {
       expect(html.status).toBe(200)
       expect(html.headers.get('content-type')).toContain('text/html')
       expect(html.headers.get('content-security-policy')).toContain('wasm-unsafe-eval')
+      expect(html.headers.get('content-security-policy')).toContain('sandbox allow-scripts allow-pointer-lock')
+      const wrapper = await fetch(base + receipt.url.replace('index.html','play.html'))
+      expect(wrapper.status).toBe(200)
+      expect(wrapper.headers.get('content-security-policy')).toContain("script-src 'none'")
+      expect(await wrapper.text()).toContain('sandbox="allow-scripts allow-pointer-lock"')
+
       expect(html.headers.get('content-security-policy')).toContain("object-src 'none'")
       expect(html.headers.get('access-control-allow-origin')).toBe('*')
       expect(await html.text()).toContain('new Engine')

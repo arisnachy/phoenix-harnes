@@ -215,7 +215,7 @@ describe('Phoenix Game Studio cross-genre contracts', () => {
       data: gameHtml(),
     })
     render(<UniversalArtifactSurface artifact={artifact} onStop={() => {}} />)
-    const frame = screen.getByTitle('Game diagnostics')
+    const frame = screen.getByTitle(manifest.title)
     expect(frame.getAttribute('srcdoc')).toContain('data-phoenix-game-error')
     expect(frame.getAttribute('style')).toContain('height: 460px')
   })

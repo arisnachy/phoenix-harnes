@@ -45,13 +45,20 @@ describe('Godot Web export preflight (structural, not runtime certification)', (
     expect(() => inspectGodotWebExport(path, '../index.html')).toThrow('simple .html')
     expect(() => inspectGodotWebExport(path, 'index.js')).toThrow('simple .html')
   })
-  it('rejects required files that escape the export root through symlinks', () => {
+  it('rejects required files that escape the export root through symlinks', ({ skip }) => {
     const path = candidate()
     const foreign = join(mkdtempSync(join(tmpdir(), 'phoenix-web-outside-')), 'index.wasm')
     temporary.push(join(foreign, '..'))
     writeFileSync(foreign, Buffer.from([0, 97, 115, 109, 1]))
     rmSync(join(path, 'index.wasm'))
-    symlinkSync(foreign, join(path, 'index.wasm'))
+    try { symlinkSync(foreign, join(path, 'index.wasm')) }
+    catch (error) {
+      if (process.platform === 'win32' && error instanceof Error && 'code' in error && error.code === 'EPERM') {
+        skip('Windows account cannot create symlinks; security regression remains enabled on supported runners.')
+        return
+      }
+      throw error
+    }
     expect(() => inspectGodotWebExport(path)).toThrow('must remain inside')
   })
 })

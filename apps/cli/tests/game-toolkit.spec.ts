@@ -65,17 +65,17 @@ describe('shipped game toolkit', () => {
     })
     expect(record(result.stdout).args).toEqual(expect.arrayContaining(['--exact', '--id', 'GodotEngine.GodotEngine', '--source', 'winget']))
   })
-  it('routes production fighting games by destination, not by the fact an editor exists', () => {
+  it('routes production fighting games to Godot for every delivery target', () => {
     const desktop = run(['route', '--genre', 'Double Dragon beat-em-up', '--delivery', 'desktop'])
     expect(desktop.status).toBe(0)
     expect(record(desktop.stdout)).toMatchObject({
       engine: 'godot', tools: ['godot', 'tiled', 'ffmpeg'],
-      renderer: 'native-project-or-hosted-export',
+      renderer: 'native-project-or-hosted-godot-export',
     })
     const chat = run(['route', '--genre', 'beat-em-up', '--delivery', 'chat'])
     expect(chat.status).toBe(0)
     expect(record(chat.stdout)).toMatchObject({
-      engine: 'html5', renderer: 'phoenix_game-single-file-html',
+      engine: 'godot', renderer: 'phoenix_game-godot-web-bundle',
     })
     const simple = run(['route', '--genre', 'Snake', '--delivery', 'desktop'])
     expect(record(simple.stdout)).toMatchObject({ engine: 'html5', tools: [] })
@@ -83,18 +83,18 @@ describe('shipped game toolkit', () => {
     expect(record(web.stdout).godotWebNote).toMatch(/WASM|WebAssembly|HTML5/u)
   })
 
-  it('routes a one-level Double Dragon demo directly to a playable chat artifact without Godot or MiniBrowser', () => {
+  it('routes a one-level fighting demo to the original Godot game, not a separate HTML imitation', () => {
     const oneLevel = run(['route', '--genre', 'Double Dragon demo de un level', '--delivery', 'chat'])
     expect(oneLevel.status).toBe(0)
     expect(record(oneLevel.stdout)).toMatchObject({
-      engine: 'html5', authoringEngine: 'html5', tools: [],
-      renderer: 'phoenix_game-single-file-html',
+      engine: 'godot', authoringEngine: 'godot', tools: ['godot', 'tiled', 'ffmpeg'],
+      renderer: 'phoenix_game-godot-web-bundle',
     })
-    expect(String(record(oneLevel.stdout).action)).toContain('No browser')
+    expect(String(record(oneLevel.stdout).action)).toContain('godot_live_dir')
     const prototype = run(['route', '--genre', 'beat-em-up', '--delivery', 'chat', '--quality', 'prototype'])
-    expect(record(prototype.stdout)).toMatchObject({ engine: 'html5', authoringEngine: 'html5', tools: [] })
+    expect(record(prototype.stdout)).toMatchObject({ engine: 'godot', authoringEngine: 'godot', tools: ['godot', 'tiled', 'ffmpeg'] })
     const production = run(['route', '--genre', 'beat-em-up', '--delivery', 'chat', '--quality', 'production'])
-    expect(record(production.stdout)).toMatchObject({ engine: 'html5', authoringEngine: 'godot', tools: ['godot', 'tiled', 'ffmpeg'] })
+    expect(record(production.stdout)).toMatchObject({ engine: 'godot', authoringEngine: 'godot', tools: ['godot', 'tiled', 'ffmpeg'] })
   })
 
   it('plans approved Windows art and audio helper installation without executing it', () => {

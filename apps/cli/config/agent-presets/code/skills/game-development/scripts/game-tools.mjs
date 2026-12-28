@@ -1,7 +1,8 @@
 /** On-demand game toolchains: route -> doctor -> ensure; never install at startup. */
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { routeGame } from './game-routing.mjs'
 
@@ -57,7 +58,15 @@ function readiness(target) {
   const suffix = process.platform === 'win32' ? '.exe' : ''
   if (target === 'web') return { ready: true, command: process.execPath, version: process.version }
   if (target === 'godot') {
-    const candidates = process.env.PHOENIX_GODOT_BIN ? [[process.env.PHOENIX_GODOT_BIN, ['--version']]] : [
+    const managed = join(homedir(), '.dsh', 'game-studio-runtime.json')
+    let configured = process.env.PHOENIX_GODOT_BIN
+    if (!configured && existsSync(managed)) {
+      try {
+        const value = JSON.parse(readFileSync(managed, 'utf8')).godot
+        if (typeof value === 'string' && isAbsolute(value)) configured = value
+      } catch { return { ready: false, reason: 'Invalid Game Studio runtime configuration.' } }
+    }
+    const candidates = configured ? [[configured, ['--version']]] : [
       ['godot', ['--version']], ['godot4', ['--version']],
       ...(process.platform === 'darwin' ? [['/Applications/Godot.app/Contents/MacOS/Godot', ['--version']]] : []),
       ...(process.platform === 'win32' ? windowsGodotCandidates().map(path => [path, ['--version']]) : []),

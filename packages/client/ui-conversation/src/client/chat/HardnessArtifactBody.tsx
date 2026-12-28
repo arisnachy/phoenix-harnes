@@ -7,6 +7,7 @@ import styles from './HardnessArtifactNodeView.module.css'
 import { PhoenixVisualizer, supportsPhoenixVisual } from './PhoenixVisualizer.tsx'
 import { Scene3DView } from './Scene3DView.tsx'
 import { Studio3DPreview } from './Studio3DPreview.tsx'
+import { GodotLivePreview } from './GodotLivePreview.tsx'
 import { GeoMap, parseGeoMapSpec } from './GeoMap.tsx'
 import { SceneMap, parseSceneMapSpec } from './SceneMap.tsx'
 import { DiagramSurface, parseDiagramSpec } from './DiagramSurface.tsx'
@@ -477,7 +478,7 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
           }
         }}>Pantalla completa HTML</button>
         <button type="button" onClick={downloadHtml}>Descargar HTML</button>
-        {expanded && !collapsed && !showSource && <label>Altura <input type="range" aria-label="Altura del visor HTML" min={240} max={900} step={20} value={expandedHeight} onChange={event => { setExpandedHeight(Number(event.currentTarget.value)) }} /></label>}
+        {expanded && !collapsed && !showSource && <label>Altura <input type="range" aria-label="Altura del visor HTML" min={240} max={900} step={20} value={expandedHeight} onChange={(event) => { setExpandedHeight(Number(event.currentTarget.value)) }} /></label>}
       </div>}
       {externalImagesAvailable && <button type="button" className={styles.remoteImageToggle}
         aria-pressed={allowExternalImages}
@@ -485,20 +486,20 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
         {allowExternalImages ? 'Bloquear imágenes externas' : 'Cargar imágenes externas'}
       </button>}
       <div hidden={collapsed || showSource}>
-      <iframe
-        ref={frameRef}
-        className={styles.frame}
-        data-phoenix-html-frame="true"
-        title={title}
-        srcDoc={srcDoc}
-        sandbox={runScripts ? 'allow-scripts' : 'allow-same-origin'}
-        referrerPolicy="no-referrer"
-        style={{
-          height: Math.min(heightLimit, Math.max(frameHeight, minimumHeight)),
-          maxHeight: expanded || gameDiagnostics ? '85dvh' : '65dvh',
-        }}
-        onLoad={() => { measureStaticDocument(); syncTheme() }}
-      />
+        <iframe
+          ref={frameRef}
+          className={styles.frame}
+          data-phoenix-html-frame="true"
+          title={title}
+          srcDoc={srcDoc}
+          sandbox={runScripts ? 'allow-scripts' : 'allow-same-origin'}
+          referrerPolicy="no-referrer"
+          style={{
+            height: Math.min(heightLimit, Math.max(frameHeight, minimumHeight)),
+            maxHeight: expanded || gameDiagnostics ? '85dvh' : '65dvh',
+          }}
+          onLoad={() => { measureStaticDocument(); syncTheme() }}
+        />
       </div>
       {showSource && !collapsed && <pre className={styles.htmlSource} tabIndex={0} aria-label="Código fuente HTML">{html}</pre>}
     </div>
@@ -628,15 +629,23 @@ export function godotWebPreviewUrl(value: unknown): string | undefined {
 function GodotWebGamePreview({ payload, title }: { readonly payload: HardnessArtifactValue; readonly title: string }) {
   const value = typeof payload === 'string' ? parseJsonArtifact(payload) : payload
   const url = godotWebPreviewUrl(value)
+  const viewport = useRef<HTMLDivElement>(null)
+  const [generation, setGeneration] = useState(0)
   if (url === undefined) return <p className={styles.gameError} role="alert">El paquete Godot no tiene una dirección válida en Phoenix.</p>
   return (
     <section className={styles.gameStudio} data-phoenix-game-studio="godot" data-game-engine="godot">
       <header className={styles.gameHeader}>
         <h2 className={styles.gameTitle}>{title}</h2>
         <span className={styles.note}>Godot Web · Motor nativo</span>
+        <div className={styles.gameActions}>
+          <button type="button" className={styles.gameAction} onClick={() => { void viewport.current?.requestFullscreen?.().catch(() => {}) }}>Pantalla completa</button>
+          <button type="button" className={styles.gameAction} onClick={() => setGeneration(v=>v+1)}>Reiniciar juego</button>
+          <a className={styles.gameAction} href={url.replace('index.html','play.html')} target="_blank" rel="noopener noreferrer">Abrir en otra ventana</a>
+        </div>
       </header>
-      <div className={styles.gameViewport}>
+      <div className={styles.gameViewport} ref={viewport}>
         <iframe
+          key={generation}
           className={styles.frame}
           title={title}
           src={url}
@@ -837,6 +846,7 @@ function RecordPreview({ record, mime, expanded, title, renderMessageImages }: {
 }
 
 export function HardnessArtifactBody({ mime, data, expanded, title, executable = true, renderMessageImages }: ArtifactBodyProps) {
+  if (mime === 'application/vnd.phoenix.game+godot-live') return <GodotLivePreview payload={data} title={title} />
   if (mime === 'application/vnd.phoenix.game+godot-web') return <GodotWebGamePreview payload={data} title={title} />
   if (mime === 'application/vnd.phoenix.comic+html') return typeof data === 'string'
     ? <ComicStudioPreview html={data} title={title} />
