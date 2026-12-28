@@ -20,7 +20,6 @@ import type {
 import { resolveStructuredProvider, type SubagentRuntime } from '@phoenix-ai/dsh-subagent'
 import { combineMetaVerdicts, META_REVIEW_PROTOCOL, validMetaVerdict, type MetaReviewRoute } from './meta-review.ts'
 import { abstractGameReview, isAbstractGameNeed, isGameDevelopmentNeed, qualityRequirementsForNeed, requestsGameAssets } from './quality-contract.ts'
-import { parseStrictOutputConstraints, verifyStrictOutputPayload } from './strict-output-postcheck.ts'
 
 const OUTPUT_SCHEMA: ObjectJsonSchema = {
   type: 'object',
@@ -180,7 +179,6 @@ interface BridgeState {
   assetDiscoveryObserved: boolean
   assetProductionObserved: boolean
   assetProvenanceObserved: boolean
-  postcheckRetries: number
 }
 
 function operationName(toolName: string): string {
@@ -530,7 +528,6 @@ export function installOrdinaryCompletionJudgeBridge(
       assetDiscoveryObserved: false,
       assetProductionObserved: false,
       assetProvenanceObserved: false,
-      postcheckRetries: 0,
     })
   }))
 
@@ -588,25 +585,9 @@ export function installOrdinaryCompletionJudgeBridge(
     return downstream
   }))
 
-  disposers.push(ctx.on('agent/response-review', async ({ agent }, next) => {
-    const state = states.get(agent)
-    const constraints = state === undefined ? undefined : parseStrictOutputConstraints(state.request)
-    if (state === undefined || constraints === undefined) return next()
-    return (text) => {
-      const postcheck = verifyStrictOutputPayload(text, constraints)
-      if (postcheck.ok) return undefined
-      if (state.postcheckRetries >= 2 || !postcheck.microRetryPrompt) {
-        throw Error('No se pudo verificar la respuesta solicitada después de dos correcciones.')
-      }
-      state.postcheckRetries += 1
-      return createUserMessage({
-        content: [{ type: 'text', text: 'La respuesta anterior no superó la validación del formato solicitado. '
-          + 'Revisa la petición original y devuelve una respuesta completa que satisfaga sus restricciones explícitas. '
-          + 'No incluyas metadatos ni describas la validación.' }],
-        source: { kind: 'plugin', plugin: 'ordinary-completion-judge', form: 'notice', summary: 'deterministic strict output postcheck' },
-      })
-    }
-  }))
+  // Formatting remains a model instruction; ordinary answers must never be
+  // withheld, retried, or rewritten by a lexical format observer. The
+  // evidence-based mutation review below is an independent safety boundary.
   disposers.push(ctx.on('agent/turn-stopping', async ({ agent, signal }) => {
     if (signal.aborted) return
     const state = states.get(agent)
