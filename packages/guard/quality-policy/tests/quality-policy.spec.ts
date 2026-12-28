@@ -506,3 +506,10 @@ describe('inline visual delivery guard', () => {
     expect(notices(agent)).toHaveLength(0)
   })
 })
+
+it('separates numeric filenames from actual scale requests', () => {
+  expect(inferQualitySignals('Guarda en resultado-6904.json y verifica.').scale).toBe(false)
+  expect(inferQualitySignals('Lee 2026.csv y guarda en report-2026.txt').scale).toBe(false)
+  expect(inferQualitySignals('Procesa 7500 filas de resultado-6904.json').scale).toBe(true)
+  expect(inferQualitySignals('Benchmark report-2026.csv').scale).toBe(true)
+})

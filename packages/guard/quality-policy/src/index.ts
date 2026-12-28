@@ -168,11 +168,13 @@ export function inferQualitySignals(text: string): QualitySignals {
   const normalized = text.toLowerCase()
   const errorSubject = /\b(?:error|exception|throw|failure|cycle|missing dependency|missing dependencies|traceback)\b/u.test(normalized)
   const errorObservable = /\b(?:message|include|contain|list|identify|show|detail|field|code|which|exact)\b/u.test(normalized)
+  // File identifiers such as report-2026.json are not workload sizes.
+  const workload = normalized.replace(/[\p{L}\p{N}_-]+\.[a-z][a-z0-9]{0,11}\b/gu, ' ')
   const scale = new RegExp(
     '\\b(?:performance|memory|latency|throughput|scal(?:e|ing|ability)|complexity|big[- ]?o|benchmark|'
       + 'stress|load|depth|concurren(?:cy|t)|10k|100k|million)\\b','u',
   ).test(normalized)
-    || /\b(?:\d{1,3}(?:[,_]\d{3})+|\d{4,})\b/u.test(normalized)
+    || /\b(?:\d{1,3}(?:[,_]\d{3})+|\d{4,})\b/u.test(workload)
   const unicodeBoundary = new RegExp(
     '\\b(?:unicode|utf|surrogate|non[- ]?bmp|character|escape|json|string|text|parser|regex|regexp)\\b','u',
   ).test(normalized)

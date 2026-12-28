@@ -427,7 +427,16 @@ export class AgentLoop extends Service implements AgentFactory {
       text: (context) => {
         if (context.omitTools === true) return ''
         const incoming = 'incomingUserText' in context ? context.incomingUserText : undefined
-        return typeof incoming === 'string' ? firstPassQualityGuidance(incoming) : ''
+        if (typeof incoming === 'string') return firstPassQualityGuidance(incoming)
+        // Tool results must not evict the original acceptance checks from the
+        // local prefix. Recover only human input within this turn, never grants.
+        if (context.requestProvider !== 'phoenix-local') return ''
+        const events = context.agent?.session.events
+        const latest = events?.findLast(event => event.type === 'turn/start'
+          || (event.type === 'user/message' && event.data.source.kind === 'user')
+          || event.type === 'turn/end')
+        if (latest?.type !== 'user/message') return ''
+        return firstPassQualityGuidance(latest.data.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' '))
       },
     })
 

@@ -11,7 +11,7 @@ import type { Agent } from '@phoenix-ai/dsh-agent'
 import { scopeOf } from '@phoenix-ai/dsh-scope'
 import AgentLoop from '@phoenix-ai/dsh-agent-loop'
 import type { ContentBlock, GenerateOptions, PreparedAdapterCall } from '@phoenix-ai/dsh-llm'
-import { MockAdapter, textResponse } from './mock-adapter.ts'
+import { MockAdapter, textResponse, toolCallResponse } from './mock-adapter.ts'
 import { localPresentationWindow, renderResidentLocalPrompt } from '../src/agent.ts'
 
 async function harnessWithLoop(adapter: MockAdapter = new MockAdapter([textResponse('ok')])): Promise<{ ctx: Context; loopFiber: Fiber }> {
@@ -1483,4 +1483,23 @@ it('keeps file output instructions out of the local JSON reply contract', () => 
   const task = 'Guarda solo un objeto JSON en resultado.json. '
   expect(renderResidentLocalPrompt(assembly, 'es', task + 'Dime el total.')).not.toContain('Output contract:')
   expect(renderResidentLocalPrompt(assembly, 'es', task + 'Responde solo en JSON.')).toContain('Output contract:')
+})
+
+it('keeps the local mission checks across tools but drops them on a new greeting', async () => {
+  const adapter = new MockAdapter([toolCallResponse('check', 'fs_status', {}), textResponse('Done.'), textResponse('Hello!')])
+  const { ctx, loopFiber } = await harnessWithLoop()
+  try {
+    ctx.llm.registerAdapter(['phoenix-local'], adapter)
+    ctx.tools.register(defineContentToolFixture({
+      name: 'fs_status', description: 'Check file', parameters: {}, execute: async () => text('ok'),
+    }))
+    const agent = ctx.agentLoop.create(SessionId('local-task-prefix'), { provider: 'phoenix-local', model: 'phoenix-local' })
+    for (const prompt of ['Calculate the total budget in report.csv and verify the file size in bytes.', 'Hello!']) {
+      agent.followup(createUserMessage({ content: text(prompt), source: { kind: 'user' } }))
+      await waitForIdle(ctx, agent)
+    }
+    expect(adapter.requests[0]?.system).toContain('<first_pass_quality>')
+    expect(adapter.requests[1]?.system).toBe(adapter.requests[0]?.system)
+    expect(adapter.requests[2]?.system).not.toContain('<first_pass_quality>')
+  } finally { await loopFiber.dispose() }
 })
