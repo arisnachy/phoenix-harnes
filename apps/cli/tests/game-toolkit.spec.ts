@@ -1,6 +1,6 @@
 /** Portable game-tool readiness and installation planning through the shipped skill executable. */
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -150,10 +150,19 @@ describe('shipped game toolkit', () => {
     expect(run(['install', '--target', 'arbitrary-community-repo']).status).toBe(2)
     expect(run(['install', '--target', 'godot', '--platform', 'win32']).status).toBe(2)
   })
-  it('keeps code and standard skill resources identical', () => {
-    const code = fileURLToPath(new URL('../config/agent-presets/code/skills/game-development/', import.meta.url))
-    for (const resource of ['SKILL.md', 'scripts/game-tools.mjs', 'references/browser-games.md', 'references/godot-games.md', 'references/native-retro.md', 'references/production-art.md']) {
-      expect(readFileSync(`${code}${resource}`, 'utf8')).toBe(readFileSync(`${root}${resource}`, 'utf8'))
+  it('keeps every shipped game skill on the same native game routing and resources', () => {
+    const presets = fileURLToPath(new URL('../config/agent-presets/', import.meta.url))
+    const roots = readdirSync(presets, { withFileTypes: true })
+      .filter(preset => preset.isDirectory() && existsSync(join(presets, preset.name, 'skills/game-development/SKILL.md')))
+      .map(preset => ({ name: preset.name, path: join(presets, preset.name, 'skills/game-development') }))
+    expect(roots.map(preset => preset.name)).toContain('kira-max')
+    for (const preset of roots) {
+      const result = spawnSync(process.execPath, [join(preset.path, 'scripts/game-tools.mjs'), 'route', '--genre', 'platformer', '--delivery', 'chat', '--quality', 'production'], { encoding: 'utf8', timeout: 15_000 })
+      expect(result.status, preset.name).toBe(0)
+      expect(record(result.stdout), preset.name).toMatchObject({ engine: 'godot', renderer: 'phoenix_game-godot-web-bundle' })
+      for (const resource of ['SKILL.md', 'scripts/game-tools.mjs', 'scripts/game-routing.mjs', 'references/browser-games.md', 'references/godot-games.md', 'references/native-retro.md', 'references/production-art.md']) {
+        expect(readFileSync(join(preset.path, resource), 'utf8'), `${preset.name}/${resource}`).toBe(readFileSync(join(root, resource), 'utf8'))
+      }
     }
   })
 })
