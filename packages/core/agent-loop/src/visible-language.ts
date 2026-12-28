@@ -39,10 +39,14 @@ export function visibleLanguage(
 
 export function localToolFormatRepair(language: VisibleLanguage | undefined): string {
   if (language === 'es') return 'Tu respuesta anterior escribió una llamada como texto. No se ejecutó nada. '
-    + 'Usa una herramienta autorizada mediante llamada nativa o tool_search. No imprimas XML ni afirmes que la operación se hizo.'
+    + 'Usa una llamada nativa a una herramienta del catálogo actual. Si falta y tool_search está disponible, '
+    + 'busca un solo nombre exacto y usa la herramienta ofrecida en la siguiente solicitud antes de otra búsqueda. '
+    + 'No imprimas XML ni afirmes que la operación se hizo.'
   if (language === 'zh') return '上一次回复把工具调用写成了文本，未执行任何操作。请使用已授权的原生工具或 tool_search。不要输出 XML，也不要声称已完成。'
   return 'Your previous reply printed a tool call as text. Nothing ran. '
-    + 'Call an offered tool through native function calling or use tool_search. Do not print XML or claim success.'
+    + 'Call a tool from the current catalog through native function calling. If missing and tool_search is available, '
+    + 'search one exact name, then use the offered tool in the next request before another search. '
+    + 'Do not print XML or claim success.'
 }
 
 export function visibleLanguageInstruction(language: VisibleLanguage | undefined): string {

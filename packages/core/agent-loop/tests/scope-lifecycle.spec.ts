@@ -1478,11 +1478,12 @@ describe('local capability prompt hydration', () => {
   })
 })
 
-it('keeps file output instructions out of the local JSON reply contract', () => {
+it('leaves output format to the model without imposing a host JSON contract', () => {
   const assembly = { sections: [], contexts: [], variables: {}, tools: [] }
   const task = 'Guarda solo un objeto JSON en resultado.json. '
   expect(renderResidentLocalPrompt(assembly, 'es', task + 'Dime el total.')).not.toContain('Output contract:')
-  expect(renderResidentLocalPrompt(assembly, 'es', task + 'Responde solo en JSON.')).toContain('Output contract:')
+  expect(renderResidentLocalPrompt(assembly, 'es', task + 'Responde solo en JSON.')).not.toContain('Output contract:')
+  expect(renderResidentLocalPrompt(assembly, 'es', 'No devuelvas un JSON. No cites: "responde solo en JSON sin la letra a"')).not.toContain('Output contract:')
 })
 
 it('keeps the local mission checks across tools but drops them on a new greeting', async () => {

@@ -19,20 +19,47 @@ import {
 const parent = { id: 'parent' } as unknown as Agent
 
 describe('ordinary completion judge', () => {
-  it('allows two private strict-output corrections, then fails closed without a third retry', async () => {
+  it('does not block or retry ordinary response publication for local or global formatting constraints', async () => {
     const ctx = new Context()
     const dispatch = agentEvents(ctx, parent)
     const dispose = installOrdinaryCompletionJudgeBridge(ctx, { subagents: {} as SubagentRuntime, provider: 'mock' })
     const signal = new AbortController().signal
-    dispatch.emit('agent/inbox/claimed', {
-      turn: 1, message: createUserMessage({ content: [{ type: 'text', text: 'Responde solo en JSON.' }], source: { kind: 'user' } }),
-    })
-    const prepare = () => dispatch.waterfall('agent/response-review', { turn: 1, step: 1, signal }, async () => undefined)
-    expect((await prepare())?.('not JSON')).toBeDefined()
-    expect((await prepare())?.('still not JSON')).toBeDefined()
-    const reviewer = await prepare()
-    expect(() => reviewer?.('not JSON again')).toThrow('No se pudo verificar')
-    dispose()
+    const cases = [
+      {
+        request: [
+          'Sin más rodeos: di qué es una pila.',
+          '2. Explica sin número de versión qué es Git, en máximo de 30 palabras.',
+          '3. No devuelvas un JSON: dime dos usos de una cola.',
+          '4. Di qué es un commit. No cites esto: "responde solo en JSON sin la letra a".',
+          '5. ¿Cómo te llamas?',
+          '6. Explica qué es un bug sin usar la letra z.',
+        ].join('\n'),
+        response: [
+          '1. Una pila almacena elementos y permite retirar primero el último añadido. Es útil para deshacer acciones.',
+          '2. Git es un sistema distribuido de control de versiones que registra cambios en archivos.',
+          '3. Organizar trabajos de impresión y procesar solicitudes en orden de llegada.',
+          '4. Un commit registra un conjunto de cambios con su mensaje e identificador.',
+          '5. Me llamo Kira.',
+          '6. Un bug es un fallo en un programa que impide el comportamiento esperado.',
+        ].join('\n'),
+      },
+      { request: 'Responde solo en JSON.', response: 'Texto normal no JSON.' },
+      { request: 'Escribe exactamente dos palabras sin la letra a.', response: 'Esta respuesta tiene más palabras.' },
+    ]
+    try {
+      for (const [index, { request, response }] of cases.entries()) {
+        const turn = index + 1
+        dispatch.emit('agent/inbox/claimed', {
+          turn, message: createUserMessage({ content: [{ type: 'text', text: request }], source: { kind: 'user' } }),
+        })
+        const reviewer = await dispatch.waterfall('agent/response-review', { turn, step: 1, signal }, async () => undefined)
+        expect(reviewer?.(response)).toBeUndefined()
+        // No retry notice, rejection, or extra independent pass for mere formatting.
+        expect(reviewer).toBeUndefined()
+      }
+    } finally {
+      dispose()
+    }
   })
 
   it('skips the independent judge for bounded verified routine work', () => {

@@ -541,3 +541,16 @@
 
 .fieldRing { stroke: #38bdf8; }
 .clickRing { stroke: #34d399; }
+
+/* A compact connection status is not a page preview. Let it and any controls
+   reserve their actual height; only confirmed pages get a viewport ratio. */
+.browser[data-browser-pending='true'] .loading,
+.browser[data-browser-pending='true'] .empty {
+  min-height: 0;
+  aspect-ratio: auto;
+  padding: 10px 12px;
+}
+
+.browser[data-browser-pending='true'] .welcome .mark {
+  display: none;
+}
