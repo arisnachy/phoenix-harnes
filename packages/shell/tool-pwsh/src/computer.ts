@@ -27,7 +27,22 @@ import type { SandboxPolicyService } from '@phoenix-ai/dsh-sandbox-policy'
 import { normalizeCredentialOrigin, originCredentialRef } from '@phoenix-ai/dsh-credentials'
 import { defineTool, type ToolRunContext } from '@phoenix-ai/dsh-tools'
 
-const POST_ACTION_SETTLE_MS = 250
+/** Delay before observing input, never evidence that the requested operation completed. */
+export function desktopObservationDelay(args: Pick<ComputerToolArgs, 'action' | 'keys' | 'target'>, details: string): number {
+  if (args.action === 'move') return 0
+  const expected = normalizedDesktopTarget(args.target)
+  const observed = computerVerificationTarget({}, details)
+  if (!expected || !observed || expected.toLowerCase() !== observed.toLowerCase() || observed === 'hwnd:0x0') return 250
+  switch (args.action) {
+    case 'type': return 60
+    case 'scroll': return 100
+    case 'click': return 120
+    case 'key':
+      // Shortcuts, submission, window transitions and navigation keep the full allowance.
+      return /^(?:left|right|up|down|home|end|backspace|delete)$/iu.test(args.keys ?? '') ? 60 : 250
+    default: return 250
+  }
+}
 const DESKTOP_ACTION_TIMEOUT_MS = 45_000
 
 /** Desktop authority derived from the session's existing permission policy. */
@@ -2283,7 +2298,8 @@ export function registerComputerTool(ctx: Context): void {
           desktopScreenshotLabel('PHOENIX desktop screenshot', effectiveArgs.target), effectiveArgs.target)
       } else if (!isMiniBrowserReceipt(output) && (shouldCaptureAfterAction(args.action)
         || (args.action === 'move' && computerVerificationTarget(effectiveArgs, output) !== undefined))) {
-        if (args.action !== 'move') await delay(POST_ACTION_SETTLE_MS, exec.signal)
+        const settle = desktopObservationDelay(effectiveArgs, output)
+        if (settle > 0) await delay(settle, exec.signal)
         // Bind the verification image to the window that accepted the action,
         // not whatever application the user foregrounds while we capture it.
         const screenshotTarget = computerVerificationTarget(effectiveArgs, output)

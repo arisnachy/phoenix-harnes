@@ -13,6 +13,7 @@ import {
   miniBrowserFallbackCommand,
   runMiniBrowserFallback,
   isMiniBrowserReceipt,
+  desktopObservationDelay,
   shouldCaptureAfterAction,
   systemBrowserOpenInvocation,
   validateComputerArgs,
@@ -476,4 +477,22 @@ describe('Resident Windows state', () => {
     expect(() => validatedWindowsState(JSON.stringify({ ...receipt,power:{ ...receipt.power,batteryPercent:101 } }))).toThrow()
     expect(() => validatedWindowsState('{}')).toThrow()
   })
+})
+
+it('keeps observations and retains the transition allowance for submissions and shortcuts', () => {
+  const target = 'hwnd:0x123'
+  const details = 'hwnd=0x123 pid=42 active=true title=Editor'
+  expect(desktopObservationDelay({ action: 'click', target }, 'hwnd=0x234')).toBe(250)
+  expect(desktopObservationDelay({ action: 'type' }, details)).toBe(250)
+  for (const action of ['type', 'scroll', 'click', 'key'] as const) {
+    expect(desktopObservationDelay({ action, target, keys: 'LEFT' }, details)).toBeLessThan(150)
+    expect(shouldCaptureAfterAction(action)).toBe(true)
+  }
+  expect(desktopObservationDelay({ action: 'move' }, details)).toBe(0)
+  for (const keys of ['ENTER', 'ALT+TAB', 'CTRL+S', 'F5']) {
+    expect(desktopObservationDelay({ action: 'key', target, keys }, details)).toBe(250)
+  }
+  for (const action of ['double_click', 'drag', 'focus', 'browser_open'] as const) {
+    expect(desktopObservationDelay({ action, target }, details)).toBe(250)
+  }
 })
