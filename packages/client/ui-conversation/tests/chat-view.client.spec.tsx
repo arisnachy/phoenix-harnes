@@ -1356,7 +1356,7 @@ describe('ChatView', () => {
     const view = render(<h.ChatView {...h.props} />)
     // Freshly mounted (as after a reload) yet already past the 15s gate.
     const status = view.getByRole('status')
-    expect(status.textContent).toMatch(/^正在等待模型的首次响应2分0\d秒$/)
+    expect(status.textContent).toMatch(/^2分0\d秒$/)
     expect(status.querySelector('[aria-hidden="true"]')).not.toBeNull()
     act(() => {
       h.set({ queue: [{
@@ -1368,7 +1368,7 @@ describe('ChatView', () => {
         text: 'also',
       }] })
     })
-    expect(status.textContent).toMatch(/^正在等待模型的首次响应2分0\d秒$/)
+    expect(status.textContent).toMatch(/^2分0\d秒$/)
   })
 
   it('animates the living mascot during a turn and shows its settled pose on completion', () => {
