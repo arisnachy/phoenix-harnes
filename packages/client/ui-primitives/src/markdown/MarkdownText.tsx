@@ -30,12 +30,14 @@ function renderSettled(
   text: string,
   codeLabels: MarkdownCodeLabels | undefined,
   fileMentions: MarkdownFileMentions | undefined,
+  suppressImages: boolean,
 ): ReactNode[] {
   const root = parseGfmWithMath(text)
   const targets = createReferenceTargets()
   collectReferenceTargets(root.children, targets)
   const context: MarkdownRenderContext = {
     streaming: false,
+    suppressImages,
     codeLabels,
     fileMentions,
     targets,
@@ -68,7 +70,7 @@ class StreamingRenderer {
   private lastRendered: ReactNode[] = []
 
   /** @param codeLabels - Fence copy labels baked into cached elements; the owner replaces the renderer when they change. */
-  constructor(private readonly codeLabels: MarkdownCodeLabels | undefined) {}
+  constructor(private readonly codeLabels: MarkdownCodeLabels | undefined, private readonly suppressImages: boolean) {}
 
   /**
    * Render the current accumulated text. Idempotent per text value, so React
@@ -100,6 +102,7 @@ class StreamingRenderer {
     if (newlyFrozen.length > 0) {
       const frozenContext: MarkdownRenderContext = {
         streaming: true,
+        suppressImages: this.suppressImages,
         codeLabels: this.codeLabels,
         fileMentions: undefined,
         targets: frameTargets,
@@ -118,6 +121,7 @@ class StreamingRenderer {
     }
     const tailContext: MarkdownRenderContext = {
       streaming: true,
+      suppressImages: this.suppressImages,
       codeLabels: this.codeLabels,
       fileMentions: undefined,
       targets: frameTargets,
@@ -153,24 +157,27 @@ class StreamingRenderer {
  * relative links, and unsafe protocols are disabled, while absolute HTTP(S)
  * images render directly.
  */
-export const MarkdownText = memo(function MarkdownText({ text, streaming = false, codeLabels, fileMentions }: {
+export const MarkdownText = memo(function MarkdownText({ text, streaming = false, codeLabels, fileMentions, suppressImages = false }: {
   text: string
   streaming?: boolean
+  suppressImages?: boolean
   codeLabels?: MarkdownCodeLabels | undefined
   fileMentions?: MarkdownFileMentions | undefined
 }) {
   const streamRef = useRef<StreamingRenderer | null>(null)
   const streamLabelsRef = useRef<MarkdownCodeLabels | undefined>(codeLabels)
+  const streamImagesRef = useRef(suppressImages)
   const children = useMemo(() => {
     if (!streaming) {
       streamRef.current = null
-      return renderSettled(text, codeLabels, fileMentions)
+      return renderSettled(text, codeLabels, fileMentions, suppressImages)
     }
-    if (streamRef.current === null || streamLabelsRef.current !== codeLabels) {
-      streamRef.current = new StreamingRenderer(codeLabels)
+    if (streamRef.current === null || streamLabelsRef.current !== codeLabels || streamImagesRef.current !== suppressImages) {
+      streamRef.current = new StreamingRenderer(codeLabels, suppressImages)
       streamLabelsRef.current = codeLabels
+      streamImagesRef.current = suppressImages
     }
     return streamRef.current.render(text)
-  }, [text, streaming, codeLabels, fileMentions])
+  }, [text, streaming, codeLabels, fileMentions, suppressImages])
   return <div className={css.markdown}>{children}</div>
 })

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { MarkdownText } from '@phoenix-ai/dsh-client-ui-primitives'
 import type { ImageAttachmentRef } from '@phoenix-ai/dsh-attachment'
 import type { UniversalArtifactEnvelope } from '../artifact.ts'
 import { ArtifactActions, type ArtifactAction } from './ArtifactActions.tsx'
@@ -34,6 +35,12 @@ function imageAttachment(value: unknown): ImageAttachmentRef | undefined {
  * The chart itself is also allowed to grow in the expanded surface.
  */
 export function UniversalArtifactSurface({ artifact, t, renderMessageImages, loadImage, onRun, onStop }: UniversalArtifactSurfaceProps) {
+  const isDelivery = /^delivery-[0-9a-f-]{36}-[1-9][0-9]*$/u.test(artifact.id)
+    && artifact.mime === 'text/plain' && artifact.executable === false && typeof artifact.data === 'string'
+  const codeLabels = useMemo(() => ({
+    copyLabel: t?.('artifact.copy') ?? es['artifact.copy'],
+    copiedLabel: t?.('artifact.copied') ?? es['artifact.copied'],
+  }), [t])
   const isHtml = artifact.kind === 'html'
   const isComic = artifact.mime === 'application/vnd.phoenix.comic+html'
   const hasViewerControls = !isHtml || isComic
@@ -154,9 +161,13 @@ export function UniversalArtifactSurface({ artifact, t, renderMessageImages, loa
   }
   const content = (large: boolean) => (
     <>
-      <HardnessArtifactBody mime={artifact.mime} data={artifact.data}
+      {isDelivery && typeof artifact.data === 'string' ? (
+        <article key={artifact.id} className={css.deliveryDocument}>
+          <MarkdownText text={artifact.data} codeLabels={codeLabels} suppressImages />
+        </article>
+      ) : <HardnessArtifactBody mime={artifact.mime} data={artifact.data}
         expanded={large} title={artifact.title} executable={artifact.executable}
-        {...renderMessageImages === undefined ? {} : { renderMessageImages }} />
+        {...renderMessageImages === undefined ? {} : { renderMessageImages }} />}
       {artifact.result !== undefined && (
         <pre className={css.result}>{JSON.stringify(artifact.result, null, 2)}</pre>
       )}

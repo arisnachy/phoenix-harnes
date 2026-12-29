@@ -11,13 +11,13 @@ const version = (n: number, text: string): HardnessArtifactChatData => ({
   callId: 'call-' + String(n), title: 'v' + String(n) + ' Informe', mime: 'text/plain',
   data: text, executable: false, seq: n, time: n,
 })
+const frame = (versions: HardnessArtifactChatData[]) => <div data-conversation-scroll="">
+  <div data-live-studio-host=""/>
+  <LiveDeliveryViewer versions={versions} running sessionId="s1" t={t}/>
+  <textarea aria-label="Chat"/>
+</div>
 afterEach(cleanup)
 it('opens one wide studio while new versions arrive, keeps the composer, and allows selecting a previous version', () => {
-  const frame = (versions: HardnessArtifactChatData[]) => <div data-conversation-scroll="">
-    <div data-live-studio-host=""/>
-    <LiveDeliveryViewer versions={versions} running sessionId="s1" t={t}/>
-    <textarea aria-label="Chat"/>
-  </div>
   const { rerender } = render(frame([version(1, 'First result')]))
   const chat = screen.getByRole('textbox', { name: 'Chat' })
   expect(document.querySelector('[data-live-studio-host] > [data-live-studio="delivery"]')).not.toBeNull()
@@ -37,4 +37,21 @@ it('does not claim an occupied studio or render scripts as executable HTML', () 
   </div>)
   expect(document.querySelector('[data-live-studio="delivery"]')).toBeNull()
   expect(document.querySelectorAll('script')).toHaveLength(0)
+})
+
+it('renders delivery as a safe formatted document and updates versions without remounting the scroll surface', () => {
+  const first = version(1, '# Report\n\n**Evidence**\n\n| KPI | Value |\n|---|---|\n| Visits | 42 |\n\n![Remote](https://example.org/pixel.png)\n\n<script>unsafe()</script>')
+  const { rerender } = render(frame([first]))
+  const heading = screen.getByRole('heading', { name: 'Report' })
+  expect(heading).toBeTruthy()
+  expect(screen.getByText('Evidence').tagName).toBe('STRONG')
+  expect(screen.getByRole('table')).toBeTruthy()
+  expect(document.querySelector('img[src="https://example.org/pixel.png"]')).toBeNull()
+  expect(document.querySelector('script')).toBeNull()
+  const viewport = document.querySelector('[data-delivery-viewport]')
+  expect(viewport).toBeTruthy()
+  rerender(frame([first, version(2, '# Revised\n\n**New evidence**')]))
+  expect(screen.getByRole('heading', { name: 'Revised' })).toBeTruthy()
+  expect(document.querySelector('[data-delivery-viewport]')).toBe(viewport)
+  expect(document.querySelector('[data-delivery-version="2"]')).toBeTruthy()
 })

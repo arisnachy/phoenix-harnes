@@ -167,3 +167,25 @@
   .modalHeader { padding: 8px 14px; }
   .modalBody { padding: 14px; }
 }
+
+/* A live delivery is a document, not a source-code dump. Scroll stays in its parent. */
+.deliveryDocument {
+  min-width: 0;
+  max-width: 100%;
+  padding: clamp(14px, 2.2vw, 32px);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  animation: deliveryRevision 150ms ease-out both;
+}
+.deliveryDocument :is(h1, h2, h3) { line-height: 1.25; letter-spacing: -.025em; }
+.deliveryDocument h1 { font-size: clamp(1.45rem, 2.2vw, 2rem); margin-block: 0 1.25rem; }
+.deliveryDocument h2 { margin-block: 1.65rem .7rem; border-bottom: 1px solid var(--dsw-alias-border-l1); padding-bottom: .45rem; }
+.deliveryDocument h3 { margin-block: 1.1rem .45rem; }
+.deliveryDocument table { max-width: 100%; }
+@keyframes deliveryRevision {
+  from { opacity: .78; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .deliveryDocument { animation: none; }
+}

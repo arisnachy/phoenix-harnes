@@ -124,6 +124,8 @@ export interface MarkdownFileMentions {
 export interface MarkdownRenderContext {
   /** Streaming arm: fences render plain; complete recovered bracket math can render. */
   readonly streaming: boolean
+  /** Suppress image requests in local-only document previews. */
+  readonly suppressImages?: boolean
   /** Localized fence copy-button labels. */
   readonly codeLabels: MarkdownCodeLabels | undefined
   /** Inside a blockquote's children: tables there always fill the quote's width. */
@@ -219,7 +221,10 @@ function renderRecoveredMath(value: string): ReactNode {
   let cursor = 0
   for (const match of value.matchAll(/\[ ([^[\]\r\n]{1,4096}?) \]/gu)) {
     const tex = match[1]?.trim()
-    if (tex === undefined || !/\\(?:sqrt|frac|dfrac|tfrac|sum|prod|int|lim|alpha|beta|gamma|theta|pi|sigma|mu|lambda|infty|partial|nabla|pm|times|cdot|log|ln|sin|cos|tan|mathbf|mathbb)\b/u.test(tex)) continue
+    if (tex === undefined) continue
+    const hasCommand = /\\(?:sqrt|frac|dfrac|tfrac|sum|prod|int|lim|alpha|beta|gamma|theta|pi|sigma|mu|lambda)\b/u.test(tex)
+      || /\\(?:infty|partial|nabla|pm|times|cdot|log|ln|sin|cos|tan|mathbf|mathbb)\b/u.test(tex)
+    if (!hasCommand) continue
     const start = match.index
     const end = start + match[0].length
     const display = value.slice(0, start).trim() === '' && value.slice(end).trim() === ''
@@ -313,7 +318,7 @@ function renderNode(node: Md.RootContent, key: Key, context: MarkdownRenderConte
     case 'linkReference':
       return renderLinkReference(node, key, context)
     case 'image':
-      return renderImage(node.url, node.alt ?? '', key)
+      return renderImage(node.url, node.alt ?? '', key, context.suppressImages)
     case 'imageReference':
       return renderImageReference(node, key, context)
     case 'footnoteReference':
@@ -545,7 +550,8 @@ function inlineCodeHttpUrl(value: string): string | undefined {
 // loopback. Do not broaden the general relative URL or link allowlist.
 const LOCAL_GENERATED_IMAGE = /^\/local-images\/[a-f0-9]{32}\.jpg$/u
 
-function renderImage(url: string, alt: string, key: Key): ReactNode {
+function renderImage(url: string, alt: string, key: Key, suppressImages = false): ReactNode {
+  if (suppressImages) return <span key={key} className={css.imageAlt}>{alt}</span>
   const imageSrc = LOCAL_GENERATED_IMAGE.test(url) ? url : remoteImageUrl(sanitizeUrl(normalizeUri(url)))
   if (imageSrc === undefined) {
     return <span key={key} className={css.imageAlt}>{alt}</span>
@@ -593,7 +599,7 @@ function renderImageReference(
 ): ReactNode {
   const definition = context.targets.definitions.get(node.identifier.toUpperCase())
   if (definition === undefined) return `![${node.alt ?? ''}${referenceSuffix(node)}`
-  return renderImage(definition.url, node.alt ?? '', key)
+  return renderImage(definition.url, node.alt ?? '', key, context.suppressImages)
 }
 
 function renderFootnoteReference(
