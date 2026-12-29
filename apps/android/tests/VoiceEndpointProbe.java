@@ -2,6 +2,11 @@ package ai.phoenix.mobile;
 public final class VoiceEndpointProbe {
     private static short[] tone(int amplitude){short[] result=new short[1600];for(int i=0;i<result.length;i++)result[i]=(short)(i%2==0?amplitude:-amplitude);return result;}
     public static void main(String[] args){
+        VoiceEndpoint duplex=new VoiceEndpoint(true);
+        for(int i=0;i<4;i++)duplex.accept(tone(100),1600);
+        for(int i=0;i<10;i++)if(duplex.accept(tone(500),1600)!=VoiceEndpoint.Decision.WAIT)throw new AssertionError("residual noise");
+        for(int i=0;i<2;i++)if(duplex.accept(tone(3000),1600)!=VoiceEndpoint.Decision.WAIT)throw new AssertionError("short spike");
+        if(duplex.accept(tone(3000),1600)!=VoiceEndpoint.Decision.START)throw new AssertionError("missed interruption");
         VoiceEndpoint noisy=new VoiceEndpoint();short[] fan=tone(600),loudSpeech=tone(3200);
         for(int i=0;i<20;i++)if(noisy.accept(fan,fan.length)!=VoiceEndpoint.Decision.WAIT)throw new AssertionError("steady ambient noise must not start a turn");
         if(noisy.accept(loudSpeech,loudSpeech.length)!=VoiceEndpoint.Decision.WAIT||noisy.accept(loudSpeech,loudSpeech.length)!=VoiceEndpoint.Decision.START)throw new AssertionError("voice above ambient floor must still start");

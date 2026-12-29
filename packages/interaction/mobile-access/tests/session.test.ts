@@ -72,3 +72,18 @@ test('mobile text records authenticated transport without altering model-facing 
   assert.deepEqual(msg.source,{ kind:'user',clientTransport:'phoenix-mobile' })
   assert.deepEqual(msg.content,[{ type:'text',text:'Hola' }])
 })
+
+test('tool chatter does not displace visible messages or spoof client origin',async()=>{
+  const events=[
+    { seq:1,type:'user/message',data:{ source:{ kind:'user',clientTransport:'phoenix-mobile' },content:[{ type:'text',text:'host-rpc' }] } },
+    { seq:2,type:'user/message',data:{ source:{ kind:'user',clientTransport:'host-rpc' },content:[{ type:'text',text:'android' }] } },
+    ...Array.from({ length:130 },(_,i)=>({ seq:i+3,type:'tool/result',data:{ secret:'hidden' } })),
+  ]
+  const agent={ id:'s',status:'idle',session:{ events,surface:{ nodes:events.map(x=>x.seq) } } }
+  const run=sessionDispatch('workspace',()=>agent as never,createUserMessage)
+  const result=await run({ workspace:'workspace',session:'s',deviceId:'d',requestId:'12345678',command:{ kind:'session.read' } })
+  assert.deepEqual(result,{ status:'idle',messages:[
+    { seq:1,role:'user',text:'host-rpc',origin:'android' },
+    { seq:2,role:'user',text:'android',origin:'host' },
+  ] })
+})

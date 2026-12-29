@@ -16,28 +16,38 @@ final class CallAudioPlayer {
     private final Listener listener;
     private volatile boolean cancelled,suppressHostCancel;
     private volatile AudioTrack track;
-    CallAudioPlayer(Channel channel,Listener listener){this.channel=channel;this.listener=listener;}
+    private final Runnable playing;
+    CallAudioPlayer(Channel channel,Runnable playing,Listener listener){this.playing=playing;this.channel=channel;this.listener=listener;}
     void start(int seq){new Thread(()->run(seq),"phoenix-call-audio").start();}
     void cancelWithoutHost(){suppressHostCancel=true;cancel();}
     void cancel(){cancelled=true;AudioTrack t=track;if(t!=null)try{t.pause();t.flush();}catch(Exception ignored){}}
     private void run(int seq){
         String status="Llamada conectada";
         try{
-            channel.request(new JSONObject().put("kind","voice.speak").put("seq",seq));
+            boolean cursor=channel.request(new JSONObject().put("kind","voice.speak").put("seq",seq)).optBoolean("cursor");
             int expected=0;
             ByteArrayOutputStream part=new ByteArrayOutputStream();
-            long until=System.currentTimeMillis()+90000;
-            while(!cancelled&&System.currentTimeMillis()<until) {
-                JSONObject frame=channel.request("voice.next",null);String kind=frame.getString("kind");
+            long until=android.os.SystemClock.elapsedRealtime()+90000;
+            while(!cancelled&&android.os.SystemClock.elapsedRealtime()<until) {
+                JSONObject frame;
+                if(cursor){
+                    JSONObject request=new JSONObject().put("kind","voice.next").put("expected",expected);
+                    try{frame=channel.request(request);}
+                    catch(java.io.IOException lost){
+                        if(cancelled)break;
+                        frame=channel.request(request);
+                    }
+                }else frame=channel.request("voice.next",null);
+                String kind=frame.getString("kind");
                 if(kind.equals("pending")){Thread.sleep(80);continue;}
                 if(kind.equals("done")){if(part.size()!=0)throw new IllegalStateException();break;}
                 if(!kind.equals("audio")||frame.getInt("sequence")!=expected++)throw new IllegalStateException();
                 byte[] chunk=Base64.getDecoder().decode(frame.getString("wav"));
                 if(chunk.length>12288||part.size()+chunk.length>8*1024*1024)throw new IllegalStateException();
-                part.write(chunk);
-                if(frame.getBoolean("endPart")){byte[] wav=part.toByteArray();part.reset();play(wav);java.util.Arrays.fill(wav,(byte)0);}
+                part.write(chunk);until=android.os.SystemClock.elapsedRealtime()+90000;
+                if(frame.getBoolean("endPart")){byte[] wav=part.toByteArray();part.reset();if(!cancelled)playing.run();play(wav);java.util.Arrays.fill(wav,(byte)0);}
             }
-            if(System.currentTimeMillis()>=until)throw new IllegalStateException();
+            if(android.os.SystemClock.elapsedRealtime()>=until)throw new IllegalStateException();
         }catch(Exception ex){if(!cancelled)status="No se pudo reproducir la respuesta";}
         finally{
             if(!suppressHostCancel&&(cancelled||!status.equals("Llamada conectada")))try{channel.request("voice.cancel",null);}catch(Exception ignored){}
@@ -73,8 +83,8 @@ final class CallAudioPlayer {
         try{
             t.play();int offset=0;
             while(!cancelled&&offset<size){int n=t.write(wav,start+offset,Math.min(4096,size-offset));if(n<=0)throw new IllegalStateException();offset+=n;}
-            long deadline=System.currentTimeMillis()+Math.max(3000,(long)size*500/rate+2000);
-            while(!cancelled&&t.getPlaybackHeadPosition()<size/2&&System.currentTimeMillis()<deadline)Thread.sleep(20);
+            long deadline=android.os.SystemClock.elapsedRealtime()+Math.max(3000,(long)size*500/rate+2000);
+            while(!cancelled&&t.getPlaybackHeadPosition()<size/2&&android.os.SystemClock.elapsedRealtime()<deadline)Thread.sleep(20);
             if(!cancelled&&t.getPlaybackHeadPosition()<size/2)throw new IllegalStateException("Playback did not drain");
         }finally{track=null;try{t.stop();}catch(Exception ignored){}t.release();}
     }

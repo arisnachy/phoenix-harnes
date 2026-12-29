@@ -23,10 +23,15 @@ function record(value: unknown): asserts value is Record<string, unknown> {
 }
 
 export interface VoiceFrame { kind: 'voice.frame' | 'voice.note'; stream: string; sequence: number; pcm: string; end: boolean }
-type Command = { kind: 'session.stop' | 'session.read' | 'voice.cancel' | 'voice.start' | 'voice.next' | 'voice.end' } | { kind: 'chat.send'; text: string } | VoiceFrame | { kind:'voice.speak'; seq:number } | { kind:'attachment.read'; id:string; offset:number }
+type Command = { kind: 'session.stop' | 'session.read' | 'voice.cancel' | 'voice.start' | 'voice.end' } | { kind:'voice.next'; expected?:number } | { kind: 'chat.send'; text: string } | VoiceFrame | { kind:'voice.speak'; seq:number } | { kind:'attachment.read'; id:string; offset:number }
 export function parseCommand(value: unknown): Command {
   record(value)
   const { kind, text } = value
+  if(kind==='voice.next' && 'expected' in value){
+    const expected=value.expected
+    check(Object.keys(value).length===2 && typeof expected==='number' && Number.isSafeInteger(expected) && expected>=0)
+    return { kind,expected }
+  }
   if (kind === 'chat.send') {
     check(Object.keys(value).length === 2 && typeof text === 'string' && text.trim() && text.length <= 16000)
     return { kind, text }
@@ -67,6 +72,7 @@ interface Device extends Scope {
   confirmed: boolean
   counter: number
   requests: Set<string>
+  reads: Set<string>
 }
 
 function signed(key: KeyObject, body: string, signature: string): boolean {
@@ -95,7 +101,8 @@ export class Pairings {
     check(key.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails?.namedCurve === 'prime256v1' && signed(key, token, proof))
     delete this.invitation
     const id = randomUUID()
-    this.devices.set(id, { ...invitation.scope, expires: this.now() + 300000, key, confirmed: false, counter: 0, requests: new Set() })
+    this.devices.set(id, { ...invitation.scope, expires: this.now() + 300000, key, confirmed: false, counter: 0,
+      requests: new Set(), reads: new Set() })
     return id
   }
 
@@ -141,11 +148,22 @@ export class Pairings {
     check(device.workspace === workspace && device.session === session)
     check(typeof timestamp === 'number' && Math.abs(timestamp - this.now()) <= 30000)
     check(typeof counter === 'number' && Number.isSafeInteger(counter) && counter > device.counter)
-    check(typeof requestId === 'string' && /^[a-zA-Z0-9_-]{8,80}$/u.test(requestId) && !device.requests.has(requestId))
+    check(typeof requestId === 'string' && /^[a-zA-Z0-9_-]{8,80}$/u.test(requestId)
+      && !device.requests.has(requestId) && !device.reads.has(requestId))
     const command = parseCommand(input.command)
-    check(device.actions.includes(command.kind) && device.requests.size < 50000)
+    // Signed monotonic counters still reject any replay after read IDs age out.
+    // Keep mutating IDs for the entire authorization lifetime.
+    const read=command.kind==='session.read'||command.kind==='attachment.read'||
+      (command.kind==='voice.next'&&command.expected!==undefined)
+    check(device.actions.includes(command.kind) && (read||device.requests.size < 50000))
     device.counter = counter
-    device.requests.add(requestId)
+    if(read){
+      device.reads.add(requestId)
+      if(device.reads.size>4096){
+        const first=device.reads.values().next()
+        if(!first.done)device.reads.delete(first.value)
+      }
+    }else device.requests.add(requestId)
     return { deviceId, workspace: device.workspace, session: device.session, command, requestId }
   }
 }

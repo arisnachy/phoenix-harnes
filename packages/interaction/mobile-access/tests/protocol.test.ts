@@ -59,3 +59,8 @@ test('unconfirmed device expires five minutes after claiming a still-valid invit
   now+=299000; assert.equal(pairs.list().length,1)
   now+=1000; assert.deepEqual(pairs.list(),[]); assert.throws(()=>pairs.confirm(id))
 })
+
+test('audio cursor must be a nonnegative integer, legacy devices remain supported',()=>{
+  for(const expected of [-1,1.5,null,'0'])assert.throws(()=>parseCommand({ kind:'voice.next',expected }))
+  for(const cmd of [{ kind:'voice.next' },{ kind:'voice.next',expected:0 }])assert.deepEqual(parseCommand(cmd),cmd)
+})

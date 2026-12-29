@@ -23,7 +23,9 @@ final class VoiceCapture {
     private volatile boolean recording=true, aborted=false, complete=false, userCancelled=false, suppressHostCancel=false;
     private volatile String failure="";
     private volatile AudioRecord microphone;
-    VoiceCapture(Channel channel,Listener listener,boolean note,Runnable onSpeech) { this.channel=channel; this.listener=listener; this.note=note;this.onSpeech=onSpeech; }
+    private final boolean overlap;
+    private final Runnable ready;
+    VoiceCapture(Channel channel,Listener listener,boolean note,boolean overlap,Runnable ready,Runnable onSpeech) {this.overlap=overlap; this.ready=ready; this.channel=channel; this.listener=listener; this.note=note;this.onSpeech=onSpeech; }
     void start() {
         new Thread(this::capture,"phoenix-voice-capture").start();
         new Thread(this::transmit,"phoenix-voice-transmit").start();
@@ -46,9 +48,12 @@ final class VoiceCapture {
             if(mic.getState()!=AudioRecord.STATE_INITIALIZED || !recording) throw new IllegalStateException("microphone");
             microphone=mic;
             if(!note){try{if(AcousticEchoCanceler.isAvailable()){echo=AcousticEchoCanceler.create(mic.getAudioSessionId());if(echo!=null)echo.setEnabled(true);}if(NoiseSuppressor.isAvailable()){noise=NoiseSuppressor.create(mic.getAudioSessionId());if(noise!=null)noise.setEnabled(true);}}catch(Exception ignored){}}
+            if(overlap&&(echo==null||!echo.getEnabled()||noise==null||!noise.getEnabled())){
+                failure="Interrupción por toque · sin filtro de eco";aborted=true;return;
+            }
             mic.startRecording();
-            short[] samples=new short[1600];int total=0;
-            VoiceEndpoint endpoint=new VoiceEndpoint();ArrayDeque<String> preRoll=new ArrayDeque<>();boolean speaking=note;
+            short[] samples=new short[1600];int total=0,calibrated=0;
+            VoiceEndpoint endpoint=new VoiceEndpoint(overlap);ArrayDeque<String> preRoll=new ArrayDeque<>();boolean speaking=note;
             while(recording&&!aborted&&total<480000){
                 int n=mic.read(samples,0,Math.min(samples.length,480000-total),AudioRecord.READ_BLOCKING);
                 if(n<=0){if(!recording)break;throw new IllegalStateException("microphone read");}
@@ -56,6 +61,7 @@ final class VoiceCapture {
                 String pcm=VoiceFrameCodec.encode(samples,n);
                 if(note){total+=n;enqueue(pcm);continue;}
                 VoiceEndpoint.Decision decision=endpoint.accept(samples,n);
+                if(calibrated<6400&&(calibrated+=n)>=6400)ready.run();
                 if(decision==VoiceEndpoint.Decision.WAIT){preRoll.addLast(pcm);while(preRoll.size()>4)preRoll.removeFirst();continue;}
                 if(decision==VoiceEndpoint.Decision.START){speaking=true;if(onSpeech!=null)onSpeech.run();for(String frame:preRoll)enqueue(frame);total+=preRoll.size()*1600;preRoll.clear();}
                 if(speaking){total+=n;enqueue(pcm);}

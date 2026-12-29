@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ai.phoenix.mobile" android:versionCode="12" android:versionName="0.12">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ai.phoenix.mobile" android:versionCode="13" android:versionName="0.13-dev">
   <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.CAMERA"/>
@@ -7,6 +7,7 @@
   <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+  <queries><package android:name="com.openai.chatgpt"/></queries>
   <application android:label="PHOENIX" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
     <provider android:name=".UpdateApkProvider" android:authorities="ai.phoenix.mobile.update" android:exported="false" android:grantUriPermissions="true"/>
     <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
