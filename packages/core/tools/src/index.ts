@@ -372,6 +372,7 @@ function rankLocalDiscovery<T extends { name: string; description: string }>(def
     const desc = localDiscoveryText(definition.description)
     const nameWords = name.split(/[^\p{L}\p{N}]+/u)
     let score = query === name ? 100_000 : operationMatch(name, intent)
+    if (localPythonExecutionIntent(rawQuery) && /^(?:pwsh|bash)$/u.test(name)) score += name === 'pwsh' ? 9000 : 8000
     if (/\b(?:models?|modelos?|backend|default|status|instalados?|motor|generador)\b/u.test(query)) {
       if (name === 'local_image_status' && /image|imagen|qwen|iamage|iamgen/u.test(query)) score += 9000
       if (name === 'local_video_status' && /video|minimax|hailuo/u.test(query)) score += 9000
@@ -414,10 +415,26 @@ function localGameArtworkIntent(query: string): boolean {
     && !excluded.test(query) && !negatedMediaRequest(query)
 }
 
+/** A Python calculation is local execution, not blanket permission for network or shell actions. */
+function localPythonExecutionIntent(text: string): boolean {
+  const q = localDiscoveryText(text)
+  if (!/\bpython\b/u.test(q)) return false
+  if (/\b(?:no|nunca|sin|never|without|do not|don't)\s+(?:(?:usar|uses?|utili[zc]\w*|ejecut\w*|run)\s+)?(?:en\s+)?python\b/u.test(q)) {
+    return false
+  }
+  // Do not treat a ban on internet searches as a ban on the explicitly requested local computation.
+  const spanishAction = /\b(?:ejecut\w*|calcul\w*|verific\w*|comprueb\w*|prueb\w*|busc\w*|usa(?:r)?|utili[zc]\w*)\b/u
+  const englishAction = /\b(?:run|compute|calculate|verify|test|use)\b/u
+  return q.split(/[,.!?;\r\n]+|\b(?:pero|but)\b/u)
+    .some(clause => /\bpython\b/u.test(clause) && (spanishAction.test(clause) || englishAction.test(clause))
+      && !/^\s*(?:no|nunca|sin|never|without|do not|don't)\b/u.test(clause))
+}
+
 /** Pick high-confidence native starting points; never run it here. */
 function localInitialCapability(text: string): readonly string[] {
   const query = localDiscoveryText(text)
   const result: string[] = []
+  if (localPythonExecutionIntent(text)) result.push('pwsh', 'bash')
   // Explicit Live Delivery activation offers only the native lifecycle and Goal entry.
   // Ordinary mentions, questions and negations never seed a persistent mission.
   // oxlint-disable-next-line @stylistic/max-len -- one anchored bilingual activation pattern
@@ -2694,6 +2711,16 @@ export class ToolRuntime extends Service {
       }
     }
     const currentText = (scope === undefined ? undefined : this.localHumanText.get(scope)) ?? incomingUserText
+    if (scope !== undefined && mode !== 'code' && localDiscovery(scope, requestProvider)
+      && currentText !== undefined && localPythonExecutionIntent(currentText) && view.visible.has(TOOL_SEARCH_NAME)) {
+      // Current directly requested local calculation should not depend on the LLM
+      // guessing a deferred schema. Only offer an existing scope-admitted shell.
+      const shell = view.visible.get('pwsh') ?? view.visible.get('bash')
+      if (shell !== undefined && !definitions.includes(shell)) {
+        this.searchMcpTools({ names: [shell.name], limit: 1 }, scope, requestProvider)
+        definitions.push(shell)
+      }
+    }
     if (localDiscovery(scope, requestProvider) && currentText !== undefined && !this.imageIntent(scope, currentText)) {
       definitions = definitions.filter(definition => definition.name !== NATIVE_IMAGE_GENERATION_TOOL)
     }
@@ -2733,7 +2760,7 @@ export class ToolRuntime extends Service {
       && !definitions.includes(visualCatalog)) definitions.push(visualCatalog)
     // Read-only, receipt-bound media inspection is available on audiovisual turns.
     // Keep permission filtering in view.visible and do not turn a review into a render.
-    const evidenceQuery=localDiscoveryText(currentText??'')
+    const evidenceQuery=localDiscoveryText(currentText??'').replace(/\bse toma(?:n)?\s+(?:sobre|como|en cuenta)\b/gu, '')
     const mediaTopic=/\b(?:video|videos|mp4|toma|tomas|clip|corto|montaje|empalme)\b/u.test(evidenceQuery)
     const reviewAction=/\b(?:revis\w*|verific\w*|inspeccion\w*|escuch\w*|analiz\w*|mira|audit\w*|review|inspect|watch|listen|verify)\b/u
     const evidenceIntent=this.videoIntent(scope,currentText)||(mediaTopic&&reviewAction.test(evidenceQuery))
