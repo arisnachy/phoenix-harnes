@@ -610,6 +610,38 @@ describe('Phoenix Local universal discovery', () => {
     expect(search.value).toMatchObject({ tools: [{ name: 'pwsh' }] })
   })
 
+  it('offers scoped Python calculation via the local shell without confusing mathematical toma with video', async () => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    for (const name of ['pwsh', 'local_video_generation', 'local_video_status', 'local_h3_reference_read', 'local_image_status']) {
+      ctx.tools.register(tool(name))
+    }
+    const request = 'Resuelve el problema de optimización funcional. El supremo se toma sobre funciones integrables. '
+      + 'Antes de asumir que es única, intenta romper tu hipótesis buscando en Python funciones asimétricas. '
+      + 'Comprueba la cota superior. Puedes usar cálculo local en Python, pero no busques el problema en internet.'
+    emitAgentEvent(ctx, agent, 'agent/inbox/claimed', { message: message(request, { kind: 'user' }), turn: 1 })
+    const assembly = await ctx.systemPrompt.assemble({ scope: agent, requestProvider: 'phoenix-local', incomingUserText: request })
+    const names = assembly.tools.map(t => t.name)
+    expect(names).toContain('pwsh')
+    expect(names).not.toContain('local_video_generation')
+    expect(names).not.toContain('local_h3_reference_read')
+    const search = await ctx.tools.execute({ signal, callId: CallId('python-local'), name: 'tool_search', agent,
+      arguments: { query: 'ejecutar Python cálculo local', limit: 1 } })
+    expect(search.value).toMatchObject({ tools: [{ name: 'pwsh' }] })
+  })
+
+  it.each([
+    'Resuelve este problema matemático sin usar Python, solo análisis.',
+    'Explica qué es Python, no lo ejecutes.',
+    'Calcula a mano, nunca uses Python.',
+  ])('does not eagerly offer native shell for a forbidden or explanatory Python request: %s', async (request) => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    ctx.tools.register(tool('pwsh'))
+    const assembly = await ctx.systemPrompt.assemble({ scope: agent, requestProvider: 'phoenix-local', incomingUserText: request })
+    expect(assembly.tools.map(t => t.name)).not.toContain('pwsh')
+  })
+
   it('keeps a working tool available across exact lookups and honors caller order', async () => {
     const { ctx, agent } = await mount()
     Object.assign(agent, { options: { provider: 'phoenix-local' } })
@@ -2201,4 +2233,40 @@ describe('Native game artwork capability', () => {
       if (expected) expect(assembly.tools.map(item => item.name)).toContain('phoenix_game')
     } finally { await ctx.fiber.dispose() }
   })
+})
+
+it('keeps a new Python calculation independent of an earlier video mission in the actual agent loop', async () => {
+  const adapter = new NavigationAdapter([{ text: 'Done.' }, { text: 'Done.' }])
+  const ctx = await mountAgentLoop(adapter)
+  for (const name of ['pwsh', 'local_video_generation', 'local_video_status', 'local_h3_reference_read', 'local_h3_visual_catalog']) {
+    ctx.tools.register(tool(name))
+  }
+  const agent = ctx.agentLoop.create(SessionId('python-after-video'), { provider: 'phoenix-local', model: 'navigation-test' })
+  try {
+    let idle = waitForIdle(ctx, agent)
+    agent.followup(message('Crea un video de una escena de 5 segundos.', { kind: 'user' }))
+    await idle
+    idle = waitForIdle(ctx, agent)
+    agent.followup(message('Resuelve el problema matemático. El supremo se toma sobre funciones integrables. '
+      + 'Puedes usar cálculo local en Python, pero no busques la solución en internet.', { kind: 'user' }))
+    await idle
+    const tools = adapter.requests.at(-1)?.tools?.map(t => t.name)
+    expect(tools).toContain('pwsh')
+    expect(tools).not.toContain('local_video_generation')
+    expect(tools).not.toContain('local_h3_reference_read')
+  } finally { await ctx.fiber.dispose() }
+})
+
+it('does not expose a shell excluded by the current agent scope for local Python work', async () => {
+  const adapter = new NavigationAdapter([{ text: 'Done.' }])
+  const ctx = await mountAgentLoop(adapter)
+  ctx.tools.register(tool('pwsh'))
+  const agent = ctx.agentLoop.create(SessionId('python-restricted'), { provider: 'phoenix-local', model: 'navigation-test' })
+  const dispose = agent.ctx.tools.restrict({ deny: ['pwsh'] })
+  try {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message('Calcula el resultado usando Python local.', { kind: 'user' }))
+    await idle
+    expect(adapter.requests.at(-1)?.tools?.map(t => t.name)).not.toContain('pwsh')
+  } finally { dispose(); await ctx.fiber.dispose() }
 })
