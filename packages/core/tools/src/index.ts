@@ -2604,7 +2604,7 @@ export class ToolRuntime extends Service {
       }
     }
     // A durable live delivery survives turns and model routing changes. Keep
-    // only its three registered lifecycle schemas visible while the budget
+    // only its registered lifecycle and native visual schemas visible while the budget
     // is valid, without granting a capability or executing any operation.
     if (scope !== undefined && mode !== 'code' && localDiscovery(scope, requestProvider)
       && view.visible.has(TOOL_SEARCH_NAME)) {
@@ -2617,7 +2617,11 @@ export class ToolRuntime extends Service {
       if (index >= 0 && typeof payload === 'object' && payload !== null && 'closed' in payload
         && payload.closed === false && 'deadline' in payload && typeof payload.deadline === 'number'
         && Number.isFinite(payload.deadline) && Date.now() < payload.deadline && !stopped) {
-        const names = ['ld_status', 'ld_publish', 'ld_done'].filter(name => view.visible.has(name))
+        const visualRequest = /\b(?:gr[aá]fic[oa]s?|tablas?|charts?|tables?|plots?)\b/iu.test(
+          (this.localHumanText.get(scope) ?? incomingUserText ?? '') + ' ' + ('plan' in payload ? String(payload.plan) : ''),
+        )
+        const names = ['ld_status', 'ld_publish', visualRequest ? 'phoenix_visualize' : 'ld_done']
+          .filter(name => view.visible.has(name))
         if (names.length > 0) this.searchMcpTools({ names, limit: names.length }, scope, requestProvider)
       }
     }

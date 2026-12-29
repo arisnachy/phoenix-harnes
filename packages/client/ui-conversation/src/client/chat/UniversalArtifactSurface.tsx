@@ -4,6 +4,8 @@ import type { ImageAttachmentRef } from '@phoenix-ai/dsh-attachment'
 import type { UniversalArtifactEnvelope } from '../artifact.ts'
 import { ArtifactActions, type ArtifactAction } from './ArtifactActions.tsx'
 import { HardnessArtifactBody } from './HardnessArtifactBody.tsx'
+import { PhoenixVisualizer } from './PhoenixVisualizer.tsx'
+import { deliveryDocument } from './delivery-document.ts'
 import { es } from '../locales.ts'
 import type { ChatNodeViewProps, RenderMessageImages } from '../contract/slots.ts'
 import css from './UniversalArtifactSurface.module.css'
@@ -35,8 +37,8 @@ function imageAttachment(value: unknown): ImageAttachmentRef | undefined {
  * The chart itself is also allowed to grow in the expanded surface.
  */
 export function UniversalArtifactSurface({ artifact, t, renderMessageImages, loadImage, onRun, onStop }: UniversalArtifactSurfaceProps) {
-  const isDelivery = /^delivery-[0-9a-f-]{36}-[1-9][0-9]*$/u.test(artifact.id)
-    && artifact.mime === 'text/plain' && artifact.executable === false && typeof artifact.data === 'string'
+  const delivery = deliveryDocument(artifact.id, artifact.mime, artifact.data, artifact.executable)
+  const invalidDelivery = artifact.mime === 'application/vnd.phoenix.delivery+json' && !delivery
   const codeLabels = useMemo(() => ({
     copyLabel: t?.('artifact.copy') ?? es['artifact.copy'],
     copiedLabel: t?.('artifact.copied') ?? es['artifact.copied'],
@@ -161,9 +163,30 @@ export function UniversalArtifactSurface({ artifact, t, renderMessageImages, loa
   }
   const content = (large: boolean) => (
     <>
-      {isDelivery && typeof artifact.data === 'string' ? (
+      {invalidDelivery ? <p role='alert'>{t?.('delivery.invalid') ?? es['delivery.invalid']}</p> : delivery ? (
         <article key={artifact.id} className={css.deliveryDocument}>
-          <MarkdownText text={artifact.data} codeLabels={codeLabels} suppressImages />
+          <MarkdownText text={delivery.document} codeLabels={codeLabels} suppressImages />
+          {delivery.visuals.map((visual, index) => {
+            const isTable = visual.data.visualType === 'table'
+            const figureNumber = delivery.visuals.slice(0, index + 1)
+              .filter(item => (item.data.visualType === 'table') === isTable).length
+            const key = isTable ? 'delivery.table' : 'delivery.figure'
+            const heading = (t?.(key) ?? es[key]) + ' ' + String(figureNumber) + '. ' + (visual.caption ?? visual.title)
+            const image = visual.data.visualType === 'image' ? imageAttachment(visual.data.attachment) : undefined
+            return <figure className={css.deliveryFigure} key={visual.id}>
+              {isTable && <figcaption>{heading}</figcaption>}
+              {image ? renderMessageImages?.({ images: [{ attachment: image }], align: 'start' })
+                ?? <p role="status">{t?.('delivery.imageUnavailable') ?? es['delivery.imageUnavailable']}</p>
+                : <PhoenixVisualizer spec={visual.data} />}
+              {!isTable && <figcaption>{heading}</figcaption>}
+              {visual.source && <p className={css.figureNote}>
+                <strong>{t?.('delivery.source') ?? es['delivery.source']}:</strong> {visual.source}
+              </p>}
+              {visual.note && <p className={css.figureNote}>
+                <strong>{t?.('delivery.note') ?? es['delivery.note']}:</strong> {visual.note}
+              </p>}
+            </figure>
+          })}
         </article>
       ) : <HardnessArtifactBody mime={artifact.mime} data={artifact.data}
         expanded={large} title={artifact.title} executable={artifact.executable}

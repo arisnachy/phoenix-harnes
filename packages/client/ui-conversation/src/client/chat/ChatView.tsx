@@ -649,7 +649,7 @@ export function ChatView({
               </button>
             </div>
           )}
-          <LiveDeliveryViewer key={sessionId} sessionId={sessionId} running={running} t={t}
+          <LiveDeliveryViewer key={sessionId} sessionId={sessionId} running={running} t={t} renderMessageImages={renderMessageImages}
             versions={chatNodes.flatMap(node => node.kind === 'hardness-artifact' ? [node.data as HardnessArtifactChatData] : [])}/>
           <ToolActivityFlow stopDesktopTurn={stopDesktopTurn}
             sessionId={sessionId}

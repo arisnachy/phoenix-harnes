@@ -739,6 +739,20 @@ it('projects tools for a resolved local route without changing the configured cl
 
 
 describe('PHOENIX Local capability-aware discovery', () => {
+  it('keeps native chart publishing within the three-schema limit of an active report', async () => {
+    const { ctx, agent } = await mount()
+    await ctx.plugin(SessionStore)
+    Object.assign(agent, { options: { provider: 'phoenix-local' }, session: ctx.sessions.create() })
+    const append = agent.session.append.bind(agent.session) as unknown as (type: string, data: unknown) => void
+    append('hardness/delivery', { id: 'd1', plan: 'Report with charts', version: 1, deadline: Date.now() + 60000, closed: false })
+    for (const name of ['ld_status', 'ld_publish', 'ld_done', 'phoenix_visualize', 'unrelated_tool']) ctx.tools.register(tool(name))
+    try {
+      const assembly = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: 'Corrige el gráfico.' })
+      const offered = assembly.tools.map(item => item.name)
+      expect(offered).toEqual(expect.arrayContaining(['ld_status', 'ld_publish', 'phoenix_visualize']))
+      expect(offered).not.toContain('unrelated_tool')
+    } finally { await ctx.fiber.dispose() }
+  })
   it.each([
     [false, 60000, true],
     [true, 60000, false],
@@ -749,13 +763,14 @@ describe('PHOENIX Local capability-aware discovery', () => {
     Object.assign(agent, { options: { provider: 'phoenix-local' }, session: ctx.sessions.create() })
     const append = agent.session.append.bind(agent.session) as unknown as (type: string, data: unknown) => void
     append('hardness/delivery', { id: 'd1', plan: 'Report', version: 1, deadline: Date.now() + delta, closed })
-    for (const name of ['ld_status', 'ld_publish', 'ld_done', 'unrelated_tool']) ctx.tools.register(tool(name))
+    for (const name of ['ld_status', 'ld_publish', 'ld_done', 'phoenix_visualize', 'unrelated_tool']) ctx.tools.register(tool(name))
     try {
       const assembly = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: 'Agrega compostaje y corrige el calendario.' })
       const offered = assembly.tools.map(item => item.name)
       expect(offered.includes('ld_publish')).toBe(expected)
       expect(offered.includes('ld_status')).toBe(expected)
       expect(offered.includes('ld_done')).toBe(expected)
+      expect(offered).not.toContain('phoenix_visualize')
       expect(offered).not.toContain('unrelated_tool')
     } finally { await ctx.fiber.dispose() }
   })

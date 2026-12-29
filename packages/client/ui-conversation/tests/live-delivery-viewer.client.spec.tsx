@@ -55,3 +55,24 @@ it('renders delivery as a safe formatted document and updates versions without r
   expect(document.querySelector('[data-delivery-viewport]')).toBe(viewport)
   expect(document.querySelector('[data-delivery-version="2"]')).toBeTruthy()
 })
+
+it('shows an admitted chart and keeps a pinned historical delivery when a new task publishes', () => {
+  const first: HardnessArtifactChatData = {
+    ...version(1, ''),
+    mime: 'application/vnd.phoenix.delivery+json',
+    data: { document: '# First report', visuals: [{ id: 'phoenix-visual:chart-1', title: 'Visits',
+      data: { visualType: 'chart', chartType: 'bar', xKey: 'month', series: [{ dataKey: 'value', label: 'Visits' }],
+        data: [{ month: 'Jan', value: 42 }, { month: 'Feb', value: 51 }] } }] },
+  }
+  const next: HardnessArtifactChatData = { ...version(1, '# Second report'),
+    artifactId: 'delivery-22222222-2222-4222-8222-222222222222-1', title: 'v1 Second report' }
+  const third: HardnessArtifactChatData = { ...next, artifactId: next.artifactId.replace(/-1$/u, '-2'), data: '# Updated second report' }
+  const { rerender } = render(frame([first, next]))
+  fireEvent.change(screen.getByRole('combobox', { name: 'Entrega' }), { target: { value: '11111111-1111-4111-8111-111111111111' } })
+  expect(screen.getByRole('heading', { name: 'First report' })).toBeTruthy()
+  expect(document.querySelector('[data-delivery-viewport] svg')).toBeTruthy()
+  rerender(frame([first, next, third]))
+  expect(screen.getByRole('heading', { name: 'First report' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: es['delivery.latest'] }))
+  expect(screen.getByRole('heading', { name: 'Updated second report' })).toBeTruthy()
+})
