@@ -6,3 +6,5 @@ export function archiveGameCheckpoint(project: string, label: string, state: {
   schemaVersion: number;engine: string;status: string;capturedAt: number;width: number;height: number;
   bytes: number;sha256: string;sessionId: string;renderFrame: number;scene: string;frame: string
 }): { label: string;frame: string;receipt: string;sha256: string;renderFrame: number;scene: string }
+
+export function prepareNativeQaFrameBudget(project: string): { mode: string; maxFps: number | null; release(): void }

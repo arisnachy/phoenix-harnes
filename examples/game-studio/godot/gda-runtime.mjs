@@ -7,7 +7,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -25,6 +25,34 @@ export function resolveGameProject(workspace, project) {
   if (!existsSync(manifest) || lstatSync(manifest).isSymbolicLink() || !statSync(manifest).isFile()) throw new Error('Missing project.godot')
   return target
 }
+/** Limit only a new QA runtime; never rewrite the authored project or an existing override.
+ * Godot loads override.cfg before startup. Keep it until ready, then remove our exact temporary file.
+ */
+export function prepareNativeQaFrameBudget(project) {
+  const root = realpathSync(project)
+  const manifest = join(root, 'project.godot')
+  if (lstatSync(manifest).isSymbolicLink() || !statSync(manifest).isFile()) throw Error('Invalid Godot project manifest')
+  const override = join(root, 'override.cfg')
+  const preserve = (mode, maxFps = null) => ({mode,maxFps,release:()=>{}})
+  if (existsSync(override)) return preserve('existing-override')
+  const application = readFileSync(manifest,'utf8').split(/^\s*\[application\]\s*$/mu)[1]?.split(/^\s*\[/mu)[0] ?? ''
+  const configured = Number(/^\s*run\/max_fps\s*=\s*(\d+)\s*$/mu.exec(application)?.[1] ?? 0)
+  if (Number.isSafeInteger(configured) && configured > 0) return preserve('authored',configured)
+  const content = '; PHOENIX native QA only ' + randomBytes(16).toString('hex') + '\n[application]\nrun/max_fps=60\n'
+  try { writeFileSync(override,content,{flag:'wx'}) }
+  catch(error) {
+    if (error?.code === 'EEXIST') return preserve('existing-override')
+    throw error
+  }
+  return {mode:'temporary-qa',maxFps:60,release:()=>{
+    // Do not remove an override replaced or edited while the process started.
+    try {
+      if (lstatSync(override).isFile() && !lstatSync(override).isSymbolicLink()
+        && readFileSync(override,'utf8') === content) unlinkSync(override)
+    } catch(error) { if (error?.code !== 'ENOENT') throw error }
+  }}
+}
+
 export function buildGdaOperation(op, params = {}) {
   switch (op) {
     case 'validate': return ['script', 'validate', '--all']
@@ -187,18 +215,22 @@ async function main() {
     } catch(error) {writeStopped(project,'stopped');throw error}
     return
   }
-  const result=await invoke(runtime,op,buildGdaOperation(op,params),project)
   if(op==='start'){
+    const budget=prepareNativeQaFrameBudget(project)
+    let result
     try {
+      result=await invoke(runtime,op,buildGdaOperation(op,params),project)
       const ready=await invoke(runtime,'ready',buildGdaOperation('ready'),project)
       const frame=await capture(runtime,project)
-      console.log(JSON.stringify({result,ready,frame}))
+      const frameBudget=result.already_running===true ? {mode:'existing-daemon',maxFps:null} : {mode:budget.mode,maxFps:budget.maxFps}
+      console.log(JSON.stringify({result,ready,frame,frameBudget}))
     } catch(error) {
-      if(result.already_running===false) await invoke(runtime,'stop',buildGdaOperation('stop'),project).catch(()=>{})
+      if(result?.already_running===false) await invoke(runtime,'stop',buildGdaOperation('stop'),project).catch(()=>{})
       throw error
-    }
+    } finally {budget.release()}
     return
   }
+  const result=await invoke(runtime,op,buildGdaOperation(op,params),project)
   if(op==='stop')writeStopped(project,'stopped')
   console.log(JSON.stringify(result))
 }
