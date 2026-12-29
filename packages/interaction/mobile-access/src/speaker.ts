@@ -76,7 +76,7 @@ export class MobileSpeaker{
   close():void{for(const device of this.jobs.keys())this.cancel(device)}
 }
 
-export function* speechParts(text:string){
+function* speechParts(text:string){
   let remaining=text.trim()
   while(remaining){
     const head=remaining.slice(0,320)
