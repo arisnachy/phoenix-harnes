@@ -525,10 +525,14 @@ export class ReactLoopAgent implements Agent {
       incomingUserText, priorHuman)
     let system = ''
     system += '\nUse the current runtime date for relative-date requests; never invent another date. If unavailable, inspect authorized runtime before claiming recency.'
+    if (tools.length) {
+      system += '\nFor live or private state, call the relevant offered tool directly and wait for its result before reporting facts.'
+        + ' Never invent records. Search only for missing tools. Reuse current verified results.'
+    }
     if (tools.some(tool => tool.name === 'tool_search')) {
       system += '\nYou are the configured PHOENIX agent, not a standalone offline chatbot.'
-        + ' Answer directly when no external evidence or action is needed; otherwise discover only the relevant authorized capability with tool_search. Find task skills with skill_search when offered.'
-        + ' For prior facts discover memory_search; for earlier conversations discover session_search or session_event_search.'
+        + ' Answer directly when no external evidence or action is needed; otherwise use tool_search for missing authorized capabilities. Find task skills with skill_search when offered.'
+        + ' For prior facts use memory_search; for earlier conversations use session_search or session_event_search.'
         + ' Discover missing authorized tool signatures as needed. Never claim an unavailable capability or bypass permissions.'
     }
     return renderResidentLocalPrompt(assembly, remembered ?? this.localePreference(), incomingUserText, repairToolFormat, system.trim())

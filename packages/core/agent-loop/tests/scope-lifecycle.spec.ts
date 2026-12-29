@@ -1161,6 +1161,9 @@ describe('local capability prompt hydration', () => {
       agent.followup(createUserMessage({ content: text(prompt), source: { kind: 'user' } }))
       await waitForIdle(ctx, agent)
     }
+    for (const request of adapter.requests) {
+      expect(JSON.stringify(request)).toContain('call the relevant offered tool directly and wait for its result')
+    }
     expect(adapter.requests[0]?.tools?.map(tool => tool.name)).toEqual(['system_runtime_inspect', 'tool_search'])
     expect(adapter.requests[1]?.tools?.map(tool => tool.name)).toContain('image_generation')
     await loopFiber.dispose()
