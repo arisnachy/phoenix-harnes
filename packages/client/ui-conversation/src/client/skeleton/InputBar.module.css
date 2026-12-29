@@ -304,12 +304,10 @@
 }
 
 .trailing {
-  flex: none;
-  /* Wrap keeps the left mode chips and the right controls apart when the card
-     runs out of row width: the trailing group (model + send) moves to its own
-     line instead of the left group shrinking until its chip overlaps the
-     model trigger (external:107). The auto margin re-anchors it right on the
-     wrapped line; on a single line space-between already pins it right. */
+  /* Reserve room for the fixed action buttons, not the model name. The model
+     can shrink within this group before the row wraps at truly narrow sizes. */
+  flex: 1 1 220px;
+  justify-content: flex-end;
   margin-left: auto;
   gap: 12px;
 }
@@ -675,7 +673,9 @@
   box-shadow: 0 0 0 2px rgb(195 154 97 / 12%), 0 3px 14px rgb(73 49 24 / 6%);
 }
 .row { gap: 6px; padding: 2px 10px 8px; }
-.tools, .trailing { gap: 6px; flex-wrap: wrap; max-width: 100%; }
+.tools, .trailing { gap: 6px; max-width: 100%; }
+.tools { flex-wrap: wrap; }
+.trailing { flex-wrap: nowrap; }
 .modes { gap: 5px; }
 .add { background: transparent; color: var(--dsw-alias-label-secondary); }
 .tools > .add:first-child { background: color-mix(in srgb, #d6a56b 13%, var(--dsw-specific-selector)); }

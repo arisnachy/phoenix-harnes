@@ -1,6 +1,7 @@
 .root {
   position: relative;
   min-width: 0;
+  max-width: 100%;
 }
 
 .trigger {
@@ -9,7 +10,7 @@
   gap: 4px;
   min-width: 0;
   max-width: 220px;
-  max-width: min(360px, 45cqw);
+  max-width: min(220px, 100%, 45cqw);
   height: 28px;
   padding: 0 4px 0 8px;
   border: none;
