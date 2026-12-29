@@ -67,6 +67,9 @@ describe('Phoenix Game Studio publisher', () => {
       artifactId: 'phoenix-game:game-call-1',
       title: args.title,
       preflight: 'packaging-only',
+      browserPlaybackVerified: false,
+      visualQualityVerified: false,
+      releaseCertified: false,
     })
     expect(tool.output.presentationMeta?.(args, result as never)).toEqual({
       artifact: {

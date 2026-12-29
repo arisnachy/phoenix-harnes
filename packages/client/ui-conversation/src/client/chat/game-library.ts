@@ -1,3 +1,5 @@
+import { gameWindowDocument } from './game-window-document.ts'
+
 /** Local Game Studio shelf. Stores self-contained games in IndexedDB, not in a fragile URL or localStorage quota. */
 export interface LibraryGame {
   readonly id: string
@@ -95,14 +97,6 @@ export async function removeLibraryGame(id: string): Promise<void> {
   await transact('readwrite', store => store.delete(id))
 }
 
-function escapeHtmlAttribute(value: string): string {
-  return value.replace(/&/gu, '&amp;').replace(/"/gu, '&quot;').replace(/</gu, '&lt;')
-}
-
-function escapeHtmlText(value: string): string {
-  return value.replace(/&/gu, '&amp;').replace(/</gu, '&lt;').replace(/>/gu, '&gt;')
-}
-
 /**
  * Open a game through an unprivileged sandboxed iframe inside its own window.
  * Never open untrusted game HTML directly as a blob document with Phoenix's origin.
@@ -110,7 +104,7 @@ function escapeHtmlText(value: string): string {
  * @param sandboxedHtml - Game markup to embed in the sandboxed iframe.
  */
 export function openGameInWindow(title: string, sandboxedHtml: string): void {
-  const wrapper = `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtmlText(title)}</title><style>html,body{margin:0;width:100%;height:100%;background:#101018}iframe{display:block;width:100%;height:100%;border:0}</style></head><body><iframe title="${escapeHtmlAttribute(title)}" sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeHtmlAttribute(sandboxedHtml)}"></iframe></body></html>`
+  const wrapper = gameWindowDocument(title, sandboxedHtml)
   const url = URL.createObjectURL(new Blob([wrapper], { type: 'text/html' }))
   const link = document.createElement('a')
   link.href = url

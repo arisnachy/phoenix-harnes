@@ -1,2 +1,6 @@
-README.md: 6e2476289fd94e46fa906e4b0d07dfdfebb0a964
-README.zh.md: 140640642fa192283a6ac0e4af326d1345ab6710
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write examples/game-studio/README.md
+README.md: e2f241da2ba208859890e0f8d739f33690b6d520
+README.zh.md: d82b5e196b916c9f0813b9b78a910baf6280c5f0

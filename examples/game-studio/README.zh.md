@@ -44,3 +44,20 @@ Game Studio 通过真正的模型工具 `phoenix_game`，在 Phoenix 聊天中�
 - 源码或清单检查**不等于**视觉质量保证、动画对比或可听声音的播放测试。新的游戏必须在真实浏览器或设备上，通过截图、动画录制、声音试听、输入及性能测量进行验证。
 - 程序化人物形状、振荡器音效和简单敌人决策只是技术参考，不能替代一致的精灵图集、精细背景、多轨声音混音、合法的原创或授权角色美术，以及完善的游戏平衡。
 - Kira 的 `.agents/skills/phoenix-game-studio/SKILL.md` 说明了游戏类型路由、真实资料研究、专家协作、动画与素材制作、质量检查和停止条件。
+
+### 独立 HTML 候选游戏的运行时验证
+
+结构检查通过不代表游戏可以交付。作者应在 phoenix-game-manifest 中设置 runtimeQA.keyboard（例如 ArrowRight），并提供真正可见、连接到游戏操作的控件：
+
+- data-phoenix-game-start：支持点击和触摸的开始按钮。
+- data-phoenix-game-state：可见的游戏状态，开始前 data-phoenix-phase="title"，开始后为 "playing"。
+- data-phoenix-game-action：触摸操作按钮，能改变上述实际游戏状态。
+- data-phoenix-game-restart：可见的重新开始按钮，回到标题或重置状态。
+
+从代码仓库运行：
+
+```sh
+pnpm exec tsx apps/web/game-runtime-qa.ts PATH_TO_GAME.html
+```
+
+验证器使用独立离线 Chromium，检查桌面点击与键盘、手机触摸、响应式布局、重启及外部窗口的同款沙箱。报告包含源文件和截图 SHA-256，但不证明美术、音频、完整关卡或商业发布质量。如果浏览器、运行时协议缺失或任何测试失败，游戏保持未验证。还需在 PHOENIX 聊天内实际体验；验证器复现沙箱，而非整个桌面应用。主机级画质需求必须使用原生 Godot 制作流程、经审核的美术与动画、场景地形及独立游戏和音频测试，不能用 HTML 模仿替代。

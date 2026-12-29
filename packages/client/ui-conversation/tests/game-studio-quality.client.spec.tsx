@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { auditGameHtml, auditGameManifest, readGameManifest } from '../src/client/chat/game-studio-quality.ts'
 import { UniversalArtifactSurface } from '../src/client/chat/UniversalArtifactSurface.tsx'
@@ -96,7 +96,7 @@ describe('Phoenix Game Studio 2D artifact quality', () => {
     expect(readGameManifest('<script id="phoenix-game-manifest" type="application/json">{bad</script>')).toBeUndefined()
   })
 
-  it('renders game artifact inline in a script-isolated iframe with quiet structural preflight', () => {
+  it('renders a script-isolated candidate and discloses missing runtime verification', () => {
     const artifact = normalizeHardnessArtifact({
       id: 'jungle', title: 'Jungle Echo', mime: 'application/vnd.phoenix.game+html',
       data: gameHtml(),
@@ -106,6 +106,10 @@ describe('Phoenix Game Studio 2D artifact quality', () => {
     render(<UniversalArtifactSurface artifact={artifact} onStop={() => {}} />)
     const root = document.querySelector('[data-phoenix-game-studio="true"]')
     expect(root?.getAttribute('data-game-preflight')).toBe('pass')
+    expect(root?.getAttribute('data-game-runtime-qualification')).toBe('unverified')
+    expect(screen.getByText('Vista previa: jugabilidad y calidad visual pendientes de verificación.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Enfocar juego' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Reiniciar vista' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Jungle Echo' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Agregar a biblioteca' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Abrir biblioteca' })).toBeTruthy()
@@ -113,6 +117,11 @@ describe('Phoenix Game Studio 2D artifact quality', () => {
     expect(screen.queryByText(/structural preflight|Not a gameplay test|Issues:|Review:/iu)).toBeNull()
     const frame = screen.getByTitle('Jungle Echo')
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(frame.getAttribute('tabindex')).toBe('0')
+    fireEvent.click(screen.getByRole('button', { name: 'Enfocar juego' }))
+    expect(document.activeElement).toBe(frame)
+    fireEvent.click(screen.getByRole('button', { name: 'Reiniciar vista' }))
+    expect(screen.getByTitle('Jungle Echo')).not.toBe(frame)
     expect(frame.getAttribute('srcdoc')).toContain("connect-src 'none'")
     expect(frame.getAttribute('srcdoc')).toContain('phoenix-game-manifest')
   })
