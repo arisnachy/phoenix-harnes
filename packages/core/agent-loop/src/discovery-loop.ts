@@ -25,12 +25,20 @@ export function stalledDiscovery(events: Session['events'], turn: number): strin
   return undefined
 }
 
-/** Three successive discovery steps selected the same real schemas, but no
+/** Keep alternative actions when the denied tool is still unavailable. */
+export function offeredRecovery<T extends { readonly name: string }>(tools: readonly T[], stalled: string): T[] {
+  const target = tools.filter(tool => tool.name === stalled)
+  return target.length ? target : tools.filter(tool => tool.name !== 'tool_search')
+}
+
+/** Two identical single-tool exact lookups or three successive discovery steps selected the same real schemas, but no
  * action used them. Restrict only another discovery for the next decision;
  * a real action, novel selection, uncertainty or new human turn resets it. */
 export function repeatedSelectedDiscovery(events: Session['events'], turn: number): readonly string[] | undefined {
   const receipts = new Map<string, readonly string[] | undefined>()
   const steps = new Map<number, Set<string>>()
+  let exact: string | undefined
+  let count = 0
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i]
     if (event?.type === 'turn/start' || (event?.type === 'user/message' && event.data.source.kind === 'user')) break
@@ -53,14 +61,26 @@ export function repeatedSelectedDiscovery(events: Session['events'], turn: numbe
       continue
     }
     const { name, callId, step } = event.data
+    if (steps.size === 2 && !steps.has(step) && count === 2 && exact) return [exact]
     if (name !== 'tool_search') break
     if (!steps.has(step) && steps.size === 3) break
     const selected = receipts.get(callId)
     if (!selected?.length) return undefined
+    let lookup: string | undefined
+    if (selected.length === 1 && selected[0] && selected[0] !== 'tool_search') {
+      try {
+        const args: unknown = JSON.parse(event.data.arguments)
+        if (args && typeof args === 'object' && 'query' in args && args.query === selected[0]
+          && Object.keys(args).length === 1) lookup = selected[0]
+      } catch { /* Other searches require three matching receipts. */ }
+    }
+    exact = count === 0 || exact === lookup ? lookup : undefined
+    count++
     const batch = steps.get(step) ?? new Set<string>()
     for (const tool of selected) batch.add(tool)
     steps.set(step, batch)
   }
+  if (steps.size === 2 && count === 2 && exact) return [exact]
   if (steps.size !== 3) return undefined
   const selections = [...steps.values()].map(batch => [...batch].sort())
   const first = selections[0]

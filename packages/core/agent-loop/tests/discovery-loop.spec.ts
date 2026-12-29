@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { repeatedSelectedDiscovery, stalledDiscovery } from '../src/discovery-loop.js'
+import { offeredRecovery, repeatedSelectedDiscovery, stalledDiscovery } from '../src/discovery-loop.js'
 
 function detect(names: string[], turn = 1) {
   const events = names.flatMap((name, index) => {
@@ -37,6 +37,12 @@ it('uses only completed, stable discovery receipts across three distinct steps',
     ]
   }
   const check = (events: unknown[], turn = 1) => repeatedSelectedDiscovery(events as Parameters<typeof repeatedSelectedDiscovery>[0], turn)
+  const exact = (ordinal: number, query = 'video') => step(ordinal, ['video']).map(event =>
+    event.type === 'tool/call' ? { ...event, data: { ...event.data, arguments: JSON.stringify({ query }) } } : event)
+  expect(check([...exact(1), ...exact(2)])).toEqual(['video'])
+  expect(check([...exact(1), ...exact(1)])).toBeUndefined()
+  expect(check([...exact(1), ...exact(2, 'other')])).toBeUndefined()
+  expect(check([...exact(1), ...exact(2), ...step(3, [], 'video')])).toBeUndefined()
   const first = step(1, ['video', 'image'])
   const second = step(2, ['image', 'video'])
   const third = step(3, ['video', 'image'])
@@ -48,4 +54,10 @@ it('uses only completed, stable discovery receipts across three distinct steps',
   expect(check([...first, ...second, ...third, ...step(4, [], 'video')])).toBeUndefined()
   expect(check([...first, ...second, ...third], 2)).toBeUndefined()
   expect(check([...step(1, ['video']), ...step(1, ['image']), ...step(1, ['inspect'])])).toBeUndefined()
+})
+
+it('retains offered alternatives without adding missing tools or replaying a denial', () => {
+  const tools = [{ name: 'tool_search' }, { name: 'inspect' }, { name: 'read' }]
+  expect(offeredRecovery(tools, 'absent')).toEqual(tools.slice(1))
+  expect(offeredRecovery(tools, 'read')).toEqual([tools[2]])
 })
