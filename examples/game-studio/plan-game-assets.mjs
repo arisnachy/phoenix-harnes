@@ -26,7 +26,7 @@ function qualityProfile(manifest, actors) {
   const requested = production.qualityProfile
   const normalize = value => String(value ?? '').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase()
   const words = normalize([production.targetPlatform, production.visualStyle, manifest.genre].filter(Boolean).join(' '))
-  const platformWords = normalize(production.targetPlatform || production.visualStyle)
+  const platformWords = normalize(production.targetPlatform || production.visualStyle || manifest.genre)
   const platforms = [
     [/\b(?:ps5|playstation\s*5)\b/u, 'PlayStation 5', 'cinematic-3d', 'cinematic lighting, PBR materials, polished animation and high-detail environments'],
     [/\b(?:ps2|playstation\s*2)\b/u, 'PlayStation 2', 'classic-3d', 'expressive rigged characters, rich textures and stylized cinematic camera'],
@@ -38,7 +38,8 @@ function qualityProfile(manifest, actors) {
   const matched = platforms.find(([pattern]) => pattern.test(platformWords))
   let id = typeof requested === 'string' && Object.hasOwn(profiles,requested) ? requested : undefined
   if (!id) {
-    if (matched) id = matched[2]
+    if (matched && ['retro-8bit','retro-16bit'].includes(matched[2]) && /\b(?:remaster|modernizad[oa]|modern[oa])\b/u.test(normalize(production.visualStyle))) id = 'modern-2.5d'
+    else if (matched) id = matched[2]
     else if (production.dimension === 3 || /\b(?:3d|aaa|gta 6|gta vi|open world|mundo abierto)\b/u.test(words)) id = 'cinematic-3d'
     else if (/\b(?:2\.5d|remaster|modern|moderno|moderna)\b/u.test(words)) id = 'modern-2.5d'
     else if (/\b16.bit\b/u.test(words)) id = 'retro-16bit'
@@ -46,7 +47,7 @@ function qualityProfile(manifest, actors) {
     else id = actors ? 'stylized-2d' : 'lightweight'
   }
   const [artMode, direction] = profiles[id]
-  return { id, ...(matched ? { platform: matched[1] } : {}), artMode, direction: matched && matched[2] === id ? matched[3] : direction, targetFps: 60, scope: 'quality target, not a certified result' }
+  return { id, ...(matched ? { platform: matched[1] } : {}), artMode, direction: matched && matched[2] === id ? matched[3] : matched ? direction + '; preserve the visual identity and readable mechanics of ' + matched[1] : direction, targetFps: 60, scope: 'quality target, not a certified result' }
 }
 
 function item(family, id, animations, owner, media = 'png') {
@@ -62,12 +63,13 @@ export function planGameAssets(manifest, verifiedAssets = { images: [], audio: [
   }
   const genre = String(manifest.gameType || manifest.genre).toLowerCase()
   const isShooter = /run.and.gun|shooter|shoot.em.up/u.test(genre)
-  const isBrawler = /beat.em.up|beat.?em.?up|brawler|double.dragon|street.fight|pelea.{0,9}callej|lucha.{0,9}callej/u.test(genre)
+  const isVersus = /versus.fight|fighting.game|street.fighter|lucha.1v1|combate.1v1|lucha.en.arena|pelea.uno.contra.uno/u.test(genre)
+  const isBrawler = !isVersus && /beat.em.up|beat.?em.?up|brawler|double.dragon|street.fight|pelea.{0,9}callej|lucha.{0,9}callej/u.test(genre)
   const isPlatformer = /platform|plataformas|metroidvania/u.test(genre)
-  const hasActors = isShooter || isBrawler || isPlatformer || /rpg|role.play|top.down.action|open.world|mundo.abierto/u.test(genre)
+  const hasActors = isShooter || isBrawler || isVersus || isPlatformer || /rpg|role.play|top.down.action|open.world|mundo.abierto/u.test(genre)
   const profile = qualityProfile(manifest, hasActors)
   const native = manifest.production?.engine === 'godot'
-  const native3D = native && (manifest.production?.dimension === 3 || ['retro-3d','classic-3d','cinematic-3d'].includes(profile.id))
+  const native3D = native && (manifest.production?.dimension === 3 || ['retro-3d','classic-3d','cinematic-3d'].includes(profile.id) || (profile.id === 'modern-2.5d' && manifest.production?.dimension !== 2))
   const nativeProduction = native && manifest.production?.quality !== 'prototype'
   const level = manifest.level && typeof manifest.level === 'object' ? manifest.level : {}
   const authoredLevels = entries(manifest.levels)
@@ -106,14 +108,17 @@ export function planGameAssets(manifest, verifiedAssets = { images: [], audio: [
   if (nativeProduction && hasActors && !manifest.production?.artDirection) missing.push('author an original visual art bible before generating assets: palette, silhouette, scene, shading, animation, UI, approved reference')
   const add = (...parts) => { todo.push(item(...parts)) }
   if (hasActors) {
-    const locomotion = isBrawler ? ['idle', 'run', 'jump', 'punch', 'kick', 'grab', 'hurt', 'death']
+    const locomotion = isVersus ? ['idle','walk','crouch','jump','punch','kick','block','hitstun','knockdown','victory','defeat']
+      : isBrawler ? ['idle', 'run', 'jump', 'punch', 'kick', 'grab', 'hurt', 'death']
       : isShooter ? ['idle', 'run', 'jump', 'fall', 'shoot', 'hurt', 'death']
         : isPlatformer ? ['idle', 'run', 'jump', 'fall', 'land', 'hurt', 'death']
           : ['idle', 'move', 'hurt', 'death']
     add('hero', manifest.player?.id || 'hero', [...new Set([...locomotion, ...entries(manifest.player?.motion).map(x=>x.id).filter(Boolean),
       ...(Array.isArray(manifest.player?.states) ? manifest.player.states.filter(x=>typeof x==='string') : [])])], 'art/motion')
     const enemies = entries(manifest.enemies)
-    for (const enemy of enemies) add('enemies', enemy.id || 'unnamed-enemy', ['move', 'attack', 'hurt', 'death'], 'art/motion')
+    for (const enemy of enemies) add('enemies', enemy.id || 'unnamed-enemy', isVersus ? locomotion : ['move', 'attack', 'hurt', 'death'], 'art/motion')
+    if (isVersus && enemies.length === 0) missing.push('define an original versus opponent and full fighting animations')
+    if (isVersus) add('fight-hud','round-score',['health','round-timer','round-result','restart'],'ui/qa','godot-scene')
     if (isShooter && enemies.length === 0) missing.push('define enemy types and behaviors')
     if (isBrawler && enemies.length < 3) missing.push('define at least three distinct melee enemy archetypes with behavior and atlases')
     const bosses = entries(manifest.bosses)
@@ -248,8 +253,8 @@ export function planGameAssets(manifest, verifiedAssets = { images: [], audio: [
     existingAssets: { reusable: [...reused], unbound: [...readyImages, ...readyAudio].filter(id => !reused.has(id)) },
     missingDesignDecisions: missing,
     acceptance: ['approved character/art bible used by all roles',
-      'hero + each enemy + boss animation frames actually drawn by the engine',
-      'boss phases, weapons, powers, objects and level layers have distinct visual identities',
+      'every requested hero, enemy, rival or boss animation actually drawn by the engine',
+      'required combat moves, powers, objects and level layers have distinct visual identities',
       'animation, collisions, input, audio events and responsive camera exercised in a running game',
       'real browser screenshots at gameplay scale compared with source artwork',
       'publish the real native Godot Web bundle or executable HTML as routed, only after actual gameplay and truthful preflight'],

@@ -81,7 +81,8 @@ describe('game development connector pack', () => {
     const directory = resolve(skill, '..')
     const source = ['SKILL.md', 'references/production-art.md', 'references/browser-games.md', 'references/godot-games.md', 'references/native-retro.md'].map(resource => readFileSync(resolve(directory, resource), 'utf8')).join('\n')
 
-    expect(source).toContain('estética moderna por defecto')
+    expect(source).toContain('conserva la identidad visual de la generación pedida')
+    expect(source).toContain('Moderniza únicamente si se solicita un remaster')
     expect(source).toContain('Hardware retro real')
     expect(source).toContain('cc65')
     expect(source).toContain('PVSnesLib')

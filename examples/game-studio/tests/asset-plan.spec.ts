@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { planGameAssets } from '../plan-game-assets.mjs'
+import { reviewGameProduction } from '../game-production-qa.mjs'
 
 describe('Game Studio whole-scene art plan', () => {
   it('requires all action game deliverables, not only protagonist portraits', () => {
@@ -131,4 +132,21 @@ it('distinguishes console generations without modernizing their visual identity'
     expect(plan.qualityProfile.platform,targetPlatform).toBe(platform)
     if (targetPlatform.startsWith('PlayStation')) expect(plan.runtimeArchitecture[0]?.nodeOptions).toContainEqual(['CharacterBody3D'])
   }
+})
+
+it('retains console identity for the requested modern remaster', () => {
+  const plan=planGameAssets({ title:'Original game',genre:'plataformas',production:{ engine:'godot',quality:'production',targetPlatform:'SNES',visualStyle:'remaster moderno' },player:{ id:'hero' } })
+  expect(plan.qualityProfile).toMatchObject({ id:'modern-2.5d',platform:'SNES' })
+  expect(plan.qualityProfile.direction).toContain('preserve the visual identity')
+})
+it('plans a real versus fighter without inventing a street-brawler campaign', () => {
+  const manifest={ title:'Original arena',genre:'versus fighting game',production:{ engine:'godot',quality:'production' },player:{ id:'hero' },enemies:[{ id:'rival' }] }
+  const plan=planGameAssets(manifest)
+  expect(plan.tasks.find(task=>task.family==='hero')?.animations).toContain('block')
+  expect(plan.tasks.find(task=>task.family==='enemies')?.animations).toContain('hitstun')
+  expect(plan.tasks.find(task=>task.family==='fight-hud')?.animations).toContain('round-timer')
+  expect(plan.missingDesignDecisions.join(' ')).not.toContain('define boss')
+  const review=reviewGameProduction(manifest,plan)
+  expect(review.missingPlaytests).toContain('round-result')
+  expect(review.designIssues.map(issue=>issue.code)).not.toContain('bosses')
 })

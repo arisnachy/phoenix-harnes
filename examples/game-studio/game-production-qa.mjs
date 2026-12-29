@@ -11,8 +11,9 @@ export function reviewGameProduction(manifest, assetPlan, evidence = {}) {
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw new Error('Game manifest object required')
   if (!assetPlan || !Array.isArray(assetPlan.tasks)) throw new Error('Actual asset-production plan required')
   const genre = String(manifest.gameType || manifest.genre || '').toLowerCase()
-  const action = /run.and.gun|shoot.em.up|shooter|platform|plataformas|beat.em.up|beat.?em.?up|brawler|top.down.action|rpg|role.play|open.world|mundo.abierto/u.test(genre)
-  const combat = /run.and.gun|shoot.em.up|shooter|beat.em.up|beat.?em.?up|brawler|top.down.action/u.test(genre)
+  const versus = /versus.fight|fighting.game|street.fighter|lucha.1v1|combate.1v1|lucha.en.arena|pelea.uno.contra.uno/u.test(genre)
+  const action = versus || /run.and.gun|shoot.em.up|shooter|platform|plataformas|beat.em.up|beat.?em.?up|brawler|top.down.action|rpg|role.play|open.world|mundo.abierto/u.test(genre)
+  const combat = versus || /run.and.gun|shoot.em.up|shooter|beat.em.up|beat.?em.?up|brawler|top.down.action/u.test(genre)
   const production = manifest.production && typeof manifest.production === 'object' ? manifest.production : {}
   const narrative = production.storyDriven === true || named(manifest.story?.premise)
   const nativeProduction = production.engine === 'godot' && production.quality !== 'prototype'
@@ -58,7 +59,7 @@ export function reviewGameProduction(manifest, assetPlan, evidence = {}) {
         add('enemy-ai', 'Enemy ' + String(enemy.id || '?') + ' needs detection, attack and reaction behaviors')
       }
     }
-    if (!bosses.length) add('bosses', 'Define at least one boss for combat production')
+    if (!versus && !bosses.length) add('bosses', 'Define at least one boss for combat production')
     for (const boss of bosses) {
       const phases = records(boss.phases)
       const attacks = records(boss.attacks)
@@ -142,7 +143,7 @@ export function reviewGameProduction(manifest, assetPlan, evidence = {}) {
         ? ['boot', 'start-mouse', 'start-keyboard', ...(production.delivery === 'desktop' ? [] : ['start-touch']),
       'move', 'jump', 'collision', 'ground-readability', 'entry-exit', 'level-completion', 'pause-resume', 'restart',
       'visual-review', 'style-fidelity', 'actor-animation', ...(records(manifest.enemies).length ? ['enemy-readability'] : []),
-      ...(combat ? ['combat'] : []), ...(records(manifest.bosses).length ? ['boss-patterns'] : []),
+      ...(combat ? ['combat'] : []), ...(versus ? ['round-timer','blocking-hitstun','round-result'] : []), ...(records(manifest.bosses).length ? ['boss-patterns'] : []),
       ...(manifest.audio?.enabled === false ? [] : ['audio-review']), ...(musicAllowed ? ['music-loop'] : []),
       ...(introRequired ? ['intro-playback', 'intro-transition'] : [])]
     : action
