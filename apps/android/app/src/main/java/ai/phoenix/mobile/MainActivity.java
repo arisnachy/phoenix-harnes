@@ -19,9 +19,9 @@ public final class MainActivity extends Activity {
     private ScrollView scroll;
     private TextView status;
     private EditText field;
-    private Button submit;
+    private Button submit, stop;
     private String last = "";
-    private boolean active, reading;
+    private boolean active, reading, authorized, sending;
     private int epoch;
     private static final int INK = 0xff302820, FIRE = 0xffad4528, GRAY = 0xff706861, PAPER = 0xfffaf8f4;
 
@@ -85,21 +85,37 @@ public final class MainActivity extends Activity {
             LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
             box.setPadding(0,dp(38),0,dp(24));
             box.addView(label("Tu conversación,\ntambién aquí.",32,INK,true));
-            box.addView(label("Pega la invitación de PHOENIX Desktop. Comprueba la huella en ambos dispositivos antes de aceptar.",17,GRAY,false));
+            box.addView(label("Elige el QR de PHOENIX Desktop o pega la invitación. Comprueba la huella en ambos dispositivos antes de aceptar.",17,GRAY,false));
             field.setHint("Invitación privada");
             field.setInputType(0x81);
+            Button qr = button("Leer imagen QR",true);
+            qr.setOnClickListener(v -> startActivityForResult(new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
+                .setType("image/*").addCategory(android.content.Intent.CATEGORY_OPENABLE).putExtra(android.content.Intent.EXTRA_LOCAL_ONLY,true),17));
+            box.addView(qr);
+            box.addView(label("O usa el código manual",13,GRAY,false));
             box.addView(field);
             box.addView(label("La invitación caduca en 60 segundos.",13,GRAY,false));
-            box.addView(submit); scroll.addView(box); root.addView(scroll);
+            box.addView(submit);
+            TextView credits = label("Lector QR · ZXing · Licencia Apache 2.0",12,GRAY,false);
+            credits.setOnClickListener(v -> {
+                try (java.io.InputStream in = getAssets().open("ZXing.txt");
+                     java.util.Scanner sc = new java.util.Scanner(in,"UTF-8")) {
+                    sc.useDelimiter("\\A");
+                    new AlertDialog.Builder(this).setTitle("ZXing").setMessage(sc.next()).setPositiveButton("Cerrar",null).show();
+                } catch (Exception e) { notice("No pude abrir la licencia."); }
+            });
+            box.addView(credits);
+            scroll.addView(box); root.addView(scroll);
             submit.setOnClickListener(v -> review());
         } else {
             LinearLayout actions = new LinearLayout(this);
-            Button stop = button("Detener",false), forget = button("Desvincular",false);
+            stop = button("Detener",false); Button forget = button("Desvincular",false);
             actions.addView(stop); actions.addView(new Space(this),dp(10),1); actions.addView(forget); root.addView(actions);
             scroll = new ScrollView(this);
             feed = new LinearLayout(this); feed.setOrientation(LinearLayout.VERTICAL);
             scroll.addView(feed); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
             field.setHint("Escribe a PHOENIX…");
+            access(false, false);
             root.addView(field); root.addView(submit);
             stop.setOnClickListener(v -> action("session.stop",null));
             submit.setOnClickListener(v -> {
@@ -119,6 +135,31 @@ public final class MainActivity extends Activity {
         setContentView(root);
         if (active) refresh();
     }
+    @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
+        super.onActivityResult(request,result,data);
+        if (request != 17 || result != RESULT_OK || data == null || data.getData() == null || prefs.contains("target")) return;
+        android.net.Uri uri = data.getData();
+        if (!"content".equals(uri.getScheme())) return;
+        int current = epoch;
+        worker.execute(() -> {
+            try {
+                Bitmap bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(),uri),(decoder,info,source) -> {
+                    int max = Math.max(info.getSize().getWidth(),info.getSize().getHeight());
+                    decoder.setTargetSampleSize(Math.max(1,(max + 1599)/1600));
+                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                });
+                int w = bitmap.getWidth(), h = bitmap.getHeight();
+                if (w > 1800 || h > 1800) throw new java.io.IOException();
+                int[] pixels = new int[w*h];
+                bitmap.getPixels(pixels,0,w,0,0,w,h);
+                bitmap.recycle();
+                com.google.zxing.RGBLuminanceSource source = new com.google.zxing.RGBLuminanceSource(w,h,pixels);
+                String invitation = new com.google.zxing.qrcode.QRCodeReader().decode(new com.google.zxing.BinaryBitmap(
+                    new com.google.zxing.common.HybridBinarizer(source))).getText();
+                ui.post(() -> { if (current == epoch) { field.setText(invitation); review(); } });
+            } catch (Exception e) { ui.post(() -> notice("No pude leer ese QR. Prueba con la imagen original.")); }
+        });
+    }
     private void review() {
         try {
             JSONObject target = Channel.invitation(field.getText().toString().trim());
@@ -134,6 +175,17 @@ public final class MainActivity extends Activity {
                 }).show();
         } catch (Exception e) { notice("Revisa la invitación de Desktop."); }
     }
+    private void access(boolean allowed, boolean running) {
+        authorized = allowed;
+        submit.setEnabled(allowed && !sending);
+        stop.setEnabled(allowed && running);
+        field.setEnabled(allowed);
+        if (!allowed) {
+            feed.removeAllViews();
+            last = "";
+            field.setText("");
+        }
+    }
     private void refresh() {
         ui.removeCallbacks(poll);
         if (!active || reading || !prefs.contains("target")) return;
@@ -147,6 +199,7 @@ public final class MainActivity extends Activity {
                 ui.post(() -> {
                     reading = false;
                     if (!active || current != epoch) return;
+                    access(true, state.equals("running"));
                     notice(state.equals("running") ? "En curso   ·   Puedes dar indicaciones" : "Conectado   ·   PC");
                     String next = rows.toString();
                     if (!next.equals(last)) {
@@ -171,7 +224,11 @@ public final class MainActivity extends Activity {
                 ui.post(() -> {
                     reading = false;
                     if (!active || current != epoch) return;
-                    notice("Sin acceso. Revisa la conexión y la aprobación en el PC.");
+                    access(false, false);
+                    String suffix = "";
+                    try { suffix = new JSONObject(prefs.getString("target","")).getString("deviceId").substring(0,8); }
+                    catch (Exception ignored) { }
+                    notice("Comprueba el acceso en el PC · " + suffix);
                     ui.postDelayed(poll,5000);
                 });
             }
@@ -179,6 +236,8 @@ public final class MainActivity extends Activity {
     }
     private final Runnable poll = this::refresh;
     private void action(String kind,String text) {
+        if (!authorized || sending) return;
+        sending = true;
         submit.setEnabled(false);
         int current = epoch;
         worker.execute(() -> {
@@ -187,12 +246,12 @@ public final class MainActivity extends Activity {
                 ui.post(() -> {
                     if (current != epoch) return;
                     if (text != null && text.equals(field.getText().toString().trim())) field.setText("");
-                    submit.setEnabled(true); refresh();
+                    sending = false; submit.setEnabled(authorized); refresh();
                 });
             } catch (Exception e) {
                 ui.post(() -> {
                     if (current != epoch) return;
-                    submit.setEnabled(true);
+                    sending = false; submit.setEnabled(authorized);
                     new AlertDialog.Builder(this).setMessage("No recibí confirmación. Revisa el chat antes de repetir.").setPositiveButton("Cerrar",null).show();
                 });
             }
