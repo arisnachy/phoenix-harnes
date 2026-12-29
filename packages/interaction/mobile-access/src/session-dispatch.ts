@@ -1,4 +1,5 @@
 import { projectDelivery } from './delivery.ts'
+import { projectProgress } from './progress.ts'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import type { createUserMessage } from '@phoenix-ai/dsh-llm'
 import type { Pairings } from './protocol.ts'
@@ -38,6 +39,7 @@ export function sessionDispatch(workspace: string, resolve: (session: string) =>
       const text = content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
       if (text) messages.push({ seq: row.seq, role: human ? 'user' : 'assistant', text })
     }
-    return { status: agent.status, messages }
+    const progress = projectProgress(agent.session.events, agent.status)
+    return { status: agent.status, messages, ...(progress ? { progress } : {}) }
   }
 }

@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$OutputDir,[Parameter(Mandatory)][string]$KeyStore)
+param([Parameter(Mandatory)][string]$OutputDir,[Parameter(Mandatory)][string]$KeyStore,[string]$RepositoryRoot=(Join-Path $PSScriptRoot '../..'))
 $ErrorActionPreference='Stop'
 if (!$env:PHOENIX_APK_PASS) {throw 'Missing signing password'}
 $qr=Join-Path $env:ANDROID_HOME '../zxing.jar'
@@ -8,9 +8,18 @@ $base=Join-Path $PSScriptRoot 'app/src/main'
 $jar=Join-Path $env:ANDROID_HOME 'platforms/android-35/android.jar'
 $tools=Join-Path $env:ANDROID_HOME 'build-tools/35.0.0'
 $work=Join-Path $OutputDir ([guid]::NewGuid().ToString())
-New-Item -ItemType Directory "$work/classes","$work/dex"|Out-Null
+New-Item -ItemType Directory "$work/classes","$work/dex","$work/assets"|Out-Null
+Copy-Item -Path "$base/assets/*" -Destination "$work/assets" -Recurse
+$root=(Resolve-Path -LiteralPath $RepositoryRoot).Path
+$esbuild=Join-Path $root 'node_modules/.pnpm/esbuild@0.28.1/node_modules/esbuild/lib/main.js'
+$entry=Join-Path $root 'apps/android/finix-mobile-entry.ts'
+$bundle=Join-Path $work 'assets/finix-mobile.js'
+& node -e "require(process.argv[1]).buildSync({entryPoints:[process.argv[2]],bundle:true,platform:'browser',format:'iife',outfile:process.argv[3],minify:true,legalComments:'inline'})" $esbuild $entry $bundle
+if($LASTEXITCODE -ne 0){throw 'Finix stage bundle failed'}
+Copy-Item -LiteralPath (Join-Path $root 'apps/web/public/assets/kira-agents/finix-team.png') -Destination "$work/assets/finix-team.png"
+Copy-Item -LiteralPath (Join-Path $root 'node_modules/.pnpm/three@0.183.2/node_modules/three/LICENSE') -Destination "$work/assets/ThreeJS.txt"
 function Assert-AndroidStep { if ($LASTEXITCODE -ne 0) { throw "Android build failed ($LASTEXITCODE)" } }
-& "$tools/aapt2.exe" link -A "$base/assets" --manifest "$base/AndroidManifest.xml" -I $jar -o "$work/base.apk"
+& "$tools/aapt2.exe" link -A "$work/assets" --manifest "$base/AndroidManifest.xml" -I $jar -o "$work/base.apk"
 Assert-AndroidStep
 & "$env:JAVA_HOME/bin/javac.exe" -encoding UTF-8 --release 8 -classpath "$jar;$qr" -d "$work/classes" (Get-ChildItem "$base/java" -Filter *.java -Recurse).FullName
 Assert-AndroidStep
