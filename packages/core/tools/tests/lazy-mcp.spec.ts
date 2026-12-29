@@ -715,7 +715,8 @@ describe('PHOENIX Local capability-aware discovery', () => {
     const { ctx, agent } = await mount()
     await ctx.plugin(SessionStore)
     Object.assign(agent, { options: { provider: 'phoenix-local' }, session: ctx.sessions.create() })
-    agent.session.append('hardness/delivery' as never, { id: 'd1', plan: 'Report', version: 1, deadline: Date.now() + delta, closed } as never)
+    const append = agent.session.append.bind(agent.session) as unknown as (type: string, data: unknown) => void
+    append('hardness/delivery', { id: 'd1', plan: 'Report', version: 1, deadline: Date.now() + delta, closed })
     for (const name of ['ld_status', 'ld_publish', 'ld_done', 'unrelated_tool']) ctx.tools.register(tool(name))
     try {
       const assembly = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: 'Agrega compostaje y corrige el calendario.' })
