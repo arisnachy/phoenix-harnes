@@ -102,7 +102,8 @@ describe('PermissionRow', () => {
         mutate,
       },
     })
-    mount(controller, key => es[key])
+    const spanishDictionary: Record<string, string> = es
+    mount(controller, key => spanishDictionary[key] ?? key)
     fireEvent.click(await screen.findByRole('button', { name: 'Solo lectura' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Escritura en el espacio de trabajo' }))
     await screen.findByRole('button', { name: 'Escritura en el espacio de trabajo' })
