@@ -1507,3 +1507,22 @@ it('keeps the local mission checks across tools but drops them on a new greeting
     expect(adapter.requests[2]?.system).not.toContain('<first_pass_quality>')
   } finally { await loopFiber.dispose() }
 })
+
+it('guides native game artwork to real local assets without turning a game into an image-only task', async () => {
+  const adapter = new MockAdapter([textResponse('Continuaré.'), textResponse('Entendido.')])
+  const { ctx, loopFiber } = await harnessWithLoop()
+  ctx.llm.registerAdapter(['phoenix-local'], adapter)
+  for (const name of ['skill', 'phoenix_game', 'image_generation', 'pwsh']) {
+    ctx.tools.register(defineContentToolFixture({ name, description: name, parameters: {}, execute: async () => text('ok') }))
+  }
+  const agent = ctx.agentLoop.create(SessionId('local-game-artwork'), { provider: 'phoenix-local', model: 'phoenix-local' })
+  try {
+    agent.followup(createUserMessage({ content: text('Crea un juego en Godot con sprites originales y parallax.'), source: { kind: 'user' } }))
+    await waitForIdle(ctx, agent)
+    expect(adapter.requests[0]?.tools?.map(tool => tool.name)).toEqual(expect.arrayContaining(['phoenix_game', 'image_generation']))
+    expect(adapter.requests[0]?.system).toContain('For representational game artwork, use the authorized native image generator')
+    agent.followup(createUserMessage({ content: text('Crea una imagen de un ave.'), source: { kind: 'user' } }))
+    await waitForIdle(ctx, agent)
+    expect(adapter.requests[1]?.system).not.toContain('For representational game artwork')
+  } finally { await loopFiber.dispose() }
+})

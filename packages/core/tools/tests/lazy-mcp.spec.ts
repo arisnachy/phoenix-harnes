@@ -2133,3 +2133,33 @@ it('distinguishes Phoenix schedules from team tasks while respecting output priv
   expect(offered).toContain('phoenix_task_list')
   expect(offered).not.toContain('team_task_list')
 })
+
+describe('Native game artwork capability', () => {
+  it.each([
+    ['Crea un juego de plataformas SNES en Godot con sprites originales y tilesets detallados.', true],
+    ['Repara el juego en Godot: mejora el arte, personajes y escenografía de calidad consola.', true],
+    ['Build a platform game with detailed original character sprites and parallax backgrounds.', true],
+    ['Crea un juego de Pong en Godot.', false],
+    ['Crea un juego de plataformas sin imágenes, solo geometría.', false],
+    ['Crea un juego de plataformas con sprites ya existentes, no generes imágenes.', false],
+    ['No crees un videojuego ni sprites; explica Godot.', false],
+    ['Explica cómo crear sprites para un juego en Godot.', false],
+  ] as const)('presents authorized native art only for concrete representational game work: %s', async (request, expected) => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    let executions = 0
+    for (const name of ['skill', 'phoenix_game', 'pwsh', 'write', 'image_generation']) {
+      ctx.tools.register({ ...tool(name), execute: async () => { executions++; return 'ran' } })
+    }
+    try {
+      const initial = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: request })
+      expect(initial.tools.map(item => item.name).includes('image_generation')).toBe(expected)
+      const assembly = await ctx.systemPrompt.assemble({
+        scope: agent, incomingUserText: request, localToolBudget: { maxTools: 16, maxSchemaChars: 20000 },
+      })
+      expect(assembly.tools.map(item => item.name).includes('image_generation')).toBe(expected)
+      expect(executions).toBe(0)
+      if (expected) expect(assembly.tools.map(item => item.name)).toContain('phoenix_game')
+    } finally { await ctx.fiber.dispose() }
+  })
+})
