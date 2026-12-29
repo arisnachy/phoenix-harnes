@@ -393,6 +393,27 @@ function rankLocalDiscovery<T extends { name: string; description: string }>(def
     .map(entry => entry.definition)
 }
 
+/** Game artwork is a component of the requested game, not a separate image-only task.
+ * Offer the authorized native renderer only for explicit production with a visual asset requirement. */
+function localGameArtworkIntent(query: string): boolean {
+  const production = new RegExp(
+    String.raw`^(?:por favor[,\s]+|please\s+)?(?:quiero que\s+)?(?:crea|crear|haz|hazme|construye|desarrolla|genera|arregla|repara|corrige|`
+    + String.raw`mejora|create|build|make|fix|develop|repair|improve)\s+`, 'u',
+  )
+  const game = /\b(?:videojuego|juego|game|demo\s+jugable|playable\s+demo)\b/u
+  const artwork = new RegExp(
+    String.raw`\b(?:sprites?|spritesheets?|tilesets?|pixel[ -]art|arte|graficos|escenografia|personajes|parallax|`
+    + String.raw`character sprites|backgrounds|artwork|visual assets)\b`, 'u',
+  )
+  const excluded = new RegExp(
+    String.raw`\b(?:sin|without|no)\s+(?:(?:usar|uses?|generar|generes|generate|use)\s+)?`
+    + String.raw`(?:imagenes|images|arte|artwork|sprites?|graficos|graphics)\b|`
+    + String.raw`\b(?:solo|solamente|only)\s+(?:codigo|code|geometria|geometry|explica|explain)\b`, 'u',
+  )
+  return production.test(query.trimStart()) && game.test(query.slice(0, 150)) && artwork.test(query)
+    && !excluded.test(query) && !negatedMediaRequest(query)
+}
+
 /** Pick high-confidence native starting points; never run it here. */
 function localInitialCapability(text: string): readonly string[] {
   const query = localDiscoveryText(text)
@@ -409,10 +430,16 @@ function localInitialCapability(text: string): readonly string[] {
     + String.raw`demo\s+(?:rapida\s+)?(?:de\s+)?(?:juego|videojuego|plataformas|godot|nes|snes|sega|playstation)|`
     + String.raw`demo\s+(?:rapida\s+)?(?:de\s+)?[^.!?\r\n]{1,60}\btipo\s+(?:nes|snes|sega|playstation))\b`, 'u',
   ).test(query.trimStart())
-  if (gameRequest) {
+  const nativeShell = /\b(?:godot|gda|motor nativo)\b/u.test(query)
+    && !/\b(?:no|nunca|sin usar|never|without|do not)\s+(?:uses?\s+|utilices?\s+|use\s+)?(?:powershell|pwsh)\b/u.test(query)
+  if (localGameArtworkIntent(query)) {
+    // The renderer is one component of the game; retain skill and publisher.
+    result.push('skill', NATIVE_IMAGE_GENERATION_TOOL, 'phoenix_game')
+    // Filtering precedes the three-schema cap; retain a fallback when the renderer is absent.
+    result.push(nativeShell ? 'pwsh' : 'write')
+  } else if (gameRequest) {
     result.push('skill', 'phoenix_game')
-    if (/\b(?:godot|gda|motor nativo)\b/u.test(query)
-      && !/\b(?:no|nunca|sin usar|never|without|do not)\s+(?:uses?\s+|utilices?\s+|use\s+)?(?:powershell|pwsh)\b/u.test(query)) result.push('pwsh')
+    if (nativeShell) result.push('pwsh')
     else result.push('write')
   }
   // Offer read-only metadata before discovery for a concrete file. Authorization
@@ -498,6 +525,7 @@ function localExplicitImageIntent(text: string): boolean {
   const query = localDiscoveryText(text)
   const request = query.trimStart().replace(/^\[finix team\]\s*/u, '')
   if (negatedMediaRequest(query)) return false
+  if (localGameArtworkIntent(request)) return true
   // A pasted production brief is an image request even without an imperative.
   const visualBrief = /^(?:character (?:model sheet|turnaround(?: sheet)?)|ficha visual del personaje)\s+(?:turnaround\s+)?(?:of|for|de)\b/u
   if (visualBrief.test(request)) return true

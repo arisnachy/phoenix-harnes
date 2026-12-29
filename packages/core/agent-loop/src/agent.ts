@@ -537,6 +537,11 @@ export class ReactLoopAgent implements Agent {
     if (tools.some(tool => tool.name === 'skill')) {
       system += '\nIf the task skill is known and skill is offered, load it directly once; use skill_search only to find an unknown skill.'
     }
+    if (tools.some(tool => tool.name === 'phoenix_game') && tools.some(tool => tool.name === 'image_generation')) {
+      system += '\nFor representational game artwork, use the authorized native image generator for original visual assets when it meets the task and no stronger approved assets exist.'
+        + ' Inspect actual sprites and backgrounds, preserve the same playable game project, and integrate the approved assets before visual verification.'
+        + ' Simple procedural placeholders are not production art. Never substitute an image for a playable game.'
+    }
     return renderResidentLocalPrompt(assembly, remembered ?? this.localePreference(), incomingUserText, repairToolFormat, system.trim())
   }
 

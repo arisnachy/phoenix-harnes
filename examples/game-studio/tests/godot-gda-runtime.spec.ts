@@ -1,9 +1,9 @@
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { resolveGameProject, buildGdaOperation, assertGdaResult, archiveGameCheckpoint } from '../godot/gda-runtime.mjs'
+import { resolveGameProject, buildGdaOperation, assertGdaResult, archiveGameCheckpoint, prepareNativeQaFrameBudget } from '../godot/gda-runtime.mjs'
 
 const roots: string[] = []
 function project() {
@@ -26,6 +26,12 @@ describe('native GDA operations', () => {
     expect(buildGdaOperation('validate', {})).toEqual(['script', 'validate', '--all'])
     expect(buildGdaOperation('start', {})).toEqual(['daemon', 'start', '--windowed'])
     expect(buildGdaOperation('input', { action: 'ui_right', frames: 20 })).toEqual(['input', 'tap', '--action', 'ui_right', '--hold-frames', '20'])
+    expect(buildGdaOperation('input', { action: 'jump', frames: 2, route: 'event' })).toEqual(
+      ['input', 'tap', '--action', 'jump', '--hold-frames', '2', '--as-event'])
+    expect(buildGdaOperation('input', { key: 'Space', frames: 2 })).toEqual(['input', 'tap', '--key', 'Space', '--hold-frames', '2'])
+    expect(() => buildGdaOperation('input', { action: 'jump', key: 'Space', frames: 2 })).toThrow()
+    expect(() => buildGdaOperation('input', { key: '--project', frames: 2 })).toThrow()
+    expect(() => buildGdaOperation('input', { action: 'jump', frames: 2, route: 'invalid' as never })).toThrow()
     expect(() => buildGdaOperation('input', { action: '--project', frames: 2 })).toThrow()
     expect(() => buildGdaOperation('input', { action: 'ui_right', frames: 10000 })).toThrow()
     expect(() => buildGdaOperation('arbitrary', {})).toThrow()
@@ -55,4 +61,30 @@ it('archives real hash-matched viewport evidence without overwriting other miles
   expect(JSON.parse(readFileSync(intro.receipt, 'utf8'))).toMatchObject({ label: 'intro', sha256, scene: state.scene, renderFrame: 7 })
   expect(() => archiveGameCheckpoint(game, '../outside', state)).toThrow('label')
   expect(() => archiveGameCheckpoint(game, 'wrong', { ...state, sha256: 'bad' })).toThrow('match')
+})
+
+it('caps an uncapped native QA launch without replacing an existing project or override', () => {
+  const { game } = project()
+  const path = join(game, 'override.cfg')
+  const original = readFileSync(join(game, 'project.godot'), 'utf8')
+  const budget = prepareNativeQaFrameBudget(game)
+  expect(budget.maxFps).toBe(60)
+  expect(readFileSync(path, 'utf8')).toContain('run/max_fps=60')
+  budget.release()
+  expect(existsSync(path)).toBe(false)
+  expect(readFileSync(join(game, 'project.godot'), 'utf8')).toBe(original)
+  const changed = prepareNativeQaFrameBudget(game)
+  writeFileSync(path, '[application]\nrun/max_fps=90\n')
+  changed.release()
+  expect(readFileSync(path, 'utf8')).toBe('[application]\nrun/max_fps=90\n')
+  writeFileSync(path, '[application]\nrun/max_fps=120\n')
+  const existing = prepareNativeQaFrameBudget(game)
+  existing.release()
+  expect(readFileSync(path, 'utf8')).toBe('[application]\nrun/max_fps=120\n')
+  rmSync(path)
+  writeFileSync(join(game, 'project.godot'), '[application]\nrun/max_fps=30\n')
+  const authored = prepareNativeQaFrameBudget(game)
+  expect(authored.maxFps).toBe(30)
+  expect(existsSync(path)).toBe(false)
+  authored.release()
 })
