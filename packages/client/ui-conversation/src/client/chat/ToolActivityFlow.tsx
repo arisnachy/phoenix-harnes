@@ -1457,16 +1457,20 @@ export function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = 
   const plan = progress.phase === 'preparing' ? progress.plan : undefined
   const recentReasoning = progress.phase === 'thinking' && progress.reasoningActivityAt !== undefined
     && Date.now() - progress.reasoningActivityAt < 20_000
-  const message = t(videoStatusKey ?? plan ?? (recentReasoning ? 'status.reasoningActive' : statusKey))
+  const message = t(videoStatusKey ?? plan ?? statusKey)
   const showWait = waiting && !recentReasoning && !progress.operations && !plan && !videoStatusKey
   const label = progress.operations ? message + ' · ' + t('status.operations') + ' ' + progress.operations
     : showWait ? t(progress.phase === 'preparing' ? 'status.awaitingFirst' : 'status.awaitingResult') : message
   const candidateSummary = progress.activity === 'thinking' ? progress.publicReasoningSummary : undefined
   const summaryAge = candidateSummary?.receivedAt === undefined ? 0 : Date.now() - candidateSummary.receivedAt
-  const publicSummary = summaryAge < 24_000 ? candidateSummary : undefined
-  const quiet = candidateSummary !== undefined && publicSummary === undefined && progress.activity === 'thinking'
+  // A validated summary belongs to the current reasoning block. Never invent a
+  // sentence to fill the gap between summaries or erase the last real one just
+  // because the CPU sidecar has not emitted a newer result yet.
+  const publicSummary = candidateSummary
+  const summaryStale = publicSummary !== undefined && summaryAge >= 24_000
+  const quietModelPhase = (progress.activity === 'thinking' || progress.activity === 'preparing') && videoStatusKey === undefined
   const mediaPhase=videoPhase??(progress.detail==='local_video_generation'?'video':undefined)
-  const showClock = !hideClock && (quiet || elapsedMs >= 15_000)
+  const showClock = !hideClock && (quietModelPhase || elapsedMs >= 15_000)
   const technicalTitle = progress.detail === undefined || progress.detail === ''
     ? label
     : `${label} · ${progress.detail}`
@@ -1509,6 +1513,7 @@ export function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = 
       data-phase={progress.phase}
       data-activity={progress.activity}
       data-public-progress={publicSummary !== undefined ? 'true' : undefined}
+      data-summary-stale={summaryStale ? 'true' : undefined}
       role="status"
       aria-live="polite"
       title={publicSummary?.title ?? technicalTitle}
@@ -1531,10 +1536,13 @@ export function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = 
           setExpanded(false)
         }}>{t('status.steer')}</button>}
       </span>}
-      {expanded ? null : publicSummary !== undefined ? (
+      {publicSummary !== undefined ? (
         <span className={chatCss.turnStatusText} style={{ flex: '0 1 auto', whiteSpace: 'normal', lineHeight: 1.35 }}>
-          {publicSummary.paragraph}
+          {summaryStale && <span>{t('status.lastPublicSummary')}: </span>}
+          <span>{publicSummary.paragraph}</span>
         </span>
+      ) : expanded ? null : quietModelPhase ? (
+        progress.operations === undefined ? null : <span className={chatCss.turnStatusText}>{t('status.operations')} {progress.operations}</span>
       ) : (
         <span className={chatCss.turnStatusText}
           style={plan || progress.operations || waiting ? { flex: '0 1 auto', whiteSpace: 'normal', lineHeight: 1.35 } : undefined}>
