@@ -708,6 +708,26 @@ it('projects tools for a resolved local route without changing the configured cl
 
 describe('PHOENIX Local capability-aware discovery', () => {
   it.each([
+    [false, 60000, true],
+    [true, 60000, false],
+    [false, -1, false],
+  ] as const)('reoffers scoped tools for an active live delivery, never for closed or expired work', async (closed, delta, expected) => {
+    const { ctx, agent } = await mount()
+    await ctx.plugin(SessionStore)
+    Object.assign(agent, { options: { provider: 'phoenix-local' }, session: ctx.sessions.create() })
+    agent.session.append('hardness/delivery' as never, { id: 'd1', plan: 'Report', version: 1, deadline: Date.now() + delta, closed } as never)
+    for (const name of ['ld_status', 'ld_publish', 'ld_done', 'unrelated_tool']) ctx.tools.register(tool(name))
+    try {
+      const assembly = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: 'Agrega compostaje y corrige el calendario.' })
+      const offered = assembly.tools.map(item => item.name)
+      expect(offered.includes('ld_publish')).toBe(expected)
+      expect(offered.includes('ld_status')).toBe(expected)
+      expect(offered.includes('ld_done')).toBe(expected)
+      expect(offered).not.toContain('unrelated_tool')
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it.each([
     ['Activa entrega en vivo para hacer un informe', true],
     ['Start live delivery for my report', true],
     ['Que es la entrega en vivo?', false],

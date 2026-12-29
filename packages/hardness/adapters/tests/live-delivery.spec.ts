@@ -88,3 +88,12 @@ it('keeps the same delivery active following a genuine steering interruption', a
   expect(await b.call('ld_status', { id })).toMatchObject({ state: 'active', version: 1 })
   expect(await b.call('ld_publish', { id, version: 1, title: 'Second', content: 'two', plan: 'Updated from feedback' })).toMatchObject({ version: 2 })
 })
+
+it('requires a title on the first publication but allows revisions to reuse it', async () => {
+  const a = fixture()
+  const { id } = await a.call('ld_begin', { plan: 'Report', minutes: 5 })
+  await expect(a.call('ld_publish', { id, version: 0, content: 'first' })).rejects.toThrow()
+  await a.call('ld_publish', { id, version: 0, title: 'Report', content: 'first' })
+  const revision = await a.call('ld_publish', { id, version: 1, content: 'corrected' })
+  expect(revision).toMatchObject({ version: 2, title: 'Report' })
+})

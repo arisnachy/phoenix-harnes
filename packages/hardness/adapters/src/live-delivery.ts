@@ -108,7 +108,7 @@ export function liveDeliveryTools(): ToolDefinition[] {
     }),
     defineTool({
       name: 'ld_publish', description: 'Save a complete usable text or code version in this chat. Never include secrets. No external publication or execution.',
-      parameters: { ...cursor, title: { type: 'string', required: true }, content: { type: 'string', required: true },
+      parameters: { ...cursor, title: { type: 'string', description: 'Required for the first release; revisions may retain the previous title.' }, content: { type: 'string', required: true },
         plan: { type: 'string', description: 'Updated remaining plan after feedback.' } },
       output: {
         ...output,
@@ -126,7 +126,7 @@ export function liveDeliveryTools(): ToolDefinition[] {
         const sha256 = createHash('sha256').update(content).digest('hex')
         if (prior.snapshot?.sha256 === sha256) return Promise.resolve(receipt(prior))
         const item = { ...prior, plan: field(args.plan ?? prior.plan, 1200), version: prior.version + 1,
-          snapshot: { title: field(args.title, 160), content, sha256 } }
+          snapshot: { title: field(args.title ?? prior.snapshot?.title ?? '', 160), content, sha256 } }
         agent.session.append('hardness/delivery', item)
         return Promise.resolve(receipt(item))
       },
