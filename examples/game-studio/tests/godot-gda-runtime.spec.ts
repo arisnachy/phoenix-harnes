@@ -1,8 +1,9 @@
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { resolveGameProject, buildGdaOperation, assertGdaResult } from '../godot/gda-runtime.mjs'
+import { resolveGameProject, buildGdaOperation, assertGdaResult, archiveGameCheckpoint } from '../godot/gda-runtime.mjs'
 
 const roots: string[] = []
 function project() {
@@ -35,4 +36,23 @@ describe('native GDA operations', () => {
     expect(() => assertGdaResult('tree', { error: { code: 'live_failed' } })).toThrow('live_failed')
     expect(assertGdaResult('validate', { valid: true, scripts: [] })).toMatchObject({ valid: true })
   })
+})
+
+it('archives real hash-matched viewport evidence without overwriting other milestones', () => {
+  const { game } = project()
+  const folder = join(game, '.phoenix-game-runtime')
+  mkdirSync(folder)
+  const frame = join(folder, 'latest.png')
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2HcAAAAASUVORK5CYII=', 'base64')
+  writeFileSync(frame, png)
+  const sha256 = createHash('sha256').update(png).digest('hex')
+  const state = { schemaVersion: 1, engine: 'godot', status: 'running', capturedAt: Date.now(),
+    width: 1, height: 1, bytes: png.length, sha256, sessionId: 'test-native', renderFrame: 7, scene: 'res://main.tscn', frame }
+  const intro = archiveGameCheckpoint(game, 'intro', state)
+  const ground = archiveGameCheckpoint(game, 'ground-left', state)
+  expect(intro.frame).not.toBe(ground.frame)
+  expect(readFileSync(intro.frame)).toEqual(png)
+  expect(JSON.parse(readFileSync(intro.receipt, 'utf8'))).toMatchObject({ label: 'intro', sha256, scene: state.scene, renderFrame: 7 })
+  expect(() => archiveGameCheckpoint(game, '../outside', state)).toThrow('label')
+  expect(() => archiveGameCheckpoint(game, 'wrong', { ...state, sha256: 'bad' })).toThrow('match')
 })

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -67,6 +68,10 @@ describe('Phoenix Game Studio publisher', () => {
       artifactId: 'phoenix-game:game-call-1',
       title: args.title,
       preflight: 'packaging-only',
+      browserPlaybackVerified: false,
+      visualQualityVerified: false,
+      releaseCertified: false,
+      sourceSha256: createHash('sha256').update(runnable).digest('hex'),
     })
     expect(tool.output.presentationMeta?.(args, result as never)).toEqual({
       artifact: {
@@ -79,6 +84,15 @@ describe('Phoenix Game Studio publisher', () => {
     })
     expect(conclude).not.toHaveBeenCalled()
   })
+
+  it('binds runtime qualification to the exact prepared artifact, not the original unbound file', async () => {
+    const tool = createPhoenixGameTool()
+    const marked = runnable.replace('<script>', '<!--phoenix-canvas--><script>')
+    const result = await tool.execute({ title: 'Prepared', html: marked }, execution()) as { sourceSha256: string }
+    expect(result.sourceSha256).toBe(createHash('sha256').update(preparePhoenixGameSubmission(marked)).digest('hex'))
+    expect(result.sourceSha256).not.toBe(createHash('sha256').update(marked).digest('hex'))
+  })
+
 
   it('publishes a newly authored game on the FIRST call when Kira supplies separate manifest_json', async () => {
     const tool = createPhoenixGameTool()

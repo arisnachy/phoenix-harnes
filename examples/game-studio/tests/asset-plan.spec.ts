@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { planGameAssets } from '../plan-game-assets.mjs'
+import { reviewGameProduction } from '../game-production-qa.mjs'
 
 describe('Game Studio whole-scene art plan', () => {
   it('requires all action game deliverables, not only protagonist portraits', () => {
@@ -73,4 +74,79 @@ describe('Native console-grade game asset planning', () => {
     expect(plan.tasks.some(t=>t.family==='ui'&&t.id==='main-menu')).toBe(true)
     expect(plan.tasks.every(t=>t.status==='pending')).toBe(true)
   })
+})
+
+describe('Production profiles and complete world planning', () => {
+  const platformer = {
+    title: 'Celestial Trail', genre: 'plataformas NES', production: { engine: 'godot', dimension: 2, quality: 'production', qualityProfile: 'retro-8bit' },
+    player: { id: 'explorer', abilities: [{ id: 'dash' }] }, enemies: [{ id: 'beetle' }],
+    levels: [{ id: 'garden', layers: [{ id: 'sky' }, { id: 'hills' }] }, { id: 'cave', layers: [{ id: 'ceiling' }, { id: 'rocks' }] }],
+    audio: { cues: ['jump', 'collect'] },
+  }
+  it('plans original intro, soundtracks, visible playable terrain and every level before publishing', () => {
+    const p = planGameAssets(platformer)
+    expect(p.qualityProfile.id).toBe('retro-8bit')
+    expect(p.tasks.find(t => t.family === 'hero')?.animations).not.toContain('shoot')
+    expect(p.tasks.find(t => t.family === 'cinematics' && t.id === 'intro')).toBeTruthy()
+    for (const id of ['garden', 'cave']) {
+      expect(p.tasks.find(t => t.family === 'terrain' && t.id === id)).toBeTruthy()
+      expect(p.tasks.find(t => t.family === 'level-geometry' && t.id === id)).toBeTruthy()
+      expect(p.tasks.find(t => t.family === 'soundtrack' && t.id === id)).toBeTruthy()
+    }
+    expect(p.tasks.filter(t => t.family === 'backgrounds').map(t => t.id)).toEqual(['garden:sky', 'garden:hills', 'cave:ceiling', 'cave:rocks'])
+    expect(p.tasks.every(t => t.status === 'pending')).toBe(true)
+  })
+  it('distinguishes a modern remaster and a cinematic 3D scene while honoring explicit prototype and no-intro requests', () => {
+    const modern = planGameAssets({ ...platformer, production: { ...platformer.production, qualityProfile: 'modern-2.5d', intro: false } })
+    expect(modern.qualityProfile.id).toBe('modern-2.5d')
+    expect(modern.tasks.find(t => t.family === 'cinematics')).toBeUndefined()
+    expect(modern.tasks.find(t => t.family === 'terrain')?.media).toBe('godot-scene')
+    const aaa = planGameAssets({ ...platformer, genre: '3D open world RPG', production: { engine: 'godot', dimension: 3, qualityProfile: 'cinematic-3d' } })
+    expect(aaa.qualityProfile.id).toBe('cinematic-3d')
+    expect(aaa.tasks.find(t => t.family === 'hero')?.media).toBe('rigged-glb')
+    expect(aaa.tasks.find(t => t.family === 'terrain')?.media).toBe('godot-scene')
+    const prototype = planGameAssets({ ...platformer, production: { ...platformer.production, quality: 'prototype' } })
+    expect(prototype.tasks.find(t => t.family === 'cinematics')).toBeUndefined()
+  })
+})
+
+it('compiles production references into native Godot node and asset requirements', () => {
+  const p=planGameAssets({ title:'Original trail',genre:'plataformas NES',production:{ engine:'godot',quality:'production',dimension:2 },
+    player:{ id:'hero' },enemies:[{ id:'beetle' }],level:{ id:'forest',layers:[{ id:'trees' }] },audio:{ cues:['jump'] } })
+  const roles=p.runtimeArchitecture
+  expect(roles.find(x=>x.role==='hero')?.nodeOptions).toEqual(expect.arrayContaining([['CharacterBody2D'],['AnimatedSprite2D','AnimationPlayer'],['CollisionShape2D']]))
+  expect(roles.find(x=>x.role==='enemy:beetle')?.nodeOptions).toEqual(expect.arrayContaining([['CharacterBody2D','Area2D'],['Area2D','RayCast2D']]))
+  expect(roles.find(x=>x.role==='world:forest')?.nodeOptions).toEqual(expect.arrayContaining([['TileMapLayer','StaticBody2D'],['Parallax2D']]))
+  expect(roles.find(x=>x.role==='intro')?.assetRequirements.join(' ')).toContain('.ogv')
+  expect(p.stage).toMatch(/NOT BUILT/u)
+  expect(planGameAssets({ title:'Sudoku',genre:'puzzle' }).runtimeArchitecture).toEqual([])
+})
+it('distinguishes console generations without modernizing their visual identity', () => {
+  const base={ title:'Original game',genre:'plataformas',production:{ engine:'godot',quality:'production' },player:{ id:'hero' } }
+  for (const [targetPlatform,id,platform] of [
+    ['NES','retro-8bit','NES'],['SNES','retro-16bit','SNES'],['Sega Genesis','retro-16bit','Sega Genesis'],
+    ['PlayStation 1','retro-3d','PlayStation 1'],['PlayStation 2','classic-3d','PlayStation 2'],['PlayStation 5','cinematic-3d','PlayStation 5'],
+  ] as const) {
+    const plan=planGameAssets({ ...base,production:{ ...base.production,targetPlatform } })
+    expect(plan.qualityProfile.id,targetPlatform).toBe(id)
+    expect(plan.qualityProfile.platform,targetPlatform).toBe(platform)
+    if (targetPlatform.startsWith('PlayStation')) expect(plan.runtimeArchitecture[0]?.nodeOptions).toContainEqual(['CharacterBody3D'])
+  }
+})
+
+it('retains console identity for the requested modern remaster', () => {
+  const plan=planGameAssets({ title:'Original game',genre:'plataformas',production:{ engine:'godot',quality:'production',targetPlatform:'SNES',visualStyle:'remaster moderno' },player:{ id:'hero' } })
+  expect(plan.qualityProfile).toMatchObject({ id:'modern-2.5d',platform:'SNES' })
+  expect(plan.qualityProfile.direction).toContain('preserve the visual identity')
+})
+it('plans a real versus fighter without inventing a street-brawler campaign', () => {
+  const manifest={ title:'Original arena',genre:'versus fighting game',production:{ engine:'godot',quality:'production' },player:{ id:'hero' },enemies:[{ id:'rival' }] }
+  const plan=planGameAssets(manifest)
+  expect(plan.tasks.find(task=>task.family==='hero')?.animations).toContain('block')
+  expect(plan.tasks.find(task=>task.family==='enemies')?.animations).toContain('hitstun')
+  expect(plan.tasks.find(task=>task.family==='fight-hud')?.animations).toContain('round-timer')
+  expect(plan.missingDesignDecisions.join(' ')).not.toContain('define boss')
+  const review=reviewGameProduction(manifest,plan)
+  expect(review.missingPlaytests).toContain('round-result')
+  expect(review.designIssues.map(issue=>issue.code)).not.toContain('bosses')
 })

@@ -63,6 +63,35 @@ node examples/game-studio/godot/bootstrap.mjs verify --project "PATH/TO/NEW/GAME
   Godot AI editor connected just because the native engine works.
 
 
+### Runtime QA for standalone HTML candidates
+
+Do not call a structural publication "ready to play". In the authored
+`phoenix-game-manifest`, set `runtimeQA.keyboard` to a normal key that changes
+a visible gameplay state (for example, `ArrowRight`). The actual game must expose
+visible controls/hooks, not fake test-only effects:
+
+- `data-phoenix-game-start` on the clickable/tappable start control.
+- `data-phoenix-game-state` on a visible changing gameplay HUD, with
+  `data-phoenix-phase="title"` before play and `"playing"` after start.
+- `data-phoenix-game-action` on a touch control that changes that same gameplay state.
+- `data-phoenix-game-restart` on a visible restart control that returns to title or resets the state.
+
+Run the independent browser checker from the repository checkout:
+
+```sh
+pnpm exec tsx apps/web/game-runtime-qa.ts PATH_TO_GAME.html
+```
+
+It runs actual desktop click and keyboard, mobile tap, responsive viewport,
+restart and external-window sandbox probes, using a fresh offline Chromium
+context. A passing receipt binds the source SHA-256 and screenshot hashes, but
+does not assert aesthetic fidelity, audio quality, complete gameplay or a
+commercial release. A missing browser/runtime contract, an error or any failed
+probe leaves the game unqualified. Also play the real PHOENIX chat artifact; the
+runner reproduces the viewer's sandbox, not the full desktop application.
+For console-quality games use the native Godot production path, approved art,
+animation, scene/terrain and independent gameplay/audio review, not an HTML imitation.
+
 ### Unified in-chat publishing
 
 1. Decide with `game-tools.mjs route`. Retro/board/logic games run immediately as a single offline HTML. Character-heavy, 3D and complex games use Godot as **the only runtime**.

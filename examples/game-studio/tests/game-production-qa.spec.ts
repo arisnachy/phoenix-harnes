@@ -98,3 +98,37 @@ describe('Phoenix Game Studio production QA planning', () => {
     expect(() => reviewGameProduction({}, null as unknown as { tasks: [] })).toThrow('Actual asset-production plan')
   })
 })
+
+it('gives a native platformer concrete repairs for missing visual ground and intro rather than accepting a template', () => {
+  const design = { title: 'Original trail', genre: 'plataformas', production: { engine: 'godot', dimension: 2, quality: 'production', qualityProfile: 'retro-8bit' },
+    player: { id: 'hero', states: ['idle','run','jump','fall'] }, controls: { jump: 'Space' },
+    levels: [{ id: 'garden', entry: 'start', exit: 'goal', layers: [{ id: 'sky' }] }], audio: { tracks: [] } }
+  const result = reviewGameProduction(design, { tasks: [] })
+  const codes = result.designIssues.map(x => x.code)
+  expect(codes).toEqual(expect.arrayContaining(['level-geometry','level-music','intro-design','intro-music']))
+  expect(result.missingPlaytests).toEqual(expect.arrayContaining(['ground-readability','entry-exit','intro-playback','intro-transition','music-loop']))
+  expect(result.missingPlaytests).not.toContain('combat')
+  expect(result.repairQueue.find(x => x.code === 'level-geometry')?.action).toContain('collision')
+  expect(result.releaseCertified).toBe(false)
+  const silent = reviewGameProduction({ ...design, production: { ...design.production, intro: false },
+    audio: { music: false } }, { tasks: [] })
+  expect(silent.designIssues.some(x => /intro|music/u.test(x.code))).toBe(false)
+  expect(silent.missingPlaytests).not.toContain('music-loop')
+})
+
+it('requires an art bible and observed art-direction checks for console-quality native production', () => {
+  const base = { title: 'Sky Trails', genre: 'plataformas NES', production: { engine: 'godot', quality: 'production', qualityProfile: 'retro-8bit' },
+    player: { id: 'hero', states: ['idle','run','jump'] }, controls: { keyboard:'arrows', touch:'buttons' },
+    enemies: [{ id:'beetle' }], levels: [{ id:'forest', entry:'start', exit:'gate', layers:[{ id:'sky' }] }], audio:{ music:false } }
+  const incomplete=reviewGameProduction(base,{ tasks:[] })
+  expect(incomplete.designIssues.map(x=>x.code)).toContain('art-direction')
+  expect(incomplete.missingPlaytests).toEqual(expect.arrayContaining(['style-fidelity','actor-animation','enemy-readability','start-mouse','start-touch','pause-resume','restart']))
+  const documented=reviewGameProduction({ ...base,production:{ ...base.production,artDirection:{ palette:['#24445C','#D6C07A','#F2E8C8'],
+    characterStyle:'distinct readable silhouettes', worldStyle:'layered forest and outlined traversable surfaces',
+    shading:'two-tone pixel shading', animation:'four-frame running cycle with anticipation', ui:'legible 8-bit HUD',
+    reference:'original generated concept sheet approved for this game' } } },{ tasks:[] })
+  expect(documented.designIssues.some(x=>x.code==='art-direction')).toBe(false)
+  expect(documented.releaseCertified).toBe(false)
+  const prototype=reviewGameProduction({ ...base,production:{ ...base.production,quality:'prototype' } },{ tasks:[] })
+  expect(prototype.designIssues.some(x=>x.code==='art-direction')).toBe(false)
+})

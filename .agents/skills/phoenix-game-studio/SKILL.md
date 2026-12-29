@@ -26,6 +26,14 @@ node apps/cli/config/agent-presets/code/skills/game-development/scripts/game-too
 
 **Continuidad:** una misión interrumpida reanuda desde archivos y pruebas existentes, sin recrear el proyecto o repetir investigación del esquema de publicación. Kira mantiene interacción humana durante el proceso y comunica impedimentos reales sin inventar funciones.
 
+## Producción de una demo con calidad de consola
+
+Un demo es alcance, no calidad. Si se pide NES/SNES/Genesis/PS5/AAA, una referencia visual avanzada, personajes originales detallados o un plataformas/acción de calidad profesional, conserva Godot como fuente única. Una escena de muestra con geometría provisional jamás se presenta como arte final. Selecciona el perfil de dirección artística `production.qualityProfile` según lo solicitado: `retro-8bit`, `retro-16bit`, `stylized-2d`, `modern-2.5d` o `cinematic-3d`. Mide calidad y rendimiento; no prometas equivalencia con un juego comercial completo.
+
+Antes de gastar GPU, guarda el manifiesto real y ejecuta `node examples/game-studio/plan-game-assets.mjs manifest.json plan.json [assets.json]`. Sigue las tareas pendientes por mundo: intro animada y salto al juego, música original/autorizada y efectos, actores con animación y referencias coherentes, terreno visible distinto del fondo y geometría física separada. Usa `level.geometry.walkableSurface`, `collisionShape`, `boundary`, `backgroundCollision:false` para escenarios de acción. Mantén los archivos de entrada, salida y las capturas por hito; genera solo lo que falte con las herramientas locales autorizadas. No inventes recursos ni registros de ejecución. Respeta si el usuario solicita explícitamente silencio, sin intro o un prototipo.
+
+Para publicar avances usa el proyecto Godot real y `phoenix_game` con `godot_live_dir`; la entrega jugable web usa `godot_export_dir` del mismo proyecto. El modo HTML es únicamente para juegos realmente ligeros según `route`, no una imitación del proyecto Godot. Revisa el `productionReview.repairQueue`, corrige solo el componente afectado, prueba cada estado con GDA, verifica intro y transiciones, colisión y límites, enemigos, audio y rendimiento. Compara las capturas reales con la referencia de calidad; no certifiques por una lista JSON ni por una captura estática. No copies bandas sonoras, niveles ni personajes protegidos; crea recursos originales o usa los autorizados.
+
 ## Kira: Godot Game Studio automático y verificable (ruta principal 2D/3D)
 
 El usuario autorizó configurar Godot para videojuegos. En misiones posteriores, Kira debe **usar el ejecutable real** y no quedarse en imágenes, una recomendación de instalación o el manifiesto de `phoenix_game`. El comando canónico y reproducible es:

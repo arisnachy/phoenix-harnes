@@ -16,6 +16,7 @@ export interface ProductionReview {
   readonly missingAssetBindings: readonly string[]
   readonly missingPlaytests: readonly string[]
   readonly phases: readonly ProductionPhase[]
+  readonly repairQueue: readonly (ProductionIssue & { readonly action: string })[]
   readonly note: string
 }
 /** Evaluate game design, planned resources and producer-supplied QA receipts. */

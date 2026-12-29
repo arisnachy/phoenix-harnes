@@ -7,7 +7,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -104,6 +104,36 @@ async function capture(runtime,project) {
   atomicFile(join(folder,'state.json'),JSON.stringify(state))
   return { ...state, frame:join(folder,'latest.png'), state:join(folder,'state.json') }
 }
+/** Preserve one bounded, independently inspectable native capture per tested milestone. */
+export function archiveGameCheckpoint(project, label, state) {
+  if (typeof label !== 'string' || !/^[a-z0-9][a-z0-9-]{0,47}$/u.test(label)) throw new Error('Invalid checkpoint label')
+  const folder = safeRuntimeFolder(realpathSync(project))
+  const frame = join(folder, 'latest.png')
+  if (state?.frame !== frame || lstatSync(frame).isSymbolicLink() || realpathSync(frame) !== frame
+    || !statSync(frame).isFile() || statSync(frame).size > maxPngBytes) throw new Error('Checkpoint frame does not match runtime')
+  const png = readFileSync(frame)
+  const hash = createHash('sha256').update(png).digest('hex')
+  if (state.schemaVersion !== 1 || state.engine !== 'godot' || state.status !== 'running'
+    || !Number.isSafeInteger(state.capturedAt) || !Number.isSafeInteger(state.renderFrame) || state.renderFrame < 0
+    || typeof state.sessionId !== 'string' || state.sessionId.length < 1 || state.sessionId.length > 128
+    || typeof state.scene !== 'string' || state.scene.length > 512 || !state.scene.startsWith('res://')
+    || png.length < 33 || png.subarray(0,8).toString('hex') !== '89504e470d0a1a0a'
+    || state.width !== png.readUInt32BE(16) || state.height !== png.readUInt32BE(20)
+    || state.width < 1 || state.height < 1 || state.width > 4096 || state.height > 4096
+    || state.bytes !== png.length || state.sha256 !== hash) throw new Error('Checkpoint does not match native capture receipt')
+  const archive = join(folder, 'checkpoints')
+  mkdirSync(archive,{recursive:true})
+  if (realpathSync(archive) !== archive || lstatSync(archive).isSymbolicLink()) throw new Error('Invalid checkpoint archive path')
+  if (readdirSync(archive).length >= 120) throw new Error('Checkpoint archive is full; preserve previous evidence and use a new project QA run')
+  const id = label + '-' + state.renderFrame + '-' + randomBytes(6).toString('hex')
+  const archivedFrame = join(archive,id + '.png'), receipt = join(archive,id + '.json')
+  const metadata = { schemaVersion:1,engine:'godot',label,sha256:hash,bytes:png.length,frame:id+'.png',
+    capturedAt:state.capturedAt,width:state.width,height:state.height,sessionId:state.sessionId,renderFrame:state.renderFrame,scene:state.scene }
+  writeFileSync(archivedFrame,png,{flag:'wx'})
+  writeFileSync(receipt,JSON.stringify(metadata,null,2)+'\n',{flag:'wx'})
+  return { ...metadata,frame:archivedFrame,receipt }
+}
+
 function writeStopped(project,status) {
   const folder=safeRuntimeFolder(project), stateFile=join(folder,'state.json')
   if (!existsSync(stateFile)) return
@@ -112,7 +142,7 @@ function writeStopped(project,status) {
 }
 function parseArgs(args) {
   const op=args.shift(), params={}
-  const known=new Set(['workspace','project','scene','action','frames','seconds'])
+  const known=new Set(['workspace','project','scene','action','frames','seconds','label'])
   while(args.length) {
     const option=args.shift()
     if(!option?.startsWith('--')||!known.has(option.slice(2))||!args.length) throw new Error('Unexpected option: '+option)
@@ -136,6 +166,11 @@ async function main() {
   }
   const project=resolveGameProject(params.workspace,params.project)
   if(op==='capture'){console.log(JSON.stringify(await capture(runtime,project)));return}
+  if(op==='checkpoint'){
+    if(typeof params.label!=='string'||!/^[a-z0-9][a-z0-9-]{0,47}$/u.test(params.label))throw Error('Invalid checkpoint label')
+    const frame=await capture(runtime,project)
+    console.log(JSON.stringify(archiveGameCheckpoint(project,params.label,frame)));return
+  }
   if(op==='watch'){
     const seconds=params.seconds??60
     if(!Number.isInteger(seconds)||seconds<1||seconds>600)throw new Error('Watch duration 1-600 seconds')
