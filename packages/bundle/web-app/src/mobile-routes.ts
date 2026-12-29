@@ -7,7 +7,7 @@ import { dirname,isAbsolute,join,resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import type { IncomingMessage,ServerResponse } from 'node:http'
 import type { Context } from '@phoenix-ai/cordis'
-import { MobileAccess,LocalAsr,ResidentTts,privateAddress,type MobileMediaRef } from '@phoenix-ai/dsh-mobile-access'
+import { MobileAccess,LocalAsr,ResidentTts,privateAddress,publicReleaseQr,type MobileMediaRef } from '@phoenix-ai/dsh-mobile-access'
 import { SessionId } from '@phoenix-ai/dsh-session'
 import { AttachmentId } from '@phoenix-ai/dsh-attachment'
 import { createUserMessage } from '@phoenix-ai/dsh-llm'
@@ -19,7 +19,7 @@ const run=promisify(execFile)
 const home=()=>process.env.PHOENIX_HOME?.trim()||join(homedir(),'.phoenix')
 const profileDir=()=>join(home(),'mobile')
 const runtimeDir=join(dirname(createRequire(import.meta.url).resolve('@phoenix-ai/dsh-mobile-access/package.json')),'runtime')
-type Profile = { apkSha256:string; voice?:{ asrPython:string;asrModel:string;ttsPython:string;ttsModel:string } }
+type Profile = { apkSha256:string; downloadCommit?:string; voice?:{ asrPython:string;asrModel:string;ttsPython:string;ttsModel:string } }
 
 function record(v:unknown):v is Record<string,unknown>{return !!v&&typeof v==='object'&&!Array.isArray(v)}
 async function localProfile(directory=profileDir()):Promise<Profile>{
@@ -28,17 +28,19 @@ async function localProfile(directory=profileDir()):Promise<Profile>{
   if(!stat.isFile()||stat.isSymbolicLink()||stat.size>16384)throw Error()
   const value:unknown=JSON.parse((await readFile(p,'utf8')).replace(/^\uFEFF/u,''))
   if(!record(value)||typeof value.apkSha256!=='string'||!/^([a-f0-9]{64})$/u.test(value.apkSha256))throw Error()
-  if(!record(value.voice))return { apkSha256:value.apkSha256 }
+  const downloadCommit=typeof value.downloadCommit==='string'&&/^[a-f0-9]{40}$/u.test(value.downloadCommit)?value.downloadCommit:undefined
+  const receipt={ apkSha256:value.apkSha256,...(downloadCommit?{ downloadCommit }:{}) }
+  if(!record(value.voice))return receipt
   const { asrPython,asrModel,ttsPython,ttsModel }=value.voice
   if(typeof asrPython!=='string'||typeof asrModel!=='string'||typeof ttsPython!=='string'||typeof ttsModel!=='string'
     || ![asrPython,asrModel,ttsPython,ttsModel].every(isAbsolute)
     || !/(?:^|[\\/])python(?:\.exe)?$/iu.test(asrPython)||!/(?:^|[\\/])python(?:\.exe)?$/iu.test(ttsPython)
-    || !/\.onnx$/iu.test(ttsModel))return { apkSha256:value.apkSha256 }
+    || !/\.onnx$/iu.test(ttsModel))return receipt
   for(const path of [asrPython,ttsPython,ttsModel]){
     const info=await lstat(path).catch(()=>undefined)
-    if(!info?.isFile()||info.isSymbolicLink())return { apkSha256:value.apkSha256 }
+    if(!info?.isFile()||info.isSymbolicLink())return receipt
   }
-  return { apkSha256:value.apkSha256,voice:{ asrPython,asrModel,ttsPython,ttsModel } }
+  return { ...receipt,voice:{ asrPython,asrModel,ttsPython,ttsModel } }
 }
 function addresses(){return Object.values(networkInterfaces()).flatMap(list=>(list??[]).filter(n=>n.family==='IPv4'&&!n.internal&&privateAddress(n.address,true)).map(n=>({ address:n.address,overlay:!privateAddress(n.address,false) })))}
 function owner(req:IncomingMessage,post:boolean):boolean{
@@ -80,7 +82,7 @@ function ownerPage(nonce:string):string{return '<!doctype html><html lang="es"><
 '<section><h2>2 · Instalar y vincular</h2><button id="download">QR de descarga</button><button id="pair">QR de vinculación</button><p><small>La descarga y la vinculación tienen códigos distintos. Verifica la huella y confirma el dispositivo en ambos lados.</small></p><img id="qr" hidden alt="Código QR temporal"><pre id="receipt"></pre></section><section><h2>3 · Dispositivos</h2><div id="devices"></div></section>'+
 '<script nonce="'+nonce+'">'+
 "const el=id=>document.getElementById(id);const query=new URLSearchParams(location.search);async function invoke(action,other={}){const r=await fetch('/phoenix-mobile/api',{method:'POST',headers:{'content-type':'application/json','x-phoenix-mini-browser':'1'},body:JSON.stringify({action,...other})});if(!r.ok)throw Error('No disponible. Comprueba perfil, sesión y permisos.');return r.json()}" +
-"async function refresh(){try{const d=await invoke('status');el('status').textContent=d.active?'Acceso privado activo':d.ready?'Disponible · no activado':'APK verificada y perfil local pendientes';for(const [id,values] of [['session',d.sessions],['address',d.addresses]]){const select=el(id),previous=select.value;select.replaceChildren();for(const v of values){const opt=document.createElement('option');opt.value=v.id||v.address;opt.textContent=v.label||v.address+(v.overlay?' · red privada':'');select.append(opt)}if([...select.options].some(o=>o.value===previous))select.value=previous;else if(id==='session'&&query.has('sessionId'))select.value=query.get('sessionId')}const box=el('devices');box.replaceChildren();for(const v of d.devices){const row=document.createElement('div');row.textContent=v.id.slice(0,8)+(v.confirmed?' · vinculado':' · pendiente');const b=document.createElement('button');b.textContent=v.confirmed?'Revocar':'Confirmar';b.onclick=()=>act(v.confirmed?'revoke':'confirm',{id:v.id});row.append(b);box.append(row)}el('start').disabled=d.active||!d.ready;el('stop').disabled=!d.active;el('pair').disabled=!d.active;el('download').disabled=!d.active}catch(e){el('status').textContent=e.message}}" +
+"async function refresh(){try{const d=await invoke('status');el('status').textContent=d.active?'Acceso privado activo':d.ready?'Disponible · no activado':'APK verificada y perfil local pendientes';for(const [id,values] of [['session',d.sessions],['address',d.addresses]]){const select=el(id),previous=select.value;select.replaceChildren();for(const v of values){const opt=document.createElement('option');opt.value=v.id||v.address;opt.textContent=v.label||v.address+(v.overlay?' · red privada':'');select.append(opt)}if([...select.options].some(o=>o.value===previous))select.value=previous;else if(id==='session'&&query.has('sessionId'))select.value=query.get('sessionId')}const box=el('devices');box.replaceChildren();for(const v of d.devices){const row=document.createElement('div');row.textContent=v.id.slice(0,8)+(v.confirmed?' · vinculado':' · pendiente');const b=document.createElement('button');b.textContent=v.confirmed?'Revocar':'Confirmar';b.onclick=()=>act(v.confirmed?'revoke':'confirm',{id:v.id});row.append(b);box.append(row)}el('start').disabled=d.active||!d.ready;el('stop').disabled=!d.active;el('pair').disabled=!d.active;el('download').disabled=!d.ready}catch(e){el('status').textContent=e.message}}" +
 "async function act(action,other={}){try{const d=await invoke(action,other);if(d.qr){el('qr').src=d.qr;el('qr').hidden=false;el('receipt').textContent=d.sha256?'SHA-256: '+d.sha256:d.manual||'Comprueba la huella en Android.'}else if(action==='stop'){el('qr').hidden=true;el('receipt').textContent=''}await refresh()}catch(e){el('status').textContent=e.message}}el('start').onclick=()=>{if(confirm('Activar acceso privado solo en esta interfaz y conversación?'))act('start',{session:el('session').value,address:el('address').value})};el('stop').onclick=()=>act('stop');el('pair').onclick=()=>act('pair',{session:el('session').value});el('download').onclick=()=>act('download');refresh();setInterval(refresh,4000);</script>"}
 
 /** Loopback-only owner controls; the private mobile listener is never enabled by boot. */
@@ -125,7 +127,10 @@ export function registerMobileRoutes(ctx:Context):void{
         json(res,200,mobile.status());return
       }
       if(data.action==='stop'){mobile.stop();json(res,200,mobile.status());return}
-      if(data.action==='download'){json(res,200,await mobile.download());return}
+      if(data.action==='download'){
+        const { profile }=await release()
+        json(res,200,profile.downloadCommit?await publicReleaseQr(profile.downloadCommit,profile.apkSha256):await mobile.download());return
+      }
       if(data.action==='pair'&&typeof data.session==='string'){
         const { profile }=await release()
         const agent=resolveAgent(data.session)

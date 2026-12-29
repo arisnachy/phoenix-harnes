@@ -9,6 +9,13 @@ interface Endpoint {
   overlay: boolean
 }
 
+/** Immutable, publicly downloadable signed release; never contains a pairing token. */
+export async function publicReleaseQr(commit: string, sha256: string) {
+  if (!/^[a-f0-9]{40}$/u.test(commit) || !/^[a-f0-9]{64}$/u.test(sha256)) throw new Error('Invalid release receipt')
+  const url = 'https://raw.githubusercontent.com/arisnachy/phoenix-harnes/' + commit
+    + '/packages/interaction/mobile-access/runtime/PHOENIX-Mobile.apk'
+  return { url, sha256, qr: await QRCode.toDataURL(url) }
+}
 /** Only the packaged APK with the expected release digest can be offered. */
 export class MobileDistribution {
   private ticket?: { path: string; until: number }

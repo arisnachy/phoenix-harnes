@@ -194,3 +194,5 @@ export { LocalAsr } from './asr.ts'
 export { ResidentTts } from './resident-tts.ts'
 export type { MobileMediaRef } from './media.ts'
 export { privateAddress } from './protocol.ts'
+
+export { publicReleaseQr } from './distribution.ts'

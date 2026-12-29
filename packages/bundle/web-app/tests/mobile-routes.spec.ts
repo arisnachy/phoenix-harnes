@@ -30,6 +30,13 @@ describe('Mobile owner routes',()=>{
     await handler?.(post,res)
     expect(code).toBe(200)
     expect(JSON.parse(response)).toMatchObject({ active:false,sessions:[] })
+    const download={ ...post,async *[Symbol.asyncIterator]() { yield Buffer.from('{"action":"download"}') } }
+    await handler?.(download,res)
+    expect(code).toBe(200)
+    expect(JSON.parse(response)).toMatchObject({
+      url:expect.stringMatching(/^https:\/\/raw\.githubusercontent\.com\/arisnachy\/phoenix-harnes\/[0-9a-f]{40}\//u),
+      sha256:expect.stringMatching(/^[0-9a-f]{64}$/u),qr:expect.stringMatching(/^data:image\/png;base64,/u),
+    })
     handler=undefined
     registerMobileRoutes({ ...ctx,webServer:{ ...ctx.webServer,host:'0.0.0.0' } } as never)
     expect(handler).toBeUndefined()
