@@ -36,7 +36,7 @@ interface AssistantState {
   readonly hidden: boolean
   readonly final: ConversationMatch | undefined
   readonly usage: unknown
-  readonly reasoningActivityAt?: number
+  readonly reasoningActivityAt?: number | undefined
   readonly publicReasoningSummary?: AssistantChatData['publicReasoningSummary']
 }
 
