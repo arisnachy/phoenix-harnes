@@ -16,7 +16,8 @@ function record(value: unknown): asserts value is Record<string, unknown> {
   check(value && typeof value === 'object' && !Array.isArray(value))
 }
 
-type Command = { kind: 'session.stop' | 'session.read' } | { kind: 'chat.send'; text: string }
+export interface VoiceFrame { kind: 'voice.frame'; stream: string; sequence: number; pcm: string; end: boolean }
+type Command = { kind: 'session.stop' | 'session.read' | 'voice.cancel' } | { kind: 'chat.send'; text: string } | VoiceFrame
 export function parseCommand(value: unknown): Command {
   record(value)
   const { kind, text } = value
@@ -24,7 +25,16 @@ export function parseCommand(value: unknown): Command {
     check(Object.keys(value).length === 2 && typeof text === 'string' && text.trim() && text.length <= 16000)
     return { kind, text }
   }
-  check((kind === 'session.stop' || kind === 'session.read') && Object.keys(value).length === 1)
+  if (kind === 'voice.frame') {
+    const { stream, sequence, pcm, end } = value
+    check(Object.keys(value).length === 5 && typeof stream === 'string' && /^[A-Za-z0-9_-]{8,64}$/u.test(stream)
+      && typeof sequence === 'number' && Number.isSafeInteger(sequence) && sequence >= 0 && sequence < 1500
+      && typeof pcm === 'string' && pcm.length <= 4268 && typeof end === 'boolean')
+    const bytes = Buffer.from(pcm, 'base64')
+    check(bytes.length >= 2 && bytes.length <= 3200 && bytes.length % 2 === 0 && bytes.toString('base64') === pcm)
+    return { kind, stream, sequence, pcm, end }
+  }
+  check((kind === 'session.stop' || kind === 'session.read' || kind === 'voice.cancel') && Object.keys(value).length === 1)
   return { kind }
 }
 
@@ -96,6 +106,12 @@ export class Pairings {
   }
 
   revoke(id: string): void { this.devices.delete(id) }
+
+  permits(deviceId: string, workspace: string, session: string, action: Command['kind']): boolean {
+    const device = this.devices.get(deviceId)
+    return !!device?.confirmed && device.expires > this.now() && device.workspace === workspace &&
+      device.session === session && device.actions.includes(action)
+  }
 
   authorize(body: string, signature: string) {
     check(Buffer.byteLength(body) <= 65536)

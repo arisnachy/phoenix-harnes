@@ -3,6 +3,7 @@ import { Pairings } from './protocol.ts'
 import { MobileDistribution } from './distribution.ts'
 import { certificatePin, startMobileGateway } from './gateway.ts'
 import { sessionDispatch } from './session-dispatch.ts'
+import { MobileSpeech, type Recognize } from './speech.ts'
 
 interface HostOptions {
   enabled: boolean
@@ -14,11 +15,13 @@ interface HostOptions {
   key: string
   apk: Buffer
   sha256: string
+  recognize?: Recognize
   resolve: Parameters<typeof sessionDispatch>[1]
   message: Parameters<typeof sessionDispatch>[2]
 }
 
 interface Active {
+  speech?: MobileSpeech
   pairs: Pairings
   release: MobileDistribution
   close: () => void
@@ -41,15 +44,33 @@ export class MobileAccess {
       const pairs = new Pairings()
       const release = new MobileDistribution({ address, port, overlay, fingerprint: certificatePin(cert) },
         pairs, config.apk, config.sha256)
+      const speech = config.recognize ? new MobileSpeech(config.recognize) : undefined
+      const dispatch = sessionDispatch(workspace, resolve, message)
       const server = await startMobileGateway({
         address, port, cert, key, overlay, pairs, takeApk: path => release.take(path),
-        dispatch: sessionDispatch(workspace, resolve, message),
+        dispatch: async (input) => {
+          if (input.command.kind === 'voice.cancel') {
+            if (!speech) throw new Error('Voice unavailable')
+            speech.cancel(input.deviceId)
+            return { status:'cancelled' }
+          }
+          if (input.command.kind === 'voice.frame') {
+            if (!speech) throw new Error('Voice unavailable')
+            const allowed = () => pairs.permits(input.deviceId,input.workspace,input.session,'voice.frame') &&
+              pairs.permits(input.deviceId,input.workspace,input.session,'chat.send') && resolve(input.session)?.id === input.session
+            return speech.accept(input.deviceId,input.command,allowed,async (text) => {
+              const result = await dispatch({ ...input, command:{ kind:'chat.send',text } })
+              return { status:result.status }
+            })
+          }
+          return dispatch(input)
+        },
       })
       if (generation !== this.generation) {
         server.close()
         throw new Error('Mobile access stopped')
       }
-      this.current = { pairs, release, close: server.close, workspace, resolve }
+      this.current = { pairs, release, close: server.close, workspace, resolve, ...(speech ? { speech } : {}) }
     } finally { this.starting = false }
   }
 
@@ -63,14 +84,16 @@ export class MobileAccess {
   invite(id: string, actions: Parameters<Pairings['invite']>[2]) {
     const { workspace, resolve, release } = this.active()
     if (!id || resolve(id)?.id !== id) throw new Error('No active session')
+    if (actions.some(action => action.startsWith('voice.')) && !this.active().speech) throw new Error('Voice unavailable')
     return release.pair(workspace, id, actions)
   }
 
   confirm(id: string) { this.active().pairs.confirm(id) }
-  revoke(id: string) { this.active().pairs.revoke(id) }
+  revoke(id: string) { const active = this.active(); active.pairs.revoke(id); active.speech?.cancel(id) }
   stop(): void {
     this.generation++
     this.current?.pairs.clear()
+    this.current?.speech?.close()
     this.current?.close()
     delete this.current
   }

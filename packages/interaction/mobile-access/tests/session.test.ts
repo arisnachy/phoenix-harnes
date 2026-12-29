@@ -28,3 +28,10 @@ test('projects only visible text, steers running work and refuses cross-session 
   await run(send)
   assert.deepEqual(actions,['steer','stop','followup'])
 })
+
+test('voice frames fail closed when no speech recognizer was configured',async()=>{
+  const agent={ id:'s',status:'idle',session:{ events:[],surface:{ nodes:[] } } }
+  const run=sessionDispatch('workspace',()=>agent as never,createUserMessage)
+  await assert.rejects(run({ workspace:'workspace',session:'s',deviceId:'d',requestId:'12345678',command:{
+    kind:'voice.frame',stream:'voice001',sequence:0,pcm:Buffer.alloc(3200).toString('base64'),end:true } }))
+})

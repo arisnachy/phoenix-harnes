@@ -22,6 +22,7 @@ export function sessionDispatch(workspace: string, resolve: (session: string) =>
       else agent.followup(request)
       return { status: 'queued', id: request.id }
     }
+    if (input.command.kind !== 'session.read') throw new Error('Unsupported session action')
     const visible = new Set(agent.session.surface.nodes.slice(-100))
     const messages: ({ seq: number; role: string; text: string } & Partial<NonNullable<ReturnType<typeof projectDelivery>>>)[] = []
     for (const row of agent.session.events) {
