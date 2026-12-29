@@ -251,3 +251,22 @@ it.each([
     expect(emit).toHaveBeenCalledWith(0, { title: paragraph, paragraph })
   } finally { tap.close() }
 })
+
+it.each([
+  { action: 'verifico', focus: 'frase nominal concreta de 4 a 14 palabras, comienza con el, la, los, las, un, una' },
+  { action: 'reviso', focus: 'pregunta indirecta que empieza con si, cómo, qué, sin signos de pregunta' },
+  { paragraph: 'I am checking the current mental focus in first person singular, not an imperative.' },
+])('rejects a public progress message that echoes its own formatting instructions', async (output) => {
+  const locale = 'action' in output ? 'es-DO' : 'en'
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({
+    message: { content: JSON.stringify(output) },
+  }))
+  const emit = vi.fn()
+  const tap = new LocalReasoningSummary(locale, emit, fetcher, async () => true)
+  try {
+    tap.push(0, chunk)
+    await wait()
+    expect(emit).not.toHaveBeenCalled()
+    expect(tap.diagnostics().rejected).toBe(1)
+  } finally { tap.close() }
+})

@@ -169,6 +169,22 @@ export function archiveGameCheckpoint(project, label, state) {
   return { ...metadata,frame:archivedFrame,receipt }
 }
 
+/** Capture the same live session immediately around a single real input. No visual claim is inferred from a changed frame. */
+export async function runNativeInputProbe(project, params, captureFrame, dispatchInput) {
+  const label = params.label
+  if (typeof label !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/u.test(label)) throw new Error('Invalid input probe label')
+  const args = buildGdaOperation('input', params)
+  const initial = await captureFrame()
+  const before = archiveGameCheckpoint(project, label + '-before', initial)
+  const input = assertGdaResult('input', await dispatchInput(args))
+  const final = await captureFrame()
+  if (initial.sessionId !== final.sessionId || final.renderFrame <= initial.renderFrame) {
+    throw new Error('Input probe lost the original running scene or frame progression')
+  }
+  const after = archiveGameCheckpoint(project, label + '-after', final)
+  return { input, before, after, changed: before.sha256 !== after.sha256, playabilityCertified: false }
+}
+
 function writeStopped(project,status) {
   const folder=safeRuntimeFolder(project), stateFile=join(folder,'state.json')
   if (!existsSync(stateFile)) return
@@ -235,6 +251,12 @@ async function main() {
       if(result?.already_running===false) await invoke(runtime,'stop',buildGdaOperation('stop'),project).catch(()=>{})
       throw error
     } finally {budget.release()}
+    return
+  }
+  if (op==='input' && params.label!==undefined) {
+    const result=await runNativeInputProbe(project,params,()=>capture(runtime,project),
+      args=>invoke(runtime,'input',args,project))
+    console.log(JSON.stringify(result))
     return
   }
   const result=await invoke(runtime,op,buildGdaOperation(op,params),project)
