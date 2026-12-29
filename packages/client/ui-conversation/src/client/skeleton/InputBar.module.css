@@ -675,6 +675,14 @@
 .tools { flex-wrap: wrap; }
 .trailing { flex-wrap: wrap; }
 .modes { gap: 5px; max-width: 100%; }
+/* On a standard desktop card the two groups share one baseline. Let the
+   model label wrap inside its own button instead of moving the entire group
+   below the access selector; retain the narrow-card fallback. */
+@container (min-width: 740px) {
+  .tools { flex: 0 1 auto; flex-wrap: nowrap; }
+  .trailing { flex: 1 1 0; flex-wrap: nowrap; }
+  .modes { flex: 0 1 auto; max-width: 195px; }
+}
 .add { background: transparent; color: var(--dsw-alias-label-secondary); }
 .tools > .add:first-child { background: color-mix(in srgb, #d6a56b 13%, var(--dsw-specific-selector)); }
 .add:focus-visible, .primary:focus-visible { outline: 2px solid #c39a61; outline-offset: 2px; }

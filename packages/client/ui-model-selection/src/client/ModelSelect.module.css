@@ -42,6 +42,7 @@
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: start;
+  line-height: 16px;
 }
 
 .triggerEffort {

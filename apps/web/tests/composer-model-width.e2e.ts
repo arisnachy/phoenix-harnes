@@ -125,7 +125,7 @@ describe('composer model selector width', () => {
           expect(full.labelTruncated).toBe(false)
           expect(full.fullLabel).toBe(true)
           expect(full.labelContained).toBe(true)
-          if (width >= 1000 && name === long) {
+          if (width >= 800 && name === long) {
             expect(full.toolRow).toBe(true)
             expect(full.height).toBe(short.height)
           }
