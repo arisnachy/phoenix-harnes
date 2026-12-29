@@ -31,7 +31,7 @@ describe('native GDA operations', () => {
     expect(buildGdaOperation('input', { key: 'Space', frames: 2 })).toEqual(['input', 'tap', '--key', 'Space', '--hold-frames', '2'])
     expect(() => buildGdaOperation('input', { action: 'jump', key: 'Space', frames: 2 })).toThrow()
     expect(() => buildGdaOperation('input', { key: '--project', frames: 2 })).toThrow()
-    expect(() => buildGdaOperation('input', { action: 'jump', frames: 2, route: 'invalid' })).toThrow()
+    expect(() => buildGdaOperation('input', { action: 'jump', frames: 2, route: 'invalid' as never })).toThrow()
     expect(() => buildGdaOperation('input', { action: '--project', frames: 2 })).toThrow()
     expect(() => buildGdaOperation('input', { action: 'ui_right', frames: 10000 })).toThrow()
     expect(() => buildGdaOperation('arbitrary', {})).toThrow()
