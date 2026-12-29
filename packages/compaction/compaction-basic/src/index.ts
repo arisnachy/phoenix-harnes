@@ -26,6 +26,7 @@ import {
   assertNoActiveCompaction,
   compactSurfaceRegion,
   selectCompactableRange,
+  selectAdaptiveLocalRange,
 } from './region.ts'
 import { frameSummary, summarizeWithLlm } from './summarizer.ts'
 import type { SummarizationInput, SummaryResult } from './summarizer.ts'
@@ -353,7 +354,9 @@ export class BasicCompactionEngine extends CompactionEngine {
         prune.pruneSession(agent.session)
         measurement = meter.measure(agent.session)
       }
-      let range = selectCompactableRange(agent.session, measurement, 0)
+      let range = target.provider === 'phoenix-local'
+        ? selectAdaptiveLocalRange(agent.session, measurement, 0, Number.POSITIVE_INFINITY)
+        : selectCompactableRange(agent.session, measurement, 0)
       if (range === null) return null
       const generation = agent.session.surface.replaceGeneration
       const originalNodes = [...agent.session.surface.nodes]
@@ -408,7 +411,15 @@ export class BasicCompactionEngine extends CompactionEngine {
 
     let result: CompactionResult | null = null
     for (let attempt = 0; attempt <= spec.compactionRetries; attempt += 1) {
-      const range = selectCompactableRange(agent.session, measurement, spec.retainTokens)
+      // The configured tail can be captured by one massive old response,
+      // leaving a tiny head that cannot pay for a useful summary. Expand only
+      // the historical prefix when the measured local pressure needs it.
+      const checkpointFloor = minimumCheckpointTokens(meter)
+      const summarySpace = checkpointFloor + Math.min(spec.maxTokens, Math.max(256, Math.min(1024, Math.ceil(spec.contextWindow / 200))))
+      const requiredHeadTokens = measurement.totalTokens - spec.thresholdTokens + 1 + summarySpace
+      const range = target.provider === 'phoenix-local'
+        ? selectAdaptiveLocalRange(agent.session, measurement, spec.retainTokens, requiredHeadTokens)
+        : selectCompactableRange(agent.session, measurement, spec.retainTokens)
       if (range === null) {
         /* v8 ignore else -- concrete replacement preserves a compactable checkpoint; subclass hooks cannot mutate it. */
         if (result === null) return null
@@ -436,7 +447,7 @@ export class BasicCompactionEngine extends CompactionEngine {
       // The framing alone is larger than this span, so no non-empty summary
       // can shrink it. Avoid paying an auxiliary model call until the selected
       // head grows or a replacement changes the surface generation.
-      if (shadowedTokenCount <= minimumCheckpointTokens(meter)) {
+      if (shadowedTokenCount <= checkpointFloor) {
         this.pressureFailureMemos.set(agent.session, failureMemo)
         return result
       }

@@ -136,6 +136,56 @@ export function selectCompactableRange(
   return { start: first, end: cutoff }
 }
 
+/** Select a sufficiently large local history prefix, without shadowing live user messages or tool rounds.
+ * @param session - authoritative surface and open turn.
+ * @param measurement - the same metered request and surface used for pressure.
+ * @param retainTokens - preferred recent-tail budget.
+ * @param requiredHeadTokens - minimum historical tokens needed to provide useful headroom.
+ * @returns a balanced prefix; if the target cannot be met, the largest safely compactable prefix.
+ */
+export function selectAdaptiveLocalRange(
+  session: Session,
+  measurement: TokenMeasurement,
+  retainTokens: number,
+  requiredHeadTokens: number,
+): { start: number; end: number } | null {
+  const preferred = selectCompactableRange(session, measurement, retainTokens)
+  const nodes = measurement.nodes
+  if (nodes.length < 2) return null
+  const turnStart = session.events.findLast(event => event.type === 'turn/start')
+  // The first queued user message may not yet be admitted when pre-step pressure
+  // runs. Once admitted, protect that complete active turn, not just its last
+  // tool result. Replaced plugin snapshots do not define the active-task cut.
+  const activeStart = turnStart === undefined ? -1 : nodes.findIndex((node) => {
+    if (node.seq <= turnStart.seq) return false
+    const event = session.events[node.seq]
+    return event?.type === 'assistant/message' || event?.type === 'tool/result'
+      || (event?.type === 'user/message' && event.data.source.kind === 'user')
+  })
+  const maxCut = activeStart === -1 ? nodes.length - 1 : Math.min(activeStart, nodes.length - 1)
+  if (maxCut <= 0) return null
+  const preferredCut = preferred === null ? 0 : nodes.findIndex(node => node.seq === preferred.end) + 1
+  let tokens = 0
+  let cutoff = 0
+  while (cutoff < maxCut && (tokens < requiredHeadTokens || cutoff < preferredCut)) {
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- bounded positional scan.
+    tokens += nodes[cutoff++]!.tokens
+  }
+  if (cutoff === 0) return null
+  // A larger prefix may be required to keep the selected tool round together.
+  // If that would consume the protected suffix, back up to its nearest balanced boundary.
+  const balancedAt = (cut: number): boolean => {
+    const node = nodes[cut]
+    return node !== undefined && toolPairingBalancedBefore(session, node.seq)
+  }
+  while (cutoff < maxCut && !balancedAt(cutoff)) cutoff += 1
+  while (cutoff > 0 && !balancedAt(cutoff)) cutoff -= 1
+  if (cutoff === 0) return null
+  const start = nodes[0]?.seq
+  const end = nodes[cutoff - 1]?.seq
+  return start === undefined || end === undefined ? null : { start, end }
+}
+
 /**
  * Run the single compaction transaction over one selected positional span.
  * Selection and validation are read-only. Idle/log validation and

@@ -861,6 +861,7 @@ export class PiAiAdapter extends LlmAdapter {
         desiredMaxOutput,
         options.provider === 'openrouter' || options.provider === 'phoenix-local',
         isNonCodexRecoveryModel(options.provider, options.model),
+        localCompletions,
       )[Symbol.asyncIterator]()
       let exhausted = false
       let pendingUsage: StreamChunk | undefined

@@ -11,12 +11,18 @@ export function displayPresetName(name: string): string {
   return name.split('-').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')
 }
 
+export type PermissionLabelKey = 'mode.readOnly' | 'mode.workspaceWrite' | 'mode.fullAccess'
+
 /**
  * Render a permission preset under its product label.
  * @param value - preset machine value.
  * @param name - host-supplied preset name.
- * @returns the Full access product label or the conventional display name.
+ * @param t - optional current-locale translator at the presentation boundary.
+ * @returns the localized built-in label or the conventional host-defined display name.
  */
-export function displayPermissionPreset(value: string, name: string): string {
-  return value === FULL_ACCESS_PRESET ? 'Full access' : displayPresetName(name)
+export function displayPermissionPreset(value: string, name: string, t?: (key: PermissionLabelKey) => string): string {
+  if (value === FULL_ACCESS_PRESET) return t?.('mode.fullAccess') ?? 'Full access'
+  if (value === 'read-only') return t?.('mode.readOnly') ?? displayPresetName(name)
+  if (value === 'workspace-write') return t?.('mode.workspaceWrite') ?? displayPresetName(name)
+  return displayPresetName(name)
 }

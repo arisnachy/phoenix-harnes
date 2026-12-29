@@ -277,10 +277,7 @@
      height and the controls' own centering stay untouched. */
   padding: 2px 8px 6px;
   min-width: 0;
-  /* Size container so the chips inside can collapse to icon-only when the
-     card runs out of row width (PermissionSelect @container rule). Anonymous
-     on purpose: CSS modules hash container-name per module, so a name declared
-     here can never match a query in another module's sheet. */
+  /* Preserve the shared inline-size context for toolbar contributions. */
   container-type: inline-size;
 }
 
@@ -304,9 +301,10 @@
 }
 
 .trailing {
-  /* Reserve room for the fixed action buttons, not the model name. The model
-     can shrink within this group before the row wraps at truly narrow sizes. */
-  flex: 1 1 220px;
+  /* A complete model name is content, not a fixed-width chip. Move the
+     trailing group to a fresh line when it cannot share the toolbar, then
+     wrap its controls within the composer rather than widen the card. */
+  flex: 1 1 auto;
   justify-content: flex-end;
   margin-left: auto;
   gap: 12px;
@@ -675,8 +673,8 @@
 .row { gap: 6px; padding: 2px 10px 8px; }
 .tools, .trailing { gap: 6px; max-width: 100%; }
 .tools { flex-wrap: wrap; }
-.trailing { flex-wrap: nowrap; }
-.modes { gap: 5px; }
+.trailing { flex-wrap: wrap; }
+.modes { gap: 5px; max-width: 100%; }
 .add { background: transparent; color: var(--dsw-alias-label-secondary); }
 .tools > .add:first-child { background: color-mix(in srgb, #d6a56b 13%, var(--dsw-specific-selector)); }
 .add:focus-visible, .primary:focus-visible { outline: 2px solid #c39a61; outline-offset: 2px; }
