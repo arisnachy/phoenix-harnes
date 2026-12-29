@@ -55,8 +55,8 @@
 .chart {
   display: block;
   width: 100%;
-  min-width: 520px;
-  min-height: 260px;
+  min-width: 340px;
+  min-height: 0;
   overflow: visible;
 }
 
@@ -66,13 +66,19 @@
 }
 
 .axis {
-  stroke: color-mix(in srgb, currentColor 22%, transparent);
+  stroke: color-mix(in srgb, currentColor 68%, transparent);
   stroke-width: 1;
 }
 
 .axisLabel {
-  fill: color-mix(in srgb, currentColor 58%, transparent);
-  font: 10px/1 system-ui, sans-serif;
+  fill: color-mix(in srgb, currentColor 86%, transparent);
+  font: 12px/1.2 system-ui, sans-serif;
+}
+
+.valueLabel {
+  fill: currentColor;
+  font: 600 12px/1.2 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
 }
 
 .line {

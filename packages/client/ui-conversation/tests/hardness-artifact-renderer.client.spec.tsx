@@ -413,6 +413,20 @@ describe('HARDNESS inline artifact renderer', () => {
       expect(Math.abs(Number(text.getAttribute('x')) - center)).toBeLessThanOrEqual(1)
     }
   })
+  it('prints legible measured bar values and keeps full category labels in scientific charts', () => {
+    render(<HardnessArtifactNodeView {...props({
+      artifactId: 'scientific-value-labels', mime: 'application/vnd.phoenix.visual+json', title: 'Measurements',
+      data: { visualType: 'chart', chartType: 'bar', xKey: 'label', series: [{ dataKey: 'value', label: 'Measured concentration' }],
+        data: [{ label: 'Long descriptive category', value: 0.0001 }, { label: 'Reference', value: 0.0002 }] },
+    })}/>)
+    const chart = screen.getByRole('img', { name: 'bar chart' })
+    const labels = [...chart.querySelectorAll('[data-phoenix-value-label]')]
+    expect(labels).toHaveLength(2)
+    expect(labels.map(label => label.textContent)).toEqual(['0.0001', '0.0002'])
+    expect(chart.querySelector('[data-phoenix-category-label]')?.textContent).toContain('Long descriptive category')
+    const bars = [...chart.querySelectorAll('[data-phoenix-visual-mark="bar"]')]
+    expect(Number(bars[0]?.getAttribute('width'))).toBeGreaterThan(50)
+  })
   it('adapts common labels/values JSON into the Phoenix chart renderer', () => {
     render(<HardnessArtifactNodeView {...props({
       artifactId: 'json-chart-2',
