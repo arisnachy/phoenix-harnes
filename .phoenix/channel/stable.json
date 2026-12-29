@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "f0874d0e1a8885ccabe3f7c278ee23e54f646179",
-  "publishedAt": "2026-12-28T21:02:58Z",
+  "sourceCommit": "eeab91dd075420b62a936e5d4c456657dab38074",
+  "publishedAt": "2026-12-29T03:36:52Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,21 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "eeab91dd075420b62a936e5d4c456657dab38074",
+      "publishedAt": "2026-12-29T03:36:52Z",
+      "summary": "Merge pull request #2819 from arisnachy/fix/live-chat-progress-20261228",
+      "prNumber": 2819,
+      "changes": [
+        "feat(game): native Godot live studio and production routing",
+        "chore(game): refresh generated catalogs for exact source",
+        "fix(composer): keep long model names from wrapping toolbar",
+        "fix(composer): align model host width with visible trigger",
+        "fix(chat): surface verified live reasoning and public work updates",
+        "fix(chat): type optional heartbeat reset explicitly"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "f0874d0e1a8885ccabe3f7c278ee23e54f646179",
       "publishedAt": "2026-12-28T21:02:58Z",
