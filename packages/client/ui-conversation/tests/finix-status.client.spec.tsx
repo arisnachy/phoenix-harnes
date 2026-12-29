@@ -92,12 +92,13 @@ it('shows only the measured timer and operation count while a semantic summary i
   expect(view.getByRole('status').getAttribute('data-public-progress')).toBeNull()
 })
 
-it('voices the validated topic naturally and shows a concrete opening plan', () => {
+it('never invents an opening plan or rewrites a validated public summary', () => {
   const view = render(<TurnStatus startTime={Date.now()} expiresAfterMs={null}
     t={key => key} progress={{ phase: 'preparing', activity: 'preparing', plan: 'status.createPlan' }} />)
-  expect(view.getByText('status.createPlan')).toBeTruthy()
+  expect(view.queryByText('status.createPlan')).toBeNull()
+  expect(view.getByRole('status').getAttribute('title')).not.toBe('status.createPlan')
   view.rerender(<TurnStatus startTime={Date.now()} expiresAfterMs={null}
     t={key => key} progress={{ phase: 'thinking', activity: 'thinking',
       publicReasoningSummary: { title: 'Revisión', paragraph: 'Reviso la continuidad entre tomas.' } }} />)
-  expect(view.getByText('Déjame revisar con calma la continuidad entre tomas.')).toBeTruthy()
+  expect(view.getByText('Reviso la continuidad entre tomas.')).toBeTruthy()
 })

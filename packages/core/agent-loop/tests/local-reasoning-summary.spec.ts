@@ -34,7 +34,7 @@ describe('local public reasoning summary', () => {
       tap.push(0, chunk)
       await wait()
       expect(emit).toHaveBeenCalledWith(0, { title: paragraph, paragraph })
-      expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)).format.required).toEqual(['action', 'focus'])
+      expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)).format.required).toEqual(['action', 'focus', 'paragraph'])
     } finally { tap.close() }
   })
 
@@ -268,5 +268,19 @@ it.each([
     await wait()
     expect(emit).not.toHaveBeenCalled()
     expect(tap.diagnostics().rejected).toBe(1)
+  } finally { tap.close() }
+})
+
+it('prefers a natural original public status anchored to the validated topic', async () => {
+  const paragraph = 'Me llama la atención cómo cambian los intervalos de confianza.'
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({
+    message: { content: JSON.stringify({ action: 'comparo', focus: 'los intervalos de confianza', paragraph }) },
+  }))
+  const emit = vi.fn()
+  const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+  try {
+    tap.push(0, chunk)
+    await wait()
+    expect(emit).toHaveBeenCalledWith(0, { title: paragraph, paragraph })
   } finally { tap.close() }
 })

@@ -107,8 +107,10 @@ export function LiveDeliveryViewer({ versions, sessionId, running, t }: LiveDeli
           </label>
           <button type="button" onClick={close}>{t('artifact.close')}</button>
         </header>
-        <div className={css.content}>
-          <UniversalArtifactSurface artifact={display} onStop={() => {}} t={t}/>
+        <div className={css.content} data-delivery-viewport="">
+          <div data-delivery-version={chosen.version}>
+            <UniversalArtifactSurface artifact={display} onStop={() => {}} t={t}/>
+          </div>
         </div>
       </section>, host)}
   </div>

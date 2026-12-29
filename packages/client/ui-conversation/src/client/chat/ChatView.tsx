@@ -18,7 +18,7 @@ import type { ChatViewSlotProps, RenderMessageImages } from '../contract/slots.t
 import { PendingSteeringBubble } from './MessageItem.tsx'
 import { matchesSubmittedUserText } from './team-recipient.ts'
 import { watchQuietTurn } from './watch-quiet-turn.ts'
-import { taskIntent, turnProgress } from './turn-progress.ts'
+import { turnProgress } from './turn-progress.ts'
 import type { AssistantChatData } from '../contract/chat-nodes.ts'
 import { ToolActivityFlow } from './ToolActivityFlow.tsx'
 import { LiveDeliveryViewer } from './LiveDeliveryViewer.tsx'
@@ -341,12 +341,6 @@ export function ChatView({
     }
     : null
   const lifecycle = activeProgress ?? admissionProgress
-  const plan = useMemo(() => {
-    if (lifecycle?.phase !== 'preparing') return undefined
-    if (visiblePendingSubmit) return taskIntent(visiblePendingSubmit.text)
-    const latest = chatNodes.findLast(node => node.kind === 'user' || node.kind === 'tool-call')
-    return latest?.kind === 'user' ? taskIntent(userMessageText(latest.data as UserMessageNode)) : undefined
-  }, [chatNodes, lifecycle?.phase, visiblePendingSubmit])
   const operations = useMemo(() => {
     let count = 0
     for (let i = chatNodes.length - 1; i >= 0; i--) {
@@ -355,8 +349,8 @@ export function ChatView({
     }
     return count
   }, [chatNodes])
-  const visibleProgress = lifecycle && (plan || (operations && activeProgress))
-    ? { ...lifecycle, plan, operations: activeProgress ? operations : 0 } : lifecycle
+  const visibleProgress = lifecycle && operations && activeProgress
+    ? { ...lifecycle, operations } : lifecycle
   // Session.running can remain true while Host-side settlement, logging, or
   // verification finishes after user-visible assistant output has arrived.
   // Render status only for an observable activity, never from running alone,

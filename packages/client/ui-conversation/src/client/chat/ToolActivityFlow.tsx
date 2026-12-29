@@ -1454,11 +1454,10 @@ export function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = 
   const waiting = elapsedMs >= 30_000 && (progress.phase === 'thinking' || progress.phase === 'preparing')
   const videoStatusKey = progress.detail === 'local_video_generation' ? 'status.generatingVideo'
     : progress.detail === 'local_video_status' ? 'status.checkingVideo' : undefined
-  const plan = progress.phase === 'preparing' ? progress.plan : undefined
   const recentReasoning = progress.phase === 'thinking' && progress.reasoningActivityAt !== undefined
     && Date.now() - progress.reasoningActivityAt < 20_000
-  const message = t(videoStatusKey ?? plan ?? statusKey)
-  const showWait = waiting && !recentReasoning && !progress.operations && !plan && !videoStatusKey
+  const message = t(videoStatusKey ?? statusKey)
+  const showWait = waiting && !recentReasoning && !progress.operations && !videoStatusKey
   const label = progress.operations ? message + ' · ' + t('status.operations') + ' ' + progress.operations
     : showWait ? t(progress.phase === 'preparing' ? 'status.awaitingFirst' : 'status.awaitingResult') : message
   const candidateSummary = progress.activity === 'thinking' ? progress.publicReasoningSummary : undefined
@@ -1539,13 +1538,13 @@ export function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = 
       {publicSummary !== undefined ? (
         <span className={chatCss.turnStatusText} style={{ flex: '0 1 auto', whiteSpace: 'normal', lineHeight: 1.35 }}>
           {summaryStale && <span>{t('status.lastPublicSummary')}: </span>}
-          <span>{finixSummary(publicSummary.paragraph)}</span>
+          <span>{publicSummary.paragraph}</span>
         </span>
-      ) : expanded ? null : quietModelPhase && !plan ? (
+      ) : expanded ? null : quietModelPhase ? (
         progress.operations === undefined ? null : <span className={chatCss.turnStatusText}>{t('status.operations')} {progress.operations}</span>
       ) : (
         <span className={chatCss.turnStatusText}
-          style={plan || progress.operations || waiting ? { flex: '0 1 auto', whiteSpace: 'normal', lineHeight: 1.35 } : undefined}>
+          style={progress.operations || waiting ? { flex: '0 1 auto', whiteSpace: 'normal', lineHeight: 1.35 } : undefined}>
           {label.startsWith('Phoenix ') || label.startsWith('PHOENIX ')
             ? <><strong className={chatCss.turnStatusBrand}>{label.split(' ')[0]}</strong>{label.slice(label.indexOf(' '))}</>
             : label}
@@ -2086,15 +2085,4 @@ export function ToolActivityFlow({
       )}
     </>
   )
-}
-
-// Preserve the topic of a validated summary and never invent milestones.
-function finixSummary(text: string): string {
-  const lead: Record<string, string> = {
-    Comparo: 'Estoy comparando', Compruebo: 'Quiero comprobar bien',
-    Reviso: 'Déjame revisar con calma', Analizo: 'Estoy mirando de cerca',
-    Verifico: 'Voy a verificar con cuidado', Considero: 'Estoy teniendo en cuenta',
-    Evalúo: 'Estoy valorando', Calculo: 'Estoy calculando',
-  }
-  return text.replace(/^[A-Z]\p{Ll}+(?= (?:el|la|los|las|un|una) [^.!?\n]+\.$)/u, verb => lead[verb] ?? verb)
 }
