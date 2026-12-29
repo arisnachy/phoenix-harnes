@@ -166,10 +166,27 @@ export function UniversalArtifactSurface({ artifact, t, renderMessageImages, loa
       {invalidDelivery ? <p role='alert'>{t?.('delivery.invalid') ?? es['delivery.invalid']}</p> : delivery ? (
         <article key={artifact.id} className={css.deliveryDocument}>
           <MarkdownText text={delivery.document} codeLabels={codeLabels} suppressImages />
-          {delivery.visuals.map(visual => <figure className={css.deliveryFigure} key={visual.id}>
-            <figcaption>{visual.title}</figcaption>
-            <PhoenixVisualizer spec={visual.data} />
-          </figure>)}
+          {delivery.visuals.map((visual, index) => {
+            const isTable = visual.data.visualType === 'table'
+            const figureNumber = delivery.visuals.slice(0, index + 1)
+              .filter(item => (item.data.visualType === 'table') === isTable).length
+            const key = isTable ? 'delivery.table' : 'delivery.figure'
+            const heading = (t?.(key) ?? es[key]) + ' ' + String(figureNumber) + '. ' + (visual.caption ?? visual.title)
+            const image = visual.data.visualType === 'image' ? imageAttachment(visual.data.attachment) : undefined
+            return <figure className={css.deliveryFigure} key={visual.id}>
+              {isTable && <figcaption>{heading}</figcaption>}
+              {image ? renderMessageImages?.({ images: [{ attachment: image }], align: 'start' })
+                ?? <p role="status">{t?.('delivery.imageUnavailable') ?? es['delivery.imageUnavailable']}</p>
+                : <PhoenixVisualizer spec={visual.data} />}
+              {!isTable && <figcaption>{heading}</figcaption>}
+              {visual.source && <p className={css.figureNote}>
+                <strong>{t?.('delivery.source') ?? es['delivery.source']}:</strong> {visual.source}
+              </p>}
+              {visual.note && <p className={css.figureNote}>
+                <strong>{t?.('delivery.note') ?? es['delivery.note']}:</strong> {visual.note}
+              </p>}
+            </figure>
+          })}
         </article>
       ) : <HardnessArtifactBody mime={artifact.mime} data={artifact.data}
         expanded={large} title={artifact.title} executable={artifact.executable}

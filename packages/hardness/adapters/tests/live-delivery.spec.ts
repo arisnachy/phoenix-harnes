@@ -150,3 +150,33 @@ it('rejects missing, duplicate, failed, executable and impersonated visual refer
   }
   expect(await a.call('ld_status', { id })).toMatchObject({ version: 0 })
 })
+
+it('embeds observed user or tool raster attachments with immutable scientific notes, never paths or external images', async () => {
+  const attachment = { attachmentId: 'real-image-1', mediaType: 'image/png', bytes: 100, width: 32, height: 24, name: 'Seedling.png' }
+  const a = fixture([{ type: 'user/message', data: { source: { kind: 'user' },
+    content: [{ type: 'image', attachment }] } }])
+  const { id } = await a.call('ld_begin', { plan: 'Report', minutes: 5 })
+  expect(await a.call('ld_status', { id, available_images: true })).toMatchObject({ images: [{ id: attachment.attachmentId }] })
+  const args = { id, version: 0, title: 'Study', content: '# Study', artifact_ids: [attachment.attachmentId],
+    figure_notes: [{ artifact_id: attachment.attachmentId, caption: 'Seedling at day 1',
+      source: 'User photograph', note: 'Illustrative only' }] }
+  const value = await a.call('ld_publish', args)
+  expect(value).toMatchObject({ presentation: { visuals: [{ caption: 'Seedling at day 1', source: 'User photograph',
+    data: { visualType: 'image', attachment: { attachmentId: attachment.attachmentId, mediaType: 'image/png' } } }] } })
+  await expect(a.call('ld_publish', { ...args, version: 1, artifact_ids: ['https://host/foreign.png'] })).rejects.toThrow()
+  await expect(a.call('ld_publish', { ...args, version: 1,
+    figure_notes: [{ artifact_id: 'foreign', caption: 'Wrong' }] })).rejects.toThrow()
+  const v2 = await a.call('ld_publish', { id, version: 1, content: '# Revised', figure_notes: [
+    { artifact_id: attachment.attachmentId, caption: 'New caption' },
+  ] })
+  expect(v2.version).toBe(2)
+  expect(await a.call('ld_status', { id, version: 1 })).toMatchObject({ snapshot: { visuals: [{ caption: 'Seedling at day 1' }] } })
+})
+it('repairs the exact text-chart failure with a native visual instruction, without rejecting ordinary text', async () => {
+  const a = fixture()
+  const { id } = await a.call('ld_begin', { plan: 'Report', minutes: 5 })
+  await expect(a.call('ld_publish', { id, version: 0, title: 'Report',
+    content: '4. GRÁFICOS EN TEXTO: Ene 3 ■■■ Feb 5 ■■■■■' })).rejects.toThrow('phoenix_visualize')
+  expect(await a.call('ld_publish', { id, version: 0, title: 'Report',
+    content: 'A normal code example: ███' })).toMatchObject({ version: 1 })
+})

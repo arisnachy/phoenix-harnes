@@ -247,5 +247,6 @@ it('returns the exact native visual ID when the caller must continue publishing'
   const args = { title: 'Visits', continueAfterDisplay: true,
     visual: { visualType: 'chart', chartType: 'line', demo: true } }
   const value = await tool.execute(args, execution())
-  expect(JSON.stringify(tool.output.render(args, value))).toContain('Artifact ID: phoenix-visual:visual-1')
+  expect(JSON.stringify(tool.output.render(args, value as { artifactId: string; title: string })))
+    .toContain('Artifact ID: phoenix-visual:visual-1')
 })

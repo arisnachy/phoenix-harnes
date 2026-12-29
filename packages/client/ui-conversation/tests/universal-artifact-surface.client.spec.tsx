@@ -174,3 +174,24 @@ it('rejects malformed delivery envelopes instead of falling through to arbitrary
   expect(document.querySelector('iframe')).toBeNull()
   cleanup()
 })
+
+it('renders numbered scientific figures and tables, captions, sources and attached imagery inside the document', () => {
+  const attachment = { attachmentId: 'observed-image', mediaType: 'image/png', bytes: 20, width: 32, height: 24 }
+  const renderImage = vi.fn(() => <img alt="Observed figure" />)
+  render(<UniversalArtifactSurface artifact={normalizeHardnessArtifact({
+    id: 'delivery-11111111-1111-4111-8111-111111111111-1', title: 'Study', mime: 'application/vnd.phoenix.delivery+json',
+    data: { document: '# Study', visuals: [
+      { id: attachment.attachmentId, title: 'Image', caption: 'Seedling', source: 'User photograph', note: 'Illustrative only',
+        data: { visualType: 'image', attachment } },
+      { id: 'phoenix-visual:table', title: 'Results', caption: 'Growth', source: 'Example dataset', note: 'Units: cm',
+        data: { visualType: 'table', columns: ['Day', 'cm'], rows: [['1', 2], ['2', 3]] } },
+    ] }, executable: false,
+  })} onStop={() => {}} renderMessageImages={renderImage} />)
+  expect(screen.getByText('Figura 1. Seedling')).toBeTruthy()
+  expect(screen.getByText('Tabla 1. Growth')).toBeTruthy()
+  expect(screen.getByText('User photograph')).toBeTruthy()
+  expect(screen.getByText('Units: cm')).toBeTruthy()
+  expect(screen.getByRole('img', { name: 'Observed figure' })).toBeTruthy()
+  expect(renderImage).toHaveBeenCalledWith({ images: [{ attachment }], align: 'start' })
+  cleanup()
+})

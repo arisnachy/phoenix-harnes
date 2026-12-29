@@ -5,6 +5,9 @@ interface DeliveryVisual {
   readonly id: string
   readonly title: string
   readonly data: JsonRecord
+  readonly caption?: string
+  readonly source?: string
+  readonly note?: string
 }
 interface DeliveryDocument {
   readonly document: string
@@ -19,10 +22,20 @@ export function deliveryDocument(id: string, mime: string, data: HardnessArtifac
     || !Array.isArray(data.visuals) || data.visuals.length > 6) return undefined
   const visuals: DeliveryVisual[] = []
   for (const item of data.visuals) {
-    if (!isRecord(item) || typeof item.id !== 'string' || !item.id.startsWith('phoenix-visual:')
+    if (!isRecord(item) || typeof item.id !== 'string'
       || typeof item.title !== 'string' || !isRecord(item.data)
-      || !['chart', 'table'].includes(String(item.data.visualType))) return undefined
-    visuals.push({ id: item.id, title: item.title, data: item.data })
+      || !['chart', 'table', 'image'].includes(String(item.data.visualType))) return undefined
+    if (item.data.visualType === 'image') {
+      const a = item.data.attachment
+      if (!isRecord(a) || a.attachmentId !== item.id || typeof a.bytes !== 'number' || a.bytes <= 0
+        || typeof a.width !== 'number' || a.width <= 0 || typeof a.height !== 'number' || a.height <= 0
+        || !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(String(a.mediaType))) return undefined
+    } else if (!item.id.startsWith('phoenix-visual:')) return undefined
+    visuals.push({ id: item.id, title: item.title, data: item.data,
+      ...(typeof item.caption === 'string' ? { caption: item.caption } : {}),
+      ...(typeof item.source === 'string' ? { source: item.source } : {}),
+      ...(typeof item.note === 'string' ? { note: item.note } : {}),
+    })
   }
   return { document: data.document, visuals }
 }

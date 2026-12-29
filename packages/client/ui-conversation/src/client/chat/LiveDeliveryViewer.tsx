@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { ChatViewSlotProps } from '../contract/slots.ts'
+import type { ChatViewSlotProps, RenderMessageImages } from '../contract/slots.ts'
 import type { HardnessArtifactChatData } from '../conversation-nodes/hardness-artifact.ts'
 import { normalizeHardnessArtifact } from '../artifact.ts'
 import { UniversalArtifactSurface } from './UniversalArtifactSurface.tsx'
@@ -19,11 +19,12 @@ interface LiveDeliveryViewerProps {
   readonly versions: readonly HardnessArtifactChatData[]
   readonly sessionId: string
   readonly running: boolean
+  readonly renderMessageImages?: RenderMessageImages
   readonly t: ChatViewSlotProps['t']
 }
 
 /** Reuse the same structural dock as Live Studio; the chat composer remains mounted. */
-export function LiveDeliveryViewer({ versions, sessionId, running, t }: LiveDeliveryViewerProps) {
+export function LiveDeliveryViewer({ versions, sessionId, running, t, renderMessageImages }: LiveDeliveryViewerProps) {
   const entries = versions.flatMap(parseVersion)
   const latestDelivery = entries.at(-1)?.deliveryId
   const groups = [...new Map(entries.map(item => [item.deliveryId, item])).values()]
@@ -122,7 +123,8 @@ export function LiveDeliveryViewer({ versions, sessionId, running, t }: LiveDeli
         </header>
         <div className={css.content} data-delivery-viewport="">
           <div data-delivery-version={chosen.version}>
-            <UniversalArtifactSurface artifact={display} onStop={() => {}} t={t}/>
+            <UniversalArtifactSurface artifact={display} onStop={() => {}} t={t}
+              {...renderMessageImages ? { renderMessageImages } : {}}/>
           </div>
         </div>
       </section>, host)}
