@@ -180,14 +180,15 @@ it('renders numbered scientific figures and tables, captions, sources and attach
   const renderImage = vi.fn(() => <img alt="Observed figure" />)
   render(<UniversalArtifactSurface artifact={normalizeHardnessArtifact({
     id: 'delivery-11111111-1111-4111-8111-111111111111-1', title: 'Study', mime: 'application/vnd.phoenix.delivery+json',
-    data: { document: '# Study', visuals: [
-      { id: attachment.attachmentId, title: 'Image', caption: 'Seedling', source: 'User photograph', note: 'Illustrative only',
+    data: { document: '# Study'+String.fromCharCode(10)+String.fromCharCode(10)+'![Unplaced chart placeholder]', visuals: [
+      { id: attachment.attachmentId, title: 'Image', caption: 'Figura 8. Seedling', source: 'User photograph', note: 'Illustrative only',
         data: { visualType: 'image', attachment } },
-      { id: 'phoenix-visual:table', title: 'Results', caption: 'Growth', source: 'Example dataset', note: 'Units: cm',
+      { id: 'phoenix-visual:table', title: 'Results', caption: 'Tabla 4. Growth', source: 'Example dataset', note: 'Units: cm',
         data: { visualType: 'table', columns: ['Day', 'cm'], rows: [['1', 2], ['2', 3]] } },
     ] }, executable: false,
   })} onStop={() => {}} renderMessageImages={renderImage} />)
   expect(screen.getByText('Figura 1. Seedling')).toBeTruthy()
+  expect(screen.queryByText('![Unplaced chart placeholder]')).toBeNull()
   expect(screen.getByText('Tabla 1. Growth')).toBeTruthy()
   expect(screen.getByText('User photograph')).toBeTruthy()
   expect(screen.getByText('Units: cm')).toBeTruthy()

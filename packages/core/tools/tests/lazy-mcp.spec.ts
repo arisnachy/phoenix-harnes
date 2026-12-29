@@ -739,6 +739,24 @@ it('projects tools for a resolved local route without changing the configured cl
 
 
 describe('PHOENIX Local capability-aware discovery', () => {
+  it('offers the close operation immediately after a real publication in this turn, even with charts', async () => {
+    const { ctx, agent } = await mount()
+    await ctx.plugin(SessionStore)
+    Object.assign(agent, { options: { provider: 'phoenix-local' }, session: ctx.sessions.create() })
+    const append = agent.session.append.bind(agent.session) as unknown as (type: string, data: unknown) => void
+    append('hardness/delivery', { id: 'd1', plan: 'Report with charts', version: 1, deadline: Date.now() + 60000, closed: false })
+    append('turn/start', { turn: 1 })
+    for (const name of ['ld_status', 'ld_publish', 'ld_done', 'phoenix_visualize']) ctx.tools.register(tool(name))
+    const human = 'Corrige el gráfico y cierra la entrega.'
+    try {
+      const initial = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: human })
+      expect(initial.tools.map(item => item.name)).toEqual(expect.arrayContaining(['ld_status', 'ld_publish', 'phoenix_visualize']))
+      append('hardness/delivery', { id: 'd1', plan: 'Report with charts', version: 2, deadline: Date.now() + 60000,
+        closed: false, snapshot: { title: 'Report', content: 'Updated', sha256: 'digest' } })
+      const later = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: human })
+      expect(later.tools.map(item => item.name)).toEqual(expect.arrayContaining(['ld_publish', 'phoenix_visualize', 'ld_done']))
+    } finally { await ctx.fiber.dispose() }
+  })
   it('keeps native chart publishing within the three-schema limit of an active report', async () => {
     const { ctx, agent } = await mount()
     await ctx.plugin(SessionStore)

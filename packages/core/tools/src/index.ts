@@ -2617,11 +2617,19 @@ export class ToolRuntime extends Service {
       if (index >= 0 && typeof payload === 'object' && payload !== null && 'closed' in payload
         && payload.closed === false && 'deadline' in payload && typeof payload.deadline === 'number'
         && Number.isFinite(payload.deadline) && Date.now() < payload.deadline && !stopped) {
+        const human = this.localHumanText.get(scope) ?? incomingUserText ?? ''
         const visualRequest = /\b(?:gr[aá]fic[oa]s?|tablas?|charts?|tables?|plots?)\b/iu.test(
-          (this.localHumanText.get(scope) ?? incomingUserText ?? '') + ' ' + ('plan' in payload ? String(payload.plan) : ''),
+          human + ' ' + ('plan' in payload ? String(payload.plan) : ''),
         )
-        const names = ['ld_status', 'ld_publish', visualRequest ? 'phoenix_visualize' : 'ld_done']
-          .filter(name => view.visible.has(name))
+        const turnStart = events.findLastIndex(event => event.type === 'turn/start')
+        const publishedThisTurn = turnStart >= 0 && index > turnStart
+          && 'snapshot' in payload && payload.snapshot !== undefined
+        const closeOnly = /^(?:por favor[,\s]+|please\s+)?(?:cierra|finaliza|close|finish)\b/iu.test(human.trimStart())
+        // A published receipt already contains the current version. Do not
+        // evict ld_done with status re-seeding when the model needs to close.
+        const names = (visualRequest && !closeOnly
+          ? publishedThisTurn ? ['ld_publish', 'phoenix_visualize', 'ld_done'] : ['ld_status', 'ld_publish', 'phoenix_visualize']
+          : ['ld_status', 'ld_publish', 'ld_done']).filter(name => view.visible.has(name))
         if (names.length > 0) this.searchMcpTools({ names, limit: names.length }, scope, requestProvider)
       }
     }

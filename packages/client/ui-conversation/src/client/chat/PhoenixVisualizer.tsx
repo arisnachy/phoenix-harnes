@@ -87,7 +87,8 @@ function number(value: unknown): number | undefined {
 }
 
 function formatNumber(value: number): string {
-  return new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value)
+  if (value !== 0 && Math.abs(value) < 1e-8) return value.toExponential(3)
+  return new Intl.NumberFormat(undefined, { maximumFractionDigits: 8 }).format(value)
 }
 
 function scalar(value: unknown): string | undefined {
@@ -349,34 +350,52 @@ function Legend({ series }: { readonly series: readonly VisualSeries[] }) {
   )
 }
 
+/** Bar axes include zero and use readable evenly spaced numeric ticks. */
+function barScale(rawMin: number, rawMax: number): { min: number; max: number; ticks: number[] } | undefined {
+  const span = rawMax - rawMin || 1
+  if (!Number.isFinite(span)) return undefined
+  const unit = 10 ** Math.floor(Math.log10(span / 4))
+  if (!Number.isFinite(unit) || unit <= 0) return undefined
+  const step = ([1, 2, 2.5, 5, 10].find(value => value * unit >= span / 4) ?? 10) * unit
+  const min = Math.floor(rawMin / step) * step
+  const max = Math.max(min + step, Math.ceil(rawMax / step) * step)
+  const count = Math.round((max - min) / step)
+  if (!Number.isFinite(count) || count < 1 || count > 12) return undefined
+  return { min, max, ticks: Array.from({ length: count + 1 }, (_, index) => min + index * step) }
+}
+
 function cartesianGeometry(chart: ParsedChart) {
-  const width = 760
-  const height = 320
-  const left = 52
-  const right = 18
-  const top = 22
-  const bottom = 54
+  const width = 640
+  const height = 330
+  const left = 70
+  const right = 24
+  const top = 34
+  const bottom = 62
   const values = chart.data.flatMap(item => item.values)
   const rawMin = Math.min(...values, 0)
   const rawMax = Math.max(...values, 0)
   const span = rawMax - rawMin || 1
-  const min = rawMin - span * 0.08
-  const max = rawMax + span * 0.08
+  const scale = chart.type === 'bar' ? barScale(rawMin, rawMax) : undefined
+  const min = scale?.min ?? rawMin - span * 0.08
+  const max = scale?.max ?? rawMax + span * 0.08
   const y = (value: number): number => top + (max - value) / (max - min) * (height - top - bottom)
-  const x = (index: number): number => chart.data.length <= 1
-    ? (left + width - right) / 2
-    : left + index * (width - left - right) / (chart.data.length - 1)
-  return { width, height, left, right, top, bottom, min, max, y, x }
+  const x = (index: number): number => chart.type === 'bar'
+    ? left + (index + 0.5) * (width - left - right) / Math.max(1, chart.data.length)
+    : chart.data.length <= 1
+      ? (left + width - right) / 2
+      : left + index * (width - left - right) / (chart.data.length - 1)
+  return { width, height, left, right, top, bottom, min, max, y, x, ticks: scale?.ticks }
 }
 
 function CartesianChart({ chart }: { readonly chart: ParsedChart }) {
   const g = cartesianGeometry(chart)
-  const ticks = Array.from({ length: 5 }, (_, index) => g.min + (g.max - g.min) * index / 4)
+  const ticks = g.ticks ?? Array.from({ length: 5 }, (_, index) => g.min + (g.max - g.min) * index / 4)
   const labelEvery = Math.max(1, Math.ceil(chart.data.length / 8))
   const plotWidth = g.width - g.left - g.right
   const slot = plotWidth / Math.max(chart.data.length, 1)
-  const groupWidth = Math.min(slot * 0.72, 48)
+  const groupWidth = Math.min(slot * 0.64, chart.series.length === 1 ? 128 : 192)
   const barWidth = Math.max(2, groupWidth / Math.max(chart.series.length, 1))
+  const showValues = chart.type === 'bar' && chart.data.length * chart.series.length <= 12 && barWidth >= 30
 
   return (
     <div className={css.chartScroller}>
@@ -404,19 +423,27 @@ function CartesianChart({ chart }: { readonly chart: ParsedChart }) {
             const valueY = g.y(value)
             const x = g.left + pointIndex * slot + (slot - groupWidth) / 2 + seriesIndex * barWidth
             return (
-              <rect
-                key={pointIndex + '-' + seriesIndex}
-                data-phoenix-visual-mark="bar"
-                className={css.bar}
-                x={x}
-                y={Math.min(base, valueY)}
-                width={Math.max(1, barWidth - 2)}
-                height={Math.max(1, Math.abs(base - valueY))}
-                rx="3"
-                fill={color(seriesIndex)}
-              >
-                <title>{datum.label + ' · ' + (chart.series[seriesIndex]?.label ?? 'Series') + ': ' + formatNumber(value)}</title>
-              </rect>
+              <g key={pointIndex + '-' + seriesIndex}>
+                <rect
+                  data-phoenix-visual-mark="bar"
+                  className={css.bar}
+                  x={x}
+                  y={Math.min(base, valueY)}
+                  width={Math.max(1, barWidth - 2)}
+                  height={Math.max(1, Math.abs(base - valueY))}
+                  rx="1"
+                  fill={color(seriesIndex)}
+                >
+                  <title>{datum.label + ' · ' + (chart.series[seriesIndex]?.label ?? 'Series') + ': ' + formatNumber(value)}</title>
+                </rect>
+                {showValues && <text
+                  data-phoenix-value-label="true"
+                  className={css.valueLabel}
+                  x={x + Math.max(1, barWidth - 2) / 2}
+                  y={valueY + (value < 0 ? 14 : -7)}
+                  textAnchor="middle"
+                >{formatNumber(value)}</text>}
+              </g>
             )
           }),
         )}
@@ -462,7 +489,11 @@ function CartesianChart({ chart }: { readonly chart: ParsedChart }) {
         )}
 
         {chart.data.map((datum, index) => index % labelEvery === 0 || index === chart.data.length - 1
-          ? <text key={index} className={css.axisLabel} x={g.x(index)} y={g.height - 24} textAnchor="middle">{datum.label.slice(0, 18)}</text>
+          ? <text key={index} data-phoenix-category-label="true" className={css.axisLabel}
+            x={g.x(index)} y={g.height - 24} textAnchor="middle" aria-label={datum.label}>
+            {datum.label.length <= Math.max(14, Math.floor(slot / 6))
+              ? datum.label : datum.label.slice(0, Math.max(12, Math.floor(slot / 6) - 1)) + '…'}
+          </text>
           : null)}
       </svg>
     </div>

@@ -191,7 +191,7 @@
 }
 
 .deliveryFigure { margin: 1.5rem 0; padding: 1rem; min-width: 0; overflow: auto;
-  border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; }
-.deliveryFigure figcaption { font-size: .94rem; font-weight: 600; margin-bottom: .75rem; }
-.figureNote { margin: .35rem 0 0; font-size: .81rem; line-height: 1.45; color: var(--dsw-alias-text-secondary); }
+  border: 1px solid #d9e1e6; border-radius: 6px; background: #fff; color: #22333f; color-scheme: light; }
+.deliveryFigure figcaption { font-size: .94rem; font-weight: 650; margin: .75rem 0 .5rem; line-height: 1.5; }
+.figureNote { margin: .35rem 0 0; font-size: .81rem; line-height: 1.45; color: #425766; }
 .deliveryFigure img { max-width: 100%; height: auto; object-fit: contain; }

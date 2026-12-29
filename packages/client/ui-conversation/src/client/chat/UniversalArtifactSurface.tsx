@@ -5,7 +5,7 @@ import type { UniversalArtifactEnvelope } from '../artifact.ts'
 import { ArtifactActions, type ArtifactAction } from './ArtifactActions.tsx'
 import { HardnessArtifactBody } from './HardnessArtifactBody.tsx'
 import { PhoenixVisualizer } from './PhoenixVisualizer.tsx'
-import { deliveryDocument } from './delivery-document.ts'
+import { deliveryCaption, deliveryDisplayText, deliveryDocument } from './delivery-document.ts'
 import { es } from '../locales.ts'
 import type { ChatNodeViewProps, RenderMessageImages } from '../contract/slots.ts'
 import css from './UniversalArtifactSurface.module.css'
@@ -165,13 +165,13 @@ export function UniversalArtifactSurface({ artifact, t, renderMessageImages, loa
     <>
       {invalidDelivery ? <p role='alert'>{t?.('delivery.invalid') ?? es['delivery.invalid']}</p> : delivery ? (
         <article key={artifact.id} className={css.deliveryDocument}>
-          <MarkdownText text={delivery.document} codeLabels={codeLabels} suppressImages />
+          <MarkdownText text={deliveryDisplayText(delivery.document, delivery.visuals.length > 0)} codeLabels={codeLabels} suppressImages />
           {delivery.visuals.map((visual, index) => {
             const isTable = visual.data.visualType === 'table'
             const figureNumber = delivery.visuals.slice(0, index + 1)
               .filter(item => (item.data.visualType === 'table') === isTable).length
             const key = isTable ? 'delivery.table' : 'delivery.figure'
-            const heading = (t?.(key) ?? es[key]) + ' ' + String(figureNumber) + '. ' + (visual.caption ?? visual.title)
+            const heading = (t?.(key) ?? es[key]) + ' ' + String(figureNumber) + '. ' + deliveryCaption(visual.caption ?? visual.title)
             const image = visual.data.visualType === 'image' ? imageAttachment(visual.data.attachment) : undefined
             return <figure className={css.deliveryFigure} key={visual.id}>
               {isTable && <figcaption>{heading}</figcaption>}
