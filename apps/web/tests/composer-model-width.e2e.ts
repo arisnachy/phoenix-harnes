@@ -65,9 +65,11 @@ describe('composer model selector width', () => {
         const right = bounds('.c-trailing')
         const send = bounds('[aria-label="Send"]')
         const model = bounds('.m-trigger')
+        const modelRoot = bounds('.m-root')
         return {
           height: row.height, toolRow: tools.top < right.bottom && right.top < tools.bottom,
           controlsInside: model.left >= row.left && send.right <= row.right,
+          unusedModelSpace: modelRoot.width - model.width,
           nonOverlap: model.right <= send.left, labelTruncated: label.scrollWidth > label.clientWidth,
         }
       }, { width, name })
@@ -79,6 +81,7 @@ describe('composer model selector width', () => {
         expect(full.toolRow, 'toolbar row at ' + width + 'px').toBe(short.toolRow)
         expect(full.controlsInside).toBe(true)
         expect(full.nonOverlap).toBe(true)
+        expect(full.unusedModelSpace).toBeLessThanOrEqual(1)
         expect(full.labelTruncated).toBe(true)
       }
     } finally {
