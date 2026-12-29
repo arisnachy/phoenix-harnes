@@ -6,18 +6,21 @@ import { TurnStatus } from '../src/client/chat/ToolActivityFlow.tsx'
 
 afterEach(cleanup)
 
-it('keeps Finix informative when the public summary expires and shows activity on demand', () => {
+it('keeps the last validated public summary instead of replacing it with generic text', () => {
   const view = render(<TurnStatus startTime={Date.now() - 124000} expiresAfterMs={null}
     t={key => String(key)} progress={{ phase: 'thinking', activity: 'thinking',
       publicReasoningSummary: { title: 'Expired', paragraph: 'Stale', receivedAt: Date.now() - 25000 } }} />)
   expect(view.queryByText('Expired')).toBeNull()
-  expect(view.getByText('status.awaitingResult')).toBeTruthy()
+  expect(view.getByText('Stale')).toBeTruthy()
+  expect(view.getByRole('status').getAttribute('data-summary-stale')).toBe('true')
+  expect(view.queryByText('status.awaitingResult')).toBeNull()
   const button = view.getByRole('button', { name: 'status.activityDetails' })
   fireEvent.click(button)
   expect(button.getAttribute('aria-expanded')).toBe('true')
   expect(view.getByText('status.thinking')).toBeTruthy()
   fireEvent.click(button)
-  expect(view.getByText('status.awaitingResult')).toBeTruthy()
+  expect(view.getByText('Stale')).toBeTruthy()
+  expect(view.queryByText('status.awaitingResult')).toBeNull()
 })
 
 it('jumps to the last operation and focuses the draft without changing it', () => {
@@ -65,17 +68,26 @@ it('shows a public work update in chat without requiring expansion', () => {
   expect(view.getByRole('status').getAttribute('data-public-progress')).toBe('true')
 })
 
-it('replaces stale inferred plans with observed live reasoning and then an honest wait', () => {
+it('never presents a generic reasoning phrase as a public summary, even after a quiet interval', () => {
   vi.useFakeTimers()
   try {
     const now=Date.now()
     const view=render(<TurnStatus startTime={now-120000} expiresAfterMs={null} t={key=>String(key)}
       progress={{ phase:'thinking',activity:'thinking',plan:'status.researchPlan',reasoningActivityAt:now }}/>)
-    expect(view.getByText('status.reasoningActive')).toBeTruthy()
+    expect(view.queryByText('status.reasoningActive')).toBeNull()
+    expect(view.getByRole('status').getAttribute('data-public-progress')).toBeNull()
     expect(view.queryByText('status.researchPlan')).toBeNull()
     view.rerender(<TurnStatus startTime={now-120000} expiresAfterMs={null} t={key=>String(key)}
       progress={{ phase:'thinking',activity:'thinking',plan:'status.researchPlan',reasoningActivityAt:now-40000 }}/>)
-    expect(view.getByText('status.awaitingResult')).toBeTruthy()
+    expect(view.queryByText('status.awaitingResult')).toBeNull()
     expect(view.queryByText('status.reasoningActive')).toBeNull()
   } finally { vi.useRealTimers() }
+})
+
+it('shows only the measured timer and operation count while a semantic summary is unavailable', () => {
+  const view = render(<TurnStatus startTime={Date.now() - 70000} expiresAfterMs={null}
+    t={key => String(key)} progress={{ phase: 'thinking', activity: 'thinking', operations: 4, reasoningActivityAt: Date.now() }} />)
+  expect(view.queryByText(/status.reasoningActive|status.thinking|status.awaitingResult/)).toBeNull()
+  expect(view.getByText('status.operations 4')).toBeTruthy()
+  expect(view.getByRole('status').getAttribute('data-public-progress')).toBeNull()
 })

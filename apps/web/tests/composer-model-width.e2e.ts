@@ -74,7 +74,7 @@ describe('composer model selector width', () => {
       `)
       const measure = async (width: number, name: string) => page.evaluate(({ width, name }) => {
         const fixture = document.querySelector<HTMLElement>('.fixture')!
-        fixture.style.width = width + 'px'
+        fixture.style.width = String(width) + 'px'
         const label = document.querySelector<HTMLElement>('.m-triggerLabel')!
         label.textContent = name
         const bounds = (selector: string) => document.querySelector<HTMLElement>(selector)!.getBoundingClientRect()
@@ -114,9 +114,9 @@ describe('composer model selector width', () => {
         const short = await measure(width, 'Qwen')
         for (const name of [long, extraLong]) {
           const full = await measure(width, name)
-          expect(full.cardWidth, 'card width at ' + width + 'px').toBe(short.cardWidth)
-          expect(full.textareaWidth, 'textarea width at ' + width + 'px').toBe(short.textareaWidth)
-          expect(full.rowWidth, 'toolbar width at ' + width + 'px').toBe(short.rowWidth)
+          expect(full.cardWidth, 'card width at ' + String(width) + 'px').toBe(short.cardWidth)
+          expect(full.textareaWidth, 'textarea width at ' + String(width) + 'px').toBe(short.textareaWidth)
+          expect(full.rowWidth, 'toolbar width at ' + String(width) + 'px').toBe(short.rowWidth)
           expect(full.controlsInside).toBe(true)
           expect(full.nonOverlap).toBe(true)
           expect(full.noOverlaps).toBe(true)
@@ -125,7 +125,7 @@ describe('composer model selector width', () => {
           expect(full.labelTruncated).toBe(false)
           expect(full.fullLabel).toBe(true)
           expect(full.labelContained).toBe(true)
-          if (width >= 1000 && name === long) {
+          if (width >= 800 && name === long) {
             expect(full.toolRow).toBe(true)
             expect(full.height).toBe(short.height)
           }
