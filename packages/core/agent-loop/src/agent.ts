@@ -1190,6 +1190,10 @@ export class ReactLoopAgent implements Agent {
         throw error
       } finally {
         localSummary?.close()
+        const summaryDiagnostics = localSummary?.diagnostics()
+        if (summaryDiagnostics && summaryDiagnostics.requested > 0 && (traceLocalLatency || summaryDiagnostics.emitted === 0)) {
+          console.info('[PHOENIX PUBLIC SUMMARY] ' + JSON.stringify({ turn, step, ...summaryDiagnostics }))
+        }
         this.modelBoundaryActive = false
         if (localLatency) {
           (process as EventEmitter).emit('phoenix:telemetry:usage', {
