@@ -126,7 +126,7 @@ it('distinguishes console generations without modernizing their visual identity'
   for (const [targetPlatform,id,platform] of [
     ['NES','retro-8bit','NES'],['SNES','retro-16bit','SNES'],['Sega Genesis','retro-16bit','Sega Genesis'],
     ['PlayStation 1','retro-3d','PlayStation 1'],['PlayStation 2','classic-3d','PlayStation 2'],['PlayStation 5','cinematic-3d','PlayStation 5'],
-  ]) {
+  ] as const) {
     const plan=planGameAssets({ ...base,production:{ ...base.production,targetPlatform } })
     expect(plan.qualityProfile.id,targetPlatform).toBe(id)
     expect(plan.qualityProfile.platform,targetPlatform).toBe(platform)
