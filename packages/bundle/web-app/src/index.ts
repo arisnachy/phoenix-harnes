@@ -22,6 +22,7 @@ import * as FrontendStatic from '@phoenix-ai/dsh-host-frontend-static'
 import { launchEnvironmentOf } from '@phoenix-ai/dsh-launch-environment'
 import { registerMiniBrowserRoutes } from './mini-browser.ts'
 import { registerDesktopLiveRoutes } from './desktop-live.ts'
+import { registerMobileRoutes } from './mobile-routes.ts'
 import { registerHealthRoutes } from './health-routes.ts'
 import { registerLocalImageRoutes } from './local-image-routes.ts'
 import { registerSpaceRoutes } from './space-routes.ts'
@@ -268,6 +269,9 @@ export function apply(ctx: Context, config: Config): void {
   // A local Chromium session shared with Phoenix's MCP Chrome connector. Never a remote iframe.
   registerMiniBrowserRoutes(ctx)
   registerDesktopLiveRoutes(ctx)
+  ctx.inject(['webServer', 'agents', 'attachments'], (mobileCtx) => {
+    registerMobileRoutes(mobileCtx)
+  })
   registerHealthRoutes(ctx)
   registerLocalImageRoutes(ctx)
   registerSpaceRoutes(ctx)

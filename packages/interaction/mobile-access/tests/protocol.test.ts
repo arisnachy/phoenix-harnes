@@ -1,0 +1,46 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { privateAddress, parseCommand, Pairings } from '../src/protocol.ts'
+import { generateKeyPairSync, sign } from 'node:crypto'
+
+test('LAN only by default, explicit private overlay, no loopback or host ports', () => {
+  for (const ip of ['192.168.1.20','10.0.1.9','172.31.4.1']) assert.ok(privateAddress(ip))
+  for (const ip of ['127.0.0.1','0.0.0.0','8.8.8.8','169.254.1.2','172.32.1.1','100.72.0.1','10.01.2.3','::1']) assert.ok(!privateAddress(ip))
+  assert.ok(privateAddress('100.72.0.1', true))
+})
+
+test('rejects arbitrary control, extra fields and wrong scope', () => {
+  for (const kind of ['shell.exec','dom.evaluate','screen.pointer','__proto__']) assert.throws(() => parseCommand({ kind }))
+  assert.throws(() => parseCommand({ kind:'session.stop', path:'../files' }))
+  assert.throws(() => parseCommand({ kind:'chat.send', text:'' }))
+  assert.deepEqual(parseCommand({ kind:'session.stop' }), { kind:'session.stop' })
+})
+
+test('short-lived pairing, signed session scope, replay and revocation', () => {
+  let now = 100000
+  const pairs = new Pairings(() => now)
+  const keys = generateKeyPairSync('ec', { namedCurve:'prime256v1' })
+  const pub = keys.publicKey.export({ type:'spki',format:'der' }).toString('base64')
+  const proof = (s:string) => sign('sha256', Buffer.from(s), keys.privateKey).toString('base64')
+  const invite = () => pairs.invite('workspace','chat1',['chat.send'])
+  const old = invite()
+  now += 61000
+  assert.throws(() => pairs.claim(old,pub,proof(old)))
+  const secret = invite()
+  const id = pairs.claim(secret,pub,proof(secret))
+  assert.throws(() => pairs.claim(secret,pub,proof(secret)))
+  const body = (counter:number,session='chat1',kind='chat.send') => JSON.stringify({
+    version:1,deviceId:id,workspace:'workspace',session,counter,timestamp:now,requestId:'request-'+counter,
+    command: kind === 'chat.send' ? { kind,text:'Hola' } : { kind },
+  })
+  const accept = (s:string) => pairs.authorize(s,proof(s))
+  assert.throws(() => accept(body(1)))
+  pairs.confirm(id)
+  assert.throws(() => pairs.authorize(body(1),proof(body(2))))
+  assert.throws(() => accept(body(1,'chat2')))
+  assert.throws(() => accept(body(1,'chat1','session.stop')))
+  assert.equal(accept(body(1)).session,'chat1')
+  assert.throws(() => accept(body(1)))
+  pairs.revoke(id)
+  assert.throws(() => accept(body(2)))
+})

@@ -1,0 +1,569 @@
+package ai.phoenix.mobile;
+
+import android.app.*;
+import android.os.*;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.view.*;
+import android.widget.*;
+import android.content.SharedPreferences;
+import java.util.concurrent.*;
+import org.json.*;
+
+public final class MainActivity extends Activity {
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private SharedPreferences prefs;
+    private Channel channel;
+    private LinearLayout root, feed;
+    private ScrollView scroll;
+    private TextView status;
+    private EditText field;
+    private Button submit, stop;
+    private MobileIconButton voice, call;
+    private VoiceCapture capture;
+    private FinixView finix;
+    private LinearLayout progressCard;
+    private TextView progressTitle, progressBody;
+    private boolean progressExpanded;
+    private boolean voiceAvailable,mediaAvailable,callAvailable,callActive,awaitingReply;
+    private int spokenAfter;
+    private CallAudioPlayer audioPlayer;
+    private String last = "";
+    private volatile boolean active, authorized;
+    private boolean reading, sending;
+    private volatile int epoch;
+    private static final int INK = 0xff302820, FIRE = 0xffad4528, GRAY = 0xff706861, PAPER = 0xfffaf8f4;
+
+    private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
+    private GradientDrawable panel(int color,int radius) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(dp(radius));
+        return bg;
+    }
+    private TextView label(String s,int size,int color,boolean bold) {
+        TextView v = new TextView(this);
+        v.setText(s); v.setTextSize(size); v.setTextColor(color);
+        if (bold) v.setTypeface(Typeface.DEFAULT_BOLD);
+        v.setPadding(0,dp(6),0,dp(6));
+        return v;
+    }
+    private Button button(String s,boolean primary) {
+        Button v = new Button(this);
+        v.setText(s); v.setAllCaps(false); v.setTextSize(15);
+        v.setTextColor(primary ? Color.WHITE : FIRE);
+        v.setBackground(panel(primary ? FIRE : 0xfff4e8df,18));
+        v.setPadding(dp(14),0,dp(14),0);
+        v.setMinHeight(dp(46)); v.setStateListAnimator(null);
+        return v;
+    }
+    private void notice(String s) { status.setText(s); }
+    @Override public void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        getWindow().setStatusBarColor(PAPER);
+        getWindow().setNavigationBarColor(PAPER);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        prefs = getSharedPreferences("private",MODE_PRIVATE);
+        channel = new Channel(prefs);
+        show();
+    }
+    private void show() {
+        if(finix!=null){finix.destroy();finix=null;}
+        if(capture!=null)capture.cancel();
+        progressCard=null;progressExpanded=false;voiceAvailable=false;voice=null;call=null;
+        epoch++;
+        last = "";
+        boolean linked = prefs.contains("target");
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(PAPER);
+        root.setOnApplyWindowInsetsListener((v,i) -> {
+            v.setPadding(dp(16),dp(8)+i.getSystemWindowInsetTop(),dp(16),dp(8)+i.getSystemWindowInsetBottom());
+            return i;
+        });
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL); header.setGravity(Gravity.CENTER_VERTICAL);
+        if(linked) {
+            finix=new FinixView(this);
+            LinearLayout.LayoutParams avatarParams=new LinearLayout.LayoutParams(dp(58),dp(54));
+            avatarParams.setMargins(0,0,dp(8),0);header.addView(finix,avatarParams);
+        }
+        LinearLayout title = new LinearLayout(this); title.setOrientation(LinearLayout.VERTICAL);
+        TextView brand = label(linked ? "Finix" : "✦  PHOENIX",19,FIRE,true);
+        brand.setLetterSpacing(0.035f);
+        brand.setPadding(0,0,0,0);
+        title.addView(brand);
+        status = label(linked ? "Conectando con tu PC…" : "Conexión privada",12,GRAY,false);
+        status.setPadding(0,dp(2),0,dp(3));
+        title.addView(status);
+        header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        Button options = button("···",false);
+        options.setContentDescription("Opciones de conexión");
+        options.setTextSize(22); options.setMinWidth(dp(46)); options.setPadding(dp(10),0,dp(10),0);
+        if (linked) {
+            call=new MobileIconButton(this,MobileIconButton.Glyph.CALL,FIRE);
+            call.setBackground(panel(0xfff4e8df,24));
+            call.setContentDescription("Iniciar llamada de voz");
+            call.setVisibility(View.GONE); call.setOnClickListener(v->toggleCall());
+            LinearLayout.LayoutParams callParams=new LinearLayout.LayoutParams(dp(48),dp(48));
+            callParams.setMargins(0,0,dp(8),0); header.addView(call,callParams);
+            header.addView(options,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        }
+        root.addView(header);
+        View divider=new View(this); divider.setBackgroundColor(0xffe3ddd4);
+        LinearLayout.LayoutParams dividerParams=new LinearLayout.LayoutParams(-1,dp(1));
+        dividerParams.setMargins(0,dp(8),0,dp(8)); root.addView(divider,dividerParams);
+        if(linked){
+            progressCard=new LinearLayout(this);progressCard.setOrientation(LinearLayout.VERTICAL);
+            progressCard.setPadding(dp(12),dp(8),dp(12),dp(8));
+            GradientDrawable progressBg=panel(Color.WHITE,14);progressBg.setStroke(dp(1),0xffded7cd);
+            progressCard.setBackground(progressBg);progressCard.setVisibility(View.GONE);
+            progressTitle=label("",12,FIRE,true);progressTitle.setPadding(0,0,0,dp(4));
+            progressBody=label("",13,GRAY,false);progressBody.setPadding(0,0,0,0);
+            progressBody.setMaxLines(2);progressBody.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            progressCard.addView(progressTitle);progressCard.addView(progressBody);
+            progressCard.setOnClickListener(v->{progressExpanded=!progressExpanded;progressBody.setMaxLines(progressExpanded?12:2);});
+            LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(-1,-2);pp.setMargins(0,0,0,dp(8));root.addView(progressCard,pp);
+        }
+        field = new EditText(this);
+        field.setTextSize(16); field.setTextColor(INK); field.setHintTextColor(GRAY);
+        field.setBackground(panel(Color.WHITE,18));
+        field.setPadding(dp(16),dp(15),dp(16),dp(15));
+        field.setMaxLines(4);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        field.setSaveEnabled(false);
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        submit = button(linked ? "Enviar" : "Revisar invitación",true);
+        if (!linked) {
+            scroll = new ScrollView(this);
+            LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
+            box.setPadding(0,dp(38),0,dp(24));
+            box.addView(label("Tu conversación,\ntambién aquí.",32,INK,true));
+            box.addView(label("Elige el QR de PHOENIX Desktop o pega la invitación. Comprueba la huella en ambos dispositivos antes de aceptar.",17,GRAY,false));
+            field.setHint("Invitación privada");
+            field.setInputType(0x81);
+            Button qr = button("Leer imagen QR",true);
+            qr.setOnClickListener(v -> startActivityForResult(new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
+                .setType("image/*").addCategory(android.content.Intent.CATEGORY_OPENABLE).putExtra(android.content.Intent.EXTRA_LOCAL_ONLY,true),17));
+            box.addView(qr);
+            box.addView(label("O usa el código manual",13,GRAY,false));
+            box.addView(field);
+            box.addView(label("La invitación caduca en 60 segundos.",13,GRAY,false));
+            box.addView(submit);
+            TextView credits = label("Lector QR · ZXing · Licencia Apache 2.0",12,GRAY,false);
+            credits.setOnClickListener(v -> {
+                try (java.io.InputStream in = getAssets().open("ZXing.txt");
+                     java.util.Scanner sc = new java.util.Scanner(in,"UTF-8")) {
+                    sc.useDelimiter("\\A");
+                    new AlertDialog.Builder(this).setTitle("ZXing").setMessage(sc.next()).setPositiveButton("Cerrar",null).show();
+                } catch (Exception e) { notice("No pude abrir la licencia."); }
+            });
+            box.addView(credits);
+            scroll.addView(box); root.addView(scroll);
+            submit.setOnClickListener(v -> review());
+        } else {
+            LinearLayout actions = new LinearLayout(this);
+            stop = button("Detener tarea",false); Button forget = button("Desvincular",false);
+            actions.setGravity(Gravity.END);
+            actions.addView(stop); root.addView(actions);
+            stop.setVisibility(View.GONE);
+            options.setOnClickListener(v -> {
+                PopupMenu menu=new PopupMenu(this,options);
+                menu.getMenu().add("Desvincular dispositivo").setOnMenuItemClickListener(item -> { forget.performClick(); return true; });
+                menu.show();
+            });
+            scroll = new ScrollView(this);
+            feed = new LinearLayout(this); feed.setOrientation(LinearLayout.VERTICAL);
+            scroll.addView(feed); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+            field.setHint("Escribe a PHOENIX…");
+            access(false, false);
+            LinearLayout composer=new LinearLayout(this);
+            composer.setGravity(Gravity.BOTTOM);
+            composer.setPadding(dp(8),dp(6),dp(6),dp(6));
+            GradientDrawable shell=panel(Color.WHITE,22); shell.setStroke(dp(1),0xffded7cd);
+            composer.setBackground(shell);
+            field.setPadding(dp(10),dp(10),dp(5),dp(10));
+            composer.addView(field,new LinearLayout.LayoutParams(0,-2,1));
+            voice=new MobileIconButton(this,MobileIconButton.Glyph.MICROPHONE,FIRE); voice.setBackground(panel(0xfff4e8df,24)); voice.setContentDescription("Grabar nota de voz");
+            voice.setVisibility(View.GONE); voice.setOnClickListener(v -> toggleVoice());
+            composer.addView(voice,new LinearLayout.LayoutParams(dp(48),dp(48)));
+            submit=new MobileIconButton(this,MobileIconButton.Glyph.SEND,Color.WHITE);
+            submit.setBackground(panel(FIRE,24)); submit.setContentDescription("Enviar mensaje");
+            submit.setEnabled(false);
+            submit.setPadding(0,0,0,0); submit.setMinWidth(dp(44));
+            LinearLayout.LayoutParams sendParams=new LinearLayout.LayoutParams(dp(48),dp(48)); sendParams.setMargins(dp(5),0,0,0);
+            composer.addView(submit,sendParams);
+            LinearLayout.LayoutParams composerParams=new LinearLayout.LayoutParams(-1,-2); composerParams.setMargins(0,dp(9),0,dp(2));
+            root.addView(composer,composerParams);
+            stop.setOnClickListener(v -> action("session.stop",null));
+            submit.setOnClickListener(v -> {
+                String text = field.getText().toString().trim();
+                if (!text.isEmpty()) action("chat.send",text);
+            });
+            forget.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("¿Eliminar la clave de este teléfono?")
+                .setMessage("Revoca también el dispositivo en Desktop.").setNegativeButton("Cancelar",null)
+                .setPositiveButton("Desvincular",(dialog,i) -> {
+                    if(capture!=null)capture.cancel();
+                    epoch++;
+                    worker.execute(() -> {
+                        try { channel.forget(); ui.post(this::show); }
+                        catch (Exception e) { ui.post(() -> notice("No se pudo borrar la clave.")); }
+                    });
+                }).show());
+        }
+        setContentView(root);
+        if (active) refresh();
+    }
+    @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
+        super.onActivityResult(request,result,data);
+        if (request != 17 || result != RESULT_OK || data == null || data.getData() == null || prefs.contains("target")) return;
+        android.net.Uri uri = data.getData();
+        if (!"content".equals(uri.getScheme())) return;
+        int current = epoch;
+        worker.execute(() -> {
+            try {
+                Bitmap bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(),uri),(decoder,info,source) -> {
+                    int max = Math.max(info.getSize().getWidth(),info.getSize().getHeight());
+                    decoder.setTargetSampleSize(Math.max(1,(max + 1599)/1600));
+                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                });
+                int w = bitmap.getWidth(), h = bitmap.getHeight();
+                if (w > 1800 || h > 1800) throw new java.io.IOException();
+                int[] pixels = new int[w*h];
+                bitmap.getPixels(pixels,0,w,0,0,w,h);
+                bitmap.recycle();
+                com.google.zxing.RGBLuminanceSource source = new com.google.zxing.RGBLuminanceSource(w,h,pixels);
+                String invitation = new com.google.zxing.qrcode.QRCodeReader().decode(new com.google.zxing.BinaryBitmap(
+                    new com.google.zxing.common.HybridBinarizer(source))).getText();
+                ui.post(() -> { if (current == epoch) { field.setText(invitation); review(); } });
+            } catch (Exception e) { ui.post(() -> notice("No pude leer ese QR. Prueba con la imagen original.")); }
+        });
+    }
+    private void review() {
+        try {
+            JSONObject target = Channel.invitation(field.getText().toString().trim());
+            field.setText("");
+            new AlertDialog.Builder(this).setTitle("Confirma tu PC")
+                .setMessage(target.getString("address")+"\n\nHuella SHA-256\n"+target.getString("pin"))
+                .setNegativeButton("Cancelar",null).setPositiveButton("Vincular",(dialog,i) -> {
+                    submit.setEnabled(false);
+                    worker.execute(() -> {
+                        try { channel.pair(target); ui.post(this::show); }
+                        catch (Exception e) { ui.post(() -> { submit.setEnabled(true); notice("No se pudo vincular. Pide otra invitación."); }); }
+                    });
+                }).show();
+        } catch (Exception e) { notice("Revisa la invitación de Desktop."); }
+    }
+    private void figure(JSONObject figure) {
+        JSONArray labels = figure.optJSONArray("labels"), rows = figure.optJSONArray("rows");
+        if (labels == null || rows == null || rows.length() == 0) return;
+        LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable surface=panel(Color.WHITE,16); surface.setStroke(dp(1),0xffe3ddd4);
+        card.setBackground(surface); card.setPadding(dp(12),dp(9),dp(12),dp(12));
+        card.addView(label(figure.optString("title"),15,INK,true));
+        HorizontalScrollView pane = new HorizontalScrollView(this);
+        TableLayout table = new TableLayout(this);
+        int[] palette = {FIRE,0xff17736b,0xff494fa1,0xff834470,0xff395773,0xff795710};
+        double max = 0;
+        boolean bars = figure.optBoolean("bars") && labels.length() == 2;
+        for (int i=0; i<rows.length(); i++) {
+            double value = rows.optJSONArray(i).optDouble(1);
+            max = Math.max(max,value);
+            if (value < 0) bars = false;
+        }
+        for (int i=-1; i<rows.length(); i++) {
+            JSONArray values = i<0 ? labels : rows.optJSONArray(i);
+            TableRow line = new TableRow(this);
+            line.setBackgroundColor(i<0 ? 0xfff2e7dc : i%2==0 ? Color.WHITE : 0xfff4f1ec);
+            for (int j=0; j<values.length(); j++) {
+                TextView cell = label(values.optString(j),14,j==0 ? INK : palette[(j-1)%palette.length],i<0);
+                cell.setPadding(dp(10),dp(9),dp(10),dp(9));
+                cell.setMaxWidth(dp(220));
+                line.addView(cell);
+            }
+            if (bars && max>0 && i>=0) {
+                FrameLayout track = new FrameLayout(this);
+                track.setMinimumWidth(dp(125));
+                View bar = new View(this);
+                bar.setBackground(panel(FIRE,4));
+                track.addView(bar,new FrameLayout.LayoutParams((int)(dp(125)*values.optDouble(1)/max),dp(11),Gravity.CENTER_VERTICAL));
+                line.addView(track,new TableRow.LayoutParams(dp(125),-1));
+            }
+            table.addView(line);
+        }
+        pane.addView(table); card.addView(pane);
+        for(String key:new String[]{"caption","source","note"}){
+            final String value=figure.optString(key,"");
+            if(!value.isEmpty())card.addView(label((key.equals("source")?"Fuente: ":key.equals("note")?"Nota: ":"")+value,12,GRAY,false));
+        }
+        feed.addView(card);
+    }
+    private void access(boolean allowed, boolean running) {
+        authorized = allowed;
+        submit.setEnabled(allowed && !sending);
+        stop.setEnabled(allowed && running); stop.setVisibility(allowed && running ? View.VISIBLE : View.GONE);
+        field.setEnabled(allowed && capture == null);
+        if(voice!=null){voice.setVisibility(allowed && (voiceAvailable||callActive) ? View.VISIBLE : View.GONE);voice.setEnabled(allowed && (voiceAvailable||callActive));}
+        if(call!=null){call.setVisibility(allowed&&(callAvailable||callActive)?View.VISIBLE:View.GONE);call.setEnabled(allowed);}
+        if (!allowed) {
+            if(progressCard!=null)progressCard.setVisibility(View.GONE);
+            if(mediaDialog!=null)mediaDialog.dismiss();
+            if(finix!=null)finix.activity("idle");
+            feed.removeAllViews();
+            last = "";
+            field.setText("");
+        }
+    }
+    private void refresh() {
+        ui.removeCallbacks(poll);
+        if (!active || reading || capture != null || !prefs.contains("target")) return;
+        reading = true;
+        int current = epoch;
+        worker.execute(() -> {
+            try {
+                JSONObject reply = channel.request("session.read",null);
+                JSONArray rows = reply.getJSONArray("messages");
+                String state = reply.getString("status");
+                ui.post(() -> {
+                    reading = false;
+                    if (!active || current != epoch) return;
+                    voiceAvailable=reply.optBoolean("voiceAvailable"); mediaAvailable=reply.optBoolean("mediaAvailable"); callAvailable=reply.optBoolean("callAvailable");
+                    if(callActive&&!callAvailable)endCall();
+                    displayProgress(reply.optJSONObject("progress"),state);
+                    access(true, state.equals("running"));
+                    notice(state.equals("running") ? "En curso   ·   Puedes dar indicaciones" : "Conectado   ·   PC");
+                    if(callActive&&awaitingReply&&state.equals("idle")&&audioPlayer==null)playCallReply(rows);
+                    String next = rows.toString();
+                    if (!next.equals(last)) {
+                        last = next;
+                        boolean tail = !scroll.canScrollVertically(1);
+                        feed.removeAllViews();
+                        for (int i=0;i<rows.length();i++) {
+                            JSONObject row = rows.optJSONObject(i);
+                            if (row == null) continue;
+                            boolean mine = "user".equals(row.optString("role"));
+                            boolean delivery = "delivery".equals(row.optString("role"));
+                            feed.addView(label(delivery ? row.optString("title") : mine ? "Tú" : "PHOENIX",delivery ? 18 : 13,mine ? GRAY : FIRE,true));
+                            TextView line = label(row.optString("text"),15,INK,false);
+                            line.setTextIsSelectable(true); line.setLineSpacing(dp(3),1);
+                            line.setBackground(panel(mine ? 0xfff7e9dc : Color.WHITE,16));
+                            line.setPadding(dp(12),dp(10),dp(12),dp(10)); feed.addView(line);
+                            JSONArray media = row.optJSONArray("media");
+                            if(media!=null)for(int k=0;k<media.length();k++)attachment(media.optJSONObject(k));
+                            JSONArray figures = row.optJSONArray("figures");
+                            if (delivery && figures != null) {
+                                for (int k=0; k<figures.length(); k++) figure(figures.optJSONObject(k));
+                            }
+                        }
+                        if (tail) scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+                    }
+                    ui.postDelayed(poll,1500);
+                });
+            } catch (Exception e) {
+                ui.post(() -> {
+                    reading = false;
+                    if (!active || current != epoch) return;
+                    voiceAvailable=false; if(capture!=null)capture.cancel(); access(false, false);
+                    String suffix = "";
+                    try { suffix = new JSONObject(prefs.getString("target","")).getString("deviceId").substring(0,8); }
+                    catch (Exception ignored) { }
+                    notice("Comprueba el acceso en el PC · " + suffix);
+                    ui.postDelayed(poll,5000);
+                });
+            }
+        });
+    }
+    private AlertDialog mediaDialog;
+    private void attachment(JSONObject ref) {
+        if(ref==null)return;
+        String name=ref.optString("name","Adjunto"),type=ref.optString("mediaType","");
+        Button open=button("◫  "+name,false);
+        open.setContentDescription("Abrir adjunto "+name);
+        open.setEnabled(mediaAvailable);
+        feed.addView(open);
+        open.setOnClickListener(v->{
+            if(!active||!authorized||!mediaAvailable)return;
+            int current=epoch;open.setEnabled(false);notice("Cargando adjunto privado…");
+            worker.execute(()->{
+                try {
+                    byte[] bytes=MobileAttachment.fetch(channel,ref,()->active&&authorized&&current==epoch);
+                    ui.post(()->{
+                        open.setEnabled(authorized&&mediaAvailable);
+                        if(active&&authorized&&current==epoch)showAttachment(name,type,bytes);
+                    });
+                }catch(Exception ex){ui.post(()->{open.setEnabled(authorized&&mediaAvailable);notice("No se pudo abrir ese adjunto.");});}
+            });
+        });
+    }
+    private void showAttachment(String name,String type,byte[] bytes) {
+        if(mediaDialog!=null)mediaDialog.dismiss();
+        try{
+            LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);
+            content.setPadding(dp(12),dp(8),dp(12),dp(8));
+            if(type.startsWith("image/")) {
+                BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
+                BitmapFactory.decodeByteArray(bytes,0,bytes.length,bounds);
+                if(bounds.outWidth<=0||bounds.outHeight<=0)throw new IllegalStateException();
+                BitmapFactory.Options opts=new BitmapFactory.Options();
+                opts.inSampleSize=Math.max(1,Math.max(bounds.outWidth,bounds.outHeight)/1800+1);
+                Bitmap bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.length,opts);
+                if(bitmap==null)throw new IllegalStateException();
+                ImageView img=new ImageView(this);img.setAdjustViewBounds(true);img.setImageBitmap(bitmap);
+                content.addView(img);mediaDialog=new AlertDialog.Builder(this).setTitle(name).setView(content).setPositiveButton("Cerrar",null).create();
+                mediaDialog.setOnDismissListener(v->bitmap.recycle());
+            } else if(type.equals("text/plain")) {
+                ScrollView sc=new ScrollView(this);TextView text=label(new String(bytes,java.nio.charset.StandardCharsets.UTF_8).substring(0,Math.min(new String(bytes,java.nio.charset.StandardCharsets.UTF_8).length(),16000)),15,INK,false);
+                text.setTextIsSelectable(true);sc.addView(text);content.addView(sc);
+                mediaDialog=new AlertDialog.Builder(this).setTitle(name).setView(content).setPositiveButton("Cerrar",null).create();
+            } else if(type.startsWith("audio/")||type.startsWith("video/")||type.equals("application/pdf")) {
+                java.io.File file=java.io.File.createTempFile("private-media-",".bin",getCacheDir());
+                try(java.io.FileOutputStream out=new java.io.FileOutputStream(file)){out.write(bytes);}
+                if(type.equals("application/pdf")){
+                    android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(file,android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+                    android.graphics.pdf.PdfRenderer pdf=new android.graphics.pdf.PdfRenderer(fd);
+                    ImageView image=new ImageView(this);image.setAdjustViewBounds(true);content.addView(image);
+                    LinearLayout row=new LinearLayout(this); Button prev=button("Anterior",false),next=button("Siguiente",false);
+                    TextView pageLabel=label("",12,GRAY,false);row.addView(prev);row.addView(pageLabel,new LinearLayout.LayoutParams(0,-2,1));row.addView(next);content.addView(row);
+                    int[] page={0}; Bitmap[] rendered={null};
+                    Runnable render=()->{
+                        if(rendered[0]!=null){image.setImageDrawable(null);rendered[0].recycle();}
+                        try(android.graphics.pdf.PdfRenderer.Page p=pdf.openPage(page[0])){
+                            int w=Math.min(1200,Math.max(1,getResources().getDisplayMetrics().widthPixels-80));
+                            int h=Math.max(1,(int)((long)w*p.getHeight()/p.getWidth()));
+                            if(h>2500)h=2500;
+                            rendered[0]=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);rendered[0].eraseColor(Color.WHITE);
+                            p.render(rendered[0],null,null,android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                            image.setImageBitmap(rendered[0]);pageLabel.setText((page[0]+1)+" / "+pdf.getPageCount());
+                            prev.setEnabled(page[0]>0);next.setEnabled(page[0]+1<pdf.getPageCount());
+                        }
+                    };
+                    prev.setOnClickListener(v->{if(page[0]>0){page[0]--;render.run();}});
+                    next.setOnClickListener(v->{if(page[0]+1<pdf.getPageCount()){page[0]++;render.run();}});
+                    render.run();
+                    mediaDialog=new AlertDialog.Builder(this).setTitle(name).setView(content).setPositiveButton("Cerrar",null).create();
+                    mediaDialog.setOnDismissListener(v->{if(rendered[0]!=null)rendered[0].recycle();pdf.close();file.delete();});
+                }else{
+                    VideoView video=new VideoView(this);video.setVideoPath(file.getAbsolutePath());
+                    MediaController controller=new MediaController(this);controller.setAnchorView(video);video.setMediaController(controller);
+                    content.addView(video,new LinearLayout.LayoutParams(-1,dp(type.startsWith("audio/")?88:245)));
+                    Button play=button("Reproducir",true);content.addView(play);play.setOnClickListener(v->{if(video.isPlaying()){video.pause();play.setText("Reproducir");}else{video.start();play.setText("Pausar");}});
+                    mediaDialog=new AlertDialog.Builder(this).setTitle(name).setView(content).setPositiveButton("Cerrar",null).create();
+                    mediaDialog.setOnDismissListener(v->{video.stopPlayback();file.delete();});
+                }
+            } else {
+                mediaDialog=new AlertDialog.Builder(this).setTitle(name).setMessage("Archivo recibido y verificado. La vista nativa para este formato aún no está disponible.").setPositiveButton("Cerrar",null).create();
+            }
+            mediaDialog.show();
+        }catch(Exception ex){notice("No se pudo mostrar el archivo.");}
+        finally{java.util.Arrays.fill(bytes,(byte)0);}
+    }
+    private void displayProgress(JSONObject progress,String state) {
+        if(finix!=null)finix.activity(progress==null?"idle":progress.optString("activity","idle"));
+        if(progressCard==null)return;
+        JSONObject summary=progress==null?null:progress.optJSONObject("summary");
+        if(summary==null){progressCard.setVisibility(View.GONE);return;}
+        String title=summary.optString("title"),paragraph=summary.optString("paragraph");
+        if(title.isEmpty()||paragraph.isEmpty()){progressCard.setVisibility(View.GONE);return;}
+        progressTitle.setText(("idle".equals(state)?"ÚLTIMO AVANCE · ":"AVANCE · ")+title);
+        progressBody.setText(paragraph);progressCard.setVisibility(View.VISIBLE);
+    }
+    private void toggleCall(){
+        if(callActive){endCall();return;}
+        if(!active||!authorized||!callAvailable)return;
+        call.setEnabled(false);int current=epoch;
+        worker.execute(()->{
+            try{
+                JSONObject result=channel.request("voice.start",null);
+                ui.post(()->{
+                    if(!active||current!=epoch)return;
+                    callActive=true;awaitingReply=false;spokenAfter=result.optInt("after",0);
+                    call.glyph(MobileIconButton.Glyph.END_CALL);call.setContentDescription("Finalizar llamada");
+                    call.setEnabled(true);voice.setVisibility(View.VISIBLE);voice.setEnabled(true);
+                    notice("Llamada local · toca el micrófono para hablar");
+                });
+            }catch(Exception ex){ui.post(()->{call.setEnabled(authorized);notice("No se pudo iniciar la llamada local.");});}
+        });
+    }
+    private void endCall(){
+        if(!callActive)return;
+        callActive=false;awaitingReply=false;
+        if(capture!=null)capture.cancel();
+        if(audioPlayer!=null){audioPlayer.cancel();audioPlayer=null;}
+        if(call!=null){call.glyph(MobileIconButton.Glyph.CALL);call.setContentDescription("Iniciar llamada de voz");}
+        if(voice!=null)voice.setVisibility(authorized&&voiceAvailable?View.VISIBLE:View.GONE);
+        worker.execute(()->{try{channel.request("voice.end",null);}catch(Exception ignored){}});
+        if(active)notice("Llamada finalizada");
+    }
+    private void playCallReply(JSONArray rows){
+        for(int i=rows.length()-1;i>=0;i--){
+            JSONObject row=rows.optJSONObject(i);
+            if(row==null||!"assistant".equals(row.optString("role")))continue;
+            int seq=row.optInt("seq");
+            if(seq<=spokenAfter||row.optString("text").isEmpty())return;
+            spokenAfter=seq;awaitingReply=false;
+            final int current=epoch;
+            audioPlayer=new CallAudioPlayer(channel,status->ui.post(()->{
+                audioPlayer=null;if(current==epoch&&active&&callActive)notice(status);
+            }));
+            notice("Finix está hablando");audioPlayer.start(seq);return;
+        }
+    }
+    private void toggleVoice() {
+        if(capture!=null) { capture.finish(); voice.setEnabled(false); notice("Procesando voz…"); return; }
+        if(!active || !authorized || !(voiceAvailable||callActive)) return;
+        if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},31); return;
+        }
+        startVoice();
+    }
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants) {
+        super.onRequestPermissionsResult(request,permissions,grants);
+        if(request==31 && grants.length>0 && grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED && active && authorized && (voiceAvailable||callActive)) startVoice();
+    }
+    private void startVoice() {
+        if(capture!=null || !active || !authorized || !(voiceAvailable||callActive)) return;
+        if(audioPlayer!=null){audioPlayer.cancel();audioPlayer=null;}
+        ui.removeCallbacks(poll);
+        int current=epoch;
+        voice.glyph(MobileIconButton.Glyph.STOP); voice.setContentDescription("Terminar y enviar nota de voz");
+        submit.setEnabled(false); field.setEnabled(false);
+        notice("Micrófono activo · toca Parar para enviar");
+        capture=new VoiceCapture(channel,text -> ui.post(() -> {
+            capture=null;
+            if(current!=epoch || !active) return;
+            voice.glyph(MobileIconButton.Glyph.MICROPHONE); voice.setContentDescription("Grabar nota de voz");
+            access(authorized,false);
+            if(callActive&&text.equals("Voz enviada"))awaitingReply=true;
+            notice(text); refresh();
+        }),!callActive);
+        capture.start();
+    }
+    private final Runnable poll = this::refresh;
+    private void action(String kind,String text) {
+        if (!authorized || sending) return;
+        sending = true;
+        submit.setEnabled(false);
+        int current = epoch;
+        worker.execute(() -> {
+            try {
+                channel.request(kind,text);
+                ui.post(() -> {
+                    if (current != epoch) return;
+                    if (text != null && text.equals(field.getText().toString().trim())) field.setText("");
+                    sending = false; submit.setEnabled(authorized); refresh();
+                });
+            } catch (Exception e) {
+                ui.post(() -> {
+                    if (current != epoch) return;
+                    sending = false; submit.setEnabled(authorized);
+                    new AlertDialog.Builder(this).setMessage("No recibí confirmación. Revisa el chat antes de repetir.").setPositiveButton("Cerrar",null).show();
+                });
+            }
+        });
+    }
+    @Override protected void onResume() { super.onResume(); if(finix!=null)finix.onResume(); active=true; refresh(); }
+    @Override protected void onPause() { active=false; endCall(); if(mediaDialog!=null)mediaDialog.dismiss(); if(finix!=null)finix.onPause(); if(capture!=null) capture.cancel(); ui.removeCallbacks(poll); super.onPause(); }
+    @Override protected void onDestroy() { epoch++; endCall(); if(finix!=null)finix.destroy(); if(capture!=null) capture.cancel(); worker.shutdownNow(); super.onDestroy(); }
+}

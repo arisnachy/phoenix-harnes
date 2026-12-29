@@ -63,6 +63,10 @@ export const messageDefinition: ConversationNodeDefinition<MessageNode> = {
         form: contextForm(event.data.source),
       }
     }
+    // Local presentation only: the model-facing text remains the ASR transcript.
+    const content = 'voiceNote' in event.data.source && event.data.source.voiceNote?.mediaType === 'audio/wav'
+      ? [...event.data.content,{ type:'file' as const,attachment:event.data.source.voiceNote }]
+      : event.data.content
     const claimed = reader.previous<InboxState>('inbox-next-step')?.state.claimed.has(String(event.data.id)) === true
     return claimed
       ? {
@@ -70,7 +74,7 @@ export const messageDefinition: ConversationNodeDefinition<MessageNode> = {
         messageId: event.data.id,
         seq: event.seq,
         time: event.time,
-        content: event.data.content,
+        content,
         source: event.data.source,
       }
       : {
@@ -78,7 +82,7 @@ export const messageDefinition: ConversationNodeDefinition<MessageNode> = {
         messageId: event.data.id,
         seq: event.seq,
         time: event.time,
-        content: event.data.content,
+        content,
         source: event.data.source,
       }
   },

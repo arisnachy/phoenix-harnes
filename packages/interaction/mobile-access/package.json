@@ -1,0 +1,39 @@
+{
+  "name": "@phoenix-ai/dsh-mobile-access",
+  "version": "0.1.1-rc.2",
+  "publishConfig": {"access": "public"},
+  "repository": {"type": "git", "url": "git+https://github.com/arisnachy/phoenix-harnes.git", "directory": "packages/interaction/mobile-access"},
+  "type": "module",
+  "description": "Private Android session and device gateway for PHOENIX",
+  "license": "MIT",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "dependencies": {
+    "qrcode": "1.5.4"
+  },
+  "peerDependencies": {
+    "@phoenix-ai/dsh-agent": "workspace:^",
+    "@phoenix-ai/dsh-llm": "workspace:^",
+    "@phoenix-ai/cordis": "workspace:^"
+  },
+  "devDependencies": {
+    "@types/qrcode": "1.5.6",
+    "@phoenix-ai/dsh-agent": "workspace:^",
+    "@phoenix-ai/dsh-llm": "workspace:^",
+    "@phoenix-ai/cordis": "workspace:^"
+  },
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/types/**/*.d.ts",
+    "runtime/*.py",
+    "runtime/PHOENIX-Mobile.apk",
+    "runtime/runtime-v1.json"
+  ]
+}

@@ -228,6 +228,7 @@ export const zh = {
   'todo.rowTitle': '更新任务清单',
   'todo.completed': '{done}/{total} 已完成',
   'chat.loadingHistory': '载入历史…',
+  'chat.mobileConnect': '连接手机',
   'chat.loadError': '历史加载失败：{message}（{code}）',
   'chat.loadOlder': '加载更早',
   'chat.toBottom': '回到底部',
@@ -596,6 +597,7 @@ export const en = {
   'todo.rowTitle': 'Update to-do list',
   'todo.completed': '{done}/{total} completed',
   'chat.loadingHistory': 'Loading history…',
+  'chat.mobileConnect': 'Connect mobile',
   'chat.loadError': 'Failed to load history: {message} ({code})',
   'chat.loadOlder': 'Load earlier',
   'chat.toBottom': 'Back to bottom',
@@ -745,6 +747,7 @@ export const en = {
  * complete English dictionary while the primary conversation path is native. */
 export const es = {
   ...en,
+  'chat.mobileConnect': 'Conectar móvil',
   'message.branch': 'Abrir una rama en una conversación nueva',
   'message.branchUnavailable': 'Disponible solo en el último mensaje de un turno completado',
   'delivery.viewer': 'Entrega en vivo',

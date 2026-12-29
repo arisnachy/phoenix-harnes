@@ -1,0 +1,151 @@
+import { createHash, randomBytes } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { mkdtemp, readFile, lstat, unlink, rmdir } from 'node:fs/promises'
+import { homedir, networkInterfaces, tmpdir } from 'node:os'
+import { dirname,isAbsolute,join,resolve } from 'node:path'
+import { createRequire } from 'node:module'
+import type { IncomingMessage,ServerResponse } from 'node:http'
+import type { Context } from '@phoenix-ai/cordis'
+import { MobileAccess,LocalAsr,ResidentTts,privateAddress,publicReleaseQr,type MobileMediaRef } from '@phoenix-ai/dsh-mobile-access'
+import { SessionId } from '@phoenix-ai/dsh-session'
+import { AttachmentId } from '@phoenix-ai/dsh-attachment'
+import { createUserMessage } from '@phoenix-ai/dsh-llm'
+import type {} from '@phoenix-ai/dsh-agent'
+import type {} from '@phoenix-ai/dsh-host-webserver'
+import { miniBrowserRequestAllowed,miniBrowserSingleHeader } from './mini-browser.ts'
+
+const run=promisify(execFile)
+const home=()=>process.env.PHOENIX_HOME?.trim()||join(homedir(),'.phoenix')
+const profileDir=()=>join(home(),'mobile')
+const runtimeDir=join(dirname(createRequire(import.meta.url).resolve('@phoenix-ai/dsh-mobile-access/package.json')),'runtime')
+type Profile = { apkSha256:string; downloadCommit?:string; voice?:{ asrPython:string;asrModel:string;ttsPython:string;ttsModel:string } }
+
+function record(v:unknown):v is Record<string,unknown>{return !!v&&typeof v==='object'&&!Array.isArray(v)}
+async function localProfile(directory=profileDir()):Promise<Profile>{
+  const p=join(directory,'runtime-v1.json')
+  const stat=await lstat(p)
+  if(!stat.isFile()||stat.isSymbolicLink()||stat.size>16384)throw Error()
+  const value:unknown=JSON.parse((await readFile(p,'utf8')).replace(/^\uFEFF/u,''))
+  if(!record(value)||typeof value.apkSha256!=='string'||!/^([a-f0-9]{64})$/u.test(value.apkSha256))throw Error()
+  const downloadCommit=typeof value.downloadCommit==='string'&&/^[a-f0-9]{40}$/u.test(value.downloadCommit)?value.downloadCommit:undefined
+  const receipt={ apkSha256:value.apkSha256,...(downloadCommit?{ downloadCommit }:{}) }
+  if(!record(value.voice))return receipt
+  const { asrPython,asrModel,ttsPython,ttsModel }=value.voice
+  if(typeof asrPython!=='string'||typeof asrModel!=='string'||typeof ttsPython!=='string'||typeof ttsModel!=='string'
+    || ![asrPython,asrModel,ttsPython,ttsModel].every(isAbsolute)
+    || !/(?:^|[\\/])python(?:\.exe)?$/iu.test(asrPython)||!/(?:^|[\\/])python(?:\.exe)?$/iu.test(ttsPython)
+    || !/\.onnx$/iu.test(ttsModel))return receipt
+  for(const path of [asrPython,ttsPython,ttsModel]){
+    const info=await lstat(path).catch(()=>undefined)
+    if(!info?.isFile()||info.isSymbolicLink())return receipt
+  }
+  return { ...receipt,voice:{ asrPython,asrModel,ttsPython,ttsModel } }
+}
+function addresses(){return Object.values(networkInterfaces()).flatMap(list=>(list??[]).filter(n=>n.family==='IPv4'&&!n.internal&&privateAddress(n.address,true)).map(n=>({ address:n.address,overlay:!privateAddress(n.address,false) })))}
+function owner(req:IncomingMessage,post:boolean):boolean{
+  if(!miniBrowserRequestAllowed({ remoteAddress:req.socket.remoteAddress,host:req.headers.host,origin:req.headers.origin,
+    marker:post?miniBrowserSingleHeader(req.headers['x-phoenix-mini-browser']):'1',fetchSite:req.headers['sec-fetch-site'] }))return false
+  return !post || (req.headers.origin==='http://'+req.headers.host||req.headers.origin==='https://'+req.headers.host)&&req.headers['content-type']==='application/json'
+}
+function json(res:ServerResponse,code:number,data:unknown){res.writeHead(code,{ 'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff' });res.end(JSON.stringify(data))}
+async function body(req:IncomingMessage){let size=0;const parts:Buffer[]=[];for await(const c of req as AsyncIterable<Buffer>){size+=c.length;if(size>4096)throw Error();parts.push(c)}const value:unknown=JSON.parse(Buffer.concat(parts).toString('utf8'));if(!record(value))throw Error();return value}
+
+async function certificate(address:string){
+  if(!addresses().some(v=>v.address===address))throw Error()
+  const exe=process.platform==='win32'?join(process.env.ProgramFiles||'C:\\Program Files','Git','usr','bin','openssl.exe'):'openssl'
+  const dir=await mkdtemp(join(tmpdir(),'phoenix-mobile-tls-'))
+  const cert=join(dir,'cert.pem'),key=join(dir,'key.pem')
+  try{
+    await run(exe,['req','-x509','-newkey','rsa:2048','-sha256','-nodes','-days','7','-keyout',key,'-out',cert,
+      '-subj','/CN=PHOENIX Mobile','-addext','subjectAltName=IP:'+address],{ windowsHide:true,timeout:15000,maxBuffer:16384 })
+    return { cert:await readFile(cert,'utf8'),key:await readFile(key,'utf8') }
+  }finally{await unlink(cert).catch(()=>{});await unlink(key).catch(()=>{});await rmdir(dir).catch(()=>{})}
+}
+
+async function release(){
+  const packaged=await localProfile(runtimeDir).catch(()=>undefined)
+  const local=await localProfile().catch(()=>undefined)
+  const profile=packaged ? { ...packaged,...(local?.voice?{ voice:local.voice }:{}) }:local
+  if(!profile)throw Error()
+  const path=join(packaged?runtimeDir:profileDir(),'PHOENIX-Mobile.apk')
+  const stat=await lstat(path)
+  if(!stat.isFile()||stat.isSymbolicLink()||stat.size<100||stat.size>32*1024*1024)throw Error()
+  const apk=await readFile(path)
+  if(createHash('sha256').update(apk).digest('hex')!==profile.apkSha256)throw Error()
+  return { profile,apk }
+}
+
+function ownerPage(nonce:string):string{return '<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
+'<title>PHOENIX Mobile</title><style>body{font:16px system-ui;background:#faf8f4;color:#302820;max-width:720px;margin:40px auto;padding:0 20px}section{background:white;border:1px solid #ddd5c9;border-radius:20px;padding:22px;margin:16px 0}button,select{font:inherit;border-radius:12px;padding:11px 14px;margin:5px;border:1px solid #ded7cd}button{background:#ad4528;color:white;border:0;cursor:pointer}button:disabled{opacity:.5}img{max-width:100%;height:auto}pre{white-space:pre-wrap;word-break:break-word}small{color:#706861}</style>'+
+'<h1>✦ PHOENIX Mobile</h1><p>Conecta este equipo con tu teléfono mediante una sesión privada. No se abre ningún puerto público.</p><section><h2>1 · Sesión e interfaz privada</h2><label>Conversación <select id="session"></select></label><br><label>Dirección <select id="address"></select></label><br><button id="start">Activar acceso privado</button><button id="stop">Desactivar</button><p id="status">Consultando estado…</p></section>'+
+'<section><h2>2 · Instalar y vincular</h2><button id="download">QR de descarga</button><button id="pair">QR de vinculación</button><p><small>La descarga y la vinculación tienen códigos distintos. Verifica la huella y confirma el dispositivo en ambos lados.</small></p><img id="qr" hidden alt="Código QR temporal"><pre id="receipt"></pre></section><section><h2>3 · Dispositivos</h2><div id="devices"></div></section>'+
+'<script nonce="'+nonce+'">'+
+"const el=id=>document.getElementById(id);const query=new URLSearchParams(location.search);async function invoke(action,other={}){const r=await fetch('/phoenix-mobile/api',{method:'POST',headers:{'content-type':'application/json','x-phoenix-mini-browser':'1'},body:JSON.stringify({action,...other})});if(!r.ok)throw Error('No disponible. Comprueba perfil, sesión y permisos.');return r.json()}" +
+"async function refresh(){try{const d=await invoke('status');el('status').textContent=d.active?'Acceso privado activo':d.ready?'Disponible · no activado':'APK verificada y perfil local pendientes';for(const [id,values] of [['session',d.sessions],['address',d.addresses]]){const select=el(id),previous=select.value;select.replaceChildren();for(const v of values){const opt=document.createElement('option');opt.value=v.id||v.address;opt.textContent=v.label||v.address+(v.overlay?' · red privada':'');select.append(opt)}if([...select.options].some(o=>o.value===previous))select.value=previous;else if(id==='session'&&query.has('sessionId'))select.value=query.get('sessionId')}const box=el('devices');box.replaceChildren();for(const v of d.devices){const row=document.createElement('div');row.textContent=v.id.slice(0,8)+(v.confirmed?' · vinculado':' · pendiente');const b=document.createElement('button');b.textContent=v.confirmed?'Revocar':'Confirmar';b.onclick=()=>act(v.confirmed?'revoke':'confirm',{id:v.id});row.append(b);box.append(row)}el('start').disabled=d.active||!d.ready;el('stop').disabled=!d.active;el('pair').disabled=!d.active;el('download').disabled=!d.ready}catch(e){el('status').textContent=e.message}}" +
+"async function act(action,other={}){try{const d=await invoke(action,other);if(d.qr){el('qr').src=d.qr;el('qr').hidden=false;el('receipt').textContent=d.sha256?'SHA-256: '+d.sha256:d.manual||'Comprueba la huella en Android.'}else if(action==='stop'){el('qr').hidden=true;el('receipt').textContent=''}await refresh()}catch(e){el('status').textContent=e.message}}el('start').onclick=()=>{if(confirm('Activar acceso privado solo en esta interfaz y conversación?'))act('start',{session:el('session').value,address:el('address').value})};el('stop').onclick=()=>act('stop');el('pair').onclick=()=>act('pair',{session:el('session').value});el('download').onclick=()=>act('download');refresh();setInterval(refresh,4000);</script>"}
+
+/** Loopback-only owner controls; the private mobile listener is never enabled by boot. */
+export function registerMobileRoutes(ctx:Context):void{
+  if(ctx.webServer.host!=='127.0.0.1')return
+  const mobile=new MobileAccess()
+  const resolveAgent=(id:string)=>ctx.agents?.get(SessionId(id))
+  const trustedRead=async(ref:MobileMediaRef)=>{
+    const common={ attachmentId:AttachmentId(ref.attachmentId),bytes:ref.bytes,name:ref.name,mediaType:ref.mediaType }
+    if(ref.width&&ref.height&&['image/png','image/jpeg','image/webp','image/gif'].includes(ref.mediaType)){
+      const stored=await ctx.attachments.readImage({ ...common,mediaType:ref.mediaType as 'image/png'|'image/jpeg'|'image/webp'|'image/gif',width:ref.width,height:ref.height })
+      return stored.data
+    }
+    return (await ctx.attachments.readFile(common)).data
+  }
+  const dispose=ctx.webServer.register({ kind:'prefix',path:'/phoenix-mobile',handler:async(req,res)=>{
+    try{
+      if(req.method==='GET'&&new URL(req.url??'/','http://localhost').pathname==='/phoenix-mobile'&&owner(req,false)){
+        const nonce=randomBytes(18).toString('base64')
+        res.writeHead(200,{ 'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff',
+          'content-security-policy':"default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'" })
+        res.end(ownerPage(nonce));return
+      }
+      if(req.method!=='POST'||req.url!=='/phoenix-mobile/api'||!owner(req,true)){json(res,403,{});return}
+      const data=await body(req)
+      if(data.action==='status'){
+        const ready=await release().then(()=>true,()=>false)
+        json(res,200,{ ...mobile.status(),ready,addresses:addresses(),sessions:(ctx.agents?.list()??[]).map(a=>({ id:a.id,label:String(a.id).slice(0,16)+' · '+a.status })) });return
+      }
+      if(data.action==='start'&&typeof data.session==='string'&&typeof data.address==='string'){
+        const selected=addresses().find(x=>x.address===data.address)
+        if(!selected||!resolveAgent(data.session))throw Error()
+        const { profile,apk }=await release()
+        const tls=await certificate(selected.address)
+        const local=profile.voice
+        const asr=local?new LocalAsr(local.asrPython,['-I',resolve(runtimeDir,'local-asr.py'),local.asrModel]):undefined
+        const tts=local?new ResidentTts(local.ttsPython,['-I',resolve(runtimeDir,'local-piper.py'),local.ttsModel]):undefined
+        await mobile.start({ enabled:true,workspace:'phoenix-desktop',address:selected.address,port:29443,overlay:selected.overlay,
+          ...tls,apk,sha256:profile.apkSha256,resolve:resolveAgent,message:createUserMessage,readMedia:trustedRead,
+          saveNote:bytes=>ctx.attachments.saveFile({ data:bytes,mediaType:'audio/wav',name:'Nota de voz.wav' }),
+          ...(asr&&tts?{ recognize:asr.recognize,synthesize:tts.synthesize,closeVoice:()=>{asr.close();tts.close()} }:{}) })
+        json(res,200,mobile.status());return
+      }
+      if(data.action==='stop'){mobile.stop();json(res,200,mobile.status());return}
+      if(data.action==='download'){
+        const { profile }=await release()
+        json(res,200,profile.downloadCommit?await publicReleaseQr(profile.downloadCommit,profile.apkSha256):await mobile.download());return
+      }
+      if(data.action==='pair'&&typeof data.session==='string'){
+        const { profile }=await release()
+        const agent=resolveAgent(data.session)
+        const voice=!!profile.voice&&!!agent&&(agent.session.requestContext()?.provider??agent.options.provider)==='phoenix-local'
+        const actions:Parameters<MobileAccess['invite']>[1]=voice?
+          ['session.read','chat.send','session.stop','attachment.read','voice.note','voice.frame','voice.cancel','voice.start','voice.speak','voice.next','voice.end']:
+          ['session.read','chat.send','session.stop','attachment.read']
+        json(res,200,await mobile.invite(data.session,actions));return
+      }
+      if((data.action==='confirm'||data.action==='revoke')&&typeof data.id==='string'){
+        if(data.action==='confirm')mobile.confirm(data.id);else mobile.revoke(data.id)
+        json(res,200,mobile.status());return
+      }
+      json(res,400,{})
+    }catch{json(res,409,{})}
+  } })
+  ctx.effect(()=>()=>{mobile.stop();dispose()},'PHOENIX private mobile owner controls')
+}

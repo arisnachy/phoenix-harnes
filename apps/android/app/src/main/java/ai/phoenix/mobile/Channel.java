@@ -1,0 +1,113 @@
+package ai.phoenix.mobile;
+
+import android.content.SharedPreferences;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.security.*;
+import java.security.cert.CertificateException;
+import java.security.cert.X509Certificate;
+import java.security.spec.ECGenParameterSpec;
+import java.util.UUID;
+import javax.net.ssl.*;
+import org.json.JSONObject;
+
+final class Channel {
+    private final SharedPreferences prefs;
+    private static final String ALIAS = "phoenix-mobile-v1";
+    Channel(SharedPreferences prefs) { this.prefs = prefs; }
+
+    static JSONObject invitation(String value) throws Exception {
+        JSONObject obj = new JSONObject(value);
+        String ip = obj.getString("address");
+        int port = obj.getInt("port");
+        if (!ip.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")) throw new IOException();
+        InetAddress addr = InetAddress.getByName(ip);
+        byte[] b = addr.getAddress();
+        boolean overlay = b[0] == 100 && (b[1] & 192) == 64 && obj.optBoolean("overlay");
+        if (!ip.equals(addr.getHostAddress()) || !(addr.isSiteLocalAddress() || overlay)
+            || port < 1024 || port > 65535 || port == 3080 || obj.getInt("version") != 1
+            || !obj.getString("token").matches("[A-Za-z0-9_-]{43}") || !obj.getString("pin").matches("[a-f0-9]{64}")
+            || obj.getString("workspace").isEmpty() || obj.getString("session").isEmpty()) throw new IOException();
+        return obj;
+    }
+
+    private JSONObject post(JSONObject target, String path, String body, String signature) throws Exception {
+        final String pin = target.getString("pin");
+        SSLContext tls = SSLContext.getInstance("TLSv1.3");
+        tls.init(null, new TrustManager[]{new X509TrustManager() {
+            public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+            public void checkClientTrusted(X509Certificate[] chain, String type) throws CertificateException { throw new CertificateException(); }
+            public void checkServerTrusted(X509Certificate[] chain, String type) throws CertificateException {
+                try {
+                    if (chain.length == 0 || !MobileWire.matchesPin(pin, chain[0].getEncoded())) throw new CertificateException();
+                    chain[0].checkValidity();
+                } catch (GeneralSecurityException e) { throw new CertificateException(e); }
+            }
+        }}, null);
+        URL url = new URL("https",target.getString("address"),target.getInt("port"),path);
+        HttpsURLConnection c = (HttpsURLConnection)url.openConnection(Proxy.NO_PROXY);
+        try {
+            c.setSSLSocketFactory(tls.getSocketFactory());
+            c.setInstanceFollowRedirects(false);
+            c.setUseCaches(false);
+            c.setConnectTimeout(4000);
+            c.setReadTimeout(8000);
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type","application/json");
+            c.setRequestProperty("X-Phoenix-Signature",signature);
+            try (OutputStream out = c.getOutputStream()) { out.write(body.getBytes(StandardCharsets.UTF_8)); }
+            if (c.getResponseCode() != 200) throw new IOException("access");
+            try (InputStream in = c.getInputStream(); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    if (bytes.size() + n > 4194304) throw new IOException();
+                    bytes.write(buf,0,n);
+                }
+                return new JSONObject(bytes.toString("UTF-8"));
+            }
+        } finally { c.disconnect(); }
+    }
+
+    synchronized void pair(JSONObject target) throws Exception {
+        KeyPairGenerator gen = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore");
+        gen.initialize(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
+            .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1")).setDigests(KeyProperties.DIGEST_SHA256).build());
+        KeyPair keys = gen.generateKeyPair();
+        String token = target.getString("token");
+        String body = new JSONObject().put("token",token).put("publicKey",MobileWire.publicKey(keys.getPublic())).toString();
+        String id = post(target,"/pair",body,MobileWire.sign(keys.getPrivate(),token)).getString("deviceId");
+        JSONObject config = new JSONObject();
+        for (String k : new String[]{"address","port","workspace","session","pin"}) config.put(k,target.get(k));
+        if (!prefs.edit().putString("target",config.put("deviceId",id).toString()).putLong("counter",0).commit()) throw new IOException();
+    }
+
+    synchronized JSONObject request(String kind, String text) throws Exception {
+        JSONObject command = new JSONObject().put("kind",kind);
+        if (text != null) command.put("text",text);
+        return request(command);
+    }
+
+    synchronized JSONObject request(JSONObject command) throws Exception {
+        JSONObject dest = new JSONObject(prefs.getString("target",""));
+        long next = prefs.getLong("counter",0)+1;
+        if (!prefs.edit().putLong("counter",next).commit()) throw new IOException();
+        JSONObject payload = new JSONObject().put("version",1).put("requestId",UUID.randomUUID().toString())
+            .put("timestamp",System.currentTimeMillis()).put("counter",next).put("command",command);
+        for (String key : new String[]{"workspace","session","deviceId"}) payload.put(key,dest.get(key));
+        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+        store.load(null);
+        String body = payload.toString();
+        return post(dest,"/command",body,MobileWire.sign((PrivateKey)store.getKey(ALIAS,null),body));
+    }
+    synchronized void forget() throws Exception {
+        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+        store.load(null);
+        store.deleteEntry(ALIAS);
+        if (!prefs.edit().clear().commit()) throw new IOException();
+    }
+}

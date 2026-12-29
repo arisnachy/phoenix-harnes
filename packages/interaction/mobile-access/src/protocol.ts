@@ -1,0 +1,145 @@
+import { createPublicKey, randomBytes, randomUUID, verify, type KeyObject } from 'node:crypto'
+import { isIPv4 } from 'node:net'
+
+export function privateAddress(ip: string, overlay = false): boolean {
+  if (!isIPv4(ip)) return false
+  const [a, b = -1] = ip.split('.').map(Number)
+  return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31)
+    || (overlay && a === 100 && b >= 64 && b <= 127)
+}
+
+function check(ok: unknown): asserts ok {
+  if (!ok) throw new Error('Mobile request rejected')
+}
+
+function record(value: unknown): asserts value is Record<string, unknown> {
+  check(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+export interface VoiceFrame { kind: 'voice.frame' | 'voice.note'; stream: string; sequence: number; pcm: string; end: boolean }
+type Command = { kind: 'session.stop' | 'session.read' | 'voice.cancel' | 'voice.start' | 'voice.next' | 'voice.end' } | { kind: 'chat.send'; text: string } | VoiceFrame | { kind:'voice.speak'; seq:number } | { kind:'attachment.read'; id:string; offset:number }
+export function parseCommand(value: unknown): Command {
+  record(value)
+  const { kind, text } = value
+  if (kind === 'chat.send') {
+    check(Object.keys(value).length === 2 && typeof text === 'string' && text.trim() && text.length <= 16000)
+    return { kind, text }
+  }
+  if (kind === 'voice.speak') {
+    const { seq }=value
+    check(Object.keys(value).length===2&&typeof seq==='number'&&Number.isSafeInteger(seq)&&seq>0)
+    return { kind,seq }
+  }
+  if (kind === 'attachment.read') {
+    const { id,offset }=value
+    check(Object.keys(value).length===3&&typeof id==='string'&&/^sha256:[0-9a-f]{64}$/u.test(id)&&
+      typeof offset==='number'&&Number.isSafeInteger(offset)&&offset>=0&&offset<32*1024*1024)
+    return { kind,id,offset }
+  }
+  if (kind === 'voice.frame' || kind === 'voice.note') {
+    const { stream, sequence, pcm, end } = value
+    check(Object.keys(value).length === 5 && typeof stream === 'string' && /^[A-Za-z0-9_-]{8,64}$/u.test(stream)
+      && typeof sequence === 'number' && Number.isSafeInteger(sequence) && sequence >= 0 && sequence < 1500
+      && typeof pcm === 'string' && pcm.length <= 4268 && typeof end === 'boolean')
+    const bytes = Buffer.from(pcm, 'base64')
+    check(bytes.length >= 2 && bytes.length <= 3200 && bytes.length % 2 === 0 && bytes.toString('base64') === pcm)
+    return { kind, stream, sequence, pcm, end }
+  }
+  check((kind === 'session.stop' || kind === 'session.read' || kind === 'voice.cancel' || kind === 'voice.start' || kind === 'voice.next' || kind === 'voice.end') && Object.keys(value).length === 1)
+  return { kind }
+}
+
+interface Scope {
+  workspace: string
+  session: string
+  actions: readonly Command['kind'][]
+  expires: number
+}
+
+interface Device extends Scope {
+  key: KeyObject
+  confirmed: boolean
+  counter: number
+  requests: Set<string>
+}
+
+function signed(key: KeyObject, body: string, signature: string): boolean {
+  return signature.length <= 128 && verify('sha256', Buffer.from(body), key, Buffer.from(signature, 'base64'))
+}
+
+/** One active QR per gateway. Desktop confirmation is deliberately not a wire command. */
+export class Pairings {
+  private readonly devices = new Map<string, Device>()
+  private invitation?: { token: string; scope: Scope }
+  private readonly now: () => number
+
+  constructor(now: () => number = Date.now) { this.now = now }
+
+  invite(workspace: string, session: string, actions: readonly Command['kind'][]): string {
+    check(workspace && session && actions.length)
+    const token = randomBytes(32).toString('base64url')
+    this.invitation = { token, scope: { workspace, session, actions: [...actions], expires: this.now() + 60000 } }
+    return token
+  }
+
+  claim(token: string, publicKey: string, proof: string): string {
+    const invitation = this.invitation
+    check(invitation && invitation.scope.expires > this.now() && invitation.token === token && publicKey.length <= 256)
+    const key = createPublicKey({ key: Buffer.from(publicKey, 'base64'), type: 'spki', format: 'der' })
+    check(key.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails?.namedCurve === 'prime256v1' && signed(key, token, proof))
+    delete this.invitation
+    const id = randomUUID()
+    this.devices.set(id, { ...invitation.scope, key, confirmed: false, counter: 0, requests: new Set() })
+    return id
+  }
+
+  list() {
+    const now = this.now()
+    return [...this.devices].flatMap(([id, item]) => {
+      if (item.expires <= now) {
+        this.devices.delete(id)
+        return []
+      }
+      return [{ id, confirmed: item.confirmed, session: item.session, expires: item.expires, actions: [...item.actions] }]
+    })
+  }
+
+  clear(): void {
+    delete this.invitation
+    this.devices.clear()
+  }
+
+  confirm(id: string): void {
+    const device = this.devices.get(id)
+    check(device && !device.confirmed && device.expires > this.now())
+    device.confirmed = true
+    device.expires = this.now() + 86400000
+  }
+
+  revoke(id: string): void { this.devices.delete(id) }
+
+  permits(deviceId: string, workspace: string, session: string, action: Command['kind']): boolean {
+    const device = this.devices.get(deviceId)
+    return !!device?.confirmed && device.expires > this.now() && device.workspace === workspace &&
+      device.session === session && device.actions.includes(action)
+  }
+
+  authorize(body: string, signature: string) {
+    check(Buffer.byteLength(body) <= 65536)
+    const input: unknown = JSON.parse(body)
+    record(input)
+    const { version, deviceId, workspace, session, counter, timestamp, requestId } = input
+    check(Object.keys(input).length === 8 && version === 1 && typeof deviceId === 'string')
+    const device = this.devices.get(deviceId)
+    check(device?.confirmed && device.expires > this.now() && signed(device.key, body, signature))
+    check(device.workspace === workspace && device.session === session)
+    check(typeof timestamp === 'number' && Math.abs(timestamp - this.now()) <= 30000)
+    check(typeof counter === 'number' && Number.isSafeInteger(counter) && counter > device.counter)
+    check(typeof requestId === 'string' && /^[a-zA-Z0-9_-]{8,80}$/u.test(requestId) && !device.requests.has(requestId))
+    const command = parseCommand(input.command)
+    check(device.actions.includes(command.kind) && device.requests.size < 50000)
+    device.counter = counter
+    device.requests.add(requestId)
+    return { deviceId, workspace: device.workspace, session: device.session, command, requestId }
+  }
+}
