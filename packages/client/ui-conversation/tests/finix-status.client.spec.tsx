@@ -109,3 +109,14 @@ it('does not impersonate a model-authored summary with prefabricated Spanish too
   expect(es['status.runningTools']).toBe('Herramientas en ejecución')
   expect(es['status.generatingImage']).toBe('Generación de imagen')
 })
+
+
+it('shows last authentic work alongside an actual tool, never as its current thought', () => {
+  const view = render(<TurnStatus startTime={Date.now()} expiresAfterMs={null} t={key => String(key)}
+    progress={{ phase: 'running-tools', activity: 'searching', operations: 2,
+      publicReasoningSummary: { title: 'Fuentes', paragraph: 'Verifico las fuentes recuperadas.' }, summaryIsLast: true }} />)
+  expect(view.getByText('Verifico las fuentes recuperadas.')).toBeTruthy()
+  expect(view.getByText('status.lastPublicSummary:')).toBeTruthy()
+  expect(view.getByRole('status').getAttribute('data-summary-stale')).toBe('true')
+  expect(view.getByText(/status.searching/u)).toBeTruthy()
+})

@@ -24,6 +24,7 @@ export type TurnActivity =
 export interface TurnProgress {
   readonly reasoningActivityAt?: number
   readonly publicReasoningSummary?: import('./FinixSummaryDisclosure.tsx').FinixSummarySection
+  readonly summaryIsLast?: true
   readonly operations?: number
   readonly plan?: 'status.createPlan'
     | 'status.compareRules' | 'status.researchPlan' | 'status.repairPlan' | 'status.reviewPlan' | undefined
@@ -190,6 +191,15 @@ export function turnProgress(
 
   const turnNodes = nodes.filter(node => nodeTurn(node) === turn.turn)
   const tools = turnNodes.filter(node => node.kind === 'tool-call')
+  // Keep only the newest safe public section from this still-open turn. A
+  // settled assistant step may own the most recent validated update.
+  const summaryNode = [...turnNodes].reverse().find(node => node.kind === 'assistant-step'
+    && (node.data as AssistantChatData).publicReasoningSummary !== undefined)
+  const summaryData = summaryNode?.data as AssistantChatData | undefined
+  const summary = summaryData?.publicReasoningSummary
+  const withSummary = (progress: TurnProgress, isLast: boolean): TurnProgress => summary === undefined
+    ? progress : { ...progress, publicReasoningSummary: summary, ...(isLast ? { summaryIsLast: true as const } : {}) }
+
 
   let runningTool: RunningToolCall | null = null
   for (const node of tools) {
@@ -198,7 +208,7 @@ export function turnProgress(
       runningTool = candidate
     }
   }
-  if (runningTool !== null) return toolProgress(runningTool)
+  if (runningTool !== null) return withSummary(toolProgress(runningTool), true)
 
   let assistantIndex = -1
   let toolIndex = -1
@@ -213,13 +223,11 @@ export function turnProgress(
     const data = assistant.data as AssistantChatData
     const lastBlock = data.blocks.at(-1)
     if (data.status === 'running' && (lastBlock?.kind === 'reasoning' || lastBlock?.kind === 'tool-call')) {
-      return {
+      return withSummary({
         phase: 'thinking', activity: 'thinking',
         ...lastBlock.kind !== 'reasoning' || data.reasoningActivityAt === undefined
           ? {} : { reasoningActivityAt: data.reasoningActivityAt },
-        ...lastBlock.kind !== 'reasoning' || data.publicReasoningSummary === undefined
-          ? {} : { publicReasoningSummary: data.publicReasoningSummary },
-      }
+      }, lastBlock.kind !== 'reasoning' || assistant !== summaryNode || data.publicReasoningSummaryPrevious === true)
     }
     const previous = turnNodes[toolIndex]
     const videoContinuation = previous?.kind === 'tool-call'
@@ -228,8 +236,8 @@ export function turnProgress(
     if (!videoContinuation && assistantIndex > toolIndex && hasAssistantSurface(data)) return null
   }
 
-  if (tools.length > 0) return { phase: 'verifying', activity: 'verifying' }
-  return { phase: 'preparing', activity: 'preparing' }
+  if (tools.length > 0) return withSummary({ phase: 'verifying', activity: 'verifying' }, true)
+  return withSummary({ phase: 'preparing', activity: 'preparing' }, true)
 }
 
 /**

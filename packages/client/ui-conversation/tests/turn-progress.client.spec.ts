@@ -214,12 +214,16 @@ it('keeps task intent out of greetings', () => {
   expect(taskIntent('hola')).toBeUndefined()
 })
 
-it('uses only a public section in the current reasoning phase and gives active tools priority', () => {
+it('retains the last public section through active tools without impersonating current reasoning', () => {
   const thought = assistantNode(4, 'running', 'reasoning')
   const section = { title: 'Revisando los recuentos', paragraph: 'Contrasta la definicion usada por las dos fuentes.' }
   const assistant = { ...thought, data: { ...(thought.data as object), publicReasoningSummary: section } }
   expect(turnProgress(openTimeline(4), [assistant])).toEqual({ phase: 'thinking', activity: 'thinking', publicReasoningSummary: section })
-  expect(turnProgress(openTimeline(4), [assistant, toolNode(4, { running: true, name: 'web_search' })])?.publicReasoningSummary).toBeUndefined()
+  expect(turnProgress(openTimeline(4), [assistant, toolNode(4, { running: true, name: 'web_search' })])).toMatchObject({ phase: 'running-tools', publicReasoningSummary: section, summaryIsLast: true })
+  const settled = { ...assistant, data: { ...(assistant.data as object), status: 'settled' } }
+  expect(turnProgress(openTimeline(4), [settled, toolNode(4, { running: false })])).toMatchObject({ phase: 'verifying', publicReasoningSummary: section, summaryIsLast: true })
+  expect(turnProgress(openTimeline(4), [settled, toolNode(4, { running: false }), assistantNode(4, 'running', 'reasoning')])).toMatchObject({ phase: 'thinking', publicReasoningSummary: section, summaryIsLast: true })
+  expect(turnProgress(openTimeline(5), [settled])?.publicReasoningSummary).toBeUndefined()
   expect(turnProgress(closedTimeline(4), [assistant])).toBeNull()
 })
 

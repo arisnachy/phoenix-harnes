@@ -58,6 +58,8 @@ export interface AssistantChatData {
   /** Timestamp of actual reasoning activity; never includes private text. */
   readonly reasoningActivityAt?: number
   readonly publicReasoningSummary?: { readonly title: string; readonly paragraph: string; readonly receivedAt?: number }
+  /** True for the last validated public update from a previous reasoning block. */
+  readonly publicReasoningSummaryPrevious?: boolean
   readonly time: number
   readonly usage?: unknown
   /** Actual model source of this output; absent when no durable model source exists. */

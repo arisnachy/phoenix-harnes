@@ -20,6 +20,7 @@ function activity(name:unknown): Activity {
 export function projectProgress(events:readonly unknown[],status:string):
 { activity:Activity; operations:number; summary?: { title:string; paragraph:string } } | undefined {
   let began=false
+  let ended=false
   let turn:unknown
   let last:Activity='preparing'
   let summary:Summary|undefined
@@ -29,10 +30,11 @@ export function projectProgress(events:readonly unknown[],status:string):
     if(!record(event)||!record(event.data))continue
     const data=event.data
     if(event.type==='turn/start') {
-      began=true;turn=data.turn;last='preparing';summary=undefined;operations=0;active.clear()
+      began=true;ended=false;turn=data.turn;last='preparing';summary=undefined;operations=0;active.clear()
       continue
     }
-    if(!began || data.turn!==turn)continue
+    if(!began || data.turn!==turn || ended)continue
+    if(event.type==='turn/end'){ended=true;summary=undefined;active.clear();continue}
     if(event.type==='tool/call') {
       operations++
       active.set(data.callId,activity(data.name))
@@ -50,5 +52,6 @@ export function projectProgress(events:readonly unknown[],status:string):
     }
   }
   if(!began)return undefined
-  return { activity:status==='idle'?'idle':([...active.values()].at(-1)??last),operations,...(summary?{ summary }:{}) }
+  const idle=status==='idle'||ended
+  return { activity:idle?'idle':([...active.values()].at(-1)??last),operations,...(!idle&&summary?{ summary }:{}) }
 }

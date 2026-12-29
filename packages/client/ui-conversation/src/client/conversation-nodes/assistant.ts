@@ -38,6 +38,7 @@ interface AssistantState {
   readonly usage: unknown
   readonly reasoningActivityAt?: number | undefined
   readonly publicReasoningSummary?: AssistantChatData['publicReasoningSummary']
+  readonly publicReasoningSummaryPrevious?: boolean
 }
 
 function initialState(turn: number, step: number): AssistantState {
@@ -98,7 +99,11 @@ function updateChunk(state: AssistantState, match: ConversationMatch): Assistant
     }
     case 'reasoning-delta': {
       if (chunk.publicSummary !== undefined && chunk.text === '') {
-        return { ...state, publicReasoningSummary: { ...chunk.publicSummary, receivedAt: match.event.time } }
+        return {
+          ...state,
+          publicReasoningSummary: { ...chunk.publicSummary, receivedAt: match.event.time },
+          publicReasoningSummaryPrevious: false,
+        }
       }
       const previous = blocks[chunk.index]
       blocks[chunk.index] = { kind: 'reasoning', text: (previous?.kind === 'reasoning' ? previous.text : '') + chunk.text }
@@ -131,7 +136,7 @@ function updateChunk(state: AssistantState, match: ConversationMatch): Assistant
     ...state,
     blocks,
     ...chunk.type === 'block-start' && chunk.blockType === 'reasoning'
-      ? { publicReasoningSummary: undefined, reasoningActivityAt: undefined } : {},
+      ? { publicReasoningSummaryPrevious: state.publicReasoningSummary !== undefined, reasoningActivityAt: undefined } : {},
     // Publish a bounded heartbeat from real deltas, not from generated status prose.
     ...chunk.type === 'reasoning-delta' && chunk.text.length > 0
       && (state.reasoningActivityAt === undefined || match.event.time - state.reasoningActivityAt >= 5000)
@@ -258,8 +263,10 @@ function projectAssistant(context: ConversationNodeContext<AssistantState>): Ass
       ...state.usage === undefined ? {} : { usage: state.usage },
       ...status !== 'running' || state.reasoningActivityAt === undefined
         ? {} : { reasoningActivityAt: state.reasoningActivityAt },
-      ...status !== 'running' || state.publicReasoningSummary === undefined
+      ...state.publicReasoningSummary === undefined
         ? {} : { publicReasoningSummary: state.publicReasoningSummary },
+      ...state.publicReasoningSummary !== undefined && (state.publicReasoningSummaryPrevious === true || status !== 'running')
+        ? { publicReasoningSummaryPrevious: true } : {},
       ...settled === undefined ? {} : { finalNode: settled },
       ...provenance === undefined ? {} : { provenance },
     },

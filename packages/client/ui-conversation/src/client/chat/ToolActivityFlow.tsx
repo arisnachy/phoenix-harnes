@@ -1460,13 +1460,13 @@ export function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = 
   const showWait = waiting && !recentReasoning && !progress.operations && !videoStatusKey
   const label = progress.operations ? message + ' · ' + t('status.operations') + ' ' + progress.operations
     : showWait ? t(progress.phase === 'preparing' ? 'status.awaitingFirst' : 'status.awaitingResult') : message
-  const candidateSummary = progress.activity === 'thinking' ? progress.publicReasoningSummary : undefined
+  const candidateSummary = progress.publicReasoningSummary
   const summaryAge = candidateSummary?.receivedAt === undefined ? 0 : Date.now() - candidateSummary.receivedAt
   // A validated summary belongs to the current reasoning block. Never invent a
   // sentence to fill the gap between summaries or erase the last real one just
   // because the CPU sidecar has not emitted a newer result yet.
   const publicSummary = candidateSummary
-  const summaryStale = publicSummary !== undefined && summaryAge >= 24_000
+  const summaryStale = publicSummary !== undefined && (progress.summaryIsLast === true || progress.activity !== 'thinking' || summaryAge >= 24_000)
   const quietModelPhase = (progress.activity === 'thinking' || progress.activity === 'preparing') && videoStatusKey === undefined
   const mediaPhase=videoPhase??(progress.detail==='local_video_generation'?'video':undefined)
   const showClock = !hideClock && (quietModelPhase || elapsedMs >= 15_000)
@@ -1500,6 +1500,7 @@ export function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = 
             {t('image.progressElapsed', { duration })}
           </span>
           <span className={chatCss.imageGenerationNote}>{t('image.progressUnknown')}</span>
+          {publicSummary !== undefined && <span className={chatCss.imageGenerationNote}>{t('status.lastPublicSummary')}: {publicSummary.paragraph}</span>}
         </div>
       </div>
     )
@@ -1515,7 +1516,7 @@ export function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = 
       data-summary-stale={summaryStale ? 'true' : undefined}
       role="status"
       aria-live="polite"
-      title={publicSummary?.title ?? technicalTitle}
+      title={summaryStale ? technicalTitle : publicSummary?.title ?? technicalTitle}
     >
       <button type="button" className={chatCss.finixActivityButton} aria-expanded={expanded}
         aria-label={t('status.activityDetails')} title={t('status.activityDetails')}
@@ -1537,6 +1538,7 @@ export function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = 
       </span>}
       {publicSummary !== undefined ? (
         <span className={chatCss.turnStatusText} style={{ flex: '0 1 auto', whiteSpace: 'normal', lineHeight: 1.35 }}>
+          {summaryStale && !quietModelPhase && !expanded && <span>{label}<br /></span>}
           {summaryStale && <span>{t('status.lastPublicSummary')}: </span>}
           <span>{publicSummary.paragraph}</span>
         </span>

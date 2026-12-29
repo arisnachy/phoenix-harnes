@@ -13,5 +13,5 @@ test('projects only an explicit public summary from the current turn and observe
   assert.ok(!JSON.stringify(p).includes('PRIVATE'))
   assert.ok(!JSON.stringify(p).includes('SECRET'))
   assert.deepEqual(projectProgress([...e,{ seq:5,type:'turn/start',data:{ turn:'b' } }],'running'),{ activity:'preparing',operations:0 })
-  assert.equal(projectProgress(e,'idle')?.activity,'idle')
+  assert.deepEqual(projectProgress(e,'idle'),{ activity:'idle',operations:1 })
 })
