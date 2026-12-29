@@ -22,6 +22,7 @@ public final class MainActivity extends Activity {
     private Button submit, stop;
     private MobileIconButton voice, call;
     private VoiceCapture capture;
+    private CameraQrDialog qrCamera;
     private FinixView finix;
     private LinearLayout progressCard;
     private TextView progressTitle, progressBody;
@@ -144,7 +145,9 @@ public final class MainActivity extends Activity {
             box.addView(label("Elige el QR de PHOENIX Desktop o pega la invitación. Comprueba la huella en ambos dispositivos antes de aceptar.",17,GRAY,false));
             field.setHint("Invitación privada");
             field.setInputType(0x81);
-            Button qr = button("Leer imagen QR",true);
+            Button liveQr = button("Escanear con cámara",true);
+            liveQr.setOnClickListener(v -> scanQrCamera());box.addView(liveQr);
+            Button qr = button("Leer imagen QR",false);
             qr.setOnClickListener(v -> startActivityForResult(new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
                 .setType("image/*").addCategory(android.content.Intent.CATEGORY_OPENABLE).putExtra(android.content.Intent.EXTRA_LOCAL_ONLY,true),17));
             box.addView(qr);
@@ -241,6 +244,17 @@ public final class MainActivity extends Activity {
             } catch (Exception e) { ui.post(() -> notice("No pude leer ese QR. Prueba con la imagen original.")); }
         });
     }
+    private void scanQrCamera() {
+        if(!active||prefs.contains("target"))return;
+        if(checkSelfPermission(android.Manifest.permission.CAMERA)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{android.Manifest.permission.CAMERA},32);return;
+        }
+        if(qrCamera!=null)qrCamera.close();
+        qrCamera=new CameraQrDialog(this,new CameraQrDialog.Result(){
+            public void found(String value){qrCamera=null;field.setText(value);review();}
+            public void error(String value){qrCamera=null;notice(value);}
+        });
+    }
     private void review() {
         try {
             JSONObject target = Channel.invitation(field.getText().toString().trim());
@@ -251,7 +265,7 @@ public final class MainActivity extends Activity {
                     submit.setEnabled(false);
                     worker.execute(() -> {
                         try { channel.pair(target); ui.post(this::show); }
-                        catch (Exception e) { ui.post(() -> { submit.setEnabled(true); notice("No se pudo vincular. Pide otra invitación."); }); }
+                        catch (Exception e) { ui.post(() -> { submit.setEnabled(true); notice(Channel.pairingError(e)); }); }
                     });
                 }).show();
         } catch (Exception e) { notice("Revisa la invitación de Desktop."); }
@@ -520,6 +534,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants) {
         super.onRequestPermissionsResult(request,permissions,grants);
+        if(request==32 && grants.length>0 && grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED && active) scanQrCamera();
         if(request==31 && grants.length>0 && grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED && active && authorized && (voiceAvailable||callActive)) startVoice();
     }
     private void startVoice() {
@@ -564,6 +579,6 @@ public final class MainActivity extends Activity {
         });
     }
     @Override protected void onResume() { super.onResume(); if(finix!=null)finix.onResume(); active=true; refresh(); }
-    @Override protected void onPause() { active=false; endCall(); if(mediaDialog!=null)mediaDialog.dismiss(); if(finix!=null)finix.onPause(); if(capture!=null) capture.cancel(); ui.removeCallbacks(poll); super.onPause(); }
-    @Override protected void onDestroy() { epoch++; endCall(); if(finix!=null)finix.destroy(); if(capture!=null) capture.cancel(); worker.shutdownNow(); super.onDestroy(); }
+    @Override protected void onPause() { active=false; if(qrCamera!=null){qrCamera.close();qrCamera=null;} endCall(); if(mediaDialog!=null)mediaDialog.dismiss(); if(finix!=null)finix.onPause(); if(capture!=null) capture.cancel(); ui.removeCallbacks(poll); super.onPause(); }
+    @Override protected void onDestroy() { epoch++; if(qrCamera!=null){qrCamera.close();qrCamera=null;} endCall(); if(finix!=null)finix.destroy(); if(capture!=null) capture.cancel(); worker.shutdownNow(); super.onDestroy(); }
 }

@@ -17,6 +17,7 @@ import org.json.JSONObject;
 final class Channel {
     private final SharedPreferences prefs;
     private static final String ALIAS = "phoenix-mobile-v1";
+    static final class AccessRejected extends IOException { AccessRejected(){super("access rejected");} }
     Channel(SharedPreferences prefs) { this.prefs = prefs; }
 
     static JSONObject invitation(String value) throws Exception {
@@ -60,7 +61,7 @@ final class Channel {
             c.setRequestProperty("Content-Type","application/json");
             c.setRequestProperty("X-Phoenix-Signature",signature);
             try (OutputStream out = c.getOutputStream()) { out.write(body.getBytes(StandardCharsets.UTF_8)); }
-            if (c.getResponseCode() != 200) throw new IOException("access");
+            if (c.getResponseCode() != 200) throw new AccessRejected();
             try (InputStream in = c.getInputStream(); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
                 byte[] buf = new byte[8192];
                 int n;
@@ -73,6 +74,14 @@ final class Channel {
         } finally { c.disconnect(); }
     }
 
+    static String pairingError(Exception error) {
+        if(error instanceof AccessRejected)return "Desktop rechazó la invitación. Genera un QR nuevo y confirma antes de que caduque.";
+        if(error instanceof SSLException)return "La conexión cifrada no se pudo verificar. Comprueba la huella SHA-256 y genera otro QR.";
+        if(error instanceof SocketTimeoutException||error instanceof ConnectException||error instanceof NoRouteToHostException)
+            return "No pude llegar a tu PC. Comprueba el mismo Wi-Fi, acceso privado y firewall local.";
+        if(error instanceof GeneralSecurityException)return "Android no pudo preparar la clave privada de vinculación. Inténtalo otra vez.";
+        return "No se pudo vincular. Comprueba que el acceso privado está activo y genera un QR nuevo.";
+    }
     synchronized void pair(JSONObject target) throws Exception {
         KeyPairGenerator gen = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore");
         gen.initialize(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)

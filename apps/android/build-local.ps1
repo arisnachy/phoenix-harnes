@@ -19,7 +19,9 @@ if($LASTEXITCODE -ne 0){throw 'Finix stage bundle failed'}
 Copy-Item -LiteralPath (Join-Path $root 'apps/web/public/assets/kira-agents/finix-team.png') -Destination "$work/assets/finix-team.png"
 Copy-Item -LiteralPath (Join-Path $root 'node_modules/.pnpm/three@0.183.2/node_modules/three/LICENSE') -Destination "$work/assets/ThreeJS.txt"
 function Assert-AndroidStep { if ($LASTEXITCODE -ne 0) { throw "Android build failed ($LASTEXITCODE)" } }
-& "$tools/aapt2.exe" link -A "$work/assets" --manifest "$base/AndroidManifest.xml" -I $jar -o "$work/base.apk"
+& "$tools/aapt2.exe" compile --dir "$base/res" -o "$work/resources.zip"
+Assert-AndroidStep
+& "$tools/aapt2.exe" link "$work/resources.zip" -A "$work/assets" --manifest "$base/AndroidManifest.xml" -I $jar -o "$work/base.apk"
 Assert-AndroidStep
 & "$env:JAVA_HOME/bin/javac.exe" -encoding UTF-8 --release 8 -classpath "$jar;$qr" -d "$work/classes" (Get-ChildItem "$base/java" -Filter *.java -Recurse).FullName
 Assert-AndroidStep
