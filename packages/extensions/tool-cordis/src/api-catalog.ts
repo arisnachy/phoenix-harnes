@@ -3403,6 +3403,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'session', description: 'the session that is no longer live in the store.' }],
   },
   {
+    name: 'session/durably-deleted',
+    mode: 'emit',
+    signature: '\'session/durably-deleted\'(id: string, createEmpty: () => Promise<string>): void',
+    summary: 'Emitted only after durable deletion.',
+    description: 'Emitted only after durable deletion. Subscribers may request a new empty session in the same workspace.',
+    parameters: [{ name: 'id', description: 'the durably deleted session identity.' }, { name: 'createEmpty', description: 'creates an empty session in the same authorized workspace.' }],
+  },
+  {
     name: 'session/event',
     mode: 'emit',
     signature: '\'session/event\'(this: Scoped<Session>, session: Session, event: SessionEvent): void',

@@ -1012,6 +1012,24 @@ Types: [Scoped](scope.zh.md)
 
 Source: [`packages/core/session/src/index.ts`](../../packages/core/session/src/index.ts)
 
+<a id="sessiondurably-deleted--emit"></a>
+
+#### `session/durably-deleted` — emit
+
+Emitted only after durable deletion. Subscribers may request a new empty session in the same workspace.
+
+```ts cordis-catalog
+/**
+ * Emitted only after durable deletion. Subscribers may request a new empty session in the same workspace.
+ * @mode emit
+ * @param id - the durably deleted session identity.
+ * @param createEmpty - creates an empty session in the same authorized workspace.
+ */
+'session/durably-deleted'(id: string, createEmpty: () => Promise<string>): void
+```
+
+Source: [`packages/core/session/src/index.ts`](../../packages/core/session/src/index.ts)
+
 <a id="sessionevent--emit"></a>
 
 #### `session/event` — emit

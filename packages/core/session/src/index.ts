@@ -40,7 +40,12 @@ declare module '@phoenix-ai/cordis' {
   }
 
   interface Events {
-    /** Emitted only after durable deletion. Subscribers may request a new empty session in the same workspace. */
+    /**
+     * Emitted only after durable deletion. Subscribers may request a new empty session in the same workspace.
+     * @mode emit
+     * @param id - the durably deleted session identity.
+     * @param createEmpty - creates an empty session in the same authorized workspace.
+     */
     'session/durably-deleted'(id: string, createEmpty: () => Promise<string>): void
     /**
      * Creation announcement during session publication. A synchronous throw vetoes and rolls
