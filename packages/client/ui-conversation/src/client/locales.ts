@@ -741,6 +741,8 @@ export const en = {
  * complete English dictionary while the primary conversation path is native. */
 export const es = {
   ...en,
+  'message.branch': 'Abrir una rama en una conversación nueva',
+  'message.branchUnavailable': 'Disponible solo en el último mensaje de un turno completado',
   'delivery.viewer': 'Entrega en vivo',
   'delivery.open': 'Abrir visor de entregas',
   'delivery.version': 'Versión',

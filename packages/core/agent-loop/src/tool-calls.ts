@@ -1,3 +1,4 @@
+import { selectedEarlierInStep } from './discovery-loop.ts'
 /**
  * Schedules one assistant step's tool calls. Exclusive calls form barriers;
  * parallel calls use a bounded rolling pool and are reclassified before start.
@@ -397,12 +398,18 @@ async function runGroup(
       return
     }
     if (!call.offered) {
+      const selectedHere = selectedEarlierInStep(session.events, turn, step, call.block.name)
+      const guidance = !selectedHere ? notOffered : language === 'es'
+        ? 'La búsqueda ya seleccionó esta herramienta. Está pendiente hasta la siguiente solicitud del modelo; no se ejecutó nada. '
+          + 'No repitas tool_search: comprueba el catálogo nuevo y llama una sola vez si sigue ofrecida.'
+        : 'Discovery already selected this tool for the next model request, not this response; nothing ran. '
+          + 'Do not search again. Check the new catalog and call it once if offered.'
       slots[index] = {
         synthetic: true,
         result: {
-          content: [{ type: 'text', text: notOffered }],
+          content: [{ type: 'text', text: guidance }],
           isError: true,
-          error: { message: notOffered, info: { name: 'ToolNotOffered', code: TOOL_NOT_OFFERED } },
+          error: { message: guidance, info: { name: 'ToolNotOffered', code: TOOL_NOT_OFFERED } },
         },
       }
       return

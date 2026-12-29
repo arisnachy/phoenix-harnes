@@ -84,6 +84,8 @@ describe('local model tool grounding', () => {
       if (policy === 'deny') expect(JSON.stringify(navigation?.data.message.content)).toContain('test-permission-denied')
       if (policy === 'revoke') expect(navigation?.data.error?.code).toBe('UNKNOWN_TOOL')
       expect(results.find(event => event.data.message.source.callId === 'guessed-mail')?.data.error?.code).toBe('TOOL_NOT_OFFERED')
+      expect(JSON.stringify(results.find(event => event.data.message.source.callId === 'guessed-mail')?.data.message.content))
+        .toContain('next model request')
       expect(adapter.requests[2]?.tools?.map(tool => tool.name)).toEqual(expect.arrayContaining(second))
       expect(adapter.requests[2]?.tools?.map(tool => tool.name)).not.toContain(target)
     } finally { await ctx.fiber.dispose() }
@@ -104,6 +106,47 @@ describe('local model tool grounding', () => {
     expect(JSON.stringify(messages)).not.toContain('<tool_call>')
   })
 
+  it('recovers after two malformed tool replies, retains discovery and executes only the native call', async () => {
+    const target = 'mcp__fixture__read_public'
+    const malformed = textResponse('<tool_call><function=mcp__fixture__read_public><parameter=query>bad</parameter></function></tool_call>')
+    const adapter = new MockAdapter([
+      toolCallResponse('discover', 'tool_search', { names: [target] }), malformed, malformed,
+      toolCallResponse('legitimate', target, {}), textResponse('Verified source.'),
+    ])
+    const ctx = await harness(adapter, new MockAdapter([]))
+    const calls: string[] = []
+    try {
+      ctx.tools.register(defineContentToolFixture({ name: target, description: 'Public document', parameters: {},
+        async execute(_args, execution) { calls.push(String(execution.callId)); return [{ type: 'text', text: 'Verified evidence.' }] },
+      }))
+      const agent = ctx.agentLoop.create(SessionId('local-markup-repeat'), { provider: 'phoenix-local', model: 'phoenix-local' })
+      send(agent, 'Read a public document.')
+      await waitForIdle(ctx, agent)
+      expect(calls).toEqual(['legitimate'])
+      expect(adapter.requests[3]?.tools?.map(tool => tool.name)).toContain(target)
+      expect(JSON.stringify(adapter.requests[3]?.messages)).toContain('discover')
+      const end = agent.session.events.findLast(event => event.type === 'turn/end')
+      expect(end?.data.reason.kind).toBe('completed')
+      expect(JSON.stringify(agent.session.events.filter(event => event.type === 'assistant/message'))).not.toContain('<tool_call>')
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('uses one bounded response-only recovery after repeated malformed replies without executing prose', async () => {
+    const malformed = textResponse('<tool_call><function=calendar_event_write></function></tool_call>')
+    const adapter = new MockAdapter([malformed, malformed, malformed,
+      textResponse('I could not verify the source; work remains incomplete.')])
+    const ctx = await harness(adapter, new MockAdapter([]))
+    try {
+      const agent = ctx.agentLoop.create(SessionId('local-markup-fallback'), { provider: 'phoenix-local', model: 'phoenix-local' })
+      send(agent, 'Find information from this source.')
+      await waitForIdle(ctx, agent)
+      expect(adapter.requests).toHaveLength(4)
+      expect(adapter.requests[3]?.tools ?? []).toHaveLength(0)
+      expect(agent.session.events.filter(event => event.type === 'tool/result')).toHaveLength(0)
+      expect(agent.session.events.findLast(event => event.type === 'turn/end')?.data.reason.kind).toBe('completed')
+      expect(JSON.stringify(agent.session.events.filter(event => event.type === 'assistant/message'))).toContain('work remains incomplete')
+    } finally { await ctx.fiber.dispose() }
+  })
   it('rejects unadvertised native calls before permission and dispatch, then allows discovery, cloud, and host calls', async () => {
     const localAdapter = new MockAdapter([
       toolCallResponse('local-off-menu', OFF_MENU_TOOL, {}),
