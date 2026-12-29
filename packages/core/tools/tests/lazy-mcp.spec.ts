@@ -2336,3 +2336,23 @@ it('does not expose a shell excluded by the current agent scope for local Python
     expect(adapter.requests.at(-1)?.tools?.map(t => t.name)).not.toContain('pwsh')
   } finally { dispose(); await ctx.fiber.dispose() }
 })
+
+it('normalizes misplaced local discovery fields inside intent without selecting unrelated tools', async () => {
+  const { ctx, agent } = await mount()
+  Object.assign(agent, { options: { provider: 'phoenix-local' } })
+  let runs = 0
+  ctx.tools.register({ ...tool('phoenix_visualize'), execute: async () => { runs++; return 'chart' } })
+  ctx.tools.register(tool('phoenix_network_intelligence', 'Network diagnostics'))
+  ctx.tools.register(tool('image_generation'))
+  emitAgentEvent(ctx, agent, 'agent/inbox/claimed', { message: message('Crea un gráfico de ejemplo', { kind: 'user' }), turn: 1 })
+  const search = (id:string, args:unknown) => ctx.tools.execute({
+    signal,callId:CallId(id),name:'tool_search',agent,arguments:args,
+  })
+  const found=await search('nested-names',{ intent:{ action:'Crear un gráfico',names:['phoenix_visualize'],query:'grafico chart' },limit:5 })
+  expect(found.value).toMatchObject({ matched:1,selected:1,tools:[expect.objectContaining({ name:'phoenix_visualize' })] })
+  expect((await search('nested-repair',{ intent:{ action:'Crear un gráfico',names:['phoenix_visualize'],repair:'phoenix_visualize',query:'phoenix_visualize' } })).value)
+    .toMatchObject({ selected:1,tools:[expect.objectContaining({ name:'phoenix_visualize' })] })
+  expect((await search('nested-unauthorized-media',{ intent:{ action:'Generate image',names:['image_generation'],repair:'image_generation' } })).value)
+    .toMatchObject({ selected:0 })
+  expect(runs).toBe(0)
+})

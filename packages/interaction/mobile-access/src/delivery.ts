@@ -56,3 +56,55 @@ export function projectDelivery(meta: unknown) {
   if (mime !== 'application/vnd.phoenix.delivery+json' || !record(data) || typeof data.document !== 'string') return undefined
   return { title, text: data.document, figures: Array.isArray(data.visuals) ? data.visuals.slice(0, 8).flatMap(figure) : [] }
 }
+
+function canvasKeys(value:Record<string, unknown>, allowed:readonly string[]):boolean {
+  return Object.keys(value).every(key=>allowed.includes(key))
+}
+
+function canvasText(value:unknown,max=2000):value is string {
+  return typeof value==='string'&&value.trim().length>0&&value.length<=max
+}
+
+/** Render only the explicit readonly chart/table subset of a visible assistant canvas.
+ * @param text - Public assistant message contents.
+ * @returns A bounded display-only projection, or undefined for unsupported content.
+ */
+export function projectAssistantCanvas(text:string): ReturnType<typeof projectDelivery> {
+  if(text.length>200000)return undefined
+  const fences=[...text.matchAll(/^ {0,3}\x60{3}json[ \t]*\r?\n([\s\S]*?)\r?\n {0,3}\x60{3}[ \t]*(?=\r?$)/gmi)]
+  if(fences.length!==1)return undefined
+  const fence=fences[0]
+  if(!fence||!fence[1]||fence[1].length>64000)return undefined
+  let spec:unknown
+  try{spec=JSON.parse(fence[1])}catch{return undefined}
+  if(!record(spec)||!canvasKeys(spec,['component','version','props'])||spec.component!=='ui_canvas'||spec.version!==1||!record(spec.props))return undefined
+  const { title,subtitle,children }=spec.props
+  if(!canvasKeys(spec.props,['title','subtitle','children'])||!canvasText(title,240)||
+    (subtitle!==undefined&&!canvasText(subtitle))||!Array.isArray(children)||children.length<1||children.length>24)return undefined
+  const captions:string[]=subtitle?[subtitle]:[]
+  const figures:Array<ReturnType<typeof figure>[number]>=[]
+  for(const child of children){
+    if(!record(child))return undefined
+    if(child.type==='caption'||child.type==='text'||child.type==='heading'){
+      if(!canvasKeys(child,['type','text'])||!canvasText(child.text))return undefined
+      captions.push(child.text)
+    }else if(child.type==='chart'){
+      if(!canvasKeys(child,['type','title','points'])||(child.title!==undefined&&!canvasText(child.title,240))||
+        !Array.isArray(child.points)||child.points.length<1||child.points.length>120)return undefined
+      const points=child.points
+      if(!points.every(p=>record(p)&&canvasKeys(p,['label','value'])&&canvasText(p.label,240)&&typeof p.value==='number'&&Number.isFinite(p.value)))return undefined
+      const chart=figure({ title:child.title??title,data:{ visualType:'chart',chartType:'bar',xKey:'Categoría',
+        series:[{ dataKey:'value',label:'Valor' }],data:points.map(p=>({ Categoría:p.label,value:p.value })) } })
+      if(!chart.length)return undefined
+      figures.push(...chart)
+    }else if(child.type==='table'){
+      if(!canvasKeys(child,['type','columns','rows']))return undefined
+      const table=figure({ title,data:{ visualType:'table',columns:child.columns,rows:child.rows } })
+      if(!table.length)return undefined
+      figures.push(...table)
+    }else return undefined
+  }
+  if(!figures.length)return undefined
+  const prose=[text.slice(0,fence.index).trim(),...captions,text.slice(fence.index+fence[0].length).trim()].filter(Boolean).join('\n\n')
+  return { title,text:prose,figures }
+}

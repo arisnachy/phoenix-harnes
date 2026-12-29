@@ -1,4 +1,4 @@
-import { projectDelivery } from './delivery.ts'
+import { projectAssistantCanvas, projectDelivery } from './delivery.ts'
 import { projectProgress } from './progress.ts'
 import { mediaForSession, readMediaChunk, type MobileMediaRef, type ReadMedia } from './media.ts'
 import type { Agent } from '@phoenix-ai/dsh-agent'
@@ -70,6 +70,11 @@ export function sessionDispatch(
       const text = content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
       const transport=human&&'clientTransport' in row.data.source ? row.data.source.clientTransport : undefined
       const origin=transport==='phoenix-mobile'?'android':transport==='host-rpc'?'host':undefined
+      const canvas = row.type === 'assistant/message' ? projectAssistantCanvas(text) : undefined
+      if (canvas) {
+        messages.push({ seq:row.seq,role:'delivery',...canvas,...(media.length?{ media }:{}) })
+        continue
+      }
       if (text || media.length) messages.push({
         seq: row.seq, role: human ? 'user' : 'assistant', ...(origin?{ origin }:{}), text, ...(media.length?{ media }:{}),
       })

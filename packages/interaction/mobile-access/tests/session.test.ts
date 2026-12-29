@@ -87,3 +87,19 @@ test('tool chatter does not displace visible messages or spoof client origin',as
     { seq:2,role:'user',text:'android',origin:'host' },
   ] })
 })
+
+test('mobile projects explicit read-only ui_canvas chart and caption, not ordinary JSON or private actions',async()=>{
+  const canvas={ component:'ui_canvas',version:1,props:{ title:'Huerto escolar',children:[
+    { type:'caption',text:'Datos de ejemplo' },{ type:'chart',title:'Altura cm',points:[{ label:'Lun',value:1.2 },{ label:'Mar',value:1.5 }] },
+  ] } }
+  const fence=(value:unknown)=>'Aquí está tu gráfico.\n\n'+String.fromCharCode(96).repeat(3)+'json\n'+JSON.stringify(value)+'\n'+String.fromCharCode(96).repeat(3)
+  const invalid={ ...canvas,props:{ ...canvas.props,children:[...canvas.props.children,{ type:'button',label:'Enviar',prompt:'private action',action:'submit' }] } }
+  const texts=[fence(canvas),fence({ example:canvas }),fence(invalid)]
+  const events=texts.map((text,i)=>({ seq:i+1,type:'assistant/message',data:{ message:{ content:[{ type:'text',text }] } } }))
+  const agent={ id:'s',status:'idle',session:{ events,surface:{ nodes:[1,2,3] } } }
+  const run=sessionDispatch('w',()=>agent as never,createUserMessage)
+  const result=await run({ workspace:'w',session:'s',deviceId:'d',requestId:'12345678',command:{ kind:'session.read' } }) as { messages:Array<{ role:string;text:string;figures?:unknown }> }
+  assert.deepEqual(result.messages[0],{ seq:1,role:'delivery',title:'Huerto escolar',text:'Aquí está tu gráfico.\n\nDatos de ejemplo',figures:[{ title:'Altura cm',bars:true,chartType:'bar',labels:['Categoría','Valor'],rows:[['Lun',1.2],['Mar',1.5]] }] })
+  assert.equal(result.messages[1]?.text,texts[1])
+  assert.equal(result.messages[2]?.text,texts[2])
+})
