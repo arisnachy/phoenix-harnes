@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import tempfile
+import textwrap
 import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
@@ -149,8 +150,12 @@ DESIGN_PRESETS = {
 }
 DESIGN_PRESET_NAMES = ("auto", "academic_classic", *DESIGN_PRESETS)
 
+SCIENTIFIC_DOCUMENTS = ("original_research", "systematic_review", "narrative_review",
+                        "journal_manuscript", "research_protocol")
+
+
 def resolve_design_preset(data, presentation):
-    """Choose a stable style by context; respect explicit user selection."""
+    """Choose a stable topic-appropriate style; explicit user choices prevail."""
     if presentation in ("academic", "journal"):
         return "academic_classic"
     selected = data.get("design_preset", "auto")
@@ -159,28 +164,69 @@ def resolve_design_preset(data, presentation):
     doc_type = data.get("document_type")
     if doc_type == "policy_report":
         return "executive_amber"
-    if doc_type in ("original_research", "systematic_review", "narrative_review",
-                    "journal_manuscript", "research_protocol"):
-        return "clinical_teal"
-    if doc_type == "thesis":
-        if data.get("visual_preference") == "premium":
-            title = unicodedata.normalize("NFKD", data.get("title", "")).lower()
-            title = "".join(ch for ch in title if not unicodedata.combining(ch))
-            if any(term in title for term in ("salud", "medicina", "clinica", "hospital", "neuro")):
-                return "clinical_teal"
-            return "research_violet"
+    if doc_type == "thesis" and data.get("visual_preference") != "premium":
         return "minimal_graphite"
-    if doc_type == "monograph":
-        return "editorial_navy"
     title = unicodedata.normalize("NFKD", data.get("title", "")).lower()
     title = "".join(c for c in title if not unicodedata.combining(c))
-    if any(w in title for w in ("salud", "clinica", "medicina", "neuro", "farmaco")):
+    if any(w in title for w in ("salud", "clinica", "medicina", "neuro", "farmaco", "diabetes", "hospital")):
         return "clinical_teal"
     if any(w in title for w in ("negocio", "empresa", "mercado", "finanza", "estrateg")):
         return "executive_amber"
     if any(w in title for w in ("arte", "creativ", "diseno", "cultura", "novela")):
         return "creative_coral"
+    if re.search(r"\b(?:ia|ai|inteligencia artificial|machine learning|modelo local|cuantizacion|tecnologia|informatica|software|computacion|hardware)\b", title):
+        return "ocean_blue"
+    if any(w in title for w in ("biotecnologia", "ecologia", "biodiversidad", "ecosistema")):
+        return "biotech_green"
+    if doc_type in SCIENTIFIC_DOCUMENTS or doc_type == "thesis":
+        return "research_violet"
     return "editorial_navy"
+
+
+def color_luminance(hex_value):
+    rgb = [int(hex_value[i:i+2], 16) / 255 for i in (1, 3, 5)]
+    linear = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in rgb]
+    return sum(v * weight for v, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
+
+
+def contrast_ratio(first, second):
+    a, b = sorted((color_luminance(first), color_luminance(second)))
+    return (b + 0.05) / (a + 0.05)
+
+
+def pale_accent(accent):
+    return "#" + "".join(f"{round(255 * .90 + int(accent[i:i+2], 16) * .10):02x}" for i in (1, 3, 5))
+
+
+def resolve_design_tokens(data, presentation):
+    """A bounded, inert style contract, never arbitrary CSS or drawing code."""
+    preset = resolve_design_preset(data, presentation)
+    tokens = dict(DESIGN_PRESETS.get(preset, {
+        "navy": "#171717", "accent": "#171717", "highlight": "#777777",
+        "paper": "#ffffff", "title": "#171717", "shape": "minimal",
+    }))
+    overrides = data.get("design_overrides", {})
+    if not isinstance(overrides, dict) or any(k not in tokens for k in overrides):
+        raise ValueError("design_overrides must contain only registered design tokens")
+    if overrides and presentation in ("academic", "journal"):
+        raise ValueError("decorative design_overrides require hybrid or editorial presentation")
+    shapes = {entry["shape"] for entry in DESIGN_PRESETS.values()}
+    for key, value in overrides.items():
+        if key == "shape":
+            if not isinstance(value, str) or value not in shapes:
+                raise ValueError("design_overrides.shape must be a registered cover composition")
+        elif not isinstance(value, str) or re.fullmatch(r"#[0-9A-Fa-f]{6}", value) is None:
+            raise ValueError("design color overrides require #RRGGBB hex colors")
+        tokens[key] = value
+    if ("title" in overrides or "paper" in overrides) and contrast_ratio(tokens["title"], tokens["paper"]) < 4.5:
+        raise ValueError("title and paper colors need at least 4.5:1 contrast")
+    if ("accent" in overrides or "paper" in overrides) and contrast_ratio(tokens["accent"], tokens["paper"]) < 4.5:
+        raise ValueError("accent and paper colors need at least 4.5:1 contrast")
+    if "navy" in overrides and contrast_ratio(tokens["navy"], "#ffffff") < 4.5:
+        raise ValueError("navy cover text/background needs at least 4.5:1 white contrast")
+    return preset, tokens
+
+
 DOCUMENT_TYPES = ("brief", "monograph", "research_protocol", "narrative_review",
                   "systematic_review", "original_research", "thesis", "journal_manuscript", "policy_report")
 SECTION_ALIASES = {
@@ -263,9 +309,33 @@ def editorial_visual_requirements(report):
     return {}
 
 
+def table_cell_citation_keys(value):
+    text = str(value).strip()
+    if re.fullmatch(r"@[A-Za-z0-9_-]{1,64}", text):
+        return [text[1:]]
+    return citation_keys(text)
+
+
+def format_table_cell(value, refs, style, numbers):
+    text = str(value)
+    if re.fullmatch(r"@[A-Za-z0-9_-]{1,64}", text.strip()):
+        return citation_string(text.strip()[1:], refs, style, numbers)
+    return format_text(text, refs, style, numbers)
+
+
+def figure_width_points(chart, available):
+    size = chart.get("size", "standard")
+    if size not in ("compact", "standard", "wide"):
+        raise ValueError("figure size must be compact, standard or wide")
+    return min({"compact": 300, "standard": 420, "wide": available}[size], available)
+
+
 def visual_notes(item, refs, style, numbers):
     """Print source, actual method and observed sample/units beneath each scientific visual."""
-    result = ["Fuente: " + citation_string(item["source_key"], refs, style, numbers)]
+    keys = list(dict.fromkeys([item["source_key"], *(key for row in item.get("rows", []) for cell in row
+                                                     for key in table_cell_citation_keys(cell))]))
+    result = [("Fuente: " if len(keys) == 1 else "Fuentes: ") + ", ".join(
+        citation_string(key, refs, style, numbers) for key in keys)]
     for key, label in (("sample_size", "Tamaño muestral (n)"),
                        ("units", "Unidades"), ("method", "Método"),
                        ("interval_label", "Intervalos"), ("statistical_note", "Análisis estadístico"),
@@ -274,6 +344,21 @@ def visual_notes(item, refs, style, numbers):
         if value is not None and str(value).strip():
             result.append(label + ": " + str(value))
     return result
+
+def validate_heatmap(entry):
+    columns, rows, matrix = entry.get("labels"), entry.get("y_labels"), entry.get("matrix")
+    def valid_labels(labels):
+        return (isinstance(labels, list) and 1 <= len(labels) <= 12
+                and all(isinstance(label, str) and 0 < len(label.strip()) <= 25 for label in labels)
+                and len(set(labels)) == len(labels))
+    if not valid_labels(columns) or not valid_labels(rows) or not isinstance(matrix, list) or len(matrix) != len(rows):
+        raise ValueError("heatmap requires 1-12 unique x/y labels and a matched matrix")
+    if any(not isinstance(row, list) or len(row) != len(columns) or
+           any(not isinstance(v, (float, int)) or isinstance(v, bool) or not math.isfinite(v) for v in row) for row in matrix):
+        raise ValueError("heatmap matrix must be rectangular, finite and completely observed")
+    if any(key in entry for key in ("ci_low", "ci_high", "values", "x_values")):
+        raise ValueError("heatmap uses matrix, not a one-dimensional value or interval series")
+
 
 def validate(data):
     if not isinstance(data, dict):
@@ -291,7 +376,7 @@ def validate(data):
         raise ValueError("thesis citation style must be explicitly APA 7 or Vancouver")
     if data.get("style", "apa") not in ("apa", "apa7", "vancouver", "ama"):
         raise ValueError("style must be apa, apa7, vancouver or ama")
-    resolved_presentation = data.get("presentation", "journal" if (data.get("document_type") == "journal_manuscript" or data.get("journal_requirements", {}).get("journal")) else ("hybrid" if data.get("quality_profile", "professional") == "professional" else "academic"))
+    resolved_presentation = data.get("presentation", "journal" if (data.get("document_type") == "journal_manuscript" or data.get("journal_requirements", {}).get("journal")) else ("hybrid" if data.get("quality_profile", "professional") in ("professional", "professional_brief") else "academic"))
     if data.get("quality_profile") == "professional_brief" and data.get("document_type") != "brief":
         raise ValueError("professional_brief is permitted only for explicit brief")
     if resolved_presentation not in PRESENTATIONS:
@@ -299,6 +384,7 @@ def validate(data):
     selected_design = data.get("design_preset", "auto")
     if selected_design not in DESIGN_PRESET_NAMES:
         raise ValueError("design_preset must be one of the registered modern design names")
+    resolve_design_tokens(data, resolved_presentation)
     if data.get("visual_preference", "standard") not in ("standard", "premium"):
         raise ValueError("visual_preference must be standard or premium")
     if resolved_presentation in ("academic", "journal") and selected_design not in ("auto", "academic_classic"):
@@ -470,6 +556,8 @@ def validate(data):
         if any(not isinstance(row, list) or len(row) != len(columns)
                or any(not isinstance(cell, (str, int, float)) or len(str(cell)) > 550 for cell in row) for row in rows):
             raise ValueError("table row must match headers and contain simple values")
+        if any(key not in cited for row in [columns, *rows] for cell in row for key in table_cell_citation_keys(cell)):
+            raise ValueError("each table citation must resolve to a manuscript source")
         validate_visual_metadata(entry, "table")
     if not isinstance(data.get("charts", []), list) or len(data.get("charts", [])) > 20:
         raise ValueError("charts must be an array of up to 20 entries")
@@ -477,9 +565,14 @@ def validate(data):
     for entry in data.get("charts", []):
         if not isinstance(entry, dict) or entry.get("source_key") not in cited:
             raise ValueError("each data chart must cite a referenced source_key")
+        figure_width_points(entry, 420)
         kind = entry.get("type", "bar")
-        if kind not in ("bar", "horizontal_bar", "line", "scatter", "forest", "lollipop", "area", "donut"):
-            raise ValueError("chart type must be bar, horizontal_bar, line, scatter, forest, lollipop, area or donut")
+        if kind not in ("bar", "horizontal_bar", "line", "scatter", "forest", "lollipop", "area", "donut", "dot", "step", "heatmap"):
+            raise ValueError("Unsupported chart type")
+        if kind == "heatmap":
+            validate_visual_metadata(entry, "figure")
+            validate_heatmap(entry)
+            continue
         vals = entry.get("values", [])
         labs = entry.get("labels", [])
         if not isinstance(labs, list) or not isinstance(vals, list) or not 1 <= len(vals) <= 15 or len(vals) != len(labs):
@@ -504,11 +597,13 @@ def validate(data):
             left >= right for left, right in zip(x_values, x_values[1:])
         ):
             raise ValueError("area requires strictly increasing observed x_values")
-        if kind == "scatter" and x_values is None:
-            raise ValueError("scatter requires actual numeric x_values")
+        if kind in ("scatter", "step") and x_values is None:
+            raise ValueError(kind + " requires actual numeric x_values")
         if x_values is not None and (not isinstance(x_values, list) or len(x_values) != len(vals) or
             any(not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) for value in x_values)):
             raise ValueError("x_values must be finite numbers aligned to observations")
+        if kind == "step" and (len(vals) < 2 or any(a >= b for a, b in zip(x_values, x_values[1:]))):
+            raise ValueError("step requires at least two strictly increasing x_values")
         if kind != "forest" and ("ci_low" in entry or "ci_high" in entry):
             lows, highs = entry.get("ci_low"), entry.get("ci_high")
             if not isinstance(lows, list) or not isinstance(highs, list) or len(lows) != len(vals) or len(highs) != len(vals):
@@ -700,7 +795,7 @@ def bibliography(ref, style, number):
 
 def chart_image(chart, folder, ordinal, accent="#087783"):
     """Draw observed bars, lollipops, area, composition, trends and confidence intervals."""
-    labels, values = chart["labels"], chart["values"]
+    labels, values = chart["labels"], chart.get("values", [])
     kind = chart.get("type", "bar")
     image = Image.new("RGB", (1200, 650), "white")
     draw = ImageDraw.Draw(image)
@@ -709,12 +804,15 @@ def chart_image(chart, folder, ordinal, accent="#087783"):
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
     ) if Path(p).is_file()), None)
-    font = ImageFont.truetype(font_file, 19) if font_file else ImageFont.load_default()
-    small = ImageFont.truetype(font_file, 16) if font_file else ImageFont.load_default()
+    compact = chart.get("size") == "compact"
+    font = ImageFont.truetype(font_file, 28 if compact else 24) if font_file else ImageFont.load_default()
+    small = ImageFont.truetype(font_file, 24 if compact else 20) if font_file else ImageFont.load_default()
     ink, grid = "#243442", "#e0e7eb"
     left, right, top, bottom = 140, 1100, 75, 510
 
     def fmt(v):
+        if v == 0 or 0.01 <= abs(v) < 1_000_000:
+            return f"{v:,.2f}".rstrip("0").rstrip(".")
         return f"{v:.3g}"
 
     def bounds(numbers, include_zero=False):
@@ -731,7 +829,42 @@ def chart_image(chart, folder, ordinal, accent="#087783"):
     lows = chart.get("ci_low", values)
     highs = chart.get("ci_high", values)
     all_values = [*values, *lows, *highs]
-    if kind == "donut":
+    if kind == "heatmap":
+        row_labels, matrix = chart["y_labels"], chart["matrix"]
+        measured = [value for row in matrix for value in row]
+        low, high = min(measured), max(measured)
+        rgb = tuple(int(accent[i:i+2], 16) for i in (1, 3, 5))
+        x0, x1, y0, y1 = 245, 930, 95, 500
+        cw, ch = (x1-x0)/len(labels), (y1-y0)/len(row_labels)
+        def shade(t):
+            return tuple(round(248+(component-248)*t) for component in rgb)
+        for i, label in enumerate(labels):
+            lines = textwrap.wrap(label, width=max(4, int(cw/(12 if compact else 10))))
+            draw.multiline_text((x0+(i+.5)*cw, y1+12), "\n".join(lines), fill=ink, font=small, anchor="ma", align="center", spacing=2)
+        for j, label in enumerate(row_labels):
+            lines = textwrap.wrap(label, width=18 if compact else 23)
+            draw.multiline_text((x0-12, y0+(j+.5)*ch), "\n".join(lines), fill=ink, font=small, anchor="rm", align="right", spacing=2)
+            for i, value in enumerate(matrix[j]):
+                t = (value-low)/(high-low) if high > low else .5
+                fill = shade(t)
+                draw.rectangle((x0+i*cw, y0+j*ch, x0+(i+1)*cw, y0+(j+1)*ch), fill=fill, outline="white", width=2)
+                if cw >= 60 and ch >= 25:
+                    luminance = color_luminance("#"+"".join(f"{c:02x}" for c in fill))
+                    draw.text((x0+(i+.5)*cw, y0+(j+.5)*ch), fmt(value), fill="white" if luminance < .18 else "#17212a", font=small, anchor="mm")
+        if high == low:
+            draw.rectangle((1000, 140, 1030, 170), fill=shade(.5))
+            draw.text((1040, 155), fmt(low), fill=ink, font=small, anchor="lm")
+        else:
+            for j in range(200):
+                y = 140+j
+                draw.line((1000, y, 1030, y), fill=shade(1-j/199), width=1)
+            draw.text((1040, 140), fmt(high), fill=ink, font=small, anchor="lm")
+            draw.text((1040, 339), fmt(low), fill=ink, font=small, anchor="lm")
+        draw.text((1020, 365), str(chart.get("units") or "Valor")[:22], fill=ink, font=small, anchor="mt")
+        draw.text(((x0+x1)/2, 575), str(chart.get("x_label") or "")[:60], fill=ink, font=font, anchor="mt")
+        if chart.get("y_label"):
+            draw.text((15, 22), str(chart["y_label"])[:60], fill=ink, font=font)
+    elif kind == "donut":
         # Donuts are only permitted for independently sourced, exhaustive 100% compositions.
         palette = [accent, "#307c94", "#d3a35f", "#62758f", "#8da69c",
                    "#b27d82", "#b4a4bf", "#7f9e60"]
@@ -747,7 +880,7 @@ def chart_image(chart, folder, ordinal, accent="#087783"):
         draw.ellipse((335, 200, 520, 385), fill="white")
         draw.text((393, 278), "100%", fill=ink, font=font)
         draw.text((390, 565), "Composición porcentual observada", fill=ink, font=font)
-    elif kind in ("forest", "horizontal_bar", "lollipop"):
+    elif kind in ("forest", "horizontal_bar", "lollipop", "dot"):
         low, high = bounds(all_values, kind in ("horizontal_bar", "lollipop"))
         x_left, x_right = 330, 970
         xx = lambda v: x_left + (v-low)/(high-low)*(x_right-x_left)
@@ -773,6 +906,11 @@ def chart_image(chart, folder, ordinal, accent="#087783"):
                     draw.line((xx(bound),y-7,xx(bound),y+7),fill=accent,width=2)
                 draw.rectangle((xx(v)-7,y-7,xx(v)+7,y+7),fill=accent)
                 draw.text((985,y-10),f"{fmt(v)} [{fmt(lo)}, {fmt(hi)}]",fill=ink,font=small)
+            elif kind == "dot":
+                if "ci_low" in chart:
+                    draw.line((xx(lows[i]), y, xx(highs[i]), y), fill=accent, width=3)
+                draw.ellipse((xx(v)-8, y-8, xx(v)+8, y+8), fill=accent)
+                draw.text((985,y-10),fmt(v),fill=ink,font=small)
             elif kind == "lollipop":
                 draw.line((xx(0), y, xx(v), y), fill=accent, width=5)
                 draw.ellipse((xx(v)-9, y-9, xx(v)+9, y+9), fill=accent)
@@ -793,7 +931,7 @@ def chart_image(chart, folder, ordinal, accent="#087783"):
         draw.line((left,bottom,right,bottom),fill=ink,width=3)
         if low<=0<=high:
             draw.line((left,yy(0),right,yy(0)),fill="#8695a0",width=2)
-        if kind in ("scatter", "area"):
+        if kind in ("scatter", "area", "step"):
             xs=chart["x_values"]
             x_low,x_high=bounds(xs)
             xx=lambda v:left+(v-x_low)/(x_high-x_low)*(right-left)
@@ -822,6 +960,9 @@ def chart_image(chart, folder, ordinal, accent="#087783"):
         elif kind != "area":
             if kind == "line" and len(points)>1:
                 draw.line(points,fill=accent,width=4)
+            if kind == "step":
+                for (px, py), (nx, ny) in zip(points, points[1:]):
+                    draw.line((px, py, nx, py, nx, ny), fill=accent, width=4)
             for x,y in points:
                 draw.ellipse((x-7,y-7,x+7,y+7),fill=accent)
         if "ci_low" in chart:
@@ -880,12 +1021,9 @@ def main():
     key_points_label = "Key Points" if journal.get("journal") or presentation == "journal" else "Puntos clave"
     institutional = report.get("institutional_rules", {})
     editorial = presentation in ("editorial", "hybrid")
-    design_preset = resolve_design_preset(report, presentation)
-    tokens = DESIGN_PRESETS.get(design_preset, {
-        "navy": "#171717", "accent": "#171717", "highlight": "#777777",
-        "paper": "#ffffff", "title": "#171717", "shape": "minimal",
-    })
+    design_preset, tokens = resolve_design_tokens(report, presentation)
     accent = tokens["accent"]
+    table_fill = pale_accent(accent) if editorial else "#eeeeee"
     first_order = []
     for section in [*report["sections"], *report.get("appendices", [])]:
         for key in citation_keys(section["text"]):
@@ -1031,10 +1169,10 @@ def main():
             repeat.set(qn("w:val"), "true")
             header_row._tr.get_or_add_trPr().append(repeat)
             for cell, value in zip(header_row.cells, item["columns"]):
-                cell.text = str(value)
+                cell.text = format_table_cell(value, refs, style, numbers)
                 for run in cell.paragraphs[0].runs: run.bold = True
                 shading = OxmlElement("w:shd")
-                shading.set(qn("w:fill"), "E7EFF2" if editorial else "F0F0F0")
+                shading.set(qn("w:fill"), table_fill[1:].upper())
                 cell._tc.get_or_add_tcPr().append(shading)
             for row_values in item["rows"]:
                 for cell, value in zip(tab.add_row().cells, row_values):
@@ -1051,7 +1189,7 @@ def main():
             fig_caption.add_run("Figura " + str(ix) + ". ").bold = True
             fig_caption.add_run(clean_visual_title(chart.get("title", "Gráfico"))).italic = True
             usable_inches = max(2.0, (paper[0] - 2 * margin_cm * 72 / 2.54) / 72)
-            doc.add_picture(str(path), width=Inches(min(5.8, usable_inches)))
+            doc.add_picture(str(path), width=Inches(figure_width_points(chart, usable_inches * 72) / 72))
             for note_line in visual_notes(chart, refs, style, numbers):
                 doc.add_paragraph(note_line)
     if report.get("declarations"):
@@ -1222,12 +1360,12 @@ def main():
             cell_style = ParagraphStyle("TableCell" + str(ix), parent=small,
                                         fontSize=8.5 if editorial else 8,
                                         leading=12 if editorial else 11, spaceAfter=0)
-            cells = [[Paragraph(html.escape(str(value)), cell_style) for value in row]
+            cells = [[Paragraph(html.escape(format_table_cell(value, refs, style, numbers)), cell_style) for value in row]
                      for row in [item["columns"], *item["rows"]]]
             tab = LongTable(cells, colWidths=col_widths,
                             repeatRows=1, hAlign="LEFT")
             tab.setStyle(TableStyle([
-                ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#e9f3f4") if editorial else colors.HexColor("#eeeeee")),
+                ("BACKGROUND", (0,0), (-1,0), colors.HexColor(table_fill)),
                 ("TEXTCOLOR", (0,0), (-1,0), heading_ink),
                 ("BOTTOMPADDING", (0,0), (-1,-1), 7),
                 ("TOPPADDING", (0,0), (-1,-1), 7),
@@ -1243,7 +1381,7 @@ def main():
         para("Figuras", h1)
         for ix, (chart, path) in enumerate(figures, 1):
             para(f"Figura {ix}. {clean_visual_title(chart.get('title','Gráfico'))}", caption_style)
-            figure_width = min(420, content_width)
+            figure_width = figure_width_points(chart, content_width)
             story.append(PdfImage(str(path), width=figure_width, height=figure_width * 650 / 1200))
             for note_line in visual_notes(chart, refs, style, numbers):
                 para(note_line, small)
@@ -1412,7 +1550,7 @@ def main():
 
     chunks = []
     chunks.append("<!doctype html><html lang='es'><meta charset='utf-8'><title>"+html.escape(title)+"</title>")
-    chunks.append("<style>:root{--ink:"+tokens["title"]+";--accent:"+accent+";--paper:"+tokens["paper"]+"}body{font:17px/1.65 system-ui,Georgia,serif;max-width:880px;margin:44px auto;padding:0 22px;color:var(--ink);background:var(--paper)}h1,h2{line-height:1.3}h2{color:var(--accent);border-bottom:1px solid #d9e3e6;padding-bottom:.45em}a{color:var(--accent)}nav{padding:20px 0}.ref{font-size:.88em;margin:9px 0}figure img{width:100%}table{border-collapse:collapse;width:100%;font-size:.88em;display:block;overflow-x:auto}td,th{border-bottom:1px solid #dce5ea;padding:9px;text-align:left}th{background:#e9f3f4}.apa-references .ref{padding-left:1.27cm;text-indent:-1.27cm;margin:.7em 0}@media print{body{max-width:none;margin:0;background:white}figure,table{break-inside:avoid}}</style>")
+    chunks.append("<style>:root{--ink:"+tokens["title"]+";--accent:"+accent+";--paper:"+tokens["paper"]+"}body{font:17px/1.65 system-ui,Georgia,serif;max-width:880px;margin:44px auto;padding:0 22px;color:var(--ink);background:var(--paper)}h1,h2{line-height:1.3}h2{color:var(--accent);border-bottom:1px solid #d9e3e6;padding-bottom:.45em}a{color:var(--accent)}nav{padding:20px 0}.ref{font-size:.88em;margin:9px 0}figure img{width:100%}table{border-collapse:collapse;width:100%;font-size:.88em;display:block;overflow-x:auto}td,th{border-bottom:1px solid #dce5ea;padding:9px;text-align:left}th{background:"+table_fill+"}.apa-references .ref{padding-left:1.27cm;text-indent:-1.27cm;margin:.7em 0}@media print{body{max-width:none;margin:0;background:white}figure,table{break-inside:avoid}}</style>")
     chunks.append("<h1>"+html.escape(title)+"</h1>")
     chunks.append("<p>"+html.escape(" · ".join(str(cover.get(k,"")) for k in ("institution","faculty","degree","date") if cover.get(k)))+"</p>")
     for author in authors: chunks.append("<p class='ref'>"+html.escape(author)+"</p>")
@@ -1433,13 +1571,13 @@ def main():
         chunks.extend("<th scope='col'>"+html.escape(str(c))+"</th>" for c in item["columns"])
         chunks.append("</tr></thead><tbody>")
         for row in item["rows"]:
-            chunks.append("<tr>"+"".join("<td>"+html.escape(str(cell))+"</td>" for cell in row)+"</tr>")
+            chunks.append("<tr>"+"".join("<td>"+html.escape(format_table_cell(cell, refs, style, numbers))+"</td>" for cell in row)+"</tr>")
         chunks.append("</tbody></table>")
         for note_line in visual_notes(item, refs, style, numbers):
             chunks.append("<p class='ref'>"+html.escape(note_line)+"</p>")
         chunks.append("</figure>")
     for ix, (chart,path) in enumerate(figures,1):
-        chunks.append("<figure><figcaption>Figura "+str(ix)+". "+html.escape(clean_visual_title(chart.get("title","Figura")))+"</figcaption><img alt='"+html.escape(str(chart.get("alt_text") or chart.get("title","Gráfico")))+"' src='"+html.escape(path.name)+"'>")
+        chunks.append("<figure><figcaption>Figura "+str(ix)+". "+html.escape(clean_visual_title(chart.get("title","Figura")))+"</figcaption><img alt='"+html.escape(str(chart.get("alt_text") or chart.get("title","Gráfico")))+"' src='"+html.escape(path.name)+"' style='max-width:"+str(round(figure_width_points(chart, 660)*96/72))+"px;height:auto'>")
         for note_line in visual_notes(chart, refs, style, numbers):
             chunks.append("<p class='ref'>"+html.escape(note_line)+"</p>")
         chunks.append("</figure>")
