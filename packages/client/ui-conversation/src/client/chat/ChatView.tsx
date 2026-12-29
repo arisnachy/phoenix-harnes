@@ -649,6 +649,9 @@ export function ChatView({
               </button>
             </div>
           )}
+          {openState === 'open' && <div className={css.mobileConnect}>
+            <a href={'/phoenix-mobile?sessionId=' + encodeURIComponent(String(sessionId))} target="_blank" rel="noopener noreferrer">{t('chat.mobileConnect')}</a>
+          </div>}
           <LiveDeliveryViewer key={sessionId} sessionId={sessionId} running={running} t={t} renderMessageImages={renderMessageImages}
             versions={chatNodes.flatMap(node => node.kind === 'hardness-artifact' ? [node.data as HardnessArtifactChatData] : [])}/>
           <ToolActivityFlow stopDesktopTurn={stopDesktopTurn}

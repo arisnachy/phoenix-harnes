@@ -3,6 +3,7 @@
 import { MessageId, type CallId } from './brand.ts'
 import { deepFreeze } from './call-config.ts'
 import type { ContentBlock, StreamChunk, ToolResultBlock } from './types.ts'
+import type { FileAttachmentRef } from '@phoenix-ai/dsh-attachment'
 
 /** Provider/model identity and adapter-private replay data for an assistant message. */
 export interface AssistantProvenance {
@@ -98,7 +99,7 @@ export type ContextFormed =
  * Merge-extensible sum type — plugins add their own `kind`s.
  */
 export interface MessageSourceMap {
-  user: { kind: 'user' }
+  user: { kind: 'user'; voiceNote?: FileAttachmentRef }
   plugin: { kind: 'plugin'; plugin: string } & ContextFormed
   model: ModelMessageSource
   tool: ToolMessageSource

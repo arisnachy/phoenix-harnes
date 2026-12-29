@@ -26,10 +26,13 @@ public final class MainActivity extends Activity {
     private LinearLayout progressCard;
     private TextView progressTitle, progressBody;
     private boolean progressExpanded;
-    private boolean voiceAvailable;
+    private boolean voiceAvailable,mediaAvailable,callAvailable,callActive,awaitingReply;
+    private int spokenAfter;
+    private CallAudioPlayer audioPlayer;
     private String last = "";
-    private boolean active, reading, authorized, sending;
-    private int epoch;
+    private volatile boolean active, authorized;
+    private boolean reading, sending;
+    private volatile int epoch;
     private static final int INK = 0xff302820, FIRE = 0xffad4528, GRAY = 0xff706861, PAPER = 0xfffaf8f4;
 
     private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
@@ -103,7 +106,7 @@ public final class MainActivity extends Activity {
             call=new MobileIconButton(this,MobileIconButton.Glyph.CALL,FIRE);
             call.setBackground(panel(0xfff4e8df,24));
             call.setContentDescription("Iniciar llamada de voz");
-            call.setVisibility(View.GONE);
+            call.setVisibility(View.GONE); call.setOnClickListener(v->toggleCall());
             LinearLayout.LayoutParams callParams=new LinearLayout.LayoutParams(dp(48),dp(48));
             callParams.setMargins(0,0,dp(8),0); header.addView(call,callParams);
             header.addView(options,new LinearLayout.LayoutParams(dp(48),dp(48)));
@@ -290,16 +293,23 @@ public final class MainActivity extends Activity {
             }
             table.addView(line);
         }
-        pane.addView(table); card.addView(pane); feed.addView(card);
+        pane.addView(table); card.addView(pane);
+        for(String key:new String[]{"caption","source","note"}){
+            final String value=figure.optString(key,"");
+            if(!value.isEmpty())card.addView(label((key.equals("source")?"Fuente: ":key.equals("note")?"Nota: ":"")+value,12,GRAY,false));
+        }
+        feed.addView(card);
     }
     private void access(boolean allowed, boolean running) {
         authorized = allowed;
         submit.setEnabled(allowed && !sending);
         stop.setEnabled(allowed && running); stop.setVisibility(allowed && running ? View.VISIBLE : View.GONE);
         field.setEnabled(allowed && capture == null);
-        if(voice!=null){voice.setVisibility(allowed && voiceAvailable ? View.VISIBLE : View.GONE);voice.setEnabled(allowed && voiceAvailable);}
+        if(voice!=null){voice.setVisibility(allowed && (voiceAvailable||callActive) ? View.VISIBLE : View.GONE);voice.setEnabled(allowed && (voiceAvailable||callActive));}
+        if(call!=null){call.setVisibility(allowed&&(callAvailable||callActive)?View.VISIBLE:View.GONE);call.setEnabled(allowed);}
         if (!allowed) {
             if(progressCard!=null)progressCard.setVisibility(View.GONE);
+            if(mediaDialog!=null)mediaDialog.dismiss();
             if(finix!=null)finix.activity("idle");
             feed.removeAllViews();
             last = "";
@@ -319,10 +329,12 @@ public final class MainActivity extends Activity {
                 ui.post(() -> {
                     reading = false;
                     if (!active || current != epoch) return;
-                    voiceAvailable=reply.optBoolean("voiceAvailable");
+                    voiceAvailable=reply.optBoolean("voiceAvailable"); mediaAvailable=reply.optBoolean("mediaAvailable"); callAvailable=reply.optBoolean("callAvailable");
+                    if(callActive&&!callAvailable)endCall();
                     displayProgress(reply.optJSONObject("progress"),state);
                     access(true, state.equals("running"));
                     notice(state.equals("running") ? "En curso   ·   Puedes dar indicaciones" : "Conectado   ·   PC");
+                    if(callActive&&awaitingReply&&state.equals("idle")&&audioPlayer==null)playCallReply(rows);
                     String next = rows.toString();
                     if (!next.equals(last)) {
                         last = next;
@@ -338,6 +350,8 @@ public final class MainActivity extends Activity {
                             line.setTextIsSelectable(true); line.setLineSpacing(dp(3),1);
                             line.setBackground(panel(mine ? 0xfff7e9dc : Color.WHITE,16));
                             line.setPadding(dp(12),dp(10),dp(12),dp(10)); feed.addView(line);
+                            JSONArray media = row.optJSONArray("media");
+                            if(media!=null)for(int k=0;k<media.length();k++)attachment(media.optJSONObject(k));
                             JSONArray figures = row.optJSONArray("figures");
                             if (delivery && figures != null) {
                                 for (int k=0; k<figures.length(); k++) figure(figures.optJSONObject(k));
@@ -361,6 +375,90 @@ public final class MainActivity extends Activity {
             }
         });
     }
+    private AlertDialog mediaDialog;
+    private void attachment(JSONObject ref) {
+        if(ref==null)return;
+        String name=ref.optString("name","Adjunto"),type=ref.optString("mediaType","");
+        Button open=button("◫  "+name,false);
+        open.setContentDescription("Abrir adjunto "+name);
+        open.setEnabled(mediaAvailable);
+        feed.addView(open);
+        open.setOnClickListener(v->{
+            if(!active||!authorized||!mediaAvailable)return;
+            int current=epoch;open.setEnabled(false);notice("Cargando adjunto privado…");
+            worker.execute(()->{
+                try {
+                    byte[] bytes=MobileAttachment.fetch(channel,ref,()->active&&authorized&&current==epoch);
+                    ui.post(()->{
+                        open.setEnabled(authorized&&mediaAvailable);
+                        if(active&&authorized&&current==epoch)showAttachment(name,type,bytes);
+                    });
+                }catch(Exception ex){ui.post(()->{open.setEnabled(authorized&&mediaAvailable);notice("No se pudo abrir ese adjunto.");});}
+            });
+        });
+    }
+    private void showAttachment(String name,String type,byte[] bytes) {
+        if(mediaDialog!=null)mediaDialog.dismiss();
+        try{
+            LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);
+            content.setPadding(dp(12),dp(8),dp(12),dp(8));
+            if(type.startsWith("image/")) {
+                BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
+                BitmapFactory.decodeByteArray(bytes,0,bytes.length,bounds);
+                if(bounds.outWidth<=0||bounds.outHeight<=0)throw new IllegalStateException();
+                BitmapFactory.Options opts=new BitmapFactory.Options();
+                opts.inSampleSize=Math.max(1,Math.max(bounds.outWidth,bounds.outHeight)/1800+1);
+                Bitmap bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.length,opts);
+                if(bitmap==null)throw new IllegalStateException();
+                ImageView img=new ImageView(this);img.setAdjustViewBounds(true);img.setImageBitmap(bitmap);
+                content.addView(img);mediaDialog=new AlertDialog.Builder(this).setTitle(name).setView(content).setPositiveButton("Cerrar",null).create();
+                mediaDialog.setOnDismissListener(v->bitmap.recycle());
+            } else if(type.equals("text/plain")) {
+                ScrollView sc=new ScrollView(this);TextView text=label(new String(bytes,java.nio.charset.StandardCharsets.UTF_8).substring(0,Math.min(new String(bytes,java.nio.charset.StandardCharsets.UTF_8).length(),16000)),15,INK,false);
+                text.setTextIsSelectable(true);sc.addView(text);content.addView(sc);
+                mediaDialog=new AlertDialog.Builder(this).setTitle(name).setView(content).setPositiveButton("Cerrar",null).create();
+            } else if(type.startsWith("audio/")||type.startsWith("video/")||type.equals("application/pdf")) {
+                java.io.File file=java.io.File.createTempFile("private-media-",".bin",getCacheDir());
+                try(java.io.FileOutputStream out=new java.io.FileOutputStream(file)){out.write(bytes);}
+                if(type.equals("application/pdf")){
+                    android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(file,android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+                    android.graphics.pdf.PdfRenderer pdf=new android.graphics.pdf.PdfRenderer(fd);
+                    ImageView image=new ImageView(this);image.setAdjustViewBounds(true);content.addView(image);
+                    LinearLayout row=new LinearLayout(this); Button prev=button("Anterior",false),next=button("Siguiente",false);
+                    TextView pageLabel=label("",12,GRAY,false);row.addView(prev);row.addView(pageLabel,new LinearLayout.LayoutParams(0,-2,1));row.addView(next);content.addView(row);
+                    int[] page={0}; Bitmap[] rendered={null};
+                    Runnable render=()->{
+                        if(rendered[0]!=null){image.setImageDrawable(null);rendered[0].recycle();}
+                        try(android.graphics.pdf.PdfRenderer.Page p=pdf.openPage(page[0])){
+                            int w=Math.min(1200,Math.max(1,getResources().getDisplayMetrics().widthPixels-80));
+                            int h=Math.max(1,(int)((long)w*p.getHeight()/p.getWidth()));
+                            if(h>2500)h=2500;
+                            rendered[0]=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);rendered[0].eraseColor(Color.WHITE);
+                            p.render(rendered[0],null,null,android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                            image.setImageBitmap(rendered[0]);pageLabel.setText((page[0]+1)+" / "+pdf.getPageCount());
+                            prev.setEnabled(page[0]>0);next.setEnabled(page[0]+1<pdf.getPageCount());
+                        }
+                    };
+                    prev.setOnClickListener(v->{if(page[0]>0){page[0]--;render.run();}});
+                    next.setOnClickListener(v->{if(page[0]+1<pdf.getPageCount()){page[0]++;render.run();}});
+                    render.run();
+                    mediaDialog=new AlertDialog.Builder(this).setTitle(name).setView(content).setPositiveButton("Cerrar",null).create();
+                    mediaDialog.setOnDismissListener(v->{if(rendered[0]!=null)rendered[0].recycle();pdf.close();file.delete();});
+                }else{
+                    VideoView video=new VideoView(this);video.setVideoPath(file.getAbsolutePath());
+                    MediaController controller=new MediaController(this);controller.setAnchorView(video);video.setMediaController(controller);
+                    content.addView(video,new LinearLayout.LayoutParams(-1,dp(type.startsWith("audio/")?88:245)));
+                    Button play=button("Reproducir",true);content.addView(play);play.setOnClickListener(v->{if(video.isPlaying()){video.pause();play.setText("Reproducir");}else{video.start();play.setText("Pausar");}});
+                    mediaDialog=new AlertDialog.Builder(this).setTitle(name).setView(content).setPositiveButton("Cerrar",null).create();
+                    mediaDialog.setOnDismissListener(v->{video.stopPlayback();file.delete();});
+                }
+            } else {
+                mediaDialog=new AlertDialog.Builder(this).setTitle(name).setMessage("Archivo recibido y verificado. La vista nativa para este formato aún no está disponible.").setPositiveButton("Cerrar",null).create();
+            }
+            mediaDialog.show();
+        }catch(Exception ex){notice("No se pudo mostrar el archivo.");}
+        finally{java.util.Arrays.fill(bytes,(byte)0);}
+    }
     private void displayProgress(JSONObject progress,String state) {
         if(finix!=null)finix.activity(progress==null?"idle":progress.optString("activity","idle"));
         if(progressCard==null)return;
@@ -371,9 +469,50 @@ public final class MainActivity extends Activity {
         progressTitle.setText(("idle".equals(state)?"ÚLTIMO AVANCE · ":"AVANCE · ")+title);
         progressBody.setText(paragraph);progressCard.setVisibility(View.VISIBLE);
     }
+    private void toggleCall(){
+        if(callActive){endCall();return;}
+        if(!active||!authorized||!callAvailable)return;
+        call.setEnabled(false);int current=epoch;
+        worker.execute(()->{
+            try{
+                JSONObject result=channel.request("voice.start",null);
+                ui.post(()->{
+                    if(!active||current!=epoch)return;
+                    callActive=true;awaitingReply=false;spokenAfter=result.optInt("after",0);
+                    call.glyph(MobileIconButton.Glyph.END_CALL);call.setContentDescription("Finalizar llamada");
+                    call.setEnabled(true);voice.setVisibility(View.VISIBLE);voice.setEnabled(true);
+                    notice("Llamada local · toca el micrófono para hablar");
+                });
+            }catch(Exception ex){ui.post(()->{call.setEnabled(authorized);notice("No se pudo iniciar la llamada local.");});}
+        });
+    }
+    private void endCall(){
+        if(!callActive)return;
+        callActive=false;awaitingReply=false;
+        if(capture!=null)capture.cancel();
+        if(audioPlayer!=null){audioPlayer.cancel();audioPlayer=null;}
+        if(call!=null){call.glyph(MobileIconButton.Glyph.CALL);call.setContentDescription("Iniciar llamada de voz");}
+        if(voice!=null)voice.setVisibility(authorized&&voiceAvailable?View.VISIBLE:View.GONE);
+        worker.execute(()->{try{channel.request("voice.end",null);}catch(Exception ignored){}});
+        if(active)notice("Llamada finalizada");
+    }
+    private void playCallReply(JSONArray rows){
+        for(int i=rows.length()-1;i>=0;i--){
+            JSONObject row=rows.optJSONObject(i);
+            if(row==null||!"assistant".equals(row.optString("role")))continue;
+            int seq=row.optInt("seq");
+            if(seq<=spokenAfter||row.optString("text").isEmpty())return;
+            spokenAfter=seq;awaitingReply=false;
+            final int current=epoch;
+            audioPlayer=new CallAudioPlayer(channel,status->ui.post(()->{
+                audioPlayer=null;if(current==epoch&&active&&callActive)notice(status);
+            }));
+            notice("Finix está hablando");audioPlayer.start(seq);return;
+        }
+    }
     private void toggleVoice() {
         if(capture!=null) { capture.finish(); voice.setEnabled(false); notice("Procesando voz…"); return; }
-        if(!active || !authorized || !voiceAvailable) return;
+        if(!active || !authorized || !(voiceAvailable||callActive)) return;
         if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},31); return;
         }
@@ -381,10 +520,11 @@ public final class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants) {
         super.onRequestPermissionsResult(request,permissions,grants);
-        if(request==31 && grants.length>0 && grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED && active && authorized && voiceAvailable) startVoice();
+        if(request==31 && grants.length>0 && grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED && active && authorized && (voiceAvailable||callActive)) startVoice();
     }
     private void startVoice() {
-        if(capture!=null || !active || !authorized || !voiceAvailable) return;
+        if(capture!=null || !active || !authorized || !(voiceAvailable||callActive)) return;
+        if(audioPlayer!=null){audioPlayer.cancel();audioPlayer=null;}
         ui.removeCallbacks(poll);
         int current=epoch;
         voice.glyph(MobileIconButton.Glyph.STOP); voice.setContentDescription("Terminar y enviar nota de voz");
@@ -395,8 +535,9 @@ public final class MainActivity extends Activity {
             if(current!=epoch || !active) return;
             voice.glyph(MobileIconButton.Glyph.MICROPHONE); voice.setContentDescription("Grabar nota de voz");
             access(authorized,false);
+            if(callActive&&text.equals("Voz enviada"))awaitingReply=true;
             notice(text); refresh();
-        }));
+        }),!callActive);
         capture.start();
     }
     private final Runnable poll = this::refresh;
@@ -423,6 +564,6 @@ public final class MainActivity extends Activity {
         });
     }
     @Override protected void onResume() { super.onResume(); if(finix!=null)finix.onResume(); active=true; refresh(); }
-    @Override protected void onPause() { active=false; if(finix!=null)finix.onPause(); if(capture!=null) capture.cancel(); ui.removeCallbacks(poll); super.onPause(); }
-    @Override protected void onDestroy() { epoch++; if(finix!=null)finix.destroy(); if(capture!=null) capture.cancel(); worker.shutdownNow(); super.onDestroy(); }
+    @Override protected void onPause() { active=false; endCall(); if(mediaDialog!=null)mediaDialog.dismiss(); if(finix!=null)finix.onPause(); if(capture!=null) capture.cancel(); ui.removeCallbacks(poll); super.onPause(); }
+    @Override protected void onDestroy() { epoch++; endCall(); if(finix!=null)finix.destroy(); if(capture!=null) capture.cancel(); worker.shutdownNow(); super.onDestroy(); }
 }

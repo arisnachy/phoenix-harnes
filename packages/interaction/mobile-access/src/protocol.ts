@@ -16,8 +16,8 @@ function record(value: unknown): asserts value is Record<string, unknown> {
   check(value && typeof value === 'object' && !Array.isArray(value))
 }
 
-export interface VoiceFrame { kind: 'voice.frame'; stream: string; sequence: number; pcm: string; end: boolean }
-type Command = { kind: 'session.stop' | 'session.read' | 'voice.cancel' } | { kind: 'chat.send'; text: string } | VoiceFrame
+export interface VoiceFrame { kind: 'voice.frame' | 'voice.note'; stream: string; sequence: number; pcm: string; end: boolean }
+type Command = { kind: 'session.stop' | 'session.read' | 'voice.cancel' | 'voice.start' | 'voice.next' | 'voice.end' } | { kind: 'chat.send'; text: string } | VoiceFrame | { kind:'voice.speak'; seq:number } | { kind:'attachment.read'; id:string; offset:number }
 export function parseCommand(value: unknown): Command {
   record(value)
   const { kind, text } = value
@@ -25,7 +25,18 @@ export function parseCommand(value: unknown): Command {
     check(Object.keys(value).length === 2 && typeof text === 'string' && text.trim() && text.length <= 16000)
     return { kind, text }
   }
-  if (kind === 'voice.frame') {
+  if (kind === 'voice.speak') {
+    const { seq }=value
+    check(Object.keys(value).length===2&&typeof seq==='number'&&Number.isSafeInteger(seq)&&seq>0)
+    return { kind,seq }
+  }
+  if (kind === 'attachment.read') {
+    const { id,offset }=value
+    check(Object.keys(value).length===3&&typeof id==='string'&&/^sha256:[0-9a-f]{64}$/u.test(id)&&
+      typeof offset==='number'&&Number.isSafeInteger(offset)&&offset>=0&&offset<32*1024*1024)
+    return { kind,id,offset }
+  }
+  if (kind === 'voice.frame' || kind === 'voice.note') {
     const { stream, sequence, pcm, end } = value
     check(Object.keys(value).length === 5 && typeof stream === 'string' && /^[A-Za-z0-9_-]{8,64}$/u.test(stream)
       && typeof sequence === 'number' && Number.isSafeInteger(sequence) && sequence >= 0 && sequence < 1500
@@ -34,7 +45,7 @@ export function parseCommand(value: unknown): Command {
     check(bytes.length >= 2 && bytes.length <= 3200 && bytes.length % 2 === 0 && bytes.toString('base64') === pcm)
     return { kind, stream, sequence, pcm, end }
   }
-  check((kind === 'session.stop' || kind === 'session.read' || kind === 'voice.cancel') && Object.keys(value).length === 1)
+  check((kind === 'session.stop' || kind === 'session.read' || kind === 'voice.cancel' || kind === 'voice.start' || kind === 'voice.next' || kind === 'voice.end') && Object.keys(value).length === 1)
   return { kind }
 }
 

@@ -1343,3 +1343,20 @@
 .finixActivityDetails { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 7px 12px; border-radius: 12px; background: color-mix(in srgb, currentColor 5%, transparent); font-variant-numeric: tabular-nums; }
 .finixActivityDetails button { background: var(--dsw-alias-bg-base); font: inherit; color: inherit; border: 1px solid var(--dsw-alias-border-l2); border-radius: 14px; padding: 4px 9px; cursor: pointer; }
 .finixActivityDetails button:hover { color: var(--dsw-alias-text-brand, #b84b22); }
+
+.mobileConnect {
+  display: flex;
+  justify-content: flex-end;
+  margin: 4px 0 8px;
+  font-size: 12px;
+}
+.mobileConnect a {
+  color: inherit;
+  text-decoration: none;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  padding: 6px 12px;
+  opacity: .75;
+}
+.mobileConnect a:hover,
+.mobileConnect a:focus-visible { opacity: 1; }

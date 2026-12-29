@@ -35,3 +35,31 @@ test('voice frames fail closed when no speech recognizer was configured',async()
   await assert.rejects(run({ workspace:'workspace',session:'s',deviceId:'d',requestId:'12345678',command:{
     kind:'voice.frame',stream:'voice001',sequence:0,pcm:Buffer.alloc(3200).toString('base64'),end:true } }))
 })
+
+test('signed attachment reads require both a configured reader and visible attachment receipt',async()=>{
+  const { createHash }=await import('node:crypto')
+  const data=Buffer.from('report')
+  const id='sha256:'+createHash('sha256').update(data).digest('hex')
+  const events=[{ seq:1,type:'user/message',data:{ source:{ kind:'user' },content:[{ type:'file',attachment:{ attachmentId:id,mediaType:'application/pdf',name:'report.pdf',bytes:data.length } }] } }]
+  const agent={ id:'s',status:'idle',session:{ events,surface:{ nodes:[1] } } }
+  const base={ workspace:'w',session:'s',deviceId:'d',requestId:'12345678' }
+  const command={ kind:'attachment.read' as const,id,offset:0 }
+  const run=sessionDispatch('w',()=>agent as never,createUserMessage,async()=>data)
+  const result=await run({ ...base,command })
+  assert.equal((result as { base64:string }).base64,data.toString('base64'))
+  await assert.rejects(run({ ...base,command:{ ...command,id:'sha256:'+'b'.repeat(64) } }))
+  await assert.rejects(sessionDispatch('w',()=>agent as never,createUserMessage)({ ...base,command }))
+  const read=await run({ ...base,command:{ kind:'session.read' } })
+  assert.ok(JSON.stringify(read).includes('report.pdf'))
+})
+
+test('voice notes are local presentation metadata, never model-facing raw audio',async()=>{
+  const { submitMobileMessage }=await import('../src/session-dispatch.ts')
+  let captured:unknown
+  const agent={ status:'idle',followup:(message:unknown)=>{captured=message} } as never
+  const attachment={ attachmentId:'sha256:'+'a'.repeat(64),mediaType:'audio/wav',bytes:100,name:'Nota de voz.wav' } as never
+  submitMobileMessage(agent,createUserMessage,'Texto reconocido',attachment)
+  const msg=captured as { content:unknown;source:unknown }
+  assert.deepEqual(msg.content,[{ type:'text',text:'Texto reconocido' }])
+  assert.deepEqual(msg.source,{ kind:'user',voiceNote:attachment })
+})

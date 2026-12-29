@@ -2,8 +2,11 @@ import type { Context } from '@phoenix-ai/cordis'
 import { Pairings } from './protocol.ts'
 import { MobileDistribution } from './distribution.ts'
 import { certificatePin, startMobileGateway } from './gateway.ts'
-import { sessionDispatch } from './session-dispatch.ts'
+import { sessionDispatch, submitMobileMessage, visibleAssistantText, type NoteAttachment } from './session-dispatch.ts'
+import { pcmWave } from './note.ts'
 import { MobileSpeech, type Recognize } from './speech.ts'
+import type { ReadMedia } from './media.ts'
+import { MobileSpeaker, type Synthesize } from './speaker.ts'
 
 interface HostOptions {
   enabled: boolean
@@ -16,12 +19,21 @@ interface HostOptions {
   apk: Buffer
   sha256: string
   recognize?: Recognize
+  synthesize?: Synthesize
+  closeVoice?: () => void
+  readMedia?: ReadMedia
+  saveNote?: (bytes:Buffer)=>Promise<NoteAttachment>
   resolve: Parameters<typeof sessionDispatch>[1]
   message: Parameters<typeof sessionDispatch>[2]
 }
 
 interface Active {
   speech?: MobileSpeech
+  speaker?: MobileSpeaker
+  calls:Map<string,{ session:string;after:number;spoken:number }>
+  closeVoice?: () => void
+  mediaReady: boolean
+  noteReady: boolean
   pairs: Pairings
   release: MobileDistribution
   close: () => void
@@ -45,27 +57,72 @@ export class MobileAccess {
       const release = new MobileDistribution({ address, port, overlay, fingerprint: certificatePin(cert) },
         pairs, config.apk, config.sha256)
       const speech = config.recognize ? new MobileSpeech(config.recognize) : undefined
-      const dispatch = sessionDispatch(workspace, resolve, message)
+      const speaker=config.synthesize?new MobileSpeaker(config.synthesize):undefined
+      const calls=new Map<string,{ session:string;after:number;spoken:number }>()
+      const dispatch = sessionDispatch(workspace, resolve, message, config.readMedia)
       const server = await startMobileGateway({
         address, port, cert, key, overlay, pairs, takeApk: path => release.take(path),
         dispatch: async (input) => {
+          const agent=resolve(input.session)
+          const local=()=>agent?.id===input.session&&(agent.session.requestContext()?.provider??agent.options.provider)==='phoenix-local'
+          const callReady=()=>!!speech&&!!speaker&&local()&&
+            ['voice.start','voice.end','voice.speak','voice.next','voice.frame','voice.cancel','chat.send'].every(action=>
+              pairs.permits(input.deviceId,input.workspace,input.session,action as Parameters<Pairings['permits']>[3]))
+          const call=calls.get(input.deviceId)
+          if(input.command.kind==='voice.start'){
+            if(calls.size>=16&&!call)throw Error('Call capacity reached')
+            if(!callReady()||!agent)throw Error('Local call unavailable')
+            speech?.cancel(input.deviceId);speaker?.cancel(input.deviceId)
+            const after=agent.session.events.at(-1)?.seq??0
+            calls.set(input.deviceId,{ session:input.session,after,spoken:after })
+            return { status:'listening',after }
+          }
+          if(input.command.kind==='voice.end'){
+            calls.delete(input.deviceId);speech?.cancel(input.deviceId);speaker?.cancel(input.deviceId)
+            return { status:'ended' }
+          }
+          if(input.command.kind==='voice.speak'||input.command.kind==='voice.next'){
+            if(!callReady()||!agent||!speaker||!call||call.session!==input.session)throw Error('Local call unavailable')
+            if(input.command.kind==='voice.next')return speaker.next(input.deviceId)
+            if(input.command.kind!=='voice.speak')throw Error('Voice output unavailable')
+            const seq=input.command.seq
+            if(seq<=call.after||seq<=call.spoken)throw Error('Voice response unavailable')
+            const text=visibleAssistantText(agent,seq)
+            if(!text)throw Error('Voice response unavailable')
+            speaker.start(input.deviceId,text);call.spoken=seq
+            return { status:'speaking' }
+          }
           if (input.command.kind === 'voice.cancel') {
             if (!speech) throw new Error('Voice unavailable')
-            speech.cancel(input.deviceId)
+            speech.cancel(input.deviceId);speaker?.cancel(input.deviceId)
             return { status:'cancelled' }
           }
-          if (input.command.kind === 'voice.frame') {
+          if (input.command.kind === 'voice.frame' || input.command.kind === 'voice.note') {
             if (!speech) throw new Error('Voice unavailable')
-            const allowed = () => pairs.permits(input.deviceId,input.workspace,input.session,'voice.frame') &&
+            const kind=input.command.kind
+            if(!local()||kind==='voice.frame'&&(!callReady()||!call))throw Error('Local voice required')
+            if(kind==='voice.frame'&&input.command.sequence===0)speaker?.cancel(input.deviceId)
+            if(kind==='voice.note'&&!config.saveNote)throw new Error('Voice note storage unavailable')
+            const allowed = () => local() && pairs.permits(input.deviceId,input.workspace,input.session,kind) &&
               pairs.permits(input.deviceId,input.workspace,input.session,'chat.send') && resolve(input.session)?.id === input.session
-            return speech.accept(input.deviceId,input.command,allowed,async (text) => {
+            return speech.accept(input.deviceId,input.command,allowed,async (text,pcm) => {
+              if(kind==='voice.note') {
+                if(!config.saveNote||!allowed())throw new Error('Voice note unavailable')
+                const wav=pcmWave(pcm)
+                const note=await config.saveNote(wav)
+                const agent=resolve(input.session)
+                if(!agent||agent.id!==input.session||!allowed())throw new Error('Voice note revoked')
+                return submitMobileMessage(agent,message,text,note)
+              }
+              if(kind==='voice.frame'&&call&&agent){call.after=agent.session.events.at(-1)?.seq??0;call.spoken=call.after}
               const result = await dispatch({ ...input, command:{ kind:'chat.send',text } })
               return { status:result.status }
             })
           }
           const result = await dispatch(input)
-          if (input.command.kind === 'session.read') return { ...result, voiceAvailable: !!speech &&
-            pairs.permits(input.deviceId,input.workspace,input.session,'voice.frame') &&
+          if(input.command.kind==='attachment.read'&&!pairs.permits(input.deviceId,input.workspace,input.session,'attachment.read'))throw new Error('Attachment access revoked')
+          if (input.command.kind === 'session.read') return { ...result, mediaAvailable: !!config.readMedia && pairs.permits(input.deviceId,input.workspace,input.session,'attachment.read'), callAvailable:callReady(),voiceAvailable: !!speech && !!config.saveNote && local() &&
+            pairs.permits(input.deviceId,input.workspace,input.session,'voice.note') &&
             pairs.permits(input.deviceId,input.workspace,input.session,'voice.cancel') &&
             pairs.permits(input.deviceId,input.workspace,input.session,'chat.send') }
           return result
@@ -75,7 +132,11 @@ export class MobileAccess {
         server.close()
         throw new Error('Mobile access stopped')
       }
-      this.current = { pairs, release, close: server.close, workspace, resolve, ...(speech ? { speech } : {}) }
+      this.current = {
+        pairs,release,close:server.close,workspace,resolve,mediaReady:!!config.readMedia,
+        noteReady:!!config.saveNote,calls,...(speaker?{ speaker }:{}),
+        ...(config.closeVoice?{ closeVoice:config.closeVoice }:{}),...(speech?{ speech }:{}),
+      }
     } finally { this.starting = false }
   }
 
@@ -89,16 +150,27 @@ export class MobileAccess {
   invite(id: string, actions: Parameters<Pairings['invite']>[2]) {
     const { workspace, resolve, release } = this.active()
     if (!id || resolve(id)?.id !== id) throw new Error('No active session')
+    if (actions.includes('voice.note')&&!this.active().noteReady)throw new Error('Voice note storage unavailable')
+    if (actions.includes('attachment.read')&&!this.active().mediaReady) throw new Error('Attachment reader unavailable')
     if (actions.some(action => action.startsWith('voice.')) && !this.active().speech) throw new Error('Voice unavailable')
     return release.pair(workspace, id, actions)
   }
 
   confirm(id: string) { this.active().pairs.confirm(id) }
-  revoke(id: string) { const active = this.active(); active.pairs.revoke(id); active.speech?.cancel(id) }
+  revoke(id: string) {
+    const active = this.active()
+    active.pairs.revoke(id)
+    active.speech?.cancel(id)
+    active.speaker?.cancel(id)
+    active.calls.delete(id)
+  }
   stop(): void {
     this.generation++
     this.current?.pairs.clear()
     this.current?.speech?.close()
+    this.current?.speaker?.close()
+    this.current?.calls.clear()
+    this.current?.closeVoice?.()
     this.current?.close()
     delete this.current
   }
@@ -117,3 +189,8 @@ export function apply(ctx: Context): void {
   ctx.provide('mobileAccess', service)
   ctx.effect(() => () => service.stop())
 }
+
+export { LocalAsr } from './asr.ts'
+export { ResidentTts } from './resident-tts.ts'
+export type { MobileMediaRef } from './media.ts'
+export { privateAddress } from './protocol.ts'

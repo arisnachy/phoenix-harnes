@@ -1,6 +1,7 @@
 import type { VoiceFrame } from './protocol.ts'
 
 interface Pending {
+  kind: VoiceFrame['kind']
   stream: string
   sequence: number
   chunks: Buffer[]
@@ -24,10 +25,10 @@ export class VoiceFrames {
     let state = this.pending.get(device)
     if (frame.sequence === 0) {
       if (state || this.pending.size >= 16) throw new Error('Voice stream rejected')
-      state = { stream: frame.stream, sequence: 0, chunks: [], size: 0, started: now, updated: now }
+      state = { kind:frame.kind, stream: frame.stream, sequence: 0, chunks: [], size: 0, started: now, updated: now }
       this.pending.set(device, state)
     }
-    if (!state || state.stream !== frame.stream || state.sequence !== frame.sequence) throw new Error('Voice frame rejected')
+    if (!state || state.kind !== frame.kind || state.stream !== frame.stream || state.sequence !== frame.sequence) throw new Error('Voice frame rejected')
     const pcm = Buffer.from(frame.pcm, 'base64')
     if (state.size + pcm.length > 960000) {
       this.cancel(device)

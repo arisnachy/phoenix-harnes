@@ -13,11 +13,12 @@ final class VoiceCapture {
     interface Listener { void finished(String status); }
     private final Channel channel;
     private final Listener listener;
+    private final boolean note;
     private final ArrayBlockingQueue<String> queue=new ArrayBlockingQueue<>(16);
     private final String stream=UUID.randomUUID().toString();
     private volatile boolean recording=true, aborted=false, complete=false;
     private volatile AudioRecord microphone;
-    VoiceCapture(Channel channel,Listener listener) { this.channel=channel; this.listener=listener; }
+    VoiceCapture(Channel channel,Listener listener,boolean note) { this.channel=channel; this.listener=listener; this.note=note; }
     void start() {
         new Thread(this::capture,"phoenix-voice-capture").start();
         new Thread(this::transmit,"phoenix-voice-transmit").start();
@@ -56,7 +57,7 @@ final class VoiceCapture {
         }
     }
     private JSONObject send(String pcm,int sequence,boolean end) throws Exception {
-        return channel.request(new JSONObject().put("kind","voice.frame").put("stream",stream)
+        return channel.request(new JSONObject().put("kind",note?"voice.note":"voice.frame").put("stream",stream)
             .put("sequence",sequence).put("pcm",pcm).put("end",end));
     }
     private void transmit() {

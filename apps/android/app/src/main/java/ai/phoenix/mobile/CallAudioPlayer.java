@@ -1,0 +1,75 @@
+package ai.phoenix.mobile;
+
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioTrack;
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Base64;
+import org.json.JSONObject;
+
+/** Foreground voice reply playback. In-memory PCM only; no call recordings. */
+final class CallAudioPlayer {
+    interface Listener{void done(String status);}
+    private final Channel channel;
+    private final Listener listener;
+    private volatile boolean cancelled;
+    private volatile AudioTrack track;
+    CallAudioPlayer(Channel channel,Listener listener){this.channel=channel;this.listener=listener;}
+    void start(int seq){new Thread(()->run(seq),"phoenix-call-audio").start();}
+    void cancel(){cancelled=true;AudioTrack t=track;if(t!=null)try{t.pause();t.flush();}catch(Exception ignored){}}
+    private void run(int seq){
+        String status="Llamada conectada";
+        try{
+            channel.request(new JSONObject().put("kind","voice.speak").put("seq",seq));
+            int expected=0;
+            ByteArrayOutputStream part=new ByteArrayOutputStream();
+            long until=System.currentTimeMillis()+90000;
+            while(!cancelled&&System.currentTimeMillis()<until) {
+                JSONObject frame=channel.request("voice.next",null);String kind=frame.getString("kind");
+                if(kind.equals("pending")){Thread.sleep(80);continue;}
+                if(kind.equals("done")){if(part.size()!=0)throw new IllegalStateException();break;}
+                if(!kind.equals("audio")||frame.getInt("sequence")!=expected++)throw new IllegalStateException();
+                byte[] chunk=Base64.getDecoder().decode(frame.getString("wav"));
+                if(chunk.length>12288||part.size()+chunk.length>8*1024*1024)throw new IllegalStateException();
+                part.write(chunk);
+                if(frame.getBoolean("endPart")){byte[] wav=part.toByteArray();part.reset();play(wav);java.util.Arrays.fill(wav,(byte)0);}
+            }
+            if(System.currentTimeMillis()>=until)throw new IllegalStateException();
+        }catch(Exception ex){if(!cancelled)status="No se pudo reproducir la respuesta";}
+        finally{
+            if(cancelled||!status.equals("Llamada conectada"))try{channel.request("voice.cancel",null);}catch(Exception ignored){}
+            listener.done(status);
+        }
+    }
+    private void play(byte[] wav)throws Exception{
+        if(cancelled||wav.length<44)return;
+        ByteBuffer b=ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN);
+        if(b.getInt(0)!=0x46464952||b.getInt(8)!=0x45564157)throw new IllegalStateException();
+        int rate=0,start=0,size=0;
+        for(int p=12;p+8<=wav.length;){
+            int tag=b.getInt(p),n=b.getInt(p+4);
+            if(n<0||n>wav.length-p-8)throw new IllegalStateException();
+            if(tag==0x20746d66&&n>=16){
+                if(b.getShort(p+8)!=1||b.getShort(p+10)!=1||b.getShort(p+22)!=16)throw new IllegalStateException();
+                rate=b.getInt(p+12);
+            }
+            if(tag==0x61746164){start=p+8;size=n;break;}
+            p+=8+n+(n&1);
+        }
+        if(rate<8000||rate>48000||size<=0||size%2!=0)throw new IllegalStateException();
+        AudioTrack t=new AudioTrack.Builder().setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setAudioFormat(new AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+            .setBufferSizeInBytes(Math.max(AudioTrack.getMinBufferSize(rate,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT),rate/2))
+            .setTransferMode(AudioTrack.MODE_STREAM).build();
+        track=t;
+        try{
+            t.play();int offset=0;
+            while(!cancelled&&offset<size){int n=t.write(wav,start+offset,Math.min(4096,size-offset));if(n<=0)throw new IllegalStateException();offset+=n;}
+            long deadline=System.currentTimeMillis()+Math.max(3000,(long)size*500/rate+2000);
+            while(!cancelled&&t.getPlaybackHeadPosition()<size/2&&System.currentTimeMillis()<deadline)Thread.sleep(20);
+        }finally{track=null;try{t.stop();}catch(Exception ignored){}t.release();}
+    }
+}

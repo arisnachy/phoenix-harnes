@@ -21,7 +21,7 @@ if (typeof config.referenceText !== 'string' || !config.referenceText.trim() || 
 // Optional resident-server section: { backend: 'vulkan'|'cuda'|'cpu', device, threads }.
 // Absent or partial values fall back to safe defaults; invalid values exit(2).
 const serverOptions = config.server && typeof config.server === 'object' ? config.server : {}
-const backend = serverOptions.backend ?? 'cpu'
+const backend = process.argv.includes('--mobile-audio') ? 'cpu' : (serverOptions.backend ?? 'cpu')
 if (!['vulkan', 'cuda', 'cpu'].includes(backend)) process.exit(2)
 const device = serverOptions.device ?? 0
 if (!Number.isInteger(device) || device < 0 || device > 16) process.exit(2)

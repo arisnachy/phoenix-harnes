@@ -2,7 +2,7 @@ import { VoiceFrames } from './frames.ts'
 import type { VoiceFrame } from './protocol.ts'
 
 export type Recognize = (pcm: Buffer, signal: AbortSignal) => Promise<string>
-type Submit = (text: string) => Promise<{ status: string }>
+type Submit = (text: string, pcm: Buffer) => Promise<{ status: string }>
 
 /** Per-device speech admission. Revocation or cancellation discards the result. */
 export class MobileSpeech {
@@ -24,7 +24,7 @@ export class MobileSpeech {
       if (!authorized()) throw new Error('Voice access revoked')
       if (!text) return { status:'silent' }
       if (text.length > 16000) throw new Error('Voice transcript too long')
-      return { ...await submit(text), text }
+      return { ...await submit(text,pcm), text }
     } finally {
       pcm.fill(0)
       if (this.jobs.get(device) === controller) this.jobs.delete(device)

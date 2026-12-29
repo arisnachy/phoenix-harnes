@@ -25,3 +25,13 @@ test('isolates device audio, rejects reordered frames and drops interrupted spee
   now += 12000
   assert.throws(() => frames.accept('a',next))
 })
+
+test('note and live-call frames cannot be mixed in the same stream',()=>{
+  const frames=new VoiceFrames()
+  const pcm=Buffer.alloc(3200).toString('base64')
+  const note={ kind:'voice.note' as const,stream:'voice001',sequence:0,pcm,end:false }
+  assert.deepEqual(parseCommand(note),note)
+  frames.accept('a',note)
+  assert.throws(()=>frames.accept('a',{ ...note,kind:'voice.frame',sequence:1,end:true }))
+  assert.equal(frames.accept('a',{ ...note,sequence:1,end:true })?.length,6400)
+})

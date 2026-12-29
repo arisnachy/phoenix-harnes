@@ -5,6 +5,16 @@ function record(v: unknown): v is Record<string, unknown> {
 function figure(v: unknown) {
   if (!record(v) || !record(v.data)) return []
   const { visualType, chartType, data, xKey, series } = v.data
+  const footer = { ...(typeof v.caption==='string'?{ caption:v.caption.slice(0,2000) }:{}),
+    ...(typeof v.source==='string'?{ source:v.source.slice(0,2000) }:{}),
+    ...(typeof v.note==='string'?{ note:v.note.slice(0,2000) }:{}) }
+  if(visualType==='table'){
+    const { columns,rows }=v.data
+    if(!Array.isArray(columns)||columns.length<1||columns.length>12||!columns.every(c=>typeof c==='string'&&c.length<=240)||
+      !Array.isArray(rows)||rows.length<1||rows.length>120||!rows.every(row=>Array.isArray(row)&&row.length===columns.length&&
+        row.every(cell=>typeof cell==='string'&&cell.length<=2000||typeof cell==='number'&&Number.isFinite(cell)||cell===null)))return []
+    return [{ title:typeof v.title==='string'?v.title:'',bars:false,labels:columns,rows,...footer }]
+  }
   if (visualType !== 'chart' || typeof xKey !== 'string' || !Array.isArray(series) || !Array.isArray(data)) return []
   if (series.length > 6 || data.length > 120) return []
   const columns = series.flatMap((s: unknown) => record(s) && typeof s.dataKey === 'string'
@@ -17,7 +27,7 @@ function figure(v: unknown) {
     return [[String(row[xKey]), ...values]]
   })
   if (rows.length !== data.length || rows.length === 0) return []
-  return [{ title: typeof v.title === 'string' ? v.title : '', bars: chartType === 'bar', labels: [xKey, ...columns.map(c => c.label)], rows }]
+  return [{ title: typeof v.title === 'string' ? v.title : '', bars: chartType === 'bar', labels: [xKey, ...columns.map(c => c.label)], rows, ...footer }]
 }
 
 /** Explicit display projection. Never forward an untouched tool payload or executable markup. */

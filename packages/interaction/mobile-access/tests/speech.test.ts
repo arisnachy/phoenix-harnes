@@ -12,7 +12,7 @@ test('transcribes only completed explicitly scoped audio and enqueues the exact 
   const frame = { kind:'voice.frame' as const, stream:'voice001', sequence:0, pcm:Buffer.alloc(3200,1).toString('base64'), end:false }
   const send = async (text:string) => { sent.push(text); return { status:'queued' } }
   assert.deepEqual(await voice.accept('a',frame,()=>true,send),{ status:'receiving' })
-  assert.deepEqual(observed,[])
+  assert.equal(observed.length,0)
   assert.deepEqual(await voice.accept('a',{ ...frame,sequence:1,end:true },()=>true,send),{ status:'queued',text:'Hola, Fénix.' })
   assert.equal(observed[0]?.length,6400)
   assert.deepEqual(sent,['Hola, Fénix.'])
