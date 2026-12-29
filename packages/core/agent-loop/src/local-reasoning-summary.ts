@@ -11,6 +11,10 @@ const model = 'qwen2.5:1.5b'
 const minWindow = 155
 const maxWindow = 360
 const interval = 7_000
+// JSON, non-ASCII tokenization, and the closing quote/object all count toward
+// output. A 48-token cap can truncate an otherwise safe, short sentence.
+const summaryOutputTokens = 112
+const inferenceTimeoutMs = 20_000
 let activeSummary: AbortController | undefined
 const unsafe = new RegExp([
   /https?:\/\/|(?:sk-|ghp_|hf_|Bearer\s)[\w-]{8,}|[a-z]:\\/.source,
@@ -49,13 +53,13 @@ function repeatsPhrase(text: string): boolean {
 
 // Reject unsuitable grammar instead of rewriting an imperative into a fabricated first-person claim.
 const spanishMentalStart = new RegExp(
-  '^(?:(?:ahora|primero|por ahora|de momento|en este momento)[,\\s]+)?(?:yo\\s+)?(?:'
+  '^(?:(?:ahora|primero|por ahora|de momento|en este momento|actualmente|por el momento)[,\\s]+)?(?:yo\\s+)?(?:'
   + 'compruebo|reviso|analizo|comparo|eval[uú]o|busco|considero|examino|verifico|valoro|pienso|contrasto|observo|reflexiono|identifico'
-  + '|me\\s+(?:pregunto|fijo|centro|planteo|concentro)'
+  + '|calculo|determino|estimo|deduzco|me\\s+(?:pregunto|fijo|centro|planteo|concentro)'
   + '|estoy\\s+(?:comprobando|revisando|analizando|comparando|evaluando|buscando|considerando|examinando|verificando|valorando'
-  + '|pensando|contrastando|observando|reflexionando|identificando)'
+  + '|pensando|contrastando|observando|reflexionando|identificando|calculando|determinando|estimando|deduciendo)'
   + '|(?:voy\\s+a|necesito|quiero|intento|procuro|trato\\s+de|puedo)\\s+(?:comprobar|revisar|analizar|comparar|evaluar|buscar'
-  + '|considerar|examinar|verificar|valorar|pensar|contrastar|observar|reflexionar|identificar|entender|decidir)'
+  + '|considerar|examinar|verificar|valorar|pensar|contrastar|observar|reflexionar|identificar|entender|decidir|calcular|determinar|estimar|deducir)'
   + ')(?:\\s|[,.!?]|$)', 'iu')
 const spanishExternalOrDirective = new RegExp([
   String.raw`(?:^|[,;]\s*|\b(?:y|luego|después)\s+(?:después\s+)?)(?:continúa|verifica|comprueba|completa|revisa`
@@ -95,7 +99,7 @@ function parse(content: string, sample: string, locale: string): PublicReasoning
     || repeatsPhrase(title) || repeatsPhrase(paragraph)
     || hasVerbatim(title, sample) || hasVerbatim(paragraph, sample)) return undefined
   const wordList = words(title + ' ' + paragraph)
-  if (key === 'es' && !wordList.some(word => /^(?:el|la|los|las|del|que|por|para|una|entre|antes|sus|cómo|qué|compruebo|reviso|analizo|comparo|evalúo|busco)$/u.test(word))) return undefined
+  if (key === 'es' && !wordList.some(word => /^(?:el|la|los|las|del|que|por|para|una|entre|antes|sus|cómo|qué|compruebo|reviso|analizo|comparo|evalúo|busco|calculo|determino|estimo|deduzco|calculando|determinando|estimando|deduciendo)$/u.test(word))) return undefined
   if (key === 'en' && !wordList.some(word => /^(?:the|a|an|in|to|for|by|of|and|before|between)$/u.test(word))) return undefined
   if (key === 'zh' && !/\p{Script=Han}/u.test(title + paragraph)) return undefined
   return { title, paragraph }
@@ -166,7 +170,7 @@ export class LocalReasoningSummary {
   private async request(index: number, language: string, sample: string, abort: AbortController): Promise<void> {
     try {
       const spanish = /^es(?:-|$)/iu.test(this.locale)
-      const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(14_000)])
+      const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(inferenceTimeoutMs)])
       if (Date.now() >= this.availableUntil) {
         if (!await this.ready(signal) || signal.aborted) return
         this.availableUntil = Date.now() + 60_000
@@ -177,7 +181,7 @@ export class LocalReasoningSummary {
           model, stream: false, format: spanish ? {
             type: 'object', properties: { paragraph: { type: 'string' } }, required: ['paragraph'], additionalProperties: false,
           } : 'json', keep_alive: '3m',
-          options: { num_gpu: 0, num_thread: 2, num_ctx: 1024, num_predict: 48, temperature: 0 },
+          options: { num_gpu: 0, num_thread: 2, num_ctx: 1024, num_predict: summaryOutputTokens, temperature: 0 },
           messages: [
             { role: 'system', content: (spanish
               ? 'Escribe en espa\u00f1ol una frase natural y completa, como si contaras en voz baja a un colega en qu\u00e9 est\u00e1s trabajando ahora. Habla en primera persona del singular (no imperativo ni instrucciones). Usa un verbo mental conjugado, por ejemplo una comprobaci\u00f3n que est\u00e1s considerando, no una tarea que afirmas haber ejecutado. Usa verbos como reviso, comparo, estoy comprobando o voy a evaluar, seg\u00fan corresponda. Var\u00eda el inicio seg\u00fan la acci\u00f3n concreta, sin f\u00f3rmulas repetidas. M\u00e1ximo 18 palabras. Devuelve solo el JSON con paragraph.'

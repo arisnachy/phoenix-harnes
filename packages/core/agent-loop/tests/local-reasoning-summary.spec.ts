@@ -172,3 +172,33 @@ it.each([
     expect(fetcher).toHaveBeenCalledTimes(1)
   }finally{tap.close()}
 })
+
+it('reserves enough CPU output for complete escaped JSON instead of cutting off at 48 tokens', async () => {
+  const paragraph = 'Actualmente estoy calculando rutas válidas evitando puntos prohibidos.'
+  const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+    const budget = JSON.parse(String(init?.body)).options.num_predict
+    return Response.json(budget < 96
+      ? { done_reason: 'length', message: { content: '{"paragraph":"Actualmente estoy calculando rutas válidas' } }
+      : { done_reason: 'stop', message: { content: JSON.stringify({ paragraph }) } })
+  })
+  const emit = vi.fn()
+  const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+  try {
+    tap.push(0, chunk)
+    await wait()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(emit).toHaveBeenCalledWith(0, { title: paragraph, paragraph })
+  } finally { tap.close() }
+})
+
+it('accepts a short grammatical Spanish calculation focus without requiring filler words', async () => {
+  const paragraph = 'Calculo rutas válidas evitando puntos prohibidos.'
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({ message: { content: JSON.stringify({ paragraph }) } }))
+  const emit = vi.fn()
+  const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+  try {
+    tap.push(0, chunk)
+    await wait()
+    expect(emit).toHaveBeenCalledWith(0, { title: paragraph, paragraph })
+  } finally { tap.close() }
+})
