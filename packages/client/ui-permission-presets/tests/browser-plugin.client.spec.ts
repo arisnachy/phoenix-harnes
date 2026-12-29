@@ -33,11 +33,11 @@ const SELECT: PermissionSelect = {
   currentValue: 'workspace-write',
 }
 
-async function bench() {
+async function bench(language: 'en' | 'es' | 'zh' = 'en') {
   const ctx = new Context()
   await ctx.plugin(SlotRegistry)
   const locale = new LocaleRuntime(ctx)
-  locale.setLocale('en')
+  locale.setLocale(language)
   ctx.provide('locale', locale)
   // The plugin injects `remote`; forwarded events reach it through the same
   // `$dispatch` handoff the connection sink makes.
@@ -112,6 +112,18 @@ describe('ui-permission browser plugin', () => {
     expect(typeof injected?.select).toBe('function')
     await injected!.load()
     await injected!.select('read-only')
+  })
+
+  it('localizes the slash permission picker for the configured language', async () => {
+    const b = await bench('es')
+    const proj = { sessionId: sid('s1') }
+    b.values.set(sid('s1'), SELECT)
+    const options = await b.decoration()!.ui.options(proj, new AbortController().signal)
+    expect(options.map(option => option.label)).toEqual(['Solo lectura', 'Escritura en el espacio de trabajo', 'Acceso completo'])
+    expect(options.map(option => option.id)).toEqual(['read-only', 'workspace-write', 'danger-full-access'])
+    expect(options[2]?.confirmation?.title).toBe('¿Activar acceso completo?')
+    await b.decoration()!.ui.onSelect(options[1]!, proj)
+    expect(b.commands).toEqual(['/permission workspace-write'])
   })
 
   it('availability follows the projection key; options mark the current value active and exclude custom', async () => {

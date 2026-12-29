@@ -6,7 +6,7 @@ import { bindSnapshotSelector } from '@phoenix-ai/dsh-client-test-runtime'
 import type { SettingsNamespaceView } from '@phoenix-ai/dsh-api-remotes/client'
 import { SettingsSchemaService } from '@phoenix-ai/dsh-client-ui-settings/src/client/schema.ts'
 import { PermissionRow, type PermissionRowProps } from '../src/client/PermissionRow.tsx'
-import { en } from '../src/client/locales.ts'
+import { en, es } from '../src/client/locales.ts'
 import { SettingsDescribeMirror } from '@phoenix-ai/dsh-client-ui-settings/src/client/settings-mirror.ts'
 import { PermissionPresetSettingsController } from '../src/client/settings-store.ts'
 
@@ -54,14 +54,14 @@ const runtime = {
   useWorkspaces: (() => { throw new Error('unused') }) as never,
 }
 
-function mount(controller: PermissionPresetSettingsController) {
+function mount(controller: PermissionPresetSettingsController, translate: PermissionRowProps['t'] = t) {
   return render(
     <PermissionRow
       {...runtime}
       load={() => controller.load()}
       select={preset => controller.select(preset)}
       usePermission={bindSnapshotSelector(controller.store)}
-      t={t}
+      t={translate}
     />,
   )
 }
@@ -91,6 +91,21 @@ describe('PermissionRow', () => {
     fireEvent.click(button)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Workspace Write' }))
     await screen.findByRole('button', { name: 'Workspace Write' })
+    expect(mutate).toHaveBeenCalledOnce()
+  })
+
+  it('renders localized default permission names while preserving the stored preset', async () => {
+    const mutate = vi.fn(() => Promise.resolve(ok(view('workspace-write', 1))))
+    const controller = derivedController({
+      settings: {
+        describe: () => Promise.resolve(ok({ writable: true, hasDocument: false, namespaces: [view('read-only')] })),
+        mutate,
+      },
+    })
+    mount(controller, key => es[key])
+    fireEvent.click(await screen.findByRole('button', { name: 'Solo lectura' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Escritura en el espacio de trabajo' }))
+    await screen.findByRole('button', { name: 'Escritura en el espacio de trabajo' })
     expect(mutate).toHaveBeenCalledOnce()
   })
 
