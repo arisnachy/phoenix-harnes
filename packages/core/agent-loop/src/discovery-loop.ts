@@ -2,9 +2,24 @@ import type { Session } from '@phoenix-ai/dsh-session'
 
 const probes = new Set(['tool_search', 'skill_search', 'system_runtime_inspect', 'local_image_status', 'local_video_status'])
 
+/** Recover only verified, actionable schema selections from a completed call. */
+function selectedSchemas(event: Extract<Session['events'][number], { type: 'tool/result' }>): readonly string[] | undefined {
+  const block = event.data.message.content?.[0]
+  if (event.data.error || block?.isError || block?.content.length !== 1 || block.content[0]?.type !== 'text') return undefined
+  try {
+    const value = JSON.parse(block.content[0].text) as { selected?: unknown; tools?: unknown }
+    if (typeof value.selected !== 'number' || value.selected <= 0 || !Array.isArray(value.tools)) return undefined
+    const names = value.tools.filter((tool: { requiresExact?: unknown }) => tool?.requiresExact !== true)
+      .map((tool: { name?: unknown }) => tool?.name).filter((name): name is string => typeof name === 'string')
+    return names.length === value.selected ? names : undefined
+  } catch { return undefined }
+}
+
 /** Detect a denied call followed by discovery churn. Never authorize or replay an action. */
 export function stalledDiscovery(events: Session['events'], turn: number): string | undefined {
   const denied = new Set<string>()
+  const receipts = new Map<string, readonly string[]>()
+  const recovered = new Set<string>()
   const steps = new Set<number>()
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i]
@@ -14,12 +29,15 @@ export function stalledDiscovery(events: Session['events'], turn: number): strin
     if (event.data.turn !== turn) break
     if (event.type === 'tool/result') {
       if (event.data.error?.code === 'TOOL_NOT_OFFERED') denied.add(event.data.message.source.callId)
+      const selected = selectedSchemas(event)
+      if (selected) receipts.set(event.data.message.source.callId, selected)
       continue
     }
     const { name, callId, step } = event.data
     if (denied.has(callId)) {
-      if (steps.size >= 3) return name
+      if (steps.size >= 3 && !recovered.has(name)) return name
     } else if (!probes.has(name)) return undefined
+    else if (name === 'tool_search') for (const selected of receipts.get(callId) ?? []) recovered.add(selected)
     steps.add(step)
   }
   return undefined
@@ -45,19 +63,7 @@ export function repeatedSelectedDiscovery(events: Session['events'], turn: numbe
     if (event?.type !== 'tool/result' && event?.type !== 'tool/call') continue
     if (event.data.turn !== turn) break
     if (event.type === 'tool/result') {
-      const block = event.data.message.content[0]
-      let selected: string[] | undefined
-      if (!event.data.error && !block?.isError && block?.content.length === 1 && block.content[0]?.type === 'text') {
-        try {
-          const value = JSON.parse(block.content[0].text) as { selected?: unknown; tools?: unknown }
-          if (typeof value.selected === 'number' && value.selected > 0 && Array.isArray(value.tools)) {
-            const names = value.tools.filter((tool: { requiresExact?: unknown }) => tool?.requiresExact !== true)
-              .map((tool: { name?: unknown }) => tool?.name).filter((name): name is string => typeof name === 'string')
-            if (names.length === value.selected) selected = names
-          }
-        } catch { /* No verified selection. */ }
-      }
-      receipts.set(event.data.message.source.callId, selected)
+      receipts.set(event.data.message.source.callId, selectedSchemas(event))
       continue
     }
     const { name, callId, step } = event.data
