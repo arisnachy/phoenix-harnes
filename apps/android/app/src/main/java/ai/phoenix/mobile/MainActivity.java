@@ -19,7 +19,9 @@ public final class MainActivity extends Activity {
     private ScrollView scroll;
     private TextView status;
     private EditText field;
-    private Button submit, stop;
+    private Button submit, stop, voice;
+    private VoiceCapture capture;
+    private boolean voiceAvailable;
     private String last = "";
     private boolean active, reading, authorized, sending;
     private int epoch;
@@ -45,13 +47,16 @@ public final class MainActivity extends Activity {
         v.setTextColor(primary ? Color.WHITE : FIRE);
         v.setBackground(panel(primary ? FIRE : 0xfff4e8df,18));
         v.setPadding(dp(14),0,dp(14),0);
-        v.setMinHeight(dp(50));
+        v.setMinHeight(dp(46)); v.setStateListAnimator(null);
         return v;
     }
     private void notice(String s) { status.setText(s); }
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        getWindow().setStatusBarColor(PAPER);
+        getWindow().setNavigationBarColor(PAPER);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         prefs = getSharedPreferences("private",MODE_PRIVATE);
         channel = new Channel(prefs);
         show();
@@ -64,13 +69,28 @@ public final class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(PAPER);
         root.setOnApplyWindowInsetsListener((v,i) -> {
-            v.setPadding(dp(22),dp(20)+i.getSystemWindowInsetTop(),dp(22),dp(18)+i.getSystemWindowInsetBottom());
+            v.setPadding(dp(16),dp(8)+i.getSystemWindowInsetTop(),dp(16),dp(8)+i.getSystemWindowInsetBottom());
             return i;
         });
-        TextView brand = label("✦   P H O E N I X",15,FIRE,true);
-        root.addView(brand);
-        status = label(linked ? "Conectando con tu PC…" : "CONEXIÓN PRIVADA",12,GRAY,true);
-        root.addView(status);
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL); header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout title = new LinearLayout(this); title.setOrientation(LinearLayout.VERTICAL);
+        TextView brand = label("✦  PHOENIX",19,FIRE,true);
+        brand.setLetterSpacing(0.035f);
+        brand.setPadding(0,0,0,0);
+        title.addView(brand);
+        status = label(linked ? "Conectando con tu PC…" : "Conexión privada",12,GRAY,false);
+        status.setPadding(0,dp(2),0,dp(3));
+        title.addView(status);
+        header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        Button options = button("···",false);
+        options.setContentDescription("Opciones de conexión");
+        options.setTextSize(22); options.setMinWidth(dp(46)); options.setPadding(dp(10),0,dp(10),0);
+        if (linked) header.addView(options,new LinearLayout.LayoutParams(dp(50),dp(44)));
+        root.addView(header);
+        View divider=new View(this); divider.setBackgroundColor(0xffe3ddd4);
+        LinearLayout.LayoutParams dividerParams=new LinearLayout.LayoutParams(-1,dp(1));
+        dividerParams.setMargins(0,dp(8),0,dp(8)); root.addView(divider,dividerParams);
         field = new EditText(this);
         field.setTextSize(16); field.setTextColor(INK); field.setHintTextColor(GRAY);
         field.setBackground(panel(Color.WHITE,18));
@@ -109,14 +129,36 @@ public final class MainActivity extends Activity {
             submit.setOnClickListener(v -> review());
         } else {
             LinearLayout actions = new LinearLayout(this);
-            stop = button("Detener",false); Button forget = button("Desvincular",false);
-            actions.addView(stop); actions.addView(new Space(this),dp(10),1); actions.addView(forget); root.addView(actions);
+            stop = button("Detener tarea",false); Button forget = button("Desvincular",false);
+            actions.setGravity(Gravity.END);
+            actions.addView(stop); root.addView(actions);
+            stop.setVisibility(View.GONE);
+            options.setOnClickListener(v -> {
+                PopupMenu menu=new PopupMenu(this,options);
+                menu.getMenu().add("Desvincular dispositivo").setOnMenuItemClickListener(item -> { forget.performClick(); return true; });
+                menu.show();
+            });
             scroll = new ScrollView(this);
             feed = new LinearLayout(this); feed.setOrientation(LinearLayout.VERTICAL);
             scroll.addView(feed); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
             field.setHint("Escribe a PHOENIX…");
             access(false, false);
-            root.addView(field); root.addView(submit);
+            LinearLayout composer=new LinearLayout(this);
+            composer.setGravity(Gravity.BOTTOM);
+            composer.setPadding(dp(8),dp(6),dp(6),dp(6));
+            GradientDrawable shell=panel(Color.WHITE,22); shell.setStroke(dp(1),0xffded7cd);
+            composer.setBackground(shell);
+            field.setPadding(dp(10),dp(10),dp(5),dp(10));
+            composer.addView(field,new LinearLayout.LayoutParams(0,-2,1));
+            voice=button("Voz",false); voice.setContentDescription("Hablar con PHOENIX");
+            voice.setVisibility(View.GONE); voice.setOnClickListener(v -> toggleVoice());
+            composer.addView(voice,new LinearLayout.LayoutParams(dp(58),dp(44)));
+            submit.setText("↑"); submit.setTextSize(24); submit.setContentDescription("Enviar mensaje");
+            submit.setPadding(0,0,0,0); submit.setMinWidth(dp(44));
+            LinearLayout.LayoutParams sendParams=new LinearLayout.LayoutParams(dp(44),dp(44)); sendParams.setMargins(dp(5),0,0,0);
+            composer.addView(submit,sendParams);
+            LinearLayout.LayoutParams composerParams=new LinearLayout.LayoutParams(-1,-2); composerParams.setMargins(0,dp(9),0,dp(2));
+            root.addView(composer,composerParams);
             stop.setOnClickListener(v -> action("session.stop",null));
             submit.setOnClickListener(v -> {
                 String text = field.getText().toString().trim();
@@ -178,7 +220,10 @@ public final class MainActivity extends Activity {
     private void figure(JSONObject figure) {
         JSONArray labels = figure.optJSONArray("labels"), rows = figure.optJSONArray("rows");
         if (labels == null || rows == null || rows.length() == 0) return;
-        feed.addView(label(figure.optString("title"),17,INK,true));
+        LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable surface=panel(Color.WHITE,16); surface.setStroke(dp(1),0xffe3ddd4);
+        card.setBackground(surface); card.setPadding(dp(12),dp(9),dp(12),dp(12));
+        card.addView(label(figure.optString("title"),15,INK,true));
         HorizontalScrollView pane = new HorizontalScrollView(this);
         TableLayout table = new TableLayout(this);
         int[] palette = {FIRE,0xff17736b,0xff494fa1,0xff834470,0xff395773,0xff795710};
@@ -209,13 +254,14 @@ public final class MainActivity extends Activity {
             }
             table.addView(line);
         }
-        pane.addView(table); feed.addView(pane);
+        pane.addView(table); card.addView(pane); feed.addView(card);
     }
     private void access(boolean allowed, boolean running) {
         authorized = allowed;
         submit.setEnabled(allowed && !sending);
-        stop.setEnabled(allowed && running);
-        field.setEnabled(allowed);
+        stop.setEnabled(allowed && running); stop.setVisibility(allowed && running ? View.VISIBLE : View.GONE);
+        field.setEnabled(allowed && capture == null);
+        if(voice!=null){voice.setVisibility(allowed && voiceAvailable ? View.VISIBLE : View.GONE);voice.setEnabled(allowed && voiceAvailable);}
         if (!allowed) {
             feed.removeAllViews();
             last = "";
@@ -224,7 +270,7 @@ public final class MainActivity extends Activity {
     }
     private void refresh() {
         ui.removeCallbacks(poll);
-        if (!active || reading || !prefs.contains("target")) return;
+        if (!active || reading || capture != null || !prefs.contains("target")) return;
         reading = true;
         int current = epoch;
         worker.execute(() -> {
@@ -235,6 +281,7 @@ public final class MainActivity extends Activity {
                 ui.post(() -> {
                     reading = false;
                     if (!active || current != epoch) return;
+                    voiceAvailable=reply.optBoolean("voiceAvailable");
                     access(true, state.equals("running"));
                     notice(state.equals("running") ? "En curso   ·   Puedes dar indicaciones" : "Conectado   ·   PC");
                     String next = rows.toString();
@@ -248,10 +295,10 @@ public final class MainActivity extends Activity {
                             boolean mine = "user".equals(row.optString("role"));
                             boolean delivery = "delivery".equals(row.optString("role"));
                             feed.addView(label(delivery ? row.optString("title") : mine ? "Tú" : "PHOENIX",delivery ? 18 : 13,mine ? GRAY : FIRE,true));
-                            TextView line = label(row.optString("text"),16,INK,false);
+                            TextView line = label(row.optString("text"),15,INK,false);
                             line.setTextIsSelectable(true); line.setLineSpacing(dp(3),1);
                             line.setBackground(panel(mine ? 0xfff7e9dc : Color.WHITE,16));
-                            line.setPadding(dp(14),dp(12),dp(14),dp(12)); feed.addView(line);
+                            line.setPadding(dp(12),dp(10),dp(12),dp(10)); feed.addView(line);
                             JSONArray figures = row.optJSONArray("figures");
                             if (delivery && figures != null) {
                                 for (int k=0; k<figures.length(); k++) figure(figures.optJSONObject(k));
@@ -274,6 +321,34 @@ public final class MainActivity extends Activity {
                 });
             }
         });
+    }
+    private void toggleVoice() {
+        if(capture!=null) { capture.finish(); voice.setEnabled(false); notice("Procesando voz…"); return; }
+        if(!active || !authorized || !voiceAvailable) return;
+        if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},31); return;
+        }
+        startVoice();
+    }
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants) {
+        super.onRequestPermissionsResult(request,permissions,grants);
+        if(request==31 && grants.length>0 && grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED && active && authorized && voiceAvailable) startVoice();
+    }
+    private void startVoice() {
+        if(capture!=null || !active || !authorized || !voiceAvailable) return;
+        ui.removeCallbacks(poll);
+        int current=epoch;
+        voice.setText("Parar"); voice.setContentDescription("Terminar y enviar voz");
+        submit.setEnabled(false); field.setEnabled(false);
+        notice("Micrófono activo · toca Parar para enviar");
+        capture=new VoiceCapture(channel,text -> ui.post(() -> {
+            capture=null;
+            if(current!=epoch || !active) return;
+            voice.setText("Voz"); voice.setContentDescription("Hablar con PHOENIX");
+            access(authorized,false);
+            notice(text); refresh();
+        }));
+        capture.start();
     }
     private final Runnable poll = this::refresh;
     private void action(String kind,String text) {
@@ -299,6 +374,6 @@ public final class MainActivity extends Activity {
         });
     }
     @Override protected void onResume() { super.onResume(); active=true; refresh(); }
-    @Override protected void onPause() { active=false; ui.removeCallbacks(poll); super.onPause(); }
-    @Override protected void onDestroy() { epoch++; worker.shutdownNow(); super.onDestroy(); }
+    @Override protected void onPause() { active=false; if(capture!=null) capture.cancel(); ui.removeCallbacks(poll); super.onPause(); }
+    @Override protected void onDestroy() { epoch++; if(capture!=null) capture.cancel(); worker.shutdownNow(); super.onDestroy(); }
 }

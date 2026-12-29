@@ -63,7 +63,12 @@ export class MobileAccess {
               return { status:result.status }
             })
           }
-          return dispatch(input)
+          const result = await dispatch(input)
+          if (input.command.kind === 'session.read') return { ...result, voiceAvailable: !!speech &&
+            pairs.permits(input.deviceId,input.workspace,input.session,'voice.frame') &&
+            pairs.permits(input.deviceId,input.workspace,input.session,'voice.cancel') &&
+            pairs.permits(input.deviceId,input.workspace,input.session,'chat.send') }
+          return result
         },
       })
       if (generation !== this.generation) {

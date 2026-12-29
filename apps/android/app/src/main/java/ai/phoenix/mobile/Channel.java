@@ -87,11 +87,15 @@ final class Channel {
     }
 
     synchronized JSONObject request(String kind, String text) throws Exception {
+        JSONObject command = new JSONObject().put("kind",kind);
+        if (text != null) command.put("text",text);
+        return request(command);
+    }
+
+    synchronized JSONObject request(JSONObject command) throws Exception {
         JSONObject dest = new JSONObject(prefs.getString("target",""));
         long next = prefs.getLong("counter",0)+1;
         if (!prefs.edit().putLong("counter",next).commit()) throw new IOException();
-        JSONObject command = new JSONObject().put("kind",kind);
-        if (text != null) command.put("text",text);
         JSONObject payload = new JSONObject().put("version",1).put("requestId",UUID.randomUUID().toString())
             .put("timestamp",System.currentTimeMillis()).put("counter",next).put("command",command);
         for (String key : new String[]{"workspace","session","deviceId"}) payload.put(key,dest.get(key));
