@@ -35,6 +35,7 @@ export async function startMobileGateway(options: {
   key: string
   pairs: Pairings
   dispatch: Dispatch
+  takeApk?: (path: string) => Buffer | undefined
 }) {
   const { address, port, overlay, cert, key, pairs, dispatch } = options
   bindAllowed(address, port, assignedAddresses(), overlay)
@@ -44,6 +45,16 @@ export async function startMobileGateway(options: {
     res.setHeader('Content-Type', 'application/json')
     res.setHeader('X-Content-Type-Options', 'nosniff')
     async function handle(): Promise<void> {
+      if (req.method === 'GET' && req.headers.origin === undefined && req.headers.cookie === undefined
+        && req.headers.host === address + ':' + String(port) && privateAddress(req.socket.remoteAddress ?? '', overlay)
+        && assignedAddresses().includes(address)) {
+        const bytes = options.takeApk?.(req.url ?? '')
+        if (!bytes) throw new Error('Rejected')
+        res.setHeader('Content-Type', 'application/vnd.android.package-archive')
+        res.setHeader('Content-Disposition', 'attachment; filename="PHOENIX.apk"')
+        res.end(bytes)
+        return
+      }
       if (req.method !== 'POST' || req.headers.origin !== undefined || req.headers.cookie !== undefined
         || req.headers.host !== address + ':' + String(port) || req.headers['content-type'] !== 'application/json'
         || !privateAddress(req.socket.remoteAddress ?? '', overlay) || !assignedAddresses().includes(address)) throw new Error('Rejected')

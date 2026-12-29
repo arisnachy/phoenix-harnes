@@ -72,6 +72,22 @@ export class Pairings {
     return id
   }
 
+  list() {
+    const now = this.now()
+    return [...this.devices].flatMap(([id, item]) => {
+      if (item.expires <= now) {
+        this.devices.delete(id)
+        return []
+      }
+      return [{ id, confirmed: item.confirmed, session: item.session, expires: item.expires, actions: [...item.actions] }]
+    })
+  }
+
+  clear(): void {
+    delete this.invitation
+    this.devices.clear()
+  }
+
   confirm(id: string): void {
     const device = this.devices.get(id)
     check(device && !device.confirmed && device.expires > this.now())
