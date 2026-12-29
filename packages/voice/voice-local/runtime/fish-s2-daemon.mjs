@@ -33,6 +33,8 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([k]) =>
   /^(?:SystemRoot|WINDIR|SYSTEMDRIVE|PATH|TEMP|TMP|USERPROFILE|LOCALAPPDATA|APPDATA|PATHEXT|ComSpec|ProgramFiles(?:\(x86\))?)$/iu.test(k)))
 const powershell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 const playEncoded = Buffer.from("$ErrorActionPreference='Stop'; [Console]::InputEncoding=[Text.UTF8Encoding]::new($false); while (($line = [Console]::In.ReadLine()) -ne $null) { if ($line) { $p = [System.Media.SoundPlayer]::new($line); $p.Load(); $p.PlaySync(); $p.Dispose() } }", 'utf16le').toString('base64')
+// Dedicated child process only. Mobile requests cannot change the output of a Desktop daemon.
+const mobileAudio = process.argv.includes('--mobile-audio')
 const renderOnly = process.argv.includes('--render-only')
 const emit = value => process.stdout.write(JSON.stringify(value) + '\n')
 
@@ -233,6 +235,26 @@ function openPlayer(signal) {
 
 async function speak(frame, signal) {
   const started = Date.now()
+  if (mobileAudio) {
+    await verify(signal)
+    let sequence = 0
+    for (const part of frame.parts) {
+      signal.throwIfAborted()
+      const wav = part.kind === 'speak' ? await synthesize(part.text, signal)
+        : pcm16(await readFile(config.assets.laugh.path, { signal }))
+      if (wav.length > 8 * 1024 * 1024) throw Error('Voice part too large')
+      for (let offset = 0; offset < wav.length; offset += 12288) {
+        signal.throwIfAborted()
+        const chunk = wav.subarray(offset, offset + 12288)
+        const message = { type: 'audio', id: frame.id, sequence: sequence++, endPart: offset + chunk.length === wav.length,
+          wav: chunk.toString('base64') }
+        await new Promise((resolve, reject) => {
+          process.stdout.write(JSON.stringify(message) + '\n', error => error ? reject(error) : resolve())
+        })
+      }
+    }
+    return
+  }
   const temp = await mkdtemp(join(tmpdir(), 'phoenix-fish-local-'))
   const paths = []
   let player
