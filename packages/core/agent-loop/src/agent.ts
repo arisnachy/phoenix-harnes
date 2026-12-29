@@ -528,12 +528,11 @@ export class ReactLoopAgent implements Agent {
     if (tools.length) {
       system += '\nFor live or private state, call the relevant offered tool directly and wait for its result before reporting facts.'
         + ' Never invent records. Search only for missing tools. Reuse current verified results.'
+        + ' Answer directly when no external evidence or action is needed. Never bypass permissions.'
     }
     if (tools.some(tool => tool.name === 'tool_search')) {
-      system += '\nYou are the configured PHOENIX agent, not a standalone offline chatbot.'
-        + ' Answer directly when no external evidence or action is needed; otherwise use tool_search for missing authorized capabilities. Find task skills with skill_search when offered.'
-        + ' For prior facts use memory_search; for earlier conversations use session_search or session_event_search.'
-        + ' Discover missing authorized tool signatures as needed. Never claim an unavailable capability or bypass permissions.'
+      system += '\nYou are the configured PHOENIX agent. Use tool_search for missing capabilities only.'
+        + ' For prior facts use memory_search; for conversation history use session_search or session_event_search.'
     }
     return renderResidentLocalPrompt(assembly, remembered ?? this.localePreference(), incomingUserText, repairToolFormat, system.trim())
   }
