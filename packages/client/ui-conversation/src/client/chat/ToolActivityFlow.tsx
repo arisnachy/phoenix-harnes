@@ -1539,9 +1539,9 @@ export function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = 
       {publicSummary !== undefined ? (
         <span className={chatCss.turnStatusText} style={{ flex: '0 1 auto', whiteSpace: 'normal', lineHeight: 1.35 }}>
           {summaryStale && <span>{t('status.lastPublicSummary')}: </span>}
-          <span>{publicSummary.paragraph}</span>
+          <span>{finixSummary(publicSummary.paragraph)}</span>
         </span>
-      ) : expanded ? null : quietModelPhase ? (
+      ) : expanded ? null : quietModelPhase && !plan ? (
         progress.operations === undefined ? null : <span className={chatCss.turnStatusText}>{t('status.operations')} {progress.operations}</span>
       ) : (
         <span className={chatCss.turnStatusText}
@@ -2086,4 +2086,15 @@ export function ToolActivityFlow({
       )}
     </>
   )
+}
+
+// Preserve the topic of a validated summary and never invent milestones.
+function finixSummary(text: string): string {
+  const lead: Record<string, string> = {
+    Comparo: 'Estoy comparando', Compruebo: 'Quiero comprobar bien',
+    Reviso: 'Déjame revisar con calma', Analizo: 'Estoy mirando de cerca',
+    Verifico: 'Voy a verificar con cuidado', Considero: 'Estoy teniendo en cuenta',
+    Evalúo: 'Estoy valorando', Calculo: 'Estoy calculando',
+  }
+  return text.replace(/^[A-Z]\p{Ll}+(?= (?:el|la|los|las|un|una) [^.!?\n]+\.$)/u, verb => lead[verb] ?? verb)
 }
