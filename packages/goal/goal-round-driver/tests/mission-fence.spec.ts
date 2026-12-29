@@ -194,3 +194,25 @@ describe('UME terminal fence for automatic Goal rounds', () => {
     ]))).toBe(false)
   })
 })
+
+describe('Live Delivery deadline and closure fence', () => {
+  const goal = (seq: number, id: string): SessionEvent => ({
+    seq, type: 'goal/change', data: { operation: 'create', goal: { id, phase: 'active' } },
+  }) as unknown as SessionEvent
+  const delivery = (seq: number, goalId: string, deadline: number, closed: boolean): SessionEvent => ({
+    seq, type: 'hardness/delivery', data: { id: 'delivery-1', goalId, deadline, closed, version: 1 },
+  }) as unknown as SessionEvent
+
+  it('stops continuation after a linked delivery closes or expires, including after a new human message', () => {
+    const future = Date.now() + 60000
+    const past = Date.now() - 1
+    expect(goalBlockedByClosedUniversalMission(session([human(1), goal(2, 'goal-a'), delivery(3, 'goal-a', future, false)]))).toBe(false)
+    expect(goalBlockedByClosedUniversalMission(session([human(1), goal(2, 'goal-a'), delivery(3, 'goal-a', past, false)]))).toBe(true)
+    expect(goalBlockedByClosedUniversalMission(session([human(1), goal(2, 'goal-a'), delivery(3, 'goal-a', future, true), human(4)]))).toBe(true)
+    expect(goalBlockedByClosedUniversalMission(session([human(1), goal(2, 'goal-a'), delivery(3, 'goal-a', future, true), human(4), goal(5, 'goal-b')]))).toBe(false)
+    const stop = { seq: 4, type: 'turn/end', data: { reason: { kind: 'aborted', reason: { kind: 'user' } } } } as unknown as SessionEvent
+    const steering = { ...stop, data: { ...stop.data, steering: true } } as SessionEvent
+    expect(goalBlockedByClosedUniversalMission(session([human(1), goal(2, 'goal-a'), delivery(3, 'goal-a', future, false), stop, human(5)]))).toBe(true)
+    expect(goalBlockedByClosedUniversalMission(session([human(1), goal(2, 'goal-a'), delivery(3, 'goal-a', future, false), steering, human(5)]))).toBe(false)
+  })
+})

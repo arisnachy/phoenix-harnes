@@ -418,6 +418,12 @@ function localGameArtworkIntent(query: string): boolean {
 function localInitialCapability(text: string): readonly string[] {
   const query = localDiscoveryText(text)
   const result: string[] = []
+  // Explicit Live Delivery activation offers only the native lifecycle and Goal entry.
+  // Ordinary mentions, questions and negations never seed a persistent mission.
+  // oxlint-disable-next-line @stylistic/max-len -- one anchored bilingual activation pattern
+  if (/^(?:(?:por favor[,\s]+|please\s+))?(?:activa|habilita|inicia|usa|start|activate|enable|use)\s+(?:(?:la|el|the)\s+)?(?:entrega en vivo|live delivery)\b/u.test(query.trimStart())) {
+    result.push('create_goal', 'ld_begin', 'ld_status')
+  }
   // Explicit game production/repair is a native workflow, not a request for a
   // description of capabilities. Seed only authorized schemas, never execute
   // anything or choose an engine here. A known skill can be loaded directly.

@@ -1,0 +1,19 @@
+.anchor { min-width: 0; }
+.open, .header button, .header select {
+  min-height: 34px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 8px;
+  padding: 5px 10px;
+  background: var(--dsw-alias-bg-base);
+  color: inherit;
+  font: inherit;
+}
+.open, .header button { cursor: pointer; }
+.viewer { display: flex; flex-direction: column; width: 100%; min-width: 0; min-height: 0; height: 100%; }
+.header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: none; padding: 12px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.header strong { flex: 1 1 auto; font-size: 15px; }
+.header label { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 12px; }
+.header select { max-width: min(220px, 40vw); }
+.width input { width: 90px; }
+.content { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: 16px; }
+@media (max-width: 720px) { .width { display: none !important; } }

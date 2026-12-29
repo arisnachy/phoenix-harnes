@@ -1091,3 +1091,10 @@
     margin-left: 0;
   }
 }
+
+/* Larger, user-resizable delivery seat using the existing structural studio layout. */
+@container conversation-root (min-width:921px) {
+  .root .scrollBody:has(> .studioInlineHost > [data-live-studio='delivery']):not(:has(> .adaptiveInlineHost > *)) {
+    grid-template-columns: minmax(0, var(--delivery-share, 2.35fr)) minmax(280px, 1fr);
+  }
+}

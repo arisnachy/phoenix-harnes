@@ -349,9 +349,9 @@ export function apply(ctx: Context): void {
         ? `no new operational evidence for ${work.stagnantRounds} rounds; change tool or method`
         : latestJudge(state, goal) === undefined
           ? 'continue the active mission with a bounded strategy'
-        : progress.stagnantRounds > 0
-          ? `verification stalled for ${progress.stagnantRounds} gate round(s); rotate strategy`
-          : `verification evidence is still increasing (${progress.verifiedCriteria} criteria, ${progress.passedChecks} checks); keep the productive strategy`,
+          : progress.stagnantRounds > 0
+            ? `verification stalled for ${progress.stagnantRounds} gate round(s); rotate strategy`
+            : `verification evidence is still increasing (${progress.verifiedCriteria} criteria, ${progress.passedChecks} checks); keep the productive strategy`,
     })
     const content = renderGoalRoundPrompt(goal, round, latestJudge(state, goal), strategy,
       work.stagnantRounds)
@@ -561,7 +561,7 @@ export function apply(ctx: Context): void {
       const agent = ctx.agents.get(session.id)
       if (agent === undefined || agent.session !== session) return
       const state = stateFor(agent)
-      if ((event.type as string) === 'team/mission'
+      if (['team/mission', 'hardness/delivery'].includes(event.type as string)
         && goalBlockedByClosedUniversalMission(session)) {
         // Durable terminal Team state wins over Goal recovery, including
         // queued rounds and callbacks replayed after a Host restart.

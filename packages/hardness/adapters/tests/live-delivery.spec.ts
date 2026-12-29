@@ -64,3 +64,27 @@ it('respects the user stop across a fresh process without deleting earlier versi
   expect(await b.call('ld_status', { id, version: 1 })).toMatchObject({ state: 'closed', snapshot: { content: 'one' } })
   await expect(b.call('ld_publish', { id, version: 1, title: 'Second', content: 'two' })).rejects.toThrow()
 })
+
+it('binds only a Goal created during the current human turn to live delivery', async () => {
+  const events = [
+    { type: 'turn/start', data: {} },
+    { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'Activa entrega en vivo para crear un informe' }] } },
+    { type: 'goal/change', data: { operation: 'create', goal: { id: 'goal-a', phase: 'active' } } },
+  ]
+  const a = fixture(events)
+  const receipt = await a.call('ld_begin', { plan: 'Informe', minutes: 20, goal_id: 'goal-a' })
+  expect(receipt).toMatchObject({ goalId: 'goal-a' })
+  expect(events.at(-1)).toMatchObject({ type: 'hardness/delivery', data: { goalId: 'goal-a' } })
+  const unrelated = fixture([{ type: 'goal/change', data: { operation: 'create', goal: { id: 'goal-b', phase: 'active' } } }, { type: 'turn/start', data: {} }])
+  await expect(unrelated.call('ld_begin', { plan: 'Informe', minutes: 20, goal_id: 'goal-b' })).rejects.toThrow()
+})
+
+it('keeps the same delivery active following a genuine steering interruption', async () => {
+  const a = fixture()
+  const { id } = await a.call('ld_begin', { plan: 'First', minutes: 5 })
+  await a.call('ld_publish', { id, version: 0, title: 'First', content: 'one' })
+  a.events.push({ type: 'turn/end', data: { steering: true, reason: { kind: 'aborted', reason: { kind: 'user' } } } })
+  const b = fixture(structuredClone(a.events))
+  expect(await b.call('ld_status', { id })).toMatchObject({ state: 'active', version: 1 })
+  expect(await b.call('ld_publish', { id, version: 1, title: 'Second', content: 'two', plan: 'Updated from feedback' })).toMatchObject({ version: 2 })
+})
