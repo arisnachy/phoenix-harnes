@@ -231,3 +231,16 @@ it('reports local video decoding as verification, not browser navigation',()=>{
   })
   expect(toolActivity('mcp__phoenix_browser__youtube_video_inspect')).toBe('browsing')
 })
+
+it('does not announce online research when the user explicitly prohibits it', () => {
+  expect(taskIntent('Resuelve el problema. Puedes calcular, pero no buscar el problema ni su solución en internet.')).toBeUndefined()
+  expect(taskIntent('Solve the problem, do not search the internet for answers.')).toBeUndefined()
+  expect(taskIntent('Investiga las noticias, sin buscar en internet.')).toBeUndefined()
+})
+
+it('reports observed reasoning activity independently of any public summary', () => {
+  const thought = assistantNode(4, 'running', 'reasoning')
+  const assistant = { ...thought, data: { ...(thought.data as object), reasoningActivityAt: 10000 } }
+  expect(turnProgress(openTimeline(4), [assistant])).toMatchObject({ phase:'thinking', activity:'thinking', reasoningActivityAt:10000 })
+  expect(turnProgress(closedTimeline(4), [assistant])).toBeNull()
+})

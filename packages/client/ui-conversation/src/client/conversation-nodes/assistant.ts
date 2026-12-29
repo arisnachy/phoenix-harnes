@@ -36,6 +36,7 @@ interface AssistantState {
   readonly hidden: boolean
   readonly final: ConversationMatch | undefined
   readonly usage: unknown
+  readonly reasoningActivityAt?: number
   readonly publicReasoningSummary?: AssistantChatData['publicReasoningSummary']
 }
 
@@ -51,6 +52,7 @@ function initialState(turn: number, step: number): AssistantState {
     final: undefined,
     usage: undefined,
     publicReasoningSummary: undefined,
+    reasoningActivityAt: undefined,
   }
 }
 
@@ -128,7 +130,12 @@ function updateChunk(state: AssistantState, match: ConversationMatch): Assistant
   return {
     ...state,
     blocks,
-    ...chunk.type === 'block-start' && chunk.blockType === 'reasoning' ? { publicReasoningSummary: undefined } : {},
+    ...chunk.type === 'block-start' && chunk.blockType === 'reasoning'
+      ? { publicReasoningSummary: undefined, reasoningActivityAt: undefined } : {},
+    // Publish a bounded heartbeat from real deltas, not from generated status prose.
+    ...chunk.type === 'reasoning-delta' && chunk.text.length > 0
+      && (state.reasoningActivityAt === undefined || match.event.time - state.reasoningActivityAt >= 5000)
+      ? { reasoningActivityAt: match.event.time } : {},
     hidden: visible ? false : state.hidden,
     ...visible && state.firstVisibleSeq === undefined
       ? { firstVisibleSeq: match.event.seq, firstVisibleTime: match.event.time }
@@ -249,6 +256,8 @@ function projectAssistant(context: ConversationNodeContext<AssistantState>): Ass
       blocks,
       time,
       ...state.usage === undefined ? {} : { usage: state.usage },
+      ...status !== 'running' || state.reasoningActivityAt === undefined
+        ? {} : { reasoningActivityAt: state.reasoningActivityAt },
       ...status !== 'running' || state.publicReasoningSummary === undefined
         ? {} : { publicReasoningSummary: state.publicReasoningSummary },
       ...settled === undefined ? {} : { finalNode: settled },

@@ -55,6 +55,8 @@ export interface AssistantChatData {
   readonly turn: number
   readonly step: number
   readonly blocks: readonly AssistantBlock[]
+  /** Timestamp of actual reasoning activity; never includes private text. */
+  readonly reasoningActivityAt?: number
   readonly publicReasoningSummary?: { readonly title: string; readonly paragraph: string; readonly receivedAt?: number }
   readonly time: number
   readonly usage?: unknown

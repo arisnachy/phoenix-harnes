@@ -1167,3 +1167,22 @@ it('projects a media progress event before tool result and without a surface app
   expect(mediaPreviewDefinition.match(at(3,'tool/media-preview',{ previewId:'assembly' }).event))
     .toEqual({ id:'assembly',role:'start' })
 })
+
+it('projects only a throttled reasoning timestamp and resets it on settlement', () => {
+  const base=1_700_000_000_000
+  const value=assembler([
+    at(1,'turn/start',{ turn:1 }),at(2,'step/start',{ turn:1,step:1 }),
+    at(3,'assistant/chunk',{ turn:1,step:1,chunk:{ type:'reasoning-delta',index:0,text:'private work' } }),
+  ])
+  const get=()=>node(snapshot(value),'assistant-step')?.data as AssistantChatData
+  expect(get().reasoningActivityAt).toBe(base+3)
+  value.append(at(4,'assistant/chunk',{ turn:1,step:1,chunk:{ type:'reasoning-delta',index:0,text:'more' } },{ time:base+1000 }))
+  value.flush()
+  expect(get().reasoningActivityAt).toBe(base+3)
+  value.append(at(5,'assistant/chunk',{ turn:1,step:1,chunk:{ type:'reasoning-delta',index:0,text:'more' } },{ time:base+6000 }))
+  value.flush()
+  expect(get().reasoningActivityAt).toBe(base+6000)
+  value.append(at(6,'assistant/message',{ turn:1,step:1,message:assistantMessage('done','answer') },{ surfaceOp:'append',time:base+7000 }))
+  value.flush()
+  expect(get().reasoningActivityAt).toBeUndefined()
+})
