@@ -45,6 +45,8 @@ public final class MainActivity extends Activity {
     private boolean photoAvailable;
     private boolean voiceAvailable,mediaAvailable,callAvailable,callActive,awaitingReply;
     private int spokenAfter;
+    private boolean earlyVoice,replyStarted;
+    private long awaitingSince;
     private CallAudioPlayer audioPlayer;
     private String last = "";
     private final java.util.ArrayList<String> renderedRows=new java.util.ArrayList<>();
@@ -267,9 +269,9 @@ public final class MainActivity extends Activity {
             GradientDrawable shell=panel(Color.WHITE,30); shell.setStroke(dp(1),0xffded7cd);
             composer.setBackground(shell);composer.setElevation(dp(3));
             field.setPadding(dp(10),dp(10),dp(5),dp(10));
-            Button add=button("＋",false);add.setContentDescription("Archivos y acciones del teléfono");
+            Button add=button("＋",false);add.setContentDescription("Agregar al chat");
             add.setPadding(0,0,0,0);add.setTextSize(23);add.setBackgroundColor(Color.TRANSPARENT);
-            add.setOnClickListener(v->phoneActions());composer.addView(add,new LinearLayout.LayoutParams(dp(44),dp(48)));
+            add.setOnClickListener(v->composerMenu(add));composer.addView(add,new LinearLayout.LayoutParams(dp(44),dp(48)));
             composer.addView(field,new LinearLayout.LayoutParams(0,-2,1));
             voice=new MobileIconButton(this,MobileIconButton.Glyph.MICROPHONE,FIRE); voice.setBackground(panel(0xfff4e8df,24)); voice.setContentDescription("Grabar nota de voz");
             voice.setVisibility(View.VISIBLE); voice.setEnabled(false); voice.setOnClickListener(v -> toggleVoice());
@@ -462,6 +464,23 @@ public final class MainActivity extends Activity {
             }catch(Exception error){ui.post(()->{if(current==epoch)notice("No pude preparar la imagen. Elige una foto estática más pequeña.");});}
         });
     }
+    private boolean canOpenComposerAction(){
+        if(!active||callActive||callConnecting||capture!=null){notice("Termina la llamada o la nota antes de salir.");return false;}
+        return true;
+    }
+    private void composerMenu(View anchor){
+        PopupMenu menu=new PopupMenu(this,anchor);
+        menu.getMenu().add("Dot de ChatGPT").setOnMenuItemClickListener(item->{
+            if(canOpenComposerAction())DotPanel.show(this,prefs,field);return true;
+        });
+        menu.getMenu().add("Agregar imagen o captura").setOnMenuItemClickListener(item->{
+            if(canOpenComposerAction())pickPhoto();return true;
+        });
+        menu.getMenu().add("Explorar archivos locales").setOnMenuItemClickListener(item->{
+            if(canOpenComposerAction())PhoneTools.pick(this,PhoneTools.DOCUMENT);return true;
+        });
+        menu.show();
+    }
     private void phoneActions(){
         String[] actions={"Compartir borrador…","Permisos de PHOENIX","Diagnóstico del teléfono","Actualización firmada",
             "Enviar imagen o captura a Bestia…","Explorar archivos locales…","Preparar WhatsApp…","Crear evento de calendario…",
@@ -534,7 +553,11 @@ public final class MainActivity extends Activity {
                     displayProgress(reply.optJSONObject("progress"),state);
                     access(true, state.equals("running"));
                     notice(state.equals("running") ? "En curso   ·   Puedes dar indicaciones" : "Conectado   ·   PC");
-                    if(callActive&&awaitingReply&&!callSpeaking&&state.equals("idle")&&audioPlayer==null)playCallReply(rows);
+                    if(callActive){
+                        spokenAfter=Math.max(spokenAfter,reply.optInt("voiceAfter",spokenAfter));
+                        if(awaitingReply&&"running".equals(state))replyStarted=true;
+                        if(awaitingReply&&!callSpeaking&&audioPlayer==null&&(earlyVoice||"idle".equals(state)))playCallReply(rows,state);
+                    }
                     String next = rows.toString();
                     if (!next.equals(last)) {
                         last = next;
@@ -601,7 +624,7 @@ public final class MainActivity extends Activity {
     private void attachment(JSONObject ref) {
         if(ref==null)return;
         String name=ref.optString("name","Adjunto"),type=ref.optString("mediaType","");
-        Button open=button("◫  "+name,false);
+        Button open=button((type.startsWith("audio/")?"Reproducir ":"Abrir ")+name,false);
         open.setContentDescription("Abrir adjunto "+name);
         open.setEnabled(mediaAvailable);
         feed.addView(open);
@@ -713,7 +736,7 @@ public final class MainActivity extends Activity {
         if(!running){progressCard.setVisibility(View.GONE);return;}
         boolean wasHidden=progressCard.getVisibility()!=View.VISIBLE;progressCard.setVisibility(View.VISIBLE);progressIndicator.setVisibility(View.VISIBLE);if(wasHidden&&followTail)scroll.post(this::moveToTail);
         if(title.isEmpty()||paragraph.isEmpty()){
-            progressTitle.setVisibility(View.VISIBLE);progressTitle.setText(activityLabel(activity));progressIndicator.setContentDescription(activityLabel(activity));progressBody.setVisibility(View.GONE);
+            progressTitle.setVisibility(View.GONE);progressIndicator.setContentDescription(activityLabel(activity));progressBody.setVisibility(View.GONE);
         }else{
             progressTitle.setVisibility(View.VISIBLE);progressTitle.setText(title);
             progressBody.setText(paragraph);progressBody.setVisibility(View.VISIBLE);
@@ -732,7 +755,7 @@ public final class MainActivity extends Activity {
         callStatus=label("Llamando a Finix…",17,GRAY,false);callStatus.setGravity(Gravity.CENTER);content.addView(callStatus);
         TextView interrupt=label("Interrumpir respuesta",15,FIRE,true);
         interrupt.setGravity(Gravity.CENTER);interrupt.setPadding(dp(12),dp(16),dp(12),dp(16));
-        interrupt.setOnClickListener(v->{if(audioPlayer!=null)audioPlayer.cancel();});
+        interrupt.setOnClickListener(v->{awaitingReply=false;replyStarted=false;if(audioPlayer!=null)audioPlayer.cancel();else if(!callMuted)startVoice();});
         content.addView(interrupt);
         View spacer=new View(this);content.addView(spacer,new LinearLayout.LayoutParams(1,dp(42)));
         LinearLayout controls=new LinearLayout(this);controls.setGravity(Gravity.CENTER);controls.setOrientation(LinearLayout.HORIZONTAL);
@@ -756,7 +779,7 @@ public final class MainActivity extends Activity {
                 JSONObject result=channel.request("voice.start",null);
                 ui.post(()->{
                     if(!active||current!=epoch||round!=callCycle||!callConnecting){worker.execute(()->{try{channel.request("voice.end",null);}catch(Exception ignored){}});return;}
-                    stopRing();callConnecting=false;callActive=true;awaitingReply=false;spokenAfter=result.optInt("after",0);routeSpeaker();
+                    stopRing();callConnecting=false;callActive=true;awaitingReply=false;replyStarted=false;earlyVoice=result.optBoolean("earlyVoice");spokenAfter=result.optInt("after",0);routeSpeaker();
                     call.glyph(MobileIconButton.Glyph.END_CALL);call.setContentDescription("Finalizar llamada");call.setEnabled(true);voice.setEnabled(true);if(callMic!=null)callMic.setEnabled(true);
                     try{android.media.ToneGenerator ack=new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC,35);ack.startTone(android.media.ToneGenerator.TONE_PROP_ACK,180);ui.postDelayed(ack::release,250);}catch(Exception ignored){}
                     callNotice("Preparando el micrófono…","idle");ui.postDelayed(()->{if(callActive&&round==callCycle)startVoice();},250);
@@ -766,7 +789,7 @@ public final class MainActivity extends Activity {
     }
     private void endCall(){
         if(!callActive&&!callConnecting&&callScreen==null)return;
-        boolean wasActive=callActive;callConnecting=false;callActive=false;awaitingReply=false;callCycle++;callSpeaking=false;stopRing();restoreAudioRoute();
+        boolean wasActive=callActive;callConnecting=false;callActive=false;awaitingReply=false;replyStarted=false;earlyVoice=false;callCycle++;callSpeaking=false;stopRing();restoreAudioRoute();
         if(capture!=null){capture.cancelWithoutHost();capture=null;captureToken++;}if(audioPlayer!=null){audioPlayer.cancelWithoutHost();audioPlayer=null;playbackTicket++;}
         if(callAvatar!=null){callAvatar.destroy();callAvatar=null;}
         if(callScreen!=null){Dialog dialog=callScreen;callScreen=null;dialog.dismiss();}callStatus=null;callMic=null;
@@ -785,20 +808,29 @@ public final class MainActivity extends Activity {
         }catch(Exception ignored){}
     }
     private void restoreAudioRoute(){if(audioManager==null)return;try{if(Build.VERSION.SDK_INT>=31){audioManager.clearCommunicationDevice();if(previousDevice!=null)audioManager.setCommunicationDevice(previousDevice);}else audioManager.setSpeakerphoneOn(previousSpeaker);audioManager.setMode(previousAudioMode);}catch(Exception ignored){}audioManager=null;previousDevice=null;}
-    private void playCallReply(JSONArray rows){
-        for(int i=rows.length()-1;i>=0;i--){
-            JSONObject row=rows.optJSONObject(i);if(row==null||!"assistant".equals(row.optString("role")))continue;
-            int seq=row.optInt("seq");if(seq<=spokenAfter)return;if(row.optString("text").isEmpty())continue;
-            spokenAfter=seq;awaitingReply=false;final int current=epoch,round=callCycle,ticket=++playbackTicket;
+    private void playCallReply(JSONArray rows,String state){
+        // Old Hosts only support the final idle response. New Hosts can speak
+        // committed, visible text in chronological order while work continues.
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.optJSONObject(earlyVoice?i:rows.length()-1-i);
+            if(row==null||!"assistant".equals(row.optString("role")))continue;
+            int seq=row.optInt("seq");if(seq<=spokenAfter){if(!earlyVoice)break;continue;}
+            if(row.optString("text").trim().isEmpty())continue;
+            spokenAfter=seq;replyStarted=true;if(!earlyVoice)awaitingReply=false;
+            final int current=epoch,round=callCycle,ticket=++playbackTicket;
             if(capture!=null){capture.cancelWithoutHost();capture=null;captureToken++;}
             audioPlayer=new CallAudioPlayer(channel,()->ui.post(()->{
                 if(ticket==playbackTicket&&active&&callActive&&round==callCycle&&audioPlayer!=null)callNotice("Finix está hablando","idle");
             }),result->ui.post(()->{
                 if(ticket!=playbackTicket)return;audioPlayer=null;
                 if(capture!=null&&!callSpeaking){capture.cancelWithoutHost();capture=null;captureToken++;}
-                if(current==epoch&&active&&callActive&&round==callCycle){callNotice(callMuted?"Micrófono silenciado":result,"idle");if(!callMuted)startVoice();}
+                if(current==epoch&&active&&callActive&&round==callCycle){callNotice(callMuted?"Micrófono silenciado":result,"idle");if(earlyVoice&&awaitingReply)refresh();else if(!callMuted)startVoice();}
             }));
             callNotice("Preparando la voz…","thinking");audioPlayer.start(seq);if(!callMuted&&prefs.getBoolean("duplex",false))startVoice();return;
+        }
+        if(earlyVoice&&"idle".equals(state)&&(replyStarted||android.os.SystemClock.elapsedRealtime()-awaitingSince>10000)){
+            awaitingReply=false;replyStarted=false;
+            if(!callMuted){callNotice("Te escucho","idle");startVoice();}
         }
     }
     private void toggleVoice(){
@@ -823,7 +855,7 @@ public final class MainActivity extends Activity {
         if(request==31){requestingMic=false;ui.post(this::resumeMicrophonePermission);}
     }
     private void startVoice(){
-        if(capture!=null||!active||!authorized||!(voiceAvailable||callActive)||callActive&&(callMuted||awaitingReply||(audioPlayer!=null&&!prefs.getBoolean("duplex",false))))return;
+        if(capture!=null||!active||!authorized||!(voiceAvailable||callActive)||callActive&&(callMuted||(awaitingReply&&(audioPlayer==null||!prefs.getBoolean("duplex",false)))||(audioPlayer!=null&&!prefs.getBoolean("duplex",false))))return;
         if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED)return;
         boolean forCall=callActive;int current=epoch,round=callCycle,token=++captureToken;
         if(!forCall){ui.removeCallbacks(poll);voice.glyph(MobileIconButton.Glyph.STOP);voice.setContentDescription("Terminar y enviar nota de voz");submit.setEnabled(false);field.setEnabled(false);notice("Micrófono activo · toca Parar para enviar");}
@@ -832,7 +864,7 @@ public final class MainActivity extends Activity {
             if(token!=captureToken)return;capture=null;callSpeaking=false;
             if(current!=epoch||!active)return;
             if(forCall){if(!callActive||round!=callCycle)return;
-                if(result.equals("Voz enviada")){awaitingReply=true;callNotice("Finix está procesando tu mensaje…","thinking");}
+                if(result.equals("Voz enviada")){awaitingReply=true;replyStarted=false;awaitingSince=android.os.SystemClock.elapsedRealtime();callNotice("Finix está procesando tu mensaje…","thinking");}
                 else if(!callMuted)callNotice(result,"idle");
                 refresh();if(!callMuted&&!awaitingReply&&(result.equals("No se detectó voz")||result.equals("Micrófono pausado")))ui.postDelayed(()->{if(callActive&&round==callCycle)startVoice();},250);
             }else{voice.glyph(MobileIconButton.Glyph.MICROPHONE);voice.setContentDescription("Grabar nota de voz");access(authorized,false);notice(result);refresh();}
@@ -841,8 +873,9 @@ public final class MainActivity extends Activity {
                 callNotice(audioPlayer==null?"Te escucho":"Puedes interrumpirme con tu voz","idle");
         }),()->ui.post(()->{
             if(!forCall||token!=captureToken||!callActive||round!=callCycle)return;callSpeaking=true;
-            if(awaitingReply)return;
+            if(awaitingReply&&audioPlayer==null)return;
             if(audioPlayer!=null){
+                awaitingReply=false;replyStarted=false;
                 // First voice.frame cancels synthesis on the Host. A late voice.cancel
                 // would also cancel the new utterance.
                 playbackTicket++;audioPlayer.cancelWithoutHost();audioPlayer=null;

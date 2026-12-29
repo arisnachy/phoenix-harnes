@@ -10,7 +10,7 @@ type MessageFactory = typeof createUserMessage
 export type PhotoAttachment = Extract<Parameters<MessageFactory>[0]['content'][number],{ type:'image' }>['attachment']
 export type NoteAttachment = Extract<Parameters<MessageFactory>[0]['content'][number],{ type:'file' }>['attachment']
 export function visibleAssistantText(agent:Agent,seq:number):string|undefined{
-  if(agent.status!=='idle'||!agent.session.surface.nodes.includes(seq))return undefined
+  if((agent.status!=='idle'&&agent.status!=='running')||!agent.session.surface.nodes.includes(seq))return undefined
   const row=agent.session.events.find(event=>event.seq===seq)
   if(row?.type!=='assistant/message')return undefined
   const text=row.data.message.content.flatMap(block=>block.type==='text'?[block.text]:[]).join('').trim()

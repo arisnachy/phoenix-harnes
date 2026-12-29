@@ -103,3 +103,16 @@ test('mobile projects explicit read-only ui_canvas chart and caption, not ordina
   assert.equal(result.messages[1]?.text,texts[1])
   assert.equal(result.messages[2]?.text,texts[2])
 })
+
+test('voice can start from a committed visible reply while work continues, never hidden chunks or reasoning',async()=>{
+  const { visibleAssistantText }=await import('../src/session-dispatch.ts')
+  const events=[
+    { seq:1,type:'assistant/chunk', data:{ chunk:{ type:'reasoning-delta',text:'hidden' } } },
+    { seq:2,type:'assistant/message',data:{ message:{ content:[{ type:'text',text:'Primera frase.' },{ type:'reasoning',text:'private' }] } } },
+    { seq:3,type:'assistant/message',data:{ message:{ content:[{ type:'text',text:'unpublished' }] } } },
+  ]
+  const agent={ status:'running',session:{ events,surface:{ nodes:[2] } } } as never
+  assert.equal(visibleAssistantText(agent,2),'Primera frase.')
+  assert.equal(visibleAssistantText(agent,1),undefined)
+  assert.equal(visibleAssistantText(agent,3),undefined)
+})

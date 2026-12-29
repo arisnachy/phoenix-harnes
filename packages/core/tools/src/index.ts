@@ -551,6 +551,13 @@ function localExplicitImageIntent(text: string): boolean {
   const request = query.trimStart().replace(/^\[finix team\]\s*/u, '')
   if (negatedMediaRequest(query)) return false
   if (localGameArtworkIntent(request)) return true
+  // Spanish follow-ups commonly put the object before an imperative pronoun:
+  // "y una imagen, créala". Require an adjacent explicit creation verb.
+  const objectFirst = new RegExp(
+    String.raw`^(?:y\s+)?(?:una|la|otra|esta|esa)\s+(?:imagen|foto|ilustracion|caricatura|portada)\s*[,;:]?\s+`
+    + String.raw`(?:creala|generala|hazla|dibujala|disenala|renderizala)\b`, 'u',
+  )
+  if (objectFirst.test(request)) return true
   // A pasted production brief is an image request even without an imperative.
   const visualBrief = /^(?:character (?:model sheet|turnaround(?: sheet)?)|ficha visual del personaje)\s+(?:turnaround\s+)?(?:of|for|de)\b/u
   if (visualBrief.test(request)) return true

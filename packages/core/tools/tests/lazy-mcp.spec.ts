@@ -2356,3 +2356,19 @@ it('normalizes misplaced local discovery fields inside intent without selecting 
     .toMatchObject({ selected:0 })
   expect(runs).toBe(0)
 })
+
+it.each([
+  ['y una imagen créala',true],
+  ['y una imagen no la crees',false],
+])('recognizes an explicit object-first Spanish image request without trusting nested intent: %s',async(userText,admitted)=>{
+  const { ctx,agent }=await mount()
+  Object.assign(agent,{ options:{ provider:'phoenix-local' } })
+  ctx.tools.register(tool('image_generation'))
+  ctx.tools.register(tool('phoenix_network_intelligence'))
+  emitAgentEvent(ctx,agent,'agent/inbox/claimed',{ message:message(userText,{ kind:'user' }),turn:1 })
+  const result=await ctx.tools.execute({ signal,callId:CallId('object-first'),name:'tool_search',agent,
+    arguments:{ intent:{ action:'Generar imagen',names:['image_generation'],query:'image_generation' } } })
+  const options=await ctx.systemPrompt.assemble({ scope:agent,requestProvider:'phoenix-local' })
+  expect(options.tools.map(t=>t.name).includes('image_generation')).toBe(admitted)
+  if(!admitted)expect(result.value).toMatchObject({ selected:0 })
+})

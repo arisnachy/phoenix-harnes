@@ -94,7 +94,7 @@ export class MobileAccess {
             config.prepareVoice?.()
             const after=agent.session.events.at(-1)?.seq??0
             calls.set(input.deviceId,{ session:input.session,after,spoken:after })
-            return { status:'listening',after }
+            return { status:'listening',after,earlyVoice:true }
           }
           if(input.command.kind==='voice.end'){
             calls.delete(input.deviceId);speech?.cancel(input.deviceId);speaker?.cancel(input.deviceId)
@@ -140,7 +140,7 @@ export class MobileAccess {
           }
           const result = await dispatch(input)
           if(input.command.kind==='attachment.read'&&!pairs.permits(input.deviceId,input.workspace,input.session,'attachment.read'))throw new Error('Attachment access revoked')
-          if (input.command.kind === 'session.read') return { ...result, photoAvailable:!!config.savePhoto&&photoAllowed(),
+          if (input.command.kind === 'session.read') return { ...result, ...(call&&call.session===input.session?{ voiceAfter:call.after }:{}), photoAvailable:!!config.savePhoto&&photoAllowed(),
             mediaAvailable: !!config.readMedia && pairs.permits(input.deviceId,input.workspace,input.session,'attachment.read'), callAvailable:callReady(),voiceAvailable: !!speech && !!config.saveNote && local() &&
             pairs.permits(input.deviceId,input.workspace,input.session,'voice.note') &&
             pairs.permits(input.deviceId,input.workspace,input.session,'voice.cancel') &&
