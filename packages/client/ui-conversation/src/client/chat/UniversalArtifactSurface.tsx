@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { MarkdownText } from '@phoenix-ai/dsh-client-ui-primitives'
 import type { ImageAttachmentRef } from '@phoenix-ai/dsh-attachment'
 import type { UniversalArtifactEnvelope } from '../artifact.ts'
@@ -50,6 +50,7 @@ export function UniversalArtifactSurface({ artifact, t, renderMessageImages, loa
   const isFormHtml = isHtml && !isGame && !isComic && typeof artifact.data === 'string'
     && /<(?:form|input|select|textarea|fieldset)\b/i.test(artifact.data)
   const [expanded, setExpanded] = useState(false)
+  const [expandedFigures, setExpandedFigures] = useState<ReadonlySet<string>>(() => new Set())
   const [running, setRunning] = useState(false)
   const [copyStatus, setCopyStatus] = useState('')
   const dialogRef = useRef<HTMLDialogElement>(null)
@@ -166,27 +167,64 @@ export function UniversalArtifactSurface({ artifact, t, renderMessageImages, loa
       {invalidDelivery ? <p role='alert'>{t?.('delivery.invalid') ?? es['delivery.invalid']}</p> : delivery ? (
         <article key={artifact.id} className={css.deliveryDocument}>
           <MarkdownText text={deliveryDisplayText(delivery.document, delivery.visuals.length > 0)} codeLabels={codeLabels} suppressImages />
-          {delivery.visuals.map((visual, index) => {
-            const isTable = visual.data.visualType === 'table'
-            const figureNumber = delivery.visuals.slice(0, index + 1)
-              .filter(item => (item.data.visualType === 'table') === isTable).length
-            const key = isTable ? 'delivery.table' : 'delivery.figure'
-            const heading = (t?.(key) ?? es[key]) + ' ' + String(figureNumber) + '. ' + deliveryCaption(visual.caption ?? visual.title)
-            const image = visual.data.visualType === 'image' ? imageAttachment(visual.data.attachment) : undefined
-            return <figure className={css.deliveryFigure} key={visual.id}>
-              {isTable && <figcaption>{heading}</figcaption>}
-              {image ? renderMessageImages?.({ images: [{ attachment: image }], align: 'start' })
-                ?? <p role="status">{t?.('delivery.imageUnavailable') ?? es['delivery.imageUnavailable']}</p>
-                : <PhoenixVisualizer spec={visual.data} />}
-              {!isTable && <figcaption>{heading}</figcaption>}
-              {visual.source && <p className={css.figureNote}>
-                <strong>{t?.('delivery.source') ?? es['delivery.source']}:</strong> {visual.source}
-              </p>}
-              {visual.note && <p className={css.figureNote}>
-                <strong>{t?.('delivery.note') ?? es['delivery.note']}:</strong> {visual.note}
-              </p>}
-            </figure>
-          })}
+          {(() => {
+            const renderFigure = (visual: typeof delivery.visuals[number], index: number, panel?: string) => {
+              const isTable = visual.data.visualType === 'table'
+              const isChart = visual.data.visualType === 'chart'
+              const figureNumber = delivery.visuals.slice(0, index + 1)
+                .filter(item => (item.data.visualType === 'table') === isTable).length
+              const key = isTable ? 'delivery.table' : 'delivery.figure'
+              const heading = (t?.(key) ?? es[key]) + ' ' + String(figureNumber) + '. ' + deliveryCaption(visual.caption ?? visual.title)
+              const image = visual.data.visualType === 'image' ? imageAttachment(visual.data.attachment) : undefined
+              const figureKey = artifact.id + ':' + visual.id
+              const figureExpanded = isChart && (large || expandedFigures.has(figureKey))
+              const actionKey = figureExpanded ? 'delivery.figureReduce' : 'delivery.figureExpand'
+              const actionLabel = t?.(actionKey) ?? es[actionKey]
+              return <figure className={css.deliveryFigure} key={visual.id}
+                data-delivery-figure-kind={isChart ? 'chart' : isTable ? 'table' : 'image'}
+                data-delivery-figure-size={isChart ? figureExpanded ? 'expanded' : 'compact' : undefined}>
+                {isChart && <div className={css.figureControls}>
+                  {panel && <span className={css.panelLetter} aria-label={'Panel ' + panel}>{panel}</span>}
+                  {!large && <button type="button" className={css.figureScale} aria-expanded={figureExpanded}
+                    aria-label={actionLabel + ': ' + visual.title}
+                    onClick={() => setExpandedFigures((previous) => {
+                      const next = new Set(previous)
+                      if (next.has(figureKey)) next.delete(figureKey)
+                      else next.add(figureKey)
+                      return next
+                    })}>{actionLabel}</button>}
+                </div>}
+                {isTable && <figcaption>{heading}</figcaption>}
+                {image ? renderMessageImages?.({ images: [{ attachment: image }], align: 'start' })
+                  ?? <p role="status">{t?.('delivery.imageUnavailable') ?? es['delivery.imageUnavailable']}</p>
+                  : <PhoenixVisualizer spec={visual.data} />}
+                {!isTable && <figcaption>{heading}</figcaption>}
+                {visual.source && <p className={css.figureNote}>
+                  <strong>{t?.('delivery.source') ?? es['delivery.source']}:</strong> {visual.source}
+                </p>}
+                {visual.note && <p className={css.figureNote}>
+                  <strong>{t?.('delivery.note') ?? es['delivery.note']}:</strong> {visual.note}
+                </p>}
+              </figure>
+            }
+            const figures: ReactNode[] = []
+            for (let index = 0; index < delivery.visuals.length;) {
+              const visual = delivery.visuals[index]
+              if (visual === undefined) break
+              let end = index + 1
+              if (visual.data.visualType === 'chart') {
+                while (delivery.visuals[end]?.data.visualType === 'chart') end++
+              }
+              if (end - index > 1) {
+                figures.push(<div className={css.figureGrid} key={'panels:' + visual.id} data-delivery-figure-grid>
+                  {delivery.visuals.slice(index, end).map((item, offset) => renderFigure(item, index + offset,
+                    offset < 26 ? String.fromCharCode(97 + offset) : String(offset + 1)))}
+                </div>)
+              } else figures.push(renderFigure(visual, index))
+              index = end
+            }
+            return figures
+          })()}
         </article>
       ) : <HardnessArtifactBody mime={artifact.mime} data={artifact.data}
         expanded={large} title={artifact.title} executable={artifact.executable}

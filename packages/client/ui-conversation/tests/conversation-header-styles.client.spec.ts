@@ -117,7 +117,7 @@ describe('ConversationRoot premium header', () => {
 describe('ConversationRoot UI-2 composer', () => {
   it('keeps the wider welcome composer after the first message without widening chat prose', () => {
     expect(declarations('.root')?.get('--dsh-chat-content-width')).toBe('768px')
-    expect(declarations('.root')?.get('--dsh-composer-card-max-width')).toBe('1000px')
+    expect(declarations('.root')?.get('--dsh-composer-card-max-width')).toBe('920px')
     expect(declarations('.root')?.get('--dsh-composer-side-clearance')).toBe('clamp(10px, 2vw, 18px)')
   })
 

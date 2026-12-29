@@ -126,17 +126,23 @@ jobs:
               fi
             fi
           fi
-          # Select the latest verified ancestor rather than waiting on an untested MAIN tip.
+          # The exact-SHA query above is authoritative. GitHub's broad historical
+          # successful-run index can lag and omit a newly verified MAIN tip.
+          # Fall back to a verified ancestor only when the exact tip is unverified.
           current_main="$main"
           main=""
-          while IFS= read -r candidate; do
-            [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] || continue
-            relation="$(gh api "repos/$repo/compare/$candidate...$current_main" --jq .status)"
-            if [[ "$relation" == ahead || "$relation" == identical ]]; then
-              main="$candidate"
-              break
-            fi
-          done < <(gh api "repos/$repo/actions/workflows/phoenix-main-guard.yml/runs?branch=main&status=success&per_page=100" --jq '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | .head_sha')
+          if [[ "$main_verified" != 0 ]]; then
+            main="$current_main"
+          else
+            while IFS= read -r candidate; do
+              [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] || continue
+              relation="$(gh api "repos/$repo/compare/$candidate...$current_main" --jq .status)"
+              if [[ "$relation" == ahead || "$relation" == identical ]]; then
+                main="$candidate"
+                break
+              fi
+            done < <(gh api "repos/$repo/actions/workflows/phoenix-main-guard.yml/runs?branch=main&status=success&per_page=100" --jq '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | .head_sha')
+          fi
           if [[ -z "$main" ]]; then
             echo "::notice::No validated MAIN ancestor available yet."
             exit 0

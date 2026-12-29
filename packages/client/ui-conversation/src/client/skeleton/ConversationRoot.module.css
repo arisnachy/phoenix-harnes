@@ -9,7 +9,7 @@
   min-width: 0;
   background: var(--dsw-alias-bg-base);
   --dsh-chat-content-width: 768px;
-  --dsh-composer-card-max-width: 1000px;
+  --dsh-composer-card-max-width: 920px;
   --dsh-composer-side-clearance: clamp(10px, 2vw, 18px);
   --dsh-composer-dock-inset: 8px;
 }
@@ -355,10 +355,10 @@
     transition: none;
   }
 }
-/* Welcome retains its wider reading surface; the composer shares the same 1000px cap in every phase. */
+/* Welcome retains its wider reading surface; the composer shares the same 920px cap in every phase. */
 .root[data-phase='hero'] {
   --dsh-chat-content-width: 940px;
-  --dsh-composer-card-max-width: 1000px;
+  --dsh-composer-card-max-width: 920px;
 }
 .root[data-phase='hero'] .composerHero {
   gap: 12px;

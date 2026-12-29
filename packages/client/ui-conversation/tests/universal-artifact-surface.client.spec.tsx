@@ -196,3 +196,30 @@ it('renders numbered scientific figures and tables, captions, sources and attach
   expect(renderImage).toHaveBeenCalledWith({ images: [{ attachment }], align: 'start' })
   cleanup()
 })
+
+it('keeps report charts compact by default and independently expands individual figures', () => {
+  const chart = { visualType: 'chart', chartType: 'bar', xKey: 'label', series: [{ dataKey: 'value', label: 'Seconds' }],
+    data: [{ label: 'January', value: 12 }, { label: 'February', value: 9 }, { label: 'March', value: 5 }] }
+  render(<UniversalArtifactSurface artifact={normalizeHardnessArtifact({
+    id: 'delivery-11111111-1111-4111-8111-111111111111-1', title: 'Study', mime: 'application/vnd.phoenix.delivery+json',
+    data: { document: '# Study', visuals: [
+      { id: 'phoenix-visual:chart-one', title: 'First chart', caption: 'First chart', source: 'Example dataset', data: chart },
+      { id: 'phoenix-visual:chart-two', title: 'Second chart', caption: 'Second chart', data: chart },
+    ] }, executable: false,
+  })} onStop={() => {}} />)
+  const first = screen.getByText('Figura 1. First chart').closest('figure')!
+  const second = screen.getByText('Figura 2. Second chart').closest('figure')!
+  expect(first.dataset.deliveryFigureSize).toBe('compact')
+  expect(second.dataset.deliveryFigureSize).toBe('compact')
+  expect(first.parentElement?.hasAttribute('data-delivery-figure-grid')).toBe(true)
+  expect(first.parentElement).toBe(second.parentElement)
+  expect(screen.getByLabelText('Panel a')).toBeTruthy()
+  expect(screen.getByLabelText('Panel b')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Ampliar figura: First chart' }))
+  expect(first.dataset.deliveryFigureSize).toBe('expanded')
+  expect(second.dataset.deliveryFigureSize).toBe('compact')
+  expect(screen.getByText('Example dataset')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Reducir figura: First chart' }))
+  expect(first.dataset.deliveryFigureSize).toBe('compact')
+  cleanup()
+})
