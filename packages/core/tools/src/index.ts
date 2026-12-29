@@ -2586,6 +2586,24 @@ export class ToolRuntime extends Service {
         if (name !== TOOL_SEARCH_NAME) break
       }
     }
+    // A durable live delivery survives turns and model routing changes. Keep
+    // only its three registered lifecycle schemas visible while the budget
+    // is valid, without granting a capability or executing any operation.
+    if (scope !== undefined && mode !== 'code' && localDiscovery(scope, requestProvider)
+      && view.visible.has(TOOL_SEARCH_NAME)) {
+      const events = (scope as Partial<Agent>).session?.events ?? []
+      const index = events.findLastIndex(event => (event.type as string) === 'hardness/delivery')
+      const payload: unknown = events[index]?.data
+      const stopped = index >= 0 && events.slice(index + 1).some(event => event.type === 'turn/end'
+        && event.data.reason.kind === 'aborted' && event.data.reason.reason.kind === 'user'
+        && event.data.steering !== true)
+      if (index >= 0 && typeof payload === 'object' && payload !== null && 'closed' in payload
+        && payload.closed === false && 'deadline' in payload && typeof payload.deadline === 'number'
+        && Number.isFinite(payload.deadline) && Date.now() < payload.deadline && !stopped) {
+        const names = ['ld_status', 'ld_publish', 'ld_done'].filter(name => view.visible.has(name))
+        if (names.length > 0) this.searchMcpTools({ names, limit: names.length }, scope, requestProvider)
+      }
+    }
     // Preselect only a registered, scope-admitted native starting point for
     // a fresh human request. No tool is executed, no restriction is bypassed,
     // and code-only/cloud presentation is unchanged.
