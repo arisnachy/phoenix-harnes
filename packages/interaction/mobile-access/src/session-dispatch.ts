@@ -1,3 +1,4 @@
+import { projectDelivery } from './delivery.ts'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import type { createUserMessage } from '@phoenix-ai/dsh-llm'
 import type { Pairings } from './protocol.ts'
@@ -22,9 +23,14 @@ export function sessionDispatch(workspace: string, resolve: (session: string) =>
       return { status: 'queued', id: request.id }
     }
     const visible = new Set(agent.session.surface.nodes.slice(-100))
-    const messages: { seq: number; role: string; text: string }[] = []
+    const messages: ({ seq: number; role: string; text: string } & Partial<NonNullable<ReturnType<typeof projectDelivery>>>)[] = []
     for (const row of agent.session.events) {
       if (!visible.has(row.seq)) continue
+      if (row.type === 'tool/result') {
+        const delivery = !row.data.error && projectDelivery(row.data.meta)
+        if (delivery) messages.push({ seq: row.seq, role: 'delivery', ...delivery })
+        continue
+      }
       const human = row.type === 'user/message' && row.data.source.kind === 'user'
       const content = row.type === 'assistant/message' ? row.data.message.content : human ? row.data.content : undefined
       if (!content) continue

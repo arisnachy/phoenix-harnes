@@ -175,6 +175,42 @@ public final class MainActivity extends Activity {
                 }).show();
         } catch (Exception e) { notice("Revisa la invitación de Desktop."); }
     }
+    private void figure(JSONObject figure) {
+        JSONArray labels = figure.optJSONArray("labels"), rows = figure.optJSONArray("rows");
+        if (labels == null || rows == null || rows.length() == 0) return;
+        feed.addView(label(figure.optString("title"),17,INK,true));
+        HorizontalScrollView pane = new HorizontalScrollView(this);
+        TableLayout table = new TableLayout(this);
+        int[] palette = {FIRE,0xff17736b,0xff494fa1,0xff834470,0xff395773,0xff795710};
+        double max = 0;
+        boolean bars = figure.optBoolean("bars") && labels.length() == 2;
+        for (int i=0; i<rows.length(); i++) {
+            double value = rows.optJSONArray(i).optDouble(1);
+            max = Math.max(max,value);
+            if (value < 0) bars = false;
+        }
+        for (int i=-1; i<rows.length(); i++) {
+            JSONArray values = i<0 ? labels : rows.optJSONArray(i);
+            TableRow line = new TableRow(this);
+            line.setBackgroundColor(i<0 ? 0xfff2e7dc : i%2==0 ? Color.WHITE : 0xfff4f1ec);
+            for (int j=0; j<values.length(); j++) {
+                TextView cell = label(values.optString(j),14,j==0 ? INK : palette[(j-1)%palette.length],i<0);
+                cell.setPadding(dp(10),dp(9),dp(10),dp(9));
+                cell.setMaxWidth(dp(220));
+                line.addView(cell);
+            }
+            if (bars && max>0 && i>=0) {
+                FrameLayout track = new FrameLayout(this);
+                track.setMinimumWidth(dp(125));
+                View bar = new View(this);
+                bar.setBackground(panel(FIRE,4));
+                track.addView(bar,new FrameLayout.LayoutParams((int)(dp(125)*values.optDouble(1)/max),dp(11),Gravity.CENTER_VERTICAL));
+                line.addView(track,new TableRow.LayoutParams(dp(125),-1));
+            }
+            table.addView(line);
+        }
+        pane.addView(table); feed.addView(pane);
+    }
     private void access(boolean allowed, boolean running) {
         authorized = allowed;
         submit.setEnabled(allowed && !sending);
@@ -210,11 +246,16 @@ public final class MainActivity extends Activity {
                             JSONObject row = rows.optJSONObject(i);
                             if (row == null) continue;
                             boolean mine = "user".equals(row.optString("role"));
-                            feed.addView(label(mine ? "Tú" : "PHOENIX",13,mine ? GRAY : FIRE,true));
+                            boolean delivery = "delivery".equals(row.optString("role"));
+                            feed.addView(label(delivery ? row.optString("title") : mine ? "Tú" : "PHOENIX",delivery ? 18 : 13,mine ? GRAY : FIRE,true));
                             TextView line = label(row.optString("text"),16,INK,false);
                             line.setTextIsSelectable(true); line.setLineSpacing(dp(3),1);
                             line.setBackground(panel(mine ? 0xfff7e9dc : Color.WHITE,16));
                             line.setPadding(dp(14),dp(12),dp(14),dp(12)); feed.addView(line);
+                            JSONArray figures = row.optJSONArray("figures");
+                            if (delivery && figures != null) {
+                                for (int k=0; k<figures.length(); k++) figure(figures.optJSONObject(k));
+                            }
                         }
                         if (tail) scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
                     }
