@@ -527,6 +527,17 @@ Source: [`packages/goal/goal/src/domain.ts:229`](../packages/goal/goal/src/domai
 
 Source: [`packages/hardness/adapters/src/artifact-runtime.ts:19`](../packages/hardness/adapters/src/artifact-runtime.ts)
 
+<a id="hardnessdelivery--log-only"></a>
+
+#### `hardness/delivery` — log-only
+
+```ts persistence-catalog
+/** Session-local immutable text deliveries and task boundaries. */
+'hardness/delivery': Delivery
+```
+
+Source: [`packages/hardness/adapters/src/live-delivery.ts:19`](../packages/hardness/adapters/src/live-delivery.ts)
+
 <a id="hardnesskernel--log-only"></a>
 
 #### `hardness/kernel` — log-only

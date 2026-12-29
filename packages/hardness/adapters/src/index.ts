@@ -81,6 +81,7 @@ import { createResearchDeliverTool } from './research-delivery.ts'
 import { PHOENIX_3D_ROUTING_PROTOCOL } from './scene3d-routing.ts'
 import { createCognitiveWorkflowTool } from './cognitive-workflow-tool.ts'
 import { createCognitiveExecutionTool } from './cognitive-execution.ts'
+import { deliveryPrompt, liveDeliveryTools } from './live-delivery.ts'
 import { createEvolutionStatusTool } from './evolution-status-tool.ts'
 import { createGnosisTool, GNOSIS_PROTOCOL } from './gnosis.ts'
 import { projectGnosisReality } from './gnosis-reality.ts'
@@ -615,6 +616,10 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
       disposers.push(ctx.tools.register(createMetaScenarioTool()))
       disposers.push(systemPrompt.section({ name: 'phoenix:meta-counterfactual', order: 156,
         text: 'For material competing strategies, causal disputes or conflicting evaluations, use phoenix_meta_compare when a structured scenario audit improves the decision. Hold the original criteria and constraints fixed, distinguish declared observations from hypotheses, and test disconfirming alternatives. The tool checks structure, not truth; never claim its input sources were independently verified. Skip this on straightforward tasks and reuse existing evidence.' }))
+      for (const tool of liveDeliveryTools()) disposers.push(ctx.tools.register(tool))
+      disposers.push((systemPrompt as unknown as AdaptiveCognitivePromptRegistrar).section({
+        name: 'phoenix:live-delivery', order: 158, text: deliveryPrompt,
+      }))
       disposers.push(ctx.tools.register(createEvolutionStatusTool()))
       disposers.push(ctx.tools.register(createGnosisTool(
         hardness,

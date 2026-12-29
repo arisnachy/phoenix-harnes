@@ -18,6 +18,7 @@ describe('HARDNESS proactivity adapter integration', () => {
 
     const dispose = await apply(context, { judgeProvider: 'spawn', modelTools: true })
 
+    for (const name of ['ld_begin', 'ld_publish', 'ld_status', 'ld_done']) expect(context.tools.get(name)).toBeDefined()
     expect(context.tools.get('phoenix_task_create')).toBeDefined()
     expect(context.tools.get('phoenix_watch_create')).toBeDefined()
     expect(context.tools.get('phoenix_task_list')).toBeDefined()
