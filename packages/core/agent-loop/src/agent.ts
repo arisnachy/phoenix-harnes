@@ -534,7 +534,7 @@ export class ReactLoopAgent implements Agent {
       system += '\nYou are the configured PHOENIX agent. Use tool_search for missing capabilities only.'
         + ' For prior facts use memory_search; for conversation history use session_search or session_event_search.'
     }
-    if (tools.some(tool => tool.name === 'skill' || tool.name === 'skill_search')) {
+    if (tools.some(tool => tool.name === 'skill')) {
       system += '\nIf the task skill is known and skill is offered, load it directly once; use skill_search only to find an unknown skill.'
     }
     return renderResidentLocalPrompt(assembly, remembered ?? this.localePreference(), incomingUserText, repairToolFormat, system.trim())
