@@ -386,10 +386,14 @@ public final class MainActivity extends Activity {
                             boolean mine = "user".equals(row.optString("role"));
                             boolean delivery = "delivery".equals(row.optString("role"));
                             feed.addView(label(delivery ? row.optString("title") : mine ? "Tú" : "PHOENIX",delivery ? 18 : 13,mine ? GRAY : FIRE,true));
-                            TextView line = label(row.optString("text"),15,INK,false);
-                            line.setTextIsSelectable(true); line.setLineSpacing(dp(3),1);
-                            line.setBackground(panel(mine ? 0xfff7e9dc : Color.WHITE,16));
-                            line.setPadding(dp(12),dp(10),dp(12),dp(10)); feed.addView(line);
+                            String messageText=row.optString("text");
+                            if(!messageText.isEmpty()){
+                                View line;
+                                if(mine){TextView plain=label(messageText,15,INK,false);plain.setTextIsSelectable(true);plain.setLineSpacing(dp(3),1);line=plain;}
+                                else line=MobileMarkdown.render(this,messageText);
+                                line.setBackground(panel(mine ? 0xfff7e9dc : Color.WHITE,16));
+                                line.setPadding(dp(12),dp(10),dp(12),dp(10)); feed.addView(line);
+                            }
                             JSONArray media = row.optJSONArray("media");
                             if(media!=null)for(int k=0;k<media.length();k++)attachment(media.optJSONObject(k));
                             JSONArray figures = row.optJSONArray("figures");

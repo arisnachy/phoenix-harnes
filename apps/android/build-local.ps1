@@ -4,6 +4,19 @@ if (!$env:PHOENIX_APK_PASS) {throw 'Missing signing password'}
 $qr=Join-Path $env:ANDROID_HOME '../zxing.jar'
 if (!(Test-Path $qr)) {Invoke-WebRequest 'https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar' -OutFile $qr}
 if ((Get-FileHash $qr).Hash -ne '8D8064C1636FDAEF7189DD9055C7D59950A8940A12F2293956446EC3C109FD82') {throw 'ZXing digest mismatch'}
+$markdownDir=Join-Path $env:ANDROID_HOME '../markdown-deps'
+New-Item -ItemType Directory -Path $markdownDir -Force|Out-Null
+$markdownPins=[ordered]@{
+ 'commonmark'='679338e0b7fc15c02d275d598654b01a149893bc28a87992e90123c8d06af25b'
+ 'commonmark-ext-gfm-tables'='b54dc332f931e6d07c2766144c087b08f3693677e368151a67020b4e95bb4b99'
+ 'commonmark-ext-gfm-strikethrough'='7385cb637f04dc4cbda4ddca9c2fcd2af7ac536a50e4c8d2c77f4748bb14bf41'
+}
+$markdownJars=@(foreach($artifact in $markdownPins.Keys){
+ $path=Join-Path $markdownDir "$artifact-0.24.0.jar"
+ if(!(Test-Path $path)){Invoke-WebRequest "https://repo.maven.apache.org/maven2/org/commonmark/$artifact/0.24.0/$artifact-0.24.0.jar" -OutFile $path}
+ if((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $markdownPins[$artifact]){throw "CommonMark digest mismatch: $artifact"}
+ $path
+})
 $base=Join-Path $PSScriptRoot 'app/src/main'
 $jar=Join-Path $env:ANDROID_HOME 'platforms/android-35/android.jar'
 $tools=Join-Path $env:ANDROID_HOME 'build-tools/35.0.0'
@@ -23,11 +36,11 @@ function Assert-AndroidStep { if ($LASTEXITCODE -ne 0) { throw "Android build fa
 Assert-AndroidStep
 & "$tools/aapt2.exe" link "$work/resources.zip" -A "$work/assets" --manifest "$base/AndroidManifest.xml" -I $jar -o "$work/base.apk"
 Assert-AndroidStep
-& "$env:JAVA_HOME/bin/javac.exe" -encoding UTF-8 --release 8 -classpath "$jar;$qr" -d "$work/classes" (Get-ChildItem "$base/java" -Filter *.java -Recurse).FullName
+& "$env:JAVA_HOME/bin/javac.exe" -encoding UTF-8 --release 8 -classpath "$jar;$qr;$($markdownJars -join ';')" -d "$work/classes" (Get-ChildItem "$base/java" -Filter *.java -Recurse).FullName
 Assert-AndroidStep
 & "$env:JAVA_HOME/bin/jar.exe" cf "$work/classes.jar" -C "$work/classes" .
 Assert-AndroidStep
-& "$tools/d8.bat" --lib $jar --min-api 29 "$qr" --output "$work/dex" "$work/classes.jar"
+& "$tools/d8.bat" --lib $jar --min-api 29 "$qr" @markdownJars --output "$work/dex" "$work/classes.jar"
 Assert-AndroidStep
 & "$env:JAVA_HOME/bin/jar.exe" uf "$work/base.apk" -C "$work/dex" classes.dex
 Assert-AndroidStep
