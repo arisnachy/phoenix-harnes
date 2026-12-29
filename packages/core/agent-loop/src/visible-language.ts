@@ -147,6 +147,12 @@ function protectedContent(text: string, human: string): string[] {
   ]
 }
 
+const spanishMarker = new RegExp(
+  '^[¡¿]?(?:hola|estoy|estamos|para|que|con|las|los|una|del|por|como|cómo|voy|puedes|puedo|tienes|aquí|esta|este'
+    + String.raw`|esto|quiero|vamos|hay|más|también|\p{L}*[áéíóúñ]\p{L}*)[,:;]?$`,
+  'iu',
+)
+
 // Flush a complete sentence or a bounded clause. A partial word or Unicode
 // surrogate never passes this boundary. Literal spans may contain punctuation.
 function boundary(text: string, human: string, final: boolean): number {
@@ -159,6 +165,17 @@ function boundary(text: string, human: string, final: boolean): number {
     let end = at + 1
     while (end < text.length && /\s/u.test(text[end] ?? '')) end++
     return end
+  }
+  // Release short groups at Spanish word boundaries. Keep the next word
+  // for context and never split a literal or a number/unit pair.
+  if (text.length >= 16 && text.length <= 128 && !/[.!?]$/u.test(text)) {
+    const groups = /^((?:[¡¿]?\p{L}+[,:;]? ){2,6})(?=\p{Ll}{2})/u.exec(text)
+    const prefix = groups?.[1]
+    if (prefix && prefix === masked.slice(0, prefix.length)
+      && prefix.split(' ').some(word => spanishMarker.test(word))
+      && !visibleSpanishIssue(text, human)) {
+      return prefix.length
+    }
   }
   // Long prose without sentence punctuation: retain at least 96 characters of
   // look-ahead and never cut inside a semantic literal. Normal short sentences

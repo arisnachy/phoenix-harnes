@@ -92,6 +92,25 @@ describe('fused-artifact and splice regressions', () => {
   })
 })
 describe('continuous pre-publication language protection', () => {
+  it('publishes checked Spanish before punctuation and preserves a split literal', async () => {
+    let resumed = false
+    const parts = ['Estoy revisando los detalles de la ', 'prueba con «una frase ', 'en otro idioma» y más datos.']
+    async function* source(): AsyncGenerator<StreamChunk> {
+      for (const text of parts) {
+        yield { type: 'text-delta', index: 0, text }
+        resumed = true
+      }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text: parts.join('') } }
+    }
+    const stream = checkSpanishStream(source(), 'Revisa la prueba.')
+    const first = (await stream.next()).value
+    expect(resumed).toBe(false)
+    expect(first).toMatchObject({ type: 'text-delta' })
+    const events = [first]
+    for await (const event of stream) events.push(event)
+    expect(visible(events)).toBe(parts.join(''))
+  })
+
   async function inspect(parts: Array<string | StreamChunk>, repair?: (text: string) => Promise<string | undefined>) {
     async function* source(): AsyncGenerator<StreamChunk> {
       for (const part of parts) yield typeof part === 'string' ? { type: 'text-delta', index: 0, text: part } : part
