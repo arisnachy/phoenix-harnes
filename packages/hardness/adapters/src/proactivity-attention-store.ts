@@ -74,6 +74,15 @@ export class AttentionStore {
    */
   async filter<T extends { readonly id: string; readonly revision: string }>(items: readonly T[]): Promise<T[]> {
     const receipts = await this.read()
-    return items.filter(item => !receipts.some(row => row.itemId === item.id && row.revision === item.revision))
+    const seen = new Map<string, Set<string>>()
+    const mark = (id: string, revision: string) => {
+      const revisions = seen.get(id) ?? new Set<string>()
+      if (revisions.has(revision)) return false
+      revisions.add(revision)
+      seen.set(id, revisions)
+      return true
+    }
+    for (const row of receipts) mark(row.itemId, row.revision)
+    return items.filter(item => mark(item.id, item.revision))
   }
 }

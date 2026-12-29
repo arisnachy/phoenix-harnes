@@ -673,7 +673,13 @@ export class ReactLoopAgent implements Agent {
       ...assembleContextFor(this, signal),
       ...(requestProvider === undefined ? {} : { requestProvider }),
       ...directText.length > 0 ? { incomingUserText: directText } : {},
-      ...(requestProvider === 'phoenix-local' ? { preferFullLocalPersona: true } : {}),
+      ...(requestProvider === 'phoenix-local' ? {
+        preferFullLocalPersona: true,
+        simpleLocalTurn: firstTurnBoundary && !resumeInterruptedWork && entering.length === 1
+          && isTextOnlyHumanBatch(entering) && directText.length <= 80
+          && (/^[¡!¿?]*(?:hol|hola|hello|hi|buenos días|buenas tardes|buenas noches)[!.?]*$/iu.test(directText)
+            || /^(?:calcula |calculate )?\d{1,10}(?: *[+*/-] *\d{1,10}){1,4}[=?]?$/iu.test(directText)),
+      } : {}),
     }
     const assembled = await this.loopCtx.systemPrompt.assemble({
       ...assemblyContext,

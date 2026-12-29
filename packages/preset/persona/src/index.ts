@@ -64,7 +64,8 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => ctx.systemPrompt.section({
     name: PERSONA_SECTION,
     order: PERSONA_ORDER,
-    text: ({ requestProvider, preferFullLocalPersona }) => requestProvider === 'phoenix-local' && preferFullLocalPersona !== true
+    text: ({ requestProvider, preferFullLocalPersona, simpleLocalTurn }) => requestProvider === 'phoenix-local'
+      && (preferFullLocalPersona !== true || (simpleLocalTurn === true && config.complete !== true && !!config.localText?.trim()))
       ? config.localText ?? config.text : config.text,
     ...(config.complete ? { complete: true } : {}),
   }), 'persona.section()')

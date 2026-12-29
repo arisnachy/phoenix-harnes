@@ -137,5 +137,17 @@ class AcademyTests(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text())["step"], 1)
 
 
+class SchedulePins(unittest.TestCase):
+    def test_changed_data_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "data.jsonl"
+            path.write_text(json.dumps(dict(prompt="a", completion="b")))
+            digest = learning.file_digest(path)
+            self.assertEqual(learning.read_examples(path, digest)[0], [("a", "b")])
+            path.write_text(json.dumps(dict(prompt="a", completion="c")))
+            with self.assertRaisesRegex(ValueError, "changed since review"):
+                learning.read_examples(path, digest)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -265,3 +265,15 @@ it('rejects a write that would exceed the cognitive storage budget without chang
   expect((await limited.remember(input())).id).toBe(first.id)
   expect(await readFile(original.path)).toEqual(before)
 })
+
+it('never returns a warmed record outside its project or after forgetting and reloading', async () => {
+  const db = await ledger()
+  const record = await db.remember(input())
+  const query = { query: 'concise', projectId: 'phoenix' }
+  expect(db.recall(query)).toHaveLength(1)
+  expect(db.recall({ ...query, projectId: 'other' })).toEqual([])
+  await db.forget(record.id)
+  expect(db.search(query)).toEqual([])
+  await db.load()
+  expect(db.recall(query)).toEqual([])
+})

@@ -16,6 +16,10 @@ interface IdleJob {
   readonly modelLabel: string
   readonly backend: 'qlora' | 'airllm'
   readonly steps: number
+  readonly startHour?: number
+  readonly endHour?: number
+  readonly trainSha256?: string
+  readonly evalSha256?: string
   readonly idleSeconds: number
 }
 function object(value: unknown): Record<string, unknown> | undefined {
@@ -37,9 +41,23 @@ export function parseIdleJob(value: unknown): IdleJob | undefined {
     || v.idleSeconds < 300 || v.idleSeconds > 86400) return undefined
   if (v.resumeAdapter !== undefined && (v.backend !== 'qlora' || typeof v.resumeAdapter !== 'string'
     || !isAbsolute(v.resumeAdapter))) return undefined
+  const { startHour, endHour, trainSha256, evalSha256 } = v
+  const hour = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < 24
+  const hash = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/u.test(v)
+  if ((startHour !== undefined || endHour !== undefined) && (!hour(startHour) || !hour(endHour) || startHour === endHour)) return
+  if ((trainSha256 !== undefined || evalSha256 !== undefined) && (!hash(trainSha256) || !hash(evalSha256))) return
   return { ...(typeof v.resumeAdapter === 'string' ? { resumeAdapter:v.resumeAdapter } : {}),
+    ...(hour(startHour) && hour(endHour) ? { startHour, endHour } : {}),
+    ...(hash(trainSha256) && hash(evalSha256) ? { trainSha256, evalSha256 } : {}),
     id: v.id, model: v.model, train: v.train, eval: v.eval,
     modelLabel: v.modelLabel, backend: v.backend, steps: v.steps, idleSeconds: v.idleSeconds }
+}
+
+/** This window controls admission only. Foreground activity always preempts training. */
+export function learningWindow(job: Pick<IdleJob, 'startHour' | 'endHour'>, hour = new Date().getHours()): boolean {
+  const { startHour: start, endHour: end } = job
+  if (start === undefined || end === undefined) return start === end
+  return start < end ? hour >= start && hour < end : start !== end && (hour >= start || hour < end)
 }
 
 function readSmall(path: string): unknown {
@@ -96,7 +114,7 @@ export class IdleLearningScheduler {
         this.activity()
         return
       }
-      if (this.stopped || this.child !== undefined || this.attempted.has(job.id)
+      if (this.stopped || this.child !== undefined || !learningWindow(job) || this.attempted.has(job.id)
         || Date.now() - this.idleSince < job.idleSeconds * 1000 || freemem() < 4 * 1024 ** 3) return
       const receiptPath = resolve(this.root, 'receipts', job.id + '.json')
       if (readSmall(receiptPath) !== undefined) return
@@ -116,6 +134,7 @@ export class IdleLearningScheduler {
         script, 'train', '--model', job.model, '--output', output,
         '--train', job.train, '--eval', job.eval, '--reviewed-data', '--report-telemetry',
         '--model-label', job.modelLabel, '--backend', job.backend, '--steps', String(job.steps),
+        ...(job.trainSha256 && job.evalSha256 ? ['--train-sha256', job.trainSha256, '--eval-sha256', job.evalSha256] : []),
         '--seq-len', '1024', ...(job.resumeAdapter ? ['--resume-adapter', job.resumeAdapter] : []),
       ], { shell: false, windowsHide: true, stdio: 'ignore' })
       this.child = child

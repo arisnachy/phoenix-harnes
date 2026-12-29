@@ -1291,6 +1291,26 @@ describe('local capability prompt hydration', () => {
     }
   })
 
+  it('marks only standalone local openers while preserving identity and the next action', async () => {
+    const adapter = new MockAdapter([textResponse('Hi'), textResponse('42'), textResponse('Checking'), textResponse('Ready')])
+    const { ctx, loopFiber } = await harnessWithLoop()
+    ctx.llm.registerAdapter(['phoenix-local'], adapter)
+    const agent = ctx.agentLoop.create(SessionId('local-simple-context'), { provider: 'phoenix-local', model: 'phoenix-local' })
+    agent.ctx.systemPrompt.section({ name: 'deployment:persona', order: 0,
+      text: ({ simpleLocalTurn }) => simpleLocalTurn ? 'Authored short core.' : 'Complete procedures.' })
+    ctx.systemPrompt.section({ name: 'user-profile:assistant-identity', order: -90, text: 'Personal identity.' })
+    for (const prompt of ['Hola!', '6 * 7', 'Hola, comprueba mi correo', 'continúa']) {
+      agent.followup(createUserMessage({ content: text(prompt), source: { kind: 'user' } }))
+      await waitForIdle(ctx, agent)
+    }
+    expect(adapter.requests).toHaveLength(4)
+    for (const [i, request] of adapter.requests.entries()) {
+      expect(request.system).toContain(i < 2 ? 'Authored short core.' : 'Complete procedures.')
+      expect(request.system).toContain('Personal identity.')
+    }
+    await loopFiber.dispose()
+  })
+
   it('sends full authored cognitive instructions and current profile on casual and task turns', async () => {
     const adapter = new MockAdapter([textResponse('Hola.'), textResponse('¡Qué bien!'), textResponse('Estoy lista.')])
     const { ctx, loopFiber } = await harnessWithLoop()

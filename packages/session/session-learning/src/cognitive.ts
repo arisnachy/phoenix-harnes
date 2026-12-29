@@ -217,6 +217,23 @@ export class CognitiveMemoryLedger {
   private writeChain: Promise<void> = Promise.resolve()
   private operationChain: Promise<void> = Promise.resolve()
   private loadFailed = false
+  // Index immutable ledger versions, never query results. Every query still
+  // applies current project, visibility, supersession and retention filters.
+  private terms = new WeakMap<CognitiveMemoryRecord, Set<string>>()
+  private indexedChars = 0
+
+  private searchTerms(record: CognitiveMemoryRecord): Set<string> {
+    const cached = this.terms.get(record)
+    if (cached) return cached
+    const entities = record.entities.map(entity => entity.value).join(' ')
+    const text = `${record.summary} ${record.content} ${record.subject ?? ''} ${record.value ?? ''} ${entities}`
+    const terms = tokenize(text)
+    if (this.indexedChars + text.length <= 2_000_000) {
+      this.terms.set(record, terms)
+      this.indexedChars += text.length
+    }
+    return terms
+  }
 
   private serialize<T>(operation: () => Promise<T>): Promise<T> {
     const pending = this.operationChain.then(operation)
@@ -243,6 +260,8 @@ export class CognitiveMemoryLedger {
     await this.writeChain
     this.records.clear()
     this.sourceIndex.clear()
+    this.terms = new WeakMap()
+    this.indexedChars = 0
     this.loadFailed = false
     try {
       for await (const { row } of readCognitiveRows(this.path)) {
@@ -329,7 +348,7 @@ export class CognitiveMemoryLedger {
     const hasQuery = queryTokens.length > 0
     const scored = candidates.flatMap((record) => {
       const textTokens = hasQuery
-        ? tokenize(`${record.summary} ${record.content} ${record.subject ?? ''} ${record.value ?? ''} ${record.entities.map(entity => entity.value).join(' ')}`)
+        ? this.searchTerms(record)
         : undefined
       const overlap = hasQuery && textTokens !== undefined
         ? queryTokens.filter(token => textTokens.has(token)).length
