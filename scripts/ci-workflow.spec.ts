@@ -84,6 +84,11 @@ describe('CI workflow', () => {
     const code = JSON.stringify(job.steps)
     expect(code).toContain('branch=main&status=success&per_page=100')
     expect(code).toContain('compare/$candidate...$current_main')
+    const script = Array.isArray(job.steps) ? job.steps.filter(isRecord).map(step => step.run).join('\n') : ''
+    expect(script).toContain('if [[ "$main_verified" != 0 ]]; then')
+    const exact = script.indexOf('if [[ "$main_verified" != 0 ]]; then')
+    expect(script.indexOf('main="$current_main"', exact)).toBeGreaterThan(exact)
+    expect(script.indexOf('main="$current_main"', exact)).toBeLessThan(script.indexOf('branch=main&status=success&per_page=100'))
     expect(code).toContain('promotion/main-$main')
     expect(code).toContain('--match-head-commit')
     expect(code).not.toContain('branch guardian / exact tree parity')

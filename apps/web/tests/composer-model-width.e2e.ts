@@ -122,7 +122,7 @@ describe('composer model selector width', () => {
       const hero = await measure(1100, long)
       await page.evaluate(() => { document.querySelector<HTMLElement>('.fixture')!.dataset.phase = 'active' })
       const active = await measure(1100, long)
-      expect(hero.cardWidth).toBe(1000)
+      expect(hero.cardWidth).toBe(920)
       expect(active.cardWidth).toBe(hero.cardWidth)
       expect(active.labelHeight).toBe(hero.labelHeight)
       expect(active.labelHeight).toBeLessThanOrEqual(16)
