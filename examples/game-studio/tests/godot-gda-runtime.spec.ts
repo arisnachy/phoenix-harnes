@@ -88,3 +88,37 @@ it('caps an uncapped native QA launch without replacing an existing project or o
   expect(existsSync(path)).toBe(false)
   authored.release()
 })
+
+it('captures a native input before and immediately after dispatch without asserting game completion', async () => {
+  const { game } = project()
+  const folder = join(game, '.phoenix-game-runtime')
+  mkdirSync(folder)
+  const frame = join(folder, 'latest.png')
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2HcAAAAASUVORK5CYII=', 'base64')
+  const sha256 = createHash('sha256').update(png).digest('hex')
+  const order: string[] = []
+  let renderFrame = 7
+  const capture = async () => {
+    order.push('capture')
+    writeFileSync(frame, png)
+    return { schemaVersion: 1, engine: 'godot', status: 'running', capturedAt: Date.now(),
+      width: 1, height: 1, bytes: png.length, sha256, sessionId: 'test-native', renderFrame: renderFrame++, scene: 'res://main.tscn', frame }
+  }
+  const dispatch = async (args: string[]) => {
+    order.push('dispatch')
+    expect(args).toEqual(['input','tap','--action','jump','--hold-frames','2','--as-event'])
+    return { kind: 'tap', action: 'jump' }
+  }
+  const { runNativeInputProbe } = await import('../godot/gda-runtime.mjs')
+  const result = await runNativeInputProbe(game, { label: 'start', action: 'jump', route: 'event', frames: 2 }, capture, dispatch)
+  expect(order).toEqual(['capture', 'dispatch', 'capture'])
+  expect(result.before.label).toBe('start-before')
+  expect(result.after.label).toBe('start-after')
+  expect(result.after.renderFrame).toBeGreaterThan(result.before.renderFrame)
+  expect(result.changed).toBe(false)
+  expect(result.playabilityCertified).toBe(false)
+  expect(readFileSync(result.before.frame)).toEqual(png)
+  expect(readFileSync(result.after.frame)).toEqual(png)
+  await expect(runNativeInputProbe(game, { label: '../bad', action: 'jump', frames: 2 }, capture, dispatch)).rejects.toThrow('label')
+  expect(order).toEqual(['capture', 'dispatch', 'capture'])
+})
