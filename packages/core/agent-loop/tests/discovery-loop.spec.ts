@@ -61,3 +61,20 @@ it('retains offered alternatives without adding missing tools or replaying a den
   expect(offeredRecovery(tools, 'absent')).toEqual(tools.slice(1))
   expect(offeredRecovery(tools, 'read')).toEqual([tools[2]])
 })
+
+it('does not stop a recovered schema after a denied call and three discovery steps', () => {
+  const events = [
+    { type: 'tool/call', data: { turn: 1, step: 4, name: 'write', callId: 'denied' } },
+    { type: 'tool/result', data: { turn: 1, step: 4, message: { source: { callId: 'denied' } }, error: { code: 'TOOL_NOT_OFFERED' } } },
+    ...[5, 6, 7].flatMap(step => [
+      { type: 'tool/call', data: { turn: 1, step, name: 'tool_search', callId: String(step) } },
+      { type: 'tool/result', data: { turn: 1, step, message: { source: { callId: String(step) }, content: [{
+        isError: false, content: [{ type: 'text', text: JSON.stringify(step === 7
+          ? { selected: 1, tools: [{ name: 'write' }] }
+          : { selected: 0, tools: [] }) }],
+      }] } } },
+    ]),
+  ] as unknown as Parameters<typeof stalledDiscovery>[0]
+  expect(stalledDiscovery(events, 1)).toBeUndefined()
+  expect(stalledDiscovery(events.slice(0, -1), 1)).toBe('write')
+})
