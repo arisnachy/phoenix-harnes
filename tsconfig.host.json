@@ -11,6 +11,9 @@
     "apps/web/tests/creative-viewers.e2e.ts",
     "apps/web/tests/game-runtime-qa.e2e.ts",
     "apps/web/game-runtime-qa.ts",
+    // Pure document helpers intentionally shared by the real viewer and browser probe.
+    "packages/client/ui-conversation/src/client/chat/artifact-sandbox-document.ts",
+    "packages/client/ui-conversation/src/client/chat/game-window-document.ts",
     "apps/web/tests/eclipse-routing.e2e.ts",
     "apps/web/tests/connector-oauth.e2e.ts",
     "apps/web/tests/kira-team-chat.e2e.ts",
