@@ -269,7 +269,9 @@ export function apply(ctx: Context, config: Config): void {
   // A local Chromium session shared with Phoenix's MCP Chrome connector. Never a remote iframe.
   registerMiniBrowserRoutes(ctx)
   registerDesktopLiveRoutes(ctx)
-  registerMobileRoutes(ctx)
+  ctx.inject(['webServer', 'agents', 'attachments'], (mobileCtx) => {
+    registerMobileRoutes(mobileCtx)
+  })
   registerHealthRoutes(ctx)
   registerLocalImageRoutes(ctx)
   registerSpaceRoutes(ctx)
