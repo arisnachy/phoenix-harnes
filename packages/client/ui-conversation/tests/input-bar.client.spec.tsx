@@ -1759,7 +1759,8 @@ describe('command launcher chrome and control seats', () => {
       await act(async () => { await Promise.resolve() })
       expect(microphone.getAttribute('data-voice-phase')).toBe('listening')
       const orb = microphone.querySelector('[data-phoenix-voice-orb]')
-      expect(orb?.querySelector('img')?.getAttribute('src')).toBe('/phoenix-emblem.png')
+      // Soft Flame (#2226) intentionally replaced the old image with the waveform SVG.
+      expect(orb?.querySelector('svg path')?.getAttribute('d')).toBe('M3 10v4 M7 6v12 M12 3v18 M17 6v12 M21 10v4')
       expect(orb?.closest('[data-composer-card]')).not.toBeNull()
       expect(view.container.querySelector('[data-kira-voice-avatar]')).toBeNull()
       fireEvent.click(microphone)
