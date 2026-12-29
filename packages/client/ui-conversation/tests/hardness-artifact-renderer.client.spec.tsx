@@ -395,6 +395,24 @@ describe('HARDNESS inline artifact renderer', () => {
     expect(screen.queryByText(/"chartType"/)).toBeNull()
   })
 
+  it('uses a zero-based readable scale and centers category labels below their actual bars', () => {
+    render(<HardnessArtifactNodeView {...props({
+      artifactId: 'scientific-bars', mime: 'application/vnd.phoenix.visual+json', title: 'Time',
+      data: { visualType: 'chart', chartType: 'bar', xKey: 'month', series: [{ dataKey: 'seconds', label: 'Time (s)' }],
+        data: [{ month: 'Ene', seconds: 12 }, { month: 'Feb', seconds: 9 }, { month: 'Mar', seconds: 5 }] },
+    })}/>)
+    const chart = screen.getByRole('img', { name: 'bar chart' })
+    const ticks = [...chart.querySelectorAll('text')].map(t => t.textContent)
+    expect(ticks).toContain('0')
+    expect(ticks).not.toContain('-0.96')
+    const bars = [...chart.querySelectorAll('[data-phoenix-visual-mark="bar"]')]
+    for (const [i, label] of ['Ene', 'Feb', 'Mar'].entries()) {
+      const text = [...chart.querySelectorAll('text')].find(t => t.textContent === label)!
+      const bar = bars[i]!
+      const center = Number(bar.getAttribute('x')) + Number(bar.getAttribute('width')) / 2
+      expect(Math.abs(Number(text.getAttribute('x')) - center)).toBeLessThanOrEqual(1)
+    }
+  })
   it('adapts common labels/values JSON into the Phoenix chart renderer', () => {
     render(<HardnessArtifactNodeView {...props({
       artifactId: 'json-chart-2',

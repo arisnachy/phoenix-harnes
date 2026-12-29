@@ -2,6 +2,10 @@ import { readFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 import { describe, expect, it } from 'vitest'
 
+const rootCss = readFileSync(
+  new URL('../../../packages/client/ui-conversation/src/client/skeleton/ConversationRoot.module.css', import.meta.url),
+  'utf8',
+)
 const inputCss = readFileSync(
   new URL('../../../packages/client/ui-conversation/src/client/skeleton/InputBar.module.css', import.meta.url),
   'utf8',
@@ -30,12 +34,13 @@ describe('composer model selector width', () => {
         <style>
         *, *::before, *::after { box-sizing: border-box; }
         body { font-family: Arial, sans-serif }
-        .fixture { --dsh-composer-card-max-width: 1000px; --dsh-composer-side-clearance: 0px; width: 800px; }
+        .fixture { width: 800px; }
+        ${scopedCss(rootCss, 'r')}
         ${scopedCss(inputCss, 'c')}
         ${scopedCss(modelCss, 'm')}
         ${scopedCss(permissionCss, 'p')}
         </style>
-        <div class="fixture">
+        <div class="fixture r-root" data-phase="active">
           <div class="c-card">
             <textarea aria-label="Message" style="width:100%;height:28px"></textarea>
             <div class="c-row">
@@ -92,7 +97,7 @@ describe('composer model selector width', () => {
         const model = bounds('.m-trigger')
         const modelRoot = bounds('.m-root')
         return {
-          height: row.height, toolRow: tools.top < right.bottom && right.top < tools.bottom,
+          height: row.height, labelHeight: labelRect.height, toolRow: tools.top < right.bottom && right.top < tools.bottom,
           cardWidth: card.width, textareaWidth: textarea.width, rowWidth: row.width,
           noOverlaps, fullLabel: label.scrollWidth <= label.clientWidth + 1 && label.scrollHeight <= label.clientHeight + 1,
           labelContained: labelRect.left >= model.left && labelRect.right <= model.right + 1 && labelRect.bottom <= model.bottom + 1,
@@ -109,6 +114,22 @@ describe('composer model selector width', () => {
         }
       }, { width, name })
       const long = 'Qwen4-35B-A3B · Swift PHOENIX Academy 185'
+      await page.setViewportSize({ width: 1200, height: 600 })
+      await page.evaluate(() => {
+        document.querySelector<HTMLElement>('.fixture')!.dataset.phase = 'hero'
+        document.querySelector<HTMLElement>('.p-triggerLabel')!.textContent = 'Acceso completo'
+      })
+      const hero = await measure(1100, long)
+      await page.evaluate(() => { document.querySelector<HTMLElement>('.fixture')!.dataset.phase = 'active' })
+      const active = await measure(1100, long)
+      expect(hero.cardWidth).toBe(1000)
+      expect(active.cardWidth).toBe(hero.cardWidth)
+      expect(active.labelHeight).toBe(hero.labelHeight)
+      expect(active.labelHeight).toBeLessThanOrEqual(16)
+      expect(active.noOverlaps).toBe(true)
+      await page.evaluate(() => {
+        document.querySelector<HTMLElement>('.p-triggerLabel')!.textContent = 'Escritura en el espacio de trabajo'
+      })
       const extraLong = long + ' · Local NVIDIA RTX 3060 / ' + 'a'.repeat(120)
       for (const width of [1000, 800, 640, 400, 320]) {
         const short = await measure(width, 'Qwen')

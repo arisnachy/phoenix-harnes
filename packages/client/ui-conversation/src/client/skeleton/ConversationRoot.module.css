@@ -9,7 +9,7 @@
   min-width: 0;
   background: var(--dsw-alias-bg-base);
   --dsh-chat-content-width: 768px;
-  --dsh-composer-card-max-width: calc(var(--dsh-chat-content-width) + 32px);
+  --dsh-composer-card-max-width: 1000px;
   --dsh-composer-side-clearance: clamp(10px, 2vw, 18px);
   --dsh-composer-dock-inset: 8px;
 }
@@ -355,7 +355,7 @@
     transition: none;
   }
 }
-/* A wider home surface only: ordinary chat keeps its proven 768px axis. */
+/* Welcome retains its wider reading surface; the composer shares the same 1000px cap in every phase. */
 .root[data-phase='hero'] {
   --dsh-chat-content-width: 940px;
   --dsh-composer-card-max-width: 1000px;

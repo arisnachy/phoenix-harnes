@@ -39,3 +39,21 @@ export function deliveryDocument(id: string, mime: string, data: HardnessArtifac
   }
   return { document: data.document, visuals }
 }
+
+/** Presentation only; the original archived document bytes remain unchanged. */
+export function deliveryDisplayText(document: string, hasVisuals: boolean): string {
+  if (!hasVisuals) return document
+  let fence: string | undefined
+  return document.split('\n').filter((line) => {
+    const marker = /^\s{0,3}([\x60~]{3,})/u.exec(line)?.[1]
+    if (marker) {
+      if (!fence) fence = marker
+      else if (marker[0] === fence[0] && marker.length >= fence.length) fence = undefined
+      return true
+    }
+    return fence !== undefined || !/^\s*!\[[^\]\r\n]+\]\s*$/u.test(line)
+  }).join('\n')
+}
+export function deliveryCaption(value: string): string {
+  return value.replace(/^(?:figura|figure|gr[aá]fico|chart|tabla|table)\s+\d+\s*[.:)\-]\s*/iu, '')
+}

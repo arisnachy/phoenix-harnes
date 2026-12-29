@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { watchQuietTurn } from '../src/client/chat/watch-quiet-turn.ts'
 import { TurnStatus } from '../src/client/chat/ToolActivityFlow.tsx'
+import { es } from '../src/client/locales.ts'
 
 afterEach(cleanup)
 
@@ -101,4 +102,10 @@ it('never invents an opening plan or rewrites a validated public summary', () =>
     t={key => key} progress={{ phase: 'thinking', activity: 'thinking',
       publicReasoningSummary: { title: 'Revisión', paragraph: 'Reviso la continuidad entre tomas.' } }} />)
   expect(view.getByText('Reviso la continuidad entre tomas.')).toBeTruthy()
+})
+
+it('does not impersonate a model-authored summary with prefabricated Spanish tool status', () => {
+  expect(es['status.verifying']).toBe('Verificación en curso')
+  expect(es['status.runningTools']).toBe('Herramientas en ejecución')
+  expect(es['status.generatingImage']).toBe('Generación de imagen')
 })
