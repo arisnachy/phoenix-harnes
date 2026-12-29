@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "73f1f499f130bafb81b6ceada1717d3489873a5d",
-  "publishedAt": "2026-12-29T16:12:02Z",
+  "sourceCommit": "332304483920ae32c1736a80497a23b11bbcb144",
+  "publishedAt": "2026-12-29T19:13:12Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,31 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "332304483920ae32c1736a80497a23b11bbcb144",
+      "publishedAt": "2026-12-29T19:13:12Z",
+      "summary": "Merge pull request #2841 from arisnachy/feat/android-private-1229",
+      "prNumber": 2841,
+      "changes": [
+        "fix: compact editorial figures and exact verified release promotion (#2840)",
+        "Add isolated Android pairing and per-session signed command policy",
+        "Limit opt-in mobile TLS gateway to signed private session actions",
+        "Verify mobile signing interoperability against the session pairing service",
+        "Scope mobile chat projection and steering to a paired Desktop session",
+        "Build signed native Android client with pinned pairing and foreground chat controls",
+        "Add disabled-by-default mobile service and separate local delivery and pairing QR capabilities",
+        "Read private QR images offline and clear Android session data on access loss",
+        "Present inert Live Delivery versions with scoped tables and numeric bars on Android",
+        "Prepare bounded CPU speech recognition and opt-in Fish mobile audio output",
+        "Admit bounded mobile speech only in confirmed scoped sessions",
+        "Add foreground voice capture and compact native Android interface",
+        "Reuse animated Desktop Finix and public progress in native Android header",
+        "Integrate private Android gateway, offline voice and signed mobile preview",
+        "Mount mobile owner routes with injected session and attachment services",
+        "Offer signed Android installation through immutable trusted HTTPS QR"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "73f1f499f130bafb81b6ceada1717d3489873a5d",
       "publishedAt": "2026-12-29T16:12:02Z",
