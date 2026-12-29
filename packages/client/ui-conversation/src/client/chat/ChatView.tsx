@@ -157,6 +157,22 @@ export function ChatView({
     }
     return null
   })
+  // The mutable keyed store does not necessarily change identity for each token.
+  // Subscribe only to the five-second event timestamp, not the reasoning content.
+  const reasoningActivityAt = useSession((s) => {
+    const turn = s.chat.timeline.turnOrder.at(-1)
+    if (turn === undefined || s.chat.timeline.turns.get(turn)?.status !== 'open') return null
+    const keys = s.chat.locations.getTurn(turn)
+    for (let i = keys.length - 1; i >= 0; i--) {
+      const key = keys[i]
+      if (key === undefined) continue
+      const node = s.chat.nodes.get(key)
+      if (node?.kind !== 'assistant-step') continue
+      const data = node.data as AssistantChatData
+      return data.status === 'running' ? data.reasoningActivityAt ?? null : null
+    }
+    return null
+  })
   const timeline = useSession(s => s.chat.timeline)
   const inbox = useSession(s => s.queue)
   const pendingSubmit = useInput(s => s.pendingSubmit)
@@ -220,7 +236,7 @@ export function ChatView({
       const node = nodeStore.get(key)
       return node === undefined ? [] : [node]
     }),
-    [nodeStore, order, liveProseKey, localPublicSummary],
+    [nodeStore, order, liveProseKey, localPublicSummary, reasoningActivityAt],
   )
   // Freeze the durable flow position that existed when this local submission
   // appeared. Later assistant/tool nodes must render after the user's bubble,
@@ -336,7 +352,7 @@ export function ChatView({
     : null
   const lifecycle = activeProgress ?? admissionProgress
   const plan = useMemo(() => {
-    if (lifecycle?.phase !== 'preparing' && lifecycle?.phase !== 'thinking') return undefined
+    if (lifecycle?.phase !== 'preparing') return undefined
     if (visiblePendingSubmit) return taskIntent(visiblePendingSubmit.text)
     const latest = chatNodes.findLast(node => node.kind === 'user' || node.kind === 'tool-call')
     return latest?.kind === 'user' ? taskIntent(userMessageText(latest.data as UserMessageNode)) : undefined

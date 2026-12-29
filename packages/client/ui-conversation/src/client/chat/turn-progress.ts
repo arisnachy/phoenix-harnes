@@ -22,6 +22,7 @@ export type TurnActivity =
 
 /** Compact, truthful progress for the currently open turn. */
 export interface TurnProgress {
+  readonly reasoningActivityAt?: number
   readonly publicReasoningSummary?: import('./FinixSummaryDisclosure.tsx').FinixSummarySection
   readonly operations?: number
   readonly plan?: 'status.createPlan'
@@ -214,6 +215,8 @@ export function turnProgress(
     if (data.status === 'running' && (lastBlock?.kind === 'reasoning' || lastBlock?.kind === 'tool-call')) {
       return {
         phase: 'thinking', activity: 'thinking',
+        ...lastBlock.kind !== 'reasoning' || data.reasoningActivityAt === undefined
+          ? {} : { reasoningActivityAt: data.reasoningActivityAt },
         ...lastBlock.kind !== 'reasoning' || data.publicReasoningSummary === undefined
           ? {} : { publicReasoningSummary: data.publicReasoningSummary },
       }
@@ -237,7 +240,12 @@ export function turnProgress(
 export function taskIntent(text: string): TurnProgress['plan'] {
   const q = text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
   if (/\b(?:restricciones|constraints|subject to|minimizar|optimizar|minimize|maximize)\b/u.test(q)) return 'status.compareRules'
-  if (/\b(?:investiga\w*|busca\w*|research|search|browse|navega\w*|noticias)\b/u.test(q)) return 'status.researchPlan'
+  // A negative instruction is not evidence of a research plan.
+  const prohibitsSearch = new RegExp(
+    /\b(?:no|sin|evita|do not|don't|without|never|avoid)\s+(?:\w+\s+){0,2}/u.source
+    + /(?:busca\w*|investig\w*|navega\w*|search\w*|brows\w*|research)\b/u.source, 'u',
+  ).test(q)
+  if (!prohibitsSearch && /\b(?:investiga\w*|busca\w*|research|search|browse|navega\w*|noticias)\b/u.test(q)) return 'status.researchPlan'
   if (/\b(?:arregla\w*|repara\w*|fix|repair|corrige|debug)\b/u.test(q)) return 'status.repairPlan'
   if (/\b(?:crea(?:me|r)?|disena\w*|construye|desarrolla\w*|create|design|build|implementa?\w*)\b/u.test(q)) return 'status.createPlan'
   if (/\b(?:analiza\w*|revisa\w*|review|analyze|verifica\w*|comprueba)\b/u.test(q)) return 'status.reviewPlan'

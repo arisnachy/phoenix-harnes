@@ -26,7 +26,6 @@ import {
   toolActivity, type TurnActivity, type TurnProgress,
 } from './turn-progress.ts'
 import { LivingMascot, mascotPose, type FinixMediaPhase } from './LivingMascot.tsx'
-import { FinixSummaryDisclosure } from './FinixSummaryDisclosure.tsx'
 import chatCss from './ChatView.module.css'
 import css from './ToolActivityFlow.module.css'
 import { videoPendingReview, videoRecovery, type VideoPendingReview, type VideoRecovery } from './video-recovery.ts'
@@ -1455,8 +1454,11 @@ export function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = 
   const waiting = elapsedMs >= 30_000 && (progress.phase === 'thinking' || progress.phase === 'preparing')
   const videoStatusKey = progress.detail === 'local_video_generation' ? 'status.generatingVideo'
     : progress.detail === 'local_video_status' ? 'status.checkingVideo' : undefined
-  const message = t(progress.activity === 'preparing' ? 'status.preparing' : videoStatusKey ?? progress.plan ?? statusKey)
-  const showWait = waiting && !progress.operations && !progress.plan && !videoStatusKey
+  const plan = progress.phase === 'preparing' ? progress.plan : undefined
+  const recentReasoning = progress.phase === 'thinking' && progress.reasoningActivityAt !== undefined
+    && Date.now() - progress.reasoningActivityAt < 20_000
+  const message = t(videoStatusKey ?? plan ?? (recentReasoning ? 'status.reasoningActive' : statusKey))
+  const showWait = waiting && !recentReasoning && !progress.operations && !plan && !videoStatusKey
   const label = progress.operations ? message + ' · ' + t('status.operations') + ' ' + progress.operations
     : showWait ? t(progress.phase === 'preparing' ? 'status.awaitingFirst' : 'status.awaitingResult') : message
   const candidateSummary = progress.activity === 'thinking' ? progress.publicReasoningSummary : undefined
@@ -1506,6 +1508,7 @@ export function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = 
       data-centered={centered ? 'true' : undefined}
       data-phase={progress.phase}
       data-activity={progress.activity}
+      data-public-progress={publicSummary !== undefined ? 'true' : undefined}
       role="status"
       aria-live="polite"
       title={publicSummary?.title ?? technicalTitle}
@@ -1528,9 +1531,13 @@ export function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = 
           setExpanded(false)
         }}>{t('status.steer')}</button>}
       </span>}
-      {expanded ? null : publicSummary !== undefined ? <FinixSummaryDisclosure key={publicSummary.title} section={publicSummary} /> : (
+      {expanded ? null : publicSummary !== undefined ? (
+        <span className={chatCss.turnStatusText} style={{ flex: '0 1 auto', whiteSpace: 'normal', lineHeight: 1.35 }}>
+          {publicSummary.paragraph}
+        </span>
+      ) : (
         <span className={chatCss.turnStatusText}
-          style={progress.plan || progress.operations || waiting ? { flex: '0 1 auto', whiteSpace: 'normal', lineHeight: 1.35 } : undefined}>
+          style={plan || progress.operations || waiting ? { flex: '0 1 auto', whiteSpace: 'normal', lineHeight: 1.35 } : undefined}>
           {label.startsWith('Phoenix ') || label.startsWith('PHOENIX ')
             ? <><strong className={chatCss.turnStatusBrand}>{label.split(' ')[0]}</strong>{label.slice(label.indexOf(' '))}</>
             : label}

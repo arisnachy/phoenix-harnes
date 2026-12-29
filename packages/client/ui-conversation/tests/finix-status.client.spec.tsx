@@ -56,3 +56,26 @@ it('checks a quiet turn without retrying the work and stops on cleanup', async (
     vi.useRealTimers()
   }
 })
+
+it('shows a public work update in chat without requiring expansion', () => {
+  const view = render(<TurnStatus startTime={Date.now() - 45000} expiresAfterMs={null}
+    t={key => String(key)} progress={{ phase: 'thinking', activity: 'thinking',
+      publicReasoningSummary: { title: 'Comprobación', paragraph: 'Estoy comprobando si se alcanza el máximo.', receivedAt: Date.now() } }} />)
+  expect(view.getByText('Estoy comprobando si se alcanza el máximo.')).toBeTruthy()
+  expect(view.getByRole('status').getAttribute('data-public-progress')).toBe('true')
+})
+
+it('replaces stale inferred plans with observed live reasoning and then an honest wait', () => {
+  vi.useFakeTimers()
+  try {
+    const now=Date.now()
+    const view=render(<TurnStatus startTime={now-120000} expiresAfterMs={null} t={key=>String(key)}
+      progress={{ phase:'thinking',activity:'thinking',plan:'status.researchPlan',reasoningActivityAt:now }}/>)
+    expect(view.getByText('status.reasoningActive')).toBeTruthy()
+    expect(view.queryByText('status.researchPlan')).toBeNull()
+    view.rerender(<TurnStatus startTime={now-120000} expiresAfterMs={null} t={key=>String(key)}
+      progress={{ phase:'thinking',activity:'thinking',plan:'status.researchPlan',reasoningActivityAt:now-40000 }}/>)
+    expect(view.getByText('status.awaitingResult')).toBeTruthy()
+    expect(view.queryByText('status.reasoningActive')).toBeNull()
+  } finally { vi.useRealTimers() }
+})
