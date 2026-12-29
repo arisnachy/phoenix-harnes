@@ -100,6 +100,15 @@ function isRecoverableLength(message: AssistantMessage, desiredMaxOutput?: numbe
     && message.usage.output < desiredMaxOutput
 }
 
+/** A local short length stop alone is not overflow. Require measured context saturation and no visible answer or tool call. */
+function localLengthFillsContext(message: AssistantMessage, contextWindow?: number, desiredMaxOutput?: number): boolean {
+  if (!isRecoverableLength(message, desiredMaxOutput) || contextWindow === undefined
+    || !Number.isSafeInteger(contextWindow) || contextWindow <= 0
+    || message.content.some(block => block.type === 'toolCall' || (block.type === 'text' && block.text.trim().length > 0))) return false
+  const { input, output, cacheRead, cacheWrite } = message.usage
+  return [input, output, cacheRead, cacheWrite].every(value => Number.isSafeInteger(value) && value >= 0)
+    && input + cacheRead + cacheWrite + output >= contextWindow - Math.min(128, Math.floor(contextWindow / 100))
+}
 /**
  * Map a terminal pi-ai event to the harness finish reason.
  * @param message - the assistant message carried by the `done` or `error` event.
@@ -107,6 +116,7 @@ function isRecoverableLength(message: AssistantMessage, desiredMaxOutput?: numbe
  * @param desiredMaxOutput - original intended output budget before provider/context clamping.
  * @param lengthIsOutputLimit - OpenRouter length is output truncation, not speculative context overflow.
  * @param recoverUnknownProviderError - Whether this exact route and model supports bounded generic recovery.
+ * @param recoverLocalContextLength - whether this route permits usage-confirmed local length recovery.
  * @returns the mapped harness reason. Recognized error text, `stop` usage above
  *   `contextWindow`, and zero-output `length` usage that fills the window map
  *   to `CONTEXT_WINDOW_EXCEEDED`; a `stop` with no content blocks maps to an
@@ -118,20 +128,25 @@ export function mapStopReason(
   desiredMaxOutput?: number,
   lengthIsOutputLimit = false,
   recoverUnknownProviderError = false,
+  recoverLocalContextLength = false,
 ): FinishReason {
   const piAiOverflow = isContextOverflow(message, contextWindow)
   const harnessOverflow = message.stopReason === 'error'
     && message.errorMessage !== undefined
     && isContextWindowExceededError(message.errorMessage)
   const recoverableLength = !lengthIsOutputLimit && isRecoverableLength(message, desiredMaxOutput)
-  if (piAiOverflow || harnessOverflow || recoverableLength) {
+  const localContextLength = recoverLocalContextLength && localLengthFillsContext(message, contextWindow, desiredMaxOutput)
+  if (piAiOverflow || harnessOverflow || recoverableLength || localContextLength) {
+    const used = message.usage.input + message.usage.cacheRead + message.usage.cacheWrite + message.usage.output
     return {
       kind: 'error',
       failure: {
         message: message.errorMessage
-          ?? (recoverableLength
-            ? `pi-ai returned an early length stop for model "${message.model}" after ${message.usage.output} of ${desiredMaxOutput} intended output tokens`
-            : `pi-ai detected context overflow for model "${message.model}"`),
+          ?? (localContextLength
+            ? `Phoenix Local exhausted context: ${used} of ${contextWindow} tokens with no visible response`
+            : recoverableLength
+              ? `pi-ai returned an early length stop for model "${message.model}" after ${message.usage.output} of ${desiredMaxOutput} intended output tokens`
+              : `pi-ai detected context overflow for model "${message.model}"`),
         code: CONTEXT_WINDOW_EXCEEDED_CODE,
       },
     }
@@ -199,6 +214,7 @@ export function mapStopReason(
  * @param desiredMaxOutput - original intended output budget used to classify early length stops.
  * @param lengthIsOutputLimit - true for OpenRouter's provider-side output cap.
  * @param recoverUnknownProviderError - true only for eligible non-Codex routes/models.
+ * @param recoverLocalContextLength - true only for native local completions.
  * @returns the harness chunks, ending with `usage` then `finish`; throws
  *   `LlmError` (`STREAM_CLOSED`) if the source ends without a terminal event.
  */
@@ -208,6 +224,7 @@ export async function* toStreamChunks(
   desiredMaxOutput?: number,
   lengthIsOutputLimit = false,
   recoverUnknownProviderError = false,
+  recoverLocalContextLength = false,
 ): AsyncGenerator<StreamChunk> {
   // pi-ai contentIndex ↔ our block index map 1:1 (both count blocks from 0
   // in stream order), but we track ids per index for tool calls.
@@ -273,7 +290,8 @@ export async function* toStreamChunks(
         yield { type: 'usage', usage: mapUsage(event.message.usage) }
         yield {
           type: 'finish',
-          reason: mapStopReason(event.message, contextWindow, desiredMaxOutput, lengthIsOutputLimit, recoverUnknownProviderError),
+          reason: mapStopReason(event.message, contextWindow, desiredMaxOutput, lengthIsOutputLimit,
+            recoverUnknownProviderError, recoverLocalContextLength),
           replayState: toPiReplayState(event.message),
         }
         return
@@ -281,7 +299,8 @@ export async function* toStreamChunks(
         // In-stream error delivery (pi-ai's style) → error finish chunk
         // (the harness's other sanctioned error path besides throwing).
         yield { type: 'usage', usage: mapUsage(event.error.usage) }
-        yield { type: 'finish', reason: mapStopReason(event.error, contextWindow, desiredMaxOutput, lengthIsOutputLimit, recoverUnknownProviderError) }
+        yield { type: 'finish', reason: mapStopReason(event.error, contextWindow, desiredMaxOutput, lengthIsOutputLimit,
+          recoverUnknownProviderError, recoverLocalContextLength) }
         return
       // no default: AssistantMessageEvent is pi-ai's closed union; a new
       // event type should fail compilation here via tsc's exhaustiveness

@@ -674,6 +674,49 @@ describe('pressure measurement and retention', () => {
     expect(await compactIfNeeded(compact, retained)).toBeNull()
   })
 
+  it.each(['pressure', 'context-overflow'] as const)('expands a tiny local %s prefix while retaining the active tool round', async (trigger) => {
+    const ctx = createContext(4_000)
+    ctx.llm.registerAdapter(['phoenix-local'], new ContextAdapter(4_000))
+    const compact = service({ auto: false, thresholdRatio: 0.6, retainTokens: 400 }, ctx)
+    const session = conversation(1, 'old brief history')
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'historical request' }], source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    session.append('step/start', { turn: 2, step: 1 })
+    const huge = session.append('assistant/message', {
+      turn: 2, step: 1,
+      message: createMessage({ role: 'assistant', content: [{ type: 'text', text: 'massive historical analysis '.repeat(380) }],
+        source: { kind: 'model', provider: 'phoenix-local', model: 'phoenix-local' } }),
+    }, { surfaceOp: 'append' })
+    session.append('step/end', { turn: 2, step: 1 })
+    session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+    session.append('turn/start', { turn: 3 })
+    const current = session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'CURRENT user request: keep this verbatim' }], source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    session.append('step/start', { turn: 3, step: 1 })
+    session.append('request/header', { header: { config: { provider: 'phoenix-local', model: 'phoenix-local' }, system: 'Permanent identity rule' }, reason: 'change' })
+    const callId = CallId('live-call')
+    const liveCall = session.append('assistant/message', {
+      turn: 3, step: 1,
+      message: createMessage({ role: 'assistant', content: [{ type: 'tool-call', id: callId, name: 'read', arguments: '{}' }],
+        source: { kind: 'model', provider: 'phoenix-local', model: 'phoenix-local' } }),
+    }, { surfaceOp: 'append' })
+    session.append('tool/call', { turn: 3, step: 1, callId, name: 'read', arguments: '{}' })
+    const liveResult = session.append('tool/result', { turn: 3, step: 1,
+      message: createToolResultMessage({ callId, content: [{ type: 'text', text: 'active evidence' }], isError: false }),
+    }, { surfaceOp: 'append' })
+    session.append('step/end', { turn: 3, step: 1 })
+    expect(ctx.tokenMeter.measure(session).totalTokens).toBeGreaterThan(2_400)
+    const before = selectCompactableRange(session, ctx.tokenMeter.measure(session), 400)
+    expect(before?.end).toBeLessThan(huge.seq)
+    const result = await compactIfNeeded(compact, session, trigger)
+    expect(result?.shadowedSeqs).toContain(huge.seq)
+    expect(session.surface.nodes).toEqual(expect.arrayContaining([current.seq, liveCall.seq, liveResult.seq]))
+    expect(session.events[huge.seq]).toEqual(huge)
+    expect(session.requestHeader()?.system).toBe('Permanent identity rule')
+    expect(ctx.tokenMeter.measure(session).totalTokens).toBeLessThan(2_400)
+  })
   it('uses one unified measurement for each pressure-and-retention decision', async () => {
     const ctx = createContext()
     const compact = service(compactConfig, ctx)
