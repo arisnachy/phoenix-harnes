@@ -22,6 +22,7 @@ import type {
 import { SettingsRoot } from './SettingsRoot.tsx'
 import { CloseLabel, HeaderContent, TriggerContent } from './chrome.tsx'
 import { GeneralSection, TaskSettingsSection } from './GeneralSection.tsx'
+import { MobileConnectionSection } from './MobileConnectionSection.tsx'
 import { DiagnosticsRow } from './DiagnosticsRow.tsx'
 import { LocationRow } from './LocationRow.tsx'
 import { VersionHistorySection, type VersionHistorySectionInjected } from './VersionHistorySection.tsx'
@@ -190,6 +191,9 @@ export function apply(ctx: ClientContext): void {
     order: 48,
     label: 'Tareas y automatizaciones',
   }, TaskSettingsSection))
+  if(connection.isLoopback)ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section', id:'mobile', order:46, label:()=>t('mobile.nav'), locale:NS,
+  },MobileConnectionSection))
   const history: VersionHistorySectionInjected = {
     readUpdateState: async () => {
       const bridge = ctx.remote.pluginInventory

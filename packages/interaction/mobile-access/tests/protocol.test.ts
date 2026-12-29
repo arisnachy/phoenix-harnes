@@ -35,6 +35,9 @@ test('short-lived pairing, signed session scope, replay and revocation', () => {
   })
   const accept = (s:string) => pairs.authorize(s,proof(s))
   assert.throws(() => accept(body(1)))
+  now += 120000 // QR is consumed; confirmation remains available for five minutes.
+  assert.equal(pairs.list().length, 1)
+  assert.throws(() => accept(body(1)))
   pairs.confirm(id)
   assert.throws(() => pairs.authorize(body(1),proof(body(2))))
   assert.throws(() => accept(body(1,'chat2')))
@@ -43,4 +46,16 @@ test('short-lived pairing, signed session scope, replay and revocation', () => {
   assert.throws(() => accept(body(1)))
   pairs.revoke(id)
   assert.throws(() => accept(body(2)))
+})
+
+
+test('unconfirmed device expires five minutes after claiming a still-valid invitation',()=>{
+  let now=100000
+  const pairs=new Pairings(()=>now)
+  const keys=generateKeyPairSync('ec',{ namedCurve:'prime256v1' })
+  const pub=keys.publicKey.export({ type:'spki',format:'der' }).toString('base64')
+  const invite=pairs.invite('workspace','chat1',['chat.send'])
+  const id=pairs.claim(invite,pub,sign('sha256',Buffer.from(invite),keys.privateKey).toString('base64'))
+  now+=299000; assert.equal(pairs.list().length,1)
+  now+=1000; assert.deepEqual(pairs.list(),[]); assert.throws(()=>pairs.confirm(id))
 })

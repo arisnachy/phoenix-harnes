@@ -89,7 +89,7 @@ export class Pairings {
     check(key.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails?.namedCurve === 'prime256v1' && signed(key, token, proof))
     delete this.invitation
     const id = randomUUID()
-    this.devices.set(id, { ...invitation.scope, key, confirmed: false, counter: 0, requests: new Set() })
+    this.devices.set(id, { ...invitation.scope, expires: this.now() + 300000, key, confirmed: false, counter: 0, requests: new Set() })
     return id
   }
 

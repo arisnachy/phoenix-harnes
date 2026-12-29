@@ -107,7 +107,7 @@ public final class MainActivity extends Activity {
             call=new MobileIconButton(this,MobileIconButton.Glyph.CALL,FIRE);
             call.setBackground(panel(0xfff4e8df,24));
             call.setContentDescription("Iniciar llamada de voz");
-            call.setVisibility(View.GONE); call.setOnClickListener(v->toggleCall());
+            call.setVisibility(View.VISIBLE); call.setEnabled(false); call.setOnClickListener(v->toggleCall());
             LinearLayout.LayoutParams callParams=new LinearLayout.LayoutParams(dp(48),dp(48));
             callParams.setMargins(0,0,dp(8),0); header.addView(call,callParams);
             header.addView(options,new LinearLayout.LayoutParams(dp(48),dp(48)));
@@ -190,7 +190,7 @@ public final class MainActivity extends Activity {
             field.setPadding(dp(10),dp(10),dp(5),dp(10));
             composer.addView(field,new LinearLayout.LayoutParams(0,-2,1));
             voice=new MobileIconButton(this,MobileIconButton.Glyph.MICROPHONE,FIRE); voice.setBackground(panel(0xfff4e8df,24)); voice.setContentDescription("Grabar nota de voz");
-            voice.setVisibility(View.GONE); voice.setOnClickListener(v -> toggleVoice());
+            voice.setVisibility(View.VISIBLE); voice.setEnabled(false); voice.setOnClickListener(v -> toggleVoice());
             composer.addView(voice,new LinearLayout.LayoutParams(dp(48),dp(48)));
             submit=new MobileIconButton(this,MobileIconButton.Glyph.SEND,Color.WHITE);
             submit.setBackground(panel(FIRE,24)); submit.setContentDescription("Enviar mensaje");
@@ -318,9 +318,9 @@ public final class MainActivity extends Activity {
         authorized = allowed;
         submit.setEnabled(allowed && !sending);
         stop.setEnabled(allowed && running); stop.setVisibility(allowed && running ? View.VISIBLE : View.GONE);
-        field.setEnabled(allowed && capture == null);
-        if(voice!=null){voice.setVisibility(allowed && (voiceAvailable||callActive) ? View.VISIBLE : View.GONE);voice.setEnabled(allowed && (voiceAvailable||callActive));}
-        if(call!=null){call.setVisibility(allowed&&(callAvailable||callActive)?View.VISIBLE:View.GONE);call.setEnabled(allowed);}
+        field.setEnabled(capture == null);
+        if(voice!=null){boolean ready=allowed&&(voiceAvailable||callActive);voice.setVisibility(View.VISIBLE);voice.setEnabled(ready);voice.setAlpha(ready?1f:0.45f);voice.setContentDescription(ready?"Grabar nota de voz":"Nota de voz no disponible: revisa los permisos y el motor local en Desktop");}
+        if(call!=null){boolean ready=allowed&&(callAvailable||callActive);call.setVisibility(View.VISIBLE);call.setEnabled(ready);call.setAlpha(ready?1f:0.45f);call.setContentDescription(ready?"Iniciar llamada de voz":"Llamada no disponible: revisa los permisos y el motor local en Desktop");}
         if (!allowed) {
             if(progressCard!=null)progressCard.setVisibility(View.GONE);
             if(mediaDialog!=null)mediaDialog.dismiss();
@@ -379,11 +379,11 @@ public final class MainActivity extends Activity {
                 ui.post(() -> {
                     reading = false;
                     if (!active || current != epoch) return;
-                    voiceAvailable=false; if(capture!=null)capture.cancel(); access(false, false);
+                    voiceAvailable=false;callAvailable=false; if(capture!=null)capture.cancel(); access(false, false);
                     String suffix = "";
                     try { suffix = new JSONObject(prefs.getString("target","")).getString("deviceId").substring(0,8); }
                     catch (Exception ignored) { }
-                    notice("Comprueba el acceso en el PC · " + suffix);
+                    notice(e instanceof Channel.AccessRejected?"Confirma el dispositivo en Desktop → Conectar móvil. Si no aparece, vincula con un QR nuevo · " + suffix:"Reconectando al PC. Comprueba Tailscale y el acceso privado · " + suffix);
                     ui.postDelayed(poll,5000);
                 });
             }
@@ -506,7 +506,7 @@ public final class MainActivity extends Activity {
         if(capture!=null)capture.cancel();
         if(audioPlayer!=null){audioPlayer.cancel();audioPlayer=null;}
         if(call!=null){call.glyph(MobileIconButton.Glyph.CALL);call.setContentDescription("Iniciar llamada de voz");}
-        if(voice!=null)voice.setVisibility(authorized&&voiceAvailable?View.VISIBLE:View.GONE);
+        if(voice!=null){voice.setVisibility(View.VISIBLE);voice.setEnabled(authorized&&voiceAvailable);}
         worker.execute(()->{try{channel.request("voice.end",null);}catch(Exception ignored){}});
         if(active)notice("Llamada finalizada");
     }

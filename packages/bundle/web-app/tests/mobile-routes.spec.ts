@@ -1,8 +1,13 @@
 import { describe,it,expect } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { registerMobileRoutes } from '../src/mobile-routes.ts'
+import { registerMobileRoutes,mobileAddresses } from '../src/mobile-routes.ts'
 
 describe('Mobile owner routes',()=>{
+  it('does not advertise unrelated carrier-grade NAT as a trusted overlay',()=>{
+    const ipv4=(address:string)=>({ address,family:'IPv4' as const,internal:false,netmask:'255.255.255.0',mac:'00:00:00:00:00:00',cidr:null })
+    expect(mobileAddresses({ 'Wi-Fi':[ipv4('10.0.0.68')],Carrier:[ipv4('100.64.9.3')],Tailscale:[ipv4('100.69.1.2')] }))
+      .toEqual([{ address:'10.0.0.68',overlay:false },{ address:'100.69.1.2',overlay:true }])
+  })
   it('requires the session and attachment service injection before mounting the routes',()=>{
     const source=readFileSync(new URL('../src/index.ts',import.meta.url),'utf8')
     expect(source).toContain("ctx.inject(['webServer', 'agents', 'attachments']")

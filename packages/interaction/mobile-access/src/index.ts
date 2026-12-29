@@ -28,6 +28,8 @@ interface HostOptions {
 }
 
 interface Active {
+  address: string
+  overlay: boolean
   speech?: MobileSpeech
   speaker?: MobileSpeaker
   calls:Map<string,{ session:string;after:number;spoken:number }>
@@ -133,7 +135,7 @@ export class MobileAccess {
         throw new Error('Mobile access stopped')
       }
       this.current = {
-        pairs,release,close:server.close,workspace,resolve,mediaReady:!!config.readMedia,
+        pairs,release,close:server.close,workspace,resolve,address,overlay,mediaReady:!!config.readMedia,
         noteReady:!!config.saveNote,calls,...(speaker?{ speaker }:{}),
         ...(config.closeVoice?{ closeVoice:config.closeVoice }:{}),...(speech?{ speech }:{}),
       }
@@ -145,7 +147,8 @@ export class MobileAccess {
     return this.current
   }
 
-  status() { return { active: !!this.current, devices: this.current?.pairs.list() ?? [] } }
+  status() { return { active: !!this.current, devices: this.current?.pairs.list() ?? [],
+    ...(this.current?{ address:this.current.address,overlay:this.current.overlay }:{}) } }
   download() { return this.active().release.download() }
   invite(id: string, actions: Parameters<Pairings['invite']>[2]) {
     const { workspace, resolve, release } = this.active()

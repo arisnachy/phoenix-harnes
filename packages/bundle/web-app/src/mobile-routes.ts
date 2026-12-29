@@ -42,7 +42,12 @@ async function localProfile(directory=profileDir()):Promise<Profile>{
   }
   return { ...receipt,voice:{ asrPython,asrModel,ttsPython,ttsModel } }
 }
-function addresses(){return Object.values(networkInterfaces()).flatMap(list=>(list??[]).filter(n=>n.family==='IPv4'&&!n.internal&&privateAddress(n.address,true)).map(n=>({ address:n.address,overlay:!privateAddress(n.address,false) })))}
+export function mobileAddresses(interfaces=networkInterfaces()){
+  return Object.entries(interfaces).flatMap(([name,list])=>(list??[])
+    .filter(n=>n.family==='IPv4'&&!n.internal&&(privateAddress(n.address,false)
+      ||(/^(?:tailscale(?: tunnel)?|tailscale0)$/iu.test(name)&&privateAddress(n.address,true))))
+    .map(n=>({ address:n.address,overlay:!privateAddress(n.address,false) })))
+}
 function owner(req:IncomingMessage,post:boolean):boolean{
   if(!miniBrowserRequestAllowed({ remoteAddress:req.socket.remoteAddress,host:req.headers.host,origin:req.headers.origin,
     marker:post?miniBrowserSingleHeader(req.headers['x-phoenix-mini-browser']):'1',fetchSite:req.headers['sec-fetch-site'] }))return false
@@ -52,7 +57,7 @@ function json(res:ServerResponse,code:number,data:unknown){res.writeHead(code,{ 
 async function body(req:IncomingMessage){let size=0;const parts:Buffer[]=[];for await(const c of req as AsyncIterable<Buffer>){size+=c.length;if(size>4096)throw Error();parts.push(c)}const value:unknown=JSON.parse(Buffer.concat(parts).toString('utf8'));if(!record(value))throw Error();return value}
 
 async function certificate(address:string){
-  if(!addresses().some(v=>v.address===address))throw Error()
+  if(!mobileAddresses().some(v=>v.address===address))throw Error()
   const exe=process.platform==='win32'?join(process.env.ProgramFiles||'C:\\Program Files','Git','usr','bin','openssl.exe'):'openssl'
   const dir=await mkdtemp(join(tmpdir(),'phoenix-mobile-tls-'))
   const cert=join(dir,'cert.pem'),key=join(dir,'key.pem')
@@ -110,10 +115,10 @@ export function registerMobileRoutes(ctx:Context):void{
       const data=await body(req)
       if(data.action==='status'){
         const ready=await release().then(()=>true,()=>false)
-        json(res,200,{ ...mobile.status(),ready,addresses:addresses(),sessions:(ctx.agents?.list()??[]).map(a=>({ id:a.id,label:String(a.id).slice(0,16)+' · '+a.status })) });return
+        json(res,200,{ ...mobile.status(),ready,addresses:mobileAddresses(),sessions:(ctx.agents?.list()??[]).map(a=>({ id:a.id,label:String(a.id).slice(0,16)+' · '+a.status })) });return
       }
       if(data.action==='start'&&typeof data.session==='string'&&typeof data.address==='string'){
-        const selected=addresses().find(x=>x.address===data.address)
+        const selected=mobileAddresses().find(x=>x.address===data.address)
         if(!selected||!resolveAgent(data.session))throw Error()
         const { profile,apk }=await release()
         const tls=await certificate(selected.address)
