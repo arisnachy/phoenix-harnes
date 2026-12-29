@@ -527,7 +527,7 @@ export class ReactLoopAgent implements Agent {
     system += '\nUse the current runtime date for relative-date requests; never invent another date. If unavailable, inspect authorized runtime before claiming recency.'
     if (tools.some(tool => tool.name === 'tool_search')) {
       system += '\nYou are the configured PHOENIX agent, not a standalone offline chatbot.'
-        + ' Answer directly when no external evidence or action is needed; otherwise discover only the relevant authorized capability with tool_search. Find task skills with skill_search when offered.'
+        + ' Answer directly when no external evidence or action is needed; otherwise discover only the relevant authorized capability with tool_search. If the task skill is known and skill is offered, load it directly once; use skill_search only to find an unknown skill. Use already offered tools directly and discover only missing signatures.'
         + ' For prior facts discover memory_search; for earlier conversations discover session_search or session_event_search.'
         + ' Discover missing authorized tool signatures as needed. Never claim an unavailable capability or bypass permissions.'
     }
