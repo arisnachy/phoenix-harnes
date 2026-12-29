@@ -1,5 +1,7 @@
+type TimedInputAction = { action: string; start: number; frames: number; route?: 'state' | 'event' }
 export function resolveGameProject(workspace: string, project: string): string
-export function buildGdaOperation(op: string, params?: { scene?: string; action?: string; key?: string; route?: "state" | "event"; frames?: number }): string[]
+export function buildGdaOperation(op: string, params?: { scene?: string; action?: string; key?: string; route?: "state" | "event"; frames?: number; actions?: TimedInputAction[] }): string[]
+export function prepareGdaInputTransport(args: string[]): { args: string[]; stdin: string | null }
 export function assertGdaResult<T>(op: string, result: T): T
 
 type NativeCaptureState = {
@@ -13,7 +15,7 @@ export function prepareNativeQaFrameBudget(project: string): { mode: string; max
 
 export function runNativeInputProbe(
   project: string,
-  params: { label: string; action?: string; key?: string; route?: "state" | "event"; frames: number },
+  params: { label: string; action?: string; key?: string; route?: "state" | "event"; frames?: number; actions?: TimedInputAction[] },
   captureFrame: () => Promise<NativeCaptureState>,
   dispatchInput: (args: string[]) => Promise<unknown>
 ): Promise<{ input: unknown; before: NativeCheckpoint; after: NativeCheckpoint; changed: boolean; playabilityCertified: false }>
