@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { sessionDispatch } from '../src/session-dispatch.ts'
 import { createUserMessage } from '../../../llm/llm/src/message.ts'
 
-test('projects only visible text, steers running work and refuses cross-session access', async () => {
+void test('projects only visible text, steers running work and refuses cross-session access', async () => {
   const actions: string[] = []
   const events = [
     { seq: 1, type: 'user/message', data: createUserMessage({ source: { kind:'user' }, content:[{ type:'text',text:'old' }] }) },
@@ -29,14 +29,14 @@ test('projects only visible text, steers running work and refuses cross-session 
   assert.deepEqual(actions,['steer','stop','followup'])
 })
 
-test('voice frames fail closed when no speech recognizer was configured',async()=>{
+void test('voice frames fail closed when no speech recognizer was configured',async()=>{
   const agent={ id:'s',status:'idle',session:{ events:[],surface:{ nodes:[] } } }
   const run=sessionDispatch('workspace',()=>agent as never,createUserMessage)
   await assert.rejects(run({ workspace:'workspace',session:'s',deviceId:'d',requestId:'12345678',command:{
     kind:'voice.frame',stream:'voice001',sequence:0,pcm:Buffer.alloc(3200).toString('base64'),end:true } }))
 })
 
-test('signed attachment reads require both a configured reader and visible attachment receipt',async()=>{
+void test('signed attachment reads require both a configured reader and visible attachment receipt',async()=>{
   const { createHash }=await import('node:crypto')
   const data=Buffer.from('report')
   const id='sha256:'+createHash('sha256').update(data).digest('hex')
@@ -53,7 +53,7 @@ test('signed attachment reads require both a configured reader and visible attac
   assert.ok(JSON.stringify(read).includes('report.pdf'))
 })
 
-test('voice notes are local presentation metadata, never model-facing raw audio',async()=>{
+void test('voice notes are local presentation metadata, never model-facing raw audio',async()=>{
   const { submitMobileMessage }=await import('../src/session-dispatch.ts')
   let captured:unknown
   const agent={ status:'idle',followup:(message:unknown)=>{captured=message} } as never
@@ -64,7 +64,7 @@ test('voice notes are local presentation metadata, never model-facing raw audio'
   assert.deepEqual(msg.source,{ kind:'user',clientTransport:'phoenix-mobile',voiceNote:attachment })
 })
 
-test('mobile text records authenticated transport without altering model-facing user content',async()=>{
+void test('mobile text records authenticated transport without altering model-facing user content',async()=>{
   const { submitMobileMessage }=await import('../src/session-dispatch.ts')
   let captured:unknown
   submitMobileMessage({ status:'idle',followup:(message:unknown)=>{captured=message} } as never,createUserMessage,'Hola')
@@ -73,7 +73,7 @@ test('mobile text records authenticated transport without altering model-facing 
   assert.deepEqual(msg.content,[{ type:'text',text:'Hola' }])
 })
 
-test('tool chatter does not displace visible messages or spoof client origin',async()=>{
+void test('tool chatter does not displace visible messages or spoof client origin',async()=>{
   const events=[
     { seq:1,type:'user/message',data:{ source:{ kind:'user',clientTransport:'phoenix-mobile' },content:[{ type:'text',text:'host-rpc' }] } },
     { seq:2,type:'user/message',data:{ source:{ kind:'user',clientTransport:'host-rpc' },content:[{ type:'text',text:'android' }] } },
@@ -88,7 +88,7 @@ test('tool chatter does not displace visible messages or spoof client origin',as
   ] })
 })
 
-test('mobile projects explicit read-only ui_canvas chart and caption, not ordinary JSON or private actions',async()=>{
+void test('mobile projects explicit read-only ui_canvas chart and caption, not ordinary JSON or private actions',async()=>{
   const canvas={ component:'ui_canvas',version:1,props:{ title:'Huerto escolar',children:[
     { type:'caption',text:'Datos de ejemplo' },{ type:'chart',title:'Altura cm',points:[{ label:'Lun',value:1.2 },{ label:'Mar',value:1.5 }] },
   ] } }
@@ -104,7 +104,7 @@ test('mobile projects explicit read-only ui_canvas chart and caption, not ordina
   assert.equal(result.messages[2]?.text,texts[2])
 })
 
-test('voice can start from a committed visible reply while work continues, never hidden chunks or reasoning',async()=>{
+void test('voice can start from a committed visible reply while work continues, never hidden chunks or reasoning',async()=>{
   const { visibleAssistantText }=await import('../src/session-dispatch.ts')
   const events=[
     { seq:1,type:'assistant/chunk', data:{ chunk:{ type:'reasoning-delta',text:'hidden' } } },

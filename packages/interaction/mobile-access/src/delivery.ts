@@ -91,8 +91,9 @@ export function projectAssistantCanvas(text:string): ReturnType<typeof projectDe
     }else if(child.type==='chart'){
       if(!canvasKeys(child,['type','title','points'])||(child.title!==undefined&&!canvasText(child.title,240))||
         !Array.isArray(child.points)||child.points.length<1||child.points.length>120)return undefined
-      const points=child.points
-      if(!points.every(p=>record(p)&&canvasKeys(p,['label','value'])&&canvasText(p.label,240)&&typeof p.value==='number'&&Number.isFinite(p.value)))return undefined
+      const points:unknown[]=child.points
+      if(!points.every((p):p is { label:string;value:number }=>record(p)&&canvasKeys(p,['label','value'])
+        &&canvasText(p.label,240)&&typeof p.value==='number'&&Number.isFinite(p.value)))return undefined
       const chart=figure({ title:child.title??title,data:{ visualType:'chart',chartType:'bar',xKey:'Categoría',
         series:[{ dataKey:'value',label:'Valor' }],data:points.map(p=>({ Categoría:p.label,value:p.value })) } })
       if(!chart.length)return undefined
