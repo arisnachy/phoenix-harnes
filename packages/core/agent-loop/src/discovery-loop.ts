@@ -15,6 +15,19 @@ function selectedSchemas(event: Extract<Session['events'][number], { type: 'tool
   } catch { return undefined }
 }
 
+/** Did a real discovery receipt select this schema in the current request? */
+export function selectedEarlierInStep(events: Session['events'], turn: number, step: number, name: string): boolean {
+  const receipts = new Set<string>()
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index]
+    if (event?.type === 'step/start' || event?.type === 'turn/start') break
+    if (event?.type === 'tool/result' && event.data.turn === turn && event.data.step === step
+      && selectedSchemas(event)?.includes(name)) receipts.add(event.data.message.source.callId)
+    if (event?.type === 'tool/call' && event.data.turn === turn && event.data.step === step
+      && event.data.name === 'tool_search' && receipts.has(event.data.callId)) return true
+  }
+  return false
+}
 /** Detect a denied call followed by discovery churn. Never authorize or replay an action. */
 export function stalledDiscovery(events: Session['events'], turn: number): string | undefined {
   const denied = new Set<string>()

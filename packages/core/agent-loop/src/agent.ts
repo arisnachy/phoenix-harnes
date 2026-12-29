@@ -71,6 +71,8 @@ const historyPrefixObserver = new SystemPrefixObserver()
 // multiple large contexts onto the shared Ollama runner.
 let cognitiveWarm: AbortController | undefined
 
+const LOCAL_NATIVE_TOOL_RETRIES = 2
+
 const LOCAL_ROLE_BOUNDARY = 'You are the configured PHOENIX AI assistant, not the human user or the project creator. Names, professions and family in user profiles refer to the human, never to you. Private profile and memory are background, not topics to volunteer. Answer the latest actual human request in its language; context snapshots, skill catalogs and skill instructions are supplementary, not new human turns. Do not restart greetings after a task is given. If asked to create or execute, deliver the result using available authorized tools, or report a concrete limitation; do not merely ask how you can help.'
 
 
@@ -1023,7 +1025,7 @@ export class ReactLoopAgent implements Agent {
       }))
     }
 
-    let repairToolFormat = false
+    let repairToolFormat = 0
     requestLoop: while (true) {
       const requestStartedAt = Date.now()
       const derived = this.session.deriveMessages()
@@ -1104,7 +1106,7 @@ export class ReactLoopAgent implements Agent {
       const reviewResponse = await this.dispatch.waterfall('agent/response-review', { turn, step, signal },
         () => Promise.resolve(undefined))
       signal.throwIfAborted()
-      const holdCandidate = holdEcgCandidate || reviewResponse !== undefined
+      const holdCandidate = holdEcgCandidate || reviewResponse !== undefined || repairToolFormat > 0
       const heldCandidateChunks: StreamChunk[] = []
       const streamStartedAt = Date.now()
       const localLatency = request.provider === 'phoenix-local'
@@ -1250,6 +1252,23 @@ export class ReactLoopAgent implements Agent {
       }
 
       const blocks = assembler.blocks()
+      // Reuse the same turn and verified tool history. Never execute printed arguments.
+      if (localLatency) {
+        const prose = blocks.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
+        const hasNativeCall = blocks.some(block => block.type === 'tool-call')
+        const responseOnlyRecovery = repairToolFormat > LOCAL_NATIVE_TOOL_RETRIES
+        const leakedMarkup = !hasNativeCall && !prose.includes('```') && /<tool_call>\s*<function=[\w.-]+>/u.test(prose)
+        if (leakedMarkup || responseOnlyRecovery && hasNativeCall) {
+          if (!responseOnlyRecovery) {
+            repairToolFormat++
+            continue requestLoop
+          }
+          throw new LlmError(language === 'es'
+            ? 'No se pudo recuperar una llamada nativa después de varios intentos. Se conservan los resultados anteriores; '
+              + 'la operación pendiente no se ejecutó.'
+            : 'Native tool recovery was exhausted. Prior results are preserved; the pending operation did not run.', 'INVALID_REQUEST')
+        }
+      }
       if(holdEcgCandidate){
         const recognition=blocks.flatMap(block=>block.type==='text'?[block.text]:[]).join('')
         const noCalls=blocks.every(block=>block.type!=='tool-call')
@@ -1273,17 +1292,6 @@ export class ReactLoopAgent implements Agent {
       }
       if (holdCandidate) {
         for (const chunk of heldCandidateChunks) chunkSeqs.push(this.session.append('assistant/chunk', { turn, step, chunk }).seq)
-      }
-      // Retry the original request once. Never parse model prose into executable arguments.
-      if (localLatency && finish.kind === 'stop' && blocks.every(block => block.type !== 'tool-call')) {
-        const prose = blocks.map(block => block.type === 'text' ? block.text : '').join('')
-        if (!prose.includes('```') && /<tool_call>\s*<function=[\w.-]+>/u.test(prose)) {
-          if (!repairToolFormat) {
-            repairToolFormat = true
-            continue
-          }
-          throw new LlmError('El modelo no envió una llamada válida. La operación no se ejecutó.', 'INVALID_REQUEST')
-        }
       }
       if (localLatency && step >= 6 && stalledDiscovery(this.session.events, turn)
         && blocks.some(block => block.type === 'tool-call')
@@ -1381,7 +1389,7 @@ export class ReactLoopAgent implements Agent {
     signal: AbortSignal,
     auditId: string,
     assembly: PromptAssembly,
-    repairToolFormat = false,
+    repairToolFormat = 0,
   ): Promise<{ request: GenerateOptions; preparedCall?: PreparedLlmCall }> {
     const { session } = this
 
@@ -1491,11 +1499,23 @@ export class ReactLoopAgent implements Agent {
       const repeated = !stalled && step >= 3 ? repeatedSelectedDiscovery(this.session.events, turn) : undefined
       const actionable = repeated?.filter(name => tools.some(tool => tool.name === name)) ?? []
       if (actionable.length) tools = tools.filter(tool => tool.name !== 'tool_search')
-      system = this.residentLocalSystem(assembly, tools, incomingUserText, repairToolFormat)
-      if (actionable.length) system += '\nRepeated discovery confirmed the same schemas: ' + actionable.join(', ')
+      const responseOnlyRecovery = repairToolFormat > LOCAL_NATIVE_TOOL_RETRIES
+      if (responseOnlyRecovery) tools = []
+      system = this.residentLocalSystem(assembly, tools, incomingUserText, repairToolFormat > 0 && !responseOnlyRecovery)
+      if (repairToolFormat === LOCAL_NATIVE_TOOL_RETRIES) {
+        system += '\nRECOVERY: use one native, currently offered action that advances the task. '
+          + 'Reuse verified outputs; do not repeat completed actions. '
+          + 'If the original action is unavailable, use an authorized alternative. Do not print a function invocation as text.'
+      }
+      if (responseOnlyRecovery) {
+        system += '\nRECOVERY: no tool calls in this request. Give a useful partial answer '
+          + 'from verified results already in the conversation. '
+          + 'State clearly what has not been performed or verified. Do not claim success, invent sources, or print tool markup.'
+      }
+      if (!responseOnlyRecovery && actionable.length) system += '\nRepeated discovery confirmed the same schemas: ' + actionable.join(', ')
         + '. Use an already offered, authorized action to advance the current task, or explain the concrete blocker. '
         + 'Discovery becomes available again after an action. Never invent a result or permission.'
-      if (stalled) {
+      if (!responseOnlyRecovery && stalled) {
         system += '\nDiscovery stalled after a rejected call. Stop searching and narrating retries. '
           + 'Use an authorized alternative only if it meets the request and the action has not been performed. '
           + 'Otherwise explain the blocker in the user language and end this turn.'

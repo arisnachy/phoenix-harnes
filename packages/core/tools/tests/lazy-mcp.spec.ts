@@ -685,6 +685,39 @@ describe('Phoenix Local universal discovery', () => {
       name: initial[0]!, agent, arguments: {} })
     expect(hostDirect).toMatchObject({ isError: true, error: { info: { code: 'UNKNOWN_TOOL' } } })
   })
+  it('retains six discovered tools on a verified large context, without retaining a revoked schema', async () => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' },
+      session: { events: [], requestContext: () => ({ contextWindow: 262144 }) } })
+    const first = ['research_federated', 'research_investigate', 'web_search']
+    const second = ['web_fetch', 'file_read', 'spreadsheet_edit']
+    for (const name of [...first, ...second]) ctx.tools.register(tool(name))
+    const select = (id: string, names: string[]) =>
+      ctx.tools.execute({ signal, callId: CallId(id), name: 'tool_search', agent, arguments: { names } })
+    await select('first', first)
+    expect((await select('second', second)).value).toMatchObject({ activeSelection: [...first, ...second], evictedSelection: [] })
+    const offered = (await ctx.systemPrompt.assemble({ scope: agent })).tools.map(item => item.name)
+    expect(offered).toEqual(expect.arrayContaining([...first, ...second]))
+    await ctx.plugin(Object.assign((inner: Context) => {
+      createScope(inner, agent).ctx.tools.restrict({ deny: ['research_federated'] })
+    }, { inject: ['tools'] }))
+    expect((await ctx.systemPrompt.assemble({ scope: agent })).tools.map(item => item.name)).not.toContain('research_federated')
+  })
+
+  it('retains selected scopes for an explicit continuation but resets them for a new mission', async () => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    ctx.tools.register(tool('research_investigate'))
+    const claim = (text: string, turn: number) => emitAgentEvent(ctx, agent, 'agent/inbox/claimed',
+      { message: message(text, { kind: 'user' }), turn })
+    claim('Investiga un tema.', 1)
+    await ctx.tools.execute({ signal, callId: CallId('discovery-continuation'), name: 'tool_search', agent,
+      arguments: { names: ['research_investigate'] } })
+    claim('Continúa.', 2)
+    expect((await ctx.systemPrompt.assemble({ scope: agent })).tools.map(item => item.name)).toContain('research_investigate')
+    claim('Ahora escribe un poema.', 3)
+    expect((await ctx.systemPrompt.assemble({ scope: agent })).tools.map(item => item.name)).not.toContain('research_investigate')
+  })
   it('does not evict a working connector for a batch entry that cannot fit', async () => {
     const { ctx, agent } = await mount()
     Object.assign(agent, { options: { provider: 'phoenix-local' } })

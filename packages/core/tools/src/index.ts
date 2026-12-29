@@ -273,6 +273,8 @@ const MAX_DISCOVERED_MCP_SCHEMA_CHARS = 64_000
 const MAX_EAGER_MCP_SCHEMA_CHARS = 8_000
 const LOCAL_DISCOVERY_SCHEMA_CHARS = 6_000
 const LOCAL_DISCOVERY_LIMIT = 3
+// Larger verified contexts can retain a working set without expanding the per-search batch.
+const LOCAL_ACTIVE_DISCOVERY_LIMIT = 12
 
 /** Normalize only discovery text; never rewrite tool arguments or user intent. */
 function localDiscoveryText(value: string): string {
@@ -1691,7 +1693,12 @@ export class ToolRuntime extends Service {
       if (retryImage !== undefined) this.nativeImageFirst.add(agent)
       this.localInitialSeeded.delete(agent)
       this.localWebReadPending.delete(agent)
-      if (localDiscovery(agent)) this.discoveredMcpTools.delete(agent)
+      // A bare continuation is the same mission; renew permissions on every offer,
+      // but do not discard its selected schemas merely because the user says continue.
+      const continuesMission = /^(?:continua|continue|sigue|retoma|resume|go on)[.!?\s]*$/u.test(
+        query.trim().replace(/^(?:por favor|please)[, ]+/u, '').replace(/\s+(?:la tarea|el trabajo|the task|the work)(?=[.!?\s]*$)/u, ''),
+      )
+      if (localDiscovery(agent) && !continuesMission) this.discoveredMcpTools.delete(agent)
       if (localDiscovery(agent) && !this.imageIntent(agent, policyText)) this.nativeImageFirst.delete(agent)
       const reading = this.nativeImageFirst.has(agent) ? undefined : parsePublicReading(text)
       const navigation = this.nativeImageFirst.has(agent) ? undefined : parsePublicNavigation(text)
@@ -1812,7 +1819,9 @@ export class ToolRuntime extends Service {
         return catalog.length?'Capacidades registradas del Host (esquemas bajo demanda, no permisos nuevos): '
           +catalog.map(([name,purpose])=>name+': '+purpose).join(' ')
           +' Elige por la tarea humana, no por palabras exactas. Usa tool_search por el nombre de la capacidad si falta el esquema. '
-          +' selected > 0 significa disponible para la siguiente llamada, no ausente. Si el buscador requiere contexto, usa repair e intent con la cita humana real. No pruebes motores alternativos para esquivar una restricción.':''
+          +' selected > 0 significa disponible en la SIGUIENTE solicitud del modelo, no en la respuesta actual ni en un lote paralelo. '
+          +'No llames la herramienta recién seleccionada hasta recibir el nuevo catálogo. '
+          +'Si el buscador requiere contexto, usa repair e intent con la cita humana real. No esquives restricciones.':''
       },
     })
     ctx.systemPrompt.section({
@@ -2485,7 +2494,10 @@ export class ToolRuntime extends Service {
       selectedNames.push(schema.name)
     }
 
-    while (discovered.size > (local ? LOCAL_DISCOVERY_LIMIT : MAX_DISCOVERED_MCP_TOOLS)) {
+    const activeLimit = local
+      ? typeof window === 'number' && Number.isFinite(window) && window >= 32768 ? LOCAL_ACTIVE_DISCOVERY_LIMIT : LOCAL_DISCOVERY_LIMIT
+      : MAX_DISCOVERED_MCP_TOOLS
+    while (discovered.size > activeLimit) {
       const oldest = [...discovered].find(name => !selectedThisBatch.has(name))
       if (oldest === undefined) break
       discovered.delete(oldest)
