@@ -16,7 +16,7 @@ export function visibleAssistantText(agent:Agent,seq:number):string|undefined{
   return text&&text.length<=4000?text:undefined
 }
 export function submitMobileMessage(agent:Agent,message:MessageFactory,text:string,note?:NoteAttachment) {
-  const request = message({ content:[{ type:'text',text }],source:{ kind:'user',...(note?{ voiceNote:note }:{}) } })
+  const request = message({ content:[{ type:'text',text }],source:{ kind:'user',clientTransport:'phoenix-mobile',...(note?{ voiceNote:note }:{}) } })
   if(agent.status==='running')agent.steer(request)
   else agent.followup(request)
   return { status:'queued',id:request.id }

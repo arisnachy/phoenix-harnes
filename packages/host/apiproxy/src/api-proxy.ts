@@ -3042,6 +3042,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const source: MessageSource = {
           kind: 'user',
           rpcId: request.rpcId,
+          clientTransport: 'host-rpc',
           ...(canonicalTimeZone === undefined ? {} : { clientTimeZone: canonicalTimeZone }),
         }
         const hasImage = content.some(part => part.type === 'image')
@@ -3357,6 +3358,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             source: {
               kind: 'user',
               rpcId: request.rpcId,
+              clientTransport: 'host-rpc',
               ...(canonicalTimeZone === undefined ? {} : { clientTimeZone: canonicalTimeZone }),
             },
             signal,

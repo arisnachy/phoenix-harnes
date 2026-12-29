@@ -61,5 +61,14 @@ test('voice notes are local presentation metadata, never model-facing raw audio'
   submitMobileMessage(agent,createUserMessage,'Texto reconocido',attachment)
   const msg=captured as { content:unknown;source:unknown }
   assert.deepEqual(msg.content,[{ type:'text',text:'Texto reconocido' }])
-  assert.deepEqual(msg.source,{ kind:'user',voiceNote:attachment })
+  assert.deepEqual(msg.source,{ kind:'user',clientTransport:'phoenix-mobile',voiceNote:attachment })
+})
+
+test('mobile text records authenticated transport without altering model-facing user content',async()=>{
+  const { submitMobileMessage }=await import('../src/session-dispatch.ts')
+  let captured:unknown
+  submitMobileMessage({ status:'idle',followup:(message:unknown)=>{captured=message} } as never,createUserMessage,'Hola')
+  const msg=captured as { source:unknown;content:unknown }
+  assert.deepEqual(msg.source,{ kind:'user',clientTransport:'phoenix-mobile' })
+  assert.deepEqual(msg.content,[{ type:'text',text:'Hola' }])
 })
