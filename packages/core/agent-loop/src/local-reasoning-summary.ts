@@ -199,7 +199,9 @@ export class LocalReasoningSummary {
         return
       }
       const payload = await response.json() as { message?: { content?: unknown } }
-      if (signal.aborted || this.stopped || this.index !== index || this.pending !== abort
+      // Cancellation can occur while parsing the response body.
+      signal.throwIfAborted()
+      if (this.stopped || this.index !== index || this.pending !== abort
         || typeof payload.message?.content !== 'string') return
       const result = parse(payload.message.content, sample, this.locale)
       if (!result || (result.title + ' / ' + result.paragraph) === this.lastSection) return

@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
-  ConversationTimelineSnapshot, UserMessageNode,
+  ConversationSnapshot, ConversationTimelineSnapshot, UserMessageNode,
 } from '@phoenix-ai/dsh-client-runtime/client'
 import { Button, IconChevronDownOutline14, Modal } from '@phoenix-ai/dsh-client-ui-primitives'
 import type { ChatViewSlotProps, RenderMessageImages } from '../contract/slots.ts'
@@ -24,6 +24,21 @@ import { ToolActivityFlow } from './ToolActivityFlow.tsx'
 import { LivingMascot } from './LivingMascot.tsx'
 import css from './ChatView.module.css'
 
+/** Read only the current open assistant step; ended turns cannot revive progress. */
+function latestRunningAssistant(snapshot: ConversationSnapshot): AssistantChatData | undefined {
+  const turn = snapshot.chat.timeline.turnOrder.at(-1)
+  if (turn === undefined || snapshot.chat.timeline.turns.get(turn)?.status !== 'open') return undefined
+  const keys = snapshot.chat.locations.getTurn(turn)
+  for (let i = keys.length - 1; i >= 0; i--) {
+    const key = keys[i]
+    if (key === undefined) continue
+    const node = snapshot.chat.nodes.get(key)
+    if (node?.kind !== 'assistant-step') continue
+    const data = node.data as AssistantChatData
+    return data.status === 'running' ? data : undefined
+  }
+  return undefined
+}
 const FOLLOW_THRESHOLD = 24
 
 /** Active column host when present; otherwise the view-local scroller. */
@@ -143,36 +158,9 @@ export function ChatView({
     return partial?.blocks.some(block => block.kind === 'text' && block.text.trim() !== '')
       ? String(partial.turn) + '/' + String(partial.step) : null
   })
-  const localPublicSummary = useSession((s) => {
-    const turn = s.chat.timeline.turnOrder.at(-1)
-    if (turn === undefined || s.chat.timeline.turns.get(turn)?.status !== 'open') return null
-    const keys = s.chat.locations.getTurn(turn)
-    for (let i = keys.length - 1; i >= 0; i--) {
-      const key = keys[i]
-      if (key === undefined) continue
-      const node = s.chat.nodes.get(key)
-      if (node?.kind !== 'assistant-step') continue
-      const data = node.data as AssistantChatData
-      return data.status === 'running' ? data.publicReasoningSummary ?? null : null
-    }
-    return null
-  })
-  // The mutable keyed store does not necessarily change identity for each token.
-  // Subscribe only to the five-second event timestamp, not the reasoning content.
-  const reasoningActivityAt = useSession((s) => {
-    const turn = s.chat.timeline.turnOrder.at(-1)
-    if (turn === undefined || s.chat.timeline.turns.get(turn)?.status !== 'open') return null
-    const keys = s.chat.locations.getTurn(turn)
-    for (let i = keys.length - 1; i >= 0; i--) {
-      const key = keys[i]
-      if (key === undefined) continue
-      const node = s.chat.nodes.get(key)
-      if (node?.kind !== 'assistant-step') continue
-      const data = node.data as AssistantChatData
-      return data.status === 'running' ? data.reasoningActivityAt ?? null : null
-    }
-    return null
-  })
+  const localPublicSummary = useSession(s => latestRunningAssistant(s)?.publicReasoningSummary ?? null)
+  // Subscribe only to the event timestamp, not the private reasoning content.
+  const reasoningActivityAt = useSession(s => latestRunningAssistant(s)?.reasoningActivityAt ?? null)
   const timeline = useSession(s => s.chat.timeline)
   const inbox = useSession(s => s.queue)
   const pendingSubmit = useInput(s => s.pendingSubmit)
