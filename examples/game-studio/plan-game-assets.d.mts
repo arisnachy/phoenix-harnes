@@ -12,6 +12,7 @@ export interface GameAssetTask {
 export interface GameAssetPlan {
   readonly title: string
   readonly genre: string
+  readonly qualityProfile: { readonly id: string; readonly artMode: string; readonly direction: string; readonly targetFps: number; readonly scope: string }
   readonly stage: string
   readonly tasks: readonly GameAssetTask[]
   readonly existingAssets: {
@@ -26,6 +27,7 @@ export interface GameAssetPlan {
     readonly state: 'incomplete' | 'review-candidate-not-certified'
     readonly releaseCertified: false
     readonly designIssues: readonly { readonly code: string; readonly detail: string }[]
+    readonly repairQueue: readonly { readonly code: string; readonly detail: string; readonly action: string }[]
     readonly missingAssetBindings: readonly string[]
     readonly missingPlaytests: readonly string[]
     readonly phases: readonly { readonly id: string; readonly dependsOn: readonly string[]; readonly status: string }[]

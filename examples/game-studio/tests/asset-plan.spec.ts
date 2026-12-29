@@ -74,3 +74,37 @@ describe('Native console-grade game asset planning', () => {
     expect(plan.tasks.every(t=>t.status==='pending')).toBe(true)
   })
 })
+
+describe('Production profiles and complete world planning', () => {
+  const platformer = {
+    title: 'Celestial Trail', genre: 'plataformas NES', production: { engine: 'godot', dimension: 2, quality: 'production', qualityProfile: 'retro-8bit' },
+    player: { id: 'explorer', abilities: [{ id: 'dash' }] }, enemies: [{ id: 'beetle' }],
+    levels: [{ id: 'garden', layers: [{ id: 'sky' }, { id: 'hills' }] }, { id: 'cave', layers: [{ id: 'ceiling' }, { id: 'rocks' }] }],
+    audio: { cues: ['jump', 'collect'] },
+  }
+  it('plans original intro, soundtracks, visible playable terrain and every level before publishing', () => {
+    const p = planGameAssets(platformer)
+    expect(p.qualityProfile.id).toBe('retro-8bit')
+    expect(p.tasks.find(t => t.family === 'hero')?.animations).not.toContain('shoot')
+    expect(p.tasks.find(t => t.family === 'cinematics' && t.id === 'intro')).toBeTruthy()
+    for (const id of ['garden', 'cave']) {
+      expect(p.tasks.find(t => t.family === 'terrain' && t.id === id)).toBeTruthy()
+      expect(p.tasks.find(t => t.family === 'level-geometry' && t.id === id)).toBeTruthy()
+      expect(p.tasks.find(t => t.family === 'soundtrack' && t.id === id)).toBeTruthy()
+    }
+    expect(p.tasks.filter(t => t.family === 'backgrounds').map(t => t.id)).toEqual(['garden:sky', 'garden:hills', 'cave:ceiling', 'cave:rocks'])
+    expect(p.tasks.every(t => t.status === 'pending')).toBe(true)
+  })
+  it('distinguishes a modern remaster and a cinematic 3D scene while honoring explicit prototype and no-intro requests', () => {
+    const modern = planGameAssets({ ...platformer, production: { ...platformer.production, qualityProfile: 'modern-2.5d', intro: false } })
+    expect(modern.qualityProfile.id).toBe('modern-2.5d')
+    expect(modern.tasks.find(t => t.family === 'cinematics')).toBeUndefined()
+    expect(modern.tasks.find(t => t.family === 'terrain')?.media).toBe('godot-scene')
+    const aaa = planGameAssets({ ...platformer, genre: '3D open world RPG', production: { engine: 'godot', dimension: 3, qualityProfile: 'cinematic-3d' } })
+    expect(aaa.qualityProfile.id).toBe('cinematic-3d')
+    expect(aaa.tasks.find(t => t.family === 'hero')?.media).toBe('rigged-glb')
+    expect(aaa.tasks.find(t => t.family === 'terrain')?.media).toBe('godot-scene')
+    const prototype = planGameAssets({ ...platformer, production: { ...platformer.production, quality: 'prototype' } })
+    expect(prototype.tasks.find(t => t.family === 'cinematics')).toBeUndefined()
+  })
+})

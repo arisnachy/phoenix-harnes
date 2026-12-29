@@ -98,3 +98,20 @@ describe('Phoenix Game Studio production QA planning', () => {
     expect(() => reviewGameProduction({}, null as unknown as { tasks: [] })).toThrow('Actual asset-production plan')
   })
 })
+
+it('gives a native platformer concrete repairs for missing visual ground and intro rather than accepting a template', () => {
+  const design = { title: 'Original trail', genre: 'plataformas', production: { engine: 'godot', dimension: 2, quality: 'production', qualityProfile: 'retro-8bit' },
+    player: { id: 'hero', states: ['idle','run','jump','fall'] }, controls: { jump: 'Space' },
+    levels: [{ id: 'garden', entry: 'start', exit: 'goal', layers: [{ id: 'sky' }] }], audio: { tracks: [] } }
+  const result = reviewGameProduction(design, { tasks: [] })
+  const codes = result.designIssues.map(x => x.code)
+  expect(codes).toEqual(expect.arrayContaining(['level-geometry','level-music','intro-design','intro-music']))
+  expect(result.missingPlaytests).toEqual(expect.arrayContaining(['ground-readability','entry-exit','intro-playback','intro-transition','music-loop']))
+  expect(result.missingPlaytests).not.toContain('combat')
+  expect(result.repairQueue.find(x => x.code === 'level-geometry')?.action).toContain('collision')
+  expect(result.releaseCertified).toBe(false)
+  const silent = reviewGameProduction({ ...design, production: { ...design.production, intro: false },
+    audio: { music: false } }, { tasks: [] })
+  expect(silent.designIssues.some(x => /intro|music/u.test(x.code))).toBe(false)
+  expect(silent.missingPlaytests).not.toContain('music-loop')
+})

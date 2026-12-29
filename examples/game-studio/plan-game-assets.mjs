@@ -10,6 +10,31 @@ import { reviewGameProduction } from './game-production-qa.mjs'
 import { pathToFileURL } from 'node:url'
 
 function entries(value) { return Array.isArray(value) ? value.filter(item => item && typeof item === 'object') : [] }
+const profiles = {
+  'retro-8bit': ['pixel-art', 'crisp readable sprites, limited palette by scene, original tiles and silhouettes'],
+  'retro-16bit': ['pixel-art', 'detailed sprite animation, layered parallax, expressive effects and coherent palette'],
+  'stylized-2d': ['illustrated-2d', 'original proportional sprites, consistent shading, expressive motion and distinct collision geometry'],
+  'modern-2.5d': ['stylized-3d', 'detailed materials, depth composition, readable silhouettes, separate traversable terrain and lighting'],
+  'cinematic-3d': ['pbr-3d', 'rigged characters, PBR materials, LOD, lighting, camera, navigation and real-time frame-budget checks'],
+  'lightweight': ['genre-specific', 'clear typography, readable state, polished original visual feedback'],
+}
+
+function qualityProfile(manifest, actors) {
+  const production = manifest.production || {}
+  const requested = production.qualityProfile
+  const words = String(production.visualStyle || production.targetPlatform || manifest.genre).normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase()
+  let id = typeof requested === 'string' && Object.hasOwn(profiles,requested) ? requested : undefined
+  if (!id) {
+    if (production.dimension === 3 || /\b(?:3d|ps5|playstation 5|aaa|gta 6|gta vi|open world|mundo abierto)\b/u.test(words)) id = 'cinematic-3d'
+    else if (/\b(?:2\.5d|remaster|modern|moderno|moderna)\b/u.test(words)) id = 'modern-2.5d'
+    else if (/\b(?:snes|genesis|mega drive|16.bit)\b/u.test(words)) id = 'retro-16bit'
+    else if (/\b(?:nes|8.bit)\b/u.test(words)) id = 'retro-8bit'
+    else id = actors ? 'stylized-2d' : 'lightweight'
+  }
+  const [artMode, direction] = profiles[id]
+  return { id, artMode, direction, targetFps: 60, scope: 'quality target, not a certified result' }
+}
+
 function item(family, id, animations, owner, media = 'png') {
   return { family, id, media, animations, owner, status: 'pending',
     acceptance: 'original art created; bytes imported; visible in actual gameplay frames; verified against art bible' }
@@ -24,14 +49,26 @@ export function planGameAssets(manifest, verifiedAssets = { images: [], audio: [
   const genre = String(manifest.gameType || manifest.genre).toLowerCase()
   const isShooter = /run.and.gun|shooter|shoot.em.up/u.test(genre)
   const isBrawler = /beat.em.up|beat.?em.?up|brawler|double.dragon|street.fight|pelea.{0,9}callej|lucha.{0,9}callej/u.test(genre)
-  const hasActors = isShooter || isBrawler || /platform|rpg|role.play|top.down.action/u.test(genre)
+  const isPlatformer = /platform|plataformas|metroidvania/u.test(genre)
+  const hasActors = isShooter || isBrawler || isPlatformer || /rpg|role.play|top.down.action|open.world|mundo.abierto/u.test(genre)
+  const profile = qualityProfile(manifest, hasActors)
+  const native = manifest.production?.engine === 'godot'
+  const native3D = native && (manifest.production?.dimension === 3 || profile.id === 'cinematic-3d')
+  const nativeProduction = native && manifest.production?.quality !== 'prototype'
+  const level = manifest.level && typeof manifest.level === 'object' ? manifest.level : {}
+  const authoredLevels = entries(manifest.levels)
+  const levels = authoredLevels.length ? authoredLevels : [{ ...level, id: level.id || 'level-1' }]
+  const musicAllowed = manifest.audio?.music !== false && manifest.audio?.enabled !== false
   const todo = []
   const missing = []
   const add = (...parts) => { todo.push(item(...parts)) }
   if (hasActors) {
-    add('hero', manifest.player?.id || 'hero', isBrawler
-      ? ['idle', 'run', 'jump', 'punch', 'kick', 'grab', 'hurt', 'death']
-      : ['idle', 'run', 'jump', 'fall', 'shoot', 'hurt', 'death'], 'art/motion')
+    const locomotion = isBrawler ? ['idle', 'run', 'jump', 'punch', 'kick', 'grab', 'hurt', 'death']
+      : isShooter ? ['idle', 'run', 'jump', 'fall', 'shoot', 'hurt', 'death']
+        : isPlatformer ? ['idle', 'run', 'jump', 'fall', 'land', 'hurt', 'death']
+          : ['idle', 'move', 'hurt', 'death']
+    add('hero', manifest.player?.id || 'hero', [...new Set([...locomotion, ...entries(manifest.player?.motion).map(x=>x.id).filter(Boolean),
+      ...(Array.isArray(manifest.player?.states) ? manifest.player.states.filter(x=>typeof x==='string') : [])])], 'art/motion')
     const enemies = entries(manifest.enemies)
     for (const enemy of enemies) add('enemies', enemy.id || 'unnamed-enemy', ['move', 'attack', 'hurt', 'death'], 'art/motion')
     if (isShooter && enemies.length === 0) missing.push('define enemy types and behaviors')
@@ -64,10 +101,24 @@ export function planGameAssets(manifest, verifiedAssets = { images: [], audio: [
         missing.push('implement walkable belt depth, knockback and y-sensitive melee collision')
     }
   }
-  const level = manifest.level && typeof manifest.level === 'object' ? manifest.level : {}
-  const layers = entries(level.layers)
-  for (const layer of layers) add('backgrounds', layer.id || 'unnamed-layer', ['parallax', 'lighting'], 'world-design')
-  if ((isShooter || isBrawler) && layers.length < 3) missing.push('design at least 3 independently illustrated parallax layers')
+  for (const [index, world] of levels.entries()) {
+    const id = world.id || 'level-' + (index + 1)
+    const layers = entries(world.layers)
+    for (const layer of layers) add('backgrounds', (authoredLevels.length ? id + ':' : '') + (layer.id || 'unnamed-layer'),
+      ['parallax', 'lighting'], 'world-design')
+    if ((isShooter || isBrawler) && layers.length < 3) missing.push('design at least 3 independently illustrated parallax layers')
+    if (nativeProduction && hasActors) {
+      const terrainMedia = native3D || profile.id === 'modern-2.5d' ? 'godot-scene' : 'terrain-atlas'
+      add('terrain', id, ['walkable-top', 'sides', 'slopes', 'edges', 'hazards'], 'world-art', terrainMedia)
+      todo.at(-1).acceptance = 'Visible walkable top and edges clearly distinct from decoration; compare actual level capture at gameplay scale.'
+      add('level-geometry', id, ['spawn', 'collision', 'walkable-bounds', 'hazards', 'checkpoint', 'exit'], 'level-design', 'godot-scene')
+      todo.at(-1).acceptance = 'Real collision geometry independent of backdrop; prove spawn, traversable boundaries, jumps and exit using native playtest.'
+      if (musicAllowed) {
+        add('soundtrack', id, ['start', 'loop', 'pause', 'resume', 'transition'], 'audio/qa', 'original-sampled-audio')
+        todo.at(-1).acceptance = 'Original or authorized soundtrack assigned to this world; hear it during actual gameplay and check loop and mix.'
+      }
+    }
+  }
   if (isBrawler) {
     for (const zone of entries(level.zones)) add('zones', zone.id || 'unnamed-zone',
       ['backdrop', 'foreground-props', 'lighting', 'camera-transition'], 'world-design')
@@ -94,10 +145,8 @@ export function planGameAssets(manifest, verifiedAssets = { images: [], audio: [
   const cues = Array.isArray(manifest.audio?.cues) ? manifest.audio.cues : []
   for (const cue of cues) add('audio', cue, ['trigger', 'mute', 'mix'], 'audio/qa', 'audio-or-WebAudio')
   if (!cues.length) missing.push('design actual sound effects and runtime cue triggers')
-  if (isShooter || isBrawler) add('audio', 'music', ['intro', 'loop', 'pause', 'resume'], 'audio/qa', 'audio-or-WebAudio')
+  if ((isShooter || isBrawler) && musicAllowed && !nativeProduction) add('audio', 'music', ['intro', 'loop', 'pause', 'resume'], 'audio/qa', 'audio-or-WebAudio')
   if (todo.length === 0) missing.push('define gameplay and scene assets for the requested genre')
-  const native = manifest.production?.engine === 'godot'
-  const native3D = native && manifest.production?.dimension === 3
   if (native) {
     const actors = todo.filter(task=>['hero','enemies','bosses'].includes(task.family))
     if (native3D) {
@@ -114,8 +163,13 @@ export function planGameAssets(manifest, verifiedAssets = { images: [], audio: [
       }
     }
     // A story's explicit intro is a separate playable/timed scene, not a still.
-    if (manifest.production.intro===true || manifest.story?.intro) {
+    if (manifest.production.intro !== false && (manifest.production.intro === true || manifest.story?.intro || (nativeProduction && hasActors))) {
       add('cinematics','intro',['storyboard','camera','animation','sound','skip','transition'], 'cinematic-direction','godot-cinematic')
+      todo.at(-1).acceptance = 'Play the authored animated intro, permit skipping, and verify it transitions into the same game world.'
+      if (musicAllowed) add('soundtrack', 'intro', ['start','mix','transition'], 'audio/qa', 'original-sampled-audio')
+    }
+    if (nativeProduction && hasActors && musicAllowed) for (const boss of entries(manifest.bosses)) {
+      add('soundtrack', 'boss:' + (boss.id || 'unnamed-boss'), ['start','loop','transition'], 'audio/qa', 'original-sampled-audio')
     }
     add('ui','main-menu',['navigation','start','settings','input','responsive-layout'],'ui/ux','godot-scene')
     add('ui','game-hud',['readability','feedback','pause','resume'],'ui/ux','godot-scene')
@@ -144,6 +198,7 @@ export function planGameAssets(manifest, verifiedAssets = { images: [], audio: [
   return {
     title: manifest.title || 'Untitled game',
     genre,
+    qualityProfile: profile,
     stage: 'NOT BUILT — asset production plan',
     tasks: todo,
     existingAssets: { reusable: [...reused], unbound: [...readyImages, ...readyAudio].filter(id => !reused.has(id)) },

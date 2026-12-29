@@ -4,7 +4,7 @@ Godot y Blender permiten desarrollo local sin una API de pago. Verifica las vers
 
 ## Elección de motor y aprovisionamiento bajo demanda
 
-Kira debe seleccionar el motor **antes** de crear presets. Para una producción compleja 2D/2.5D nativa, Godot es el motor recomendado; Tiled es el editor de zonas/tiles y FFmpeg prepara efectos y pistas. Para 3D añade Blender. Para juegos dentro del chat usa HTML5/Canvas y atlases exportados: el export Web de Godot **no** es un documento autocontenido compatible con `phoenix_game`.
+Kira debe seleccionar el motor **antes** de crear presets. Para una producción compleja 2D/2.5D nativa, Godot es el motor recomendado; Tiled es el editor de zonas/tiles y FFmpeg prepara efectos y pistas. Para 3D añade Blender. Para juegos avanzados dentro del chat utiliza el export Godot Web nativo con phoenix_game godot_export_dir; HTML5/Canvas queda para juegos retro sencillos.
 
 ```sh
 node apps/cli/config/agent-presets/code/skills/game-development/scripts/game-tools.mjs route --genre "beat-em-up" --delivery desktop --quality production
@@ -18,7 +18,7 @@ node apps/cli/config/agent-presets/code/skills/game-development/scripts/game-too
 
 El instalador usa IDs `winget --exact --source winget` en Windows, `brew` en macOS, y Flatpak solamente para motores con ruta conocida en Linux. Instala **solo si la herramienta falta**, nunca al inicio de Phoenix. Sin `--allow-install`, `ensure` presenta el plan sin efectuar cambios en el equipo. Las credenciales, permisos y condiciones de cada plataforma se respetan. No te saltes UAC ni instaladores que requieran la intervención del usuario. Si el entorno no detecta la herramienta tras instalarla, ejecuta `doctor` de nuevo después de actualizar PATH, abrir otro terminal o configurar `PHOENIX_*_BIN`. No declares éxito hasta obtener versión real.
 
-En Godot 4, comprueba que el binario corresponde a la versión del proyecto y que las plantillas de exportación están instaladas antes de exportar: la instalación del editor por sí sola no lo garantiza. Un export Web contiene archivos HTML/JS/WASM/PCK y necesita un servidor y navegador reales; no copies únicamente el HTML al chat. Crea una compilación nativa o una URL web alojada y comprueba la ejecución; si el usuario exige jugar dentro del chat, proporciona además una versión autocontenida HTML5 que pase las puertas de presets y gameplay.
+En Godot 4, comprueba que el binario corresponde a la versión del proyecto y que las plantillas de exportación están instaladas antes de exportar: la instalación del editor por sí sola no lo garantiza. Un export Web contiene archivos HTML/JS/WASM/PCK y necesita un servidor y navegador reales; no copies únicamente el HTML al chat. Crea una compilación nativa o una URL web alojada y comprueba la ejecución; si el usuario exige jugar dentro del chat, publica esa misma carpeta de exportación Web mediante phoenix_game godot_export_dir, sin imitación HTML.
 
 ## Comando único de preparación y verificación de un proyecto Godot
 
@@ -32,7 +32,7 @@ node examples/game-studio/godot/bootstrap.mjs verify --project "RUTA/NUEVO-JUEGO
 
 El bootstrap utiliza `game-tools.mjs ensure --target godot --allow-install` cuando falta el editor y resuelve las rutas de instalación oficiales WinGet aunque el `PATH` de la sesión Windows esté desactualizado. No ejecuta instaladores al iniciar Phoenix; `--allow-install` se limita a trabajos expresamente autorizados. No sobrescribe escenas ni scripts de proyectos existentes. El comando `verify` devuelve `verified:true` **solamente** después de importar el proyecto, ejecutar `tests/smoke.gd` (marca `PHOENIX_GODOT_SMOKE_OK`) y lanzar una sesión headless acotada. Esto verifica infraestructura, no estética, habilidades, audio real ni calidad final.
 
-El proyecto inicial de `examples/game-studio/godot/starter` contiene movimiento, disparo, látigo, magia y un jefe de dos fases; dibuja primitivas animadas temporales y **no contiene sonido de producción**. Kira debe generar/importar los presets aprobados y los sonidos originales/licenciados y sustituirlos, crear al menos los enemigos y escenarios pedidos, exportar y playtestear. Para editor remoto vía Godot AI requiere instalar addon compatible (Godot 4.7+) y completar la autorización en el editor; no equivale a que MCP esté conectado. Para un juego pedido en el chat, también generar y probar un HTML5 independiente.
+El proyecto inicial de `examples/game-studio/godot/starter` contiene movimiento, disparo, látigo, magia y un jefe de dos fases; dibuja primitivas animadas temporales y **no contiene sonido de producción**. Kira debe generar/importar los presets aprobados y los sonidos originales/licenciados y sustituirlos, crear al menos los enemigos y escenarios pedidos, exportar y playtestear. Para editor remoto vía Godot AI requiere instalar addon compatible (Godot 4.7+) y completar la autorización en el editor; no equivale a que MCP esté conectado. Para un juego pedido en el chat, exporta y comprueba el mismo Godot Web; usa godot_live_dir durante el desarrollo.
 
 ## Godot AI MCP: editor real, no sustituto de los assets
 
@@ -95,3 +95,18 @@ Separa jugador/vehículo/misiones/guardado y carga de zonas. Mide física, frame
 ## Unity/Unreal
 
 Conserva motor y versión del proyecto si existen o se piden. Usa CLI/editor oficial y su documentación; verifica módulos/presets/SDK de plataforma antes de exportar. Sus condiciones de licencia y cuenta se comprueban en el proyecto, no se presentan como gratuitos por defecto. Godot no reemplaza una entrega explícita de Unity/Unreal ni un SDK de consola real.
+
+
+## Game Studio Live: flujo nativo de producción y control del juego
+
+No vuelvas al prototipo visual por defecto. Para calidad de consola o superior, realiza una vertical slice con una dirección artística coherente y recursos originales/licenciados antes de escalar niveles. Cada personaje y enemigo necesita silueta/diseño, modelos o sprites detallados según género, materiales y texturas, rig y animaciones realmente importadas. Las escenografías necesitan módulos, iluminación, cámaras, profundidad y colisiones; los poderes, estados de anticipación, ejecución, impacto y recuperación con VFX y sonido. Integra intro, menús/HUD, transiciones y el cierre cuando se pidan, con guion, animación y audio. No uses primitivos ni imágenes planas sustitutivas en 3D de producción. Reutiliza FLUX/Blender, los motores audiovisuales locales y bibliotecas con licencia; nunca declares que un modelo generativo ya creó una malla o una voz sin obtener los bytes.
+
+El puente GDA 0.25.1 usa Godot 4.6+ y la herramienta shell autorizada. Detecta con `node examples/game-studio/godot/gda-runtime.mjs doctor`. El administrador puede configurar PHOENIX_GDA_BIN y PHOENIX_GODOT_BIN o ~/.dsh/game-studio-runtime.json (campos gda y godot, rutas de ejecutables instalados). No descargues herramientas al iniciar el chat. Ejecuta operaciones con `--workspace RUTA_TAREA --project PROYECTO_RELATIVO`:
+
+- validate y scene --scene res://scenes/main.tscn: compila scripts y verifica dependencias; revisa valid: true.
+- start: arranca el daemon *windowed*, espera clean_start y captura PNG real con recibo de sesión y SHA-256.
+- Publica la carpeta PROYECTO/.phoenix-game-runtime con phoenix_game godot_live_dir y título. Para refrescar las capturas en el chat, ejecuta watch --seconds 60 en un proceso autorizado, acotado y sin bloquear el resto de la tarea; repite según necesidad. Usa input --action ACCION_INPUTMAP --frames 20, tree, perf, errors y capture para inspeccionar los estados y el rendimiento. No confundas este panel de capturas con el juego jugable.
+- stop: detiene solo el daemon del proyecto. No bloquees la GPU indefinidamente ni borres recursos.
+- Para juego final crea y ejecuta el export Web Compatibility monohilo y publica godot_export_dir. El usuario tiene reinicio, pantalla completa y abrir en otra ventana. Para gráficos Forward+ de máxima calidad, entrega adicionalmente el ejecutable nativo del mismo proyecto; el Web puede tener limitaciones reales, informa las diferencias.
+
+Antes de etiquetar final, aplica la revisión de producción game-production-qa.mjs, compara capturas ejecutadas con las referencias y comprueba intro, personaje, enemigos, poderes, controles, audio, niveles y cierre correspondientes al alcance. Mide rendimiento real en la GPU, no solo un contador de FPS en una escena vacía. Repara solo los problemas observados; no declares que la estética es de consola si aún no existe una producción visual y funcional verificable.

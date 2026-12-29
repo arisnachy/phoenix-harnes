@@ -157,3 +157,15 @@ describe('shipped game toolkit', () => {
     }
   })
 })
+
+it('keeps all shipped profile routers on the same native production route without changing simple arcade games', () => {
+  const profiles = ['code','creative-design','data-science','healthia-clinical','kira-max','kira-research','local-intelligence','persistent-autonomy','server-infrastructure','software-engineering','standard']
+  for (const profile of profiles) {
+    const cli = fileURLToPath(new URL('../config/agent-presets/' + profile + '/skills/game-development/scripts/game-tools.mjs', import.meta.url))
+    const result = spawnSync(process.execPath, [cli,'route','--genre','NES plataformas demo de un nivel','--quality','production','--delivery','chat'], { encoding: 'utf8', timeout: 15000 })
+    expect(result.status, profile).toBe(0)
+    expect(record(result.stdout), profile).toMatchObject({ authoringEngine:'godot', renderer:'phoenix_game-godot-web-bundle' })
+    const simple = spawnSync(process.execPath, [cli,'route','--genre','Snake','--quality','production','--delivery','chat'], { encoding:'utf8', timeout:15000 })
+    expect(record(simple.stdout), profile).toMatchObject({ authoringEngine:'html5' })
+  }
+})
