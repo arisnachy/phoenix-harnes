@@ -56,9 +56,10 @@ export function createPhoenixVisualizerTool(): ToolDefinition {
           visual: { type: 'json' },
         },
       },
-      render: (_args, value) => [{
+      render: (args, value) => [{
         type: 'text',
-        text: `Rich visual ready: ${String(value.title)}`,
+        text: 'Rich visual ready: ' + String(value.title)
+          + (args.continueAfterDisplay === true ? '. Artifact ID: ' + String(value.artifactId) : ''),
       }],
       presentationMeta: (args, value) => ({
         artifact: {

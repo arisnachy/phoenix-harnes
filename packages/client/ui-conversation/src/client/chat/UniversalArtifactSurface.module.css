@@ -189,3 +189,7 @@
 @media (prefers-reduced-motion: reduce) {
   .deliveryDocument { animation: none; }
 }
+
+.deliveryFigure { margin: 1.5rem 0; padding: 1rem; min-width: 0; overflow: auto;
+  border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; }
+.deliveryFigure figcaption { font-size: .94rem; font-weight: 600; margin-bottom: .75rem; }

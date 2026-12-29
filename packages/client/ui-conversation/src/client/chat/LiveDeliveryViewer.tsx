@@ -4,12 +4,14 @@ import type { ChatViewSlotProps } from '../contract/slots.ts'
 import type { HardnessArtifactChatData } from '../conversation-nodes/hardness-artifact.ts'
 import { normalizeHardnessArtifact } from '../artifact.ts'
 import { UniversalArtifactSurface } from './UniversalArtifactSurface.tsx'
+import { deliveryDocument } from './delivery-document.ts'
 import css from './LiveDeliveryViewer.module.css'
 
 /** Immutable native delivery IDs; no arbitrary HTML or external endpoint. */
 function parseVersion(artifact: HardnessArtifactChatData) {
   const match = /^delivery-([0-9a-f-]{36})-([1-9][0-9]*)$/u.exec(artifact.artifactId)
-  if (!match || !match[1] || !match[2] || artifact.mime !== 'text/plain' || artifact.executable || typeof artifact.data !== 'string') return []
+  if (!match || !match[1] || !match[2]
+    || !deliveryDocument(artifact.artifactId, artifact.mime, artifact.data, artifact.executable)) return []
   return [{ artifact, deliveryId: match[1], version: Number(match[2]) }]
 }
 
@@ -23,7 +25,10 @@ interface LiveDeliveryViewerProps {
 /** Reuse the same structural dock as Live Studio; the chat composer remains mounted. */
 export function LiveDeliveryViewer({ versions, sessionId, running, t }: LiveDeliveryViewerProps) {
   const entries = versions.flatMap(parseVersion)
-  const deliveryId = entries.at(-1)?.deliveryId
+  const latestDelivery = entries.at(-1)?.deliveryId
+  const groups = [...new Map(entries.map(item => [item.deliveryId, item])).values()]
+  const [selectedDelivery, setSelectedDelivery] = useState<string | null>(null)
+  const deliveryId = groups.some(item => item.deliveryId === selectedDelivery) ? selectedDelivery : latestDelivery
   const available = [...new Map(entries.filter(item => item.deliveryId === deliveryId)
     .map(item => [item.version, item])).values()].sort((a, b) => a.version - b.version)
   const [selected, setSelected] = useState<number | null>(null)
@@ -85,7 +90,7 @@ export function LiveDeliveryViewer({ versions, sessionId, running, t }: LiveDeli
 
   if (!chosen) return null
   const display = normalizeHardnessArtifact({
-    id: chosen.artifact.artifactId, title: chosen.artifact.title, mime: 'text/plain',
+    id: chosen.artifact.artifactId, title: chosen.artifact.title, mime: chosen.artifact.mime,
     data: chosen.artifact.data, executable: false,
   })
   return <div ref={anchor} className={css.anchor}>
@@ -94,13 +99,21 @@ export function LiveDeliveryViewer({ versions, sessionId, running, t }: LiveDeli
       <section className={css.viewer} data-live-studio="delivery" aria-label={t('delivery.viewer')}>
         <header className={css.header}>
           <strong>{t('delivery.viewer')}</strong>
+          {groups.length > 1 && <label>{t('delivery.group')}
+            <select aria-label={t('delivery.group')} value={deliveryId ?? ''}
+              onChange={(event) => { setSelectedDelivery(event.currentTarget.value); setSelected(null) }}>
+              {groups.map(item => <option key={item.deliveryId} value={item.deliveryId}>
+                {item.artifact.title.replace(/^v[0-9]+\s*[·]?\s*/u, '')}
+              </option>)}
+            </select>
+          </label>}
           <label>{t('delivery.version')}
             <select aria-label={t('delivery.version')} value={String(chosen.version)}
-              onChange={(event) => { setSelected(Number(event.currentTarget.value)) }}>
+              onChange={(event) => { setSelectedDelivery(chosen.deliveryId); setSelected(Number(event.currentTarget.value)) }}>
               {available.map(item => <option key={item.version} value={String(item.version)}>{item.artifact.title}</option>)}
             </select>
           </label>
-          <button type="button" onClick={() => { setSelected(null) }}>{t('delivery.latest')}</button>
+          <button type="button" onClick={() => { setSelectedDelivery(null); setSelected(null) }}>{t('delivery.latest')}</button>
           <label className={css.width}>{t('delivery.width')}
             <input type="range" min="1.3" max="3.2" step=".1" value={share}
               aria-label={t('delivery.width')} onChange={(e) => { setShare(Number(e.currentTarget.value)) }}/>

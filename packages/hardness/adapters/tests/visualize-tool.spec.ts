@@ -137,7 +137,9 @@ describe('phoenix_visualize tool', () => {
     const args = { title: 'Cripto ficticia · velas simuladas',
       visual: { visualType: 'chart', chartType: 'candlestick', demo: true } }
     const result = await tool.execute(args, execution()) as {
-      visual: { chartType: string; simulated: boolean; description: string;
+      visual: { chartType: string
+        simulated: boolean
+        description: string
         candles: Array<{ open: number; high: number; low: number; close: number; time: string }> }
     }
     expect(result.visual.chartType).toBe('candlestick')
@@ -238,4 +240,12 @@ describe('phoenix_visualize tool', () => {
       properties: { visual: { type: 'object', additionalProperties: true } },
     })
   })
+})
+
+it('returns the exact native visual ID when the caller must continue publishing', async () => {
+  const tool = createPhoenixVisualizerTool()
+  const args = { title: 'Visits', continueAfterDisplay: true,
+    visual: { visualType: 'chart', chartType: 'line', demo: true } }
+  const value = await tool.execute(args, execution())
+  expect(JSON.stringify(tool.output.render(args, value))).toContain('Artifact ID: phoenix-visual:visual-1')
 })

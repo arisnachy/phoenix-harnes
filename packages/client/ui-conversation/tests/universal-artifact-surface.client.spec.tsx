@@ -163,3 +163,14 @@ describe('universal artifact surface', () => {
     expect(screen.queryByRole('button', { name: 'Acciones del resultado' })).toBeNull()
   })
 })
+
+it('rejects malformed delivery envelopes instead of falling through to arbitrary document execution', () => {
+  render(<UniversalArtifactSurface artifact={normalizeHardnessArtifact({
+    id: 'delivery-11111111-1111-4111-8111-111111111111-1', title: 'Invalid delivery',
+    mime: 'application/vnd.phoenix.delivery+json', executable: false,
+    data: { entry: 'index.html', files: { 'index.html': '<script>unsafe()</script>' } },
+  })} onStop={() => {}} />)
+  expect(screen.getByRole('alert')).toBeTruthy()
+  expect(document.querySelector('iframe')).toBeNull()
+  cleanup()
+})

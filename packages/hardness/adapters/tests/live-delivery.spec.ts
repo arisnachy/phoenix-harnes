@@ -97,3 +97,56 @@ it('requires a title on the first publication but allows revisions to reuse it',
   const revision = await a.call('ld_publish', { id, version: 1, content: 'corrected' })
   expect(revision).toMatchObject({ version: 2, title: 'Report' })
 })
+
+function visualReceipt(callId: string, value: number,
+  options: { error?: boolean; mime?: string; executable?: boolean; tool?: string } = {}) {
+  return [
+    { type: 'tool/call', data: { callId, name: options.tool ?? 'phoenix_visualize' } },
+    { type: 'tool/result', data: {
+      message: { source: { kind: 'tool', callId }, content: [{ type: 'tool-result', isError: options.error ?? false }] },
+      ...(options.error ? { error: { name: 'Error', code: 'FAILED' } } : {}),
+      meta: { artifact: {
+        id: 'phoenix-visual:' + callId, title: 'Visits', mime: options.mime ?? 'application/vnd.phoenix.visual+json',
+        executable: options.executable ?? false,
+        data: { visualType: 'chart', chartType: 'bar', xKey: 'month', series: [{ dataKey: 'value', label: 'Visits' }],
+          data: [{ month: 'Jan', value }] },
+      } },
+    } },
+  ]
+}
+
+it('publishes immutable chart bundles from actual same-conversation receipts and retains previous releases', async () => {
+  const a = fixture(visualReceipt('chart-1', 42))
+  const { id } = await a.call('ld_begin', { plan: 'Report', minutes: 5 })
+  const args = { id, version: 0, title: 'Report', content: '# Report', artifact_ids: ['phoenix-visual:chart-1'] }
+  const v1 = await a.call('ld_publish', args)
+  expect(v1.version).toBe(1)
+  const tool = a.tools.find(t => t.name === 'ld_publish')!
+  const meta = tool.output.presentationMeta?.(args, v1)
+  expect(meta).toMatchObject({ artifact: { mime: 'application/vnd.phoenix.delivery+json', executable: false,
+    data: { document: '# Report', visuals: [{ id: 'phoenix-visual:chart-1', data: { data: [{ value: 42 }] } }] } } })
+  expect(JSON.stringify(tool.output.render(args, v1))).not.toContain('"data":[{"month"')
+  expect(await a.call('ld_publish', { ...args, version: 1 })).toEqual(v1)
+  a.events.push(...visualReceipt('chart-2', 51))
+  const v2 = await a.call('ld_publish', { ...args, version: 1, artifact_ids: ['phoenix-visual:chart-2'] })
+  expect(v2.version).toBe(2)
+  expect(await fixture(structuredClone(a.events)).call('ld_status', { id, version: 1 })).toMatchObject({
+    snapshot: { visuals: [{ id: 'phoenix-visual:chart-1', data: { data: [{ value: 42 }] } }] },
+  })
+})
+
+it('rejects missing, duplicate, failed, executable and impersonated visual references before publication', async () => {
+  const a = fixture([
+    ...visualReceipt('good', 42), ...visualReceipt('failed', 42, { error: true }),
+    ...visualReceipt('html', 42, { mime: 'text/html' }), ...visualReceipt('exec', 42, { executable: true }),
+    ...visualReceipt('impersonator', 42, { tool: 'something_else' }),
+  ])
+  const { id } = await a.call('ld_begin', { plan: 'Report', minutes: 5 })
+  for (const artifact_ids of [
+    ['phoenix-visual:foreign'], ['phoenix-visual:failed'], ['phoenix-visual:html'], ['phoenix-visual:exec'],
+    ['phoenix-visual:impersonator'], ['phoenix-visual:good', 'phoenix-visual:good'],
+  ]) {
+    await expect(a.call('ld_publish', { id, version: 0, title: 'Report', content: 'Text', artifact_ids })).rejects.toThrow()
+  }
+  expect(await a.call('ld_status', { id })).toMatchObject({ version: 0 })
+})

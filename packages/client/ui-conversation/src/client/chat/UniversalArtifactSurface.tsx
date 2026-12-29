@@ -4,6 +4,8 @@ import type { ImageAttachmentRef } from '@phoenix-ai/dsh-attachment'
 import type { UniversalArtifactEnvelope } from '../artifact.ts'
 import { ArtifactActions, type ArtifactAction } from './ArtifactActions.tsx'
 import { HardnessArtifactBody } from './HardnessArtifactBody.tsx'
+import { PhoenixVisualizer } from './PhoenixVisualizer.tsx'
+import { deliveryDocument } from './delivery-document.ts'
 import { es } from '../locales.ts'
 import type { ChatNodeViewProps, RenderMessageImages } from '../contract/slots.ts'
 import css from './UniversalArtifactSurface.module.css'
@@ -35,8 +37,8 @@ function imageAttachment(value: unknown): ImageAttachmentRef | undefined {
  * The chart itself is also allowed to grow in the expanded surface.
  */
 export function UniversalArtifactSurface({ artifact, t, renderMessageImages, loadImage, onRun, onStop }: UniversalArtifactSurfaceProps) {
-  const isDelivery = /^delivery-[0-9a-f-]{36}-[1-9][0-9]*$/u.test(artifact.id)
-    && artifact.mime === 'text/plain' && artifact.executable === false && typeof artifact.data === 'string'
+  const delivery = deliveryDocument(artifact.id, artifact.mime, artifact.data, artifact.executable)
+  const invalidDelivery = artifact.mime === 'application/vnd.phoenix.delivery+json' && !delivery
   const codeLabels = useMemo(() => ({
     copyLabel: t?.('artifact.copy') ?? es['artifact.copy'],
     copiedLabel: t?.('artifact.copied') ?? es['artifact.copied'],
@@ -161,9 +163,13 @@ export function UniversalArtifactSurface({ artifact, t, renderMessageImages, loa
   }
   const content = (large: boolean) => (
     <>
-      {isDelivery && typeof artifact.data === 'string' ? (
+      {invalidDelivery ? <p role='alert'>{t?.('delivery.invalid') ?? es['delivery.invalid']}</p> : delivery ? (
         <article key={artifact.id} className={css.deliveryDocument}>
-          <MarkdownText text={artifact.data} codeLabels={codeLabels} suppressImages />
+          <MarkdownText text={delivery.document} codeLabels={codeLabels} suppressImages />
+          {delivery.visuals.map(visual => <figure className={css.deliveryFigure} key={visual.id}>
+            <figcaption>{visual.title}</figcaption>
+            <PhoenixVisualizer spec={visual.data} />
+          </figure>)}
         </article>
       ) : <HardnessArtifactBody mime={artifact.mime} data={artifact.data}
         expanded={large} title={artifact.title} executable={artifact.executable}
