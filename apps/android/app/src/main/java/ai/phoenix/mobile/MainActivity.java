@@ -27,6 +27,15 @@ public final class MainActivity extends Activity {
     private LinearLayout progressCard;
     private TextView progressTitle, progressBody;
     private boolean progressExpanded;
+    private ProgressBar progressIndicator;
+    private Button latest;
+    private boolean followTail=true,renderingFeed=false,screenCaptureAllowed=false;
+    private Dialog callScreen;
+    private FinixView callAvatar;
+    private TextView callStatus;
+    private MobileIconButton callMic;
+    private android.media.ToneGenerator ringTone;
+    private boolean callConnecting,requestingMic;
     private boolean voiceAvailable,mediaAvailable,callAvailable,callActive,awaitingReply;
     private int spokenAfter;
     private CallAudioPlayer audioPlayer;
@@ -75,7 +84,7 @@ public final class MainActivity extends Activity {
         if(capture!=null)capture.cancel();
         progressCard=null;progressExpanded=false;voiceAvailable=false;voice=null;call=null;
         epoch++;
-        last = "";
+        last = "";followTail=true;renderingFeed=false;latest=null;progressIndicator=null;
         boolean linked = prefs.contains("target");
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -124,7 +133,11 @@ public final class MainActivity extends Activity {
             progressTitle=label("",12,FIRE,true);progressTitle.setPadding(0,0,0,dp(4));
             progressBody=label("",13,GRAY,false);progressBody.setPadding(0,0,0,0);
             progressBody.setMaxLines(2);progressBody.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            progressCard.addView(progressTitle);progressCard.addView(progressBody);
+            LinearLayout statusRow=new LinearLayout(this);statusRow.setGravity(Gravity.CENTER_VERTICAL);
+            progressIndicator=new ProgressBar(this);progressIndicator.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(FIRE));
+            statusRow.addView(progressIndicator,new LinearLayout.LayoutParams(dp(19),dp(19)));
+            LinearLayout.LayoutParams titleParams=new LinearLayout.LayoutParams(0,-2,1);titleParams.setMargins(dp(8),0,0,0);statusRow.addView(progressTitle,titleParams);
+            progressCard.addView(statusRow);progressCard.addView(progressBody);
             progressCard.setOnClickListener(v->{progressExpanded=!progressExpanded;progressBody.setMaxLines(progressExpanded?12:2);});
             LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(-1,-2);pp.setMargins(0,0,0,dp(8));root.addView(progressCard,pp);
         }
@@ -174,12 +187,15 @@ public final class MainActivity extends Activity {
             stop.setVisibility(View.GONE);
             options.setOnClickListener(v -> {
                 PopupMenu menu=new PopupMenu(this,options);
+                menu.getMenu().add(screenCaptureAllowed?"Volver a proteger capturas":"Permitir capturas (prueba)").setOnMenuItemClickListener(item->{toggleScreenCapture();return true;});
                 menu.getMenu().add("Desvincular dispositivo").setOnMenuItemClickListener(item -> { forget.performClick(); return true; });
                 menu.show();
             });
             scroll = new ScrollView(this);
             feed = new LinearLayout(this); feed.setOrientation(LinearLayout.VERTICAL);
             scroll.addView(feed); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+            latest=button("↓ Ir al último mensaje",false);latest.setVisibility(View.GONE);latest.setOnClickListener(v->{followTail=true;moveToTail();});root.addView(latest);
+            scroll.setOnScrollChangeListener((v,x,y,ox,oy)->{if(renderingFeed)return;followTail=feed.getHeight()-scroll.getHeight()-y<=dp(36);latest.setVisibility(followTail?View.GONE:View.VISIBLE);});
             field.setHint("Escribe a PHOENIX…");
             access(false, false);
             LinearLayout composer=new LinearLayout(this);
@@ -277,6 +293,7 @@ public final class MainActivity extends Activity {
         GradientDrawable surface=panel(Color.WHITE,16); surface.setStroke(dp(1),0xffe3ddd4);
         card.setBackground(surface); card.setPadding(dp(12),dp(9),dp(12),dp(12));
         card.addView(label(figure.optString("title"),15,INK,true));
+        if(MobileChartView.supports(figure.optString("chartType")))card.addView(new MobileChartView(this,figure),new LinearLayout.LayoutParams(-1,dp(216)));
         HorizontalScrollView pane = new HorizontalScrollView(this);
         TableLayout table = new TableLayout(this);
         int[] palette = {FIRE,0xff17736b,0xff494fa1,0xff834470,0xff395773,0xff795710};
@@ -297,7 +314,7 @@ public final class MainActivity extends Activity {
                 cell.setMaxWidth(dp(220));
                 line.addView(cell);
             }
-            if (bars && max>0 && i>=0) {
+            if (bars && !MobileChartView.supports(figure.optString("chartType")) && max>0 && i>=0) {
                 FrameLayout track = new FrameLayout(this);
                 track.setMinimumWidth(dp(125));
                 View bar = new View(this);
@@ -352,7 +369,7 @@ public final class MainActivity extends Activity {
                     String next = rows.toString();
                     if (!next.equals(last)) {
                         last = next;
-                        boolean tail = !scroll.canScrollVertically(1);
+                        boolean tail = followTail;renderingFeed=true;
                         feed.removeAllViews();
                         for (int i=0;i<rows.length();i++) {
                             JSONObject row = rows.optJSONObject(i);
@@ -371,7 +388,7 @@ public final class MainActivity extends Activity {
                                 for (int k=0; k<figures.length(); k++) figure(figures.optJSONObject(k));
                             }
                         }
-                        if (tail) scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+                        scroll.post(()->{if(tail)moveToTail();renderingFeed=false;});
                     }
                     ui.postDelayed(poll,1500);
                 });
@@ -473,41 +490,72 @@ public final class MainActivity extends Activity {
         }catch(Exception ex){notice("No se pudo mostrar el archivo.");}
         finally{java.util.Arrays.fill(bytes,(byte)0);}
     }
+    private void moveToTail(){if(scroll==null||feed==null)return;boolean previous=renderingFeed;renderingFeed=true;scroll.scrollTo(0,Math.max(0,feed.getHeight()-scroll.getHeight()));if(latest!=null)latest.setVisibility(View.GONE);followTail=true;renderingFeed=previous;}
+    private void toggleScreenCapture(){
+        if(screenCaptureAllowed){screenCaptureAllowed=false;getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);notice("Capturas protegidas");return;}
+        new AlertDialog.Builder(this).setTitle("Permitir capturas de prueba").setMessage("La pantalla puede contener conversaciones privadas. Se protegerá al salir de la aplicación.").setNegativeButton("Cancelar",null).setPositiveButton("Permitir",(dialog,which)->{screenCaptureAllowed=true;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);notice("Capturas permitidas durante esta prueba");}).show();
+    }
     private void displayProgress(JSONObject progress,String state) {
-        if(finix!=null)finix.activity(progress==null?"idle":progress.optString("activity","idle"));
+        boolean running="running".equals(state);
+        String activity=progress==null?(running?"preparing":"idle"):progress.optString("activity","idle");
+        if(finix!=null)finix.activity(activity);
         if(progressCard==null)return;
         JSONObject summary=progress==null?null:progress.optJSONObject("summary");
-        if(summary==null){progressCard.setVisibility(View.GONE);return;}
-        String title=summary.optString("title"),paragraph=summary.optString("paragraph");
-        if(title.isEmpty()||paragraph.isEmpty()){progressCard.setVisibility(View.GONE);return;}
-        progressTitle.setText(("idle".equals(state)?"ÚLTIMO AVANCE · ":"AVANCE · ")+title);
-        progressBody.setText(paragraph);progressCard.setVisibility(View.VISIBLE);
+        String title=summary==null?"":summary.optString("title"),paragraph=summary==null?"":summary.optString("paragraph");
+        if(!running&&(title.isEmpty()||paragraph.isEmpty())){progressCard.setVisibility(View.GONE);return;}
+        progressCard.setVisibility(View.VISIBLE);progressIndicator.setVisibility(running?View.VISIBLE:View.GONE);
+        if(title.isEmpty()||paragraph.isEmpty()){
+            progressTitle.setText(activityLabel(activity));progressBody.setVisibility(View.GONE);
+        }else{
+            progressTitle.setText((running?"AVANCE · ":"ÚLTIMO AVANCE · ")+title);
+            progressBody.setText(paragraph);progressBody.setVisibility(View.VISIBLE);
+        }
+    }
+    private String activityLabel(String value){switch(value){case "searching":return "Buscando fuentes";case "browsing":return "Navegando";case "reading":return "Leyendo";case "writing":return "Escribiendo";case "executing":return "Ejecutando";case "verifying":return "Verificando";case "generating-image":return "Generando imagen";case "running-tools":return "Herramientas en ejecución";case "thinking":return "Actividad de razonamiento";default:return "Preparando respuesta";}}
+    private final Runnable ringLoop=new Runnable(){public void run(){if(!callConnecting||ringTone==null)return;ringTone.startTone(android.media.ToneGenerator.TONE_SUP_RINGTONE,1100);ui.postDelayed(this,2600);}};
+    private void stopRing(){ui.removeCallbacks(ringLoop);if(ringTone!=null){ringTone.stopTone();ringTone.release();ringTone=null;}}
+    private void callNotice(String message,String activity){if(callStatus!=null)callStatus.setText(message);if(callAvatar!=null)callAvatar.activity(activity);notice(message);}
+    private void openCallScreen(){
+        callScreen=new Dialog(this,android.R.style.Theme_Material_Light_NoActionBar);
+        LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setGravity(Gravity.CENTER);content.setPadding(dp(24),dp(35),dp(24),dp(28));content.setBackgroundColor(PAPER);
+        TextView brand=label("PHOENIX / VOZ PRIVADA",13,FIRE,true);brand.setLetterSpacing(.1f);content.addView(brand);
+        callAvatar=new FinixView(this);content.addView(callAvatar,new LinearLayout.LayoutParams(dp(192),dp(192)));
+        content.addView(label("Finix",34,INK,true));
+        callStatus=label("Llamando a Finix…",17,GRAY,false);callStatus.setGravity(Gravity.CENTER);content.addView(callStatus);
+        View spacer=new View(this);content.addView(spacer,new LinearLayout.LayoutParams(1,dp(42)));
+        LinearLayout controls=new LinearLayout(this);controls.setGravity(Gravity.CENTER);controls.setOrientation(LinearLayout.HORIZONTAL);
+        callMic=new MobileIconButton(this,MobileIconButton.Glyph.MICROPHONE,FIRE);callMic.setBackground(panel(0xfff4e8df,32));callMic.setContentDescription("Hablar con Finix");callMic.setEnabled(false);callMic.setOnClickListener(v->toggleVoice());controls.addView(callMic,new LinearLayout.LayoutParams(dp(64),dp(64)));
+        MobileIconButton hang=new MobileIconButton(this,MobileIconButton.Glyph.END_CALL,Color.WHITE);hang.setBackground(panel(0xffb93432,32));hang.setContentDescription("Colgar");hang.setOnClickListener(v->endCall());LinearLayout.LayoutParams endParams=new LinearLayout.LayoutParams(dp(64),dp(64));endParams.setMargins(dp(28),0,0,0);controls.addView(hang,endParams);content.addView(controls);
+        content.addView(label("Micrófono · Colgar",13,GRAY,false));content.addView(label("Audio local cifrado",12,GRAY,false));
+        callScreen.setContentView(content);callScreen.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);callScreen.setOnCancelListener(d->endCall());callScreen.show();callScreen.getWindow().setLayout(-1,-1);callAvatar.activity("preparing");
     }
     private void toggleCall(){
-        if(callActive){endCall();return;}
+        if(callActive||callConnecting){endCall();return;}
         if(!active||!authorized||!callAvailable)return;
-        call.setEnabled(false);int current=epoch;
+        callConnecting=true;call.setEnabled(false);int current=epoch;openCallScreen();
+        try{ringTone=new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC,45);ringLoop.run();}catch(Exception ignored){}
         worker.execute(()->{
             try{
                 JSONObject result=channel.request("voice.start",null);
                 ui.post(()->{
-                    if(!active||current!=epoch)return;
-                    callActive=true;awaitingReply=false;spokenAfter=result.optInt("after",0);
-                    call.glyph(MobileIconButton.Glyph.END_CALL);call.setContentDescription("Finalizar llamada");
-                    call.setEnabled(true);voice.setVisibility(View.VISIBLE);voice.setEnabled(true);
-                    notice("Llamada local · toca el micrófono para hablar");
+                    if(!active||current!=epoch||!callConnecting){worker.execute(()->{try{channel.request("voice.end",null);}catch(Exception ignored){}});return;}
+                    stopRing();callConnecting=false;callActive=true;awaitingReply=false;spokenAfter=result.optInt("after",0);
+                    call.glyph(MobileIconButton.Glyph.END_CALL);call.setContentDescription("Finalizar llamada");call.setEnabled(true);voice.setEnabled(true);if(callMic!=null)callMic.setEnabled(true);
+                    try{android.media.ToneGenerator ack=new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC,35);ack.startTone(android.media.ToneGenerator.TONE_PROP_ACK,180);ui.postDelayed(ack::release,250);}catch(Exception ignored){}
+                    callNotice("Conectada · toca el micrófono para hablar","idle");
                 });
-            }catch(Exception ex){ui.post(()->{call.setEnabled(authorized);notice("No se pudo iniciar la llamada local.");});}
+            }catch(Exception ex){ui.post(()->{endCall();notice("No se pudo iniciar la llamada local. Comprueba la conexión.");});}
         });
     }
     private void endCall(){
-        if(!callActive)return;
-        callActive=false;awaitingReply=false;
-        if(capture!=null)capture.cancel();
-        if(audioPlayer!=null){audioPlayer.cancel();audioPlayer=null;}
-        if(call!=null){call.glyph(MobileIconButton.Glyph.CALL);call.setContentDescription("Iniciar llamada de voz");}
+        if(!callActive&&!callConnecting&&callScreen==null)return;
+        boolean wasActive=callActive;callConnecting=false;callActive=false;awaitingReply=false;stopRing();
+        if(capture!=null)capture.cancel();if(audioPlayer!=null){audioPlayer.cancel();audioPlayer=null;}
+        if(callAvatar!=null){callAvatar.destroy();callAvatar=null;}
+        if(callScreen!=null){Dialog dialog=callScreen;callScreen=null;dialog.dismiss();}callStatus=null;callMic=null;
+        if(call!=null){call.glyph(MobileIconButton.Glyph.CALL);call.setContentDescription("Iniciar llamada de voz");call.setEnabled(authorized&&callAvailable);}
         if(voice!=null){voice.setVisibility(View.VISIBLE);voice.setEnabled(authorized&&voiceAvailable);}
-        worker.execute(()->{try{channel.request("voice.end",null);}catch(Exception ignored){}});
+        if(wasActive)worker.execute(()->{try{channel.request("voice.end",null);}catch(Exception ignored){}});
         if(active)notice("Llamada finalizada");
     }
     private void playCallReply(JSONArray rows){
@@ -519,23 +567,23 @@ public final class MainActivity extends Activity {
             spokenAfter=seq;awaitingReply=false;
             final int current=epoch;
             audioPlayer=new CallAudioPlayer(channel,status->ui.post(()->{
-                audioPlayer=null;if(current==epoch&&active&&callActive)notice(status);
+                audioPlayer=null;if(current==epoch&&active&&callActive)callNotice(status,"idle");
             }));
-            notice("Finix está hablando");audioPlayer.start(seq);return;
+            callNotice("Finix está hablando","thinking");audioPlayer.start(seq);return;
         }
     }
     private void toggleVoice() {
         if(capture!=null) { capture.finish(); voice.setEnabled(false); notice("Procesando voz…"); return; }
         if(!active || !authorized || !(voiceAvailable||callActive)) return;
         if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},31); return;
+            requestingMic=true;requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},31); return;
         }
         startVoice();
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants) {
         super.onRequestPermissionsResult(request,permissions,grants);
         if(request==32 && grants.length>0 && grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED && active) scanQrCamera();
-        if(request==31 && grants.length>0 && grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED && active && authorized && (voiceAvailable||callActive)) startVoice();
+        if(request==31){requestingMic=false;if(grants.length>0 && grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)ui.post(()->{if(active&&authorized&&(voiceAvailable||callActive))startVoice();});}
     }
     private void startVoice() {
         if(capture!=null || !active || !authorized || !(voiceAvailable||callActive)) return;
@@ -544,14 +592,14 @@ public final class MainActivity extends Activity {
         int current=epoch;
         voice.glyph(MobileIconButton.Glyph.STOP); voice.setContentDescription("Terminar y enviar nota de voz");
         submit.setEnabled(false); field.setEnabled(false);
-        notice("Micrófono activo · toca Parar para enviar");
+        if(callMic!=null){callMic.glyph(MobileIconButton.Glyph.STOP);callMic.setContentDescription("Terminar de hablar");}if(callActive)callNotice("Te escucho · toca para terminar","idle");else notice("Micrófono activo · toca Parar para enviar");
         capture=new VoiceCapture(channel,text -> ui.post(() -> {
             capture=null;
             if(current!=epoch || !active) return;
             voice.glyph(MobileIconButton.Glyph.MICROPHONE); voice.setContentDescription("Grabar nota de voz");
             access(authorized,false);
-            if(callActive&&text.equals("Voz enviada"))awaitingReply=true;
-            notice(text); refresh();
+            if(callMic!=null){callMic.glyph(MobileIconButton.Glyph.MICROPHONE);callMic.setEnabled(true);callMic.setContentDescription("Hablar con Finix");}
+            if(callActive&&text.equals("Voz enviada")){awaitingReply=true;callNotice("Finix está procesando tu mensaje…","thinking");}else if(callActive)callNotice(text,"idle");else notice(text);refresh();
         }),!callActive);
         capture.start();
     }
@@ -579,6 +627,6 @@ public final class MainActivity extends Activity {
         });
     }
     @Override protected void onResume() { super.onResume(); if(finix!=null)finix.onResume(); active=true; refresh(); }
-    @Override protected void onPause() { active=false; if(qrCamera!=null){qrCamera.close();qrCamera=null;} endCall(); if(mediaDialog!=null)mediaDialog.dismiss(); if(finix!=null)finix.onPause(); if(capture!=null) capture.cancel(); ui.removeCallbacks(poll); super.onPause(); }
+    @Override protected void onPause() { active=false;screenCaptureAllowed=false;getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE); if(qrCamera!=null){qrCamera.close();qrCamera=null;} if(!requestingMic)endCall(); if(mediaDialog!=null)mediaDialog.dismiss(); if(finix!=null)finix.onPause(); if(capture!=null) capture.cancel(); ui.removeCallbacks(poll); super.onPause(); }
     @Override protected void onDestroy() { epoch++; if(qrCamera!=null){qrCamera.close();qrCamera=null;} endCall(); if(finix!=null)finix.destroy(); if(capture!=null) capture.cancel(); worker.shutdownNow(); super.onDestroy(); }
 }

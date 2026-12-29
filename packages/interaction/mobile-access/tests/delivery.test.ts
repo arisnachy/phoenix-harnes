@@ -26,3 +26,12 @@ test('retains table cells, scientific footer and chart coordinates without raw m
   assert.deepEqual(result?.figures[0],{ title:'Tabla 1',bars:false,labels:['Grupo','N'],rows:[['A',12],['B',14]],caption:'Resultados',source:'Datos de prueba',note:'n=2' })
   assert.ok(!JSON.stringify(result).includes('omit'))
 })
+
+
+test('direct native chart is projected without requiring Live Delivery',()=>{
+  const artifact={ id:'visual-1',mime:'application/vnd.phoenix.visual+json',title:'Ventas',executable:false,data:{ visualType:'chart',chartType:'line',xKey:'month',series:[{ dataKey:'value',label:'Unidades' }],data:[{ month:'Enero',value:12 },{ month:'Febrero',value:15 }],source:'Datos del usuario',private:'omit' } }
+  const result=projectDelivery({ artifact })
+  assert.deepEqual(result?.figures[0],{ title:'Ventas',bars:false,chartType:'line',labels:['month','Unidades'],rows:[['Enero',12],['Febrero',15]],source:'Datos del usuario' })
+  assert.ok(!JSON.stringify(result).includes('omit'))
+  assert.equal(projectDelivery({ artifact:{ ...artifact,executable:true } }),undefined)
+})
