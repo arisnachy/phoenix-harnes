@@ -1,5 +1,5 @@
 export function resolveGameProject(workspace: string, project: string): string
-export function buildGdaOperation(op: string, params?: { scene?: string; action?: string; frames?: number }): string[]
+export function buildGdaOperation(op: string, params?: { scene?: string; action?: string; key?: string; route?: "state" | "event"; frames?: number }): string[]
 export function assertGdaResult<T>(op: string, result: T): T
 
 export function archiveGameCheckpoint(project: string, label: string, state: {

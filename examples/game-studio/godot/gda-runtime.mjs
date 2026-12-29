@@ -71,9 +71,16 @@ export function buildGdaOperation(op, params = {}) {
     case 'perf': return ['perf', 'monitors', '--frames', '60', '--monitor', 'fps', '--monitor', 'draw_calls', '--summary']
     case 'errors': return ['diag', 'errors', '--limit', '20']
     case 'input': {
-      if (typeof params.action !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/u.test(params.action)) throw new Error('Invalid Godot InputMap action')
       if (!Number.isInteger(params.frames) || params.frames < 1 || params.frames > 120) throw new Error('hold frames must be 1-120')
-      return ['input', 'tap', '--action', params.action, '--hold-frames', String(params.frames)]
+      const action=typeof params.action==='string', key=typeof params.key==='string'
+      if(action===key)throw Error('Specify exactly one InputMap action or physical key')
+      if(params.route!==undefined&&params.route!=='state'&&params.route!=='event')throw Error('Input route must be state or event')
+      if(key){
+        if(!/^[A-Za-z0-9][A-Za-z0-9 ]{0,31}$/u.test(params.key)||params.route==='state')throw Error('Invalid Godot key or route')
+        return ['input','tap','--key',params.key,'--hold-frames',String(params.frames)]
+      }
+      if(!/^[A-Za-z][A-Za-z0-9_]{0,63}$/u.test(params.action))throw Error('Invalid Godot InputMap action')
+      return ['input','tap','--action',params.action,'--hold-frames',String(params.frames),...(params.route==='event'?['--as-event']:[])]
     }
     default: throw new Error('Unsupported GDA operation: ' + op)
   }
@@ -170,7 +177,7 @@ function writeStopped(project,status) {
 }
 function parseArgs(args) {
   const op=args.shift(), params={}
-  const known=new Set(['workspace','project','scene','action','frames','seconds','label'])
+  const known=new Set(['workspace','project','scene','action','key','route','frames','seconds','label'])
   while(args.length) {
     const option=args.shift()
     if(!option?.startsWith('--')||!known.has(option.slice(2))||!args.length) throw new Error('Unexpected option: '+option)
