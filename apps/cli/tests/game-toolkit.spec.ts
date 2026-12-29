@@ -169,3 +169,15 @@ it('keeps all shipped profile routers on the same native production route withou
     expect(record(simple.stdout), profile).toMatchObject({ authoringEngine:'html5' })
   }
 })
+
+it('does not instruct any preset to build HTML before choosing a console-quality engine', () => {
+  const profiles=['code','creative-design','data-science','healthia-clinical','kira-max','kira-research','local-intelligence','persistent-autonomy','server-infrastructure','software-engineering','standard']
+  for (const profile of profiles) {
+    const base=fileURLToPath(new URL('../config/agent-presets/' + profile + '/skills/game-development/',import.meta.url))
+    const skill=readFileSync(base+'SKILL.md','utf8')
+    expect(skill,profile).not.toContain('Kira crea en su espacio de trabajo el HTML')
+    expect(skill,profile).toContain('Una demo reduce el alcance, no la exigencia visual')
+    const result=spawnSync(process.execPath,[base+'scripts/game-tools.mjs','route','--genre','mario boros tipo nes demo rapida','--quality','production','--delivery','chat'],{ encoding:'utf8',timeout:15000 })
+    expect(record(result.stdout),profile).toMatchObject({ authoringEngine:'godot',renderer:'phoenix_game-godot-web-bundle' })
+  }
+})

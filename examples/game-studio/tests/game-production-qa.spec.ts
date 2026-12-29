@@ -115,3 +115,20 @@ it('gives a native platformer concrete repairs for missing visual ground and int
   expect(silent.designIssues.some(x => /intro|music/u.test(x.code))).toBe(false)
   expect(silent.missingPlaytests).not.toContain('music-loop')
 })
+
+it('requires an art bible and observed art-direction checks for console-quality native production', () => {
+  const base = { title: 'Sky Trails', genre: 'plataformas NES', production: { engine: 'godot', quality: 'production', qualityProfile: 'retro-8bit' },
+    player: { id: 'hero', states: ['idle','run','jump'] }, controls: { keyboard:'arrows', touch:'buttons' },
+    enemies: [{ id:'beetle' }], levels: [{ id:'forest', entry:'start', exit:'gate', layers:[{ id:'sky' }] }], audio:{ music:false } }
+  const incomplete=reviewGameProduction(base,{ tasks:[] })
+  expect(incomplete.designIssues.map(x=>x.code)).toContain('art-direction')
+  expect(incomplete.missingPlaytests).toEqual(expect.arrayContaining(['style-fidelity','actor-animation','enemy-readability','start-mouse','start-touch','pause-resume','restart']))
+  const documented=reviewGameProduction({ ...base,production:{ ...base.production,artDirection:{ palette:['#24445C','#D6C07A','#F2E8C8'],
+    characterStyle:'distinct readable silhouettes', worldStyle:'layered forest and outlined traversable surfaces',
+    shading:'two-tone pixel shading', animation:'four-frame running cycle with anticipation', ui:'legible 8-bit HUD',
+    reference:'original generated concept sheet approved for this game' } } },{ tasks:[] })
+  expect(documented.designIssues.some(x=>x.code==='art-direction')).toBe(false)
+  expect(documented.releaseCertified).toBe(false)
+  const prototype=reviewGameProduction({ ...base,production:{ ...base.production,quality:'prototype' } },{ tasks:[] })
+  expect(prototype.designIssues.some(x=>x.code==='art-direction')).toBe(false)
+})

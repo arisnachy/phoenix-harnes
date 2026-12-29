@@ -108,3 +108,27 @@ describe('Production profiles and complete world planning', () => {
     expect(prototype.tasks.find(t => t.family === 'cinematics')).toBeUndefined()
   })
 })
+
+it('compiles production references into native Godot node and asset requirements', () => {
+  const p=planGameAssets({ title:'Original trail',genre:'plataformas NES',production:{ engine:'godot',quality:'production',dimension:2 },
+    player:{ id:'hero' },enemies:[{ id:'beetle' }],level:{ id:'forest',layers:[{ id:'trees' }] },audio:{ cues:['jump'] } })
+  const roles=p.runtimeArchitecture
+  expect(roles.find(x=>x.role==='hero')?.nodeOptions).toEqual(expect.arrayContaining([['CharacterBody2D'],['AnimatedSprite2D','AnimationPlayer'],['CollisionShape2D']]))
+  expect(roles.find(x=>x.role==='enemy:beetle')?.nodeOptions).toEqual(expect.arrayContaining([['CharacterBody2D','Area2D'],['Area2D','RayCast2D']]))
+  expect(roles.find(x=>x.role==='world:forest')?.nodeOptions).toEqual(expect.arrayContaining([['TileMapLayer','StaticBody2D'],['Parallax2D']]))
+  expect(roles.find(x=>x.role==='intro')?.assetRequirements.join(' ')).toContain('.ogv')
+  expect(p.stage).toMatch(/NOT BUILT/u)
+  expect(planGameAssets({ title:'Sudoku',genre:'puzzle' }).runtimeArchitecture).toEqual([])
+})
+it('distinguishes console generations without modernizing their visual identity', () => {
+  const base={ title:'Original game',genre:'plataformas',production:{ engine:'godot',quality:'production' },player:{ id:'hero' } }
+  for (const [targetPlatform,id,platform] of [
+    ['NES','retro-8bit','NES'],['SNES','retro-16bit','SNES'],['Sega Genesis','retro-16bit','Sega Genesis'],
+    ['PlayStation 1','retro-3d','PlayStation 1'],['PlayStation 2','classic-3d','PlayStation 2'],['PlayStation 5','cinematic-3d','PlayStation 5'],
+  ]) {
+    const plan=planGameAssets({ ...base,production:{ ...base.production,targetPlatform } })
+    expect(plan.qualityProfile.id,targetPlatform).toBe(id)
+    expect(plan.qualityProfile.platform,targetPlatform).toBe(platform)
+    if (targetPlatform.startsWith('PlayStation')) expect(plan.runtimeArchitecture[0]?.nodeOptions).toContainEqual(['CharacterBody3D'])
+  }
+})

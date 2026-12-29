@@ -15,6 +15,8 @@ const profiles = {
   'retro-16bit': ['pixel-art', 'detailed sprite animation, layered parallax, expressive effects and coherent palette'],
   'stylized-2d': ['illustrated-2d', 'original proportional sprites, consistent shading, expressive motion and distinct collision geometry'],
   'modern-2.5d': ['stylized-3d', 'detailed materials, depth composition, readable silhouettes, separate traversable terrain and lighting'],
+  'retro-3d': ['low-poly-3d', 'original low-poly meshes, deliberate texture palette, expressive animation and authentic retro perspective'],
+  'classic-3d': ['stylized-3d', 'original rigged characters, textured geometry, baked lighting, expressive animation and coherent scene composition'],
   'cinematic-3d': ['pbr-3d', 'rigged characters, PBR materials, LOD, lighting, camera, navigation and real-time frame-budget checks'],
   'lightweight': ['genre-specific', 'clear typography, readable state, polished original visual feedback'],
 }
@@ -22,17 +24,29 @@ const profiles = {
 function qualityProfile(manifest, actors) {
   const production = manifest.production || {}
   const requested = production.qualityProfile
-  const words = String(production.visualStyle || production.targetPlatform || manifest.genre).normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase()
+  const normalize = value => String(value ?? '').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase()
+  const words = normalize([production.targetPlatform, production.visualStyle, manifest.genre].filter(Boolean).join(' '))
+  const platformWords = normalize(production.targetPlatform || production.visualStyle)
+  const platforms = [
+    [/\b(?:ps5|playstation\s*5)\b/u, 'PlayStation 5', 'cinematic-3d', 'cinematic lighting, PBR materials, polished animation and high-detail environments'],
+    [/\b(?:ps2|playstation\s*2)\b/u, 'PlayStation 2', 'classic-3d', 'expressive rigged characters, rich textures and stylized cinematic camera'],
+    [/\b(?:ps1|psx|playstation\s*1|playstation)\b/u, 'PlayStation 1', 'retro-3d', 'low-poly silhouettes and original textured environments with deliberate retro perspective'],
+    [/\b(?:snes|super nintendo)\b/u, 'SNES', 'retro-16bit', 'rich layered tile art, expressive 16-bit sprite animation and detailed palette'],
+    [/\b(?:sega|genesis|mega drive)\b/u, 'Sega Genesis', 'retro-16bit', 'bold contrasted palettes, fast readable motion, distinctive linework and layered parallax'],
+    [/\b(?:nes|nintendo entertainment system)\b/u, 'NES', 'retro-8bit', 'crisp pixel-grid sprite animation, limited palettes and readable terrain'],
+  ]
+  const matched = platforms.find(([pattern]) => pattern.test(platformWords))
   let id = typeof requested === 'string' && Object.hasOwn(profiles,requested) ? requested : undefined
   if (!id) {
-    if (production.dimension === 3 || /\b(?:3d|ps5|playstation 5|aaa|gta 6|gta vi|open world|mundo abierto)\b/u.test(words)) id = 'cinematic-3d'
+    if (matched) id = matched[2]
+    else if (production.dimension === 3 || /\b(?:3d|aaa|gta 6|gta vi|open world|mundo abierto)\b/u.test(words)) id = 'cinematic-3d'
     else if (/\b(?:2\.5d|remaster|modern|moderno|moderna)\b/u.test(words)) id = 'modern-2.5d'
-    else if (/\b(?:snes|genesis|mega drive|16.bit)\b/u.test(words)) id = 'retro-16bit'
-    else if (/\b(?:nes|8.bit)\b/u.test(words)) id = 'retro-8bit'
+    else if (/\b16.bit\b/u.test(words)) id = 'retro-16bit'
+    else if (/\b8.bit\b/u.test(words)) id = 'retro-8bit'
     else id = actors ? 'stylized-2d' : 'lightweight'
   }
   const [artMode, direction] = profiles[id]
-  return { id, artMode, direction, targetFps: 60, scope: 'quality target, not a certified result' }
+  return { id, ...(matched ? { platform: matched[1] } : {}), artMode, direction: matched && matched[2] === id ? matched[3] : direction, targetFps: 60, scope: 'quality target, not a certified result' }
 }
 
 function item(family, id, animations, owner, media = 'png') {
@@ -53,14 +67,43 @@ export function planGameAssets(manifest, verifiedAssets = { images: [], audio: [
   const hasActors = isShooter || isBrawler || isPlatformer || /rpg|role.play|top.down.action|open.world|mundo.abierto/u.test(genre)
   const profile = qualityProfile(manifest, hasActors)
   const native = manifest.production?.engine === 'godot'
-  const native3D = native && (manifest.production?.dimension === 3 || profile.id === 'cinematic-3d')
+  const native3D = native && (manifest.production?.dimension === 3 || ['retro-3d','classic-3d','cinematic-3d'].includes(profile.id))
   const nativeProduction = native && manifest.production?.quality !== 'prototype'
   const level = manifest.level && typeof manifest.level === 'object' ? manifest.level : {}
   const authoredLevels = entries(manifest.levels)
   const levels = authoredLevels.length ? authoredLevels : [{ ...level, id: level.id || 'level-1' }]
   const musicAllowed = manifest.audio?.music !== false && manifest.audio?.enabled !== false
+  // A production plan names actual engine classes and imported resources; this
+  // is a construction contract, never evidence that a scene has been built.
+  const runtimeArchitecture = []
+  if (nativeProduction && hasActors) {
+    const body = native3D ? 'CharacterBody3D' : 'CharacterBody2D'
+    const shape = native3D ? 'CollisionShape3D' : 'CollisionShape2D'
+    const area = native3D ? 'Area3D' : 'Area2D'
+    const ray = native3D ? 'RayCast3D' : 'RayCast2D'
+    const animated = native3D ? ['AnimationTree', 'AnimationPlayer'] : ['AnimatedSprite2D', 'AnimationPlayer']
+    runtimeArchitecture.push({ role: 'hero', nodeOptions: [[body], animated, [shape], [area]],
+      assetRequirements: ['original sprite atlas or rigged mesh', 'idle/run/jump/attack/hurt/death as genre requires', 'authorized original voice and effects .ogg/.wav'],
+      checks: ['responsive movement and animation state transitions', 'body collisions separate from damage areas', 'audio triggers during play'] })
+    for (const enemy of [...entries(manifest.enemies), ...entries(manifest.bosses)]) {
+      runtimeArchitecture.push({ role: 'enemy:' + (enemy.id || 'unnamed'), nodeOptions: [[body, area], animated, [shape], [area, ray]],
+        assetRequirements: ['distinct original silhouette and atlas or mesh', 'patrol/detection/attack/hurt/death animations as applicable', 'original or authorized effects'],
+        checks: ['behavior state machine', 'predictable ledge/wall detection and counterable attacks', 'distinct visible enemy animations'] })
+    }
+    for (const [index, world] of levels.entries()) {
+      runtimeArchitecture.push({ role: 'world:' + (world.id || 'level-' + (index + 1)),
+        nodeOptions: native3D ? [['StaticBody3D','GridMap'],['WorldEnvironment']] : [['TileMapLayer','StaticBody2D'],['Parallax2D']],
+        assetRequirements: ['original terrain atlas or 3D environment', 'separate depth/background layers', 'props and clear collision boundaries', ...(musicAllowed ? ['authorized original looping music .ogg/.wav'] : [])],
+        checks: ['playable surface distinct from background', 'collision follows visible terrain', 'depth and camera motion', 'level entry, exit and checkpoint'] })
+    }
+    if (manifest.production?.intro !== false) runtimeArchitecture.push({ role: 'intro',
+      nodeOptions: [['VideoStreamPlayer','Control'],['VideoStreamPlayer','AnimationPlayer']],
+      assetRequirements: ['rendered .ogv (Ogg Theora) or authored Godot animation; WebM only with verified compatible extension', 'original or authorized music/narration if enabled', 'readable titles and fades'],
+      checks: ['plays and advances on target platform', 'skip works', 'transition opens the same playable scene'] })
+  }
   const todo = []
   const missing = []
+  if (nativeProduction && hasActors && !manifest.production?.artDirection) missing.push('author an original visual art bible before generating assets: palette, silhouette, scene, shading, animation, UI, approved reference')
   const add = (...parts) => { todo.push(item(...parts)) }
   if (hasActors) {
     const locomotion = isBrawler ? ['idle', 'run', 'jump', 'punch', 'kick', 'grab', 'hurt', 'death']
@@ -199,6 +242,7 @@ export function planGameAssets(manifest, verifiedAssets = { images: [], audio: [
     title: manifest.title || 'Untitled game',
     genre,
     qualityProfile: profile,
+    runtimeArchitecture,
     stage: 'NOT BUILT — asset production plan',
     tasks: todo,
     existingAssets: { reusable: [...reused], unbound: [...readyImages, ...readyAudio].filter(id => !reused.has(id)) },

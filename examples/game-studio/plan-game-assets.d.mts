@@ -12,7 +12,8 @@ export interface GameAssetTask {
 export interface GameAssetPlan {
   readonly title: string
   readonly genre: string
-  readonly qualityProfile: { readonly id: string; readonly artMode: string; readonly direction: string; readonly targetFps: number; readonly scope: string }
+  readonly qualityProfile: { readonly id: string; readonly platform?: string; readonly artMode: string; readonly direction: string; readonly targetFps: number; readonly scope: string }
+  readonly runtimeArchitecture: readonly { readonly role: string; readonly nodeOptions: readonly (readonly string[])[]; readonly assetRequirements: readonly string[]; readonly checks: readonly string[] }[]
   readonly stage: string
   readonly tasks: readonly GameAssetTask[]
   readonly existingAssets: {

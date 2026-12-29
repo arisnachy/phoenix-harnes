@@ -30,6 +30,14 @@ export function reviewGameProduction(manifest, assetPlan, evidence = {}) {
     }
     if (!records(manifest.story?.beats).length) add('story-beats', 'Define ordered story beats and continuity')
   }
+  if (nativeProduction && action) {
+    const art = production.artDirection
+    const palette = Array.isArray(art?.palette) ? art.palette : []
+    if (palette.length < 3 || !palette.every(color => named(color)) || !unique(palette)
+      || ![art?.characterStyle, art?.worldStyle, art?.shading, art?.animation, art?.ui, art?.reference].every(named)) {
+      add('art-direction', 'Define an original or authorized art bible: palette, silhouettes, world and readable terrain style, shading, animation, HUD and a selected visual reference.')
+    }
+  }
   if (introRequired && !(named(manifest.story?.intro)
     || (named(manifest.story?.intro?.scene) && named(manifest.story?.intro?.transition)))) {
     add('intro-design', 'Plan a timed animated intro, skip action and transition into the first playable scene')
@@ -131,7 +139,9 @@ export function reviewGameProduction(manifest, assetPlan, evidence = {}) {
   if (unbound.length) add('asset-integration', unbound.length + ' required assets lack runtime draw/play evidence')
   const probes = records(evidence.playtests)
   const requiredProbes = nativeProduction && action
-    ? ['boot', 'move', 'jump', 'collision', 'ground-readability', 'entry-exit', 'level-completion', 'visual-review',
+        ? ['boot', 'start-mouse', 'start-keyboard', ...(production.delivery === 'desktop' ? [] : ['start-touch']),
+      'move', 'jump', 'collision', 'ground-readability', 'entry-exit', 'level-completion', 'pause-resume', 'restart',
+      'visual-review', 'style-fidelity', 'actor-animation', ...(records(manifest.enemies).length ? ['enemy-readability'] : []),
       ...(combat ? ['combat'] : []), ...(records(manifest.bosses).length ? ['boss-patterns'] : []),
       ...(manifest.audio?.enabled === false ? [] : ['audio-review']), ...(musicAllowed ? ['music-loop'] : []),
       ...(introRequired ? ['intro-playback', 'intro-transition'] : [])]
@@ -142,7 +152,7 @@ export function reviewGameProduction(manifest, assetPlan, evidence = {}) {
     && named(p.artifact) && named(p.runner)))
   if (missingProbes.length) add('playtest-evidence', 'Missing independent evidence for: ' + missingProbes.join(', '))
   const groups = [
-    { id: 'creative', requires: ['title','genre','story','story-beats','player','controls','enemies','enemy-ai','bosses','boss-phases','boss-attacks','levels','level-count','level-ids','world-layers','level-flow','level-geometry','intro-design','enemy-placement','boss-placement','jump-reachability'] },
+    { id: 'creative', requires: ['title','genre','story','story-beats','player','controls','enemies','enemy-ai','bosses','boss-phases','boss-attacks','levels','level-count','level-ids','world-layers','level-flow','level-geometry','art-direction','intro-design','enemy-placement','boss-placement','jump-reachability'] },
     { id: 'vertical-slice', requires: ['playtest-evidence'], dependsOn: ['creative'] },
     { id: 'asset-production', requires: ['asset-integration','duplicate-task'], dependsOn: ['vertical-slice'] },
     { id: 'soundtrack', requires: ['level-music','boss-music','intro-music'], dependsOn: ['creative'] },
@@ -162,6 +172,7 @@ export function reviewGameProduction(manifest, assetPlan, evidence = {}) {
     missingPlaytests: missingProbes,
     phases,
     repairQueue: errors.map(issue => ({ ...issue, action: ({
+      'art-direction': 'Create and approve an original art bible before asset generation. Compare actual game captures at play scale with that reference; repair only mismatching actors, terrain or UI.',
       'level-geometry': 'Separate decorative background from walkable terrain, bind collision geometry, capture the ground and test both edges.',
       'intro-design': 'Author the cinematic scene, camera, audio and skip/transition action in the same project.',
       'intro-music': 'Create or import an authorized original intro track and test its transition.',
