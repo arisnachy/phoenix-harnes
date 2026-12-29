@@ -20,6 +20,7 @@ interface HostOptions {
   recognize?: Recognize
   synthesize?: Synthesize
   closeVoice?: () => void
+  prepareVoice?: () => void
   readMedia?: ReadMedia
   saveNote?: (bytes:Buffer)=>Promise<NoteAttachment>
   resolve: Parameters<typeof sessionDispatch>[1]

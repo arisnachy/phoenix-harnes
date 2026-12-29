@@ -17,6 +17,7 @@ import org.json.JSONObject;
 final class Channel {
     private final SharedPreferences prefs;
     private static final String ALIAS = "phoenix-mobile-v1";
+    private String tlsPin;private SSLSocketFactory tlsFactory;
     static final class AccessRejected extends IOException { AccessRejected(){super("access rejected");} }
     Channel(SharedPreferences prefs) { this.prefs = prefs; }
 
@@ -35,8 +36,8 @@ final class Channel {
         return obj;
     }
 
-    private JSONObject post(JSONObject target, String path, String body, String signature) throws Exception {
-        final String pin = target.getString("pin");
+    private SSLSocketFactory factory(String pin)throws Exception {
+        if(pin.equals(tlsPin)&&tlsFactory!=null)return tlsFactory;
         SSLContext tls = SSLContext.getInstance("TLSv1.3");
         tls.init(null, new TrustManager[]{new X509TrustManager() {
             public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
@@ -48,14 +49,20 @@ final class Channel {
                 } catch (GeneralSecurityException e) { throw new CertificateException(e); }
             }
         }}, null);
+        tlsPin=pin;tlsFactory=tls.getSocketFactory();return tlsFactory;
+    }
+    private JSONObject post(JSONObject target,String path,String body,String signature)throws Exception{
         URL url = new URL("https",target.getString("address"),target.getInt("port"),path);
         HttpsURLConnection c = (HttpsURLConnection)url.openConnection(Proxy.NO_PROXY);
+        boolean success=false;
         try {
-            c.setSSLSocketFactory(tls.getSocketFactory());
+            c.setSSLSocketFactory(factory(target.getString("pin")));
             c.setInstanceFollowRedirects(false);
             c.setUseCaches(false);
             c.setConnectTimeout(4000);
-            c.setReadTimeout(8000);
+            JSONObject payload=new JSONObject(body);JSONObject speech=payload.optJSONObject("command");
+            boolean finalVoice=speech!=null&&speech.optBoolean("end")&&java.util.Arrays.asList("voice.frame","voice.note").contains(speech.optString("kind"));
+            c.setReadTimeout(finalVoice?90000:8000);
             c.setRequestMethod("POST");
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type","application/json");
@@ -69,9 +76,9 @@ final class Channel {
                     if (bytes.size() + n > 4194304) throw new IOException();
                     bytes.write(buf,0,n);
                 }
-                return new JSONObject(bytes.toString("UTF-8"));
+                JSONObject result=new JSONObject(bytes.toString("UTF-8"));success=true;return result;
             }
-        } finally { c.disconnect(); }
+        } finally { if(!success)c.disconnect(); }
     }
 
     static String pairingError(Exception error) {
@@ -117,6 +124,7 @@ final class Channel {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
         store.deleteEntry(ALIAS);
+        tlsFactory=null;tlsPin=null;
         if (!prefs.edit().clear().commit()) throw new IOException();
     }
 }

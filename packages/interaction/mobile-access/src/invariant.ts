@@ -13,7 +13,7 @@ export const name = 'mobile-access-invariant'
 export const inject = ['invariants']
 
 /**
- * No separately observable durable event invariant: pairing, scope, replay, private address and
+ * No runtime invariant: no separately observable durable event; pairing, scope, replay, private address and
  * signature checks are enforced at the gateway's mutation boundary, before session access.
  * Protocol and gateway tests exercise those checks directly; the standalone companion owns no
  * session events and does not start a second gateway or import its live state.

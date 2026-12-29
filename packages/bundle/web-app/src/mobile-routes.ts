@@ -133,7 +133,8 @@ export function registerMobileRoutes(ctx:Context):void{
         await mobile.start({ enabled:true,workspace:'phoenix-desktop',address:selected.address,port:29443,overlay:selected.overlay,
           ...tls,apk,sha256:profile.apkSha256,resolve:resolveAgent,message:createUserMessage,readMedia:trustedRead,
           saveNote:bytes=>ctx.attachments.saveFile({ data:bytes,mediaType:'audio/wav',name:'Nota de voz.wav' }),
-          ...(asr&&tts?{ recognize:asr.recognize,synthesize:tts.synthesize,closeVoice:()=>{asr.close();tts.close()} }:{}) })
+          ...(asr&&tts?{ recognize:asr.recognize,synthesize:tts.synthesize,
+            prepareVoice:()=>{asr.warm();tts.warm()},closeVoice:()=>{asr.close();tts.close()} }:{}) })
         json(res,200,mobile.status());return
       }
       if(data.action==='stop'){mobile.stop();json(res,200,mobile.status());return}

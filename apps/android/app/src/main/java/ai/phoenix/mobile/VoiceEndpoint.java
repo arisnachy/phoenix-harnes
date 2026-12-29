@@ -1,0 +1,22 @@
+package ai.phoenix.mobile;
+
+/** Bounded local speech endpointing for the foreground call, independent of the network. */
+final class VoiceEndpoint {
+    enum Decision { WAIT, START, SPEECH, END }
+    private double floor=100.0;
+    private int onsetMs=0,silenceMs=0,elapsedMs=0;
+    private boolean started=false;
+    Decision accept(short[] samples,int count){
+        if(count<=0||count>samples.length)throw new IllegalArgumentException("PCM");
+        int ms=Math.max(1,count*1000/16000);double sum=0;
+        for(int i=0;i<count;i++){double v=samples[i];sum+=v*v;}
+        double rms=Math.sqrt(sum/count);double threshold=Math.max(340.0,floor*3.3);boolean voiced=rms>=threshold;
+        if(!started){
+            if(voiced)onsetMs+=ms;else{onsetMs=0;floor=Math.min(350.0,floor*.96+rms*.04);}
+            if(onsetMs>=160){started=true;elapsedMs=onsetMs;return Decision.START;}
+            return Decision.WAIT;
+        }
+        elapsedMs+=ms;silenceMs=voiced?0:silenceMs+ms;
+        return silenceMs>=700||elapsedMs>=28500?Decision.END:Decision.SPEECH;
+    }
+}

@@ -14,10 +14,11 @@ final class CallAudioPlayer {
     interface Listener{void done(String status);}
     private final Channel channel;
     private final Listener listener;
-    private volatile boolean cancelled;
+    private volatile boolean cancelled,suppressHostCancel;
     private volatile AudioTrack track;
     CallAudioPlayer(Channel channel,Listener listener){this.channel=channel;this.listener=listener;}
     void start(int seq){new Thread(()->run(seq),"phoenix-call-audio").start();}
+    void cancelWithoutHost(){suppressHostCancel=true;cancel();}
     void cancel(){cancelled=true;AudioTrack t=track;if(t!=null)try{t.pause();t.flush();}catch(Exception ignored){}}
     private void run(int seq){
         String status="Llamada conectada";
@@ -39,7 +40,7 @@ final class CallAudioPlayer {
             if(System.currentTimeMillis()>=until)throw new IllegalStateException();
         }catch(Exception ex){if(!cancelled)status="No se pudo reproducir la respuesta";}
         finally{
-            if(cancelled||!status.equals("Llamada conectada"))try{channel.request("voice.cancel",null);}catch(Exception ignored){}
+            if(!suppressHostCancel&&(cancelled||!status.equals("Llamada conectada")))try{channel.request("voice.cancel",null);}catch(Exception ignored){}
             listener.done(status);
         }
     }

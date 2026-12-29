@@ -22,7 +22,8 @@ No direct cache invalidation: the existing agent session receives a normal user 
 
 ## Known Limitations and Deferred Work
 
-- The current Android voice call is a user-initiated turn-based local call; full-duplex latency and phone audio quality still require physical-device qualification.
+- The current Android voice call uses foreground automatic speech endpointing and speaker routing after permission; microphone mute and barge-in cancel playback. Full-duplex incremental speech from live model text and phone audio quality still require qualification.
+- The Android updater checks STABLE and immutable signed packages in the foreground, verifies the exact installed signing certificate, and asks Android to install; it never sideloads silently.
 - A confirmed device is scoped to one session; automatic new-session recovery after the owner deletes that conversation is pending.
 - The gateway is deliberately disabled until the owner activates it; private overlay configuration, owner confirmation and revocation are explicit. Reconnection after Host restart may require a fresh invitation.
 - Native charts support bounded inert numeric data and tables; other Desktop artifact renderers require their own safe mobile projection.

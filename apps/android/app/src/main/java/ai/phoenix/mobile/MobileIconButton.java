@@ -9,7 +9,7 @@ import android.widget.Button;
 
 /** Vector icons follow the native display density; labels remain available to TalkBack. */
 final class MobileIconButton extends Button {
-    enum Glyph { SEND, MICROPHONE, STOP, CALL, END_CALL }
+    enum Glyph { SEND, MICROPHONE, MIC_MUTED, STOP, CALL, END_CALL }
     private Glyph glyph;
     private final int color;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -36,9 +36,10 @@ final class MobileIconButton extends Button {
                 canvas.drawLine(0,9,0,-9,paint);
                 Path arrow=new Path();arrow.moveTo(-7,-2);arrow.lineTo(0,-9);arrow.lineTo(7,-2);canvas.drawPath(arrow,paint);break;
             case MICROPHONE:
+            case MIC_MUTED:
                 canvas.drawRoundRect(new RectF(-4.5f,-11,4.5f,3),5,5,paint);
                 canvas.drawArc(new RectF(-8,-9,8,9),0,180,false,paint);
-                canvas.drawLine(0,9,0,12,paint); canvas.drawLine(-4,12,4,12,paint);break;
+                canvas.drawLine(0,9,0,12,paint); canvas.drawLine(-4,12,4,12,paint);if(glyph==Glyph.MIC_MUTED)canvas.drawLine(-12,12,12,-12,paint);break;
             case STOP:
                 paint.setStyle(Paint.Style.FILL);canvas.drawRoundRect(new RectF(-7,-7,7,7),2,2,paint);break;
             case CALL:
