@@ -707,6 +707,45 @@ it('projects tools for a resolved local route without changing the configured cl
 
 
 describe('PHOENIX Local capability-aware discovery', () => {
+  it.each([
+    ['Crea una demo jugable original de plataformas tipo SNES en Godot nativo, no uses HTML.', true],
+    ['Haz un videojuego de plataformas y usa Godot real.', true],
+    ['Arregla el juego que no inicia en Godot.', true],
+    ['Create a playable game with Godot.', true],
+    ['Crea una demo rapida de aventura tipo NES en Godot.', true],
+    ['Crea una imagen de un videojuego de plataformas.', false],
+    ['Explica cómo crear un juego en Godot.', false],
+    ['No crees un juego; dime qué es Godot.', false],
+    ['Crea una página web sobre Godot y videojuegos.', false],
+  ] as const)('offers a minimal authorized game workspace starting set only for real game work: %s', async (request, expected) => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    let executions = 0
+    for (const name of ['skill', 'phoenix_game', 'pwsh', 'write', 'unrelated_tool']) {
+      ctx.tools.register({ ...tool(name), execute: async () => { executions++; return 'ran' } })
+    }
+    try {
+      const assembly = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: request })
+      const offered = assembly.tools.map(item => item.name)
+      expect(offered.includes('skill')).toBe(expected)
+      expect(offered.includes('phoenix_game')).toBe(expected)
+      expect(offered.includes('pwsh')).toBe(expected)
+      expect(offered).not.toContain('unrelated_tool')
+      expect(executions).toBe(0)
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('never seeds a game capability which the scope excludes', async () => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    ctx.tools.register(tool('skill'))
+    ctx.tools.register(tool('pwsh'))
+    try {
+      const assembly = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: 'Crea un juego original en Godot.' })
+      expect(assembly.tools.map(item => item.name)).not.toContain('phoenix_game')
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('ranks Spanish capability queries against native English tool names', async () => {
     const { ctx, agent } = await mount()
     Object.assign(agent, { options: { provider: 'phoenix-local' } })

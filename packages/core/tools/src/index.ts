@@ -397,6 +397,24 @@ function rankLocalDiscovery<T extends { name: string; description: string }>(def
 function localInitialCapability(text: string): readonly string[] {
   const query = localDiscoveryText(text)
   const result: string[] = []
+  // Explicit game production/repair is a native workflow, not a request for a
+  // description of capabilities. Seed only authorized schemas, never execute
+  // anything or choose an engine here. A known skill can be loaded directly.
+  const gameRequest = new RegExp(
+    String.raw`^(?:por favor[,\s]+|please\s+)?(?:quiero que\s+)?(?:crea|crear|haz|hazme|construye|desarrolla|genera|arregla|repara|corrige|`
+    + String.raw`mejora|create|build|make|fix|develop|repair|improve)\s+`
+    + String.raw`(?:(?:me|un|una|el|la|este|esta|mi|nuestro|nuestra|an?|the|this|my|original|nuevo|nueva|new|`
+    + String.raw`pequeno|pequena|breve|small|short|playable)\s+){0,4}`
+    + String.raw`(?:videojuego|juego|demo\s+jugable|playable\s+demo|game|`
+    + String.raw`demo\s+(?:rapida\s+)?(?:de\s+)?(?:juego|videojuego|plataformas|godot|nes|snes|sega|playstation)|`
+    + String.raw`demo\s+(?:rapida\s+)?(?:de\s+)?[^.!?\r\n]{1,60}\btipo\s+(?:nes|snes|sega|playstation))\b`, 'u',
+  ).test(query.trimStart())
+  if (gameRequest) {
+    result.push('skill', 'phoenix_game')
+    if (/\b(?:godot|gda|motor nativo)\b/u.test(query)
+      && !/\b(?:no|nunca|sin usar|never|without|do not)\s+(?:uses?\s+|utilices?\s+|use\s+)?(?:powershell|pwsh)\b/u.test(query)) result.push('pwsh')
+    else result.push('write')
+  }
   // Offer read-only metadata before discovery for a concrete file. Authorization
   // and path checks still run on dispatch; never preselect shell or file content.
   const localFile = /(?:[\w-]+\.[a-z0-9]{1,12}\b|[a-z]:[\\/]|(?:^|\s)\.{0,2}\/\S+)/iu

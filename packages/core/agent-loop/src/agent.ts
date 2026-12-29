@@ -525,11 +525,17 @@ export class ReactLoopAgent implements Agent {
       incomingUserText, priorHuman)
     let system = ''
     system += '\nUse the current runtime date for relative-date requests; never invent another date. If unavailable, inspect authorized runtime before claiming recency.'
+    if (tools.length) {
+      system += '\nFor live or private state, call the relevant offered tool directly and wait for its result before reporting facts.'
+        + ' Never invent records. Search only for missing tools. Reuse current verified results.'
+        + ' Answer directly when no external evidence or action is needed. Never bypass permissions.'
+    }
     if (tools.some(tool => tool.name === 'tool_search')) {
-      system += '\nYou are the configured PHOENIX agent, not a standalone offline chatbot.'
-        + ' Answer directly when no external evidence or action is needed; otherwise discover only the relevant authorized capability with tool_search. Find task skills with skill_search when offered.'
-        + ' For prior facts discover memory_search; for earlier conversations discover session_search or session_event_search.'
-        + ' Discover missing authorized tool signatures as needed. Never claim an unavailable capability or bypass permissions.'
+      system += '\nYou are the configured PHOENIX agent. Use tool_search for missing capabilities only.'
+        + ' For prior facts use memory_search; for conversation history use session_search or session_event_search.'
+    }
+    if (tools.some(tool => tool.name === 'skill')) {
+      system += '\nIf the task skill is known and skill is offered, load it directly once; use skill_search only to find an unknown skill.'
     }
     return renderResidentLocalPrompt(assembly, remembered ?? this.localePreference(), incomingUserText, repairToolFormat, system.trim())
   }
@@ -1190,6 +1196,10 @@ export class ReactLoopAgent implements Agent {
         throw error
       } finally {
         localSummary?.close()
+        const summaryDiagnostics = localSummary?.diagnostics()
+        if (summaryDiagnostics && summaryDiagnostics.requested > 0 && (traceLocalLatency || summaryDiagnostics.emitted === 0)) {
+          console.info('[PHOENIX PUBLIC SUMMARY] ' + JSON.stringify({ turn, step, ...summaryDiagnostics }))
+        }
         this.modelBoundaryActive = false
         if (localLatency) {
           (process as EventEmitter).emit('phoenix:telemetry:usage', {
