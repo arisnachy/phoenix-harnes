@@ -23,7 +23,9 @@ function record(value: unknown): asserts value is Record<string, unknown> {
 }
 
 export interface VoiceFrame { kind: 'voice.frame' | 'voice.note'; stream: string; sequence: number; pcm: string; end: boolean }
-type Command = { kind: 'session.stop' | 'session.read' | 'voice.cancel' | 'voice.start' | 'voice.end' } | { kind:'voice.next'; expected?:number } | { kind: 'chat.send'; text: string } | VoiceFrame | { kind:'voice.speak'; seq:number } | { kind:'attachment.read'; id:string; offset:number }
+type Command = { kind: 'session.stop' | 'session.read' | 'voice.cancel' | 'voice.start' | 'voice.end' } | { kind:'voice.next'; expected?:number } | { kind: 'chat.send'; text: string } | VoiceFrame | { kind:'voice.speak'; seq:number }
+  | { kind:'attachment.read'; id:string; offset:number }
+  | { kind:'chat.photo'; jpeg:string; text:string }
 export function parseCommand(value: unknown): Command {
   record(value)
   const { kind, text } = value
@@ -31,6 +33,15 @@ export function parseCommand(value: unknown): Command {
     const expected=value.expected
     check(Object.keys(value).length===2 && typeof expected==='number' && Number.isSafeInteger(expected) && expected>=0)
     return { kind,expected }
+  }
+  if (kind === 'chat.photo') {
+    const jpeg = value.jpeg
+    check(Object.keys(value).length === 3 && typeof text === 'string' && text.trim() && text.length <= 500)
+    check(typeof jpeg === 'string' && jpeg.length <= 54614 && /^[a-zA-Z0-9_-]+$/u.test(jpeg))
+    const bytes = Buffer.from(jpeg, 'base64url')
+    check(bytes.length <= 40960 && bytes.toString('base64url') === jpeg && bytes.length >= 20)
+    check(bytes.readUInt16BE(0) === 0xffd8 && bytes.readUInt16BE(bytes.length - 2) === 0xffd9)
+    return { kind, jpeg, text }
   }
   if (kind === 'chat.send') {
     check(Object.keys(value).length === 2 && typeof text === 'string' && text.trim() && text.length <= 16000)
@@ -69,6 +80,8 @@ interface Scope {
 
 interface Device extends Scope {
   key: KeyObject
+  previous?:string
+  replacement?:()=>Promise<string>
   confirmed: boolean
   counter: number
   requests: Set<string>
@@ -129,11 +142,38 @@ export class Pairings {
     device.expires = this.now() + 86400000
   }
 
+  deleted(session:string,createEmpty:()=>Promise<string>):string[]{
+    const affected:string[]=[]
+    if(this.invitation?.scope.session===session)delete this.invitation
+    for(const [id,device] of this.devices){
+      if(device.session!==session||device.replacement)continue
+      if(!device.confirmed||device.expires<=this.now()){this.devices.delete(id);continue}
+      let pending:Promise<string>|undefined
+      device.replacement=()=>pending??=createEmpty()
+      affected.push(id)
+    }
+    return affected
+  }
+
+  async replace(id:string,from:string):Promise<string>{
+    const device=this.devices.get(id)
+    check(device?.confirmed&&device.expires>this.now()&&device.actions.includes('session.read'))
+    if(device.previous===from&&!device.replacement)return device.session
+    check(device.session===from&&device.replacement)
+    const next=await device.replacement()
+    check(this.devices.get(id)===device&&device.expires>this.now()&&next!==from&&!!next)
+    check(device.session===from||device.session===next)
+    device.previous=from
+    device.session=next
+    delete device.replacement
+    return next
+  }
+
   revoke(id: string): void { this.devices.delete(id) }
 
   permits(deviceId: string, workspace: string, session: string, action: Command['kind']): boolean {
     const device = this.devices.get(deviceId)
-    return !!device?.confirmed && device.expires > this.now() && device.workspace === workspace &&
+    return !!device?.confirmed && !device.replacement && device.expires > this.now() && device.workspace === workspace &&
       device.session === session && device.actions.includes(action)
   }
 
@@ -145,12 +185,15 @@ export class Pairings {
     check(Object.keys(input).length === 8 && version === 1 && typeof deviceId === 'string')
     const device = this.devices.get(deviceId)
     check(device?.confirmed && device.expires > this.now() && signed(device.key, body, signature))
-    check(device.workspace === workspace && device.session === session)
+    check(device.workspace === workspace && typeof session==='string')
+    const replacing=!!device.replacement||device.session!==session
+    check(device.session===session||device.previous===session)
     check(typeof timestamp === 'number' && Math.abs(timestamp - this.now()) <= 30000)
     check(typeof counter === 'number' && Number.isSafeInteger(counter) && counter > device.counter)
     check(typeof requestId === 'string' && /^[a-zA-Z0-9_-]{8,80}$/u.test(requestId)
       && !device.requests.has(requestId) && !device.reads.has(requestId))
     const command = parseCommand(input.command)
+    if(replacing)check(command.kind==='session.read')
     // Signed monotonic counters still reject any replay after read IDs age out.
     // Keep mutating IDs for the entire authorization lifetime.
     const read=command.kind==='session.read'||command.kind==='attachment.read'||
@@ -164,6 +207,6 @@ export class Pairings {
         if(!first.done)device.reads.delete(first.value)
       }
     }else device.requests.add(requestId)
-    return { deviceId, workspace: device.workspace, session: device.session, command, requestId }
+    return { deviceId, workspace: device.workspace, session, command, requestId, ...(replacing?{ replacing:true }:{}) }
   }
 }

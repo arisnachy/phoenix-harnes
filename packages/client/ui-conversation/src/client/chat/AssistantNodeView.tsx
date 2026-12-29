@@ -1,3 +1,4 @@
+import { phoneAudio } from './phone-audio.ts'
 import { memo, useCallback, useEffect, useMemo } from 'react'
 import type { ChatNodeViewProps, TurnTailOwnerProps } from '../contract/slots.ts'
 import { AssistantMarkdown } from './AssistantMarkdown.tsx'
@@ -8,9 +9,10 @@ import { cancelVoiceAssistantSentenceStream, streamVoiceAssistantResponse } from
 
 /** Streaming, settled, and interrupted Assistant states share one keyed renderer instance. */
 export const AssistantNodeView = memo(function AssistantNodeView({
-  node, useTurnData, cwd, openFile, renderMessageImages, fileMentions, workspaceFileMentions, inputActions, sessionId, t,
+  node, useSession, useTurnData, cwd, openFile, renderMessageImages, fileMentions, workspaceFileMentions, inputActions, sessionId, t,
 }: ChatNodeViewProps<'assistant-step'>) {
   const data = node.data
+  const onPhone = useSession(snapshot => phoneAudio(snapshot, data.turn))
   const onUiAction = useCallback((prompt: string, mode: 'draft' | 'submit') => {
     // Never let a model-authored UI bypass the existing composer, admission,
     // queue and permissions. Only a human click can reach this callback.
@@ -47,7 +49,7 @@ export const AssistantNodeView = memo(function AssistantNodeView({
     cancelVoiceAssistantSentenceStream(messageKey, true)
   }, [messageKey])
   useEffect(() => {
-    if (data.status === 'interrupted' || (owner !== undefined && spokenText === '')) {
+    if (onPhone || data.status === 'interrupted' || (owner !== undefined && spokenText === '')) {
       cancelVoiceAssistantSentenceStream(messageKey)
       return
     }
@@ -55,7 +57,7 @@ export const AssistantNodeView = memo(function AssistantNodeView({
     // outcome of a running tool. Wait until the actual final chat reply exists.
     if (owner === undefined || data.status === 'running' || spokenText === '') return
     streamVoiceAssistantResponse(messageKey, spokenText, data.time, true, true, false, String(sessionId))
-  }, [data.status, data.time, messageKey, owner, sessionId, spokenText])
+  }, [data.status, data.time, messageKey, onPhone, owner, sessionId, spokenText])
   const mentions = useMemo(
     () => owner === undefined
       ? workspaceFileMentions?.({ cwd, openFile })

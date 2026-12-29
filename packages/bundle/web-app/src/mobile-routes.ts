@@ -99,6 +99,7 @@ function ownerPage(nonce:string):string{return '<!doctype html><html lang="es"><
 export function registerMobileRoutes(ctx:Context):void{
   if(ctx.webServer.host!=='127.0.0.1')return
   const mobile=new MobileAccess()
+  ctx.on('session/durably-deleted',(id,createEmpty)=>mobile.deleted(id,createEmpty))
   const resolveAgent=(id:string)=>ctx.agents?.get(SessionId(id))
   const trustedRead=async(ref:MobileMediaRef)=>{
     const common={ attachmentId:AttachmentId(ref.attachmentId),bytes:ref.bytes,name:ref.name,mediaType:ref.mediaType }
@@ -132,6 +133,7 @@ export function registerMobileRoutes(ctx:Context):void{
         const tts=local?new ResidentTts(local.ttsPython,['-I',resolve(runtimeDir,'local-piper.py'),local.ttsModel]):undefined
         await mobile.start({ enabled:true,workspace:'phoenix-desktop',address:selected.address,port:29443,overlay:selected.overlay,
           ...tls,apk,sha256:profile.apkSha256,resolve:resolveAgent,message:createUserMessage,readMedia:trustedRead,
+          savePhoto:bytes=>ctx.attachments.saveImage({ data:bytes,mediaType:'image/jpeg' }),
           saveNote:bytes=>ctx.attachments.saveFile({ data:bytes,mediaType:'audio/wav',name:'Nota de voz.wav' }),
           ...(asr&&tts?{ recognize:asr.recognize,synthesize:tts.synthesize,
             prepareVoice:()=>{asr.warm();tts.warm()},closeVoice:()=>{asr.close();tts.close()} }:{}) })
@@ -146,9 +148,10 @@ export function registerMobileRoutes(ctx:Context):void{
         const { profile }=await release()
         const agent=resolveAgent(data.session)
         const voice=!!profile.voice&&!!agent&&(agent.session.requestContext()?.provider??agent.options.provider)==='phoenix-local'
-        const actions:Parameters<MobileAccess['invite']>[1]=voice?
+        const actions:Array<Parameters<MobileAccess['invite']>[1][number]>=voice?
           ['session.read','chat.send','session.stop','attachment.read','voice.note','voice.frame','voice.cancel','voice.start','voice.speak','voice.next','voice.end']:
           ['session.read','chat.send','session.stop','attachment.read']
+        if(agent&&(agent.session.requestContext()?.provider??agent.options.provider)==='phoenix-local')actions.push('chat.photo')
         json(res,200,await mobile.invite(data.session,actions));return
       }
       if((data.action==='confirm'||data.action==='revoke')&&typeof data.id==='string'){

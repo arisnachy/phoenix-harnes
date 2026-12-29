@@ -13,7 +13,9 @@ def emit(**fields):
 def main():
     voice = PiperVoice.load(sys.argv[1], use_cuda=False)
     emit(type="ready")
-    for line in sys.stdin:
+    # Node writes UTF-8 JSON. Windows text pipes may otherwise default to cp1252.
+    for raw in sys.stdin.buffer:
+        line = raw.decode("utf-8", errors="strict")
         if len(line) > 12000:
             break
         request = json.loads(line)

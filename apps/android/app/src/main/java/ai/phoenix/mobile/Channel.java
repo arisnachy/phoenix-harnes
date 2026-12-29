@@ -19,6 +19,11 @@ final class Channel {
     private static final String ALIAS = "phoenix-mobile-v1";
     private String tlsPin;private SSLSocketFactory tlsFactory;
     static final class AccessRejected extends IOException { AccessRejected(){super("access rejected");} }
+    private static Channel instance;
+    static synchronized Channel shared(SharedPreferences prefs){
+        if(instance==null)instance=new Channel(prefs);
+        return instance;
+    }
     Channel(SharedPreferences prefs) { this.prefs = prefs; }
 
     static JSONObject invitation(String value) throws Exception {
@@ -108,7 +113,10 @@ final class Channel {
         return request(command);
     }
 
+    private volatile boolean changingChat;
+    void chatReady(){changingChat=false;}
     synchronized JSONObject request(JSONObject command) throws Exception {
+        if(changingChat)throw new AccessRejected();
         JSONObject dest = new JSONObject(prefs.getString("target",""));
         long next = prefs.getLong("counter",0)+1;
         if (!prefs.edit().putLong("counter",next).commit()) throw new IOException();
@@ -119,6 +127,14 @@ final class Channel {
         store.load(null);
         String body = payload.toString();
         return post(dest,"/command",body,MobileWire.sign((PrivateKey)store.getKey(ALIAS,null),body));
+    }
+    synchronized void replaceDeleted(JSONObject receipt)throws Exception{
+        JSONObject dest=new JSONObject(prefs.getString("target",""));
+        String next=receipt.getString("replacement");
+        if(!receipt.getBoolean("deleted")||!dest.getString("session").equals(receipt.getString("previous"))||
+            !next.matches("session-[0-9a-f-]{36}")||next.equals(dest.getString("session")))throw new IOException();
+        if(!prefs.edit().putString("target",dest.put("session",next).toString()).commit())throw new IOException();
+        changingChat=true;
     }
     synchronized void forget() throws Exception {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
