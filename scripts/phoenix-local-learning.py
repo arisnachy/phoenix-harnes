@@ -131,12 +131,19 @@ def academy(out):
     })
 
 
-def read_examples(path):
+def read_examples(path, expected=None):
     if path.stat().st_size > 32 * 1024 * 1024:
         raise ValueError("Dataset exceeds 32 MiB")
     result = []
     seen = set()
-    with path.open(encoding="utf-8") as handle:
+    import io
+    with path.open("rb") as source:
+        raw = source.read(32 * 1024 * 1024 + 1)
+    if len(raw) > 32 * 1024 * 1024:
+        raise ValueError("Dataset exceeds 32 MiB")
+    if expected is not None and hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError("Dataset changed since review; schedule a new reviewed job")
+    with io.StringIO(raw.decode("utf-8"), newline=None) as handle:
         for line in handle:
             if not line.strip():
                 continue
@@ -342,8 +349,8 @@ def run_qlora(args, torch, report):
     from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
     from peft import LoraConfig, PeftModel, get_peft_model, prepare_model_for_kbit_training
 
-    train, train_keys = read_examples(args.train)
-    heldout, eval_keys = read_examples(args.eval)
+    train, train_keys = read_examples(args.train, getattr(args, "train_sha256", None))
+    heldout, eval_keys = read_examples(args.eval, getattr(args, "eval_sha256", None))
     if train_keys & eval_keys:
         raise ValueError("Train/evaluation prompts overlap")
     if len(heldout) < 2:
@@ -463,8 +470,8 @@ def run_streamed(args, torch, report, architecture):
     if version("airllm") != "4.0.1":
         raise ValueError("Install the reviewed AirLLM 4.0.1 backend")
     from airllm.airllm_lora import AirLLMLoRA, AirLLMLoRAQwen4Exp
-    train, train_keys = read_examples(args.train)
-    heldout, eval_keys = read_examples(args.eval)
+    train, train_keys = read_examples(args.train, getattr(args, "train_sha256", None))
+    heldout, eval_keys = read_examples(args.eval, getattr(args, "eval_sha256", None))
     if train_keys & eval_keys or len(heldout) < 2:
         raise ValueError("Separate evaluation dataset required")
     from transformers import AutoTokenizer
@@ -536,8 +543,12 @@ def schedule_idle(args):
         raise ValueError("Explicit reviewed data and local paths required")
     if not (300 <= args.idle_seconds <= 86400 and 1 <= args.steps <= 100):
         raise ValueError("Idle training schedule is outside resource bounds")
-    train, train_keys = read_examples(args.train)
-    heldout, eval_keys = read_examples(args.eval)
+    start, end = getattr(args, "start_hour", None), getattr(args, "end_hour", None)
+    if (start is None) != (end is None) or (start is not None and not (0 <= start < 24 and 0 <= end < 24 and start != end)):
+        raise ValueError("Provide two distinct local hours in 0..23")
+    args.train_sha256, args.eval_sha256 = file_digest(args.train), file_digest(args.eval)
+    train, train_keys = read_examples(args.train, getattr(args, "train_sha256", None))
+    heldout, eval_keys = read_examples(args.eval, getattr(args, "eval_sha256", None))
     if train_keys & eval_keys or len(heldout) < 2 or not train:
         raise ValueError("Separate evaluation dataset required")
     model = args.model.resolve()
@@ -549,6 +560,9 @@ def schedule_idle(args):
            "model": str(model), "train": str(args.train.resolve()),
            "eval": str(args.eval.resolve()), "modelLabel": args.model_label,
            "backend": args.backend, "steps": args.steps, "idleSeconds": args.idle_seconds}
+    job.update(trainSha256=args.train_sha256, evalSha256=args.eval_sha256)
+    if start is not None:
+        job.update(startHour=start, endHour=end)
     if getattr(args, "resume_adapter", None):
         if args.backend != "qlora":
             raise ValueError("Resume requires QLoRA")
@@ -572,6 +586,8 @@ def main():
     idle_parser.add_argument("--model-label", default="local-model")
     idle_parser.add_argument("--backend", choices=("qlora", "airllm"), default="qlora")
     idle_parser.add_argument("--steps", type=int, default=20)
+    idle_parser.add_argument("--start-hour", type=int, help="Earliest local start hour, inclusive")
+    idle_parser.add_argument("--end-hour", type=int, help="End of local admission window, exclusive")
     idle_parser.add_argument("--idle-seconds", type=int, default=600)
     for command in ("probe", "train"):
         child = commands.add_parser(command)
@@ -579,6 +595,8 @@ def main():
         child.add_argument("--output", type=Path, required=True)
         if command == "train":
             child.add_argument("--resume-adapter", type=Path)
+            child.add_argument("--train-sha256")
+            child.add_argument("--eval-sha256")
             child.add_argument("--train", type=Path, required=True)
             child.add_argument("--eval", type=Path, required=True)
             child.add_argument("--reviewed-data", action="store_true", required=True)

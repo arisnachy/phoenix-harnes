@@ -123,12 +123,14 @@ export function semanticSpeechChunks(text: string, maxChars = 180): string[] {
 export function naturalVoiceStyle(text: string): NaturalVoiceStyle {
   const trimmed = text.trim()
   const interrogative = /[?¿]\s*$/u.test(trimmed)
-  const urgent = /(?:!{1,}|\b(?:urgente|alerta|warning|important|importante)\b)/iu.test(trimmed)
+  const urgent = /\b(?:urgente|alerta|warning|emergency|emergencia|important|importante)\b/iu.test(trimmed)
+  const lively = /[¡!]/u.test(trimmed)
+  const gentle = /\b(?:lo siento|siento mucho|con calma|sin prisa|take your time|sorry)\b/iu.test(trimmed)
   const explanatory = trimmed.length > 180 || /(?:\bporque\b|\bpor tanto\b|\btherefore\b|\bbecause\b)/iu.test(trimmed)
   return Object.freeze({
-    pace: urgent ? 'brisk' : explanatory ? 'calm' : 'conversational',
-    energy: urgent ? 0.68 : interrogative ? 0.56 : 0.50,
-    warmth: urgent ? 0.62 : 0.78,
+    pace: urgent ? 'brisk' : gentle || explanatory ? 'calm' : 'conversational',
+    energy: urgent ? 0.68 : gentle ? 0.40 : lively ? 0.63 : interrogative ? 0.56 : 0.50,
+    warmth: urgent ? 0.62 : gentle || lively ? 0.86 : 0.78,
     interrogative,
   })
 }
@@ -192,8 +194,21 @@ class NaturalVoiceDaemon {
 
   async speak(request: VoiceSynthesisRequest): Promise<void> {
     throwIfAborted(request.signal)
-    await this.ensureStarted()
-    throwIfAborted(request.signal)
+    const startup = this.ensureStarted()
+    const signal = request.signal
+    if (!signal) await startup
+    else {
+      // Cancel this utterance immediately without tearing down a shared warmup.
+      let cancel!: () => void
+      const interrupted = new Promise<never>((_, reject) => {
+        cancel = () => reject(abortError())
+        signal.addEventListener('abort', cancel, { once: true })
+        if (signal.aborted) cancel()
+      })
+      try { await Promise.race([startup, interrupted]) }
+      finally { signal.removeEventListener('abort', cancel) }
+    }
+    throwIfAborted(signal)
 
     const early = this.options.fishExpressions || this.options.id === 'piper-es-mx'
       ? /^(.{5,65}?[.!?…])\s+([\s\S]+)$/u.exec(request.text.trim())

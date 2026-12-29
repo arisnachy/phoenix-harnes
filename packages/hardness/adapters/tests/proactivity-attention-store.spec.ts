@@ -15,6 +15,8 @@ describe('durable attention receipts', () => {
         store.record({ itemId: 'b', revision: 'two', state: 'dismissed' }),
       ])
       const restarted = new AttentionStore(path)
+      const update = { id: 'a', revision: 'two' }
+      expect(await restarted.filter([update, update, { id: 'b', revision: 'two' }])).toEqual([update])
       expect(await restarted.read()).toHaveLength(2)
       expect(await restarted.filter([{ id: 'a', revision: 'one' }, { id: 'a', revision: 'new' }])).toEqual([{ id: 'a', revision: 'new' }])
     } finally { await rm(directory, { recursive: true, force: true }) }

@@ -35,6 +35,21 @@ describe('natural voice planning', () => {
     })
   })
 
+  it('distinguishes celebration and comfort from urgent alerts', () => {
+    expect(naturalVoiceStyle('¡Qué alegría verte!')).toMatchObject({ pace: 'conversational', warmth: 0.86 })
+    expect(naturalVoiceStyle('Lo siento mucho.')).toMatchObject({ pace: 'calm' })
+  })
+
+  it('cancels speech while a cold daemon is still starting', async () => {
+    const provider = createNaturalTextToSpeechProvider({ command: process.execPath, args: ['-e', 'setTimeout(() => {}, 30000)'] })
+    const controller = new AbortController()
+    try {
+      const pending = provider.speak({ text: 'Hola', signal: controller.signal } as Parameters<typeof provider.speak>[0])
+      controller.abort()
+      await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    } finally { provider.close() }
+  }, 3000)
+
   it('keeps the natural engine optional but gives it highest local priority when configured', () => {
     expect(createNaturalTextToSpeechProvider({}).available()).toBe(false)
     const provider = createNaturalTextToSpeechProvider({ command: 'python', args: ['natural.py'] })

@@ -1,5 +1,5 @@
 import { Context } from '@phoenix-ai/cordis'
-import SystemPrompt, { renderPrompt } from '@phoenix-ai/dsh-system-prompt'
+import SystemPrompt, { PHOENIX_ORIGIN_IDENTITY, renderPrompt } from '@phoenix-ai/dsh-system-prompt'
 import { createScope, type ScopeKey } from '@phoenix-ai/dsh-scope'
 import { describe, expect, it } from 'vitest'
 import * as Persona from '@phoenix-ai/dsh-persona'
@@ -48,6 +48,10 @@ describe('the persona row', () => {
     expect(await personaText(ctx, key, 'phoenix-local')).toBe('Local identity and permissions.')
     const fullLocal = await ctx.systemPrompt.assemble({ scope: key, requestProvider: 'phoenix-local', preferFullLocalPersona: true })
     expect(fullLocal.sections.find(section => section.name === PERSONA_SECTION)?.text).toBe(text)
+    const simple = await ctx.systemPrompt.assemble({
+      scope: key, requestProvider: 'phoenix-local', preferFullLocalPersona: true, simpleLocalTurn: true,
+    })
+    expect(simple.sections.find(section => section.name === PERSONA_SECTION)?.text).toBe('Local identity and permissions.')
     expect(await personaText(ctx, key, 'deepseek')).toBe(text)
     expect(await personaText(ctx, key)).toBe(text)
   })
@@ -115,8 +119,11 @@ describe('the persona row', () => {
     }, { prepend: true })
 
     const assembly = await ctx.systemPrompt.assemble({ scope: key })
-    expect(assembly.sections).toEqual([{ name: PERSONA_SECTION, text: 'Only this.' }])
-    expect(renderPrompt(assembly)).toBe('Only this.')
+    expect(assembly.sections).toEqual([
+      { name: 'phoenix:origin', text: PHOENIX_ORIGIN_IDENTITY, interpolateVariables: false },
+      { name: PERSONA_SECTION, text: 'Only this.' },
+    ])
+    expect(renderPrompt(assembly)).toBe(PHOENIX_ORIGIN_IDENTITY + '\n\nOnly this.')
   })
 
   it('can suppress runtime context for its scope without changing the global assembly', async () => {
