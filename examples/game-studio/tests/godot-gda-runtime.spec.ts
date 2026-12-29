@@ -122,3 +122,45 @@ it('captures a native input before and immediately after dispatch without assert
   await expect(runNativeInputProbe(game, { label: '../bad', action: 'jump', frames: 2 }, capture, dispatch)).rejects.toThrow('label')
   expect(order).toEqual(['capture', 'dispatch', 'capture'])
 })
+
+
+describe('bounded deterministic game input sequences', () => {
+  it('combines movement and jumping on one physics clock with balanced releases', () => {
+    const args = buildGdaOperation('input', { actions: [
+      { action: 'move_right', start: 0, frames: 100 },
+      { action: 'jump', start: 35, frames: 2 },
+      { action: 'pause', start: 105, frames: 2, route: 'event' },
+    ] })
+    expect(args.slice(0, 3)).toEqual(['input', 'sequence', '--events'])
+    expect(JSON.parse(args[3]!)).toEqual([
+      { type: 'action', action: 'move_right', physics_frame: 0 },
+      { type: 'action', action: 'jump', physics_frame: 35 },
+      { type: 'action', action: 'jump', physics_frame: 37, release: true },
+      { type: 'action', action: 'move_right', physics_frame: 100, release: true },
+      { type: 'action', action: 'pause', physics_frame: 105, as_event: true },
+      { type: 'action', action: 'pause', physics_frame: 107, release: true, as_event: true },
+    ])
+  })
+  it('rejects conflicting, unbounded or unknown options before dispatch', () => {
+    const valid = { action: 'jump', start: 0, frames: 2 }
+    expect(() => buildGdaOperation('input', { actions: [] })).toThrow()
+    expect(() => buildGdaOperation('input', { actions: [valid], action: 'move_right', frames: 2 })).toThrow()
+    expect(() => buildGdaOperation('input', { actions: [{ ...valid, action: '--project' }] })).toThrow()
+    expect(() => buildGdaOperation('input', { actions: [{ ...valid, start: 598 }] })).toThrow()
+    expect(() => buildGdaOperation('input', { actions: [valid, { ...valid, start: 1 }] })).toThrow()
+    expect(() => buildGdaOperation('input', { actions: [{ ...valid, route: 'anything' as never }] })).toThrow()
+    expect(() => buildGdaOperation('input', { actions: [{ ...valid, teleport: true } as never] })).toThrow()
+    expect(() => buildGdaOperation('input', { actions: Array.from({ length: 25 }, (_, i) => ({ ...valid, start: i * 3 })) })).toThrow()
+  })
+})
+
+it('sends structured input through stdin rather than the Windows executable argument parser', async () => {
+  const { prepareGdaInputTransport } = await import('../godot/gda-runtime.mjs')
+  const args = buildGdaOperation('input', { actions: [{ action: 'jump', start: 0, frames: 2 }] })
+  const transport = prepareGdaInputTransport(args)
+  expect(transport.args).toEqual(['input', 'sequence', '--params-json', '-'])
+  expect(JSON.parse(transport.stdin!)).toEqual({ events: JSON.parse(args[3]!) })
+  expect(prepareGdaInputTransport(['input', 'tap', '--action', 'jump'])).toEqual({
+    args: ['input', 'tap', '--action', 'jump'], stdin: null,
+  })
+})

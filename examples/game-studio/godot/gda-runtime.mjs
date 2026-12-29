@@ -53,6 +53,31 @@ export function prepareNativeQaFrameBudget(project) {
   }}
 }
 
+function buildInputSequence(holds) {
+  if (!Array.isArray(holds) || holds.length < 1 || holds.length > 24) throw new Error('Use 1-24 timed InputMap actions')
+  const events = [], ranges = new Map()
+  for (const hold of holds) {
+    if (!hold || typeof hold !== 'object' || Array.isArray(hold)
+      || Object.keys(hold).some(key => !['action','start','frames','route'].includes(key))
+      || typeof hold.action !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/u.test(hold.action)
+      || !Number.isInteger(hold.start) || hold.start < 0
+      || !Number.isInteger(hold.frames) || hold.frames < 1 || hold.start + hold.frames > 599
+      || (hold.route !== undefined && hold.route !== 'state' && hold.route !== 'event')) {
+      throw new Error('Invalid timed InputMap action; use action, start, frames and optional route, within 0-599 physics frames')
+    }
+    const end = hold.start + hold.frames
+    const prior = ranges.get(hold.action) ?? []
+    if (prior.some(([start, finish]) => hold.start <= finish && end >= start)) throw new Error('Overlapping or adjacent holds of the same action')
+    prior.push([hold.start, end])
+    ranges.set(hold.action, prior)
+    const event = {type:'action', action:hold.action}
+    const route = hold.route === 'event' ? {as_event:true} : {}
+    events.push({...event,physics_frame:hold.start,...route}, {...event,physics_frame:end,release:true,...route})
+  }
+  events.sort((a,b) => a.physics_frame - b.physics_frame || Number(b.release === true) - Number(a.release === true))
+  return ['input','sequence','--events',JSON.stringify(events)]
+}
+
 export function buildGdaOperation(op, params = {}) {
   switch (op) {
     case 'validate': return ['script', 'validate', '--all']
@@ -71,6 +96,10 @@ export function buildGdaOperation(op, params = {}) {
     case 'perf': return ['perf', 'monitors', '--frames', '60', '--monitor', 'fps', '--monitor', 'draw_calls', '--summary']
     case 'errors': return ['diag', 'errors', '--limit', '20']
     case 'input': {
+      if (params.actions !== undefined) {
+        if (params.action !== undefined || params.key !== undefined || params.frames !== undefined || params.route !== undefined) throw new Error('Choose timed actions or one action/key, not both')
+        return buildInputSequence(params.actions)
+      }
       if (!Number.isInteger(params.frames) || params.frames < 1 || params.frames > 120) throw new Error('hold frames must be 1-120')
       const action=typeof params.action==='string', key=typeof params.key==='string'
       if(action===key)throw Error('Specify exactly one InputMap action or physical key')
@@ -103,9 +132,22 @@ function configuredRuntime() {
   if (gda !== 'gda' && (!isAbsolute(gda) || !existsSync(gda))) throw new Error('Configured GDA executable is missing')
   return {gda,godot}
 }
+/** Transfer typed timed inputs through stdin; the Windows GDA launcher may reparse quoted argv. */
+export function prepareGdaInputTransport(args) {
+  if (args[0] === 'input' && args[1] === 'sequence' && args[2] === '--events' && args.length === 4) {
+    return {args:['input','sequence','--params-json','-'],stdin:JSON.stringify({events:JSON.parse(args[3])})}
+  }
+  return {args,stdin:null}
+}
 async function invoke(runtime, operation, args, project) {
-  const command = [...args, ...(project ? ['--project',project] : []), '--godot',runtime.godot,'--json']
-  const {stdout} = await exec(runtime.gda, command, {windowsHide:true,timeout:60_000,maxBuffer:16*1024*1024, encoding:'utf8', shell:false})
+  const transport = prepareGdaInputTransport(args)
+  const command = [...transport.args, ...(project ? ['--project',project] : []), '--godot',runtime.godot,'--json']
+  const request = exec(runtime.gda, command, {windowsHide:true,timeout:60_000,maxBuffer:16*1024*1024,encoding:'utf8', shell:false})
+  if (transport.stdin !== null) {
+    request.child.stdin.on('error',()=>{}) // The child exit/JSON verdict remains authoritative.
+    request.child.stdin.end(transport.stdin)
+  }
+  const {stdout} = await request
   return assertGdaResult(operation,JSON.parse(stdout))
 }
 function safeRuntimeFolder(project) {
@@ -193,7 +235,7 @@ function writeStopped(project,status) {
 }
 function parseArgs(args) {
   const op=args.shift(), params={}
-  const known=new Set(['workspace','project','scene','action','key','route','frames','seconds','label'])
+  const known=new Set(['workspace','project','scene','action','key','route','frames','seconds','label','actions'])
   while(args.length) {
     const option=args.shift()
     if(!option?.startsWith('--')||!known.has(option.slice(2))||!args.length) throw new Error('Unexpected option: '+option)
@@ -203,6 +245,10 @@ function parseArgs(args) {
   }
   if(params.frames!==undefined) params.frames=Number(params.frames)
   if(params.seconds!==undefined) params.seconds=Number(params.seconds)
+  if(params.actions!==undefined) {
+    if(op!=='input'||params.actions.length>8192)throw new Error('Invalid timed action JSON')
+    params.actions=JSON.parse(params.actions)
+  }
   return {op,params}
 }
 async function main() {
