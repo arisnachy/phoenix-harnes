@@ -534,6 +534,9 @@ export class ReactLoopAgent implements Agent {
       system += '\nYou are the configured PHOENIX agent. Use tool_search for missing capabilities only.'
         + ' For prior facts use memory_search; for conversation history use session_search or session_event_search.'
     }
+    if (tools.some(tool => tool.name === 'skill' || tool.name === 'skill_search')) {
+      system += '\nIf the task skill is known and skill is offered, load it directly once; use skill_search only to find an unknown skill.'
+    }
     return renderResidentLocalPrompt(assembly, remembered ?? this.localePreference(), incomingUserText, repairToolFormat, system.trim())
   }
 
@@ -1193,6 +1196,10 @@ export class ReactLoopAgent implements Agent {
         throw error
       } finally {
         localSummary?.close()
+        const summaryDiagnostics = localSummary?.diagnostics()
+        if (summaryDiagnostics && summaryDiagnostics.requested > 0 && (traceLocalLatency || summaryDiagnostics.emitted === 0)) {
+          console.info('[PHOENIX PUBLIC SUMMARY] ' + JSON.stringify({ turn, step, ...summaryDiagnostics }))
+        }
         this.modelBoundaryActive = false
         if (localLatency) {
           (process as EventEmitter).emit('phoenix:telemetry:usage', {

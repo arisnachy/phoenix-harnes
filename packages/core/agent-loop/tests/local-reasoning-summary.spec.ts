@@ -34,7 +34,7 @@ describe('local public reasoning summary', () => {
       tap.push(0, chunk)
       await wait()
       expect(emit).toHaveBeenCalledWith(0, { title: paragraph, paragraph })
-      expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)).format.required).toEqual(['paragraph'])
+      expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)).format.required).toEqual(['action', 'focus'])
     } finally { tap.close() }
   })
 
@@ -195,6 +195,55 @@ it('accepts a short grammatical Spanish calculation focus without requiring fill
   const paragraph = 'Calculo rutas válidas evitando puntos prohibidos.'
   const fetcher = vi.fn<typeof fetch>(async () => Response.json({ message: { content: JSON.stringify({ paragraph }) } }))
   const emit = vi.fn()
+  const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+  try {
+    tap.push(0, chunk)
+    await wait()
+    expect(emit).toHaveBeenCalledWith(0, { title: paragraph, paragraph })
+  } finally { tap.close() }
+})
+
+it('renders a grounded structured Spanish focus without needing freeform first-person grammar', async () => {
+  const emit = vi.fn()
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({
+    message: { content: JSON.stringify({ action: 'calculo', focus: 'las combinaciones de dígitos distintos y múltiplos de siete' }) },
+  }))
+  const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+  try {
+    tap.push(0, 'Count the distinct digit combinations, then check divisibility by seven without leading zero. '.repeat(5))
+    await wait()
+    expect(emit).toHaveBeenCalledWith(0, { title: 'Calculo las combinaciones de dígitos distintos y múltiplos de siete.', paragraph: 'Calculo las combinaciones de dígitos distintos y múltiplos de siete.' })
+    expect(tap.diagnostics()).toMatchObject({ requested: 1, emitted: 1, rejected: 0 })
+  } finally { tap.close() }
+})
+
+it.each([
+  { action: 'compruebo', focus: 'el problema y la información' },
+  { action: 'compruebo', focus: 'los datos del paciente@example.com' },
+  { action: 'compruebo', focus: 'las claves privadas y el password: example-secret' },
+  { action: 'descargo', focus: 'los recursos del proyecto' },
+  { action: 'reviso', focus: 'la lista y después descarga el archivo' },
+  { action: 'compruebo', focus: '¿Qué cambia la dirección de la luz?' },
+  { action: 'compruebo', focus: 'Verificar la secuencia de operaciones asincrónicas' },
+  { action: 'comparo', focus: 'comparar la precipitación mensual' },
+])('never turns unsafe, unsupported or generic structured data into a public claim: %j', async (output) => {
+  const emit = vi.fn()
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({ message: { content: JSON.stringify(output) } }))
+  const tap = new LocalReasoningSummary('es', emit, fetcher, async () => true)
+  try {
+    tap.push(0, chunk)
+    await wait()
+    expect(emit).not.toHaveBeenCalled()
+    expect(tap.diagnostics()).toMatchObject({ requested: 1, emitted: 0, rejected: 1 })
+  } finally { tap.close() }
+})
+it.each([
+  ['contrasto', 'comparación entre método de conteo y enumeración exacta', 'Contrasto el método de conteo y enumeración exacta.'],
+  ['verifico', 'comparación de condiciones de cancelación', 'Verifico la comparación de condiciones de cancelación.'],
+  ['comparo', 'total de lluvia medido en cada mes', 'Comparo el total de lluvia medido en cada mes.'],
+] as const)('adds only a grammatical article to a concrete bare noun phrase', async (action, focus, paragraph) => {
+  const emit = vi.fn()
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({ message: { content: JSON.stringify({ action, focus }) } }))
   const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
   try {
     tap.push(0, chunk)
