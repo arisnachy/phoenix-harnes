@@ -1,6 +1,12 @@
 import { createPublicKey, randomBytes, randomUUID, verify, type KeyObject } from 'node:crypto'
 import { isIPv4 } from 'node:net'
 
+/**
+ * Reject public IPv4 addresses and allow CGNAT only with explicit private-overlay mode.
+ * @param ip - candidate IPv4 address.
+ * @param overlay - owner-selected private overlay mode.
+ * @returns whether the address may be used by the private mobile gateway.
+ */
 export function privateAddress(ip: string, overlay = false): boolean {
   if (!isIPv4(ip)) return false
   const [a, b = -1] = ip.split('.').map(Number)

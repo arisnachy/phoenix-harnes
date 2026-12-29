@@ -8,7 +8,7 @@ export interface MobileMediaRef {
   width?:number
   height?:number
 }
-export const MOBILE_MEDIA_MAX=32*1024*1024
+const MOBILE_MEDIA_MAX=32*1024*1024
 const chunkBytes=256*1024
 const allowed = new Set([
   'image/png','image/jpeg','image/webp','image/gif','audio/wav','audio/mpeg','audio/ogg','audio/mp4',

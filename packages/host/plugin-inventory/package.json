@@ -44,16 +44,16 @@
   "files": [
     "lib/index.js",
     "lib/invariant.js",
+    "workers/phoenix-local-expert-ecg-image-report.py",
+    "workers/phoenix-local-expert-pulse-digital.py",
+    "workers/phoenix-local-expert-segment.py",
+    "workers/phoenix-local-expert-pdf.py",
     "lib/types/**/*.js",
     "lib/types/**/*.d.ts",
     "lib/typert.host.js",
     "lib/typert.host.d.ts",
     "lib/typert.remote-client.js",
-    "lib/typert.remote-client.d.ts",
-    "workers/phoenix-local-expert-ecg-image-report.py",
-    "workers/phoenix-local-expert-pulse-digital.py",
-    "workers/phoenix-local-expert-segment.py",
-    "workers/phoenix-local-expert-pdf.py"
+    "lib/typert.remote-client.d.ts"
   ],
   "license": "MIT",
   "dependencies": {

@@ -532,11 +532,11 @@ Source: [`packages/hardness/adapters/src/artifact-runtime.ts:19`](../packages/ha
 #### `hardness/delivery` — log-only
 
 ```ts persistence-catalog
-/** Session-local immutable text deliveries and task boundaries. */
+/** Session-local immutable document and visual deliveries and task boundaries. */
 'hardness/delivery': Delivery
 ```
 
-Source: [`packages/hardness/adapters/src/live-delivery.ts:20`](../packages/hardness/adapters/src/live-delivery.ts)
+Source: [`packages/hardness/adapters/src/live-delivery.ts:29`](../packages/hardness/adapters/src/live-delivery.ts)
 
 <a id="hardnesskernel--log-only"></a>
 

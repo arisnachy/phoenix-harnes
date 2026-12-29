@@ -1,4 +1,3 @@
-import type { Context } from '@phoenix-ai/cordis'
 import { Pairings } from './protocol.ts'
 import { MobileDistribution } from './distribution.ts'
 import { certificatePin, startMobileGateway } from './gateway.ts'
@@ -177,20 +176,6 @@ export class MobileAccess {
     this.current?.close()
     delete this.current
   }
-}
-
-declare module '@phoenix-ai/cordis' {
-  interface Context {
-    /** Private mobile session management. No binding until enabled explicitly. */
-    mobileAccess: MobileAccess
-  }
-}
-
-export const name = 'mobile-access'
-export function apply(ctx: Context): void {
-  const service = new MobileAccess()
-  ctx.provide('mobileAccess', service)
-  ctx.effect(() => () => service.stop())
 }
 
 export { LocalAsr } from './asr.ts'

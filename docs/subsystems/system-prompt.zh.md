@@ -19,6 +19,8 @@ interface AssembleContext {
   localToolBudget?: { maxTools: number; maxSchemaChars: number }
   /** Prefer the complete authored persona on a local candidate; the loop verifies that it fits. */
   preferFullLocalPersona?: boolean
+  /** Standalone local greeting or arithmetic, never steering or recovery. */
+  simpleLocalTurn?: boolean
   /** Current human request used for scoped tool presentation, never an authority grant. */
   incomingUserText?: string
   /**

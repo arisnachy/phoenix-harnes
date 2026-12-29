@@ -42,6 +42,11 @@ async function localProfile(directory=profileDir()):Promise<Profile>{
   }
   return { ...receipt,voice:{ asrPython,asrModel,ttsPython,ttsModel } }
 }
+/**
+ * Return only private LAN interfaces and explicitly identified Tailscale overlay interfaces.
+ * @param interfaces - current OS network interface inventory.
+ * @returns addresses available for an owner-selected mobile listener.
+ */
 export function mobileAddresses(interfaces=networkInterfaces()){
   return Object.entries(interfaces).flatMap(([name,list])=>(list??[])
     .filter(n=>n.family==='IPv4'&&!n.internal&&(privateAddress(n.address,false)

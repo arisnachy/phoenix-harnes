@@ -1,5 +1,5 @@
 export type Activity = 'idle' | 'preparing' | 'thinking' | 'searching' | 'browsing' | 'reading' | 'writing' | 'executing' | 'generating-image' | 'verifying' | 'running-tools'
-export interface Summary { title:string; paragraph:string }
+interface Summary { title:string; paragraph:string }
 function record(value:unknown): value is Record<string,unknown> {
   return !!value && typeof value==='object' && !Array.isArray(value)
 }
@@ -17,7 +17,8 @@ function activity(name:unknown): Activity {
 }
 
 /** Mirrors the Desktop's public-only reasoning disclosure, never its underlying thinking blocks. */
-export function projectProgress(events:readonly unknown[],status:string) {
+export function projectProgress(events:readonly unknown[],status:string):
+{ activity:Activity; operations:number; summary?: { title:string; paragraph:string } } | undefined {
   let began=false
   let turn:unknown
   let last:Activity='preparing'

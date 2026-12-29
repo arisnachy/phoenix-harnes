@@ -73,7 +73,7 @@ Where a message came from is itself a merge-extensible sum type:
  * Merge-extensible sum type — plugins add their own `kind`s.
  */
 interface MessageSourceMap {
-  user: { kind: 'user' }
+  user: { kind: 'user'; voiceNote?: FileAttachmentRef }
   plugin: { kind: 'plugin'; plugin: string } & ContextFormed
   model: ModelMessageSource
   tool: ToolMessageSource

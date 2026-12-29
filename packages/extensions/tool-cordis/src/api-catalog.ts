@@ -3728,7 +3728,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AssembleContext',
-    declaration: 'export interface AssembleContext {\n    requestProvider?: string;\n    localToolBudget?: {\n        maxTools: number;\n        maxSchemaChars: number;\n    };\n    preferFullLocalPersona?: boolean;\n    incomingUserText?: string;\n    scope?: ScopeKey;\n    signal?: AbortSignal;\n    omitTools?: boolean;\n    omitRuntimeContext?: boolean;\n}',
+    declaration: 'export interface AssembleContext {\n    requestProvider?: string;\n    localToolBudget?: {\n        maxTools: number;\n        maxSchemaChars: number;\n    };\n    preferFullLocalPersona?: boolean;\n    simpleLocalTurn?: boolean;\n    incomingUserText?: string;\n    scope?: ScopeKey;\n    signal?: AbortSignal;\n    omitTools?: boolean;\n    omitRuntimeContext?: boolean;\n}',
   },
   {
     name: 'AssembledContext',
@@ -4920,7 +4920,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MessageSourceMap',
-    declaration: 'export interface MessageSourceMap {\n    user: {\n        kind: \'user\';\n    };\n    plugin: {\n        kind: \'plugin\';\n        plugin: string;\n    } & ContextFormed;\n    model: ModelMessageSource;\n    tool: ToolMessageSource;\n}',
+    declaration: 'export interface MessageSourceMap {\n    user: {\n        kind: \'user\';\n        voiceNote?: FileAttachmentRef;\n    };\n    plugin: {\n        kind: \'plugin\';\n        plugin: string;\n    } & ContextFormed;\n    model: ModelMessageSource;\n    tool: ToolMessageSource;\n}',
   },
   {
     name: 'MissionComplexity',
@@ -5312,7 +5312,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionEventMap',
-    declaration: 'export interface SessionEventMap {\n    \'turn/start\': {\n        turn: number;\n    };\n    \'turn/end\': {\n        turn: number;\n        reason: TurnEndReason;\n    };\n    \'step/start\': {\n        turn: number;\n        step: number;\n        historyProjection?: {\n            kind: \'conversational-tail\';\n            maxMessages: number;\n            maxChars: number;\n        };\n    };\n    \'step/end\': {\n        turn: number;\n        step: number;\n    };\n    \'user/message\': UserMessage;\n    \'assistant/chunk\': {\n        turn: number;\n        step: number;\n        chunk: StreamChunk;\n    };\n    \'assistant/message\': {\n        turn: number;\n        step: number;\n        message: AssistantMessage;\n        usage?: TokenUsage;\n        interrupted?: true;\n    };\n    \'tool/call\': {\n        turn: number;\n        step: number;\n        callId: CallId;\n        name: string;\n        arguments: string;\n    };\n    \'tool/media-preview\': {\n        callId: CallId;\n        previewId: string;\n        kind: \'reference\' | \'candidate\' | \'accepted\' | \'rejected\' | \'assembly\' | \'progress\';\n        clipId?: string;\n        progress?: {\n            phase: \'references\' | \'rendering\' | \'review\' | \'assembly\' | \'done\';\n            startedAt: number;\n            phaseAt: number;\n            scope?: \'turn\' | \'production\';\n            step?: number;\n            steps?: number;\n            estimate?: {\n                activeSeconds: number;\n                renderSeconds: number;\n                samples: number;\n             /* …truncated — full shape in source */',
+    declaration: 'export interface SessionEventMap {\n    \'turn/start\': {\n        turn: number;\n    };\n    \'turn/end\': {\n        turn: number;\n        reason: TurnEndReason;\n        steering?: true;\n    };\n    \'step/start\': {\n        turn: number;\n        step: number;\n        historyProjection?: {\n            kind: \'conversational-tail\';\n            maxMessages: number;\n            maxChars: number;\n        };\n    };\n    \'step/end\': {\n        turn: number;\n        step: number;\n    };\n    \'user/message\': UserMessage;\n    \'assistant/chunk\': {\n        turn: number;\n        step: number;\n        chunk: StreamChunk;\n    };\n    \'assistant/message\': {\n        turn: number;\n        step: number;\n        message: AssistantMessage;\n        usage?: TokenUsage;\n        interrupted?: true;\n    };\n    \'tool/call\': {\n        turn: number;\n        step: number;\n        callId: CallId;\n        name: string;\n        arguments: string;\n    };\n    \'tool/media-preview\': {\n        callId: CallId;\n        previewId: string;\n        kind: \'reference\' | \'candidate\' | \'accepted\' | \'rejected\' | \'assembly\' | \'progress\';\n        clipId?: string;\n        progress?: {\n            phase: \'references\' | \'rendering\' | \'review\' | \'assembly\' | \'done\';\n            startedAt: number;\n            phaseAt: number;\n            scope?: \'turn\' | \'production\';\n            step?: number;\n            steps?: number;\n            estimate?: {\n                activeSeconds: number;\n                renderSeconds: number;\n                samp /* …truncated — full shape in source */',
   },
   {
     name: 'SessionEventMetadataFilter',
