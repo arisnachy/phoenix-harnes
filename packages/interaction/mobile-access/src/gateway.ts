@@ -1,0 +1,81 @@
+import { X509Certificate } from 'node:crypto'
+import { createServer } from 'node:https'
+import { networkInterfaces } from 'node:os'
+import { Pairings, privateAddress } from './protocol.ts'
+
+type Dispatch = (input: ReturnType<Pairings['authorize']>) => Promise<unknown>
+
+export function certificatePin(cert: string): string {
+  return new X509Certificate(cert).fingerprint256.replaceAll(':', '').toLowerCase()
+}
+
+export function bindAllowed(address: string, port: number, assigned: readonly string[], overlay = false): void {
+  if (!privateAddress(address, overlay) || !assigned.includes(address) || !Number.isInteger(port)
+    || port < 1024 || port > 65535 || port === 3080) throw new Error('Private mobile listener required')
+}
+
+export async function route(pairs: Pairings, path: string, body: string, signature: string, dispatch: Dispatch): Promise<unknown> {
+  if (path === '/command') return dispatch(pairs.authorize(body, signature))
+  if (path !== '/pair' || body.length > 1024) throw new Error('Rejected')
+  const data = JSON.parse(body) as { token?: unknown; publicKey?: unknown }
+  if (typeof data.token !== 'string' || typeof data.publicKey !== 'string' || Object.keys(data).length !== 2) throw new Error('Rejected')
+  return { deviceId: pairs.claim(data.token, data.publicKey, signature), pending: true }
+}
+
+function assignedAddresses(): string[] {
+  return Object.values(networkInterfaces()).flatMap(list => (list ?? []).filter(n => !n.internal && n.family === 'IPv4').map(n => n.address))
+}
+
+/** Explicit opt-in only. Never delegate an arbitrary URL or path to Desktop. */
+export async function startMobileGateway(options: {
+  address: string
+  port: number
+  overlay?: boolean
+  cert: string
+  key: string
+  pairs: Pairings
+  dispatch: Dispatch
+}) {
+  const { address, port, overlay, cert, key, pairs, dispatch } = options
+  bindAllowed(address, port, assignedAddresses(), overlay)
+  if (!new X509Certificate(cert).checkIP(address)) throw new Error('Certificate does not cover interface')
+  const server = createServer({ cert, key, minVersion: 'TLSv1.3', maxHeaderSize: 4096, requestTimeout: 10000 }, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('Content-Type', 'application/json')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    async function handle(): Promise<void> {
+      if (req.method !== 'POST' || req.headers.origin !== undefined || req.headers.cookie !== undefined
+        || req.headers.host !== address + ':' + String(port) || req.headers['content-type'] !== 'application/json'
+        || !privateAddress(req.socket.remoteAddress ?? '', overlay) || !assignedAddresses().includes(address)) throw new Error('Rejected')
+      const signature = req.headers['x-phoenix-signature']
+      if (typeof signature !== 'string' || signature.length > 128) throw new Error('Rejected')
+      const chunks: Buffer[] = []
+      let size = 0
+      for await (const chunk of req as AsyncIterable<Buffer>) {
+        size += chunk.length
+        if (size > 65536) throw new Error('Rejected')
+        chunks.push(chunk)
+      }
+      const body = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))
+      const result = await route(pairs, req.url ?? '', body, signature, dispatch)
+      res.end(JSON.stringify(result))
+    }
+    void handle().catch(() => { res.writeHead(403); res.end('{}') })
+  })
+  server.maxConnections = 16
+  server.setTimeout(15000, socket => socket.destroy())
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen({ host: address, port, exclusive: true }, () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
+  return {
+    fingerprint: certificatePin(cert),
+    close: () => {
+      server.close()
+      server.closeAllConnections()
+    },
+  }
+}
