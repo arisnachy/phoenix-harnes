@@ -10,6 +10,11 @@ const PLAN_NEXT_ACTION_EN = 'describe your task to generate plan'
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
+  'delivery.viewer': '实时交付',
+  'delivery.open': '打开交付视图',
+  'delivery.version': '版本',
+  'delivery.latest': '最新',
+  'delivery.width': '宽度',
   'status.compareRules': '我会核对限制条件，比较可行方案并检查结果。',
   'status.researchPlan': '我会查找相关来源并核对证据。',
   'status.repairPlan': '我会定位原因并验证修复。',
@@ -364,6 +369,11 @@ export type ConversationKey = keyof typeof zh
 
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
+  'delivery.viewer': 'Live delivery',
+  'delivery.open': 'Open delivery viewer',
+  'delivery.version': 'Version',
+  'delivery.latest': 'Latest',
+  'delivery.width': 'Viewer width',
   'status.compareRules': 'I’ll check the constraints, compare valid options and verify the result.',
   'status.researchPlan': 'I’ll look for relevant sources and check the evidence.',
   'status.repairPlan': 'I’ll trace the cause and verify the fix.',
@@ -717,6 +727,11 @@ export const en = {
  * complete English dictionary while the primary conversation path is native. */
 export const es = {
   ...en,
+  'delivery.viewer': 'Entrega en vivo',
+  'delivery.open': 'Abrir visor de entregas',
+  'delivery.version': 'Versión',
+  'delivery.latest': 'Última',
+  'delivery.width': 'Ancho del visor',
   'input.accessMode': 'Modo de acceso, actual: {name}',
   'access.mode.readOnly': 'Solo lectura',
   'access.mode.workspaceWrite': 'Escritura en el espacio de trabajo',

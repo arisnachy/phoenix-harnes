@@ -1049,6 +1049,7 @@ describe('Agent.cancel()', () => {
         { kind: 'aborted', reason: { kind: 'user' } },
         { kind: 'completed' },
       ])
+    expect(agent.session.events.find(event => event.type === 'turn/end')?.data).toMatchObject({ steering: true })
   })
 
   it('steer interrupts an active cooperative tool and immediately replays the steering input', async () => {
@@ -1100,6 +1101,7 @@ describe('Agent.cancel()', () => {
         { kind: 'aborted', reason: { kind: 'user' } },
         { kind: 'completed' },
       ])
+    expect(agent.session.events.find(event => event.type === 'turn/end')?.data).toMatchObject({ steering: true })
   })
 
   it.each([

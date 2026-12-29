@@ -99,11 +99,15 @@ export function requireDirectHuman(ctx: Context, execution: GoalToolExecution): 
  */
 export function requireExplicitGoalRequest(ctx: Context, execution: GoalToolExecution): void {
   requireDirectHuman(ctx, execution)
-  const requested = execution.events.some(event => {
+  const requested = execution.events.some((event) => {
     if (event.type !== 'user/message' || event.data.source.kind !== 'user') return false
-    return event.data.content.some(block => {
+    return event.data.content.some((block) => {
       if (block.type !== 'text') return false
       const content = block.text.normalize('NFKC')
+      // A Live Delivery explanation or quoted command is not an authorization.
+      // oxlint-disable-next-line @stylistic/max-len -- anchored explicit bilingual command
+      const deliveryOptIn = /^\s*(?:(?:por favor[,\s]+|please\s+))?(?:(?:activa|habilita|inicia|usa|start|activate|enable|use)\s+(?:(?:la|el|the)\s+)?(?:entrega\s+en\s+vivo|live\s+delivery)\b|\$ld:go\s+\S)/iu
+      if (deliveryOptIn.test(content)) return true
       // oxlint-disable-next-line @stylistic/max-len -- Explicit bilingual opt-in; mentioning Goal or saying not to activate is not consent.
       const optIn = /\b(?:crea|crear|crees|activa|activar|actives|habilita|habilitar|habilites|inicia|iniciar|uses?|usar|create|start|enable|activate|use)\s+(?:(?:un|una|el|la|the|a|an|modo|mode|nuevo|new)\s+){0,3}(?:goal|objetivo\s+persistente|meta\s+persistente|persistent\s+goal)\b/iu
       // Ignore negative instructions such as "no actives Goal".

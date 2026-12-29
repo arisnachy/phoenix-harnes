@@ -708,6 +708,24 @@ it('projects tools for a resolved local route without changing the configured cl
 
 describe('PHOENIX Local capability-aware discovery', () => {
   it.each([
+    ['Activa entrega en vivo para hacer un informe', true],
+    ['Start live delivery for my report', true],
+    ['Que es la entrega en vivo?', false],
+    ['No actives entrega en vivo', false],
+  ] as const)('offers the native delivery tools only for an explicit activation: %s', async (request, expected) => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    for (const name of ['create_goal', 'ld_begin', 'ld_status', 'unrelated_tool']) ctx.tools.register(tool(name))
+    try {
+      const assembly = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: request })
+      const offered = assembly.tools.map(item => item.name)
+      expect(offered.includes('ld_begin')).toBe(expected)
+      expect(offered.includes('create_goal')).toBe(expected)
+      expect(offered).not.toContain('unrelated_tool')
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it.each([
     ['Crea una demo jugable original de plataformas tipo SNES en Godot nativo, no uses HTML.', true],
     ['Haz un videojuego de plataformas y usa Godot real.', true],
     ['Arregla el juego que no inicia en Godot.', true],

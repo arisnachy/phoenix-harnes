@@ -21,6 +21,8 @@ import { watchQuietTurn } from './watch-quiet-turn.ts'
 import { taskIntent, turnProgress } from './turn-progress.ts'
 import type { AssistantChatData } from '../contract/chat-nodes.ts'
 import { ToolActivityFlow } from './ToolActivityFlow.tsx'
+import { LiveDeliveryViewer } from './LiveDeliveryViewer.tsx'
+import type { HardnessArtifactChatData } from '../conversation-nodes/hardness-artifact.ts'
 import { LivingMascot } from './LivingMascot.tsx'
 import css from './ChatView.module.css'
 
@@ -653,6 +655,8 @@ export function ChatView({
               </button>
             </div>
           )}
+          <LiveDeliveryViewer key={sessionId} sessionId={sessionId} running={running} t={t}
+            versions={chatNodes.flatMap(node => node.kind === 'hardness-artifact' ? [node.data as HardnessArtifactChatData] : [])}/>
           <ToolActivityFlow stopDesktopTurn={stopDesktopTurn}
             sessionId={sessionId}
             inputActions={inputActions}

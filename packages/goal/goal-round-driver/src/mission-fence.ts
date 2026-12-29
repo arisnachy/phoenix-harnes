@@ -130,6 +130,25 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function goalBlockedByClosedUniversalMission(
   session: Pick<Session, 'id' | 'events'>,
 ): boolean {
+  // A terminal or expired delivery fences only its explicitly linked Goal.
+  // The structural read keeps the driver independent from the publishing plugin.
+  const goalEvent = session.events.findLast(event => (event.type as string) === 'goal/change')
+  const goalData: unknown = goalEvent?.data
+  const goalId = isRecord(goalData) && isRecord(goalData.goal) && typeof goalData.goal.id === 'string'
+    ? goalData.goal.id : undefined
+  if (goalId !== undefined) {
+    const delivery = session.events.findLast((event) => {
+      const payload: unknown = event.data
+      return (event.type as string) === 'hardness/delivery' && isRecord(payload) && payload.goalId === goalId
+    })
+    const data: unknown = delivery?.data
+    if (isRecord(data) && (data.closed === true || (typeof data.deadline === 'number'
+      && Number.isFinite(data.deadline) && Date.now() >= data.deadline))) return true
+    if (delivery !== undefined && session.events.some(event => event.seq > delivery.seq
+      && event.type === 'turn/end' && event.data.reason.kind === 'aborted'
+      && event.data.reason.reason.kind === 'user' && event.data.steering !== true)) return true
+  }
+
   // The latest matching checkpoint owns the fence. A NEW mission's active
   // checkpoint supersedes a previous terminal one without reviving old Goals.
   const validPhase = (data: unknown): string | undefined => {

@@ -536,7 +536,7 @@ Source: [`packages/hardness/adapters/src/artifact-runtime.ts:19`](../packages/ha
 'hardness/delivery': Delivery
 ```
 
-Source: [`packages/hardness/adapters/src/live-delivery.ts:19`](../packages/hardness/adapters/src/live-delivery.ts)
+Source: [`packages/hardness/adapters/src/live-delivery.ts:20`](../packages/hardness/adapters/src/live-delivery.ts)
 
 <a id="hardnesskernel--log-only"></a>
 
@@ -1214,7 +1214,7 @@ Source: [`packages/workflow/tool-workflow/src/types.ts:47`](../packages/workflow
  * `whenIdle()` flush themselves. Success commits the turn; rejection is
  * reported live and does not prevent later work.
  */
-'turn/end': { turn: number; reason: TurnEndReason }
+'turn/end': { turn: number; reason: TurnEndReason; steering?: true }
 ```
 
 Types: [TurnEndReason](subsystems/session.md)

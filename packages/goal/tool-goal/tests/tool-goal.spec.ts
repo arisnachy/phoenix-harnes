@@ -253,6 +253,20 @@ describe('goal tool execution authority', () => {
     expect(ctx.goals.get(root.agent)?.objective).toBe('Finish the feature')
   })
 
+  it('accepts explicit live-delivery activation as consent for a persistent Goal', async () => {
+    const { ctx, root } = await harness({ requireJudge: false })
+    openTurn(root, { kind: 'user' }, 'Activa entrega en vivo para construir el informe')
+    const result = await execute(ctx, 'create_goal', { objective: 'Build the report', max_goal_rounds: 9 }, root.agent)
+    expect(resultGoal(result)).toMatchObject({ phase: 'active', objective: 'Build the report' })
+  })
+
+  it.each(['Como activar entrega en vivo?', 'Explica como activar entrega en vivo', 'No actives entrega en vivo'])('denies a mere mention of delivery: %s', async (request) => {
+    const { ctx, root } = await harness({ requireJudge: false })
+    openTurn(root, { kind: 'user' }, request)
+    const result = await execute(ctx, 'create_goal', { objective: 'Unrequested' }, root.agent)
+    expect(result.error?.info?.code).toBe('GOAL_EXPLICIT_OPT_IN_REQUIRED')
+  })
+
   it('denies implicit Goal activation for ordinary tasks or explicit refusal', async () => {
     const { ctx, root } = await harness({ requireJudge: false })
     const ordinary = openTurn(root, { kind: 'user' }, 'Implementa un módulo Python con pruebas pytest y README')

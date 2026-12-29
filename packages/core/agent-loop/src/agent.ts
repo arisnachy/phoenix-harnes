@@ -959,7 +959,11 @@ export class ReactLoopAgent implements Agent {
     } finally {
       try {
         // oxlint-disable-next-line typescript/no-non-null-assertion -- every exit assigns a turn ending
-        this.session.append('turn/end', { turn, reason: turnEnds! })
+        this.session.append('turn/end', { turn, reason: turnEnds!,
+          // An explicit user stop clears this latch; a genuine steering turn must
+          // preserve it durably so delivery recovery cannot confuse feedback with stop.
+          ...(this.resumeInterruptedWorkAfterSteer && turnEnds?.kind === 'aborted'
+            && turnEnds.reason.kind === 'user' ? { steering: true as const } : {}) })
       } catch (error: unknown) {
         this.throwError(error)
       } finally {
