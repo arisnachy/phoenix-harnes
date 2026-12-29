@@ -41,7 +41,7 @@ import {
 } from '@phoenix-ai/dsh-llm'
 import type { Scope } from '@phoenix-ai/dsh-scope'
 import { createScope } from '@phoenix-ai/dsh-scope'
-import { repeatedSelectedDiscovery, stalledDiscovery } from './discovery-loop.js'
+import { offeredRecovery, repeatedSelectedDiscovery, stalledDiscovery } from './discovery-loop.js'
 import type { EpochHeader, RequestContext, Session, SessionId, TurnEndReason, UserMessage } from '@phoenix-ai/dsh-session'
 import { canonicalHeader, headerEquals } from '@phoenix-ai/dsh-session'
 import { joinContextSections, renderCacheFriendlyPrompt, renderContextSections, renderPrompt } from '@phoenix-ai/dsh-system-prompt'
@@ -1472,8 +1472,8 @@ export class ReactLoopAgent implements Agent {
       // never a license to rewrite or omit authored instructions. The exact
       // request is sent to the adapter, which owns admission and explicit errors.
       const stalled = step >= 5 ? stalledDiscovery(this.session.events, turn) : undefined
-      if (stalled) tools = tools.filter(tool => tool.name === stalled)
-      const repeated = !stalled && step >= 4 ? repeatedSelectedDiscovery(this.session.events, turn) : undefined
+      if (stalled) tools = offeredRecovery(tools, stalled)
+      const repeated = !stalled && step >= 3 ? repeatedSelectedDiscovery(this.session.events, turn) : undefined
       const actionable = repeated?.filter(name => tools.some(tool => tool.name === name)) ?? []
       if (actionable.length) tools = tools.filter(tool => tool.name !== 'tool_search')
       system = this.residentLocalSystem(assembly, tools, incomingUserText, repairToolFormat)
@@ -1482,7 +1482,7 @@ export class ReactLoopAgent implements Agent {
         + 'Discovery becomes available again after an action. Never invent a result or permission.'
       if (stalled) {
         system += '\nDiscovery stalled after a rejected call. Stop searching and narrating retries. '
-          + 'Only use the offered action if still requested, authorized and not already performed. '
+          + 'Use an authorized alternative only if it meets the request and the action has not been performed. '
           + 'Otherwise explain the blocker in the user language and end this turn.'
       }
     }
