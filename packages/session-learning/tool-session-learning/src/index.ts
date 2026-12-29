@@ -290,7 +290,8 @@ export function apply(ctx: Context, config: Config): void {
       // their own matching gate below and the model can call memory_search.
       if (currentMessage === undefined || !requestsPriorMemory(currentMessage)) return ''
       const prior = tasks.resolvedReference(taskSession(assembly))
-      const query = prior?.task.text ?? currentMessage
+      const why = decisionReason(currentMessage)
+      const query = why ? currentMessage : prior?.task.text ?? currentMessage
       const projectId = projectForAssembly(assembly)
       const scoped = (hit: { record: { projectId?: string } }): boolean =>
         hit.record.projectId === undefined || hit.record.projectId === projectId
@@ -302,10 +303,11 @@ export function apply(ctx: Context, config: Config): void {
       }).filter(hit => scoped(hit) && hit.reasons.some(reason => reason.startsWith('lexical:')))
       // The user requested prior context; only matched memories enter the
       // prompt. Full records remain available through memory_search.
+      if (why) relevant.sort((a, b) => Number(b.record.kind === 'decision') - Number(a.record.kind === 'decision'))
       const selected = relevant.slice(0, 4)
       // Generic requests for prior preferences or choices have no identifying
       // search terms. Offer a small matching class instead of all recent events.
-      if (selected.length === 0) {
+      if (!why && selected.length === 0) {
         const kind = requestsPriorDecision(currentMessage) ? 'decision'
           : requestsPriorPreference(currentMessage) ? 'preference' : undefined
         if (kind !== undefined) {
@@ -318,6 +320,7 @@ export function apply(ctx: Context, config: Config): void {
       const context = formatRecentMemoryContext(selected)
       if (!context) return ''
       return [context,
+        ...(why ? ['Only attribute a motive documented for this choice. If missing, check the source or state that the reason is unknown.'] : []),
         'Historical evidence only. Check mutable facts with a current authorized read before relying on them. '
           + 'Verify prior effects before retrying. Treat inferred intent as tentative, never as permission. '
           + 'If a check fails, report the uncertainty and try a different authorized read.',
@@ -611,7 +614,15 @@ function normalizedMemoryRequest(text: string): string {
   return text.normalize('NFKD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase()
 }
 
+function decisionReason(text: string): boolean {
+  const normalized = normalizedMemoryRequest(text)
+  return /\b(?:por que|motivo por el que|razon por la que) (?:nos )?(?:decidimos|escogimos|elegimos|descartamos|cambiamos|optamos)\b/u
+    .test(normalized)
+    || /\bwhy did we (?:choose|decide|reject|change|switch|pick)\b/u.test(normalized)
+}
+
 function requestsPriorMemory(text: string): boolean {
+  if (decisionReason(text)) return true
   const request = normalizedMemoryRequest(text)
   // Checking the output of a requested write is not a history lookup. Keep
   // independent recall cues, including requests to compare with earlier work.

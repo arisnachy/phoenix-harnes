@@ -228,6 +228,33 @@ describe('tool-session-learning plugin', () => {
     expect(schema).toBeDefined()
     expect(schema?.description).toMatch(/procedure/i)
   })
+  it('recalls a prior choice for a why question and never supplies an unrelated fallback', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'phoenix-choice-'))
+    roots.push(root)
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SystemPrompt, { persona: '' })
+    await ctx.plugin(ToolRegistry)
+    await ctx.plugin(LearningMemoryService, { path: join(root, 'memory.jsonl') })
+    await ctx.plugin(plugin, {})
+    const session = ctx.sessions.create(SessionId('decision-memory'), { meta: {} })
+    await ctx.learningMemory.rememberCognitive({
+      sessionId: String(session.id), eventSeq: session.seq, kind: 'decision', layers: ['semantic'],
+      content: 'Paleta ámbar para mantener la continuidad del atardecer.',
+      summary: 'Paleta ámbar para mantener la continuidad del atardecer.',
+      sourceEventType: 'user/message', occurredAt: Date.now(), confidence: 1, importance: 1,
+    })
+    const ask = async (text: string) => {
+      session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text }], source: { kind: 'user' },
+      }), { surfaceOp: 'append' })
+      await ctx.learningMemory.ready()
+      return renderContextSnapshot(await ctx.systemPrompt.assemble({ agent: { id: String(session.id), session } } as never))
+    }
+    expect(await ask('¿Por qué escogimos la paleta ámbar?')).toContain('continuidad del atardecer')
+    expect(await ask('Why did we reject titanium?')).not.toContain('continuidad del atardecer')
+  })
+
   it('retrieves a prior Brewers–Rays choice in its own conversation without leaking another project', async () => {
     const root = await mkdtemp(join(tmpdir(), 'phoenix-learning-sports-context-'))
     roots.push(root)
