@@ -54,6 +54,7 @@ import { SystemPrefixObserver } from './cache-prefix.ts'
 import { randomUUID } from 'node:crypto'
 import type { EventEmitter } from 'node:events'
 import { RuntimeContextProjection } from './runtime-context.ts'
+import { clientOriginInstruction } from './client-origin.ts'
 import { executeToolCalls } from './tool-calls.ts'
 import { DEFAULT_AUTO_CONTINUE_MAX_SEGMENTS, DEFAULT_AUTO_CONTINUE_PROVIDERS, DEFAULT_MAX_STEPS_PER_TURN } from './constants.ts'
 import { isExplicitUserStop } from './user-stop.ts'
@@ -1529,6 +1530,11 @@ export class ReactLoopAgent implements Agent {
           && message.content.length === 1 && message.content[0]?.type === 'text'
           && message.content[0].text === 'Continúa en español, también en los avances. Conserva literales, código e identificadores.'))
     }
+    // Derive transport from the current turn's actual durable human input, not conversation text or pairing presence.
+    const turnStart = session.events.findLastIndex(event => event.type === 'turn/start' && event.data.turn === turn)
+    const origin = turnStart < 0 ? undefined : clientOriginInstruction(session.events.slice(turnStart + 1)
+      .flatMap(event => event.type === 'user/message' ? [event.data] : []))
+    if (origin !== undefined) system += '\n\n' + origin
     const header = canonicalHeader({
       config,
       ...preparedCall === undefined ? {} : { adapterDefaults: preparedCall.adapterDefaults },

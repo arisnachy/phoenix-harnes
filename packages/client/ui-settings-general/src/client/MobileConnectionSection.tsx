@@ -1,0 +1,126 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { PropsLocale, PropsRuntime } from '@phoenix-ai/dsh-client-ui-slots'
+import css from './MobileConnectionSection.module.css'
+
+type Props = PropsRuntime<'settings.section'> & PropsLocale<'settings'>
+type MobileStatus = {
+  ready: boolean
+  active: boolean
+  address?: string
+  addresses: { address: string; overlay: boolean }[]
+  sessions: { id: string; label: string }[]
+  devices: { id: string; confirmed: boolean }[]
+}
+type QrReceipt = { qr: string; sha256?: string; manual?: string; expiresAt?: number }
+async function invoke(action:string,extra:Record<string,unknown>={}) {
+  const response=await fetch('/phoenix-mobile/api',{
+    method:'POST',headers:{ 'content-type':'application/json','x-phoenix-mini-browser':'1' },
+    body:JSON.stringify({ action,...extra }),cache:'no-store',credentials:'same-origin',
+  })
+  if(!response.ok)throw Error('mobile-host-rejected')
+  return response.json()
+}
+
+/** Local-owner controls inside the themed Settings shell. Never auto-activates access. */
+export function MobileConnectionSection({ t }:Props) {
+  const [status,setStatus]=useState<MobileStatus>()
+  const [session,setSession]=useState(''),[address,setAddress]=useState('')
+  const [receipt,setReceipt]=useState<QrReceipt>(),[busy,setBusy]=useState(false),[error,setError]=useState(false)
+  const [remaining,setRemaining]=useState(0)
+  const mounted=useRef(true)
+  const refresh=useCallback(async()=>{
+    try{
+      const data=await invoke('status') as MobileStatus
+      if(!mounted.current)return
+      setStatus(data)
+      setSession(previous=>data.sessions.some(x=>x.id===previous)?previous:data.sessions[0]?.id??'')
+      setAddress(previous=>data.address??(data.addresses.some(x=>x.address===previous)?previous:data.addresses[0]?.address??''))
+    }catch{if(mounted.current)setError(true)}
+  },[])
+  useEffect(()=>{
+    mounted.current=true;void refresh()
+    const timer=window.setInterval(()=>void refresh(),4000)
+    return()=>{mounted.current=false;window.clearInterval(timer)}
+  },[refresh])
+  useEffect(()=>{
+    const expiresAt=receipt?.expiresAt
+    if(!expiresAt)return
+    const tick=()=>{
+      const seconds=Math.max(0,Math.ceil((expiresAt-Date.now())/1000))
+      setRemaining(seconds)
+      if(!seconds)setReceipt(undefined)
+    }
+    tick();const timer=window.setInterval(tick,500)
+    return()=>window.clearInterval(timer)
+  },[receipt])
+  async function act(action:string,extra:Record<string,unknown>={}) {
+    setBusy(true);setError(false)
+    try{
+      const data=await invoke(action,extra)
+      if(!mounted.current)return
+      if(typeof data.qr==='string'&&/^data:image\/png;base64,[A-Za-z0-9+/=]+$/u.test(data.qr)&&data.qr.length<500_000){
+        setReceipt({ qr:data.qr,...(typeof data.sha256==='string'?{ sha256:data.sha256 }:{}),
+          ...(typeof data.manual==='string'?{ manual:data.manual }:{}),...(action==='pair'?{ expiresAt:Date.now()+60_000 }:{}) })
+      }else if(action==='stop'||action==='revoke')setReceipt(undefined)
+      await refresh()
+    }catch{if(mounted.current)setError(true)}
+    finally{if(mounted.current)setBusy(false)}
+  }
+  function activate(){
+    if(window.confirm(t('mobile.confirmStart')))void act('start',{ session,address })
+  }
+  return <div className={css.root}>
+    <div className={css.heading}><div><h2>{t('mobile.title')}</h2><p>{t('mobile.description')}</p></div>
+      <span className={css.badge} data-active={status?.active===true}>{status?.active?t('mobile.active'):t('mobile.inactive')}</span></div>
+    {error&&<p role="alert" className={css.alert}>{t('mobile.error')}</p>}
+    <section className={css.card}>
+      <h3>{t('mobile.guide')}</h3>
+      <ol className={css.guide}>
+        <li>{t('mobile.step1')}</li>
+        <li>{t('mobile.step2')}
+          <div className={css.links}>
+            <a href="https://tailscale.com/download/windows" target="_blank" rel="noopener noreferrer">{t('mobile.pcDownload')}</a>
+            <a href="https://play.google.com/store/apps/details?id=com.tailscale.ipn" target="_blank" rel="noopener noreferrer">{t('mobile.androidDownload')}</a>
+            <a href="https://tailscale.com/docs/install/windows" target="_blank" rel="noopener noreferrer">{t('mobile.officialGuide')}</a>
+          </div>
+          <span className={css.badge}>{status?.addresses.some(x=>x.overlay)?t('mobile.tailscaleReady'):t('mobile.tailscalePending')}</span>
+        </li>
+        <li>{t('mobile.step3')}</li><li>{t('mobile.step4')}</li><li>{t('mobile.step5')}</li>
+      </ol>
+    </section>
+    <section className={css.card}>
+      <h3>{t('mobile.network')}</h3><p>{t('mobile.remoteHint')}</p>
+      <label>{t('mobile.session')}<select value={session} onChange={e=>setSession(e.target.value)} disabled={busy}>
+        {!status?.sessions.length&&<option value="">{t('mobile.noSessions')}</option>}
+        {status?.sessions.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}</select></label>
+      <label>{t('mobile.interface')}<select value={address} onChange={e=>setAddress(e.target.value)} disabled={busy||status?.active}>
+        {!status?.addresses.length&&<option value="">{t('mobile.noNetwork')}</option>}
+        {status?.addresses.map(x=><option key={x.address} value={x.address}>{x.address} · {x.overlay?t('mobile.overlay'):t('mobile.lan')}</option>)}</select></label>
+      <div className={css.buttons}>
+        <button type="button" className={css.primary} disabled={busy||!status?.ready||status.active||!address||!session} onClick={activate}>{t('mobile.start')}</button>
+        <button type="button" disabled={busy||!status?.active} onClick={()=>void act('stop')}>{t('mobile.stop')}</button>
+      </div>
+    </section>
+    <section className={css.card}><h3>{t('mobile.install')}</h3><p>{t('mobile.installHint')}</p>
+      <div className={css.buttons}>
+        <button type="button" disabled={busy||!status?.ready} onClick={()=>void act('download')}>{t('mobile.downloadQr')}</button>
+        <button type="button" className={css.primary} disabled={busy||!status?.active||!session} onClick={()=>void act('pair',{ session })}>{t('mobile.pairQr')}</button>
+      </div>
+      {receipt&&<div className={css.qr}><img src={receipt.qr} alt={t('mobile.qrAlt')}/>
+        {receipt.sha256&&<p className={css.hash}>SHA-256: {receipt.sha256}</p>}
+        {receipt.expiresAt&&<p aria-live="polite">{t('mobile.expires')} {remaining}s</p>}
+        {receipt.manual&&<button type="button" onClick={()=>{if(receipt.manual)void navigator.clipboard.writeText(receipt.manual).catch(()=>setError(true))}}>{t('mobile.copy')}</button>}
+      </div>}
+    </section>
+    <section className={css.card}><h3>{t('mobile.devices')}</h3>
+      {!status?.devices.length&&<p>{t('mobile.noDevices')}</p>}
+      {status?.devices.map(device=><div className={css.device} key={device.id}>
+        <span><strong>{device.id.slice(0,8)}</strong> · {device.confirmed?t('mobile.confirmed'):t('mobile.pending')}</span>
+        <button type="button" disabled={busy} onClick={()=>{
+          if(window.confirm(device.confirmed?t('mobile.confirmRevoke'):t('mobile.confirmDevice')))
+            void act(device.confirmed?'revoke':'confirm',{ id:device.id })
+        }}>{device.confirmed?t('mobile.revoke'):t('mobile.confirm')}</button>
+      </div>)}
+    </section>
+  </div>
+}

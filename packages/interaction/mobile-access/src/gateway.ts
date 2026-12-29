@@ -68,7 +68,14 @@ export async function startMobileGateway(options: {
         chunks.push(chunk)
       }
       const body = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))
-      const result = await route(pairs, req.url ?? '', body, signature, dispatch)
+      const result = await route(pairs, req.url ?? '', body, signature, async (input) => {
+        const command = input.command
+        const finalSpeech = (command.kind === 'voice.frame' || command.kind === 'voice.note') && command.end
+        // A valid signed final speech frame may wait for the local ASR worker to warm up.
+        if (finalSpeech) req.socket.setTimeout(95_000)
+        try { return await dispatch(input) }
+        finally { if (finalSpeech) req.socket.setTimeout(15_000) }
+      })
       res.end(JSON.stringify(result))
     }
     void handle().catch(() => { res.writeHead(403); res.end('{}') })

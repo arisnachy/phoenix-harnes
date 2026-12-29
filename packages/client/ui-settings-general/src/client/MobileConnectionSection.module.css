@@ -1,0 +1,23 @@
+.root { display:flex; flex-direction:column; gap:16px; color:var(--dsw-alias-label-primary); max-width:860px; }
+.heading { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; }
+.heading h2 { margin:0 0 8px; font-size:26px; font-weight:600; letter-spacing:-.025em; }
+.root p { margin:6px 0; color:var(--dsw-alias-label-secondary); font-size:14px; line-height:1.55; }
+.badge { border:1px solid var(--dsw-alias-border-l2); border-radius:99px; padding:7px 12px; font-size:12px; white-space:nowrap; }
+.badge[data-active='true'] { color:var(--dsw-alias-brand-primary); border-color:var(--dsw-alias-brand-primary); }
+.card { display:flex; flex-direction:column; gap:12px; border:1px solid var(--dsw-alias-border-l2); border-radius:16px; padding:20px; background:var(--dsw-alias-bg-layer-2); }
+.card h3 { margin:0; font-size:16px; font-weight:650; }
+.card label { display:flex; flex-direction:column; gap:6px; font-size:13px; font-weight:550; }
+.card select { min-width:0; width:100%; font:inherit; color:inherit; background:var(--dsw-alias-bg-module-platform); border:1px solid var(--dsw-alias-border-l2); border-radius:10px; padding:11px; }
+.buttons { display:flex; gap:8px; flex-wrap:wrap; }
+.root button { font:inherit; font-size:13px; font-weight:600; border:1px solid var(--dsw-alias-border-l2); border-radius:10px; padding:10px 14px; color:inherit; background:var(--dsw-alias-bg-module-platform); cursor:pointer; }
+.root button.primary { background:var(--dsw-alias-brand-primary); color:white; border-color:var(--dsw-alias-brand-primary); }
+.root button:disabled { opacity:.5; cursor:not-allowed; }
+.qr { align-self:center; text-align:center; display:flex; flex-direction:column; align-items:center; gap:6px; max-width:100%; }
+.qr img { width:250px; max-width:100%; height:auto; padding:8px; background:white; border-radius:12px; }
+.hash { overflow-wrap:anywhere; font-family:monospace; font-size:11px!important; }
+.device { display:flex; align-items:center; justify-content:space-between; gap:12px; border-top:1px solid var(--dsw-alias-border-l2); padding-top:10px; font-size:13px; }
+.alert { border:1px solid var(--dsw-alias-border-l2); padding:10px 14px; border-radius:10px; }
+@media(max-width:600px){.heading{flex-direction:column}.device{flex-wrap:wrap}.card{padding:14px}}
+.guide { margin:0; padding-inline-start:22px; display:flex; flex-direction:column; gap:12px; font-size:14px; line-height:1.55; }
+.links { display:flex; flex-wrap:wrap; gap:12px; margin:8px 0; }
+.links a { color:var(--dsw-alias-brand-primary); font-size:13px; }

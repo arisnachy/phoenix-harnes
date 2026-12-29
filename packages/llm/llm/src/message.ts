@@ -99,7 +99,7 @@ export type ContextFormed =
  * Merge-extensible sum type — plugins add their own `kind`s.
  */
 export interface MessageSourceMap {
-  user: { kind: 'user'; voiceNote?: FileAttachmentRef }
+  user: { kind: 'user'; voiceNote?: FileAttachmentRef; clientTransport?: 'phoenix-mobile' | 'host-rpc' }
   plugin: { kind: 'plugin'; plugin: string } & ContextFormed
   model: ModelMessageSource
   tool: ToolMessageSource

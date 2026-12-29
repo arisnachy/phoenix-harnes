@@ -551,6 +551,13 @@ function localExplicitImageIntent(text: string): boolean {
   const request = query.trimStart().replace(/^\[finix team\]\s*/u, '')
   if (negatedMediaRequest(query)) return false
   if (localGameArtworkIntent(request)) return true
+  // Spanish follow-ups commonly put the object before an imperative pronoun:
+  // "y una imagen, créala". Require an adjacent explicit creation verb.
+  const objectFirst = new RegExp(
+    String.raw`^(?:y\s+)?(?:una|la|otra|esta|esa)\s+(?:imagen|foto|ilustracion|caricatura|portada)\s*[,;:]?\s+`
+    + String.raw`(?:creala|generala|hazla|dibujala|disenala|renderizala)\b`, 'u',
+  )
+  if (objectFirst.test(request)) return true
   // A pasted production brief is an image request even without an imperative.
   const visualBrief = /^(?:character (?:model sheet|turnaround(?: sheet)?)|ficha visual del personaje)\s+(?:turnaround\s+)?(?:of|for|de)\b/u
   if (visualBrief.test(request)) return true
@@ -2200,6 +2207,34 @@ export class ToolRuntime extends Service {
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
       },
       execute: (args, exec) => {
+        // Some local adapters put search fields inside the semantic intent object.
+        // Recover only explicit bounded query/name fields, never scope or approvals.
+        if(local&&exec.agent&&args&&typeof args==='object'&&!Array.isArray(args)&&'intent' in args
+          &&!('repair' in args)&&!('names' in args)&&!('query' in args)){
+          const intent=args.intent
+          if(intent&&typeof intent==='object'&&!Array.isArray(intent)){
+            const nested=intent as Record<string,unknown>
+            const repair=typeof nested.repair==='string'&&/^[\w.-]{1,160}$/u.test(nested.repair)?nested.repair:undefined
+            const names=Array.isArray(nested.names)&&nested.names.length>0&&nested.names.length<=12
+              &&nested.names.every(n=>typeof n==='string'&&/^[\w.-]{1,160}$/u.test(n))?nested.names:undefined
+            const query=typeof nested.query==='string'&&nested.query.trim()&&nested.query.length<=300?nested.query:undefined
+            if(repair){
+              // Media selection retains its current-human grounding requirement.
+              // Already-admitted exact media may be selected under ordinary discovery.
+              if(repair===LOCAL_VIDEO_TOOL||repair===NATIVE_IMAGE_GENERATION_TOOL){
+                const normal=this.searchMcpTools({ names:[repair],limit:1 },exec.agent)
+                if(normal&&typeof normal==='object'&&!Array.isArray(normal)&&normal.selected===1)return Promise.resolve(normal)
+                return Promise.resolve(this.repairSelection(exec.agent,repair,intent))
+              }
+              return Promise.resolve(this.repairSelection(exec.agent,repair,
+                typeof nested.userQuote==='string'?intent:undefined))
+            }
+            if(names||query)return Promise.resolve(this.searchMcpTools({ ...(names?{ names }:{}),
+              ...(query&&!names?{ query }:{}),...('limit' in args?{ limit:args.limit }:{}) },exec.agent))
+          }
+          return Promise.resolve({ enabled:true,matched:0,selected:0,tools:[],
+            recovery:'Put exact names, query, or repair at the top level of tool_search. No action ran.' })
+        }
         if (local && exec.agent && args && typeof args === 'object' && 'repair' in args && typeof args.repair === 'string') {
           return Promise.resolve(this.repairSelection(exec.agent, args.repair.trim(), 'intent' in args ? args.intent : undefined))
         }

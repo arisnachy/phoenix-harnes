@@ -1,6 +1,12 @@
 import { createPublicKey, randomBytes, randomUUID, verify, type KeyObject } from 'node:crypto'
 import { isIPv4 } from 'node:net'
 
+/**
+ * Reject public IPv4 addresses and allow CGNAT only with explicit private-overlay mode.
+ * @param ip - candidate IPv4 address.
+ * @param overlay - owner-selected private overlay mode.
+ * @returns whether the address may be used by the private mobile gateway.
+ */
 export function privateAddress(ip: string, overlay = false): boolean {
   if (!isIPv4(ip)) return false
   const [a, b = -1] = ip.split('.').map(Number)
@@ -17,10 +23,26 @@ function record(value: unknown): asserts value is Record<string, unknown> {
 }
 
 export interface VoiceFrame { kind: 'voice.frame' | 'voice.note'; stream: string; sequence: number; pcm: string; end: boolean }
-type Command = { kind: 'session.stop' | 'session.read' | 'voice.cancel' | 'voice.start' | 'voice.next' | 'voice.end' } | { kind: 'chat.send'; text: string } | VoiceFrame | { kind:'voice.speak'; seq:number } | { kind:'attachment.read'; id:string; offset:number }
+type Command = { kind: 'session.stop' | 'session.read' | 'voice.cancel' | 'voice.start' | 'voice.end' } | { kind:'voice.next'; expected?:number } | { kind: 'chat.send'; text: string } | VoiceFrame | { kind:'voice.speak'; seq:number }
+  | { kind:'attachment.read'; id:string; offset:number }
+  | { kind:'chat.photo'; jpeg:string; text:string }
 export function parseCommand(value: unknown): Command {
   record(value)
   const { kind, text } = value
+  if(kind==='voice.next' && 'expected' in value){
+    const expected=value.expected
+    check(Object.keys(value).length===2 && typeof expected==='number' && Number.isSafeInteger(expected) && expected>=0)
+    return { kind,expected }
+  }
+  if (kind === 'chat.photo') {
+    const jpeg = value.jpeg
+    check(Object.keys(value).length === 3 && typeof text === 'string' && text.trim() && text.length <= 500)
+    check(typeof jpeg === 'string' && jpeg.length <= 54614 && /^[a-zA-Z0-9_-]+$/u.test(jpeg))
+    const bytes = Buffer.from(jpeg, 'base64url')
+    check(bytes.length <= 40960 && bytes.toString('base64url') === jpeg && bytes.length >= 20)
+    check(bytes.readUInt16BE(0) === 0xffd8 && bytes.readUInt16BE(bytes.length - 2) === 0xffd9)
+    return { kind, jpeg, text }
+  }
   if (kind === 'chat.send') {
     check(Object.keys(value).length === 2 && typeof text === 'string' && text.trim() && text.length <= 16000)
     return { kind, text }
@@ -58,9 +80,12 @@ interface Scope {
 
 interface Device extends Scope {
   key: KeyObject
+  previous?:string
+  replacement?:()=>Promise<string>
   confirmed: boolean
   counter: number
   requests: Set<string>
+  reads: Set<string>
 }
 
 function signed(key: KeyObject, body: string, signature: string): boolean {
@@ -89,7 +114,8 @@ export class Pairings {
     check(key.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails?.namedCurve === 'prime256v1' && signed(key, token, proof))
     delete this.invitation
     const id = randomUUID()
-    this.devices.set(id, { ...invitation.scope, key, confirmed: false, counter: 0, requests: new Set() })
+    this.devices.set(id, { ...invitation.scope, expires: this.now() + 300000, key, confirmed: false, counter: 0,
+      requests: new Set(), reads: new Set() })
     return id
   }
 
@@ -116,11 +142,38 @@ export class Pairings {
     device.expires = this.now() + 86400000
   }
 
+  deleted(session:string,createEmpty:()=>Promise<string>):string[]{
+    const affected:string[]=[]
+    if(this.invitation?.scope.session===session)delete this.invitation
+    for(const [id,device] of this.devices){
+      if(device.session!==session||device.replacement)continue
+      if(!device.confirmed||device.expires<=this.now()){this.devices.delete(id);continue}
+      let pending:Promise<string>|undefined
+      device.replacement=()=>pending??=createEmpty()
+      affected.push(id)
+    }
+    return affected
+  }
+
+  async replace(id:string,from:string):Promise<string>{
+    const device=this.devices.get(id)
+    check(device?.confirmed&&device.expires>this.now()&&device.actions.includes('session.read'))
+    if(device.previous===from&&!device.replacement)return device.session
+    check(device.session===from&&device.replacement)
+    const next=await device.replacement()
+    check(this.devices.get(id)===device&&device.expires>this.now()&&next!==from&&!!next)
+    check(device.session===from||device.session===next)
+    device.previous=from
+    device.session=next
+    delete device.replacement
+    return next
+  }
+
   revoke(id: string): void { this.devices.delete(id) }
 
   permits(deviceId: string, workspace: string, session: string, action: Command['kind']): boolean {
     const device = this.devices.get(deviceId)
-    return !!device?.confirmed && device.expires > this.now() && device.workspace === workspace &&
+    return !!device?.confirmed && !device.replacement && device.expires > this.now() && device.workspace === workspace &&
       device.session === session && device.actions.includes(action)
   }
 
@@ -132,14 +185,28 @@ export class Pairings {
     check(Object.keys(input).length === 8 && version === 1 && typeof deviceId === 'string')
     const device = this.devices.get(deviceId)
     check(device?.confirmed && device.expires > this.now() && signed(device.key, body, signature))
-    check(device.workspace === workspace && device.session === session)
+    check(device.workspace === workspace && typeof session==='string')
+    const replacing=!!device.replacement||device.session!==session
+    check(device.session===session||device.previous===session)
     check(typeof timestamp === 'number' && Math.abs(timestamp - this.now()) <= 30000)
     check(typeof counter === 'number' && Number.isSafeInteger(counter) && counter > device.counter)
-    check(typeof requestId === 'string' && /^[a-zA-Z0-9_-]{8,80}$/u.test(requestId) && !device.requests.has(requestId))
+    check(typeof requestId === 'string' && /^[a-zA-Z0-9_-]{8,80}$/u.test(requestId)
+      && !device.requests.has(requestId) && !device.reads.has(requestId))
     const command = parseCommand(input.command)
-    check(device.actions.includes(command.kind) && device.requests.size < 50000)
+    if(replacing)check(command.kind==='session.read')
+    // Signed monotonic counters still reject any replay after read IDs age out.
+    // Keep mutating IDs for the entire authorization lifetime.
+    const read=command.kind==='session.read'||command.kind==='attachment.read'||
+      (command.kind==='voice.next'&&command.expected!==undefined)
+    check(device.actions.includes(command.kind) && (read||device.requests.size < 50000))
     device.counter = counter
-    device.requests.add(requestId)
-    return { deviceId, workspace: device.workspace, session: device.session, command, requestId }
+    if(read){
+      device.reads.add(requestId)
+      if(device.reads.size>4096){
+        const first=device.reads.values().next()
+        if(!first.done)device.reads.delete(first.value)
+      }
+    }else device.requests.add(requestId)
+    return { deviceId, workspace: device.workspace, session, command, requestId, ...(replacing?{ replacing:true }:{}) }
   }
 }

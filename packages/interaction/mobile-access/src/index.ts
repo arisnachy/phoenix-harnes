@@ -1,8 +1,7 @@
-import type { Context } from '@phoenix-ai/cordis'
 import { Pairings } from './protocol.ts'
 import { MobileDistribution } from './distribution.ts'
 import { certificatePin, startMobileGateway } from './gateway.ts'
-import { sessionDispatch, submitMobileMessage, visibleAssistantText, type NoteAttachment } from './session-dispatch.ts'
+import { sessionDispatch, submitMobileMessage, visibleAssistantText, type NoteAttachment, type PhotoAttachment } from './session-dispatch.ts'
 import { pcmWave } from './note.ts'
 import { MobileSpeech, type Recognize } from './speech.ts'
 import type { ReadMedia } from './media.ts'
@@ -21,13 +20,17 @@ interface HostOptions {
   recognize?: Recognize
   synthesize?: Synthesize
   closeVoice?: () => void
+  prepareVoice?: () => void
   readMedia?: ReadMedia
+  savePhoto?: (bytes:Buffer)=>Promise<PhotoAttachment>
   saveNote?: (bytes:Buffer)=>Promise<NoteAttachment>
   resolve: Parameters<typeof sessionDispatch>[1]
   message: Parameters<typeof sessionDispatch>[2]
 }
 
 interface Active {
+  address: string
+  overlay: boolean
   speech?: MobileSpeech
   speaker?: MobileSpeaker
   calls:Map<string,{ session:string;after:number;spoken:number }>
@@ -63,8 +66,21 @@ export class MobileAccess {
       const server = await startMobileGateway({
         address, port, cert, key, overlay, pairs, takeApk: path => release.take(path),
         dispatch: async (input) => {
+          if(input.replacing){
+            const next=await pairs.replace(input.deviceId,input.session)
+            return { deleted:true,previous:input.session,replacement:next }
+          }
           const agent=resolve(input.session)
           const local=()=>agent?.id===input.session&&(agent.session.requestContext()?.provider??agent.options.provider)==='phoenix-local'
+          const photoAllowed=()=>local() && resolve(input.session)===agent &&
+            pairs.permits(input.deviceId,input.workspace,input.session,'chat.photo') &&
+            pairs.permits(input.deviceId,input.workspace,input.session,'chat.send')
+          if(input.command.kind==='chat.photo'){
+            if(!agent||!config.savePhoto||!photoAllowed())throw Error('Image access denied')
+            const attachment=await config.savePhoto(Buffer.from(input.command.jpeg,'base64url'))
+            if(!photoAllowed())throw Error('Image access revoked')
+            return submitMobileMessage(agent,message,input.command.text,undefined,attachment)
+          }
           const callReady=()=>!!speech&&!!speaker&&local()&&
             ['voice.start','voice.end','voice.speak','voice.next','voice.frame','voice.cancel','chat.send'].every(action=>
               pairs.permits(input.deviceId,input.workspace,input.session,action as Parameters<Pairings['permits']>[3]))
@@ -73,9 +89,12 @@ export class MobileAccess {
             if(calls.size>=16&&!call)throw Error('Call capacity reached')
             if(!callReady()||!agent)throw Error('Local call unavailable')
             speech?.cancel(input.deviceId);speaker?.cancel(input.deviceId)
+            // Overlap both CPU cold starts with the caller's first utterance.
+            // Do not start workers on pairing, status polling or an unauthorized call.
+            config.prepareVoice?.()
             const after=agent.session.events.at(-1)?.seq??0
             calls.set(input.deviceId,{ session:input.session,after,spoken:after })
-            return { status:'listening',after }
+            return { status:'listening',after,earlyVoice:true }
           }
           if(input.command.kind==='voice.end'){
             calls.delete(input.deviceId);speech?.cancel(input.deviceId);speaker?.cancel(input.deviceId)
@@ -83,14 +102,14 @@ export class MobileAccess {
           }
           if(input.command.kind==='voice.speak'||input.command.kind==='voice.next'){
             if(!callReady()||!agent||!speaker||!call||call.session!==input.session)throw Error('Local call unavailable')
-            if(input.command.kind==='voice.next')return speaker.next(input.deviceId)
+            if(input.command.kind==='voice.next')return speaker.next(input.deviceId,input.command.expected)
             if(input.command.kind!=='voice.speak')throw Error('Voice output unavailable')
             const seq=input.command.seq
             if(seq<=call.after||seq<=call.spoken)throw Error('Voice response unavailable')
             const text=visibleAssistantText(agent,seq)
             if(!text)throw Error('Voice response unavailable')
             speaker.start(input.deviceId,text);call.spoken=seq
-            return { status:'speaking' }
+            return { status:'speaking', cursor:true }
           }
           if (input.command.kind === 'voice.cancel') {
             if (!speech) throw new Error('Voice unavailable')
@@ -121,7 +140,8 @@ export class MobileAccess {
           }
           const result = await dispatch(input)
           if(input.command.kind==='attachment.read'&&!pairs.permits(input.deviceId,input.workspace,input.session,'attachment.read'))throw new Error('Attachment access revoked')
-          if (input.command.kind === 'session.read') return { ...result, mediaAvailable: !!config.readMedia && pairs.permits(input.deviceId,input.workspace,input.session,'attachment.read'), callAvailable:callReady(),voiceAvailable: !!speech && !!config.saveNote && local() &&
+          if (input.command.kind === 'session.read') return { ...result, ...(call&&call.session===input.session?{ voiceAfter:call.after }:{}), photoAvailable:!!config.savePhoto&&photoAllowed(),
+            mediaAvailable: !!config.readMedia && pairs.permits(input.deviceId,input.workspace,input.session,'attachment.read'), callAvailable:callReady(),voiceAvailable: !!speech && !!config.saveNote && local() &&
             pairs.permits(input.deviceId,input.workspace,input.session,'voice.note') &&
             pairs.permits(input.deviceId,input.workspace,input.session,'voice.cancel') &&
             pairs.permits(input.deviceId,input.workspace,input.session,'chat.send') }
@@ -133,7 +153,7 @@ export class MobileAccess {
         throw new Error('Mobile access stopped')
       }
       this.current = {
-        pairs,release,close:server.close,workspace,resolve,mediaReady:!!config.readMedia,
+        pairs,release,close:server.close,workspace,resolve,address,overlay,mediaReady:!!config.readMedia,
         noteReady:!!config.saveNote,calls,...(speaker?{ speaker }:{}),
         ...(config.closeVoice?{ closeVoice:config.closeVoice }:{}),...(speech?{ speech }:{}),
       }
@@ -145,7 +165,8 @@ export class MobileAccess {
     return this.current
   }
 
-  status() { return { active: !!this.current, devices: this.current?.pairs.list() ?? [] } }
+  status() { return { active: !!this.current, devices: this.current?.pairs.list() ?? [],
+    ...(this.current?{ address:this.current.address,overlay:this.current.overlay }:{}) } }
   download() { return this.active().release.download() }
   invite(id: string, actions: Parameters<Pairings['invite']>[2]) {
     const { workspace, resolve, release } = this.active()
@@ -157,6 +178,15 @@ export class MobileAccess {
   }
 
   confirm(id: string) { this.active().pairs.confirm(id) }
+  deleted(session:string, createEmpty:()=>Promise<string>){
+    const active=this.current
+    if(!active)return
+    for(const id of active.pairs.deleted(session,createEmpty)){
+      active.calls.delete(id)
+      active.speech?.cancel(id)
+      active.speaker?.cancel(id)
+    }
+  }
   revoke(id: string) {
     const active = this.active()
     active.pairs.revoke(id)
@@ -174,20 +204,6 @@ export class MobileAccess {
     this.current?.close()
     delete this.current
   }
-}
-
-declare module '@phoenix-ai/cordis' {
-  interface Context {
-    /** Private mobile session management. No binding until enabled explicitly. */
-    mobileAccess: MobileAccess
-  }
-}
-
-export const name = 'mobile-access'
-export function apply(ctx: Context): void {
-  const service = new MobileAccess()
-  ctx.provide('mobileAccess', service)
-  ctx.effect(() => () => service.stop())
 }
 
 export { LocalAsr } from './asr.ts'

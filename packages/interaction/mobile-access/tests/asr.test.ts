@@ -10,6 +10,8 @@ test('uses bounded binary PCM, retains a warm recognizer and cancels without pub
   ].join('')
   const asr = new LocalAsr(process.execPath,['-e',script],{ timeoutMs:3000 })
   try {
+    asr.warm()
+    await new Promise(resolve=>setTimeout(resolve,100))
     const pcm = Buffer.alloc(640)
     assert.equal(await asr.recognize(pcm,new AbortController().signal),'1:640')
     assert.equal(await asr.recognize(pcm,new AbortController().signal),'2:640')

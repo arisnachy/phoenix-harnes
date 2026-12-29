@@ -17,6 +17,13 @@ import org.json.JSONObject;
 final class Channel {
     private final SharedPreferences prefs;
     private static final String ALIAS = "phoenix-mobile-v1";
+    private String tlsPin;private SSLSocketFactory tlsFactory;
+    static final class AccessRejected extends IOException { AccessRejected(){super("access rejected");} }
+    private static Channel instance;
+    static synchronized Channel shared(SharedPreferences prefs){
+        if(instance==null)instance=new Channel(prefs);
+        return instance;
+    }
     Channel(SharedPreferences prefs) { this.prefs = prefs; }
 
     static JSONObject invitation(String value) throws Exception {
@@ -34,8 +41,8 @@ final class Channel {
         return obj;
     }
 
-    private JSONObject post(JSONObject target, String path, String body, String signature) throws Exception {
-        final String pin = target.getString("pin");
+    private SSLSocketFactory factory(String pin)throws Exception {
+        if(pin.equals(tlsPin)&&tlsFactory!=null)return tlsFactory;
         SSLContext tls = SSLContext.getInstance("TLSv1.3");
         tls.init(null, new TrustManager[]{new X509TrustManager() {
             public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
@@ -47,20 +54,26 @@ final class Channel {
                 } catch (GeneralSecurityException e) { throw new CertificateException(e); }
             }
         }}, null);
+        tlsPin=pin;tlsFactory=tls.getSocketFactory();return tlsFactory;
+    }
+    private JSONObject post(JSONObject target,String path,String body,String signature)throws Exception{
         URL url = new URL("https",target.getString("address"),target.getInt("port"),path);
         HttpsURLConnection c = (HttpsURLConnection)url.openConnection(Proxy.NO_PROXY);
+        boolean success=false;
         try {
-            c.setSSLSocketFactory(tls.getSocketFactory());
+            c.setSSLSocketFactory(factory(target.getString("pin")));
             c.setInstanceFollowRedirects(false);
             c.setUseCaches(false);
             c.setConnectTimeout(4000);
-            c.setReadTimeout(8000);
+            JSONObject payload=new JSONObject(body);JSONObject speech=payload.optJSONObject("command");
+            boolean finalVoice=speech!=null&&speech.optBoolean("end")&&java.util.Arrays.asList("voice.frame","voice.note").contains(speech.optString("kind"));
+            c.setReadTimeout(finalVoice?90000:8000);
             c.setRequestMethod("POST");
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type","application/json");
             c.setRequestProperty("X-Phoenix-Signature",signature);
             try (OutputStream out = c.getOutputStream()) { out.write(body.getBytes(StandardCharsets.UTF_8)); }
-            if (c.getResponseCode() != 200) throw new IOException("access");
+            if (c.getResponseCode() != 200) throw new AccessRejected();
             try (InputStream in = c.getInputStream(); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
                 byte[] buf = new byte[8192];
                 int n;
@@ -68,11 +81,19 @@ final class Channel {
                     if (bytes.size() + n > 4194304) throw new IOException();
                     bytes.write(buf,0,n);
                 }
-                return new JSONObject(bytes.toString("UTF-8"));
+                JSONObject result=new JSONObject(bytes.toString("UTF-8"));success=true;return result;
             }
-        } finally { c.disconnect(); }
+        } finally { if(!success)c.disconnect(); }
     }
 
+    static String pairingError(Exception error) {
+        if(error instanceof AccessRejected)return "Desktop rechazó la invitación. Genera un QR nuevo y confirma antes de que caduque.";
+        if(error instanceof SSLException)return "La conexión cifrada no se pudo verificar. Comprueba la huella SHA-256 y genera otro QR.";
+        if(error instanceof SocketTimeoutException||error instanceof ConnectException||error instanceof NoRouteToHostException)
+            return "No pude llegar a tu PC. Comprueba el mismo Wi-Fi, acceso privado y firewall local.";
+        if(error instanceof GeneralSecurityException)return "Android no pudo preparar la clave privada de vinculación. Inténtalo otra vez.";
+        return "No se pudo vincular. Comprueba que el acceso privado está activo y genera un QR nuevo.";
+    }
     synchronized void pair(JSONObject target) throws Exception {
         KeyPairGenerator gen = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore");
         gen.initialize(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
@@ -92,7 +113,10 @@ final class Channel {
         return request(command);
     }
 
+    private volatile boolean changingChat;
+    void chatReady(){changingChat=false;}
     synchronized JSONObject request(JSONObject command) throws Exception {
+        if(changingChat)throw new AccessRejected();
         JSONObject dest = new JSONObject(prefs.getString("target",""));
         long next = prefs.getLong("counter",0)+1;
         if (!prefs.edit().putLong("counter",next).commit()) throw new IOException();
@@ -104,10 +128,19 @@ final class Channel {
         String body = payload.toString();
         return post(dest,"/command",body,MobileWire.sign((PrivateKey)store.getKey(ALIAS,null),body));
     }
+    synchronized void replaceDeleted(JSONObject receipt)throws Exception{
+        JSONObject dest=new JSONObject(prefs.getString("target",""));
+        String next=receipt.getString("replacement");
+        if(!receipt.getBoolean("deleted")||!dest.getString("session").equals(receipt.getString("previous"))||
+            !next.matches("session-[0-9a-f-]{36}")||next.equals(dest.getString("session")))throw new IOException();
+        if(!prefs.edit().putString("target",dest.put("session",next).toString()).commit())throw new IOException();
+        changingChat=true;
+    }
     synchronized void forget() throws Exception {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
         store.deleteEntry(ALIAS);
+        tlsFactory=null;tlsPin=null;
         if (!prefs.edit().clear().commit()) throw new IOException();
     }
 }

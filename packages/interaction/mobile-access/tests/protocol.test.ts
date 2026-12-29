@@ -35,6 +35,9 @@ test('short-lived pairing, signed session scope, replay and revocation', () => {
   })
   const accept = (s:string) => pairs.authorize(s,proof(s))
   assert.throws(() => accept(body(1)))
+  now += 120000 // QR is consumed; confirmation remains available for five minutes.
+  assert.equal(pairs.list().length, 1)
+  assert.throws(() => accept(body(1)))
   pairs.confirm(id)
   assert.throws(() => pairs.authorize(body(1),proof(body(2))))
   assert.throws(() => accept(body(1,'chat2')))
@@ -43,4 +46,67 @@ test('short-lived pairing, signed session scope, replay and revocation', () => {
   assert.throws(() => accept(body(1)))
   pairs.revoke(id)
   assert.throws(() => accept(body(2)))
+})
+
+
+test('unconfirmed device expires five minutes after claiming a still-valid invitation',()=>{
+  let now=100000
+  const pairs=new Pairings(()=>now)
+  const keys=generateKeyPairSync('ec',{ namedCurve:'prime256v1' })
+  const pub=keys.publicKey.export({ type:'spki',format:'der' }).toString('base64')
+  const invite=pairs.invite('workspace','chat1',['chat.send'])
+  const id=pairs.claim(invite,pub,sign('sha256',Buffer.from(invite),keys.privateKey).toString('base64'))
+  now+=299000; assert.equal(pairs.list().length,1)
+  now+=1000; assert.deepEqual(pairs.list(),[]); assert.throws(()=>pairs.confirm(id))
+})
+
+test('audio cursor must be a nonnegative integer, legacy devices remain supported',()=>{
+  for(const expected of [-1,1.5,null,'0'])assert.throws(()=>parseCommand({ kind:'voice.next',expected }))
+  for(const cmd of [{ kind:'voice.next' },{ kind:'voice.next',expected:0 }])assert.deepEqual(parseCommand(cmd),cmd)
+})
+
+test('only confirmed deletion rotates a binding, lost receipts retry safely, old writes and foreign chats fail',async()=>{
+  const pairs=new Pairings()
+  const keys=generateKeyPairSync('ec',{ namedCurve:'prime256v1' })
+  const pub=keys.publicKey.export({ type:'spki',format:'der' }).toString('base64')
+  const proof=(s:string)=>sign('sha256',Buffer.from(s),keys.privateKey).toString('base64')
+  const token=pairs.invite('workspace','old',['chat.send','session.read'])
+  const deviceId=pairs.claim(token,pub,proof(token))
+  pairs.confirm(deviceId)
+  let counter=0
+  const send=(session:string,command:unknown={ kind:'session.read' })=>{
+    const body=JSON.stringify({ version:1,deviceId,workspace:'workspace',session,counter:++counter,
+      timestamp:Date.now(),requestId:'request-'+counter,command })
+    return pairs.authorize(body,proof(body))
+  }
+  assert.equal(send('old').replacing,undefined)
+  await assert.rejects(pairs.replace(deviceId,'old'))
+  let launches=0
+  const fresh=async()=>{launches++;return 'fresh'}
+  assert.deepEqual(pairs.deleted('unrelated',fresh),[])
+  assert.deepEqual(pairs.deleted('old',fresh),[deviceId])
+  assert.deepEqual(pairs.deleted('old',fresh),[])
+  assert.equal(send('old').replacing,true)
+  const write={ kind:'chat.send',text:'hello' }
+  assert.throws(()=>send('old',write))
+  assert.throws(()=>send('other'))
+  const next=()=>pairs.replace(deviceId,'old')
+  assert.deepEqual(await Promise.all([next(),next()]),['fresh','fresh'])
+  assert.equal(send('old').replacing,true)
+  assert.equal(await next(),'fresh')
+  assert.equal(launches,1)
+  assert.throws(()=>send('old',write))
+  assert.equal(send('fresh',write).session,'fresh')
+  pairs.revoke(deviceId)
+  await assert.rejects(next())
+  assert.throws(()=>send('fresh'))
+})
+
+test('image uploads reject files, unexpected paths, oversize and untrusted metadata',()=>{
+  const jpeg=Buffer.concat([Buffer.from([255,216]),Buffer.alloc(40),Buffer.from([255,217])]).toString('base64url')
+  const cmd={ kind:'chat.photo',text:'Describe',jpeg }
+  assert.deepEqual(parseCommand(cmd),cmd)
+  for(const bad of [{ path:'x' },{ text:' ' },{ jpeg:'abc' },{ jpeg:'A'.repeat(55000) },{ width:1 }]){
+    assert.throws(()=>parseCommand({ ...cmd,...bad }))
+  }
 })

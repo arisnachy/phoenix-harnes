@@ -2889,6 +2889,9 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               details: { reason: 'the session is not owned by this web host' },
             })
           }
+          const mobileWorkspace = ctx.workspaceRegistry.list().find(item => item.sessionIds.includes(sessionId))
+          const mobileCwd = live?.session.header.cwd
+          const mobilePreset = live && resolveSessionPreset(live.session)
           if (owner !== undefined) {
             // Owner disposal cancels/drains the running loop and removes the
             // attached Session. Persistence retirement then finishes its final
@@ -2911,6 +2914,20 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             })
           }
           await ctx.workspaceRegistry.forgetSession(sessionId)
+          if (live && mobileCwd) {
+            try {
+              ctx.emit('session/durably-deleted', String(sessionId), async () => {
+                if (mobileWorkspace && !ctx.workspaceRegistry.list().includes(mobileWorkspace)) throw Error('Workspace unavailable')
+                const next = `session-${randomUUID()}` as SessionId
+                const fresh = await ensureSession(next, mobileCwd, false, mobilePreset)
+                if (!sessionBlank(fresh.session)) throw Error('Expected an empty session')
+                if (mobileWorkspace) await mobileWorkspace.attachSession(next)
+                return String(next)
+              })
+            } catch {
+              ctx.logger.warn('Mobile notification unavailable after session deletion')
+            }
+          }
           return ok(request, { deleted: true as const })
         } catch (error: unknown) {
           return err(request, {
@@ -3042,6 +3059,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const source: MessageSource = {
           kind: 'user',
           rpcId: request.rpcId,
+          clientTransport: 'host-rpc',
           ...(canonicalTimeZone === undefined ? {} : { clientTimeZone: canonicalTimeZone }),
         }
         const hasImage = content.some(part => part.type === 'image')
@@ -3357,6 +3375,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             source: {
               kind: 'user',
               rpcId: request.rpcId,
+              clientTransport: 'host-rpc',
               ...(canonicalTimeZone === undefined ? {} : { clientTimeZone: canonicalTimeZone }),
             },
             signal,

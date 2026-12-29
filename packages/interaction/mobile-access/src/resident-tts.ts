@@ -25,6 +25,14 @@ export class ResidentTts{
   private readonly timeoutMs:number
   constructor(executable:string,args:readonly string[],timeoutMs=20000){this.executable=executable;this.args=args;this.timeoutMs=timeoutMs}
 
+  /** Prepare the private CPU voice worker after an authorized call starts. */
+  warm(): void {
+    if(this.child)return
+    this.start()
+    this.idle=setTimeout(()=>this.close(),120000)
+    this.idle.unref()
+  }
+
   readonly synthesize:Synthesize=async function*(this:ResidentTts,text:string,signal:AbortSignal){
     if(this.job||!text.trim()||text.length>4000||signal.aborted)throw Error('Voice unavailable')
     clearTimeout(this.idle)

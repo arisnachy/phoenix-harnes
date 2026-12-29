@@ -1,8 +1,14 @@
 {
   "name": "@phoenix-ai/dsh-mobile-access",
   "version": "0.1.1-rc.2",
-  "publishConfig": {"access": "public"},
-  "repository": {"type": "git", "url": "git+https://github.com/arisnachy/phoenix-harnes.git", "directory": "packages/interaction/mobile-access"},
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/arisnachy/phoenix-harnes.git",
+    "directory": "packages/interaction/mobile-access"
+  },
   "type": "module",
   "description": "Private Android session and device gateway for PHOENIX",
   "license": "MIT",
@@ -14,26 +20,34 @@
   "peerDependencies": {
     "@phoenix-ai/dsh-agent": "workspace:^",
     "@phoenix-ai/dsh-llm": "workspace:^",
-    "@phoenix-ai/cordis": "workspace:^"
+    "@phoenix-ai/cordis": "workspace:^",
+    "@phoenix-ai/dsh-invariants": "workspace:^"
   },
   "devDependencies": {
     "@types/qrcode": "1.5.6",
     "@phoenix-ai/dsh-agent": "workspace:^",
     "@phoenix-ai/dsh-llm": "workspace:^",
-    "@phoenix-ai/cordis": "workspace:^"
+    "@phoenix-ai/cordis": "workspace:^",
+    "@phoenix-ai/dsh-invariants": "workspace:^"
   },
   "exports": {
     ".": {
       "types": "./lib/types/index.d.ts",
       "default": "./lib/index.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./invariant": {
+      "types": "./lib/types/invariant.d.ts",
+      "default": "./lib/invariant.js"
+    }
   },
   "files": [
     "lib/index.js",
-    "lib/types/**/*.d.ts",
-    "runtime/*.py",
+    "lib/invariant.js",
+    "runtime/local-asr.py",
+    "runtime/local-piper.py",
     "runtime/PHOENIX-Mobile.apk",
-    "runtime/runtime-v1.json"
+    "runtime/runtime-v1.json",
+    "lib/types/**/*.d.ts"
   ]
 }

@@ -40,7 +40,7 @@ interface SessionEventMap {
    * `whenIdle()` flush themselves. Success commits the turn; rejection is
    * reported live and does not prevent later work.
    */
-  'turn/end': { turn: number; reason: TurnEndReason }
+  'turn/end': { turn: number; reason: TurnEndReason; steering?: true }
   /** Opens step `step` of turn `turn` — one model call plus the tool executions it requested. */
   'step/start': {
     turn: number
@@ -1005,6 +1005,24 @@ Emitted once when an announced session leaves the store, including publication r
 ```
 
 Types: [Scoped](scope.md)
+
+Source: [`packages/core/session/src/index.ts`](../../packages/core/session/src/index.ts)
+
+<a id="sessiondurably-deleted--emit"></a>
+
+#### `session/durably-deleted` — emit
+
+Emitted only after durable deletion. Subscribers may request a new empty session in the same workspace.
+
+```ts cordis-catalog
+/**
+ * Emitted only after durable deletion. Subscribers may request a new empty session in the same workspace.
+ * @mode emit
+ * @param id - the durably deleted session identity.
+ * @param createEmpty - creates an empty session in the same authorized workspace.
+ */
+'session/durably-deleted'(id: string, createEmpty: () => Promise<string>): void
+```
 
 Source: [`packages/core/session/src/index.ts`](../../packages/core/session/src/index.ts)
 

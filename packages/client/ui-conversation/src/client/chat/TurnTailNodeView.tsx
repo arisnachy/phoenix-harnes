@@ -1,3 +1,4 @@
+import { phoneAudio } from './phone-audio.ts'
 import { memo, useEffect } from 'react'
 import type { PropsRenderSlots } from '@phoenix-ai/dsh-client-ui-slots'
 import type { ChatNodeViewProps, TurnTailOwnerProps } from '../contract/slots.ts'
@@ -15,6 +16,7 @@ export const TurnTailNodeView = memo(function TurnTailNodeView({
   node, openFile, forkAt, renderSlot, renderSlotChain, t, useSession, sessionId,
 }: TurnTailNodeViewProps) {
   const data = node.data
+  const onPhone = useSession(snapshot => phoneAudio(snapshot, data.turn))
   const hasLaterChatNode = useSession(snapshot =>
     snapshot.chat.locations.getTurn(data.turn).at(-1) !== node.key)
   const turn = node.location.kind === 'turn' || node.location.kind === 'step'
@@ -25,11 +27,11 @@ export const TurnTailNodeView = memo(function TurnTailNodeView({
   useEffect(() => {
     // Only the actual completed Turn closes the harness action. Do not voice
     // stale intermediate prose when a tool result arrived after that message.
-    if (closing === null || responseText === ''
+    if (onPhone || closing === null || responseText === ''
       || data.reason.kind !== 'completed' || data.branchUnavailable) return
     speakVoiceAssistantResponse(`${String(sessionId)}:assistant:${closing.turn}:${closing.step}`,
       responseText, closing.time, String(sessionId))
-  }, [closing, data.branchUnavailable, data.reason.kind, node.key, responseText, sessionId])
+  }, [closing, data.branchUnavailable, data.reason.kind, node.key, onPhone, responseText, sessionId])
   if (turn === undefined) return null
   const owner: TurnTailOwnerProps = { turn, seq: closing?.finalNode.seq ?? data.seq, openFile }
   // Dedicated error and token-limit nodes already show the actual failure.

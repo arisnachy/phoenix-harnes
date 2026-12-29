@@ -147,6 +147,11 @@ function workspaceManifests(): WorkspaceManifest[] {
 const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
   // The opt-in Fish provider launches this standalone Node worker from the installed package.
   '@phoenix-ai/dsh-voice-local': ['runtime/fish-s2-daemon.mjs'],
+  // The owner-only gateway serves the signed APK and invokes the two local voice workers.
+  // Publish only these named runtime artifacts, never credentials, certificates or caches.
+  '@phoenix-ai/dsh-mobile-access': ['runtime/local-asr.py', 'runtime/local-piper.py', 'runtime/PHOENIX-Mobile.apk', 'runtime/runtime-v1.json'],
+  // Local expert workers are named executable Python resources, not model weights.
+  '@phoenix-ai/dsh-host-plugin-inventory': ['workers/phoenix-local-expert-ecg-image-report.py', 'workers/phoenix-local-expert-pulse-digital.py', 'workers/phoenix-local-expert-segment.py', 'workers/phoenix-local-expert-pdf.py'],
   // Statically linked client libraries keep their stylesheets next to the emitted
   // JavaScript, which imports them by relative path: the compile shell runs
   // them through its own CSS pipeline, so the sheets are published artifacts.

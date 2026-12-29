@@ -25,7 +25,15 @@ export class LocalAsr {
   constructor(executable: string,args: readonly string[],options: { timeoutMs?:number } = {}) {
     this.executable = executable
     this.args = args
-    this.timeoutMs = options.timeoutMs ?? 12000
+    this.timeoutMs = options.timeoutMs ?? 30_000
+  }
+
+  /** Warm only after the owner starts an authorized call; no audio is supplied. */
+  warm(): void {
+    if (this.child) return
+    this.start()
+    this.idle=setTimeout(()=>this.close(),120000)
+    this.idle.unref()
   }
 
   readonly recognize: Recognize = async (pcm,signal) => {
@@ -64,9 +72,9 @@ export class LocalAsr {
           const value:unknown = JSON.parse(line)
           if (!value || typeof value !== 'object') throw Error()
           if (!this.ready) {
-            if (!('ready' in value) || value.ready !== true || !this.pending) throw Error()
+            if (!('ready' in value) || value.ready !== true) throw Error()
             this.ready = true
-            this.send()
+            if(this.pending)this.send()
           } else {
             if (!this.pending || !('text' in value) || typeof value.text !== 'string' || value.text.length > 16000) throw Error()
             const pending = this.pending
