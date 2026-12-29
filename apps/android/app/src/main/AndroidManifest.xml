@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ai.phoenix.mobile" android:versionCode="10" android:versionName="0.10">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ai.phoenix.mobile" android:versionCode="11" android:versionName="0.11">
   <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.CAMERA"/>

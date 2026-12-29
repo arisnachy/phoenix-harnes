@@ -60,17 +60,22 @@ final class CallAudioPlayer {
             p+=8+n+(n&1);
         }
         if(rate<8000||rate>48000||size<=0||size%2!=0)throw new IllegalStateException();
+        int minimum=AudioTrack.getMinBufferSize(rate,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT);
+        if(minimum<=0)throw new IllegalStateException("Unsupported audio format");
+        int bufferBytes=(Math.max(minimum,rate/2)+1)&~1; // PCM16 mono requires complete two-byte frames.
         AudioTrack t=new AudioTrack.Builder().setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setAudioFormat(new AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-            .setBufferSizeInBytes(Math.max(AudioTrack.getMinBufferSize(rate,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT),rate/2))
+            .setBufferSizeInBytes(bufferBytes)
             .setTransferMode(AudioTrack.MODE_STREAM).build();
+        if(t.getState()!=AudioTrack.STATE_INITIALIZED){t.release();throw new IllegalStateException("AudioTrack unavailable");}
         track=t;
         try{
             t.play();int offset=0;
             while(!cancelled&&offset<size){int n=t.write(wav,start+offset,Math.min(4096,size-offset));if(n<=0)throw new IllegalStateException();offset+=n;}
             long deadline=System.currentTimeMillis()+Math.max(3000,(long)size*500/rate+2000);
             while(!cancelled&&t.getPlaybackHeadPosition()<size/2&&System.currentTimeMillis()<deadline)Thread.sleep(20);
+            if(!cancelled&&t.getPlaybackHeadPosition()<size/2)throw new IllegalStateException("Playback did not drain");
         }finally{track=null;try{t.stop();}catch(Exception ignored){}t.release();}
     }
 }
