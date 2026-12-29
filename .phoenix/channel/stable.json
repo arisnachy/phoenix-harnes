@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "820db213634d7a2f95aedd63a90ee27aed9aeee2",
-  "publishedAt": "2026-12-29T11:43:22Z",
+  "sourceCommit": "73f1f499f130bafb81b6ceada1717d3489873a5d",
+  "publishedAt": "2026-12-29T16:12:02Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,29 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "73f1f499f130bafb81b6ceada1717d3489873a5d",
+      "publishedAt": "2026-12-29T16:12:02Z",
+      "summary": "fix: recover local tool formatting and retain authorized working schemas (#2839)",
+      "prNumber": 2839,
+      "changes": [
+        "Scope local persona for standalone turns, index memory terms and harden voice, alerts and idle Academy",
+        "Prefer matching decision evidence for questions about past choices",
+        "Shorten observation delay only for confirmed same-window desktop input",
+        "Stream checked Spanish prose in short groups and humanize Finix activity",
+        "Bundle session-local Live Delivery lifecycle and versioned in-chat text artifacts",
+        "Connect native live deliveries to bounded goals and large versioned studio",
+        "Keep active delivery tools available across revisions and reuse title",
+        "Type native delivery fixture through optional event boundary",
+        "Render live delivery as formatted documents and preserve authentic progress",
+        "Seed scoped local Python execution for explicit calculations",
+        "feat: archive native charts and prior live deliveries in the studio",
+        "feat: embed observed images and scientific figure notes in deliveries",
+        "fix: stabilize composer and scientific live-delivery visuals (#2838)",
+        "fix: recover local tool formatting and retain authorized working schemas (#2839)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "820db213634d7a2f95aedd63a90ee27aed9aeee2",
       "publishedAt": "2026-12-29T11:43:22Z",
