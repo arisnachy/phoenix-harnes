@@ -22,12 +22,6 @@ $jar=Join-Path $env:ANDROID_HOME 'platforms/android-35/android.jar'
 $tools=Join-Path $env:ANDROID_HOME 'build-tools/35.0.0'
 $work=Join-Path $OutputDir ([guid]::NewGuid().ToString())
 New-Item -ItemType Directory "$work/classes","$work/dex","$work/assets"|Out-Null
-$ort=Join-Path $env:ANDROID_HOME '../onnxruntime-android-1.23.2.aar'
-if (!(Test-Path $ort)) {Invoke-WebRequest 'https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.23.2/onnxruntime-android-1.23.2.aar' -OutFile $ort}
-if ((Get-FileHash $ort).Hash -ne '82048D1F462218ADAE4BA76477089AB0BA76093D84F733540066DB1A8BA6B827'){throw 'Unexpected ONNX runtime'}
-[IO.Compression.ZipFile]::ExtractToDirectory($ort,"$work/ort")
-Rename-Item "$work/ort/jni" lib
-$ortJar="$work/ort/classes.jar"
 Copy-Item -Path "$base/assets/*" -Destination "$work/assets" -Recurse
 $root=(Resolve-Path -LiteralPath $RepositoryRoot).Path
 $esbuild=Join-Path $root 'node_modules/.pnpm/esbuild@0.28.1/node_modules/esbuild/lib/main.js'
@@ -42,13 +36,13 @@ function Assert-AndroidStep { if ($LASTEXITCODE -ne 0) { throw "Android build fa
 Assert-AndroidStep
 & "$tools/aapt2.exe" link "$work/resources.zip" -A "$work/assets" --manifest "$base/AndroidManifest.xml" -I $jar -o "$work/base.apk"
 Assert-AndroidStep
-& "$env:JAVA_HOME/bin/javac.exe" -encoding UTF-8 --release 8 -classpath "$jar;$qr;$ortJar;$($markdownJars -join ';')" -d "$work/classes" (Get-ChildItem "$base/java" -Filter *.java -Recurse).FullName
+& "$env:JAVA_HOME/bin/javac.exe" -encoding UTF-8 --release 8 -classpath "$jar;$qr;$($markdownJars -join ';')" -d "$work/classes" (Get-ChildItem "$base/java" -Filter *.java -Recurse).FullName
 Assert-AndroidStep
 & "$env:JAVA_HOME/bin/jar.exe" cf "$work/classes.jar" -C "$work/classes" .
 Assert-AndroidStep
-& "$tools/d8.bat" --lib $jar --min-api 29 "$qr" @markdownJars "$ortJar" --output "$work/dex" "$work/classes.jar"
+& "$tools/d8.bat" --lib $jar --min-api 29 "$qr" @markdownJars --output "$work/dex" "$work/classes.jar"
 Assert-AndroidStep
-& "$env:JAVA_HOME/bin/jar.exe" uf "$work/base.apk" -C "$work/dex" classes.dex -C "$work/ort" lib
+& "$env:JAVA_HOME/bin/jar.exe" uf "$work/base.apk" -C "$work/dex" classes.dex
 Assert-AndroidStep
 & "$tools/zipalign.exe" -p 4 "$work/base.apk" "$work/aligned.apk"
 Assert-AndroidStep

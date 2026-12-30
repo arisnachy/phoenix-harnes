@@ -28,7 +28,7 @@ async function invoke(action:string,extra:Record<string,unknown>={}) {
 export function MobileConnectionSection({ t }:Props) {
   const [status,setStatus]=useState<MobileStatus>()
   const [session,setSession]=useState(''),[address,setAddress]=useState('')
-  const [remember,setRemember]=useState(false)
+  const [remember,setRemember]=useState(true)
   const [receipt,setReceipt]=useState<QrReceipt>(),[busy,setBusy]=useState(false),[error,setError]=useState(false)
   const [remaining,setRemaining]=useState(0)
   const mounted=useRef(true)
@@ -77,7 +77,7 @@ export function MobileConnectionSection({ t }:Props) {
   }
   return <div className={css.root}>
     <div className={css.heading}><div><h2>{t('mobile.title')}</h2><p>{t('mobile.description')}</p></div>
-      <span className={css.badge} data-active={status?.active===true}>{status?.active?t('mobile.active'):t('mobile.inactive')}</span></div>
+      <span className={css.badge} data-active={status?.active===true}>{status?.active?t(status.remembered?'mobile.linkRemembered':'mobile.linkTemporary'):t('mobile.inactive')}</span></div>
     {error&&<p role="alert" className={css.alert}>{t('mobile.error')}</p>}
     <section className={css.card}>
       <h3>{t('mobile.guide')}</h3>

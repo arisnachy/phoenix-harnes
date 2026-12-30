@@ -39,79 +39,11 @@ public final class MainActivity extends Activity {
     private android.media.ToneGenerator ringTone;
     private boolean callConnecting,requestingMic,callPermissionPending,notePermissionPending,callMuted,callSpeaking;
     private int callCycle,captureToken,playbackTicket;
-    private LocalVoice localVoice;
-    private boolean voiceInstalling,autoAttempted;
     private LinearLayout callBar,callHome;
     private Chronometer elapsedCall;
     private TextView switchView,audioChoice;
     private boolean chatView;
     private int readFailures;
-    private long lastSpokenProgress;
-    private String spokenActivity="";
-    private void reportActivity(JSONObject progress){
-        if(progress==null||localVoice==null||audioPlayer!=null||callSpeaking||!awaitingReply||!callActive)return;
-        long now=SystemClock.elapsedRealtime();
-        if(now-awaitingSince<6000||now-lastSpokenProgress<20000)return;
-        String activity=progress.optString("activity");
-        if(activity.equals(spokenActivity))return;
-        String phrase;
-        switch(activity){
-            case "thinking":return;
-            case "searching":phrase="Déjame buscar eso.";break;
-            case "reading":phrase="Estoy leyendo el contenido.";break;
-            case "browsing":phrase="Estoy consultando la página.";break;
-            case "verifying":phrase="Déjame comprobarlo primero.";break;
-            case "generating-image":phrase="Estoy generando la imagen.";break;
-            case "running-tools":case "executing":return;
-            default:return;
-        }
-        spokenActivity=activity;lastSpokenProgress=now;
-        int ticket=++playbackTicket;
-        if(capture!=null){capture.cancelWithoutHost();capture=null;captureToken++;}
-        audioPlayer=new CallAudioPlayer(channel,()->{},status->ui.post(()->{
-            if(ticket!=playbackTicket)return;
-            audioPlayer=null;
-            if(active&&callActive){if(!callMuted)startVoice();refresh();}
-        }));
-        callNotice(phrase,activity);audioPlayer.start(0,localVoice,phrase);
-    }
-    private void warmVoice(int round){
-        new Thread(()->{
-            try{
-                LocalVoice voice=new LocalVoice(getApplicationContext());
-                ui.post(()->{if(active&&round==callCycle&&(callActive||callConnecting)&&localVoice==null)localVoice=voice;
-                    else new Thread(voice::close).start();});
-            }catch(Exception|LinkageError e){ui.post(()->{if(active&&round==callCycle)notice("Usando la voz de Desktop");});}
-        },"voice-warm").start();
-    }
-    private void downloadVoice(){
-        if(voiceInstalling)return;
-        voiceInstalling=true;notice("Descargando voz local · 399 MB");
-        new Thread(()->{
-            try{LocalVoice.install(getApplicationContext());}
-            catch(Exception ignored){}
-            ui.post(()->{
-                voiceInstalling=false;
-                if(!active||isFinishing()||isDestroyed())return;
-                if(LocalVoice.installed(this)){
-                    notice("Voz local instalada");
-                    if(callActive&&localVoice==null&&prefs.getBoolean("localVoice",true))warmVoice(callCycle);
-                }else notice("Voz de Desktop activa · Descarga pendiente");
-            });
-        },"voice-install").start();
-    }
-    private void voiceOptions(){
-        if(voiceInstalling){notice("Descargando voz…");return;}
-        if(LocalVoice.installed(this)){
-            prefs.edit().putBoolean("localVoice",!prefs.getBoolean("localVoice",true)).apply();
-            notice(prefs.getBoolean("localVoice",true)?"Supertonic en la próxima llamada":"Voz de Desktop en la próxima llamada");return;
-        }
-        new AlertDialog.Builder(this).setTitle("Voz local · Supertonic 3")
-            .setMessage("Descargar 399 MB de Hugging Face en este teléfono. Voz F1 en español, con expresiones experimentales. Usa Wi-Fi. El audio se sintetiza aquí. Licencia OpenRAIL de Supertone.")
-            .setNegativeButton("Cancelar",null).setPositiveButton("Descargar y activar",(d,w)->{
-                downloadVoice();
-            }).show();
-    }
     private android.media.AudioManager audioManager;private int previousAudioMode;private boolean previousSpeaker;
     private android.media.AudioDeviceInfo previousDevice;
     private long visibleSeq;
@@ -162,6 +94,14 @@ public final class MainActivity extends Activity {
         getWindow().setNavigationBarColor(PAPER);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         prefs = getSharedPreferences("private",MODE_PRIVATE);
+        // Retire only the previous Supertonic pack; keep credentials and all other preferences.
+        prefs.edit().remove("localVoice").apply();
+        if(LegacyVoiceCleanup.present(getNoBackupFilesDir())) {
+            new Thread(()->{
+                boolean removed=LegacyVoiceCleanup.retire(getNoBackupFilesDir());
+                ui.post(()->{if(active)notice(removed?"Supertonic retirado del dispositivo":"No se pudo retirar todo el paquete anterior");});
+            },"legacy-voice-cleanup").start();
+        }
         channel = Channel.shared(prefs);
         updatePrefs=getSharedPreferences("updates",MODE_PRIVATE);updater=new AndroidUpdater(this);
         show();
@@ -298,9 +238,6 @@ public final class MainActivity extends Activity {
             options.setOnClickListener(v -> {
                 PopupMenu menu=new PopupMenu(this,options);
                 menu.getMenu().add(screenCaptureAllowed?"Proteger capturas":"Permitir capturas").setOnMenuItemClickListener(item->{toggleScreenCapture();return true;});
-                menu.getMenu().add(LocalVoice.installed(this)?"Supertonic 3 · español":"Descargar voz expresiva · 399 MB")
-                    .setCheckable(LocalVoice.installed(this)).setChecked(prefs.getBoolean("localVoice",true))
-                    .setOnMenuItemClickListener(item->{voiceOptions();return true;});
                 menu.getMenu().add("Interrumpir con voz · experimental").setCheckable(true)
                     .setChecked(prefs.getBoolean("duplex",false)).setOnMenuItemClickListener(item->{
                         if(!item.isChecked())new AlertDialog.Builder(this).setTitle("Interrumpir con voz")
@@ -622,10 +559,6 @@ public final class MainActivity extends Activity {
                 ui.post(() -> {
                     reading = false;
                     if (!active || current != epoch) return;
-                    if(!autoAttempted&&reply.optBoolean("callAvailable")&&prefs.getBoolean("localVoice",true)
-                        &&!LocalVoice.installed(this)&&!getSystemService(android.net.ConnectivityManager.class).isActiveNetworkMetered()){
-                        autoAttempted=true;downloadVoice();
-                    }
                     photoAvailable=reply.optBoolean("photoAvailable");voiceAvailable=reply.optBoolean("voiceAvailable"); mediaAvailable=reply.optBoolean("mediaAvailable"); callAvailable=reply.optBoolean("callAvailable");
                     if(callActive&&!callAvailable)endCall();
                     visibleSeq=ReplyWatch.latest(rows);
@@ -637,7 +570,6 @@ public final class MainActivity extends Activity {
                         readFailures=0;
                         spokenAfter=Math.max(spokenAfter,reply.optInt("voiceAfter",spokenAfter));
                         if(awaitingReply&&!callSpeaking&&audioPlayer==null&&(earlyVoice||"idle".equals(state)))playCallReply(rows,state);
-                        if("running".equals(state))reportActivity(reply.optJSONObject("progress"));
                     }
                     String next = rows.toString();
                     if (!next.equals(last)) {
@@ -941,11 +873,6 @@ public final class MainActivity extends Activity {
         if(!active||!authorized||!callAvailable||callActive||callConnecting)return;
         callConnecting=true;callMuted=false;callSpeaking=false;callCycle++;call.setEnabled(false);int current=epoch,round=callCycle;openCallScreen();
         readFailures=0;
-        if(prefs.getBoolean("localVoice",true)){
-            if(LocalVoice.installed(this))warmVoice(round);
-            else if(!getSystemService(android.net.ConnectivityManager.class).isActiveNetworkMetered())downloadVoice();
-            else notice("Voz local pendiente de Wi-Fi · Puedes descargarla desde el menú");
-        }
         try{ringTone=new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC,45);ringLoop.run();}catch(Exception ignored){}
         worker.execute(()->{
             try{
@@ -962,7 +889,6 @@ public final class MainActivity extends Activity {
     }
     private void endCall(){
         if(!callActive&&!callConnecting&&callScreen==null)return;
-        if(localVoice!=null){LocalVoice old=localVoice;localVoice=null;new Thread(old::close).start();}
         boolean wasActive=callActive;callConnecting=false;callActive=false;awaitingReply=false;replyStarted=false;earlyVoice=false;callCycle++;callSpeaking=false;stopRing();restoreAudioRoute();
         if(capture!=null){capture.cancelWithoutHost();capture=null;captureToken++;}if(audioPlayer!=null){audioPlayer.cancelWithoutHost();audioPlayer=null;playbackTicket++;}
         if(callAvatar!=null){callAvatar.destroy();callAvatar=null;}
@@ -1014,8 +940,7 @@ public final class MainActivity extends Activity {
                     }
                     callNotice(callMuted?"Micrófono silenciado":result,"idle");if(earlyVoice&&awaitingReply){refresh();if(!callMuted)startVoice();}else if(!callMuted)startVoice();}
             }));
-            callNotice("Preparando la voz…","thinking");String spoken=assistant?row.optString("spoken",row.optString("text").split("\\n\\s*\\n",2)[0]):"Te dejé el resultado en el chat.";
-            audioPlayer.start(seq,localVoice,spoken);if(!callMuted&&prefs.getBoolean("duplex",false))startVoice();return;
+            callNotice("Preparando la voz…","thinking");audioPlayer.start(seq);if(!callMuted&&prefs.getBoolean("duplex",false))startVoice();return;
         }
         if("idle".equals(state)&&!replyStarted&&android.os.SystemClock.elapsedRealtime()-awaitingSince>90000){
             awaitingReply=false;
@@ -1057,7 +982,7 @@ public final class MainActivity extends Activity {
             if(token!=captureToken)return;capture=null;callSpeaking=false;
             if(current!=epoch||!active)return;
             if(forCall){if(!callActive||round!=callCycle)return;
-                if(result.equals("Voz enviada")){spokenActivity="";lastSpokenProgress=-20000;awaitingReply=true;replyStarted=false;awaitingSince=android.os.SystemClock.elapsedRealtime();callNotice("Finix está procesando tu mensaje…","thinking");if(!callMuted)startVoice();}
+                if(result.equals("Voz enviada")){awaitingReply=true;replyStarted=false;awaitingSince=android.os.SystemClock.elapsedRealtime();callNotice("Finix está procesando tu mensaje…","thinking");if(!callMuted)startVoice();}
                 else if(!callMuted)callNotice(result,"idle");
                 refresh();if(!callMuted&&audioPlayer==null&&(result.equals("No se detectó voz")||result.equals("Micrófono pausado")))ui.postDelayed(()->{if(callActive&&round==callCycle)startVoice();},250);
             }else{voice.glyph(MobileIconButton.Glyph.MICROPHONE);voice.setContentDescription("Grabar nota de voz");access(authorized,false);notice(result);refresh();}
@@ -1130,7 +1055,7 @@ public final class MainActivity extends Activity {
                     if (current != epoch) return;
                     if (text != null && text.equals(field.getText().toString().trim())) field.setText("");
                     if(callActive&&"chat.send".equals(kind)){
-                        awaitingReply=true;replyStarted=false;spokenActivity="";lastSpokenProgress=-20000;
+                        awaitingReply=true;replyStarted=false;
                         awaitingSince=SystemClock.elapsedRealtime();
                     }
                     sending = false; submit.setEnabled(authorized); refresh();

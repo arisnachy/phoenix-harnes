@@ -28,6 +28,8 @@ describe('Mobile owner routes',()=>{
     expect(response).toContain('Activar acceso privado')
     expect(response).toContain('QR de vinculación')
     expect(response).toContain('id="remember"')
+    expect(response).toContain('id="remember" type="checkbox" checked')
+    expect(response).toContain('Hasta que revoques')
     await handler?.({ method:'POST',url:'/phoenix-mobile/api',socket:{ remoteAddress:'127.0.0.1' },headers:{ host:'127.0.0.1:3080',origin:'https://untrusted.example','content-type':'application/json','x-phoenix-mini-browser':'1' } },res)
     expect(code).toBe(403)
     const post={ method:'POST',url:'/phoenix-mobile/api',socket:{ remoteAddress:'127.0.0.1' },headers:{
