@@ -34,7 +34,7 @@ async function probe(
     await context.route('**/*', (route) => {
       if (!served && route.request().url() === fixtureUrl && route.request().isNavigationRequest()) {
         served = true
-        return route.fulfill({ contentType: 'text/html', body: fixture })
+        return route.fulfill({ contentType: 'text/html; charset=utf-8', body: fixture })
       }
       return route.abort()
     })

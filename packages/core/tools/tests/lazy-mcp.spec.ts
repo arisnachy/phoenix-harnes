@@ -685,6 +685,25 @@ describe('Phoenix Local universal discovery', () => {
       name: initial[0]!, agent, arguments: {} })
     expect(hostDirect).toMatchObject({ isError: true, error: { info: { code: 'UNKNOWN_TOOL' } } })
   })
+  it('restores the prior authorized workflow after a temporary oversized schema has executed', async () => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    const previous=['phoenix_canvas','phoenix_website_preview','write']
+    const removers=previous.map(name=>ctx.tools.register(tool(name)))
+    ctx.tools.register({ ...tool('oversized_renderer'), parameters:{ type:'object',properties:{ note:{ type:'string',description:'x'.repeat(25000) } } } })
+    const select=(id:string,names:string[])=>ctx.tools.execute({ signal,callId:CallId(id),name:'tool_search',agent,arguments:{ names } })
+    expect((await select('seed',previous)).value).toMatchObject({ activeSelection:previous })
+    expect((await select('render',['oversized_renderer'])).value).toMatchObject({ activeSelection:['oversized_renderer'] })
+    const before=await ctx.systemPrompt.assemble({ scope:agent })
+    expect(before.tools.map(t=>t.name)).toContain('oversized_renderer')
+    expect((await ctx.tools.execute({ signal,callId:CallId('render-call'),name:'oversized_renderer',agent,arguments:{} })).isError).toBe(false)
+    expect((await ctx.tools.execute({ signal,callId:CallId('render-call-2'),name:'oversized_renderer',agent,arguments:{} })).isError).toBe(false)
+    removers[1]!()
+    const after=(await ctx.systemPrompt.assemble({ scope:agent })).tools.map(t=>t.name)
+    expect(after).toEqual(expect.arrayContaining([previous[0],previous[2]]))
+    expect(after).not.toContain(previous[1])
+    expect(after).not.toContain('oversized_renderer')
+  })
   it('retains six discovered tools on a verified large context, without retaining a revoked schema', async () => {
     const { ctx, agent } = await mount()
     Object.assign(agent, { options: { provider: 'phoenix-local' },
