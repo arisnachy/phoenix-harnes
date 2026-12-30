@@ -65,7 +65,7 @@ import { createPhoenixVisualizerTool } from './visualize-tool.ts'
 import { createPhoenixSceneMapTool } from './scene-map-tool.ts'
 import { createPhoenixGeoMapTool } from './geo-map-tool.ts'
 import { createPhoenixDiagramTool } from './diagram-tool.ts'
-import { createPhoenixCanvasTool } from './canvas-tool.ts'
+import { createPhoenixCanvasTool, createPhoenixWebsitePreviewTool } from './canvas-tool.ts'
 import { createPhoenixGameTool } from './game-tool.ts'
 import { createPhoenixComicTool } from './comic-tool.ts'
 import { mountGodotWebRoute, type GameWebRouteHost } from './godot-web-bundle.ts'
@@ -636,6 +636,7 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
       disposers.push(ctx.tools.register(createPhoenixGeoMapTool()))
       disposers.push(ctx.tools.register(createPhoenixDiagramTool()))
       disposers.push(ctx.tools.register(createPhoenixCanvasTool()))
+      disposers.push(ctx.tools.register(createPhoenixWebsitePreviewTool()))
       disposers.push(ctx.tools.register(createMobileSetupTool(() => {
         const server = (ctx.get as unknown as (name:string)=>unknown)('webServer')
         return server as { host:string;port:number }|undefined

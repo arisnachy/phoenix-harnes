@@ -217,15 +217,16 @@ interface MiniAppProps {
   readonly executable?: boolean
   readonly minimumHeight?: number
   readonly gameDiagnostics?: boolean
+  readonly website?: boolean
 }
 
-function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagnostics = false }: MiniAppProps) {
+function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagnostics = false, website = false }: MiniAppProps) {
   const [approvedExternalImagesFor, setApprovedExternalImagesFor] = useState<string>()
   // Preserve interactive HTML unless a remote-image page has no authored code.
   const remoteImages = hasExternalImageReferences(html)
-  const runScripts = executable && (gameDiagnostics || !remoteImages || hasExecutableHtmlBehavior(html))
-  const allowExternalImages = !gameDiagnostics && runScripts && approvedExternalImagesFor === html
-  const externalImagesAvailable = !gameDiagnostics && runScripts && remoteImages
+  const runScripts = executable && (website || gameDiagnostics || !remoteImages || hasExecutableHtmlBehavior(html))
+  const allowExternalImages = !website && !gameDiagnostics && runScripts && approvedExternalImagesFor === html
+  const externalImagesAvailable = !website && !gameDiagnostics && runScripts && remoteImages
   const [frameHeight, setFrameHeight] = useState(1)
   const [expanded, setExpanded] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
@@ -234,8 +235,8 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
   const viewportRef = useRef<HTMLDivElement>(null)
   const heightLimit = gameDiagnostics ? 900 : expanded ? expandedHeight : 600
   const frameRef = useRef<HTMLIFrameElement>(null)
-  const srcDoc = useMemo(() => sandboxDocument(html, runScripts, gameDiagnostics, allowExternalImages),
-    [html, runScripts, gameDiagnostics, allowExternalImages])
+  const srcDoc = useMemo(() => sandboxDocument(html, runScripts, gameDiagnostics, allowExternalImages, website),
+    [html, runScripts, gameDiagnostics, allowExternalImages, website])
 
   useEffect(() => {
     const onMessage = (event: MessageEvent<unknown>): void => {
@@ -250,6 +251,7 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
   }, [])
 
   const syncTheme = (): void => {
+    if (website) return
     const frame = frameRef.current
     if (frame === null) return
     const source = window.getComputedStyle(frame.closest('[data-universal-artifact]') ?? document.documentElement)
@@ -287,7 +289,7 @@ function MiniApp({ html, title, executable = false, minimumHeight = 1, gameDiagn
       attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-appearance'],
     })
     return () => { observer.disconnect() }
-  }, [runScripts])
+  }, [runScripts, website])
 
   const measureStaticDocument = (): void => {
     if (runScripts) return
@@ -742,6 +744,7 @@ export function HardnessArtifactBody({ mime, data, expanded, title, executable =
     ? <ComicStudioPreview html={data} title={title} />
     : <p className={styles.gameError} role="alert">Comic Studio: artefacto inválido.</p>
   if (typeof data === 'string') {
+    if (mime === 'application/vnd.phoenix.website+html') return <MiniApp html={data} title={title} executable={executable} website />
     if (mime === 'application/vnd.phoenix.web-preview+json' || mime === 'application/vnd.hardness.web-preview+json') {
       const url = safeWebPreviewUrl(data)
       return url === undefined ? <p className={styles.note}>Page preview URL was rejected.</p> : <WebPagePreview url={url} title={title} />

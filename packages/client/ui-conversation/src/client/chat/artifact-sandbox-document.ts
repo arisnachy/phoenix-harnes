@@ -1,11 +1,13 @@
 /** Produce an isolated preview document shared with the independent browser playtest. */
-export function sandboxDocument(html: string, executable: boolean, gameDiagnostics = false, allowExternalImages = false): string {
+export function sandboxDocument(
+  html: string, executable: boolean, gameDiagnostics = false, allowExternalImages = false, website = false,
+): string {
   // Static HTML previews cannot execute script, so allowing image fetches gives
   // them the same visual fidelity as opening the document directly without
   // granting the document any parent/app authority. Executable mini-apps keep
   // outbound image requests blocked because script-created <img> requests could
   // otherwise become a network exfiltration channel around connect-src 'none'.
-  const imageSources = gameDiagnostics || executable && !allowExternalImages
+  const imageSources = website || gameDiagnostics || executable && !allowExternalImages
     ? 'img-src data: blob:'
     : 'img-src data: blob: https: http:'
   const csp = [
@@ -35,12 +37,12 @@ export function sandboxDocument(html: string, executable: boolean, gameDiagnosti
       + 'o crea una versión HTML completamente autónoma, sin CDN.</p>'
     : ''
   const head = /<head\b[^>]*>([\s\S]*?)<\/head>/i.exec(html)?.[1] ?? ''
-  const gameHtmlAttrs = gameDiagnostics ? /<html\b([^>]*)>/i.exec(html)?.[1] ?? '' : ''
-  const gameBodyAttrs = gameDiagnostics ? /<body\b([^>]*)>/i.exec(html)?.[1] ?? '' : ''
+  const gameHtmlAttrs = gameDiagnostics || website ? /<html\b([^>]*)>/i.exec(html)?.[1] ?? '' : ''
+  const gameBodyAttrs = gameDiagnostics || website ? /<body\b([^>]*)>/i.exec(html)?.[1] ?? '' : ''
   const body = /<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(html)?.[1] ?? html
   // Isolated iframe documents cannot inherit Phoenix theme CSS custom properties.
   // Reconcile genuine forms with the Host palette, without touching games or art.
-  const themedForm = !gameDiagnostics && /<(?:form|input|select|textarea|fieldset)\b/i.test(html)
+  const themedForm = !gameDiagnostics && !website && /<(?:form|input|select|textarea|fieldset)\b/i.test(html)
   // Low-specificity defaults for generated documents and widgets; authored CSS wins.
   const documentStyle = !gameDiagnostics
     ? '<style data-phoenix-document-defaults="true">'
@@ -126,6 +128,12 @@ export function sandboxDocument(html: string, executable: boolean, gameDiagnosti
   const gameStyle = '<style>html,body{margin:0;padding:0;box-sizing:border-box}</style>'
   const headPrefix = '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
     + '<meta http-equiv="Content-Security-Policy" content="' + csp + '">'
+  if (website) {
+    // Site previews retain authored branding, layout, semantic attributes and
+    // styles; unlike clinical mini-apps, the Host palette must not replace them.
+    return '<!doctype html><html' + gameHtmlAttrs + '><head>' + headPrefix + head + '</head><body'
+      + gameBodyAttrs + '>' + body + heightReporter + '</body></html>'
+  }
   if (gameDiagnostics) {
     return `<!doctype html><html${gameHtmlAttrs}><head>${headPrefix}${runtimeErrors}${gameStyle}${head}</head><body${gameBodyAttrs}>${dependencyNotice}${body}${heightReporter}</body></html>`
   }
