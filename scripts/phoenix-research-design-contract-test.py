@@ -225,6 +225,52 @@ class DesignContract(unittest.TestCase):
                         {**chart, "panels": [panels[0], chart]}):
             with self.assertRaises(ValueError):
                 publisher["validate"]({**report, "charts": [invalid]})
+    def test_nine_panel_export_preserves_full_labels_and_independent_notes(self):
+        from zipfile import ZipFile
+        panels = [{"type": "bar" if i % 2 == 0 else "line", "title": "Medida " + chr(65 + i),
+                   "source_key": "demo" if i % 2 == 0 else "other",
+                   "labels": ["A", "B"], "values": [i + 1, i + 2],
+                   "method": "Metodo independiente " + chr(65 + i)} for i in range(9)]
+        chart = {"type": "multipanel", "title": "Nueve mediciones sinteticas", "source_key": "demo",
+                 "size": "wide", "panels": panels}
+        report = {"title": "Demostracion editorial multipanel", "style": "vancouver", "presentation": "hybrid",
+                  "document_type": "brief", "quality_profile": "educational_brief", "user_requested_brief": True,
+                  "sections": [{"heading": "Resumen", "text": "Datos sinteticos [@demo; @other]."}],
+                  "references": [{"key": key, "authors": "Prueba", "year": "2026", "title": key,
+                                  "url": "https://example.org/" + key} for key in ("demo", "other")],
+                  "charts": [chart]}
+        refs, _ = publisher["validate"](report)
+        notes = publisher["visual_notes"](chart, refs, "vancouver", {"demo": 1, "other": 2})
+        self.assertIn("Panel I. Medida I", notes)
+        for letter in "ABCDEFGHI":
+            self.assertIn("Panel " + letter + ". Medida " + letter, notes)
+        with self.assertRaises(ValueError):
+            publisher["validate"]({**report, "charts": [{**chart, "panels": panels + [panels[0]]}]})
+        with tempfile.TemporaryDirectory(prefix="phoenix-nine-panel-") as home:
+            proc = subprocess.run([sys.executable, str(Path(__file__).with_name("phoenix-research-publisher.py"))],
+                                  input=json.dumps(report), text=True, encoding="utf-8", capture_output=True,
+                                  timeout=90, env={**os.environ, "HOME": home, "USERPROFILE": home})
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            receipt = json.loads(proc.stdout)
+            self.assertEqual(receipt["visual_audit"]["figures"], 1)
+            folder = Path(receipt["output_dir"])
+            parts = [folder / ("figure-1-panels-" + label + ".png") for label in ("AB", "CD", "EF", "GH", "I")]
+            for part in parts:
+                with Image.open(part) as picture:
+                    self.assertEqual(picture.size, (1200, 730 if part.stem.endswith("-I") else 1460))
+            html_content = Path(receipt["files"]["html"]).read_text(encoding="utf-8")
+            self.assertIn("<title>" + report["title"] + "</title>", html_content)
+            self.assertIn(("/Title (" + report["title"] + ")").encode("ascii"), Path(receipt["files"]["pdf"]).read_bytes())
+            with ZipFile(receipt["files"]["docx"]) as archive:
+                self.assertEqual(len([n for n in archive.namelist() if n.startswith("word/media/")]), 5)
+                doc_text = archive.read("word/document.xml").decode("utf-8")
+            for letter in "ABCDEFGHI":
+                self.assertIn("Panel " + letter + ". Medida " + letter, html_content)
+                self.assertIn("Panel " + letter + ". Medida " + letter, doc_text)
+                self.assertIn("Metodo independiente " + letter, html_content)
+                self.assertIn("Metodo independiente " + letter, doc_text)
+            self.assertGreaterEqual(receipt["pagination"]["pdf_pages"], 5)
+
     def test_umap_renders_supplied_embedding_and_requires_provenance(self):
         chart = {"type": "umap", "title": "Embeddings sinteticos", "source_key": "demo",
                  "labels": ["A", "A", "B", "B"], "x_values": [-2, -1, 1, 2],

@@ -346,7 +346,7 @@ def visual_notes(item, refs, style, numbers):
         if value is not None and str(value).strip():
             result.append(label + ": " + str(value))
     if item.get("type") == "multipanel":
-        for letter, panel in zip("AB", item["panels"]):
+        for letter, panel in zip("ABCDEFGHI", item["panels"]):
             result.append("Panel " + letter + ". " + clean_visual_title(panel["title"]))
             result.extend(visual_notes(panel, refs, style, numbers))
     return result
@@ -756,8 +756,8 @@ def validate(data):
             if entry.get("source_key") not in cited or entry.get("size") != "wide":
                 raise ValueError("multipanel requires a cited parent figure and wide size")
             panels = entry.get("panels")
-            if not isinstance(panels, list) or len(panels) != 2:
-                raise ValueError("multipanel requires exactly two independently sourced panels")
+            if not isinstance(panels, list) or not 2 <= len(panels) <= 9:
+                raise ValueError("multipanel requires two to nine independently sourced panels")
             if any(key in entry for key in ("labels", "values", "samples", "matrix", "series", "x_values")):
                 raise ValueError("multipanel data belongs to its panels")
             for panel in panels:
@@ -1024,8 +1024,9 @@ def bibliography(ref, style, number):
     return f"{authors} ({year}). {title}. {journal}{detail}. {url}"
 
 def multipanel_image(chart, folder, ordinal, accent):
-    """Render two independent full-size charts without raster stretching."""
-    image = Image.new("RGB", (1200, 1460), "white")
+    """Render independently sourced charts at a consistent, legible scale."""
+    panel_count = len(chart["panels"])
+    image = Image.new("RGB", (1200, 730 * panel_count), "white")
     draw = ImageDraw.Draw(image)
     font_file = next((p for p in ("C:/Windows/Fonts/segoeui.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -1035,7 +1036,7 @@ def multipanel_image(chart, folder, ordinal, accent):
         for index, panel in enumerate(chart["panels"]):
             y = index*730
             # Labels refer to the full, unabridged captions below the composite.
-            draw.text((20, y+18), "AB"[index] + ".", fill=accent, font=font)
+            draw.text((20, y+18), "ABCDEFGHI"[index] + ".", fill=accent, font=font)
             title = clean_visual_title(panel["title"])
             while title and draw.textlength(title, font=font) > 1100:
                 title = title[:-1]
@@ -1047,7 +1048,52 @@ def multipanel_image(chart, folder, ordinal, accent):
                 image.paste(part.convert("RGB"), (0, y+65))
     destination = folder / f"figure-{ordinal}.png"
     image.save(destination, dpi=(220,220))
+    if panel_count > 2:
+        # Keep the composite downloadable, but render bounded, non-stretched
+        # continuations in documents instead of shrinking nine charts to one page.
+        for start in range(0, panel_count, 2):
+            end = min(start + 2, panel_count)
+            letters = "ABCDEFGHI"[start:end]
+            part = destination.with_name(f"{destination.stem}-panels-{letters}.png")
+            image.crop((0, start * 730, 1200, end * 730)).save(part, dpi=(220,220))
     return destination
+
+
+def figure_parts(chart, path):
+    """One semantic figure; multiple size-bounded visual parts if necessary."""
+    if chart.get("type") != "multipanel" or len(chart["panels"]) <= 2:
+        return [(path, None)]
+    parts = []
+    for start in range(0, len(chart["panels"]), 2):
+        end = min(start + 2, len(chart["panels"]))
+        letters = "ABCDEFGHI"[start:end]
+        parts.append((path.with_name(f"{path.stem}-panels-{letters}.png"), (start, end)))
+    return parts
+
+
+def figure_caption_text(chart, ix, span):
+    title = f"Figura {ix}. {clean_visual_title(chart.get('title', 'Gráfico'))}"
+    if span is not None:
+        letters = "ABCDEFGHI"[span[0]:span[1]]
+        label = letters[0] + ("–" + letters[-1] if len(letters) > 1 else "")
+        title += " · Panel" + ("es " if len(letters) > 1 else " ") + label
+        if span[0] > 0:
+            title += " (continuación)"
+    return title
+
+
+def figure_part_notes(chart, refs, style, numbers, span):
+    if span is None:
+        return visual_notes(chart, refs, style, numbers)
+    start, end = span
+    # Preserve the parent's source/method exactly once. Each panel keeps its
+    # complete independent notes on its respective continuation.
+    notes = visual_notes({**chart, "type": "composite"}, refs, style, numbers) if start == 0 else []
+    for index in range(start, end):
+        panel = chart["panels"][index]
+        notes.append("Panel " + "ABCDEFGHI"[index] + ". " + clean_visual_title(panel["title"]))
+        notes.extend(visual_notes(panel, refs, style, numbers))
+    return notes
 
 
 def chart_image(chart, folder, ordinal, accent="#087783"):
@@ -1666,13 +1712,18 @@ def main():
         for ix, chart in enumerate(report["charts"], 1):
             path = chart_image(chart, output_root, ix, accent)
             figures.append((chart, path))
-            fig_caption = doc.add_paragraph()
-            fig_caption.add_run("Figura " + str(ix) + ". ").bold = True
-            fig_caption.add_run(clean_visual_title(chart.get("title", "Gráfico"))).italic = True
             usable_inches = max(2.0, (paper[0] - 2 * margin_cm * 72 / 2.54) / 72)
-            doc.add_picture(str(path), width=Inches(figure_width_points(chart, usable_inches * 72) / 72))
-            for note_line in visual_notes(chart, refs, style, numbers):
-                doc.add_paragraph(note_line)
+            for part, span in figure_parts(chart, path):
+                if span is not None and span[0] > 0:
+                    doc.add_page_break()
+                fig_caption = doc.add_paragraph()
+                fig_caption.paragraph_format.keep_with_next = True
+                fig_caption.add_run("Figura " + str(ix) + ". ").bold = True
+                caption_title = figure_caption_text(chart, ix, span).split(". ", 1)[1]
+                fig_caption.add_run(caption_title).italic = True
+                doc.add_picture(str(part), width=Inches(figure_width_points(chart, usable_inches * 72) / 72))
+                for note_line in figure_part_notes(chart, refs, style, numbers, span):
+                    doc.add_paragraph(note_line)
     if report.get("declarations"):
         doc.add_heading("Declaraciones de investigación", level=1)
         for key, label in (("ethics", "Ética"), ("funding", "Financiación"),
@@ -1861,19 +1912,23 @@ def main():
     if figures:
         para("Figuras", h1)
         for ix, (chart, path) in enumerate(figures, 1):
-            group_start = len(story)
             panel_notes = ParagraphStyle("RPanelNotes", parent=small, spaceAfter=2, leading=12)
-            para(f"Figura {ix}. {clean_visual_title(chart.get('title','Gráfico'))}", caption_style)
-            figure_width = figure_width_points(chart, content_width)
-            with Image.open(path) as figure:
-                figure_ratio = figure.height / figure.width
-            story.append(PdfImage(str(path), width=figure_width, height=figure_width * figure_ratio))
-            for note_line in visual_notes(chart, refs, style, numbers):
-                para(note_line, panel_notes if chart.get("type") == "multipanel" else small)
-            story.append(Spacer(1, 12))
-            if chart.get("type") == "multipanel":
-                group = story[group_start:]
-                story[group_start:] = [KeepTogether(group)]
+            for part, span in figure_parts(chart, path):
+                group_start = len(story)
+                if chart.get("type") == "multipanel" and ix == 1 and (span is None or span[0] == 0):
+                    # Keep the section heading with its first visual, never alone on the previous page.
+                    group_start -= 1
+                para(figure_caption_text(chart, ix, span), caption_style)
+                figure_width = figure_width_points(chart, content_width)
+                with Image.open(part) as figure:
+                    figure_ratio = figure.height / figure.width
+                story.append(PdfImage(str(part), width=figure_width, height=figure_width * figure_ratio))
+                for note_line in figure_part_notes(chart, refs, style, numbers, span):
+                    para(note_line, panel_notes if chart.get("type") == "multipanel" else small)
+                story.append(Spacer(1, 12))
+                if chart.get("type") == "multipanel":
+                    group = story[group_start:]
+                    story[group_start:] = [KeepTogether(group)]
     if report.get("declarations"):
         para("Declaraciones de investigación", h1)
         for key, label in (("ethics", "Ética"), ("funding", "Financiación"),
@@ -2065,9 +2120,20 @@ def main():
             chunks.append("<p class='ref'>"+html.escape(note_line)+"</p>")
         chunks.append("</figure>")
     for ix, (chart,path) in enumerate(figures,1):
-        chunks.append("<figure><figcaption>Figura "+str(ix)+". "+html.escape(clean_visual_title(chart.get("title","Figura")))+"</figcaption><img alt='"+html.escape(str(chart.get("alt_text") or chart.get("title","Gráfico")))+"' src='"+html.escape(path.name)+"' style='max-width:"+str(round(figure_width_points(chart, 660)*96/72))+"px;height:auto'>")
-        for note_line in visual_notes(chart, refs, style, numbers):
-            chunks.append("<p class='ref'>"+html.escape(note_line)+"</p>")
+        chunks.append("<figure>")
+        for part, span in figure_parts(chart, path):
+            caption = html.escape(figure_caption_text(chart, ix, span))
+            if span is None or span[0] == 0:
+                chunks.append("<figcaption>"+caption+"</figcaption>")
+            else:
+                chunks.append("<p class='ref'><strong>"+caption+"</strong></p>")
+            alt = str(chart.get("alt_text") or chart.get("title", "Gráfico"))
+            if span is not None:
+                alt += " · Paneles " + "ABCDEFGHI"[span[0]:span[1]]
+            chunks.append("<img alt='"+html.escape(alt)+"' src='"+html.escape(part.name)
+                          +"' style='max-width:"+str(round(figure_width_points(chart, 660)*96/72))+"px;height:auto'>")
+            for note_line in figure_part_notes(chart, refs, style, numbers, span):
+                chunks.append("<p class='ref'>"+html.escape(note_line)+"</p>")
         chunks.append("</figure>")
     chunks.append("<h2>Referencias</h2>" + ("<ol>" if style in ("vancouver", "ama") else "<div class='apa-references'>"))
     for src in ordered_refs:
