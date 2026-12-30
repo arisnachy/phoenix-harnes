@@ -1,5 +1,5 @@
 import { projectAssistantCanvas, projectDelivery } from './delivery.ts'
-import { projectProgress } from './progress.ts'
+import { projectAnswerProgress, projectProgress } from './progress.ts'
 import { mediaForSession, readMediaChunk, type MobileMediaRef, type ReadMedia } from './media.ts'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import type { createUserMessage } from '@phoenix-ai/dsh-llm'
@@ -88,6 +88,7 @@ export function sessionDispatch(
       return readMediaChunk(mediaForSession(agent.session.events,visible),input.command.id,input.command.offset,readMedia)
     }
     type VisibleMessage = {
+      publicProgress?:{ title:string;paragraph:string }
       spoken?:string
       seq:number
       role:string
@@ -99,6 +100,7 @@ export function sessionDispatch(
       & Partial<NonNullable<ReturnType<typeof projectDelivery>>>
     const messages: VisibleMessage[] = []
     const events=agent.session.events
+    const answerProgress=projectAnswerProgress(events,visible)
     // Tool calls and non-public events must not evict the actual conversation.
     for (let i=events.length-1;i>=0&&messages.length<100;i--) {
       const row=events[i]
@@ -117,13 +119,15 @@ export function sessionDispatch(
       const text = content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
       const transport=human&&'clientTransport' in row.data.source ? row.data.source.clientTransport : undefined
       const origin=transport==='phoenix-mobile'?'android':transport==='host-rpc'?'host':undefined
+      const publicProgress=answerProgress.get(row.seq)
       const canvas = row.type === 'assistant/message' ? projectAssistantCanvas(text) : undefined
       if (canvas) {
-        messages.push({ seq:row.seq,role:'delivery',...canvas,voiceEligible:!!spokenDelivery(canvas),...(media.length?{ media }:{}) })
+        messages.push({ seq:row.seq,role:'delivery',...canvas,...(publicProgress?{ publicProgress }:{}),voiceEligible:!!spokenDelivery(canvas),...(media.length?{ media }:{}) })
         continue
       }
       if (text || media.length) messages.push({
         ...(callAfter!==undefined&&row.seq>callAfter&&!human&&text?{ spoken:spokenOpening(text) }:{}),
+        ...(publicProgress?{ publicProgress }:{}),
         seq: row.seq, role: human ? 'user' : 'assistant', ...(origin?{ origin }:{}), text, ...(media.length?{ media }:{}),
       })
     }

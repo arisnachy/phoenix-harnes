@@ -578,6 +578,7 @@ public final class MainActivity extends Activity {
                     renderSessionRead(reply,false);
                 });
             } catch (Exception e) {
+                android.util.Log.w("PhoenixMobile","Session sync: "+e.getClass().getSimpleName());
                 ui.post(() -> {
                     reading = false;
                     if (!active || current != epoch || CallService.ownsPolling()) return;
@@ -628,6 +629,7 @@ public final class MainActivity extends Activity {
                 TextView author=label(delivery ? row.optString("title") : mine ? ("android".equals(row.optString("origin"))?"Tú · Android":"host".equals(row.optString("origin"))?"Tú · Host":"Tú") : "PHOENIX",delivery ? 18 : 12,mine ? GRAY : FIRE,true);
                 author.setGravity(mine?Gravity.END:Gravity.START);
                 author.setPadding(dp(4),dp(14),dp(4),dp(4));feed.addView(author);
+                if(!mine)completedProgress(row.optJSONObject("publicProgress"));
                 String messageText=row.optString("text");
                 if(!messageText.isEmpty()){
                     View line;
@@ -836,6 +838,18 @@ public final class MainActivity extends Activity {
     private void toggleScreenCapture(){
         if(screenCaptureAllowed){prefs.edit().putBoolean("allow_screenshots",false).apply();screenCaptureAllowed=false;getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);notice("Capturas protegidas");return;}
         new AlertDialog.Builder(this).setTitle("Permitir capturas de prueba").setMessage("La pantalla puede contener conversaciones privadas. Podrás volver a protegerla desde este menú. La invitación y el acceso seguirán protegidos.").setNegativeButton("Cancelar",null).setPositiveButton("Permitir",(dialog,which)->{prefs.edit().putBoolean("allow_screenshots",true).apply();screenCaptureAllowed=true;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);notice("Capturas permitidas");}).show();
+    }
+    /** A genuine, completed public advance is presentation metadata, never a chat reply. */
+    private void completedProgress(JSONObject summary){
+        if(summary==null)return;
+        String title=summary.optString("title",""),paragraph=summary.optString("paragraph","");
+        if(title.trim().isEmpty()||paragraph.trim().isEmpty()||title.length()>200||paragraph.length()>2000)return;
+        LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(panel(0xfff7f0eb,14));card.setPadding(dp(12),dp(6),dp(12),dp(6));
+        LinearLayout.LayoutParams box=new LinearLayout.LayoutParams(-1,-2);box.setMargins(dp(4),0,dp(4),dp(8));
+        TextView heading=label(title,12,GRAY,true);heading.setPadding(0,dp(2),0,dp(2));card.addView(heading);
+        TextView body=label(paragraph,13,INK,false);body.setPadding(0,dp(2),0,dp(3));body.setLineSpacing(dp(2),1);
+        body.setTextIsSelectable(true);card.addView(body);feed.addView(card,box);
     }
     private void displayProgress(JSONObject progress,String state) {
         boolean running="running".equals(state);
