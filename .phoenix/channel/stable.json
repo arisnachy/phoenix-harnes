@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "332304483920ae32c1736a80497a23b11bbcb144",
-  "publishedAt": "2026-12-29T19:13:12Z",
+  "sourceCommit": "973c3930455882af9c486f2f5a76ec48a2054f1c",
+  "publishedAt": "2026-12-30T07:22:01Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,22 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "973c3930455882af9c486f2f5a76ec48a2054f1c",
+      "publishedAt": "2026-12-30T07:22:01Z",
+      "summary": "feat: restore authorized staged deliveries on cold Host startup (#2847)",
+      "prNumber": 2847,
+      "changes": [
+        "PHOENIX Mobile 0.7: official icon and live QR scanner (#2842)",
+        "Mobile 0.16: durable pairing, safe progress and speech recovery (#2843)",
+        "Mobile 0.17: wait for spoken replies, batch audio and normalize speech",
+        "Pin signed 0.17 Android update to its immutable download and digest",
+        "fix(tools): scope explicit media exclusions to their targets",
+        "fix(chat): release validated Spanish clauses continuously (#2846)",
+        "feat: restore authorized staged deliveries on cold Host startup (#2847)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "332304483920ae32c1736a80497a23b11bbcb144",
       "publishedAt": "2026-12-29T19:13:12Z",
