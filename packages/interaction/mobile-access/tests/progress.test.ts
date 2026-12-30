@@ -21,3 +21,14 @@ test('reports tool discovery as measured activity, not invented research or reas
   assert.deepEqual(projectProgress([{ type:'turn/start',data:{ turn:1 } },{ type:'tool/call',data:{ turn:1,name:'tool_search',callId:'c' } }],'running'),
     { activity:'searching-tools',operations:1 })
 })
+
+
+test('does not carry a discarded summary through retry of the same step',()=>{
+  const e=[
+    { seq:1,type:'turn/start',data:{ turn:1 } },
+    { seq:2,type:'step/start',data:{ turn:1,step:1 } },
+    { seq:3,type:'assistant/chunk',data:{ turn:1,step:1,chunk:{ type:'reasoning-delta',text:'',publicSummary:{ title:'Avance',paragraph:'Una hipótesis descartada.' } } } },
+    { seq:4,type:'llm/retry',data:{ turn:1,step:1 } },
+  ]
+  assert.deepEqual(projectProgress(e,'running'),{ activity:'thinking',operations:0 })
+})
