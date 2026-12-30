@@ -984,6 +984,39 @@ describe('PHOENIX Local capability-aware discovery', () => {
     } finally { await ctx.fiber.dispose() }
   })
 
+  it.each([
+    ['Crea SOLAMENTE una imagen original de referencia. No generes video, 3D, ni edites el juego.', true, false, ['local_video_generation']],
+    ['Genera ahora la imagen de referencia. Autorizo ejecutar image_generation con FLUX3 local. Sin video, sin malla.', true, false, ['local_video_generation']],
+    ['Crea una imagen de un héroe, no generes imágenes.', false, false, ['image_generation']],
+    ['Genera una imagen. No generes video ni imágenes.', false, false, ['image_generation', 'local_video_generation']],
+    ['Crea una imagen. No generes nada.', false, false, ['image_generation', 'local_video_generation']],
+    ['Genera un video de diez segundos. Sin imágenes nuevas.', false, true, ['image_generation']],
+    ['Genera un video de diez segundos. No generes el video.', false, false, ['local_video_generation']],
+  ] as const)('keeps the requested media tool separate from explicit exclusions: %s', async (request, image, video, denied) => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    let executions = 0
+    for (const name of ['image_generation', 'local_video_generation', 'local_h3_reference_read', 'local_h3_visual_catalog']) {
+      ctx.tools.register({ ...tool(name), execute: async () => { executions++; return 'ran' } })
+    }
+    try {
+      emitAgentEvent(ctx, agent, 'agent/inbox/claimed', { message: message(request, { kind: 'user' }), turn: 1 })
+      const offered = await ctx.systemPrompt.assemble({
+        scope: agent, requestProvider: 'phoenix-local', incomingUserText: request, localToolBudget: { maxTools: 16, maxSchemaChars: 20000 },
+      })
+      const names = offered.tools.map(item => item.name)
+      expect(names.includes('image_generation')).toBe(image)
+      expect(names.includes('local_video_generation')).toBe(video)
+      for (const name of denied) {
+        const receipt = await ctx.tools.execute({
+          signal, callId: CallId('forbidden-media-' + name), name: 'tool_search', agent,
+          arguments: { repair: name, intent: { userQuote: request, action: 'Execute the media generation.' } },
+        })
+        expect(receipt.value).toMatchObject({ selected: 0 })
+      }
+      expect(executions).toBe(0)
+    } finally { await ctx.fiber.dispose() }
+  })
   it('preselects a small native Windows capability without executing anything or changing cloud presentation', async () => {
     const { ctx, agent } = await mount()
     Object.assign(agent, { options: { provider: 'phoenix-local' } })
