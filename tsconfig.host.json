@@ -16,6 +16,8 @@
     "apps/web/tests/creative-viewers.e2e.ts",
     "apps/web/tests/game-runtime-qa.e2e.ts",
     "apps/web/game-runtime-qa.ts",
+    "apps/web/website-runtime-qa.ts",
+    "apps/web/tests/website-runtime-qa.e2e.ts",
     "apps/web/tests/eclipse-routing.e2e.ts",
     "apps/web/tests/connector-oauth.e2e.ts",
     "apps/web/tests/kira-team-chat.e2e.ts",
