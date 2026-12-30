@@ -1,6 +1,6 @@
 import { describe,it,expect } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { registerMobileRoutes,mobileAddresses } from '../src/mobile-routes.ts'
+import { registerMobileRoutes,mobileAddresses,rememberedInterface } from '../src/mobile-routes.ts'
 
 describe('Mobile owner routes',()=>{
   it('does not advertise unrelated carrier-grade NAT as a trusted overlay',()=>{
@@ -14,9 +14,9 @@ describe('Mobile owner routes',()=>{
     expect(source).toContain('registerMobileRoutes(mobileCtx)')
     expect(source).not.toContain('registerMobileRoutes(ctx)')
   })
-  it('registers only on loopback and does not enable the private listener at boot',async()=>{
+  it('registers only on loopback and does not enable the private listener without remembered consent',async()=>{
     let handler:((req:unknown,res:unknown)=>Promise<void>)|undefined
-    const ctx={ webServer:{ host:'127.0.0.1',register:(definition:{ handler:typeof handler })=>{handler=definition.handler;return()=>{}} },effect:()=>{},agents:{ list:()=>[] } }
+    const ctx={ webServer:{ host:'127.0.0.1',register:(definition:{ handler:typeof handler })=>{handler=definition.handler;return()=>{}} },effect:()=>{},on:()=>{},agents:{ list:()=>[] } }
     registerMobileRoutes(ctx as never)
     expect(handler).toBeDefined()
     let code=0, response=''
@@ -27,6 +27,7 @@ describe('Mobile owner routes',()=>{
     expect(code).toBe(200)
     expect(response).toContain('Activar acceso privado')
     expect(response).toContain('QR de vinculación')
+    expect(response).toContain('id="remember"')
     await handler?.({ method:'POST',url:'/phoenix-mobile/api',socket:{ remoteAddress:'127.0.0.1' },headers:{ host:'127.0.0.1:3080',origin:'https://untrusted.example','content-type':'application/json','x-phoenix-mini-browser':'1' } },res)
     expect(code).toBe(403)
     const post={ method:'POST',url:'/phoenix-mobile/api',socket:{ remoteAddress:'127.0.0.1' },headers:{
@@ -34,7 +35,7 @@ describe('Mobile owner routes',()=>{
     },async *[Symbol.asyncIterator]() { yield Buffer.from('{"action":"status"}') } }
     await handler?.(post,res)
     expect(code).toBe(200)
-    expect(JSON.parse(response)).toMatchObject({ active:false,sessions:[] })
+    expect(JSON.parse(response)).toMatchObject({ active:false,sessions:[],remembered:false,recoveryError:false })
     const download={ ...post,async *[Symbol.asyncIterator]() { yield Buffer.from('{"action":"download"}') } }
     await handler?.(download,res)
     expect(code).toBe(200)
@@ -46,4 +47,13 @@ describe('Mobile owner routes',()=>{
     registerMobileRoutes({ ...ctx,webServer:{ ...ctx.webServer,host:'0.0.0.0' } } as never)
     expect(handler).toBeUndefined()
   })
+})
+
+
+it('never resumes a gateway on a different or untrusted interface or invalid certificate',()=>{
+  const gateway={ address:'100.69.1.2',overlay:true,cert:'invalid',key:'not-a-certificate' }
+  expect(rememberedInterface(gateway,[])).toBe(false)
+  expect(rememberedInterface(gateway,[{ address:'100.69.1.2',overlay:false }])).toBe(false)
+  expect(rememberedInterface(gateway,[{ address:'100.69.1.3',overlay:true }])).toBe(false)
+  expect(rememberedInterface(gateway,[{ address:'100.69.1.2',overlay:true }])).toBe(false)
 })

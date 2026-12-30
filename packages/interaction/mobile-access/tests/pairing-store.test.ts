@@ -1,0 +1,69 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { generateKeyPairSync, randomBytes, sign } from 'node:crypto'
+import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, dirname, resolve } from 'node:path'
+import { Pairings } from '../src/protocol.ts'
+import { EncryptedPairingStore } from '../src/pairing-store.ts'
+import { openRememberedStore, rememberedOptIn, enableRemembered, disableRemembered } from '../src/remembered.ts'
+
+test('durable encrypted store preserves exact grants and rejects request replay after reopening',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'phoenix-pairing-'))
+  const key=randomBytes(32)
+  let store:EncryptedPairingStore|undefined
+  try {
+    const file=join(dir,'pairs.sqlite')
+    store=new EncryptedPairingStore(file,key)
+    let pairs=new Pairings(Date.now,store)
+    const k=generateKeyPairSync('ec',{ namedCurve:'prime256v1' })
+    const proof=(text:string)=>sign('sha256',Buffer.from(text),k.privateKey).toString('base64')
+    const token=pairs.invite('workspace','chat1',['session.read','chat.send'])
+    const id=pairs.claim(token,k.publicKey.export({ type:'spki',format:'der' }).toString('base64'),proof(token))
+    pairs.confirm(id)
+    const body=(counter:number,requestId:string)=>JSON.stringify({ version:1,deviceId:id,workspace:'workspace',session:'chat1',
+      counter,timestamp:Date.now(),requestId,command:{ kind:'chat.send',text:'hello' } })
+    const raw=body(1,'request-01')
+    pairs.authorize(raw,proof(raw))
+    store.setGateway({ address:'192.168.1.30',overlay:false,cert:'synthetic-cert',key:'synthetic-private-key' })
+    store.close();store=undefined
+    assert.throws(()=>{const wrong=new EncryptedPairingStore(file,randomBytes(32));try{wrong.load()}finally{wrong.close()}})
+    store=new EncryptedPairingStore(file,key)
+    assert.deepEqual(store.gateway(),{ address:'192.168.1.30',overlay:false,cert:'synthetic-cert',key:'synthetic-private-key' })
+    pairs=new Pairings(Date.now,store)
+    assert.equal(pairs.list()[0]?.id,id)
+    assert.throws(()=>pairs.authorize(raw,proof(raw)))
+    const duplicate=body(2,'request-01')
+    assert.throws(()=>pairs.authorize(duplicate,proof(duplicate)))
+    const second=body(2,'request-02')
+    pairs.authorize(second,proof(second))
+    pairs.revoke(id)
+    store.close();store=new EncryptedPairingStore(file,key)
+    assert.equal(new Pairings(Date.now,store).list().length,0)
+    store.clearGateway()
+    assert.equal(store.gateway(),undefined)
+  }finally{store?.close();if(dirname(resolve(dir))===resolve(tmpdir()))rmSync(dir,{ recursive:true,force:true })}
+})
+
+
+test('Windows DPAPI opt-in store survives reopen without writing a clear certificate key', { skip:process.platform!=='win32' }, async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'phoenix-dpapi-pairing-'))
+  let store:EncryptedPairingStore|undefined
+  try {
+    assert.equal(await openRememberedStore(dir),undefined)
+    assert.equal(existsSync(join(dir,'remembered-v1')),false)
+    store=await openRememberedStore(dir,true)
+    assert.ok(store)
+    const gateway={ address:'192.168.1.10',overlay:false,cert:'synthetic-certificate',key:'synthetic-private-key-never-clear' }
+    store.setGateway(gateway);assert.equal(rememberedOptIn(dir),false);enableRemembered(dir);assert.equal(rememberedOptIn(dir),true)
+    store.close();store=undefined
+    const db=join(dir,'remembered-v1','pairings.sqlite')
+    for(const file of [db,db+'-wal',join(dir,'remembered-v1','key.dpapi')])if(existsSync(file))
+      assert.ok(!readFileSync(file).includes(Buffer.from(gateway.key)))
+    store=await openRememberedStore(dir)
+    assert.ok(store);assert.deepEqual(store.gateway(),gateway)
+    disableRemembered(dir);assert.equal(rememberedOptIn(dir),false)
+    store.clearGateway();store.close();store=await openRememberedStore(dir)
+    assert.equal(store?.gateway(),undefined)
+  }finally{store?.close();if(dirname(resolve(dir))===resolve(tmpdir()))rmSync(dir,{ recursive:true,force:true })}
+})
