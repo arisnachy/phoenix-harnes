@@ -112,6 +112,12 @@ export function registerMobileRoutes(ctx:Context):void{
   const mobile=new MobileAccess()
   ctx.on('session/durably-deleted',(id,createEmpty)=>mobile.deleted(id,createEmpty))
   const resolveAgent=(id:string)=>ctx.agents?.get(SessionId(id))
+  const resumeAgent=async(id:string):Promise<void>=>{
+    const lookup=ctx.get('typert')?.lookups.get('agent')
+    if(!lookup)throw Error('Session resolver unavailable')
+    await lookup.resolve(SessionId(id))
+    if(!resolveAgent(id))throw Error('Session unavailable')
+  }
   const trustedRead=async(ref:MobileMediaRef)=>{
     const common={ attachmentId:AttachmentId(ref.attachmentId),bytes:ref.bytes,name:ref.name,mediaType:ref.mediaType }
     if(ref.width&&ref.height&&['image/png','image/jpeg','image/webp','image/gif'].includes(ref.mediaType)){
@@ -133,7 +139,7 @@ export function registerMobileRoutes(ctx:Context):void{
     const tts=local?new ResidentTts(local.ttsPython,['-I',resolve(runtimeDir,'local-piper.py'),local.ttsModel]):undefined
     try{
       await mobile.start({ enabled:true,workspace:'phoenix-desktop',address:selected.address,port:29443,overlay:selected.overlay,
-        ...tls,apk,sha256:profile.apkSha256,resolve:resolveAgent,message:createUserMessage,readMedia:trustedRead,
+        ...tls,apk,sha256:profile.apkSha256,resolve:resolveAgent,resume:resumeAgent,message:createUserMessage,readMedia:trustedRead,
         ...(persist?{ pairingStore:persist }:{}),
         savePhoto:bytes=>ctx.attachments.saveImage({ data:bytes,mediaType:'image/jpeg' }),
         saveNote:bytes=>ctx.attachments.saveFile({ data:bytes,mediaType:'audio/wav',name:'Nota de voz.wav' }),
