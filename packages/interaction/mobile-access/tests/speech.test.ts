@@ -36,3 +36,18 @@ test('cancel or revoked scope stops a pending recognition result before chat adm
   await assert.rejects(next)
   assert.deepEqual(sent,[])
 })
+
+test('scoped final speech admission acknowledges before a slow local recognizer finishes', async () => {
+  let finish: (text:string)=>void=()=>{}
+  const sent:string[]=[]
+  const voice=new MobileSpeech(async()=>new Promise<string>((resolve)=>{finish=resolve}))
+  const frame={ kind:'voice.frame' as const,stream:'voice001',sequence:0,pcm:Buffer.alloc(3200,1).toString('base64'),end:true }
+  const receipt=voice.begin('phone',frame,()=>true,async (text)=>{sent.push(text);return { status:'queued' }})
+  assert.equal(receipt.status,'accepted')
+  assert.deepEqual(sent,[])
+  if(receipt.status!=='accepted')throw Error('final speech not admitted')
+  voice.cancel('phone')
+  finish('a late transcript')
+  await assert.rejects(receipt.completion)
+  assert.deepEqual(sent,[])
+})

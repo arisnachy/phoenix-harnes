@@ -22,18 +22,25 @@ function record(value: unknown): asserts value is Record<string, unknown> {
   check(value && typeof value === 'object' && !Array.isArray(value))
 }
 
-export interface VoiceFrame { kind: 'voice.frame' | 'voice.note'; stream: string; sequence: number; pcm: string; end: boolean }
-type Command = { kind: 'session.stop' | 'session.read' | 'voice.cancel' | 'voice.start' | 'voice.end' } | { kind:'voice.next'; expected?:number; batch?:true } | { kind: 'chat.send'; text: string } | VoiceFrame | { kind:'voice.speak'; seq:number }
+export interface VoiceFrame { kind: 'voice.frame' | 'voice.note'; stream: string; sequence: number; pcm: string; end: boolean; call?: string }
+type Command = { kind: 'session.stop' | 'session.read' } | { kind: 'voice.cancel' | 'voice.start' | 'voice.end'; call?: string }
+  | { kind:'voice.next'; expected?:number; batch?:true; call?:string } | { kind: 'chat.send'; text: string } | VoiceFrame
+  | { kind:'voice.speak'; seq:number; call?:string }
   | { kind:'attachment.read'; id:string; offset:number }
   | { kind:'chat.photo'; jpeg:string; text:string }
 export function parseCommand(value: unknown): Command {
   record(value)
-  const { kind, text } = value
+  const { kind, text, call } = value
+  const hasCall = Object.prototype.hasOwnProperty.call(value, 'call')
+  if (hasCall) check(typeof call === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(call)
+    && (kind === 'voice.start' || kind === 'voice.end' || kind === 'voice.cancel' || kind === 'voice.frame' || kind === 'voice.next' || kind === 'voice.speak'))
+  const lease = typeof call === 'string' ? { call } : {}
+  const extra = hasCall ? 1 : 0
   if(kind==='voice.next' && 'expected' in value){
     const expected=value.expected
     const batch='batch' in value && value.batch===true
-    check(Object.keys(value).length===(batch?3:2) && typeof expected==='number' && Number.isSafeInteger(expected) && expected>=0)
-    return batch?{ kind,expected,batch:true }:{ kind,expected }
+    check(Object.keys(value).length===(batch?3:2)+extra && typeof expected==='number' && Number.isSafeInteger(expected) && expected>=0)
+    return batch?{ kind,expected,batch:true,...lease }:{ kind,expected,...lease }
   }
   if (kind === 'chat.photo') {
     const jpeg = value.jpeg
@@ -50,8 +57,8 @@ export function parseCommand(value: unknown): Command {
   }
   if (kind === 'voice.speak') {
     const { seq }=value
-    check(Object.keys(value).length===2&&typeof seq==='number'&&Number.isSafeInteger(seq)&&seq>0)
-    return { kind,seq }
+    check(Object.keys(value).length===2+extra&&typeof seq==='number'&&Number.isSafeInteger(seq)&&seq>0)
+    return { kind,seq,...lease }
   }
   if (kind === 'attachment.read') {
     const { id,offset }=value
@@ -61,15 +68,15 @@ export function parseCommand(value: unknown): Command {
   }
   if (kind === 'voice.frame' || kind === 'voice.note') {
     const { stream, sequence, pcm, end } = value
-    check(Object.keys(value).length === 5 && typeof stream === 'string' && /^[A-Za-z0-9_-]{8,64}$/u.test(stream)
+    check(Object.keys(value).length === 5+extra && typeof stream === 'string' && /^[A-Za-z0-9_-]{8,64}$/u.test(stream)
       && typeof sequence === 'number' && Number.isSafeInteger(sequence) && sequence >= 0 && sequence < 1500
       && typeof pcm === 'string' && pcm.length <= 4268 && typeof end === 'boolean')
     const bytes = Buffer.from(pcm, 'base64')
     check(bytes.length >= 2 && bytes.length <= 3200 && bytes.length % 2 === 0 && bytes.toString('base64') === pcm)
-    return { kind, stream, sequence, pcm, end }
+    return { kind, stream, sequence, pcm, end, ...lease }
   }
-  check((kind === 'session.stop' || kind === 'session.read' || kind === 'voice.cancel' || kind === 'voice.start' || kind === 'voice.next' || kind === 'voice.end') && Object.keys(value).length === 1)
-  return { kind }
+  check((kind === 'session.stop' || kind === 'session.read' || kind === 'voice.cancel' || kind === 'voice.start' || kind === 'voice.next' || kind === 'voice.end') && Object.keys(value).length === 1+extra)
+  return kind === 'session.stop' || kind === 'session.read' ? { kind } : { kind, ...lease }
 }
 
 interface Scope {

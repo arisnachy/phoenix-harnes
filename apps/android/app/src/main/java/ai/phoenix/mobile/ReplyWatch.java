@@ -54,6 +54,10 @@ public final class ReplyWatch extends JobService {
     @Override public boolean onStartJob(JobParameters params){
         SharedPreferences prefs=getSharedPreferences("private",0);
         if(!enabled(prefs)||!prefs.contains("target"))return false;
+        if(CallService.ownsPolling()){
+            new Handler(Looper.getMainLooper()).post(()->jobFinished(params,true));
+            return true;
+        }
         long after=prefs.getLong("watchAfter",Long.MAX_VALUE),until=prefs.getLong("watchUntil",0);
         running=params;
         new Thread(()->{
