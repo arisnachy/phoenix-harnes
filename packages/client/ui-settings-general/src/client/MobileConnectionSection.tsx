@@ -72,7 +72,8 @@ export function MobileConnectionSection({ t }:Props) {
     finally{if(mounted.current)setBusy(false)}
   }
   function activate(){
-    if(window.confirm(t('mobile.confirmStart')))void act('start',{ session,address,remember })
+    const persist=!!status?.rememberAvailable&&remember
+    if(window.confirm(t('mobile.confirmStart')+(persist?'\n'+t('mobile.remember'):'')))void act('start',{ session,address,remember:persist })
   }
   return <div className={css.root}>
     <div className={css.heading}><div><h2>{t('mobile.title')}</h2><p>{t('mobile.description')}</p></div>
@@ -107,7 +108,7 @@ export function MobileConnectionSection({ t }:Props) {
       {status?.remembered&&!status.active&&<p>{t('mobile.recoveryPending')}</p>}
       {status?.recoveryError&&<p role="alert">{t('mobile.recoveryError')}</p>}
       <div className={css.buttons}>
-        <button type="button" className={css.primary} disabled={busy||!status?.ready||status.active||!address||!session} onClick={activate}>{t('mobile.start')}</button>
+        <button type="button" className={css.primary} disabled={busy||!status?.ready||status.active||status.remembered||status.recoveryError||!address||!session} onClick={activate}>{t('mobile.start')}</button>
         <button type="button" disabled={busy||(!status?.active&&!status?.remembered&&!status?.recoveryError)} onClick={()=>void act('stop')}>{t('mobile.stop')}</button>
       </div>
     </section>
