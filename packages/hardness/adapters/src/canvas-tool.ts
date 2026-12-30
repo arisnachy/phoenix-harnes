@@ -1,6 +1,7 @@
 import { defineTool, type ToolDefinition, type ToolRunContext } from '@phoenix-ai/dsh-tools'
 import type { ContentBlock } from '@phoenix-ai/dsh-llm'
 import { createHash } from 'node:crypto'
+import { readWorkspaceGameHtml } from './game-tool.ts'
 
 
 type WebsiteImage = Extract<ContentBlock, { type: 'image' }>['attachment']
@@ -163,6 +164,56 @@ export function createPhoenixCanvasTool(reader?: AssetReader): ToolDefinition {
         kind: 'read',
         rawInput: 'Phoenix inline chat canvas',
       }
+    },
+  })
+}
+
+/** Independent native preview entrypoint for an already-authored local HTML website.
+ * @returns Website artifact tool with the same local image admission and sandbox.
+ */
+export function createPhoenixWebsitePreviewTool(): ToolDefinition {
+  return defineTool({
+    name: 'phoenix_website_preview',
+    description: 'Use when the general phoenix_canvas tool is unavailable or the user asks for a website saved as a local file. '
+      + 'Create the actual self-contained HTML/CSS/JS file first with the authorized workspace tools. '
+      + 'Native preview embeds current-turn image_generation or user image receipts as phoenix-image:1, phoenix-image:2. '
+      + 'No external resources; inspect the rendered result at desktop and mobile widths before claiming it is finished.',
+    parameters: {
+      title: { type: 'string', required: true, description: 'Short website title.' },
+      file_path: { type: 'string', required: true, description: 'Actual self-contained HTML file inside the current workspace.' },
+      interactive: { type: 'boolean', description: 'Allow authored local JavaScript, default true.' },
+    },
+    output: {
+      schema: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          artifactId: { type: 'string', required: true },
+          title: { type: 'string', required: true },
+          html: { type: 'string', required: true },
+          imageReceipts: { type: 'array', items: { type: 'string' }, required: true },
+          visualQualityVerified: { type: 'boolean', required: true },
+        },
+      },
+      render: (_args, value) => [{
+        type: 'text',
+        text: 'Native website preview ready: ' + value.title + '. Visual and functional review still required.',
+      }],
+      presentationMeta: (args, value) => ({
+        artifact: { id: value.artifactId, mime: PHOENIX_WEBSITE_MIME, title: value.title,
+          data: value.html, executable: args.interactive !== false },
+      }),
+    },
+    async execute(args, exec) {
+      const title = args.title.trim()
+      if (!title) throw new Error('title must be a non-empty string')
+      exec.signal.throwIfAborted()
+      const source = readWorkspaceGameHtml(args.file_path, exec.agent?.session.header.cwd ?? '')
+      const prepared = await embedWebsiteImages(source, exec)
+      return { artifactId: 'phoenix-website:' + String(exec.callId), title,
+        html: prepared.html, imageReceipts: prepared.receipts, visualQualityVerified: false }
+    },
+    presentCall(args) {
+      return { card: 'generic', title: 'Web Studio · ' + args.title, kind: 'read', rawInput: 'Native website preview' }
     },
   })
 }
