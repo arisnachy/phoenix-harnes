@@ -366,6 +366,32 @@ def kaplan_meier_statistics(group, risk_times):
     return curve, censors, [sum(time >= tick for time in group["times"]) for tick in risk_times]
 
 
+def violin_profile(samples):
+    """Gaussian KDE within the observed range, normalized to each group's peak."""
+    low, high = min(samples), max(samples)
+    if low == high:
+        return [(low, 0.0)]
+    span = high-low
+    if not math.isfinite(span):
+        raise ValueError("violin sample range is not representable")
+    scaled = [(value-low)/span for value in samples]
+    mean = sum(scaled)/len(scaled)
+    sd = math.sqrt(sum((value-mean)**2 for value in scaled)/(len(scaled)-1))
+    _, q1, _, q3, _, _ = box_statistics(scaled)
+    iqr_scale = (q3-q1)/1.34
+    scale = min(sd, iqr_scale) if iqr_scale > 0 else sd
+    bandwidth = .9*scale*len(scaled)**(-.2)
+    if bandwidth <= 0:
+        bandwidth = .9*sd*len(scaled)**(-.2)
+    result = []
+    for index in range(65):
+        fraction = index/64
+        density = sum(math.exp(-.5*delta*delta) for value in scaled
+                      if abs(delta := (fraction-value)/bandwidth) < 40)
+        result.append((low+span*fraction, density))
+    peak = max(value for _, value in result)
+    return [(point, density/peak) for point, density in result]
+
 def volcano_coordinates(entry):
     """Project declared log2 fold changes and observed p-values, without testing significance."""
     labels, effects, probabilities = entry.get("labels"), entry.get("x_values"), entry.get("values")
@@ -703,7 +729,7 @@ def validate(data):
             raise ValueError("each data chart must cite a referenced source_key")
         figure_width_points(entry, 420)
         kind = entry.get("type", "bar")
-        if kind not in ("bar", "horizontal_bar", "line", "scatter", "forest", "lollipop", "area", "donut", "dot", "step", "heatmap", "grouped_bar", "stacked_bar", "boxplot", "kaplan_meier", "volcano"):
+        if kind not in ("bar", "horizontal_bar", "line", "scatter", "forest", "lollipop", "area", "donut", "dot", "step", "heatmap", "grouped_bar", "stacked_bar", "boxplot", "kaplan_meier", "volcano", "violin"):
             raise ValueError("Unsupported chart type")
         if kind == "volcano":
             validate_visual_metadata(entry, "figure")
@@ -713,9 +739,11 @@ def validate(data):
             validate_visual_metadata(entry, "figure")
             validate_kaplan_meier(entry)
             continue
-        if kind == "boxplot":
+        if kind in ("boxplot", "violin"):
             validate_visual_metadata(entry, "figure")
             validate_boxplot(entry)
+            if kind == "violin" and not math.isfinite(max(v for group in entry["samples"] for v in group)-min(v for group in entry["samples"] for v in group)):
+                raise ValueError("violin sample range is not representable")
             continue
         if kind in ("grouped_bar", "stacked_bar"):
             validate_visual_metadata(entry, "figure")
@@ -1091,6 +1119,44 @@ def chart_image(chart, folder, ordinal, accent="#087783"):
             for x, count in zip(risk_x, risk):
                 draw.text((x, row_y), str(count), fill=ink, font=small, anchor="mm")
         draw.text(((left+right)/2, 631), "+ censura; en riesgo justo antes de cada tiempo; sin IC estimados", fill=ink, font=small, anchor="mt")
+    elif kind == "violin":
+        samples = chart["samples"]
+        measured = [v for group in samples for v in group]
+        ticks = scientific_axis_ticks(min(measured), max(measured))
+        low, high = ticks[0], ticks[-1]
+        top, bottom = 75, 460
+        yy = lambda value: bottom-(value-low)/(high-low)*(bottom-top)
+        for value in ticks:
+            y = yy(value)
+            draw.line((left, y, right, y), fill=grid, width=2)
+            draw.text((left-12, y), fmt(value), fill=ink, font=small, anchor="rm")
+        draw.line((left, top, left, bottom), fill=ink, width=2)
+        draw.line((left, bottom, right, bottom), fill=ink, width=2)
+        step = (right-left)/len(samples)
+        rgb = tuple(int(accent[i:i+2], 16) for i in (1, 3, 5))
+        tint = tuple(round(250*.6+component*.4) for component in rgb)
+        for index, group in enumerate(samples):
+            x = left+(index+.5)*step
+            half = min(125, step*.39)
+            density = violin_profile(group)
+            if len(density) == 1:
+                y = yy(density[0][0])
+                draw.line((x-half*.4, y, x+half*.4, y), fill=accent, width=5)
+            else:
+                positive = [(x+half*width, yy(value)) for value, width in density]
+                negative = [(x-half*width, yy(value)) for value, width in reversed(density)]
+                draw.polygon(positive+negative, fill=tint, outline=accent, width=2)
+                _, q1, median, q3, _, _ = box_statistics(group)
+                draw.line((x, yy(q1), x, yy(q3)), fill=ink, width=5)
+                draw.line((x-13, yy(median), x+13, yy(median)), fill=ink, width=5)
+            caption = "\n".join(textwrap.wrap(labels[index], width=max(4, int(step/11))))
+            draw.multiline_text((x, bottom+12), caption+"\n(n="+str(len(group))+")",
+                                fill=ink, font=small, anchor="ma", align="center")
+        if chart.get("y_label") or chart.get("units"):
+            draw.text((15, 22), (chart.get("y_label") or chart.get("units"))[:70], fill=ink, font=font)
+        draw.text(((left+right)/2, 590), "KDE gaussiano; ancho relativo al pico de cada grupo; rango observado",
+                  fill=ink, font=small, anchor="mt")
+        draw.text(((left+right)/2, 620), "Mediana y Q1-Q3; grupos constantes: una línea", fill=ink, font=small, anchor="mt")
     elif kind == "boxplot":
         samples = chart["samples"]
         measured = [v for group in samples for v in group]

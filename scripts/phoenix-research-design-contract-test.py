@@ -199,6 +199,32 @@ class DesignContract(unittest.TestCase):
                         {**chart, "method": ""}, {**chart, "p_threshold": .05}):
             with self.assertRaises(ValueError):
                 publisher["validate"]({**report, "charts": [invalid]})
+    def test_violin_plot_uses_observed_samples_and_does_not_fabricate_constant_density(self):
+        chart = {"type": "violin", "title": "Distribuciones sinteticas", "source_key": "demo",
+                 "labels": ["A", "B"], "samples": [[-2, -1, 0, 1, 2], [3, 3, 3, 3, 3]],
+                 "units": "unidades", "method": "Observaciones de prueba"}
+        report = {"title": "Demostracion de figuras", "style": "vancouver", "presentation": "hybrid",
+                  "document_type": "brief", "quality_profile": "educational_brief", "user_requested_brief": True,
+                  "sections": [{"heading": "Resumen", "text": "Datos sinteticos [@demo]."}],
+                  "references": [{"key": "demo", "authors": "Prueba", "year": "2026",
+                                  "title": "Fixture", "url": "https://example.org/demo"}]}
+        publisher["validate"]({**report, "charts": [chart]})
+        density = publisher["violin_profile"](chart["samples"][0])
+        self.assertEqual(len(density), 65)
+        self.assertEqual((density[0][0], density[-1][0]), (-2, 2))
+        self.assertAlmostEqual(max(width for _, width in density), 1)
+        for (_, a), (_, b) in zip(density, reversed(density)):
+            self.assertAlmostEqual(a, b)
+        self.assertEqual(publisher["violin_profile"](chart["samples"][1]), [(3, 0.0)])
+        with tempfile.TemporaryDirectory(prefix="phoenix-violin-") as home:
+            with Image.open(publisher["chart_image"](chart, Path(home), 1, "#68419a")) as picture:
+                self.assertEqual(picture.size, (1200, 650))
+                self.assertIn((104, 65, 154), {color for _, color in picture.getcolors(2_000_000)})
+        for invalid in ({**chart, "samples": [[1, 2], chart["samples"][1]]},
+                        {**chart, "samples": [[1, 2, 3, 4, True], chart["samples"][1]]},
+                        {**chart, "values": [1, 2]}, {**chart, "method": ""}):
+            with self.assertRaises(ValueError):
+                publisher["validate"]({**report, "charts": [invalid]})
     def test_table_citations_and_figure_sizes(self):
         rows = [["A", "@demo"], ["B", "[@demo; @second]"]]
         sources = {"demo": {"authors": "A. Author", "year": "2026"}, "second": {"authors": "B. Author", "year": "2025"}}
