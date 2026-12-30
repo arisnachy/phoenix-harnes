@@ -30,7 +30,7 @@ final class CallAudioPlayer {
                 if(cancelled||interrupted instanceof Channel.AccessRejected)throw interrupted;
                 ack=channel.request(start);
             }
-            boolean cursor=ack.optBoolean("cursor");
+            boolean cursor=ack.optBoolean("cursor"), batch=cursor&&ack.optBoolean("batch");
             boolean playedAny=false;
             int expected=0;
             ByteArrayOutputStream part=new ByteArrayOutputStream();
@@ -39,6 +39,7 @@ final class CallAudioPlayer {
                 JSONObject frame;
                 if(cursor){
                     JSONObject request=new JSONObject().put("kind","voice.next").put("expected",expected);
+                    if(batch)request.put("batch",true);
                     try{frame=channel.request(request);}
                     catch(java.io.IOException lost){
                         if(cancelled)break;
@@ -50,9 +51,9 @@ final class CallAudioPlayer {
                 if(kind.equals("done")){if(part.size()!=0||!playedAny)throw new IllegalStateException("No audio delivered");break;}
                 if(!kind.equals("audio")||frame.getInt("sequence")!=expected++)throw new IllegalStateException();
                 byte[] chunk=Base64.getDecoder().decode(frame.getString("wav"));
-                if(chunk.length>12288||part.size()+chunk.length>8*1024*1024)throw new IllegalStateException();
+                if(chunk.length>(batch?98304:12288)||part.size()+chunk.length>8*1024*1024)throw new IllegalStateException();
                 part.write(chunk);until=android.os.SystemClock.elapsedRealtime()+90000;
-                if(frame.getBoolean("endPart")){byte[] wav=part.toByteArray();part.reset();if(!cancelled)playing.run();play(wav);playedAny=true;java.util.Arrays.fill(wav,(byte)0);}
+                if(frame.getBoolean("endPart")){byte[] wav=part.toByteArray();part.reset();try{play(wav);playedAny=!cancelled;}finally{java.util.Arrays.fill(wav,(byte)0);}}
             }
             if(android.os.SystemClock.elapsedRealtime()>=until)throw new IllegalStateException();
         }catch(Exception ex){if(!cancelled)status="No se pudo reproducir la respuesta";}
@@ -90,7 +91,7 @@ final class CallAudioPlayer {
         track=t;
         try{
             t.play();int offset=0;
-            while(!cancelled&&offset<size){int n=t.write(wav,start+offset,Math.min(4096,size-offset));if(n<=0)throw new IllegalStateException();offset+=n;}
+            while(!cancelled&&offset<size){int n=t.write(wav,start+offset,Math.min(4096,size-offset));if(n<=0)throw new IllegalStateException();if(offset==0&&!cancelled)playing.run();offset+=n;}
             long deadline=android.os.SystemClock.elapsedRealtime()+Math.max(3000,(long)size*500/rate+2000);
             while(!cancelled&&t.getPlaybackHeadPosition()<size/2&&android.os.SystemClock.elapsedRealtime()<deadline)Thread.sleep(20);
             if(!cancelled&&t.getPlaybackHeadPosition()<size/2)throw new IllegalStateException("Playback did not drain");

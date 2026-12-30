@@ -555,7 +555,6 @@ public final class MainActivity extends Activity {
                     notice(state.equals("running") ? "En curso   ·   Puedes dar indicaciones" : "Conectado   ·   PC");
                     if(callActive){
                         spokenAfter=Math.max(spokenAfter,reply.optInt("voiceAfter",spokenAfter));
-                        if(awaitingReply&&"running".equals(state))replyStarted=true;
                         if(awaitingReply&&!callSpeaking&&audioPlayer==null&&(earlyVoice||"idle".equals(state)))playCallReply(rows,state);
                     }
                     String next = rows.toString();
@@ -823,7 +822,7 @@ public final class MainActivity extends Activity {
             if(!assistant&&!visual)continue;
             int seq=row.optInt("seq");if(seq<=spokenAfter){if(!earlyVoice)break;continue;}
             if(assistant&&row.optString("text").trim().isEmpty())continue;
-            spokenAfter=seq;replyStarted=true;if(!earlyVoice)awaitingReply=false;
+            if(!earlyVoice)awaitingReply=false;
             final int current=epoch,round=callCycle,ticket=++playbackTicket;
             if(capture!=null){capture.cancelWithoutHost();capture=null;captureToken++;}
             audioPlayer=new CallAudioPlayer(channel,()->ui.post(()->{
@@ -831,11 +830,22 @@ public final class MainActivity extends Activity {
             }),result->ui.post(()->{
                 if(ticket!=playbackTicket)return;audioPlayer=null;
                 if(capture!=null&&!callSpeaking){capture.cancelWithoutHost();capture=null;captureToken++;}
-                if(current==epoch&&active&&callActive&&round==callCycle){callNotice(callMuted?"Micrófono silenciado":result,"idle");if(earlyVoice&&awaitingReply)refresh();else if(!callMuted)startVoice();}
+                if(current==epoch&&active&&callActive&&round==callCycle){
+                    if("Llamada conectada".equals(result)){
+                        spokenAfter=Math.max(spokenAfter,seq);replyStarted=true;
+                    }else{
+                        awaitingReply=false;replyStarted=false;
+                        callNotice(result+" · Revisa el chat o pulsa para interrumpir","idle");return;
+                    }
+                    callNotice(callMuted?"Micrófono silenciado":result,"idle");if(earlyVoice&&awaitingReply)refresh();else if(!callMuted)startVoice();}
             }));
             callNotice("Preparando la voz…","thinking");audioPlayer.start(seq);if(!callMuted&&prefs.getBoolean("duplex",false))startVoice();return;
         }
-        if(earlyVoice&&"idle".equals(state)&&(replyStarted||android.os.SystemClock.elapsedRealtime()-awaitingSince>10000)){
+        if(!replyStarted&&android.os.SystemClock.elapsedRealtime()-awaitingSince>90000){
+            awaitingReply=false;
+            callNotice("Sin respuesta de voz · Revisa el chat o pulsa para interrumpir","idle");return;
+        }
+        if(earlyVoice&&"idle".equals(state)&&replyStarted){
             awaitingReply=false;replyStarted=false;
             if(!callMuted){callNotice("Te escucho","idle");startVoice();}
         }

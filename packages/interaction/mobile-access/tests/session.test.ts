@@ -130,3 +130,10 @@ void test('speech uses only committed public text, strips markup and names a rea
   assert.match(visibleAssistantText(agent,2)??'',/Resultados/u)
   assert.equal(visibleAssistantText(agent,3),undefined)
 })
+
+void test('visible code-only answers acknowledge the chat without reading code',async()=>{
+  const { visibleAssistantText }=await import('../src/session-dispatch.ts')
+  const events=[{seq:1,type:'assistant/message',data:{message:{content:[{type:'text',text:'```js alert(42)```'}]}}}]
+  const agent={session:{events,surface:{nodes:[1]}}} as never
+  assert.equal(visibleAssistantText(agent,1),'La respuesta está disponible para leer en el chat.')
+})

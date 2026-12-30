@@ -25,7 +25,7 @@ def main():
             break
         text = re.sub(r"\x60\x60\x60[\s\S]*?\x60\x60\x60", " ", text)
         text = re.sub(r"[*#_<>{}\[\]]", " ", text)
-        sentences=re.findall(r"[^.!?]+[.!?]?",text)
+        sentences=re.split(r"(?<=[.!?])\s+",text)
         parts=[]
         for sentence in sentences:
             rest=sentence.strip()

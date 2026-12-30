@@ -49,7 +49,7 @@ export class MobileSpeaker{
     const job=this.jobs.get(device)
     return !!job&&!job.error&&!job.abort.signal.aborted&&job.sequence===0
   }
-  next(device:string, expected?:number) {
+  next(device:string, expected?:number,batch=false) {
     const job=this.jobs.get(device)
     if(!job)return { kind:'idle' as const }
     if(job.error){this.cancel(device);return { kind:'error' as const }}
@@ -60,8 +60,20 @@ export class MobileSpeaker{
     }
     job.previous?.wav.fill(0)
     delete job.previous
-    const chunk=job.queue.shift()
+    let chunk=job.queue.shift()
     if(chunk){
+      // One cursor acknowledges a whole packet. Never cross a WAV boundary.
+      if(batch && expected!==undefined && !chunk.endPart && job.queue.length){
+        const parts=[chunk.wav]
+        let bytes=chunk.wav.length
+        while(!chunk.endPart && job.queue[0] && bytes+job.queue[0].wav.length<=98304){
+          chunk=job.queue.shift()!
+          parts.push(chunk.wav)
+          bytes+=chunk.wav.length
+        }
+        chunk={ wav:Buffer.concat(parts),endPart:chunk.endPart }
+        for(const part of parts)part.fill(0)
+      }
       const wav=chunk.wav.toString('base64')
       job.expiry.refresh()
       job.previous=chunk
@@ -82,7 +94,9 @@ export class MobileSpeaker{
 }
 
 function* speechParts(text:string){
-  let remaining=text.trim()
+  let remaining=text.replace(/\bPHOENIX\b/gu,'Fénix').replace(/[#*0-9]\uFE0F?\u20E3|[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\uFE0F\u200D]+/gu,' ')
+    .replace(/\s+/gu,' ').trim()
+  if(!/[\p{L}\p{N}]/u.test(remaining))remaining='Recibiste una respuesta visual en el chat.'
   while(remaining){
     const head=remaining.slice(0,320)
     const pause=/[.!?…](?=\s|$)/u.exec(remaining.slice(0,321))
