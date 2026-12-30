@@ -121,7 +121,7 @@ it('admits only bounded editorial design overrides', () => {
   }
   expect(() => validateResearchPublication({ ...custom, presentation: 'journal' })).toThrow(/design_overrides/u)
   expect(createResearchPublishTool().description).toContain('design_overrides')
-  for (const chart of ['grouped_bar', 'stacked_bar', 'boxplot', 'kaplan_meier', 'risk_times?:number[]', 'volcano', 'p_value_kind?:', 'violin']) {
+  for (const chart of ['grouped_bar', 'stacked_bar', 'boxplot', 'kaplan_meier', 'risk_times?:number[]', 'volcano', 'p_value_kind?:', 'violin', 'umap', 'coordenadas precomputadas']) {
     expect(createResearchPublishTool().description).toContain(chart)
   }
 })

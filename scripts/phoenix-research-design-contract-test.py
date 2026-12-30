@@ -199,6 +199,45 @@ class DesignContract(unittest.TestCase):
                         {**chart, "method": ""}, {**chart, "p_threshold": .05}):
             with self.assertRaises(ValueError):
                 publisher["validate"]({**report, "charts": [invalid]})
+    def test_umap_renders_supplied_embedding_and_requires_provenance(self):
+        chart = {"type": "umap", "title": "Embeddings sinteticos", "source_key": "demo",
+                 "labels": ["A", "A", "B", "B"], "x_values": [-2, -1, 1, 2],
+                 "values": [-1, 1, -1, 1], "method": "UMAP precomputado, fixture de prueba"}
+        report = {"title": "Demostracion de figuras", "style": "vancouver", "presentation": "hybrid",
+                  "document_type": "brief", "quality_profile": "educational_brief", "user_requested_brief": True,
+                  "sections": [{"heading": "Resumen", "text": "Datos sinteticos [@demo]."}],
+                  "references": [{"key": "demo", "authors": "Prueba", "year": "2026",
+                                  "title": "Fixture", "url": "https://example.org/demo"}]}
+        publisher["validate"]({**report, "charts": [chart]})
+        self.assertEqual(publisher["umap_coordinates"](chart), [("A", -2, -1), ("A", -1, 1), ("B", 1, -1), ("B", 2, 1)])
+        with tempfile.TemporaryDirectory(prefix="phoenix-umap-") as home:
+            with Image.open(publisher["chart_image"](chart, Path(home), 1, "#68419a")) as picture:
+                self.assertEqual(picture.size, (1200, 650))
+                colors = {color for _, color in picture.getcolors(2_000_000)}
+                self.assertIn((104, 65, 154), colors)
+                self.assertIn((48, 124, 148), colors)
+        for invalid in ({**chart, "method": ""}, {**chart, "labels": ["A", "B"]},
+                        {**chart, "values": [1, 2, 3, True]}, {**chart, "x_values": [1, 2, 3, float("inf")]},
+                        {**chart, "samples": [[1,2,3]]}):
+            with self.assertRaises(ValueError):
+                publisher["validate"]({**report, "charts": [invalid]})
+    def test_umap_preserves_equal_spatial_units_on_both_axes(self):
+        from unittest.mock import patch
+        from PIL import ImageDraw
+        chart = {"type": "umap", "title": "Geometria sintetica", "source_key": "demo",
+                 "labels": ["A", "A", "A"], "x_values": [0, 1, 0], "values": [0, 0, 1],
+                 "method": "Coordenadas sinteticas precomputadas"}
+        original = ImageDraw.ImageDraw.ellipse
+        centers = []
+        def record(draw, bounds, *args, **kwargs):
+            if kwargs.get("fill") == "#68419a" and bounds[2]-bounds[0] == 10:
+                centers.append(((bounds[0]+bounds[2])/2, (bounds[1]+bounds[3])/2))
+            return original(draw, bounds, *args, **kwargs)
+        with tempfile.TemporaryDirectory(prefix="phoenix-umap-scale-") as home:
+            with patch.object(ImageDraw.ImageDraw, "ellipse", record):
+                publisher["chart_image"](chart, Path(home), 1, "#68419a")
+        self.assertEqual(len(centers), 3)
+        self.assertAlmostEqual(centers[1][0]-centers[0][0], centers[0][1]-centers[2][1])
     def test_violin_plot_uses_observed_samples_and_does_not_fabricate_constant_density(self):
         chart = {"type": "violin", "title": "Distribuciones sinteticas", "source_key": "demo",
                  "labels": ["A", "B"], "samples": [[-2, -1, 0, 1, 2], [3, 3, 3, 3, 3]],

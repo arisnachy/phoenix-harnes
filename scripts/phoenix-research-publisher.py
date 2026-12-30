@@ -392,6 +392,26 @@ def violin_profile(samples):
     peak = max(value for _, value in result)
     return [(point, density/peak) for point, density in result]
 
+def umap_coordinates(entry):
+    """Validate supplied UMAP coordinates; never compute or infer clusters."""
+    labels, xs, ys = entry.get("labels"), entry.get("x_values"), entry.get("values")
+    if (not isinstance(labels, list) or not 2 <= len(labels) <= 10000
+            or not isinstance(xs, list) or not isinstance(ys, list)
+            or len(labels) != len(xs) or len(labels) != len(ys)
+            or any(not isinstance(label, str) or not 0 < len(label.strip()) <= 18 for label in labels)
+            or len(set(labels)) > 6):
+        raise ValueError("UMAP requires 2-10000 aligned supplied points and up to six named groups")
+    if any(not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v)
+           or abs(v) > 1e6 or (v != 0 and abs(v) < 1e-12) for v in (*xs, *ys)):
+        raise ValueError("UMAP requires finite, displayable supplied coordinates")
+    if not isinstance(entry.get("method"), str) or not entry["method"].strip():
+        raise ValueError("UMAP requires provenance for the supplied embedding")
+    if any(key in entry for key in ("samples", "series", "matrix", "survival_groups", "risk_times",
+                                    "ci_low", "ci_high", "p_value_kind")):
+        raise ValueError("UMAP does not compute embeddings or infer groups")
+    return list(zip(labels, xs, ys))
+
+
 def volcano_coordinates(entry):
     """Project declared log2 fold changes and observed p-values, without testing significance."""
     labels, effects, probabilities = entry.get("labels"), entry.get("x_values"), entry.get("values")
@@ -729,8 +749,12 @@ def validate(data):
             raise ValueError("each data chart must cite a referenced source_key")
         figure_width_points(entry, 420)
         kind = entry.get("type", "bar")
-        if kind not in ("bar", "horizontal_bar", "line", "scatter", "forest", "lollipop", "area", "donut", "dot", "step", "heatmap", "grouped_bar", "stacked_bar", "boxplot", "kaplan_meier", "volcano", "violin"):
+        if kind not in ("bar", "horizontal_bar", "line", "scatter", "forest", "lollipop", "area", "donut", "dot", "step", "heatmap", "grouped_bar", "stacked_bar", "boxplot", "kaplan_meier", "volcano", "violin", "umap"):
             raise ValueError("Unsupported chart type")
+        if kind == "umap":
+            validate_visual_metadata(entry, "figure")
+            umap_coordinates(entry)
+            continue
         if kind == "volcano":
             validate_visual_metadata(entry, "figure")
             volcano_coordinates(entry)
@@ -1044,6 +1068,41 @@ def chart_image(chart, folder, ordinal, accent="#087783"):
         draw.text(((x0+x1)/2, 575), str(chart.get("x_label") or "")[:60], fill=ink, font=font, anchor="mt")
         if chart.get("y_label"):
             draw.text((15, 22), str(chart["y_label"])[:60], fill=ink, font=font)
+    elif kind == "umap":
+        points = umap_coordinates(chart)
+        groups = list(dict.fromkeys(label for label, _, _ in points))
+        palette = [accent, *[color for color in ("#307c94", "#c38c37", "#62758f", "#b74b6e", "#417c55", "#584d7a")
+                             if color.lower() != accent.lower()]]
+        colors = dict(zip(groups, palette))
+        xs, ys = [x for _, x, _ in points], [y for _, _, y in points]
+        # A UMAP is a spatial embedding: never stretch one axis independently.
+        xticks = scientific_axis_ticks(min(xs), max(xs), True)
+        yticks = scientific_axis_ticks(min(ys), max(ys), True)
+        xspan, yspan = xticks[-1]-xticks[0], yticks[-1]-yticks[0]
+        scale = min(960/xspan, 365/yspan)
+        left, right = 620-xspan*scale/2, 620+xspan*scale/2
+        top, bottom = 267.5-yspan*scale/2, 267.5+yspan*scale/2
+        xx = lambda x: left+(x-xticks[0])*scale
+        yy = lambda y: bottom-(y-yticks[0])*scale
+        for y in yticks:
+            draw.line((left, yy(y), right, yy(y)), fill=grid, width=2)
+            draw.text((left-12, yy(y)), fmt(y), fill=ink, font=small, anchor="rm")
+        for x in xticks:
+            draw.line((xx(x), bottom, xx(x), bottom+7), fill=ink, width=2)
+            draw.text((xx(x), bottom+12), fmt(x), fill=ink, font=small, anchor="mt")
+        draw.line((left, top, left, bottom), fill=ink, width=2)
+        draw.line((left, bottom, right, bottom), fill=ink, width=2)
+        radius = 3 if len(points) > 1000 else 5
+        for group, x, y in points:
+            px, py = xx(x), yy(y)
+            draw.ellipse((px-radius, py-radius, px+radius, py+radius), fill=colors[group])
+        draw.text((left, 30), "UMAP 2", fill=ink, font=font)
+        draw.text(((left+right)/2, 495), "UMAP 1", fill=ink, font=font, anchor="mt")
+        for index, group in enumerate(groups):
+            x, y = 140+(index%3)*320, 542+(index//3)*34
+            draw.ellipse((x, y-5, x+12, y+7), fill=colors[group])
+            draw.text((x+20, y), group, fill=ink, font=small, anchor="lm")
+        draw.text(((left+right)/2, 621), "Coordenadas y grupos suministrados; no inferidos.", fill=ink, font=small, anchor="mt")
     elif kind == "volcano":
         points = volcano_coordinates(chart)
         xs, ys = zip(*points)
