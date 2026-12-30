@@ -112,8 +112,8 @@ export function maskLanguageLiterals(text: string, human: string): string {
   const known = new Set([...human.matchAll(/(?:nombre|se llama|llamado|llamada|name is)\s*[:=]?\s*([\p{L}\p{M}]+)/giu)]
     .map(match => match[1]))
   for (const word of text.matchAll(/[\p{L}\p{M}]+/gu)) {
-    if (!known.has(word[0]) || ![...word[0]].some(char => /\p{L}/u.test(char) && !/\p{Script=Latin}/u.test(char))) continue
-    const offset = word.index ?? 0
+    if (!known.has(word[0]) || !Array.from(word[0]).some(char => /\p{L}/u.test(char) && !/\p{Script=Latin}/u.test(char))) continue
+    const offset = word.index
     for (let i = offset; i < offset + word[0].length; i++) masked[i] = ' '
   }
   return masked.join('')
@@ -129,7 +129,7 @@ function visibleSpanishIssue(text: string, human: string): boolean {
   const prose = maskLanguageLiterals(text, human)
   if (/[\uFFFD\p{Cs}]/u.test(text)) return true
   if (multilingualIntent(human)) return false
-  if ([...prose].some(char => /\p{L}/u.test(char) && !/\p{Script=Latin}/u.test(char))) return true
+  if (Array.from(prose).some(char => /\p{L}/u.test(char) && !/\p{Script=Latin}/u.test(char))) return true
   if (englishGrammar.some(pattern => pattern.test(prose))) return true
   // High-confidence orthographic class, not an arbitrary unknown-word blacklist:
   // second-person singular preterites cannot take a written accent on -aste/-iste.
@@ -166,7 +166,7 @@ function boundary(text: string, human: string, final: boolean): number {
   if (final) return text.length
   const masked = maskLanguageLiterals(text, human)
   for (const match of masked.matchAll(/[.!?](?=\s)|\n/gu)) {
-    const at = match.index ?? 0
+    const at = match.index
     if (text[at] !== match[0]) continue
     if (match[0] === '.' && /\b(?:Dr|Dra|Sr|Sra|etc|pág|núm|aprox)$/iu.test(text.slice(0, at))) continue
     let end = at + 1

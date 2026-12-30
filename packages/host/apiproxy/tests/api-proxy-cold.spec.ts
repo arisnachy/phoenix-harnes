@@ -669,7 +669,7 @@ describe('subagent ownership fence', () => {
       result: { ok: true },
     })
     expect(followup).toHaveBeenNthCalledWith(1, expect.objectContaining({
-      source: { kind: 'user', rpcId: zonedRequest.rpcId, clientTimeZone: canonical },
+      source: { kind: 'user', rpcId: zonedRequest.rpcId, clientTimeZone: canonical, clientTransport: 'host-rpc' },
     }))
 
     const utcRequest = request({
@@ -682,7 +682,7 @@ describe('subagent ownership fence', () => {
       result: { ok: true },
     })
     expect(followup).toHaveBeenNthCalledWith(2, expect.objectContaining({
-      source: { kind: 'user', rpcId: utcRequest.rpcId, clientTimeZone: 'UTC' },
+      source: { kind: 'user', rpcId: utcRequest.rpcId, clientTimeZone: 'UTC', clientTransport: 'host-rpc' },
     }))
 
     const unzonedRequest = request({
@@ -694,7 +694,7 @@ describe('subagent ownership fence', () => {
       result: { ok: true },
     })
     expect(followup).toHaveBeenNthCalledWith(3, expect.objectContaining({
-      source: { kind: 'user', rpcId: unzonedRequest.rpcId },
+      source: { kind: 'user', rpcId: unzonedRequest.rpcId, clientTransport: 'host-rpc' },
     }))
 
     for (const clientTimeZone of ['', ' UTC', 'CST', 'Not/A_Real_Zone']) {

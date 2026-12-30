@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { defineTool, ToolArgsError, type JsonValue, type ToolDefinition } from '@phoenix-ai/dsh-tools'
+import type { Agent } from '@phoenix-ai/dsh-agent'
 import type { AdaptiveCognitiveAssembly } from './adaptive-cognitive-guidance.ts'
 
 // Native implementation of the Qwen Live Delivery lifecycle. No external
@@ -20,6 +21,7 @@ interface Delivery {
   deadline: number
   version: number
   closed: boolean
+  publicationRequestSha256?: string
   snapshot?: { title: string; content: string; sha256: string; visuals?: DeliveryVisual[] }
 }
 
@@ -46,7 +48,11 @@ function receipt(item: Delivery): Record<string, JsonValue> {
   }
 }
 
-type Session = NonNullable<AdaptiveCognitiveAssembly['agent']>['session']
+type DeliveryAgent = NonNullable<AdaptiveCognitiveAssembly['agent']>
+type Session = DeliveryAgent['session']
+async function persistDelivery(agent: Agent): Promise<void> {
+  if (!await agent.ctx.sessions.flush(agent.session)) fail('Durable session storage is unavailable.')
+}
 /** Only image blocks actually delivered in the current conversation can be embedded. */
 function observedImages(session: Session): DeliveryVisual[] {
   const found = new Map<string, DeliveryVisual>()
@@ -168,19 +174,21 @@ export function liveDeliveryTools(): ToolDefinition[] {
       name: 'ld_begin', description: 'Begin live delivery for an iterative task. Budget in minutes, up to seven days. Does not schedule background work.',
       parameters: { plan: { type: 'string', required: true }, minutes: { type: 'number', required: true },
         goal_id: { type: 'string', description: 'Optional exact Goal created in the current explicitly authorized human turn; binds automatic continuation to this delivery deadline.' } }, output,
-      execute({ plan, minutes, goal_id }, { agent, signal }) {
+      async execute({ plan, minutes, goal_id }, { agent, signal }) {
         signal.throwIfAborted()
         if (!agent) fail('A live session is required.')
         if (!Number.isInteger(minutes) || minutes < 1 || minutes > 10080) fail('Use 1–10080 minutes.')
         const previous = latest(agent.session)
         if (previous && !previous.closed && Date.now() < previous.deadline) {
           if (goal_id !== undefined && previous.goalId !== goal_id) fail('Active delivery has a different Goal.')
-          return Promise.resolve(receipt(previous))
+          await persistDelivery(agent)
+          return receipt(previous)
         }
         if (goal_id !== undefined && !currentTurnGoal(agent.session, goal_id)) fail('Goal must be newly created in the current human turn.')
         const item = { id: randomUUID(), plan: field(plan, 1200), version: 0, deadline: Date.now() + minutes * 60000,
           closed: false, ...(goal_id ? { goalId: goal_id } : {}) }
         agent.session.append('hardness/delivery', item)
+        await persistDelivery(agent)
         return Promise.resolve(receipt(item))
       },
     }),
@@ -204,9 +212,21 @@ export function liveDeliveryTools(): ToolDefinition[] {
             title: 'v' + String(value.version) + ' · ' + String(value.title), data: value.presentation ?? args.content, executable: false },
         }),
       },
-      execute(args, { agent, signal }) {
+      async execute(args, { agent, signal }) {
         signal.throwIfAborted()
         if (!agent) fail('A live session is required.')
+        const requestSha = createHash('sha256').update(JSON.stringify([
+          args.id, args.version, args.title, args.content, args.plan, args.artifact_ids,
+          args.figure_notes?.map(note => [note.artifact_id, note.caption, note.source, note.note]),
+        ])).digest('hex')
+        const current = latest(agent.session)
+        // A receipt can be lost after the immutable version was durably appended.
+        // Retry only its exact request against the immediately preceding version.
+        if (current?.id === args.id && !current.closed && Date.now() < current.deadline
+          && current.version === args.version + 1 && current.publicationRequestSha256 === requestSha) {
+          await persistDelivery(agent)
+          return publishReceipt(current)
+        }
         const prior = writable(agent.session, args.id, args.version)
         if (Date.now() >= prior.deadline) fail('Budget expired. Retain existing deliveries and stop.')
         const content = field(args.content, 32000)
@@ -217,23 +237,30 @@ export function liveDeliveryTools(): ToolDefinition[] {
           fail('Replace the text-block graphs with real phoenix_visualize charts (continueAfterDisplay=true), then publish exact artifact_ids and captions.')
         }
         const sha256 = createHash('sha256').update(visuals.length ? JSON.stringify({ document: content, visuals }) : content).digest('hex')
-        if (prior.snapshot?.sha256 === sha256) return Promise.resolve(publishReceipt(prior))
-        const item = { ...prior, plan: field(args.plan ?? prior.plan, 1200), version: prior.version + 1,
-          snapshot: { title: field(args.title ?? prior.snapshot?.title ?? '', 160), content, sha256, ...(visuals.length ? { visuals } : {}) } }
+        const title = field(args.title ?? prior.snapshot?.title ?? '', 160)
+        const plan = field(args.plan ?? prior.plan, 1200)
+        if (prior.snapshot?.sha256 === sha256 && prior.snapshot.title === title && prior.plan === plan) {
+          await persistDelivery(agent)
+          return publishReceipt(prior)
+        }
+        const item = { ...prior, plan, version: prior.version + 1, publicationRequestSha256: requestSha,
+          snapshot: { title, content, sha256, ...(visuals.length ? { visuals } : {}) } }
         agent.session.append('hardness/delivery', item)
+        await persistDelivery(agent)
         return Promise.resolve(publishReceipt(item))
       },
     }),
     defineTool({
       name: 'ld_status', description: 'Inspect current live delivery. Supply id for an earlier task and version to read a saved text snapshot.',
       parameters: { id: { type: 'string' }, version: { type: 'number' }, available_images: { type: 'boolean', description: 'List observed image IDs for embedding, without loading image bytes.' } }, output,
-      execute({ id, version, available_images }, { agent }) {
+      async execute({ id, version, available_images }, { agent }) {
         if (!agent) fail('A live session is required.')
         const item = latest(agent.session, id)
         const images: Record<string, JsonValue> = available_images
           ? { images: observedImages(agent.session).slice(-12).map(image => ({ id: image.id, title: image.title })) } : {}
         if (!item) return Promise.resolve<Record<string, JsonValue>>({ state: 'missing', ...images })
-        if (version === undefined) return Promise.resolve({ ...receipt(item), ...images })
+        await persistDelivery(agent)
+        if (version === undefined) return { ...receipt(item), ...images }
         const row = agent.session.events.find(e => e.type === 'hardness/delivery' && e.data.id === item.id
           && e.data.version === version && e.data.snapshot !== undefined)
         if (row?.type !== 'hardness/delivery' || !row.data.snapshot) fail('Unknown version.')
@@ -243,12 +270,18 @@ export function liveDeliveryTools(): ToolDefinition[] {
     defineTool({
       name: 'ld_done', description: 'Close live delivery at the current version. Closing does not certify quality or success.',
       parameters: cursor, output,
-      execute({ id, version }, { agent, signal }) {
+      async execute({ id, version }, { agent, signal }) {
         signal.throwIfAborted()
         if (!agent) fail('A live session is required.')
+        const current = latest(agent.session)
+        if (current?.id === id && current.closed && current.version === version) {
+          await persistDelivery(agent)
+          return receipt(current)
+        }
         const item = { ...writable(agent.session, id, version), closed: true }
         delete item.snapshot
         agent.session.append('hardness/delivery', item)
+        await persistDelivery(agent)
         return Promise.resolve(receipt(item))
       },
     }),

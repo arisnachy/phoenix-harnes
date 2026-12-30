@@ -103,7 +103,9 @@ describe('continuous pre-publication language protection', () => {
       yield { type: 'block-end', index: 0, block: { type: 'text', text: parts.join('') } }
     }
     const stream = checkSpanishStream(source(), 'Revisa la prueba.')
-    const first = (await stream.next()).value
+    const initial = await stream.next()
+    if (initial.done) throw Error('Expected first visible streaming chunk')
+    const first: StreamChunk = initial.value
     expect(resumed).toBe(false)
     expect(first).toMatchObject({ type: 'text-delta' })
     const events = [first]
