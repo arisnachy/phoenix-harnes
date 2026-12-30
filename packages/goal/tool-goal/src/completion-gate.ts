@@ -1,6 +1,7 @@
 /** Independent adversarial verification executed before the final completion judge. */
 
 import { awaitAbortable } from './await-abortable.ts'
+import { renderGoalDeliveryEvidence } from './delivery-evidence.ts'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import type { ContentBlock, LlmRuntime } from '@phoenix-ai/dsh-llm'
 import type { SubagentRuntime } from '@phoenix-ai/dsh-subagent'
@@ -524,6 +525,7 @@ export async function runAdversarialCompletionGate(input: {
   readonly provider: string
   readonly parent: Agent
   readonly availableTools?: readonly string[]
+  readonly deliveryEvidence?: object
   readonly objective: string
   readonly round: number
   readonly signal: AbortSignal
@@ -595,6 +597,7 @@ export async function runAdversarialCompletionGate(input: {
       + `Candidate completion round: ${input.round}\n`
       + `Fresh adversarial cases designed without workspace access: ${JSON.stringify(cases)}\n`
       + `Locked verifier-owned criteria: ${JSON.stringify(contract.criteria)}\n\n`
+      + renderGoalDeliveryEvidence(input.deliveryEvidence)
       + 'Act as the independent completion Tester, not the Builder. Inspect the implementation only now. Verify all six dimensions separately: '
       + 'requirements, Builder-owned tests, fresh adversarial tests, startup, artifact integrity, and clean-room verification. '
       + 'The evidence_ledger MUST include every locked criterion_id exactly once with the exact criterion text and mandatory=true. '
