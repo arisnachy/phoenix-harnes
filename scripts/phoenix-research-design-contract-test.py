@@ -120,6 +120,38 @@ class DesignContract(unittest.TestCase):
             self.assertLessEqual(steps[0], values[0])
             self.assertGreaterEqual(steps[-1], values[1])
             self.assertTrue(3 <= len(steps) <= 8)
+    def test_kaplan_meier_uses_observed_events_censoring_and_risk_counts(self):
+        groups = [{"label": "A", "times": [1, 2, 2, 4], "events": [True, True, False, True]},
+                  {"label": "B", "times": [1, 3, 4], "events": [False, False, False]}]
+        chart = {"type": "kaplan_meier", "title": "Supervivencia sintetica", "source_key": "demo",
+                 "labels": ["A", "B"], "survival_groups": groups, "risk_times": [0, 1, 2, 3, 4],
+                 "x_label": "Tiempo (dias)", "method": "Estimador Kaplan-Meier con censura a la derecha"}
+        report = {"title": "Demostracion de figuras", "style": "vancouver", "presentation": "hybrid", "document_type": "brief",
+                  "quality_profile": "educational_brief", "user_requested_brief": True,
+                  "sections": [{"heading": "Resumen", "text": "Datos sinteticos [@demo]."}],
+                  "references": [{"key": "demo", "authors": "Prueba", "year": "2026", "title": "Fixture", "url": "https://example.org/demo"}]}
+        publisher["validate"]({**report, "charts": [chart]})
+        curve, censors, risk = publisher["kaplan_meier_statistics"](groups[0], chart["risk_times"])
+        self.assertEqual(curve, [(0, 1.0), (1, .75), (2, .5), (4, 0.0)])
+        self.assertEqual(censors, [(2, .5)])
+        self.assertEqual(risk, [4, 4, 3, 1, 1])
+        curve, censors, risk = publisher["kaplan_meier_statistics"](groups[1], chart["risk_times"])
+        self.assertEqual(curve, [(0, 1.0), (4, 1.0)])
+        self.assertEqual(censors, [(1, 1.0), (3, 1.0), (4, 1.0)])
+        self.assertEqual(risk, [3, 3, 2, 2, 1])
+        with tempfile.TemporaryDirectory(prefix="phoenix-km-") as home:
+            with Image.open(publisher["chart_image"](chart, Path(home), 1, "#68419a")) as picture:
+                self.assertEqual(picture.size, (1200, 650))
+                colors = {color for _, color in picture.getcolors(2_000_000)}
+                self.assertIn((104, 65, 154), colors)
+                self.assertIn((48, 124, 148), colors)
+        for invalid in ({**chart, "risk_times": [0, 3, 2]}, {**chart, "risk_times": [0, 5]},
+                        {**chart, "survival_groups": [{**groups[0], "events": [True, 1, False, True]}, groups[1]]},
+                        {**chart, "survival_groups": [{**groups[0], "times": [1, -1, 2, 4]}, groups[1]]},
+                        {**chart, "survival_groups": [{**groups[0], "events": [True]}, groups[1]]},
+                        {**chart, "values": [1, .5]}):
+            with self.assertRaises(ValueError):
+                publisher["validate"]({**report, "charts": [invalid]})
     def test_table_citations_and_figure_sizes(self):
         rows = [["A", "@demo"], ["B", "[@demo; @second]"]]
         sources = {"demo": {"authors": "A. Author", "year": "2026"}, "second": {"authors": "B. Author", "year": "2025"}}

@@ -345,6 +345,52 @@ def visual_notes(item, refs, style, numbers):
             result.append(label + ": " + str(value))
     return result
 
+def kaplan_meier_statistics(group, risk_times):
+    counts = {}
+    for time, event in zip(group["times"], group["events"]):
+        row = counts.setdefault(time, [0, 0])
+        row[0 if event else 1] += 1
+    at_risk = len(group["times"])
+    survival = 1.0
+    curve, censors = [(0, survival)], []
+    for time, (events, censored) in sorted(counts.items()):
+        if events:
+            survival *= 1-events/at_risk
+            curve.append((time, survival))
+        if censored:
+            censors.append((time, survival))
+        at_risk -= events+censored
+    last_time = max(group["times"])
+    if curve[-1][0] < last_time:
+        curve.append((last_time, survival))
+    return curve, censors, [sum(time >= tick for time in group["times"]) for tick in risk_times]
+
+
+def validate_kaplan_meier(entry):
+    groups, labels, ticks = entry.get("survival_groups"), entry.get("labels"), entry.get("risk_times")
+    if (not isinstance(groups, list) or not 1 <= len(groups) <= 3 or not isinstance(labels, list)
+            or len(labels) != len(groups) or any(not isinstance(label, str) or not 0 < len(label.strip()) <= 16 for label in labels)
+            or len(set(labels)) != len(labels)):
+        raise ValueError("Kaplan-Meier requires 1-3 uniquely named groups")
+    maxima = []
+    for label, group in zip(labels, groups):
+        if not isinstance(group, dict) or set(group) != {"label", "times", "events"} or group["label"] != label:
+            raise ValueError("Kaplan-Meier groups must match labels and contain observed times/events")
+        times, events = group["times"], group["events"]
+        if (not isinstance(times, list) or not 2 <= len(times) <= 2000 or not isinstance(events, list)
+                or len(times) != len(events) or any(not isinstance(event, bool) for event in events)
+                or any(not isinstance(time, (float, int)) or isinstance(time, bool) or not math.isfinite(time) or time < 0 for time in times)):
+            raise ValueError("Kaplan-Meier needs finite nonnegative follow-up times and explicit boolean event/censor flags")
+        maxima.append(max(times))
+    if (not isinstance(ticks, list) or not 2 <= len(ticks) <= 6
+            or any(not isinstance(t, (float, int)) or isinstance(t, bool) or not math.isfinite(t) for t in ticks)
+            or ticks[0] != 0 or any(a >= b for a, b in zip(ticks, ticks[1:])) or ticks[-1] > max(maxima)):
+        raise ValueError("risk_times must be 2-6 increasing observed follow-up ticks from zero")
+    if any(key in entry for key in ("values", "samples", "series", "matrix", "x_values", "y_labels", "ci_low", "ci_high")):
+        raise ValueError("Kaplan-Meier estimates from observed event/censor data, not supplied curves or fabricated CIs")
+    if any(not isinstance(entry.get(key), str) or not entry[key].strip() for key in ("x_label", "method")):
+        raise ValueError("Kaplan-Meier requires a documented method and time-axis unit")
+
 def scientific_axis_ticks(low, high, include_zero=False):
     if include_zero:
         low, high = min(low, 0), max(high, 0)
@@ -636,8 +682,12 @@ def validate(data):
             raise ValueError("each data chart must cite a referenced source_key")
         figure_width_points(entry, 420)
         kind = entry.get("type", "bar")
-        if kind not in ("bar", "horizontal_bar", "line", "scatter", "forest", "lollipop", "area", "donut", "dot", "step", "heatmap", "grouped_bar", "stacked_bar", "boxplot"):
+        if kind not in ("bar", "horizontal_bar", "line", "scatter", "forest", "lollipop", "area", "donut", "dot", "step", "heatmap", "grouped_bar", "stacked_bar", "boxplot", "kaplan_meier"):
             raise ValueError("Unsupported chart type")
+        if kind == "kaplan_meier":
+            validate_visual_metadata(entry, "figure")
+            validate_kaplan_meier(entry)
+            continue
         if kind == "boxplot":
             validate_visual_metadata(entry, "figure")
             validate_boxplot(entry)
@@ -941,6 +991,43 @@ def chart_image(chart, folder, ordinal, accent="#087783"):
         draw.text(((x0+x1)/2, 575), str(chart.get("x_label") or "")[:60], fill=ink, font=font, anchor="mt")
         if chart.get("y_label"):
             draw.text((15, 22), str(chart["y_label"])[:60], fill=ink, font=font)
+    elif kind == "kaplan_meier":
+        groups, ticks = chart["survival_groups"], chart["risk_times"]
+        palette = [accent, *[color for color in ("#307c94", "#c38c37", "#62758f") if color.lower() != accent.lower()]]
+        left, right, top, bottom = 205, 1100, 100, 395
+        max_time = max(max(group["times"]) for group in groups)
+        xx = lambda time: left+(time/max_time)*(right-left)
+        yy = lambda survival: bottom-survival*(bottom-top)
+        for i in range(6):
+            p = i/5
+            draw.line((left, yy(p), right, yy(p)), fill=grid, width=2)
+            draw.text((left-12, yy(p)), fmt(p), fill=ink, font=small, anchor="rm")
+        draw.line((left, top, left, bottom), fill=ink, width=2)
+        draw.line((left, bottom, right, bottom), fill=ink, width=2)
+        draw.text((left, top-13), "Probabilidad de supervivencia", fill=ink, font=small, anchor="lb")
+        for tick in ticks:
+            x = xx(tick)
+            draw.line((x, bottom, x, bottom+7), fill=ink, width=2)
+            draw.text((x, bottom+13), fmt(tick), fill=ink, font=small, anchor="mt")
+        draw.text(((left+right)/2, 450), chart["x_label"][:70], fill=ink, font=font, anchor="mt")
+        draw.text((15, 493), "En riesgo", fill=ink, font=small)
+        for j, group in enumerate(groups):
+            color = palette[j]
+            curve, censors, risk = kaplan_meier_statistics(group, ticks)
+            for (t0, p0), (t1, p1) in zip(curve, curve[1:]):
+                draw.line((xx(t0), yy(p0), xx(t1), yy(p0), xx(t1), yy(p1)), fill=color, width=4)
+            for time, survival in censors:
+                x, y = xx(time), yy(survival)
+                draw.line((x-5, y, x+5, y), fill=color, width=2)
+                draw.line((x, y-7, x, y+7), fill=color, width=2)
+            legend_x = 150+j*325
+            draw.line((legend_x, 35, legend_x+30, 35), fill=color, width=4)
+            draw.text((legend_x+40, 35), group["label"], fill=ink, font=small, anchor="lm")
+            row_y = 535+j*31
+            draw.text((15, row_y), group["label"], fill=color, font=small, anchor="lm")
+            for tick, count in zip(ticks, risk):
+                draw.text((xx(tick), row_y), str(count), fill=ink, font=small, anchor="mm")
+        draw.text(((left+right)/2, 631), "+ censura; en riesgo justo antes de cada tiempo; sin IC estimados", fill=ink, font=small, anchor="mt")
     elif kind == "boxplot":
         samples = chart["samples"]
         measured = [v for group in samples for v in group]
