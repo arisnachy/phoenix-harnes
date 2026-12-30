@@ -176,6 +176,29 @@ class DesignContract(unittest.TestCase):
         headers = [(xy, value) for xy, value, _, anchor in painted if xy[1] == 493 and anchor == "mm"]
         self.assertEqual([float(value) for _, value in headers], times)
         self.assertEqual([xy[0] for xy, _ in headers], [xy[0] for xy, _ in row])
+    def test_volcano_plot_transforms_observed_p_values_without_inventing_significance(self):
+        chart = {"type": "volcano", "title": "Cambios sinteticos", "source_key": "demo",
+                 "labels": ["A", "B", "C", "D"], "x_values": [-2, 0, 1, 3],
+                 "values": [.01, 1, .1, .001], "p_value_kind": "adjusted",
+                 "method": "Datos de prueba, p ajustado declarado"}
+        report = {"title": "Demostracion de figuras", "style": "vancouver", "presentation": "hybrid",
+                  "document_type": "brief", "quality_profile": "educational_brief", "user_requested_brief": True,
+                  "sections": [{"heading": "Resumen", "text": "Datos sinteticos [@demo]."}],
+                  "references": [{"key": "demo", "authors": "Prueba", "year": "2026",
+                                  "title": "Fixture", "url": "https://example.org/demo"}]}
+        publisher["validate"]({**report, "charts": [chart]})
+        self.assertEqual(publisher["volcano_coordinates"](chart), [(-2, 2.0), (0, 0.0), (1, 1.0), (3, 3.0)])
+        with tempfile.TemporaryDirectory(prefix="phoenix-volcano-") as home:
+            with Image.open(publisher["chart_image"](chart, Path(home), 1, "#68419a")) as picture:
+                self.assertEqual(picture.size, (1200, 650))
+                self.assertIn((104, 65, 154), {color for _, color in picture.getcolors(2_000_000)})
+        for invalid in ({**chart, "values": [0, 1, .1, .001]},
+                        {**chart, "values": [2, 1, .1, .001]},
+                        {**chart, "values": [True, 1, .1, .001]},
+                        {**chart, "x_values": [-2, 0, 1]}, {**chart, "p_value_kind": "unknown"},
+                        {**chart, "method": ""}, {**chart, "p_threshold": .05}):
+            with self.assertRaises(ValueError):
+                publisher["validate"]({**report, "charts": [invalid]})
     def test_table_citations_and_figure_sizes(self):
         rows = [["A", "@demo"], ["B", "[@demo; @second]"]]
         sources = {"demo": {"authors": "A. Author", "year": "2026"}, "second": {"authors": "B. Author", "year": "2025"}}

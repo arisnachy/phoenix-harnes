@@ -366,6 +366,27 @@ def kaplan_meier_statistics(group, risk_times):
     return curve, censors, [sum(time >= tick for time in group["times"]) for tick in risk_times]
 
 
+def volcano_coordinates(entry):
+    """Project declared log2 fold changes and observed p-values, without testing significance."""
+    labels, effects, probabilities = entry.get("labels"), entry.get("x_values"), entry.get("values")
+    if (not isinstance(labels, list) or not 2 <= len(labels) <= 2000
+            or not isinstance(effects, list) or not isinstance(probabilities, list)
+            or len(labels) != len(effects) or len(labels) != len(probabilities)
+            or any(not isinstance(label, str) or not 0 < len(label.strip()) <= 100 for label in labels)):
+        raise ValueError("volcano requires 2-2000 aligned observed labels, log2 fold changes and p-values")
+    if any(not isinstance(x, (int, float)) or isinstance(x, bool) or not math.isfinite(x) or abs(x) > 1000
+           for x in effects):
+        raise ValueError("volcano requires finite, displayable log2 fold changes")
+    if any(not isinstance(p, (int, float)) or isinstance(p, bool) or not math.isfinite(p) or not 0 < p <= 1
+           for p in probabilities):
+        raise ValueError("volcano requires observed p-values in (0,1]; zero is not an exact p-value")
+    if entry.get("p_value_kind") not in ("raw", "adjusted") or not isinstance(entry.get("method"), str) or not entry["method"].strip():
+        raise ValueError("volcano requires documented method and declared raw or adjusted p-values")
+    if any(key in entry for key in ("samples", "series", "matrix", "survival_groups", "risk_times",
+                                    "ci_low", "ci_high", "p_threshold", "effect_threshold")):
+        raise ValueError("volcano does not infer thresholds, significance, or other chart data")
+    return [(x, -math.log10(p)) for x, p in zip(effects, probabilities)]
+
 def validate_kaplan_meier(entry):
     groups, labels, ticks = entry.get("survival_groups"), entry.get("labels"), entry.get("risk_times")
     if (not isinstance(groups, list) or not 1 <= len(groups) <= 3 or not isinstance(labels, list)
@@ -682,8 +703,12 @@ def validate(data):
             raise ValueError("each data chart must cite a referenced source_key")
         figure_width_points(entry, 420)
         kind = entry.get("type", "bar")
-        if kind not in ("bar", "horizontal_bar", "line", "scatter", "forest", "lollipop", "area", "donut", "dot", "step", "heatmap", "grouped_bar", "stacked_bar", "boxplot", "kaplan_meier"):
+        if kind not in ("bar", "horizontal_bar", "line", "scatter", "forest", "lollipop", "area", "donut", "dot", "step", "heatmap", "grouped_bar", "stacked_bar", "boxplot", "kaplan_meier", "volcano"):
             raise ValueError("Unsupported chart type")
+        if kind == "volcano":
+            validate_visual_metadata(entry, "figure")
+            volcano_coordinates(entry)
+            continue
         if kind == "kaplan_meier":
             validate_visual_metadata(entry, "figure")
             validate_kaplan_meier(entry)
@@ -991,6 +1016,30 @@ def chart_image(chart, folder, ordinal, accent="#087783"):
         draw.text(((x0+x1)/2, 575), str(chart.get("x_label") or "")[:60], fill=ink, font=font, anchor="mt")
         if chart.get("y_label"):
             draw.text((15, 22), str(chart["y_label"])[:60], fill=ink, font=font)
+    elif kind == "volcano":
+        points = volcano_coordinates(chart)
+        xs, ys = zip(*points)
+        xticks = scientific_axis_ticks(min(xs), max(xs), True)
+        yticks = scientific_axis_ticks(0, max(ys) or 1, True)
+        left, right, top, bottom = 140, 1100, 100, 510
+        xx = lambda value: left+(value-xticks[0])/(xticks[-1]-xticks[0])*(right-left)
+        yy = lambda value: bottom-value/yticks[-1]*(bottom-top)
+        for y in yticks:
+            draw.line((left, yy(y), right, yy(y)), fill=grid, width=2)
+            draw.text((left-12, yy(y)), fmt(y), fill=ink, font=small, anchor="rm")
+        draw.line((left, top, left, bottom), fill=ink, width=2)
+        draw.line((left, bottom, right, bottom), fill=ink, width=2)
+        draw.line((xx(0), top, xx(0), bottom), fill="#a5b4bf", width=2)
+        for x in xticks:
+            draw.line((xx(x), bottom, xx(x), bottom+7), fill=ink, width=2)
+            draw.text((xx(x), bottom+12), fmt(x), fill=ink, font=small, anchor="mt")
+        for x, y in points:
+            px, py = xx(x), yy(y)
+            draw.ellipse((px-5, py-5, px+5, py+5), fill=accent)
+        p_label = "p ajustado" if chart["p_value_kind"] == "adjusted" else "p sin ajustar"
+        draw.text((left, 55), f"-log10({p_label})", fill=ink, font=font)
+        draw.text(((left+right)/2, 565), "Cambio log2 (fold change)", fill=ink, font=font, anchor="mt")
+        draw.text(((left+right)/2, 610), "Sin umbrales de significación inferidos", fill=ink, font=small, anchor="mt")
     elif kind == "kaplan_meier":
         groups, ticks = chart["survival_groups"], chart["risk_times"]
         palette = [accent, *[color for color in ("#307c94", "#c38c37", "#62758f") if color.lower() != accent.lower()]]
