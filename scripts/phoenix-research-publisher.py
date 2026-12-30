@@ -345,6 +345,75 @@ def visual_notes(item, refs, style, numbers):
             result.append(label + ": " + str(value))
     return result
 
+def scientific_axis_ticks(low, high, include_zero=False):
+    if include_zero:
+        low, high = min(low, 0), max(high, 0)
+    if low == high:
+        pad = max(abs(low)*.1, 1)
+        low, high = low-pad, high+pad
+    raw = (high-low)/5
+    if not math.isfinite(raw) or raw <= 0:
+        raise ValueError("scientific chart range is not representable")
+    magnitude = 10**math.floor(math.log10(raw))
+    step = next(multiplier*magnitude for multiplier in (1, 2, 2.5, 5, 10) if multiplier*magnitude >= raw*(1-1e-12))
+    first, last = math.floor(low/step), math.ceil(high/step)
+    return [float(f"{index*step:.12g}") for index in range(first, last+1)]
+
+def box_statistics(samples):
+    values = sorted(samples)
+    def quantile(p):
+        index = (len(values)-1)*p
+        left = math.floor(index)
+        weight = index-left
+        return values[left]*(1-weight)+values[math.ceil(index)]*weight
+    q1, median, q3 = quantile(.25), quantile(.5), quantile(.75)
+    iqr = q3-q1
+    inside = [value for value in values if q1-1.5*iqr <= value <= q3+1.5*iqr]
+    outside = [value for value in values if value < q1-1.5*iqr or value > q3+1.5*iqr]
+    return inside[0], q1, median, q3, inside[-1], outside
+
+
+def validate_boxplot(entry):
+    labels, samples = entry.get("labels"), entry.get("samples")
+    if (not isinstance(labels, list) or not 1 <= len(labels) <= 8
+            or any(not isinstance(label, str) or not 0 < len(label.strip()) <= 28 for label in labels)
+            or len(set(labels)) != len(labels)):
+        raise ValueError("boxplot needs 1-8 unique readable group labels")
+    if (not isinstance(samples, list) or len(samples) != len(labels)
+            or any(not isinstance(group, list) or not 5 <= len(group) <= 2000
+                   or any(not isinstance(value, (float, int)) or isinstance(value, bool)
+                          or not math.isfinite(value) for value in group) for group in samples)):
+        raise ValueError("boxplot requires 5-2000 authentic finite observations per group")
+    if any(key in entry for key in ("values", "series", "matrix", "x_values", "y_labels", "ci_low", "ci_high")):
+        raise ValueError("boxplot uses raw samples only; do not invent quartiles or intervals")
+    if not isinstance(entry.get("method"), str) or not entry["method"].strip():
+        raise ValueError("boxplot needs a documented statistical method")
+
+def validate_series_bars(entry):
+    labels, series = entry.get("labels"), entry.get("series")
+    if (not isinstance(labels, list) or not 1 <= len(labels) <= 8
+            or any(not isinstance(label, str) or not 0 < len(label.strip()) <= 28 for label in labels)
+            or len(set(labels)) != len(labels)):
+        raise ValueError("series bars require 1-8 unique readable categories")
+    if not isinstance(series, list) or not 2 <= len(series) <= 4:
+        raise ValueError("series bars require 2-4 observed series")
+    names = []
+    for row in series:
+        if not isinstance(row, dict) or set(row) != {"label", "values"}:
+            raise ValueError("each series must provide exactly a label and observed values")
+        name, values = row["label"], row["values"]
+        if not isinstance(name, str) or not 0 < len(name.strip()) <= 24 or name in names:
+            raise ValueError("series labels must be unique and readable")
+        names.append(name)
+        if (not isinstance(values, list) or len(values) != len(labels)
+                or any(not isinstance(value, (float, int)) or isinstance(value, bool)
+                       or not math.isfinite(value) for value in values)):
+            raise ValueError("series values must be finite and aligned to each category")
+        if entry["type"] == "stacked_bar" and any(value < 0 for value in values):
+            raise ValueError("stacked bars require non-negative additive observations")
+    if any(key in entry for key in ("values", "matrix", "y_labels", "x_values", "ci_low", "ci_high")):
+        raise ValueError("series bars use only matched series, not flat values or intervals")
+
 def validate_heatmap(entry):
     columns, rows, matrix = entry.get("labels"), entry.get("y_labels"), entry.get("matrix")
     def valid_labels(labels):
@@ -376,7 +445,7 @@ def validate(data):
         raise ValueError("thesis citation style must be explicitly APA 7 or Vancouver")
     if data.get("style", "apa") not in ("apa", "apa7", "vancouver", "ama"):
         raise ValueError("style must be apa, apa7, vancouver or ama")
-    resolved_presentation = data.get("presentation", "journal" if (data.get("document_type") == "journal_manuscript" or data.get("journal_requirements", {}).get("journal")) else ("hybrid" if data.get("quality_profile", "professional") in ("professional", "professional_brief") else "academic"))
+    resolved_presentation = data.get("presentation", "journal" if (data.get("document_type") == "journal_manuscript" or data.get("journal_requirements", {}).get("journal")) else ("hybrid" if data.get("quality_profile", "professional") == "professional" else "academic"))
     if data.get("quality_profile") == "professional_brief" and data.get("document_type") != "brief":
         raise ValueError("professional_brief is permitted only for explicit brief")
     if resolved_presentation not in PRESENTATIONS:
@@ -567,8 +636,16 @@ def validate(data):
             raise ValueError("each data chart must cite a referenced source_key")
         figure_width_points(entry, 420)
         kind = entry.get("type", "bar")
-        if kind not in ("bar", "horizontal_bar", "line", "scatter", "forest", "lollipop", "area", "donut", "dot", "step", "heatmap"):
+        if kind not in ("bar", "horizontal_bar", "line", "scatter", "forest", "lollipop", "area", "donut", "dot", "step", "heatmap", "grouped_bar", "stacked_bar", "boxplot"):
             raise ValueError("Unsupported chart type")
+        if kind == "boxplot":
+            validate_visual_metadata(entry, "figure")
+            validate_boxplot(entry)
+            continue
+        if kind in ("grouped_bar", "stacked_bar"):
+            validate_visual_metadata(entry, "figure")
+            validate_series_bars(entry)
+            continue
         if kind == "heatmap":
             validate_visual_metadata(entry, "figure")
             validate_heatmap(entry)
@@ -864,6 +941,80 @@ def chart_image(chart, folder, ordinal, accent="#087783"):
         draw.text(((x0+x1)/2, 575), str(chart.get("x_label") or "")[:60], fill=ink, font=font, anchor="mt")
         if chart.get("y_label"):
             draw.text((15, 22), str(chart["y_label"])[:60], fill=ink, font=font)
+    elif kind == "boxplot":
+        samples = chart["samples"]
+        measured = [v for group in samples for v in group]
+        ticks = scientific_axis_ticks(min(measured), max(measured))
+        low, high = ticks[0], ticks[-1]
+        top, bottom = 75, 460
+        yy = lambda value: bottom-(value-low)/(high-low)*(bottom-top)
+        for v in ticks:
+            y = yy(v)
+            draw.line((left, y, right, y), fill=grid, width=2)
+            draw.text((left-12, y), fmt(v), fill=ink, font=small, anchor="rm")
+        draw.line((left, top, left, bottom), fill=ink, width=2)
+        draw.line((left, bottom, right, bottom), fill=ink, width=2)
+        step = (right-left)/len(labels)
+        rgb = tuple(int(accent[i:i+2], 16) for i in (1, 3, 5))
+        tint = tuple(round(245*.65 + component*.35) for component in rgb)
+        for index, group in enumerate(samples):
+            whisker_low, q1, median, q3, whisker_high, outliers = box_statistics(group)
+            x = left+(index+.5)*step
+            half = min(65, step*.27)
+            draw.line((x, yy(whisker_low), x, yy(whisker_high)), fill=accent, width=3)
+            for value in (whisker_low, whisker_high):
+                draw.line((x-half*.55, yy(value), x+half*.55, yy(value)), fill=accent, width=3)
+            draw.rectangle((x-half, yy(q3), x+half, yy(q1)), fill=tint, outline=accent, width=3)
+            draw.line((x-half, yy(median), x+half, yy(median)), fill=ink, width=4)
+            for value in outliers:
+                y = yy(value)
+                draw.ellipse((x-5, y-5, x+5, y+5), outline=accent, width=2)
+            caption = "\n".join(textwrap.wrap(labels[index], width=max(4, int(step/11))))
+            draw.multiline_text((x, bottom+12), caption+"\n(n="+str(len(group))+")", fill=ink, font=small, anchor="ma", align="center")
+        if chart.get("y_label") or chart.get("units"):
+            draw.text((15, 22), (chart.get("y_label") or chart.get("units"))[:70], fill=ink, font=font)
+        draw.text(((left+right)/2, 590), "Mediana, Q1–Q3; bigotes de Tukey 1,5 IQR; círculos: atípicos", fill=ink, font=small, anchor="mt")
+    elif kind in ("grouped_bar", "stacked_bar"):
+        series = chart["series"]
+        palette = [accent, *[color for color in ("#307c94", "#c38c37", "#62758f", "#658d66") if color.lower() != accent.lower()]]
+        totals = [sum(row["values"][i] for row in series) for i in range(len(labels))]
+        measured = totals if kind == "stacked_bar" else [v for row in series for v in row["values"]]
+        ticks = scientific_axis_ticks(min(measured), max(measured), True)
+        low, high = ticks[0], ticks[-1]
+        top, bottom = 120, 475
+        yy = lambda value: bottom-(value-low)/(high-low)*(bottom-top)
+        for v in ticks:
+            y = yy(v)
+            draw.line((left, y, right, y), fill=grid, width=2)
+            draw.text((left-12, y), fmt(v), fill=ink, font=small, anchor="rm")
+        draw.line((left, top, left, bottom), fill=ink, width=2)
+        draw.line((left, yy(0), right, yy(0)), fill=ink, width=2)
+        category = (right-left)/len(labels)
+        for i, label in enumerate(labels):
+            center = left+(i+.5)*category
+            if kind == "stacked_bar":
+                running = 0
+                for j, row in enumerate(series):
+                    height = row["values"][i]
+                    if height:
+                        draw.rectangle((center-category*.27, yy(running+height), center+category*.27, yy(running)), fill=palette[j])
+                    running += height
+            else:
+                width = category*.66/len(series)
+                for j, row in enumerate(series):
+                    x = center-category*.33+j*width
+                    value = row["values"][i]
+                    if value:
+                        draw.rectangle((x+2, min(yy(0), yy(value)), x+width-2, max(yy(0), yy(value))), fill=palette[j])
+            lines = textwrap.wrap(label, width=max(4, int(category/11)))
+            draw.multiline_text((center, bottom+14), "\n".join(lines), fill=ink, font=small, anchor="ma", align="center", spacing=1)
+        for j, row in enumerate(series):
+            x, y = 155+(j%2)*475, 35+(j//2)*35
+            draw.rectangle((x, y, x+24, y+22), fill=palette[j])
+            draw.text((x+34, y+11), row["label"], fill=ink, font=small, anchor="lm")
+        if chart.get("y_label") or chart.get("units"):
+            draw.text((left, 98), (chart.get("y_label") or chart.get("units"))[:70], fill=ink, font=small, anchor="lb")
+        draw.text(((left+right)/2, 610), (chart.get("x_label") or "Categoría")[:68], fill=ink, font=font, anchor="mt")
     elif kind == "donut":
         # Donuts are only permitted for independently sourced, exhaustive 100% compositions.
         palette = [accent, "#307c94", "#d3a35f", "#62758f", "#8da69c",

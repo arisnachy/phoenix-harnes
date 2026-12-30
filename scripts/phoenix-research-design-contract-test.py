@@ -64,6 +64,62 @@ class DesignContract(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate({**report, "charts": [invalid]})
 
+    def test_grouped_and_stacked_bars_require_aligned_observations(self):
+        validate = publisher["validate"]
+        chart = {"type": "grouped_bar", "title": "Comparacion sintetica", "source_key": "demo",
+                 "labels": ["A", "B", "C"], "series": [{"label": "Inicio", "values": [3, -2, 5]},
+                 {"label": "Final", "values": [5, 4, 7]}], "units": "Unidades"}
+        report = {"title": "Demostracion de figuras", "style": "vancouver", "presentation": "hybrid", "document_type": "brief",
+                  "quality_profile": "educational_brief", "user_requested_brief": True,
+                  "sections": [{"heading": "Resumen", "text": "Datos sinteticos [@demo]."}],
+                  "references": [{"key": "demo", "authors": "Prueba", "year": "2026", "title": "Fixture", "url": "https://example.org/demo"}]}
+        stacked = {**chart, "type": "stacked_bar", "series": [{"label": "Inicio", "values": [3, 2, 5]}, chart["series"][1]]}
+        for item in (chart, stacked):
+            validate({**report, "charts": [item]})
+            with tempfile.TemporaryDirectory(prefix="phoenix-series-") as home:
+                with Image.open(publisher["chart_image"](item, Path(home), 1, "#68419a")) as picture:
+                    self.assertEqual(picture.size, (1200, 650))
+                    colors = {color for _, color in picture.getcolors(2_000_000)}
+                    self.assertIn((104, 65, 154), colors)
+                    self.assertIn((48, 124, 148), colors)
+        bad_items = [{**chart, "series": [{"label": "Inicio", "values": [1, 2]}, chart["series"][1]]},
+                     {**chart, "series": [{"label": "Inicio", "values": [1, True, 3]}, chart["series"][1]]},
+                     {**chart, "type": "stacked_bar"}, {**chart, "values": [1, 2, 3]},
+                     {**chart, "series": [chart["series"][0], chart["series"][0]]}]
+        for item in bad_items:
+            with self.assertRaises(ValueError):
+                validate({**report, "charts": [item]})
+    def test_boxplot_displays_quantiles_and_observed_outliers(self):
+        chart = {"type": "boxplot", "title": "Distribuciones sinteticas", "source_key": "demo",
+                 "labels": ["A", "B"], "samples": [[1, 2, 3, 4, 5, 100], [9, 10, 10, 11, 12]],
+                 "units": "Unidades", "method": "Cuartiles lineales y bigotes Tukey de 1.5 IQR"}
+        report = {"title": "Demostracion de figuras", "style": "vancouver", "presentation": "hybrid", "document_type": "brief",
+                  "quality_profile": "educational_brief", "user_requested_brief": True,
+                  "sections": [{"heading": "Resumen", "text": "Datos sinteticos [@demo]."}],
+                  "references": [{"key": "demo", "authors": "Prueba", "year": "2026", "title": "Fixture", "url": "https://example.org/demo"}]}
+        publisher["validate"]({**report, "charts": [chart]})
+        self.assertEqual(publisher["box_statistics"](chart["samples"][0]), (1, 2.25, 3.5, 4.75, 5, [100]))
+        self.assertEqual(publisher["box_statistics"]([3, 3, 3, 3, 3]), (3, 3, 3, 3, 3, []))
+        with tempfile.TemporaryDirectory(prefix="phoenix-boxplot-") as home:
+            with Image.open(publisher["chart_image"](chart, Path(home), 1, "#68419a")) as picture:
+                self.assertEqual(picture.size, (1200, 650))
+                self.assertIn((104, 65, 154), {color for _, color in picture.getcolors(2_000_000)})
+        for invalid in ({**chart, "samples": [[1, 2, 3], [4, 5, 6]]},
+                        {**chart, "samples": [[1, 2, 3, 4, True], chart["samples"][1]]},
+                        {**chart, "samples": [chart["samples"][0]]}, {**chart, "values": [4, 5]},
+                        {**chart, "method": ""}):
+            with self.assertRaises(ValueError):
+                publisher["validate"]({**report, "charts": [invalid]})
+    def test_scientific_axis_uses_readable_round_ticks_and_contains_data(self):
+        ticks = publisher["scientific_axis_ticks"]
+        self.assertEqual(ticks(-2, 7, True), [-2, 0, 2, 4, 6, 8])
+        self.assertEqual(ticks(0, 12, True), [0, 2.5, 5, 7.5, 10, 12.5])
+        self.assertEqual(ticks(3, 3, False), [2, 2.5, 3, 3.5, 4])
+        for values in ((-0.0008, 0.0012), (20_000, 23_000), (-7, -1)):
+            steps = ticks(*values, False)
+            self.assertLessEqual(steps[0], values[0])
+            self.assertGreaterEqual(steps[-1], values[1])
+            self.assertTrue(3 <= len(steps) <= 8)
     def test_table_citations_and_figure_sizes(self):
         rows = [["A", "@demo"], ["B", "[@demo; @second]"]]
         sources = {"demo": {"authors": "A. Author", "year": "2026"}, "second": {"authors": "B. Author", "year": "2025"}}
