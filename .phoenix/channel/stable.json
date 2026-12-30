@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "973c3930455882af9c486f2f5a76ec48a2054f1c",
-  "publishedAt": "2026-12-30T07:22:01Z",
+  "sourceCommit": "1d0d43ed74dcdd808205436177674680bd8a8122",
+  "publishedAt": "2026-12-30T15:29:19Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,36 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "1d0d43ed74dcdd808205436177674680bd8a8122",
+      "publishedAt": "2026-12-30T15:29:19Z",
+      "summary": "Merge pull request #2856 from arisnachy/fix/mobile-retire-supertonic-finix-live-20261230",
+      "prNumber": 2856,
+      "changes": [
+        "Resolve completion verifier tools against active runtime capabilities (#2848)",
+        "Give independent verification scoped native delivery receipts (#2849)",
+        "Scope native documentary verification without weakening completion criteria (#2850)",
+        "Mobile 0.18: opt-in on-device speech and recovery for remembered phones",
+        "Bundle signed Android 0.18 for private mobile installation",
+        "Pin Mobile 0.18 download and verified certificate for updates",
+        "Mobile 0.19: automatic unmetered voice setup, live transcript, foreground calls and noise rejection",
+        "Pin Mobile 0.19 signed APK download and checksum",
+        "Mobile 0.20: switch between full Finix and chat during a call, choose audio device",
+        "Pin Mobile 0.20 signed APK download and checksum",
+        "Compose a spoken response alongside full chat for authenticated calls",
+        "Mobile 0.21: signed call client with conversational audio channel",
+        "Pin Mobile 0.21 signed APK download and checksum",
+        "feat(web-studio): preserve website preview and embed verified native images",
+        "fix(web-studio): preserve authored website styling in isolated viewer",
+        "feat(web-studio): add native workspace HTML preview fallback",
+        "test(web-studio): verify real offline desktop and mobile website previews",
+        "Retire Supertonic mobile model without clearing pairing data",
+        "Package signed PHOENIX Mobile 0.22 retirement update",
+        "Pin 0.22 download to immutable APK-containing commit",
+        "Default to a confirmed persistent mobile link and test cold Host recovery"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "973c3930455882af9c486f2f5a76ec48a2054f1c",
       "publishedAt": "2026-12-30T07:22:01Z",
