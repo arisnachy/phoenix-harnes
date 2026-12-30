@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import tempfile
+import textwrap
 import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,7 +24,7 @@ try:
     from reportlab.lib.pagesizes import A4, letter
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.lib.utils import ImageReader
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, PageBreak, Table, TableStyle, LongTable, HRFlowable, Image as PdfImage
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, PageBreak, Table, TableStyle, LongTable, HRFlowable, KeepTogether, Image as PdfImage
     from reportlab.platypus.tableofcontents import TableOfContents
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
@@ -149,8 +150,12 @@ DESIGN_PRESETS = {
 }
 DESIGN_PRESET_NAMES = ("auto", "academic_classic", *DESIGN_PRESETS)
 
+SCIENTIFIC_DOCUMENTS = ("original_research", "systematic_review", "narrative_review",
+                        "journal_manuscript", "research_protocol")
+
+
 def resolve_design_preset(data, presentation):
-    """Choose a stable style by context; respect explicit user selection."""
+    """Choose a stable topic-appropriate style; explicit user choices prevail."""
     if presentation in ("academic", "journal"):
         return "academic_classic"
     selected = data.get("design_preset", "auto")
@@ -159,28 +164,69 @@ def resolve_design_preset(data, presentation):
     doc_type = data.get("document_type")
     if doc_type == "policy_report":
         return "executive_amber"
-    if doc_type in ("original_research", "systematic_review", "narrative_review",
-                    "journal_manuscript", "research_protocol"):
-        return "clinical_teal"
-    if doc_type == "thesis":
-        if data.get("visual_preference") == "premium":
-            title = unicodedata.normalize("NFKD", data.get("title", "")).lower()
-            title = "".join(ch for ch in title if not unicodedata.combining(ch))
-            if any(term in title for term in ("salud", "medicina", "clinica", "hospital", "neuro")):
-                return "clinical_teal"
-            return "research_violet"
+    if doc_type == "thesis" and data.get("visual_preference") != "premium":
         return "minimal_graphite"
-    if doc_type == "monograph":
-        return "editorial_navy"
     title = unicodedata.normalize("NFKD", data.get("title", "")).lower()
     title = "".join(c for c in title if not unicodedata.combining(c))
-    if any(w in title for w in ("salud", "clinica", "medicina", "neuro", "farmaco")):
+    if any(w in title for w in ("salud", "clinica", "medicina", "neuro", "farmaco", "diabetes", "hospital")):
         return "clinical_teal"
     if any(w in title for w in ("negocio", "empresa", "mercado", "finanza", "estrateg")):
         return "executive_amber"
     if any(w in title for w in ("arte", "creativ", "diseno", "cultura", "novela")):
         return "creative_coral"
+    if re.search(r"\b(?:ia|ai|inteligencia artificial|machine learning|modelo local|cuantizacion|tecnologia|informatica|software|computacion|hardware)\b", title):
+        return "ocean_blue"
+    if any(w in title for w in ("biotecnologia", "ecologia", "biodiversidad", "ecosistema")):
+        return "biotech_green"
+    if doc_type in SCIENTIFIC_DOCUMENTS or doc_type == "thesis":
+        return "research_violet"
     return "editorial_navy"
+
+
+def color_luminance(hex_value):
+    rgb = [int(hex_value[i:i+2], 16) / 255 for i in (1, 3, 5)]
+    linear = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in rgb]
+    return sum(v * weight for v, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
+
+
+def contrast_ratio(first, second):
+    a, b = sorted((color_luminance(first), color_luminance(second)))
+    return (b + 0.05) / (a + 0.05)
+
+
+def pale_accent(accent):
+    return "#" + "".join(f"{round(255 * .90 + int(accent[i:i+2], 16) * .10):02x}" for i in (1, 3, 5))
+
+
+def resolve_design_tokens(data, presentation):
+    """A bounded, inert style contract, never arbitrary CSS or drawing code."""
+    preset = resolve_design_preset(data, presentation)
+    tokens = dict(DESIGN_PRESETS.get(preset, {
+        "navy": "#171717", "accent": "#171717", "highlight": "#777777",
+        "paper": "#ffffff", "title": "#171717", "shape": "minimal",
+    }))
+    overrides = data.get("design_overrides", {})
+    if not isinstance(overrides, dict) or any(k not in tokens for k in overrides):
+        raise ValueError("design_overrides must contain only registered design tokens")
+    if overrides and presentation in ("academic", "journal"):
+        raise ValueError("decorative design_overrides require hybrid or editorial presentation")
+    shapes = {entry["shape"] for entry in DESIGN_PRESETS.values()}
+    for key, value in overrides.items():
+        if key == "shape":
+            if not isinstance(value, str) or value not in shapes:
+                raise ValueError("design_overrides.shape must be a registered cover composition")
+        elif not isinstance(value, str) or re.fullmatch(r"#[0-9A-Fa-f]{6}", value) is None:
+            raise ValueError("design color overrides require #RRGGBB hex colors")
+        tokens[key] = value
+    if ("title" in overrides or "paper" in overrides) and contrast_ratio(tokens["title"], tokens["paper"]) < 4.5:
+        raise ValueError("title and paper colors need at least 4.5:1 contrast")
+    if ("accent" in overrides or "paper" in overrides) and contrast_ratio(tokens["accent"], tokens["paper"]) < 4.5:
+        raise ValueError("accent and paper colors need at least 4.5:1 contrast")
+    if "navy" in overrides and contrast_ratio(tokens["navy"], "#ffffff") < 4.5:
+        raise ValueError("navy cover text/background needs at least 4.5:1 white contrast")
+    return preset, tokens
+
+
 DOCUMENT_TYPES = ("brief", "monograph", "research_protocol", "narrative_review",
                   "systematic_review", "original_research", "thesis", "journal_manuscript", "policy_report")
 SECTION_ALIASES = {
@@ -263,9 +309,35 @@ def editorial_visual_requirements(report):
     return {}
 
 
+def table_cell_citation_keys(value):
+    text = str(value).strip()
+    if re.fullmatch(r"@[A-Za-z0-9_-]{1,64}", text):
+        return [text[1:]]
+    return citation_keys(text)
+
+
+def format_table_cell(value, refs, style, numbers):
+    text = str(value)
+    if re.fullmatch(r"@[A-Za-z0-9_-]{1,64}", text.strip()):
+        return citation_string(text.strip()[1:], refs, style, numbers)
+    return format_text(text, refs, style, numbers)
+
+
+def figure_width_points(chart, available):
+    size = chart.get("size", "standard")
+    if size not in ("compact", "standard", "wide"):
+        raise ValueError("figure size must be compact, standard or wide")
+    if chart.get("type") == "multipanel":
+        return min(350, available)
+    return min({"compact": 300, "standard": 420, "wide": available}[size], available)
+
+
 def visual_notes(item, refs, style, numbers):
     """Print source, actual method and observed sample/units beneath each scientific visual."""
-    result = ["Fuente: " + citation_string(item["source_key"], refs, style, numbers)]
+    keys = list(dict.fromkeys([item["source_key"], *(key for row in item.get("rows", []) for cell in row
+                                                     for key in table_cell_citation_keys(cell))]))
+    result = [("Fuente: " if len(keys) == 1 else "Fuentes: ") + ", ".join(
+        citation_string(key, refs, style, numbers) for key in keys)]
     for key, label in (("sample_size", "Tamaño muestral (n)"),
                        ("units", "Unidades"), ("method", "Método"),
                        ("interval_label", "Intervalos"), ("statistical_note", "Análisis estadístico"),
@@ -273,7 +345,208 @@ def visual_notes(item, refs, style, numbers):
         value = item.get(key)
         if value is not None and str(value).strip():
             result.append(label + ": " + str(value))
+    if item.get("type") == "multipanel":
+        for letter, panel in zip("ABCDEFGHI", item["panels"]):
+            result.append("Panel " + letter + ". " + clean_visual_title(panel["title"]))
+            result.extend(visual_notes(panel, refs, style, numbers))
     return result
+
+def kaplan_meier_statistics(group, risk_times):
+    counts = {}
+    for time, event in zip(group["times"], group["events"]):
+        row = counts.setdefault(time, [0, 0])
+        row[0 if event else 1] += 1
+    at_risk = len(group["times"])
+    survival = 1.0
+    curve, censors = [(0, survival)], []
+    for time, (events, censored) in sorted(counts.items()):
+        if events:
+            survival *= 1-events/at_risk
+            curve.append((time, survival))
+        if censored:
+            censors.append((time, survival))
+        at_risk -= events+censored
+    last_time = max(group["times"])
+    if curve[-1][0] < last_time:
+        curve.append((last_time, survival))
+    return curve, censors, [sum(time >= tick for time in group["times"]) for tick in risk_times]
+
+
+def violin_profile(samples):
+    """Gaussian KDE within the observed range, normalized to each group's peak."""
+    low, high = min(samples), max(samples)
+    if low == high:
+        return [(low, 0.0)]
+    span = high-low
+    if not math.isfinite(span):
+        raise ValueError("violin sample range is not representable")
+    scaled = [(value-low)/span for value in samples]
+    mean = sum(scaled)/len(scaled)
+    sd = math.sqrt(sum((value-mean)**2 for value in scaled)/(len(scaled)-1))
+    _, q1, _, q3, _, _ = box_statistics(scaled)
+    iqr_scale = (q3-q1)/1.34
+    scale = min(sd, iqr_scale) if iqr_scale > 0 else sd
+    bandwidth = .9*scale*len(scaled)**(-.2)
+    if bandwidth <= 0:
+        bandwidth = .9*sd*len(scaled)**(-.2)
+    result = []
+    for index in range(65):
+        fraction = index/64
+        density = sum(math.exp(-.5*delta*delta) for value in scaled
+                      if abs(delta := (fraction-value)/bandwidth) < 40)
+        result.append((low+span*fraction, density))
+    peak = max(value for _, value in result)
+    return [(point, density/peak) for point, density in result]
+
+def umap_coordinates(entry):
+    """Validate supplied UMAP coordinates; never compute or infer clusters."""
+    labels, xs, ys = entry.get("labels"), entry.get("x_values"), entry.get("values")
+    if (not isinstance(labels, list) or not 2 <= len(labels) <= 10000
+            or not isinstance(xs, list) or not isinstance(ys, list)
+            or len(labels) != len(xs) or len(labels) != len(ys)
+            or any(not isinstance(label, str) or not 0 < len(label.strip()) <= 18 for label in labels)
+            or len(set(labels)) > 6):
+        raise ValueError("UMAP requires 2-10000 aligned supplied points and up to six named groups")
+    if any(not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v)
+           or abs(v) > 1e6 or (v != 0 and abs(v) < 1e-12) for v in (*xs, *ys)):
+        raise ValueError("UMAP requires finite, displayable supplied coordinates")
+    if not isinstance(entry.get("method"), str) or not entry["method"].strip():
+        raise ValueError("UMAP requires provenance for the supplied embedding")
+    if any(key in entry for key in ("samples", "series", "matrix", "survival_groups", "risk_times",
+                                    "ci_low", "ci_high", "p_value_kind")):
+        raise ValueError("UMAP does not compute embeddings or infer groups")
+    return list(zip(labels, xs, ys))
+
+
+def volcano_coordinates(entry):
+    """Project declared log2 fold changes and observed p-values, without testing significance."""
+    labels, effects, probabilities = entry.get("labels"), entry.get("x_values"), entry.get("values")
+    if (not isinstance(labels, list) or not 2 <= len(labels) <= 2000
+            or not isinstance(effects, list) or not isinstance(probabilities, list)
+            or len(labels) != len(effects) or len(labels) != len(probabilities)
+            or any(not isinstance(label, str) or not 0 < len(label.strip()) <= 100 for label in labels)):
+        raise ValueError("volcano requires 2-2000 aligned observed labels, log2 fold changes and p-values")
+    if any(not isinstance(x, (int, float)) or isinstance(x, bool) or not math.isfinite(x) or abs(x) > 1000
+           for x in effects):
+        raise ValueError("volcano requires finite, displayable log2 fold changes")
+    if any(not isinstance(p, (int, float)) or isinstance(p, bool) or not math.isfinite(p) or not 0 < p <= 1
+           for p in probabilities):
+        raise ValueError("volcano requires observed p-values in (0,1]; zero is not an exact p-value")
+    if entry.get("p_value_kind") not in ("raw", "adjusted") or not isinstance(entry.get("method"), str) or not entry["method"].strip():
+        raise ValueError("volcano requires documented method and declared raw or adjusted p-values")
+    if any(key in entry for key in ("samples", "series", "matrix", "survival_groups", "risk_times",
+                                    "ci_low", "ci_high", "p_threshold", "effect_threshold")):
+        raise ValueError("volcano does not infer thresholds, significance, or other chart data")
+    return [(x, -math.log10(p)) for x, p in zip(effects, probabilities)]
+
+def validate_kaplan_meier(entry):
+    groups, labels, ticks = entry.get("survival_groups"), entry.get("labels"), entry.get("risk_times")
+    if (not isinstance(groups, list) or not 1 <= len(groups) <= 3 or not isinstance(labels, list)
+            or len(labels) != len(groups) or any(not isinstance(label, str) or not 0 < len(label.strip()) <= 16 for label in labels)
+            or len(set(labels)) != len(labels)):
+        raise ValueError("Kaplan-Meier requires 1-3 uniquely named groups")
+    maxima = []
+    for label, group in zip(labels, groups):
+        if not isinstance(group, dict) or set(group) != {"label", "times", "events"} or group["label"] != label:
+            raise ValueError("Kaplan-Meier groups must match labels and contain observed times/events")
+        times, events = group["times"], group["events"]
+        if (not isinstance(times, list) or not 2 <= len(times) <= 2000 or not isinstance(events, list)
+                or len(times) != len(events) or any(not isinstance(event, bool) for event in events)
+                or any(not isinstance(time, (float, int)) or isinstance(time, bool) or not math.isfinite(time) or time < 0 for time in times)):
+            raise ValueError("Kaplan-Meier needs finite nonnegative follow-up times and explicit boolean event/censor flags")
+        maxima.append(max(times))
+    if (not isinstance(ticks, list) or not 2 <= len(ticks) <= 6
+            or any(not isinstance(t, (float, int)) or isinstance(t, bool) or not math.isfinite(t) for t in ticks)
+            or ticks[0] != 0 or any(a >= b for a, b in zip(ticks, ticks[1:])) or ticks[-1] > max(maxima)):
+        raise ValueError("risk_times must be 2-6 increasing observed follow-up ticks from zero")
+    if any(key in entry for key in ("values", "samples", "series", "matrix", "x_values", "y_labels", "ci_low", "ci_high")):
+        raise ValueError("Kaplan-Meier estimates from observed event/censor data, not supplied curves or fabricated CIs")
+    if any(not isinstance(entry.get(key), str) or not entry[key].strip() for key in ("x_label", "method")):
+        raise ValueError("Kaplan-Meier requires a documented method and time-axis unit")
+
+def scientific_axis_ticks(low, high, include_zero=False):
+    if include_zero:
+        low, high = min(low, 0), max(high, 0)
+    if low == high:
+        pad = max(abs(low)*.1, 1)
+        low, high = low-pad, high+pad
+    raw = (high-low)/5
+    if not math.isfinite(raw) or raw <= 0:
+        raise ValueError("scientific chart range is not representable")
+    magnitude = 10**math.floor(math.log10(raw))
+    step = next(multiplier*magnitude for multiplier in (1, 2, 2.5, 5, 10) if multiplier*magnitude >= raw*(1-1e-12))
+    first, last = math.floor(low/step), math.ceil(high/step)
+    return [float(f"{index*step:.12g}") for index in range(first, last+1)]
+
+def box_statistics(samples):
+    values = sorted(samples)
+    def quantile(p):
+        index = (len(values)-1)*p
+        left = math.floor(index)
+        weight = index-left
+        return values[left]*(1-weight)+values[math.ceil(index)]*weight
+    q1, median, q3 = quantile(.25), quantile(.5), quantile(.75)
+    iqr = q3-q1
+    inside = [value for value in values if q1-1.5*iqr <= value <= q3+1.5*iqr]
+    outside = [value for value in values if value < q1-1.5*iqr or value > q3+1.5*iqr]
+    return inside[0], q1, median, q3, inside[-1], outside
+
+
+def validate_boxplot(entry):
+    labels, samples = entry.get("labels"), entry.get("samples")
+    if (not isinstance(labels, list) or not 1 <= len(labels) <= 8
+            or any(not isinstance(label, str) or not 0 < len(label.strip()) <= 28 for label in labels)
+            or len(set(labels)) != len(labels)):
+        raise ValueError("boxplot needs 1-8 unique readable group labels")
+    if (not isinstance(samples, list) or len(samples) != len(labels)
+            or any(not isinstance(group, list) or not 5 <= len(group) <= 2000
+                   or any(not isinstance(value, (float, int)) or isinstance(value, bool)
+                          or not math.isfinite(value) for value in group) for group in samples)):
+        raise ValueError("boxplot requires 5-2000 authentic finite observations per group")
+    if any(key in entry for key in ("values", "series", "matrix", "x_values", "y_labels", "ci_low", "ci_high")):
+        raise ValueError("boxplot uses raw samples only; do not invent quartiles or intervals")
+    if not isinstance(entry.get("method"), str) or not entry["method"].strip():
+        raise ValueError("boxplot needs a documented statistical method")
+
+def validate_series_bars(entry):
+    labels, series = entry.get("labels"), entry.get("series")
+    if (not isinstance(labels, list) or not 1 <= len(labels) <= 8
+            or any(not isinstance(label, str) or not 0 < len(label.strip()) <= 28 for label in labels)
+            or len(set(labels)) != len(labels)):
+        raise ValueError("series bars require 1-8 unique readable categories")
+    if not isinstance(series, list) or not 2 <= len(series) <= 4:
+        raise ValueError("series bars require 2-4 observed series")
+    names = []
+    for row in series:
+        if not isinstance(row, dict) or set(row) != {"label", "values"}:
+            raise ValueError("each series must provide exactly a label and observed values")
+        name, values = row["label"], row["values"]
+        if not isinstance(name, str) or not 0 < len(name.strip()) <= 24 or name in names:
+            raise ValueError("series labels must be unique and readable")
+        names.append(name)
+        if (not isinstance(values, list) or len(values) != len(labels)
+                or any(not isinstance(value, (float, int)) or isinstance(value, bool)
+                       or not math.isfinite(value) for value in values)):
+            raise ValueError("series values must be finite and aligned to each category")
+        if entry["type"] == "stacked_bar" and any(value < 0 for value in values):
+            raise ValueError("stacked bars require non-negative additive observations")
+    if any(key in entry for key in ("values", "matrix", "y_labels", "x_values", "ci_low", "ci_high")):
+        raise ValueError("series bars use only matched series, not flat values or intervals")
+
+def validate_heatmap(entry):
+    columns, rows, matrix = entry.get("labels"), entry.get("y_labels"), entry.get("matrix")
+    def valid_labels(labels):
+        return (isinstance(labels, list) and 1 <= len(labels) <= 12
+                and all(isinstance(label, str) and 0 < len(label.strip()) <= 25 for label in labels)
+                and len(set(labels)) == len(labels))
+    if not valid_labels(columns) or not valid_labels(rows) or not isinstance(matrix, list) or len(matrix) != len(rows):
+        raise ValueError("heatmap requires 1-12 unique x/y labels and a matched matrix")
+    if any(not isinstance(row, list) or len(row) != len(columns) or
+           any(not isinstance(v, (float, int)) or isinstance(v, bool) or not math.isfinite(v) for v in row) for row in matrix):
+        raise ValueError("heatmap matrix must be rectangular, finite and completely observed")
+    if any(key in entry for key in ("ci_low", "ci_high", "values", "x_values")):
+        raise ValueError("heatmap uses matrix, not a one-dimensional value or interval series")
+
 
 def validate(data):
     if not isinstance(data, dict):
@@ -299,6 +572,7 @@ def validate(data):
     selected_design = data.get("design_preset", "auto")
     if selected_design not in DESIGN_PRESET_NAMES:
         raise ValueError("design_preset must be one of the registered modern design names")
+    resolve_design_tokens(data, resolved_presentation)
     if data.get("visual_preference", "standard") not in ("standard", "premium"):
         raise ValueError("visual_preference must be standard or premium")
     if resolved_presentation in ("academic", "journal") and selected_design not in ("auto", "academic_classic"):
@@ -470,65 +744,116 @@ def validate(data):
         if any(not isinstance(row, list) or len(row) != len(columns)
                or any(not isinstance(cell, (str, int, float)) or len(str(cell)) > 550 for cell in row) for row in rows):
             raise ValueError("table row must match headers and contain simple values")
+        if any(key not in cited for row in [columns, *rows] for cell in row for key in table_cell_citation_keys(cell)):
+            raise ValueError("each table citation must resolve to a manuscript source")
         validate_visual_metadata(entry, "table")
     if not isinstance(data.get("charts", []), list) or len(data.get("charts", [])) > 20:
         raise ValueError("charts must be an array of up to 20 entries")
     editorial_visual_requirements(data)
     for entry in data.get("charts", []):
-        if not isinstance(entry, dict) or entry.get("source_key") not in cited:
-            raise ValueError("each data chart must cite a referenced source_key")
-        kind = entry.get("type", "bar")
-        if kind not in ("bar", "horizontal_bar", "line", "scatter", "forest", "lollipop", "area", "donut"):
-            raise ValueError("chart type must be bar, horizontal_bar, line, scatter, forest, lollipop, area or donut")
-        vals = entry.get("values", [])
-        labs = entry.get("labels", [])
-        if not isinstance(labs, list) or not isinstance(vals, list) or not 1 <= len(vals) <= 15 or len(vals) != len(labs):
-            raise ValueError("charts need 1-15 matched labels/values")
-        if any(not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v) for v in vals):
-            raise ValueError("chart values must be finite authentic numbers")
-        if any(not isinstance(label, str) or not label.strip() or len(label) > 100 for label in labs):
-            raise ValueError("chart labels must be readable text")
-        validate_visual_metadata(entry, "figure")
-        if kind == "donut":
-            if not 2 <= len(vals) <= 8 or any(value < 0 for value in vals) or abs(sum(vals) - 100) > 0.5:
-                raise ValueError("donut requires 2-8 observed percentages totaling 100; no synthetic remainder")
-            if not str(entry.get("units", "")).lower().strip() in ("%", "porcentaje", "percent"):
-                raise ValueError("donut requires units=% or porcentaje")
-        if kind == "area":
-            if len(vals) < 3 or any(value < 0 for value in vals):
-                raise ValueError("area requires at least 3 non-negative observed chronological values")
-        x_values = entry.get("x_values")
-        if kind == "area" and x_values is None:
-            raise ValueError("area requires observed numerical x_values for a true time scale")
-        if kind == "area" and any(
-            left >= right for left, right in zip(x_values, x_values[1:])
-        ):
-            raise ValueError("area requires strictly increasing observed x_values")
-        if kind == "scatter" and x_values is None:
-            raise ValueError("scatter requires actual numeric x_values")
-        if x_values is not None and (not isinstance(x_values, list) or len(x_values) != len(vals) or
-            any(not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) for value in x_values)):
-            raise ValueError("x_values must be finite numbers aligned to observations")
-        if kind != "forest" and ("ci_low" in entry or "ci_high" in entry):
-            lows, highs = entry.get("ci_low"), entry.get("ci_high")
-            if not isinstance(lows, list) or not isinstance(highs, list) or len(lows) != len(vals) or len(highs) != len(vals):
-                raise ValueError("error bars need aligned ci_low and ci_high")
-            if any(not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in (lo, hi))
-                   or not lo <= estimate <= hi for lo, estimate, hi in zip(lows, vals, highs)):
-                raise ValueError("error bars require ordered finite intervals")
-            if not entry.get("interval_label"):
-                raise ValueError("error bars require interval_label documenting the interval type")
-        if kind == "forest":
-            lows, highs = entry.get("ci_low"), entry.get("ci_high")
-            if not isinstance(lows, list) or not isinstance(highs, list) or len(lows) != len(vals) or len(highs) != len(vals):
-                raise ValueError("forest plot requires aligned ci_low and ci_high arrays")
-            if any(not all(isinstance(v, (int,float)) and not isinstance(v,bool) and math.isfinite(v)
-                           for v in (lo, hi)) or not lo <= estimate <= hi
-                   for lo, estimate, hi in zip(lows, vals, highs)):
-                raise ValueError("forest plot requires finite ordered confidence intervals")
-            if not isinstance(entry.get("method"), str) or not entry["method"].strip():
-                raise ValueError("forest plot requires the documented effect/CI estimation method")
+        if isinstance(entry, dict) and entry.get("type") == "multipanel":
+            validate_visual_metadata(entry, "figure")
+            if entry.get("source_key") not in cited or entry.get("size") != "wide":
+                raise ValueError("multipanel requires a cited parent figure and wide size")
+            panels = entry.get("panels")
+            if not isinstance(panels, list) or not 2 <= len(panels) <= 9:
+                raise ValueError("multipanel requires two to nine independently sourced panels")
+            if any(key in entry for key in ("labels", "values", "samples", "matrix", "series", "x_values")):
+                raise ValueError("multipanel data belongs to its panels")
+            for panel in panels:
+                if (not isinstance(panel, dict) or panel.get("type") == "multipanel"
+                        or "panels" in panel or not isinstance(panel.get("title"), str)
+                        or not 0 < len(panel["title"].strip()) <= 100):
+                    raise ValueError("multipanel requires named, nonnested data charts")
+                validate_single_chart(panel, cited)
+        else:
+            validate_single_chart(entry, cited)
     return {s["key"]: s for s in refs}, cited
+
+def validate_single_chart(entry, cited):
+    if not isinstance(entry, dict) or entry.get("source_key") not in cited:
+        raise ValueError("each data chart must cite a referenced source_key")
+    figure_width_points(entry, 420)
+    kind = entry.get("type", "bar")
+    if kind not in ("bar", "horizontal_bar", "line", "scatter", "forest", "lollipop", "area", "donut", "dot", "step", "heatmap", "grouped_bar", "stacked_bar", "boxplot", "kaplan_meier", "volcano", "violin", "umap"):
+        raise ValueError("Unsupported chart type")
+    if kind == "umap":
+        validate_visual_metadata(entry, "figure")
+        umap_coordinates(entry)
+        return
+    if kind == "volcano":
+        validate_visual_metadata(entry, "figure")
+        volcano_coordinates(entry)
+        return
+    if kind == "kaplan_meier":
+        validate_visual_metadata(entry, "figure")
+        validate_kaplan_meier(entry)
+        return
+    if kind in ("boxplot", "violin"):
+        validate_visual_metadata(entry, "figure")
+        validate_boxplot(entry)
+        if kind == "violin" and not math.isfinite(max(v for group in entry["samples"] for v in group)-min(v for group in entry["samples"] for v in group)):
+            raise ValueError("violin sample range is not representable")
+        return
+    if kind in ("grouped_bar", "stacked_bar"):
+        validate_visual_metadata(entry, "figure")
+        validate_series_bars(entry)
+        return
+    if kind == "heatmap":
+        validate_visual_metadata(entry, "figure")
+        validate_heatmap(entry)
+        return
+    vals = entry.get("values", [])
+    labs = entry.get("labels", [])
+    if not isinstance(labs, list) or not isinstance(vals, list) or not 1 <= len(vals) <= 15 or len(vals) != len(labs):
+        raise ValueError("charts need 1-15 matched labels/values")
+    if any(not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v) for v in vals):
+        raise ValueError("chart values must be finite authentic numbers")
+    if any(not isinstance(label, str) or not label.strip() or len(label) > 100 for label in labs):
+        raise ValueError("chart labels must be readable text")
+    validate_visual_metadata(entry, "figure")
+    if kind == "donut":
+        if not 2 <= len(vals) <= 8 or any(value < 0 for value in vals) or abs(sum(vals) - 100) > 0.5:
+            raise ValueError("donut requires 2-8 observed percentages totaling 100; no synthetic remainder")
+        if not str(entry.get("units", "")).lower().strip() in ("%", "porcentaje", "percent"):
+            raise ValueError("donut requires units=% or porcentaje")
+    if kind == "area":
+        if len(vals) < 3 or any(value < 0 for value in vals):
+            raise ValueError("area requires at least 3 non-negative observed chronological values")
+    x_values = entry.get("x_values")
+    if kind == "area" and x_values is None:
+        raise ValueError("area requires observed numerical x_values for a true time scale")
+    if kind == "area" and any(
+        left >= right for left, right in zip(x_values, x_values[1:])
+    ):
+        raise ValueError("area requires strictly increasing observed x_values")
+    if kind in ("scatter", "step") and x_values is None:
+        raise ValueError(kind + " requires actual numeric x_values")
+    if x_values is not None and (not isinstance(x_values, list) or len(x_values) != len(vals) or
+        any(not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) for value in x_values)):
+        raise ValueError("x_values must be finite numbers aligned to observations")
+    if kind == "step" and (len(vals) < 2 or any(a >= b for a, b in zip(x_values, x_values[1:]))):
+        raise ValueError("step requires at least two strictly increasing x_values")
+    if kind != "forest" and ("ci_low" in entry or "ci_high" in entry):
+        lows, highs = entry.get("ci_low"), entry.get("ci_high")
+        if not isinstance(lows, list) or not isinstance(highs, list) or len(lows) != len(vals) or len(highs) != len(vals):
+            raise ValueError("error bars need aligned ci_low and ci_high")
+        if any(not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in (lo, hi))
+               or not lo <= estimate <= hi for lo, estimate, hi in zip(lows, vals, highs)):
+            raise ValueError("error bars require ordered finite intervals")
+        if not entry.get("interval_label"):
+            raise ValueError("error bars require interval_label documenting the interval type")
+    if kind == "forest":
+        lows, highs = entry.get("ci_low"), entry.get("ci_high")
+        if not isinstance(lows, list) or not isinstance(highs, list) or len(lows) != len(vals) or len(highs) != len(vals):
+            raise ValueError("forest plot requires aligned ci_low and ci_high arrays")
+        if any(not all(isinstance(v, (int,float)) and not isinstance(v,bool) and math.isfinite(v)
+                       for v in (lo, hi)) or not lo <= estimate <= hi
+               for lo, estimate, hi in zip(lows, vals, highs)):
+            raise ValueError("forest plot requires finite ordered confidence intervals")
+        if not isinstance(entry.get("method"), str) or not entry["method"].strip():
+            raise ValueError("forest plot requires the documented effect/CI estimation method")
+
 
 def citation_string(key, refs, style, index):
     ref = refs[key]
@@ -698,9 +1023,84 @@ def bibliography(ref, style, number):
     if pages: detail += ", " + pages
     return f"{authors} ({year}). {title}. {journal}{detail}. {url}"
 
+def multipanel_image(chart, folder, ordinal, accent):
+    """Render independently sourced charts at a consistent, legible scale."""
+    panel_count = len(chart["panels"])
+    image = Image.new("RGB", (1200, 730 * panel_count), "white")
+    draw = ImageDraw.Draw(image)
+    font_file = next((p for p in ("C:/Windows/Fonts/segoeui.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf") if Path(p).is_file()), None)
+    font = ImageFont.truetype(font_file, 32) if font_file else ImageFont.load_default()
+    with tempfile.TemporaryDirectory(prefix="phoenix-figure-panels-") as temp:
+        for index, panel in enumerate(chart["panels"]):
+            y = index*730
+            # Labels refer to the full, unabridged captions below the composite.
+            draw.text((20, y+18), "ABCDEFGHI"[index] + ".", fill=accent, font=font)
+            title = clean_visual_title(panel["title"])
+            while title and draw.textlength(title, font=font) > 1100:
+                title = title[:-1]
+            draw.text((90, y+18), title, fill="#243442", font=font)
+            path = chart_image({**panel, "size": "compact"}, Path(temp), index+1, accent)
+            with Image.open(path) as part:
+                if part.size != (1200, 650):
+                    raise ValueError("unexpected panel dimensions")
+                image.paste(part.convert("RGB"), (0, y+65))
+    destination = folder / f"figure-{ordinal}.png"
+    image.save(destination, dpi=(220,220))
+    if panel_count > 2:
+        # Keep the composite downloadable, but render bounded, non-stretched
+        # continuations in documents instead of shrinking nine charts to one page.
+        for start in range(0, panel_count, 2):
+            end = min(start + 2, panel_count)
+            letters = "ABCDEFGHI"[start:end]
+            part = destination.with_name(f"{destination.stem}-panels-{letters}.png")
+            image.crop((0, start * 730, 1200, end * 730)).save(part, dpi=(220,220))
+    return destination
+
+
+def figure_parts(chart, path):
+    """One semantic figure; multiple size-bounded visual parts if necessary."""
+    if chart.get("type") != "multipanel" or len(chart["panels"]) <= 2:
+        return [(path, None)]
+    parts = []
+    for start in range(0, len(chart["panels"]), 2):
+        end = min(start + 2, len(chart["panels"]))
+        letters = "ABCDEFGHI"[start:end]
+        parts.append((path.with_name(f"{path.stem}-panels-{letters}.png"), (start, end)))
+    return parts
+
+
+def figure_caption_text(chart, ix, span):
+    title = f"Figura {ix}. {clean_visual_title(chart.get('title', 'Gráfico'))}"
+    if span is not None:
+        letters = "ABCDEFGHI"[span[0]:span[1]]
+        label = letters[0] + ("–" + letters[-1] if len(letters) > 1 else "")
+        title += " · Panel" + ("es " if len(letters) > 1 else " ") + label
+        if span[0] > 0:
+            title += " (continuación)"
+    return title
+
+
+def figure_part_notes(chart, refs, style, numbers, span):
+    if span is None:
+        return visual_notes(chart, refs, style, numbers)
+    start, end = span
+    # Preserve the parent's source/method exactly once. Each panel keeps its
+    # complete independent notes on its respective continuation.
+    notes = visual_notes({**chart, "type": "composite"}, refs, style, numbers) if start == 0 else []
+    for index in range(start, end):
+        panel = chart["panels"][index]
+        notes.append("Panel " + "ABCDEFGHI"[index] + ". " + clean_visual_title(panel["title"]))
+        notes.extend(visual_notes(panel, refs, style, numbers))
+    return notes
+
+
 def chart_image(chart, folder, ordinal, accent="#087783"):
     """Draw observed bars, lollipops, area, composition, trends and confidence intervals."""
-    labels, values = chart["labels"], chart["values"]
+    if chart.get("type") == "multipanel":
+        return multipanel_image(chart, folder, ordinal, accent)
+    labels, values = chart["labels"], chart.get("values", [])
     kind = chart.get("type", "bar")
     image = Image.new("RGB", (1200, 650), "white")
     draw = ImageDraw.Draw(image)
@@ -709,12 +1109,15 @@ def chart_image(chart, folder, ordinal, accent="#087783"):
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
     ) if Path(p).is_file()), None)
-    font = ImageFont.truetype(font_file, 19) if font_file else ImageFont.load_default()
-    small = ImageFont.truetype(font_file, 16) if font_file else ImageFont.load_default()
+    compact = chart.get("size") == "compact"
+    font = ImageFont.truetype(font_file, 28 if compact else 24) if font_file else ImageFont.load_default()
+    small = ImageFont.truetype(font_file, 24 if compact else 20) if font_file else ImageFont.load_default()
     ink, grid = "#243442", "#e0e7eb"
     left, right, top, bottom = 140, 1100, 75, 510
 
     def fmt(v):
+        if v == 0 or 0.01 <= abs(v) < 1_000_000:
+            return f"{v:,.2f}".rstrip("0").rstrip(".")
         return f"{v:.3g}"
 
     def bounds(numbers, include_zero=False):
@@ -731,7 +1134,264 @@ def chart_image(chart, folder, ordinal, accent="#087783"):
     lows = chart.get("ci_low", values)
     highs = chart.get("ci_high", values)
     all_values = [*values, *lows, *highs]
-    if kind == "donut":
+    if kind == "heatmap":
+        row_labels, matrix = chart["y_labels"], chart["matrix"]
+        measured = [value for row in matrix for value in row]
+        low, high = min(measured), max(measured)
+        rgb = tuple(int(accent[i:i+2], 16) for i in (1, 3, 5))
+        x0, x1, y0, y1 = 245, 930, 95, 500
+        cw, ch = (x1-x0)/len(labels), (y1-y0)/len(row_labels)
+        def shade(t):
+            return tuple(round(248+(component-248)*t) for component in rgb)
+        for i, label in enumerate(labels):
+            lines = textwrap.wrap(label, width=max(4, int(cw/(12 if compact else 10))))
+            draw.multiline_text((x0+(i+.5)*cw, y1+12), "\n".join(lines), fill=ink, font=small, anchor="ma", align="center", spacing=2)
+        for j, label in enumerate(row_labels):
+            lines = textwrap.wrap(label, width=18 if compact else 23)
+            draw.multiline_text((x0-12, y0+(j+.5)*ch), "\n".join(lines), fill=ink, font=small, anchor="rm", align="right", spacing=2)
+            for i, value in enumerate(matrix[j]):
+                t = (value-low)/(high-low) if high > low else .5
+                fill = shade(t)
+                draw.rectangle((x0+i*cw, y0+j*ch, x0+(i+1)*cw, y0+(j+1)*ch), fill=fill, outline="white", width=2)
+                if cw >= 60 and ch >= 25:
+                    luminance = color_luminance("#"+"".join(f"{c:02x}" for c in fill))
+                    draw.text((x0+(i+.5)*cw, y0+(j+.5)*ch), fmt(value), fill="white" if luminance < .18 else "#17212a", font=small, anchor="mm")
+        if high == low:
+            draw.rectangle((1000, 140, 1030, 170), fill=shade(.5))
+            draw.text((1040, 155), fmt(low), fill=ink, font=small, anchor="lm")
+        else:
+            for j in range(200):
+                y = 140+j
+                draw.line((1000, y, 1030, y), fill=shade(1-j/199), width=1)
+            draw.text((1040, 140), fmt(high), fill=ink, font=small, anchor="lm")
+            draw.text((1040, 339), fmt(low), fill=ink, font=small, anchor="lm")
+        draw.text((1020, 365), str(chart.get("units") or "Valor")[:22], fill=ink, font=small, anchor="mt")
+        draw.text(((x0+x1)/2, 575), str(chart.get("x_label") or "")[:60], fill=ink, font=font, anchor="mt")
+        if chart.get("y_label"):
+            draw.text((15, 22), str(chart["y_label"])[:60], fill=ink, font=font)
+    elif kind == "umap":
+        points = umap_coordinates(chart)
+        groups = list(dict.fromkeys(label for label, _, _ in points))
+        palette = [accent, *[color for color in ("#307c94", "#c38c37", "#62758f", "#b74b6e", "#417c55", "#584d7a")
+                             if color.lower() != accent.lower()]]
+        colors = dict(zip(groups, palette))
+        xs, ys = [x for _, x, _ in points], [y for _, _, y in points]
+        # A UMAP is a spatial embedding: never stretch one axis independently.
+        xticks = scientific_axis_ticks(min(xs), max(xs), True)
+        yticks = scientific_axis_ticks(min(ys), max(ys), True)
+        xspan, yspan = xticks[-1]-xticks[0], yticks[-1]-yticks[0]
+        scale = min(960/xspan, 365/yspan)
+        left, right = 620-xspan*scale/2, 620+xspan*scale/2
+        top, bottom = 267.5-yspan*scale/2, 267.5+yspan*scale/2
+        xx = lambda x: left+(x-xticks[0])*scale
+        yy = lambda y: bottom-(y-yticks[0])*scale
+        for y in yticks:
+            draw.line((left, yy(y), right, yy(y)), fill=grid, width=2)
+            draw.text((left-12, yy(y)), fmt(y), fill=ink, font=small, anchor="rm")
+        for x in xticks:
+            draw.line((xx(x), bottom, xx(x), bottom+7), fill=ink, width=2)
+            draw.text((xx(x), bottom+12), fmt(x), fill=ink, font=small, anchor="mt")
+        draw.line((left, top, left, bottom), fill=ink, width=2)
+        draw.line((left, bottom, right, bottom), fill=ink, width=2)
+        radius = 3 if len(points) > 1000 else 5
+        for group, x, y in points:
+            px, py = xx(x), yy(y)
+            draw.ellipse((px-radius, py-radius, px+radius, py+radius), fill=colors[group])
+        draw.text((left, 30), "UMAP 2", fill=ink, font=font)
+        draw.text(((left+right)/2, 495), "UMAP 1", fill=ink, font=font, anchor="mt")
+        for index, group in enumerate(groups):
+            x, y = 140+(index%3)*320, 542+(index//3)*34
+            draw.ellipse((x, y-5, x+12, y+7), fill=colors[group])
+            draw.text((x+20, y), group, fill=ink, font=small, anchor="lm")
+        draw.text(((left+right)/2, 621), "Coordenadas y grupos suministrados; no inferidos.", fill=ink, font=small, anchor="mt")
+    elif kind == "volcano":
+        points = volcano_coordinates(chart)
+        xs, ys = zip(*points)
+        xticks = scientific_axis_ticks(min(xs), max(xs), True)
+        yticks = scientific_axis_ticks(0, max(ys) or 1, True)
+        left, right, top, bottom = 140, 1100, 100, 510
+        xx = lambda value: left+(value-xticks[0])/(xticks[-1]-xticks[0])*(right-left)
+        yy = lambda value: bottom-value/yticks[-1]*(bottom-top)
+        for y in yticks:
+            draw.line((left, yy(y), right, yy(y)), fill=grid, width=2)
+            draw.text((left-12, yy(y)), fmt(y), fill=ink, font=small, anchor="rm")
+        draw.line((left, top, left, bottom), fill=ink, width=2)
+        draw.line((left, bottom, right, bottom), fill=ink, width=2)
+        draw.line((xx(0), top, xx(0), bottom), fill="#a5b4bf", width=2)
+        for x in xticks:
+            draw.line((xx(x), bottom, xx(x), bottom+7), fill=ink, width=2)
+            draw.text((xx(x), bottom+12), fmt(x), fill=ink, font=small, anchor="mt")
+        for x, y in points:
+            px, py = xx(x), yy(y)
+            draw.ellipse((px-5, py-5, px+5, py+5), fill=accent)
+        p_label = "p ajustado" if chart["p_value_kind"] == "adjusted" else "p sin ajustar"
+        draw.text((left, 55), f"-log10({p_label})", fill=ink, font=font)
+        draw.text(((left+right)/2, 565), "Cambio log2 (fold change)", fill=ink, font=font, anchor="mt")
+        draw.text(((left+right)/2, 610), "Sin umbrales de significación inferidos", fill=ink, font=small, anchor="mt")
+    elif kind == "kaplan_meier":
+        groups, ticks = chart["survival_groups"], chart["risk_times"]
+        palette = [accent, *[color for color in ("#307c94", "#c38c37", "#62758f") if color.lower() != accent.lower()]]
+        left, right, top, bottom = 205, 1100, 100, 395
+        max_time = max(max(group["times"]) for group in groups)
+        axis_ticks = scientific_axis_ticks(0, max_time, True)
+        xx = lambda time: left+(time/axis_ticks[-1])*(right-left)
+        # Risk counts are a table, not points on a numeric axis. Explicit time
+        # headings preserve irregular observation intervals without overlapping.
+        risk_x = [left+i*(right-left)/(len(ticks)-1) for i in range(len(ticks))]
+        yy = lambda survival: bottom-survival*(bottom-top)
+        for i in range(6):
+            p = i/5
+            draw.line((left, yy(p), right, yy(p)), fill=grid, width=2)
+            draw.text((left-12, yy(p)), fmt(p), fill=ink, font=small, anchor="rm")
+        draw.line((left, top, left, bottom), fill=ink, width=2)
+        draw.line((left, bottom, right, bottom), fill=ink, width=2)
+        draw.text((left, top-13), "Probabilidad de supervivencia", fill=ink, font=small, anchor="lb")
+        for tick in axis_ticks:
+            x = xx(tick)
+            draw.line((x, bottom, x, bottom+7), fill=ink, width=2)
+            draw.text((x, bottom+13), fmt(tick), fill=ink, font=small, anchor="mt")
+        draw.text(((left+right)/2, 450), chart["x_label"][:70], fill=ink, font=font, anchor="mt")
+        draw.text((15, 493), "En riesgo", fill=ink, font=small)
+        header_width = (right-left)/(len(ticks)-1)-16
+        for x, tick in zip(risk_x, ticks):
+            label = str(tick)
+            header_font = small
+            if font_file:
+                font_size = small.size
+                while font_size > 12 and draw.textlength(label, font=header_font) > header_width:
+                    font_size -= 1
+                    header_font = ImageFont.truetype(font_file, font_size)
+            draw.text((x, 493), label, fill=ink, font=header_font, anchor="mm")
+        for j, group in enumerate(groups):
+            color = palette[j]
+            curve, censors, risk = kaplan_meier_statistics(group, ticks)
+            for (t0, p0), (t1, p1) in zip(curve, curve[1:]):
+                draw.line((xx(t0), yy(p0), xx(t1), yy(p0), xx(t1), yy(p1)), fill=color, width=4)
+            for time, survival in censors:
+                x, y = xx(time), yy(survival)
+                draw.line((x-5, y, x+5, y), fill=color, width=2)
+                draw.line((x, y-7, x, y+7), fill=color, width=2)
+            legend_x = 150+j*325
+            draw.line((legend_x, 35, legend_x+30, 35), fill=color, width=4)
+            draw.text((legend_x+40, 35), group["label"], fill=ink, font=small, anchor="lm")
+            row_y = 535+j*31
+            draw.text((15, row_y), group["label"], fill=color, font=small, anchor="lm")
+            for x, count in zip(risk_x, risk):
+                draw.text((x, row_y), str(count), fill=ink, font=small, anchor="mm")
+        draw.text(((left+right)/2, 631), "+ censura; en riesgo justo antes de cada tiempo; sin IC estimados", fill=ink, font=small, anchor="mt")
+    elif kind == "violin":
+        samples = chart["samples"]
+        measured = [v for group in samples for v in group]
+        ticks = scientific_axis_ticks(min(measured), max(measured))
+        low, high = ticks[0], ticks[-1]
+        top, bottom = 75, 460
+        yy = lambda value: bottom-(value-low)/(high-low)*(bottom-top)
+        for value in ticks:
+            y = yy(value)
+            draw.line((left, y, right, y), fill=grid, width=2)
+            draw.text((left-12, y), fmt(value), fill=ink, font=small, anchor="rm")
+        draw.line((left, top, left, bottom), fill=ink, width=2)
+        draw.line((left, bottom, right, bottom), fill=ink, width=2)
+        step = (right-left)/len(samples)
+        rgb = tuple(int(accent[i:i+2], 16) for i in (1, 3, 5))
+        tint = tuple(round(250*.6+component*.4) for component in rgb)
+        for index, group in enumerate(samples):
+            x = left+(index+.5)*step
+            half = min(125, step*.39)
+            density = violin_profile(group)
+            if len(density) == 1:
+                y = yy(density[0][0])
+                draw.line((x-half*.4, y, x+half*.4, y), fill=accent, width=5)
+            else:
+                positive = [(x+half*width, yy(value)) for value, width in density]
+                negative = [(x-half*width, yy(value)) for value, width in reversed(density)]
+                draw.polygon(positive+negative, fill=tint, outline=accent, width=2)
+                _, q1, median, q3, _, _ = box_statistics(group)
+                draw.line((x, yy(q1), x, yy(q3)), fill=ink, width=5)
+                draw.line((x-13, yy(median), x+13, yy(median)), fill=ink, width=5)
+            caption = "\n".join(textwrap.wrap(labels[index], width=max(4, int(step/11))))
+            draw.multiline_text((x, bottom+12), caption+"\n(n="+str(len(group))+")",
+                                fill=ink, font=small, anchor="ma", align="center")
+        if chart.get("y_label") or chart.get("units"):
+            draw.text((15, 22), (chart.get("y_label") or chart.get("units"))[:70], fill=ink, font=font)
+        draw.text(((left+right)/2, 590), "KDE gaussiano; ancho relativo al pico de cada grupo; rango observado",
+                  fill=ink, font=small, anchor="mt")
+        draw.text(((left+right)/2, 620), "Mediana y Q1-Q3; grupos constantes: una línea", fill=ink, font=small, anchor="mt")
+    elif kind == "boxplot":
+        samples = chart["samples"]
+        measured = [v for group in samples for v in group]
+        ticks = scientific_axis_ticks(min(measured), max(measured))
+        low, high = ticks[0], ticks[-1]
+        top, bottom = 75, 460
+        yy = lambda value: bottom-(value-low)/(high-low)*(bottom-top)
+        for v in ticks:
+            y = yy(v)
+            draw.line((left, y, right, y), fill=grid, width=2)
+            draw.text((left-12, y), fmt(v), fill=ink, font=small, anchor="rm")
+        draw.line((left, top, left, bottom), fill=ink, width=2)
+        draw.line((left, bottom, right, bottom), fill=ink, width=2)
+        step = (right-left)/len(labels)
+        rgb = tuple(int(accent[i:i+2], 16) for i in (1, 3, 5))
+        tint = tuple(round(245*.65 + component*.35) for component in rgb)
+        for index, group in enumerate(samples):
+            whisker_low, q1, median, q3, whisker_high, outliers = box_statistics(group)
+            x = left+(index+.5)*step
+            half = min(65, step*.27)
+            draw.line((x, yy(whisker_low), x, yy(whisker_high)), fill=accent, width=3)
+            for value in (whisker_low, whisker_high):
+                draw.line((x-half*.55, yy(value), x+half*.55, yy(value)), fill=accent, width=3)
+            draw.rectangle((x-half, yy(q3), x+half, yy(q1)), fill=tint, outline=accent, width=3)
+            draw.line((x-half, yy(median), x+half, yy(median)), fill=ink, width=4)
+            for value in outliers:
+                y = yy(value)
+                draw.ellipse((x-5, y-5, x+5, y+5), outline=accent, width=2)
+            caption = "\n".join(textwrap.wrap(labels[index], width=max(4, int(step/11))))
+            draw.multiline_text((x, bottom+12), caption+"\n(n="+str(len(group))+")", fill=ink, font=small, anchor="ma", align="center")
+        if chart.get("y_label") or chart.get("units"):
+            draw.text((15, 22), (chart.get("y_label") or chart.get("units"))[:70], fill=ink, font=font)
+        draw.text(((left+right)/2, 590), "Mediana, Q1–Q3; bigotes de Tukey 1,5 IQR; círculos: atípicos", fill=ink, font=small, anchor="mt")
+    elif kind in ("grouped_bar", "stacked_bar"):
+        series = chart["series"]
+        palette = [accent, *[color for color in ("#307c94", "#c38c37", "#62758f", "#658d66") if color.lower() != accent.lower()]]
+        totals = [sum(row["values"][i] for row in series) for i in range(len(labels))]
+        measured = totals if kind == "stacked_bar" else [v for row in series for v in row["values"]]
+        ticks = scientific_axis_ticks(min(measured), max(measured), True)
+        low, high = ticks[0], ticks[-1]
+        top, bottom = 120, 475
+        yy = lambda value: bottom-(value-low)/(high-low)*(bottom-top)
+        for v in ticks:
+            y = yy(v)
+            draw.line((left, y, right, y), fill=grid, width=2)
+            draw.text((left-12, y), fmt(v), fill=ink, font=small, anchor="rm")
+        draw.line((left, top, left, bottom), fill=ink, width=2)
+        draw.line((left, yy(0), right, yy(0)), fill=ink, width=2)
+        category = (right-left)/len(labels)
+        for i, label in enumerate(labels):
+            center = left+(i+.5)*category
+            if kind == "stacked_bar":
+                running = 0
+                for j, row in enumerate(series):
+                    height = row["values"][i]
+                    if height:
+                        draw.rectangle((center-category*.27, yy(running+height), center+category*.27, yy(running)), fill=palette[j])
+                    running += height
+            else:
+                width = category*.66/len(series)
+                for j, row in enumerate(series):
+                    x = center-category*.33+j*width
+                    value = row["values"][i]
+                    if value:
+                        draw.rectangle((x+2, min(yy(0), yy(value)), x+width-2, max(yy(0), yy(value))), fill=palette[j])
+            lines = textwrap.wrap(label, width=max(4, int(category/11)))
+            draw.multiline_text((center, bottom+14), "\n".join(lines), fill=ink, font=small, anchor="ma", align="center", spacing=1)
+        for j, row in enumerate(series):
+            x, y = 155+(j%2)*475, 35+(j//2)*35
+            draw.rectangle((x, y, x+24, y+22), fill=palette[j])
+            draw.text((x+34, y+11), row["label"], fill=ink, font=small, anchor="lm")
+        if chart.get("y_label") or chart.get("units"):
+            draw.text((left, 98), (chart.get("y_label") or chart.get("units"))[:70], fill=ink, font=small, anchor="lb")
+        draw.text(((left+right)/2, 610), (chart.get("x_label") or "Categoría")[:68], fill=ink, font=font, anchor="mt")
+    elif kind == "donut":
         # Donuts are only permitted for independently sourced, exhaustive 100% compositions.
         palette = [accent, "#307c94", "#d3a35f", "#62758f", "#8da69c",
                    "#b27d82", "#b4a4bf", "#7f9e60"]
@@ -747,7 +1407,7 @@ def chart_image(chart, folder, ordinal, accent="#087783"):
         draw.ellipse((335, 200, 520, 385), fill="white")
         draw.text((393, 278), "100%", fill=ink, font=font)
         draw.text((390, 565), "Composición porcentual observada", fill=ink, font=font)
-    elif kind in ("forest", "horizontal_bar", "lollipop"):
+    elif kind in ("forest", "horizontal_bar", "lollipop", "dot"):
         low, high = bounds(all_values, kind in ("horizontal_bar", "lollipop"))
         x_left, x_right = 330, 970
         xx = lambda v: x_left + (v-low)/(high-low)*(x_right-x_left)
@@ -773,6 +1433,11 @@ def chart_image(chart, folder, ordinal, accent="#087783"):
                     draw.line((xx(bound),y-7,xx(bound),y+7),fill=accent,width=2)
                 draw.rectangle((xx(v)-7,y-7,xx(v)+7,y+7),fill=accent)
                 draw.text((985,y-10),f"{fmt(v)} [{fmt(lo)}, {fmt(hi)}]",fill=ink,font=small)
+            elif kind == "dot":
+                if "ci_low" in chart:
+                    draw.line((xx(lows[i]), y, xx(highs[i]), y), fill=accent, width=3)
+                draw.ellipse((xx(v)-8, y-8, xx(v)+8, y+8), fill=accent)
+                draw.text((985,y-10),fmt(v),fill=ink,font=small)
             elif kind == "lollipop":
                 draw.line((xx(0), y, xx(v), y), fill=accent, width=5)
                 draw.ellipse((xx(v)-9, y-9, xx(v)+9, y+9), fill=accent)
@@ -793,7 +1458,7 @@ def chart_image(chart, folder, ordinal, accent="#087783"):
         draw.line((left,bottom,right,bottom),fill=ink,width=3)
         if low<=0<=high:
             draw.line((left,yy(0),right,yy(0)),fill="#8695a0",width=2)
-        if kind in ("scatter", "area"):
+        if kind in ("scatter", "area", "step"):
             xs=chart["x_values"]
             x_low,x_high=bounds(xs)
             xx=lambda v:left+(v-x_low)/(x_high-x_low)*(right-left)
@@ -822,6 +1487,9 @@ def chart_image(chart, folder, ordinal, accent="#087783"):
         elif kind != "area":
             if kind == "line" and len(points)>1:
                 draw.line(points,fill=accent,width=4)
+            if kind == "step":
+                for (px, py), (nx, ny) in zip(points, points[1:]):
+                    draw.line((px, py, nx, py, nx, ny), fill=accent, width=4)
             for x,y in points:
                 draw.ellipse((x-7,y-7,x+7,y+7),fill=accent)
         if "ci_low" in chart:
@@ -880,12 +1548,9 @@ def main():
     key_points_label = "Key Points" if journal.get("journal") or presentation == "journal" else "Puntos clave"
     institutional = report.get("institutional_rules", {})
     editorial = presentation in ("editorial", "hybrid")
-    design_preset = resolve_design_preset(report, presentation)
-    tokens = DESIGN_PRESETS.get(design_preset, {
-        "navy": "#171717", "accent": "#171717", "highlight": "#777777",
-        "paper": "#ffffff", "title": "#171717", "shape": "minimal",
-    })
+    design_preset, tokens = resolve_design_tokens(report, presentation)
     accent = tokens["accent"]
+    table_fill = pale_accent(accent) if editorial else "#eeeeee"
     first_order = []
     for section in [*report["sections"], *report.get("appendices", [])]:
         for key in citation_keys(section["text"]):
@@ -1031,10 +1696,10 @@ def main():
             repeat.set(qn("w:val"), "true")
             header_row._tr.get_or_add_trPr().append(repeat)
             for cell, value in zip(header_row.cells, item["columns"]):
-                cell.text = str(value)
+                cell.text = format_table_cell(value, refs, style, numbers)
                 for run in cell.paragraphs[0].runs: run.bold = True
                 shading = OxmlElement("w:shd")
-                shading.set(qn("w:fill"), "E7EFF2" if editorial else "F0F0F0")
+                shading.set(qn("w:fill"), table_fill[1:].upper())
                 cell._tc.get_or_add_tcPr().append(shading)
             for row_values in item["rows"]:
                 for cell, value in zip(tab.add_row().cells, row_values):
@@ -1047,13 +1712,18 @@ def main():
         for ix, chart in enumerate(report["charts"], 1):
             path = chart_image(chart, output_root, ix, accent)
             figures.append((chart, path))
-            fig_caption = doc.add_paragraph()
-            fig_caption.add_run("Figura " + str(ix) + ". ").bold = True
-            fig_caption.add_run(clean_visual_title(chart.get("title", "Gráfico"))).italic = True
             usable_inches = max(2.0, (paper[0] - 2 * margin_cm * 72 / 2.54) / 72)
-            doc.add_picture(str(path), width=Inches(min(5.8, usable_inches)))
-            for note_line in visual_notes(chart, refs, style, numbers):
-                doc.add_paragraph(note_line)
+            for part, span in figure_parts(chart, path):
+                if span is not None and span[0] > 0:
+                    doc.add_page_break()
+                fig_caption = doc.add_paragraph()
+                fig_caption.paragraph_format.keep_with_next = True
+                fig_caption.add_run("Figura " + str(ix) + ". ").bold = True
+                caption_title = figure_caption_text(chart, ix, span).split(". ", 1)[1]
+                fig_caption.add_run(caption_title).italic = True
+                doc.add_picture(str(part), width=Inches(figure_width_points(chart, usable_inches * 72) / 72))
+                for note_line in figure_part_notes(chart, refs, style, numbers, span):
+                    doc.add_paragraph(note_line)
     if report.get("declarations"):
         doc.add_heading("Declaraciones de investigación", level=1)
         for key, label in (("ethics", "Ética"), ("funding", "Financiación"),
@@ -1222,12 +1892,12 @@ def main():
             cell_style = ParagraphStyle("TableCell" + str(ix), parent=small,
                                         fontSize=8.5 if editorial else 8,
                                         leading=12 if editorial else 11, spaceAfter=0)
-            cells = [[Paragraph(html.escape(str(value)), cell_style) for value in row]
+            cells = [[Paragraph(html.escape(format_table_cell(value, refs, style, numbers)), cell_style) for value in row]
                      for row in [item["columns"], *item["rows"]]]
             tab = LongTable(cells, colWidths=col_widths,
                             repeatRows=1, hAlign="LEFT")
             tab.setStyle(TableStyle([
-                ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#e9f3f4") if editorial else colors.HexColor("#eeeeee")),
+                ("BACKGROUND", (0,0), (-1,0), colors.HexColor(table_fill)),
                 ("TEXTCOLOR", (0,0), (-1,0), heading_ink),
                 ("BOTTOMPADDING", (0,0), (-1,-1), 7),
                 ("TOPPADDING", (0,0), (-1,-1), 7),
@@ -1242,12 +1912,23 @@ def main():
     if figures:
         para("Figuras", h1)
         for ix, (chart, path) in enumerate(figures, 1):
-            para(f"Figura {ix}. {clean_visual_title(chart.get('title','Gráfico'))}", caption_style)
-            figure_width = min(420, content_width)
-            story.append(PdfImage(str(path), width=figure_width, height=figure_width * 650 / 1200))
-            for note_line in visual_notes(chart, refs, style, numbers):
-                para(note_line, small)
-            story.append(Spacer(1, 12))
+            panel_notes = ParagraphStyle("RPanelNotes", parent=small, spaceAfter=2, leading=12)
+            for part, span in figure_parts(chart, path):
+                group_start = len(story)
+                if chart.get("type") == "multipanel" and ix == 1 and (span is None or span[0] == 0):
+                    # Keep the section heading with its first visual, never alone on the previous page.
+                    group_start -= 1
+                para(figure_caption_text(chart, ix, span), caption_style)
+                figure_width = figure_width_points(chart, content_width)
+                with Image.open(part) as figure:
+                    figure_ratio = figure.height / figure.width
+                story.append(PdfImage(str(part), width=figure_width, height=figure_width * figure_ratio))
+                for note_line in figure_part_notes(chart, refs, style, numbers, span):
+                    para(note_line, panel_notes if chart.get("type") == "multipanel" else small)
+                story.append(Spacer(1, 12))
+                if chart.get("type") == "multipanel":
+                    group = story[group_start:]
+                    story[group_start:] = [KeepTogether(group)]
     if report.get("declarations"):
         para("Declaraciones de investigación", h1)
         for key, label in (("ethics", "Ética"), ("funding", "Financiación"),
@@ -1412,7 +2093,7 @@ def main():
 
     chunks = []
     chunks.append("<!doctype html><html lang='es'><meta charset='utf-8'><title>"+html.escape(title)+"</title>")
-    chunks.append("<style>:root{--ink:"+tokens["title"]+";--accent:"+accent+";--paper:"+tokens["paper"]+"}body{font:17px/1.65 system-ui,Georgia,serif;max-width:880px;margin:44px auto;padding:0 22px;color:var(--ink);background:var(--paper)}h1,h2{line-height:1.3}h2{color:var(--accent);border-bottom:1px solid #d9e3e6;padding-bottom:.45em}a{color:var(--accent)}nav{padding:20px 0}.ref{font-size:.88em;margin:9px 0}figure img{width:100%}table{border-collapse:collapse;width:100%;font-size:.88em;display:block;overflow-x:auto}td,th{border-bottom:1px solid #dce5ea;padding:9px;text-align:left}th{background:#e9f3f4}.apa-references .ref{padding-left:1.27cm;text-indent:-1.27cm;margin:.7em 0}@media print{body{max-width:none;margin:0;background:white}figure,table{break-inside:avoid}}</style>")
+    chunks.append("<style>:root{--ink:"+tokens["title"]+";--accent:"+accent+";--paper:"+tokens["paper"]+"}body{font:17px/1.65 system-ui,Georgia,serif;max-width:880px;margin:44px auto;padding:0 22px;color:var(--ink);background:var(--paper)}h1,h2{line-height:1.3}h2{color:var(--accent);border-bottom:1px solid #d9e3e6;padding-bottom:.45em}a{color:var(--accent)}nav{padding:20px 0}.ref{font-size:.88em;margin:9px 0}figure img{width:100%}table{border-collapse:collapse;width:100%;font-size:.88em;display:block;overflow-x:auto}td,th{border-bottom:1px solid #dce5ea;padding:9px;text-align:left}th{background:"+table_fill+"}.apa-references .ref{padding-left:1.27cm;text-indent:-1.27cm;margin:.7em 0}@media print{body{max-width:none;margin:0;background:white}figure,table{break-inside:avoid}}</style>")
     chunks.append("<h1>"+html.escape(title)+"</h1>")
     chunks.append("<p>"+html.escape(" · ".join(str(cover.get(k,"")) for k in ("institution","faculty","degree","date") if cover.get(k)))+"</p>")
     for author in authors: chunks.append("<p class='ref'>"+html.escape(author)+"</p>")
@@ -1433,15 +2114,26 @@ def main():
         chunks.extend("<th scope='col'>"+html.escape(str(c))+"</th>" for c in item["columns"])
         chunks.append("</tr></thead><tbody>")
         for row in item["rows"]:
-            chunks.append("<tr>"+"".join("<td>"+html.escape(str(cell))+"</td>" for cell in row)+"</tr>")
+            chunks.append("<tr>"+"".join("<td>"+html.escape(format_table_cell(cell, refs, style, numbers))+"</td>" for cell in row)+"</tr>")
         chunks.append("</tbody></table>")
         for note_line in visual_notes(item, refs, style, numbers):
             chunks.append("<p class='ref'>"+html.escape(note_line)+"</p>")
         chunks.append("</figure>")
     for ix, (chart,path) in enumerate(figures,1):
-        chunks.append("<figure><figcaption>Figura "+str(ix)+". "+html.escape(clean_visual_title(chart.get("title","Figura")))+"</figcaption><img alt='"+html.escape(str(chart.get("alt_text") or chart.get("title","Gráfico")))+"' src='"+html.escape(path.name)+"'>")
-        for note_line in visual_notes(chart, refs, style, numbers):
-            chunks.append("<p class='ref'>"+html.escape(note_line)+"</p>")
+        chunks.append("<figure>")
+        for part, span in figure_parts(chart, path):
+            caption = html.escape(figure_caption_text(chart, ix, span))
+            if span is None or span[0] == 0:
+                chunks.append("<figcaption>"+caption+"</figcaption>")
+            else:
+                chunks.append("<p class='ref'><strong>"+caption+"</strong></p>")
+            alt = str(chart.get("alt_text") or chart.get("title", "Gráfico"))
+            if span is not None:
+                alt += " · Paneles " + "ABCDEFGHI"[span[0]:span[1]]
+            chunks.append("<img alt='"+html.escape(alt)+"' src='"+html.escape(part.name)
+                          +"' style='max-width:"+str(round(figure_width_points(chart, 660)*96/72))+"px;height:auto'>")
+            for note_line in figure_part_notes(chart, refs, style, numbers, span):
+                chunks.append("<p class='ref'>"+html.escape(note_line)+"</p>")
         chunks.append("</figure>")
     chunks.append("<h2>Referencias</h2>" + ("<ol>" if style in ("vancouver", "ama") else "<div class='apa-references'>"))
     for src in ordered_refs:

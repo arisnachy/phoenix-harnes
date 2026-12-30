@@ -111,3 +111,17 @@ describe('Phoenix research report publisher', () => {
   })
 
 })
+
+it('admits only bounded editorial design overrides', () => {
+  const custom = { ...report, presentation: 'hybrid', design_overrides: { accent: '#68419a', shape: 'matrix' } }
+  expect(validateResearchPublication(custom)).toEqual(custom)
+  const invalid = [{ accent: 'url(https://bad.example)' }, { shape: 'fake' }, { html: 'bad' }, null]
+  for (const design_overrides of invalid) {
+    expect(() => validateResearchPublication({ ...custom, design_overrides })).toThrow(/design_overrides/u)
+  }
+  expect(() => validateResearchPublication({ ...custom, presentation: 'journal' })).toThrow(/design_overrides/u)
+  expect(createResearchPublishTool().description).toContain('design_overrides')
+  for (const chart of ['grouped_bar', 'stacked_bar', 'boxplot', 'kaplan_meier', 'risk_times?:number[]', 'volcano', 'p_value_kind?:', 'violin', 'umap', 'coordenadas precomputadas', 'multipanel', 'panels?:chart[]']) {
+    expect(createResearchPublishTool().description).toContain(chart)
+  }
+})
