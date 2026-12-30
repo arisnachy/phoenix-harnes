@@ -1,5 +1,76 @@
-import { defineTool, type ToolDefinition } from '@phoenix-ai/dsh-tools'
+import { defineTool, type ToolDefinition, type ToolRunContext } from '@phoenix-ai/dsh-tools'
+import type { ContentBlock } from '@phoenix-ai/dsh-llm'
+import { createHash } from 'node:crypto'
 
+
+type WebsiteImage = Extract<ContentBlock, { type: 'image' }>['attachment']
+type AssetReader = (ref: WebsiteImage, signal: AbortSignal) => Promise<{ ref: WebsiteImage; data: Uint8Array }>
+const MAX_WEBSITE_IMAGE_BYTES = 4 * 1024 * 1024
+const MAX_WEBSITE_ASSET_BYTES = 12 * 1024 * 1024
+
+/** Resolve only actual current-turn user images and successful native generation results. */
+function currentWebsiteImages(exec: ToolRunContext): WebsiteImage[] {
+  const events = exec.agent?.session.events ?? []
+  const start = events.findLastIndex(event => event.type === 'turn/start')
+  if (start < 0) return []
+  const current = events.slice(start + 1)
+  const images = new Map<string, WebsiteImage>()
+  const add = (blocks: readonly ContentBlock[]) => {
+    for (const block of blocks) {
+      if (block.type !== 'image') continue
+      const ref = block.attachment
+      if (ref.name === 'referencia-original-del-usuario.webp') continue
+      if (!['image/png', 'image/jpeg', 'image/webp'].includes(ref.mediaType)
+        || ref.bytes <= 0 || ref.width <= 0 || ref.height <= 0) continue
+      images.set(String(ref.attachmentId), ref)
+    }
+  }
+  for (const event of current) {
+    if (event.type === 'user/message' && event.data.source.kind === 'user') add(event.data.content)
+    if (event.type !== 'tool/result' || event.data.error || event.data.message.content[0]?.isError) continue
+    const call = current.findLast(item => item.type === 'tool/call'
+      && item.data.callId === event.data.message.source.callId)
+    if (call?.type === 'tool/call' && call.data.name === 'image_generation')
+      add(event.data.message.content[0]?.content ?? [])
+  }
+  return [...images.values()]
+}
+
+async function embedWebsiteImages(html: string, exec: ToolRunContext, reader?: AssetReader) {
+  const indices = new Set([...html.matchAll(/phoenix-image:([1-9][0-9]*)\b/gu)].map(match => Number(match[1])))
+  if (indices.size > 6) throw new Error('Too many website image slots; use at most six.')
+  const images = currentWebsiteImages(exec)
+  let total = 0
+  const completed = new Map<number, string>()
+  const receipts: string[] = []
+  for (const index of indices) {
+    const ref = images[index - 1]
+    if (!ref || ref.bytes > MAX_WEBSITE_IMAGE_BYTES || total + ref.bytes > MAX_WEBSITE_ASSET_BYTES)
+      throw new Error('Unresolved or oversized website image slot: ' + String(index))
+    const store = exec.agent?.ctx.get('attachments')
+    const read = reader ?? (store ? (asset: WebsiteImage, signal: AbortSignal) => store.readImage(asset, signal) : undefined)
+    if (!read) throw new Error('Website image store is unavailable.')
+    exec.signal.throwIfAborted()
+    const stored = await read(ref, exec.signal)
+    if (stored.ref.attachmentId !== ref.attachmentId || stored.ref.mediaType !== ref.mediaType
+      || stored.data.byteLength !== ref.bytes)
+      throw new Error('Website image receipt does not match stored bytes.')
+    total += stored.data.byteLength
+    const bytes = Buffer.from(stored.data)
+    const signatureMatches = ref.mediaType === 'image/png'
+      ? bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+      : ref.mediaType === 'image/jpeg'
+        ? bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255]))
+        : bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+    if (!signatureMatches) throw new Error('Website image bytes do not match the verified format.')
+    completed.set(index, 'data:' + ref.mediaType + ';base64,' + bytes.toString('base64'))
+    receipts.push(String(index) + ':' + createHash('sha256').update(bytes).digest('hex'))
+  }
+  const embedded = html.replace(/phoenix-image:([1-9][0-9]*)\b/gu, (marker, slot: string) => completed.get(Number(slot)) ?? marker)
+  if (embedded.includes('phoenix-image:')) throw new Error('Unresolved website image placeholder.')
+  if (Buffer.byteLength(embedded) > 16 * 1024 * 1024) throw new Error('Website preview exceeds the 16 MiB limit.')
+  return { html: embedded, receipts }
+}
 /** Dedicated MIME used to route Phoenix canvases into the chat conversation. */
 export const PHOENIX_CANVAS_MIME = 'application/vnd.phoenix.canvas+html'
 
@@ -9,12 +80,13 @@ export const PHOENIX_CANVAS_MIME = 'application/vnd.phoenix.canvas+html'
  * A Phoenix canvas is an HTML mini-app or visual composition that must be
  * presented inside Phoenix itself. It is deliberately distinct from editor-
  * specific ".canvas.tsx" files or Cursor/Codex canvas folders.
+ * @param reader - Optional verified attachment reader for isolated testing.
  * @returns Tool definition for self-contained, in-chat HTML experiences.
  */
-export function createPhoenixCanvasTool(): ToolDefinition {
+export function createPhoenixCanvasTool(reader?: AssetReader): ToolDefinition {
   return defineTool({
     name: 'phoenix_canvas',
-    description: 'Create an inline HTML mini-app whenever interaction adds material value to the answer, even without an explicit HTML request: calculators, simulations, explorations, educational demonstrations, timelines with controls, what-if scenarios, and functional prototypes. Choose by intent, not keywords; use plain text for ordinary conversation and native components when sufficient. Keep it compact, accessible, responsive, self-contained and functional using inline CSS and JavaScript; do not use external CDNs, invented data, or unnecessary tools. NEVER use phoenix_canvas for an ordinary chart (line, bar, pie, time series) or data dashboard, nor to fake an interactive 3D model with a static image; use phoenix_studio3d for orbitable geometry or spatially useful 3D product/showroom/interior scenes in apps; ordinary UI stays in phoenix_canvas: prefer phoenix_visualize for structured charts, because external JS/CSS CDNs are blocked by the iframe security policy and may show an empty screen. A simple fictional chart is one phoenix_visualize call with chartType:line and demo:true. For assistant-generated clinical scales, choose native declarative generative-ui instead of this HTML tool when possible: a fenced JSON object with component=scale_form, version=1, props={title,items:[{id,question,options:[{label,score}]}],bands:[{max,label,tone}]}; score choices must be distinct and real clinical instruments need validated scoring sources. For editable spreadsheet replies, prefer native component=spreadsheet, version=1, props={id,title,columns:[string],rows:[[string]]}; formula cells may use =B2*C2 or =SUM(D2:D5). CSV import/export exists, but do not claim full XLSX support. Native interactions never trigger an LLM round trip. The canvas renders directly inside Phoenix, inside the chat conversation with automatic height; do not open a side workspace or editor file and do not create a Cursor/Codex .canvas.tsx file. For a preview, demo, form, scale or local calculator, delivery completes the request: all subsequent interactions and calculations run inside the HTML with local JavaScript, without model calls. Do not spawn teammates, reopen QA, browse or audit the canvas after delivery. Set continueAfterDisplay=true ONLY if the user explicitly requested additional work after presenting it.',
+    description: 'Create an inline HTML mini-app whenever interaction adds material value to the answer, even without an explicit HTML request: calculators, simulations, explorations, educational demonstrations, timelines with controls, what-if scenarios, and functional prototypes. Choose by intent, not keywords; use plain text for ordinary conversation and native components when sufficient. Keep it compact, accessible, responsive, self-contained and functional using inline CSS and JavaScript; do not use external CDNs, invented data, or unnecessary tools. NEVER use phoenix_canvas for an ordinary chart (line, bar, pie, time series) or data dashboard, nor to fake an interactive 3D model with a static image; use phoenix_studio3d for orbitable geometry or spatially useful 3D product/showroom/interior scenes in apps; ordinary UI stays in phoenix_canvas: prefer phoenix_visualize for structured charts, because external JS/CSS CDNs are blocked by the iframe security policy and may show an empty screen. A simple fictional chart is one phoenix_visualize call with chartType:line and demo:true. For assistant-generated clinical scales, choose native declarative generative-ui instead of this HTML tool when possible: a fenced JSON object with component=scale_form, version=1, props={title,items:[{id,question,options:[{label,score}]}],bands:[{max,label,tone}]}; score choices must be distinct and real clinical instruments need validated scoring sources. For editable spreadsheet replies, prefer native component=spreadsheet, version=1, props={id,title,columns:[string],rows:[[string]]}; formula cells may use =B2*C2 or =SUM(D2:D5). CSV import/export exists, but do not claim full XLSX support. Native interactions never trigger an LLM round trip. The canvas renders directly inside Phoenix, inside the chat conversation with automatic height; do not open a side workspace or editor file and do not create a Cursor/Codex .canvas.tsx file. For a preview, demo, form, scale or local calculator, delivery completes the request: all subsequent interactions and calculations run inside the HTML with local JavaScript, without model calls. Do not spawn teammates, reopen QA, browse or audit the canvas after delivery. Exception: a professional website uses purpose=website. It is an early preview, not completion. Create distinct art direction appropriate to its audience and business; use actual authorized user images and images produced by native image_generation in this turn, referenced by phoenix-image:1, phoenix-image:2 etc. in order of receipt. The Host embeds those verified bytes without external URLs. Inspect the actual page at desktop and mobile widths, fix meaningful defects, and deliver the verified site. Set continueAfterDisplay=true ONLY if the user explicitly requested additional work after presenting an ordinary mini-app.',
     parameters: {
       title: {
         type: 'string',
@@ -26,6 +98,7 @@ export function createPhoenixCanvasTool(): ToolDefinition {
         required: true,
         description: 'Complete HTML or an HTML fragment for the canvas. Inline CSS and JavaScript are supported inside the sandbox.',
       },
+      purpose: { type: 'string', enum: ['website', 'mini-app'], description: 'Use website for a professional website preview that needs browser visual and functional QA; ordinary mini-apps retain fast completion.' },
       interactive: {
         type: 'boolean',
         description: 'Whether inline JavaScript controls should run. Defaults to true.',
@@ -42,26 +115,38 @@ export function createPhoenixCanvasTool(): ToolDefinition {
         properties: {
           artifactId: { type: 'string', required: true },
           title: { type: 'string', required: true },
+          html: { type: 'string' },
+          visualQualityVerified: { type: 'boolean' },
+          imageReceipts: { type: 'array', items: { type: 'string' } },
         },
       },
       render: (_args, value) => [{
         type: 'text',
-        text: `Canvas ready in Phoenix: ${value.title}`,
+        text: value.visualQualityVerified === false
+          ? `Website preview in Phoenix: ${value.title}. Embedded image receipts: ${value.imageReceipts?.join(', ') ?? 'none'}. Visual and functional review still required.`
+          : `Canvas ready in Phoenix: ${value.title}`,
       }],
       presentationMeta: (args, value) => ({
         artifact: {
           id: value.artifactId,
           mime: PHOENIX_CANVAS_MIME,
           title: value.title,
-          data: args.html,
+          data: value.html ?? args.html,
           executable: args.interactive !== false,
         },
       }),
     },
-    execute(args, exec) {
+    async execute(args, exec) {
       const title = args.title.trim()
       if (title.length === 0) throw new Error('title must be a non-empty string')
       if (args.html.trim().length === 0) throw new Error('html must be a non-empty string')
+      if (args.purpose === 'website') {
+        const prepared = await embedWebsiteImages(args.html, exec, reader)
+        return {
+          artifactId: 'phoenix-canvas:' + String(exec.callId), title,
+          html: prepared.html, imageReceipts: prepared.receipts, visualQualityVerified: false,
+        }
+      }
       // Stop the model loop after a self-contained preview: the renderer owns later interactions.
       // Explicitly requested follow-up work may opt out without affecting ordinary delivery.
       if (args.continueAfterDisplay !== true) exec.concludeTurn()
