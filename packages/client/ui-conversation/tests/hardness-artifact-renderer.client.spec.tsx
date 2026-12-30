@@ -166,6 +166,26 @@ describe('HARDNESS inline artifact renderer', () => {
     }), '*')
   })
 
+  it('preserves professional website art direction, semantic form and strict offline sandbox', () => {
+    render(<HardnessArtifactNodeView {...props({
+      artifactId: 'website-1',
+      mime: 'application/vnd.phoenix.website+html',
+      title: 'Coffee studio',
+      data: '<html lang="es"><head><style>body{padding:0;color:#fefae0;background:#442b1e}</style></head>'
+        + '<body class="coffee"><header>Roastery</header><main><form><label>Search <input></label></form></main></body></html>',
+      executable: true,
+    })} />)
+    const frame = screen.getByTitle('Coffee studio') as HTMLIFrameElement
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+    const srcDoc = frame.getAttribute('srcdoc')
+    expect(srcDoc).toContain('lang="es"')
+    expect(srcDoc).toContain('class="coffee"')
+    expect(srcDoc).toContain('color:#fefae0;background:#442b1e')
+    expect(srcDoc).not.toContain('data-phoenix-form-theme')
+    expect(srcDoc).not.toContain('phoenix-artifact-theme')
+    expect(srcDoc).toContain('img-src data: blob:')
+    expect(srcDoc).toContain("connect-src 'none'")
+  })
   it('does not theme a game scene as a form', () => {
     render(<HardnessArtifactNodeView {...props({
       artifactId: 'game-scene-1',

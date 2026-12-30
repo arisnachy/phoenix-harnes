@@ -73,6 +73,7 @@ async function embedWebsiteImages(html: string, exec: ToolRunContext, reader?: A
 }
 /** Dedicated MIME used to route Phoenix canvases into the chat conversation. */
 export const PHOENIX_CANVAS_MIME = 'application/vnd.phoenix.canvas+html'
+export const PHOENIX_WEBSITE_MIME = 'application/vnd.phoenix.website+html'
 
 /**
  * Create Phoenix's model-facing interactive canvas artifact.
@@ -129,7 +130,7 @@ export function createPhoenixCanvasTool(reader?: AssetReader): ToolDefinition {
       presentationMeta: (args, value) => ({
         artifact: {
           id: value.artifactId,
-          mime: PHOENIX_CANVAS_MIME,
+          mime: args.purpose === 'website' ? PHOENIX_WEBSITE_MIME : PHOENIX_CANVAS_MIME,
           title: value.title,
           data: value.html ?? args.html,
           executable: args.interactive !== false,
