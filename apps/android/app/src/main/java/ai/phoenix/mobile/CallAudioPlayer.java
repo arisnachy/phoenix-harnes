@@ -12,12 +12,12 @@ import org.json.JSONObject;
 /** Foreground voice reply playback. In-memory PCM only; no call recordings. */
 final class CallAudioPlayer {
     interface Listener{void done(String status);}
-    private final Channel channel;
+    private final VoiceTransport channel;
     private final Listener listener;
     private volatile boolean cancelled,suppressHostCancel;
     private volatile AudioTrack track;
     private final Runnable playing;
-    CallAudioPlayer(Channel channel,Runnable playing,Listener listener){this.playing=playing;this.channel=channel;this.listener=listener;}
+    CallAudioPlayer(VoiceTransport channel,Runnable playing,Listener listener){this.playing=playing;this.channel=channel;this.listener=listener;}
     void start(int seq){
         new Thread(()->run(seq),"phoenix-call-audio").start();
     }

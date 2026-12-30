@@ -9,6 +9,7 @@ final class VoiceEndpoint {
     private double floor=100.0;
     private int onsetMs=0,silenceMs=0,elapsedMs=0,calibrationMs=0;
     private boolean started=false;
+    private int pauseBudgetMs=1200;
     Decision accept(short[] samples,int count){
         if(count<=0||count>samples.length)throw new IllegalArgumentException("PCM");
         int ms=Math.max(1,count*1000/16000);double sum=0;
@@ -41,7 +42,11 @@ final class VoiceEndpoint {
             if(onsetMs>=(playback?250:160)){started=true;elapsedMs=onsetMs;return Decision.START;}
             return Decision.WAIT;
         }
-        elapsedMs+=ms;silenceMs=voiced?0:silenceMs+ms;
-        return silenceMs>=700||elapsedMs>=28500?Decision.END:Decision.SPEECH;
+        elapsedMs+=ms;
+        // A mid-sentence hesitation is not an end of turn. If the speaker
+        // resumes after a real pause, extend this turn's bounded grace period.
+        if(voiced){if(silenceMs>=500)pauseBudgetMs=1400;silenceMs=0;}
+        else silenceMs+=ms;
+        return silenceMs>=pauseBudgetMs||elapsedMs>=28500?Decision.END:Decision.SPEECH;
     }
 }
