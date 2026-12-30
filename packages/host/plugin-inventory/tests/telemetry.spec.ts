@@ -84,6 +84,8 @@ describe('Settings token telemetry collector', () => {
       id: 'local-1', stepPreparationMs: 12, requestBuildMs: 8, firstTextMs: 1500,
       firstChunkMs: 0, streamMs: 2400, streamOutcome: 'completed',
       cacheReadTokens: 3409, inputTokens: 30, failureCode: 'PRIVATE: invalid',
+      summaryRequested: 3, summaryEmitted: 1, summaryRejected: 1, summaryPendingAtClose: 1, summaryFirstMs: 3220,
+      summarySample: 'PRIVATE REASONING', summaryObservedChunks: 114, summaryUnavailable: 0,
     })
     telemetryEvents.emit('phoenix:telemetry:input', { id: 'local-2', at: 11, provider: 'phoenix-local', model: 'bonsai' })
     telemetryEvents.emit('phoenix:telemetry:usage', {
@@ -103,6 +105,8 @@ describe('Settings token telemetry collector', () => {
     expect(collector.snapshot().records[1]).toMatchObject({
       turn: 1, contextWindow: 8192, firstChunkMs: 0, stepPreparationMs: 12, requestBuildMs: 8,
       firstTextMs: 1500, cacheReadTokens: 3409, inputTokens: 30, reusedSchemaPrefixChars: 100,
+      summaryRequested: 3, summaryEmitted: 1, summaryRejected: 1, summaryPendingAtClose: 1,
+      summaryFirstMs: 3220, summaryObservedChunks: 114, summaryUnavailable: 0,
       modelHistoryChars: 100, modelRuntimeContextChars: 80, historyMetadataChars: 200, approximateModelInputTokens: 125,
       largestSystemSections: 'deployment:persona=221176;tool:voice=100',
     })

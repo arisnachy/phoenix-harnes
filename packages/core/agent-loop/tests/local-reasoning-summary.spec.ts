@@ -34,7 +34,7 @@ describe('local public reasoning summary', () => {
       tap.push(0, chunk)
       await wait()
       expect(emit).toHaveBeenCalledWith(0, { title: paragraph, paragraph })
-      expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)).format.required).toEqual(['action', 'focus', 'paragraph'])
+      expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)).format.required).toEqual(['topic'])
     } finally { tap.close() }
   })
 
@@ -299,4 +299,148 @@ it('requests a specific public focus earlier, but never invents one from a tiny 
     expect(fetcher).toHaveBeenCalledTimes(1)
     expect(tap.diagnostics()).toMatchObject({ observedChunks:2,requested:1 })
   }finally{tap.close()}
+})
+
+describe('reliable initial public focus during local model prefill', () => {
+  const publicGoal = 'Compara los costes eléctricos y el rendimiento de dos motores de refrigeración.'
+  const result = () => Response.json({ message: { content: JSON.stringify({ topic: 'Comparación de consumo eléctrico y rendimiento de refrigeración' }) } })
+  const reasoningResult = () => Response.json({ message: { content: JSON.stringify({ action: 'comparo', focus: 'el consumo energético y la eficiencia térmica' }) } })
+  it('starts a real generated, compact public focus before the first reasoning token', async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => result())
+    const emit = vi.fn()
+    const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+    try {
+      tap.seedPublicFocus(publicGoal)
+      await wait()
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      const body = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))
+      expect(body.format.required).toEqual(['topic'])
+      expect(body.messages[1].content).toContain(publicGoal)
+      expect(emit).toHaveBeenCalledWith(0, { title: 'Enfoque inicial', paragraph: 'Comparación de consumo eléctrico y rendimiento de refrigeración' })
+    } finally { tap.close() }
+  })
+  it('keeps a pending initial focus when the first reasoning block opens, but never after the turn stops', async () => {
+    let release!: (value: Response) => void
+    const fetcher = vi.fn<typeof fetch>(() => new Promise((resolve) => { release = resolve }))
+    const emit = vi.fn(); const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+    try {
+      tap.seedPublicFocus(publicGoal); await wait()
+      tap.push(2, chunk); release(result()); await wait()
+      expect(emit).toHaveBeenCalledWith(2, { title: 'Enfoque inicial', paragraph: 'Comparación de consumo eléctrico y rendimiento de refrigeración' })
+    } finally { tap.close() }
+    const delayed = vi.fn<typeof fetch>(() => new Promise((resolve) => { release = resolve }))
+    const after = vi.fn(); const second = new LocalReasoningSummary('es-DO', after, delayed, async () => true)
+    second.seedPublicFocus(publicGoal); await wait(); second.close(); release(result()); await wait()
+    expect(after).not.toHaveBeenCalled()
+  })
+  it.each(['Compara el diagnóstico de un paciente con los resultados del laboratorio.', 'Busca la contraseña: secretabcdef12345 en el archivo de configuración.', 'Envía un correo a persona@example.com con la información de la cuenta.'])('never uses private task details for the initial focus: %s', async (goal) => {
+    const fetcher = vi.fn<typeof fetch>(async () => result()); const emit = vi.fn()
+    const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+    try {tap.seedPublicFocus(goal); await wait(); expect(fetcher).not.toHaveBeenCalled(); expect(emit).not.toHaveBeenCalled()}
+    finally {tap.close()}
+  })
+
+  it('rejects a topic that claims an external result or merely recites the user instruction', async () => {
+    for (const topic of ['Encontré una noticia reciente sobre energía solar', 'Busca una noticia reciente sobre energía solar en República Dominicana.', 'El objetivo es crear una página web para una cafetería']) {
+      const fetcher = vi.fn<typeof fetch>(async () => Response.json({ message: { content: JSON.stringify({ topic }) } }))
+      const emit = vi.fn(); const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+      try { tap.seedPublicFocus('Busca una noticia reciente sobre energía solar en República Dominicana.'); await wait(); expect(emit).not.toHaveBeenCalled() }
+      finally { tap.close() }
+    }
+  })
+  it('accepts a validated late focus while the same model step is still running, without exposing raw reasoning', async () => {
+    let release!: (value: Response) => void
+    const fetcher = vi.fn<typeof fetch>(() => new Promise((resolve) => { release = resolve }))
+    const emit = vi.fn(); const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+    try {
+      tap.push(0, chunk); await wait(); tap.end(0); release(reasoningResult()); await wait()
+      expect(emit).toHaveBeenCalledWith(0, { title: 'Comparo el consumo energético y la eficiencia térmica.', paragraph: 'Comparo el consumo energético y la eficiencia térmica.' })
+    } finally {tap.close()}
+  })
+})
+
+describe('compact semantic updates after the initial objective', () => {
+  const sample = 'Las maquinas fabrican tornillos pequenos y grandes. Comparar las tasas por grupo y la proporcion global cambia el resultado. '
+  it('publishes a concrete generated nominal topic even without a valid action sentence', async () => {
+    const emit = vi.fn()
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({
+      message: { content: JSON.stringify({ topic: 'Tasas de produccion por grupo y proporcion global' }) },
+    }))
+    const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+    try {
+      tap.push(0, sample)
+      await wait()
+      expect(emit).toHaveBeenCalledWith(0, { title: 'Enfoque actual', paragraph: 'Tasas de produccion por grupo y proporcion global' })
+      expect(tap.diagnostics()).toMatchObject({ emitted: 1, rejected: 0 })
+    } finally { tap.close() }
+  })
+  it.each(['Problemas y detalles relevantes', 'Reparacion de un motor de video', 'Encontré tasas de produccion y proporcion global', 'Tasas de produccion y contrasena: secret-key'])('rejects unsupported or unsafe nominal topics: %s', async (topic) => {
+    const emit = vi.fn()
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({ message: { content: JSON.stringify({ topic }) } }))
+    const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+    try {
+      tap.push(0, sample)
+      await wait()
+      expect(emit).not.toHaveBeenCalled()
+    } finally { tap.close() }
+  })
+})
+
+it.each([
+  ['El grafico exige verificar la coherencia entre escalas y unidades. Los ejes y las etiquetas deben ser legibles.', 'Coherencia de las escalas en gr\u00e1ficos', true],
+  ['The animation timeline and camera movement must remain consistent across scenes. Inspect the foreground and lighting.', 'Consistencia de la animaci\u00f3n y la c\u00e1mara', true],
+  ['The Simpson paradox depends on different proportions. Check aggregated rates and comparison between each group.', 'Simpson is an example of paradox', false],
+  ['El rendimiento debe compararse por grupo y volumen. Las diferencias se comprueban con proporciones.', 'Encontr\u00e9 un resultado exacto por grupo y volumen', false],
+] as const)('checks multilingual topic grounding without displaying English or fabricated progress', async (sample, topic, accepted) => {
+  const emit = vi.fn()
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({ message: { content: JSON.stringify({ topic }) } }))
+  const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+  try {
+    tap.push(0, sample)
+    await wait()
+    expect(emit.mock.calls.length).toBe(accepted ? 1 : 0)
+  } finally { tap.close() }
+})
+
+it.each([
+  ['Comparaci\u00f3n de intervalos de confianza y tama\u00f1o de la muestra', true],
+  ['Comparaci\u00f3n de intervalos y tama\u00f1o de muestra', true],
+  ['Muestra los intervalos de confianza y el tama\u00f1o', false],
+  ['Intervalos de confianza y muestra los resultados', false],
+] as const)('distinguishes the statistical noun muestra from an instruction', async (topic, accepted) => {
+  const emit = vi.fn()
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({ message: { content: JSON.stringify({ topic }) } }))
+  const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+  try {
+    tap.push(0, 'La comparacion de los intervalos de confianza requiere una estimacion del error estadistico. El tamano de la muestra cambia la precision de ambos grupos.')
+    await wait()
+    expect(emit.mock.calls.length).toBe(accepted ? 1 : 0)
+  } finally { tap.close() }
+})
+
+it('does not send medically private reasoning samples to the auxiliary local focus model', async () => {
+  const emit = vi.fn()
+  const fetcher = vi.fn<typeof fetch>()
+  const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+  try {
+    tap.push(0, 'El diagnostico de un paciente requiere analizar una serie de datos y antecedentes personales que no deben aparecer en un resumen.')
+    await wait()
+    expect(fetcher).not.toHaveBeenCalled()
+    expect(emit).not.toHaveBeenCalled()
+    expect(tap.diagnostics().blockedSamples).toBe(1)
+  } finally { tap.close() }
+})
+it('uses natural first-person language only when it matches the validated current topic', async () => {
+  const emit = vi.fn()
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({ message: { content: JSON.stringify({
+    topic: 'Consistencia de la animacion y movimiento de camara',
+    paragraph: 'Me llama la atencion como cambia la animacion con el movimiento de camara.',
+  }) } }))
+  const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+  try {
+    tap.push(0, 'La animacion debe mantener la consistencia entre escenas. Evaluar la camara y el movimiento de los personajes puede evitar errores posteriores.')
+    await wait()
+    expect(emit).toHaveBeenCalledTimes(1)
+    expect(emit).toHaveBeenCalledWith(0, { title: 'Me llama la atencion como cambia la animacion con el movimiento de camara.', paragraph: 'Me llama la atencion como cambia la animacion con el movimiento de camara.' })
+  } finally { tap.close() }
 })
