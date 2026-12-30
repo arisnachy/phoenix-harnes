@@ -148,9 +148,16 @@ function protectedContent(text: string, human: string): string[] {
 }
 
 const spanishMarker = new RegExp(
-  '^[¡¿]?(?:hola|estoy|estamos|para|que|con|las|los|una|del|por|como|cómo|voy|puedes|puedo|tienes|aquí|esta|este'
+  '^[¡¿]?(?:hola|estoy|estamos|para|que|con|el|la|las|los|un|una|unos|unas|de|del|desde|en|por|se|su|al|y'
+    + '|primero|luego|como|cómo|voy|puedes|puedo|tienes|aquí|esta|este'
     + String.raw`|esto|quiero|vamos|hay|más|también|\p{L}*[áéíóúñ]\p{L}*)[,:;]?$`,
   'iu',
+)
+
+// A single English function word may be a legitimate name/term. It is not
+// itself a defect, but do not release it before the following grammar arrives.
+const partialEnglishCue = new RegExp(
+  String.raw`\b(?:the|this|that|these|those|my|your|our|we|they|i|she|it|is|are|was|were|will|would|should|could)\b`, 'iu',
 )
 
 // Flush a complete sentence or a bounded clause. A partial word or Unicode
@@ -169,10 +176,11 @@ function boundary(text: string, human: string, final: boolean): number {
   // Release short groups at Spanish word boundaries. Keep the next word
   // for context and never split a literal or a number/unit pair.
   if (text.length >= 16 && text.length <= 128 && !/[.!?]$/u.test(text)) {
-    const groups = /^((?:[¡¿]?\p{L}+[,:;]? ){2,6})(?=\p{Ll}{2})/u.exec(text)
+    const groups = /^((?:[¡¿(]?\p{L}+[,:;)]? ){2,6})(?=\p{L}{2})/u.exec(text)
     const prefix = groups?.[1]
     if (prefix && prefix === masked.slice(0, prefix.length)
       && prefix.split(' ').some(word => spanishMarker.test(word))
+      && !partialEnglishCue.test(prefix)
       && !visibleSpanishIssue(text, human)) {
       return prefix.length
     }
@@ -183,8 +191,9 @@ function boundary(text: string, human: string, final: boolean): number {
   if (text.length > 384 && !visibleSpanishIssue(text, human)) {
     const limit = Math.min(288, text.length - 96)
     const space = masked.lastIndexOf(' ', limit)
-    if (space > 128 && /\s/u.test(text[space] ?? '') && !literalRanges(text).some(m =>
-      (m.index ?? 0) <= space && (m.index ?? 0) + m[0].length > space)) return space + 1
+    if (space > 128 && /\s/u.test(text[space] ?? '') && !partialEnglishCue.test(masked.slice(0, space))
+      && !literalRanges(text).some(m =>
+        (m.index ?? 0) <= space && (m.index ?? 0) + m[0].length > space)) return space + 1
   }
   return 0
 }
