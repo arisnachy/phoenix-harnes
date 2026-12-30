@@ -225,3 +225,43 @@ it.skipIf(process.platform !== 'win32')('rejects new lexical glitches introduced
   expect(rounds).toBe(2)
   expect(events.flatMap(event => event.type === 'text-delta' ? [event.text] : []).join('')).toBe('El trabajo est\u00e1 listo. Ya encontr\u00e9 la causa.')
 })
+
+describe('bounded streaming of ordinary Spanish prose', () => {
+  it('continues emitting after the initial phrase instead of waiting for the sentence end', async () => {
+    const text = 'Voy a construir el proyecto nuevo desde cero: primero localizo Blender instalado, luego escribo el script de escena '
+      + '(ratón, gorra roja hacia atrás, cadena dorada, boombox, callejón con grafiti), rig, animación de 15 s '
+      + 'y render ligero en CPU. Entrego .blend + fotograma de prueba, y después el MP4.'
+    let consumed = 0
+    let emitted = ''
+    const checkpoints: number[] = []
+    async function* source(): AsyncGenerator<StreamChunk> {
+      for (const piece of text.match(/.{1,3}/gu) ?? []) {
+        consumed += piece.length
+        yield { type: 'text-delta', index: 0, text: piece }
+      }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+    }
+    for await (const chunk of checkSpanishStream(source(), 'Crea un proyecto Blender en español.')) {
+      if (chunk.type !== 'text-delta') continue
+      emitted += chunk.text
+      checkpoints.push(consumed)
+    }
+    expect(emitted).toBe(text)
+    expect(checkpoints[1]).toBeLessThan(75)
+    expect(Math.max(...checkpoints.slice(1).map((n, i) => n - (checkpoints[i] ?? n)))).toBeLessThan(100)
+  })
+})
+
+it('does not split an English clause into fragments that evade the language check', async () => {
+  const text = 'Estoy revisando el informe y luego The final frame was wrong. Después seguimos.'
+  async function* source(): AsyncGenerator<StreamChunk> {
+    for (const piece of text.match(/.{1,3}/gu) ?? []) {
+      yield { type: 'text-delta', index: 0, text: piece }
+    }
+  }
+  const events: StreamChunk[] = []
+  for await (const chunk of checkSpanishStream(source(), 'Responde en español.',
+    async fragment => fragment.replace('The final frame was wrong.', 'el fotograma final era incorrecto.'))) events.push(chunk)
+  const emitted = events.flatMap(chunk => chunk.type === 'text-delta' ? [chunk.text] : []).join('')
+  expect(emitted).toBe('Estoy revisando el informe y luego el fotograma final era incorrecto. Después seguimos.')
+})
