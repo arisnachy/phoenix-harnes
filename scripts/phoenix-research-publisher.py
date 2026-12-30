@@ -996,7 +996,11 @@ def chart_image(chart, folder, ordinal, accent="#087783"):
         palette = [accent, *[color for color in ("#307c94", "#c38c37", "#62758f") if color.lower() != accent.lower()]]
         left, right, top, bottom = 205, 1100, 100, 395
         max_time = max(max(group["times"]) for group in groups)
-        xx = lambda time: left+(time/max_time)*(right-left)
+        axis_ticks = scientific_axis_ticks(0, max_time, True)
+        xx = lambda time: left+(time/axis_ticks[-1])*(right-left)
+        # Risk counts are a table, not points on a numeric axis. Explicit time
+        # headings preserve irregular observation intervals without overlapping.
+        risk_x = [left+i*(right-left)/(len(ticks)-1) for i in range(len(ticks))]
         yy = lambda survival: bottom-survival*(bottom-top)
         for i in range(6):
             p = i/5
@@ -1005,12 +1009,22 @@ def chart_image(chart, folder, ordinal, accent="#087783"):
         draw.line((left, top, left, bottom), fill=ink, width=2)
         draw.line((left, bottom, right, bottom), fill=ink, width=2)
         draw.text((left, top-13), "Probabilidad de supervivencia", fill=ink, font=small, anchor="lb")
-        for tick in ticks:
+        for tick in axis_ticks:
             x = xx(tick)
             draw.line((x, bottom, x, bottom+7), fill=ink, width=2)
             draw.text((x, bottom+13), fmt(tick), fill=ink, font=small, anchor="mt")
         draw.text(((left+right)/2, 450), chart["x_label"][:70], fill=ink, font=font, anchor="mt")
         draw.text((15, 493), "En riesgo", fill=ink, font=small)
+        header_width = (right-left)/(len(ticks)-1)-16
+        for x, tick in zip(risk_x, ticks):
+            label = str(tick)
+            header_font = small
+            if font_file:
+                font_size = small.size
+                while font_size > 12 and draw.textlength(label, font=header_font) > header_width:
+                    font_size -= 1
+                    header_font = ImageFont.truetype(font_file, font_size)
+            draw.text((x, 493), label, fill=ink, font=header_font, anchor="mm")
         for j, group in enumerate(groups):
             color = palette[j]
             curve, censors, risk = kaplan_meier_statistics(group, ticks)
@@ -1025,8 +1039,8 @@ def chart_image(chart, folder, ordinal, accent="#087783"):
             draw.text((legend_x+40, 35), group["label"], fill=ink, font=small, anchor="lm")
             row_y = 535+j*31
             draw.text((15, row_y), group["label"], fill=color, font=small, anchor="lm")
-            for tick, count in zip(ticks, risk):
-                draw.text((xx(tick), row_y), str(count), fill=ink, font=small, anchor="mm")
+            for x, count in zip(risk_x, risk):
+                draw.text((x, row_y), str(count), fill=ink, font=small, anchor="mm")
         draw.text(((left+right)/2, 631), "+ censura; en riesgo justo antes de cada tiempo; sin IC estimados", fill=ink, font=small, anchor="mt")
     elif kind == "boxplot":
         samples = chart["samples"]

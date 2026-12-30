@@ -152,6 +152,30 @@ class DesignContract(unittest.TestCase):
                         {**chart, "values": [1, .5]}):
             with self.assertRaises(ValueError):
                 publisher["validate"]({**report, "charts": [invalid]})
+    def test_irregular_kaplan_meier_risk_table_has_separate_readable_time_columns(self):
+        from unittest.mock import patch
+        from PIL import ImageDraw
+        times = [0, .00001, .00002, .1, 99, 100]
+        group = {"label": "A", "times": [.00001, .1, 99, 100], "events": [True, True, False, True]}
+        chart = {"type": "kaplan_meier", "title": "Intervalos irregulares", "source_key": "demo",
+                 "labels": ["A"], "survival_groups": [group], "risk_times": times,
+                 "x_label": "Tiempo (dias)", "method": "Estimador Kaplan-Meier"}
+        original = ImageDraw.ImageDraw.text
+        painted = []
+        def record(draw, xy, value, *args, **kwargs):
+            painted.append((xy, str(value), kwargs.get("font"), kwargs.get("anchor")))
+            return original(draw, xy, value, *args, **kwargs)
+        with tempfile.TemporaryDirectory(prefix="phoenix-km-irregular-") as home:
+            with patch.object(ImageDraw.ImageDraw, "text", record):
+                picture = publisher["chart_image"](chart, Path(home), 1)
+                with Image.open(picture) as rendered:
+                    self.assertEqual(rendered.size, (1200, 650))
+        row = [(xy, value) for xy, value, _, _ in painted if xy[1] == 535 and value.isdigit()]
+        self.assertEqual([int(value) for _, value in row], [4, 4, 3, 3, 2, 1])
+        self.assertGreaterEqual(min(b[0][0]-a[0][0] for a, b in zip(row, row[1:])), 100)
+        headers = [(xy, value) for xy, value, _, anchor in painted if xy[1] == 493 and anchor == "mm"]
+        self.assertEqual([float(value) for _, value in headers], times)
+        self.assertEqual([xy[0] for xy, _ in headers], [xy[0] for xy, _ in row])
     def test_table_citations_and_figure_sizes(self):
         rows = [["A", "@demo"], ["B", "[@demo; @second]"]]
         sources = {"demo": {"authors": "A. Author", "year": "2026"}, "second": {"authors": "B. Author", "year": "2025"}}
