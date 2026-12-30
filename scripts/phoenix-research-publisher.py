@@ -24,7 +24,7 @@ try:
     from reportlab.lib.pagesizes import A4, letter
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.lib.utils import ImageReader
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, PageBreak, Table, TableStyle, LongTable, HRFlowable, Image as PdfImage
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, PageBreak, Table, TableStyle, LongTable, HRFlowable, KeepTogether, Image as PdfImage
     from reportlab.platypus.tableofcontents import TableOfContents
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
@@ -327,6 +327,8 @@ def figure_width_points(chart, available):
     size = chart.get("size", "standard")
     if size not in ("compact", "standard", "wide"):
         raise ValueError("figure size must be compact, standard or wide")
+    if chart.get("type") == "multipanel":
+        return min(350, available)
     return min({"compact": 300, "standard": 420, "wide": available}[size], available)
 
 
@@ -343,6 +345,10 @@ def visual_notes(item, refs, style, numbers):
         value = item.get(key)
         if value is not None and str(value).strip():
             result.append(label + ": " + str(value))
+    if item.get("type") == "multipanel":
+        for letter, panel in zip("AB", item["panels"]):
+            result.append("Panel " + letter + ". " + clean_visual_title(panel["title"]))
+            result.extend(visual_notes(panel, refs, style, numbers))
     return result
 
 def kaplan_meier_statistics(group, risk_times):
@@ -745,89 +751,109 @@ def validate(data):
         raise ValueError("charts must be an array of up to 20 entries")
     editorial_visual_requirements(data)
     for entry in data.get("charts", []):
-        if not isinstance(entry, dict) or entry.get("source_key") not in cited:
-            raise ValueError("each data chart must cite a referenced source_key")
-        figure_width_points(entry, 420)
-        kind = entry.get("type", "bar")
-        if kind not in ("bar", "horizontal_bar", "line", "scatter", "forest", "lollipop", "area", "donut", "dot", "step", "heatmap", "grouped_bar", "stacked_bar", "boxplot", "kaplan_meier", "volcano", "violin", "umap"):
-            raise ValueError("Unsupported chart type")
-        if kind == "umap":
+        if isinstance(entry, dict) and entry.get("type") == "multipanel":
             validate_visual_metadata(entry, "figure")
-            umap_coordinates(entry)
-            continue
-        if kind == "volcano":
-            validate_visual_metadata(entry, "figure")
-            volcano_coordinates(entry)
-            continue
-        if kind == "kaplan_meier":
-            validate_visual_metadata(entry, "figure")
-            validate_kaplan_meier(entry)
-            continue
-        if kind in ("boxplot", "violin"):
-            validate_visual_metadata(entry, "figure")
-            validate_boxplot(entry)
-            if kind == "violin" and not math.isfinite(max(v for group in entry["samples"] for v in group)-min(v for group in entry["samples"] for v in group)):
-                raise ValueError("violin sample range is not representable")
-            continue
-        if kind in ("grouped_bar", "stacked_bar"):
-            validate_visual_metadata(entry, "figure")
-            validate_series_bars(entry)
-            continue
-        if kind == "heatmap":
-            validate_visual_metadata(entry, "figure")
-            validate_heatmap(entry)
-            continue
-        vals = entry.get("values", [])
-        labs = entry.get("labels", [])
-        if not isinstance(labs, list) or not isinstance(vals, list) or not 1 <= len(vals) <= 15 or len(vals) != len(labs):
-            raise ValueError("charts need 1-15 matched labels/values")
-        if any(not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v) for v in vals):
-            raise ValueError("chart values must be finite authentic numbers")
-        if any(not isinstance(label, str) or not label.strip() or len(label) > 100 for label in labs):
-            raise ValueError("chart labels must be readable text")
-        validate_visual_metadata(entry, "figure")
-        if kind == "donut":
-            if not 2 <= len(vals) <= 8 or any(value < 0 for value in vals) or abs(sum(vals) - 100) > 0.5:
-                raise ValueError("donut requires 2-8 observed percentages totaling 100; no synthetic remainder")
-            if not str(entry.get("units", "")).lower().strip() in ("%", "porcentaje", "percent"):
-                raise ValueError("donut requires units=% or porcentaje")
-        if kind == "area":
-            if len(vals) < 3 or any(value < 0 for value in vals):
-                raise ValueError("area requires at least 3 non-negative observed chronological values")
-        x_values = entry.get("x_values")
-        if kind == "area" and x_values is None:
-            raise ValueError("area requires observed numerical x_values for a true time scale")
-        if kind == "area" and any(
-            left >= right for left, right in zip(x_values, x_values[1:])
-        ):
-            raise ValueError("area requires strictly increasing observed x_values")
-        if kind in ("scatter", "step") and x_values is None:
-            raise ValueError(kind + " requires actual numeric x_values")
-        if x_values is not None and (not isinstance(x_values, list) or len(x_values) != len(vals) or
-            any(not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) for value in x_values)):
-            raise ValueError("x_values must be finite numbers aligned to observations")
-        if kind == "step" and (len(vals) < 2 or any(a >= b for a, b in zip(x_values, x_values[1:]))):
-            raise ValueError("step requires at least two strictly increasing x_values")
-        if kind != "forest" and ("ci_low" in entry or "ci_high" in entry):
-            lows, highs = entry.get("ci_low"), entry.get("ci_high")
-            if not isinstance(lows, list) or not isinstance(highs, list) or len(lows) != len(vals) or len(highs) != len(vals):
-                raise ValueError("error bars need aligned ci_low and ci_high")
-            if any(not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in (lo, hi))
-                   or not lo <= estimate <= hi for lo, estimate, hi in zip(lows, vals, highs)):
-                raise ValueError("error bars require ordered finite intervals")
-            if not entry.get("interval_label"):
-                raise ValueError("error bars require interval_label documenting the interval type")
-        if kind == "forest":
-            lows, highs = entry.get("ci_low"), entry.get("ci_high")
-            if not isinstance(lows, list) or not isinstance(highs, list) or len(lows) != len(vals) or len(highs) != len(vals):
-                raise ValueError("forest plot requires aligned ci_low and ci_high arrays")
-            if any(not all(isinstance(v, (int,float)) and not isinstance(v,bool) and math.isfinite(v)
-                           for v in (lo, hi)) or not lo <= estimate <= hi
-                   for lo, estimate, hi in zip(lows, vals, highs)):
-                raise ValueError("forest plot requires finite ordered confidence intervals")
-            if not isinstance(entry.get("method"), str) or not entry["method"].strip():
-                raise ValueError("forest plot requires the documented effect/CI estimation method")
+            if entry.get("source_key") not in cited or entry.get("size") != "wide":
+                raise ValueError("multipanel requires a cited parent figure and wide size")
+            panels = entry.get("panels")
+            if not isinstance(panels, list) or len(panels) != 2:
+                raise ValueError("multipanel requires exactly two independently sourced panels")
+            if any(key in entry for key in ("labels", "values", "samples", "matrix", "series", "x_values")):
+                raise ValueError("multipanel data belongs to its panels")
+            for panel in panels:
+                if (not isinstance(panel, dict) or panel.get("type") == "multipanel"
+                        or "panels" in panel or not isinstance(panel.get("title"), str)
+                        or not 0 < len(panel["title"].strip()) <= 100):
+                    raise ValueError("multipanel requires named, nonnested data charts")
+                validate_single_chart(panel, cited)
+        else:
+            validate_single_chart(entry, cited)
     return {s["key"]: s for s in refs}, cited
+
+def validate_single_chart(entry, cited):
+    if not isinstance(entry, dict) or entry.get("source_key") not in cited:
+        raise ValueError("each data chart must cite a referenced source_key")
+    figure_width_points(entry, 420)
+    kind = entry.get("type", "bar")
+    if kind not in ("bar", "horizontal_bar", "line", "scatter", "forest", "lollipop", "area", "donut", "dot", "step", "heatmap", "grouped_bar", "stacked_bar", "boxplot", "kaplan_meier", "volcano", "violin", "umap"):
+        raise ValueError("Unsupported chart type")
+    if kind == "umap":
+        validate_visual_metadata(entry, "figure")
+        umap_coordinates(entry)
+        return
+    if kind == "volcano":
+        validate_visual_metadata(entry, "figure")
+        volcano_coordinates(entry)
+        return
+    if kind == "kaplan_meier":
+        validate_visual_metadata(entry, "figure")
+        validate_kaplan_meier(entry)
+        return
+    if kind in ("boxplot", "violin"):
+        validate_visual_metadata(entry, "figure")
+        validate_boxplot(entry)
+        if kind == "violin" and not math.isfinite(max(v for group in entry["samples"] for v in group)-min(v for group in entry["samples"] for v in group)):
+            raise ValueError("violin sample range is not representable")
+        return
+    if kind in ("grouped_bar", "stacked_bar"):
+        validate_visual_metadata(entry, "figure")
+        validate_series_bars(entry)
+        return
+    if kind == "heatmap":
+        validate_visual_metadata(entry, "figure")
+        validate_heatmap(entry)
+        return
+    vals = entry.get("values", [])
+    labs = entry.get("labels", [])
+    if not isinstance(labs, list) or not isinstance(vals, list) or not 1 <= len(vals) <= 15 or len(vals) != len(labs):
+        raise ValueError("charts need 1-15 matched labels/values")
+    if any(not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v) for v in vals):
+        raise ValueError("chart values must be finite authentic numbers")
+    if any(not isinstance(label, str) or not label.strip() or len(label) > 100 for label in labs):
+        raise ValueError("chart labels must be readable text")
+    validate_visual_metadata(entry, "figure")
+    if kind == "donut":
+        if not 2 <= len(vals) <= 8 or any(value < 0 for value in vals) or abs(sum(vals) - 100) > 0.5:
+            raise ValueError("donut requires 2-8 observed percentages totaling 100; no synthetic remainder")
+        if not str(entry.get("units", "")).lower().strip() in ("%", "porcentaje", "percent"):
+            raise ValueError("donut requires units=% or porcentaje")
+    if kind == "area":
+        if len(vals) < 3 or any(value < 0 for value in vals):
+            raise ValueError("area requires at least 3 non-negative observed chronological values")
+    x_values = entry.get("x_values")
+    if kind == "area" and x_values is None:
+        raise ValueError("area requires observed numerical x_values for a true time scale")
+    if kind == "area" and any(
+        left >= right for left, right in zip(x_values, x_values[1:])
+    ):
+        raise ValueError("area requires strictly increasing observed x_values")
+    if kind in ("scatter", "step") and x_values is None:
+        raise ValueError(kind + " requires actual numeric x_values")
+    if x_values is not None and (not isinstance(x_values, list) or len(x_values) != len(vals) or
+        any(not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) for value in x_values)):
+        raise ValueError("x_values must be finite numbers aligned to observations")
+    if kind == "step" and (len(vals) < 2 or any(a >= b for a, b in zip(x_values, x_values[1:]))):
+        raise ValueError("step requires at least two strictly increasing x_values")
+    if kind != "forest" and ("ci_low" in entry or "ci_high" in entry):
+        lows, highs = entry.get("ci_low"), entry.get("ci_high")
+        if not isinstance(lows, list) or not isinstance(highs, list) or len(lows) != len(vals) or len(highs) != len(vals):
+            raise ValueError("error bars need aligned ci_low and ci_high")
+        if any(not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in (lo, hi))
+               or not lo <= estimate <= hi for lo, estimate, hi in zip(lows, vals, highs)):
+            raise ValueError("error bars require ordered finite intervals")
+        if not entry.get("interval_label"):
+            raise ValueError("error bars require interval_label documenting the interval type")
+    if kind == "forest":
+        lows, highs = entry.get("ci_low"), entry.get("ci_high")
+        if not isinstance(lows, list) or not isinstance(highs, list) or len(lows) != len(vals) or len(highs) != len(vals):
+            raise ValueError("forest plot requires aligned ci_low and ci_high arrays")
+        if any(not all(isinstance(v, (int,float)) and not isinstance(v,bool) and math.isfinite(v)
+                       for v in (lo, hi)) or not lo <= estimate <= hi
+               for lo, estimate, hi in zip(lows, vals, highs)):
+            raise ValueError("forest plot requires finite ordered confidence intervals")
+        if not isinstance(entry.get("method"), str) or not entry["method"].strip():
+            raise ValueError("forest plot requires the documented effect/CI estimation method")
+
 
 def citation_string(key, refs, style, index):
     ref = refs[key]
@@ -997,8 +1023,37 @@ def bibliography(ref, style, number):
     if pages: detail += ", " + pages
     return f"{authors} ({year}). {title}. {journal}{detail}. {url}"
 
+def multipanel_image(chart, folder, ordinal, accent):
+    """Render two independent full-size charts without raster stretching."""
+    image = Image.new("RGB", (1200, 1460), "white")
+    draw = ImageDraw.Draw(image)
+    font_file = next((p for p in ("C:/Windows/Fonts/segoeui.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf") if Path(p).is_file()), None)
+    font = ImageFont.truetype(font_file, 32) if font_file else ImageFont.load_default()
+    with tempfile.TemporaryDirectory(prefix="phoenix-figure-panels-") as temp:
+        for index, panel in enumerate(chart["panels"]):
+            y = index*730
+            # Labels refer to the full, unabridged captions below the composite.
+            draw.text((20, y+18), "AB"[index] + ".", fill=accent, font=font)
+            title = clean_visual_title(panel["title"])
+            while title and draw.textlength(title, font=font) > 1100:
+                title = title[:-1]
+            draw.text((90, y+18), title, fill="#243442", font=font)
+            path = chart_image({**panel, "size": "compact"}, Path(temp), index+1, accent)
+            with Image.open(path) as part:
+                if part.size != (1200, 650):
+                    raise ValueError("unexpected panel dimensions")
+                image.paste(part.convert("RGB"), (0, y+65))
+    destination = folder / f"figure-{ordinal}.png"
+    image.save(destination, dpi=(220,220))
+    return destination
+
+
 def chart_image(chart, folder, ordinal, accent="#087783"):
     """Draw observed bars, lollipops, area, composition, trends and confidence intervals."""
+    if chart.get("type") == "multipanel":
+        return multipanel_image(chart, folder, ordinal, accent)
     labels, values = chart["labels"], chart.get("values", [])
     kind = chart.get("type", "bar")
     image = Image.new("RGB", (1200, 650), "white")
@@ -1806,12 +1861,19 @@ def main():
     if figures:
         para("Figuras", h1)
         for ix, (chart, path) in enumerate(figures, 1):
+            group_start = len(story)
+            panel_notes = ParagraphStyle("RPanelNotes", parent=small, spaceAfter=2, leading=12)
             para(f"Figura {ix}. {clean_visual_title(chart.get('title','Gráfico'))}", caption_style)
             figure_width = figure_width_points(chart, content_width)
-            story.append(PdfImage(str(path), width=figure_width, height=figure_width * 650 / 1200))
+            with Image.open(path) as figure:
+                figure_ratio = figure.height / figure.width
+            story.append(PdfImage(str(path), width=figure_width, height=figure_width * figure_ratio))
             for note_line in visual_notes(chart, refs, style, numbers):
-                para(note_line, small)
+                para(note_line, panel_notes if chart.get("type") == "multipanel" else small)
             story.append(Spacer(1, 12))
+            if chart.get("type") == "multipanel":
+                group = story[group_start:]
+                story[group_start:] = [KeepTogether(group)]
     if report.get("declarations"):
         para("Declaraciones de investigación", h1)
         for key, label in (("ethics", "Ética"), ("funding", "Financiación"),

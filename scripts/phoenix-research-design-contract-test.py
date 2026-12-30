@@ -199,6 +199,32 @@ class DesignContract(unittest.TestCase):
                         {**chart, "method": ""}, {**chart, "p_threshold": .05}):
             with self.assertRaises(ValueError):
                 publisher["validate"]({**report, "charts": [invalid]})
+    def test_multipanel_preserves_independent_sources_and_chart_validation(self):
+        panels = [{"type": "bar", "title": "Conteos", "source_key": "demo",
+                   "labels": ["A", "B"], "values": [2, 3], "units": "unidades"},
+                  {"type": "line", "title": "Tendencia", "source_key": "other",
+                   "labels": ["1", "2"], "values": [4, 5], "method": "Observaciones de prueba"}]
+        chart = {"type": "multipanel", "title": "Comparacion de dos medidas", "source_key": "demo",
+                 "size": "wide", "panels": panels}
+        report = {"title": "Demostracion editorial", "style": "vancouver", "presentation": "hybrid",
+                  "document_type": "brief", "quality_profile": "educational_brief", "user_requested_brief": True,
+                  "sections": [{"heading": "Resumen", "text": "Datos sinteticos [@demo; @other]."}],
+                  "references": [{"key": key, "authors": "Prueba", "year": "2026", "title": key,
+                                  "url": "https://example.org/"+key} for key in ("demo", "other")]}
+        refs, _ = publisher["validate"]({**report, "charts": [chart]})
+        notes = publisher["visual_notes"](chart, refs, "vancouver", {"demo": 1, "other": 2})
+        self.assertIn("Panel A. Conteos", notes)
+        self.assertIn("Panel B. Tendencia", notes)
+        self.assertIn("Fuente: [2]", notes)
+        with tempfile.TemporaryDirectory(prefix="phoenix-multipanel-") as home:
+            with Image.open(publisher["chart_image"](chart, Path(home), 1, "#68419a")) as picture:
+                self.assertEqual(picture.size, (1200, 1460))
+                self.assertIn((104, 65, 154), {color for _, color in picture.getcolors(2_000_000)})
+        for invalid in ({**chart, "panels": [panels[0]]}, {**chart, "panels": [panels[0], {**panels[1], "source_key": "missing"}]},
+                        {**chart, "panels": [panels[0], {**panels[1], "values": [False, 5]}]},
+                        {**chart, "panels": [panels[0], chart]}):
+            with self.assertRaises(ValueError):
+                publisher["validate"]({**report, "charts": [invalid]})
     def test_umap_renders_supplied_embedding_and_requires_provenance(self):
         chart = {"type": "umap", "title": "Embeddings sinteticos", "source_key": "demo",
                  "labels": ["A", "A", "B", "B"], "x_values": [-2, -1, 1, 2],
