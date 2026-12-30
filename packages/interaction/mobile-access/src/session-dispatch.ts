@@ -9,12 +9,25 @@ type Action = ReturnType<Pairings['authorize']>
 type MessageFactory = typeof createUserMessage
 export type PhotoAttachment = Extract<Parameters<MessageFactory>[0]['content'][number],{ type:'image' }>['attachment']
 export type NoteAttachment = Extract<Parameters<MessageFactory>[0]['content'][number],{ type:'file' }>['attachment']
+function speakableText(text:string):string|undefined{
+  const value=text.replace(/```[\s\S]*?```/gu,' ').replace(/!?(?:\[([^\]\n]+)\]\([^)]*\))/gu,'$1')
+    .replace(/https?:\/\/[^\s]+/gu,'').replace(/[*_`#]+/gu,'').replace(/\s+/gu,' ').trim()
+  return value&&value.length<=32000?value:undefined
+}
+function spokenDelivery(delivery:{ title:string;text:string;figures:readonly unknown[] }):string|undefined{
+  return speakableText(delivery.text)||speakableText(delivery.title&&('Resultado disponible: '+delivery.title+'.'))
+}
 export function visibleAssistantText(agent:Agent,seq:number):string|undefined{
   if(!agent.session.surface.nodes.includes(seq))return undefined
   const row=agent.session.events.find(event=>event.seq===seq)
+  if(row?.type==='tool/result'){
+    const delivery=!row.data.error&&projectDelivery(row.data.meta)
+    return delivery?spokenDelivery(delivery):undefined
+  }
   if(row?.type!=='assistant/message')return undefined
   const text=row.data.message.content.flatMap(block=>block.type==='text'?[block.text]:[]).join('').trim()
-  return text&&text.length<=32000?text:undefined
+  const canvas=projectAssistantCanvas(text)
+  return canvas?spokenDelivery(canvas):speakableText(text)
 }
 export function submitMobileMessage(agent:Agent,message:MessageFactory,text:string,note?:NoteAttachment, photo?:PhotoAttachment) {
   const request = message({ content:[
@@ -48,7 +61,7 @@ export function sessionDispatch(
       if (!readMedia) throw new Error('Attachment reader unavailable')
       return readMediaChunk(mediaForSession(agent.session.events,visible),input.command.id,input.command.offset,readMedia)
     }
-    type VisibleMessage = { seq: number; role: string; origin?:string; text: string; media?: MobileMediaRef[] }
+    type VisibleMessage = { seq: number; role: string; origin?:string; text: string; voiceEligible?:boolean; media?: MobileMediaRef[] }
       & Partial<NonNullable<ReturnType<typeof projectDelivery>>>
     const messages: VisibleMessage[] = []
     const events=agent.session.events
@@ -60,7 +73,7 @@ export function sessionDispatch(
       const media = readMedia ? [...mediaForSession([row],visible).values()] : []
       if (row.type === 'tool/result') {
         const delivery = !row.data.error && projectDelivery(row.data.meta)
-        if (delivery) messages.push({ seq: row.seq, role: 'delivery', ...delivery, ...(media.length?{ media }:{}) })
+        if (delivery) messages.push({ seq: row.seq, role: 'delivery', ...delivery, voiceEligible:!!spokenDelivery(delivery), ...(media.length?{ media }:{}) })
         else if (media.length) messages.push({ seq:row.seq,role:'assistant',text:'',media })
         continue
       }
@@ -72,7 +85,7 @@ export function sessionDispatch(
       const origin=transport==='phoenix-mobile'?'android':transport==='host-rpc'?'host':undefined
       const canvas = row.type === 'assistant/message' ? projectAssistantCanvas(text) : undefined
       if (canvas) {
-        messages.push({ seq:row.seq,role:'delivery',...canvas,...(media.length?{ media }:{}) })
+        messages.push({ seq:row.seq,role:'delivery',...canvas,voiceEligible:!!spokenDelivery(canvas),...(media.length?{ media }:{}) })
         continue
       }
       if (text || media.length) messages.push({

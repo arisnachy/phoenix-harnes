@@ -284,3 +284,19 @@ it('prefers a natural original public status anchored to the validated topic', a
     expect(emit).toHaveBeenCalledWith(0, { title: paragraph, paragraph })
   } finally { tap.close() }
 })
+
+
+it('requests a specific public focus earlier, but never invents one from a tiny fragment', async()=>{
+  const fetcher=vi.fn<typeof fetch>(async()=>Response.json({ message:{ content:JSON.stringify({ title:'Comparo los recuentos',paragraph:'Comparo los recuentos de las fuentes.' }) } }))
+  const emit=vi.fn()
+  const tap=new LocalReasoningSummary('es',emit,fetcher,async()=>true)
+  try{
+    tap.push(0,'Compare')
+    await wait()
+    expect(fetcher).not.toHaveBeenCalled()
+    tap.push(0,' the count of observations reported by the two documents. Their date ranges differ slightly.')
+    await wait()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(tap.diagnostics()).toMatchObject({ observedChunks:2,requested:1 })
+  }finally{tap.close()}
+})

@@ -10,6 +10,10 @@ public final class VoiceEndpointProbe {
         VoiceEndpoint noisy=new VoiceEndpoint();short[] fan=tone(600),loudSpeech=tone(3200);
         for(int i=0;i<20;i++)if(noisy.accept(fan,fan.length)!=VoiceEndpoint.Decision.WAIT)throw new AssertionError("steady ambient noise must not start a turn");
         if(noisy.accept(loudSpeech,loudSpeech.length)!=VoiceEndpoint.Decision.WAIT||noisy.accept(loudSpeech,loudSpeech.length)!=VoiceEndpoint.Decision.START)throw new AssertionError("voice above ambient floor must still start");
+        VoiceEndpoint immediate=new VoiceEndpoint();
+        if(immediate.accept(tone(40),1600)!=VoiceEndpoint.Decision.WAIT)throw new AssertionError("initial silence");
+        if(immediate.accept(tone(1800),1600)!=VoiceEndpoint.Decision.WAIT||immediate.accept(tone(1800),1600)!=VoiceEndpoint.Decision.START)
+            throw new AssertionError("speech during calibration must not be lost");
         VoiceEndpoint endpoint=new VoiceEndpoint();short[] silence=tone(30),speech=tone(1800);
         for(int i=0;i<100;i++)if(endpoint.accept(silence,silence.length)!=VoiceEndpoint.Decision.WAIT)throw new AssertionError("silence must not start or send");
         if(endpoint.accept(speech,speech.length)!=VoiceEndpoint.Decision.WAIT)throw new AssertionError("reject lone transient");

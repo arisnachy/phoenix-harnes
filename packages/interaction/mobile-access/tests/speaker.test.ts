@@ -21,9 +21,11 @@ test('lost audio resumes with the same bytes, no skipping, long answers retain t
   const text='Hola. '+('Seguimos trabajando con precisión. '.repeat(140))+'Fin.'
   try{
     speaker.start('device',text)
+    assert.equal(speaker.canResumeStart('device'),true)
     await new Promise(resolve=>setTimeout(resolve,5))
     const first=speaker.next('device',0)
     assert.equal(first.kind,'audio')
+    assert.equal(speaker.canResumeStart('device'),false)
     assert.deepEqual(speaker.next('device',0),first)
     assert.throws(()=>speaker.next('device',3))
     assert.equal(speaker.next('device',1).kind,'audio')

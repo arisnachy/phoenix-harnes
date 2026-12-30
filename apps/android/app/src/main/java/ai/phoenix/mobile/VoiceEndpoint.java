@@ -15,10 +15,19 @@ final class VoiceEndpoint {
         for(int i=0;i<count;i++){double v=samples[i];sum+=v*v;}
         double rms=Math.sqrt(sum/count);
         // Briefly measure stationary background before accepting a speech onset.
-        if(!started&&calibrationMs<400){floor=calibrationMs==0?rms:Math.min(floor,rms);calibrationMs+=ms;return Decision.WAIT;}
+        if(!started&&calibrationMs<400){
+            // A quiet first frame is sufficient to admit a sustained early onset.
+            // Full-duplex playback still requires the complete echo calibration.
+            if(calibrationMs==0||playback){floor=calibrationMs==0?rms:Math.min(floor,rms);calibrationMs+=ms;return Decision.WAIT;}
+            calibrationMs+=ms;
+            if(rms>=Math.max(340.0,floor*3.3))onsetMs+=ms;
+            else{onsetMs=0;floor=Math.min(floor,rms);}
+            if(onsetMs>=160){started=true;elapsedMs=onsetMs;return Decision.START;}
+            return Decision.WAIT;
+        }
         double threshold=Math.max(playback?900.0:340.0,floor*(playback?4.5:3.3));boolean voiced=rms>=threshold;
         if(!started){
-            if(voiced)onsetMs+=ms;else{onsetMs=0;floor=Math.min(3000.0,floor*.96+rms*.04);}
+            if(voiced)onsetMs+=ms;else{onsetMs=0;floor=Math.min(3000.0,rms<floor?floor*.75+rms*.25:floor*.96+rms*.04);}
             if(onsetMs>=(playback?250:160)){started=true;elapsedMs=onsetMs;return Decision.START;}
             return Decision.WAIT;
         }

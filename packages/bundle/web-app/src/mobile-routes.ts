@@ -2,6 +2,7 @@ import { createHash, randomBytes, X509Certificate } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdtemp, readFile, lstat, unlink, rmdir } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { homedir, networkInterfaces, tmpdir } from 'node:os'
 import { dirname,isAbsolute,join,resolve } from 'node:path'
 import { createRequire } from 'node:module'
@@ -166,6 +167,19 @@ export function registerMobileRoutes(ctx:Context):void{
       }
       if(req.method!=='POST'||req.url!=='/phoenix-mobile/api'||!owner(req,true)){json(res,403,{});return}
       const data=await body(req)
+      if(data.action==='setup-status'||data.action==='setup-download'){
+        const published=await release().catch(()=>undefined)
+        const state=mobile.status()
+        const addresses=mobileAddresses()
+        const tailscaleInstalled=process.platform==='win32'&&existsSync(join(process.env.ProgramFiles??'C:\\Program Files','Tailscale','tailscale.exe'))
+        const result={ ready:!!published,active:state.active,confirmed:state.devices.filter(device=>device.confirmed).length,
+          privateOverlay:addresses.some(item=>item.overlay),lan:addresses.some(item=>!item.overlay),tailscaleInstalled,
+          remembered:!!remembered,recoveryError,sessionAvailable:(ctx.agents?.list()??[]).length>0 }
+        // This read-only setup surface never emits a pairing token, device ID, local IP or temporary private download.
+        const download=published?.profile.downloadCommit && data.action==='setup-download'
+          ? await publicReleaseQr(published.profile.downloadCommit,published.profile.apkSha256):undefined
+        json(res,200,{ ...result,...(download?{ publicDownload:download }:{}) });return
+      }
       if(data.action==='status'){
         const ready=await release().then(()=>true,()=>false)
         json(res,200,{ ...mobile.status(),ready,rememberAvailable:rememberedPairingAvailable(),remembered:!!remembered,recoveryError,

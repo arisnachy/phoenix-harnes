@@ -1,4 +1,4 @@
-export type Activity = 'idle' | 'preparing' | 'thinking' | 'searching' | 'browsing' | 'reading' | 'writing' | 'executing' | 'generating-image' | 'verifying' | 'running-tools'
+export type Activity = 'idle' | 'preparing' | 'thinking' | 'searching' | 'searching-tools' | 'browsing' | 'reading' | 'writing' | 'executing' | 'generating-image' | 'verifying' | 'running-tools'
 interface Summary { title:string; paragraph:string }
 function record(value:unknown): value is Record<string,unknown> {
   return !!value && typeof value==='object' && !Array.isArray(value)
@@ -6,6 +6,7 @@ function record(value:unknown): value is Record<string,unknown> {
 function activity(name:unknown): Activity {
   if(typeof name!=='string')return 'running-tools'
   const n=name.toLowerCase().replace(/[_.:/-]+/gu,' ')
+  if(name.toLowerCase()==='tool_search')return 'searching-tools'
   if(/\b(image|paint|draw)\b/u.test(n)&&/\b(generate|generation|render|create|edit)\b/u.test(n))return 'generating-image'
   if(/\b(verify|validate|inspect|test)\b/u.test(n))return 'verifying'
   if(/\b(search|lookup|find|grep|glob|research)\b/u.test(n))return 'searching'

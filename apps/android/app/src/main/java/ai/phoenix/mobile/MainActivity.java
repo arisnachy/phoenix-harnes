@@ -729,20 +729,24 @@ public final class MainActivity extends Activity {
     private void displayProgress(JSONObject progress,String state) {
         boolean running="running".equals(state);
         String activity=progress==null?(running?"preparing":"idle"):progress.optString("activity","idle");
-        if(finix!=null)finix.activity(activity);
+        if(finix!=null)finix.activity(activity.equals("searching-tools")?"searching":activity);
         if(progressCard==null)return;
         JSONObject summary=progress==null?null:progress.optJSONObject("summary");
         String title=summary==null?"":summary.optString("title"),paragraph=summary==null?"":summary.optString("paragraph");
         if(!running){progressCard.setVisibility(View.GONE);return;}
         boolean wasHidden=progressCard.getVisibility()!=View.VISIBLE;progressCard.setVisibility(View.VISIBLE);progressIndicator.setVisibility(View.VISIBLE);if(wasHidden&&followTail)scroll.post(this::moveToTail);
         if(title.isEmpty()||paragraph.isEmpty()){
-            progressTitle.setVisibility(View.GONE);progressIndicator.setContentDescription(activityLabel(activity));progressBody.setVisibility(View.GONE);
+            final boolean observedTool=!activity.equals("thinking")&&!activity.equals("preparing")&&!activity.equals("idle");
+            progressTitle.setVisibility(observedTool?View.VISIBLE:View.GONE);
+            if(observedTool)progressTitle.setText(activityLabel(activity));
+            progressIndicator.setContentDescription(activityLabel(activity));progressBody.setVisibility(View.GONE);
         }else{
-            progressTitle.setVisibility(View.VISIBLE);progressTitle.setText(title);
+            progressTitle.setVisibility(View.VISIBLE);
+            progressTitle.setText(activity.equals("thinking")?title:"Último avance · "+activityLabel(activity));
             progressBody.setText(paragraph);progressBody.setVisibility(View.VISIBLE);
         }
     }
-    private String activityLabel(String value){switch(value){case "searching":return "Buscando fuentes";case "browsing":return "Navegando";case "reading":return "Leyendo";case "writing":return "Escribiendo";case "executing":return "Ejecutando";case "verifying":return "Verificando";case "generating-image":return "Generando imagen";case "running-tools":return "Herramientas en ejecución";case "thinking":return "Actividad de razonamiento";default:return "Preparando respuesta";}}
+    private String activityLabel(String value){switch(value){case "searching-tools":return "Buscando herramientas";case "searching":return "Buscando fuentes";case "browsing":return "Navegando";case "reading":return "Leyendo";case "writing":return "Escribiendo";case "executing":return "Ejecutando";case "verifying":return "Verificando";case "generating-image":return "Generando imagen";case "running-tools":return "Herramientas en ejecución";case "thinking":return "Actividad de razonamiento";default:return "Preparando respuesta";}}
     private final Runnable ringLoop=new Runnable(){public void run(){if(!callConnecting||ringTone==null)return;ringTone.startTone(android.media.ToneGenerator.TONE_SUP_RINGTONE,1100);ui.postDelayed(this,2600);}};
     private void stopRing(){ui.removeCallbacks(ringLoop);if(ringTone!=null){ringTone.stopTone();ringTone.release();ringTone=null;}}
     private void callNotice(String message,String activity){if(callStatus!=null)callStatus.setText(message);if(callAvatar!=null)callAvatar.activity(activity);notice(message);}
@@ -813,9 +817,12 @@ public final class MainActivity extends Activity {
         // committed, visible text in chronological order while work continues.
         for(int i=0;i<rows.length();i++){
             JSONObject row=rows.optJSONObject(earlyVoice?i:rows.length()-1-i);
-            if(row==null||!"assistant".equals(row.optString("role")))continue;
+            if(row==null)continue;
+            boolean assistant="assistant".equals(row.optString("role"));
+            boolean visual="delivery".equals(row.optString("role"))&&row.optBoolean("voiceEligible");
+            if(!assistant&&!visual)continue;
             int seq=row.optInt("seq");if(seq<=spokenAfter){if(!earlyVoice)break;continue;}
-            if(row.optString("text").trim().isEmpty())continue;
+            if(assistant&&row.optString("text").trim().isEmpty())continue;
             spokenAfter=seq;replyStarted=true;if(!earlyVoice)awaitingReply=false;
             final int current=epoch,round=callCycle,ticket=++playbackTicket;
             if(capture!=null){capture.cancelWithoutHost();capture=null;captureToken++;}
