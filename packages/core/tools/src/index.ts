@@ -163,7 +163,9 @@ function videoNegatedRequest(query: string): boolean {
   ).test(query.trim())
   const keepTakes = /\bsin\s+(?:volver a\s+)?(?:generar|renderizar|repetir)\s+(?:otra vez|de nuevo|las tomas guardadas|lo ya guardado)\b/gu
   const narrowed = sameSavedVideo ? query.replace(keepTakes, ' ') : query
-  const constrained=narrowed.replace(keepSavedPlan,' ')
+  const scoped = scopedMediaExclusions(narrowed.replace(keepSavedPlan,' '), 'video')
+  if (scoped.forbidden) return true
+  const constrained = scoped.query
   return negatedMediaRequest(constrained)||new RegExp(String.raw`\b(?:no|nunca)\s+(?:(?:me|nos|lo|la|los|las)\s+){0,2}`
     +String.raw`(?:generes?|crees?|hagas?|renderices?|produzcas?|rehagas?|regeneres?|repitas?|corrijas?|repares?|`
     +String.raw`continues?|reanudes?|retomes?)\b`, 'u').test(constrained)
@@ -202,11 +204,12 @@ function videoEvidenceOnly(text:string|undefined):boolean{
 
 function localVideoIntent(text: string | undefined): boolean {
   if (text === undefined) return false
-  const query = localDiscoveryText(text)
+  const rawQuery = localDiscoveryText(text)
+  const query = scopedMediaExclusions(rawQuery, 'video').query
   if(classifyH3SavedIntent(text))return true
   if(videoEvidenceOnly(text))return false
   if(localExpertOffers(text).includes('local_music_generation'))return false
-  if (videoNegatedRequest(query)
+  if (videoNegatedRequest(rawQuery)
     || new RegExp(
       String.raw`\b(?:no|nunca)\s+(?:(?:me|nos|lo|la|los|las)\s+){0,2}`
         + String.raw`(?:generes?|crees?|hagas?|renderices?|produzcas?|rehagas?|regeneres?|repitas?|corrijas?|repares?)\b`, 'u',
@@ -261,6 +264,35 @@ const NEGATED_MEDIA_REQUEST = new RegExp(
 )
 function negatedMediaRequest(query: string): boolean {
   return NEGATED_MEDIA_REQUEST.test(query)
+}
+/** Keep an explicit exclusion attached to the named medium, not every
+ * unrelated creation verb in a compound request. Unknown objects and
+ * ambiguous general negations retain the conservative existing checks. */
+function scopedMediaExclusions(query: string, target: 'image' | 'video'): { query: string; forbidden: boolean } {
+  const image = /\b(?:imagen(?:es)?|fotos?|fotografias?|illustrations?|ilustracion(?:es)?|images?|photos?|pictures?|sprites?)\b/u
+  const video = /\b(?:videos?|clips?|cortos?|peliculas?|films?|movies?|cortometrajes?|largometrajes?)\b/u
+  const all = /\b(?:nada|anything|nothing)\b/u
+  const nouns = String.raw`(?:imagen(?:es)?|fotos?|fotografias?|illustrations?|ilustracion(?:es)?|images?|photos?|pictures?|sprites?|videos?|clips?|cortos?|peliculas?|films?|movies?|cortometrajes?|largometrajes?|3d|mallas?|meshes?|juegos?|videojuegos?|games?|nada|anything|nothing)`
+  const object = String.raw`(?:(?:un|una|el|la|los|las|otro|otra|nuevos?|nuevas?|a|an|the|new)\s+){0,3}` + nouns + String.raw`\b`
+  const verb = String.raw`(?:gener(?:a|ar|es|e)|cre(?:a|ar|es|e)|hag(?:as|a)|hacer|haz|render(?:iza|izar|ices|ice)|produzcas|producir|generate|create|make|render)`
+  const exclusion = new RegExp(
+    String.raw`\b(?:(?:no|nunca|not|never)\s+(?:(?:me|nos)\s+)?` + verb + String.raw`\s+|(?:sin|without)\s+(?:` + verb + String.raw`\s+)?)`
+    + '(' + object + '(?:(?:\\s*,\\s*(?:(?:ni|y|o|and|or)\\s+)?|\\s+(?:ni|y|o|and|or)\\s+)' + object + '){0,6})', 'gu',
+  )
+  let forbidden = false
+  const scoped = query.replace(exclusion, (clause, objects: string) => {
+    if (all.test(objects) || (target === 'image' ? image : video).test(objects)) {
+      forbidden = true
+      return clause
+    }
+    return ' '
+  })
+  return { query: scoped, forbidden }
+}
+
+function imageNegatedRequest(query: string): boolean {
+  const scoped = scopedMediaExclusions(query, 'image')
+  return scoped.forbidden || negatedMediaRequest(scoped.query)
 }
 const MCP_TOOL_PREFIX = 'mcp__'
 const TOOL_SEARCH_NAME = 'tool_search'
@@ -549,7 +581,9 @@ function localInitialCapability(text: string): readonly string[] {
  * than a graph, table, retrieval or report. This is presentation, not permission.
  */
 function localExplicitImageIntent(text: string): boolean {
-  const query = localDiscoveryText(text)
+  const scoped = scopedMediaExclusions(localDiscoveryText(text), 'image')
+  if (scoped.forbidden) return false
+  const query = scoped.query
   const request = query.trimStart().replace(/^\[finix team\]\s*/u, '')
   if (negatedMediaRequest(query)) return false
   if (localGameArtworkIntent(request)) return true
@@ -578,7 +612,7 @@ function localExplicitImageIntent(text: string): boolean {
     && !/\b(?:no|not|never)\s+(?:crea|crees|hagas|create|build|generate)\b/u.test(query)) return true
   return new RegExp(
     String.raw`\b(?:genera(?:r|me)?|crea(?:r|me)?|disena(?:r|me)?|dibuja(?:r|me)?|haz(?:me)?|has|hacer(?:me|nos)?|hagas|edita(?:r|me)?|retoca(?:r|me)?|generate|create|draw|edit|retouch|` +
-    String.raw`design|make)\s+(?:(?:una?|uma|la|las|los|esta|esa|mi|algunas?|a|an|the|this|that|some|\d+)\s+)?(?:imagen(?:es)?|imgane|imgaen|iamgen|foto(?:s)?|` +
+    String.raw`design|make)\s+(?:(?:solo|solamente|unicamente|ahora|only|now)\s+){0,2}(?:(?:una?|uma|la|las|los|esta|esa|mi|algunas?|a|an|the|this|that|some|\d+)\s+)?(?:imagen(?:es)?|imgane|imgaen|iamgen|foto(?:s)?|` +
     String.raw`fotografia(?:s)?|ilustracion(?:es)?|caricatura(?:s)?|retrato(?:s)?|logo|banner|poster|portada|image(?:s)?|photo(?:s)?|picture(?:s)?|` +
     String.raw`illustration(?:s)?|cover)\b`,
     'u',
@@ -1582,6 +1616,7 @@ export class ToolRuntime extends Service {
   private readonly actualHumanText = new WeakMap<ScopeKey,string>()
 
   private imageIntent(scope: ScopeKey | undefined, text: string): boolean {
+    if (scopedMediaExclusions(localDiscoveryText(text), 'image').forbidden) return false
     return localExplicitImageIntent(text)
       || (scope !== undefined && (this.imageCorrection.has(scope)||this.semanticMedia.get(scope)?.has(NATIVE_IMAGE_GENERATION_TOOL)===true))
   }
@@ -1592,6 +1627,7 @@ export class ToolRuntime extends Service {
 
   private videoIntent(scope: ScopeKey | undefined, text: string | undefined): boolean {
     if(videoEvidenceOnly(text)&&!classifyH3SavedIntent(text))return false
+    if (scopedMediaExclusions(localDiscoveryText(text ?? ''), 'video').forbidden && !classifyH3SavedIntent(text)) return false
     return localVideoIntent(text)
       || (scope !== undefined && (this.videoContinuation.has(scope)||this.semanticMedia.get(scope)?.has(LOCAL_VIDEO_TOOL)===true))
   }
@@ -2109,7 +2145,7 @@ export class ToolRuntime extends Service {
         ||evidence.action.length>300)return blocked('Semantic selection must quote the current actual user request and state the intended action. No action ran.' + this.semanticQuoteHint(scope))
       if(name===LOCAL_VIDEO_TOOL||name===NATIVE_IMAGE_GENERATION_TOOL){
         const query=localDiscoveryText(userText)
-        const negative=name===LOCAL_VIDEO_TOOL?videoNegatedRequest(query)&&!classifyH3SavedIntent(userText):negatedMediaRequest(query)
+        const negative=name===LOCAL_VIDEO_TOOL?videoNegatedRequest(query)&&!classifyH3SavedIntent(userText):imageNegatedRequest(query)
         if(negative
           || /^(?:[¡!¿?\s]*)(?:no|nunca)\s+(?:me\s+)?(?:corrijas|arregles|repares|ajustes|mejores|regeneres|repitas)\b/u.test(query))
           return blocked('User explicitly forbade or deferred the operation. No action ran.')
@@ -2307,7 +2343,7 @@ export class ToolRuntime extends Service {
     const current=this.actualHumanText.get(scope)
     if(!current)return false
     const query=localDiscoveryText(current)
-    if((name===LOCAL_VIDEO_TOOL?videoNegatedRequest(query)&&!classifyH3SavedIntent(current):negatedMediaRequest(query))
+    if((name===LOCAL_VIDEO_TOOL?videoNegatedRequest(query)&&!classifyH3SavedIntent(current):imageNegatedRequest(query))
       ||/^[¡!¿?\s]*(?:no|nunca)\s+(?:me\s+)?(?:corrijas|arregles|repares|ajustes|mejores|regeneres|repitas)\b/u.test(query))return false
     const agent=scope as Partial<Agent>
     if(!recentCapabilityReceipt(agent.session?.events??[],name))return false
