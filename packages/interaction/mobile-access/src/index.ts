@@ -163,8 +163,8 @@ export class MobileAccess {
                   voiceCall.voiceInput={ id:stream,status };voiceDiagnostics.finishInput(status)
                 }
               }
-              void receipt.completion.then(result=>publish(result.status==='queued'?'queued':result.status==='silent'?'silent':'failed'),
-                ()=>publish('failed'))
+              void receipt.completion.then((result)=>{publish(result.status==='queued'?'queued':result.status==='silent'?'silent':'failed')},
+                ()=>{publish('failed')})
               return { status:'accepted',id:stream }
             }
             return speech.accept(input.deviceId,input.command,allowed,submit)

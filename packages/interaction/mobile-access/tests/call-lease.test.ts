@@ -8,7 +8,7 @@ const first = '10000000-0000-4000-8000-000000000001'
 const second = '10000000-0000-4000-8000-000000000002'
 const pcm = Buffer.from([0, 0]).toString('base64')
 
-test('signed call commands accept an exact lease but not arbitrary fields or a lease on unrelated operations', () => {
+void test('signed call commands accept an exact lease but not arbitrary fields or a lease on unrelated operations', () => {
   for (const command of [
     { kind:'voice.start', call:first },
     { kind:'voice.end', call:first },
@@ -27,7 +27,7 @@ test('signed call commands accept an exact lease but not arbitrary fields or a l
   ]) assert.throws(() => parseCommand(command))
 })
 
-test('call lease is unique per device and session and cannot end a newer call', () => {
+void test('call lease is unique per device and session and cannot end a newer call', () => {
   const calls = new MobileCallRegistry()
   const old = calls.start('phone','chat-a', first, 1)
   assert.equal(calls.start('phone','chat-a',first,99),old)
@@ -46,7 +46,7 @@ test('call lease is unique per device and session and cannot end a newer call', 
   assert.equal(calls.size,0)
 })
 
-test('legacy scope remains supported but cannot affect a newer leased call', () => {
+void test('legacy scope remains supported but cannot affect a newer leased call', () => {
   const calls = new MobileCallRegistry()
   const legacy = calls.start('phone','legacy',undefined,3)
   assert.equal(calls.require('phone','legacy',undefined),legacy)
@@ -57,7 +57,7 @@ test('legacy scope remains supported but cannot affect a newer leased call', () 
   assert.throws(() => calls.require('phone','legacy',undefined))
   assert.equal(calls.isCurrent('phone',current),true)
 })
-test('an in-flight recognition cannot enqueue audio after the call identity changes', async () => {
+void test('an in-flight recognition cannot enqueue audio after the call identity changes', async () => {
   const calls = new MobileCallRegistry()
   const old = calls.start('phone','chat-a',first,1)
   let finish: (text:string)=>void = () => {}
