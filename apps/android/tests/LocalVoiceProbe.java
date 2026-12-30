@@ -41,23 +41,35 @@ public final class LocalVoiceProbe extends Instrumentation {
                 try{
                     java.lang.reflect.Method open=MainActivity.class.getDeclaredMethod("openCallScreen");
                     open.setAccessible(true);open.invoke(activity);
-                    java.lang.reflect.Method show=MainActivity.class.getDeclaredMethod("transcript",org.json.JSONArray.class);
-                    show.setAccessible(true);
-                    show.invoke(activity,new org.json.JSONArray()
-                        .put(new org.json.JSONObject().put("role","user").put("text","Hola"))
-                        .put(new org.json.JSONObject().put("role","assistant").put("text","Buenas tardes")));
-                    java.lang.reflect.Field text=MainActivity.class.getDeclaredField("transcriptText");
-                    text.setAccessible(true);
-                    String rendered=((android.widget.TextView)text.get(activity)).getText().toString();
                     java.lang.reflect.Field screen=MainActivity.class.getDeclaredField("callScreen");
                     screen.setAccessible(true);
                     android.app.Dialog dialog=(android.app.Dialog)screen.get(activity);
-                    int flags=dialog.getWindow().getAttributes().flags;
-                    if(!rendered.contains("Hola")||!rendered.contains("Buenas tardes")||!dialog.isShowing()||
-                        (flags&android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)==0)
-                        throw new IllegalStateException("Call UI mismatch");
-                    result.putBoolean("transcriptAndKeepAwake",true);
-                    dialog.cancel();
+                    java.lang.reflect.Field bar=MainActivity.class.getDeclaredField("callBar");
+                    bar.setAccessible(true);
+                    android.widget.LinearLayout controls=(android.widget.LinearLayout)bar.get(activity);
+                    java.lang.reflect.Method select=MainActivity.class.getDeclaredMethod("selectCallView",boolean.class,boolean.class);
+                    select.setAccessible(true);select.invoke(activity,false,false);
+                    android.widget.Chronometer clock=(android.widget.Chronometer)controls.getChildAt(0);
+                    long base=clock.getBase();
+                    int flag=android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+                    for(int i=0;i<4;i++){
+                        controls.getChildAt(1).performClick();
+                        if(dialog.isShowing()||!controls.isAttachedToWindow()||
+                            (activity.getWindow().getAttributes().flags&flag)==0)
+                            throw new IllegalStateException("chat controls missing");
+                        controls.getChildAt(1).performClick();
+                        if(!dialog.isShowing()||screen.get(activity)!=dialog||clock.getBase()!=base||
+                            (dialog.getWindow().getAttributes().flags&flag)==0)
+                            throw new IllegalStateException("call restarted");
+                    }
+                    controls.getChildAt(1).performClick();
+                    java.lang.reflect.Method end=MainActivity.class.getDeclaredMethod("endCall");
+                    end.setAccessible(true);end.invoke(activity);
+                    if((activity.getWindow().getAttributes().flags&flag)!=0)throw new IllegalStateException("wake flag leaked");
+                    open.invoke(activity);
+                    if(((android.app.Dialog)screen.get(activity)).isShowing())throw new IllegalStateException("chat preference lost");
+                    select.invoke(activity,false,true);end.invoke(activity);
+                    result.putBoolean("switchAndRemember",true);
                 }catch(Exception e){result.putString("uiError",e.toString());}
                 finally{activity.finish();}
             });

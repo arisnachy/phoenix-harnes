@@ -41,9 +41,10 @@ public final class MainActivity extends Activity {
     private int callCycle,captureToken,playbackTicket;
     private LocalVoice localVoice;
     private boolean voiceInstalling,autoAttempted;
-    private ScrollView transcript;
-    private TextView transcriptText;
-    private String transcriptValue="";
+    private LinearLayout callBar,callHome;
+    private Chronometer elapsedCall;
+    private TextView switchView,audioChoice;
+    private boolean chatView;
     private int readFailures;
     private long lastSpokenProgress;
     private String spokenActivity="";
@@ -73,21 +74,6 @@ public final class MainActivity extends Activity {
             if(active&&callActive){if(!callMuted)startVoice();refresh();}
         }));
         callNotice(phrase,activity);audioPlayer.start(0,localVoice,phrase);
-    }
-    private void transcript(JSONArray rows){
-        if(transcriptText==null||transcript==null)return;
-        StringBuilder b=new StringBuilder();
-        for(int i=Math.max(0,rows.length()-24);i<rows.length();i++){
-            JSONObject row=rows.optJSONObject(i);if(row==null)continue;
-            String role=row.optString("role"),msg=row.optString("text").trim();
-            if(msg.isEmpty()||!("user".equals(role)||"assistant".equals(role)))continue;
-            b.append("user".equals(role)?"Tú":"Finix").append("\n").append(msg).append("\n\n");
-        }
-        String next=b.toString();if(next.equals(transcriptValue))return;
-        boolean follow=!transcript.canScrollVertically(1);
-        transcriptValue=next;transcriptText.setText(next);
-        ScrollView view=transcript;
-        if(follow)view.post(()->view.fullScroll(View.FOCUS_DOWN));
     }
     private void warmVoice(int round){
         new Thread(()->{
@@ -383,7 +369,7 @@ public final class MainActivity extends Activity {
                 .setMessage("Revoca también el dispositivo en Desktop.").setNegativeButton("Cancelar",null)
                 .setPositiveButton("Desvincular",(dialog,i) -> {
                     ReplyWatch.cancel(this);
-                    if(capture!=null)capture.cancel();
+                    endCall();if(capture!=null)capture.cancel();
                     epoch++;
                     worker.execute(() -> {
                         try { channel.forget(); ui.post(this::show); }
@@ -503,9 +489,9 @@ public final class MainActivity extends Activity {
         authorized = allowed;
         submit.setEnabled(allowed && !sending);
         stop.setEnabled(allowed && running); stop.setVisibility(allowed && running ? View.VISIBLE : View.GONE);
-        field.setEnabled(capture == null);
-        if(voice!=null){boolean ready=allowed&&(voiceAvailable||callActive);voice.setVisibility(View.VISIBLE);voice.setEnabled(ready);voice.setAlpha(ready?1f:0.45f);voice.setContentDescription(ready?"Grabar nota de voz":"Nota de voz no disponible: revisa los permisos y el motor local en Desktop");}
-        if(call!=null){boolean ready=allowed&&(callAvailable||callActive);call.setVisibility(View.VISIBLE);call.setEnabled(ready);call.setAlpha(ready?1f:0.45f);call.setContentDescription(ready?"Iniciar llamada de voz":"Llamada no disponible: revisa los permisos y el motor local en Desktop");}
+        field.setEnabled(callActive||capture == null);
+        if(voice!=null){boolean ready=allowed&&(voiceAvailable||callActive);voice.setVisibility(callActive?View.GONE:View.VISIBLE);voice.setEnabled(ready);voice.setAlpha(ready?1f:0.45f);voice.setContentDescription(ready?"Grabar nota de voz":"Nota de voz no disponible: revisa los permisos y el motor local en Desktop");}
+        if(call!=null){boolean ready=allowed&&(callAvailable||callActive);call.setVisibility(callActive?View.GONE:View.VISIBLE);call.setEnabled(ready);call.setAlpha(ready?1f:0.45f);call.setContentDescription(ready?"Iniciar llamada de voz":"Llamada no disponible: revisa los permisos y el motor local en Desktop");}
         if (!allowed) {
             if(progressCard!=null)progressCard.setVisibility(View.GONE);
             if(mediaDialog!=null)mediaDialog.dismiss();
@@ -648,7 +634,7 @@ public final class MainActivity extends Activity {
                     access(true, state.equals("running"));
                     notice(state.equals("running") ? "En curso   ·   Puedes dar indicaciones" : "Conectado   ·   PC");
                     if(callActive){
-                        readFailures=0;transcript(rows);
+                        readFailures=0;
                         spokenAfter=Math.max(spokenAfter,reply.optInt("voiceAfter",spokenAfter));
                         if(awaitingReply&&!callSpeaking&&audioPlayer==null&&(earlyVoice||"idle".equals(state)))playCallReply(rows,state);
                         if("running".equals(state))reportActivity(reply.optJSONObject("progress"));
@@ -848,29 +834,93 @@ public final class MainActivity extends Activity {
     private final Runnable ringLoop=new Runnable(){public void run(){if(!callConnecting||ringTone==null)return;ringTone.startTone(android.media.ToneGenerator.TONE_SUP_RINGTONE,1100);ui.postDelayed(this,2600);}};
     private void stopRing(){ui.removeCallbacks(ringLoop);if(ringTone!=null){ringTone.stopTone();ringTone.release();ringTone=null;}}
     private void callNotice(String message,String activity){if(callStatus!=null)callStatus.setText(message);if(callAvatar!=null)callAvatar.activity(activity);notice(message);}
+    private void selectCallView(boolean chat,boolean save){
+        if(callScreen==null)return;
+        chatView=chat;
+        if(save)prefs.edit().putBoolean("callWithChat",chat).apply();
+        if(callBar.getParent()!=null)((ViewGroup)callBar.getParent()).removeView(callBar);
+        switchView.setText(chat?"Ver a Finix":"Ver chat");
+        if(chat){
+            root.addView(callBar,Math.min(1,root.getChildCount()),new LinearLayout.LayoutParams(-1,dp(58)));
+            callScreen.hide();
+        }else{
+            if(field!=null)getSystemService(android.view.inputmethod.InputMethodManager.class)
+                .hideSoftInputFromWindow(field.getWindowToken(),0);
+            callHome.addView(callBar,new LinearLayout.LayoutParams(-1,dp(64)));
+            callScreen.show();callScreen.getWindow().setLayout(-1,-1);
+        }
+    }
+    private TextView callButton(String name){
+        TextView v=label(name,14,FIRE,true);v.setGravity(Gravity.CENTER);v.setMinHeight(dp(46));
+        v.setBackground(panel(0xfff4e8df,20));v.setClickable(true);v.setFocusable(true);
+        return v;
+    }
+    private void chooseOutput(){
+        if(audioManager==null||!callActive)return;
+        AlertDialog.Builder menu=new AlertDialog.Builder(this).setTitle("Salida de la llamada");
+        if(Build.VERSION.SDK_INT>=31){
+            java.util.List<android.media.AudioDeviceInfo> devices=audioManager.getAvailableCommunicationDevices();
+            String[] names=new String[devices.size()];
+            int selected=-1;
+            android.media.AudioDeviceInfo current=audioManager.getCommunicationDevice();
+            for(int i=0;i<devices.size();i++){
+                android.media.AudioDeviceInfo d=devices.get(i);
+                if(current!=null&&current.getId()==d.getId())selected=i;
+                switch(d.getType()){
+                    case android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER:names[i]="Altavoz";break;
+                    case android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE:names[i]="Auricular del teléfono";break;
+                    case android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO:
+                    case android.media.AudioDeviceInfo.TYPE_BLE_HEADSET:names[i]="Bluetooth · "+d.getProductName();break;
+                    default:names[i]=d.getProductName().toString();
+                }
+            }
+            menu.setSingleChoiceItems(names,selected,(dialog,i)->{
+                dialog.dismiss();if(!callActive||audioManager==null)return;
+                try{if(audioManager.setCommunicationDevice(devices.get(i)))return;}catch(RuntimeException ignored){}
+                callNotice("No se pudo cambiar la salida de audio","idle");
+            });
+        }else{
+            menu.setSingleChoiceItems(new String[]{"Altavoz","Auricular o salida del sistema"},audioManager.isSpeakerphoneOn()?0:1,
+                (dialog,i)->{dialog.dismiss();if(callActive&&audioManager!=null)audioManager.setSpeakerphoneOn(i==0);});
+        }
+        menu.setNegativeButton("Cancelar",null).show();
+    }
     private void openCallScreen(){
         callScreen=new Dialog(this,android.R.style.Theme_Material_Light_NoActionBar);
-        LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setGravity(Gravity.CENTER);content.setPadding(dp(24),dp(35),dp(24),dp(28));content.setBackgroundColor(PAPER);
-        TextView brand=label("PHOENIX / VOZ PRIVADA",13,FIRE,true);brand.setLetterSpacing(.1f);content.addView(brand);
-        callAvatar=new FinixView(this);content.addView(callAvatar,new LinearLayout.LayoutParams(dp(80),dp(80)));
-        content.addView(label("Finix",34,INK,true));
-        callStatus=label("Llamando a Finix…",17,GRAY,false);callStatus.setGravity(Gravity.CENTER);content.addView(callStatus);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        callScreen.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if(!screenCaptureAllowed)callScreen.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        LinearLayout content=callHome=new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);content.setGravity(Gravity.CENTER);
+        content.setPadding(dp(16),dp(36),dp(16),dp(36));content.setBackgroundColor(PAPER);
+        TextView brand=label("PHOENIX  ·  VOZ PRIVADA",12,FIRE,true);brand.setLetterSpacing(.12f);content.addView(brand);
+        callAvatar=new FinixView(this);
+        content.addView(callAvatar,new LinearLayout.LayoutParams(dp(232),0,1));
+        content.addView(label("Finix",32,INK,true));
+        callStatus=label("Llamando a Finix…",16,GRAY,false);callStatus.setGravity(Gravity.CENTER);content.addView(callStatus);
         TextView interrupt=label("Interrumpir respuesta",15,FIRE,true);
         interrupt.setGravity(Gravity.CENTER);interrupt.setPadding(dp(12),dp(16),dp(12),dp(16));
         interrupt.setOnClickListener(v->{awaitingReply=false;replyStarted=false;if(audioPlayer!=null)audioPlayer.cancel();else if(!callMuted)startVoice();});
         content.addView(interrupt);
-        transcript=new ScrollView(this);transcriptValue="";
-        transcriptText=label("",16,INK,false);transcriptText.setLineSpacing(dp(3),1f);
-        transcriptText.setTextIsSelectable(true);transcriptText.setPadding(dp(14),dp(12),dp(14),dp(12));
-        transcript.setBackground(panel(0xfff4e8df,18));transcript.addView(transcriptText);
-        LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-1,0,1);tp.setMargins(0,0,0,dp(12));
-        content.addView(transcript,tp);
-        callScreen.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        LinearLayout controls=new LinearLayout(this);controls.setGravity(Gravity.CENTER);controls.setOrientation(LinearLayout.HORIZONTAL);
-        callMic=new MobileIconButton(this,MobileIconButton.Glyph.MICROPHONE,FIRE);callMic.setBackground(panel(0xfff4e8df,32));callMic.setContentDescription("Silenciar micrófono");callMic.setEnabled(false);callMic.setOnClickListener(v->toggleVoice());controls.addView(callMic,new LinearLayout.LayoutParams(dp(64),dp(64)));
-        MobileIconButton hang=new MobileIconButton(this,MobileIconButton.Glyph.END_CALL,Color.WHITE);hang.setBackground(panel(0xffb93432,32));hang.setContentDescription("Colgar");hang.setOnClickListener(v->endCall());LinearLayout.LayoutParams endParams=new LinearLayout.LayoutParams(dp(64),dp(64));endParams.setMargins(dp(28),0,0,0);controls.addView(hang,endParams);content.addView(controls);
-        content.addView(label("Micrófono · Colgar",13,GRAY,false));content.addView(label("Audio local cifrado",12,GRAY,false));
-        callScreen.setContentView(content);if(!screenCaptureAllowed)callScreen.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);else callScreen.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);callScreen.setOnCancelListener(d->endCall());callScreen.show();callScreen.getWindow().setLayout(-1,-1);callAvatar.activity("preparing");
+        callBar=new LinearLayout(this);callBar.setGravity(Gravity.CENTER_VERTICAL);
+        elapsedCall=new Chronometer(this);elapsedCall.setTextSize(13);elapsedCall.setTextColor(GRAY);
+        elapsedCall.setBase(SystemClock.elapsedRealtime());elapsedCall.setGravity(Gravity.CENTER);
+        callBar.addView(elapsedCall,new LinearLayout.LayoutParams(dp(54),-1));
+        switchView=callButton("Ver chat");switchView.setOnClickListener(v->selectCallView(!chatView,true));
+        callBar.addView(switchView,new LinearLayout.LayoutParams(0,dp(46),1.35f));
+        audioChoice=callButton("Audio");audioChoice.setOnClickListener(v->chooseOutput());
+        LinearLayout.LayoutParams audioParams=new LinearLayout.LayoutParams(0,dp(46),1);
+        audioParams.setMargins(dp(4),0,dp(4),0);callBar.addView(audioChoice,audioParams);
+        callMic=new MobileIconButton(this,MobileIconButton.Glyph.MICROPHONE,FIRE);
+        callMic.setBackground(panel(0xfff4e8df,24));callMic.setContentDescription("Silenciar micrófono");
+        callMic.setEnabled(false);callMic.setOnClickListener(v->toggleVoice());
+        callBar.addView(callMic,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        MobileIconButton hang=new MobileIconButton(this,MobileIconButton.Glyph.END_CALL,Color.WHITE);
+        hang.setBackground(panel(0xffb93432,24));hang.setContentDescription("Colgar");hang.setOnClickListener(v->endCall());
+        LinearLayout.LayoutParams endParams=new LinearLayout.LayoutParams(dp(48),dp(48));endParams.setMargins(dp(4),0,0,0);
+        callBar.addView(hang,endParams);
+        callScreen.setContentView(content);callScreen.setOnCancelListener(d->endCall());
+        selectCallView(prefs.getBoolean("callWithChat",false),false);callAvatar.activity("preparing");
     }
     private void toggleCall(){
         if(callActive||callConnecting){endCall();return;}
@@ -894,7 +944,7 @@ public final class MainActivity extends Activity {
                 ui.post(()->{
                     if(!active||current!=epoch||round!=callCycle||!callConnecting){worker.execute(()->{try{channel.request("voice.end",null);}catch(Exception ignored){}});return;}
                     stopRing();callConnecting=false;callActive=true;awaitingReply=false;replyStarted=false;earlyVoice=result.optBoolean("earlyVoice");spokenAfter=result.optInt("after",0);routeSpeaker();
-                    call.glyph(MobileIconButton.Glyph.END_CALL);call.setContentDescription("Finalizar llamada");call.setEnabled(true);voice.setEnabled(true);if(callMic!=null)callMic.setEnabled(true);
+                    call.glyph(MobileIconButton.Glyph.END_CALL);call.setContentDescription("Finalizar llamada");call.setEnabled(true);voice.setEnabled(true);call.setVisibility(View.GONE);voice.setVisibility(View.GONE);elapsedCall.setBase(SystemClock.elapsedRealtime());elapsedCall.start();if(callMic!=null)callMic.setEnabled(true);
                     try{android.media.ToneGenerator ack=new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC,35);ack.startTone(android.media.ToneGenerator.TONE_PROP_ACK,180);ui.postDelayed(ack::release,250);}catch(Exception ignored){}
                     callNotice("Preparando el micrófono…","idle");ui.postDelayed(()->{if(callActive&&round==callCycle)startVoice();},250);
                 });
@@ -907,8 +957,12 @@ public final class MainActivity extends Activity {
         boolean wasActive=callActive;callConnecting=false;callActive=false;awaitingReply=false;replyStarted=false;earlyVoice=false;callCycle++;callSpeaking=false;stopRing();restoreAudioRoute();
         if(capture!=null){capture.cancelWithoutHost();capture=null;captureToken++;}if(audioPlayer!=null){audioPlayer.cancelWithoutHost();audioPlayer=null;playbackTicket++;}
         if(callAvatar!=null){callAvatar.destroy();callAvatar=null;}
-        if(callScreen!=null){Dialog dialog=callScreen;callScreen=null;dialog.dismiss();}callStatus=null;callMic=null;transcript=null;transcriptText=null;transcriptValue="";
-        if(call!=null){call.glyph(MobileIconButton.Glyph.CALL);call.setContentDescription("Iniciar llamada de voz");call.setEnabled(authorized&&callAvailable);}
+        if(callScreen!=null){Dialog dialog=callScreen;callScreen=null;dialog.dismiss();}callStatus=null;callMic=null;
+        if(elapsedCall!=null)elapsedCall.stop();
+        if(callBar!=null&&callBar.getParent()!=null)((ViewGroup)callBar.getParent()).removeView(callBar);
+        callBar=null;callHome=null;switchView=null;audioChoice=null;elapsedCall=null;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if(call!=null){call.glyph(MobileIconButton.Glyph.CALL);call.setContentDescription("Iniciar llamada de voz");call.setVisibility(View.VISIBLE);call.setEnabled(authorized&&callAvailable);}
         if(voice!=null){voice.setVisibility(View.VISIBLE);voice.setEnabled(authorized&&voiceAvailable);}
         if(wasActive)worker.execute(()->{try{channel.request("voice.end",null);}catch(Exception ignored){}});
         if(active){notice("Llamada finalizada");if(pendingUpdate!=null&&announcedVersion!=pendingUpdate.code)showUpdate();}
@@ -1065,6 +1119,10 @@ public final class MainActivity extends Activity {
                 ui.post(() -> {
                     if (current != epoch) return;
                     if (text != null && text.equals(field.getText().toString().trim())) field.setText("");
+                    if(callActive&&"chat.send".equals(kind)){
+                        awaitingReply=true;replyStarted=false;spokenActivity="";lastSpokenProgress=-20000;
+                        awaitingSince=SystemClock.elapsedRealtime();
+                    }
                     sending = false; submit.setEnabled(authorized); refresh();
                 });
             } catch (Exception e) {
