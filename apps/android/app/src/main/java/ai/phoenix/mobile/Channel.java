@@ -95,6 +95,8 @@ final class Channel {
         return "No se pudo vincular. Comprueba que el acceso privado está activo y genera un QR nuevo.";
     }
     synchronized void pair(JSONObject target) throws Exception {
+        // Never overwrite the existing Keystore identity on a repeated scan.
+        if(prefs.contains("target"))throw new AccessRejected();
         KeyPairGenerator gen = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore");
         gen.initialize(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
             .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1")).setDigests(KeyProperties.DIGEST_SHA256).build());

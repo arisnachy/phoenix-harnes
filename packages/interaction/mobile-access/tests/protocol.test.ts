@@ -150,13 +150,25 @@ test('confirmed pairing survives Host reconstruction without replay or new permi
   accept(body(2,'request-02'))
   pairs=new Pairings(()=>now,store)
   assert.throws(()=>accept(body(2,'request-02')))
-  now+=86400001
+  now+=365*86400000
   pairs=new Pairings(()=>now,store)
-  assert.equal(pairs.list().length,0)
+  assert.equal(pairs.list().length,1)
+  accept(body(3,'request-03'))
   assert.throws(()=>accept(body(3,'request-03')))
-  now=100000
   pairs=new Pairings(()=>now,store)
   pairs.revoke(id)
   assert.equal(rows.size,0)
   assert.equal(new Pairings(()=>now,store).list().length,0)
+})
+
+test('a temporary phone grant still expires even after successful confirmation',()=>{
+  let now=100000
+  const pairs=new Pairings(()=>now)
+  const k=generateKeyPairSync('ec',{ namedCurve:'prime256v1' })
+  const token=pairs.invite('workspace','chat1',['session.read'])
+  const id=pairs.claim(token,k.publicKey.export({ type:'spki',format:'der' }).toString('base64'),
+    sign('sha256',Buffer.from(token),k.privateKey).toString('base64'))
+  pairs.confirm(id)
+  now+=86400001
+  assert.equal(pairs.list().length,0)
 })

@@ -18,7 +18,29 @@ final class CallAudioPlayer {
     private volatile AudioTrack track;
     private final Runnable playing;
     CallAudioPlayer(Channel channel,Runnable playing,Listener listener){this.playing=playing;this.channel=channel;this.listener=listener;}
-    void start(int seq){new Thread(()->run(seq),"phoenix-call-audio").start();}
+    void start(int seq,LocalVoice voice,String message){
+        new Thread(()->{
+            boolean began=false;
+            if(voice!=null&&!message.isEmpty()&&message.length()<=32000){
+                try{
+                    String rest=LocalVoice.clean(message);
+                    while(!cancelled&&!rest.isEmpty()){
+                        int end=Math.min(rest.length(),150);
+                        java.util.regex.Matcher pause=java.util.regex.Pattern.compile("[.!?…](?=\\s|$)").matcher(rest);
+                        if(pause.find()&&pause.end()<=end)end=pause.end();
+                        else if(end<rest.length()&&rest.lastIndexOf(' ',end)>0)end=rest.lastIndexOf(' ',end);
+                        byte[] wav=voice.speak(rest.substring(0,end),()->cancelled);
+                        rest=rest.substring(end).trim();
+                        try{if(!cancelled){began=true;play(wav);}}finally{java.util.Arrays.fill(wav,(byte)0);}
+                    }
+                }catch(Exception|LinkageError error){
+                    if(began&&!cancelled){listener.done("Se interrumpió la voz local");return;}
+                }
+            }
+            if(began||cancelled)listener.done("Llamada conectada");
+            else run(seq);
+        },"phoenix-call-audio").start();
+    }
     void cancelWithoutHost(){suppressHostCancel=true;cancel();}
     void cancel(){cancelled=true;AudioTrack t=track;if(t!=null)try{t.pause();t.flush();}catch(Exception ignored){}}
     private void run(int seq){

@@ -155,7 +155,7 @@ export class Pairings {
     for(const row of rows){
       const device=restorePairing(row)
       if(device.expires<=this.now()){store?.remove(row.id);continue}
-      check(device.expires<=this.now()+86400000&&!this.devices.has(row.id))
+      check((device.expires===Number.MAX_SAFE_INTEGER||device.expires<=this.now()+86400000)&&!this.devices.has(row.id))
       this.devices.set(row.id,device)
     }
   }
@@ -203,7 +203,7 @@ export class Pairings {
     const device = this.devices.get(id)
     check(device && !device.confirmed && device.expires > this.now())
     check(this.devices.size<=32)
-    const confirmed={ ...device,confirmed:true,expires:this.now()+86400000 }
+    const confirmed={ ...device,confirmed:true,expires:this.store?Number.MAX_SAFE_INTEGER:this.now()+86400000 }
     this.store?.put(persistedPairing(id,confirmed))
     this.devices.set(id,confirmed)
   }
@@ -267,7 +267,9 @@ export class Pairings {
     if(replacing)check(command.kind==='session.read')
     // Signed monotonic counters still reject any replay after read IDs age out.
     // Keep mutating IDs for the entire authorization lifetime.
-    const read=command.kind==='session.read'||command.kind==='attachment.read'||
+    // Non-final microphone frames cannot submit a turn. The persistent signed
+    // counter still covers each frame, while only final submissions need durable IDs.
+    const read=(command.kind==='voice.frame'&&!command.end)||command.kind==='session.read'||command.kind==='attachment.read'||
       (command.kind==='voice.next'&&command.expected!==undefined)
     check(device.actions.includes(command.kind) && (read||device.requests.size < 50000))
     if(!device.replacement)this.store?.advance(deviceId,counter,requestId,read)
