@@ -364,6 +364,7 @@ export async function judgeGoalCompletion(input: {
   readonly llm?: Pick<LlmRuntime, 'resolveModelInfo'>
   readonly provider: string
   readonly parent: Agent
+  readonly availableTools?: readonly string[]
   readonly objective: string
   readonly round: number
   readonly signal: AbortSignal
@@ -378,6 +379,7 @@ export async function judgeGoalCompletion(input: {
     ...input.llm === undefined ? {} : { llm: input.llm },
     provider: input.provider,
     parent: input.parent,
+    ...input.availableTools === undefined ? {} : { availableTools: input.availableTools },
     objective: input.objective,
     round: input.round,
     signal: input.signal,
@@ -440,7 +442,7 @@ export async function judgeGoalCompletion(input: {
           signal,
           agentOptions,
           outputSchema: GOAL_JUDGE_OUTPUT_SCHEMA,
-          toolFilter: { allow: [...READ_ONLY_TOOLS] },
+          toolFilter: { allow: READ_ONLY_TOOLS.filter(name => input.availableTools?.includes(name) ?? true) },
         })
         run = await awaitAbortable(startPromise, signal)
         const result = await awaitAbortable(run.result, signal)

@@ -110,6 +110,19 @@ async function runWithStructured(objective: string, executeStructured: Record<st
 }
 
 describe('adversarial completion tester', () => {
+  it('does not claim executable clean-room evidence when the runtime has no shell capability', async () => {
+    const start = vi.fn(async () => { throw new Error('unexpected start') })
+    const result = await runAdversarialCompletionGate({
+      subagents: { getProvider: () => provider() as never, list: () => ['spawn'], start },
+      provider: 'spawn',
+      parent: { id: SessionId('no-shell'), options: { provider: 'phoenix-local', model: 'phoenix-local' } } as never,
+      availableTools: ['read', 'grep', 'glob'],
+      objective: 'Ship a tested executable artifact.', round: 1, signal: new AbortController().signal,
+    })
+    expect(result.checks.cleanRoom).toBe('blocked')
+    expect(result.verificationIncidents?.join(' ')).toContain('shell capability')
+    expect(start).not.toHaveBeenCalled()
+  })
   it('reports verifier launch failures instead of collapsing them into a generic block', async () => {
     const start = vi.fn(async () => {
       const error = new Error('transport did not launch')

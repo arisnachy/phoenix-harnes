@@ -441,6 +441,7 @@ export function apply(ctx: Context, config: Config): void {
           ...llm === undefined ? {} : { llm },
           provider: resolved.judgeProvider,
           parent: execution.agent,
+          availableTools: ctx.tools.schemas(execution.agent).map(tool => tool.name),
           objective: currentGoal.objective,
           round: currentGoal.roundsStarted,
           signal: exec.signal,
@@ -771,6 +772,7 @@ export function apply(ctx: Context, config: Config): void {
           ...llm === undefined ? {} : { llm },
           provider: resolved.judgeProvider,
           parent: execution.agent,
+          availableTools: ctx.tools.schemas(execution.agent).map(tool => tool.name),
           objective: `Organization Forge review: ${forge.objective}\n${JSON.stringify({
             revision: forge.revision,
             research: forge.research,
@@ -878,6 +880,7 @@ export function apply(ctx: Context, config: Config): void {
           ...llm === undefined ? {} : { llm },
           provider: resolved.judgeProvider,
           parent: execution.agent,
+          availableTools: ctx.tools.schemas(execution.agent).map(tool => tool.name),
           objective: specialistReviewObjective(current),
           round: current.iterations + 1,
           signal: exec.signal,

@@ -523,11 +523,18 @@ export async function runAdversarialCompletionGate(input: {
   readonly llm?: Pick<LlmRuntime, 'resolveModelInfo'>
   readonly provider: string
   readonly parent: Agent
+  readonly availableTools?: readonly string[]
   readonly objective: string
   readonly round: number
   readonly signal: AbortSignal
 }): Promise<GoalCompletionGateResult> {
   if (input.subagents === undefined) return unavailable('No independent tester runtime is mounted.')
+  const available = input.availableTools === undefined ? undefined : new Set(input.availableTools)
+  const executionTools = available === undefined ? [...EXECUTION_TOOLS]
+    : ['bash', 'pwsh', 'read', 'read_image', 'glob', 'grep'].filter(name => available.has(name))
+  if (!executionTools.includes('bash') && !executionTools.includes('pwsh')) {
+    return unavailable('No authorized shell capability is currently available for executable clean-room verification.')
+  }
   const provider = reviewProvider(input.subagents, input.provider, input.parent)
   if (provider === undefined) {
     return unavailable(input.parent.options.provider === 'openai-codex'
@@ -615,7 +622,7 @@ export async function runAdversarialCompletionGate(input: {
     signal: input.signal,
     agentOptions,
     outputSchema: EXECUTION_SCHEMA,
-    toolFilter: { allow: [...EXECUTION_TOOLS] },
+    toolFilter: { allow: executionTools },
   })
   const executed = readExecution(executionRun.structured, contract)
   if (executed !== undefined) {
