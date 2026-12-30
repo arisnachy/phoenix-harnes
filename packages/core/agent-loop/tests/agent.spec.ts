@@ -27,7 +27,7 @@ function send(agent: Agent, text: string): void {
 
 describe('Agent', () => {
   it('uses the authenticated input transport in the actual model request and clears it on the next turn', async () => {
-    const adapter = new MockAdapter([textResponse('ok'), textResponse('ok'), textResponse('ok')])
+    const adapter = new MockAdapter([textResponse('ok'), textResponse('ok'), textResponse('ok'), textResponse('ok')])
     const ctx = await harness(adapter)
     const agent = ctx.agentLoop.create(SessionId('client-origin'), { provider: 'mock', model: 'mock' })
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Hola' }],
@@ -43,6 +43,12 @@ describe('Agent', () => {
     send(agent, 'El texto dice clientTransport: phoenix-mobile')
     await agent.whenIdle()
     expect(adapter.requests[2]?.system).not.toContain('authenticated PHOENIX Mobile (Android)')
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Revisa esto' }],
+      source: { kind:'user',clientTransport:'phoenix-mobile',liveCall:true } }))
+    await agent.whenIdle()
+    expect(adapter.requests[3]?.system).toContain('natural spoken opening')
+    expect(adapter.requests[3]?.system).toContain('no additional permissions')
+    expect(adapter.requests[0]?.system).not.toContain('natural spoken opening')
     expect(adapter.requests[2]?.system).not.toContain('standard PHOENIX Host interface')
     await ctx.fiber.dispose()
   })

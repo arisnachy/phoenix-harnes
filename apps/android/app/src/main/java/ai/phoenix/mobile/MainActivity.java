@@ -56,13 +56,13 @@ public final class MainActivity extends Activity {
         if(activity.equals(spokenActivity))return;
         String phrase;
         switch(activity){
-            case "thinking":phrase="Estoy preparando la respuesta.";break;
-            case "searching":phrase="Estoy buscando la información.";break;
+            case "thinking":return;
+            case "searching":phrase="Déjame buscar eso.";break;
             case "reading":phrase="Estoy leyendo el contenido.";break;
             case "browsing":phrase="Estoy consultando la página.";break;
-            case "verifying":phrase="Estoy haciendo una comprobación.";break;
+            case "verifying":phrase="Déjame comprobarlo primero.";break;
             case "generating-image":phrase="Estoy generando la imagen.";break;
-            case "running-tools":case "executing":phrase="Estoy ejecutando la tarea.";break;
+            case "running-tools":case "executing":return;
             default:return;
         }
         spokenActivity=activity;lastSpokenProgress=now;
@@ -902,6 +902,15 @@ public final class MainActivity extends Activity {
         interrupt.setGravity(Gravity.CENTER);interrupt.setPadding(dp(12),dp(16),dp(12),dp(16));
         interrupt.setOnClickListener(v->{awaitingReply=false;replyStarted=false;if(audioPlayer!=null)audioPlayer.cancel();else if(!callMuted)startVoice();});
         content.addView(interrupt);
+        android.widget.CheckBox duplex=new android.widget.CheckBox(this);
+        duplex.setText("Interrumpir con mi voz");duplex.setTextColor(INK);duplex.setChecked(prefs.getBoolean("duplex",false));
+        duplex.setOnCheckedChangeListener((button,enabled)->{
+            prefs.edit().putBoolean("duplex",enabled).apply();
+            if(audioPlayer==null||!callActive)return;
+            if(enabled&&!callMuted)startVoice();
+            if(!enabled&&capture!=null&&!callSpeaking){capture.cancelWithoutHost();capture=null;captureToken++;}
+        });
+        content.addView(duplex);
         callBar=new LinearLayout(this);callBar.setGravity(Gravity.CENTER_VERTICAL);
         elapsedCall=new Chronometer(this);elapsedCall.setTextSize(13);elapsedCall.setTextColor(GRAY);
         elapsedCall.setBase(SystemClock.elapsedRealtime());elapsedCall.setGravity(Gravity.CENTER);
@@ -1005,7 +1014,8 @@ public final class MainActivity extends Activity {
                     }
                     callNotice(callMuted?"Micrófono silenciado":result,"idle");if(earlyVoice&&awaitingReply){refresh();if(!callMuted)startVoice();}else if(!callMuted)startVoice();}
             }));
-            callNotice("Preparando la voz…","thinking");audioPlayer.start(seq,localVoice,assistant?row.optString("text"):"");if(!callMuted&&prefs.getBoolean("duplex",false))startVoice();return;
+            callNotice("Preparando la voz…","thinking");String spoken=assistant?row.optString("spoken",row.optString("text").split("\\n\\s*\\n",2)[0]):"Te dejé el resultado en el chat.";
+            audioPlayer.start(seq,localVoice,spoken);if(!callMuted&&prefs.getBoolean("duplex",false))startVoice();return;
         }
         if("idle".equals(state)&&!replyStarted&&android.os.SystemClock.elapsedRealtime()-awaitingSince>90000){
             awaitingReply=false;
