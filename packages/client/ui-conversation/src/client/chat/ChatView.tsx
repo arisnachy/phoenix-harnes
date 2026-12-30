@@ -41,6 +41,26 @@ function latestRunningAssistant(snapshot: ConversationSnapshot): AssistantChatDa
   }
   return undefined
 }
+/** A summary-only step is deliberately hidden from message order, but its
+ * public activity must still be available from the current open turn. */
+function latestOpenPublicSummary(snapshot: ConversationSnapshot): AssistantChatData['publicReasoningSummary'] {
+  const turnId = snapshot.chat.timeline.turnOrder.at(-1)
+  const turn = turnId === undefined ? undefined : snapshot.chat.timeline.turns.get(turnId)
+  if (turn?.status !== 'open') return undefined
+  let latest: AssistantChatData['publicReasoningSummary']
+  const consider = (data: AssistantChatData | undefined) => {
+    const candidate = data?.publicReasoningSummary
+    if (candidate !== undefined && (latest === undefined || (candidate.receivedAt ?? 0) >= (latest.receivedAt ?? 0))) latest = candidate
+  }
+  // Step data includes summary-only nodes that must not show a blank chat row.
+  for (const step of turn.steps) consider(step.data.get('assistant-step'))
+  // Also support existing visible/partially reconstructed steps.
+  for (const key of snapshot.chat.locations.getTurn(turn.turn)) {
+    const entry = snapshot.chat.nodes.get(key)
+    if (entry?.kind === 'assistant-step') consider(entry.data as AssistantChatData)
+  }
+  return latest
+}
 const FOLLOW_THRESHOLD = 24
 
 /** Active column host when present; otherwise the view-local scroller. */
@@ -160,7 +180,7 @@ export function ChatView({
     return partial?.blocks.some(block => block.kind === 'text' && block.text.trim() !== '')
       ? String(partial.turn) + '/' + String(partial.step) : null
   })
-  const localPublicSummary = useSession(s => latestRunningAssistant(s)?.publicReasoningSummary ?? null)
+  const localPublicSummary = useSession(s => latestOpenPublicSummary(s) ?? null)
   // Subscribe only to the event timestamp, not the private reasoning content.
   const reasoningActivityAt = useSession(s => latestRunningAssistant(s)?.reasoningActivityAt ?? null)
   const timeline = useSession(s => s.chat.timeline)
@@ -256,7 +276,13 @@ export function ChatView({
     () => transientSteering.filter(item => !durableUserMessageIds.has(String(item.messageId))),
     [durableUserMessageIds, transientSteering],
   )
-  const progress = useMemo(() => turnProgress(timeline, chatNodes), [chatNodes, timeline])
+  const progress = useMemo(() => {
+    const state = turnProgress(timeline, chatNodes)
+    if (state === null || localPublicSummary === null) return state
+    if (state.publicReasoningSummary !== undefined
+      && (state.publicReasoningSummary.receivedAt ?? 0) >= (localPublicSummary.receivedAt ?? 0)) return state
+    return { ...state, publicReasoningSummary: localPublicSummary, summaryIsLast: true as const }
+  }, [chatNodes, timeline, localPublicSummary])
   // Keep the local submission until either durable user OR durable steering
   // owns it. Steering and transcript streams can arrive in either order.
   const pendingSubmitDurable = useMemo(() => {

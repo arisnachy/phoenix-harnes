@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import { spawnSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs'
@@ -65,5 +66,41 @@ test('Windows DPAPI opt-in store survives reopen without writing a clear certifi
     disableRemembered(dir);assert.equal(rememberedOptIn(dir),false)
     store.clearGateway();store.close();store=await openRememberedStore(dir)
     assert.equal(store?.gateway(),undefined)
+  }finally{store?.close();if(dirname(resolve(dir))===resolve(tmpdir()))rmSync(dir,{ recursive:true,force:true })}
+})
+
+test('remembered phone authenticates after two independent Windows Host processes, without a new QR', { skip:process.platform!=='win32' }, async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'phoenix-cold-pairing-'))
+  let store:EncryptedPairingStore|undefined
+  try{
+    store=await openRememberedStore(dir,true);assert.ok(store)
+    const pairs=new Pairings(Date.now,store)
+    const phone=generateKeyPairSync('ec',{ namedCurve:'prime256v1' })
+    const proof=(text:string)=>sign('sha256',Buffer.from(text),phone.privateKey).toString('base64')
+    const token=pairs.invite('workspace','chat1',['session.read'])
+    const id=pairs.claim(token,phone.publicKey.export({ type:'spki',format:'der' }).toString('base64'),proof(token))
+    pairs.confirm(id)
+    store.setGateway({ address:'192.168.1.10',overlay:false,cert:'synthetic-cert',key:'synthetic-key' })
+    enableRemembered(dir);pairs.suspend();store.close();store=undefined
+    const protocol=new URL('../src/protocol.ts',import.meta.url).href
+    const remembered=new URL('../src/remembered.ts',import.meta.url).href
+    const program=`import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
+      import {Pairings} from ${JSON.stringify(protocol)};
+      import {openRememberedStore,rememberedOptIn} from ${JSON.stringify(remembered)};
+      const p=JSON.parse(readFileSync(0,'utf8'));assert.ok(rememberedOptIn(p.dir));
+      const store=await openRememberedStore(p.dir);assert.ok(store);const pairs=new Pairings(Date.now,store);
+      assert.equal(pairs.list()[0].id,p.id);assert.equal(pairs.list()[0].confirmed,true);
+      if(p.replay)assert.throws(()=>pairs.authorize(p.replay.raw,p.replay.signature));
+      pairs.authorize(p.raw,p.signature);pairs.suspend();store.close();`
+    const request=(counter:number)=>{const raw=JSON.stringify({ version:1,deviceId:id,workspace:'workspace',session:'chat1',counter,timestamp:Date.now(),requestId:`cold-request-${counter}`,command:{ kind:'session.read' } });return { raw,signature:proof(raw) }}
+    const first=request(1)
+    for(const [current,replay] of [[first,undefined],[request(2),first]] as const){
+      const run=spawnSync(process.execPath,['--experimental-strip-types','--input-type=module','-e',program],{
+        input:JSON.stringify({ dir,id,...current,replay }),encoding:'utf8',timeout:20000,windowsHide:true })
+      assert.equal(run.status,0,run.stderr||String(run.error??''))
+    }
+    store=await openRememberedStore(dir);assert.ok(store)
+    const final=new Pairings(Date.now,store);final.revoke(id);final.suspend();store.close();store=undefined
+    store=await openRememberedStore(dir);assert.ok(store);assert.equal(new Pairings(Date.now,store).list().length,0)
   }finally{store?.close();if(dirname(resolve(dir))===resolve(tmpdir()))rmSync(dir,{ recursive:true,force:true })}
 })

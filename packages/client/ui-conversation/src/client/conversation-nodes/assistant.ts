@@ -362,7 +362,7 @@ export const assistantDefinition: ConversationNodeDefinition<AssistantState> = {
   buildViewNode: (context) => {
     const projected = projectAssistant(context)
     if (projected === undefined) return null
-    if (projected.settled === undefined && !projected.visible) {
+    if (projected.settled === undefined && !projected.visible && projected.data.publicReasoningSummary === undefined) {
       const state = context.state ?? fallbackState(context)
       if (state === undefined) return null
       const current = context.current.get('chat')

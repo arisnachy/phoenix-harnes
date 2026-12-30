@@ -184,6 +184,37 @@ describe('goal completion judge', () => {
     expect(JSON.stringify(finalPrompts)).toContain('operationally silent')
   })
 
+  it('starts both independent reviewers on a Windows capability catalog without unknown tools', async () => {
+    const available = ['pwsh', 'read', 'glob', 'grep', 'session_search', 'dangerous_tool']
+    const start = vi.fn(async (_name: string, request: Record<string, unknown>) => {
+      const filter = request.toolFilter as { allow: string[] }
+      if (filter.allow.some(name => !available.includes(name))) throw new Error('unknown global tool')
+      if (request.label === 'goal-adversarial-tester' && !filter.allow.includes('pwsh')) throw new Error('no execution capability')
+      return {
+        result: Promise.resolve({
+          output: [],
+          stopReason: 'completed' as const,
+          structured: structuredGateResponse(request.label) ?? {
+            verdict: 'pass', summary: 'Verified', findings: [], required_changes: [],
+          },
+        }),
+        dispose: async () => {},
+      }
+    })
+    const result = await judgeGoalCompletion({
+      subagents: { getProvider: () => provider() as never, start: start as never },
+      provider: 'spawn', parent, objective, round: 2,
+      signal: new AbortController().signal,
+      availableTools: available,
+    })
+    expect(result.verdict).toBe('pass')
+    expect(start).toHaveBeenCalledWith('spawn', expect.objectContaining({
+      label: 'goal-adversarial-tester', toolFilter: { allow: ['pwsh', 'read', 'glob', 'grep'] },
+    }))
+    expect(start).toHaveBeenCalledWith('spawn', expect.objectContaining({
+      label: 'goal-completion-judge', toolFilter: { allow: ['read', 'glob', 'grep', 'session_search'] },
+    }))
+  })
   it('keeps the goal open when the judge requires changes', async () => {
     const result = await judgeGoalCompletion({
       subagents: {

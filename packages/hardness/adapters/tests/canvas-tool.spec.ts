@@ -1,7 +1,10 @@
 import { CallId } from '@phoenix-ai/dsh-llm'
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { ToolRunContext } from '@phoenix-ai/dsh-tools'
 import { describe, expect, it, vi } from 'vitest'
-import { createPhoenixCanvasTool, PHOENIX_CANVAS_MIME } from '../src/canvas-tool.ts'
+import { createPhoenixCanvasTool, createPhoenixWebsitePreviewTool, PHOENIX_CANVAS_MIME } from '../src/canvas-tool.ts'
 
 function execution(onConclude: () => void = () => {}): ToolRunContext {
   const callId = CallId('canvas-1')
@@ -91,4 +94,104 @@ describe('phoenix_canvas tool', () => {
       artifact: { executable: false },
     })
   })
+})
+
+describe('professional website preview', () => {
+  it('does not treat a website presentation as completed visual review', async () => {
+    const concludeTurn = vi.fn()
+    const value = await createPhoenixCanvasTool().execute({
+      title: 'Clinic', html: '<main><h1>Clinic</h1></main>', purpose: 'website',
+    }, execution(concludeTurn))
+    expect(concludeTurn).not.toHaveBeenCalled()
+    expect(value).toMatchObject({ visualQualityVerified: false })
+  })
+
+  it('rejects unresolved image placeholders before publishing', async () => {
+    const concludeTurn = vi.fn()
+    await expect(createPhoenixCanvasTool().execute({
+      title: 'Site', html: '<img src="phoenix-image:1" alt="Coffee">', purpose: 'website',
+    }, execution(concludeTurn))).rejects.toThrow('image')
+    expect(concludeTurn).not.toHaveBeenCalled()
+  })
+})
+
+describe('website image admission', () => {
+  const data = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jMncAAAAASUVORK5CYII=', 'base64')
+  const attachment = { attachmentId: 'fixture-image', mediaType: 'image/png', bytes: data.length, width: 1, height: 1 }
+  const block = { type: 'image', attachment }
+  const userImage = { type: 'user/message', data: { source: { kind: 'user' }, content: [block] } }
+  const turn = { type: 'turn/start' }
+  const run = (events: unknown[]): ToolRunContext => ({
+    ...execution(), agent: { session: { events }, ctx: { get: () => undefined } } as unknown as NonNullable<ToolRunContext['agent']>,
+  })
+  const args = {
+    title: 'Coffee shop', purpose: 'website',
+    html: '<main><img src="phoenix-image:1" alt="Coffee shop photograph"></main>',
+  }
+
+  it('embeds actual verified current-turn bytes in the presentation, not a path', async () => {
+    const reader = vi.fn(async () => ({ ref: attachment, data }))
+    const tool = createPhoenixCanvasTool(reader as unknown as NonNullable<Parameters<typeof createPhoenixCanvasTool>[0]>)
+    const value = await tool.execute(args, run([turn, userImage]))
+    expect(reader).toHaveBeenCalledOnce()
+    expect(tool.output.presentationMeta?.(args, value as never)).toMatchObject({
+      artifact: { data: '<main><img src="data:image/png;base64,' + data.toString('base64') + '" alt="Coffee shop photograph"></main>' },
+    })
+    expect(value).toMatchObject({ visualQualityVerified: false, imageReceipts: [expect.stringMatching(/^1:[a-f0-9]{64}$/)] })
+  })
+
+  it('ignores past turns and rejects failed or unrelated tool images', async () => {
+    const reader = vi.fn(async () => ({ ref: attachment, data }))
+    const tool = createPhoenixCanvasTool(reader as unknown as NonNullable<Parameters<typeof createPhoenixCanvasTool>[0]>)
+    await expect(tool.execute(args, run([userImage, turn]))).rejects.toThrow('image')
+    await expect(tool.execute(args, run([userImage]))).rejects.toThrow('image')
+    await expect(tool.execute(args, run([turn, { type: 'tool/result', data: {
+      error: true, message: { source: { callId: 'failed' }, content: [{ content: [block] }] },
+    } }]))).rejects.toThrow('image')
+    expect(reader).not.toHaveBeenCalled()
+  })
+
+  it('includes images from a successful native image_generation call in this turn', async () => {
+    const reader = vi.fn(async () => ({ ref: attachment, data }))
+    const tool = createPhoenixCanvasTool(reader as unknown as NonNullable<Parameters<typeof createPhoenixCanvasTool>[0]>)
+    const value = await tool.execute(args, run([turn,
+      { type: 'tool/call', data: { callId: 'image-1', name: 'image_generation' } },
+      { type: 'tool/result', data: { message: { source: { callId: 'image-1' }, content: [{ content: [block] }] } } },
+    ]))
+    expect(value).toMatchObject({ imageReceipts: [expect.stringMatching(/^1:[a-f0-9]{64}$/)] })
+  })
+
+  it('rejects a receipt whose bytes or type do not match', async () => {
+    const reader = vi.fn(async () => ({ ref: { ...attachment, mediaType: 'image/jpeg' }, data }))
+    const tool = createPhoenixCanvasTool(reader as unknown as NonNullable<Parameters<typeof createPhoenixCanvasTool>[0]>)
+    await expect(tool.execute(args, run([turn, userImage]))).rejects.toThrow('receipt')
+    const corruptReader = async () => ({ ref: attachment, data: Buffer.alloc(data.length) })
+    const corrupt = createPhoenixCanvasTool(corruptReader as unknown as NonNullable<Parameters<typeof createPhoenixCanvasTool>[0]>)
+    await expect(corrupt.execute(args, run([turn, userImage]))).rejects.toThrow('image')
+  })
+})
+
+it('previews native workspace HTML even if the general Canvas tool is unavailable', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'phoenix-site-'))
+  const outside = mkdtempSync(join(tmpdir(), 'phoenix-outside-'))
+  try {
+    const source = '<html lang="es"><body><main><h1>Original site</h1></main></body></html>'
+    writeFileSync(join(root, 'index.html'), source)
+    writeFileSync(join(outside, 'private.html'), source)
+    const conclude = vi.fn()
+    const exec = { ...execution(conclude),
+      agent: { session: { header: { cwd: root }, events: [] } } as unknown as NonNullable<ToolRunContext['agent']>,
+    }
+    const args = { title: 'Native site', file_path: 'index.html' }
+    const tool = createPhoenixWebsitePreviewTool()
+    const value = await tool.execute(args, exec)
+    expect(tool.output.presentationMeta?.(args, value as never)).toMatchObject({
+      artifact: { mime: 'application/vnd.phoenix.website+html', data: source },
+    })
+    expect(conclude).not.toHaveBeenCalled()
+    await expect(tool.execute({ ...args, file_path: join(outside, 'private.html') }, exec)).rejects.toThrow()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
+  }
 })

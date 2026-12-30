@@ -1114,6 +1114,7 @@ export class ReactLoopAgent implements Agent {
       const traceLocalLatency = localLatency && process.env.PHOENIX_TOKEN_AUDIT_CONSOLE === '1'
       let firstChunkMs: number | undefined
       let firstTextMs: number | undefined
+      let firstPublicSummaryMs: number | undefined
       let streamOutcome: 'completed' | 'error' | 'aborted' = 'error'
       let failureCode: string | undefined
       const assembler = new BlockAssembler()
@@ -1125,9 +1126,17 @@ export class ReactLoopAgent implements Agent {
       const localSummary = localLatency && summaryEnabled && !holdCandidate
         ? new LocalReasoningSummary(typeof locale === 'string' && locale ? locale : language ?? 'en', (index, publicSummary) => {
           if (signal.aborted) return
+          firstPublicSummaryMs ??= Date.now() - streamStartedAt
           const chunk = { type: 'reasoning-delta' as const, index, text: '', publicSummary }
           chunkSeqs.push(this.session.append('assistant/chunk', { turn, step, chunk }).seq)
         }) : undefined
+      // Generate a concrete, separately labelled initial focus from the user's
+      // public request during provider prefill. Never wait for it or publish a
+      // synthetic status; the summary engine rejects unsafe or generic output.
+      if (localSummary && step === 1 && isTextOnlyHumanBatch(currentHumans)) {
+        const humanGoal = currentHumans.at(-1)?.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
+        if (humanGoal) localSummary.seedPublicFocus(humanGoal)
+      }
       this.modelBoundaryActive = true
       try {
         const stream = preparedCall?.stream(request) ?? this.loopCtx.llm.stream(request)
@@ -1215,7 +1224,8 @@ export class ReactLoopAgent implements Agent {
       } finally {
         localSummary?.close()
         const summaryDiagnostics = localSummary?.diagnostics()
-        if (summaryDiagnostics && summaryDiagnostics.observedChunks > 0 && (traceLocalLatency || summaryDiagnostics.emitted === 0)) {
+        if (summaryDiagnostics && (summaryDiagnostics.observedChunks > 0 || summaryDiagnostics.requested > 0)
+          && (traceLocalLatency || summaryDiagnostics.emitted === 0)) {
           console.info('[PHOENIX PUBLIC SUMMARY] ' + JSON.stringify({ turn, step, ...summaryDiagnostics }))
         }
         this.modelBoundaryActive = false
@@ -1223,6 +1233,13 @@ export class ReactLoopAgent implements Agent {
           (process as EventEmitter).emit('phoenix:telemetry:usage', {
             id: auditId, stepPreparationMs, requestBuildMs: streamStartedAt - requestStartedAt,
             firstChunkMs, firstTextMs, streamMs: Date.now() - streamStartedAt,
+            ...summaryDiagnostics === undefined ? {} : {
+              summaryFirstMs: firstPublicSummaryMs, summaryObservedChunks: summaryDiagnostics.observedChunks,
+              summaryRequested: summaryDiagnostics.requested, summaryEmitted: summaryDiagnostics.emitted,
+              summaryRejected: summaryDiagnostics.rejected, summaryCancelled: summaryDiagnostics.cancelled,
+              summaryUnavailable: summaryDiagnostics.unavailable, summaryBlockedSamples: summaryDiagnostics.blockedSamples,
+              summaryPendingAtClose: summaryDiagnostics.pendingAtClose,
+            },
             streamOutcome: signal.aborted ? 'aborted' : streamOutcome, failureCode,
           })
         }

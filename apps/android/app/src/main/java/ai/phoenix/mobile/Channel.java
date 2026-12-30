@@ -14,7 +14,7 @@ import java.util.UUID;
 import javax.net.ssl.*;
 import org.json.JSONObject;
 
-final class Channel {
+final class Channel implements VoiceTransport {
     private final SharedPreferences prefs;
     private static final String ALIAS = "phoenix-mobile-v1";
     private String tlsPin;private SSLSocketFactory tlsFactory;
@@ -95,6 +95,8 @@ final class Channel {
         return "No se pudo vincular. Comprueba que el acceso privado está activo y genera un QR nuevo.";
     }
     synchronized void pair(JSONObject target) throws Exception {
+        // Never overwrite the existing Keystore identity on a repeated scan.
+        if(prefs.contains("target"))throw new AccessRejected();
         KeyPairGenerator gen = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore");
         gen.initialize(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
             .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1")).setDigests(KeyProperties.DIGEST_SHA256).build());
@@ -107,7 +109,7 @@ final class Channel {
         if (!prefs.edit().putString("target",config.put("deviceId",id).toString()).putLong("counter",0).commit()) throw new IOException();
     }
 
-    synchronized JSONObject request(String kind, String text) throws Exception {
+    @Override public synchronized JSONObject request(String kind, String text) throws Exception {
         JSONObject command = new JSONObject().put("kind",kind);
         if (text != null) command.put("text",text);
         return request(command);
@@ -115,9 +117,43 @@ final class Channel {
 
     private volatile boolean changingChat;
     void chatReady(){changingChat=false;}
-    synchronized JSONObject request(JSONObject command) throws Exception {
+    @Override public synchronized JSONObject request(JSONObject command) throws Exception {
+        return requestBound(command,null,false);
+    }
+
+    /** Create the immutable call identity without waiting on the network lock. */
+    CallLease newCall(){return new CallLease(new CallLeaseIdentity(prefs.getString("target","")));}
+    final class CallLease implements VoiceTransport {
+        private final CallLeaseIdentity identity;
+        CallLease(CallLeaseIdentity identity){this.identity=identity;}
+        @Override public JSONObject request(String kind,String text)throws Exception{
+            JSONObject command=new JSONObject().put("kind",kind);
+            if(text!=null)command.put("text",text);
+            return request(command);
+        }
+        @Override public JSONObject request(JSONObject original)throws Exception{
+            JSONObject command=new JSONObject(original.toString());
+            String kind=command.getString("kind");
+            if(!kind.equals("session.read")){
+                if(!java.util.Arrays.asList("voice.start","voice.frame","voice.speak","voice.next","voice.cancel").contains(kind))throw new AccessRejected();
+                command.put("call",identity.id);
+            }
+            JSONObject reply=requestBound(command,identity,false);
+            if(kind.equals("voice.start")&&!identity.id.equals(reply.optString("call")))throw new AccessRejected();
+            return reply;
+        }
+        void close(){identity.close();}
+        void end()throws Exception{
+            identity.close();
+            requestBound(new JSONObject().put("kind","voice.end").put("call",identity.id),identity,true);
+        }
+    }
+
+    private synchronized JSONObject requestBound(JSONObject command,CallLeaseIdentity identity,boolean ending) throws Exception {
         if(changingChat)throw new AccessRejected();
-        JSONObject dest = new JSONObject(prefs.getString("target",""));
+        String target=prefs.getString("target","");
+        if(identity!=null&&!identity.permits(target,ending))throw new AccessRejected();
+        JSONObject dest = new JSONObject(target);
         long next = prefs.getLong("counter",0)+1;
         if (!prefs.edit().putLong("counter",next).commit()) throw new IOException();
         JSONObject payload = new JSONObject().put("version",1).put("requestId",UUID.randomUUID().toString())

@@ -1961,3 +1961,31 @@ describe('ChatView', () => {
     expect(failedView.container.querySelector('[data-state="error"]')).not.toBeNull()
   })
 })
+
+it('shows a hidden public summary beside the mascot during prefill, not a blank reply or generic status', () => {
+  const startTime = Date.now()
+  const base = chatSnapshotFixture({ nodes: [user(1, 'Compara refrigeración')], turnTimings: new Map([[1, { startTime }]]) })
+  const turn = base.timeline.turns.get(1)!
+  const paragraph = 'Comparo el consumo energético de los equipos.'
+  const summaryNode: ReturnType<typeof base.nodes.values>[number] = {
+    key: 'summary-only', id: '1:1', target: 'chat', anchorSeq: 2, kind: 'assistant-step',
+    location: { kind: 'turn', turn }, visibility: 'hidden',
+    data: { status: 'running', turn: 1, step: 1, blocks: [], time: startTime,
+      publicReasoningSummary: { title: 'Enfoque inicial', paragraph, receivedAt: startTime } },
+  }
+  const chat = { ...base,
+    nodes: {
+      get: (key: string) => key === summaryNode.key ? summaryNode : base.nodes.get(key),
+      values: () => [...base.nodes.values(), summaryNode],
+    },
+    locations: { getTurn: (n: number) => n === 1 ? [...base.locations.getTurn(n), summaryNode.key] : base.locations.getTurn(n),
+      getStep: (...args: Parameters<typeof base.locations.getStep>) => base.locations.getStep(...args) },
+  }
+  const h = makeHarness({ chat, running: true, turnTimings: new Map([[1, { startTime }]]) }, undefined, makeTranslate(es, commonEs))
+  const view = render(<h.ChatView {...h.props} />)
+  const status = view.container.querySelector('[data-public-progress="true"]')
+  expect(status?.textContent).toContain(paragraph)
+  expect(view.container.querySelector('[data-chat-flow-key="summary-only"]')).toBeNull()
+  act(() => h.set({ running: false, chat: chatSnapshotFixture({ nodes: [user(1, 'Compara refrigeración')], turnTimings: new Map([[1, { startTime, endTime: Date.now() }]]), turnEnds: new Map([[1, 3]]) }) }))
+  expect(view.queryByText(paragraph)).toBeNull()
+})

@@ -12,12 +12,25 @@ export class MobileSpeech {
 
   constructor(recognize: Recognize) { this.recognize = recognize }
 
-  async accept(device: string, frame: VoiceFrame, authorized: () => boolean, submit: Submit) {
+  /** Admit synchronously, then recognize asynchronously. A scoped mobile call
+   * need not keep its signed channel locked during a slow local ASR pass. */
+  begin(device: string, frame: VoiceFrame, authorized: () => boolean, submit: Submit):
+    { status:'receiving' } | { status:'accepted'; completion:Promise<{ status:string; text?:string }> } {
     if (!authorized() || this.jobs.has(device) || this.jobs.size >= 2) throw new Error('Voice unavailable')
     const pcm = this.frames.accept(device, frame)
     if (!pcm) return { status:'receiving' }
     const controller = new AbortController()
     this.jobs.set(device,controller)
+    const completion = this.finish(device,pcm,controller,authorized,submit)
+    return { status:'accepted',completion }
+  }
+
+  async accept(device: string, frame: VoiceFrame, authorized: () => boolean, submit: Submit) {
+    const receipt=this.begin(device,frame,authorized,submit)
+    return receipt.status==='accepted'?await receipt.completion:receipt
+  }
+
+  private async finish(device:string,pcm:Buffer,controller:AbortController,authorized:()=>boolean,submit:Submit) {
     try {
       const text = (await this.recognize(pcm,controller.signal)).trim()
       controller.signal.throwIfAborted()

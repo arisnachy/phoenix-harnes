@@ -1,6 +1,7 @@
 /** Independent adversarial verification executed before the final completion judge. */
 
 import { awaitAbortable } from './await-abortable.ts'
+import { hasCompleteNativeDeliveryEvidence, renderGoalDeliveryEvidence } from './delivery-evidence.ts'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import type { ContentBlock, LlmRuntime } from '@phoenix-ai/dsh-llm'
 import type { SubagentRuntime } from '@phoenix-ai/dsh-subagent'
@@ -523,11 +524,19 @@ export async function runAdversarialCompletionGate(input: {
   readonly llm?: Pick<LlmRuntime, 'resolveModelInfo'>
   readonly provider: string
   readonly parent: Agent
+  readonly availableTools?: readonly string[]
+  readonly deliveryEvidence?: object
   readonly objective: string
   readonly round: number
   readonly signal: AbortSignal
 }): Promise<GoalCompletionGateResult> {
   if (input.subagents === undefined) return unavailable('No independent tester runtime is mounted.')
+  const available = input.availableTools === undefined ? undefined : new Set(input.availableTools)
+  const executionTools = available === undefined ? [...EXECUTION_TOOLS]
+    : ['bash', 'pwsh', 'read', 'read_image', 'glob', 'grep'].filter(name => available.has(name))
+  if (!executionTools.includes('bash') && !executionTools.includes('pwsh')) {
+    return unavailable('No authorized shell capability is currently available for executable clean-room verification.')
+  }
   const provider = reviewProvider(input.subagents, input.provider, input.parent)
   if (provider === undefined) {
     return unavailable(input.parent.options.provider === 'openai-codex'
@@ -588,6 +597,19 @@ export async function runAdversarialCompletionGate(input: {
       + `Candidate completion round: ${input.round}\n`
       + `Fresh adversarial cases designed without workspace access: ${JSON.stringify(cases)}\n`
       + `Locked verifier-owned criteria: ${JSON.stringify(contract.criteria)}\n\n`
+      + renderGoalDeliveryEvidence(input.deliveryEvidence)
+      + (!contract.softwareLike && hasCompleteNativeDeliveryEvidence(input.deliveryEvidence)
+        ? 'Verified native documentary scope: the Host has already independently checked the complete lifecycle, '
+          + 'version sequence and delivered data fingerprints. Reuse those facts for those precise obligations; '
+          + 'do not search or rebuild the host repository, relaunch the goal, or repeat receipt discovery. '
+          + 'Still independently inspect the actual document, compare its contents to every locked requirement, '
+          + 'execute relevant adversarial checks and open/read a verified copy in a clean temporary directory. '
+          + 'A single reproducible inspection or checksum may support multiple checks; do not repeat identical commands. '
+          + 'For a non-executable artifact, startup means opening/reading the delivered format successfully, '
+          + 'not inventing an application build. If a required rendered view is not verified, record that limitation. '
+          + 'If the original requirement actually includes host implementation or runtime behavior, test that behavior. '
+          + 'Never infer a semantic, visual, startup, or clean-room pass from a native receipt alone.\n'
+        : '')
       + 'Act as the independent completion Tester, not the Builder. Inspect the implementation only now. Verify all six dimensions separately: '
       + 'requirements, Builder-owned tests, fresh adversarial tests, startup, artifact integrity, and clean-room verification. '
       + 'The evidence_ledger MUST include every locked criterion_id exactly once with the exact criterion text and mandatory=true. '
@@ -615,7 +637,7 @@ export async function runAdversarialCompletionGate(input: {
     signal: input.signal,
     agentOptions,
     outputSchema: EXECUTION_SCHEMA,
-    toolFilter: { allow: [...EXECUTION_TOOLS] },
+    toolFilter: { allow: executionTools },
   })
   const executed = readExecution(executionRun.structured, contract)
   if (executed !== undefined) {

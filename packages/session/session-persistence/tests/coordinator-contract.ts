@@ -579,6 +579,33 @@ export function runCoordinatorContract(name: string, makeFixture: () => Promise<
       }
     })
 
+    it('restores an interrupted user steering turn without discarding its valid marker', async () => {
+      const fix = await makeFixture()
+      const { ctx, fiber } = await freshCtx(fix)
+      try {
+        const id = SessionId('current-steering-turn-end')
+        await ctx.sessionPersistence.create(meta(id, WORK))
+        const ended: SessionEvent = {
+          type: 'turn/end', seq: 1, time: 2,
+          data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } }, steering: true },
+        }
+        await ctx.sessionPersistence.append(id, [
+          { type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } }, ended,
+        ])
+        const snapshots = [
+          await ctx.sessionPersistence.inspect(id),
+          await ctx.sessionPersistence.readFrom(id, 1),
+          await ctx.sessionPersistence.load(id),
+        ]
+        for (const snapshot of snapshots) {
+          expect(snapshot.events.find(event => event.type === 'turn/end')).toEqual(ended)
+        }
+      } finally {
+        await fiber.dispose()
+        await fix.cleanup()
+      }
+    })
+
     it('rejects malformed persisted message events before returning them', async () => {
       const fix = await makeFixture()
       const { ctx, fiber } = await freshCtx(fix)
@@ -632,6 +659,22 @@ export function runCoordinatorContract(name: string, makeFixture: () => Promise<
             event: {
               type: 'turn/end', seq: 0, time: 1,
               data: { turn: 1, reason: { kind: 'completed', extra: true } },
+            } as unknown as SessionEvent,
+            message: 'malformed pre-react-loop turn/end',
+          },
+          {
+            id: 'invalid-steering-marker',
+            event: {
+              type: 'turn/end', seq: 0, time: 1,
+              data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } }, steering: false },
+            } as unknown as SessionEvent,
+            message: 'malformed pre-react-loop turn/end',
+          },
+          {
+            id: 'invalid-steering-completed',
+            event: {
+              type: 'turn/end', seq: 0, time: 1,
+              data: { turn: 1, reason: { kind: 'completed' }, steering: true },
             } as unknown as SessionEvent,
             message: 'malformed pre-react-loop turn/end',
           },

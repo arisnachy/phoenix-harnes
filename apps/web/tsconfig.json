@@ -57,6 +57,8 @@
     "tests/secure-login.e2e.ts",
     "tests/creative-viewers.e2e.ts",
     "tests/game-runtime-qa.e2e.ts",
+    "tests/website-runtime-qa.e2e.ts",
+    "website-runtime-qa.ts",
     "tests/eclipse-routing.e2e.ts",
     "tests/cold-blank-session.e2e.ts",
     "tests/stats-paged-history.e2e.ts",

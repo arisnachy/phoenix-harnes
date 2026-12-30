@@ -28,5 +28,10 @@ export class MobileVoiceDiagnostics {
       return result
     }catch(error){this.counts.failed++;this.lastFailure=kind;throw error}
   }
+  finishInput(status:'queued'|'silent'|'failed'):void{
+    if(status==='queued')this.counts.submitted++
+    if(status==='silent')this.counts.silent++
+    if(status==='failed'){this.counts.failed++;this.lastFailure='voice.frame'}
+  }
   snapshot(){return { ...this.counts,...(this.lastFailure?{ lastFailure:this.lastFailure }:{}) }}
 }

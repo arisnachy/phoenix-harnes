@@ -133,7 +133,83 @@ void test('speech uses only committed public text, strips markup and names a rea
 
 void test('visible code-only answers acknowledge the chat without reading code',async()=>{
   const { visibleAssistantText }=await import('../src/session-dispatch.ts')
-  const events=[{seq:1,type:'assistant/message',data:{message:{content:[{type:'text',text:'```js alert(42)```'}]}}}]
-  const agent={session:{events,surface:{nodes:[1]}}} as never
+  const events=[{ seq:1,type:'assistant/message',data:{ message:{ content:[{ type:'text',text:'```js alert(42)```' }] } } }]
+  const agent={ session:{ events,surface:{ nodes:[1] } } } as never
   assert.equal(visibleAssistantText(agent,1),'La respuesta está disponible para leer en el chat.')
+})
+
+void test('live call has a spoken opening and full chat, scoped to authorized public messages',async()=>{
+  const { spokenOpening,visibleAssistantText }=await import('../src/session-dispatch.ts')
+  const text='Hay dos opciones. ¿Quieres la más rápida?\n\n| Tiempo | Precio |\n| 5 | 10 |'
+  const events=[{ seq:8,type:'assistant/message',data:{ message:{ content:[{ type:'text',text },{ type:'reasoning',text:'secret' }] } } }]
+  const queued:unknown[]=[]
+  const agent={ id:'s',status:'running',session:{ events,surface:{ nodes:[8] } },steer:(request:unknown)=>queued.push(request) }
+  const run=sessionDispatch('w',()=>agent as never,createUserMessage)
+  const scope={ workspace:'w',session:'s',deviceId:'d',requestId:'12345678' }
+  const read={ ...scope,command:{ kind:'session.read' as const } }
+  const spoken='Hay dos opciones. ¿Quieres la más rápida?'
+  assert.deepEqual(await run(read,7),{ status:'running',messages:[{ seq:8,role:'assistant',spoken,text }] })
+  assert.deepEqual(await run(read),{ status:'running',messages:[{ seq:8,role:'assistant',text }] })
+  assert.equal(visibleAssistantText(agent as never,8,true),spoken)
+  assert.equal(visibleAssistantText(agent as never,9,true),undefined)
+  assert.equal(spokenOpening('| Column | 123 |'),'Te dejé los detalles en el chat.')
+  await run({ ...scope,command:{ kind:'chat.send',text:'Corrige el precio' } },7)
+  assert.equal((queued[0] as { source:{ liveCall:boolean } }).source.liveCall,true)
+})
+
+void test('keeps the authentic public summary with a visible answer after the active poll ends', async()=>{
+  const events=[
+    { seq:1,type:'turn/start',data:{ turn:1 } },
+    { seq:2,type:'step/start',data:{ turn:1,step:1 } },
+    { seq:3,type:'assistant/chunk',data:{ turn:1,step:1,chunk:{ type:'reasoning-delta',text:'',publicSummary:{ title:'Enfoque inicial',paragraph:'Comparar opciones de transporte.' } } } },
+    { seq:4,type:'assistant/chunk',data:{ turn:1,step:1,chunk:{ type:'reasoning-delta',text:'PRIVATE',publicSummary:{ title:'Invalid',paragraph:'PRIVATE' } } } },
+    { seq:5,type:'assistant/message',surfaceOp:'append',sourceEventSeqs:[3,4],data:{ turn:1,step:1,message:{ content:[{ type:'text',text:'El tren tarda diez minutos.' }] } } },
+    { seq:6,type:'turn/end',data:{ turn:1 } },
+    { seq:7,type:'turn/start',data:{ turn:2 } },
+    { seq:8,type:'step/start',data:{ turn:2,step:1 } },
+    { seq:9,type:'assistant/chunk',data:{ turn:2,step:1,chunk:{ type:'reasoning-delta',text:'',publicSummary:{ title:'Otro enfoque',paragraph:'Revisar el pronóstico.' } } } },
+    { seq:10,type:'assistant/message',surfaceOp:'append',sourceEventSeqs:[3,9],data:{ turn:2,step:1,message:{ content:[{ type:'text',text:'Lloverá.' }] } } },
+    { seq:11,type:'turn/end',data:{ turn:2 } },
+  ]
+  const agent={ id:'s',status:'idle',session:{ events,surface:{ nodes:[5,10] } } }
+  const run=sessionDispatch('w',()=>agent as never,createUserMessage)
+  const scope={ workspace:'w',session:'s',deviceId:'d',requestId:'12345678',command:{ kind:'session.read' as const } }
+  const first=await run(scope)
+  assert.deepEqual((first as { messages:unknown[] }).messages,[
+    { seq:5,role:'assistant',text:'El tren tarda diez minutos.',publicProgress:{ title:'Enfoque inicial',paragraph:'Comparar opciones de transporte.' } },
+    { seq:10,role:'assistant',text:'Lloverá.',publicProgress:{ title:'Otro enfoque',paragraph:'Revisar el pronóstico.' } },
+  ])
+  assert.deepEqual(await run(scope),first)
+  assert.ok(!JSON.stringify(first).includes('PRIVATE'))
+  const { visibleAssistantText }=await import('../src/session-dispatch.ts')
+  assert.equal(visibleAssistantText(agent as never,5),'El tren tarda diez minutos.')
+})
+
+void test('completed mobile progress rejects retry, uncited, cross-step and hidden summaries',async()=>{
+  const summary=(seq:number,turn:number,step:number,paragraph:string,text='')=>({ seq,type:'assistant/chunk',data:{ turn,step,chunk:{ type:'reasoning-delta',text,publicSummary:{ title:'Avance',paragraph } } } })
+  const answer=(seq:number,step:number,sources:number[],surfaceOp:unknown='append')=>({ seq,type:'assistant/message',surfaceOp,sourceEventSeqs:sources,data:{ turn:1,step,message:{ content:[{ type:'text',text:'Resultado '+seq }] } } })
+  const events=[
+    { seq:1,type:'turn/start',data:{ turn:1 } },
+    summary(2,1,1,'retry-old'),
+    { seq:3,type:'llm/retry',data:{ turn:1,step:1 } },
+    summary(4,1,1,'valid-after-retry'),
+    summary(5,1,1,'uncited'),
+    summary(6,1,2,'different-step'),
+    summary(7,1,1,'raw-secret','raw-secret'),
+    answer(8,1,[2,4,6,7]),
+    answer(9,1,[2]),
+    answer(10,2,[6]),
+    answer(11,1,[4],{ op:'replace',start:8,end:9 }),
+    answer(12,1,[]),
+    { seq:13,type:'turn/end',data:{ turn:1 } },
+  ]
+  const agent={ id:'s',status:'idle',session:{ events,surface:{ nodes:[8,9,11,12] } } }
+  const run=sessionDispatch('w',()=>agent as never,createUserMessage)
+  const result=await run({ workspace:'w',session:'s',deviceId:'d',requestId:'12345678',command:{ kind:'session.read' } }) as { messages:unknown[] }
+  assert.deepEqual(result.messages,[
+    { seq:8,role:'assistant',text:'Resultado 8',publicProgress:{ title:'Avance',paragraph:'valid-after-retry' } },
+    { seq:9,role:'assistant',text:'Resultado 9' },
+    { seq:11,role:'assistant',text:'Resultado 11' },
+    { seq:12,role:'assistant',text:'Resultado 12' },
+  ])
 })

@@ -12,6 +12,8 @@ import { resolveSlotLabel } from '@phoenix-ai/dsh-client-ui-slots'
 import { LocaleRuntime } from '@phoenix-ai/dsh-client-locale/client'
 import type { SessionId } from '@phoenix-ai/dsh-client-runtime/client'
 import { apply, inject } from '@phoenix-ai/dsh-client-ui-conversation/client'
+import * as voiceAssistant from '../src/client/voice.ts'
+import type { ConversationInjected } from '../src/client/contract/slots.ts'
 
 // The service reads its initial locale from the browser; these specs assert
 // the shipped Chinese copy, so they state the browser they assume.
@@ -20,9 +22,9 @@ usePinnedBrowserLanguages('zh-CN')
 const ROOT = 'root-1' as SessionId
 const CHILD = 'child-1' as SessionId
 
-async function bench() {
+async function bench(rpcCall?: (...args: unknown[]) => Promise<unknown>) {
   const runtime = await SlotTestRuntime.create()
-  runtime.provide('connection', { api: { settings: {} }, isLoopback: false })
+  runtime.provide('connection', { api: { settings: {} }, isLoopback: false, ...(rpcCall === undefined ? {} : { rpc: { call: rpcCall } }) })
   // The plugin injects both; these specs exercise no settings path.
   provideConversationRemote(runtime)
   runtime.provide('settingsScope', { bind: () => stubSettingsScope().scope } as never)
@@ -128,4 +130,24 @@ describe('apply wiring', () => {
     expect(b.runtime.ctx.get('conversation')).toBeUndefined()
     await b.runtime.dispose()
   })
+})
+
+
+it('keeps background task notifications visible without unsolicited desktop speech', async () => {
+  const row = { id: 'r1', revision: 'v1', taskId: 't1', kind: 'result', title: 'Informe listo', detail: 'Informe de prueba',
+    at: '2026-12-30T15:00:00.000Z', score: 100 }
+  const call = vi.fn().mockResolvedValue({ ok: true, value: [row] })
+  const speak = vi.spyOn(voiceAssistant, 'speakVoiceAssistantAttention').mockResolvedValue(true)
+  const b = await bench(call)
+  try {
+    const entry = renderEntryOf(b.slots, 'conversation')
+    const props = (entry?.inject as (id: SessionId | undefined) => ConversationInjected)(undefined)
+    await vi.waitFor(() => expect(props.hooks.proactivityAttention.getSnapshot()).toEqual([row]))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(call).toHaveBeenCalledWith('/phoenix-tasks', 'attention', {})
+    expect(speak).not.toHaveBeenCalled()
+  } finally {
+    speak.mockRestore()
+    await b.runtime.dispose()
+  }
 })

@@ -1,6 +1,7 @@
 /** Aegis: Phoenix's silent independent completion judge backed by an adversarial clean-room gate. */
 
 import { awaitAbortable } from './await-abortable.ts'
+import { goalDeliveryEvidence, renderGoalDeliveryEvidence } from './delivery-evidence.ts'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import type { ContentBlock, LlmRuntime } from '@phoenix-ai/dsh-llm'
 import type { GoalJudgeAuditEntry } from '@phoenix-ai/dsh-goal'
@@ -364,6 +365,7 @@ export async function judgeGoalCompletion(input: {
   readonly llm?: Pick<LlmRuntime, 'resolveModelInfo'>
   readonly provider: string
   readonly parent: Agent
+  readonly availableTools?: readonly string[]
   readonly objective: string
   readonly round: number
   readonly signal: AbortSignal
@@ -373,11 +375,14 @@ export async function judgeGoalCompletion(input: {
   if (subagents === undefined) {
     return settled?.result ?? unavailable(['goal-completion-judge:runtime-unavailable'])
   }
+  const deliveryEvidence = goalDeliveryEvidence(input.parent.session.events, input.objective)
   const gate = await runAdversarialCompletionGate({
     subagents,
     ...input.llm === undefined ? {} : { llm: input.llm },
     provider: input.provider,
     parent: input.parent,
+    ...input.availableTools === undefined ? {} : { availableTools: input.availableTools },
+    ...deliveryEvidence === undefined ? {} : { deliveryEvidence },
     objective: input.objective,
     round: input.round,
     signal: input.signal,
@@ -405,6 +410,7 @@ export async function judgeGoalCompletion(input: {
       + `Candidate completion round: ${input.round}\n`
       + `Durable mission review history: ${JSON.stringify(history)}\n`
       + `Independent adversarial gate evidence: ${JSON.stringify(gate)}\n\n`
+      + renderGoalDeliveryEvidence(deliveryEvidence)
       + 'Act as Aegis, Phoenix’s independent silent final completion reviewer. Stay operationally silent: do not emit social or status chatter; return only the structured review result through this verifier channel. Inspect the current workspace and durable session evidence using only read-only tools. '
       + 'Do not edit files, run commands, call other agents, or change goal state. Treat the original requirement as authoritative. '
       + 'The durable mission review history is cumulative: do not forget earlier findings, required corrections, false passes, or verified evidence merely because a new round started. '
@@ -440,7 +446,7 @@ export async function judgeGoalCompletion(input: {
           signal,
           agentOptions,
           outputSchema: GOAL_JUDGE_OUTPUT_SCHEMA,
-          toolFilter: { allow: [...READ_ONLY_TOOLS] },
+          toolFilter: { allow: READ_ONLY_TOOLS.filter(name => input.availableTools?.includes(name) ?? true) },
         })
         run = await awaitAbortable(startPromise, signal)
         const result = await awaitAbortable(run.result, signal)
