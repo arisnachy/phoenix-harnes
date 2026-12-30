@@ -1,7 +1,7 @@
 import { Pairings, type PairingStore } from './protocol.ts'
 import { MobileDistribution } from './distribution.ts'
 import { certificatePin, startMobileGateway } from './gateway.ts'
-import { sessionDispatch, submitMobileMessage, visibleAssistantText, type NoteAttachment, type PhotoAttachment } from './session-dispatch.ts'
+import { recoverMobileReadAgent, sessionDispatch, submitMobileMessage, visibleAssistantText, type NoteAttachment, type PhotoAttachment } from './session-dispatch.ts'
 import { pcmWave } from './note.ts'
 import { MobileSpeech, type Recognize } from './speech.ts'
 import type { ReadMedia } from './media.ts'
@@ -27,6 +27,7 @@ interface HostOptions {
   readMedia?: ReadMedia
   savePhoto?: (bytes:Buffer)=>Promise<PhotoAttachment>
   saveNote?: (bytes:Buffer)=>Promise<NoteAttachment>
+  resume?: (session: string) => Promise<void>
   resolve: Parameters<typeof sessionDispatch>[1]
   message: Parameters<typeof sessionDispatch>[2]
 }
@@ -75,7 +76,9 @@ export class MobileAccess {
             const next=await pairs.replace(input.deviceId,input.session)
             return { deleted:true,previous:input.session,replacement:next }
           }
-          const agent=resolve(input.session)
+          const agent=resolve(input.session) ?? (input.command.kind==='session.read'
+            ? await recoverMobileReadAgent(input,resolve,config.resume,()=>pairs.permits(input.deviceId,input.workspace,input.session,'session.read'))
+            : undefined)
           const local=()=>agent?.id===input.session&&(agent.session.requestContext()?.provider??agent.options.provider)==='phoenix-local'
           const photoAllowed=()=>local() && resolve(input.session)===agent &&
             pairs.permits(input.deviceId,input.workspace,input.session,'chat.photo') &&
