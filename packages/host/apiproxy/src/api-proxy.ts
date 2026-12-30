@@ -135,6 +135,7 @@ import {
 } from '@phoenix-ai/dsh-api-remotes'
 import { canOpenNativePath, openNativePath, openNativeTextFile } from './native-path-opener.ts'
 import type {} from './client-reality.ts'
+import { recoverColdDeliveries } from './live-delivery-recovery.ts'
 
 /** Page size when history is called without maxMessages. */
 const DEFAULT_MAX_MESSAGES = 50
@@ -1474,6 +1475,62 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
       (await composeAgent(resolveSessionPreset({ header: meta, events }))).setup,
     onOwnedHandle: rememberSessionOwner,
     isDeletingSession: id => deletingSessions.has(id),
+  })
+
+  // Restore explicitly authorized live-delivery Goals even when no client
+  // reopens the conversation. All leases use the normal Host resolver.
+  ctx.inject(['sessionPersistence'], (restoreCtx) => {
+    const controller = new AbortController()
+    const negative = new Map<SessionId, string>()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const schedule = (delay: number) => {
+      if (controller.signal.aborted) return
+      timer = setTimeout(() => { void sweep() }, delay)
+      timer.unref?.()
+    }
+    async function sweep(): Promise<void> {
+      try {
+        const persistence = restoreCtx.sessionPersistence
+        if (typeof persistence.listSnapshots !== 'function') return
+        await recoverColdDeliveries({
+          snapshots: () => persistence.listSnapshots(controller.signal),
+          inspect: id => persistence.inspect(id, controller.signal),
+          hasActiveGoal: async (id) => {
+            const cache = ctx.get('sessionProjectionCache')
+            if (!cache) return undefined
+            try {
+              const snapshot = await cache.coldSnapshot(id, controller.signal)
+              const goal = snapshot.values.goal
+              return goal === undefined ? undefined : goal?.goal.phase === 'active'
+            } catch {
+              return undefined
+            }
+          },
+          resume: async (id) => {
+            const result = await agentFor(id)
+            if ('error' in result) {
+              restoreCtx.logger.warn('live delivery cold recovery deferred: ' + result.error.code)
+              return false
+            }
+            return true
+          },
+          isLive: id => ctx.agents.get(id) !== undefined,
+          isDeleting: id => deletingSessions.has(id),
+          now: Date.now,
+          onError: (_id, error) => ctx.logger.warn('live delivery cold inspection deferred: ' + String(error)),
+          signal: controller.signal,
+        }, negative)
+      } catch (error: unknown) {
+        if (!controller.signal.aborted) ctx.logger.warn('live delivery cold recovery sweep deferred: ' + String(error))
+      } finally {
+        schedule(30_000)
+      }
+    }
+    schedule(1500)
+    restoreCtx.effect(() => () => {
+      controller.abort()
+      if (timer) clearTimeout(timer)
+    }, 'live-delivery: cold recovery')
   })
 
   /** Send one transient frame to every connected mux consumer. */

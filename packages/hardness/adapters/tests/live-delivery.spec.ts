@@ -2,11 +2,11 @@ import type { ToolRunContext } from '@phoenix-ai/dsh-tools'
 import { afterEach, expect, it, vi } from 'vitest'
 import { deliveryPrompt, liveDeliveryTools } from '../src/live-delivery.ts'
 
-function fixture(events: unknown[] = []) {
+function fixture(events: unknown[] = [], flush = vi.fn(async () => true)) {
   const tools = liveDeliveryTools()
   const controller = new AbortController()
   const session = { events, append: (type: string, data: unknown) => events.push({ type, data }) }
-  const ctx = { agent: { session }, signal: controller.signal } as unknown as ToolRunContext
+  const ctx = { agent: { session, ctx: { sessions: { flush } } }, signal: controller.signal } as unknown as ToolRunContext
   async function call(name: string, args: Record<string, unknown>) {
     const tool = tools.find(t => t.name === name)!
     return await tool.execute(args, ctx) as { id: string; version: number; state: string }
@@ -26,7 +26,9 @@ it('keeps version history across session reloads, deduplicates and isolates conv
   const b = fixture(structuredClone(a.events))
   expect(await b.call('ld_publish', { ...first, version: 1 })).toEqual(receipt)
   expect(b.events).toHaveLength(2)
-  await expect(b.call('ld_publish', first)).rejects.toThrow()
+  expect(await b.call('ld_publish', first)).toEqual(receipt)
+  await expect(b.call('ld_publish', { ...first, content: 'stale conflict' })).rejects.toThrow()
+  expect(b.events).toHaveLength(2)
   await b.call('ld_publish', { ...first, version: 1, content: 'updated', plan: 'Revised' })
   await b.call('ld_done', { id, version: 2 })
   expect(await b.call('ld_status', { id, version: 1 })).toMatchObject({
@@ -179,4 +181,35 @@ it('repairs the exact text-chart failure with a native visual instruction, witho
     content: '4. GRÁFICOS EN TEXTO: Ene 3 ■■■ Feb 5 ■■■■■' })).rejects.toThrow('phoenix_visualize')
   expect(await a.call('ld_publish', { id, version: 0, title: 'Report',
     content: 'A normal code example: ███' })).toMatchObject({ version: 1 })
+})
+
+it('preserves a plan revision and exactly-once receipt after interrupted staged delivery', async () => {
+  const a = fixture()
+  const { id } = await a.call('ld_begin', { plan: 'First phase', minutes: 30 })
+  const initial = { id, version: 0, title: 'Version one', content: 'working first deliverable' }
+  const v1 = await a.call('ld_publish', initial)
+  const b = fixture(structuredClone(a.events))
+  expect(await b.call('ld_publish', initial)).toEqual(v1)
+  const revise = { id, version: 1, title: 'Version two', content: initial.content, plan: 'Adapted to human feedback' }
+  const v2 = await b.call('ld_publish', revise)
+  expect(v2).toMatchObject({ version: 2, plan: revise.plan, title: revise.title })
+  const c = fixture(structuredClone(b.events))
+  expect(await c.call('ld_publish', revise)).toEqual(v2)
+  expect(c.events.filter(event => (event as { type: string }).type === 'hardness/delivery')).toHaveLength(3)
+  const stopped = await c.call('ld_done', { id, version: 2 })
+  expect(await c.call('ld_done', { id, version: 2 })).toEqual(stopped)
+  await expect(c.call('ld_publish', { ...revise, version: 2, content: 'must not create v3' })).rejects.toThrow()
+  expect(await c.call('ld_status', { id, version: 1 })).toMatchObject({ snapshot: { title: initial.title, content: initial.content } })
+})
+it('does not expose a version receipt until the session durability barrier settles', async () => {
+  const flush = vi.fn(async () => true)
+  const a = fixture([], flush)
+  const { id } = await a.call('ld_begin', { plan: 'Durable stages', minutes: 5 })
+  flush.mockRejectedValueOnce(new Error('disk flush failed'))
+  const args = { id, version: 0, title: 'Stage one', content: 'verified artifact' }
+  await expect(a.call('ld_publish', args)).rejects.toThrow('disk flush failed')
+  const count = a.events.length
+  expect(await a.call('ld_publish', args)).toMatchObject({ version: 1 })
+  expect(a.events).toHaveLength(count)
+  expect(flush).toHaveBeenCalledTimes(3)
 })
