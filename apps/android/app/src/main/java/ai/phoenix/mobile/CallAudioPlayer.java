@@ -37,7 +37,7 @@ final class CallAudioPlayer {
                     if(began&&!cancelled){listener.done("Se interrumpió la voz local");return;}
                 }
             }
-            if(began||cancelled)listener.done("Llamada conectada");
+            if(began||cancelled||seq==0)listener.done("Llamada conectada");
             else run(seq);
         },"phoenix-call-audio").start();
     }
