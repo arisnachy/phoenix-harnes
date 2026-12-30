@@ -133,7 +133,26 @@ void test('speech uses only committed public text, strips markup and names a rea
 
 void test('visible code-only answers acknowledge the chat without reading code',async()=>{
   const { visibleAssistantText }=await import('../src/session-dispatch.ts')
-  const events=[{seq:1,type:'assistant/message',data:{message:{content:[{type:'text',text:'```js alert(42)```'}]}}}]
-  const agent={session:{events,surface:{nodes:[1]}}} as never
+  const events=[{ seq:1,type:'assistant/message',data:{ message:{ content:[{ type:'text',text:'```js alert(42)```' }] } } }]
+  const agent={ session:{ events,surface:{ nodes:[1] } } } as never
   assert.equal(visibleAssistantText(agent,1),'La respuesta está disponible para leer en el chat.')
+})
+
+void test('live call has a spoken opening and full chat, scoped to authorized public messages',async()=>{
+  const { spokenOpening,visibleAssistantText }=await import('../src/session-dispatch.ts')
+  const text='Hay dos opciones. ¿Quieres la más rápida?\n\n| Tiempo | Precio |\n| 5 | 10 |'
+  const events=[{ seq:8,type:'assistant/message',data:{ message:{ content:[{ type:'text',text },{ type:'reasoning',text:'secret' }] } } }]
+  const queued:unknown[]=[]
+  const agent={ id:'s',status:'running',session:{ events,surface:{ nodes:[8] } },steer:(request:unknown)=>queued.push(request) }
+  const run=sessionDispatch('w',()=>agent as never,createUserMessage)
+  const scope={ workspace:'w',session:'s',deviceId:'d',requestId:'12345678' }
+  const read={ ...scope,command:{ kind:'session.read' as const } }
+  const spoken='Hay dos opciones. ¿Quieres la más rápida?'
+  assert.deepEqual(await run(read,7),{ status:'running',messages:[{ seq:8,role:'assistant',spoken,text }] })
+  assert.deepEqual(await run(read),{ status:'running',messages:[{ seq:8,role:'assistant',text }] })
+  assert.equal(visibleAssistantText(agent as never,8,true),spoken)
+  assert.equal(visibleAssistantText(agent as never,9,true),undefined)
+  assert.equal(spokenOpening('| Column | 123 |'),'Te dejé los detalles en el chat.')
+  await run({ ...scope,command:{ kind:'chat.send',text:'Corrige el precio' } },7)
+  assert.equal((queued[0] as { source:{ liveCall:boolean } }).source.liveCall,true)
 })

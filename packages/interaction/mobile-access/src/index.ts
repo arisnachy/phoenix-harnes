@@ -111,7 +111,7 @@ export class MobileAccess {
             const seq=input.command.seq
             if(seq===call.spoken&&seq>call.after&&speaker.canResumeStart(input.deviceId))return { status:'speaking',cursor:true,batch:true }
             if(seq<=call.after||seq<=call.spoken)throw Error('Voice response unavailable')
-            const text=visibleAssistantText(agent,seq)
+            const text=visibleAssistantText(agent,seq,true)
             if(!text)throw Error('Voice response unavailable')
             speaker.start(input.deviceId,text);call.spoken=seq
             return { status:'speaking', cursor:true,batch:true }
@@ -139,11 +139,15 @@ export class MobileAccess {
                 return submitMobileMessage(agent,message,text,note)
               }
               if(kind==='voice.frame'&&call&&agent){call.after=agent.session.events.at(-1)?.seq??0;call.spoken=call.after}
-              const result = await dispatch({ ...input, command:{ kind:'chat.send',text } })
+              const result = await dispatch({ ...input, command:{ kind:'chat.send',text } },call?.after)
               return { status:result.status }
             })
           }
-          const result = await dispatch(input)
+          if(input.command.kind==='chat.send'&&call?.session===input.session&&agent){
+            call.after=agent.session.events.at(-1)?.seq??0
+            call.spoken=call.after
+          }
+          const result = await dispatch(input,call&&call.session===input.session?call.after:undefined)
           if(input.command.kind==='attachment.read'&&!pairs.permits(input.deviceId,input.workspace,input.session,'attachment.read'))throw new Error('Attachment access revoked')
           if (input.command.kind === 'session.read') return { ...result, ...(call&&call.session===input.session?{ voiceAfter:call.after }:{}), photoAvailable:!!config.savePhoto&&photoAllowed(),
             mediaAvailable: !!config.readMedia && pairs.permits(input.deviceId,input.workspace,input.session,'attachment.read'), callAvailable:callReady(),voiceAvailable: !!speech && !!config.saveNote && local() &&
