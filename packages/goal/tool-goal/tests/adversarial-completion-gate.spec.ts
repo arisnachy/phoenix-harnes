@@ -71,7 +71,9 @@ function structuredPass(objective: string) {
   }
 }
 
-async function runWithStructured(objective: string, executeStructured: Record<string, unknown>) {
+async function runWithStructured(
+  objective: string, executeStructured: Record<string, unknown>, deliveryEvidence?: object,
+) {
   const starts: Array<{ name: string; request: Record<string, unknown> }> = []
   const start = vi.fn(async (name: string, request: Record<string, unknown>) => {
     starts.push({ name, request })
@@ -103,6 +105,7 @@ async function runWithStructured(objective: string, executeStructured: Record<st
       options: { provider: 'anthropic', model: 'claude-opus', reasoningEffort: 'high' },
     } as never,
     objective,
+    ...(deliveryEvidence === undefined ? {} : { deliveryEvidence }),
     round: 4,
     signal: new AbortController().signal,
   })
@@ -110,6 +113,39 @@ async function runWithStructured(objective: string, executeStructured: Record<st
 }
 
 describe('adversarial completion tester', () => {
+  it('reuses complete native documentary evidence without implying a semantic or clean-room pass', async () => {
+    const objective = 'Guía Markdown original entregada en vivo con V1 y V2 guardada como guia.md.'
+    const evidence = { goalId: 'native-goal', revision: 3, objectiveRevision: 1, omittedDeliveries: 0,
+      deliveries: [{ id: 'delivery-a', beginReceipt: true, contiguous: true, closed: true,
+        closeReceipt: true, versionCount: 2, omittedVersions: 0, versions: [
+          { version: 1, sha256: 'a'.repeat(64), nativeArtifact: true, contentBytes: 40 },
+          { version: 2, sha256: 'b'.repeat(64), nativeArtifact: true, contentBytes: 70 },
+        ] }] }
+    const full = await runWithStructured(objective, structuredPass(objective), evidence)
+    const design = JSON.stringify(full.starts[0]?.request.prompt)
+    const execution = JSON.stringify(full.starts[1]?.request.prompt)
+    expect(design).not.toContain('native-goal')
+    expect(execution).toContain('Verified native documentary scope')
+    expect(execution).toContain('do not search or rebuild the host repository')
+    expect(execution).toContain('independently inspect the actual document')
+    expect(execution).toContain('all six dimensions')
+    for (const incomplete of [
+      undefined,
+      { ...evidence, omittedDeliveries: 1 },
+      { ...evidence, deliveries: [{ ...evidence.deliveries[0], closeReceipt: false }] },
+      { ...evidence, deliveries: [{ ...evidence.deliveries[0], omittedVersions: 1 }] },
+      { ...evidence, deliveries: [{ ...evidence.deliveries[0], versions: [
+        { version: 1, sha256: 'a'.repeat(64), nativeArtifact: false, contentBytes: 40 },
+        evidence.deliveries[0]?.versions[1],
+      ] }] },
+    ]) {
+      const other = await runWithStructured(objective, structuredPass(objective), incomplete)
+      expect(JSON.stringify(other.starts[1]?.request.prompt)).not.toContain('Verified native documentary scope')
+    }
+    const software = 'Implement and test a CLI app with a JSON API, and publish two native versions.'
+    const code = await runWithStructured(software, structuredPass(software), evidence)
+    expect(JSON.stringify(code.starts[1]?.request.prompt)).not.toContain('Verified native documentary scope')
+  })
   it('does not claim executable clean-room evidence when the runtime has no shell capability', async () => {
     const start = vi.fn(async () => { throw new Error('unexpected start') })
     const result = await runAdversarialCompletionGate({

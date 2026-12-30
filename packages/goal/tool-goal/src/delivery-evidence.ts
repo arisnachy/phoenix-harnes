@@ -129,6 +129,26 @@ export function goalDeliveryEvidence(events: readonly unknown[], objective: stri
     omittedDeliveries: Math.max(0, grouped.size-MAX_DELIVERIES), deliveries }
 }
 
+/** Complete native lifecycle metadata can narrow redundant receipt discovery, never certify document content. */
+export function hasCompleteNativeDeliveryEvidence(evidence: object | undefined): boolean {
+  const source = record(evidence)
+  if (!source || !identifier(source.goalId) || !integer(source.revision) || !integer(source.objectiveRevision)
+      || source.objectiveRevision > source.revision || source.omittedDeliveries !== 0) return false
+  const deliveries = source.deliveries
+  if (!Array.isArray(deliveries) || deliveries.length === 0 || deliveries.length > MAX_DELIVERIES) return false
+  return deliveries.every((item: unknown) => {
+    const delivery = record(item)
+    if (!delivery || !identifier(delivery.id) || delivery.beginReceipt !== true || delivery.contiguous !== true
+      || delivery.closed !== true || delivery.closeReceipt !== true || delivery.omittedVersions !== 0
+      || !integer(delivery.versionCount) || delivery.versionCount === 0 || delivery.versionCount > MAX_VERSIONS
+      || !Array.isArray(delivery.versions) || delivery.versions.length !== delivery.versionCount) return false
+    return delivery.versions.every((value: unknown, index: number) => {
+      const version = record(value)
+      return version?.version === index + 1 && version.nativeArtifact === true
+        && sha(version.sha256) && integer(version.contentBytes) && version.contentBytes > 0
+    })
+  })
+}
 /** Render only verifier-owned facts; a native artifact receipt is not a screenshot or semantic pass. */
 export function renderGoalDeliveryEvidence(evidence: object | undefined): string {
   if (evidence === undefined) return ''
