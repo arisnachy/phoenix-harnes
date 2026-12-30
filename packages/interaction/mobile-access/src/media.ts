@@ -10,19 +10,14 @@ export interface MobileMediaRef {
 }
 const MOBILE_MEDIA_MAX=32*1024*1024
 const chunkBytes=256*1024
-const allowed = new Set([
-  'image/png','image/jpeg','image/webp','image/gif','audio/wav','audio/mpeg','audio/ogg','audio/mp4',
-  'video/mp4','video/webm','application/pdf','text/plain','application/zip',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-])
+// Attachment receipts carry opaque bytes. Only native rendering has a format allowlist.
+const safeMime=/^[a-z0-9][a-z0-9!#$&^_.+-]{0,62}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/u
 
 function record(v:unknown):v is Record<string,unknown> {return !!v&&typeof v==='object'&&!Array.isArray(v)}
 function mediaRef(v:unknown):MobileMediaRef|undefined {
   if(!record(v))return undefined
   const { attachmentId,mediaType,bytes,width,height }=v
-  if(typeof attachmentId!=='string'||!/^sha256:[0-9a-f]{64}$/u.test(attachmentId)||typeof mediaType!=='string'||!allowed.has(mediaType)
+  if(typeof attachmentId!=='string'||!/^sha256:[0-9a-f]{64}$/u.test(attachmentId)||typeof mediaType!=='string'||!safeMime.test(mediaType)
     ||typeof bytes!=='number'||!Number.isSafeInteger(bytes)||bytes<=0||bytes>MOBILE_MEDIA_MAX)return undefined
   const name=typeof v.name==='string'?v.name.replace(/[\\/\u0000-\u001f]/gu,'_').slice(0,120):'Adjunto'
   return { attachmentId,mediaType,bytes,name,...(typeof width==='number'&&Number.isSafeInteger(width)&&width>0&&width<=16384&&

@@ -1204,3 +1204,14 @@ it('retains safe public progress across reasoning block boundaries and settled a
   value.flush()
   expect(node(snapshot(value), 'assistant-step')?.data).toMatchObject({ status: 'settled', publicReasoningSummary: section, publicReasoningSummaryPrevious: true })
 })
+
+it('materializes summary-only progress before any reasoning or visible assistant text, without adding a chat bubble', () => {
+  const section = { title: 'Enfoque inicial', paragraph: 'Comparo el consumo energético de los equipos.' }
+  const value = assembler([
+    at(1, 'turn/start', { turn: 1 }), at(2, 'step/start', { turn: 1, step: 1 }),
+    at(3, 'assistant/chunk', { turn: 1, step: 1, chunk: { type: 'reasoning-delta', index: 0, text: '', publicSummary: section } }),
+  ])
+  const current = snapshot(value)
+  expect(node(current, 'assistant-step')).toMatchObject({ visibility: 'hidden', data: { blocks: [], publicReasoningSummary: section } })
+  expect(current.order).toEqual([])
+})

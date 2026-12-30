@@ -401,8 +401,15 @@ function migrateLegacyTurnEndEvent(event: SessionEvent, id: SessionId): SessionE
   }
   const reason = asRecord(data['reason'])
   if (!Number.isSafeInteger(data['turn']) || (data['turn'] as number) < 1
-    || !hasOnlyKeys(data, ['turn', 'reason'])
+    || !hasOnlyKeys(data, ['turn', 'reason'], ['steering'])
     || reason === undefined || typeof reason['kind'] !== 'string') return malformed()
+
+  // The current agent writer marks a user-aborted steering handoff. Keep that
+  // marker intact on cold recovery; never accept an invented legacy extension.
+  if (Object.hasOwn(data, 'steering')) {
+    const abort = asRecord(reason['reason'])
+    if (data['steering'] !== true || reason['kind'] !== 'aborted' || abort?.['kind'] !== 'user') return malformed()
+  }
 
   let currentReason: Record<string, unknown> | undefined
   switch (reason['kind']) {

@@ -29,6 +29,22 @@ or model, an incompatible listener, or a slow sidecar simply skips summaries
 without stopping or modifying main inference. CPU-only settings apply to
 the sidecar, not to Strata or the user's ordinary Ollama service.
 
+While the provider is preparing the first model step, the optional sidecar can
+publish an explicitly labeled initial focus based on a bounded, non-sensitive
+public user objective. It is not a progress claim or a private reasoning trace.
+The local model's later validated progress can replace it. Spanish updates
+use a compact generated topic, with optional natural phrasing only when it
+matches the validated topic. Two distinct source concepts are required, with
+accent and close technical cognate tolerance. A topic is not a completed
+action; unsafe, private, generic or verbatim reasoning content remains hidden. A summary-only event
+is rendered beside the mascot without creating an empty message row, and the
+latest safe update remains visible for the active turn. Do not publish a delayed
+result after the model step finishes or is canceled.
+
+The local token-usage diagnostics store only numeric attempt, rejection,
+unavailability, cancellation, visibility and timing counters for this pathway.
+They never store the summary input or private reasoning contents.
+
 Only validated public summaries are included in the conversation transcript.
 Internal reasoning is not displayed in the status card. The card expires
 stale text and does not turn a speculative thought into a claim that a tool

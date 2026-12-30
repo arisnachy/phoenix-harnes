@@ -30,7 +30,11 @@ public final class VoiceEndpointProbe {
         if(endpoint.accept(speech,speech.length)!=VoiceEndpoint.Decision.START)throw new AssertionError("auto start");
         for(int i=0;i<10;i++)if(endpoint.accept(speech,speech.length)!=VoiceEndpoint.Decision.SPEECH)throw new AssertionError("continue speech");
         for(int i=0;i<6;i++)if(endpoint.accept(silence,silence.length)!=VoiceEndpoint.Decision.SPEECH)throw new AssertionError("preserve pause");
-        if(endpoint.accept(silence,silence.length)!=VoiceEndpoint.Decision.END)throw new AssertionError("auto end at silence");
+        // A hesitant speaker may stop for a full second, then continue the same sentence.
+        for(int i=0;i<5;i++)if(endpoint.accept(silence,silence.length)!=VoiceEndpoint.Decision.SPEECH)throw new AssertionError("one-second hesitation must not truncate the sentence");
+        if(endpoint.accept(speech,speech.length)!=VoiceEndpoint.Decision.SPEECH)throw new AssertionError("speech after hesitation must stay in the same turn");
+        for(int i=0;i<13;i++)if(endpoint.accept(silence,silence.length)!=VoiceEndpoint.Decision.SPEECH)throw new AssertionError("adapt to observed hesitation");
+        if(endpoint.accept(silence,silence.length)!=VoiceEndpoint.Decision.END)throw new AssertionError("bounded auto end after hesitant speech");
         System.out.println("Automatic voice endpoint: silence, onset and automatic completion verified");
     }
 }

@@ -14,7 +14,7 @@ import org.json.JSONObject;
 /** Foreground capture only. In call mode, endpoint local speech and retain bounded pre-roll. */
 final class VoiceCapture {
     interface Listener { void finished(String status); }
-    private final Channel channel;
+    private final VoiceTransport channel;
     private final Listener listener;
     private final Runnable onSpeech;
     private final boolean note;
@@ -25,7 +25,8 @@ final class VoiceCapture {
     private volatile AudioRecord microphone;
     private final boolean overlap;
     private final Runnable ready;
-    VoiceCapture(Channel channel,Listener listener,boolean note,boolean overlap,Runnable ready,Runnable onSpeech) {this.overlap=overlap; this.ready=ready; this.channel=channel; this.listener=listener; this.note=note;this.onSpeech=onSpeech; }
+    VoiceCapture(VoiceTransport channel,Listener listener,boolean note,boolean overlap,Runnable ready,Runnable onSpeech) {this.overlap=overlap; this.ready=ready; this.channel=channel; this.listener=listener; this.note=note;this.onSpeech=onSpeech; }
+    String streamId(){return stream;}
     void start() {
         new Thread(this::capture,"phoenix-voice-capture").start();
         new Thread(this::transmit,"phoenix-voice-transmit").start();
@@ -87,7 +88,7 @@ final class VoiceCapture {
                 if(value!=null){if(pending!=null){send(pending,sequence++,false);sent=true;}pending=value;}
                 else if(complete&&queue.isEmpty())break;
             }
-            if(!aborted&&pending!=null){JSONObject result=send(pending,sequence,true);status=result.optString("status").equals("queued")?"Voz enviada":"No se detectó voz";}
+            if(!aborted&&pending!=null){JSONObject result=send(pending,sequence,true);String outcome=result.optString("status");status=outcome.equals("queued")?"Voz enviada":outcome.equals("accepted")&&stream.equals(result.optString("id"))?"Voz en proceso":"No se detectó voz";}
             else if(sent&&!suppressHostCancel)channel.request("voice.cancel",null);
             if(aborted)status=userCancelled?"Micrófono pausado":failure.isEmpty()?"No se pudo capturar la voz":failure;
         }catch(Exception ex){aborted=true;recording=false;releaseCapture();try{if(sent&&!suppressHostCancel)channel.request("voice.cancel",null);}catch(Exception ignored){}status=userCancelled?"Micrófono pausado":"No se pudo enviar la voz. Comprueba la conexión.";}

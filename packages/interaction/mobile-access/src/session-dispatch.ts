@@ -51,6 +51,19 @@ export function submitMobileMessage(agent:Agent,message:MessageFactory,text:stri
   return { status:'queued',id:request.id }
 }
 
+/** Resolve an already authenticated cold read via the Host's existing session resolver. */
+export async function recoverMobileReadAgent(
+  input: Action, resolve: (session: string) => Agent | undefined,
+  resume: ((session: string) => Promise<void>) | undefined, allowed: () => boolean,
+): Promise<Agent | undefined> {
+  const agent = resolve(input.session)
+  if (agent || input.command.kind !== 'session.read' || !resume) return agent
+  if (!allowed()) throw new Error('Session access revoked')
+  await resume(input.session)
+  if (!allowed()) throw new Error('Session access revoked')
+  return resolve(input.session)
+}
+
 /** Use only a workspace-scoped resolver. Never return raw history, tool arguments or reasoning. */
 export function sessionDispatch(
   workspace: string, resolve: (session: string) => Agent | undefined,

@@ -1467,6 +1467,7 @@ export function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = 
   // because the CPU sidecar has not emitted a newer result yet.
   const publicSummary = candidateSummary
   const summaryStale = publicSummary !== undefined && (progress.summaryIsLast === true || progress.activity !== 'thinking' || summaryAge >= 24_000)
+  const initialFocus = publicSummary?.title === 'Enfoque inicial'
   const quietModelPhase = (progress.activity === 'thinking' || progress.activity === 'preparing') && videoStatusKey === undefined
   const mediaPhase=videoPhase??(progress.detail==='local_video_generation'?'video':undefined)
   const showClock = !hideClock && (quietModelPhase || elapsedMs >= 15_000)
@@ -1500,7 +1501,7 @@ export function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = 
             {t('image.progressElapsed', { duration })}
           </span>
           <span className={chatCss.imageGenerationNote}>{t('image.progressUnknown')}</span>
-          {publicSummary !== undefined && <span className={chatCss.imageGenerationNote}>{t('status.lastPublicSummary')}: {publicSummary.paragraph}</span>}
+          {publicSummary !== undefined && <span className={chatCss.imageGenerationNote}>{initialFocus ? publicSummary.title : t('status.lastPublicSummary')}: {publicSummary.paragraph}</span>}
         </div>
       </div>
     )
@@ -1539,7 +1540,7 @@ export function TurnStatus({ startTime, progress, expiresAfterMs, t, centered = 
       {publicSummary !== undefined ? (
         <span className={chatCss.turnStatusText} style={{ flex: '0 1 auto', whiteSpace: 'normal', lineHeight: 1.35 }}>
           {summaryStale && !quietModelPhase && !expanded && <span>{label}<br /></span>}
-          {summaryStale && <span>{t('status.lastPublicSummary')}: </span>}
+          {(initialFocus || summaryStale) && <span>{initialFocus ? publicSummary.title : t('status.lastPublicSummary')}: </span>}
           <span>{publicSummary.paragraph}</span>
         </span>
       ) : expanded ? null : quietModelPhase ? (

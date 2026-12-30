@@ -1,12 +1,13 @@
 import { Pairings, type PairingStore } from './protocol.ts'
 import { MobileDistribution } from './distribution.ts'
 import { certificatePin, startMobileGateway } from './gateway.ts'
-import { sessionDispatch, submitMobileMessage, visibleAssistantText, type NoteAttachment, type PhotoAttachment } from './session-dispatch.ts'
+import { recoverMobileReadAgent, sessionDispatch, submitMobileMessage, visibleAssistantText, type NoteAttachment, type PhotoAttachment } from './session-dispatch.ts'
 import { pcmWave } from './note.ts'
 import { MobileSpeech, type Recognize } from './speech.ts'
 import type { ReadMedia } from './media.ts'
 import { MobileSpeaker, type Synthesize } from './speaker.ts'
 import { MobileVoiceDiagnostics } from './voice-diagnostics.ts'
+import { MobileCallRegistry } from './call-lease.ts'
 
 interface HostOptions {
   enabled: boolean
@@ -26,6 +27,7 @@ interface HostOptions {
   readMedia?: ReadMedia
   savePhoto?: (bytes:Buffer)=>Promise<PhotoAttachment>
   saveNote?: (bytes:Buffer)=>Promise<NoteAttachment>
+  resume?: (session: string) => Promise<void>
   resolve: Parameters<typeof sessionDispatch>[1]
   message: Parameters<typeof sessionDispatch>[2]
 }
@@ -35,7 +37,7 @@ interface Active {
   overlay: boolean
   speech?: MobileSpeech
   speaker?: MobileSpeaker
-  calls:Map<string,{ session:string;after:number;spoken:number }>
+  calls:MobileCallRegistry
   closeVoice?: () => void
   mediaReady: boolean
   noteReady: boolean
@@ -64,7 +66,7 @@ export class MobileAccess {
         pairs, config.apk, config.sha256)
       const speech = config.recognize ? new MobileSpeech(config.recognize) : undefined
       const speaker=config.synthesize?new MobileSpeaker(config.synthesize):undefined
-      const calls=new Map<string,{ session:string;after:number;spoken:number }>()
+      const calls=new MobileCallRegistry()
       const dispatch = sessionDispatch(workspace, resolve, message, config.readMedia)
       const voiceDiagnostics=new MobileVoiceDiagnostics()
       const server = await startMobileGateway({
@@ -74,7 +76,9 @@ export class MobileAccess {
             const next=await pairs.replace(input.deviceId,input.session)
             return { deleted:true,previous:input.session,replacement:next }
           }
-          const agent=resolve(input.session)
+          const agent=resolve(input.session) ?? (input.command.kind==='session.read'
+            ? await recoverMobileReadAgent(input,resolve,config.resume,()=>pairs.permits(input.deviceId,input.workspace,input.session,'session.read'))
+            : undefined)
           const local=()=>agent?.id===input.session&&(agent.session.requestContext()?.provider??agent.options.provider)==='phoenix-local'
           const photoAllowed=()=>local() && resolve(input.session)===agent &&
             pairs.permits(input.deviceId,input.workspace,input.session,'chat.photo') &&
@@ -92,44 +96,52 @@ export class MobileAccess {
           if(input.command.kind==='voice.start'){
             if(calls.size>=16&&!call)throw Error('Call capacity reached')
             if(!callReady()||!agent)throw Error('Local call unavailable')
-            speech?.cancel(input.deviceId);speaker?.cancel(input.deviceId)
-            // Overlap both CPU cold starts with the caller's first utterance.
-            // Do not start workers on pairing, status polling or an unauthorized call.
-            config.prepareVoice?.()
             const after=agent.session.events.at(-1)?.seq??0
-            calls.set(input.deviceId,{ session:input.session,after,spoken:after })
-            return { status:'listening',after,earlyVoice:true }
+            const next=calls.start(input.deviceId,input.session,input.command.call,after)
+            if(next!==call){
+              speech?.cancel(input.deviceId);speaker?.cancel(input.deviceId)
+              // Warm up only after an authenticated, explicit call has been accepted.
+              config.prepareVoice?.()
+            }
+            return { status:'listening',after:next.after,earlyVoice:true,...(next.lease?{ call:next.lease }:{}) }
           }
           if(input.command.kind==='voice.end'){
-            calls.delete(input.deviceId);speech?.cancel(input.deviceId);speaker?.cancel(input.deviceId)
+            if(calls.end(input.deviceId,input.session,input.command.call)){speech?.cancel(input.deviceId);speaker?.cancel(input.deviceId)}
             return { status:'ended' }
           }
           if(input.command.kind==='voice.speak'||input.command.kind==='voice.next'){
-            if(!callReady()||!agent||!speaker||!call||call.session!==input.session)throw Error('Local call unavailable')
+            if(!callReady()||!agent||!speaker)throw Error('Local call unavailable')
+            const currentCall=calls.require(input.deviceId,input.session,input.command.call)
             if(input.command.kind==='voice.next')return speaker.next(input.deviceId,input.command.expected,input.command.batch)
             if(input.command.kind!=='voice.speak')throw Error('Voice output unavailable')
             const seq=input.command.seq
-            if(seq===call.spoken&&seq>call.after&&speaker.canResumeStart(input.deviceId))return { status:'speaking',cursor:true,batch:true }
-            if(seq<=call.after||seq<=call.spoken)throw Error('Voice response unavailable')
+            if(seq===currentCall.spoken&&seq>currentCall.after&&speaker.canResumeStart(input.deviceId))return { status:'speaking',cursor:true,batch:true }
+            if(seq<=currentCall.after||seq<=currentCall.spoken)throw Error('Voice response unavailable')
             const text=visibleAssistantText(agent,seq,true)
             if(!text)throw Error('Voice response unavailable')
-            speaker.start(input.deviceId,text);call.spoken=seq
+            speaker.start(input.deviceId,text);currentCall.spoken=seq
             return { status:'speaking', cursor:true,batch:true }
           }
           if (input.command.kind === 'voice.cancel') {
             if (!speech) throw new Error('Voice unavailable')
+            if(call||input.command.call!==undefined){
+              const current=calls.require(input.deviceId,input.session,input.command.call)
+              if(current.voiceInput?.status==='transcribing')current.voiceInput.status='cancelled'
+            }
             speech.cancel(input.deviceId);speaker?.cancel(input.deviceId)
             return { status:'cancelled' }
           }
           if (input.command.kind === 'voice.frame' || input.command.kind === 'voice.note') {
             if (!speech) throw new Error('Voice unavailable')
             const kind=input.command.kind
-            if(!local()||kind==='voice.frame'&&(!callReady()||!call))throw Error('Local voice required')
+            if(!local()||kind==='voice.frame'&&!callReady())throw Error('Local voice required')
+            const voiceCall=kind==='voice.frame'?calls.require(input.deviceId,input.session,input.command.call):undefined
             if(kind==='voice.frame'&&input.command.sequence===0)speaker?.cancel(input.deviceId)
-            if(kind==='voice.note'&&!config.saveNote)throw new Error('Voice note storage unavailable')
+            if(kind==='voice.note'&&(!config.saveNote||call))throw new Error('Voice note storage unavailable')
             const allowed = () => local() && pairs.permits(input.deviceId,input.workspace,input.session,kind) &&
               pairs.permits(input.deviceId,input.workspace,input.session,'chat.send') && resolve(input.session)?.id === input.session
-            return speech.accept(input.deviceId,input.command,allowed,async (text,pcm) => {
+              && (voiceCall?calls.isCurrent(input.deviceId,voiceCall):!calls.get(input.deviceId))
+            const submit=async (text:string,pcm:Buffer) => {
               if(kind==='voice.note') {
                 if(!config.saveNote||!allowed())throw new Error('Voice note unavailable')
                 const wav=pcmWave(pcm)
@@ -138,10 +150,27 @@ export class MobileAccess {
                 if(!agent||agent.id!==input.session||!allowed())throw new Error('Voice note revoked')
                 return submitMobileMessage(agent,message,text,note)
               }
-              if(kind==='voice.frame'&&call&&agent){call.after=agent.session.events.at(-1)?.seq??0;call.spoken=call.after}
-              const result = await dispatch({ ...input, command:{ kind:'chat.send',text } },call?.after)
+              if(!allowed()||!voiceCall||!agent)throw Error('Call replaced before transcription completed')
+              voiceCall.after=agent.session.events.at(-1)?.seq??0;voiceCall.spoken=voiceCall.after
+              const result = await dispatch({ ...input, command:{ kind:'chat.send',text } },voiceCall.after)
               return { status:result.status }
-            })
+            }
+            if(voiceCall?.lease!==undefined){
+              const receipt=speech.begin(input.deviceId,input.command,allowed,submit)
+              if(receipt.status==='receiving')return receipt
+              const stream=input.command.stream
+              const pending={ id:stream,status:'transcribing' as const }
+              voiceCall.voiceInput=pending
+              const publish=(status:'queued'|'silent'|'failed')=>{
+                if(calls.isCurrent(input.deviceId,voiceCall)&&voiceCall.voiceInput===pending&&voiceCall.voiceInput.status==='transcribing'){
+                  voiceCall.voiceInput={ id:stream,status };voiceDiagnostics.finishInput(status)
+                }
+              }
+              void receipt.completion.then((result)=>{publish(result.status==='queued'?'queued':result.status==='silent'?'silent':'failed')},
+                ()=>{publish('failed')})
+              return { status:'accepted',id:stream }
+            }
+            return speech.accept(input.deviceId,input.command,allowed,submit)
           }
           if(input.command.kind==='chat.send'&&call?.session===input.session&&agent){
             call.after=agent.session.events.at(-1)?.seq??0
@@ -149,7 +178,7 @@ export class MobileAccess {
           }
           const result = await dispatch(input,call&&call.session===input.session?call.after:undefined)
           if(input.command.kind==='attachment.read'&&!pairs.permits(input.deviceId,input.workspace,input.session,'attachment.read'))throw new Error('Attachment access revoked')
-          if (input.command.kind === 'session.read') return { ...result, ...(call&&call.session===input.session?{ voiceAfter:call.after }:{}), photoAvailable:!!config.savePhoto&&photoAllowed(),
+          if (input.command.kind === 'session.read') return { ...result, ...(call&&call.session===input.session?{ voiceAfter:call.after,...(call.voiceInput?{ voiceInput:call.voiceInput }:{}) }:{}), photoAvailable:!!config.savePhoto&&photoAllowed(),
             mediaAvailable: !!config.readMedia && pairs.permits(input.deviceId,input.workspace,input.session,'attachment.read'), callAvailable:callReady(),voiceAvailable: !!speech && !!config.saveNote && local() &&
             pairs.permits(input.deviceId,input.workspace,input.session,'voice.note') &&
             pairs.permits(input.deviceId,input.workspace,input.session,'voice.cancel') &&
