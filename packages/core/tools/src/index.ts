@@ -1647,6 +1647,7 @@ export class ToolRuntime extends Service {
   private readonly mcpToolLazyThreshold: number
   /** MCP schemas selected by one exact agent scope; never process-global. */
   private readonly discoveredMcpTools = new WeakMap<ScopeKey, Set<string>>()
+  private readonly temporaryOversized = new WeakMap<ScopeKey, { name: string; prior: string[]; completed: boolean }>()
   private readonly internalCheckpoint = new WeakMap<ScopeKey, number>()
   private readonly lastHumanClaimTurn = new WeakMap<ScopeKey, number>()
   /** Exact-step eager schemas; never a permission grant and never global. */
@@ -1743,7 +1744,10 @@ export class ToolRuntime extends Service {
       const continuesMission = /^(?:continua|continue|sigue|retoma|resume|go on)[.!?\s]*$/u.test(
         query.trim().replace(/^(?:por favor|please)[, ]+/u, '').replace(/\s+(?:la tarea|el trabajo|the task|the work)(?=[.!?\s]*$)/u, ''),
       )
-      if (localDiscovery(agent) && !continuesMission) this.discoveredMcpTools.delete(agent)
+      if (localDiscovery(agent) && !continuesMission) {
+        this.discoveredMcpTools.delete(agent)
+        this.temporaryOversized.delete(agent)
+      }
       if (localDiscovery(agent) && !this.imageIntent(agent, policyText)) this.nativeImageFirst.delete(agent)
       const reading = this.nativeImageFirst.has(agent) ? undefined : parsePublicReading(text)
       const navigation = this.nativeImageFirst.has(agent) ? undefined : parsePublicNavigation(text)
@@ -1769,6 +1773,8 @@ export class ToolRuntime extends Service {
       if (!result.isError && exec.agent !== undefined && localDiscovery(exec.agent)) {
         const active = this.discoveredMcpTools.get(exec.agent)
         if (active?.delete(exec.name)) active.add(exec.name)
+        const staged = this.temporaryOversized.get(exec.agent)
+        if (staged?.name === exec.name && active?.size === 1 && active.has(exec.name)) staged.completed = true
       }
       if (exec.name === LOCAL_VIDEO_TOOL && exec.agent !== undefined) {
         this.nativeVideoResume.delete(exec.agent)
@@ -1834,6 +1840,7 @@ export class ToolRuntime extends Service {
         this.localInitialSeeded.delete(agent)
         this.localWebReadPending.delete(agent)
         this.discoveredMcpTools.delete(agent)
+        this.temporaryOversized.delete(agent)
         this.eagerLocalTools.delete(agent)
         this.internalCheckpoint.delete(agent)
         this.lastHumanClaimTurn.delete(agent)
@@ -2153,6 +2160,7 @@ export class ToolRuntime extends Service {
       }
     }
     const prior = this.discoveredMcpTools.get(scope)
+    const priorOversized = this.temporaryOversized.get(scope)
     this.discoveredMcpTools.set(scope, new Set(prior))
     let commit = false
     try {
@@ -2170,6 +2178,8 @@ export class ToolRuntime extends Service {
       if (!commit) {
         if (prior) this.discoveredMcpTools.set(scope, prior)
         else this.discoveredMcpTools.delete(scope)
+        if (priorOversized) this.temporaryOversized.set(scope, priorOversized)
+        else this.temporaryOversized.delete(scope)
         if(priorSemantic)this.semanticMedia.set(scope,priorSemantic)
         else this.semanticMedia.delete(scope)
       }
@@ -2468,6 +2478,13 @@ export class ToolRuntime extends Service {
       ?? (matched.length === 1 && oversizedMatches.length === 1 ? oversizedMatches[0] : undefined)
     const selectionCandidates = oversizedExceptionCandidate === undefined ? matched : [oversizedExceptionCandidate]
     if (oversizedExceptionCandidate !== undefined) {
+      if (local) {
+        const staged = this.temporaryOversized.get(scope)
+        const prior = staged && discovered.has(staged.name) ? staged.prior : [...discovered]
+        const normal = prior.filter(name => name !== oversizedExceptionCandidate.name)
+        if (normal.length) this.temporaryOversized.set(scope, { name: oversizedExceptionCandidate.name, prior: normal, completed: false })
+        else this.temporaryOversized.delete(scope)
+      }
       discovered.clear()
       activeSchemaChars = 0
     }
@@ -2567,6 +2584,7 @@ export class ToolRuntime extends Service {
       selectedNames.push(schema.name)
     }
 
+    if (local && selectedNames.length && oversizedExceptionCandidate === undefined) this.temporaryOversized.delete(scope)
     const activeLimit = local
       ? typeof window === 'number' && Number.isFinite(window) && window >= 32768 ? LOCAL_ACTIVE_DISCOVERY_LIMIT : LOCAL_DISCOVERY_LIMIT
       : MAX_DISCOVERED_MCP_TOOLS
@@ -2616,6 +2634,33 @@ export class ToolRuntime extends Service {
     if (scope !== undefined) this.eagerLocalTools.delete(scope)
     const view = this.view(scope, requestProvider)
     const mode = this.modeFor(scope)
+    // Restore a temporarily displaced workflow only at the next model offer.
+    // Parallel calls in the current response retain their original admission.
+    if (scope !== undefined && mode !== 'code' && localDiscovery(scope, requestProvider)) {
+      const staged = this.temporaryOversized.get(scope)
+      if (staged?.completed) {
+        this.temporaryOversized.delete(scope)
+        const active = this.discoveredMcpTools.get(scope)
+        if (active?.size === 1 && active.has(staged.name)) {
+          const window = (scope as Partial<Agent>)?.session?.requestContext?.()?.contextWindow
+          const localBudget = typeof window === 'number' && window >= 32768 ? 12000 : LOCAL_DISCOVERY_SCHEMA_CHARS
+          const budget = typeof window === 'number' && Number.isFinite(window) && window > 0
+            ? Math.min(localBudget, Math.max(1200, Math.floor(window * 0.5))) : localBudget
+          const maximum = typeof window === 'number' && window >= 32768 ? LOCAL_ACTIVE_DISCOVERY_LIMIT : LOCAL_DISCOVERY_LIMIT
+          const restored = new Set<string>()
+          let used = 0
+          for (const name of staged.prior) {
+            const definition = view.visible.get(name)
+            if (!definition || restored.size >= maximum) continue
+            const cost = JSON.stringify(this.schemaOf(definition, false)).length
+            if (used + cost > budget) continue
+            used += cost
+            restored.add(name)
+          }
+          this.discoveredMcpTools.set(scope, restored)
+        }
+      }
+    }
     const navigation = this.focusedPublicNavigation(scope, requestProvider)
     if (navigation !== undefined) {
       const name = this.publicNavigationTool(view, navigation)
