@@ -32,7 +32,11 @@ the sidecar, not to Strata or the user's ordinary Ollama service.
 While the provider is preparing the first model step, the optional sidecar can
 publish an explicitly labeled initial focus based on a bounded, non-sensitive
 public user objective. It is not a progress claim or a private reasoning trace.
-The local model's later validated progress can replace it. A summary-only event
+The local model's later validated progress can replace it. Spanish updates
+use a compact generated topic, with optional natural phrasing only when it
+matches the validated topic. Two distinct source concepts are required, with
+accent and close technical cognate tolerance. A topic is not a completed
+action; unsafe, private, generic or verbatim reasoning content remains hidden. A summary-only event
 is rendered beside the mascot without creating an empty message row, and the
 latest safe update remains visible for the active turn. Do not publish a delayed
 result after the model step finishes or is canceled.
