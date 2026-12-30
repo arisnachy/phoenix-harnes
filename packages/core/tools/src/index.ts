@@ -489,6 +489,8 @@ function localInitialCapability(text: string): readonly string[] {
     && /\b(?:revisar?|lee|leer|busca|buscar|check|read|search|muestra)\b/u.test(query)) {
     result.push('gmail_search', 'connector_list')
   }
+  if (/\b(?:movil|celular|telefono|android|apk|tailscale|mobile|phone)\b/u.test(query)
+    && /\b(?:conecta\w*|vincula\w*|configura\w*|instala\w*|descarga\w*|pair\w*|connect\w*|setup|download|qr)\b/u.test(query)) result.push('phoenix_mobile_setup')
   if (/\b(?:pagina web|sitio web|website|landing page)\b/u.test(query)
     && /\b(?:crea|haz|disena|create|build)\b/u.test(query)) result.push('phoenix_canvas')
   // Compound tasks must not collapse to a capability overview merely because

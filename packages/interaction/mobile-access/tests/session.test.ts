@@ -99,7 +99,7 @@ void test('mobile projects explicit read-only ui_canvas chart and caption, not o
   const agent={ id:'s',status:'idle',session:{ events,surface:{ nodes:[1,2,3] } } }
   const run=sessionDispatch('w',()=>agent as never,createUserMessage)
   const result=await run({ workspace:'w',session:'s',deviceId:'d',requestId:'12345678',command:{ kind:'session.read' } }) as { messages:Array<{ role:string;text:string;figures?:unknown }> }
-  assert.deepEqual(result.messages[0],{ seq:1,role:'delivery',title:'Huerto escolar',text:'Aquí está tu gráfico.\n\nDatos de ejemplo',figures:[{ title:'Altura cm',bars:true,chartType:'bar',labels:['Categoría','Valor'],rows:[['Lun',1.2],['Mar',1.5]] }] })
+  assert.deepEqual(result.messages[0],{ seq:1,role:'delivery',title:'Huerto escolar',voiceEligible:true,text:'Aquí está tu gráfico.\n\nDatos de ejemplo',figures:[{ title:'Altura cm',bars:true,chartType:'bar',labels:['Categoría','Valor'],rows:[['Lun',1.2],['Mar',1.5]] }] })
   assert.equal(result.messages[1]?.text,texts[1])
   assert.equal(result.messages[2]?.text,texts[2])
 })
@@ -114,5 +114,19 @@ void test('voice can start from a committed visible reply while work continues, 
   const agent={ status:'running',session:{ events,surface:{ nodes:[2] } } } as never
   assert.equal(visibleAssistantText(agent,2),'Primera frase.')
   assert.equal(visibleAssistantText(agent,1),undefined)
+  assert.equal(visibleAssistantText(agent,3),undefined)
+})
+
+
+void test('speech uses only committed public text, strips markup and names a real visual delivery instead of reading JSON',async()=>{
+  const { visibleAssistantText }=await import('../src/session-dispatch.ts')
+  const events=[
+    { seq:1,type:'assistant/message',data:{ message:{ content:[{ type:'text',text:'**Hola** [documento](https://example.com).' }] } } },
+    { seq:2,type:'tool/result',data:{ meta:{ artifact:{ id:'delivery-1',mime:'application/vnd.phoenix.visual+json',title:'Resultados',executable:false,data:{ visualType:'chart',chartType:'bar',title:'Resultados',xKey:'x',series:[{ dataKey:'y' }],data:[{ x:'A',y:2 }] } } } } },
+    { seq:3,type:'tool/result',data:{ error:{ code:'bad' },meta:{ artifact:{ id:'delivery-2',mime:'text/plain',title:'Failed',data:'secret',executable:false } } } },
+  ]
+  const agent={ session:{ events,surface:{ nodes:[1,2,3] } } } as never
+  assert.equal(visibleAssistantText(agent,1),'Hola documento.')
+  assert.match(visibleAssistantText(agent,2)??'',/Resultados/u)
   assert.equal(visibleAssistantText(agent,3),undefined)
 })

@@ -1215,7 +1215,7 @@ export class ReactLoopAgent implements Agent {
       } finally {
         localSummary?.close()
         const summaryDiagnostics = localSummary?.diagnostics()
-        if (summaryDiagnostics && summaryDiagnostics.requested > 0 && (traceLocalLatency || summaryDiagnostics.emitted === 0)) {
+        if (summaryDiagnostics && summaryDiagnostics.observedChunks > 0 && (traceLocalLatency || summaryDiagnostics.emitted === 0)) {
           console.info('[PHOENIX PUBLIC SUMMARY] ' + JSON.stringify({ turn, step, ...summaryDiagnostics }))
         }
         this.modelBoundaryActive = false

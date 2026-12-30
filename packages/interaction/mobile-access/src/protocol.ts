@@ -88,6 +88,52 @@ interface Device extends Scope {
   reads: Set<string>
 }
 
+/** The durable part of a confirmed grant. Invitations and private phone keys never enter it. */
+export interface PersistedPairing extends Scope {
+  id: string
+  publicKey: string
+  previous?: string
+  counter: number
+  requests: readonly string[]
+  reads: readonly string[]
+}
+
+/** Operations must be atomic and durable before returning; failures deny dispatch. */
+export interface PairingStore {
+  load(): readonly PersistedPairing[]
+  put(row: PersistedPairing): void
+  advance(id: string, counter: number, requestId: string, read: boolean): void
+  remove(id: string): void
+  clear(): void
+}
+
+const actions = new Set<Command['kind']>(['session.read','session.stop','chat.send','attachment.read','chat.photo',
+  'voice.note','voice.frame','voice.start','voice.speak','voice.next','voice.cancel','voice.end'])
+const requestIdPattern = /^[a-zA-Z0-9_-]{8,80}$/u
+function validScopePart(value: unknown): value is string { return typeof value==='string' && value.length>0 && value.length<=256 }
+function restorePairing(row: PersistedPairing): Device {
+  check(row && typeof row==='object' && /^[a-f0-9-]{36}$/u.test(row.id) && validScopePart(row.workspace) && validScopePart(row.session))
+  check(row.previous===undefined || (validScopePart(row.previous) && row.previous!==row.session))
+  check(Number.isSafeInteger(row.expires) && Number.isSafeInteger(row.counter) && row.counter>=0)
+  check(Array.isArray(row.actions) && row.actions.length>0 && row.actions.length<=actions.size && row.actions.every(a=>actions.has(a)))
+  check(new Set(row.actions).size===row.actions.length)
+  check(Array.isArray(row.requests) && row.requests.length<=50000 && row.requests.every(id=>typeof id==='string'&&requestIdPattern.test(id)))
+  check(Array.isArray(row.reads) && row.reads.length<=4096 && row.reads.every(id=>typeof id==='string'&&requestIdPattern.test(id)))
+  check(typeof row.publicKey==='string' && row.publicKey.length<=256)
+  const key=createPublicKey({ key:Buffer.from(row.publicKey,'base64'),type:'spki',format:'der' })
+  check(key.asymmetricKeyType==='ec' && key.asymmetricKeyDetails?.namedCurve==='prime256v1')
+  const requests=new Set(row.requests),reads=new Set(row.reads)
+  check(requests.size===row.requests.length && reads.size===row.reads.length && ![...reads].some(id=>requests.has(id)))
+  return { key,workspace:row.workspace,session:row.session,actions:[...row.actions],expires:row.expires,
+    ...(row.previous===undefined?{}:{ previous:row.previous }),confirmed:true,counter:row.counter,requests,reads }
+}
+
+function persistedPairing(id:string,device:Device):PersistedPairing {
+  return { id,publicKey:device.key.export({ type:'spki',format:'der' }).toString('base64'),workspace:device.workspace,
+    session:device.session,actions:[...device.actions],expires:device.expires,counter:device.counter,
+    ...(device.previous===undefined?{}:{ previous:device.previous }),requests:[...device.requests],reads:[...device.reads] }
+}
+
 function signed(key: KeyObject, body: string, signature: string): boolean {
   return signature.length <= 128 && verify('sha256', Buffer.from(body), key, Buffer.from(signature, 'base64'))
 }
@@ -98,7 +144,20 @@ export class Pairings {
   private invitation?: { token: string; scope: Scope }
   private readonly now: () => number
 
-  constructor(now: () => number = Date.now) { this.now = now }
+  private readonly store: PairingStore | undefined
+
+  constructor(now: () => number = Date.now, store?: PairingStore) {
+    this.now = now
+    this.store = store
+    const rows=store?.load()??[]
+    check(Array.isArray(rows)&&rows.length<=32)
+    for(const row of rows){
+      const device=restorePairing(row)
+      if(device.expires<=this.now()){store?.remove(row.id);continue}
+      check(device.expires<=this.now()+86400000&&!this.devices.has(row.id))
+      this.devices.set(row.id,device)
+    }
+  }
 
   invite(workspace: string, session: string, actions: readonly Command['kind'][]): string {
     check(workspace && session && actions.length)
@@ -123,6 +182,7 @@ export class Pairings {
     const now = this.now()
     return [...this.devices].flatMap(([id, item]) => {
       if (item.expires <= now) {
+        if(item.confirmed)this.store?.remove(id)
         this.devices.delete(id)
         return []
       }
@@ -132,14 +192,19 @@ export class Pairings {
 
   clear(): void {
     delete this.invitation
-    this.devices.clear()
+    try{this.store?.clear()}finally{this.devices.clear()}
   }
+
+  /** Process disposal is not an owner revocation. Never retain pending invitations. */
+  suspend():void { delete this.invitation;this.devices.clear() }
 
   confirm(id: string): void {
     const device = this.devices.get(id)
     check(device && !device.confirmed && device.expires > this.now())
-    device.confirmed = true
-    device.expires = this.now() + 86400000
+    check(this.devices.size<=32)
+    const confirmed={ ...device,confirmed:true,expires:this.now()+86400000 }
+    this.store?.put(persistedPairing(id,confirmed))
+    this.devices.set(id,confirmed)
   }
 
   deleted(session:string,createEmpty:()=>Promise<string>):string[]{
@@ -147,7 +212,9 @@ export class Pairings {
     if(this.invitation?.scope.session===session)delete this.invitation
     for(const [id,device] of this.devices){
       if(device.session!==session||device.replacement)continue
-      if(!device.confirmed||device.expires<=this.now()){this.devices.delete(id);continue}
+      if(!device.confirmed||device.expires<=this.now()){this.devices.delete(id);this.store?.remove(id);continue}
+      // Until replacement succeeds, no obsolete session grant may survive a restart.
+      this.store?.remove(id)
       let pending:Promise<string>|undefined
       device.replacement=()=>pending??=createEmpty()
       affected.push(id)
@@ -163,13 +230,16 @@ export class Pairings {
     const next=await device.replacement()
     check(this.devices.get(id)===device&&device.expires>this.now()&&next!==from&&!!next)
     check(device.session===from||device.session===next)
+    const replaced={ ...device,previous:from,session:next }
+    delete replaced.replacement
+    this.store?.put(persistedPairing(id,replaced))
     device.previous=from
     device.session=next
     delete device.replacement
     return next
   }
 
-  revoke(id: string): void { this.devices.delete(id) }
+  revoke(id: string): void { try{this.store?.remove(id)}finally{this.devices.delete(id)} }
 
   permits(deviceId: string, workspace: string, session: string, action: Command['kind']): boolean {
     const device = this.devices.get(deviceId)
@@ -199,6 +269,7 @@ export class Pairings {
     const read=command.kind==='session.read'||command.kind==='attachment.read'||
       (command.kind==='voice.next'&&command.expected!==undefined)
     check(device.actions.includes(command.kind) && (read||device.requests.size < 50000))
+    if(!device.replacement)this.store?.advance(deviceId,counter,requestId,read)
     device.counter = counter
     if(read){
       device.reads.add(requestId)

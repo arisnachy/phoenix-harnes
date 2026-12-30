@@ -8,9 +8,9 @@ export interface PublicReasoningSection {
 
 const endpoint = 'http://127.0.0.1:11449/api/chat'
 const model = 'qwen2.5:1.5b'
-const minWindow = 155
+const minWindow = 90
 const maxWindow = 360
-const interval = 7_000
+const interval = 5_000
 // JSON, non-ASCII tokenization, and the closing quote/object all count toward
 // output. A 48-token cap can truncate an otherwise safe, short sentence.
 const summaryOutputTokens = 112
@@ -177,7 +177,8 @@ export class LocalReasoningSummary {
   private pending: AbortController | undefined
   private stopped = false
   private availableUntil = 0
-  private readonly counts = { requested: 0, emitted: 0, rejected: 0, unavailable: 0, cancelled: 0, duplicates: 0, blockedSamples: 0 }
+  private readonly counts = { observedChunks: 0, observedCharacters: 0, requested: 0, emitted: 0, rejected: 0, unavailable: 0,
+    cancelled: 0, duplicates: 0, blockedSamples: 0 }
 
   /** Counters only; never persist samples, model content or private reasoning. */
   diagnostics(): Readonly<typeof this.counts> { return { ...this.counts } }
@@ -193,6 +194,7 @@ export class LocalReasoningSummary {
   /** Capture only current local reasoning, in memory, never a user message or a tool result. */
   push(index: number, delta: string): void {
     if (this.stopped) return
+    if(delta.length>0){this.counts.observedChunks++;this.counts.observedCharacters+=delta.length}
     if (index !== this.index) {
       this.end(this.index)
       this.index = index
@@ -200,7 +202,8 @@ export class LocalReasoningSummary {
       this.lastAt = 0
     }
     this.buffer = (this.buffer + delta).slice(-maxWindow)
-    if (this.buffer.length < minWindow || activeSummary || this.pending || Date.now() - this.lastAt < interval) return
+    if (this.buffer.length < minWindow || words(this.buffer).length < 12
+      || activeSummary || this.pending || Date.now() - this.lastAt < interval) return
     const language = languageName(this.locale)
     if (!language) return
     const sample = this.buffer

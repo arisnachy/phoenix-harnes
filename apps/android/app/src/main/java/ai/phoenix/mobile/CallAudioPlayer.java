@@ -24,7 +24,14 @@ final class CallAudioPlayer {
     private void run(int seq){
         String status="Llamada conectada";
         try{
-            boolean cursor=channel.request(new JSONObject().put("kind","voice.speak").put("seq",seq)).optBoolean("cursor");
+            JSONObject start=new JSONObject().put("kind","voice.speak").put("seq",seq);
+            JSONObject ack;
+            try{ack=channel.request(start);}catch(java.io.IOException interrupted){
+                if(cancelled||interrupted instanceof Channel.AccessRejected)throw interrupted;
+                ack=channel.request(start);
+            }
+            boolean cursor=ack.optBoolean("cursor");
+            boolean playedAny=false;
             int expected=0;
             ByteArrayOutputStream part=new ByteArrayOutputStream();
             long until=android.os.SystemClock.elapsedRealtime()+90000;
@@ -40,12 +47,12 @@ final class CallAudioPlayer {
                 }else frame=channel.request("voice.next",null);
                 String kind=frame.getString("kind");
                 if(kind.equals("pending")){Thread.sleep(80);continue;}
-                if(kind.equals("done")){if(part.size()!=0)throw new IllegalStateException();break;}
+                if(kind.equals("done")){if(part.size()!=0||!playedAny)throw new IllegalStateException("No audio delivered");break;}
                 if(!kind.equals("audio")||frame.getInt("sequence")!=expected++)throw new IllegalStateException();
                 byte[] chunk=Base64.getDecoder().decode(frame.getString("wav"));
                 if(chunk.length>12288||part.size()+chunk.length>8*1024*1024)throw new IllegalStateException();
                 part.write(chunk);until=android.os.SystemClock.elapsedRealtime()+90000;
-                if(frame.getBoolean("endPart")){byte[] wav=part.toByteArray();part.reset();if(!cancelled)playing.run();play(wav);java.util.Arrays.fill(wav,(byte)0);}
+                if(frame.getBoolean("endPart")){byte[] wav=part.toByteArray();part.reset();if(!cancelled)playing.run();play(wav);playedAny=true;java.util.Arrays.fill(wav,(byte)0);}
             }
             if(android.os.SystemClock.elapsedRealtime()>=until)throw new IllegalStateException();
         }catch(Exception ex){if(!cancelled)status="No se pudo reproducir la respuesta";}
@@ -55,7 +62,8 @@ final class CallAudioPlayer {
         }
     }
     private void play(byte[] wav)throws Exception{
-        if(cancelled||wav.length<44)return;
+        if(cancelled)return;
+        if(wav.length<44)throw new IllegalStateException("Invalid voice audio");
         ByteBuffer b=ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN);
         if(b.getInt(0)!=0x46464952||b.getInt(8)!=0x45564157)throw new IllegalStateException();
         int rate=0,start=0,size=0;

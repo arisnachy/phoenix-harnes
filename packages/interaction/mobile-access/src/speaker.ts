@@ -44,6 +44,11 @@ export class MobileSpeaker{
     }catch {job.error=true}
     finally{this.inFlight--;job.done=true}
   }
+  /** An initial acknowledgement may be lost; only unconsumed audio can resume. */
+  canResumeStart(device:string):boolean{
+    const job=this.jobs.get(device)
+    return !!job&&!job.error&&!job.abort.signal.aborted&&job.sequence===0
+  }
   next(device:string, expected?:number) {
     const job=this.jobs.get(device)
     if(!job)return { kind:'idle' as const }

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { privateAddress, parseCommand, Pairings } from '../src/protocol.ts'
+import { privateAddress, parseCommand, Pairings, type PersistedPairing, type PairingStore } from '../src/protocol.ts'
 import { generateKeyPairSync, sign } from 'node:crypto'
 
 test('LAN only by default, explicit private overlay, no loopback or host ports', () => {
@@ -109,4 +109,54 @@ test('image uploads reject files, unexpected paths, oversize and untrusted metad
   for(const bad of [{ path:'x' },{ text:' ' },{ jpeg:'abc' },{ jpeg:'A'.repeat(55000) },{ width:1 }]){
     assert.throws(()=>parseCommand({ ...cmd,...bad }))
   }
+})
+
+
+test('confirmed pairing survives Host reconstruction without replay or new permissions', () => {
+  const rows=new Map<string,PersistedPairing>()
+  let fail=false
+  const store:PairingStore={
+    load:()=>[...rows.values()].map(row=>structuredClone(row)),
+    put:(row)=>{if(fail)throw Error('disk unavailable');rows.set(row.id,structuredClone(row))},
+    advance:(id,counter,requestId,read)=>{
+      if(fail)throw Error('disk unavailable')
+      const row=rows.get(id)
+      if(!row||counter<=row.counter||row.requests.includes(requestId)||row.reads.includes(requestId))throw Error('replay')
+      rows.set(id,{ ...row,counter,requests:read?row.requests:[...row.requests,requestId],reads:read?[...row.reads,requestId]:row.reads })
+    },
+    remove:(id)=>{rows.delete(id)},clear:()=>{rows.clear()},
+  }
+  let now=100000
+  let pairs=new Pairings(()=>now,store)
+  const keys=generateKeyPairSync('ec',{ namedCurve:'prime256v1' })
+  const pub=keys.publicKey.export({ type:'spki',format:'der' }).toString('base64')
+  const signature=(s:string)=>sign('sha256',Buffer.from(s),keys.privateKey).toString('base64')
+  const token=pairs.invite('workspace','chat1',['session.read','chat.send'])
+  const id=pairs.claim(token,pub,signature(token))
+  assert.equal(rows.size,0,'unconfirmed devices must not survive restart')
+  pairs.confirm(id)
+  const body=(counter:number,requestId:string,kind='chat.send')=>JSON.stringify({ version:1,deviceId:id,workspace:'workspace',session:'chat1',counter,timestamp:now,requestId,command:kind==='chat.send'?{ kind,text:'test' }:{ kind } })
+  const accept=(raw:string)=>pairs.authorize(raw,signature(raw))
+  const first=body(1,'request-01')
+  accept(first)
+  pairs=new Pairings(()=>now,store)
+  assert.equal(pairs.list().length,1)
+  assert.throws(()=>accept(first))
+  assert.throws(()=>accept(body(2,'request-01')))
+  assert.throws(()=>accept(body(3,'request-03','chat.photo')))
+  fail=true
+  assert.throws(()=>accept(body(2,'request-02')),'storage failure must deny dispatch')
+  fail=false
+  accept(body(2,'request-02'))
+  pairs=new Pairings(()=>now,store)
+  assert.throws(()=>accept(body(2,'request-02')))
+  now+=86400001
+  pairs=new Pairings(()=>now,store)
+  assert.equal(pairs.list().length,0)
+  assert.throws(()=>accept(body(3,'request-03')))
+  now=100000
+  pairs=new Pairings(()=>now,store)
+  pairs.revoke(id)
+  assert.equal(rows.size,0)
+  assert.equal(new Pairings(()=>now,store).list().length,0)
 })

@@ -1,13 +1,16 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, X509Certificate } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdtemp, readFile, lstat, unlink, rmdir } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { homedir, networkInterfaces, tmpdir } from 'node:os'
 import { dirname,isAbsolute,join,resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import type { IncomingMessage,ServerResponse } from 'node:http'
 import type { Context } from '@phoenix-ai/cordis'
-import { MobileAccess,LocalAsr,ResidentTts,privateAddress,publicReleaseQr,type MobileMediaRef } from '@phoenix-ai/dsh-mobile-access'
+import { MobileAccess, LocalAsr, ResidentTts, privateAddress, publicReleaseQr, openRememberedStore,
+  rememberedPairingAvailable, rememberedOptIn, enableRemembered, disableRemembered,
+  type MobileMediaRef, type EncryptedPairingStore, type RememberedGateway } from '@phoenix-ai/dsh-mobile-access'
 import { SessionId } from '@phoenix-ai/dsh-session'
 import { AttachmentId } from '@phoenix-ai/dsh-attachment'
 import { createUserMessage } from '@phoenix-ai/dsh-llm'
@@ -53,6 +56,14 @@ export function mobileAddresses(interfaces=networkInterfaces()){
       ||(/^(?:tailscale(?: tunnel)?|tailscale0)$/iu.test(name)&&privateAddress(n.address,true))))
     .map(n=>({ address:n.address,overlay:!privateAddress(n.address,false) })))
 }
+/** Resume only the explicitly approved interface and a still-valid pinned certificate. */
+export function rememberedInterface(gateway:RememberedGateway,addresses=mobileAddresses(),now=Date.now()):boolean{
+  if(!addresses.some(item=>item.address===gateway.address&&item.overlay===gateway.overlay))return false
+  try{
+    const cert=new X509Certificate(gateway.cert)
+    return !!cert.checkIP(gateway.address)&&Date.parse(cert.validFrom)<=now&&now<Date.parse(cert.validTo)
+  }catch{return false}
+}
 function owner(req:IncomingMessage,post:boolean):boolean{
   if(!miniBrowserRequestAllowed({ remoteAddress:req.socket.remoteAddress,host:req.headers.host,origin:req.headers.origin,
     marker:post?miniBrowserSingleHeader(req.headers['x-phoenix-mini-browser']):'1',fetchSite:req.headers['sec-fetch-site'] }))return false
@@ -88,14 +99,14 @@ async function release(){
 
 function ownerPage(nonce:string):string{return '<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
 '<title>PHOENIX Mobile</title><style>body{font:16px system-ui;background:#faf8f4;color:#302820;max-width:720px;margin:40px auto;padding:0 20px}section{background:white;border:1px solid #ddd5c9;border-radius:20px;padding:22px;margin:16px 0}button,select{font:inherit;border-radius:12px;padding:11px 14px;margin:5px;border:1px solid #ded7cd}button{background:#ad4528;color:white;border:0;cursor:pointer}button:disabled{opacity:.5}img{max-width:100%;height:auto}pre{white-space:pre-wrap;word-break:break-word}small{color:#706861}</style>'+
-'<h1>✦ PHOENIX Mobile</h1><p>Conecta este equipo con tu teléfono mediante una sesión privada. No se abre ningún puerto público.</p><section><h2>1 · Sesión e interfaz privada</h2><label>Conversación <select id="session"></select></label><br><label>Dirección <select id="address"></select></label><br><button id="start">Activar acceso privado</button><button id="stop">Desactivar</button><p id="status">Consultando estado…</p></section>'+
+'<h1>✦ PHOENIX Mobile</h1><p>Conecta este equipo con tu teléfono mediante una sesión privada. No se abre ningún puerto público.</p><section><h2>1 · Sesión e interfaz privada</h2><label>Conversación <select id="session"></select></label><br><label>Dirección <select id="address"></select></label><br><label><input id="remember" type="checkbox"> Recordar vinculaci&oacute;n al reiniciar (permisos vigentes)</label><br><button id="start">Activar acceso privado</button><button id="stop">Desactivar</button><p id="status">Consultando estado…</p></section>'+
 '<section><h2>2 · Instalar y vincular</h2><button id="download">QR de descarga</button><button id="pair">QR de vinculación</button><p><small>La descarga y la vinculación tienen códigos distintos. Verifica la huella y confirma el dispositivo en ambos lados.</small></p><img id="qr" hidden alt="Código QR temporal"><pre id="receipt"></pre></section><section><h2>3 · Dispositivos</h2><div id="devices"></div></section>'+
 '<script nonce="'+nonce+'">'+
 "const el=id=>document.getElementById(id);const query=new URLSearchParams(location.search);async function invoke(action,other={}){const r=await fetch('/phoenix-mobile/api',{method:'POST',headers:{'content-type':'application/json','x-phoenix-mini-browser':'1'},body:JSON.stringify({action,...other})});if(!r.ok)throw Error('No disponible. Comprueba perfil, sesión y permisos.');return r.json()}" +
-"async function refresh(){try{const d=await invoke('status');el('status').textContent=d.active?'Acceso privado activo':d.ready?'Disponible · no activado':'APK verificada y perfil local pendientes';for(const [id,values] of [['session',d.sessions],['address',d.addresses]]){const select=el(id),previous=select.value;select.replaceChildren();for(const v of values){const opt=document.createElement('option');opt.value=v.id||v.address;opt.textContent=v.label||v.address+(v.overlay?' · red privada':'');select.append(opt)}if([...select.options].some(o=>o.value===previous))select.value=previous;else if(id==='session'&&query.has('sessionId'))select.value=query.get('sessionId')}const box=el('devices');box.replaceChildren();for(const v of d.devices){const row=document.createElement('div');row.textContent=v.id.slice(0,8)+(v.confirmed?' · vinculado':' · pendiente');const b=document.createElement('button');b.textContent=v.confirmed?'Revocar':'Confirmar';b.onclick=()=>act(v.confirmed?'revoke':'confirm',{id:v.id});row.append(b);box.append(row)}el('start').disabled=d.active||!d.ready;el('stop').disabled=!d.active;el('pair').disabled=!d.active;el('download').disabled=!d.ready}catch(e){el('status').textContent=e.message}}" +
-"async function act(action,other={}){try{const d=await invoke(action,other);if(d.qr){el('qr').src=d.qr;el('qr').hidden=false;el('receipt').textContent=d.sha256?'SHA-256: '+d.sha256:d.manual||'Comprueba la huella en Android.'}else if(action==='stop'){el('qr').hidden=true;el('receipt').textContent=''}await refresh()}catch(e){el('status').textContent=e.message}}el('start').onclick=()=>{if(confirm('Activar acceso privado solo en esta interfaz y conversación?'))act('start',{session:el('session').value,address:el('address').value})};el('stop').onclick=()=>act('stop');el('pair').onclick=()=>act('pair',{session:el('session').value});el('download').onclick=()=>act('download');refresh();setInterval(refresh,4000);</script>"}
+"async function refresh(){try{const d=await invoke('status');el('status').textContent=d.active?'Acceso privado activo':d.ready?'Disponible · no activado':'APK verificada y perfil local pendientes';for(const [id,values] of [['session',d.sessions],['address',d.addresses]]){const select=el(id),previous=select.value;select.replaceChildren();for(const v of values){const opt=document.createElement('option');opt.value=v.id||v.address;opt.textContent=v.label||v.address+(v.overlay?' · red privada':'');select.append(opt)}if([...select.options].some(o=>o.value===previous))select.value=previous;else if(id==='session'&&query.has('sessionId'))select.value=query.get('sessionId')}const box=el('devices');box.replaceChildren();for(const v of d.devices){const row=document.createElement('div');row.textContent=v.id.slice(0,8)+(v.confirmed?' · vinculado':' · pendiente');const b=document.createElement('button');b.textContent=v.confirmed?'Revocar':'Confirmar';b.onclick=()=>act(v.confirmed?'revoke':'confirm',{id:v.id});row.append(b);box.append(row)}el('start').disabled=d.active||!d.ready;el('remember').disabled=!d.rememberAvailable||d.active;el('stop').disabled=!d.active&&!d.remembered&&!d.recoveryError;el('pair').disabled=!d.active;el('download').disabled=!d.ready}catch(e){el('status').textContent=e.message}}" +
+"async function act(action,other={}){try{const d=await invoke(action,other);if(d.qr){el('qr').src=d.qr;el('qr').hidden=false;el('receipt').textContent=d.sha256?'SHA-256: '+d.sha256:d.manual||'Comprueba la huella en Android.'}else if(action==='stop'){el('qr').hidden=true;el('receipt').textContent=''}await refresh()}catch(e){el('status').textContent=e.message}}el('start').onclick=()=>{if(confirm('Activar acceso privado solo en esta interfaz y conversación?'))act('start',{session:el('session').value,address:el('address').value,remember:el('remember').checked})};el('stop').onclick=()=>act('stop');el('pair').onclick=()=>act('pair',{session:el('session').value});el('download').onclick=()=>act('download');refresh();setInterval(refresh,4000);</script>"}
 
-/** Loopback-only owner controls; the private mobile listener is never enabled by boot. */
+/** Loopback-only owner controls; on boot resume only previously opted-in private access. */
 export function registerMobileRoutes(ctx:Context):void{
   if(ctx.webServer.host!=='127.0.0.1')return
   const mobile=new MobileAccess()
@@ -109,6 +120,43 @@ export function registerMobileRoutes(ctx:Context):void{
     }
     return (await ctx.attachments.readFile(common)).data
   }
+  let store:EncryptedPairingStore|undefined
+  let remembered:RememberedGateway|undefined
+  let restoreInFlight:Promise<void>|undefined
+  let recoveryError=false
+  let disposed=false
+  let disabled=false
+  async function startGateway(selected:{ address:string;overlay:boolean },tls:{ cert:string;key:string },persist?:EncryptedPairingStore){
+    const { profile,apk }=await release()
+    const local=profile.voice
+    const asr=local?new LocalAsr(local.asrPython,['-I',resolve(runtimeDir,'local-asr.py'),local.asrModel]):undefined
+    const tts=local?new ResidentTts(local.ttsPython,['-I',resolve(runtimeDir,'local-piper.py'),local.ttsModel]):undefined
+    try{
+      await mobile.start({ enabled:true,workspace:'phoenix-desktop',address:selected.address,port:29443,overlay:selected.overlay,
+        ...tls,apk,sha256:profile.apkSha256,resolve:resolveAgent,message:createUserMessage,readMedia:trustedRead,
+        ...(persist?{ pairingStore:persist }:{}),
+        savePhoto:bytes=>ctx.attachments.saveImage({ data:bytes,mediaType:'image/jpeg' }),
+        saveNote:bytes=>ctx.attachments.saveFile({ data:bytes,mediaType:'audio/wav',name:'Nota de voz.wav' }),
+        ...(asr&&tts?{ recognize:asr.recognize,synthesize:tts.synthesize,prepareVoice:()=>{asr.warm();tts.warm()},
+          closeVoice:()=>{asr.close();tts.close()} }:{}) })
+    }catch(error){asr?.close();tts?.close();throw error}
+  }
+  async function restore():Promise<void>{
+    if(disposed||disabled||mobile.status().active||recoveryError||!rememberedOptIn(profileDir()))return
+    if(!store){
+      store=await openRememberedStore(profileDir())
+      if(!store)return
+      remembered=store.gateway()
+      if(!remembered){store.close();store=undefined;return}
+    }
+    if(!remembered||!rememberedInterface(remembered)||disposed||disabled)return
+    await startGateway(remembered,remembered,store)
+    if(disposed||disabled)mobile.suspend()
+  }
+  function scheduleRestore(){
+    if(restoreInFlight||disposed||disabled||mobile.status().active||recoveryError)return
+    restoreInFlight=restore().catch(()=>{recoveryError=true;mobile.suspend()}).finally(()=>{restoreInFlight=undefined})
+  }
   const dispose=ctx.webServer.register({ kind:'prefix',path:'/phoenix-mobile',handler:async(req,res)=>{
     try{
       if(req.method==='GET'&&new URL(req.url??'/','http://localhost').pathname==='/phoenix-mobile'&&owner(req,false)){
@@ -119,27 +167,52 @@ export function registerMobileRoutes(ctx:Context):void{
       }
       if(req.method!=='POST'||req.url!=='/phoenix-mobile/api'||!owner(req,true)){json(res,403,{});return}
       const data=await body(req)
+      if(data.action==='setup-status'||data.action==='setup-download'){
+        const published=await release().catch(()=>undefined)
+        const state=mobile.status()
+        const addresses=mobileAddresses()
+        const tailscaleInstalled=process.platform==='win32'&&existsSync(join(process.env.ProgramFiles??'C:\\Program Files','Tailscale','tailscale.exe'))
+        const result={ ready:!!published,active:state.active,confirmed:state.devices.filter(device=>device.confirmed).length,
+          privateOverlay:addresses.some(item=>item.overlay),lan:addresses.some(item=>!item.overlay),tailscaleInstalled,
+          remembered:!!remembered,recoveryError,sessionAvailable:(ctx.agents?.list()??[]).length>0 }
+        // This read-only setup surface never emits a pairing token, device ID, local IP or temporary private download.
+        const download=published?.profile.downloadCommit && data.action==='setup-download'
+          ? await publicReleaseQr(published.profile.downloadCommit,published.profile.apkSha256):undefined
+        json(res,200,{ ...result,...(download?{ publicDownload:download }:{}) });return
+      }
       if(data.action==='status'){
         const ready=await release().then(()=>true,()=>false)
-        json(res,200,{ ...mobile.status(),ready,addresses:mobileAddresses(),sessions:(ctx.agents?.list()??[]).map(a=>({ id:a.id,label:String(a.id).slice(0,16)+' · '+a.status })) });return
+        json(res,200,{ ...mobile.status(),ready,rememberAvailable:rememberedPairingAvailable(),remembered:!!remembered,recoveryError,
+          addresses:mobileAddresses(),sessions:(ctx.agents?.list()??[]).map(a=>({ id:a.id,label:String(a.id).slice(0,16)+' · '+a.status })) });return
       }
       if(data.action==='start'&&typeof data.session==='string'&&typeof data.address==='string'){
+        await restoreInFlight
+        if(mobile.status().active||disposed)throw Error()
         const selected=mobileAddresses().find(x=>x.address===data.address)
-        if(!selected||!resolveAgent(data.session))throw Error()
-        const { profile,apk }=await release()
-        const tls=await certificate(selected.address)
-        const local=profile.voice
-        const asr=local?new LocalAsr(local.asrPython,['-I',resolve(runtimeDir,'local-asr.py'),local.asrModel]):undefined
-        const tts=local?new ResidentTts(local.ttsPython,['-I',resolve(runtimeDir,'local-piper.py'),local.ttsModel]):undefined
-        await mobile.start({ enabled:true,workspace:'phoenix-desktop',address:selected.address,port:29443,overlay:selected.overlay,
-          ...tls,apk,sha256:profile.apkSha256,resolve:resolveAgent,message:createUserMessage,readMedia:trustedRead,
-          savePhoto:bytes=>ctx.attachments.saveImage({ data:bytes,mediaType:'image/jpeg' }),
-          saveNote:bytes=>ctx.attachments.saveFile({ data:bytes,mediaType:'audio/wav',name:'Nota de voz.wav' }),
-          ...(asr&&tts?{ recognize:asr.recognize,synthesize:tts.synthesize,
-            prepareVoice:()=>{asr.warm();tts.warm()},closeVoice:()=>{asr.close();tts.close()} }:{}) })
+        if(!selected||!resolveAgent(data.session)||(data.remember!==undefined&&typeof data.remember!=='boolean'))throw Error()
+        disabled=true
+        disableRemembered(profileDir())
+        if(store){store.clearGateway();store.close();store=undefined;remembered=undefined}
+        const persist=data.remember===true?await openRememberedStore(profileDir(),true):undefined
+        if(data.remember===true&&!persist)throw Error()
+        try{
+          persist?.clearGateway()
+          const tls=await certificate(selected.address)
+          await startGateway(selected,tls,persist)
+          if(persist){
+            const gateway={ address:selected.address,overlay:selected.overlay,...tls }
+            persist.setGateway(gateway);enableRemembered(profileDir());store=persist;remembered=gateway
+          }
+          disabled=false;recoveryError=false
+        }catch(error){try{disableRemembered(profileDir());mobile.stop();persist?.clearGateway()}finally{persist?.close()}throw error}
         json(res,200,mobile.status());return
       }
-      if(data.action==='stop'){mobile.stop();json(res,200,mobile.status());return}
+      if(data.action==='stop'){
+        disabled=true;await restoreInFlight
+        try{disableRemembered(profileDir());store?.clearGateway();mobile.stop()}
+        finally{mobile.suspend();store?.close();store=undefined;remembered=undefined}
+        recoveryError=false;json(res,200,mobile.status());return
+      }
       if(data.action==='download'){
         const { profile }=await release()
         json(res,200,profile.downloadCommit?await publicReleaseQr(profile.downloadCommit,profile.apkSha256):await mobile.download());return
@@ -161,5 +234,14 @@ export function registerMobileRoutes(ctx:Context):void{
       json(res,400,{})
     }catch{json(res,409,{})}
   } })
-  ctx.effect(()=>()=>{mobile.stop();dispose()},'PHOENIX private mobile owner controls')
+  ctx.effect(()=>{
+    scheduleRestore()
+    const retry=setInterval(()=>{if(remembered&&!mobile.status().active)scheduleRestore()},15000)
+    retry.unref?.()
+    return ()=>{
+      disposed=true;disabled=true;clearInterval(retry);mobile.suspend();dispose()
+      const releaseStore=()=>{store?.close();store=undefined}
+      if(restoreInFlight)void restoreInFlight.finally(releaseStore);else releaseStore()
+    }
+  },'PHOENIX private mobile owner controls')
 }

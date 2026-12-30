@@ -6,12 +6,15 @@ type Props = PropsRuntime<'settings.section'> & PropsLocale<'settings'>
 type MobileStatus = {
   ready: boolean
   active: boolean
+  rememberAvailable?: boolean
+  remembered?: boolean
+  recoveryError?: boolean
   address?: string
   addresses: { address: string; overlay: boolean }[]
   sessions: { id: string; label: string }[]
   devices: { id: string; confirmed: boolean }[]
 }
-type QrReceipt = { qr: string; sha256?: string; manual?: string; expiresAt?: number }
+type QrReceipt = { qr: string; sha256?: string; manual?: string; expiresAt?: number; url?: string }
 async function invoke(action:string,extra:Record<string,unknown>={}) {
   const response=await fetch('/phoenix-mobile/api',{
     method:'POST',headers:{ 'content-type':'application/json','x-phoenix-mini-browser':'1' },
@@ -25,6 +28,7 @@ async function invoke(action:string,extra:Record<string,unknown>={}) {
 export function MobileConnectionSection({ t }:Props) {
   const [status,setStatus]=useState<MobileStatus>()
   const [session,setSession]=useState(''),[address,setAddress]=useState('')
+  const [remember,setRemember]=useState(false)
   const [receipt,setReceipt]=useState<QrReceipt>(),[busy,setBusy]=useState(false),[error,setError]=useState(false)
   const [remaining,setRemaining]=useState(0)
   const mounted=useRef(true)
@@ -60,14 +64,15 @@ export function MobileConnectionSection({ t }:Props) {
       if(!mounted.current)return
       if(typeof data.qr==='string'&&/^data:image\/png;base64,[A-Za-z0-9+/=]+$/u.test(data.qr)&&data.qr.length<500_000){
         setReceipt({ qr:data.qr,...(typeof data.sha256==='string'?{ sha256:data.sha256 }:{}),
-          ...(typeof data.manual==='string'?{ manual:data.manual }:{}),...(action==='pair'?{ expiresAt:Date.now()+60_000 }:{}) })
+          ...(typeof data.manual==='string'?{ manual:data.manual }:{}),...(action==='pair'?{ expiresAt:Date.now()+60_000 }:{}) ,
+          ...(action==='download'&&typeof data.url==='string'&&/^https:\/\/raw\.githubusercontent\.com\/arisnachy\/phoenix-harnes\/[a-f0-9]{40}\/packages\/interaction\/mobile-access\/runtime\/PHOENIX-Mobile\.apk$/u.test(data.url)?{ url:data.url }:{}) })
       }else if(action==='stop'||action==='revoke')setReceipt(undefined)
       await refresh()
     }catch{if(mounted.current)setError(true)}
     finally{if(mounted.current)setBusy(false)}
   }
   function activate(){
-    if(window.confirm(t('mobile.confirmStart')))void act('start',{ session,address })
+    if(window.confirm(t('mobile.confirmStart')))void act('start',{ session,address,remember })
   }
   return <div className={css.root}>
     <div className={css.heading}><div><h2>{t('mobile.title')}</h2><p>{t('mobile.description')}</p></div>
@@ -86,6 +91,7 @@ export function MobileConnectionSection({ t }:Props) {
           <span className={css.badge}>{status?.addresses.some(x=>x.overlay)?t('mobile.tailscaleReady'):t('mobile.tailscalePending')}</span>
         </li>
         <li>{t('mobile.step3')}</li><li>{t('mobile.step4')}</li><li>{t('mobile.step5')}</li>
+        <li><a href='/phoenix-mobile' target='_blank' rel='noopener noreferrer'>{t('mobile.openConsole')}</a></li>
       </ol>
     </section>
     <section className={css.card}>
@@ -96,9 +102,13 @@ export function MobileConnectionSection({ t }:Props) {
       <label>{t('mobile.interface')}<select value={address} onChange={e=>setAddress(e.target.value)} disabled={busy||status?.active}>
         {!status?.addresses.length&&<option value="">{t('mobile.noNetwork')}</option>}
         {status?.addresses.map(x=><option key={x.address} value={x.address}>{x.address} · {x.overlay?t('mobile.overlay'):t('mobile.lan')}</option>)}</select></label>
+      {status?.rememberAvailable&&<label><input type="checkbox" checked={status.active?!!status.remembered:remember}
+        disabled={busy||status.active} onChange={event=>setRemember(event.target.checked)} /> {t('mobile.remember')}</label>}
+      {status?.remembered&&!status.active&&<p>{t('mobile.recoveryPending')}</p>}
+      {status?.recoveryError&&<p role="alert">{t('mobile.recoveryError')}</p>}
       <div className={css.buttons}>
         <button type="button" className={css.primary} disabled={busy||!status?.ready||status.active||!address||!session} onClick={activate}>{t('mobile.start')}</button>
-        <button type="button" disabled={busy||!status?.active} onClick={()=>void act('stop')}>{t('mobile.stop')}</button>
+        <button type="button" disabled={busy||(!status?.active&&!status?.remembered&&!status?.recoveryError)} onClick={()=>void act('stop')}>{t('mobile.stop')}</button>
       </div>
     </section>
     <section className={css.card}><h3>{t('mobile.install')}</h3><p>{t('mobile.installHint')}</p>
@@ -108,6 +118,7 @@ export function MobileConnectionSection({ t }:Props) {
       </div>
       {receipt&&<div className={css.qr}><img src={receipt.qr} alt={t('mobile.qrAlt')}/>
         {receipt.sha256&&<p className={css.hash}>SHA-256: {receipt.sha256}</p>}
+        {receipt.url&&<p><a href={receipt.url} target='_blank' rel='noopener noreferrer'>{t('mobile.directDownload')}</a></p>}
         {receipt.expiresAt&&<p aria-live="polite">{t('mobile.expires')} {remaining}s</p>}
         {receipt.manual&&<button type="button" onClick={()=>{if(receipt.manual)void navigator.clipboard.writeText(receipt.manual).catch(()=>setError(true))}}>{t('mobile.copy')}</button>}
       </div>}

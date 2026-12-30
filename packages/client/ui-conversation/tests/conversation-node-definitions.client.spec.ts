@@ -1186,3 +1186,21 @@ it('projects only a throttled reasoning timestamp and resets it on settlement', 
   value.flush()
   expect(get().reasoningActivityAt).toBeUndefined()
 })
+
+
+it('retains safe public progress across reasoning block boundaries and settled assistant steps', () => {
+  const section = { title: 'Fuentes', paragraph: 'Reviso las fuentes recuperadas.' }
+  const value = assembler([
+    at(1, 'turn/start', { turn: 1 }), at(2, 'step/start', { turn: 1, step: 1 }),
+    at(3, 'assistant/chunk', { turn: 1, step: 1, chunk: { type: 'reasoning-delta', index: 0, text: 'private' } }),
+    at(4, 'assistant/chunk', { turn: 1, step: 1, chunk: { type: 'reasoning-delta', index: 0, text: '', publicSummary: section } }),
+  ])
+  expect(node(snapshot(value), 'assistant-step')?.data).toMatchObject({ publicReasoningSummary: section })
+  value.append(at(5, 'assistant/chunk', { turn: 1, step: 1, chunk: { type: 'block-start', index: 1, blockType: 'reasoning' } }))
+  value.flush()
+  expect(node(snapshot(value), 'assistant-step')?.data).toMatchObject({ publicReasoningSummary: section, publicReasoningSummaryPrevious: true })
+  value.append(at(6, 'assistant/message', { turn: 1, step: 1, message: assistantMessage('public-step', 'visible') }, { surfaceOp: 'append' }))
+  value.append(at(7, 'step/end', { turn: 1, step: 1 }))
+  value.flush()
+  expect(node(snapshot(value), 'assistant-step')?.data).toMatchObject({ status: 'settled', publicReasoningSummary: section, publicReasoningSummaryPrevious: true })
+})

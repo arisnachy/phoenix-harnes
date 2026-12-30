@@ -1,3 +1,4 @@
+import { createMobileSetupTool } from './mobile-setup-tool.ts'
 import { randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
 import { mailAddress } from './assistant-mail-store.ts'
@@ -635,6 +636,10 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
       disposers.push(ctx.tools.register(createPhoenixGeoMapTool()))
       disposers.push(ctx.tools.register(createPhoenixDiagramTool()))
       disposers.push(ctx.tools.register(createPhoenixCanvasTool()))
+      disposers.push(ctx.tools.register(createMobileSetupTool(() => {
+        const server = (ctx.get as unknown as (name:string)=>unknown)('webServer')
+        return server as { host:string;port:number }|undefined
+      })))
       disposers.push(ctx.tools.register(createPhoenixGameTool()))
       disposers.push(ctx.tools.register(createPhoenixComicTool()))
       disposers.push(ctx.tools.register(createPhoenix3DTool()))

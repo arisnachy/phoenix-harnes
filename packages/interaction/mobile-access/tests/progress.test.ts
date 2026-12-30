@@ -13,5 +13,11 @@ test('projects only an explicit public summary from the current turn and observe
   assert.ok(!JSON.stringify(p).includes('PRIVATE'))
   assert.ok(!JSON.stringify(p).includes('SECRET'))
   assert.deepEqual(projectProgress([...e,{ seq:5,type:'turn/start',data:{ turn:'b' } }],'running'),{ activity:'preparing',operations:0 })
-  assert.equal(projectProgress(e,'idle')?.activity,'idle')
+  assert.deepEqual(projectProgress(e,'idle'),{ activity:'idle',operations:1 })
+})
+
+
+test('reports tool discovery as measured activity, not invented research or reasoning',()=>{
+  assert.deepEqual(projectProgress([{ type:'turn/start',data:{ turn:1 } },{ type:'tool/call',data:{ turn:1,name:'tool_search',callId:'c' } }],'running'),
+    { activity:'searching-tools',operations:1 })
 })

@@ -1,4 +1,4 @@
-import { Pairings } from './protocol.ts'
+import { Pairings, type PairingStore } from './protocol.ts'
 import { MobileDistribution } from './distribution.ts'
 import { certificatePin, startMobileGateway } from './gateway.ts'
 import { sessionDispatch, submitMobileMessage, visibleAssistantText, type NoteAttachment, type PhotoAttachment } from './session-dispatch.ts'
@@ -6,9 +6,11 @@ import { pcmWave } from './note.ts'
 import { MobileSpeech, type Recognize } from './speech.ts'
 import type { ReadMedia } from './media.ts'
 import { MobileSpeaker, type Synthesize } from './speaker.ts'
+import { MobileVoiceDiagnostics } from './voice-diagnostics.ts'
 
 interface HostOptions {
   enabled: boolean
+  pairingStore?: PairingStore
   workspace: string
   address: string
   port: number
@@ -38,6 +40,7 @@ interface Active {
   mediaReady: boolean
   noteReady: boolean
   pairs: Pairings
+  voiceDiagnostics: MobileVoiceDiagnostics
   release: MobileDistribution
   close: () => void
   workspace: string
@@ -56,16 +59,17 @@ export class MobileAccess {
     const generation = this.generation
     try {
       const { workspace, cert, key, address, port, overlay, resolve, message } = config
-      const pairs = new Pairings()
+      const pairs = new Pairings(Date.now,config.pairingStore)
       const release = new MobileDistribution({ address, port, overlay, fingerprint: certificatePin(cert) },
         pairs, config.apk, config.sha256)
       const speech = config.recognize ? new MobileSpeech(config.recognize) : undefined
       const speaker=config.synthesize?new MobileSpeaker(config.synthesize):undefined
       const calls=new Map<string,{ session:string;after:number;spoken:number }>()
       const dispatch = sessionDispatch(workspace, resolve, message, config.readMedia)
+      const voiceDiagnostics=new MobileVoiceDiagnostics()
       const server = await startMobileGateway({
         address, port, cert, key, overlay, pairs, takeApk: path => release.take(path),
-        dispatch: async (input) => {
+        dispatch: input => voiceDiagnostics.trace(input.command, async () => {
           if(input.replacing){
             const next=await pairs.replace(input.deviceId,input.session)
             return { deleted:true,previous:input.session,replacement:next }
@@ -105,6 +109,7 @@ export class MobileAccess {
             if(input.command.kind==='voice.next')return speaker.next(input.deviceId,input.command.expected)
             if(input.command.kind!=='voice.speak')throw Error('Voice output unavailable')
             const seq=input.command.seq
+            if(seq===call.spoken&&seq>call.after&&speaker.canResumeStart(input.deviceId))return { status:'speaking',cursor:true }
             if(seq<=call.after||seq<=call.spoken)throw Error('Voice response unavailable')
             const text=visibleAssistantText(agent,seq)
             if(!text)throw Error('Voice response unavailable')
@@ -146,14 +151,14 @@ export class MobileAccess {
             pairs.permits(input.deviceId,input.workspace,input.session,'voice.cancel') &&
             pairs.permits(input.deviceId,input.workspace,input.session,'chat.send') }
           return result
-        },
+        }),
       })
       if (generation !== this.generation) {
         server.close()
         throw new Error('Mobile access stopped')
       }
       this.current = {
-        pairs,release,close:server.close,workspace,resolve,address,overlay,mediaReady:!!config.readMedia,
+        pairs,voiceDiagnostics,release,close:server.close,workspace,resolve,address,overlay,mediaReady:!!config.readMedia,
         noteReady:!!config.saveNote,calls,...(speaker?{ speaker }:{}),
         ...(config.closeVoice?{ closeVoice:config.closeVoice }:{}),...(speech?{ speech }:{}),
       }
@@ -166,7 +171,9 @@ export class MobileAccess {
   }
 
   status() { return { active: !!this.current, devices: this.current?.pairs.list() ?? [],
-    ...(this.current?{ address:this.current.address,overlay:this.current.overlay }:{}) } }
+    ...(this.current?{ address:this.current.address,overlay:this.current.overlay,
+      voiceDiagnostics:{ asrReady:!!this.current.speech,ttsReady:!!this.current.speaker,activeCalls:this.current.calls.size,
+        ...this.current.voiceDiagnostics.snapshot() } }:{}) } }
   download() { return this.active().release.download() }
   invite(id: string, actions: Parameters<Pairings['invite']>[2]) {
     const { workspace, resolve, release } = this.active()
@@ -194,15 +201,19 @@ export class MobileAccess {
     active.speaker?.cancel(id)
     active.calls.delete(id)
   }
-  stop(): void {
+  stop(): void { this.shutdown(true) }
+  /** Host disposal preserves only confirmed, explicitly remembered grants. */
+  suspend():void{this.shutdown(false)}
+  private shutdown(revoke:boolean):void{
     this.generation++
-    this.current?.pairs.clear()
-    this.current?.speech?.close()
-    this.current?.speaker?.close()
-    this.current?.calls.clear()
-    this.current?.closeVoice?.()
-    this.current?.close()
+    const active=this.current
     delete this.current
+    if(!active)return
+    try{if(revoke)active.pairs.clear();else active.pairs.suspend()}
+    finally{
+      active.speech?.close();active.speaker?.close();active.calls.clear()
+      active.closeVoice?.();active.close()
+    }
   }
 }
 
@@ -212,3 +223,6 @@ export type { MobileMediaRef } from './media.ts'
 export { privateAddress } from './protocol.ts'
 
 export { publicReleaseQr } from './distribution.ts'
+
+export { openRememberedStore, rememberedPairingAvailable, rememberedOptIn, enableRemembered, disableRemembered } from './remembered.ts'
+export type { EncryptedPairingStore, RememberedGateway } from './pairing-store.ts'
