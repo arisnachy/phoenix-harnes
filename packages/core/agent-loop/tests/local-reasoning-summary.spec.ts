@@ -300,3 +300,61 @@ it('requests a specific public focus earlier, but never invents one from a tiny 
     expect(tap.diagnostics()).toMatchObject({ observedChunks:2,requested:1 })
   }finally{tap.close()}
 })
+
+describe('reliable initial public focus during local model prefill', () => {
+  const publicGoal = 'Compara los costes eléctricos y el rendimiento de dos motores de refrigeración.'
+  const result = () => Response.json({ message: { content: JSON.stringify({ topic: 'Comparación de consumo eléctrico y rendimiento de refrigeración' }) } })
+  const reasoningResult = () => Response.json({ message: { content: JSON.stringify({ action: 'comparo', focus: 'el consumo energético y la eficiencia térmica' }) } })
+  it('starts a real generated, compact public focus before the first reasoning token', async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => result())
+    const emit = vi.fn()
+    const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+    try {
+      tap.seedPublicFocus(publicGoal)
+      await wait()
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      const body = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))
+      expect(body.format.required).toEqual(['topic'])
+      expect(body.messages[1].content).toContain(publicGoal)
+      expect(emit).toHaveBeenCalledWith(0, { title: 'Enfoque inicial', paragraph: 'Comparación de consumo eléctrico y rendimiento de refrigeración' })
+    } finally { tap.close() }
+  })
+  it('keeps a pending initial focus when the first reasoning block opens, but never after the turn stops', async () => {
+    let release!: (value: Response) => void
+    const fetcher = vi.fn<typeof fetch>(() => new Promise((resolve) => { release = resolve }))
+    const emit = vi.fn(); const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+    try {
+      tap.seedPublicFocus(publicGoal); await wait()
+      tap.push(2, chunk); release(result()); await wait()
+      expect(emit).toHaveBeenCalledWith(2, { title: 'Enfoque inicial', paragraph: 'Comparación de consumo eléctrico y rendimiento de refrigeración' })
+    } finally { tap.close() }
+    const delayed = vi.fn<typeof fetch>(() => new Promise((resolve) => { release = resolve }))
+    const after = vi.fn(); const second = new LocalReasoningSummary('es-DO', after, delayed, async () => true)
+    second.seedPublicFocus(publicGoal); await wait(); second.close(); release(result()); await wait()
+    expect(after).not.toHaveBeenCalled()
+  })
+  it.each(['Compara el diagnóstico de un paciente con los resultados del laboratorio.', 'Busca la contraseña: secretabcdef12345 en el archivo de configuración.', 'Envía un correo a persona@example.com con la información de la cuenta.'])('never uses private task details for the initial focus: %s', async (goal) => {
+    const fetcher = vi.fn<typeof fetch>(async () => result()); const emit = vi.fn()
+    const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+    try {tap.seedPublicFocus(goal); await wait(); expect(fetcher).not.toHaveBeenCalled(); expect(emit).not.toHaveBeenCalled()}
+    finally {tap.close()}
+  })
+
+  it('rejects a topic that claims an external result or merely recites the user instruction', async () => {
+    for (const topic of ['Encontré una noticia reciente sobre energía solar', 'Busca una noticia reciente sobre energía solar en República Dominicana.', 'El objetivo es crear una página web para una cafetería']) {
+      const fetcher = vi.fn<typeof fetch>(async () => Response.json({ message: { content: JSON.stringify({ topic }) } }))
+      const emit = vi.fn(); const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+      try { tap.seedPublicFocus('Busca una noticia reciente sobre energía solar en República Dominicana.'); await wait(); expect(emit).not.toHaveBeenCalled() }
+      finally { tap.close() }
+    }
+  })
+  it('accepts a validated late focus while the same model step is still running, without exposing raw reasoning', async () => {
+    let release!: (value: Response) => void
+    const fetcher = vi.fn<typeof fetch>(() => new Promise((resolve) => { release = resolve }))
+    const emit = vi.fn(); const tap = new LocalReasoningSummary('es-DO', emit, fetcher, async () => true)
+    try {
+      tap.push(0, chunk); await wait(); tap.end(0); release(reasoningResult()); await wait()
+      expect(emit).toHaveBeenCalledWith(0, { title: 'Comparo el consumo energético y la eficiencia térmica.', paragraph: 'Comparo el consumo energético y la eficiencia térmica.' })
+    } finally {tap.close()}
+  })
+})

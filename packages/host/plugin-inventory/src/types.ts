@@ -159,6 +159,16 @@ export interface TokenTelemetryRecord {
   readonly firstChunkMs?: number
   readonly firstTextMs?: number
   readonly streamMs?: number
+  /** Public-summary diagnostics are numeric only; no sample or model text. */
+  readonly summaryFirstMs?: number
+  readonly summaryObservedChunks?: number
+  readonly summaryRequested?: number
+  readonly summaryEmitted?: number
+  readonly summaryRejected?: number
+  readonly summaryCancelled?: number
+  readonly summaryUnavailable?: number
+  readonly summaryBlockedSamples?: number
+  readonly summaryPendingAtClose?: number
   readonly streamOutcome?: 'completed' | 'error' | 'aborted'
   readonly failureCode?: string
 }

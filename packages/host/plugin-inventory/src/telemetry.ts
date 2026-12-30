@@ -23,13 +23,19 @@ const USAGE = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteToke
 const PERFORMANCE = ['turn', 'step', 'contextWindow', 'residentContextWindow',
   'stepPreparationMs', 'reusedSchemaPrefixChars', 'reusedHistoryPrefixChars',
   'modelHistoryChars', 'modelRuntimeContextChars', 'historyMetadataChars', 'approximateModelInputTokens',
-  'requestBuildMs', 'firstChunkMs', 'firstTextMs', 'streamMs'] as const
+  'requestBuildMs', 'firstChunkMs', 'firstTextMs', 'streamMs', 'summaryFirstMs'] as const
+const SUMMARY_COUNTS = ['summaryObservedChunks', 'summaryRequested', 'summaryEmitted', 'summaryRejected',
+  'summaryCancelled', 'summaryUnavailable', 'summaryBlockedSamples', 'summaryPendingAtClose'] as const
 
 function performanceFields(input: Record<string, unknown>): Record<string, number | string> {
   const fields: Record<string, number | string> = {}
   for (const key of PERFORMANCE) {
     const value = input[key]
     if (typeof value === 'number' && Number.isFinite(value) && value >= 0) fields[key] = value
+  }
+  for (const key of SUMMARY_COUNTS) {
+    const value = input[key]
+    if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) fields[key] = value
   }
   if (input.streamOutcome === 'completed' || input.streamOutcome === 'error' || input.streamOutcome === 'aborted') {
     fields.streamOutcome = input.streamOutcome
@@ -125,7 +131,8 @@ function parseTraining(raw: unknown): TrainingSample | undefined {
     ...typeof value.baselineContractPass === 'number' && Number.isSafeInteger(value.baselineContractPass)
       && value.baselineContractPass >= 0 && value.baselineContractPass <= cases ? { baselineContractPass: value.baselineContractPass } : {},
     ...typeof value.candidateContractPass === 'number' && Number.isSafeInteger(value.candidateContractPass)
-      && value.candidateContractPass >= 0 && value.candidateContractPass <= cases ? { candidateContractPass: value.candidateContractPass } : {},
+      && value.candidateContractPass >= 0 && value.candidateContractPass <= cases
+      ? { candidateContractPass: value.candidateContractPass } : {},
   }
   const curve = Array.isArray(value.curve) ? value.curve.slice(-60).flatMap((rawPoint) => {
     const point = asRecord(rawPoint)
@@ -248,7 +255,9 @@ export class TokenTelemetryCollector {
   }
 
   private flush(): Promise<void> {
-    const snapshot = JSON.stringify({ version: 1, enabled: this.enabled, records: this.records, learning: this.learning, nativeRequests: this.nativeRequests })
+    const snapshot = JSON.stringify({
+      version: 1, enabled: this.enabled, records: this.records, learning: this.learning, nativeRequests: this.nativeRequests,
+    })
     this.saving = this.saving.catch(() => undefined).then(() =>
       writeFileAtomic(this.path, snapshot, { mode: 0o600, dirMode: 0o700 }))
     return this.saving
