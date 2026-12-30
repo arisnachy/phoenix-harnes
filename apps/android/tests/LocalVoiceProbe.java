@@ -34,7 +34,34 @@ public final class LocalVoiceProbe extends Instrumentation {
                     result.putBoolean("drained",true);
                 }
             }else result.putString("model","not installed");
-            finish(-1,result);
+            android.content.Intent intent=new android.content.Intent(getTargetContext(),MainActivity.class);
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            MainActivity activity=(MainActivity)startActivitySync(intent);
+            runOnMainSync(()->{
+                try{
+                    java.lang.reflect.Method open=MainActivity.class.getDeclaredMethod("openCallScreen");
+                    open.setAccessible(true);open.invoke(activity);
+                    java.lang.reflect.Method show=MainActivity.class.getDeclaredMethod("transcript",org.json.JSONArray.class);
+                    show.setAccessible(true);
+                    show.invoke(activity,new org.json.JSONArray()
+                        .put(new org.json.JSONObject().put("role","user").put("text","Hola"))
+                        .put(new org.json.JSONObject().put("role","assistant").put("text","Buenas tardes")));
+                    java.lang.reflect.Field text=MainActivity.class.getDeclaredField("transcriptText");
+                    text.setAccessible(true);
+                    String rendered=((android.widget.TextView)text.get(activity)).getText().toString();
+                    java.lang.reflect.Field screen=MainActivity.class.getDeclaredField("callScreen");
+                    screen.setAccessible(true);
+                    android.app.Dialog dialog=(android.app.Dialog)screen.get(activity);
+                    int flags=dialog.getWindow().getAttributes().flags;
+                    if(!rendered.contains("Hola")||!rendered.contains("Buenas tardes")||!dialog.isShowing()||
+                        (flags&android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)==0)
+                        throw new IllegalStateException("Call UI mismatch");
+                    result.putBoolean("transcriptAndKeepAwake",true);
+                    dialog.cancel();
+                }catch(Exception e){result.putString("uiError",e.toString());}
+                finally{activity.finish();}
+            });
+            finish(result.containsKey("uiError")?0:-1,result);
         }catch(Throwable e){result.putString("failure",e.toString());finish(0,result);}
     }
 }
