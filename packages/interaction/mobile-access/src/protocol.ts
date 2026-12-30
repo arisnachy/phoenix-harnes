@@ -23,7 +23,7 @@ function record(value: unknown): asserts value is Record<string, unknown> {
 }
 
 export interface VoiceFrame { kind: 'voice.frame' | 'voice.note'; stream: string; sequence: number; pcm: string; end: boolean }
-type Command = { kind: 'session.stop' | 'session.read' | 'voice.cancel' | 'voice.start' | 'voice.end' } | { kind:'voice.next'; expected?:number } | { kind: 'chat.send'; text: string } | VoiceFrame | { kind:'voice.speak'; seq:number }
+type Command = { kind: 'session.stop' | 'session.read' | 'voice.cancel' | 'voice.start' | 'voice.end' } | { kind:'voice.next'; expected?:number; batch?:true } | { kind: 'chat.send'; text: string } | VoiceFrame | { kind:'voice.speak'; seq:number }
   | { kind:'attachment.read'; id:string; offset:number }
   | { kind:'chat.photo'; jpeg:string; text:string }
 export function parseCommand(value: unknown): Command {
@@ -31,8 +31,9 @@ export function parseCommand(value: unknown): Command {
   const { kind, text } = value
   if(kind==='voice.next' && 'expected' in value){
     const expected=value.expected
-    check(Object.keys(value).length===2 && typeof expected==='number' && Number.isSafeInteger(expected) && expected>=0)
-    return { kind,expected }
+    const batch='batch' in value && value.batch===true
+    check(Object.keys(value).length===(batch?3:2) && typeof expected==='number' && Number.isSafeInteger(expected) && expected>=0)
+    return batch?{ kind,expected,batch:true }:{ kind,expected }
   }
   if (kind === 'chat.photo') {
     const jpeg = value.jpeg

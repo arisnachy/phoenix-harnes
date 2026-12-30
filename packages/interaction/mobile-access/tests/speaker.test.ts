@@ -38,3 +38,21 @@ test('lost audio resumes with the same bytes, no skipping, long answers retain t
     assert.equal(speaker.next('device',142).kind,'done')
   }finally{speaker.close()}
 })
+
+test('emoji stay in chat, negotiated batches stop at WAV boundaries and replay exactly',async()=>{
+  const heard:string[]=[]
+  const speaker=new MobileSpeaker(async function* (text){
+    heard.push(text)
+    yield { wav:Buffer.from([1]),endPart:false }
+    yield { wav:Buffer.from([2]),endPart:true }
+  })
+  speaker.start('a','¡Hola! 😊 ¿Cómo estás? 🔥')
+  await new Promise(resolve=>setTimeout(resolve,0))
+  assert.deepEqual(heard,['¡Hola!','¿Cómo estás?'])
+  const first=speaker.next('a',0,true)
+  assert.deepEqual(first,{kind:'audio',wav:'AQI=',sequence:0,endPart:true})
+  assert.deepEqual(speaker.next('a',0,true),first)
+  assert.equal(speaker.next('a',1,true).kind,'audio')
+  assert.equal(speaker.next('a',2,true).kind,'done')
+  speaker.close()
+})

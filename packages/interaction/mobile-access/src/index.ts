@@ -106,15 +106,15 @@ export class MobileAccess {
           }
           if(input.command.kind==='voice.speak'||input.command.kind==='voice.next'){
             if(!callReady()||!agent||!speaker||!call||call.session!==input.session)throw Error('Local call unavailable')
-            if(input.command.kind==='voice.next')return speaker.next(input.deviceId,input.command.expected)
+            if(input.command.kind==='voice.next')return speaker.next(input.deviceId,input.command.expected,input.command.batch)
             if(input.command.kind!=='voice.speak')throw Error('Voice output unavailable')
             const seq=input.command.seq
-            if(seq===call.spoken&&seq>call.after&&speaker.canResumeStart(input.deviceId))return { status:'speaking',cursor:true }
+            if(seq===call.spoken&&seq>call.after&&speaker.canResumeStart(input.deviceId))return { status:'speaking',cursor:true,batch:true }
             if(seq<=call.after||seq<=call.spoken)throw Error('Voice response unavailable')
             const text=visibleAssistantText(agent,seq)
             if(!text)throw Error('Voice response unavailable')
             speaker.start(input.deviceId,text);call.spoken=seq
-            return { status:'speaking', cursor:true }
+            return { status:'speaking', cursor:true,batch:true }
           }
           if (input.command.kind === 'voice.cancel') {
             if (!speech) throw new Error('Voice unavailable')

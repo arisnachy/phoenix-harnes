@@ -27,7 +27,9 @@ export function visibleAssistantText(agent:Agent,seq:number):string|undefined{
   if(row?.type!=='assistant/message')return undefined
   const text=row.data.message.content.flatMap(block=>block.type==='text'?[block.text]:[]).join('').trim()
   const canvas=projectAssistantCanvas(text)
-  return canvas?spokenDelivery(canvas):speakableText(text)
+  if(canvas)return spokenDelivery(canvas)
+  if(!text)return undefined
+  return speakableText(text)??'La respuesta está disponible para leer en el chat.'
 }
 export function submitMobileMessage(agent:Agent,message:MessageFactory,text:string,note?:NoteAttachment, photo?:PhotoAttachment) {
   const request = message({ content:[
