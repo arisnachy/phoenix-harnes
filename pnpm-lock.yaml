@@ -5268,6 +5268,10 @@ importers:
         version: link:../../core/tools
 
   packages/hardness/adapters:
+    dependencies:
+      parse5:
+        specifier: 8.0.1
+        version: 8.0.1
     devDependencies:
       '@phoenix-ai/cordis':
         specifier: workspace:^

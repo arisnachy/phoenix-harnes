@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { ToolRunContext } from '@phoenix-ai/dsh-tools'
 import { describe, expect, it, vi } from 'vitest'
 import { createPhoenixCanvasTool, createPhoenixWebsitePreviewTool, PHOENIX_CANVAS_MIME } from '../src/canvas-tool.ts'
+import { inspectWebsiteAgentReadiness } from '../src/website-agent-readiness.ts'
 
 function execution(onConclude: () => void = () => {}): ToolRunContext {
   const callId = CallId('canvas-1')
@@ -97,13 +98,50 @@ describe('phoenix_canvas tool', () => {
 })
 
 describe('professional website preview', () => {
+  it('returns actual static readiness evidence without claiming public discovery or visual review', async () => {
+    const html = '<html lang="es"><head><title>Bruma</title><meta name="description" content="Café"></head>'
+      + '<body><main><h1>Bruma Café</h1><p>Menú local</p><a href="#menu">Ver menú</a></main>'
+      + '<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"Bruma"}</script></body></html>'
+    const tool = createPhoenixCanvasTool()
+    const args = { title: 'Bruma', html, purpose: 'website' }
+    const result = await tool.execute(args, execution())
+    expect(result).toMatchObject({
+      visualQualityVerified: false, agentReadabilityVerified: true, publicDiscoveryVerified: false,
+      agentActionsVerified: false, agentReadiness: { available: true, staticIssues: [], structuredData: {
+        documents: 1, parseable: 1, schemaOrgCandidates: 1, invalid: 0,
+      }, canonical: 'absent', noindex: false, declaredForms: 0 },
+    })
+    expect(tool.output.presentationMeta?.(args, result as never)).toMatchObject({ artifact: { data: html } })
+  })
+
+  it('identifies inaccessible static content and invalid data without executing authored scripts', async () => {
+    const html = '<html lang="es"><head><title>Bruma</title><meta name="description" content="Café">'
+      + '<meta name="robots" content="noindex"></head><body><main hidden><h1>Hidden</h1><p>Hidden</p></main>'
+      + '<a href="/unknown"></a><form toolname="book" tooldescription="Book"></form>'
+      + '<script>document.querySelector("main").hidden=false</script><script type="application/ld+json">not json</script>'
+      + '</body></html>'
+    const result = await createPhoenixCanvasTool().execute({ title: 'Bruma', html, purpose: 'website' }, execution())
+    expect(result).toMatchObject({ agentReadabilityVerified: false, publicDiscoveryVerified: false,
+      agentActionsVerified: false, agentReadiness: { available: true, noindex: true, declaredForms: 1,
+        webMcpAnnotatedForms: 1, structuredData: { invalid: 1 },
+        staticIssues: ['hidden-static-main', 'missing-static-heading', 'unlabelled-static-links'],
+      } })
+  })
+
   it('does not treat a website presentation as completed visual review', async () => {
     const concludeTurn = vi.fn()
     const value = await createPhoenixCanvasTool().execute({
       title: 'Clinic', html: '<main><h1>Clinic</h1></main>', purpose: 'website',
     }, execution(concludeTurn))
     expect(concludeTurn).not.toHaveBeenCalled()
-    expect(value).toMatchObject({ visualQualityVerified: false })
+    expect(value).toMatchObject({ visualQualityVerified:false,agentReadabilityVerified:false,
+      publicDiscoveryVerified:false,agentActionsVerified:false })
+  })
+
+  it('declines enormous markup before constructing an unbounded DOM tree', () => {
+    const receipt = inspectWebsiteAgentReadiness('<span></span>'.repeat(50_001))
+    expect(receipt).toMatchObject({ available: false, localAgentReadable: false, staticIssues: ['static-audit-markup-limit'] })
+    expect(inspectWebsiteAgentReadiness('<div>'.repeat(100_001))).toMatchObject({ available: false, staticIssues: ['static-audit-markup-limit'] })
   })
 
   it('rejects unresolved image placeholders before publishing', async () => {
@@ -175,7 +213,8 @@ it('previews native workspace HTML even if the general Canvas tool is unavailabl
   const root = mkdtempSync(join(tmpdir(), 'phoenix-site-'))
   const outside = mkdtempSync(join(tmpdir(), 'phoenix-outside-'))
   try {
-    const source = '<html lang="es"><body><main><h1>Original site</h1></main></body></html>'
+    const source = '<html lang="es"><head><title>Native site</title><meta name="description" content="Local site"></head>'
+      + '<body><main><h1>Original site</h1></main></body></html>'
     writeFileSync(join(root, 'index.html'), source)
     writeFileSync(join(outside, 'private.html'), source)
     const conclude = vi.fn()
@@ -185,6 +224,10 @@ it('previews native workspace HTML even if the general Canvas tool is unavailabl
     const args = { title: 'Native site', file_path: 'index.html' }
     const tool = createPhoenixWebsitePreviewTool()
     const value = await tool.execute(args, exec)
+    expect(value).toMatchObject({
+      agentReadabilityVerified: true, publicDiscoveryVerified: false, agentActionsVerified: false,
+      agentReadiness: { staticIssues: [] },
+    })
     expect(tool.output.presentationMeta?.(args, value as never)).toMatchObject({
       artifact: { mime: 'application/vnd.phoenix.website+html', data: source },
     })
