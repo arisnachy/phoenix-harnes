@@ -40,11 +40,17 @@ export class DesktopWindowLease {
   readonly generation=randomUUID()
   private persistedAt=0
   private recovery:{ id:string; until:number }|undefined
+  private historicalOpeningUntil:number|undefined
   constructor(private readonly store:Store,private readonly now:()=>number=Date.now,options:{ managedHandoff?:boolean }={}){
     const saved=store.load(), stamp=now()
     this.state=validState(saved,stamp)??{}
     const historical=options.managedHandoff===true?validState(saved,stamp,SUSPENDED_WINDOW_MAX_AGE_MS):undefined
     if(historical?.primary!==undefined)this.recovery={ id:historical.primary,until:stamp+HANDOFF_CLAIM_MS }
+    // A launch can create an actual browser tab that remains suspended before
+    // its first heartbeat. Preserve this bounded evidence only on managed replacement.
+    const attempted=saved?.openingUntil
+    if(options.managedHandoff===true&&typeof attempted==='number'&&Number.isFinite(attempted)
+      &&attempted<=stamp+OPENING_MS&&stamp-attempted<SUSPENDED_WINDOW_MAX_AGE_MS)this.historicalOpeningUntil=attempted
   }
   private recovering():string|undefined{
     if(this.recovery!==undefined&&this.recovery.until<=this.now())this.recovery=undefined
@@ -66,14 +72,17 @@ export class DesktopWindowLease {
     const state=this.current()
     if(state.primary!==undefined){if(refresh)this.refresh=randomUUID();return 'reused'}
     if(!refresh&&this.recovering()!==undefined)return 'reused'
+    if(!refresh&&this.historicalOpeningUntil!==undefined
+      &&this.now()-this.historicalOpeningUntil<SUSPENDED_WINDOW_MAX_AGE_MS)return 'opening'
     // A deliberate shortcut click can recover an actually closed/crashed view.
     this.recovery=undefined
+    this.historicalOpeningUntil=undefined
     if(state.openingUntil!==undefined)return 'opening'
     this.state={ openingUntil:this.now()+OPENING_MS };this.commit(true);return 'open'
   }
   /** Release this Host's unused opening reservation after a failed launch. */
   openFailed():void{
-    if(this.current().primary===undefined){this.state={};this.commit(true)}
+    if(this.current().primary===undefined){this.historicalOpeningUntil=undefined;this.state={};this.commit(true)}
   }
   /** Renew a content-free browser heartbeat or reject a duplicate.
    * @param id - Opaque tab identity.
@@ -88,6 +97,7 @@ export class DesktopWindowLease {
     }
     if(previous===undefined||previous===id){
       this.recovery=undefined
+      this.historicalOpeningUntil=undefined
       this.state={ primary:id,seenAt:this.now() };this.commit(previous===undefined)
       return { primary:true,generation:this.generation,refresh:this.refresh }
     }

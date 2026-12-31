@@ -100,6 +100,25 @@ describe('Phoenix desktop single window lease',()=>{
     f.advance(91_000)
     expect(next.pulse(a).primary).toBe(true)
   })
+  it('does not open another tab on managed restart while a previous auto-open never registered',()=>{
+    const f=fixture(),first=new DesktopWindowLease(f.store,f.clock)
+    expect(first.requestOpen(false)).toBe('open')
+    f.advance(360_000)
+    const restarted=new DesktopWindowLease(f.store,f.clock,{ managedHandoff:true })
+    expect(restarted.requestOpen(false)).toBe('opening')
+    expect(restarted.requestOpen(false)).toBe('opening')
+    // Explicit recovery still opens when the ordinary launch reservation has expired.
+    expect(restarted.requestOpen(true)).toBe('open')
+    expect(restarted.pulse(a).primary).toBe(true)
+  })
+  it('never suppresses a cold start or confirmed failed opener due to an old attempted launch',()=>{
+    const cold=fixture();new DesktopWindowLease(cold.store,cold.clock).requestOpen(false)
+    cold.advance(360_000)
+    expect(new DesktopWindowLease(cold.store,cold.clock).requestOpen(false)).toBe('open')
+    const failed=fixture(),first=new DesktopWindowLease(failed.store,failed.clock)
+    first.requestOpen(false);first.openFailed();failed.advance(360_000)
+    expect(new DesktopWindowLease(failed.store,failed.clock,{ managedHandoff:true }).requestOpen(false)).toBe('open')
+  })
   it('never retains a launch reservation forever when an opener fails',()=>{
     const f=fixture()
     const lease=new DesktopWindowLease(f.store,f.clock)
