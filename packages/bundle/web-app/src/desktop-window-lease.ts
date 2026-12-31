@@ -1,12 +1,16 @@
 /** A content-free local browser rendezvous; prevents a managed restart opening another Phoenix tab. */
 import { randomUUID } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { join, dirname } from 'node:path'
+import { join, dirname, win32 } from 'node:path'
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@phoenix-ai/cordis'
 
 const LEASE_MS=90_000
 const OPENING_MS=15_000
+// Hidden Chromium views may not pulse for a minute or longer across a Host handoff.
+const HANDOFF_MAX_AGE_MS=10*60_000
+const HANDOFF_CLAIM_MS=90_000
 const ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iu
 /** Persisted, content-free presence for one local desktop browser view. */
 export interface WindowLeaseState {
@@ -17,11 +21,11 @@ export interface WindowLeaseState {
 interface Store { load(): WindowLeaseState|undefined; save(value:WindowLeaseState):void }
 type Decision='open'|'reused'|'opening'
 
-function validState(value:unknown,now:number):WindowLeaseState|undefined {
+function validState(value:unknown,now:number,maxAge=LEASE_MS):WindowLeaseState|undefined {
   if(!value||typeof value!=='object'||Array.isArray(value))return undefined
   const r=value as WindowLeaseState
   const primary=typeof r.primary==='string'&&ID.test(r.primary)&&typeof r.seenAt==='number'&&Number.isFinite(r.seenAt)
-    &&r.seenAt<=now+5000&&now-r.seenAt<LEASE_MS
+    &&r.seenAt<=now+5000&&now-r.seenAt<maxAge
   const opening=typeof r.openingUntil==='number'&&Number.isFinite(r.openingUntil)&&r.openingUntil>now&&r.openingUntil<=now+OPENING_MS
   return { ...(primary?{ primary:r.primary,seenAt:r.seenAt }:{}),...(opening?{ openingUntil:r.openingUntil }:{}) }
 }
@@ -32,8 +36,16 @@ export class DesktopWindowLease {
   /** Unique Host lifetime; a changed generation requests a safe client reload. */
   readonly generation=randomUUID()
   private persistedAt=0
-  constructor(private readonly store:Store,private readonly now:()=>number=Date.now){
-    this.state=validState(store.load(),now())??{}
+  private recovery:{ id:string; until:number }|undefined
+  constructor(private readonly store:Store,private readonly now:()=>number=Date.now,options:{ managedHandoff?:boolean }={}){
+    const saved=store.load(), stamp=now()
+    this.state=validState(saved,stamp)??{}
+    const historical=options.managedHandoff===true?validState(saved,stamp,HANDOFF_MAX_AGE_MS):undefined
+    if(historical?.primary!==undefined)this.recovery={ id:historical.primary,until:stamp+HANDOFF_CLAIM_MS }
+  }
+  private recovering():string|undefined{
+    if(this.recovery!==undefined&&this.recovery.until<=this.now())this.recovery=undefined
+    return this.recovery?.id
   }
   private current():WindowLeaseState {
     this.state=validState(this.state,this.now())??{}
@@ -50,6 +62,9 @@ export class DesktopWindowLease {
   requestOpen(refresh=true):Decision{
     const state=this.current()
     if(state.primary!==undefined){if(refresh)this.refresh=randomUUID();return 'reused'}
+    if(!refresh&&this.recovering()!==undefined)return 'reused'
+    // A deliberate shortcut click can recover an actually closed/crashed view.
+    this.recovery=undefined
     if(state.openingUntil!==undefined)return 'opening'
     this.state={ openingUntil:this.now()+OPENING_MS };this.commit(true);return 'open'
   }
@@ -64,7 +79,12 @@ export class DesktopWindowLease {
   pulse(id:string):{ primary:boolean;generation:string;refresh:string }{
     if(!ID.test(id))throw Error('invalid browser identifier')
     const previous=this.current().primary
+    const recovering=this.recovering()
+    if(previous===undefined&&recovering!==undefined&&recovering!==id){
+      return { primary:false,generation:this.generation,refresh:this.refresh }
+    }
     if(previous===undefined||previous===id){
+      this.recovery=undefined
       this.state={ primary:id,seenAt:this.now() };this.commit(previous===undefined)
       return { primary:true,generation:this.generation,refresh:this.refresh }
     }
@@ -74,7 +94,9 @@ export class DesktopWindowLease {
    * @param id - Opaque tab identity.
    */
   release(id:string):void{
-    if(this.current().primary===id){this.state={};this.commit(true)}
+    const previous=this.current().primary, recovering=this.recovering()
+    if(recovering===id)this.recovery=undefined
+    if(previous===id||(previous===undefined&&recovering===id)){this.state={};this.commit(true)}
   }
 }
 function fileStore(path:string):Store {
@@ -139,6 +161,46 @@ export async function handleDesktopWindowRequest(lease:DesktopWindowLease,port:n
     send(res,400,{})
   }catch{send(res,400,{})}
 }
+function record(value:unknown):Record<string,unknown>|undefined{
+  return value!==null&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:undefined
+}
+function recentTimestamp(value:unknown,now:number,maxAge:number):boolean{
+  if(typeof value!=='string')return false
+  const stamp=Date.parse(value)
+  return Number.isFinite(stamp)&&stamp<=now+5000&&now-stamp<maxAge
+}
+function runtimePath(value:unknown):string|undefined{
+  return typeof value==='string'&&win32.isAbsolute(value)?win32.resolve(value).toLowerCase():undefined
+}
+/** A still-pending verified managed replacement, not an ordinary cold launch.
+ * @param activeRecord - Git-private active runtime receipt.
+ * @param updateState - Git-private update state.
+ * @param actualRoot - Exact supervisor-provided runtime root.
+ * @param now - Current clock in milliseconds.
+ * @returns Whether a bounded historical browser lease may be recovered.
+ */
+export function isManagedDesktopHandoff(activeRecord:unknown,updateState:unknown,actualRoot:string,now:number):boolean{
+  const active=record(activeRecord),state=record(updateState)
+  if(active?.schema!==1||active.healthyAt!==null||typeof active.target!=='string'||!/^[a-f0-9]{40}$/iu.test(active.target)
+    ||state?.status!=='restarting'||state.phase!=='restart'||state.target!==active.target)return false
+  const root=runtimePath(actualRoot),prior=runtimePath(active.previousHealthyPath)
+  return root!==undefined&&root===runtimePath(active.path)&&prior!==undefined&&prior!==root
+    &&recentTimestamp(active.activatedAt,now,HANDOFF_MAX_AGE_MS)&&recentTimestamp(state.at,now,15*60_000)
+}
+function managedHandoff():boolean{
+  const install=process.env.PHOENIX_INSTALL_ROOT,runtime=process.env.PHOENIX_RUNTIME_ROOT
+  if(!install||!runtime)return false
+  try{
+    const query=spawnSync('git',['rev-parse','--path-format=absolute','--git-common-dir'],{
+      cwd:install,encoding:'utf8',windowsHide:true,timeout:1500,stdio:['ignore','pipe','ignore'],
+    })
+    if(query.status!==0||!query.stdout.trim())return false
+    const common=query.stdout.trim()
+    const active:unknown=JSON.parse(readFileSync(join(common,'phoenix-active-runtime.json'),'utf8'))
+    const update:unknown=JSON.parse(readFileSync(join(common,'phoenix-update-state.json'),'utf8'))
+    return isManagedDesktopHandoff(active,update,runtime,Date.now())
+  }catch{return false}
+}
 /** Mount the lease only on the official local Windows supervisor and canonical port.
  * @param ctx - Host context with the bound web server.
  * @returns The registered lease or undefined outside the desktop surface.
@@ -146,7 +208,8 @@ export async function handleDesktopWindowRequest(lease:DesktopWindowLease,port:n
 export function registerDesktopWindowLease(ctx:Context):DesktopWindowLease|undefined {
   if(process.platform!=='win32'||process.env.PHOENIX_UPDATE_SUPERVISED!=='1'
     ||ctx.webServer.port!==3080||!process.env.LOCALAPPDATA)return undefined
-  const lease=new DesktopWindowLease(fileStore(join(process.env.LOCALAPPDATA,'Phoenix','desktop-window-3080.json')))
+  const lease=new DesktopWindowLease(fileStore(join(process.env.LOCALAPPDATA,'Phoenix','desktop-window-3080.json')),Date.now,
+    { managedHandoff:managedHandoff() })
   const dispose=ctx.webServer.register({ kind:'exact',path:'/phoenix-desktop-window',
     handler:(req,res)=>handleDesktopWindowRequest(lease,3080,req,res) })
   ctx.effect(() => () => { dispose() }, 'web-app: single desktop window lease')
