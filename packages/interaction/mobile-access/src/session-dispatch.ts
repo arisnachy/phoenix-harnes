@@ -67,6 +67,7 @@ export async function recoverMobileReadAgent(
 /** Only committed visible replies and qualified deliveries; no content leaves this projection. */
 function notificationCursors(agent: Agent, visible: ReadonlySet<number>, latestNativeNoticeSeq: number) {
   const completed = new Set<number>()
+  const laterTool = new Set<number>()
   let latestReplySeq = 0, latestDeliverySeq = 0
   const events = agent.session.events
   for (let i = events.length - 1; i >= 0; i--) {
@@ -76,8 +77,10 @@ function notificationCursors(agent: Agent, visible: ReadonlySet<number>, latestN
       completed.add(row.data.turn)
       continue
     }
+    // Tool-only completed turns may contain a preamble, not a final reply.
+    if (row.type === 'tool/call' || row.type === 'tool/result') laterTool.add(row.data.turn)
     if (!visible.has(row.seq)) continue
-    if (latestReplySeq === 0 && row.type === 'assistant/message' && completed.has(row.data.turn)
+    if (latestReplySeq === 0 && row.type === 'assistant/message' && completed.has(row.data.turn) && !laterTool.has(row.data.turn)
       && row.data.interrupted !== true && row.data.verifiedNativeNotice === undefined
       && row.data.message.source.provider !== 'phoenix-host'
       && row.data.message.content.some(block => block.type === 'text' && block.text.trim().length > 0

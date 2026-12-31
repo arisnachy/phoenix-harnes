@@ -33,7 +33,7 @@ describe('private mobile notification cursor', () => {
         source: { kind: 'model', provider, model }, content: [{ type: 'text', text }] }) }, { surfaceOp: 'append' })
     session.append('turn/start', { turn: 1 })
     session.append('step/start', { turn: 1, step: 1 })
-    const reply = answer(1, 'QA reply secret text')
+    answer(1, 'I am starting the task')
     const native = session.append('assistant/message', { turn: 1, step: 1, verifiedNativeNotice: 'finix-initiative',
       message: createMessage({ role: 'assistant', source: { kind: 'model', provider: 'phoenix-host', model: 'finix-initiative' },
         content: [{ type: 'text', text: 'QA private native notice ```unfinished private code' }] }) }, { surfaceOp: 'append' })
@@ -44,6 +44,7 @@ describe('private mobile notification cursor', () => {
       message: createToolResultMessage({ callId: call, content: [], isError: false }),
       meta: { artifact: { id: 'delivery-synthetic', mime: 'text/plain', title: 'QA private title', data: 'QA private bytes', executable: false } },
     }, { surfaceOp: 'append' })
+    const reply = answer(1, 'QA reply secret text')
     session.append('step/end', { turn: 1, step: 1 })
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     session.append('turn/start', { turn: 2 })
@@ -72,6 +73,15 @@ describe('private mobile notification cursor', () => {
     await expect(read(first)).rejects.toThrow()
     await expect(read(body(2, 'foreign'))).rejects.toThrow()
     replay.append('turn/end', { turn: 3, reason: { kind: 'completed' } })
+    replay.append('turn/start', { turn: 4 })
+    replay.append('step/start', { turn: 4, step: 1 })
+    replay.append('assistant/message', { turn: 4, step: 1, message: createMessage({ role: 'assistant',
+      source: { kind: 'model', provider: 'phoenix-local', model: 'swift' }, content: [{ type: 'text', text: 'I will check that' }] }) }, { surfaceOp: 'append' })
+    const lookup = CallId('notification-preamble-only')
+    replay.append('tool/call', { turn: 4, step: 1, callId: lookup, name: 'test', arguments: '{}' })
+    replay.append('tool/result', { turn: 4, step: 1, message: createToolResultMessage({ callId: lookup, content: [], isError: false }) }, { surfaceOp: 'append' })
+    replay.append('step/end', { turn: 4, step: 1 })
+    replay.append('turn/end', { turn: 4, reason: { kind: 'completed' } })
     owner.status = 'idle'
     await expect(read(body(2))).resolves.toEqual({ ...expected, status: 'idle', latestReplySeq: later.seq })
     const preview = (counter: number, seq: number) => JSON.stringify({ version: 1, deviceId, workspace: 'synthetic',
