@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "911fb7094597e7b4d5b9c0137c35e7f52b91fe40",
-  "publishedAt": "2026-12-31T17:16:17Z",
+  "sourceCommit": "044d4aef67c9cd1ed7141c6a94082289ef26cb54",
+  "publishedAt": "2026-12-31T22:42:16Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,34 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "044d4aef67c9cd1ed7141c6a94082289ef26cb54",
+      "publishedAt": "2026-12-31T22:42:16Z",
+      "summary": "Merge pull request #2895 from arisnachy/feat/google-docs-copy-append-20261231",
+      "prNumber": 2895,
+      "changes": [
+        "fix(strata): recover verified replaced managed lease before inference",
+        "test(strata): close recovery quality and documentation gaps",
+        "fix(web): recover stale local plugin revisions safely",
+        "feat(office): append verified OneNote pages in an isolated copy",
+        "feat: add scoped native Google Workspace document readers",
+        "docs: synchronize Google Workspace reader contracts and catalogs",
+        "feat: support separately approved named Finix initiatives",
+        "fix: preserve bounded named initiative notices and exact owners",
+        "docs: synchronize autonomy event and configuration source links",
+        "feat: scoped minimal cursor for completed mobile notification events",
+        "Add bounded private mobile notification previews",
+        "Track private notification cursors independently of foreground reads",
+        "Add opt-in private Android messaging notifications without cloud relay",
+        "Do not announce tool preambles as completed mobile replies",
+        "Pause fast private notice polling after repeated authorization denial",
+        "Package qualified signed PHOENIX Mobile 0.27 private notifications",
+        "Pin Mobile 0.27 update to its exact qualified signed APK",
+        "Narrow voice dispatch receipt before reading its status",
+        "feat(google-workspace): approve and verify private Docs copy append"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "911fb7094597e7b4d5b9c0137c35e7f52b91fe40",
       "publishedAt": "2026-12-31T17:16:17Z",
