@@ -166,7 +166,7 @@ export class LocalFileWakeFeed {
       if(row.pending){await this.deliver(row,rule);continue}
       const change=localFileChange(row.baseline,after)
       if(!change)continue
-      const kind=`file.${change}`
+      const kind:LocalFileEventType=`file.${change}`
       if(kind!==rule.eventType){await this.commit(row,after,rule);continue}
       const pending:PendingFileEvent={ id:'file-'+randomUUID(),kind,occurredAt:new Date().toISOString(),after }
       const staged={ ...row,pending }

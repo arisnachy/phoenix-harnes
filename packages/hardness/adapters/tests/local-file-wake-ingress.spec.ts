@@ -19,7 +19,8 @@ describe('owner-bound native file wake ingress',()=>{
   })
   it('requires a user-owned notify binding and deduplicates a repeated bound rule',async()=>{
     const engine=new WakeEngine(new MemoryWakeStore(),{ execute:async()=>({}) })
-    await expect(engine.create({ ...rule,localFileBinding:undefined })).rejects.toThrow()
+    const { localFileBinding:_binding,...unbound }=rule
+    await expect(engine.create(unbound)).rejects.toThrow()
     await expect(engine.create({ ...rule,mode:'act' })).rejects.toThrow()
     await expect(engine.create({ ...rule,createdBy:'harness' })).rejects.toThrow()
     const first=await engine.create(rule),second=await engine.create({ ...rule,title:'Repeated' })
