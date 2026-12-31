@@ -2,6 +2,7 @@ import { defineTool, type ToolDefinition, type ToolRunContext } from '@phoenix-a
 import type { ContentBlock } from '@phoenix-ai/dsh-llm'
 import { createHash } from 'node:crypto'
 import { readWorkspaceGameHtml } from './game-tool.ts'
+import { inspectWebsiteAgentReadiness } from './website-agent-readiness.ts'
 
 
 type WebsiteImage = Extract<ContentBlock, { type: 'image' }>['attachment']
@@ -10,10 +11,15 @@ const MAX_WEBSITE_IMAGE_BYTES = 4 * 1024 * 1024
 const MAX_WEBSITE_ASSET_BYTES = 12 * 1024 * 1024
 const WEBSITE_AGENT_GUIDANCE=' Keep meaningful text, headings, navigation and labels present in the initial HTML without JavaScript. '
   +'Use parseable Schema.org JSON-LD only for verified visible facts; never invent a canonical URL, price, address, rating, API or booking action. '
+  +'The native static audit returns issue codes and factual metadata counts; fix meaningful issues without altering design. '
   +'Respect authored noindex/privacy. A local preview is not publicly discoverable or evidence of an action endpoint. '
   +'For public discovery use only an explicitly approved deployed domain with canonical, robots and sitemap verification. '
   +'Use a real authorized backend/API or optional compatible WebMCP for agent actions; never submit a preview form or claim a fake receipt.'
-const UNVERIFIED_AGENT_WEBSITE={ agentReadabilityVerified:false,publicDiscoveryVerified:false,agentActionsVerified:false } as const
+function websiteReadiness(html: string) {
+  const agentReadiness = inspectWebsiteAgentReadiness(html)
+  return { agentReadiness, agentReadabilityVerified: agentReadiness.localAgentReadable,
+    publicDiscoveryVerified: false, agentActionsVerified: false }
+}
 
 /** Resolve only actual current-turn user images and successful native generation results. */
 function currentWebsiteImages(exec: ToolRunContext): WebsiteImage[] {
@@ -126,6 +132,7 @@ export function createPhoenixCanvasTool(reader?: AssetReader): ToolDefinition {
           html: { type: 'string' },
           visualQualityVerified: { type: 'boolean' },
           agentReadabilityVerified: { type: 'boolean' },
+          agentReadiness: { type: 'object', additionalProperties: true },
           publicDiscoveryVerified: { type: 'boolean' },
           agentActionsVerified: { type: 'boolean' },
           imageReceipts: { type: 'array', items: { type: 'string' } },
@@ -134,7 +141,7 @@ export function createPhoenixCanvasTool(reader?: AssetReader): ToolDefinition {
       render: (_args, value) => [{
         type: 'text',
         text: value.visualQualityVerified === false
-          ? `Website preview in Phoenix: ${value.title}. Embedded image receipts: ${value.imageReceipts?.join(', ') ?? 'none'}. Visual and functional review still required. Static agent readability, public discovery and real actions are not yet verified.`
+          ? `Website preview in Phoenix: ${value.title}. Embedded image receipts: ${value.imageReceipts?.join(', ') ?? 'none'}. Visual and functional review still required. Static audit: ${JSON.stringify(value.agentReadiness)}. Public discovery and real actions are not yet verified.`
           : `Canvas ready in Phoenix: ${value.title}`,
       }],
       presentationMeta: (args, value) => ({
@@ -156,7 +163,7 @@ export function createPhoenixCanvasTool(reader?: AssetReader): ToolDefinition {
         return {
           artifactId: 'phoenix-canvas:' + String(exec.callId), title,
           html: prepared.html, imageReceipts: prepared.receipts, visualQualityVerified: false,
-          ...UNVERIFIED_AGENT_WEBSITE,
+          ...websiteReadiness(prepared.html),
         }
       }
       // Stop the model loop after a self-contained preview: the renderer owns later interactions.
@@ -204,6 +211,7 @@ export function createPhoenixWebsitePreviewTool(): ToolDefinition {
           imageReceipts: { type: 'array', items: { type: 'string' }, required: true },
           visualQualityVerified: { type: 'boolean', required: true },
           agentReadabilityVerified: { type: 'boolean', required: true },
+          agentReadiness: { type: 'object', additionalProperties: true, required: true },
           publicDiscoveryVerified: { type: 'boolean', required: true },
           agentActionsVerified: { type: 'boolean', required: true },
         },
@@ -211,7 +219,7 @@ export function createPhoenixWebsitePreviewTool(): ToolDefinition {
       render: (_args, value) => [{
         type: 'text',
         text: 'Native website preview ready: ' + value.title + '. Visual and functional review still required. '
-          + 'Static agent readability, public discovery and real actions are not yet verified.',
+          + 'Static audit: ' + JSON.stringify(value.agentReadiness) + '. Public discovery and real actions are not yet verified.',
       }],
       presentationMeta: (args, value) => ({
         artifact: { id: value.artifactId, mime: PHOENIX_WEBSITE_MIME, title: value.title,
@@ -225,7 +233,7 @@ export function createPhoenixWebsitePreviewTool(): ToolDefinition {
       const source = readWorkspaceGameHtml(args.file_path, exec.agent?.session.header.cwd ?? '')
       const prepared = await embedWebsiteImages(source, exec)
       return { artifactId: 'phoenix-website:' + String(exec.callId), title,
-        html: prepared.html, imageReceipts: prepared.receipts, visualQualityVerified: false,...UNVERIFIED_AGENT_WEBSITE }
+        html: prepared.html, imageReceipts: prepared.receipts, visualQualityVerified: false,...websiteReadiness(prepared.html) }
     },
     presentCall(args) {
       return { card: 'generic', title: 'Web Studio · ' + args.title, kind: 'read', rawInput: 'Native website preview' }
