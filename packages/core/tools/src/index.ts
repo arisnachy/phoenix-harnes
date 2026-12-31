@@ -586,7 +586,15 @@ function personalAssistantInitialCapabilities(text: string, query: string): read
     + String.raw`desktop|computer|computadora|ordenador|local|que (?:ya )?tengo|on my pc)\b`, 'u',
   )
     .test(query) || /[a-z]:[\\/]|(?:^|\s)\.{0,2}\/\S+/iu.test(text)
-  const remote = /https?:\/\//iu.test(text) || /\b(?:internet|online|la web|the web|web search)\b/u.test(query)
+  // A local-file request may explicitly reject web access. A negated
+  // reference must not suppress the requested local tools. Preserve positive
+  // web references elsewhere, and never reinterpret an explicit URL.
+  const excludedRemote = new RegExp(
+    String.raw`\b(?:no|nunca|sin|never|without|do not|don't|don’t)\s+`
+    + String.raw`(?:(?:consult\w*|busc\w*|us\w*|utili[zc]\w*|acced\w*|search\w*|brows\w*|access\w*|use|using|look\w*)\s+)?`
+    + String.raw`(?:(?:en|a|on|at|to|for)\s+)?(?:internet|online|la web|the web|web search)\b`, 'gu',
+  )
+  const remote = /https?:\/\//iu.test(text) || /\b(?:internet|online|la web|the web|web search)\b/u.test(query.replace(excludedRemote, ''))
   if (remote || drive) return undefined
   const find = /\b(?:busc\w*|encuentr\w*|localiz\w*|lista\w*|enumera\w*|find|search|locate|list|enumerate)\b/u
   if (local && photo && find.test(query)) return ['glob', 'read_image', 'fs_status']
