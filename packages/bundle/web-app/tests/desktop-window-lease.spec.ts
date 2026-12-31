@@ -13,6 +13,36 @@ function fixture(){
   return { store,clock:()=>now,advance:(ms:number)=>{now+=ms} }
 }
 describe('Phoenix desktop single window lease',()=>{
+  it('counts recently registered own tabs including rejected duplicates without exposing identities or physical window totals',()=>{
+    const f=fixture(), lease=new DesktopWindowLease(f.store,f.clock)
+    const c='cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    expect(lease.pulse(a,'chrome').primary).toBe(true)
+    expect(lease.pulse(b,'edge').primary).toBe(false)
+    expect(lease.pulse(c,'chrome').primary).toBe(false)
+    const status=lease.presenceStatus()
+    expect(status).toMatchObject({ recentViews:3,primaryViews:1,duplicateViews:2,
+      byBrowser:{ chrome:2,edge:1,other:0 },physicalWindowCount:null,exactTotal:false })
+    expect(JSON.stringify(status)).not.toContain(a)
+    expect(JSON.stringify(status)).not.toContain(b)
+    lease.pulse(b,'edge')
+    expect(lease.presenceStatus().recentViews).toBe(3)
+    lease.release(b)
+    expect(lease.presenceStatus().recentViews).toBe(2)
+    f.advance(100_000)
+    expect(lease.presenceStatus()).toMatchObject({ recentViews:0,primaryViews:0,duplicateViews:0 })
+  })
+
+  it('caps untrusted heartbeats and normalizes an unknown browser without exposing identifiers',()=>{
+    const f=fixture(),lease=new DesktopWindowLease(f.store,f.clock)
+    lease.pulse(a,'chrome')
+    for(let index=0;index<140;index++){
+      const id='bbbbbbbb-bbbb-4bbb-8bbb-'+index.toString(16).padStart(12,'0')
+      lease.pulse(id,'unknown-browser' as never)
+    }
+    expect(lease.presenceStatus()).toMatchObject({ recentViews:128,primaryViews:1,duplicateViews:127,
+      byBrowser:{ chrome:1,edge:0,other:127 } })
+    expect(JSON.stringify(lease.presenceStatus())).not.toContain('unknown-browser')
+  })
   it('opens once when absent, reserves the launch against concurrent clicks and refreshes the verified existing window',()=>{
     const f=fixture()
     const lease=new DesktopWindowLease(f.store,f.clock)
@@ -196,6 +226,11 @@ it('uses the real local HTTP handler to reserve one open and request an existing
     expect((await request({ action:'reopen' })).body).toEqual({ decision:'reused' })
     expect((await request({ action:'pulse',id:a })).body.refresh).not.toBe(first.refresh)
     expect((await request({ action:'pulse',id:b })).body.primary).toBe(false)
+    const observed=await request({ action:'status' })
+    expect(observed.status).toBe(200)
+    expect(observed.body).toMatchObject({ recentViews:2,duplicateViews:1,physicalWindowCount:null,exactTotal:false })
+    expect(JSON.stringify(observed.body)).not.toContain(a)
+    expect((await request({ action:'status' },'https://example.invalid')).status).toBe(403)
     expect((await request({ action:'release',id:a },'https://example.invalid')).status).toBe(403)
     expect((await request({ action:'reopen' })).body).toEqual({ decision:'reused' })
     expect((await request({ action:'release',id:a })).body).toEqual({ ok:true })

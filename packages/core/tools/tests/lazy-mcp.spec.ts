@@ -2567,6 +2567,8 @@ it.each([
   ['Lee el documento Word de mi carpeta local.', ['phoenix_office_read_path'], ['phoenix_office_edit_path','write']],
   ['Abre ventas.xlsx', ['phoenix_office_read_path'], ['phoenix_office_edit_path']],
   ['Abre la Calculadora.', ['system_app_search', 'computer'], ['pwsh', 'gmail_read', 'phoenix_office_read']],
+  ['¿Cuántas ventanas de Chrome de PHOENIX hay abiertas?', ['phoenix_desktop_presence'], ['computer', 'pwsh', 'web_search']],
+  ['Cuenta las pestañas duplicadas de Phoenix.', ['phoenix_desktop_presence'], ['computer', 'pwsh']],
   ['Abre la aplicación Blender. No uses correo ni nube.', ['system_app_search', 'computer'], ['pwsh', 'gmail_read', 'gmail_search']],
   ['Open Notepad.', ['system_app_search', 'computer'], ['pwsh', 'phoenix_office_read']],
   ['¿Tengo instalada la Calculadora?', ['system_app_search'], ['computer', 'pwsh']],
@@ -2585,7 +2587,7 @@ it.each([
   const ctx = await mountAgentLoop(adapter)
   const operations = ['gmail_search', 'gmail_read', 'gmail_send', 'connector_list', 'glob', 'read_image',
     'phoenix_gmail_watch_create', 'phoenix_gmail_watch_status', 'gmail_reply', 'phoenix_local_file_watch_create', 'phoenix_local_file_watch_status', 'phoenix_reminder_create', 'phoenix_watch_create',
-    'fs_status', 'write', 'read', 'computer', 'system_app_search', 'pwsh', 'web_search', 'image_generation', 'google_calendar_list_events',
+    'fs_status', 'write', 'read', 'computer', 'system_app_search', 'phoenix_desktop_presence', 'pwsh', 'web_search', 'image_generation', 'google_calendar_list_events',
     'google_contacts_search', 'phoenix_office_create', 'phoenix_office_read', 'phoenix_office_edit_xlsx',
     'phoenix_office_read_path', 'phoenix_office_edit_path', 'phoenix_onenote_create',
     'google_calendar_create_event', 'google_drive_search', 'google_workspace_request', 'phoenix_audio_control', 'phoenix_audio_status', 'phoenix_network_intelligence', 'phoenix_finix_autonomy', 'phoenix_finix_status']
