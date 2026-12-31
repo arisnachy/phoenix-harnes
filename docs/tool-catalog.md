@@ -923,7 +923,7 @@ The read-before-write/edit policy is added by `@phoenix-ai/dsh-fs-observation-po
 
 ### `glob`
 
-Find files whose paths match a glob pattern. Returns matching file paths — never directories — including hidden files while respecting normal ignore rules (VCS metadata directories are always excluded). Up to 100 paths come back in modification-time order; a larger result instead returns 100 paths sampled across top-level entries, says so, and reports where the complete sorted list was saved. This tool does not enumerate directory entries.
+Find files whose paths match a glob pattern. Returns matching file paths — never directories — including hidden files while respecting normal ignore rules (VCS metadata directories are always excluded). Up to 100 paths come back in modification-time order; a larger result instead returns 100 paths sampled across top-level entries, says so, and reports where the complete sorted list was saved. Set personalFiles=true for photos or documents: case-insensitive, newest first even when capped, excludes dot-named files/directories. This tool does not enumerate directory entries.
 
 ```json
 {
@@ -940,6 +940,10 @@ Find files whose paths match a glob pattern. Returns matching file paths — nev
     "includeIgnored": {
       "type": "boolean",
       "description": "Include ignored/generated files. Defaults false; enable only when explicitly needed."
+    },
+    "personalFiles": {
+      "type": "boolean",
+      "description": "Search personal photos/documents by case-insensitive glob, newest modified first, excluding dot-named paths. Scope to an authorized folder. Default false; ordinary glob behavior stays unchanged."
     }
   },
   "required": [

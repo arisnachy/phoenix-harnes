@@ -60,6 +60,7 @@ export interface GlobInput {
   pattern: string
   path?: string
   includeIgnored?: boolean
+  personalFiles?: boolean
 }
 
 /**
@@ -70,13 +71,14 @@ export interface GlobInput {
  * @param args - the schema-validated `glob` arguments.
  * @returns the accepted input, unchanged.
  */
-export function parseGlobArgs(args: { pattern: string; path?: string; includeIgnored?: boolean }): GlobInput {
+export function parseGlobArgs(args: { pattern: string; path?: string; includeIgnored?: boolean; personalFiles?: boolean }): GlobInput {
   if (args.pattern.trim().length === 0) throw new Error('pattern must be a non-empty string')
   if (args.path !== undefined && args.path.trim().length === 0) throw new Error('path must be a non-empty string when given')
   return {
     pattern: args.pattern,
     ...args.path !== undefined ? { path: args.path } : {},
     ...args.includeIgnored === true ? { includeIgnored: true } : {},
+    ...args.personalFiles === true ? { personalFiles: true } : {},
   }
 }
 
@@ -85,8 +87,9 @@ export function parseGlobArgs(args: { pattern: string; path?: string; includeIgn
  * model-controlled value ({@link GlobInput.pattern}, {@link GlobInput.path})
  * is a plain argv element — no shell layer exists, so no quoting applies; the
  * search root rides behind `--` so a leading-dash path can never be parsed as
- * a flag. `--sort=modified` orders by modification time, `--no-ignore
- * --hidden` searches ignored and hidden files, and
+ * a flag. By default `--sort=modified` orders by modification time and `--hidden` includes dot-names.
+ * Personal discovery instead matches without case, sorts newest first, and excludes dot-names.
+ * `--no-ignore` remains opt-in, and
  * {@link GLOB_VCS_EXCLUDES} keeps VCS metadata out.
  *
  * @param input - the validated arguments.
@@ -95,10 +98,10 @@ export function parseGlobArgs(args: { pattern: string; path?: string; includeIgn
 export function buildGlobCommand(input: GlobInput): string[] {
   const parts = [
     '--files',
-    `--glob=${input.pattern}`,
-    '--sort=modified',
+    input.personalFiles === true ? `--iglob=${input.pattern}` : `--glob=${input.pattern}`,
+    input.personalFiles === true ? '--sortr=modified' : '--sort=modified',
     ...(input.includeIgnored === true ? ['--no-ignore'] : []),
-    '--hidden',
+    ...(input.personalFiles === true ? ['--iglob=!**/.*', '--iglob=!**/.*/**'] : ['--hidden']),
     // Two negated globs per VCS name: the bare form prunes the directory
     // during traversal; the /** form still excludes the contents when the
     // search root is AT or INSIDE the directory (where the bare form,
@@ -300,14 +303,18 @@ export function presentGlobResult(_args: { pattern: string; path?: string }, res
  * @param caps - the deployment's resolved glob caps (plugin config after defaulting).
  */
 export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
+  const capsFor = (personalFiles: boolean | undefined): GlobToolCaps => personalFiles === true
+    ? { ...caps, sampleOverCapGlobResults: false } : caps
   const overCapGuidance = caps.sampleOverCapGlobResults
     ? 'while a larger one is sampled across top-level entries, so it spans the tree instead of one subtree.'
     : 'while a larger one keeps the modification-time-ordered head.'
   ctx.systemPrompt.section({
     name: 'tool:glob',
     order: 103,
-    text: 'Use the glob tool — not shell find — only for real discovery. For exact known paths or existence checks, use fs_status; never launch a workspace-wide glob merely to see whether a named file exists. Scope discovery to the narrowest directory first. A pattern with no "/" matches basenames at any depth, so "*" matches every file in the searchable tree rather than its top level. Glob respects normal ignore rules by default; set includeIgnored=true only when the task specifically requires ignored/generated files. '
-      + `Results are files only, never directories, and include hidden files: a result that fits comes back in modification-time order, ${overCapGuidance}`,
+    text: 'Use the glob tool — not shell find — only for real discovery. For exact known paths or existence checks, use fs_status. Do not use a workspace-wide basename glob merely to see whether a named file exists. Scope discovery to the narrowest directory first. A pattern with no "/" matches basenames at any depth, so "*" matches every file in the searchable tree rather than its top level. Glob respects normal ignore rules by default; set includeIgnored=true only when the task specifically requires ignored/generated files. '
+      + 'For personal photos or documents in an authorized folder, set personalFiles=true: case-insensitive, newest first, '
+      + 'excludes dot-named files/directories, retains the newest results even when capped. Do not scan entire drives for vague requests. '
+      + `Results are files only, never directories; by default they include hidden files. A result that fits comes back in modification-time order, ${overCapGuidance}`,
   })
 
   const overCapDescription = caps.sampleOverCapGlobResults
@@ -318,7 +325,8 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
     description: 'Find files whose paths match a glob pattern. Returns matching file paths — never directories — '
       + 'including hidden files while respecting normal ignore rules (VCS metadata directories are always excluded). '
       + `Up to ${caps.maxResults} paths come back in modification-time order; ${overCapDescription}, `
-      + 'says so, and reports where the complete sorted list was saved. This tool does not enumerate directory entries.',
+      + 'says so, and reports where the complete sorted list was saved. Set personalFiles=true for photos or documents: case-insensitive, '
+      + 'newest first even when capped, excludes dot-named files/directories. This tool does not enumerate directory entries.',
     parameters: {
       pattern: {
         type: 'string',
@@ -328,6 +336,11 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
       },
       path: { type: 'string', description: 'Directory to search in. Defaults to the session workspace; a relative path resolves against it.' },
       includeIgnored: { type: 'boolean', description: 'Include ignored/generated files. Defaults false; enable only when explicitly needed.' },
+      personalFiles: {
+        type: 'boolean',
+        description: 'Search personal photos/documents by case-insensitive glob, newest modified first, excluding dot-named paths. '
+          + 'Scope to an authorized folder. Default false; ordinary glob behavior stays unchanged.',
+      },
     },
     timeoutMs: caps.timeoutMs,
     output: {
@@ -339,9 +352,9 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
           paths: { type: 'array', required: true, items: { type: 'string' } },
         },
       },
-      render: (_args, value) => [{ type: 'text', text: renderGlobPaths(value.paths, caps, value.root) }],
-      presentationMeta: (_args, value) => {
-        const page = globCardPage(value.paths, caps, value.root)
+      render: (args, value) => [{ type: 'text', text: renderGlobPaths(value.paths, capsFor(args.personalFiles), value.root) }],
+      presentationMeta: (args, value) => {
+        const page = globCardPage(value.paths, capsFor(args.personalFiles), value.root)
         return globSearchMeta({ items: page.items, truncated: page.truncated, seen: value.paths.length }, caps.maxMetaBytes)
       },
     },
@@ -371,10 +384,12 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
     if (value === undefined) return decision
     const paths = value.paths
     if (paths.length <= caps.maxResults) return decision
+    const personal = typeof exec.arguments === 'object' && exec.arguments !== null
+      && 'personalFiles' in exec.arguments && exec.arguments.personalFiles === true
     const spillRef = await trySaveFormattedResult(ctx, exec, 'glob-results.txt', paths.join('\n'))
     return {
       kind: 'accept',
-      content: [{ type: 'text', text: renderGlobPaths(paths, caps, value.root, spillRef) }],
+      content: [{ type: 'text', text: renderGlobPaths(paths, capsFor(personal), value.root, spillRef) }],
       ...decision.additionalContexts !== undefined ? { additionalContexts: decision.additionalContexts } : {},
     }
   })
