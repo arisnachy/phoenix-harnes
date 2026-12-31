@@ -8,6 +8,12 @@ type WebsiteImage = Extract<ContentBlock, { type: 'image' }>['attachment']
 type AssetReader = (ref: WebsiteImage, signal: AbortSignal) => Promise<{ ref: WebsiteImage; data: Uint8Array }>
 const MAX_WEBSITE_IMAGE_BYTES = 4 * 1024 * 1024
 const MAX_WEBSITE_ASSET_BYTES = 12 * 1024 * 1024
+const WEBSITE_AGENT_GUIDANCE=' Keep meaningful text, headings, navigation and labels present in the initial HTML without JavaScript. '
+  +'Use parseable Schema.org JSON-LD only for verified visible facts; never invent a canonical URL, price, address, rating, API or booking action. '
+  +'Respect authored noindex/privacy. A local preview is not publicly discoverable or evidence of an action endpoint. '
+  +'For public discovery use only an explicitly approved deployed domain with canonical, robots and sitemap verification. '
+  +'Use a real authorized backend/API or optional compatible WebMCP for agent actions; never submit a preview form or claim a fake receipt.'
+const UNVERIFIED_AGENT_WEBSITE={ agentReadabilityVerified:false,publicDiscoveryVerified:false,agentActionsVerified:false } as const
 
 /** Resolve only actual current-turn user images and successful native generation results. */
 function currentWebsiteImages(exec: ToolRunContext): WebsiteImage[] {
@@ -88,7 +94,7 @@ export const PHOENIX_WEBSITE_MIME = 'application/vnd.phoenix.website+html'
 export function createPhoenixCanvasTool(reader?: AssetReader): ToolDefinition {
   return defineTool({
     name: 'phoenix_canvas',
-    description: 'Create an inline HTML mini-app whenever interaction adds material value to the answer, even without an explicit HTML request: calculators, simulations, explorations, educational demonstrations, timelines with controls, what-if scenarios, and functional prototypes. Choose by intent, not keywords; use plain text for ordinary conversation and native components when sufficient. Keep it compact, accessible, responsive, self-contained and functional using inline CSS and JavaScript; do not use external CDNs, invented data, or unnecessary tools. NEVER use phoenix_canvas for an ordinary chart (line, bar, pie, time series) or data dashboard, nor to fake an interactive 3D model with a static image; use phoenix_studio3d for orbitable geometry or spatially useful 3D product/showroom/interior scenes in apps; ordinary UI stays in phoenix_canvas: prefer phoenix_visualize for structured charts, because external JS/CSS CDNs are blocked by the iframe security policy and may show an empty screen. A simple fictional chart is one phoenix_visualize call with chartType:line and demo:true. For assistant-generated clinical scales, choose native declarative generative-ui instead of this HTML tool when possible: a fenced JSON object with component=scale_form, version=1, props={title,items:[{id,question,options:[{label,score}]}],bands:[{max,label,tone}]}; score choices must be distinct and real clinical instruments need validated scoring sources. For editable spreadsheet replies, prefer native component=spreadsheet, version=1, props={id,title,columns:[string],rows:[[string]]}; formula cells may use =B2*C2 or =SUM(D2:D5). CSV import/export exists, but do not claim full XLSX support. Native interactions never trigger an LLM round trip. The canvas renders directly inside Phoenix, inside the chat conversation with automatic height; do not open a side workspace or editor file and do not create a Cursor/Codex .canvas.tsx file. For a preview, demo, form, scale or local calculator, delivery completes the request: all subsequent interactions and calculations run inside the HTML with local JavaScript, without model calls. Do not spawn teammates, reopen QA, browse or audit the canvas after delivery. Exception: a professional website uses purpose=website. It is an early preview, not completion. Create distinct art direction appropriate to its audience and business; use actual authorized user images and images produced by native image_generation in this turn, referenced by phoenix-image:1, phoenix-image:2 etc. in order of receipt. The Host embeds those verified bytes without external URLs. Inspect the actual page at desktop and mobile widths, fix meaningful defects, and deliver the verified site. Set continueAfterDisplay=true ONLY if the user explicitly requested additional work after presenting an ordinary mini-app.',
+    description: 'Create an inline HTML mini-app whenever interaction adds material value to the answer, even without an explicit HTML request: calculators, simulations, explorations, educational demonstrations, timelines with controls, what-if scenarios, and functional prototypes. Choose by intent, not keywords; use plain text for ordinary conversation and native components when sufficient. Keep it compact, accessible, responsive, self-contained and functional using inline CSS and JavaScript; do not use external CDNs, invented data, or unnecessary tools. NEVER use phoenix_canvas for an ordinary chart (line, bar, pie, time series) or data dashboard, nor to fake an interactive 3D model with a static image; use phoenix_studio3d for orbitable geometry or spatially useful 3D product/showroom/interior scenes in apps; ordinary UI stays in phoenix_canvas: prefer phoenix_visualize for structured charts, because external JS/CSS CDNs are blocked by the iframe security policy and may show an empty screen. A simple fictional chart is one phoenix_visualize call with chartType:line and demo:true. For assistant-generated clinical scales, choose native declarative generative-ui instead of this HTML tool when possible: a fenced JSON object with component=scale_form, version=1, props={title,items:[{id,question,options:[{label,score}]}],bands:[{max,label,tone}]}; score choices must be distinct and real clinical instruments need validated scoring sources. For editable spreadsheet replies, prefer native component=spreadsheet, version=1, props={id,title,columns:[string],rows:[[string]]}; formula cells may use =B2*C2 or =SUM(D2:D5). CSV import/export exists, but do not claim full XLSX support. Native interactions never trigger an LLM round trip. The canvas renders directly inside Phoenix, inside the chat conversation with automatic height; do not open a side workspace or editor file and do not create a Cursor/Codex .canvas.tsx file. For a preview, demo, form, scale or local calculator, delivery completes the request: all subsequent interactions and calculations run inside the HTML with local JavaScript, without model calls. Do not spawn teammates, reopen QA, browse or audit the canvas after delivery. Exception: a professional website uses purpose=website. It is an early preview, not completion. Create distinct art direction appropriate to its audience and business; use actual authorized user images and images produced by native image_generation in this turn, referenced by phoenix-image:1, phoenix-image:2 etc. in order of receipt. The Host embeds those verified bytes without external URLs. Inspect the actual page at desktop and mobile widths, fix meaningful defects, and deliver the verified site.' + WEBSITE_AGENT_GUIDANCE + ' Set continueAfterDisplay=true ONLY if the user explicitly requested additional work after presenting an ordinary mini-app.',
     parameters: {
       title: {
         type: 'string',
@@ -119,13 +125,16 @@ export function createPhoenixCanvasTool(reader?: AssetReader): ToolDefinition {
           title: { type: 'string', required: true },
           html: { type: 'string' },
           visualQualityVerified: { type: 'boolean' },
+          agentReadabilityVerified: { type: 'boolean' },
+          publicDiscoveryVerified: { type: 'boolean' },
+          agentActionsVerified: { type: 'boolean' },
           imageReceipts: { type: 'array', items: { type: 'string' } },
         },
       },
       render: (_args, value) => [{
         type: 'text',
         text: value.visualQualityVerified === false
-          ? `Website preview in Phoenix: ${value.title}. Embedded image receipts: ${value.imageReceipts?.join(', ') ?? 'none'}. Visual and functional review still required.`
+          ? `Website preview in Phoenix: ${value.title}. Embedded image receipts: ${value.imageReceipts?.join(', ') ?? 'none'}. Visual and functional review still required. Static agent readability, public discovery and real actions are not yet verified.`
           : `Canvas ready in Phoenix: ${value.title}`,
       }],
       presentationMeta: (args, value) => ({
@@ -147,6 +156,7 @@ export function createPhoenixCanvasTool(reader?: AssetReader): ToolDefinition {
         return {
           artifactId: 'phoenix-canvas:' + String(exec.callId), title,
           html: prepared.html, imageReceipts: prepared.receipts, visualQualityVerified: false,
+          ...UNVERIFIED_AGENT_WEBSITE,
         }
       }
       // Stop the model loop after a self-contained preview: the renderer owns later interactions.
@@ -177,7 +187,8 @@ export function createPhoenixWebsitePreviewTool(): ToolDefinition {
     description: 'Use when the general phoenix_canvas tool is unavailable or the user asks for a website saved as a local file. '
       + 'Create the actual self-contained HTML/CSS/JS file first with the authorized workspace tools. '
       + 'Native preview embeds current-turn image_generation or user image receipts as phoenix-image:1, phoenix-image:2. '
-      + 'No external resources; inspect the rendered result at desktop and mobile widths before claiming it is finished.',
+      + 'No external resources; inspect the rendered result at desktop and mobile widths before claiming it is finished.'
+      + WEBSITE_AGENT_GUIDANCE,
     parameters: {
       title: { type: 'string', required: true, description: 'Short website title.' },
       file_path: { type: 'string', required: true, description: 'Actual self-contained HTML file inside the current workspace.' },
@@ -192,11 +203,15 @@ export function createPhoenixWebsitePreviewTool(): ToolDefinition {
           html: { type: 'string', required: true },
           imageReceipts: { type: 'array', items: { type: 'string' }, required: true },
           visualQualityVerified: { type: 'boolean', required: true },
+          agentReadabilityVerified: { type: 'boolean', required: true },
+          publicDiscoveryVerified: { type: 'boolean', required: true },
+          agentActionsVerified: { type: 'boolean', required: true },
         },
       },
       render: (_args, value) => [{
         type: 'text',
-        text: 'Native website preview ready: ' + value.title + '. Visual and functional review still required.',
+        text: 'Native website preview ready: ' + value.title + '. Visual and functional review still required. '
+          + 'Static agent readability, public discovery and real actions are not yet verified.',
       }],
       presentationMeta: (args, value) => ({
         artifact: { id: value.artifactId, mime: PHOENIX_WEBSITE_MIME, title: value.title,
@@ -210,7 +225,7 @@ export function createPhoenixWebsitePreviewTool(): ToolDefinition {
       const source = readWorkspaceGameHtml(args.file_path, exec.agent?.session.header.cwd ?? '')
       const prepared = await embedWebsiteImages(source, exec)
       return { artifactId: 'phoenix-website:' + String(exec.callId), title,
-        html: prepared.html, imageReceipts: prepared.receipts, visualQualityVerified: false }
+        html: prepared.html, imageReceipts: prepared.receipts, visualQualityVerified: false,...UNVERIFIED_AGENT_WEBSITE }
     },
     presentCall(args) {
       return { card: 'generic', title: 'Web Studio · ' + args.title, kind: 'read', rawInput: 'Native website preview' }

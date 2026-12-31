@@ -103,7 +103,8 @@ describe('professional website preview', () => {
       title: 'Clinic', html: '<main><h1>Clinic</h1></main>', purpose: 'website',
     }, execution(concludeTurn))
     expect(concludeTurn).not.toHaveBeenCalled()
-    expect(value).toMatchObject({ visualQualityVerified: false })
+    expect(value).toMatchObject({ visualQualityVerified:false,agentReadabilityVerified:false,
+      publicDiscoveryVerified:false,agentActionsVerified:false })
   })
 
   it('rejects unresolved image placeholders before publishing', async () => {
@@ -185,6 +186,7 @@ it('previews native workspace HTML even if the general Canvas tool is unavailabl
     const args = { title: 'Native site', file_path: 'index.html' }
     const tool = createPhoenixWebsitePreviewTool()
     const value = await tool.execute(args, exec)
+    expect(value).toMatchObject({ agentReadabilityVerified:false,publicDiscoveryVerified:false,agentActionsVerified:false })
     expect(tool.output.presentationMeta?.(args, value as never)).toMatchObject({
       artifact: { mime: 'application/vnd.phoenix.website+html', data: source },
     })
