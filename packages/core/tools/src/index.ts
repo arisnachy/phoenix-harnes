@@ -510,9 +510,12 @@ function personalAssistantInitialCapabilities(text: string, query: string): read
   )
   const connectedOffice = /\b(?:google docs|google sheets|google slides|onedrive|sharepoint|onenote)\b/u.test(query)
   const advancedResearch = /\b(?:cientific\w*|tesis|monografia|investigacion|informe academico|academic research)\b/u.test(query)
-  // A new local OneNote section is not a cloud notebook or generic text export.
-  const localOneNote = /\bonenote\b|\.one\b/u.test(firstClause)
-    && !/\b(?:onedrive|sharepoint|google docs|google sheets|google slides|cloud|nube)\b|https?:\/\//u.test(query)
+  // A prohibition on cloud access is a constraint, not a request for cloud tools.
+  // Preserve explicit positive cloud destinations in other clauses.
+  const cloudMention = /\b(?:onedrive|sharepoint|google docs|google sheets|google slides|cloud|nube)\b|https?:\/\//u
+  const positiveCloud = query.split(/[!?;\r\n]+|\.(?=\s|$)/u).some(clause =>
+    cloudMention.test(clause.split(/\b(?:sin|without|no|nunca|never|do not|don't)\b/u, 1)[0] ?? ''))
+  const localOneNote = /\bonenote\b|\.one\b/u.test(firstClause) && !positiveCloud
   if (localOneNote && createOffice.test(firstClause.trimStart())) return ['phoenix_onenote_create', 'fs_status']
   // The explicit document action outranks incidental words inside its title
   // or requested contents (such as "agenda", "correo" and "revisar").
