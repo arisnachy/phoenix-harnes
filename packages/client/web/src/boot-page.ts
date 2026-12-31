@@ -23,6 +23,13 @@ function phoenixEmblem(className: string | undefined): HTMLImageElement {
   return image
 }
 
+/** Before plugin activation, use the persisted UI locale or browser language. */
+function bootUsesSpanish(): boolean {
+  let locale = navigator.language
+  try { locale = localStorage.getItem('dsh.locale') ?? locale } catch { /* storage may be unavailable */ }
+  return /^es(?:-|$)/iu.test(locale)
+}
+
 /** Kernel-owned page mounted below the application's root element. */
 export class BootPage {
   private readonly root: HTMLDivElement
@@ -35,6 +42,8 @@ export class BootPage {
   private readonly active = new Set<string>()
   private total = 0
   private failure: string | undefined
+  private retry?: () => void
+  private readonly spanish = bootUsesSpanish()
 
   /**
    * Build and attach the boot page.
@@ -48,7 +57,7 @@ export class BootPage {
     this.wordmark = div(css.wordmark, 'PHOENIX HARDNESS')
     this.spinner = div(css.spinner)
     this.spinner.dataset.dshBootSpinner = ''
-    this.hint = div(css.hint, 'Loading plugins…')
+    this.hint = div(css.hint, this.spanish ? 'Cargando componentes.' : 'Loading plugins…')
     this.card.append(this.emblem, this.wordmark, this.spinner, this.hint)
     this.root.append(this.card)
     container.append(this.root)
@@ -79,8 +88,10 @@ export class BootPage {
   /**
    * Display the boot failure report.
    * @param message - Failure report text.
+   * @param retry - Optional safe manual retry.
    */
-  fail(message: string): void {
+  fail(message: string, retry?: () => void): void {
+    if (retry !== undefined) this.retry = retry
     this.failure = message
     this.render()
   }
@@ -100,9 +111,17 @@ export class BootPage {
       return
     }
     const report = div(css.failed)
-    report.append(div(css.failedTitle, 'Failed to load plugins'))
+    report.append(div(css.failedTitle, this.spanish ? 'No se pudieron cargar los componentes' : 'Failed to load plugins'))
     for (const id of failed) report.append(div(css.failedItem, id))
     if (this.failure !== undefined) report.append(div(css.failedItem, this.failure))
+    if (this.retry !== undefined) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = css.retry ?? ''
+      button.textContent = this.spanish ? 'Reintentar inicio' : 'Retry startup'
+      button.addEventListener('click', this.retry)
+      report.append(button)
+    }
     this.card.replaceChildren(this.emblem, this.wordmark, report)
   }
 

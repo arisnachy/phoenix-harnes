@@ -11,18 +11,20 @@ import type {
 } from '@phoenix-ai/dsh-client-modules/client'
 import type {} from '@phoenix-ai/dsh-client-ui-renderer/client'
 import { BootPage } from './boot-page.ts'
+import { BootRecovery } from './boot-recovery.ts'
 import { getStaticModules } from './seed.ts'
 import { STATE_LABELS } from './loader-status.ts'
 import './base.css'
 
 /** Module transport hook replaced by jsdom tests. */
-export type BootSeams = Pick<ClientModuleCreateOptions, 'loadBundle'>
+export type BootSeams = Pick<ClientModuleCreateOptions, 'loadBundle'> & { reloadPage?: () => void }
 
 /** Browser boot entry consumed by `apps/web`. */
 export class AppWebEntry {
   private readonly container: HTMLElement
   private readonly seams: BootSeams | undefined
   private readonly page: BootPage
+  private readonly recovery: BootRecovery
   private ctx: Context | undefined
   private modules!: ClientModuleSystem
   private manifest!: BootManifest
@@ -36,6 +38,7 @@ export class AppWebEntry {
     this.container = container
     this.seams = seams
     this.page = new BootPage(container)
+    this.recovery = new BootRecovery(container, seams?.reloadPage ?? (() =>{  window.location.reload() }))
   }
 
   /**
@@ -47,6 +50,8 @@ export class AppWebEntry {
     const startedAt = performance.now()
     try {
       const win = globalThis as DshWindow
+      const transport = (globalThis as { __DSH_TRANSPORT__?: { loadBundle?: ClientModuleCreateOptions['loadBundle'] } }).__DSH_TRANSPORT__
+      this.recovery.start(transport?.loadBundle === undefined && this.seams?.loadBundle === undefined)
       const moduleLoader = win.__ModuleLoader__
       if (moduleLoader === undefined) {
         throw new Error('web boot: window.__ModuleLoader__ bootstrap facade is missing')
@@ -56,14 +61,12 @@ export class AppWebEntry {
       // is `ClientTransportHooks`, owned by @phoenix-ai/dsh-client-connection;
       // this structural slice reads one optional member without adding a
       // package edge.
-      const transport = (globalThis as {
-        __DSH_TRANSPORT__?: { loadBundle?: ClientModuleCreateOptions['loadBundle'] }
-      }).__DSH_TRANSPORT__
+
       this.modules = moduleLoader.create({
         boot: win.__DSH_BOOT__,
         staticModules: getStaticModules(),
         ...transport?.loadBundle === undefined ? {} : { loadBundle: transport.loadBundle },
-        ...this.seams,
+        ...(this.seams?.loadBundle === undefined ? {} : { loadBundle: this.seams.loadBundle }),
       })
       this.manifest = this.modules.manifest
 
@@ -73,6 +76,7 @@ export class AppWebEntry {
       await this.runPluginBoot(ctx, prefetching)
       const pluginsReadyAt = performance.now()
       await this.mountApp(ctx)
+      this.recovery.mounted()
       console.info(
         `[PHOENIX WEB] plugins: ${String(Math.round(pluginsReadyAt - startedAt))}ms; `
         + `UI mount: ${String(Math.round(performance.now() - pluginsReadyAt))}ms; `
@@ -81,7 +85,11 @@ export class AppWebEntry {
       )
     } catch (reason) {
       console.error(reason)
-      this.page.fail(reason instanceof Error ? reason.message : String(reason))
+      if (await this.recovery.recover((globalThis as DshWindow).__DSH_BOOT__, reason)) return
+      this.page.fail(reason instanceof Error ? reason.message : String(reason),
+        this.recovery.retryAvailable() ? () =>{  this.recovery.retry() } : undefined)
+    } finally {
+      this.recovery.stop()
     }
   }
 
@@ -90,6 +98,7 @@ export class AppWebEntry {
     const ctx = this.ctx
     this.ctx = undefined
     if (ctx !== undefined) await ctx.fiber.dispose()
+    this.recovery.stop()
     this.page.dispose()
   }
 

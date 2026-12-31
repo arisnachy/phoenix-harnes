@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BootPage } from '../src/boot-page.ts'
 
 afterEach(() => { document.body.innerHTML = '' })
@@ -59,4 +59,19 @@ describe('BootPage', () => {
     page.dispose()
     expect(el.childNodes).toHaveLength(0)
   })
+})
+
+it('localizes boot progress and offers an explicit retry in the configured Spanish locale', () => {
+  localStorage.setItem('dsh.locale','es')
+  try {
+    const { el,page }=mount()
+    expect(el.textContent).toContain('Cargando componentes.')
+    const retry=vi.fn()
+    page.fail('obsolete revision',retry)
+    expect(el.textContent).toContain('No se pudieron cargar los componentes')
+    const button=el.querySelector('button')
+    expect(button?.textContent).toBe('Reintentar inicio')
+    button?.click()
+    expect(retry).toHaveBeenCalledOnce()
+  } finally { localStorage.removeItem('dsh.locale') }
 })
