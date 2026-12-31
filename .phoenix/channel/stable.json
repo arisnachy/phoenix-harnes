@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "0c6372501ec155e89953dcd1ef3f67db299e847a",
-  "publishedAt": "2026-12-31T01:59:08Z",
+  "sourceCommit": "06f63dda11ca213196f3d4a968272175ea75aef7",
+  "publishedAt": "2026-12-31T09:09:26Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,37 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "06f63dda11ca213196f3d4a968272175ea75aef7",
+      "publishedAt": "2026-12-31T09:09:26Z",
+      "summary": "Merge pull request #2874 from arisnachy/feat/native-reminder-20261231",
+      "prNumber": 2874,
+      "changes": [
+        "feat(office): native editable documents, workbooks and presentations",
+        "fix(desktop): reuse the local Phoenix window across launcher and Host restarts",
+        "fix(updater): wait for the active candidate health before staging again",
+        "fix(desktop): qualify window controls and retain a verified durable launcher",
+        "feat: complete universal assistant and persistent local Finix initiative",
+        "fix: synchronize assistant event and runtime documentation catalogs",
+        "fix: render editable Word tables and route compound assistant requests directly",
+        "feat(mobile): send short authenticated typing presence without draft content",
+        "Package verified signed PHOENIX Mobile 0.25",
+        "Pin Mobile 0.25 download to immutable verified APK commit",
+        "feat(finix): preserve verified owner-approved initiative drafts",
+        "fix(desktop): recover suspended window across managed updates",
+        "fix(desktop): preserve managed window through overnight suspension",
+        "fix(desktop): retain evidence of suspended automatic opener",
+        "fix(desktop): recover browser lease from actual supervisor receipts",
+        "feat(office): native editable presentation design and measured pagination",
+        "feat(office): native PowerPoint charts with editable embedded source data",
+        "Add consent-bound native local file wake notifications",
+        "Keep legacy unbound file wake rules readable and inert",
+        "Teach all PHOENIX presets the exact local file notice workflow",
+        "Qualify native file wake types and direct status routing",
+        "Add durable native reminders to the universal assistant"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "0c6372501ec155e89953dcd1ef3f67db299e847a",
       "publishedAt": "2026-12-31T01:59:08Z",
