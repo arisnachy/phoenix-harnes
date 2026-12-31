@@ -8,7 +8,17 @@ import { installOfficeTools } from '../../../llm/llm-pi-ai/src/office-tools.ts'
 import { localOneNoteBackend, hasOneNoteSignature } from '../../../llm/llm-pi-ai/src/onenote-local.ts'
 
 type NoteResult = { data: Buffer; sha256: string; verified: boolean }
-type NoteBackend = { create(input: { title: string; body: string }, signal: AbortSignal): Promise<NoteResult> }
+type NoteAppendResult = NoteResult & {
+  sourceSha256: string
+  oldPageCount: number
+  newPageCount: number
+  oldTextPreserved: boolean
+  newTextVerified: boolean
+}
+type NoteBackend = {
+  create(input: { title: string; body: string }, signal: AbortSignal): Promise<NoteResult>
+  append?: (input: { data: Buffer; sourceSha256: string; title: string; body: string }, signal: AbortSignal) => Promise<NoteAppendResult>
+}
 async function setup(oneNote?: NoteBackend | null) {
   const ctx = new Context()
   await ctx.plugin(SystemPrompt)
@@ -185,6 +195,118 @@ describe('native Office tools through the real tool registry', () => {
       expect(JSON.stringify(result.value)).toContain('Nota actual')
       expect(JSON.stringify(result.value)).toContain('untrusted')
       expect(h.readFile).toHaveBeenCalledOnce()
+    } finally { await h.ctx.fiber.dispose() }
+  })
+})
+
+
+describe('OneNote append-only copy through the native tool registry', () => {
+  const sha = (data: Uint8Array) => createHash('sha256').update(data).digest('hex')
+  function section(mark: number) {
+    const data = Buffer.alloc(2048, mark)
+    Buffer.from('e4525c7b8cd8a74daeb15378d02996d3', 'hex').copy(data)
+    return data
+  }
+  const source = section(1), edited = section(2)
+  const valid = { data: edited, sha256: sha(edited), verified: true, sourceSha256: sha(source),
+    oldPageCount: 1, newPageCount: 2, oldTextPreserved: true, newTextVerified: true }
+  const args = { attachment_name: 'agenda.one', name: 'Agenda ampliada', title: 'Nueva pagina', body: 'Nota literal <tag> & ]]>.' }
+  const current = (ref: FileAttachmentRef) => [{ type: 'turn/start', data: {} },
+    { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'file', attachment: ref }] } }]
+  async function fixture(append = vi.fn(async () => valid)) {
+    const create = vi.fn(async () => ({ data: source, sha256: sha(source), verified: true }))
+    const h = await setup({ create, append })
+    const ref = await h.saveFile({ data: source, mediaType: 'application/onenote', name: 'agenda.one' })
+    h.saveFile.mockClear()
+    return { ...h, append, create, ref }
+  }
+
+  it.runIf(process.platform === 'win32' && process.env.PHOENIX_TEST_ONENOTE_APPEND === '1')(
+    'uses real native OneNote to append a verified page to a synthetic attached copy', async () => {
+      const backend = localOneNoteBackend()
+      if (!backend?.append) throw Error('The opt-in real test requires local OneNote Desktop copy support')
+      const h = await setup(backend)
+      try {
+        const created = await h.run('phoenix_onenote_create', { name: 'Agenda QA', title: 'Pagina inicial',
+          body: 'Dato ficticio de control: 8 tareas.\nSegunda linea literal.' })
+        expect(created.isError, JSON.stringify(created.content)).toBe(false)
+        const sourceFile = created.content.find(block => block.type === 'file')
+        if (sourceFile?.type !== 'file') throw Error('Missing synthetic source section')
+        const prior = h.files.get(sourceFile.attachment.attachmentId)
+        if (!prior) throw Error('Missing native source bytes')
+        const before = sha(prior.data)
+        const result = await h.run('phoenix_onenote_append_copy', { attachment_name: sourceFile.attachment.name, name: 'Agenda QA copia',
+          title: 'Pagina adicional', body: 'Nueva nota sintetica <tag>& ]]>.\nSegunda linea.' }, current(sourceFile.attachment))
+        expect(result.isError, JSON.stringify(result.content)).toBe(false)
+        const delivered = result.content.find(block => block.type === 'file')
+        if (delivered?.type !== 'file') throw Error('Missing native appended section')
+        const updated = h.files.get(delivered.attachment.attachmentId)
+        if (!updated) throw Error('Missing native copy bytes')
+        expect(sha(prior.data)).toBe(before)
+        expect(hasOneNoteSignature(updated.data)).toBe(true)
+        expect(sha(updated.data)).not.toBe(before)
+        expect(result.value).toMatchObject({ receipt: { sourceSha256: before, sha256: sha(updated.data), oldPageCount: 1, newPageCount: 2,
+          visualReviewed: false, readable: true } })
+      } finally { await h.ctx.fiber.dispose() }
+    }, 100_000)
+
+  it('adds exactly one verified page to a different attachment without changing the original', async () => {
+    const h = await fixture()
+    try {
+      const result = await h.run('phoenix_onenote_append_copy', args, current(h.ref))
+      expect(result.isError, JSON.stringify(result.content)).toBe(false)
+      expect(h.append).toHaveBeenCalledOnce()
+      expect(h.append).toHaveBeenCalledWith({ data: source, sourceSha256: sha(source),
+        title: args.title, body: args.body }, expect.any(AbortSignal))
+      expect(h.create).not.toHaveBeenCalled()
+      const file = result.content.find(block => block.type === 'file')
+      if (file?.type !== 'file') throw Error('missing verified copy')
+      expect(file.attachment.name).toBe('Agenda ampliada.one')
+      expect(file.attachment.attachmentId).not.toBe(h.ref.attachmentId)
+      expect(h.files.get(h.ref.attachmentId)?.data.equals(source)).toBe(true)
+      expect(h.files.get(file.attachment.attachmentId)?.data.equals(edited)).toBe(true)
+      expect(result.value).toMatchObject({ receipt: { format: 'one', sourceSha256: sha(source),
+        sha256: sha(edited), oldPageCount: 1, newPageCount: 2, visualReviewed: false } })
+    } finally { await h.ctx.fiber.dispose() }
+  })
+
+  it('rejects older, ambiguous and wrongly named attachments before native access', async () => {
+    const h = await fixture()
+    try {
+      const other = await h.saveFile({ data: section(3), mediaType: 'application/onenote', name: 'agenda.one' })
+      const ambiguous = [{ type: 'turn/start', data: {} }, { type: 'user/message', data: { source: { kind: 'user' },
+        content: [{ type: 'file', attachment: h.ref }, { type: 'file', attachment: other }] } }]
+      expect((await h.run('phoenix_onenote_append_copy', args, [...current(h.ref), { type: 'turn/start', data: {} }])).isError).toBe(true)
+      expect((await h.run('phoenix_onenote_append_copy', args, ambiguous)).isError).toBe(true)
+      expect((await h.run('phoenix_onenote_append_copy', { ...args, attachment_name: 'other.one' }, current(h.ref))).isError).toBe(true)
+      expect(h.readFile).not.toHaveBeenCalled()
+      expect(h.append).not.toHaveBeenCalled()
+    } finally { await h.ctx.fiber.dispose() }
+  })
+
+  it('rejects mismatched hashes or malformed source bytes instead of running OneNote', async () => {
+    const h = await fixture()
+    try {
+      h.files.set(h.ref.attachmentId, { ref: h.ref, data: section(4) })
+      expect((await h.run('phoenix_onenote_append_copy', args, current(h.ref))).isError).toBe(true)
+      const malformed = await h.saveFile({ data: Buffer.alloc(2048), mediaType: 'application/onenote', name: 'agenda.one' })
+      expect((await h.run('phoenix_onenote_append_copy', args, current(malformed))).isError).toBe(true)
+      expect(h.append).not.toHaveBeenCalled()
+    } finally { await h.ctx.fiber.dispose() }
+  })
+
+  it.each([
+    { ...valid, oldTextPreserved: false },
+    { ...valid, newTextVerified: false },
+    { ...valid, newPageCount: 3 },
+    { ...valid, sourceSha256: '0'.repeat(64) },
+    { ...valid, data: source, sha256: sha(source) },
+  ])('does not deliver a section with an invalid append receipt', async (receipt) => {
+    const h = await fixture(vi.fn(async () => receipt))
+    try {
+      expect((await h.run('phoenix_onenote_append_copy', args, current(h.ref))).isError).toBe(true)
+      expect(h.append).toHaveBeenCalledOnce()
+      expect(h.saveFile).not.toHaveBeenCalled()
     } finally { await h.ctx.fiber.dispose() }
   })
 })

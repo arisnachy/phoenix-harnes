@@ -127,6 +127,25 @@ describe('OneNote native worker boundary (portable; real COM separately qualifie
     expect(io.remove).toHaveBeenCalledWith(workRoot, { recursive: true, force: true })
     await expect(fs.stat(workRoot as string)).rejects.toThrow()
   })
+
+  it('uses a short digest-pinned bootstrap and a private static worker file instead of a Windows-length command', async () => {
+    fakeWorker(async (input, callback) => {
+      const command = io.exec.mock.calls[0]?.[1] as string[]
+      const opts = io.exec.mock.calls[0]?.[2] as { env?: Record<string, string | undefined> }
+      const encoded = command[command.indexOf('-EncodedCommand') + 1] ?? ''
+      expect(encoded.length).toBeLessThan(4096)
+      const path = join(input.root, 'worker.ps1')
+      const script = await fs.readFile(path)
+      expect(opts.env?.PHOENIX_ONENOTE_WORKER_PATH).toBe(path)
+      expect(opts.env?.PHOENIX_ONENOTE_WORKER_SHA256).toBe(digest(script))
+      expect(script.toString('utf8')).toContain('New-Object -ComObject OneNote.Application')
+      expect(script.toString('utf8')).not.toContain(request.body)
+      await fileFor(input)
+      callback(null, JSON.stringify(okReceipt()))
+    })
+    await expect(backendCreate()).resolves.toMatchObject({ verified: true })
+  })
+
   it('refuses a canceled request before launching a worker', async () => {
     const c = new AbortController()
     c.abort()
@@ -245,5 +264,66 @@ describe('OneNote native worker boundary (portable; real COM separately qualifie
     io.remove.mockRejectedValue(Error('locked by app'))
     await expect(backendCreate()).resolves.toMatchObject({ verified: true })
     expect(io.remove).toHaveBeenCalled()
+  })
+})
+
+
+describe('OneNote native append copy boundary', () => {
+  const revised = Buffer.from(noteData)
+  revised[30] = 1
+  const nativeReceipt = { ...okReceipt(revised), sourceSha256: digest(noteData), oldPageCount: 1, newPageCount: 2,
+    oldTextPreserved: true, newTextVerified: true }
+
+  async function append(source = noteData, hash = digest(noteData), signal = new AbortController().signal) {
+    const backend = localOneNoteBackend()
+    if (!backend?.append) throw Error('Native append backend missing')
+    return backend.append({ ...request, data: source, sourceSha256: hash }, signal)
+  }
+
+  it('creates an immutable private source copy, verifies page receipt and returns a different section', async () => {
+    fakeWorker(async (input, callback) => {
+      const supplied = input as NativeInput & { sourceSha256?: string }
+      expect(supplied.sourceSha256).toBe(digest(noteData))
+      expect(await fs.readFile(join(input.root, 'Input.one'))).toEqual(noteData)
+      await fileFor(input, revised)
+      callback(null, JSON.stringify(nativeReceipt))
+    })
+    const result = await append()
+    expect(result).toMatchObject({ verified: true, data: revised, sha256: digest(revised),
+      sourceSha256: digest(noteData), oldPageCount: 1, newPageCount: 2, oldTextPreserved: true, newTextVerified: true })
+    expect(digest(noteData)).toBe(nativeReceipt.sourceSha256)
+    expect(io.remove).toHaveBeenCalledOnce()
+  })
+
+  it('refuses wrong source hash, invalid bytes or cancellation before invoking COM', async () => {
+    const aborted = new AbortController()
+    aborted.abort()
+    await expect(append(noteData, '0'.repeat(64))).rejects.toThrow(/digest|hash/iu)
+    await expect(append(Buffer.alloc(2048), digest(Buffer.alloc(2048)))).rejects.toThrow(/signature/iu)
+    await expect(append(noteData, digest(noteData), aborted.signal)).rejects.toThrow()
+    expect(io.exec).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { ...nativeReceipt, oldTextPreserved: false },
+    { ...nativeReceipt, newTextVerified: false },
+    { ...nativeReceipt, newPageCount: 3 },
+    { ...nativeReceipt, sourceSha256: '0'.repeat(64) },
+  ])('rejects a native receipt that does not prove exactly one new page', async (receipt) => {
+    fakeWorker(async (input, callback) => {
+      await fileFor(input, revised)
+      callback(null, JSON.stringify(receipt))
+    })
+    await expect(append()).rejects.toThrow(/receipt|verification|native/i)
+    expect(io.exec).toHaveBeenCalledOnce()
+  })
+
+  it('rejects changed source bytes in the private working copy', async () => {
+    fakeWorker(async (input, callback) => {
+      await fs.writeFile(join(input.root, 'Input.one'), revised)
+      await fileFor(input, revised)
+      callback(null, JSON.stringify(nativeReceipt))
+    })
+    await expect(append()).rejects.toThrow(/source|digest|hash/iu)
   })
 })

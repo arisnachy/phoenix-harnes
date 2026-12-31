@@ -29,6 +29,8 @@ interface ToolValue {
     formulaRecalculated?: false
     sourceSha256?: string
     edits?: number
+    oldPageCount?: number
+    newPageCount?: number
   }
   attachment?: FileAttachmentRef
 }
@@ -122,6 +124,66 @@ export function installOfficeTools(ctx: Context, options?: { oneNote?: OneNoteBa
         attachment, receipt: { sha256: digest, bytes: data.length, format: 'one', readable: true, visualReviewed: false } }
     },
   })
+  const appendOneNote = oneNote?.append
+  if (appendOneNote) runtime.tools.register({
+    name: 'phoenix_onenote_append_copy',
+    description: 'Add one new literal text page to a private copy of an explicitly requested CURRENT user-attached OneNote .one section. '
+      + 'Select exactly one section by its attachment name; never supply a filesystem path or an open notebook. '
+      + 'Uses local Microsoft OneNote and verifies that original text pages remain unchanged and exactly one new page was added. '
+      + 'Unsupported non-text contents are refused. No existing file overwrite, network link access, macro execution, or visual-quality claim.',
+    parameters: { type: 'object', additionalProperties: false, required: ['title', 'body'], properties: {
+      attachment_name: { type: 'string', description: 'Exact current .one attachment name, required if multiple.' },
+      name: { type: 'string', description: 'New copy display name, never a path.' },
+      title: { type: 'string', maxLength: 180 },
+      body: { type: 'string', maxLength: 32000, description: 'Literal paragraphs separated by newlines.' },
+    } },
+    output, timeoutMs: 55_000,
+    async execute(raw, exec) {
+      const args = record(raw)
+      if (typeof args.title !== 'string' || typeof args.body !== 'string') throw Error('A note title and body are required.')
+      const title = args.title.trim(), body = args.body.replace(/\r\n?/gu, '\n')
+      if (!title || title.length > 180 || !body.trim() || body.length > 32_000
+        || /[\u0000-\u001f\u007f]/u.test(title) || /[\u0000-\u0008\u000b-\u001f\u007f]/u.test(body)) {
+        throw Error('Invalid native OneNote title or text budget.')
+      }
+      const files = currentExpertReferences(exec.agent?.session?.events ?? []).files.filter(file =>
+        /\.one$/iu.test(file.name ?? '') && ['application/onenote', 'application/octet-stream'].includes(file.mediaType))
+      const matching = typeof args.attachment_name === 'string' ? files.filter(file => file.name === args.attachment_name) : files
+      if (matching.length !== 1) throw Error('Attach or select exactly one current OneNote section.')
+      const file = matching[0]
+      if (!file || !file.bytes || file.bytes > 24 * 1024 * 1024) throw Error('Invalid OneNote attachment size.')
+      const name = nameFor(args.name ?? 'Nota ampliada', 'one')
+      exec.signal.throwIfAborted()
+      const original = await runtime.attachments.readFile(file, exec.signal)
+      if (original.ref.attachmentId !== file.attachmentId || original.ref.mediaType !== file.mediaType
+        || original.data.byteLength !== file.bytes) throw Error('OneNote attachment identity mismatch.')
+      const input = Buffer.from(original.data)
+      const sourceSha256 = HASH(input)
+      if (file.attachmentId !== 'sha256:' + sourceSha256 || !hasOneNoteSignature(input))
+        throw Error('Invalid OneNote section signature or source digest.')
+      const generated = await appendOneNote({ data: input, sourceSha256, title, body }, exec.signal)
+      exec.signal.throwIfAborted()
+      const data = generated.data, digest = HASH(data)
+      if (HASH(input) !== sourceSha256 || HASH(original.data) !== sourceSha256
+        || !generated.verified || generated.sourceSha256 !== sourceSha256 || !generated.oldTextPreserved
+        || !generated.newTextVerified || !Number.isSafeInteger(generated.oldPageCount)
+        || generated.oldPageCount < 1 || generated.oldPageCount > 31 || generated.newPageCount !== generated.oldPageCount + 1
+        || digest === sourceSha256 || digest !== generated.sha256 || !hasOneNoteSignature(data)) {
+        throw Error('Native OneNote copy verification failed. Original attachment preserved.')
+      }
+      const mediaType = 'application/onenote'
+      const attachment = await runtime.attachments.saveFile({ data, mediaType, name })
+      const stored = await runtime.attachments.readFile(attachment, exec.signal)
+      if (attachment.attachmentId !== 'sha256:' + digest || attachment.mediaType !== mediaType || attachment.bytes !== data.length
+        || stored.ref.attachmentId !== attachment.attachmentId || stored.data.byteLength !== data.length || HASH(stored.data) !== digest)
+        throw Error('OneNote appended copy receipt mismatch.')
+      exec.signal.throwIfAborted()
+      return { text: 'Copia de OneNote ampliada con una página nueva. Texto de las páginas anteriores verificado en la aplicación nativa; archivo original intacto. Revisión visual pendiente.',
+        attachment, receipt: { sha256: digest, bytes: data.length, format: 'one', readable: true, visualReviewed: false,
+          sourceSha256, oldPageCount: generated.oldPageCount, newPageCount: generated.newPageCount } }
+    },
+  })
+
   runtime.tools.register({
     name: 'phoenix_office_create',
     description: 'Create a real downloadable editable Word DOCX, Excel XLSX, PowerPoint PPTX, local TXT/Markdown note, or ordinary text PDF. '
