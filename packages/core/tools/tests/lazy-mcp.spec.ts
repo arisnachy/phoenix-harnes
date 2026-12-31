@@ -2436,6 +2436,57 @@ it.each([
 })
 
 it.each([
+  ['Abre directamente en el visor web nativo de PHOENIX el archivo local ya terminado Web-QA/Bruma-Cafe.html. Quiero comprobar si es legible para agentes de IA. No consultes internet ni generes imágenes nuevas.', true, false],
+  ['Abre Web-QA/Bruma-Cafe.html en el visor local sin usar internet.', true, false],
+  ['Previsualiza el archivo local index.html.', true, false],
+  ['Abre el archivo local index.html en PHOENIX, no abras el navegador.', true, false],
+  ['Abre index.html en el visor local y no muestres el código fuente.', true, false],
+  ['Abre index.html, pero no lo previsualices.', false, false],
+  ['Comprueba la legibilidad para agentes del HTML local index.html.', true, false],
+  ['Preview the local file Web-QA/Bruma-Cafe.html in PHOENIX. Do not search online.', true, false],
+  ['No abras el archivo local index.html en el visor.', false, false],
+  ['Explícame cómo abrir el archivo local index.html en el visor.', false, false],
+  ['Lee el código fuente de index.html, no abras una vista previa.', false, false],
+  ['Abre https://example.invalid/index.html en el navegador.', false, true],
+] as const)('offers the native local website viewer rather than public web navigation: %s', async (text, preview, remote) => {
+  const adapter = new NavigationAdapter([{ text: 'Done.' }])
+  const ctx = await mountAgentLoop(adapter)
+  for (const name of ['phoenix_website_preview', 'phoenix_canvas', 'web_search', 'web_fetch',
+    'mcp__phoenix_browser__navigate', 'mcp__phoenix_browser__read_page', 'read', 'write', 'glob']) ctx.tools.register(tool(name))
+  const agent = ctx.agentLoop.create(SessionId('local-website-preview'), { provider: 'phoenix-local', model: 'navigation-test' })
+  try {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message(text, { kind: 'user' }))
+    await idle
+    const names = adapter.requests[0]?.tools?.map(item => item.name) ?? []
+    expect(names.includes('phoenix_website_preview')).toBe(preview)
+    if (preview) {
+      expect(names).not.toContain('web_search')
+      expect(names).not.toContain('web_fetch')
+      expect(names).not.toContain('mcp__phoenix_browser__navigate')
+      expect(names).not.toContain('phoenix_canvas')
+      expect(names).not.toContain('write')
+    }
+    if (remote) expect(names).toContain('mcp__phoenix_browser__navigate')
+  } finally { await ctx.fiber.dispose() }
+})
+
+it('does not restore a revoked local website preview or replace it with public navigation', async () => {
+  const adapter = new NavigationAdapter([{ text: 'Done.' }])
+  const ctx = await mountAgentLoop(adapter)
+  for (const name of ['phoenix_website_preview', 'web_search', 'web_fetch', 'mcp__phoenix_browser__navigate']) ctx.tools.register(tool(name))
+  const agent = ctx.agentLoop.create(SessionId('local-website-preview-scope'), { provider: 'phoenix-local', model: 'navigation-test' })
+  const disposeRestriction = agent.ctx.tools.restrict({ deny: ['phoenix_website_preview'] })
+  try {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message('Abre el archivo local index.html en el visor de PHOENIX, no uses internet.', { kind: 'user' }))
+    await idle
+    const names = adapter.requests[0]?.tools?.map(item => item.name) ?? []
+    for (const name of ['phoenix_website_preview', 'web_search', 'web_fetch', 'mcp__phoenix_browser__navigate']) expect(names).not.toContain(name)
+  } finally { disposeRestriction(); await ctx.fiber.dispose() }
+})
+
+it.each([
   ['Activa la autonomía de Finix 24/7 para trabajar por iniciativa propia.', ['phoenix_finix_autonomy'], ['gmail_send','pwsh']],
   ['Ajusta la tarea autónoma de Finix y prioriza mis archivos.', ['phoenix_finix_autonomy'], ['gmail_send','write']],
   ['No actives la autonomía 24/7.', [], ['phoenix_finix_autonomy']],

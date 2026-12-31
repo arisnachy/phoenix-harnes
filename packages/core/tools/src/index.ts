@@ -666,11 +666,30 @@ function localAutonomyInitialCapabilities(query: string): readonly string[] | un
   return undefined
 }
 
+/** A named local HTML preview is a native workspace operation, not internet navigation. */
+function localWebsitePreviewIntent(text: string, query: string): boolean {
+  if (!/(?:^|[\s/\\\x60"'(])[\p{L}\p{N}._-]+\.html?\b/iu.test(text)
+    || /https?:\/\//iu.test(text)) return false
+  const task = query.trimStart().replace(/^(?:(?:por favor,?|please|puedes|podrias|me puedes|can you|could you)\s+){0,2}/u, '')
+  const firstClause = task.split(/[!?;\r\n]+|\.(?=\s|$)|\b(?:no|never|do not|don't)\b/u, 1)[0] ?? ''
+  if (/\b(?:codigo fuente|source code|raw html)\b/u.test(firstClause)) return false
+  const denyFileOpen = new RegExp(
+    String.raw`\b(?:no|never|do not|don't)\s+(?:abras?|muestres?|open|show)\s+`
+    + String.raw`(?:(?:el|la|the|this|ese|esa)\s+)?(?:visor|vista previa|archivo|file|html)\b`, 'u',
+  )
+  if (/\b(?:no|never|do not|don't)\s+(?:lo\s+)?(?:previsualices?|preview)\b/u.test(task)
+    || /\b(?:no|never|do not|don't)\s+lo\s+(?:abras?|muestres?)\b/u.test(task) || denyFileOpen.test(task)) return false
+  if (/^(?:abre|abrir|open|previsualiza|preview|muestra|show)\b/u.test(task)) return true
+  return /^(?:revisa|verifica|comprueba|audita|inspect|check|verify|audit)\b/u.test(task)
+    && /\b(?:visor|vista previa|preview|legibilidad|agent[\s-]readab(?:le|ility))\b/u.test(task)
+}
+
 /** Pick high-confidence native starting points; never run it here. */
 function localInitialCapability(text: string): readonly string[] {
   const query = localDiscoveryText(text)
   const autonomy = localAutonomyInitialCapabilities(query)
   if (autonomy !== undefined) return autonomy
+  if (localWebsitePreviewIntent(text, query)) return ['phoenix_website_preview']
   const personal = compoundPersonalCapabilities(query) ?? localDeviceInitialCapabilities(query)
     ?? personalAssistantInitialCapabilities(text, query)
   if (personal !== undefined) return personal
