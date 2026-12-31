@@ -10,6 +10,9 @@ const LEASE_MS=90_000
 const OPENING_MS=15_000
 // Hidden Chromium views may not pulse for a minute or longer across a Host handoff.
 const HANDOFF_MAX_AGE_MS=10*60_000
+// A browser may remain suspended overnight or through a weekend. Only a verified
+// managed replacement can use this history; an explicit launcher remains fresh-only.
+const SUSPENDED_WINDOW_MAX_AGE_MS=7*24*60*60_000
 const HANDOFF_CLAIM_MS=90_000
 const ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iu
 /** Persisted, content-free presence for one local desktop browser view. */
@@ -40,7 +43,7 @@ export class DesktopWindowLease {
   constructor(private readonly store:Store,private readonly now:()=>number=Date.now,options:{ managedHandoff?:boolean }={}){
     const saved=store.load(), stamp=now()
     this.state=validState(saved,stamp)??{}
-    const historical=options.managedHandoff===true?validState(saved,stamp,HANDOFF_MAX_AGE_MS):undefined
+    const historical=options.managedHandoff===true?validState(saved,stamp,SUSPENDED_WINDOW_MAX_AGE_MS):undefined
     if(historical?.primary!==undefined)this.recovery={ id:historical.primary,until:stamp+HANDOFF_CLAIM_MS }
   }
   private recovering():string|undefined{

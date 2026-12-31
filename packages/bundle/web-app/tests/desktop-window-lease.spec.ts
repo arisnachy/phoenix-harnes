@@ -47,8 +47,15 @@ describe('Phoenix desktop single window lease',()=>{
     expect(restarted.pulse(a).primary).toBe(true)
     expect(restarted.pulse(b).primary).toBe(false)
   })
+  it('keeps a known browser through an overnight suspension during a verified managed update',()=>{
+    const f=fixture();new DesktopWindowLease(f.store,f.clock).pulse(a)
+    f.advance(8*60*60_000)
+    const restarted=new DesktopWindowLease(f.store,f.clock,{ managedHandoff:true })
+    expect(restarted.requestOpen(false)).toBe('reused')
+    expect(restarted.pulse(a).primary).toBe(true)
+  })
   it('does not reuse a closed, invalid or too-old window on a managed update',()=>{
-    for(const elapsed of [0,660_000]){
+    for(const elapsed of [0,8*24*60*60_000]){
       const f=fixture(),first=new DesktopWindowLease(f.store,f.clock)
       first.pulse(a)
       if(elapsed===0)first.release(a)
