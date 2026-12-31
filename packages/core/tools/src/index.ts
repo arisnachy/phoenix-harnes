@@ -464,9 +464,43 @@ function localPythonExecutionIntent(text: string): boolean {
       && !/^\s*(?:no|nunca|sin|never|without|do not|don't)\b/u.test(clause))
 }
 
+
+/** Native local Office starting points. Keep cloud and research workflows separate. */
+function nativeOfficeInitialCapabilities(text:string,query:string):readonly string[]|undefined{
+  const firstClause=query.split(/[!?;\r\n]+|\.(?=\s|$)/u,1)[0]??''
+  const officeTerm = /\b(?:excel|xlsx|word|docx|powerpoint|pptx|pdf|hoja de calculo|spreadsheet|diapositivas|presentacion)\b/u
+  if (!officeTerm.test(firstClause)) return undefined
+  // oxlint-disable-next-line @stylistic/max-len -- explicit negated or instructional Office requests
+  if(/^(?:(?:por favor[\s,]+|please\s+|quiero que\s+))?(?:no|nunca|never|do not|don't|explica\w*|explain|como|how)\b/u.test(query.trimStart()))return []
+  if(/\b(?:google docs|google sheets|google slides|onedrive|sharepoint|onenote)\b/u.test(query))return undefined
+  if(/\b(?:cientific\w*|tesis|monografia|investigacion|informe academico|academic research)\b/u.test(query))return undefined
+  const createOffice=new RegExp(
+    '^(?:(?:por favor[\\s,]+|please\\s+|quiero que\\s+|puedes\\s+|podrias\\s+|can you\\s+))?'
+    + '(?:crea\\w*|gener\\w*|haz\\w*|elabora\\w*|prepara\\w*|escribe\\w*|create|make|generate|write)\\b','u')
+  const editOffice=new RegExp(
+    '^(?:(?:por favor[\\s,]+|please\\s+|quiero que\\s+|puedes\\s+|podrias\\s+|can you\\s+))?'
+    + '(?:edit\\w*|modif\\w*|actualiz\\w*|cambi\\w*|corrig\\w*|update|modify)\\b','u')
+  const inspect=/\b(?:revisa\w*|verifica\w*|lee\w*|busca\w*|encuentra\w*|muestra\w*|abre|open|read|find|show)\b/u
+  const attached=/\b(?:adjunt\w*|attached|uploaded)\b/u.test(firstClause)
+  const local=!attached&&(new RegExp(
+    '\\b(?:carpeta[s]?|folder[s]?|directorio[s]?|downloads|descargas|documentos|documents|'
+    + 'escritorio|desktop|local|computadora|computer|workspace)\\b','u',
+  ).test(firstClause)||/[a-z]:[\\/]|(?:^|\s)\.{0,2}[\\/]\S+/iu.test(text)
+    ||/[^\s/\\]+\.(?:xlsx|docx|pptx|pdf|csv|txt|md)\b/iu.test(firstClause))
+  if(editOffice.test(firstClause.trimStart())&&/\b(?:excel|xlsx|hoja de calculo|spreadsheet)\b/u.test(firstClause)){
+    return local ? ['phoenix_office_read_path','phoenix_office_edit_path','glob','fs_status']
+      : ['phoenix_office_edit_xlsx','phoenix_office_read','glob','read']
+  }
+  if(createOffice.test(query.trimStart()))return ['phoenix_office_create','phoenix_office_read','fs_status']
+  if(inspect.test(firstClause))return local?['phoenix_office_read_path','glob','fs_status']:['phoenix_office_read','glob','read']
+  return undefined
+}
+
 /** Pick high-confidence native starting points; never run it here. */
 function localInitialCapability(text: string): readonly string[] {
   const query = localDiscoveryText(text)
+  const office = nativeOfficeInitialCapabilities(text, query)
+  if (office !== undefined) return office
   const result: string[] = []
   if (localPythonExecutionIntent(text)) result.push('pwsh', 'bash')
   // Explicit Live Delivery activation offers only the native lifecycle and Goal entry.

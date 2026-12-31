@@ -1,4 +1,5 @@
 import { installLocalExpertTools } from './local-expert-tools.ts'
+import { installOfficeTools } from './office-tools.ts'
 import { mediaRoute } from './media-routing.ts'
 /**
  * Generic pi-ai-backed LLM adapter plugin. One plugin instance owns a dict of
@@ -299,6 +300,7 @@ export function apply(ctx: Context, config: Config): void {
     ctx.inject(['tools', 'subprocess', 'attachments'], (imageCtx) => {
       installCodexImageGeneration(imageCtx)
       installLocalExpertTools(imageCtx)
+      installOfficeTools(imageCtx)
       imageCtx.inject(['connection'], (connectionCtx) => {
         installCodexAvatarTransform(connectionCtx)
       })

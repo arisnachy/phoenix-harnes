@@ -567,7 +567,7 @@ describe('registration surface', () => {
     const attachmentsFiber = await ctx.plugin(LocalAttachmentStore, { dshHome: home })
     const toolFsFiber = await ctx.plugin(ToolFs)
     const names = () => ctx.tools.schemas().map(schema => schema.name).sort()
-    expect(names()).toEqual(['edit', 'fs_status', 'read', 'read_image', 'write'])
+    expect(names()).toEqual(['edit', 'fs_status', 'phoenix_office_edit_path', 'phoenix_office_read_path', 'read', 'read_image', 'write'])
 
     // Disposing only the attachment store tears down the scoped inject fiber:
     // read_image withdraws while the unconditional tools stay registered.
@@ -576,7 +576,7 @@ describe('registration surface', () => {
 
     // Remounting the store restores the conditional registration.
     const remounted = await ctx.plugin(LocalAttachmentStore, { dshHome: home })
-    expect(names()).toEqual(['edit', 'fs_status', 'read', 'read_image', 'write'])
+    expect(names()).toEqual(['edit', 'fs_status', 'phoenix_office_edit_path', 'phoenix_office_read_path', 'read', 'read_image', 'write'])
 
     // Disposing the whole plugin withdraws every tool, read_image included.
     await toolFsFiber.dispose()

@@ -40,6 +40,14 @@ export function parsePublicNavigation(text: string): PublicNavigationRequest | u
   }
   const question = spanishModal.test(request) || englishModal.test(request) || text.trimStart().startsWith('¿')
   const address = question ? target.replace(/\?$/u, '') : target
+  // A bare filename is not a website. Never send an internal file name to a
+  // browser merely because its suffix looks like a top-level domain. An explicit
+  // HTTP(S) URL still expresses the user's web-navigation intent.
+  const bareFile = new RegExp(
+    String.raw`\.(?:xlsx|xlsm|xls|docx|docm|doc|pptx|pptm|ppt|pdf|csv|txt|md|rtf|one|od[stp]|`
+    + String.raw`apk|zip|rar|7z|blend|glb|gltf|png|jpe?g|webp|gif|mp[34]|wav|mov|html?|json|ya?ml|ts|js|py)$`, 'iu',
+  )
+  if (!/^https?:\/\//iu.test(address) && bareFile.test(address)) return undefined
   if (/^(?:https?:\/\/\S+|(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/?#]\S*)?)$/iu.test(address)) {
     try {
       const url = new URL(/^https?:\/\//iu.test(address) ? address : 'https://' + address)
