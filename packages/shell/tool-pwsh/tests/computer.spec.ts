@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import * as computerApi from '../src/computer.ts'
 import {
   assertComputerActionAllowed,
   browserCommandForAction,
@@ -495,4 +496,67 @@ it('keeps observations and retains the transition allowance for submissions and 
   for (const action of ['double_click', 'drag', 'focus', 'browser_open'] as const) {
     expect(desktopObservationDelay({ action, target }, details)).toBe(250)
   }
+})
+
+describe('Application opening through the native permission broker', () => {
+  it('admits one literal installed-app name without inheriting a prior window', () => {
+    const requested = { action: 'app_open', app_name: 'Calculadora' } as const
+    expect(() => { validateComputerArgs(requested) }).not.toThrow()
+    expect(computerActionWithPinnedTarget(requested, 'hwnd:0x420024')).toEqual(requested)
+  })
+
+  it('rejects app names with a path, command, URI, wildcard, or extra execution fields', () => {
+    for (const name of ['C:\\Windows\\notepad.exe', 'https://localhost', 'Calc;whoami', '*', 'a\ncalc', ' Calculadora ']) {
+      expect(() => { validateComputerArgs({ action: 'app_open', app_name: name }) }).toThrow()
+    }
+    expect(() => { validateComputerArgs({ action: 'app_open', app_name: 'Calculadora', target: 'hwnd:0x42' }) }).toThrow()
+    expect(() => { validateComputerArgs({ action: 'app_open', app_name: 'Calculadora', text: 'args' }) }).toThrow()
+  })
+
+  it('requires an owning interactive session and explicit one-time approval', () => {
+    expect(() => { assertComputerActionAllowed('observe', 'app_open') }).toThrow()
+    expect(() => { assertComputerActionAllowed('off', 'app_open') }).toThrow()
+    expect(computerActionNeedsApproval('workspace-write', 'app_open')).toBe(true)
+    expect(computerActionNeedsApproval('danger-full-access', 'app_open')).toBe(true)
+  })
+
+  it('never falls back to a generic PowerShell actuator or a global screenshot', () => {
+    expect(() => windowsComputerInvocation({ action: 'app_open', app_name: 'Calculadora' } as const))
+      .toThrow(/native.*broker/iu)
+    expect(shouldCaptureAfterAction('app_open')).toBe(false)
+  })
+})
+describe('Native application opening protocol', () => {
+  it('does not downgrade an app request to the old resident protocol', () => {
+    expect(() => residentComputerRequestForAction({ action: 'app_open', app_name: 'Calculadora' }, 'aaaa0000-0000-4000-8000-000000000000')).toThrow(/unsupported|native.*broker/iu)
+  })
+
+  it('sends only the literal app name and owning session to the native broker', () => {
+    expect(typeof computerApi.desktopAppOpenCommand).toBe('function')
+    expect(computerApi.desktopAppOpenCommand({ action: 'app_open', app_name: 'Calculadora' }, 'session-qa')).toEqual({
+      type: 'phoenix.desktop.app-open', appName: 'Calculadora', sessionId: 'session-qa',
+    })
+    expect(() => computerApi.desktopAppOpenCommand({ action: 'app_open', app_name: 'Calculadora' }, '')).toThrow()
+  })
+
+  it('never treats dispatch or mismatched identities as a verified window', () => {
+    expect(typeof computerApi.validateAppOpenReceipt).toBe('function')
+    const good = { schema: 'phoenix.app-open.v1', appName: 'Calculadora', status: 'opened_verified', hwnd: '0x123' }
+    expect(computerApi.validateAppOpenReceipt(JSON.stringify(good), 'Calculadora')).toEqual(good)
+    expect(computerApi.validateAppOpenReceipt(JSON.stringify({ ...good, status: 'existing_verified' }), 'Calculadora').hwnd).toBe('0x123')
+    expect(() => computerApi.validateAppOpenReceipt(JSON.stringify({ ...good, appName: 'Otra app' }), 'Calculadora')).toThrow()
+    expect(() => computerApi.validateAppOpenReceipt(JSON.stringify({ ...good, hwnd: '0x0' }), 'Calculadora')).toThrow()
+    expect(() => computerApi.validateAppOpenReceipt(JSON.stringify({ ...good, status: 'active_unverified' }), 'Calculadora')).toThrow()
+    expect(computerApi.validateAppOpenReceipt(JSON.stringify({
+      schema: 'phoenix.app-open.v1', appName: 'Calculadora', status: 'active_unverified',
+    }), 'Calculadora').status).toBe('active_unverified')
+  })
+})
+it('only advertises app opening on a native launcher that explicitly supports it', () => {
+  const pipeName = 'PhoenixDesktop.Browser.qa'
+  expect(parseDesktopBrowserControlDescriptor(JSON.stringify({ schema: 1, pipeName, appOpen: true })))
+    .toEqual({ schema: 1, pipeName, appOpen: true })
+  expect(parseDesktopBrowserControlDescriptor(JSON.stringify({ schema: 1, pipeName }))).toEqual({ schema: 1, pipeName })
+  expect(parseDesktopBrowserControlDescriptor(JSON.stringify({ schema: 2, pipeName, appOpen: true }))).toEqual({ schema: 2, pipeName })
+  expect(parseDesktopBrowserControlDescriptor(JSON.stringify({ schema: 1, pipeName, appOpen: 'true' }))).toEqual({ schema: 1, pipeName })
 })

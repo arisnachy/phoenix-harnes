@@ -1036,6 +1036,13 @@ describe('PHOENIX Local capability-aware discovery', () => {
       expect(executions).toBe(0)
     } finally { await ctx.fiber.dispose() }
   })
+  it('does not substitute Computer for a missing or revoked exact application discovery tool', async () => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    ctx.tools.register(tool('computer'))
+    const assembly = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: 'Abre la aplicación Calculadora' })
+    expect(assembly.tools.map(item => item.name)).not.toContain('computer')
+  })
   it('preselects a small native Windows capability without executing anything or changing cloud presentation', async () => {
     const { ctx, agent } = await mount()
     Object.assign(agent, { options: { provider: 'phoenix-local' } })
@@ -2559,6 +2566,12 @@ it.each([
   ['Edita el archivo Excel de mi carpeta de trabajo y cambia B2 a 10.', ['phoenix_office_read_path','phoenix_office_edit_path'], ['pwsh','write']],
   ['Lee el documento Word de mi carpeta local.', ['phoenix_office_read_path'], ['phoenix_office_edit_path','write']],
   ['Abre ventas.xlsx', ['phoenix_office_read_path'], ['phoenix_office_edit_path']],
+  ['Abre la Calculadora.', ['system_app_search', 'computer'], ['pwsh', 'gmail_read', 'phoenix_office_read']],
+  ['Abre la aplicación Blender. No uses correo ni nube.', ['system_app_search', 'computer'], ['pwsh', 'gmail_read', 'gmail_search']],
+  ['Open Notepad.', ['system_app_search', 'computer'], ['pwsh', 'phoenix_office_read']],
+  ['¿Tengo instalada la Calculadora?', ['system_app_search'], ['computer', 'pwsh']],
+  ['¿Está instalada la aplicación Bloc de notas?', ['system_app_search'], ['computer', 'pwsh']],
+  ['No abras la aplicación Calculadora.', [], ['computer', 'pwsh']],
   ['Lee el Word adjunto que tenia en mi carpeta local.', ['phoenix_office_read'], ['phoenix_office_read_path']],
   ['No modifiques la hoja Excel.', [], ['phoenix_office_edit_xlsx','phoenix_office_edit_path']],
   ['Genera una presentación PowerPoint sobre ventas.', ['phoenix_office_create'], ['write']],
@@ -2572,7 +2585,7 @@ it.each([
   const ctx = await mountAgentLoop(adapter)
   const operations = ['gmail_search', 'gmail_read', 'gmail_send', 'connector_list', 'glob', 'read_image',
     'phoenix_gmail_watch_create', 'phoenix_gmail_watch_status', 'gmail_reply', 'phoenix_local_file_watch_create', 'phoenix_local_file_watch_status', 'phoenix_reminder_create', 'phoenix_watch_create',
-    'fs_status', 'write', 'read', 'computer', 'pwsh', 'web_search', 'image_generation', 'google_calendar_list_events',
+    'fs_status', 'write', 'read', 'computer', 'system_app_search', 'pwsh', 'web_search', 'image_generation', 'google_calendar_list_events',
     'google_contacts_search', 'phoenix_office_create', 'phoenix_office_read', 'phoenix_office_edit_xlsx',
     'phoenix_office_read_path', 'phoenix_office_edit_path', 'phoenix_onenote_create',
     'google_calendar_create_event', 'google_drive_search', 'google_workspace_request', 'phoenix_audio_control', 'phoenix_audio_status', 'phoenix_network_intelligence', 'phoenix_finix_autonomy', 'phoenix_finix_status']

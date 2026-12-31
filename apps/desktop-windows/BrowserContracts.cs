@@ -124,7 +124,8 @@ public sealed record BrowserCommand(
     string? SessionId = null,
     bool Observe = false,
     int Seconds = 8,
-    string AudioSource = "output")
+    string AudioSource = "output",
+    string? AppName = null)
 {
     private static readonly HashSet<string> PublicTypes = new(StringComparer.Ordinal)
     {
@@ -146,6 +147,7 @@ public sealed record BrowserCommand(
         "phoenix.browser.login",
         "phoenix.desktop.windows",
         "phoenix.desktop.windows-state",
+        "phoenix.desktop.app-open",
         "phoenix.desktop.screenshot",
         "phoenix.desktop.preview",
         "phoenix.desktop.live-state",
@@ -188,6 +190,27 @@ public sealed record BrowserCommand(
             if (type is "phoenix.browser.inspect" or "phoenix.desktop.windows" or "phoenix.desktop.screenshot" or "phoenix.desktop.windows-state")
             {
                 command = new BrowserCommand(type);
+                return true;
+            }
+
+            if (type == "phoenix.desktop.app-open")
+            {
+                // Only the authenticated native automation pipe can reach this command.
+                // No executable paths, command line, URI, window selector or implicit session.
+                var appFields = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var property in doc.RootElement.EnumerateObject())
+                {
+                    if (property.Name is not ("type" or "appName" or "sessionId") || !appFields.Add(property.Name))
+                        return false;
+                }
+                if (!TryGetString(doc.RootElement, "sessionId", out var appOwner)
+                    || appOwner.Length is < 1 or > 128
+                    || appOwner.Any(ch => !(char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_' or ':'))
+                    || !TryGetString(doc.RootElement, "appName", out var appName)
+                    || appName.Length is < 2 or > 80 || appName.Trim() != appName
+                    || !System.Text.RegularExpressions.Regex.IsMatch(appName, @"^[\p{L}\p{N} ._-]{2,80}\z"))
+                    return false;
+                command = new BrowserCommand(type, SessionId: appOwner, AppName: appName);
                 return true;
             }
 

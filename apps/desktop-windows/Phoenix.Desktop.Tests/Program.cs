@@ -62,6 +62,15 @@ False(BrowserCommand.TryParse("{\"type\":\"phoenix.audio.capture\",\"sessionId\"
 True(BrowserCommand.TryParse("{\"type\":\"phoenix.audio.status\",\"sessionId\":\"turn-1\"}",
     out var audioState, allowAutomation: true), "native pipe can inspect audio capability", failures);
 Equal("turn-1", audioState.SessionId, "audio status retains session", failures);
+const string appOpenCommand = "{\"type\":\"phoenix.desktop.app-open\",\"sessionId\":\"session-qa\",\"appName\":\"Calculadora\"}";
+False(BrowserCommand.TryParse(appOpenCommand, out _), "web surface cannot launch applications", failures);
+True(BrowserCommand.TryParse(appOpenCommand, out var appOpen, allowAutomation: true), "native app open command", failures);
+Equal("Calculadora", appOpen.AppName, "native app name is literal", failures);
+Equal("session-qa", appOpen.SessionId, "native app requires own session", failures);
+False(BrowserCommand.TryParse("{\"type\":\"phoenix.desktop.app-open\",\"appName\":\"Calculadora\"}", out _, allowAutomation: true), "app open requires owner", failures);
+False(BrowserCommand.TryParse("{\"type\":\"phoenix.desktop.app-open\",\"sessionId\":\"qa\",\"appName\":\"C:/Windows/notepad.exe\"}", out _, allowAutomation: true), "app open rejects path", failures);
+False(BrowserCommand.TryParse("{\"type\":\"phoenix.desktop.app-open\",\"sessionId\":\"qa\",\"appName\":\"Calculadora\",\"url\":\"https://example.com\"}", out _, allowAutomation: true), "app open rejects URL or extra fields", failures);
+False(BrowserCommand.TryParse("{\"type\":\"phoenix.desktop.app-open\",\"sessionId\":\"qa\",\"appName\":\"Calculadora\",\"appName\":\"Notepad\"}", out _, allowAutomation: true), "app open rejects duplicate property", failures);
 True(BrowserCommand.TryParse("{\"type\":\"phoenix.audio.capture\",\"sessionId\":\"turn-1\",\"seconds\":8}",
     out var audioCapture, allowAutomation: true), "native pipe accepts bounded audio", failures);
 EqualInt(8, audioCapture.Seconds, "native audio clip bounded", failures);
@@ -489,6 +498,8 @@ finally
             Directory.Delete(path, recursive: true);
     }
 }
+
+DesktopAppOpenContractTests.Run(failures).GetAwaiter().GetResult();
 
 if (failures.Count == 0)
 {

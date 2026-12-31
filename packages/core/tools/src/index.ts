@@ -464,9 +464,39 @@ function localPythonExecutionIntent(text: string): boolean {
       && !/^\s*(?:no|nunca|sin|never|without|do not|don't)\b/u.test(clause))
 }
 
+/** Opening an installed GUI application is distinct from reading a document or running a shell command. */
+function installedAppInitialCapabilities(text: string, query: string): readonly string[] | undefined {
+  const task = query.trimStart().replace(/^[¿¡]+\s*/u, '')
+    .replace(/^(?:(?:por favor,?|please|puedes|podrias|me puedes|can you|could you)\s+){0,3}/u, '')
+  const first = (task.split(/[!?;\r\n]+|\.(?=\s|$)/u, 1)[0] ?? '').trim()
+  const known = '(?:calculadora|calculator|bloc de notas|notepad|paint|blender|godot|excel|word|powerpoint|onenote)'
+  const appObject = '(?:(?:la|el|una|un|the)\\s+)?(?:(?:aplicacion|programa|app)\\b|'+known+'\\b)'
+  const explicitApp = new RegExp('^(?:abre|abrir|inicia|open|launch|start)\\s+'+appObject, 'u')
+  const deny = new RegExp('^(?:no|nunca|never|do not|don\'t)\\s+(?:abras?|abres|inicies|open|launch|start)\\s+'+appObject, 'u')
+  if (deny.test(first)) return []
+  const installed = new RegExp('^(?:tengo instalad[oa]|esta instalad[oa]|do i have|is there)\\s+'+appObject, 'u')
+  if (installed.test(first)) return ['system_app_search']
+  if (!explicitApp.test(first)) return undefined
+  // A filename/path/URL or document task still belongs to its own native workflow.
+  const originalFirst = text.split(/[!?;\r\n]+|\.(?=\s|$)/u, 1)[0] ?? ''
+  if (originalFirst.includes('/') || originalFirst.includes('\\')
+    || /\b(?:archivo|file|documento|document|adjunto|attachment)\b/iu.test(originalFirst)
+    || /\.(?:txt|docx?|xlsx?|pptx?|pdf|exe|lnk|msi)\b/iu.test(originalFirst)) return undefined
+  // Bare app names must be complete. Longer arbitrary names require the explicit app noun above.
+  const bare = new RegExp('^(?:abre|abrir|inicia|open|launch|start)\\s+(?:(?:la|el|the)\\s+)?'+known+'(?:\\s+(?:en|on)\\s+(?:windows|bestia|mi pc|my pc|mi computadora))?$', 'u')
+  const explicitName = new RegExp(
+    String.raw`^(?:abre|abrir|inicia|open|launch|start)\s+(?:(?:la|el|una|un|the)\s+)?`
+      + String.raw`(?:aplicacion|programa|app)\s+[\p{L}\p{N} ._-]{2,80}$`, 'u',
+  )
+  if (!bare.test(first) && !explicitName.test(first)) return undefined
+  return ['system_app_search', 'computer']
+}
+
 /** High-confidence personal workflows. The caller still filters by the visible
  * authorized catalog; offering a schema never approves a write or connector action. */
 function personalAssistantInitialCapabilities(text: string, query: string): readonly string[] | undefined {
+  const app = installedAppInitialCapabilities(text, query)
+  if (app !== undefined) return app
   const reminder=query.replace(/^[¿¡]+\s*/u,'').replace(/^(?:(?:por favor,?|please|puedes|podrias|can you|could you)\s+){0,3}/u,'')
   if(/^(?:no|nunca|never|do not|don't)\s+(?:me\s+)?(?:recuerd\w*|record\w*|remind)\b/u.test(reminder))return []
   const reminderRequest=/^(?:recuerdame|recordarme|me recuerdas|remind me)\b/u.test(reminder)
@@ -3012,7 +3042,15 @@ export class ToolRuntime extends Service {
           if (explicit.length === LOCAL_DISCOVERY_LIMIT) break
         }
       }
-      const suggested = localInitialCapability(human)
+      const requested = localInitialCapability(human)
+      // An app-opening route requires the exact-name discovery capability first.
+      // Legacy catalogs without it may offer existing read-only environment inspection,
+      // but never promote a direct Computer mutation as a substitute.
+      const availableAppRoute = requested.includes('system_app_search') && !view.visible.has('system_app_search')
+        ? [...requested.filter(name => name !== 'system_app_search' && name !== 'computer'),
+          ...(requested.includes('computer') ? ['phoenix_windows_inspect'] : [])]
+        : requested
+      const suggested = availableAppRoute
         .filter(name => view.visible.has(name)
           && (!isMcpToolName(name) || name === PUBLIC_BROWSER_NAVIGATE || name === READ_BROWSER_TAB))
       const direct = explicit.length || suggested.length ? [] : initialReadMatch(human, view.visible.keys())
