@@ -2547,6 +2547,10 @@ it.each([
   ['Revisa mi calendario de mañana sin correos.', ['google_calendar_list_events'], ['gmail_search','gmail_send']],
   ['Create a Word document called Meeting agenda. Also, check the computer speakers; retain the current settings.', ['phoenix_office_create','phoenix_audio_control'], ['gmail_search','google_calendar_list_events','phoenix_audio_status']],
   ['Crea una hoja Excel con cantidades y precios.', ['phoenix_office_create'], ['write', 'pwsh']],
+  ['Crea una nota en OneNote local titulada Agenda del equipo.', ['phoenix_onenote_create'], ['phoenix_office_create', 'pwsh', 'google_workspace_request']],
+  ['No crees una nota en OneNote.', [], ['phoenix_onenote_create']],
+  ['Crea una nota OneNote en OneDrive.', [], ['phoenix_onenote_create']],
+  ['Crea una nota local llamada Agenda.one.', ['phoenix_onenote_create'], ['phoenix_office_create','pwsh']],
   ['Hazme una hoja de prueba en Excel con ingresos y gastos.', ['phoenix_office_create'], ['write','pwsh']],
   ['Edita el archivo Excel adjunto y cambia la celda B2 a 10.', ['phoenix_office_edit_xlsx','phoenix_office_read'], ['pwsh','write']],
   ['Edita el archivo Excel de mi carpeta de trabajo y cambia B2 a 10.', ['phoenix_office_read_path','phoenix_office_edit_path'], ['pwsh','write']],
@@ -2567,7 +2571,7 @@ it.each([
     'phoenix_gmail_watch_create', 'phoenix_gmail_watch_status', 'gmail_reply', 'phoenix_local_file_watch_create', 'phoenix_local_file_watch_status', 'phoenix_reminder_create', 'phoenix_watch_create',
     'fs_status', 'write', 'read', 'computer', 'pwsh', 'web_search', 'image_generation', 'google_calendar_list_events',
     'google_contacts_search', 'phoenix_office_create', 'phoenix_office_read', 'phoenix_office_edit_xlsx',
-    'phoenix_office_read_path', 'phoenix_office_edit_path',
+    'phoenix_office_read_path', 'phoenix_office_edit_path', 'phoenix_onenote_create',
     'google_calendar_create_event', 'google_drive_search', 'google_workspace_request', 'phoenix_audio_control', 'phoenix_audio_status', 'phoenix_network_intelligence', 'phoenix_finix_autonomy', 'phoenix_finix_status']
   for (const name of operations) ctx.tools.register(tool(name))
   const agent = ctx.agentLoop.create(SessionId('personal-assistant'), { provider: 'phoenix-local', model: 'navigation-test' })

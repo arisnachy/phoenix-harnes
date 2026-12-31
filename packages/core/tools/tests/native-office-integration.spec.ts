@@ -5,8 +5,11 @@ import SystemPrompt from '@phoenix-ai/dsh-system-prompt'
 import { describe, expect, it, vi } from 'vitest'
 import ToolRuntime from '../src/index.ts'
 import { installOfficeTools } from '../../../llm/llm-pi-ai/src/office-tools.ts'
+import { localOneNoteBackend, hasOneNoteSignature } from '../../../llm/llm-pi-ai/src/onenote-local.ts'
 
-async function setup() {
+type NoteResult = { data: Buffer; sha256: string; verified: boolean }
+type NoteBackend = { create(input: { title: string; body: string }, signal: AbortSignal): Promise<NoteResult> }
+async function setup(oneNote?: NoteBackend | null) {
   const ctx = new Context()
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
@@ -24,16 +27,65 @@ async function setup() {
     return stored
   })
   ctx.provide('attachments', { saveFile, readFile } as never)
-  installOfficeTools(ctx)
+  installOfficeTools(ctx, { oneNote: oneNote ?? null })
   let seq = 0
   const run = (name: string, args: unknown, events: unknown[] = []) => ctx.tools.execute({
-    name, arguments: args, callId: ('office-' + ++seq) as never, signal: new AbortController().signal,
+    name, arguments: args, callId: ('office-' + String(++seq)) as never, signal: new AbortController().signal,
     agent: { ctx, session: { header: {}, events }, options: { provider: 'synthetic-any-provider' } } as never,
   })
   return { ctx, run, files, saveFile, readFile }
 }
 
 describe('native Office tools through the real tool registry', () => {
+  it.runIf(process.platform === 'win32' && process.env.PHOENIX_TEST_ONENOTE === '1')('uses actual installed Microsoft OneNote to verify and deliver a synthetic editable section', async () => {
+    const backend = localOneNoteBackend()
+    if (!backend) throw Error('The opt-in real test requires local OneNote Desktop')
+    const h = await setup(backend)
+    try {
+      const result = await h.run('phoenix_onenote_create', { name: 'Nota QA', title: 'Agenda local & notas',
+        body: 'Prueba sintética <tag>& ]]>\n\n• Segunda línea en español.' })
+      expect(result.isError, JSON.stringify(result.content)).toBe(false)
+      const file = result.content.find(block => block.type === 'file')
+      if (file?.type !== 'file') throw Error('Missing real section attachment')
+      const stored = h.files.get(file.attachment.attachmentId)
+      if (!stored) throw Error('Missing real section bytes')
+      expect(hasOneNoteSignature(stored.data)).toBe(true)
+      expect(result.value).toMatchObject({ receipt: { readable: true, format: 'one', sha256: createHash('sha256').update(stored.data).digest('hex') } })
+    } finally { await h.ctx.fiber.dispose() }
+  }, 45_000)
+  it('creates a verified native OneNote section only through the local backend, using literal content', async () => {
+    const data = Buffer.alloc(2048)
+    Buffer.from('e4525c7b8cd8a74daeb15378d02996d3', 'hex').copy(data)
+    const sha256 = createHash('sha256').update(data).digest('hex')
+    const create = vi.fn(async () => ({ data, sha256, verified: true }))
+    const h = await setup({ create })
+    try {
+      const body = 'Nota literal <tag>& ]]>\nSegunda línea'
+      const result = await h.run('phoenix_onenote_create', { name: 'Mi nota', title: 'Agenda', body })
+      expect(result.isError).toBe(false)
+      expect(create).toHaveBeenCalledWith({ title: 'Agenda', body }, expect.any(AbortSignal))
+      const file = result.content.find(block => block.type === 'file')
+      if (file?.type !== 'file') throw Error('missing local section attachment')
+      expect(file.attachment.name).toBe('Mi nota.one')
+      expect(file.attachment.mediaType).toBe('application/onenote')
+      expect(h.files.get(file.attachment.attachmentId)?.data.equals(data)).toBe(true)
+      expect(result.value).toMatchObject({ receipt: { format: 'one', readable: true, sha256 } })
+      expect((await h.run('phoenix_onenote_create', { name: '../private', title: 'Agenda', body })).isError).toBe(true)
+      expect(create).toHaveBeenCalledOnce()
+    } finally { await h.ctx.fiber.dispose() }
+  })
+
+  it('cannot offer OneNote without a local backend and never delivers unverified bytes', async () => {
+    const unavailable = await setup(null)
+    try {
+      expect(unavailable.ctx.tools.schemas().some(item => item.name === 'phoenix_onenote_create')).toBe(false)
+    } finally { await unavailable.ctx.fiber.dispose() }
+    const h = await setup({ create: async () => ({ data: Buffer.alloc(2048), sha256: '0'.repeat(64), verified: false }) })
+    try {
+      expect((await h.run('phoenix_onenote_create', { title: 'Nota', body: 'Prueba' })).isError).toBe(true)
+      expect(h.saveFile).not.toHaveBeenCalled()
+    } finally { await h.ctx.fiber.dispose() }
+  })
   it.each([
     ['docx', '# Bruma Café\nResumen de ventas', 'Bruma Café'],
     ['xlsx', JSON.stringify({ columns: ['Cantidad', 'Total'], rows: [['8', '=A2*125']] }), 'B2: =A2*125 [no cached result]'],

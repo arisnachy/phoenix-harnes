@@ -5,6 +5,7 @@ import type { AttachmentStore, FileAttachmentRef } from '@phoenix-ai/dsh-attachm
 import type { ContentBlock } from '@phoenix-ai/dsh-llm'
 import { createHash } from 'node:crypto'
 import { currentExpertReferences } from './local-expert-tools.ts'
+import { hasOneNoteSignature, localOneNoteBackend, type OneNoteBackend } from './onenote-local.ts'
 
 const FORMATS = {
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -46,7 +47,7 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
-function nameFor(value: unknown, format: Format): string {
+function nameFor(value: unknown, format: Format | 'one'): string {
   const supplied = typeof value === 'string' ? value.trim() : 'Documento'
   const name = supplied.toLowerCase().endsWith('.' + format) ? supplied.slice(0, -(format.length + 1)) : supplied
   if (!/^[\p{L}\p{N}][\p{L}\p{N} _()-]{0,100}$/u.test(name) || / $/u.test(name)
@@ -79,9 +80,48 @@ const HASH = (data: Uint8Array): string => createHash('sha256').update(data).dig
 
 /** Register globally in the model-facing Host catalog; no provider filter.
  * @param ctx - Host context owning native attachment and tool services.
+ * @param options - Optional explicit local OneNote backend; null disables it.
  */
-export function installOfficeTools(ctx: Context): void {
+export function installOfficeTools(ctx: Context, options?: { oneNote?: OneNoteBackend | null }): void {
   const runtime = ctx as unknown as Runtime
+  const oneNote = options?.oneNote === undefined ? localOneNoteBackend() : options.oneNote
+  if (oneNote) runtime.tools.register({
+    name: 'phoenix_onenote_create',
+    description: 'Create a genuinely editable Microsoft OneNote .one section with a new local note, using installed OneNote Desktop. '
+      + 'Use only for explicitly requested NEW notes. No existing notebook, cloud service, arbitrary path, link execution or macro. '
+      + 'Title and paragraphs are literal text, verified through the native app before the downloadable section is attached. Other Office and plain notes are separate tools.',
+    parameters: { type: 'object', additionalProperties: false, required: ['title', 'body'], properties: {
+      name: { type: 'string', description: 'Optional section file display name, never a path.' },
+      title: { type: 'string', maxLength: 180 },
+      body: { type: 'string', maxLength: 32000, description: 'Literal paragraphs separated by newlines; no HTML or code execution.' },
+    } },
+    output, timeoutMs: 40_000,
+    async execute(raw, exec) {
+      const args = record(raw)
+      if (typeof args.title !== 'string' || typeof args.body !== 'string') throw Error('A note title and body are required.')
+      const title = args.title.trim(), body = args.body.replace(/\r\n?/gu, '\n')
+      if (!title || title.length > 180 || !body.trim() || body.length > 32_000
+        || /[\u0000-\u001f\u007f]/u.test(title) || /[\u0000-\u0008\u000b-\u001f\u007f]/u.test(body)) {
+        throw Error('Invalid native OneNote title or text budget.')
+      }
+      const name = nameFor(args.name ?? 'Nota', 'one')
+      exec.signal.throwIfAborted()
+      const generated = await oneNote.create({ title, body }, exec.signal)
+      const data = generated.data, digest = HASH(data)
+      if (!generated.verified || !hasOneNoteSignature(data) || digest !== generated.sha256)
+        throw Error('Native OneNote verification or section digest failed.')
+      exec.signal.throwIfAborted()
+      const mediaType = 'application/onenote'
+      const attachment = await runtime.attachments.saveFile({ data, mediaType, name })
+      const stored = await runtime.attachments.readFile(attachment, exec.signal)
+      if (attachment.mediaType !== mediaType || attachment.bytes !== data.length
+        || stored.ref.attachmentId !== attachment.attachmentId || stored.data.byteLength !== data.length || HASH(stored.data) !== digest)
+        throw Error('OneNote attachment receipt mismatch.')
+      exec.signal.throwIfAborted()
+      return { text: 'Sección nueva de OneNote creada localmente y su nota verificada en la aplicación nativa. No se abrió ningún cuaderno existente.',
+        attachment, receipt: { sha256: digest, bytes: data.length, format: 'one', readable: true, visualReviewed: false } }
+    },
+  })
   runtime.tools.register({
     name: 'phoenix_office_create',
     description: 'Create a real downloadable editable Word DOCX, Excel XLSX, PowerPoint PPTX, local TXT/Markdown note, or ordinary text PDF. '
