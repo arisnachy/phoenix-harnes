@@ -992,7 +992,7 @@ it('keeps synthetic local planning out of visible deltas and text while still di
   const note = 'The user wants a file count. I must call the read tool first.'
   const adapter = new MockAdapter([[
     { type: 'block-start', index: 0, blockType: 'text' },
-    ...[...note].map(text => ({ type: 'text-delta' as const, index: 0, text })),
+    ...note.split('').map(text => ({ type: 'text-delta' as const, index: 0, text })),
     { type: 'block-end', index: 0, block: { type: 'text', text: note } },
     { type: 'block-start', index: 1, blockType: 'tool-call' },
     { type: 'block-end', index: 1, block: { type: 'tool-call', id: CallId('sample'), name: 'read', arguments: JSON.stringify({ path: 'sample.txt' }) } },

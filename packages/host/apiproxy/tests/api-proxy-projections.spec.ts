@@ -397,7 +397,7 @@ it('keeps paginated legacy pre-tool directives private even when beforeSeq cuts 
   const source = { provider: 'phoenix-local', model: 'test' }
   const append = (chunk: StreamChunk) => session.append('assistant/chunk', { turn: 1, step: 1, chunk }).seq
   const start = append({ type: 'block-start', index: 0, blockType: 'text' })
-  const seqs = [...text].map(c => append({ type: 'text-delta', index: 0, text: c }))
+  const seqs = text.split('').map(c => append({ type: 'text-delta', index: 0, text: c }))
   const end = append({ type: 'block-end', index: 0, block: { type: 'text', text } })
   const tool = { type: 'tool-call' as const, name: 'read', id: CallId('sample'), arguments: '{}' }
   session.append('assistant/message', { turn: 1, step: 1,
