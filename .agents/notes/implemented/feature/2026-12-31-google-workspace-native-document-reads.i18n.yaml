@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-31-google-workspace-native-document-reads.md
+2026-12-31-google-workspace-native-document-reads.md: 053870c8fe714b426faaa21be0ff47955e3512a2
+2026-12-31-google-workspace-native-document-reads.zh.md: 29644cd70080dd2ffc0e0df143ee50f1cce3b766
