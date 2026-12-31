@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "1d0d43ed74dcdd808205436177674680bd8a8122",
-  "publishedAt": "2026-12-30T15:29:19Z",
+  "sourceCommit": "0c6372501ec155e89953dcd1ef3f67db299e847a",
+  "publishedAt": "2026-12-31T01:59:08Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,36 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "0c6372501ec155e89953dcd1ef3f67db299e847a",
+      "publishedAt": "2026-12-31T01:59:08Z",
+      "summary": "Merge pull request #2863 from arisnachy/feat/research-scientific-figures-20261230",
+      "prNumber": 2863,
+      "changes": [
+        "Improve research report theme flexibility and scientific figures",
+        "Render grouped stacked and boxplot scientific figures from observed data",
+        "Add Kaplan-Meier curves with observed censoring and risk tables",
+        "Keep irregular survival risk tables legible without changing estimates",
+        "Render observed p-values as scientific volcano plots",
+        "Render observed distributions with bounded violin density",
+        "feat(research): render supplied UMAP embeddings without distortion",
+        "feat(research): support two-panel scientific figures with independent sources",
+        "Restore prior authorized tool workflow after large temporary schema",
+        "Preserve natural hesitation in mobile voice turns",
+        "Preserve generated public focus from prefill through the active chat turn",
+        "Keep desktop background task notifications visual and silent",
+        "Generate compact grounded public progress topics during local turns",
+        "Keep mobile calls alive securely and support verified inline attachments",
+        "Package verified signed PHOENIX Mobile 0.23",
+        "Pin Mobile 0.23 download to immutable APK commit",
+        "fix(mobile): resolve new type-aware lint findings",
+        "fix(mobile): recover authenticated cold chats and valid steering ends",
+        "feat(research): support readable nine-panel scientific figures",
+        "fix(mobile): retain authentic public progress alongside completed replies",
+        "fix(mobile): pin version 0.24 download to signed artifact"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "1d0d43ed74dcdd808205436177674680bd8a8122",
       "publishedAt": "2026-12-30T15:29:19Z",
