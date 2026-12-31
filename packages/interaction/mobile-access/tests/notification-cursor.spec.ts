@@ -15,6 +15,11 @@ describe('private mobile notification cursor', () => {
     expect(() => parseCommand({ kind: 'session.read', notificationsOnly: true, noticesOnly: true })).toThrow()
     expect(() => parseCommand({ kind: 'session.read', notificationsOnly: true, session: 'other' })).toThrow()
     expect(() => parseCommand({ kind: 'session.stop', notificationsOnly: true })).toThrow()
+    expect(parseCommand({ kind: 'session.read', notificationPreviewSeq: 7 })).toEqual({ kind: 'session.read', notificationPreviewSeq: 7 })
+    for (const value of [0, -1, 1.2, '7', null, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => parseCommand({ kind: 'session.read', notificationPreviewSeq: value })).toThrow()
+    }
+    expect(() => parseCommand({ kind: 'session.read', notificationPreviewSeq: 7, notificationsOnly: true })).toThrow()
   })
 
   it('uses real signed replay for committed replies, verified proactive notices and final deliveries, without content', async () => {
@@ -42,7 +47,7 @@ describe('private mobile notification cursor', () => {
     answer(2, 'Interrupted answer secret')
     session.append('turn/end', { turn: 2, reason: { kind: 'interrupted' } })
     session.append('turn/start', { turn: 3 })
-    const later = answer(3, 'Running answer secret')
+    const later = answer(3, 'Running answer secret HTTPS://qa.invalid/private '+ String.fromCharCode(1) + ' ' + 'a'.repeat(220))
     const replay = Session.create(SessionId(id), structuredClone(session.events))
     const owner = { id, status: 'running', session: replay }
     const dispatch = sessionDispatch('synthetic', () => owner as never, createUserMessage)
@@ -66,7 +71,19 @@ describe('private mobile notification cursor', () => {
     replay.append('turn/end', { turn: 3, reason: { kind: 'completed' } })
     owner.status = 'idle'
     await expect(read(body(2))).resolves.toEqual({ ...expected, status: 'idle', latestReplySeq: later.seq })
+    const preview = (counter: number, seq: number) => JSON.stringify({ version: 1, deviceId, workspace: 'synthetic',
+      session: id, counter, timestamp: Date.now(), requestId: `preview-qa-${counter}`,
+      command: { kind: 'session.read', notificationPreviewSeq: seq } })
+    const safe = await read(preview(3, later.seq)) as { kind: string; seq: number; preview: string }
+    expect(safe).toMatchObject({ kind: 'reply', seq: later.seq })
+    expect(safe.preview).toMatch(/^Running answer secret a+/u)
+    expect(safe.preview).not.toMatch(/https?:|[\p{Cc}\p{Cf}]/iu)
+    expect(safe.preview.length).toBeLessThanOrEqual(180)
+    expect(safe.preview.endsWith('…')).toBe(true)
+    await expect(read(preview(4, delivery.seq))).resolves.toEqual({ kind: 'delivery', seq: delivery.seq, preview: 'QA private title' })
+    await expect(read(preview(5, reply.seq))).rejects.toThrow()
+    await expect(read(preview(6, native.seq))).resolves.toEqual({ kind: 'notice', seq: native.seq, preview: 'QA private native notice' })
     pairs.revoke(deviceId)
-    await expect(read(body(3))).rejects.toThrow()
+    await expect(read(preview(7, later.seq))).rejects.toThrow()
   })
 })

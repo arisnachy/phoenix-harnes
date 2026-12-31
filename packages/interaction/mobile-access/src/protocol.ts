@@ -23,7 +23,7 @@ function record(value: unknown): asserts value is Record<string, unknown> {
 }
 
 export interface VoiceFrame { kind: 'voice.frame' | 'voice.note'; stream: string; sequence: number; pcm: string; end: boolean; call?: string }
-type Command = { kind: 'session.stop' | 'chat.activity' } | { kind: 'session.read'; noticesOnly?: true; notificationsOnly?: true } | { kind: 'voice.cancel' | 'voice.start' | 'voice.end'; call?: string }
+type Command = { kind: 'session.stop' | 'chat.activity' } | { kind: 'session.read'; noticesOnly?: true; notificationsOnly?: true; notificationPreviewSeq?: number } | { kind: 'voice.cancel' | 'voice.start' | 'voice.end'; call?: string }
   | { kind:'voice.next'; expected?:number; batch?:true; call?:string } | { kind: 'chat.send'; text: string } | VoiceFrame
   | { kind:'voice.speak'; seq:number; call?:string }
   | { kind:'attachment.read'; id:string; offset:number }
@@ -50,6 +50,11 @@ export function parseCommand(value: unknown): Command {
     check(bytes.length <= 40960 && bytes.toString('base64url') === jpeg && bytes.length >= 20)
     check(bytes.readUInt16BE(0) === 0xffd8 && bytes.readUInt16BE(bytes.length - 2) === 0xffd9)
     return { kind, jpeg, text }
+  }
+  if (kind === 'session.read' && 'notificationPreviewSeq' in value) {
+    const seq = value.notificationPreviewSeq
+    check(Object.keys(value).length === 2 && typeof seq === 'number' && Number.isSafeInteger(seq) && seq > 0)
+    return { kind, notificationPreviewSeq: seq }
   }
   if (kind === 'session.read' && 'notificationsOnly' in value) {
     check(Object.keys(value).length === 2 && value.notificationsOnly === true)

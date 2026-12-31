@@ -11,7 +11,7 @@ export type PhotoAttachment = Extract<Parameters<MessageFactory>[0]['content'][n
 export type NoteAttachment = Extract<Parameters<MessageFactory>[0]['content'][number],{ type:'file' }>['attachment']
 function speakableText(text:string):string|undefined{
   const value=text.replace(/```[\s\S]*?```/gu,' ').replace(/!?(?:\[([^\]\n]+)\]\([^)]*\))/gu,'$1')
-    .replace(/https?:\/\/[^\s]+/gu,'').replace(/[*_`#]+/gu,'').replace(/\s+/gu,' ').trim()
+    .replace(/https?:\/\/[^\s]+/giu,'').replace(/[*_`#]+/gu,'').replace(/\s+/gu,' ').trim()
   return value&&value.length<=32000?value:undefined
 }
 /** The same public answer has a conversational opening and optional written detail. */
@@ -91,6 +91,30 @@ function notificationCursors(agent: Agent, visible: ReadonlySet<number>, latestN
   return { status: agent.status, latestNativeNoticeSeq, latestReplySeq, latestDeliverySeq }
 }
 
+function shortPrivatePreview(text: string): string {
+  const clean = text.replace(/```[\s\S]*?```/gu, ' ').replace(/!?\[([^\]\n]+)\]\([^)]*\)/gu, '$1')
+    .replace(/https?:\/\/[^\s]+/giu, '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/[*_`#]+/gu, '')
+    .replace(/\s+/gu, ' ').trim()
+  if (!clean) return 'Tienes una novedad en PHOENIX.'
+  return clean.length <= 180 ? clean : clean.slice(0, 179).replace(/[\uD800-\uDBFF]$/u, '') + '…'
+}
+
+/** Exact latest notification only, for the already authorized private Android preview. */
+function notificationPreview(agent: Agent, visible: ReadonlySet<number>, nativeSeq: number, seq: number) {
+  const cursors = notificationCursors(agent, visible, nativeSeq)
+  const kind = seq === cursors.latestNativeNoticeSeq ? 'notice' : seq === cursors.latestReplySeq ? 'reply'
+    : seq === cursors.latestDeliverySeq ? 'delivery' : undefined
+  if (!kind || seq <= 0 || !visible.has(seq)) throw new Error('Notification preview unavailable')
+  const row = agent.session.events.find(event => event.seq === seq)
+  if (kind === 'delivery' && row?.type === 'tool/result' && !row.data.error) {
+    const delivery = projectDelivery(row.data.meta)
+    if (delivery) return { kind, seq, preview: shortPrivatePreview(delivery.title) }
+  }
+  if (row?.type !== 'assistant/message') throw new Error('Notification preview unavailable')
+  const text = row.data.message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
+  return { kind, seq, preview: shortPrivatePreview(text) }
+}
+
 /** Use only a workspace-scoped resolver. Never return raw history, tool arguments or reasoning. */
 export function sessionDispatch(
   workspace: string, resolve: (session: string) => Agent | undefined,
@@ -124,6 +148,9 @@ export function sessionDispatch(
     })?.seq ?? 0
     if (input.command.noticesOnly) return { status:agent.status,latestNativeNoticeSeq }
     if (input.command.notificationsOnly) return notificationCursors(agent, visible, latestNativeNoticeSeq)
+    if (input.command.notificationPreviewSeq !== undefined) {
+      return notificationPreview(agent, visible, latestNativeNoticeSeq, input.command.notificationPreviewSeq)
+    }
     type VisibleMessage = {
       publicProgress?:{ title:string;paragraph:string }
       spoken?:string
