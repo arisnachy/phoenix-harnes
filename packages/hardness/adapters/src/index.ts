@@ -53,6 +53,7 @@ import { createRealitySnapshotTool } from './reality-tool.ts'
 import { createForegroundPriority, createProactivityExecutor, deliverFinixInitiativeNotice, installProactivityRuntime } from './proactivity-runtime.ts'
 import { BackgroundResourceGovernor } from './background-resource-governor.ts'
 import { createFinixAutonomyTool, installFinixAutonomyApproval } from './finix-autonomy-tool.ts'
+import { saveInitiativeDraftFile, type InitiativeDraft, type InitiativeDraftStore } from './initiative-draft.ts'
 import { createProactivityTools } from './proactivity-tools.ts'
 import { acquireWakeEngine } from './wake-registry.ts'
 import { wakeEvent } from './wake-engine.ts'
@@ -735,6 +736,12 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
       }, baseRuntimeConfig)
       const runtimeConfig = {
         ...baseRuntimeConfig,
+        saveInitiativeDraft: async (draft:InitiativeDraft) => {
+          const store=(ctx.get as unknown as (name:string)=>unknown)('attachments')
+          if(!store||typeof store!=='object'||!('saveFile' in store)||typeof store.saveFile!=='function'
+            ||!('readFile' in store)||typeof store.readFile!=='function')throw Error('native draft attachment store unavailable')
+          return saveInitiativeDraftFile(store as InitiativeDraftStore,draft)
+        },
         executeResident: (input: import('./proactivity-engine.ts').ProactivityExecution) => executeFinixResident(input, proactivity.engine, hardness, tools.schemas().length),
         companionHistory: (input: import('./proactivity-engine.ts').ProactivityExecution): string => {
           const session = input.task.targetAgentId

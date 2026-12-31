@@ -5,14 +5,14 @@ import type { ProactivityEngine } from './proactivity-engine.ts'
 
 const NAME = 'phoenix_finix_autonomy'
 
-function parameters(value: unknown): { goal: string; everyMinutes: number } {
+function parameters(value: unknown): { goal: string; everyMinutes: number; drafts: boolean } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ToolArgsError(['Invalid Finix initiative'])
-  const raw = value as { goal?: unknown; everyMinutes?: unknown }
+  const raw = value as { goal?: unknown; everyMinutes?: unknown; drafts?:unknown }
   const goal = typeof raw.goal === 'string' ? raw.goal.trim() : ''
   const everyMinutes = raw.everyMinutes ?? 10
   if (!goal || goal.length > 1500 || typeof everyMinutes !== 'number' || !Number.isSafeInteger(everyMinutes)
-    || everyMinutes < 5 || everyMinutes > 60) throw new ToolArgsError(['Give a bounded goal and cadence between 5 and 60 minutes'])
-  return { goal, everyMinutes }
+    || everyMinutes < 5 || everyMinutes > 60 || (raw.drafts!==undefined&&typeof raw.drafts!=='boolean')) throw new ToolArgsError(['Give a bounded goal and cadence between 5 and 60 minutes'])
+  return { goal, everyMinutes, drafts:raw.drafts===true }
 }
 
 /** Standing work and its exact goal/destination need a visible human review.
@@ -28,11 +28,12 @@ export function installFinixAutonomyApproval(ctx: Context): () => void {
     if(raw===null||typeof raw!=='object'||Array.isArray(raw)||(raw as { operation?:unknown }).operation!=='start')return prior
     if (!exec.agent?.id) return { kind:'deny', reason:'An authorized owner conversation is required' }
     try {
-      const { goal, everyMinutes } = parameters(raw)
+      const { goal, everyMinutes, drafts } = parameters(raw)
       const reason = [
         'Autorizar una misión propia de Finix, persistente hasta pausarla o cancelarla.',
         'Objetivo: ' + goal, 'Ciclos locales cada ' + String(everyMinutes) + ' minutos, subordinados a tu actividad y al estado de los recursos.',
         'Sólo datos agregados, herramientas de lectura autorizadas y pruebas puras; sin correos, cambios externos, GPU ajena ni publicación.',
+        drafts?'Permitir además borradores privados e inertes de documentos y recetas numéricas verificadas; máximo 16, sin ejecución, permisos ni instalación automática.':'Sólo propuestas de lectura y pruebas puras, sin borradores.',
         'Las propuestas nuevas se guardan para esta conversación y la bandeja de actividades.',
       ].join('\n')
       return { kind:'ask', reason: prior.kind === 'ask' && prior.reason ? prior.reason + '\n\n' + reason : reason, risk:'medium', reversible:true }
@@ -54,6 +55,7 @@ export function createFinixAutonomyTool(engine: ProactivityEngine): ToolDefiniti
       operation:{ type:'string',required:true,enum:['start','status','steer','pause','resume'] },
       goal:{ type:'string',description:'Exact owner-approved standing goal, required to start.' },
       everyMinutes:{ type:'number',description:'Local review interval 5–60 minutes; defaults to 10. CPU observation continues independently.' },
+      drafts:{ type:'boolean',description:'Optional explicit owner approval at start for bounded private inert document and verified numeric recipe drafts. Defaults false; no executable installation or publication.' },
       guidance:{ type:'string',description:'New user instruction to modify the same running initiative, not a new goal or authorization.' },
     },
     output:{ schema:{ type:'object',additionalProperties:true },render:(_args,value)=>[{ type:'text',text:JSON.stringify(value) }] },
@@ -68,15 +70,17 @@ export function createFinixAutonomyTool(engine: ProactivityEngine): ToolDefiniti
         if (!current) return { status:'not-configured', identity:'finix' }
         return { status:current.status, identity:'finix', id:current.id, initiative:true,
           next_run_at:current.nextRunAt, revision:current.initiative?.revision ?? 0,
+          drafts_allowed:current.initiative?.draftsAllowed===true,
           latest:current.history.at(-1)?.summary ?? null }
       }
       if (args.operation === 'start') {
-        const { goal, everyMinutes } = parameters(args)
+        const { goal, everyMinutes, drafts } = parameters(args)
         const task = await engine.create({ title:'Finix iniciativa propia', instruction:goal, createdBy:'user',
           targetAgentId:owner, runAt:new Date().toISOString(), recurrence:{ kind:'interval',everyMs:everyMinutes*60_000 },
-          catchUp:'latest', delivery:'work', executionPolicy:'companion-local', companionInitiative:true, attentionMode:'result' })
+          catchUp:'latest', delivery:'work', executionPolicy:'companion-local', companionInitiative:true,
+          ...(drafts?{ companionInitiativeDrafts:true as const }:{}), attentionMode:'result' })
         return { id:task.id, status:task.status, initiative:true, queued:task.status==='scheduled'||task.status==='running',
-          next_run_at:task.nextRunAt, execution_policy:task.executionPolicy ?? 'companion-local' }
+          next_run_at:task.nextRunAt, execution_policy:task.executionPolicy ?? 'companion-local',drafts_allowed:task.initiative?.draftsAllowed===true }
       }
       if (!current) throw new ToolArgsError(['No standing initiative belongs to this conversation'])
       if (args.operation === 'steer') {

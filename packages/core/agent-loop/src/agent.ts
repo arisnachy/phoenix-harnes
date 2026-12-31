@@ -63,7 +63,7 @@ import { localImageDirectPrompt, runLocalImageDirect } from './local-image-direc
 import { parsePublicNavigation, parsePublicReading, PUBLIC_BROWSER_NAVIGATE } from '@phoenix-ai/dsh-tools'
 import { runLocalPublicNavigation, runLocalReadingStep, type KnownPublicNavigation } from './local-web-navigation.ts'
 import { candidateRecognizesEcg,ecgImageRoute,ECG_IMAGE_TOOL } from './local-ecg-routing.ts'
-import type { StreamChunk } from '@phoenix-ai/dsh-llm'
+import type { ContentBlock, StreamChunk } from '@phoenix-ai/dsh-llm'
 
 // Provider-side caching is automatic; track repeatable prefixes without retaining text.
 const systemPrefixObserver = new SystemPrefixObserver()
@@ -80,20 +80,30 @@ const LOCAL_ROLE_BOUNDARY = 'You are the configured PHOENIX AI assistant, not th
 
 /** An original, owner-scoped proposal from the durable Finix scheduler is output
  * data, not a fresh user request. No user/tool content can activate this route. */
-function nativeFinixNoticeText(message: UserMessage | undefined): string | undefined {
+function nativeFinixNoticeContent(message: UserMessage | undefined): { content:ContentBlock[]; valid:boolean } | undefined {
   if (message?.source.kind !== 'plugin' || message.source.plugin !== 'hardness-finix-initiative'
-    || message.source.form !== 'notice' || message.content.length !== 1) return undefined
+    || message.source.form !== 'notice') return undefined
+  const invalid=():{ content:ContentBlock[];valid:boolean }=>({ content:[{ type:'text',text:'No se pudo verificar el aviso nativo de Finix.' }],valid:false })
   const block = message.content[0]
-  if (block?.type !== 'text' || block.text.length > 2000) return undefined
+  if (block?.type !== 'text' || block.text.length > 2000 || (message.content.length!==1&&message.content.length!==2)) return invalid()
   const lines = block.text.split('\n')
   const title = lines[0] ?? ''
   const observed = title.startsWith('Propuesta con observación local: ')
-  if ((!observed && !title.startsWith('Propuesta por evaluar: ')) || lines.length !== (observed ? 5 : 4)
+  const draft = message.content.length===2
+  if ((!observed && !title.startsWith('Propuesta por evaluar: ')) || lines.length !== (observed ? 5 : 4)+(draft?1:0)
     || message.source.summary !== boundContextSummary(title)
     || !lines[1]?.startsWith('Problema: ') || !lines[2]?.startsWith('Idea: ')
     || !lines[3]?.startsWith('Próxima prueba: ')
-    || (observed && !lines[4]?.startsWith('Evidencia de ejecución: '))) return undefined
-  return block.text
+    || (observed && !lines[4]?.startsWith('Evidencia de ejecución: '))) return invalid()
+  if(!draft)return { content:[{ type:'text',text:block.text }],valid:true }
+  const file=message.content[1]
+  if(file?.type!=='file')return invalid()
+  const ref=file.attachment, digest=/^sha256:([a-f0-9]{64})$/u.exec(ref.attachmentId)?.[1]
+  if(!digest||!Number.isSafeInteger(ref.bytes)||ref.bytes<40||ref.bytes>16000
+    ||(ref.mediaType!=='text/plain'&&ref.mediaType!=='application/json')
+    ||ref.name!=='finix-draft-'+digest.slice(0,16)+(ref.mediaType==='text/plain'?'.txt':'.json')
+    ||lines.at(-1)!=='Borrador local: '+ref.name+' (archivo de revisión; no instalado).')return invalid()
+  return { content:[{ type:'text',text:block.text },{ type:'file',attachment:ref }],valid:true }
 }
 
 function hasFocusedPublicNavigation(assembly: PromptAssembly): boolean {
@@ -773,7 +783,7 @@ export class ReactLoopAgent implements Agent {
     let target: InboxTarget = 'next-turn'
     try {
       const initiativeNotice = this.inbox.nextStep.length === 0
-        ? nativeFinixNoticeText(this.inbox.nextTurn[0]) : undefined
+        ? nativeFinixNoticeContent(this.inbox.nextTurn[0]) : undefined
       // Local image and native initiative output have no dependency on the LLM.
       // Dispatch before systemPrompt.assemble() and session.deriveMessages().
       // Never consume an injected step or a context-dependent image request.
@@ -790,9 +800,13 @@ export class ReactLoopAgent implements Agent {
         this.session.append('step/start', { turn, step })
         phase.step = step
         try {
-          this.session.append('user/message', user, this.runtimeContext.surfaceIntent(user))
-          let output: string
+          // Do not persist an unverified attachment or its untrusted source summary.
+          const historyUser:UserMessage=initiativeNotice?.valid===false?{ ...user,content:initiativeNotice.content,
+            source:{ kind:'plugin',plugin:'hardness-finix-initiative',form:'notice',summary:'Aviso nativo de Finix no verificado' } }:user
+          this.session.append('user/message', historyUser, this.runtimeContext.surfaceIntent(historyUser))
+          let content: ContentBlock[]
           if (imagePrompt !== undefined) {
+            let output: string
             try {
               output = await runLocalImageDirect(imagePrompt, signal)
               signal.throwIfAborted()
@@ -801,14 +815,15 @@ export class ReactLoopAgent implements Agent {
               const reason = error instanceof Error ? error.message : 'Error desconocido en FastSD CPU.'
               output = 'No se pudo generar la imagen local con SD Turbo OpenVINO: ' + reason
             }
+            content=[{ type:'text',text:output }]
           } else {
             if (initiativeNotice === undefined) throw new Error('Missing native proposal')
-            output = initiativeNotice
+            content = initiativeNotice.content
           }
           this.session.append('assistant/message', {
             turn, step,
             message: createAssistantMessage({
-              content: [{ type: 'text', text: output }],
+              content,
               source: imagePrompt === undefined
                 ? { provider: 'phoenix-host', model: 'finix-initiative' }
                 : { provider: 'fastsd-local', model: 'sd-turbo-openvino' },
