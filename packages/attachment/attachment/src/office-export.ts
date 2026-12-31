@@ -4,8 +4,9 @@
  * Shared by Space and native attachment delivery.
  * Imported Office files remain preserved as original binary attachments.
  */
-import { buildSheetChartParts, parseSheetCharts, type ChartEntry } from './office-sheet-charts.ts'
+import { buildSheetChartParts, chartDocument, parseSheetCharts, type ChartEntry } from './office-sheet-charts.ts'
 import { preparePresentation, renderPresentationPage } from './office-presentation-design.ts'
+import { presentationChartWorkbook } from './office-presentation-chart.ts'
 
 const xml=(value:string):string=>value.replace(/&/gu,'&amp;').replace(/</gu,'&lt;')
   .replace(/>/gu,'&gt;').replace(/"/gu,'&quot;').replace(/'/gu,'&apos;')
@@ -23,14 +24,14 @@ function crc32(bytes:Buffer):number {
   return (n^0xffffffff)>>>0
 }
 /**
- * Build an uncompressed ZIP archive for Office XML parts, enforcing per-entry size bounds.
- * @param entries - Named archive entries containing UTF-8 XML or text.
+ * Build an uncompressed ZIP archive for Office XML and internal binary parts, enforcing per-entry size bounds.
+ * @param entries - Named archive entries containing UTF-8 XML or internal binary parts.
  * @returns ZIP bytes with local headers and central directory.
  */
-export function zipOffice(entries:readonly { name:string;data:string }[]):Buffer {
+export function zipOffice(entries:readonly { name:string;data:string|Uint8Array }[]):Buffer {
   const local:Buffer[]=[];const central:Buffer[]=[];let offset=0
   for(const item of entries){
-    const name=toBytes(item.name);const data=toBytes(item.data)
+    const name=toBytes(item.name);const data=typeof item.data==='string'?toBytes(item.data):Buffer.from(item.data)
     if(name.length>65535||data.length>20_000_000)throw new Error('Archivo Office demasiado grande')
     const crc=crc32(data)
     const header=Buffer.alloc(30)
@@ -69,10 +70,13 @@ export function exportPptx(content:string):Buffer {
   let decoded:unknown
   try{decoded=JSON.parse(content)}catch{throw new Error('Presentación inválida')}
   const { pages:slides,theme,name:themeName }=preparePresentation(decoded)
-  const entries:{ name:string;data:string }[]=[]
+  const entries:{ name:string;data:string|Uint8Array }[]=[]
+  const chartContent=slides.map((s,i)=>s.chart===undefined?'':'<Override PartName="/ppt/charts/chart'+String(i+1)
+    +'.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>').join('')
   entries.push({ name:'[Content_Types].xml',data:XML+'<Types xmlns="'+CT+'">'+
     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'+
     '<Default Extension="xml" ContentType="application/xml"/>'+
+    (chartContent?'<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/>':'')+chartContent+
     '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>'+
     '<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>'+
     '<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>'+
@@ -113,7 +117,16 @@ export function exportPptx(content:string):Buffer {
     entries.push({ name:'ppt/slides/slide'+String(i+1)+'.xml',data:XML+'<p:sld xmlns:p="'+P+'" xmlns:a="'+A+'" xmlns:r="'+OD+'">'+
       '<p:cSld>'+visual.background+'<p:spTree>'+spTree+visual.shapes+
       '</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>' })
-    entries.push({ name:'ppt/slides/_rels/slide'+String(i+1)+'.xml.rels',data:packageRel('slideLayout','../slideLayouts/slideLayout1.xml') })
+    if(s.chart===undefined){
+      entries.push({ name:'ppt/slides/_rels/slide'+String(i+1)+'.xml.rels',data:packageRel('slideLayout','../slideLayouts/slideLayout1.xml') })
+    }else{
+      const n=String(i+1)
+      entries.push({ name:'ppt/slides/_rels/slide'+n+'.xml.rels',data:XML+'<Relationships xmlns="'+PR+'">'
+        +docRel('rId1','slideLayout','../slideLayouts/slideLayout1.xml')+docRel('rId2','chart','../charts/chart'+n+'.xml')+'</Relationships>' })
+      entries.push({ name:'ppt/charts/chart'+n+'.xml',data:chartDocument(s.chart.spec,'Data',theme.accent,s.chart.rows) })
+      entries.push({ name:'ppt/charts/_rels/chart'+n+'.xml.rels',data:packageRel('package','../embeddings/chart'+n+'.xlsx') })
+      entries.push({ name:'ppt/embeddings/chart'+n+'.xlsx',data:zipOffice(presentationChartWorkbook(s.chart.rows)) })
+    }
   })
   return zipOffice(entries)
 }

@@ -1,4 +1,5 @@
 /** Reusable native slide layouts; no image flattening, invented data or external content. */
+import { parsePresentationChart, type PresentationChart } from './office-presentation-chart.ts'
 const THEMES={
   navy:{ deep:'12304A',deep2:'1C4562',accent:'297D9A',canvas:'F4F7FA',paper:'FFFFFF',ink:'142D43',muted:'4B6073',pale:'DFEDF3',line:'D2DDE6',light:'C7E6EF' },
   teal:{ deep:'133C38',deep2:'22544D',accent:'197B73',canvas:'F4F8F5',paper:'FFFFFF',ink:'1A3C37',muted:'4C655E',pale:'E1EFE8',line:'D0E2D9',light:'C9ECE0' },
@@ -8,7 +9,7 @@ const THEMES={
 } as const
 type ThemeKey=keyof typeof THEMES
 type Palette=typeof THEMES[ThemeKey]
-type Layout='cover'|'content'|'metrics'|'comparison'|'actions'
+type Layout='cover'|'content'|'metrics'|'comparison'|'actions'|'chart'
 type Metric={ label:string;value:string;detail:string }
 type Column={ heading:string;items:readonly string[] }
 interface Page {
@@ -20,9 +21,10 @@ interface Page {
   metrics?:readonly Metric[]
   columns?:readonly Column[]
   items?:readonly string[]
+  chart?:PresentationChart
 }
 const W=12192000,H=6858000
-const LAYOUTS:readonly Layout[]=['cover','content','metrics','comparison','actions']
+const LAYOUTS:readonly Layout[]=['cover','content','metrics','comparison','actions','chart']
 const xml=(value:string)=>value.replace(/&/gu,'&amp;').replace(/</gu,'&lt;').replace(/>/gu,'&gt;').replace(/"/gu,'&quot;').replace(/'/gu,'&apos;')
 const invalidXml=/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/u
 function obj(value:unknown):Record<string,unknown>{
@@ -120,9 +122,15 @@ function parseSlide(value:unknown,index:number):Page[]{
   const inferred=s.layout===undefined&&index>0?legacyMetrics(title,body):undefined
   const action=s.layout===undefined&&index>0&&/\b(acciones?|plan de acci[oó]n|action plan|next steps)\b/iu.test(title)&&body.includes('\n')
   const layout:Layout=s.layout as Layout|undefined??(index===0?'cover':inferred?'metrics':action?'actions':'content')
-  if((s.metrics!==undefined&&layout!=='metrics')||(s.columns!==undefined&&layout!=='comparison')||(s.items!==undefined&&layout!=='actions'))
+  if((s.metrics!==undefined&&layout!=='metrics')||(s.columns!==undefined&&layout!=='comparison')||(s.items!==undefined&&layout!=='actions')
+    ||(s.chart!==undefined&&layout!=='chart'))
     throw Error('Los datos estructurados deben corresponder al diseño seleccionado')
   const base:Page={ title,body,layout,kicker,footer }
+  if(layout==='chart'){
+    const chart=parsePresentationChart(s.chart)
+    const output:Page[]=[{ ...base,chart,body:'' }]
+    return body.trim()?output.concat(textPages({ ...base,layout:'content' })):output
+  }
   if(layout==='metrics'){
     const data=inferred?.data??metrics(s.metrics),extra=inferred?.note??body
     const note=pagedLines(extra,85,2)
@@ -188,6 +196,13 @@ class SlideBuilder{
     // A named editable text shape, never a flattened image.
     this.add(name,frame(x,y,w,h),'<a:noFill/>','<a:ln><a:noFill/></a:ln>',body)
   }
+  chart():void{
+    const id=String(++this.id),uri='http://schemas.openxmlformats.org/drawingml/2006/chart'
+    this.shapes.push('<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="'+id+'" name="Editable chart"/>'
+      +'<p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="650000" y="2070000"/>'
+      +'<a:ext cx="10892000" cy="3340000"/></p:xfrm><a:graphic><a:graphicData uri="'+uri+'">'
+      +'<c:chart xmlns:c="'+uri+'" r:id="rId2"/></a:graphicData></a:graphic></p:graphicFrame>')
+  }
   finish():string{return this.shapes.join('')}
 }
 function sizeTitle(title:string,max=3400):number{
@@ -244,6 +259,12 @@ function metricPage(b:SlideBuilder,page:Page,p:Palette):void{
   })
   b.text('Metrics note',page.body,650000,5300000,10892000,680000,1650,p.muted)
 }
+function chartPage(b:SlideBuilder,page:Page,p:Palette):void{
+  if(!page.chart)throw Error('Missing validated native chart')
+  b.chart()
+  b.text('Chart caption',page.chart.caption,650000,5470000,10892000,340000,1050,p.ink,true)
+  b.text('Chart source',page.chart.source,650000,5830000,10892000,330000,1000,p.muted)
+}
 function comparison(b:SlideBuilder,page:Page,p:Palette):void{
   const cols=page.columns??[]
   cols.forEach((c,i)=>{
@@ -278,7 +299,7 @@ export function renderPresentationPage(page:Page,index:number,total:number,theme
   const b=new SlideBuilder(),dark=page.layout==='cover'
   if(dark)cover(b,page,theme)
   else{header(b,page,theme);if(page.layout==='metrics')metricPage(b,page,theme);else if(page.layout==='comparison')comparison(b,page,theme)
-  else if(page.layout==='actions')actions(b,page,theme);else content(b,page,theme)}
+  else if(page.layout==='actions')actions(b,page,theme);else if(page.layout==='chart')chartPage(b,page,theme);else content(b,page,theme)}
   footer(b,page,index,total,theme,dark)
   return { background:'<p:bg><p:bgPr>'+fill(dark?theme.deep:theme.canvas)+'<a:effectLst/></p:bgPr></p:bg>',shapes:b.finish() }
 }

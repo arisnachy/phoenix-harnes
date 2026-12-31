@@ -72,24 +72,43 @@ const rel=(id:number,type:string,target:string):string=>'<Relationship Id="rId'+
 const axisId=(id:number):string=>'<c:axId val="'+String(id)+'"/>'
 const palette=(accent:string):readonly string[]=>[...new Set([accent,'C57A43','547FA6','8865A5','4D8D76','DCA64B','B46367',
   '577078','A38C63','478DAD','B5A5C8','759455','34445A'])]
-function chartDocument(chart:SheetChart,sheetName:string,accent:string):string {
+/** Build a native DrawingML chart. PowerPoint may supply exact literal source rows and an internal workbook link.
+ * @param chart Validated chart specification.
+ * @param sheetName Linked source worksheet.
+ * @param accent Design accent color.
+ * @param sourceRows Literal embedded data for a presentation chart, never an unevaluated formula.
+ * @returns Native chart XML.
+ */
+export function chartDocument(chart:SheetChart,sheetName:string,accent:string,sourceRows?:readonly (readonly (string|number)[])[]):string {
   const sheet="'"+sheetName.replace(/'/gu,"''")+"'!"
   const range=(col:number):string=>xml(sheet+'$'+colName(col)+'$'+String(chart.firstRow)+':$'+colName(col)+'$'+String(chart.lastRow))
   const header=(col:number):string=>xml(sheet+'$'+colName(col)+'$1')
-  const ref=(kind:'str'|'num',formula:string):string=>'<c:'+kind+'Ref><c:f>'+formula+'</c:f></c:'+kind+'Ref>'
+  const ref=(kind:'str'|'num',formula:string,values?:readonly (string|number)[]):string=>{
+    const cache=values===undefined?'':'<c:'+kind+'Cache>'+(kind==='num'?'<c:formatCode>General</c:formatCode>':'')
+      +'<c:ptCount val="'+String(values.length)+'"/>'+values.map((v,i)=>'<c:pt idx="'+String(i)+'"><c:v>'+xml(String(v))+'</c:v></c:pt>').join('')
+      +'</c:'+kind+'Cache>'
+    return '<c:'+kind+'Ref><c:f>'+formula+'</c:f>'+cache+'</c:'+kind+'Ref>'
+  }
+  const sourceValue=(row:readonly (string|number)[]|undefined,col:number):string|number=>{
+    const value=row?.[col-1]
+    if(value===undefined)throw Error('Missing validated chart source cell')
+    return value
+  }
+  const data=(col:number)=>sourceRows?.slice(chart.firstRow-1,chart.lastRow).map(row=>sourceValue(row,col))
+  const sourceHeader=(col:number)=>sourceRows===undefined?undefined:[sourceValue(sourceRows[0],col)]
   const rgb=palette(accent)
   const isLine=chart.type==='line',isScatter=chart.type==='scatter',isCircular=chart.type==='pie'||chart.type==='donut'
   const series=chart.series.map((col,i)=>{
     const solid='<a:solidFill><a:srgbClr val="'+(rgb[i]??accent)+'"/></a:solidFill>'
     const paint=isScatter?'<a:ln><a:noFill/></a:ln>':isLine?'<a:ln w="28575">'+solid+'</a:ln>':solid
-    const start='<c:ser><c:idx val="'+String(i)+'"/><c:order val="'+String(i)+'"/><c:tx>'+ref('str',header(col))+'</c:tx><c:spPr>'+paint+'</c:spPr>'
-    const marker=isLine||isScatter?'<c:marker><c:symbol val="circle"/><c:size val="5"/><c:spPr>'+solid+'</c:spPr></c:marker>':''
+    const start='<c:ser><c:idx val="'+String(i)+'"/><c:order val="'+String(i)+'"/><c:tx>'+ref('str',header(col),sourceHeader(col))+'</c:tx><c:spPr>'+paint+'</c:spPr>'
+    const marker=isLine||isScatter?'<c:marker><c:symbol val="circle"/><c:size val="5"/><c:spPr>'+solid+(sourceRows===undefined?'':'<a:ln>'+solid+'</a:ln>')+'</c:spPr></c:marker>':''
     const points=isCircular?Array.from({ length:chart.lastRow-chart.firstRow+1 },(_,n)=>
       '<c:dPt><c:idx val="'+String(n)+'"/><c:spPr><a:solidFill><a:srgbClr val="'+(rgb[n%rgb.length]??accent)+'"/></a:solidFill>'
       +'<a:ln w="12700"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:ln></c:spPr></c:dPt>').join(''):''
-    const data=isScatter?'<c:xVal>'+ref('num',range(chart.categoryColumn))+'</c:xVal><c:yVal>'+ref('num',range(col))+'</c:yVal>'
-      :'<c:cat>'+ref('str',range(chart.categoryColumn))+'</c:cat><c:val>'+ref('num',range(col))+'</c:val>'
-    return start+marker+(isLine||isCircular||isScatter?'':'<c:invertIfNegative val="0"/>')+points+data
+    const seriesData=isScatter?'<c:xVal>'+ref('num',range(chart.categoryColumn),data(chart.categoryColumn))+'</c:xVal><c:yVal>'+ref('num',range(col),data(col))+'</c:yVal>'
+      :'<c:cat>'+ref('str',range(chart.categoryColumn),data(chart.categoryColumn))+'</c:cat><c:val>'+ref('num',range(col),data(col))+'</c:val>'
+    return start+marker+(isLine||isCircular||isScatter?'':'<c:invertIfNegative val="0"/>')+points+seriesData
       +(isLine||isScatter?'<c:smooth val="0"/>':'')+'</c:ser>'
   }).join('')
   const x=10001,y=10002,ids=axisId(x)+axisId(y)
@@ -119,7 +138,8 @@ function chartDocument(chart:SheetChart,sheetName:string,accent:string):string {
   const legend=isCircular||chart.series.length>1?'<c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>':''
   return XML+'<c:chartSpace xmlns:c="'+C+'" xmlns:a="'+A+'" xmlns:r="'+R+'"><c:lang val="es-DO"/><c:style val="2"/>'
     +'<c:chart>'+title+'<c:autoTitleDeleted val="0"/><c:plotArea><c:layout/>'+plot+axisMarkup+'</c:plotArea>'+legend
-    +'<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/><c:showDLblsOverMax val="0"/></c:chart></c:chartSpace>'
+    +'<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/><c:showDLblsOverMax val="0"/></c:chart>'
+    +(sourceRows===undefined?'':'<c:externalData r:id="rId1"><c:autoUpdate val="0"/></c:externalData>')+'</c:chartSpace>'
 }
 /** Emit the sheet drawing, relationships and independently editable chart parts.
  * @param charts - Validated chart specifications.
