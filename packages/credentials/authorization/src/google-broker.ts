@@ -657,7 +657,7 @@ export default class GoogleApiBroker extends Service {
     const allowed = new Set(services)
     const initial = this.grant
     if (initial === undefined) throw new AuthorizationError('Google is not signed in for this PHOENIX process', 'GOOGLE_REAUTH_REQUIRED')
-    if (!allowed.size || services.some(service => !SERVICES[service] || !initial.scopes.includes(SERVICES[service].scope))) {
+    if (!allowed.size || services.some(service => !Object.hasOwn(SERVICES, service) || !initial.scopes.includes(SERVICES[service].scope))) {
       throw new AuthorizationError('Google permission for all transaction services was not granted', 'GOOGLE_SCOPE_DENIED')
     }
     // Do not start a multi-step mutation with a near-expiry grant. The normal
@@ -679,15 +679,18 @@ export default class GoogleApiBroker extends Service {
     }
     if (!await stillAuthorized()) throw new AuthorizationError('Google native authorization is no longer current.', 'GOOGLE_TRANSACTION_CLOSED')
     let open = true
-    const pinned = async (request: GoogleApiRequest): Promise<GoogleApiResponse> => {
+    const assertOpen = (): void => {
       if (!open) throw new AuthorizationError('Google transaction has ended', 'GOOGLE_TRANSACTION_CLOSED')
+    }
+    const pinned = async (request: GoogleApiRequest): Promise<GoogleApiResponse> => {
+      assertOpen()
       if (!allowed.has(request.service)) throw new AuthorizationError('Google service not allowed in this transaction', 'GOOGLE_SCOPE_DENIED')
       const destination = serviceUrl(request)
       const headers = callerHeaders(request.headers)
-      if (!await stillAuthorized() || !open
-        || initial.expiresAt <= internals.now()) {
+      if (!await stillAuthorized() || initial.expiresAt <= internals.now()) {
         throw new AuthorizationError('Google authorization changed during the operation; verify any previous writes.', 'GOOGLE_TRANSACTION_CLOSED')
       }
+      assertOpen()
       signal?.throwIfAborted()
       request.signal?.throwIfAborted()
       headers.set('authorization', `Bearer ${initial.accessToken}`)

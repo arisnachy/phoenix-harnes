@@ -1951,7 +1951,7 @@ Source: [`packages/credentials/tool-google-workspace/src/index.ts`](../packages/
 
 ### `google_docs_copy_append`
 
-Create a private owner-only copy of a specific native Google Docs document and append exact literal text to one supported text-only tab. Requires user approval; never edits the original, shares the copy, or blindly retries a write. Use google_docs_read metadata to obtain the exact tab ID. Requires native Google OAuth for Drive and Docs.
+Create a private owner-only copy of a specific native Google Docs document and append exact literal text to one supported text-only tab. Use placement=new-paragraph for a separate paragraph; omitted or literal placement preserves the exact text without adding whitespace. Requires user approval; never edits the original, shares the copy, or blindly retries a write. Use google_docs_read metadata to obtain the exact tab ID. Requires native Google OAuth for Drive and Docs.
 
 ```json
 {
@@ -1971,7 +1971,15 @@ Create a private owner-only copy of a specific native Google Docs document and a
     },
     "text": {
       "type": "string",
-      "description": "Exact literal text to append (up to 9000 characters), including any approved leading newlines."
+      "description": "Exact text to append (up to 9000 characters including any placement separator). Do not rely on leading whitespace for paragraph placement."
+    },
+    "placement": {
+      "type": "string",
+      "description": "Use new-paragraph to start a separate paragraph; the tool inserts one leading line break if missing, shows the resulting text in approval, and verifies it. Default literal preserves exact text.",
+      "enum": [
+        "literal",
+        "new-paragraph"
+      ]
     }
   },
   "required": [

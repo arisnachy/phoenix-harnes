@@ -32,30 +32,55 @@ function privateLocation(value: Row): boolean {
   return value.trashed === false && value.driveId === undefined
 }
 
+/** Validated, exactly reviewable inputs for an append to a private copy. */
 export type DocsCopyAppend = { sourceId: string; title: string; tabId: string; text: string }
+/** Parse the exact approved copy-append arguments without changing literal content.
+ * @param value - Untrusted operation arguments.
+ * @returns Strict source, destination, tab and text parameters.
+ */
 export function parseDocsCopyAppend(value: unknown): DocsCopyAppend {
   try {
     const args = row(value)
-    if (Object.keys(args).length !== 4 || Object.keys(args).some(key => !['document_id','destination_title','tab_id','text'].includes(key))) throw Error('Unexpected edit arguments.')
+    if (Object.keys(args).length < 4 || Object.keys(args).some(key => !['document_id','destination_title','tab_id','text','placement'].includes(key))) throw Error('Unexpected edit arguments.')
+    if (args.placement !== undefined && args.placement !== 'literal' && args.placement !== 'new-paragraph') throw Error('Invalid append placement.')
     if (typeof args.document_id !== 'string') throw Error('An exact source ID is required.')
     const title = requiredString(args.destination_title, 160)
     if (/\r|\n|\t/u.test(title) || title.trim() !== title) throw Error('Destination title must be exact and single-line.')
-    return { sourceId: workspaceFileId(args.document_id, 'document'), title, tabId: exactTab(args.tab_id), text: appendText(args.text) }
+    const literal = appendText(args.text)
+    // Make paragraph placement explicit: the model need not emit invisible leading whitespace.
+    const text = args.placement === 'new-paragraph' && !literal.startsWith('\n') ? appendText('\n' + literal) : literal
+    return { sourceId: workspaceFileId(args.document_id, 'document'), title, tabId: exactTab(args.tab_id), text }
   } catch {
-    throw new ToolArgsError(['Provide an exact source document, single-line private copy title, tab ID, and literal nonblank text up to 9000 characters.'])
+    throw new ToolArgsError(['Provide an exact source document, single-line private copy title, tab ID, literal nonblank text up to 9000 characters, and optional literal or new-paragraph placement.'])
   }
 }
 
+/** Confirm the source is a copyable native document with matching identity.
+ * @param value - Drive file metadata.
+ * @param sourceId - Approved original file ID.
+ * @returns Verified source identity and name.
+ */
 export function verifyDocsCopySource(value: unknown, sourceId: string): { id: string; name: string } {
   const file = row(value)
   if (id(file.id) !== sourceId || file.mimeType !== DOCS || !privateLocation(file) || row(file.capabilities).canCopy !== true) throw Error('Source is not an available copyable native document in My Drive.')
   return { id: sourceId, name: requiredString(file.name, 500) }
 }
+/** Check the account-owned, non-trashed My Drive folder returned for root.
+ * @param value - Drive root metadata.
+ * @returns Verified root ID.
+ */
 export function projectPrivateDriveRoot(value: unknown): string {
   const file = row(value)
   if (file.mimeType !== FOLDER || file.ownedByMe !== true || !privateLocation(file)) throw Error('Cannot verify the account-owned My Drive root.')
   return id(file.id)
 }
+/** Confirm a distinct native copy at the intended account-owned parent.
+ * @param value - Drive copy metadata.
+ * @param sourceId - Original file ID which must never be edited.
+ * @param title - Exact approved new title.
+ * @param rootId - Verified private root ID.
+ * @returns Verified private copy identity and title.
+ */
 export function verifyPrivateDocsCopy(value: unknown, sourceId: string, title: string, rootId: string): { id: string; title: string } {
   const file = row(value)
   const copyId = id(file.id)
@@ -64,6 +89,10 @@ export function verifyPrivateDocsCopy(value: unknown, sourceId: string, title: s
     || !Array.isArray(file.parents) || file.parents.length !== 1 || file.parents[0] !== rootId) throw Error('Cannot verify the copy as a distinct account-owned document in the intended parent.')
   return { id: copyId, title }
 }
+/** Require a complete permission list containing only the active user owner.
+ * @param value - Drive permission listing.
+ * @returns Verified owner permission ID for cross-checking.
+ */
 export function assertOwnerOnlyPermissions(value: unknown): string {
   const result = row(value)
   if (result.nextPageToken !== undefined || !Array.isArray(result.permissions) || result.permissions.length !== 1) throw Error('The complete permission list is not owner-only.')
@@ -73,6 +102,7 @@ export function assertOwnerOnlyPermissions(value: unknown): string {
   return owner.id
 }
 
+/** Exact supported tab text and revision used to limit and verify an append. */
 export type EditableDocsTab = { tabId: string; revision: string; text: string }
 function noSuggestions(value: Row): void {
   if (Object.keys(value).some(key => key.startsWith('suggested'))) throw Error('Suggested changes are not supported for this edit.')
@@ -80,6 +110,12 @@ function noSuggestions(value: Row): void {
 function onlyKeys(value: Row, allowed: string[]): void {
   if (Object.keys(value).some(key => !allowed.includes(key))) throw Error('Unsupported Google Docs structure; use a text-only copy workflow.')
 }
+/** Parse only supported text runs with exact UTF-16 geometry and tab identity.
+ * @param value - Native Docs response.
+ * @param copyId - Expected document ID.
+ * @param tabId - Approved exact tab ID.
+ * @returns Verified tab text and revision.
+ */
 export function readEditableDocsTab(value: unknown, copyId: string, tabId: string): EditableDocsTab {
   const doc = row(value)
   if (doc.documentId !== copyId) throw Error('Document identity does not match the private copy.')
@@ -128,10 +164,14 @@ export function readEditableDocsTab(value: unknown, copyId: string, tabId: strin
     }
     if (node.endIndex !== index || !parts[parts.length - 1]?.endsWith('\n')) throw Error('Unsupported paragraph termination.')
   }
-  const text = parts.join('')
-  if (!text.endsWith('\n')) throw Error('Missing terminal newline.')
-  return { tabId, revision, text }
+  // Every admitted paragraph above already ends with a newline, and the body has at least one paragraph.
+  return { tabId, revision, text: parts.join('') }
 }
+/** Build one exact literal append conditioned on the verified revision.
+ * @param before - Verified tab before editing.
+ * @param text - Approved exact append text.
+ * @returns Bounded Docs batch update request.
+ */
 export function buildDocsAppendRequest(before: EditableDocsTab, text: string) {
   if (!before.text.endsWith('\n') || before.text.length + text.length > MAX_TEXT) throw Error('The result exceeds the verified text-body limit.')
   return {
@@ -139,6 +179,11 @@ export function buildDocsAppendRequest(before: EditableDocsTab, text: string) {
     requests: [{ insertText: { endOfSegmentLocation: { tabId: exactTab(before.tabId) }, text: appendText(text) } }],
   }
 }
+/** Reject any mismatch between the expected append and independent readback.
+ * @param before - Verified tab before editing.
+ * @param after - Independently read tab after editing.
+ * @param text - Exact approved appended text.
+ */
 export function verifyDocsAppendReadback(before: EditableDocsTab, after: EditableDocsTab, text: string): void {
   if (before.tabId !== after.tabId || !after.revision || before.revision === after.revision || after.text !== before.text.slice(0, -1) + text + '\n') throw Error('The exact append could not be confirmed in this copy.')
 }

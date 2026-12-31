@@ -2568,6 +2568,7 @@ it.each([
   ['Agrega un texto al final de una copia privada de Google Docs.', ['google_docs_copy_append','google_docs_read'], ['google_workspace_request','web_search','phoenix_office_edit_path']],
   ['Append this text to a private copy of https://docs.google.com/document/d/synthetic_ID1234/edit.', ['google_docs_copy_append','google_docs_read'], ['google_workspace_request','web_search']],
   ['No agregues texto a una copia de Google Docs.', [], ['google_docs_copy_append']],
+  ['Agrega texto a una copia de Google Docs. No crees ninguna copia.', [], ['google_docs_copy_append']],
   ['Agrega texto a una copia de Google Docs sin internet.', [], ['google_docs_copy_append']],
   ['Edita el original de Google Docs, sin crear copia.', [], ['google_docs_copy_append']],
   ['Lee el documento de Google Docs con ID synthetic_ID1234.', ['google_docs_read'], ['phoenix_office_read', 'google_workspace_request', 'web_search']],

@@ -179,8 +179,8 @@ function installWorkspaceMutationReview(ctx: Context): void {
     if (exec.name === 'google_docs_copy_append') {
       try {
         const edit = parseDocsCopyAppend(args)
-        return reviewExternalChange(`Autoriza crear una copia privada en Mi unidad y agregar este texto exacto; el original no cambia.\nDocumento original: ${edit.sourceId}\nTitulo de copia: ${edit.title}\nPestana: ${edit.tabId}\n\nTexto:\n${edit.text}`, prior)
-      } catch { return { kind: 'deny', reason: 'Se requiere el documento, titulo privado, pestana y texto exactos.' } }
+        return reviewExternalChange(`Autoriza crear una copia privada en Mi unidad y agregar este texto exacto; el original no cambia.\nDocumento original: ${edit.sourceId}\nT\u00edtulo de copia: ${edit.title}\nPesta\u00f1a: ${edit.tabId}${edit.text.startsWith('\n') ? '\nModo: p\u00e1rrafo nuevo (salto de l\u00ednea inicial).' : ''}\n\nTexto:\n${edit.text}`, prior)
+      } catch { return { kind: 'deny', reason: 'Se requiere el documento, t\u00edtulo privado, pesta\u00f1a y texto exactos.' } }
     }
     if (exec.name === 'gmail_reply') {
       try { return reviewExternalChange(gmailReplyPreview(parseGmailReply(args)), prior) }
@@ -504,12 +504,14 @@ export function apply(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'google_docs_copy_append',
     description: 'Create a private owner-only copy of a specific native Google Docs document and append exact literal text to one supported text-only tab. '
+      + 'Use placement=new-paragraph for a separate paragraph; omitted or literal placement preserves the exact text without adding whitespace. '
       + 'Requires user approval; never edits the original, shares the copy, or blindly retries a write. Use google_docs_read metadata to obtain the exact tab ID. Requires native Google OAuth for Drive and Docs.',
     parameters: {
       document_id: { type: 'string', required: true, description: 'Exact source Google Docs ID or canonical URL.' },
       destination_title: { type: 'string', required: true, description: 'Exact single-line title for the new private copy.' },
       tab_id: { type: 'string', required: true, description: 'Exact existing Google Docs tab ID.' },
-      text: { type: 'string', required: true, description: 'Exact literal text to append (up to 9000 characters), including any approved leading newlines.' },
+      text: { type: 'string', required: true, description: 'Exact text to append (up to 9000 characters including any placement separator). Do not rely on leading whitespace for paragraph placement.' },
+      placement: { type: 'string', enum: ['literal', 'new-paragraph'], description: 'Use new-paragraph to start a separate paragraph; the tool inserts one leading line break if missing, shows the resulting text in approval, and verifies it. Default literal preserves exact text.' },
     },
     output: OUTPUT,
     async execute(args, exec) {
@@ -521,9 +523,9 @@ export function apply(ctx: Context): void {
           return result.data
         }
         const driveFields = 'id,name,mimeType,ownedByMe,trashed,driveId,parents,capabilities(canCopy)'
-        const getFile = (id: string) => json({ service: 'drive', method: 'GET', path: 'files/' + id + '?' + new URLSearchParams({ fields:driveFields }) })
-        const permissions = (id: string) => json({ service: 'drive', method: 'GET', path: 'files/' + id + '/permissions?' + new URLSearchParams({ fields:'nextPageToken,permissions(id,type,role,deleted,pendingOwner)',pageSize:'100' }) })
-        const getDoc = (id: string) => json({ service:'docs',method:'GET',path:'documents/' + id + '?' + new URLSearchParams({ includeTabsContent:'true',suggestionsViewMode:'SUGGESTIONS_INLINE',fields:documentFields(false).replace('documentId,title,','documentId,title,revisionId,') }) })
+        const getFile = (id: string) => json({ service: 'drive', method: 'GET', path: 'files/' + id + '?' + new URLSearchParams({ fields:driveFields }).toString() })
+        const permissions = (id: string) => json({ service: 'drive', method: 'GET', path: 'files/' + id + '/permissions?' + new URLSearchParams({ fields:'nextPageToken,permissions(id,type,role,deleted,pendingOwner)',pageSize:'100' }).toString() })
+        const getDoc = (id: string) => json({ service:'docs',method:'GET',path:'documents/' + id + '?' + new URLSearchParams({ includeTabsContent:'true',suggestionsViewMode:'SUGGESTIONS_INLINE',fields:documentFields(false).replace('documentId,title,','documentId,title,revisionId,') }).toString() })
         verifyDocsCopySource(await getFile(edit.sourceId), edit.sourceId)
         const rootId = projectPrivateDriveRoot(await getFile('root'))
         const ownerId = assertOwnerOnlyPermissions(await permissions(rootId))
@@ -531,7 +533,7 @@ export function apply(ctx: Context): void {
         buildDocsAppendRequest(sourceBefore, edit.text)
         let copyId: string | undefined
         try {
-          const created = await json({ service:'drive',method:'POST',path:'files/' + edit.sourceId + '/copy?' + new URLSearchParams({ ignoreDefaultVisibility:'true',fields:driveFields }),
+          const created = await json({ service:'drive',method:'POST',path:'files/' + edit.sourceId + '/copy?' + new URLSearchParams({ ignoreDefaultVisibility:'true',fields:driveFields }).toString(),
             headers:{ 'content-type':'application/json' },body:JSON.stringify({ name:edit.title,parents:[rootId] }) })
           copyId = verifyPrivateDocsCopy(created, edit.sourceId, edit.title, rootId).id
           const verifyPrivacy = async (verifiedCopyId: string) => {
