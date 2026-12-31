@@ -9,6 +9,7 @@
  */
 
 import { createHash } from 'node:crypto'
+import { installAcademyCache } from './phoenix-academy-cache.mjs'
 import { startDesktopHearth, stopDesktopHearth } from './phoenix-desktop-hearth.mjs'
 import { retireIntegratedWorkspaces } from './phoenix-retire-integrated-workspaces.mjs'
 import { spawn, spawnSync } from 'node:child_process'
@@ -2063,6 +2064,15 @@ async function waitForHostPortRelease(port, timeoutMs = HOST_PORT_RELEASE_WAIT_M
 }
 
 async function startHost() {
+  if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
+    try {
+      if (installAcademyCache(join(process.env.LOCALAPPDATA, 'Strata'))) {
+        console.info('[PHOENIX] Academy prefix cache configured for the next Strata start')
+      }
+    } catch {
+      console.warn('[PHOENIX] Academy cache migration skipped, continuing normal startup')
+    }
+  }
   // The installed stable runtime can outlive its update source checkout.
   // Start the optional Sports sources installer without blocking model startup.
   // Prepared runtime directories contain only the built app on some
