@@ -680,6 +680,17 @@ internal sealed class PhoenixDesktopWindow : Form
     {
         switch (command.Type)
         {
+            case "phoenix.desktop.app-open":
+                if (command.SessionId is null || command.AppName is null)
+                    throw new InvalidOperationException("Application opening requires an owning session and installed app name.");
+                var appResult = await DesktopAppOpenService.OpenAsync(command.AppName, new WindowsInstalledAppNative(),
+                    () => desktopLive.AssertSessionAccess(command.SessionId, observe: false));
+                var appReceipt = new Dictionary<string, string>
+                {
+                    ["schema"] = "phoenix.app-open.v1", ["appName"] = command.AppName, ["status"] = appResult.Status,
+                };
+                if (appResult.Hwnd != IntPtr.Zero) appReceipt["hwnd"] = $"0x{appResult.Hwnd.ToInt64():x}";
+                return JsonSerializer.Serialize(appReceipt);
             case "phoenix.desktop.windows-state":
                 return windowsState.Snapshot();
             case "phoenix.desktop.windows":

@@ -11,13 +11,14 @@ namespace Phoenix.Desktop;
 /// </summary>
 internal sealed record DesktopBrowserControlDescriptor(
     [property: JsonPropertyName("schema")] int Schema,
-    [property: JsonPropertyName("pipeName")] string PipeName)
+    [property: JsonPropertyName("pipeName")] string PipeName,
+    [property: JsonPropertyName("appOpen")] bool AppOpen = false)
 {
     internal const int CurrentSchema = 1;
     private const string PipePrefix = "PhoenixDesktop.Browser.";
 
     internal static DesktopBrowserControlDescriptor Create(string pipeName) =>
-        new(CurrentSchema, pipeName);
+        new(CurrentSchema, pipeName, AppOpen: true);
 
     internal static bool TryParse(string json, out DesktopBrowserControlDescriptor descriptor)
     {

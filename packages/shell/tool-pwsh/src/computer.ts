@@ -13,6 +13,7 @@
  */
 
 import { followWindow, warmDesktop } from './warm-desktop.ts'
+import { DESKTOP_APP_OPEN_CSHARP } from './desktop-app-open-source.generated.ts'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
@@ -54,6 +55,7 @@ export type ComputerAction =
   | 'windows'
   | 'windows_state'
   | 'focus'
+  | 'app_open'
   | 'uia_inspect'
   | 'uia_invoke'
   | 'uia_toggle'
@@ -95,6 +97,8 @@ export interface BrowserFormValue {
 /** Model-facing arguments for one desktop operation. */
 export interface ComputerToolArgs {
   action: ComputerAction
+  /** Exact registered Windows application display name for app_open. */
+  app_name?: string
   /** Runtime ID from the last scoped UI Automation inspection. */
   element?: string
   /** Internal process identity from the Host receipt; never a model parameter. */
@@ -154,6 +158,7 @@ export function attachmentWriter(ctx: Context): AttachmentWriter | undefined {
 export interface DesktopBrowserControlDescriptor {
   schema: 1 | 2
   pipeName: string
+  appOpen?: true
 }
 
 const LEGACY_DESKTOP_CONTROL_SCHEMA = 1
@@ -234,7 +239,7 @@ export function parseDesktopBrowserControlDescriptor(raw: string): DesktopBrowse
     || !/^[A-Za-z0-9._-]+$/u.test(pipeName)) {
     throw new Error('Phoenix Desktop control descriptor contains an invalid pipe name')
   }
-  return { schema, pipeName }
+  return { schema, pipeName, ...(schema === LEGACY_DESKTOP_CONTROL_SCHEMA && candidate.appOpen === true ? { appOpen: true as const } : {}) }
 }
 
 /**
@@ -417,7 +422,9 @@ async function clearStaleDesktopControlDescriptor(
   }
 }
 
-function requestNamedPipeLine(pipePath: string, line: string, signal?: AbortSignal): Promise<string> {
+function requestNamedPipeLine(
+  pipePath: string, line: string, signal?: AbortSignal, timeoutMs = DESKTOP_CONTROL_TIMEOUT_MS,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     let settled = false
     let buffer = ''
@@ -447,7 +454,7 @@ function requestNamedPipeLine(pipePath: string, line: string, signal?: AbortSign
     }
     const timer = setTimeout(() => {
       fail(new Error('Phoenix Desktop browser control timed out'))
-    }, DESKTOP_CONTROL_TIMEOUT_MS)
+    }, timeoutMs)
 
     if (signal?.aborted === true) {
       onAbort()
@@ -478,6 +485,7 @@ function requestNamedPipeLine(pipePath: string, line: string, signal?: AbortSign
  */
 export function residentComputerRequestForAction(args: ComputerToolArgs, requestId = randomUUID()): Record<string, unknown> {
   validateComputerArgs(args)
+  if (args.action === 'app_open') throw new Error('app_open requires the supported native desktop broker')
   return {
     schema: RESIDENT_DESKTOP_CONTROL_SCHEMA,
     requestId,
@@ -495,6 +503,107 @@ export function residentComputerRequestForAction(args: ComputerToolArgs, request
     ...(args.y2 === undefined ? {} : { y2: args.y2 }),
     ...(args.delta === undefined ? {} : { delta: args.delta }),
     ...(args.submit === undefined ? {} : { submit: args.submit }),
+  }
+}
+
+/** Build the app-open request for the native, session-owned Desktop broker only.
+ * @param args - A validated app_open action carrying a literal display name.
+ * @param sessionId - Owning agent conversation; never a model-provided identity.
+ * @returns The closed native command, without paths, arguments or URLs.
+ */
+export function desktopAppOpenCommand(args: ComputerToolArgs, sessionId: string): { type: 'phoenix.desktop.app-open'; appName: string; sessionId: string } {
+  validateComputerArgs(args)
+  if (args.action !== 'app_open' || args.app_name === undefined || !/^[A-Za-z0-9_:-]{1,128}$/u.test(sessionId)) {
+    throw new TypeError('app_open requires a valid owning conversation')
+  }
+  return { type: 'phoenix.desktop.app-open', appName: args.app_name, sessionId }
+}
+
+const APP_OPEN_STATUSES = ['focused_existing', 'existing_verified', 'opened_verified', 'active_unverified', 'not_found', 'ambiguous', 'not_supported', 'blocked'] as const
+type AppOpenStatus = typeof APP_OPEN_STATUSES[number]
+interface AppOpenReceipt {
+  schema: 'phoenix.app-open.v1'
+  appName: string
+  status: AppOpenStatus
+  hwnd?: string
+}
+
+/** Validate the exact installed-app receipt. A dispatch is never a verified window.
+ * @param raw - The native broker's JSON details, not model output.
+ * @param name - Original literal name authorized by the user.
+ * @returns Only the bounded, correlated status and optional verified HWND.
+ */
+export function validateAppOpenReceipt(raw: string, name: string): AppOpenReceipt {
+  const value: unknown = JSON.parse(raw)
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid application opening receipt')
+  const row = value as Record<string, unknown>
+  if (row.schema !== 'phoenix.app-open.v1' || row.appName !== name
+    || typeof row.status !== 'string' || !APP_OPEN_STATUSES.some(status => status === row.status)
+    || Object.keys(row).some(key => key !== 'schema' && key !== 'appName' && key !== 'status' && key !== 'hwnd')) {
+    throw new Error('Invalid or mismatched application opening receipt')
+  }
+  const verified = row.status === 'opened_verified' || row.status === 'focused_existing' || row.status === 'existing_verified'
+  if (verified ? typeof row.hwnd !== 'string' || !/^0x[0-9a-f]{1,16}$/iu.test(row.hwnd) || /^0x0+$/iu.test(row.hwnd)
+    : row.hwnd !== undefined) throw new Error('Application opening receipt has an unverified window')
+  return { schema: 'phoenix.app-open.v1', appName: name, status: row.status as AppOpenStatus,
+    ...(typeof row.hwnd === 'string' ? { hwnd: row.hwnd } : {}) }
+}
+
+
+/** Choose the dedicated browser driver only for official local supervision without a native broker.
+ * @param descriptor - The strictly checked native broker descriptor.
+ * @param supervised - Whether the official local supervisor owns this Host.
+ * @returns Whether this browser-only Host may use the specialized driver.
+ */
+export function browserHostedAppOpenAllowed(descriptor: DesktopBrowserControlDescriptor | undefined, supervised: boolean): boolean {
+  return descriptor === undefined && supervised
+}
+
+async function readAppOpeningDescriptor(): Promise<DesktopBrowserControlDescriptor | undefined> {
+  try {
+    return parseDesktopBrowserControlDescriptor(await readFile(desktopControlDescriptorPath(), 'utf8'))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    // Never remove an unreadable or incompatible descriptor to open an app.
+    throw error
+  }
+}
+
+/** Fixed Windows PowerShell 5.1 app driver using the same native C# source as Desktop.
+ * @param args - The exact user-authorized installed app name.
+ * @param descriptorPath - Trusted Host descriptor path, checked again before mutation.
+ * @returns A specialized invocation without arbitrary model source or arguments.
+ */
+export function windowsAppOpenInvocation(args: ComputerToolArgs, descriptorPath: string): ComputerInvocation {
+  validateComputerArgs(args)
+  if (args.action !== 'app_open' || args.app_name === undefined || descriptorPath.length === 0 || descriptorPath.includes('\0')) {
+    throw new TypeError('Invalid browser-hosted application opening invocation')
+  }
+  const source = [
+    "$ErrorActionPreference = 'Stop'",
+    "$ProgressPreference = 'SilentlyContinue'",
+    '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
+    '$session = (Get-Process -Id $PID).SessionId',
+    "if ($session -eq 0 -or -not @(Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session }).Count) { throw 'Application opening requires the interactive Windows session' }",
+    '$guard = [Action] {',
+    "  if ((Test-Path -LiteralPath $env:PHX_APP_DESCRIPTOR) -or @(Get-Process -Name Phoenix -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session }).Count) { throw 'Native Desktop broker appeared; use its authorized control instead' }",
+    "  if ($env:LOCALAPPDATA -and (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Phoenix\\desktop-control.json'))) { throw 'Native Desktop broker appeared; use its authorized control instead' }",
+    '}',
+    '$guard.Invoke()',
+    "$source = @'",
+    DESKTOP_APP_OPEN_CSHARP,
+    "'@",
+    'Add-Type -TypeDefinition $source',
+    '$native = [Phoenix.Desktop.WindowsInstalledAppNative]::new()',
+    '$result = [Phoenix.Desktop.DesktopAppOpenService]::OpenAsync($env:PHX_APP_NAME, $native, $guard, 25).GetAwaiter().GetResult()',
+    "$receipt = @{ schema='phoenix.app-open.v1'; appName=$env:PHX_APP_NAME; status=$result.Status }",
+    "if ($result.Hwnd -ne [IntPtr]::Zero) { $receipt.hwnd = '0x' + $result.Hwnd.ToInt64().ToString('x') }",
+    '$receipt | ConvertTo-Json -Compress',
+  ].join('\n')
+  return {
+    file: join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    argv: ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-Command', stdinScriptCommand],
+    env: { PHX_APP_NAME: args.app_name, PHX_APP_DESCRIPTOR: descriptorPath }, stdin: source, timeoutMs: 15_000,
   }
 }
 
@@ -722,7 +831,7 @@ async function runEmbeddedBrowserAction(
  * @returns The action with the same target until the model selects a different window.
  */
 export function computerActionWithPinnedTarget(args: ComputerToolArgs, pinnedTarget: string | undefined): ComputerToolArgs {
-  if (pinnedTarget === undefined || args.target !== undefined || args.action === 'focus'
+  if (pinnedTarget === undefined || args.target !== undefined || args.action === 'focus' || args.action === 'app_open'
     || args.action === 'windows' || args.action === 'windows_state' || isEmbeddedBrowserAction(args.action)) return args
   return { ...args, target: pinnedTarget }
 }
@@ -811,6 +920,15 @@ const KEY_COMBO = /^[A-Za-z0-9_+\-]+$/u
  */
 export function validateComputerArgs(args: ComputerToolArgs): void {
   validateTarget(args.target, args.action === 'focus')
+  if (args.action === 'app_open') {
+    if (typeof args.app_name !== 'string' || args.app_name.trim() !== args.app_name
+      || !/^[\p{L}\p{N} ._-]{2,80}$/u.test(args.app_name)
+      || Object.keys(args).some(key => key !== 'action' && key !== 'app_name')) {
+      throw new TypeError('app_open requires one literal registered application name and no other execution fields')
+    }
+    return
+  }
+  if (args.app_name !== undefined) throw new TypeError('app_name is only for app_open')
   if (isUiaAction(args.action)) {
     if (!args.target || !/^hwnd:0x[0-9a-f]{1,16}$/iu.test(args.target)) {
       throw new TypeError('UI Automation requires an exact hwnd:0x selector from computer windows')
@@ -1690,6 +1808,7 @@ export function windowsComputerInvocation(args: ComputerToolArgs): ComputerInvoc
   if (isEmbeddedBrowserAction(args.action)) {
     throw new Error('Embedded browser actions must use the Phoenix Desktop control channel')
   }
+  if (args.action === 'app_open') throw new Error('app_open requires the native desktop broker')
   if (args.action === 'windows_state') throw new Error('windows_state requires the native desktop broker')
   const env: Record<string, string> = { PHX_ACTION: args.action }
   putNumber(env, 'PHX_X', args.x)
@@ -1805,6 +1924,22 @@ export async function runWindowsComputerAction(args: ComputerToolArgs, signal?: 
     throw new Error('browser_login requires the origin-bound credential broker')
   }
 
+  if (args.action === 'app_open') {
+    if (sessionId === undefined) throw new Error('Application opening requires an owning conversation')
+    const descriptor = await readAppOpeningDescriptor()
+    const command = desktopAppOpenCommand(args, sessionId)
+    if (browserHostedAppOpenAllowed(descriptor, process.env.PHOENIX_UPDATE_SUPERVISED === '1')) {
+      const result = await executeComputerInvocation(windowsAppOpenInvocation(args, desktopControlDescriptorPath()), signal)
+      return JSON.stringify(validateAppOpenReceipt(result, command.appName))
+    }
+    if (descriptor?.schema !== LEGACY_DESKTOP_CONTROL_SCHEMA || descriptor.appOpen !== true) {
+      throw new Error('app_open requires a compatible native desktop broker and owning conversation')
+    }
+    const raw = await requestNamedPipeLine(`\\\\.\\pipe\\${descriptor.pipeName}`, JSON.stringify(command), signal, 12_000)
+    const reply = parseDesktopControlReply(raw, 'Phoenix Desktop application opening')
+    if (typeof reply.details !== 'string') throw new Error('Native application opening receipt absent')
+    return JSON.stringify(validateAppOpenReceipt(reply.details, command.appName))
+  }
   const descriptor = await readDesktopControlDescriptorIfAvailable()
   if (args.action === 'windows_state') {
     if (descriptor?.schema !== LEGACY_DESKTOP_CONTROL_SCHEMA) {
@@ -1983,7 +2118,7 @@ export async function resolveComputerWebLogin(
 
 function inputRisk(action: ComputerAction): { risk: 'low' | 'medium' | 'high'; reversible: boolean } {
   if (action === 'move' || action === 'scroll' || action === 'focus' || action === 'browser_focus') return { risk: 'low', reversible: true }
-  if (isEmbeddedBrowserAction(action)) return { risk: 'medium', reversible: true }
+  if (action === 'app_open' || isEmbeddedBrowserAction(action)) return { risk: 'medium', reversible: true }
   if (action === 'click' || action === 'double_click' || action === 'drag') return { risk: 'medium', reversible: false }
   return { risk: 'high', reversible: false }
 }
@@ -1999,6 +2134,7 @@ export function computerActionNeedsApproval(
   sandboxMode: SandboxMode | undefined,
   action: ComputerAction,
 ): boolean {
+  if (action === 'app_open') return computerModeForSandbox(sandboxMode) === 'interact'
   if (action === 'screenshot' || action === 'windows' || action === 'windows_state' || action === 'browser_inspect' || action === 'uia_inspect') return false
   return computerModeForSandbox(sandboxMode) === 'interact' && sandboxMode !== 'danger-full-access'
 }
@@ -2023,7 +2159,8 @@ async function authorizeComputerAction(
     agent,
     toolName: 'computer',
     callId: exec.callId,
-    reason: `Allow PHOENIX to perform desktop ${action.replace('_', ' ')}?`,
+    reason: action === 'app_open' ? `Allow PHOENIX to open or focus the installed app '${args.app_name}'?`
+      : `Allow PHOENIX to perform desktop ${action.replace('_', ' ')}?`,
     risk: risk.risk,
     reversible: risk.reversible,
     signal: exec.signal,
@@ -2158,6 +2295,7 @@ export function registerComputerTool(ctx: Context): void {
       'Use windows_state for live Windows foreground process name, native event counters and battery/AC state when relevant. No screenshots or PowerShell process needed; this is current state, not a recording of user activity. Compare revisions only during the same host lifetime and never poll repeatedly or launch model work for every event.',
       'Desktop Live is the automatic viewer for computer. Use action=windows then action=screenshot with target=hwnd:0x... '
       + 'from that list. This observes a covered window without focus. Do not search for another viewer tool or capture the full screen.',
+      'For an explicit request to open an installed Windows app, use system_app_search to resolve its exact display name, then computer app_open with app_name. Do not infer permission, submit paths/URLs/arguments, or retry an unverified launch. This requires compatible native Desktop or the official supervised local browser Host, and one-time approval.',
       'For native Windows apps, prefer semantic uia_inspect on an exact hwnd from windows, then uia_invoke/toggle/select/expand/collapse/set_value on a returned enabled element and supported pattern.',
       'UIA mutations require foreground focus, a fresh same-session inspection, and normal permissions; re-inspect after every action. No password fields or field values are exposed.',
       'UIA returns semantic receipts instead of automatic image attachments. Use screenshot when visual verification is needed; never equate dispatch with application-level success.',
@@ -2166,14 +2304,15 @@ export function registerComputerTool(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'computer',
-    description: 'Control the Windows desktop with window-aware actions. For web work in Phoenix Desktop, prefer browser_inspect/browser_fill_form/browser_click_text/browser_login over coordinate typing when possible. browser_login uses the origin-bound vault internally and never exposes the stored account secret to the model; browser_inspect returns labels/indexes but never current field values. An origin authorized for automatic access in Secure Ask has a one-time grant for unattended open/login/form/click work on that exact origin. The other browser_* actions command Phoenix\'s embedded WebView2 pane directly through the native desktop channel and never intentionally launch the system browser. Then use screenshot/click/type/key/scroll against the Phoenix window for full visual control. Before controlling any other external application, prefer windows -> focus(target) -> screenshot, then act. target may be a visible title/title substring, pid:1234, or hwnd:0x123ABC; when supplied, PHOENIX verifies that target is foreground before injecting input. A minimized target is never clicked from stale coordinates: call focus first, inspect its automatic fresh screenshot, then act. State-changing actions automatically attach a fresh post-action screenshot. Treat that screenshot as the source of truth and verify the visible outcome before the next action; status ok means the OS accepted the tool operation, not that the application-level goal succeeded. read-only is observe-only; workspace-write uses normal approval; danger-full-access is no-prompt desktop authority.',
+    description: 'Control the Windows desktop with window-aware actions. For web work in Phoenix Desktop, prefer browser_inspect/browser_fill_form/browser_click_text/browser_login over coordinate typing when possible. browser_login uses the origin-bound vault internally and never exposes the stored account secret to the model; browser_inspect returns labels/indexes but never current field values. An origin authorized for automatic access in Secure Ask has a one-time grant for unattended open/login/form/click work on that exact origin. The other browser_* actions command Phoenix\'s embedded WebView2 pane directly through the native desktop channel and never intentionally launch the system browser. Then use screenshot/click/type/key/scroll against the Phoenix window for full visual control. For an explicitly requested app, app_open uses the exact installed app_name, only with compatible native Desktop or supervised local browser Host and one-time authorization; never pass a path/URI/arguments. Before controlling any other external application, prefer windows -> focus(target) -> screenshot, then act. target may be a visible title/title substring, pid:1234, or hwnd:0x123ABC; when supplied, PHOENIX verifies that target is foreground before injecting input. A minimized target is never clicked from stale coordinates: call focus first, inspect its automatic fresh screenshot, then act. State-changing actions automatically attach a fresh post-action screenshot. Treat that screenshot as the source of truth and verify the visible outcome before the next action; status ok means the OS accepted the tool operation, not that the application-level goal succeeded. read-only is observe-only; workspace-write uses normal approval; danger-full-access is no-prompt desktop authority.',
     parameters: {
       action: {
         type: 'string',
         required: true,
-        enum: ['screenshot', 'windows', 'windows_state', 'focus', 'uia_inspect', 'uia_invoke', 'uia_toggle', 'uia_select', 'uia_expand', 'uia_collapse', 'uia_set_value', 'browser_open', 'browser_close', 'browser_back', 'browser_forward', 'browser_reload', 'browser_focus', 'browser_inspect', 'browser_fill_form', 'browser_click_text', 'browser_login', 'move', 'click', 'double_click', 'drag', 'type', 'key', 'scroll'],
+        enum: ['screenshot', 'windows', 'windows_state', 'focus', 'app_open', 'uia_inspect', 'uia_invoke', 'uia_toggle', 'uia_select', 'uia_expand', 'uia_collapse', 'uia_set_value', 'browser_open', 'browser_close', 'browser_back', 'browser_forward', 'browser_reload', 'browser_focus', 'browser_inspect', 'browser_fill_form', 'browser_click_text', 'browser_login', 'move', 'click', 'double_click', 'drag', 'type', 'key', 'scroll'],
         description: 'Desktop operation. browser_inspect reads visible text/form metadata without values; browser_fill_form fills inspected indexes; browser_click_text clicks visible button/link text; browser_login uses the origin-bound vault. Other browser_* actions control Phoenix\'s embedded WebView2 directly.',
       },
+      app_name: { type: 'string', description: 'Exact installed app name from system_app_search; only for app_open. No paths, URLs or arguments.' },
       target: { type: 'string', description: 'Top-level window selector: title/title substring, pid:1234, or hwnd:0x123ABC. Required for focus; embedded browser actions do not need it.' },
       element: { type: 'string', description: 'UIA element runtime ID from the last uia_inspect of this exact HWND.' },
       url: { type: 'string', description: 'URL or search text for browser_open. Phoenix validates it and navigates the embedded WebView2 directly.' },
@@ -2214,25 +2353,27 @@ export function registerComputerTool(ctx: Context): void {
       },
       render: (_args, value) => [{
         type: 'text',
-        text: value.action === 'windows_state'
-          ? `Native Windows state (read-only):\n${value.details ?? '{}'}`
-          : isUiaAction(value.action as ComputerAction)
-            ? `Windows UI Automation receipt (untrusted app metadata; verify the outcome):\n${value.details ?? '{}'}\nRe-inspect before another mutation; use screenshot if needed.`
-            : value.action === 'windows'
-              ? `Visible top-level windows:\n${value.details ?? '<none>'}`
-              : value.action === 'screenshot'
-                ? (value.postScreenshot ? 'Desktop screenshot captured and attached for the next model step.' : 'Desktop screenshot captured for Desktop Live, but not attached to the model.')
-                : value.action === 'browser_inspect'
-                  ? `Phoenix embedded browser inspection:\n${value.details ?? '{}'}`
-                  : value.action.startsWith('browser_')
-                    ? `Phoenix browser command ${value.action} dispatched.`
-                  + (value.details === undefined ? '' : `\n${value.details}`)
-                  + (value.postScreenshot
-                    ? '\nA fresh desktop screenshot was attached.'
-                    : '\nCall browser_inspect to verify the rendered page when needed.')
-                    : value.postScreenshot
-                      ? `Desktop ${value.action} input sent and a fresh post-action screenshot was attached. Verify the visible result before proceeding.`
-                      : `Desktop ${value.action} input sent.`,
+        text: value.action === 'app_open'
+          ? `Native application receipt: ${value.details ?? '{}'}\nopened_verified, existing_verified and focused_existing confirm an actual window. existing_verified means Windows did not permit foreground focus; never claim focus or type until verified. Do not repeat an unverified activation.`
+          : value.action === 'windows_state'
+            ? `Native Windows state (read-only):\n${value.details ?? '{}'}`
+            : isUiaAction(value.action as ComputerAction)
+              ? `Windows UI Automation receipt (untrusted app metadata; verify the outcome):\n${value.details ?? '{}'}\nRe-inspect before another mutation; use screenshot if needed.`
+              : value.action === 'windows'
+                ? `Visible top-level windows:\n${value.details ?? '<none>'}`
+                : value.action === 'screenshot'
+                  ? (value.postScreenshot ? 'Desktop screenshot captured and attached for the next model step.' : 'Desktop screenshot captured for Desktop Live, but not attached to the model.')
+                  : value.action === 'browser_inspect'
+                    ? `Phoenix embedded browser inspection:\n${value.details ?? '{}'}`
+                    : value.action.startsWith('browser_')
+                      ? `Phoenix browser command ${value.action} dispatched.`
+                    + (value.details === undefined ? '' : `\n${value.details}`)
+                    + (value.postScreenshot
+                      ? '\nA fresh desktop screenshot was attached.'
+                      : '\nCall browser_inspect to verify the rendered page when needed.')
+                      : value.postScreenshot
+                        ? `Desktop ${value.action} input sent and a fresh post-action screenshot was attached. Verify the visible result before proceeding.`
+                        : `Desktop ${value.action} input sent.`,
       }],
     },
     async execute(args: ComputerToolArgs, exec) {
@@ -2247,7 +2388,16 @@ export function registerComputerTool(ctx: Context): void {
       )
       const policy = sandboxPolicy?.resolve(session === undefined ? {} : { session })
       const sandboxMode = policy?.mode ?? deploymentDefault
+      if (args.action === 'app_open') {
+        assertComputerActionAllowed(computerModeForSandbox(sandboxMode), args.action)
+        const broker = await readAppOpeningDescriptor()
+        const local = browserHostedAppOpenAllowed(broker, process.env.PHOENIX_UPDATE_SUPERVISED === '1')
+        if (session === undefined || (!local && (broker?.schema !== LEGACY_DESKTOP_CONTROL_SCHEMA || broker.appOpen !== true))) {
+          throw new Error('Installed-app opening requires compatible native Desktop or the official supervised local browser Host.')
+        }
+      }
       await authorizeComputerAction(ctx, exec, effectiveArgs, sandboxMode)
+      if (args.action === 'app_open' && session !== undefined) selectedDesktopTargets.delete(session)
       if (isUiaAction(args.action)) {
         if (session === undefined || exec.agent?.session.header.origin === 'subagent') throw Error('UIA_OWNER_REQUIRED')
         const receipt = uiaReceipts.get(session)
@@ -2259,7 +2409,7 @@ export function registerComputerTool(ctx: Context): void {
           effectiveArgs = { ...effectiveArgs, uiaIdentity: receipt.identity }
         }
       } else if (session !== undefined) uiaReceipts.delete(session)
-      if (!isEmbeddedBrowserAction(args.action) && args.action !== 'windows' && args.action !== 'windows_state') {
+      if (!isEmbeddedBrowserAction(args.action) && args.action !== 'app_open' && args.action !== 'windows' && args.action !== 'windows_state') {
         const owner = String(exec.agent?.session.header.id ?? '')
         if (owner.length > 0) await prepareDesktopLivePreview(effectiveArgs, owner, exec.signal)
       }
@@ -2285,7 +2435,11 @@ export function registerComputerTool(ctx: Context): void {
           target: receipt.target.toLowerCase(), identity: receipt.identity, elements, expiresAt: Date.now() + 60_000,
         })
       }
-      if (session !== undefined && !isEmbeddedBrowserAction(args.action)
+      if (session !== undefined && args.action === 'app_open') {
+        selectedDesktopTargets.delete(session)
+        const receipt = validateAppOpenReceipt(output, args.app_name ?? '')
+        if (receipt.hwnd !== undefined) selectedDesktopTargets.set(session, 'hwnd:' + receipt.hwnd)
+      } else if (session !== undefined && !isEmbeddedBrowserAction(args.action)
         && args.action !== 'windows' && args.action !== 'windows_state' && args.action !== 'screenshot') {
         const observed = computerVerificationTarget({}, output)
         const selected = observed ?? normalizedDesktopTarget(effectiveArgs.target)
