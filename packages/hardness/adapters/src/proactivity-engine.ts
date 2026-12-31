@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { ScheduledMissionScope } from './mission-scope.ts'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { validateInitiativeDraft, type InitiativeDraft } from './initiative-draft.ts'
 
 /** Durable lifecycle states for a proactive task. */
 export type ProactivityTaskStatus = 'scheduled' | 'running' | 'completed' | 'failed' | 'paused' | 'cancelled'
@@ -41,12 +42,16 @@ export interface ProactivityHistoryEntry {
   readonly status: ProactivityHistoryStatus
   readonly summary?: string
   readonly error?: string
+  /** Bounded inert payload retained only for an explicitly approved draft occurrence. */
+  readonly draft?: InitiativeDraft
 }
 
 /** Owner direction, monotonic revision, and last superseded draft (never completion evidence). */
 export interface FinixInitiative {
   readonly revision: number
   readonly guidance: readonly string[]
+  /** Exact owner-approved mode; absent for all legacy read-only initiatives. */
+  readonly draftsAllowed?: true
   readonly checkpoint?: string
   /** Most recent occurrence confirmed visible in the authorized chat. */
   readonly deliveredNoticeId?: string
@@ -109,6 +114,8 @@ export interface CreateProactivityTaskInput {
   readonly executionPolicy?: 'companion-local' | 'companion-resident'
   /** Host-issued only by the immediate Finix chat path. */
   readonly companionInitiative?: true
+  /** Host-issued only by the approved start operation, never by steering. */
+  readonly companionInitiativeDrafts?: true
   readonly companionLocalVideo?: true
   /** Scope applied only to non-user followups created within an active mission. */
   readonly missionScope?: ScheduledMissionScope
@@ -133,6 +140,8 @@ export interface ProactivityExecution {
 /** Safe execution result retained as history and optionally passed from preparation to delivery. */
 export interface ProactivityExecutionResult {
   readonly summary?: string
+  /** Pure proposed payload; the engine decides whether to commit it. */
+  readonly draft?: InitiativeDraft
   /** Complete a recurring task immediately after this successful occurrence. */
   readonly terminal?: boolean
 }
@@ -335,7 +344,7 @@ function cloneTask(task: ProactivityTask): ProactivityTask {
   return { ...task, recurrence: { ...task.recurrence },
     ...(task.missionScope === undefined ? {} : { missionScope: { ...task.missionScope } }),
     ...(task.initiative === undefined ? {} : { initiative: { ...task.initiative, guidance: [...task.initiative.guidance] } }),
-    history: task.history.map(entry => ({ ...entry })) }
+    history: task.history.map(entry => ({ ...entry, ...(entry.draft===undefined?{}:{ draft:{ ...entry.draft } }) })) }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -356,6 +365,9 @@ function parseHistory(value: unknown): ProactivityHistoryEntry[] {
       || (raw.error !== undefined && typeof raw.error !== 'string')) {
       throw new Error('invalid proactivity history row')
     }
+    if(raw.draft!==undefined&&(raw.phase!=='deliver'||raw.status!=='completed'||typeof raw.summary!=='string'
+      ||!raw.summary.startsWith('Propuesta ')))throw Error('invalid initiative draft history')
+    const draft=raw.draft===undefined?undefined:validateInitiativeDraft(raw.draft)
     return {
       phase: raw.phase,
       scheduledFor: iso(raw.scheduledFor, 'history.scheduledFor'),
@@ -365,6 +377,7 @@ function parseHistory(value: unknown): ProactivityHistoryEntry[] {
       status: raw.status,
       ...(raw.summary === undefined ? {} : { summary: raw.summary }),
       ...(raw.error === undefined ? {} : { error: raw.error }),
+      ...(draft===undefined?{}:{ draft }),
     }
   })
 }
@@ -436,7 +449,8 @@ function parseTask(raw: unknown): ProactivityTask {
     if (!isRecord(value) || !Array.isArray(value.guidance)) throw new Error('invalid initiative')
     const guidance:unknown[]=value.guidance
     if (guidance.length > 20 || !guidance.every((note):note is string=>typeof note==='string'&&note.trim().length>0&&note.length<=500)
-      || value.revision !== guidance.length || (value.checkpoint !== undefined && (typeof value.checkpoint !== 'string' || value.checkpoint.length > 1200))
+      || value.revision !== guidance.length || (value.draftsAllowed!==undefined&&value.draftsAllowed!==true)
+      || (value.checkpoint !== undefined && (typeof value.checkpoint !== 'string' || value.checkpoint.length > 1200))
       || (value.deliveredNoticeId !== undefined && (typeof value.deliveredNoticeId !== 'string'
         || !history.some(row => row.idempotencyKey === value.deliveredNoticeId && row.phase === 'deliver'
           && row.status === 'completed' && typeof row.summary === 'string')))
@@ -446,9 +460,13 @@ function parseTask(raw: unknown): ProactivityTask {
       || raw.missionScope !== undefined || raw.visibility !== 'visible'
       || recurrence.kind !== 'interval' || recurrence.everyMs < 300000 || recurrence.everyMs > 3600000) throw new Error('invalid initiative')
     initiative = { revision:guidance.length,guidance:[...guidance],
+      ...(value.draftsAllowed===true?{ draftsAllowed:true as const }:{}),
       ...(typeof value.checkpoint === 'string' ? { checkpoint:value.checkpoint } : {}),
       ...(typeof value.deliveredNoticeId === 'string' ? { deliveredNoticeId:value.deliveredNoticeId } : {}) }
   }
+  const drafts=history.flatMap(row=>row.draft===undefined?[]:[row.draft])
+  if(drafts.length>16||(drafts.length>0&&initiative?.draftsAllowed!==true)
+    ||new Set(drafts.map(draft=>draft.sha256)).size!==drafts.length)throw Error('invalid initiative draft scope or quota')
   const missionScope = raw.missionScope
   if (missionScope !== undefined && (!isRecord(missionScope)
     || typeof missionScope.sessionId !== 'string' || missionScope.sessionId.length === 0
@@ -667,6 +685,8 @@ export class ProactivityEngine {
       if (input.executionPolicy === 'companion-local' && (input.delivery !== 'work' || input.condition !== undefined)) throw new Error('companion-local requires private work without a condition watch')
       if (input.executionPolicy === 'companion-resident' && (input.createdBy !== 'system' || input.delivery !== 'work' || input.condition !== undefined || input.preparationInstruction !== undefined)) throw new Error('invalid companion-resident policy')
       const initiativeRequest:unknown=input.companionInitiative
+      const draftsRequest:unknown=input.companionInitiativeDrafts
+      if(draftsRequest!==undefined&&(draftsRequest!==true||initiativeRequest!==true))throw Error('invalid initiative draft scope')
       if (initiativeRequest !== undefined) {
         if (initiativeRequest !== true || input.createdBy !== 'user' || input.executionPolicy !== 'companion-local'
           || input.delivery !== 'work' || !input.targetAgentId || input.companionLocalVideo !== undefined
@@ -678,6 +698,7 @@ export class ProactivityEngine {
         const existing = snapshot.tasks.find(item => item.initiative !== undefined && item.status !== 'cancelled' && item.status !== 'completed')
         if (existing !== undefined) {
           if (existing.targetAgentId === input.targetAgentId && existing.instruction === input.instruction
+            && (existing.initiative?.draftsAllowed===true)===(draftsRequest===true)
             && JSON.stringify(existing.recurrence) === JSON.stringify(normalizedRecurrence)) return cloneTask(existing)
           throw new Error('A standing Finix initiative already exists; steer or pause it instead')
         }
@@ -703,7 +724,8 @@ export class ProactivityEngine {
         ...(input.targetAgentId === undefined ? {} : { targetAgentId: nonEmpty(input.targetAgentId, 'targetAgentId') }),
         ...(input.executionPolicy === undefined ? {} : { executionPolicy: input.executionPolicy }),
         ...(input.companionLocalVideo === true ? { companionLocalVideo: true } : {}),
-        ...(input.companionInitiative === true ? { initiative: { revision:0, guidance:[] } } : {}),
+        ...(input.companionInitiative === true ? { initiative: { revision:0, guidance:[],
+          ...(draftsRequest===true?{ draftsAllowed:true as const }:{}) } } : {}),
         ...(input.missionScope === undefined || input.createdBy === 'user' ? {} : {
           missionScope: {
             sessionId: nonEmpty(input.missionScope.sessionId, 'missionScope.sessionId'),
@@ -1009,13 +1031,23 @@ export class ProactivityEngine {
           return cloneTask(next)
         }
         const externallyStopped = current.status === 'cancelled' || current.status === 'paused'
+        let draft:InitiativeDraft|undefined
+        if(!externallyStopped&&current.status==='running'&&phase==='deliver'
+          &&leased.initiative?.draftsAllowed===true&&current.initiative?.draftsAllowed===true
+          &&result.draft!==undefined&&result.summary?.startsWith('Propuesta ')){
+          try{
+            const candidate=validateInitiativeDraft(result.draft)
+            const prior=current.history.flatMap(row=>row.draft===undefined?[]:[row.draft])
+            if(prior.length<16&&!prior.some(item=>item.sha256===candidate.sha256))draft=candidate
+          }catch{/* Invalid payload remains a proposal, never a saved artifact. */}
+        }
         const next: ProactivityTask = {
           ...current,
           status: externallyStopped ? current.status : result.terminal === true ? 'completed' : 'scheduled',
           updatedAt: finishedAt,
           history: [...current.history, {
             phase, scheduledFor, idempotencyKey, startedAt, finishedAt, status: 'completed',
-            ...(result.summary === undefined ? {} : { summary: result.summary }),
+            ...(result.summary === undefined ? {} : { summary: result.summary }), ...(draft===undefined?{}:{ draft }),
           }],
         }
         await this.commit(state.tasks.map(item => item.id === taskId ? next : item))

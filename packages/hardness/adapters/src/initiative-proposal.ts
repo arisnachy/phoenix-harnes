@@ -21,6 +21,19 @@ export const INITIATIVE_OUTPUT_SCHEMA: ObjectJsonSchema = {
   required:['kind'],
 }
 
+/** Opt-in schema. The legacy read-only initiative never receives this field. */
+export const INITIATIVE_DRAFT_OUTPUT_SCHEMA: ObjectJsonSchema = {
+  ...INITIATIVE_OUTPUT_SCHEMA,
+  properties:{ ...INITIATIVE_OUTPUT_SCHEMA.properties,draft:{
+    type:'object',additionalProperties:false,properties:{
+      kind:{ type:'string',enum:['document','numeric-tool'] },
+      body:{ type:'string',description:'Actual useful inert plain-text document, only for document kind.' },
+    },required:['kind'],
+  } },
+}
+
+/** Produce a material new inert artifact only within the owner-approved draft mode. */
+export const INITIATIVE_DRAFT_OUTPUT_GUIDE = 'Drafts are explicitly enabled for this task. If useful, return draft.kind=document with a complete original plain-text checklist, brief, or prototype specification in draft.body (no data from unapproved sources). For a new numeric tool, call phoenix_amplifier recipe-test with three to eight distinct synthetic fixtures, and return draft.kind=numeric-tool only after a successful current-cycle receipt. No executable installation, filesystem path, credential, publication, external action or permission change. The Host will preserve the draft for review; never claim it has been promoted or independently validated.'
 /** Bounded original initiative guidance distinguishing observed receipts from hypotheses.
  */
 export const INITIATIVE_OUTPUT_GUIDE = [
@@ -106,3 +119,5 @@ export function initiativeSummary(structured: unknown, history: readonly string[
     ...(raw.basis==='observed'&&evidence!==undefined?['Evidencia de ejecución: '+evidence+'. La propuesta aún requiere comprobación.']:[]),
   ].join('\n')
 }
+
+export { prepareInitiativeDraft, validateInitiativeDraft } from './initiative-draft.ts'

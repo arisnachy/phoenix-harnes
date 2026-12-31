@@ -250,3 +250,38 @@ describe('Agent', () => {
     )
   })
 })
+
+describe('native Finix draft attachments',()=>{
+  const summary='Propuesta por evaluar: Inventario\nProblema: Faltan controles diarios.\nIdea: Crear una lista de verificación local.\nPróxima prueba: Revisar tres datos ficticios.'
+  const sha='a'.repeat(64)
+  const ref={ attachmentId:'sha256:'+sha,mediaType:'text/plain',name:'finix-draft-'+sha.slice(0,16)+'.txt',bytes:100 }
+  const publicText=summary+'\nBorrador local: '+ref.name+' (archivo de revisión; no instalado).'
+  it('presents an actual approved inert draft as a native assistant file without another model request',async()=>{
+    const adapter=new MockAdapter([textResponse('unexpected model response')])
+    const ctx=await harness(adapter)
+    try{
+      const agent=ctx.agentLoop.create(SessionId('finix-native-draft'),{ provider:'mock',model:'mock' })
+      agent.followup(createUserMessage({ content:[{ type:'text',text:publicText },{ type:'file',attachment:ref as never }],
+        source:{ kind:'plugin',plugin:'hardness-finix-initiative',form:'notice',summary:summary.split('\n')[0]! } }))
+      await agent.whenIdle()
+      expect(adapter.requests).toHaveLength(0)
+      const event=agent.session.events.findLast(row=>row.type==='assistant/message')
+      expect(event?.type==='assistant/message'&&event.data.message.content).toEqual([{ type:'text',text:publicText },{ type:'file',attachment:ref }])
+    }finally{await ctx.fiber.dispose()}
+  })
+  it('fails closed when a privileged initiative notice has a mismatched attachment or unsafe filename',async()=>{
+    const adapter=new MockAdapter([textResponse('unexpected model response')])
+    const ctx=await harness(adapter)
+    try{
+      const agent=ctx.agentLoop.create(SessionId('finix-invalid-draft'),{ provider:'mock',model:'mock' })
+      agent.followup(createUserMessage({ content:[{ type:'text',text:publicText },{ type:'file',attachment:{ ...ref,name:'../secret.exe' } as never }],
+        source:{ kind:'plugin',plugin:'hardness-finix-initiative',form:'notice',summary:summary.split('\n')[0]! } }))
+      await agent.whenIdle()
+      expect(adapter.requests).toHaveLength(0)
+      const event=agent.session.events.findLast(row=>row.type==='assistant/message')
+      expect(event?.type==='assistant/message'&&event.data.message.content).toEqual([{ type:'text',text:'No se pudo verificar el aviso nativo de Finix.' }])
+      const input=agent.session.events.findLast(row=>row.type==='user/message')
+      expect(input?.type==='user/message'&&input.data.content.some(block=>block.type==='file')).toBe(false)
+    }finally{await ctx.fiber.dispose()}
+  })
+})
