@@ -126,3 +126,14 @@
   color: var(--dsw-alias-label-secondary, var(--dsh-boot-label-secondary));
   white-space: pre-wrap;
 }
+
+.retry {
+  align-self: flex-start;
+  border: 1px solid var(--dsh-boot-border);
+  border-radius: 8px;
+  padding: 8px 14px;
+  background: var(--dsh-boot-bg);
+  color: var(--dsh-boot-label-primary);
+  font: inherit;
+  cursor: pointer;
+}
