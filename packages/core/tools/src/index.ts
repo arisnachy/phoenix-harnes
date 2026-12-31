@@ -492,6 +492,35 @@ function installedAppInitialCapabilities(text: string, query: string): readonly 
   return ['system_app_search', 'computer']
 }
 
+/** Route explicit connected-document reads before ordinary public navigation; no permission grant. */
+function googleWorkspaceReadCapabilities(query: string): readonly string[] | undefined {
+  // Dedicated read-only Google document tools outrank generic web/path tools.
+  // Offering a schema is only discovery; broker OAuth and scoped restrictions still govern execution.
+  const googleClause = query.split(/[!?;\r\n]+|\.(?=\s|$)/u, 1)[0] ?? ''
+  const positiveGoogle = googleClause.split(/\b(?:sin|without|no|nunca|never|do not|don't)\b/u, 1)[0] ?? ''
+  const googleReader = new RegExp(
+    String.raw`^(?:(?:por favor[\s,]+|please\s+|puedes\s+|podrias\s+|can you\s+|quiero que\s+))?`
+    + String.raw`(?:lee\w*|abre\w*|revisa\w*|verifica\w*|consulta\w*|muestra\w*|lista\w*|resume\w*|read|open|check|show|list|summarize)\b`,
+    'u',
+  )
+  if (googleReader.test(positiveGoogle.trimStart())) {
+    const docs = /\bgoogle docs\b|https:\/\/docs\.google\.com\/document\/d\//u.test(positiveGoogle)
+    const sheets = /\bgoogle sheets\b|https:\/\/docs\.google\.com\/spreadsheets\/d\//u.test(positiveGoogle)
+    const slides = /\bgoogle slides\b|https:\/\/docs\.google\.com\/presentation\/d\//u.test(positiveGoogle)
+    const denyRemote =
+      /\b(?:sin|no|nunca|without|never|do not|don't)\b[^.!?]{0,55}\b(?:internet|online|web|nube|cloud|conectores|connectors)\b/u
+    if (docs || sheets || slides) {
+      if (denyRemote.test(googleClause)) return []
+      const readers: string[] = []
+      if (docs) readers.push('google_docs_read')
+      if (sheets) readers.push('google_sheets_metadata', 'google_sheets_read_range')
+      if (slides) readers.push('google_slides_metadata', 'google_slides_read_page')
+      return [...readers, 'google_drive_search', 'connector_list']
+    }
+  }
+  return undefined
+}
+
 /** High-confidence personal workflows. The caller still filters by the visible
  * authorized catalog; offering a schema never approves a write or connector action. */
 function personalAssistantInitialCapabilities(text: string, query: string): readonly string[] | undefined {
@@ -501,6 +530,9 @@ function personalAssistantInitialCapabilities(text: string, query: string): read
     && /\b(?:cuantas?|cuantos?|cuenta|count|how many|revisa|verifica)\b/u.test(presenceQuery)
     && /\b(?:ventanas?|pestanas?|tabs?|windows?)\b/u.test(presenceQuery)
     && /\bphoenix\b/u.test(presenceQuery))return ['phoenix_desktop_presence']
+
+  const nativeGoogle = googleWorkspaceReadCapabilities(query)
+  if (nativeGoogle !== undefined) return nativeGoogle
 
   const app = installedAppInitialCapabilities(text, query)
   if (app !== undefined) return app
@@ -2027,12 +2059,13 @@ export class ToolRuntime extends Service {
         this.temporaryOversized.delete(agent)
       }
       if (localDiscovery(agent) && !this.imageIntent(agent, policyText)) this.nativeImageFirst.delete(agent)
-      const reading = this.nativeImageFirst.has(agent) ? undefined : parsePublicReading(text)
-      const navigation = this.nativeImageFirst.has(agent) ? undefined : parsePublicNavigation(text)
+      const nativeGoogleRead = googleWorkspaceReadCapabilities(query) !== undefined
+      const reading = this.nativeImageFirst.has(agent) || nativeGoogleRead ? undefined : parsePublicReading(text)
+      const navigation = this.nativeImageFirst.has(agent) || nativeGoogleRead ? undefined : parsePublicNavigation(text)
       if (reading !== undefined) this.publicNavigationByScope.set(agent, { ...reading, reading: true, phase: 'start' })
       else if (navigation === undefined) this.publicNavigationByScope.delete(agent)
       else this.publicNavigationByScope.set(agent, { ...navigation, phase: 'start' })
-      if (reading === undefined && navigation === undefined && !this.nativeImageFirst.has(agent)) {
+      if (!nativeGoogleRead && reading === undefined && navigation === undefined && !this.nativeImageFirst.has(agent)) {
         const requested = /^(?:abre|abrir|lee|leer|visita|open|read|visit|fetch)\s+(https?:\/\/[^\s<>"']+)/iu.exec(text.trim())?.[1]
         const readsPageText = /\b(?:lee|leer|contenido|recupera|titulares|noticias|verifica|read|content|retrieve|headlines|news|verify)\b/u
         if (requested !== undefined && readsPageText.test(localDiscoveryText(text))) {
