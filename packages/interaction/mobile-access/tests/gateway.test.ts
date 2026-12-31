@@ -5,14 +5,14 @@ import { Pairings } from '../src/protocol.ts'
 import { generateKeyPairSync, sign } from 'node:crypto'
 import { rootCertificates } from 'node:tls'
 
-test('no wildcard, stale, public, loopback or host listener', () => {
-  for (const ip of ['0.0.0.0','8.8.8.8','127.0.0.1','10.0.0.4']) assert.throws(() => bindAllowed(ip, 9443, ['10.0.0.3']))
-  for (const port of [3080, 80, 0, 70000]) assert.throws(() => bindAllowed('10.0.0.3', port, ['10.0.0.3']))
+void test('no wildcard, stale, public, loopback or host listener', () => {
+  for (const ip of ['0.0.0.0','8.8.8.8','127.0.0.1','10.0.0.4']) assert.throws(() => { bindAllowed(ip, 9443, ['10.0.0.3']) })
+  for (const port of [3080, 80, 0, 70000]) assert.throws(() => { bindAllowed('10.0.0.3', port, ['10.0.0.3']) })
   bindAllowed('10.0.0.3', 9443, ['10.0.0.3'])
   assert.match(certificatePin(rootCertificates[0]!), /^[a-f0-9]{64}$/u)
 })
 
-test('strict routes and signed dispatch only after local approval', async () => {
+void test('strict routes and signed dispatch only after local approval', async () => {
   const pairs = new Pairings()
   const token = pairs.invite('private','only',['session.read'])
   const keys = generateKeyPairSync('ec',{ namedCurve:'prime256v1' })
@@ -32,7 +32,7 @@ test('strict routes and signed dispatch only after local approval', async () => 
   await assert.rejects(call('/command',body))
 })
 
-test('signed notices-only snapshot retains read scope, never carries bodies and rejects replay or revocation',async()=>{
+void test('signed notices-only snapshot retains read scope, never carries bodies and rejects replay or revocation',async()=>{
   const { sessionDispatch }=await import('../src/session-dispatch.ts')
   const { createUserMessage }=await import('../../../llm/llm/src/message.ts')
   const pairs=new Pairings(),token=pairs.invite('private','only',['session.read'])
@@ -48,7 +48,7 @@ test('signed notices-only snapshot retains read scope, never carries bodies and 
   const dispatch=sessionDispatch('private',()=>agent as never,createUserMessage)
   const device=pairs.claim(token,key,signBody(token))
   const body=(counter:number,session='only')=>JSON.stringify({ version:1,deviceId:device,workspace:'private',session,counter,
-    timestamp:Date.now(),requestId:'notice-'+counter,command:{ kind:'session.read',noticesOnly:true } })
+    timestamp:Date.now(),requestId:`notice-${counter}`,command:{ kind:'session.read',noticesOnly:true } })
   const request=(data:string)=>route(pairs,'/command',data,signBody(data),dispatch)
   await assert.rejects(request(body(1)))
   pairs.confirm(device)

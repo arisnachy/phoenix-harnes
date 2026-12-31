@@ -92,7 +92,7 @@ export function sessionDispatch(
       const notice = row.data.verifiedNativeNotice
       const source = row.data.message.source
       return (notice === 'finix-initiative' || notice === 'local-file-wake' || notice === 'native-reminder')
-        && source.kind === 'model' && source.provider === 'phoenix-host' && source.model === notice
+        && source.provider === 'phoenix-host' && source.model === notice
         && row.surfaceOp === 'append'
     })?.seq ?? 0
     if (input.command.noticesOnly) return { status:agent.status,latestNativeNoticeSeq }
