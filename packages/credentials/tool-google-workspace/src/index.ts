@@ -21,6 +21,10 @@ import {
   sheetRange, encodeRange, projectDocument, projectSheetsMetadata, projectSheetRange, projectSlidesMetadata, projectSlidePage,
 } from './office-reads.ts'
 import { readableGmailMessage } from './gmail-readable.ts'
+import {
+  parseDocsCopyAppend, projectPrivateDriveRoot, verifyDocsCopySource, verifyPrivateDocsCopy,
+  assertOwnerOnlyPermissions, readEditableDocsTab, buildDocsAppendRequest, verifyDocsAppendReadback,
+} from './office-edits.ts'
 import { parseGmailReply, gmailReplyPreview, gmailReplyMetadataPath, verifyGmailReplyMetadata } from './gmail-reply.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
@@ -112,10 +116,11 @@ function clampInteger(value: number | undefined, fallback: number, min: number, 
   return Math.min(max, Math.max(min, Math.trunc(resolved)))
 }
 
-async function call(ctx: Context, request: GoogleApiRequest): Promise<WorkspaceToolResult> {
+async function call(ctx: Context, request: GoogleApiRequest,
+  dispatch = (request: GoogleApiRequest) => ctx.googleApi.request(request)): Promise<WorkspaceToolResult> {
   const sending = request.service === 'gmail' && request.method === 'POST'
     && /^users\/[^/]+\/messages\/send$/u.test(request.path.split('?')[0] ?? '')
-  const response = await ctx.googleApi.request(request).catch((error: unknown) => {
+  const response = await dispatch(request).catch((error: unknown) => {
     if (!sending || request.signal?.aborted || (error instanceof Error && error.name.startsWith('Authorization'))) throw error
     throw new ToolOutcomeUnknownError('Envío sin confirmar. Comprueba Enviados antes de repetir.')
   })
@@ -165,12 +170,18 @@ function reviewExternalChange(reason: string, prior: PreToolDecision): PreToolDe
 /** The native tool registry's shared approval gate covers every model and code-mode call. */
 function installWorkspaceMutationReview(ctx: Context): void {
   ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
-    if (!['gmail_send', 'gmail_reply', 'google_calendar_create_event', 'google_workspace_request'].includes(exec.name)) return next()
+    if (!['gmail_send', 'gmail_reply', 'google_calendar_create_event', 'google_workspace_request', 'google_docs_copy_append'].includes(exec.name)) return next()
     const prior = await next()
     if (prior.kind === 'deny') return prior
     const raw = exec.arguments
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { kind: 'deny', reason: 'Invalid action arguments.' }
     const args = raw as Record<string, unknown>
+    if (exec.name === 'google_docs_copy_append') {
+      try {
+        const edit = parseDocsCopyAppend(args)
+        return reviewExternalChange(`Autoriza crear una copia privada en Mi unidad y agregar este texto exacto; el original no cambia.\nDocumento original: ${edit.sourceId}\nTitulo de copia: ${edit.title}\nPestana: ${edit.tabId}\n\nTexto:\n${edit.text}`, prior)
+      } catch { return { kind: 'deny', reason: 'Se requiere el documento, titulo privado, pestana y texto exactos.' } }
+    }
     if (exec.name === 'gmail_reply') {
       try { return reviewExternalChange(gmailReplyPreview(parseGmailReply(args)), prior) }
       catch { return { kind: 'deny', reason: 'La respuesta requiere cuenta, hilo, destinatario, asunto y texto completos.' } }
@@ -489,6 +500,62 @@ export function apply(ctx: Context): void {
       return boundedRead(result, data => projectDocument(data, id, metadataOnly, max))
     },
     presentCall: args => ({ card: 'generic', title: 'Read Google Docs', kind: 'search', rawInput: args.metadata_only ? 'Metadata' : 'Document text' }),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'google_docs_copy_append',
+    description: 'Create a private owner-only copy of a specific native Google Docs document and append exact literal text to one supported text-only tab. '
+      + 'Requires user approval; never edits the original, shares the copy, or blindly retries a write. Use google_docs_read metadata to obtain the exact tab ID. Requires native Google OAuth for Drive and Docs.',
+    parameters: {
+      document_id: { type: 'string', required: true, description: 'Exact source Google Docs ID or canonical URL.' },
+      destination_title: { type: 'string', required: true, description: 'Exact single-line title for the new private copy.' },
+      tab_id: { type: 'string', required: true, description: 'Exact existing Google Docs tab ID.' },
+      text: { type: 'string', required: true, description: 'Exact literal text to append (up to 9000 characters), including any approved leading newlines.' },
+    },
+    output: OUTPUT,
+    async execute(args, exec) {
+      const edit = parseDocsCopyAppend(args)
+      return ctx.googleApi.nativeWorkspaceTransaction(['drive','docs'], async (dispatch) => {
+        const json = async (request: GoogleApiRequest): Promise<JsonValue> => {
+          const result = await call(ctx, { ...request, signal: exec.signal }, dispatch)
+          if (result.truncated || result.data === null || typeof result.data !== 'object' || Array.isArray(result.data)) throw Error('Google response is incomplete or not a verified object.')
+          return result.data
+        }
+        const driveFields = 'id,name,mimeType,ownedByMe,trashed,driveId,parents,capabilities(canCopy)'
+        const getFile = (id: string) => json({ service: 'drive', method: 'GET', path: 'files/' + id + '?' + new URLSearchParams({ fields:driveFields }) })
+        const permissions = (id: string) => json({ service: 'drive', method: 'GET', path: 'files/' + id + '/permissions?' + new URLSearchParams({ fields:'nextPageToken,permissions(id,type,role,deleted,pendingOwner)',pageSize:'100' }) })
+        const getDoc = (id: string) => json({ service:'docs',method:'GET',path:'documents/' + id + '?' + new URLSearchParams({ includeTabsContent:'true',suggestionsViewMode:'SUGGESTIONS_INLINE',fields:documentFields(false).replace('documentId,title,','documentId,title,revisionId,') }) })
+        verifyDocsCopySource(await getFile(edit.sourceId), edit.sourceId)
+        const rootId = projectPrivateDriveRoot(await getFile('root'))
+        const ownerId = assertOwnerOnlyPermissions(await permissions(rootId))
+        const sourceBefore = readEditableDocsTab(await getDoc(edit.sourceId), edit.sourceId, edit.tabId)
+        buildDocsAppendRequest(sourceBefore, edit.text)
+        let copyId: string | undefined
+        try {
+          const created = await json({ service:'drive',method:'POST',path:'files/' + edit.sourceId + '/copy?' + new URLSearchParams({ ignoreDefaultVisibility:'true',fields:driveFields }),
+            headers:{ 'content-type':'application/json' },body:JSON.stringify({ name:edit.title,parents:[rootId] }) })
+          copyId = verifyPrivateDocsCopy(created, edit.sourceId, edit.title, rootId).id
+          const verifyPrivacy = async (verifiedCopyId: string) => {
+            if (verifyPrivateDocsCopy(await getFile(verifiedCopyId), edit.sourceId, edit.title, rootId).id !== copyId
+              || assertOwnerOnlyPermissions(await permissions(verifiedCopyId)) !== ownerId) throw Error('Copy privacy or owner identity could not be confirmed.')
+          }
+          await verifyPrivacy(copyId)
+          const before = readEditableDocsTab(await getDoc(copyId), copyId, edit.tabId)
+          if (before.text !== sourceBefore.text) throw Error('The copy and reviewed source text differ; no edit was sent.')
+          const patch = buildDocsAppendRequest(before, edit.text)
+          const updated = await json({ service:'docs',method:'POST',path:'documents/' + copyId + ':batchUpdate',headers:{ 'content-type':'application/json' },body:JSON.stringify(patch) })
+          if (Array.isArray(updated) || updated === null || typeof updated !== 'object' || updated.documentId !== copyId || !Array.isArray(updated.replies) || updated.replies.length !== 1) throw Error('The write receipt could not be verified.')
+          const after = readEditableDocsTab(await getDoc(copyId), copyId, edit.tabId)
+          verifyDocsAppendReadback(before, after, edit.text)
+          await verifyPrivacy(copyId)
+          return { status:200,ok:true,truncated:false,data:{ sourceId:edit.sourceId,copyId,title:edit.title,tabId:edit.tabId,verified:true,url:'https://docs.google.com/document/d/' + copyId + '/edit' } }
+        } catch {
+          throw new ToolOutcomeUnknownError(copyId
+            ? `Copia ${copyId}: no se pudo confirmar la operacion completa. El original no fue modificado; verifica la copia antes de repetir. No se borro ni compartio nada automaticamente.`
+            : 'Creacion de copia sin confirmar. El original no fue modificado. Verifica Mi unidad antes de repetir; no se creo otra copia automaticamente.')
+        }
+      }, exec.signal)
+    },
+    presentCall: args => ({ card:'generic',title:'Edit private Google Docs copy',kind:'execute',rawInput:{ document:args.document_id,title:args.destination_title,tab:args.tab_id } }),
   }))
   ctx.tools.register(defineTool({
     name: 'google_sheets_metadata',

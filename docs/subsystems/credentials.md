@@ -251,6 +251,15 @@ Google Host broker. OAuth material never leaves this service instance.
  */
 async inspect(): Promise<AuthorizationTelemetry | undefined>
 
+/** Run a bounded multi-service operation against one native OAuth grant.
+ * No provider fallback, account switch or automatic replay is allowed inside a mutation sequence.
+ * @param services - Fixed allowed Google services whose scopes must all exist.
+ * @param operation - Trusted Host callback using the pinned requester.
+ * @param signal - Cancellation for the entire transaction.
+ * @returns The result of the bounded operation.
+ */
+async nativeWorkspaceTransaction<T>(services: readonly GoogleWorkspaceService[], operation: (request: (request: GoogleApiRequest) => Promise<GoogleApiResponse>) => Promise<T>, signal?: AbortSignal): Promise<T>
+
 /**
  * Execute one request inside a fixed Google service boundary.
  * @param request - bounded Google service request.

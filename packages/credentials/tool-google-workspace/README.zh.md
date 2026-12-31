@@ -4,7 +4,7 @@
 
 这是基于 Host 所有的 `ctx.googleApi` broker 的面向模型 Gmail、Google Calendar、Google Drive 与受限高级 Google Workspace 工具。该包永远不会接收 OAuth access token、refresh token、authorization code、PKCE verifier 或任意目标 URL：Host broker 固定每个 Google API 根地址和所需 scope，并只在最终网络边界注入 Bearer token。
 
-专用工具覆盖 Gmail 搜索/读取/发送、Calendar 事件列表/创建、Drive 和 Contacts 搜索，以及受限的只读 Docs、Sheets 和 Slides 操作。`google_workspace_request` 是尚未拥有专用工具的 Workspace 操作的受限补充入口；它仍只接受一个枚举的 Google 服务和该服务下的相对路径。
+专用工具涵盖 Gmail 搜索/读取/发送、Calendar 事件列表/创建、Drive 与 Contacts 搜索，以及有界的 Docs、Sheets、Slides 读取和明确的 Docs 私有副本追加文本功能。`google_workspace_request` 用于尚无专用工具的 Workspace 操作；它仅接受枚举的 Google 服务以及该服务根路径下的相对路径。
 
 ## 专用文档读取
 
@@ -14,13 +14,19 @@
 
 这些工具使用固定服务路径和字段掩码，仅通过现有 broker 发出 GET 请求，不增加 OAuth scope。文本和单元格是不可信数据。授权被拒、响应格式错误、身份不匹配或原始响应过大时均以安全方式拒绝。
 
+## Google Docs 私有副本编辑
+
+- `google_docs_copy_append` 需要准确的源文档 ID、新的私有副本标题、现有标签页 ID 和要追加的原文。执行前必须让用户完整审阅并授权。
+- 使用同一已授权的原生 Drive 和 Docs OAuth 会话，不切换帐号、不回退到 CLI、不共享副本、不修改源文档，也不自动重复结果不明确的写入。
+- 核对账户拥有的根目录和副本权限、原文与副本文本、指定版本的写入，以及独立回读验证。复杂排版及 Sheets/Slides 编辑仍待实现。
+
 ## 模型体验
 
 ### 已连接的 Google Workspace 工具
 
 #### 模型看到什么
 
-当该包和 `googleApi` 服务挂载后，模型会获得稳定的 Gmail、Calendar、Drive、Contacts 与文档读取 JSON 工具 schema，以及受限高级请求工具。模型只看到操作参数和不含秘密的 API 结果。授权由用户通过 Phoenix Settings 完成，并保持在模型请求之外。
+挂载 `googleApi` 服务和工具包后，模型会收到稳定的 Gmail、Calendar、Drive、Contacts、文档读取及私有副本追加操作的 JSON schema，以及有界的高级请求工具。模型只会看到操作参数和不含凭据的 API 结果。用户通过 Phoenix Settings 授权，此过程不进入模型请求。
 
 ##### 工具 schema
 
@@ -40,5 +46,5 @@ See the generated Google Workspace entries in [the tool catalog](../../../docs/t
 
 - Google OAuth 通过宿主管理的持久授权记录和静默令牌刷新，可在 Phoenix 正常重启后继续使用。默认本地凭据提供方仅允许所有者访问，但无法隔离蓄意恶意的同 UID 进程。需要更强隔离的部署应采用操作系统隔离的提供方。
 - Google installed application 会在一次 consent 流程中请求配置好的 Workspace scope 集合；未授予 scope 的能力会 fail closed，并需要显式重新连接来改变授权。
-- Docs、Sheets 和 Slides 的专用操作仅用于读取。较少使用的操作仍通过现有受限的 `google_workspace_request` 及变更审批。
+- Sheets 和 Slides 专用工具仍为只读；Docs 仅支持明确授权的私有副本追加编辑。其他操作使用现有的 `google_workspace_request` 以及变更审批机制。
 - 高级请求工具故意不接受任意 URL、调用方认证 header、cookie 或调用方选择的 OAuth scope。

@@ -1084,6 +1084,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'sanitized Google account and service capability telemetry, when connected.',
       },
       {
+        signature: 'async nativeWorkspaceTransaction<T>(services: readonly GoogleWorkspaceService[], operation: (request: (request: GoogleApiRequest) => Promise<GoogleApiResponse>) => Promise<T>, signal?: AbortSignal): Promise<T>',
+        description: 'Run a bounded multi-service operation against one native OAuth grant. No provider fallback, account switch or automatic replay is allowed inside a mutation sequence.',
+        parameters: [{ name: 'services', description: 'Fixed allowed Google services whose scopes must all exist.' }, { name: 'operation', description: 'Trusted Host callback using the pinned requester.' }, { name: 'signal', description: 'Cancellation for the entire transaction.' }],
+        returns: 'The result of the bounded operation.',
+      },
+      {
         signature: 'async request(request: GoogleApiRequest): Promise<GoogleApiResponse>',
         description: 'Execute one request inside a fixed Google service boundary.',
         parameters: [{ name: 'request', description: 'bounded Google service request.' }],

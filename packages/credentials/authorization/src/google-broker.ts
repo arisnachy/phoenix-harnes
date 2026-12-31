@@ -640,6 +640,68 @@ export default class GoogleApiBroker extends Service {
     return running
   }
 
+  /** Run a bounded multi-service operation against one native OAuth grant.
+   * No provider fallback, account switch or automatic replay is allowed inside a mutation sequence.
+   * @param services - Fixed allowed Google services whose scopes must all exist.
+   * @param operation - Trusted Host callback using the pinned requester.
+   * @param signal - Cancellation for the entire transaction.
+   * @returns The result of the bounded operation.
+   */
+  async nativeWorkspaceTransaction<T>(services: readonly GoogleWorkspaceService[],
+    operation: (request: (request: GoogleApiRequest) => Promise<GoogleApiResponse>) => Promise<T>,
+    signal?: AbortSignal): Promise<T> {
+    await this.startupRestore
+    if (await this.openClawMarkerAccount() !== undefined) {
+      throw new AuthorizationError('This operation needs a directly authorized native Google Workspace session; no CLI fallback.', 'GOOGLE_NATIVE_REQUIRED')
+    }
+    const allowed = new Set(services)
+    const initial = this.grant
+    if (initial === undefined) throw new AuthorizationError('Google is not signed in for this PHOENIX process', 'GOOGLE_REAUTH_REQUIRED')
+    if (!allowed.size || services.some(service => !SERVICES[service] || !initial.scopes.includes(SERVICES[service].scope))) {
+      throw new AuthorizationError('Google permission for all transaction services was not granted', 'GOOGLE_SCOPE_DENIED')
+    }
+    // Do not start a multi-step mutation with a near-expiry grant. The normal
+    // request path can refresh it separately, but this transaction never trades
+    // credentials midway, even if a concurrent authorization rotates them.
+    if (initial.expiresAt <= internals.now() + EXPIRY_SKEW_MS) {
+      throw new AuthorizationError('Refresh the native Google session before starting this operation.', 'GOOGLE_REAUTH_REQUIRED')
+    }
+    // Another Host can revoke or replace the persisted authorization while this
+    // process still holds an older in-memory token. A cached grant alone is not
+    // sufficient authority for a multi-step mutation.
+    const stillAuthorized = async (): Promise<boolean> => {
+      const stored = await this.ctx.credentials.readRecord(GOOGLE_ACCOUNT_KEY)
+      const durable = stored?.kind === 'grant' ? durableGoogleGrant(stored.payload) : undefined
+      return this.grant === initial && durable !== undefined
+        && durable.accessToken === initial.accessToken && durable.refreshToken === initial.refreshToken
+        && durable.expiresAt === initial.expiresAt && durable.scopes.length === initial.scopes.length
+        && initial.scopes.every(scope => durable.scopes.includes(scope))
+    }
+    if (!await stillAuthorized()) throw new AuthorizationError('Google native authorization is no longer current.', 'GOOGLE_TRANSACTION_CLOSED')
+    let open = true
+    const pinned = async (request: GoogleApiRequest): Promise<GoogleApiResponse> => {
+      if (!open) throw new AuthorizationError('Google transaction has ended', 'GOOGLE_TRANSACTION_CLOSED')
+      if (!allowed.has(request.service)) throw new AuthorizationError('Google service not allowed in this transaction', 'GOOGLE_SCOPE_DENIED')
+      const destination = serviceUrl(request)
+      const headers = callerHeaders(request.headers)
+      if (!await stillAuthorized() || !open
+        || initial.expiresAt <= internals.now()) {
+        throw new AuthorizationError('Google authorization changed during the operation; verify any previous writes.', 'GOOGLE_TRANSACTION_CLOSED')
+      }
+      signal?.throwIfAborted()
+      request.signal?.throwIfAborted()
+      headers.set('authorization', `Bearer ${initial.accessToken}`)
+      const effectiveSignal = signal !== undefined && request.signal !== undefined
+        ? AbortSignal.any([signal, request.signal]) : request.signal ?? signal
+      const response = await internals.fetch(destination.url, apiFetchInit({ ...request,
+        ...(effectiveSignal === undefined ? {} : { signal: effectiveSignal }) }, headers))
+      const body = await response.text()
+      const contentType = response.headers.get('content-type') ?? undefined
+      return { status: response.status, ok: response.ok, ...(contentType === undefined ? {} : { contentType }), body }
+    }
+    try { return await operation(pinned) } finally { open = false }
+  }
+
   /**
    * Execute one request inside a fixed Google service boundary.
    * @param request - bounded Google service request.
