@@ -495,6 +495,13 @@ function installedAppInitialCapabilities(text: string, query: string): readonly 
 /** High-confidence personal workflows. The caller still filters by the visible
  * authorized catalog; offering a schema never approves a write or connector action. */
 function personalAssistantInitialCapabilities(text: string, query: string): readonly string[] | undefined {
+  // Own PHOENIX browser presence is read-only; never inspect unrelated browser history.
+  const presenceQuery=query.trimStart().replace(/^[¿¡]+\s*/u,'')
+  if(!/^(?:no|nunca|never|do not|don't)\b/u.test(presenceQuery)
+    && /\b(?:cuantas?|cuantos?|cuenta|count|how many|revisa|verifica)\b/u.test(presenceQuery)
+    && /\b(?:ventanas?|pestanas?|tabs?|windows?)\b/u.test(presenceQuery)
+    && /\bphoenix\b/u.test(presenceQuery))return ['phoenix_desktop_presence']
+
   const app = installedAppInitialCapabilities(text, query)
   if (app !== undefined) return app
   const reminder=query.replace(/^[¿¡]+\s*/u,'').replace(/^(?:(?:por favor,?|please|puedes|podrias|can you|could you)\s+){0,3}/u,'')

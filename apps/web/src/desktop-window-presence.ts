@@ -1,8 +1,12 @@
 /** Reuse the same local Phoenix browser view, even when its managed Host changes. */
 const ENDPOINT='/phoenix-desktop-window'
+function browserFamily():'chrome'|'edge'|'other'{
+  const agent=typeof navigator==='undefined'?'':navigator.userAgent
+  return /Edg\//u.test(agent)?'edge':/Chrome\//u.test(agent)?'chrome':'other'
+}
 function payload(action:'pulse'|'release',id:string):RequestInit {
   return { method:'POST',headers:{ 'content-type':'application/json','x-phoenix-desktop-window':'1' },
-    body:JSON.stringify({ action,id }),cache:'no-store' }
+    body:JSON.stringify({ action,id,...(action==='pulse'?{ browser:browserFamily() }:{}) }),cache:'no-store' }
 }
 function localDesktop():boolean {
   return location.protocol==='http:'&&location.port==='3080'&&['127.0.0.1','localhost','[::1]'].includes(location.hostname)
@@ -45,6 +49,34 @@ export async function startDesktopWindowPresence(root:HTMLElement):Promise<boole
     // This newly created duplicate never mounted a user workspace. Closing it
     // is best-effort; browsers may disallow closing a user-opened tab.
     root.textContent='PHOENIX ya está abierto en otra ventana.'
+    // Some user-opened tabs cannot close themselves. Track only this empty
+    // duplicate, without mounting ChatView or reading any user conversation.
+    let timer:number|undefined,checking=false,reloading=false
+    const tick=async()=>{
+      if(checking||reloading)return
+      checking=true
+      try{
+        const next=await pulse(id)
+        if(next?.primary){reloading=true;window.location.reload()}
+      }finally{checking=false}
+    }
+    const wake=()=>{
+      if(reloading)return
+      if(timer===undefined)timer=window.setInterval(()=>{void tick()},5000)
+      void tick()
+    }
+    const hide=(event?:PageTransitionEvent)=>{
+      clearInterval(timer);timer=undefined
+      if(event?.persisted)return
+      window.removeEventListener('pageshow',wake)
+      window.removeEventListener('pagehide',hide)
+      window.removeEventListener('focus',wake)
+      if(!reloading)void fetch(ENDPOINT,{ ...payload('release',id),keepalive:true }).catch(()=>{})
+    }
+    timer=window.setInterval(()=>{void tick()},5000)
+    window.addEventListener('pageshow',wake)
+    window.addEventListener('pagehide',hide)
+    window.addEventListener('focus',wake)
     try{window.close()}catch{/* preserve the existing user window */}
     return false
   }

@@ -34,6 +34,28 @@ function fixture() {
 }
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals()})
 describe('Desktop browser presence',()=>{
+  it('keeps an unmounted duplicate countable when the browser refuses its best-effort close',async()=>{
+    const f=fixture()
+    f.change({ primary:false,generation:'first',refresh:'first' })
+    expect(await startDesktopWindowPresence(f.root)).toBe(false)
+    const start=f.fetch.mock.calls.length
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(f.fetch.mock.calls.length).toBeGreaterThan(start)
+    expect(f.reload).not.toHaveBeenCalled()
+    f.listeners.get('pagehide')?.()
+    expect(f.fetch.mock.calls.some(([,init])=>typeof init.body==='string'&&init.body.includes('"action":"release"'))).toBe(true)
+  })
+
+  it('lets an empty duplicate reload once if it becomes the only registered primary',async()=>{
+    const f=fixture()
+    f.change({ primary:false,generation:'first',refresh:'first' })
+    expect(await startDesktopWindowPresence(f.root)).toBe(false)
+    f.change({ primary:true,generation:'second',refresh:'second' })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(f.reload).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(f.reload).toHaveBeenCalledOnce()
+  })
   it('does not mount a duplicate or its workspace and closes only its own empty view',async()=>{
     const f=fixture()
     f.change({ primary:false,generation:'first',refresh:'first' })

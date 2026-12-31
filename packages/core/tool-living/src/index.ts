@@ -10,6 +10,7 @@ import { SessionToolFactory } from './session-tool-factory.ts'
 import { livingActionSafety } from './living-action-safety.ts'
 import { assessSelfInitiative, SELF_GOALS } from './self-initiative.ts'
 import { inspectSystemEnvironment, searchLocalApps } from './system-proprioception.ts'
+import { readDesktopPresence } from './desktop-presence.ts'
 import { NetworkIntelligence } from './network-intelligence.ts'
 import { DeviceNetworkRecovery } from './device-network-recovery.ts'
 import { DeviceAdapters } from './device-adapters.ts'
@@ -646,6 +647,16 @@ export function apply(ctx: Context): void {
     isConcurrencySafe:()=>true,
     execute(args){return Promise.resolve(JSON.stringify(searchLocalApps(args.query)))},
     presentCall:()=>({ card:'generic',title:'PHOENIX · Buscar aplicaciones instaladas',kind:'read' as const }),
+  }))
+
+  ctx.tools.register(defineTool({
+    name:'phoenix_desktop_presence',
+    description:'Read the recent self-registered PHOENIX desktop browser tab count, primary/duplicate views, and browser-family totals. This is not the exact count of physical Chrome/Edge windows or all suspended tabs. Never inspects other websites, history, titles, URLs, user messages, or closes tabs. Use for an explicit question about how many PHOENIX views are open or duplicated.',
+    parameters:{},
+    output:{ schema:{ type:'string' },render:(_args,value)=>[{ type:'text' as const,text:value }] },
+    isConcurrencySafe:()=>true,
+    async execute(){return JSON.stringify(await readDesktopPresence())},
+    presentCall:()=>({ card:'generic',title:'PHOENIX · Contar pestañas propias',kind:'read' as const }),
   }))
 
   ctx.tools.register(defineTool({

@@ -8,6 +8,7 @@ import type { Context } from '@phoenix-ai/cordis'
 
 const LEASE_MS=90_000
 const OPENING_MS=15_000
+const MAX_OBSERVED_VIEWS=128
 // Hidden Chromium views may not pulse for a minute or longer across a Host handoff.
 const HANDOFF_MAX_AGE_MS=10*60_000
 // A browser may remain suspended overnight or through a weekend. Only a verified
@@ -23,6 +24,8 @@ export interface WindowLeaseState {
 }
 interface Store { load(): WindowLeaseState|undefined; save(value:WindowLeaseState):void }
 type Decision='open'|'reused'|'opening'
+type BrowserFamily='chrome'|'edge'|'other'
+function browserFamily(value:unknown):BrowserFamily{return value==='chrome'||value==='edge'?value:'other'}
 
 function validState(value:unknown,now:number,maxAge=LEASE_MS):WindowLeaseState|undefined {
   if(!value||typeof value!=='object'||Array.isArray(value))return undefined
@@ -39,6 +42,7 @@ export class DesktopWindowLease {
   /** Unique Host lifetime; a changed generation requests a safe client reload. */
   readonly generation=randomUUID()
   private persistedAt=0
+  private readonly observed=new Map<string,{ seenAt:number;browser:BrowserFamily }>()
   private recovery:{ id:string; until:number }|undefined
   private historicalOpeningUntil:number|undefined
   constructor(private readonly store:Store,private readonly now:()=>number=Date.now,options:{ managedHandoff?:boolean }={}){
@@ -84,12 +88,45 @@ export class DesktopWindowLease {
   openFailed():void{
     if(this.current().primary===undefined){this.historicalOpeningUntil=undefined;this.state={};this.commit(true)}
   }
+  private pruneObserved():void{
+    const now=this.now()
+    for(const [id,row] of this.observed)if(now-row.seenAt>=LEASE_MS)this.observed.delete(id)
+  }
+  private observe(id:string,browser:BrowserFamily):void{
+    this.pruneObserved();this.observed.delete(id)
+    this.observed.set(id,{ seenAt:this.now(),browser })
+    if(this.observed.size>MAX_OBSERVED_VIEWS){
+      for(const existing of this.observed.keys()){
+        if(existing!==this.state.primary){this.observed.delete(existing);break}
+      }
+    }
+  }
+  /** Aggregate recent PHOENIX heartbeats only, never other URLs or physical windows. */
+  presenceStatus():{
+    schema:'phoenix.desktop-presence.v1'
+    recentViews:number
+    primaryViews:number
+    duplicateViews:number
+    byBrowser:Record<BrowserFamily,number>
+    physicalWindowCount:null
+    exactTotal:false
+    recentSeconds:number
+  }{
+    this.pruneObserved()
+    const primary=this.current().primary
+    const primaryViews=primary!==undefined&&this.observed.has(primary)?1:0
+    const byBrowser={ chrome:0,edge:0,other:0 }
+    for(const row of this.observed.values())byBrowser[row.browser]++
+    return { schema:'phoenix.desktop-presence.v1',recentViews:this.observed.size,primaryViews,
+      duplicateViews:this.observed.size-primaryViews,byBrowser,physicalWindowCount:null,exactTotal:false,recentSeconds:LEASE_MS/1000 }
+  }
   /** Renew a content-free browser heartbeat or reject a duplicate.
    * @param id - Opaque tab identity.
    * @returns Ownership and refresh tokens for the local view.
    */
-  pulse(id:string):{ primary:boolean;generation:string;refresh:string }{
+  pulse(id:string,browser:BrowserFamily='other'):{ primary:boolean;generation:string;refresh:string }{
     if(!ID.test(id))throw Error('invalid browser identifier')
+    this.observe(id,browserFamily(browser))
     const previous=this.current().primary
     const recovering=this.recovering()
     if(previous===undefined&&recovering!==undefined&&recovering!==id){
@@ -107,6 +144,7 @@ export class DesktopWindowLease {
    * @param id - Opaque tab identity.
    */
   release(id:string):void{
+    this.observed.delete(id)
     const previous=this.current().primary, recovering=this.recovering()
     if(recovering===id)this.recovery=undefined
     if(previous===id||(previous===undefined&&recovering===id)){this.state={};this.commit(true)}
@@ -168,8 +206,9 @@ export async function handleDesktopWindowRequest(lease:DesktopWindowLease,port:n
   try{
     const data=await requestBody(req)
     if(data.action==='reopen'){send(res,200,{ decision:lease.requestOpen() });return}
+    if(data.action==='status'){send(res,200,lease.presenceStatus());return}
     if(typeof data.id!=='string'||!ID.test(data.id)){send(res,400,{});return}
-    if(data.action==='pulse'){send(res,200,lease.pulse(data.id));return}
+    if(data.action==='pulse'){send(res,200,lease.pulse(data.id,browserFamily(data.browser)));return}
     if(data.action==='release'){lease.release(data.id);send(res,200,{ ok:true });return}
     send(res,400,{})
   }catch{send(res,400,{})}
