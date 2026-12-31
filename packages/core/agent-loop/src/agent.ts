@@ -106,6 +106,22 @@ function nativeFinixNoticeContent(message: UserMessage | undefined): { content:C
   return { content:[{ type:'text',text:block.text },{ type:'file',attachment:ref }],valid:true }
 }
 
+/** Exact owner-approved file event notice; output only, never a model instruction. */
+function nativeLocalFileNoticeContent(message:UserMessage|undefined):{ content:ContentBlock[];valid:boolean }|undefined{
+  if(message?.source.kind!=='plugin'||message.source.plugin!=='hardness-local-file-wake'||message.source.form!=='notice')return undefined
+  const invalid=():{ content:ContentBlock[];valid:boolean }=>({ content:[{ type:'text',text:'No se pudo verificar el aviso local de archivo.' }],valid:false })
+  const block=message.content[0]
+  if(block?.type!=='text'||message.content.length!==1||block.text.length>1300)return invalid()
+  const lines=block.text.split('\n'),title=lines[0]??''
+  const file=/^Archivo: `([^`]+)`$/u.exec(lines[1]??'')?.[1]
+  const stamp=/^Detectado: (.+)$/u.exec(lines[2]??'')?.[1]
+  if(lines.length!==3||!['Aviso local: archivo creado.','Aviso local: archivo modificado.','Aviso local: archivo eliminado.'].includes(title)
+    ||message.source.summary!==boundContextSummary(title)||!file||file.length>1024||/[\\:\p{Cc}\p{Cf}]/u.test(file)
+    ||file.split('/').some(part=>!part||part==='.'||part==='..')||!stamp||!Number.isFinite(Date.parse(stamp))
+    ||new Date(stamp).toISOString()!==stamp)return invalid()
+  return { content:[{ type:'text',text:block.text }],valid:true }
+}
+
 function hasFocusedPublicNavigation(assembly: PromptAssembly): boolean {
   return assembly.sections.some(section => section.name === 'tools:local-public-navigation' && section.text.length > 0)
 }
@@ -784,16 +800,18 @@ export class ReactLoopAgent implements Agent {
     try {
       const initiativeNotice = this.inbox.nextStep.length === 0
         ? nativeFinixNoticeContent(this.inbox.nextTurn[0]) : undefined
-      // Local image and native initiative output have no dependency on the LLM.
+      const localFileNotice=this.inbox.nextStep.length===0?nativeLocalFileNoticeContent(this.inbox.nextTurn[0]):undefined
+      const nativeNotice=initiativeNotice??localFileNotice
+      // Local image and native verified notices have no dependency on the LLM.
       // Dispatch before systemPrompt.assemble() and session.deriveMessages().
       // Never consume an injected step or a context-dependent image request.
-      const imagePrompt = initiativeNotice === undefined && this.inbox.nextStep.length === 0
+      const imagePrompt = nativeNotice === undefined && this.inbox.nextStep.length === 0
         ? localImageDirectPrompt(this.inbox.nextTurn[0],
           ((this.loopCtx.get as (name: string) => unknown)('pluginInventory') as {
             qwenImagePreferred?: () => boolean
           } | undefined)?.qwenImagePreferred?.() === true)
         : undefined
-      if (initiativeNotice !== undefined || imagePrompt !== undefined) {
+      if (nativeNotice !== undefined || imagePrompt !== undefined) {
         const [user] = this.inbox.claim('next-turn', turn)
         if (user === undefined) throw new Error('Native direct output lost its queued message')
         const step = 1
@@ -801,8 +819,9 @@ export class ReactLoopAgent implements Agent {
         phase.step = step
         try {
           // Do not persist an unverified attachment or its untrusted source summary.
-          const historyUser:UserMessage=initiativeNotice?.valid===false?{ ...user,content:initiativeNotice.content,
-            source:{ kind:'plugin',plugin:'hardness-finix-initiative',form:'notice',summary:'Aviso nativo de Finix no verificado' } }:user
+          const historyUser:UserMessage=nativeNotice?.valid===false?{ ...user,content:nativeNotice.content,
+            source:{ kind:'plugin',plugin:localFileNotice===undefined?'hardness-finix-initiative':'hardness-local-file-wake',form:'notice',
+              summary:localFileNotice===undefined?'Aviso nativo de Finix no verificado':'Aviso local de archivo no verificado' } }:user
           this.session.append('user/message', historyUser, this.runtimeContext.surfaceIntent(historyUser))
           let content: ContentBlock[]
           if (imagePrompt !== undefined) {
@@ -817,15 +836,15 @@ export class ReactLoopAgent implements Agent {
             }
             content=[{ type:'text',text:output }]
           } else {
-            if (initiativeNotice === undefined) throw new Error('Missing native proposal')
-            content = initiativeNotice.content
+            if (nativeNotice === undefined) throw new Error('Missing native notice')
+            content = nativeNotice.content
           }
           this.session.append('assistant/message', {
             turn, step,
             message: createAssistantMessage({
               content,
               source: imagePrompt === undefined
-                ? { provider: 'phoenix-host', model: 'finix-initiative' }
+                ? { provider: 'phoenix-host', model:localFileNotice===undefined?'finix-initiative':'local-file-wake' }
                 : { provider: 'fastsd-local', model: 'sd-turbo-openvino' },
             }),
           }, { surfaceOp: 'append', sourceEventSeqs: [] })

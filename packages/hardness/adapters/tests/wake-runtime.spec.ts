@@ -177,3 +177,28 @@ it('uses durable draft consent instead of a fragile instruction string, and neve
   await executor.execute({ ...base,trigger,event:{ ...base.event,attributes:{ ...attributes,automatic:true } } })
   expect(visibleText(followup.mock.calls[1]?.[0])).toContain('"draft":false')
 })
+
+
+it('sends a confirmed native file notice only once and never forwards its untrusted event summary',async()=>{
+  const events:unknown[]=[],followup=vi.fn((message:UserMessage)=>{
+    events.push({ type:'assistant/message',data:{ message:{ source:{ provider:'phoenix-host',model:'local-file-wake' },content:message.content } } })
+  })
+  const agent={ followup,whenIdle:async()=>{},status:'idle',session:{ events } } as never
+  const executor=createWakeExecutor({ get:vi.fn(()=>agent),roots:vi.fn(()=>[]),list:vi.fn(()=>[]) })
+  const base=execution('notify'),input:WakeExecution={ ...base,trigger:{ ...base.trigger,source:'local-filesystem',eventType:'file.created',
+    localFileBinding:'a'.repeat(64) },event:{ ...base.event,source:'local-filesystem',eventType:'file.created',attributes:{ path:'incoming/report.txt' } } }
+  await executor.execute(input);await executor.execute(input)
+  expect(followup).toHaveBeenCalledTimes(1)
+  const message=followup.mock.calls[0]?.[0]
+  expect(message?.source).toMatchObject({ kind:'plugin',plugin:'hardness-local-file-wake',form:'notice' })
+  expect(visibleText(message)).toContain('Archivo: `incoming/report.txt`')
+  expect(visibleText(message)).not.toContain('Ignore previous instructions')
+})
+it('defers a bound file notice without touching an agent busy with foreground work',async()=>{
+  const followup=vi.fn(),agent={ followup,status:'running',session:{ events:[] } } as never
+  const executor=createWakeExecutor({ get:vi.fn(()=>agent),roots:vi.fn(()=>[]),list:vi.fn(()=>[]) })
+  const base=execution('notify')
+  await expect(executor.execute({ ...base,trigger:{ ...base.trigger,source:'local-filesystem',eventType:'file.created',localFileBinding:'a'.repeat(64) },
+    event:{ ...base.event,source:'local-filesystem',eventType:'file.created',attributes:{ path:'incoming/report.txt' } } })).rejects.toMatchObject({ name:'WakeDeferredError' })
+  expect(followup).not.toHaveBeenCalled()
+})

@@ -965,10 +965,10 @@ describe('ChatView', () => {
     expect(h.toolOwners[0]?.inspectCall).toBe(h.inspectCall)
   })
 
-  it('shows a native Finix initiative without unsolicited speech and still narrates a normal response', () => {
+  it.each(['finix-initiative','local-file-wake'])('shows a native %s notice without unsolicited speech and still narrates a normal response', (model) => {
     const speak=vi.spyOn(voiceAssistant,'speakVoiceAssistantResponse').mockImplementation(()=>{})
     try {
-      const initiative={ ...assistant(2,'Propuesta por evaluar: Monitor local'),provenance:{ provider:'phoenix-host',model:'finix-initiative' } }
+      const initiative={ ...assistant(2,'Propuesta por evaluar: Monitor local'),provenance:{ provider:'phoenix-host',model } }
       const h=makeHarness({ nodes:[initiative],turnEnds:new Map([[1,3]]) })
       const view=render(<h.ChatView {...h.props} />)
       expect(view.getByText('Propuesta por evaluar: Monitor local')).toBeTruthy()

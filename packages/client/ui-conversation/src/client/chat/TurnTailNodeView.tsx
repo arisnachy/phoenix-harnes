@@ -29,7 +29,7 @@ export const TurnTailNodeView = memo(function TurnTailNodeView({
     // stale intermediate prose when a tool result arrived after that message.
     if (onPhone || closing === null || responseText === ''
       || data.reason.kind !== 'completed' || data.branchUnavailable
-      || (closing.finalNode.provenance?.provider === 'phoenix-host' && closing.finalNode.provenance.model === 'finix-initiative')) return
+      || (closing.finalNode.provenance?.provider === 'phoenix-host' && ['finix-initiative','local-file-wake'].includes(closing.finalNode.provenance.model))) return
     speakVoiceAssistantResponse(`${String(sessionId)}:assistant:${closing.turn}:${closing.step}`,
       responseText, closing.time, String(sessionId))
   }, [closing, data.branchUnavailable, data.reason.kind, node.key, onPhone, responseText, sessionId])

@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
+/** Bound the number of concurrently armed or paused native local file watches. */
+export const MAX_LOCAL_FILE_WATCHES=32
+
 /** Action performed when a matching wake event fires. */
 export type WakeMode = 'notify' | 'act'
 /** Authority that created a durable wake trigger. */
@@ -47,6 +50,8 @@ export interface WakeTrigger {
   /** Internal, consent-bound Gmail producer account hash; ordinary ingress cannot fire this rule. */
   readonly gmailAccountHash?: string
   readonly gmailDraft?: boolean
+  /** Internal owner-approved exact local file binding; generic ingress cannot fire this rule. */
+  readonly localFileBinding?: string
   readonly status: WakeTriggerStatus
   readonly fireCount: number
   readonly lastFiredAt?: string
@@ -67,6 +72,8 @@ export interface CreateWakeTriggerInput {
   /** Internal, consent-bound Gmail producer account hash; ordinary ingress cannot fire this rule. */
   readonly gmailAccountHash?: string
   readonly gmailDraft?: boolean
+  /** Internal owner-approved exact local file binding; generic ingress cannot fire this rule. */
+  readonly localFileBinding?: string
 }
 
 /** Normalized event admitted to the Phoenix wake runtime. */
@@ -268,12 +275,15 @@ function parseHistory(value: unknown): WakeTriggerHistoryEntry[] {
   })
 }
 
-function validateGmailBinding<T extends WakeTrigger>(trigger: T): T {
+function validateProtectedBinding<T extends WakeTrigger>(trigger: T): T {
   if (trigger.gmailDraft !== undefined && (typeof trigger.gmailDraft !== 'boolean' || trigger.gmailAccountHash === undefined))
     throw Error('invalid Gmail draft consent')
   if (trigger.gmailAccountHash !== undefined && (!/^[a-f0-9]{64}$/u.test(trigger.gmailAccountHash)
     || trigger.source !== 'gmail' || trigger.eventType !== 'email.received' || trigger.mode !== 'notify'
     || trigger.createdBy !== 'user' || trigger.targetAgentId === undefined)) throw Error('invalid consent-bound Gmail wake rule')
+  if(trigger.localFileBinding!==undefined&&(!/^[a-f0-9]{64}$/u.test(trigger.localFileBinding)||trigger.source!=='local-filesystem'
+    ||!['file.created','file.modified','file.deleted'].includes(trigger.eventType)||trigger.mode!=='notify'||trigger.createdBy!=='user'
+    ||trigger.targetAgentId===undefined||trigger.gmailAccountHash!==undefined))throw Error('Invalid consent-bound local file watch')
   return trigger
 }
 
@@ -288,7 +298,7 @@ function parseTrigger(value: unknown): WakeTrigger {
   if (!Array.isArray(value.matchers) || value.matchers.length > MAX_MATCHERS) throw new Error('invalid wake trigger matchers')
   const fireCount = Number(value.fireCount)
   if (!Number.isSafeInteger(fireCount) || fireCount < 0) throw new Error('invalid wake trigger fireCount')
-  return validateGmailBinding({
+  return validateProtectedBinding({
     id: nonEmpty(String(value.id ?? ''), 'trigger.id', 256),
     title: nonEmpty(String(value.title ?? ''), 'trigger.title', 240),
     source: nonEmpty(String(value.source ?? ''), 'trigger.source', 120),
@@ -303,6 +313,7 @@ function parseTrigger(value: unknown): WakeTrigger {
     ...(typeof value.targetAgentId === 'string' ? { targetAgentId: nonEmpty(value.targetAgentId, 'trigger.targetAgentId', 256) } : {}),
     ...(value.gmailAccountHash === undefined ? {} : { gmailAccountHash: typeof value.gmailAccountHash === 'string' ? value.gmailAccountHash : '' }),
     ...(value.gmailDraft === undefined ? {} : { gmailDraft: value.gmailDraft }),
+    ...(value.localFileBinding===undefined?{}:{ localFileBinding:typeof value.localFileBinding==='string'?value.localFileBinding:'' }),
     status: value.status,
     fireCount,
     ...(typeof value.lastFiredAt === 'string' ? { lastFiredAt: iso(value.lastFiredAt, 'trigger.lastFiredAt') } : {}),
@@ -417,11 +428,16 @@ export class WakeEngine {
         ...(input.targetAgentId === undefined ? {} : { targetAgentId: nonEmpty(input.targetAgentId, 'trigger.targetAgentId', 256) }),
         ...(input.gmailAccountHash === undefined ? {} : { gmailAccountHash: input.gmailAccountHash }),
         ...(input.gmailDraft === undefined ? {} : { gmailDraft: input.gmailDraft }),
+        ...(input.localFileBinding===undefined?{}:{ localFileBinding:input.localFileBinding }),
         status: 'active',
         fireCount: 0,
         history: [],
       }
-      validateGmailBinding(trigger)
+      // Legacy unbound rules remain readable and inert; newly armed native rules
+      // must come through the owner-approved metadata feed.
+      if(trigger.source==='local-filesystem'&&trigger.localFileBinding===undefined)
+        throw Error('A native local file watch needs owner consent')
+      validateProtectedBinding(trigger)
       if (trigger.gmailAccountHash !== undefined) {
         const existing = snapshot.triggers.find(candidate => candidate.gmailAccountHash === trigger.gmailAccountHash
           && candidate.targetAgentId === trigger.targetAgentId && candidate.gmailDraft === trigger.gmailDraft
@@ -429,6 +445,15 @@ export class WakeEngine {
           && candidate.once === trigger.once && JSON.stringify(candidate.matchers) === JSON.stringify(trigger.matchers)
           && (candidate.status === 'active' || candidate.status === 'paused'))
         if (existing !== undefined) return cloneTrigger(existing)
+      }
+      if(trigger.localFileBinding!==undefined){
+        const existing=snapshot.triggers.find(candidate=>candidate.localFileBinding===trigger.localFileBinding
+          &&candidate.targetAgentId===trigger.targetAgentId&&candidate.eventType===trigger.eventType&&candidate.once===trigger.once
+          &&candidate.instruction===trigger.instruction&&(candidate.status==='active'||candidate.status==='paused'))
+        if(existing!==undefined)return cloneTrigger(existing)
+        if(snapshot.triggers.filter(candidate=>candidate.localFileBinding!==undefined
+          &&(candidate.status==='active'||candidate.status==='paused')).length>=MAX_LOCAL_FILE_WATCHES)
+          throw Error('Local file watch limit reached')
       }
       if (snapshot.triggers.some(candidate => candidate.id === trigger.id)) throw new Error(`duplicate wake trigger id: ${trigger.id}`)
       await this.commit([...snapshot.triggers, trigger])
@@ -527,17 +552,34 @@ export class WakeEngine {
    */
   emitGmail(input: WakeEvent, triggerId: string, accountHash: string): Promise<WakeDispatchResult> {
     const event = normalizeEvent(input)
-    const scope = { triggerId, accountHash }
+    const scope = { kind:'gmail' as const,triggerId, accountHash }
     const run = this.runTail.then(() => this.dispatch(event, scope), () => this.dispatch(event, scope))
     this.runTail = run.then(() => undefined, () => undefined)
     return run
   }
 
-  private async dispatch(event: WakeEvent, gmail?: { triggerId: string; accountHash: string }): Promise<WakeDispatchResult> {
-    const allowed = (trigger: WakeTrigger): boolean => triggerMatches(trigger, event) && (gmail === undefined
-      ? trigger.gmailAccountHash === undefined
-      : event.source === 'gmail' && event.eventType === 'email.received' && trigger.id === gmail.triggerId
-        && trigger.gmailAccountHash !== undefined && trigger.gmailAccountHash === gmail.accountHash)
+  /** Dispatch a trusted exact file observation only to its consent-bound watch.
+   * @param input - Native normalized file event.
+   * @param triggerId - Exact authorized rule id.
+   * @param binding - Host-verified exact file scope fingerprint.
+   * @returns Serialized scoped dispatch result.
+   */
+  emitLocalFile(input:WakeEvent,triggerId:string,binding:string):Promise<WakeDispatchResult>{
+    const event=normalizeEvent(input),scope={ kind:'localFile' as const,triggerId,binding }
+    const run=this.runTail.then(()=>this.dispatch(event,scope),()=>this.dispatch(event,scope))
+    this.runTail=run.then(()=>undefined,()=>undefined)
+    return run
+  }
+
+  private async dispatch(event:WakeEvent,scope?:{ kind:'gmail';triggerId:string;accountHash:string }|{ kind:'localFile';triggerId:string;binding:string }):Promise<WakeDispatchResult>{
+    const allowed=(trigger:WakeTrigger):boolean=>{
+      if(!triggerMatches(trigger,event))return false
+      if(scope===undefined)return event.source!=='local-filesystem'&&trigger.gmailAccountHash===undefined&&trigger.localFileBinding===undefined
+      if(scope.kind==='gmail')return event.source==='gmail'&&event.eventType==='email.received'&&trigger.id===scope.triggerId
+        &&trigger.gmailAccountHash!==undefined&&trigger.gmailAccountHash===scope.accountHash
+      return event.source==='local-filesystem'&&trigger.id===scope.triggerId&&trigger.localFileBinding!==undefined
+        &&trigger.localFileBinding===scope.binding
+    }
     const candidates = await this.exclusive(async () =>
       (await this.snapshot()).triggers.filter(allowed).map(cloneTrigger))
     let fired = 0
@@ -545,7 +587,7 @@ export class WakeEngine {
     let deferred = 0
 
     for (const trigger of candidates) {
-      if (gmail !== undefined) {
+      if (scope !== undefined) {
         const live = await this.get(trigger.id)
         if (live === undefined || !allowed(live)) continue
       }

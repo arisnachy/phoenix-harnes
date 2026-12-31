@@ -518,6 +518,19 @@ function personalAssistantInitialCapabilities(text: string, query: string): read
     && /\b(?:lleg\w*|recib\w*|entr\w*|arriv\w*|receiv\w*)\b/u.test(query)
     && /\b(?:avis\w*|notific\w*|respond\w*|borrador|notify|reply|draft)\b/u.test(query)
   if (mail && futureMail) return ['phoenix_gmail_watch_create', 'phoenix_gmail_watch_status', 'connector_list']
+  const watchSubject = /\b(?:avisos?|notificaciones?|vigilancias?|monitoreos?|seguimientos?)\b/u.test(query)
+    || /\b(?:watch(?:es)?|monitoring|notifications?)\b/u.test(query)
+  const watchStatus = watchSubject
+    && /\b(?:estado|activos?|vigentes?|configurados?|status|active|configured)\b/u.test(query)
+  if (mail && watchStatus) return ['phoenix_gmail_watch_status']
+  const futureFile = /\b(?:cuando|cada vez que|whenever|when|as soon as)\b/u.test(query)
+    && (/\b(?:apare[cz]\w*|cre[ae]\w*|cambi\w*|modifi\w*|actuali[zc]\w*|elimin\w*|borr\w*)\b/u.test(query)
+      || /\b(?:appear\w*|creat\w*|chang\w*|modif\w*|delet\w*)\b/u.test(query))
+    && /\b(?:avis\w*|notific\w*|alert\w*|notify)\b/u.test(query)
+  if (file && futureFile && !drive && !connectedOffice && !/https?:\/\//iu.test(text))
+    return ['phoenix_local_file_watch_create', 'phoenix_local_file_watch_status']
+  if (file && watchStatus && !drive && !connectedOffice && !/https?:\/\//iu.test(text))
+    return ['phoenix_local_file_watch_status']
   if (mail && /^(?:(?:por favor[\s,]+|please\s+))?(?:respond\w*|contest\w*|reply|answer)\b/u.test(query.trimStart())) {
     return noSend.test(query) || /\b(?:solo (?:un )?borrador|draft only)\b/u.test(query)
       ? ['gmail_read', 'gmail_search', 'connector_list'] : ['gmail_reply', 'gmail_read', 'gmail_search', 'connector_list']
@@ -599,7 +612,8 @@ function compoundPersonalCapabilities(query: string): readonly string[] | undefi
   if (clauses.length < 2 || clauses.length > 4) return undefined
   const groups = clauses.map(clause => localDeviceInitialCapabilities(clause) ?? personalAssistantInitialCapabilities(clause, clause))
   if (groups.some(group => group === undefined || group.length === 0
-    || group.some(name => /^(?:gmail_send|gmail_reply|phoenix_gmail_watch_create)$/u.test(name)))) return undefined
+    || group.some(name => /^(?:gmail_send|gmail_reply|phoenix_gmail_watch_create)$/u.test(name)
+      || name==='phoenix_local_file_watch_create'))) return undefined
   const resolved = groups as readonly (readonly string[])[]
   const result: string[] = []
   for (let round = 0; round < 4; round++) {

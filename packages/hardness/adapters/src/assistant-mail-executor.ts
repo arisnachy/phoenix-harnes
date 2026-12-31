@@ -25,7 +25,7 @@ export function mailMissionGuard(role: MailAuthorization['role']): ToolGuard {
     if (name === 'phoenix_mail_identity' && (role === 'contact' || action !== 'status')) {
       return 'mailbox enrollment or identity changes require a separate verified owner interaction'
     }
-    if (name === 'phoenix_gmail_watch_create') return 'Gmail monitoring requires a separate verified owner interaction'
+    if (name === 'phoenix_gmail_watch_create' || name === 'phoenix_local_file_watch_create') return 'Monitoring requires a separate verified owner interaction'
     if (name === 'phoenix_mail_send' || name === 'gmail_send' || name === 'gmail_reply') return 'mail missions reply only through the verified outbox'
     if (name === 'phoenix_mail_manage' && (role === 'contact' || !['list', 'search', 'read', 'threads', 'search_threads', 'thread', 'drafts', 'draft', 'attachment'].includes(String(action)))) {
       return 'mailbox mutations and additional replies require a separate verified owner interaction'
