@@ -194,13 +194,20 @@ public final class CallService extends Service {
     void requestRefresh(){if(life.active())schedulePoll(0);}
     private final Runnable poll=this::read;
     private void schedulePoll(long delay){ui.removeCallbacks(poll);if(life.active())ui.postDelayed(poll,delay);}
+    private JSONObject readVisibleCall(Channel.CallLease lease)throws Exception{
+        if(LocalNoticeService.enabled(prefs)){
+            try{return lease.request(new JSONObject().put("kind","session.read").put("includeNotificationCursor",true));}
+            catch(Channel.AccessRejected oldHost){}
+        }
+        return lease.request("session.read",null);
+    }
     private void read(){
         if(!life.active()||callLease==null)return;
         int token=life.token();if(readingGeneration==token)return;readingGeneration=token;
         final Channel.CallLease lease=callLease;
         if(awake!=null&&!awake.isHeld())awake.acquire(4L*60*60*1000);
         worker.execute(()->{
-            try{JSONObject result=lease.request("session.read",null);ui.post(()->{
+            try{JSONObject result=readVisibleCall(lease);ui.post(()->{
                 if(readingGeneration==token)readingGeneration=-1;if(!life.current(token))return;readFailures=0;
                 if(result.optBoolean("deleted")||!result.optBoolean("callAvailable")){end("La conversación o el acceso cambiaron; llamada finalizada");return;}
                 spokenAfter=Math.max(spokenAfter,result.optInt("voiceAfter",spokenAfter));

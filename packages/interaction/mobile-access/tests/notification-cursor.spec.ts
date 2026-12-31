@@ -36,7 +36,7 @@ describe('private mobile notification cursor', () => {
     const reply = answer(1, 'QA reply secret text')
     const native = session.append('assistant/message', { turn: 1, step: 1, verifiedNativeNotice: 'finix-initiative',
       message: createMessage({ role: 'assistant', source: { kind: 'model', provider: 'phoenix-host', model: 'finix-initiative' },
-        content: [{ type: 'text', text: 'QA private native notice' }] }) }, { surfaceOp: 'append' })
+        content: [{ type: 'text', text: 'QA private native notice ```unfinished private code' }] }) }, { surfaceOp: 'append' })
     answer(1, 'Unverified native marker', 'phoenix-host', 'finix-initiative')
     const call = CallId('notification-delivery')
     session.append('tool/call', { turn: 1, step: 1, callId: call, name: 'test', arguments: '{}' })

@@ -92,7 +92,8 @@ function notificationCursors(agent: Agent, visible: ReadonlySet<number>, latestN
 }
 
 function shortPrivatePreview(text: string): string {
-  const clean = text.replace(/```[\s\S]*?```/gu, ' ').replace(/!?\[([^\]\n]+)\]\([^)]*\)/gu, '$1')
+  const clean = text.replace(/```[\s\S]*?(?:```|$)/gu, ' ').replace(/~~~[\s\S]*?(?:~~~|$)/gu, ' ')
+    .replace(/!?\[([^\]\n]+)\]\([^)]*\)/gu, '$1')
     .replace(/https?:\/\/[^\s]+/giu, '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/[*_`#]+/gu, '')
     .replace(/\s+/gu, ' ').trim()
   if (!clean) return 'Tienes una novedad en PHOENIX.'

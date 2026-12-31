@@ -17,7 +17,7 @@ public final class NativeNoticeWatch extends JobService {
     private static volatile boolean foreground;
     private volatile JobParameters running;
     static void foreground(boolean value){foreground=value;}
-    static boolean enabled(SharedPreferences prefs){return prefs.getBoolean(ENABLED,false);}
+    static boolean enabled(SharedPreferences prefs){return !LocalNoticeService.enabled(prefs)&&prefs.getBoolean(ENABLED,false);}
     static long lastContact(SharedPreferences prefs){return prefs.getLong(CONTACT,0);}
     private static String binding(SharedPreferences prefs){
         String target=prefs.getString("target","");
