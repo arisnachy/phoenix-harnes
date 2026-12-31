@@ -592,7 +592,7 @@ describe('pinned native Google workspace transactions', () => {
     try {
       await authorize(ctx)
       const fetch = vi.fn(async (_url: URL | RequestInfo, _init?: RequestInit) => new Response('{}', { status: 401 }))
-      internals.fetch = fetch as typeof globalThis.fetch
+      internals.fetch = fetch
       const api = googleApi(ctx)
       const result = await api.nativeWorkspaceTransaction(['drive','docs'], async (request) => {
         const first = await request({ service: 'drive', path: 'files/root' })
@@ -609,7 +609,7 @@ describe('pinned native Google workspace transactions', () => {
     try {
       await authorize(ctx, { scope: 'https://www.googleapis.com/auth/drive' })
       const fetch = vi.fn(async () => new Response('{}', { status: 200 }))
-      internals.fetch = fetch as typeof globalThis.fetch
+      internals.fetch = fetch
       const action = vi.fn(async () => {})
       await expect(googleApi(ctx).nativeWorkspaceTransaction(['drive','docs'], action)).rejects.toMatchObject({ code: 'GOOGLE_SCOPE_DENIED' })
       expect(action).not.toHaveBeenCalled()
@@ -629,12 +629,12 @@ describe('pinned native Google workspace transactions', () => {
       const transaction = new AbortController()
       const perRequest = new AbortController()
       let observed: AbortSignal | null | undefined
-      internals.fetch = (async (_url, init) => {
+      internals.fetch = async (_url, init) => {
         observed = init?.signal
         transaction.abort()
         expect(observed?.aborted).toBe(true)
         return new Response('{}')
-      }) as typeof globalThis.fetch
+      }
       await googleApi(ctx).nativeWorkspaceTransaction(['drive'], async (request) => {
         await request({ service: 'drive', path: 'files/root', signal: perRequest.signal })
       }, transaction.signal)
@@ -646,7 +646,7 @@ describe('pinned native Google workspace transactions', () => {
     try {
       await authorize(ctx)
       const fetch = vi.fn(async () => new Response('{}'))
-      internals.fetch = fetch as typeof globalThis.fetch
+      internals.fetch = fetch
       await googleApi(ctx).nativeWorkspaceTransaction(['drive'], async (request) => {
         await request({ service: 'drive', path: 'files/root' })
         await ctx.credentials.deleteRecord(GOOGLE_ACCOUNT_KEY)
@@ -661,7 +661,7 @@ describe('pinned native Google workspace transactions', () => {
     try {
       await authorize(ctx, { expires_in: 1 })
       const fetch = vi.fn()
-      internals.fetch = fetch as typeof globalThis.fetch
+      internals.fetch = fetch
       const action = vi.fn(async () => {})
       await expect(googleApi(ctx).nativeWorkspaceTransaction(['drive', 'docs'], action))
         .rejects.toMatchObject({ code: 'GOOGLE_REAUTH_REQUIRED' })
@@ -677,17 +677,79 @@ describe('pinned native Google workspace transactions', () => {
         kind: 'grant', payload: { provider: 'openclaw-gog', account: 'qa@example.invalid' },
       }))
       const fetch = vi.fn(), action = vi.fn(async () => {})
-      internals.fetch = fetch as typeof globalThis.fetch
+      internals.fetch = fetch
       await expect(googleApi(ctx).nativeWorkspaceTransaction(['drive', 'docs'], action))
         .rejects.toMatchObject({ code: 'GOOGLE_NATIVE_REQUIRED' })
       expect(fetch).not.toHaveBeenCalled()
       expect(action).not.toHaveBeenCalled()
     } finally { await ctx.fiber.dispose() }
   })
+  it('refuses invalid scopes and a durable grant already removed before entering', async () => {
+    const ctx = await harness()
+    try {
+      await authorize(ctx)
+      const fetch = vi.fn(), action = vi.fn(async () => {})
+      internals.fetch = fetch
+      await expect(googleApi(ctx).nativeWorkspaceTransaction([], action)).rejects.toMatchObject({ code: 'GOOGLE_SCOPE_DENIED' })
+      await expect(googleApi(ctx).nativeWorkspaceTransaction(['not-a-service' as never], action))
+        .rejects.toMatchObject({ code: 'GOOGLE_SCOPE_DENIED' })
+      await ctx.credentials.deleteRecord(GOOGLE_ACCOUNT_KEY)
+      await expect(googleApi(ctx).nativeWorkspaceTransaction(['drive'], action)).rejects.toMatchObject({ code: 'GOOGLE_TRANSACTION_CLOSED' })
+      expect(action).not.toHaveBeenCalled()
+      expect(fetch).not.toHaveBeenCalled()
+    } finally { await ctx.fiber.dispose() }
+  })
+  it('does not refresh or send another native request after expiry between steps', async () => {
+    const ctx = await harness()
+    try {
+      let now = 1_000_000
+      internals.now = () => now
+      await authorize(ctx, { expires_in: 3600 })
+      const fetch = vi.fn(async () => new Response('{}'))
+      internals.fetch = fetch
+      await googleApi(ctx).nativeWorkspaceTransaction(['drive'], async (request) => {
+        await request({ service: 'drive', path: 'files/root' })
+        now += 3_600_001
+        await expect(request({ service: 'drive', path: 'files/synthetic1234/copy', method: 'POST' }))
+          .rejects.toMatchObject({ code: 'GOOGLE_TRANSACTION_CLOSED' })
+      })
+      expect(fetch).toHaveBeenCalledOnce()
+    } finally { await ctx.fiber.dispose() }
+  })
+  it('does not invent a content type for a native empty response', async () => {
+    const ctx = await harness()
+    try {
+      await authorize(ctx)
+      internals.fetch = async () => new Response(null, { status: 204 })
+      const result = await googleApi(ctx).nativeWorkspaceTransaction(['drive'], async request => request({ service: 'drive', path: 'files/root' }))
+      expect(result).toEqual({ status: 204, ok: true, body: '' })
+    } finally { await ctx.fiber.dispose() }
+  })
+  it('supports an individual signal or transaction signal alone and never sends an aborted request', async () => {
+    const ctx = await harness()
+    try {
+      await authorize(ctx)
+      const parent = new AbortController(), child = new AbortController()
+      const received: Array<AbortSignal | null | undefined> = []
+      internals.fetch = async (_url, init) => {
+        received.push(init?.signal)
+        return new Response('{}')
+      }
+      await googleApi(ctx).nativeWorkspaceTransaction(['drive'], async (request) => {
+        await request({ service: 'drive', path: 'files/root', signal: child.signal })
+      })
+      await googleApi(ctx).nativeWorkspaceTransaction(['drive'], async (request) => {
+        await request({ service: 'drive', path: 'files/root' })
+        parent.abort()
+        await expect(request({ service: 'drive', path: 'files/other' })).rejects.toMatchObject({ name: 'AbortError' })
+      }, parent.signal)
+      expect(received).toEqual([child.signal, parent.signal])
+    } finally { await ctx.fiber.dispose() }
+  })
   it('does not enter the native transaction without a grant', async () => {
     const ctx = await harness()
     try {
-      const fetch = vi.fn(); internals.fetch = fetch as typeof globalThis.fetch
+      const fetch = vi.fn(); internals.fetch = fetch
       const action = vi.fn(async () => {})
       await expect(googleApi(ctx).nativeWorkspaceTransaction(['drive','docs'], action)).rejects.toMatchObject({ code: 'GOOGLE_REAUTH_REQUIRED' })
       expect(action).not.toHaveBeenCalled(); expect(fetch).not.toHaveBeenCalled()
