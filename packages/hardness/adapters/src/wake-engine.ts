@@ -281,7 +281,6 @@ function validateProtectedBinding<T extends WakeTrigger>(trigger: T): T {
   if (trigger.gmailAccountHash !== undefined && (!/^[a-f0-9]{64}$/u.test(trigger.gmailAccountHash)
     || trigger.source !== 'gmail' || trigger.eventType !== 'email.received' || trigger.mode !== 'notify'
     || trigger.createdBy !== 'user' || trigger.targetAgentId === undefined)) throw Error('invalid consent-bound Gmail wake rule')
-  if(trigger.source==='local-filesystem'&&trigger.localFileBinding===undefined)throw Error('A native local file watch needs owner consent')
   if(trigger.localFileBinding!==undefined&&(!/^[a-f0-9]{64}$/u.test(trigger.localFileBinding)||trigger.source!=='local-filesystem'
     ||!['file.created','file.modified','file.deleted'].includes(trigger.eventType)||trigger.mode!=='notify'||trigger.createdBy!=='user'
     ||trigger.targetAgentId===undefined||trigger.gmailAccountHash!==undefined))throw Error('Invalid consent-bound local file watch')
@@ -434,6 +433,10 @@ export class WakeEngine {
         fireCount: 0,
         history: [],
       }
+      // Legacy unbound rules remain readable and inert; newly armed native rules
+      // must come through the owner-approved metadata feed.
+      if(trigger.source==='local-filesystem'&&trigger.localFileBinding===undefined)
+        throw Error('A native local file watch needs owner consent')
       validateProtectedBinding(trigger)
       if (trigger.gmailAccountHash !== undefined) {
         const existing = snapshot.triggers.find(candidate => candidate.gmailAccountHash === trigger.gmailAccountHash

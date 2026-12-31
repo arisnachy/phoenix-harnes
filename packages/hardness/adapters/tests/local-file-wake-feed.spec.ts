@@ -52,4 +52,20 @@ describe('native local file wake durable feed',()=>{
     await rmdir(join(f.root,'incoming'));await new LocalFileWakeFeed(engine,ledger).poll();expect(seen).toHaveLength(0)
     expect((await ledger.list())[0]?.issue).toBe('scope-changed')
   })
+  it('loads legacy unbound local-filesystem rules without blocking other persisted routines or firing them',async()=>{
+    const f=await fixture(),seen:WakeExecution[]=[]
+    const saved={ id:'legacy-file',title:'Legacy generic rule',source:'local-filesystem',eventType:'file.created',instruction:'Notify',
+      mode:'notify',once:false,createdBy:'user',createdAt:'2026-12-01T00:00:00.000Z',updatedAt:'2026-12-01T00:00:00.000Z',
+      matchers:[],targetAgentId:'owner-chat',status:'active',fireCount:0,history:[] }
+    await writeFile(f.wake,JSON.stringify({ version:1,triggers:[saved] }))
+    const engine=new WakeEngine(new JsonWakeStore(f.wake),{ execute:async (e)=>{seen.push(e);return {}} })
+    expect(await engine.list()).toHaveLength(1)
+    const event={ id:'event-legacy',source:'local-filesystem',eventType:'file.created',
+      occurredAt:'2026-12-31T00:00:00.000Z',attributes:{ path:'incoming/report.txt' } }
+    expect((await engine.emit(event)).fired).toBe(0);expect(seen).toEqual([])
+    expect(await engine.cancel(saved.id)).toMatchObject({ status:'cancelled' })
+    await expect(engine.create({ title:'New generic',source:'github',eventType:'workflow.completed',instruction:'Observe',
+      createdBy:'user' })).resolves.toMatchObject({ status:'active' })
+  })
+
 })
