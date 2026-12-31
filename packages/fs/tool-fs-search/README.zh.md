@@ -37,7 +37,7 @@ Node 部署在受支持的 macOS、Linux 与 Windows x64/arm64 目标上获得 `
 
 | 工具 | 参数 | 行为 |
 |---|---|---|
-| `glob` | `pattern`、`path?` | 运行 `rg --files --glob <pattern> --sort=modified --no-ignore --hidden`，并排除 VCS 元数据（`.git`、`.svn`、`.hg`、`.bzr`、`.jj`、`.sl`）。`path` 是可选的**目录**搜索根；省略时使用解析后的工作目录。每行返回一个**文件**路径；`rg --files` 从不输出目录条目。pattern 保留 ripgrep 语义：不含 `/` 时匹配任意深度的基名，因此 `*` 匹配整棵树。完整结果保持按修改时间排序；超过上限时的呈现方式遵循 `sampleOverCapGlobResults`。 |
+| `glob` | `pattern`、`path?`、`includeIgnored?`、`personalFiles?` | 默认运行 `rg --files --glob <pattern> --sort=modified --hidden`，排除 VCS 元数据（`.git`、`.svn`、`.hg`、`.bzr`、`.jj`、`.sl`）。只有 `includeIgnored=true` 才搜索忽略的文件。`path` 为可选目录搜索根，省略时使用会话工作目录。每行返回一个文件路径；无 `/` 的模式匹配任意深度的文件名。`personalFiles=true` 用于已授权目录中的照片和文档，不区分大小写，排除点号开头的文件和目录，按修改时间从新到旧排序，即使结果超限也保留最新的文件。普通模式仍遵循 `sampleOverCapGlobResults`。 |
 | `grep` | `pattern`、`path?`、`include?` | 按行解析 `rg --json`，避免按冒号拆分的歧义。`pattern` 是 ripgrep 正则表达式；`path` 是可选的**文件或目录**目标；`include` 是一个正向 glob 过滤器，前置拒绝逗号分隔列表或否定值（`!…`），但允许 `*.{ts,tsx}` 等花括号交替。返回按文件分组、形如 `Line N: <preview>` 的匹配。 |
 
 对于超过行内上限的 3–128 个字符的简单 ASCII 标识符查询（字母、数字和下划线），`grep` 将可能的精确声明稳定地排在其他匹配之前。本地词法启发式保留规范结果和溢出文件中的所有匹配；它不是语义符号解析。使用 LSP 验证定义和引用。其他搜索保留原有顺序。
@@ -63,13 +63,13 @@ Node 部署在受支持的 macOS、Linux 与 Windows x64/arm64 目标上获得 `
 ##### 启用 `sampleOverCapGlobResults: true` 时的 Glob 指导
 
 ```markdown
-Use the glob tool — not shell find — to discover files by path pattern. A pattern with no "/" matches basenames at any depth, so "*" matches every file in the tree rather than its top level. Results are files only, never directories, and include hidden and ignored files: a result that fits comes back in modification-time order, while a larger one is sampled across top-level entries, so it spans the tree instead of one subtree.
+Use the glob tool — not shell find — only for real discovery. Use fs_status for exact known paths; scope searches to the narrowest authorized directory. A pattern with no "/" matches basenames at any depth, so "*" matches every file in the tree rather than its top level. Results are files only, never directories, and include hidden files by default; ignored files require includeIgnored=true. For personal photos and documents use personalFiles=true (case-insensitive, newest first even when capped, excluding dot-named paths). In ordinary mode: a result that fits comes back in modification-time order, while a larger one is sampled across top-level entries, so it spans the tree instead of one subtree.
 ```
 
 ##### 启用 `sampleOverCapGlobResults: false` 时的 Glob 指导
 
 ```markdown
-Use the glob tool — not shell find — to discover files by path pattern. A pattern with no "/" matches basenames at any depth, so "*" matches every file in the tree rather than its top level. Results are files only, never directories, and include hidden and ignored files: a result that fits comes back in modification-time order, while a larger one keeps the modification-time-ordered head.
+Use the glob tool — not shell find — only for real discovery. Use fs_status for exact known paths; scope searches to the narrowest authorized directory. A pattern with no "/" matches basenames at any depth, so "*" matches every file in the tree rather than its top level. Results are files only, never directories, and include hidden files by default; ignored files require includeIgnored=true. For personal photos and documents use personalFiles=true (case-insensitive, newest first even when capped, excluding dot-named paths). In ordinary mode: a result that fits comes back in modification-time order, while a larger one keeps the modification-time-ordered head.
 ```
 
 ##### Grep 指导

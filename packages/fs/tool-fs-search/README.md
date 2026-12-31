@@ -37,7 +37,7 @@ Node deployments receive the `@vscode/ripgrep` platform package on supported mac
 
 | Tool | Arguments | Behavior |
 |---|---|---|
-| `glob` | `pattern`, `path?` | `rg --files --glob <pattern> --sort=modified --no-ignore --hidden` plus VCS metadata excludes (`.git`, `.svn`, `.hg`, `.bzr`, `.jj`, `.sl`). `path` is an optional **directory** search root; omitted means the resolved workdir. Returns one FILE path per line; `rg --files` never emits directory entries. The pattern keeps ripgrep semantics: without a `/` it matches the basename at any depth, so `*` matches the whole tree. Complete results stay modification-time ordered; over-cap presentation follows `sampleOverCapGlobResults`. |
+| `glob` | `pattern`, `path?`, `includeIgnored?`, `personalFiles?` | Runs `rg --files --glob <pattern> --sort=modified --hidden` by default, excluding VCS metadata (`.git`, `.svn`, `.hg`, `.bzr`, `.jj`, `.sl`). Only `includeIgnored=true` searches ignored files. `path` is an optional directory search root; omitted means the session workdir. Returns one file path per line; a pattern without `/` matches basenames at any depth. `personalFiles=true` searches photos and documents in an authorized folder without case sensitivity, excludes dot-named files/directories, and keeps the newest modified files first even when capped. Ordinary mode still follows `sampleOverCapGlobResults`. |
 | `grep` | `pattern`, `path?`, `include?` | Line-oriented `rg --json` parse (no colon-splitting ambiguity). `pattern` is a ripgrep regex; `path` is an optional **file or directory** target; `include` is ONE positive glob filter — a comma-separated list or a negated (`!…`) value is rejected up front (brace alternation like `*.{ts,tsx}` is fine). Returns matches grouped by file as `Line N: <preview>`. |
 
 For a plain ASCII identifier of 3–128 characters (letters, digits and underscores) with more matches than the inline cap, `grep` stably prioritizes probable exact declarations ahead of other matches. This local lexical heuristic preserves every match in the canonical result and spill; it is not semantic symbol resolution. Use LSP to verify definitions and references. Other searches preserve their original order.
@@ -63,13 +63,13 @@ Every request in this plugin's registration scope contains the independently reg
 ##### Glob guidance with `sampleOverCapGlobResults: true`
 
 ```markdown
-Use the glob tool — not shell find — to discover files by path pattern. A pattern with no "/" matches basenames at any depth, so "*" matches every file in the tree rather than its top level. Results are files only, never directories, and include hidden and ignored files: a result that fits comes back in modification-time order, while a larger one is sampled across top-level entries, so it spans the tree instead of one subtree.
+Use the glob tool — not shell find — only for real discovery. Use fs_status for exact known paths; scope searches to the narrowest authorized directory. A pattern with no "/" matches basenames at any depth, so "*" matches every file in the tree rather than its top level. Results are files only, never directories, and include hidden files by default; ignored files require includeIgnored=true. For personal photos and documents use personalFiles=true (case-insensitive, newest first even when capped, excluding dot-named paths). In ordinary mode: a result that fits comes back in modification-time order, while a larger one is sampled across top-level entries, so it spans the tree instead of one subtree.
 ```
 
 ##### Glob guidance with `sampleOverCapGlobResults: false`
 
 ```markdown
-Use the glob tool — not shell find — to discover files by path pattern. A pattern with no "/" matches basenames at any depth, so "*" matches every file in the tree rather than its top level. Results are files only, never directories, and include hidden and ignored files: a result that fits comes back in modification-time order, while a larger one keeps the modification-time-ordered head.
+Use the glob tool — not shell find — only for real discovery. Use fs_status for exact known paths; scope searches to the narrowest authorized directory. A pattern with no "/" matches basenames at any depth, so "*" matches every file in the tree rather than its top level. Results are files only, never directories, and include hidden files by default; ignored files require includeIgnored=true. For personal photos and documents use personalFiles=true (case-insensitive, newest first even when capped, excluding dot-named paths). In ordinary mode: a result that fits comes back in modification-time order, while a larger one keeps the modification-time-ordered head.
 ```
 
 ##### Grep guidance

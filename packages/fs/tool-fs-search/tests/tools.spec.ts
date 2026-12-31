@@ -805,6 +805,17 @@ describe('glob results', () => {
       + 'The complete result could not be saved; narrow pattern or path to see more.)')
   })
 
+  it('keeps the newest personal files first in both the capped text and search card, even across directories', async () => {
+    const { ctx, subprocess, spill } = await setup({ config: { globMaxResults: 2 }, spill: true })
+    const paths = ['trip/recent.JPG', 'trip/next.jpg', 'archive/old.jpg', 'archive/oldest.jpg'].map(w)
+    subprocess.handler = () => runResult(paths.join('\n'))
+    const result = await call(ctx, 'glob', { pattern: '*.jpg', personalFiles: true }, { agent: agent('/w') })
+    expect(result.isError).toBe(false)
+    expect(text(result).split('\n').slice(0, 2)).toEqual(['trip/recent.JPG', 'trip/next.jpg'].map(w))
+    expect(result.meta).toEqual({ shape: 'paths', paths: ['trip/recent.JPG', 'trip/next.jpg'].map(w), truncated: true, total: 4 })
+    expect(spill?.saves[0]?.content).toBe(paths.join('\n'))
+  })
+
   it('keeps the modification-time head when over-cap sampling is disabled', async () => {
     const { ctx, subprocess } = await setup({
       config: { globMaxResults: 3, sampleOverCapGlobResults: false },

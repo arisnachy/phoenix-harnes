@@ -88,6 +88,32 @@ describe('search tools over the real subprocess service + the packaged rg', () =
       expect(text(result).split('\n').sort()).toEqual([join('src', 'alpha.ts'), join('src', 'beta.ts')])
     })
 
+    it('finds personal photos regardless of extension case, newest first, only in the requested folder', async () => {
+      await mkdir(join(dir, 'photos'))
+      await writeFile(join(dir, 'photos', 'old.JPG'), 'synthetic photo')
+      await writeFile(join(dir, 'photos', 'recent.JpEg'), 'synthetic photo')
+      await writeFile(join(dir, 'photos', 'notes.pdf'), 'not a photo')
+      await writeFile(join(dir, 'outside.jpg'), 'outside the requested folder')
+      await utimes(join(dir, 'photos', 'old.JPG'), new Date(2020, 0, 1), new Date(2020, 0, 1))
+      await utimes(join(dir, 'photos', 'recent.JpEg'), new Date(2026, 0, 1), new Date(2026, 0, 1))
+      const result = await call('glob', { pattern: '*.{jpg,jpeg,png}', path: 'photos', personalFiles: true }, agent())
+      expect(result.isError).toBe(false)
+      expect(text(result).split('\n')).toEqual([join('photos', 'recent.JpEg'), join('photos', 'old.JPG')])
+    })
+
+    it('personal discovery excludes dot-named files and directories even with ignored files requested', async () => {
+      await mkdir(join(dir, 'photos', '.private'), { recursive: true })
+      await writeFile(join(dir, 'photos', 'visible.jpg'), 'synthetic photo')
+      await writeFile(join(dir, 'photos', '.hidden.jpg'), 'synthetic private path')
+      await writeFile(join(dir, 'photos', '.private', 'inside.jpg'), 'synthetic private path')
+      const result = await call('glob', { pattern: '*.jpg', path: 'photos', personalFiles: true, includeIgnored: true }, agent())
+      expect(result.isError).toBe(false)
+      expect(text(result)).toBe(join('photos', 'visible.jpg'))
+      const nested = await call('glob', { pattern: '*.jpg', path: 'photos/.private', personalFiles: true }, agent())
+      expect(nested.isError).toBe(false)
+      expect(text(nested)).toBe('No files found')
+    })
+
     it('reports zero discoveries as No files found', async () => {
       expect(text(await call('glob', { pattern: '*.nomatch' }, agent()))).toBe('No files found')
     })
