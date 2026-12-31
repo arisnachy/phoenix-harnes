@@ -1090,9 +1090,19 @@ export async function deliverFinixInitiativeNotice(engine: ProactivityEngine, ag
       || now.getTime() - Date.parse(row.finishedAt) > 86_400_000
       || Date.parse(row.finishedAt) > now.getTime() + 5000) continue
     const draft = row.draft
-    const namedSummary = task.initiative.name === undefined ? summary : summary + '\nIniciativa: ' + task.initiative.name
-    const publicText = draft === undefined ? namedSummary : namedSummary + '\nBorrador local: ' + draft.name + ' (archivo de revisión; no instalado).'
-    if (publicText.length > 2000 || (draft !== undefined && task.initiative.draftsAllowed !== true)) continue
+    const nameSuffix = task.initiative.name === undefined ? '' : '\nIniciativa: ' + task.initiative.name
+    const draftSuffix = draft === undefined ? '' : '\nBorrador local: ' + draft.name + ' (archivo de revisión; no instalado).'
+    if (draft !== undefined && task.initiative.draftsAllowed !== true) continue
+    const suffix = nameSuffix + draftSuffix
+    let publicText = summary + suffix
+    if (publicText.length > 2000) {
+      // Preserve the complete durable result and the distinguishing suffix. A
+      // short fingerprint prevents different clipped tails from deduplicating.
+      const marker = '\n[resumen abreviado] · huella ' + createHash('sha256').update(summary).digest('hex').slice(0, 12)
+      const available = 2000 - suffix.length - marker.length
+      if (available < 1) continue
+      publicText = summary.slice(0, available).replace(/[\uD800-\uDBFF]$/u, '') + marker + suffix
+    }
     let lease: ExecutionAgentLease
     try { lease = await acquireExecutionAgent(agents, task.targetAgentId, config) }
     catch (error: unknown) { if (error instanceof ProactivityDeferredError) continue; throw error }

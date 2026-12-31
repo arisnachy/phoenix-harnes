@@ -93,12 +93,12 @@ describe('Finix native initiative delivery',()=>{
 })
 
 describe('named initiative notice selection', () => {
-  async function portfolio(firstSilent: boolean) {
+  async function portfolio(firstSilent: boolean, resultSummary = summary, firstOwner = 'owner-chat') {
     const engine = new ProactivityEngine(new MemoryProactivityStore(), {
-      execute: async ({ task }) => ({ summary: firstSilent && task.title === 'Quiet' ? 'NO_MATERIAL_UPDATE' : summary }),
+      execute: async ({ task }) => ({ summary: firstSilent && task.title === 'Quiet' ? 'NO_MATERIAL_UPDATE' : resultSummary }),
     })
     const create = (name: string) => engine.create({ title: name, instruction: 'Review ' + name, runAt: now.toISOString(),
-      createdBy: 'user', targetAgentId: 'owner-chat', delivery: 'work', executionPolicy: 'companion-local',
+      createdBy: 'user', targetAgentId: name === 'Quiet' ? firstOwner : 'owner-chat', delivery: 'work', executionPolicy: 'companion-local',
       recurrence: { kind: 'interval', everyMs: 300_000 }, companionInitiative: true, companionInitiativeName: name })
     const first = await create('Quiet')
     const second = await create('Useful')
@@ -133,5 +133,36 @@ describe('named initiative notice selection', () => {
     await f.deliver()
     expect(f.pending[0]?.content).toEqual([{ type: 'text', text: summary + '\nIniciativa: Useful' }])
     expect((await f.engine.get(f.second.id))?.initiative?.deliveredNoticeId).toBeUndefined()
+  })
+  it('does not starve the second authorized owner when the first is unavailable', async () => {
+    const f = await portfolio(false, summary, 'missing-owner')
+    await f.deliver()
+    expect(f.pending).toHaveLength(1)
+    expect(f.pending[0]?.content).toEqual([{ type: 'text', text: summary + '\nIniciativa: Useful' }])
+    expect((await f.engine.get(f.first.id))?.initiative?.deliveredNoticeId).toBeUndefined()
+  })
+
+  it('does not drop a valid long result after adding the initiative name', async () => {
+    const result = summary + '\n' + 'x'.repeat(1999 - summary.length)
+    const f = await portfolio(false, result)
+    await f.deliver()
+    expect(f.pending).toHaveLength(1)
+    const content = f.pending[0]?.content[0]
+    expect(content?.type).toBe('text')
+    if (content?.type !== 'text') throw new Error('Expected a text notice')
+    expect(content.text.length).toBeLessThanOrEqual(2000)
+    expect(content.text).toContain('Iniciativa: Quiet')
+    expect(content.text).toContain('[resumen abreviado]')
+    expect(content.text).toContain('Propuesta por evaluar: Monitor local')
+  })
+  it('keeps different abbreviated result tails distinguishable for notice deduplication', async () => {
+    const prefix = summary + '\n' + 'x'.repeat(1998 - summary.length)
+    const a = await portfolio(false, prefix + 'a')
+    const b = await portfolio(false, prefix + 'b')
+    await a.deliver()
+    await b.deliver()
+    expect(a.pending).toHaveLength(1)
+    expect(b.pending).toHaveLength(1)
+    expect(a.pending[0]?.content).not.toEqual(b.pending[0]?.content)
   })
 })
