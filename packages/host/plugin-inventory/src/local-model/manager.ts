@@ -1227,10 +1227,11 @@ class RuntimeManager implements LocalModelRuntimeManager {
       this.publish({ ...this.current,phase:'starting',strataActive:false })
       try {
         const port = await this.dependencies.allocatePort()
-        const started = await startInstalledStrata(model,port)
+        const started = await startInstalledStrata(model,port,this.persistent.mode === 'always-on')
         this.runningProfileHash = model.profileHash
         this.server = started
-        this.publish({ ...this.current,phase:'running',port:Number(new URL(started.baseUrl).port),baseUrl:started.baseUrl,strataActive:true,...(started.pid === undefined ? {} : { pid:started.pid }) })
+        const { error:_staleError, ...healthy } = this.current
+        this.publish({ ...healthy,phase:'running',port:Number(new URL(started.baseUrl).port),baseUrl:started.baseUrl,strataActive:true,...(started.pid === undefined ? {} : { pid:started.pid }) })
         return this.snapshot()
       } catch (error) {
         const e = fault(error,'strata-start-failed','Strata no pudo iniciar el modelo exacto; revisa su compatibilidad y diagnóstico.')

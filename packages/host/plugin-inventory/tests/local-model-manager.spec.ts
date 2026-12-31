@@ -1728,3 +1728,26 @@ describe('owned memory turn', () => {
   })
 
 })
+
+it('limits replaced-lease recovery to always-on and clears only a proven recovered Strata error', async () => {
+  const model={ id:'strata:stale-lease-fixture',backend:'strata',strataId:'stale-lease-fixture',
+    strataModelName:'stale-lease-fixture',displayName:'Recovery fixture',contextWindow:8192,maxTokens:8191,
+    sizeBytes:1,estimatedRamBytes:1,recommended:false,vision:true,profileHash:'b'.repeat(64) } as const
+  const catalog=vi.spyOn(strata,'listInstalledStrataModels').mockResolvedValue([model])
+  const start=vi.spyOn(strata,'startInstalledStrata')
+    .mockRejectedValueOnce(new Error('old lease cannot be used'))
+    .mockResolvedValueOnce({ baseUrl:'http://127.0.0.1:17842/v1',pid:4242,releaseIfExited:()=>false,stop:async()=>{} })
+  try {
+    const { dependencies }=harness({ selectedModelId:model.id,installedModelIds:[model.id] })
+    dependencies.enableStrata=true
+    const manager=await createLocalModelRuntimeManager(dependencies)
+    await expect(manager.start()).rejects.toMatchObject({ code:'strata-start-failed' })
+    expect(manager.snapshot().error?.code).toBe('strata-start-failed')
+    expect(start).toHaveBeenNthCalledWith(1,model,17842,false)
+    const recovered=await manager.setMode('always-on')
+    expect(start).toHaveBeenNthCalledWith(2,model,17842,true)
+    expect(recovered.phase).toBe('running')
+    expect(recovered.strataActive).toBe(true)
+    expect(recovered.error).toBeUndefined()
+  } finally {start.mockRestore();catalog.mockRestore()}
+})

@@ -269,3 +269,144 @@ export async function recoverPreviousOwnedStrata(root: string, retainedPort: num
     unload: port => getJson<{ status?: string }>(port, '/unload', 'POST'),
   })
 }
+
+interface ReplacementModel {
+  id: string
+  modelName: string
+  context: number
+  profileHash?: string
+  vision?: boolean
+}
+interface ReplacedLeaseDependencies {
+  receipts(): Promise<readonly Receipt[]>
+  tracked(): Promise<unknown>
+  previousExited(pid: number): Promise<boolean>
+  listeners(pids: readonly number[]): Promise<readonly Listener[]>
+  health(port: number): Promise<unknown>
+  status(port: number): Promise<unknown>
+  officialStatus(): Promise<unknown>
+  stop(port: number): Promise<unknown>
+}
+interface TrackedLease {
+  port: number
+  pid: number
+  ident: string
+  model: string
+  config: string
+}
+
+function trackedLease(v: unknown): TrackedLease | undefined {
+  if (!record(v) || !isPort(v.port) || !isPid(v.pid) || typeof v.ident !== 'string'
+    || !/^win:\d+$/u.test(v.ident) || typeof v.model !== 'string' || typeof v.config !== 'string') return undefined
+  return { port: v.port, pid: v.pid, ident: v.ident, model: v.model, config: v.config }
+}
+
+function exactIdleReplacement(status: unknown, lease: TrackedLease, model: ReplacementModel): boolean {
+  if (!record(status) || status.loading || (record(status.install) && status.install.running === true)
+    || !Array.isArray(status.running) || status.running.length !== 1) return false
+  const row: unknown = status.running[0]
+  if (!record(row)) return false
+  return row.other !== true && row.port === lease.port
+    && row.url === 'http://127.0.0.1:' + String(lease.port)
+    && row.started_by === 'this MCP server (pid ' + String(lease.pid) + ')'
+    && (row.model === model.modelName || row.model === model.id.slice(7)) && row.context === model.context
+    && row.images === model.vision && row.api_key_required === false && row.loaded === true
+    && row.busy === false && record(row.activity) && row.activity.queued === 0
+}
+
+/**
+ * Reconcile an abandoned managed lease only for an explicitly enabled always-on
+ * runtime. The replacement must be an official, idle instance occupying the
+ * exact previously reserved port, not an arbitrary foreign server.
+ * Never adopt or forge ownership. Only the official graceful stop is allowed;
+ * a new ordinary start must independently qualify the current profile.
+ * @param model - Exact freshly qualified model configuration.
+ * @param expectedPython - Active official control interpreter.
+ * @param deps - Narrow controller and process-identity dependencies.
+ * @returns Whether the prior reserved port was safely released.
+ */
+export async function recoverReplacedStrataLease(
+  model: ReplacementModel, expectedPython: string, deps: ReplacedLeaseDependencies,
+): Promise<boolean> {
+  if (!model.profileHash || !/^[0-9a-f]{64}$/u.test(model.profileHash) || model.vision === undefined
+    || !/^strata:[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/u.test(model.id)) return false
+  try {
+    const current = trackedLease(await deps.tracked())
+    if (!current || current.model !== model.id.slice(7) || current.config !== 'strata-' + model.id.slice(7) + '.json') return false
+    const receipts = await deps.receipts()
+    const old = receipts.find(r => r[2] === current.port && r[0] === model.id && r[1] === model.context
+      && r[6] === model.vision && r[3] !== current.pid && r[4] !== current.ident
+      && typeof r[5] === 'string' && /^[0-9a-f]{64}$/u.test(r[5]))
+    if (!old || !await deps.previousExited(old[3])) return false
+    const initial = await deps.officialStatus()
+    if (!exactIdleReplacement(initial, current, model)) return false
+    const validListener = async (): Promise<boolean> => {
+      const listeners = await deps.listeners([current.pid])
+      return listeners.some(l => l.pid === current.pid && l.port === current.port && l.token === current.ident
+        && resolve(l.executable).toLowerCase() === resolve(expectedPython).toLowerCase())
+    }
+    if (!await validListener()) return false
+    const health = await deps.health(current.port)
+    if (!record(health) || health.service !== 'strata' || health.loaded !== true
+      || health.model !== model.modelName || health.max_context !== model.context || health.images !== model.vision
+      || health.api_key !== false) return false
+    const activity = await deps.status(current.port)
+    if (!record(activity) || activity.busy !== false || activity.queued !== 0) return false
+    // Re-read the authoritative controller and process identity immediately
+    // before the one graceful action, never rely on stale port evidence.
+    const latest = trackedLease(await deps.tracked())
+    if (JSON.stringify(latest) !== JSON.stringify(current)
+      || !exactIdleReplacement(await deps.officialStatus(), current, model)
+      || !await validListener() || !await deps.previousExited(old[3])) return false
+    const immediatelyBefore = trackedLease(await deps.tracked())
+    if (JSON.stringify(immediatelyBefore) !== JSON.stringify(current)) return false
+    const stopped = await deps.stop(current.port)
+    if (!record(stopped) || stopped.port !== current.port || stopped.model !== current.model
+      || stopped.engine_unloaded !== 'unloaded' || stopped.ended_cleanly !== true) return false
+    const after = await deps.officialStatus()
+    return record(after) && !after.loading && (!record(after.install) || after.install.running !== true)
+      && Array.isArray(after.running) && after.running.length === 0
+  } catch {
+    // Ambiguous stop or identity failure never admits a new model.
+    return false
+  }
+}
+
+/**
+ * Real Windows handoff, scoped to the official active Strata control.
+ * @param root - Strata installation root.
+ * @param expectedPython - Active official control interpreter.
+ * @param model - Exact freshly qualified model configuration.
+ * @param officialStatus - Official read-only status query.
+ * @param stop - Official graceful stop, never a forced process termination.
+ * @returns Whether the replaced managed lease was safely released.
+ */
+export async function recoverReplacedManagedStrata(
+  root: string, expectedPython: string, model: ReplacementModel,
+  officialStatus: () => Promise<unknown>, stop: (port: number) => Promise<unknown>,
+): Promise<boolean> {
+  if (process.platform !== 'win32') return false
+  const components = resolve(dirname(root), 'components').toLowerCase()
+  if (basename(expectedPython).toLowerCase() !== 'python.exe'
+    || !resolve(expectedPython).toLowerCase().startsWith(components + sep)) return false
+  const trackedPath = join(root, '.strata-mcp', 'server.json')
+  return recoverReplacedStrataLease(model, expectedPython, {
+    receipts: async () => {
+      // Only the last active ownership receipt authorizes a replacement;
+      // old ledger ports may have been reassigned to another application.
+      const current = await readReceipt(join(root, '.strata-mcp', 'phoenix-owner.json'))
+      return current ? [current] : []
+    },
+    tracked: async () => {
+      const info = await lstat(trackedPath)
+      if (!info.isFile() || info.isSymbolicLink() || info.size > 4096) return undefined
+      return JSON.parse(await readFile(trackedPath, 'utf8')) as unknown
+    },
+    previousExited: async pid => !(await windowsOwnerPresence()).pids.has(pid),
+    listeners: windowsStrataListeners,
+    health: port => getJson<unknown>(port, '/health'),
+    status: port => getJson<unknown>(port, '/status'),
+    officialStatus,
+    stop,
+  })
+}
