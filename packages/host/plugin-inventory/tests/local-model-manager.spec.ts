@@ -1736,7 +1736,7 @@ it('limits replaced-lease recovery to always-on and clears only a proven recover
   const catalog=vi.spyOn(strata,'listInstalledStrataModels').mockResolvedValue([model])
   const start=vi.spyOn(strata,'startInstalledStrata')
     .mockRejectedValueOnce(new Error('old lease cannot be used'))
-    .mockResolvedValueOnce({ baseUrl:'http://127.0.0.1:17842/v1',pid:4242,releaseIfExited:()=>false,stop:async()=>{} })
+    .mockResolvedValueOnce({ baseUrl:'http://127.0.0.1:17842/v1',releaseIfExited:()=>false,stop:async()=>{} })
   try {
     const { dependencies }=harness({ selectedModelId:model.id,installedModelIds:[model.id] })
     dependencies.enableStrata=true
@@ -1749,5 +1749,6 @@ it('limits replaced-lease recovery to always-on and clears only a proven recover
     expect(recovered.phase).toBe('running')
     expect(recovered.strataActive).toBe(true)
     expect(recovered.error).toBeUndefined()
+    expect(recovered.pid).toBeUndefined()
   } finally {start.mockRestore();catalog.mockRestore()}
 })
