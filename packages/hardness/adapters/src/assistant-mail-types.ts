@@ -116,11 +116,18 @@ export interface MailAccount {
   readonly sessionId?: SessionId
   readonly contacts: readonly string[]
 }
+/** Owner identity and sender role established by the enrolled mailbox, not message text. */
+export interface MailAuthorization {
+  readonly ownerEmail: string
+  readonly role: 'owner' | 'contact'
+}
 /** Durable job state never interprets agent acceptance as completion. */
 export interface MailJob {
   readonly id: MailJobId
   readonly updatedAt: string
   readonly message: MailMessage
+  /** Missing only on legacy jobs; never infer ownership from message text. */
+  readonly authorization?: MailAuthorization
   readonly state: 'received' | 'pending' | 'running' | 'verifying' | 'reply-pending' | 'replied' | 'blocked'
   readonly sessionId?: SessionId
   readonly outcome?: 'completed' | 'blocked'

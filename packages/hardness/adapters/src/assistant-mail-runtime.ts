@@ -12,7 +12,7 @@ import { credentialRef } from '@phoenix-ai/dsh-credentials'
 import type { HostConnectionHandle } from '@phoenix-ai/dsh-client-connection'
 import { AgentMailHttpError, AgentMailTransport, agentMailRequest } from './assistant-mail-agentmail.ts'
 import { MailOnboarding } from './assistant-mail-onboarding.ts'
-import { MailJournal } from './assistant-mail-journal.ts'
+import { MailJournal, ownsAutomaticMailReply } from './assistant-mail-journal.ts'
 import { MailOutbox } from './assistant-mail-outbox.ts'
 import { MailReceiver } from './assistant-mail-receiver.ts'
 import { createMailExecutor } from './assistant-mail-executor.ts'
@@ -419,10 +419,19 @@ export function installAssistantMail(ctx: Context,
   }
   const outbox = new MailOutbox(join(config.directory, 'outbox.json'), async (reply) => {
     assertActive()
-    const account = await onboarding.status()
-    assertActive()
-    if (account.state !== 'ready' || account.inboxId !== reply.inboxId || ![account.ownerEmail, ...account.contacts].includes(reply.to)) throw new Error('mail sender authorization revoked')
-    return withCredentialRecovery(reply.inboxId, transport => transport.reply(reply))
+    return withCredentialRecovery(reply.inboxId, async (transport) => {
+      // Credential recovery can repeat this callback; revalidate every actual provider attempt.
+      const account = await onboarding.status()
+      assertActive()
+      if (account.state !== 'ready' || account.inboxId !== reply.inboxId || ![account.ownerEmail, ...account.contacts].includes(reply.to)) throw new Error('mail sender authorization revoked')
+      const automatic = /^phoenix-mail-([a-f0-9]{64})$/u.exec(reply.idempotencyKey)
+      if (automatic !== null) {
+        const job = (await journal.list()).find(item => item.id === automatic[1])
+        if (!ownsAutomaticMailReply(reply, job, await onboarding.status())) throw Error('automatic mail reply authorization revoked')
+        assertActive()
+      }
+      return transport.reply(reply)
+    })
   }, Date.now, async (message) => {
     assertActive()
     const account = await onboarding.status()

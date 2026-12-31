@@ -48,14 +48,27 @@ New-Item -ItemType Directory -Force -Path $phoenixState | Out-Null
 # A verified isolated runtime may be newer than the durable checkout. Keep
 # the launcher itself in the product state directory, not in a disposable
 # runtime worktree, and still start the canonical checkout when no Host is up.
+function Get-PhoenixLauncherHash([string]$FilePath) {
+  # Windows PowerShell postinstall can have an incomplete PSModulePath.
+  # Use the framework's SHA-256 implementation directly.
+  $algorithm = [Security.Cryptography.SHA256]::Create()
+  $stream = [IO.File]::OpenRead($FilePath)
+  try {
+    return [BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '')
+  }
+  finally {
+    $stream.Dispose()
+    $algorithm.Dispose()
+  }
+}
 $managedLauncherPath = Join-Path $phoenixState 'phoenix-desktop-launch-managed.ps1'
-$sourceLauncherHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $launcherSourcePath).Hash
+$sourceLauncherHash = (Get-PhoenixLauncherHash $launcherSourcePath)
 if (-not (Test-Path -LiteralPath $managedLauncherPath -PathType Leaf) -or
-    (Get-FileHash -Algorithm SHA256 -LiteralPath $managedLauncherPath).Hash -ne $sourceLauncherHash) {
+    (Get-PhoenixLauncherHash $managedLauncherPath) -ne $sourceLauncherHash) {
   $tempLauncher = Join-Path $phoenixState ("phoenix-desktop-launch-" + [Guid]::NewGuid().ToString('N') + ".tmp")
   try {
     [IO.File]::Copy($launcherSourcePath, $tempLauncher, $false)
-    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $tempLauncher).Hash -ne $sourceLauncherHash) {
+    if ((Get-PhoenixLauncherHash $tempLauncher) -ne $sourceLauncherHash) {
       throw 'PHOENIX launcher copy failed integrity check.'
     }
     if (Test-Path -LiteralPath $managedLauncherPath -PathType Leaf) {
@@ -63,7 +76,7 @@ if (-not (Test-Path -LiteralPath $managedLauncherPath -PathType Leaf) -or
       # Use an owned same-directory backup and keep it if validation fails.
       $backupLauncher = $tempLauncher + '.bak'
       [IO.File]::Replace($tempLauncher, $managedLauncherPath, $backupLauncher)
-      if ((Get-FileHash -Algorithm SHA256 -LiteralPath $managedLauncherPath).Hash -ne $sourceLauncherHash) {
+      if ((Get-PhoenixLauncherHash $managedLauncherPath) -ne $sourceLauncherHash) {
         throw 'PHOENIX launcher replacement failed integrity check; backup retained.'
       }
       Remove-Item -LiteralPath $backupLauncher -ErrorAction SilentlyContinue

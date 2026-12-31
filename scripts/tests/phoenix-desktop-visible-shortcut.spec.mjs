@@ -40,4 +40,6 @@ test('verified isolated updates refresh a durable launcher instead of pointing a
   assert.match(shortcut, /-File.*\$managedLauncherPath.*-Root.*\$rootPath/u)
   assert.match(launcher, /\[string\]\$Root/u)
   assert.match(launcher, /Resolve-Path -LiteralPath \$Root/u)
+  assert.doesNotMatch(shortcut, /\(Get-FileHash/u)
+  assert.match(shortcut, /\[Security\.Cryptography\.SHA256\]::Create\(\)/u)
 })

@@ -57,6 +57,62 @@ describe('HARDNESS capability resolver', () => {
     await ctx.fiber.dispose()
   })
 
+  it('rejects a verified parent with a missing transitive dependency, then recovers after actual registration', async () => {
+    const ctx = new Context()
+    await ctx.plugin(HardnessRegistry)
+    const service = ctx.get('hardness') as HardnessService
+    try {
+      const dep = 'fixture:verified-renderer' as CapabilityId
+      const missing = 'fixture:render-library' as CapabilityId
+      const goal = { ...descriptor, id: 'fixture:parent' as CapabilityId, kind: 'document-fixture', dependencies: [dep] }
+      service.register(goal)
+      service.register({ ...descriptor, id: dep, kind: 'renderer-fixture', dependencies: [missing] })
+      expect(service.resolveNeed({ kind: 'document-fixture' }).kind).toBe('missing')
+      service.register({ ...descriptor, id: missing, kind: 'library-fixture' })
+      expect(service.resolveNeed({ kind: 'document-fixture' }).capability?.id).toBe(goal.id)
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('rejects cycles and denied transitive permissions without blocking a legitimate alternative', async () => {
+    const ctx = new Context()
+    await ctx.plugin(HardnessRegistry)
+    const service = ctx.get('hardness') as HardnessService
+    try {
+      const parent = 'fixture:cycle-parent' as CapabilityId
+      const child = 'fixture:cycle-child' as CapabilityId
+      service.register({ ...descriptor, id: parent, kind: 'cycle-fixture', dependencies: [child] })
+      service.register({ ...descriptor, id: child, kind: 'cycle-dependency', dependencies: [parent] })
+      expect(service.resolveNeed({ kind: 'cycle-fixture' }).kind).toBe('missing')
+      const guarded = 'fixture:guarded' as CapabilityId
+      service.register({ ...descriptor, id: guarded, kind: 'restricted-fixture', requiredPermissions: [{ kind: 'network' }] })
+      service.register({ ...descriptor, id: 'fixture:guarded-parent' as CapabilityId, kind: 'parent-fixture', dependencies: [guarded] })
+      expect(service.resolveNeed({ kind: 'parent-fixture' }).kind).toBe('missing')
+      expect(service.resolveNeed({ kind: 'parent-fixture' }, { permissions: ['network'] }).kind).toBe('have')
+      const alternative = 'fixture:safe' as CapabilityId
+      service.register({ ...descriptor, id: alternative, kind: 'cycle-fixture', dependencies: [] })
+      expect(service.resolveNeed({ kind: 'cycle-fixture' }).capability?.id).toBe(alternative)
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('allows shared verified dependency DAGs and fails closed on an excessively deep chain', async () => {
+    const ctx = new Context()
+    await ctx.plugin(HardnessRegistry)
+    const service = ctx.get('hardness') as HardnessService
+    const ref = (value: string): CapabilityId => `fixture:${value}` as CapabilityId
+    try {
+      const leaf = ref('shared-leaf')
+      service.register({ ...descriptor, id: leaf, kind: 'leaf-fixture' })
+      for (const branch of ['left', 'right']) service.register({ ...descriptor, id: ref(branch), kind: 'branch-fixture', dependencies: [leaf] })
+      service.register({ ...descriptor, id: ref('diamond'), kind: 'diamond-fixture', dependencies: [ref('left'), ref('right')] })
+      expect(service.resolveNeed({ kind: 'diamond-fixture' }).kind).toBe('have')
+      for (let i = 0; i < 80; i++) service.register({ ...descriptor, id: ref(`depth-${i}`),
+        kind: i === 0 ? 'deep-fixture' : 'chain-fixture', dependencies: i === 79 ? [] : [ref(`depth-${i + 1}`)] })
+      const deep = service.resolveNeed({ kind: 'deep-fixture' })
+      expect(deep.kind).toBe('missing')
+      expect(deep.reasons.join(' ')).toContain('limit')
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('prefers a verified available capability over an alphabetically earlier testing adapter', async () => {
     const ctx = new Context()
     await ctx.plugin(HardnessRegistry)

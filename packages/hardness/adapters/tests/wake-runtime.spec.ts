@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createWakeExecutor } from '../src/wake-runtime.ts'
+import { gmailAccountHash } from '../src/gmail-wake-feed.ts'
 import type { WakeExecution } from '../src/wake-engine.ts'
+import type { UserMessage } from '@phoenix-ai/dsh-llm'
+function visibleText(message:UserMessage|undefined):string{const block=message?.content[0];return block?.type==='text'?block.text:''}
 
 function execution(mode: 'notify' | 'act'): WakeExecution {
   return {
@@ -38,7 +41,7 @@ function execution(mode: 'notify' | 'act'): WakeExecution {
 
 describe('Phoenix wake runtime', () => {
   it('wakes the targeted idle agent with event data fenced as untrusted', async () => {
-    const followup = vi.fn()
+    const followup = vi.fn<(message:UserMessage)=>void>()
     const agent = { followup } as never
     const executor = createWakeExecutor({
       get: vi.fn(() => agent),
@@ -59,7 +62,7 @@ describe('Phoenix wake runtime', () => {
   })
 
   it('keeps notify mode non-mutating by construction of the wake prompt', async () => {
-    const followup = vi.fn()
+    const followup = vi.fn<(message:UserMessage)=>void>()
     const agent = { followup } as never
     const executor = createWakeExecutor({
       get: vi.fn(() => agent),
@@ -76,7 +79,7 @@ describe('Phoenix wake runtime', () => {
   })
 
   it('refuses to deliver a targeted wake to an unrelated live conversation', async () => {
-    const followup = vi.fn()
+    const followup = vi.fn<(message:UserMessage)=>void>()
     const fallback = { followup } as never
     const executor = createWakeExecutor({
       get: vi.fn(() => undefined),
@@ -89,7 +92,7 @@ describe('Phoenix wake runtime', () => {
   })
 
   it('resumes the original persisted session, waits for completion and disposes it', async () => {
-    const followup = vi.fn()
+    const followup = vi.fn<(message:UserMessage)=>void>()
     const whenIdle = vi.fn(async () => {})
     const dispose = vi.fn(async () => {})
     const agent = { followup, whenIdle } as never
@@ -132,4 +135,45 @@ describe('Phoenix wake runtime', () => {
     await expect(executor.execute(execution('act'))).rejects.toThrow('execution failed')
     expect(dispose).toHaveBeenCalledTimes(1)
   })
+})
+
+it('labels a consent-bound Gmail wake, gives foreground work priority and waits for actual handling',async()=>{
+  const events:unknown[]=[]
+  const followup=vi.fn((message:UserMessage)=>{
+      events.push({ type:'user/message',data:message },{ type:'assistant/message',data:{ message:{ content:[{ type:'text',text:'New mail' }] } } },
+        { type:'turn/end',data:{ reason:{ kind:'completed' } } })
+    }),whenIdle=vi.fn(async()=>{})
+  const agent={ followup,whenIdle,status:'idle',session:{ events } } as never
+  const executor=createWakeExecutor({ get:vi.fn(()=>agent),roots:vi.fn(()=>[]),list:vi.fn(()=>[]) })
+  const base=execution('notify')
+  await executor.execute({ ...base,trigger:{ ...base.trigger,gmailAccountHash:'a'.repeat(64),instruction:'Notify only' },
+    event:{ ...base.event,attributes:{ ...base.event.attributes,message_id:'m1',account_email:'owner@example.com' } } })
+  expect(whenIdle).toHaveBeenCalledTimes(2)
+  const message=followup.mock.calls[0]?.[0]
+  expect(message?.source).toMatchObject({ kind:'plugin',plugin:'hardness-gmail-wake' })
+  expect(visibleText(message)).toContain('Gmail authorized read:')
+})
+it('defers a bound Gmail wake without queuing anything while the foreground agent is busy',async()=>{
+  const followup=vi.fn(),whenIdle=vi.fn(async()=>{})
+  const agent={ followup,whenIdle,status:'running' } as never
+  const executor=createWakeExecutor({ get:vi.fn(()=>agent),roots:vi.fn(()=>[]),list:vi.fn(()=>[]) })
+  const base=execution('notify')
+  await expect(executor.execute({ ...base,trigger:{ ...base.trigger,gmailAccountHash:'a'.repeat(64) } })).rejects.toMatchObject({ name:'WakeDeferredError' })
+  expect(followup).not.toHaveBeenCalled();expect(whenIdle).not.toHaveBeenCalled()
+})
+
+it('uses durable draft consent instead of a fragile instruction string, and never allows automatic-email body reads',async()=>{
+  const events:unknown[]=[]
+  const followup=vi.fn((message:UserMessage)=>{events.push({ type:'user/message',data:message },
+    { type:'assistant/message',data:{ message:{ content:[{ type:'text',text:'New mail' }] } } },{ type:'turn/end',data:{ reason:{ kind:'completed' } } })})
+  const agent={ followup,whenIdle:async()=>{},status:'idle',session:{ events } } as never
+  const executor=createWakeExecutor({ get:vi.fn(()=>agent),roots:vi.fn(()=>[]),list:vi.fn(()=>[]) })
+  const base=execution('notify'),account='owner@example.com'
+  const trigger={ ...base.trigger,gmailAccountHash:gmailAccountHash(account),gmailDraft:true,instruction:'Localización nueva del aviso' }
+  const attributes={ ...base.event.attributes,account_email:account,message_id:'m1',sender:'sender@example.com',automatic:false }
+  await executor.execute({ ...base,trigger,event:{ ...base.event,attributes } })
+  const first=visibleText(followup.mock.calls[0]?.[0])
+  expect(first).toContain('"draft":true')
+  await executor.execute({ ...base,trigger,event:{ ...base.event,attributes:{ ...attributes,automatic:true } } })
+  expect(visibleText(followup.mock.calls[1]?.[0])).toContain('"draft":false')
 })

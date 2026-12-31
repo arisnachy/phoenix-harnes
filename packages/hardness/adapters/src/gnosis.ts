@@ -1,7 +1,7 @@
 /** GNOSIS: provider-neutral semantic projection of the current tool registry.
  * No I/O, inference, new persistence, access grants or executable routing.
  */
-import type { HardnessService } from '@phoenix-ai/dsh-hardness'
+import { inspectCapabilityDependencies, type HardnessService } from '@phoenix-ai/dsh-hardness'
 import { defineTool, type JsonValue, type ToolDefinition, type ToolRunContext } from '@phoenix-ai/dsh-tools'
 
 type Atlas = ReturnType<HardnessService['snapshot']>
@@ -15,6 +15,7 @@ type Node = {
   readonly evidenceCounts: { passed: number; failed: number; denied: number; stale: number }
   readonly dependencies: readonly string[]
   readonly unresolvedDependencies: number
+  readonly dependencyTraceTruncated: boolean
   readonly source: 'visible-tool-registry'
 }
 type Graph = { readonly nodes: readonly Node[]; readonly index: ReadonlyMap<string, readonly string[]> }
@@ -59,8 +60,15 @@ function evidenceState(counts: Node['evidenceCounts']): EvidenceState {
 export function buildGnosisGraph(schemas: readonly ToolSchema[], atlas: Atlas): Graph {
   const visible = new Map(schemas.filter(schema => safeToolName(schema.name)).map(schema => ['tool:' + schema.name, schema] as const))
   const descriptors = new Map(atlas.capabilities.filter(d => visible.has(d.id)).map(d => [String(d.id), d] as const))
+  const dependencyIndex = new Map([...descriptors.values()].map(item => [item.id, item]))
   const counts = new Map<string, Node['evidenceCounts']>()
+  // Preserve the historical ledger, but count each versioned case once using its latest outcome.
+  const latest = new Map<string, Atlas['evidence'][number]>()
   for (const item of atlas.evidence) {
+    if (!descriptors.has(item.capabilityId)) continue
+    latest.set(JSON.stringify([item.capabilityId, item.descriptorVersion, item.caseId]), item)
+  }
+  for (const item of latest.values()) {
     const d = descriptors.get(item.capabilityId)
     if (d === undefined) continue
     const c = counts.get(d.id) ?? { passed: 0, failed: 0, denied: 0, stale: 0 }
@@ -74,9 +82,13 @@ export function buildGnosisGraph(schemas: readonly ToolSchema[], atlas: Atlas): 
     const d = descriptors.get(id)
     const c = counts.get(id) ?? { passed: 0, failed: 0, denied: 0, stale: 0 }
     const dependencies = [...new Set(d?.dependencies ?? [])]
-    const linked = dependencies.filter(dep => visible.has(dep)).slice(0, MAX_DEPENDENCIES)
+    const visibleDependencies = dependencies.filter(dep => visible.has(dep))
+    const linked = visibleDependencies.slice(0, MAX_DEPENDENCIES)
+    // The graph is scoped to visible descriptors: never disclose or assume a hidden dependency is usable.
+    const issues = d ? inspectCapabilityDependencies(d, dependencyIndex) : []
     nodes.push({ id, name: schema.name, status: d?.status ?? 'not-indexed', evidence: evidenceState(c),
-      evidenceCounts: c, dependencies: linked, unresolvedDependencies: dependencies.length - linked.length,
+      evidenceCounts: c, dependencies: linked, unresolvedDependencies: issues.length,
+      dependencyTraceTruncated: visibleDependencies.length > linked.length || issues.some(issue => issue.kind === 'limit'),
       source: 'visible-tool-registry' })
     // Descriptions are searchable metadata, never returned or injected into prompts.
     index.set(id, [...tokens(schema.name), ...tokens(schema.name), ...tokens(schema.description.slice(0, 4096))])
@@ -86,13 +98,14 @@ export function buildGnosisGraph(schemas: readonly ToolSchema[], atlas: Atlas): 
 }
 /** Deterministic BM25-style lexical retrieval with a small bilingual vocabulary. */
 export function searchGnosis(graph: Graph, query: string, limit = 10) {
-  const terms = [...new Set(tokens(query.slice(0, MAX_QUERY)).flatMap(t => [t, ...(Object.hasOwn(ALIASES, t) ? ALIASES[t] ?? [] : [])]))].slice(0, 32)
+  const expanded = tokens(query.slice(0, MAX_QUERY)).flatMap(t => [t, ...(Object.hasOwn(ALIASES, t) ? ALIASES[t] ?? [] : [])])
+  const terms = [...new Set(expanded)].slice(0, 32)
   if (terms.length === 0) return []
   const docs = graph.nodes.map(node => ({ node, words: graph.index.get(node.id) ?? [] }))
   const avg = docs.reduce((sum, doc) => sum + doc.words.length, 0) / Math.max(1, docs.length)
   const df = new Map(terms.map(term => [term, docs.filter(doc => doc.words.includes(term)).length]))
   const exact = query.trim().toLowerCase()
-  return docs.map(({node,words}) => {
+  return docs.map(({ node,words }) => {
     let score = 0
     for (const term of terms) {
       const tf = words.filter(word => word === term).length
@@ -132,7 +145,7 @@ export function traceGnosis(graph: Graph, target: string) {
       if (dep !== undefined && !seen.has(id)) queue.push(dep)
     }
   }
-  return { nodes, truncated: queue.some(node => !seen.has(node.id)) }
+  return { nodes, truncated: nodes.some(node => node.dependencyTraceTruncated) || queue.some(node => !seen.has(node.id)) }
 }
 
 export const GNOSIS_PROTOCOL = 'GNOSIS is a provider-neutral read-only semantic view of the currently visible tool registry and exact-version HARDNESS evidence. For a non-trivial task with uncertain capability, use phoenix_gnosis search/check before guessing tool names; trace dependencies or inspect conflicts only when relevant. Reuse the returned candidates and verify live access through the actual tool and existing permission gates. Registry presence and historical passes never prove current availability, authorization, quota or completion. No results means unknown, not impossible. Do not search routinely when an exact mounted tool is already known. Do not interpret lexical scores as probabilities. Use environment for existing Reality Context telemetry and context for a compact advisory tool shortlist, never to remove mandatory context. If mounted, phoenix_gnosis_memory retrieves scoped stored relations; memory_search remains the authority for content. GNOSIS cannot execute, certify, modify or install tools.'
@@ -168,7 +181,8 @@ export function createGnosisTool(hardness: Pick<HardnessService,'snapshot'>, sch
         case 'conflicts':
         case 'inspect': {
           const list = args.operation === 'conflicts' ? graph.nodes.filter(n => ['conflicting','stale','failed','denied'].includes(n.evidence) || n.unresolvedDependencies > 0) : graph.nodes
-          result = { total: list.length, offset, nodes: list.slice(offset, offset + MAX_RESULTS), nextOffset: offset + MAX_RESULTS < list.length ? offset + MAX_RESULTS : null }
+          result = { total: list.length, offset, nodes: list.slice(offset, offset + MAX_RESULTS),
+            nextOffset: offset + MAX_RESULTS < list.length ? offset + MAX_RESULTS : null }
           break
         }
       }

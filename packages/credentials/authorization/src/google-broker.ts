@@ -661,17 +661,34 @@ export default class GoogleApiBroker extends Service {
     }
     const destination = serviceUrl(request)
     const headers = callerHeaders(request.headers)
-    const grant = await this.usableGrant(destination.scope, request.signal)
-    headers.set('authorization', `Bearer ${grant.accessToken}`)
-    let response = await internals.fetch(destination.url, apiFetchInit(request, headers))
-    // Access tokens can be invalidated before the local expiry timestamp.
-    // Retry a 401 exactly once after a shared refresh, preserving refresh-token
-    // rotation and avoiding a false "not connected" report after a restart.
-    if (response.status === 401 && grant.refreshToken !== undefined) {
-      const refreshed = await this.refresh(grant, destination.scope, request.signal)
-      headers.set('authorization', `Bearer ${refreshed.accessToken}`)
-      response = await internals.fetch(destination.url, apiFetchInit(request, headers))
+    let grant = await this.usableGrant(destination.scope, request.signal)
+    let refreshedOnce = false
+    const fetchAuthorized = async (url: URL, operation: GoogleApiRequest): Promise<Response> => {
+      headers.set('authorization', `Bearer ${grant.accessToken}`)
+      let response = await internals.fetch(url, apiFetchInit(operation, headers))
+      // Refresh at most once per bounded operation, preserving token rotation.
+      if (response.status === 401 && grant.refreshToken !== undefined && !refreshedOnce) {
+        refreshedOnce = true
+        grant = await this.refresh(grant, destination.scope, request.signal)
+        headers.set('authorization', `Bearer ${grant.accessToken}`)
+        response = await internals.fetch(url, apiFetchInit(operation, headers))
+      }
+      return response
     }
+    // People API search needs a cache warmup. The Gog route above performs its
+    // own warmup; only direct OAuth requires this narrow empty-query GET here.
+    let response: Response | undefined
+    if (request.service === 'contacts' && (request.method ?? 'GET') === 'GET'
+      && destination.url.pathname === '/v1/people:searchContacts' && destination.url.searchParams.get('query')) {
+      const warm = new URL(destination.url)
+      warm.searchParams.set('query', '')
+      warm.searchParams.set('pageSize', '1')
+      const warmed = await fetchAuthorized(warm, { service: 'contacts', path: './people:searchContacts',
+        ...(request.signal === undefined ? {} : { signal: request.signal }) })
+      if (!warmed.ok) response = warmed
+      else await warmed.body?.cancel()
+    }
+    response ??= await fetchAuthorized(destination.url, request)
     const contentType = response.headers.get('content-type') ?? undefined
     const body = await response.text()
     return {

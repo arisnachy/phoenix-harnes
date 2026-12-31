@@ -8,6 +8,7 @@ import type { ReadMedia } from './media.ts'
 import { MobileSpeaker, type Synthesize } from './speaker.ts'
 import { MobileVoiceDiagnostics } from './voice-diagnostics.ts'
 import { MobileCallRegistry } from './call-lease.ts'
+import { MobileTypingPresence } from './typing-presence.ts'
 
 interface HostOptions {
   enabled: boolean
@@ -24,6 +25,7 @@ interface HostOptions {
   synthesize?: Synthesize
   closeVoice?: () => void
   prepareVoice?: () => void
+  notifyActivity?: (mode: 'typing' | 'voice') => void
   readMedia?: ReadMedia
   savePhoto?: (bytes:Buffer)=>Promise<PhotoAttachment>
   saveNote?: (bytes:Buffer)=>Promise<NoteAttachment>
@@ -69,6 +71,7 @@ export class MobileAccess {
       const calls=new MobileCallRegistry()
       const dispatch = sessionDispatch(workspace, resolve, message, config.readMedia)
       const voiceDiagnostics=new MobileVoiceDiagnostics()
+      const typingPresence=new MobileTypingPresence()
       const server = await startMobileGateway({
         address, port, cert, key, overlay, pairs, takeApk: path => release.take(path),
         dispatch: input => voiceDiagnostics.trace(input.command, async () => {
@@ -79,6 +82,9 @@ export class MobileAccess {
           const agent=resolve(input.session) ?? (input.command.kind==='session.read'
             ? await recoverMobileReadAgent(input,resolve,config.resume,()=>pairs.permits(input.deviceId,input.workspace,input.session,'session.read'))
             : undefined)
+          const typingAllowed=()=>!!config.notifyActivity&&resolve(input.session)?.id===input.session&&
+            pairs.permits(input.deviceId,input.workspace,input.session,'chat.send')
+          if(input.command.kind==='chat.activity')return typingPresence.accept(input.deviceId,typingAllowed,()=>config.notifyActivity?.('typing'))
           const local=()=>agent?.id===input.session&&(agent.session.requestContext()?.provider??agent.options.provider)==='phoenix-local'
           const photoAllowed=()=>local() && resolve(input.session)===agent &&
             pairs.permits(input.deviceId,input.workspace,input.session,'chat.photo') &&
@@ -141,6 +147,11 @@ export class MobileAccess {
             const allowed = () => local() && pairs.permits(input.deviceId,input.workspace,input.session,kind) &&
               pairs.permits(input.deviceId,input.workspace,input.session,'chat.send') && resolve(input.session)?.id === input.session
               && (voiceCall?calls.isCurrent(input.deviceId,voiceCall):!calls.get(input.deviceId))
+            // This is an authenticated active utterance, not ambient mic
+            // monitoring. Publish only a transient priority signal, never PCM.
+            if (kind === 'voice.frame' && allowed() && input.command.pcm.length > 0) {
+              try { config.notifyActivity?.('voice') } catch { /* Presence never blocks an authorized voice frame. */ }
+            }
             const submit=async (text:string,pcm:Buffer) => {
               if(kind==='voice.note') {
                 if(!config.saveNote||!allowed())throw new Error('Voice note unavailable')
@@ -178,7 +189,7 @@ export class MobileAccess {
           }
           const result = await dispatch(input,call&&call.session===input.session?call.after:undefined)
           if(input.command.kind==='attachment.read'&&!pairs.permits(input.deviceId,input.workspace,input.session,'attachment.read'))throw new Error('Attachment access revoked')
-          if (input.command.kind === 'session.read') return { ...result, ...(call&&call.session===input.session?{ voiceAfter:call.after,...(call.voiceInput?{ voiceInput:call.voiceInput }:{}) }:{}), photoAvailable:!!config.savePhoto&&photoAllowed(),
+          if (input.command.kind === 'session.read') return { ...result, ...(call&&call.session===input.session?{ voiceAfter:call.after,...(call.voiceInput?{ voiceInput:call.voiceInput }:{}) }:{}), photoAvailable:!!config.savePhoto&&photoAllowed(),typingAvailable:typingAllowed(),
             mediaAvailable: !!config.readMedia && pairs.permits(input.deviceId,input.workspace,input.session,'attachment.read'), callAvailable:callReady(),voiceAvailable: !!speech && !!config.saveNote && local() &&
             pairs.permits(input.deviceId,input.workspace,input.session,'voice.note') &&
             pairs.permits(input.deviceId,input.workspace,input.session,'voice.cancel') &&

@@ -35,6 +35,7 @@ import {
   TurnMaxTokensNodeView, UnknownNodeView, UserMessageNodeView,
 } from '../src/client/chat/MessageItem.tsx'
 import { TurnTailNodeView } from '../src/client/chat/TurnTailNodeView.tsx'
+import * as voiceAssistant from '../src/client/voice.ts'
 import { formatRunDuration } from '../src/client/chat/message-chrome.ts'
 import { chatSnapshotFixture } from './chat-snapshot-fixture.client.ts'
 
@@ -962,6 +963,21 @@ describe('ChatView', () => {
     const view = render(<h.ChatView {...h.props} />)
     expandTools(view)
     expect(h.toolOwners[0]?.inspectCall).toBe(h.inspectCall)
+  })
+
+  it('shows a native Finix initiative without unsolicited speech and still narrates a normal response', () => {
+    const speak=vi.spyOn(voiceAssistant,'speakVoiceAssistantResponse').mockImplementation(()=>{})
+    try {
+      const initiative={ ...assistant(2,'Propuesta por evaluar: Monitor local'),provenance:{ provider:'phoenix-host',model:'finix-initiative' } }
+      const h=makeHarness({ nodes:[initiative],turnEnds:new Map([[1,3]]) })
+      const view=render(<h.ChatView {...h.props} />)
+      expect(view.getByText('Propuesta por evaluar: Monitor local')).toBeTruthy()
+      expect(speak).not.toHaveBeenCalled()
+      act(()=>{h.set({ nodes:[initiative,user(4,'Hola'),assistant(5,'Respuesta normal',2)],turnEnds:new Map([[1,3],[2,6]]) })})
+      expect(view.getByText('Respuesta normal')).toBeTruthy()
+      expect(speak).toHaveBeenCalledWith(expect.any(String),'Respuesta normal',expect.any(Number),expect.any(String))
+      view.unmount()
+    } finally { speak.mockRestore() }
   })
 
   it('shows assistant IconActions only on the last content message of each turn', () => {

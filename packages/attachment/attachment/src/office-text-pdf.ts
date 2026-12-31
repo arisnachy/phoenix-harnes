@@ -63,10 +63,13 @@ function lines(content: string): Line[] {
 }
 
 function draw(text: string, x: number, y: number, size: number, bold: boolean, color: string): string {
-  return 'BT /' + (bold ? 'F2' : 'F1') + ' ' + size + ' Tf ' + color + ' rg 1 0 0 1 ' + x + ' ' + y + ' Tm (' + encodeLiteral(text) + ') Tj ET\n'
+  return 'BT /' + (bold ? 'F2' : 'F1') + ' ' + String(size) + ' Tf ' + color + ' rg 1 0 0 1 ' + String(x) + ' ' + String(y) + ' Tm (' + encodeLiteral(text) + ') Tj ET\n'
 }
 
-/** Emit a real multipage text PDF with a deterministic xref and page footer. */
+/** Emit a real multipage text PDF with a deterministic xref and page footer.
+ * @param content - Bounded text or Markdown.
+ * @returns Actual PDF bytes.
+ */
 export function exportTextPdf(content: string): Buffer {
   if (!content.trim() || Buffer.byteLength(content, 'utf8') > 300_000) throw new Error('Invalid or oversized PDF text.')
   const pages: string[] = []
@@ -75,7 +78,7 @@ export function exportTextPdf(content: string): Buffer {
   const startPage = (): void => { body = ''; y = PAGE_HEIGHT - MARGIN }
   const finishPage = (): void => {
     const footer = draw('Page ' + String(pages.length + 1), MARGIN, 34, 10, false, '0.35 0.38 0.42')
-    pages.push(body + '0.80 0.84 0.87 RG ' + MARGIN + ' 48 m ' + (PAGE_WIDTH - MARGIN) + ' 48 l S\n' + footer)
+    pages.push(body + '0.80 0.84 0.87 RG ' + String(MARGIN) + ' 48 m ' + String(PAGE_WIDTH - MARGIN) + ' 48 l S\n' + footer)
     if (pages.length > MAX_PAGES) throw new Error('PDF exceeds the local page budget.')
     startPage()
   }
@@ -87,14 +90,14 @@ export function exportTextPdf(content: string): Buffer {
   if (body || pages.length === 0) finishPage()
   const objects: string[] = [
     '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Count ' + pages.length + ' /Kids [' + pages.map((_, i) => String(5 + i * 2) + ' 0 R').join(' ') + '] >>',
+    '<< /Type /Pages /Count ' + String(pages.length) + ' /Kids [' + pages.map((_, i) => String(5 + i * 2) + ' 0 R').join(' ') + '] >>',
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>',
   ]
   pages.forEach((contents, index) => {
     objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents '
       + String(6 + index * 2) + ' 0 R >>')
-    objects.push('<< /Length ' + Buffer.byteLength(contents, 'ascii') + ' >>\nstream\n' + contents + 'endstream')
+    objects.push('<< /Length ' + String(Buffer.byteLength(contents, 'ascii')) + ' >>\nstream\n' + contents + 'endstream')
   })
   let file = '%PDF-1.4\n'
   const offsets = [0]

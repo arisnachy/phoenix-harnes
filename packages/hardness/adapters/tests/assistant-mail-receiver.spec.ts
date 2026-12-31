@@ -99,3 +99,59 @@ it('keeps a mail task pending until its selected workspace can start', async () 
     expect(executions).toBe(1)
   } finally { await rm(directory, { recursive: true, force: true }) }
 })
+
+it('never executes a queued job from a replaced inbox even for the same owner', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'phoenix-receiver-inbox-'))
+  try {
+    const journal = new MailJournal(join(directory, 'jobs.json'))
+    const old = { state: 'ready', ownerEmail: message.from, inboxId: message.inboxId, contacts: [] } as const
+    await journal.accept(message, old)
+    let executions = 0
+    const transport: AssistantMailTransport = { listMessages: async () => ({ ids: [] }), readMessage: async () => message,
+      reply: async () => { throw Error('no send') }, subscribe: async () => () => {} }
+    const receiver = new MailReceiver(transport, journal, new MailOutbox(join(directory, 'outbox.json'), input => transport.reply(input)),
+      async () => ({ ...old, inboxId: 'new@agentmail.to' }), async () => {
+        executions++; return { outcome: 'completed', summary: 'Done', evidence: 'Checked' }
+      })
+    await receiver.reconcile()
+    expect(executions).toBe(0)
+    expect((await journal.list())[0]?.state).toBe('blocked')
+  } finally { await rm(directory, { recursive: true, force: true }) }
+})
+
+it('does not reply when the verified owner changes during work even if the old owner remains a contact', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'phoenix-receiver-owner-'))
+  try {
+    let ownerEmail = message.from, sends = 0
+    const journal = new MailJournal(join(directory, 'jobs.json'))
+    const transport: AssistantMailTransport = { listMessages: async () => ({ ids: [message.messageId] }), readMessage: async () => message,
+      reply: async () => { sends++; return { messageId: MailMessageId('sent'), threadId: message.threadId } }, subscribe: async () => () => {} }
+    const receiver = new MailReceiver(transport, journal, new MailOutbox(join(directory, 'outbox.json'), input => transport.reply(input)),
+      async () => ({ state: 'ready', ownerEmail, inboxId: message.inboxId, contacts: [message.from] }), async () => {
+        ownerEmail = 'replacement@example.com'
+        return { outcome: 'completed', summary: 'Done', evidence: 'Checked' }
+      })
+    await receiver.reconcile()
+    expect(sends).toBe(0)
+    expect((await journal.list())[0]?.state).toBe('blocked')
+  } finally { await rm(directory, { recursive: true, force: true }) }
+})
+it('does not lose a new inbox message that shares an old provider message identifier', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'phoenix-receiver-new-inbox-'))
+  try {
+    const journal = new MailJournal(join(directory, 'jobs.json'))
+    const account = { state: 'ready', ownerEmail: message.from, inboxId: message.inboxId, contacts: [] } as const
+    await journal.accept(message, account)
+    const incoming = { ...message, inboxId: 'new@agentmail.to' }
+    const current = { ...account, inboxId: incoming.inboxId }
+    const seen: string[] = []
+    const transport: AssistantMailTransport = {
+      listMessages: async () => ({ ids: [incoming.messageId] }), readMessage: async () => incoming,
+      reply: async () => ({ messageId: MailMessageId('sent'), threadId: incoming.threadId }), subscribe: async () => () => {} }
+    const receiver = new MailReceiver(transport, journal, new MailOutbox(join(directory, 'outbox.json'), input => transport.reply(input)),
+      async () => current, async (job) => { seen.push(job.message.inboxId); return { outcome: 'completed', summary: 'Done', evidence: 'Checked' } })
+    await receiver.reconcile()
+    expect(seen).toEqual([incoming.inboxId])
+    expect((await journal.list()).map(job => job.state)).toEqual(['blocked', 'replied'])
+  } finally { await rm(directory, { recursive: true, force: true }) }
+})

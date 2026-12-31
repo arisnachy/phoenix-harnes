@@ -77,7 +77,9 @@ const output = {
 }
 const HASH = (data: Uint8Array): string => createHash('sha256').update(data).digest('hex')
 
-/** Register globally in the model-facing Host catalog; no provider filter. */
+/** Register globally in the model-facing Host catalog; no provider filter.
+ * @param ctx - Host context owning native attachment and tool services.
+ */
 export function installOfficeTools(ctx: Context): void {
   const runtime = ctx as unknown as Runtime
   runtime.tools.register({

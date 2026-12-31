@@ -464,43 +464,173 @@ function localPythonExecutionIntent(text: string): boolean {
       && !/^\s*(?:no|nunca|sin|never|without|do not|don't)\b/u.test(clause))
 }
 
-
-/** Native local Office starting points. Keep cloud and research workflows separate. */
-function nativeOfficeInitialCapabilities(text:string,query:string):readonly string[]|undefined{
-  const firstClause=query.split(/[!?;\r\n]+|\.(?=\s|$)/u,1)[0]??''
-  const officeTerm = /\b(?:excel|xlsx|word|docx|powerpoint|pptx|pdf|hoja de calculo|spreadsheet|diapositivas|presentacion)\b/u
-  if (!officeTerm.test(firstClause)) return undefined
-  // oxlint-disable-next-line @stylistic/max-len -- explicit negated or instructional Office requests
-  if(/^(?:(?:por favor[\s,]+|please\s+|quiero que\s+))?(?:no|nunca|never|do not|don't|explica\w*|explain|como|how)\b/u.test(query.trimStart()))return []
-  if(/\b(?:google docs|google sheets|google slides|onedrive|sharepoint|onenote)\b/u.test(query))return undefined
-  if(/\b(?:cientific\w*|tesis|monografia|investigacion|informe academico|academic research)\b/u.test(query))return undefined
-  const createOffice=new RegExp(
-    '^(?:(?:por favor[\\s,]+|please\\s+|quiero que\\s+|puedes\\s+|podrias\\s+|can you\\s+))?'
-    + '(?:crea\\w*|gener\\w*|haz\\w*|elabora\\w*|prepara\\w*|escribe\\w*|create|make|generate|write)\\b','u')
-  const editOffice=new RegExp(
-    '^(?:(?:por favor[\\s,]+|please\\s+|quiero que\\s+|puedes\\s+|podrias\\s+|can you\\s+))?'
-    + '(?:edit\\w*|modif\\w*|actualiz\\w*|cambi\\w*|corrig\\w*|update|modify)\\b','u')
-  const inspect=/\b(?:revisa\w*|verifica\w*|lee\w*|busca\w*|encuentra\w*|muestra\w*|abre|open|read|find|show)\b/u
-  const attached=/\b(?:adjunt\w*|attached|uploaded)\b/u.test(firstClause)
-  const local=!attached&&(new RegExp(
-    '\\b(?:carpeta[s]?|folder[s]?|directorio[s]?|downloads|descargas|documentos|documents|'
-    + 'escritorio|desktop|local|computadora|computer|workspace)\\b','u',
-  ).test(firstClause)||/[a-z]:[\\/]|(?:^|\s)\.{0,2}[\\/]\S+/iu.test(text)
-    ||/[^\s/\\]+\.(?:xlsx|docx|pptx|pdf|csv|txt|md)\b/iu.test(firstClause))
-  if(editOffice.test(firstClause.trimStart())&&/\b(?:excel|xlsx|hoja de calculo|spreadsheet)\b/u.test(firstClause)){
-    return local ? ['phoenix_office_read_path','phoenix_office_edit_path','glob','fs_status']
-      : ['phoenix_office_edit_xlsx','phoenix_office_read','glob','read']
+/** High-confidence personal workflows. The caller still filters by the visible
+ * authorized catalog; offering a schema never approves a write or connector action. */
+function personalAssistantInitialCapabilities(text: string, query: string): readonly string[] | undefined {
+  const mail = /\b(?:gmail|correo|correos|email|mail|buzon|inbox)\b/u.test(query)
+  const calendar = /\b(?:calendario|agenda|calendar|appointments|citas)\b/u.test(query)
+  const drive = /\b(?:google drive|mi drive|my drive)\b/u.test(query)
+  const contacts = /\b(?:contacto[s]?|contacts?|libreta de direcciones|address book)\b/u.test(query)
+  const file = /\b(?:archivos?|ficheros?|files?|carpetas?|folders?|directorios?|documentos?|documents?)\b/u.test(query)
+  const photo = /\b(?:foto[s]?|fotografia[s]?|photo[s]?|imagen(?:es)?|image[s]?)\b/u.test(query)
+  const officeTerm = new RegExp(
+    String.raw`\b(?:excel|xlsx|word|docx|powerpoint|pptx|pdf|onedrive|onenote|notepad|`
+    + String.raw`hoja de calculo|spreadsheet|diapositivas|presentacion)\b`, 'u',
+  )
+  const firstClause = query.split(/[!?;\r\n]+|\.(?=\s|$)/u, 1)[0] ?? ''
+  const office = officeTerm.test(firstClause)
+  if (!mail && !calendar && !drive && !contacts && !file && !photo && !office) return undefined
+  const instructional = new RegExp(
+    String.raw`^(?:por favor[\s,]+|please\s+)?(?:explica\w*|ensena\w*|show me how|explain|`
+    + String.raw`como (?:puedo|se|hago)|how (?:can|do|to))\b`, 'u',
+  )
+  const negated = new RegExp(
+    String.raw`^(?:(?:por favor[\s,]+|please\s+|quiero que\s+|te pido que\s+))?(?:no|nunca|never|do not|don't)\s+`
+    + String.raw`(?:me\s+)?(?:rev\w*|verific\w*|busc\w*|localiz\w*|encuentr\w*|cre\w*|hag\w*|gener\w*|elabor\w*|prepar\w*|abr\w*|le[ae]\w*|`
+    + String.raw`read|search|find|create|open|check|envi\w*|mand\w*|avis\w*|notific\w*|respond\w*|notify|reply|send|edit\w*|modif\w*|actualiz\w*|cambi\w*|corrig\w*|update|modify)\b`, 'u',
+  )
+  if (instructional.test(query.trimStart()) || negated.test(query.trimStart())) return []
+  const inspect = new RegExp(
+    String.raw`\b(?:revisa\w*|verific\w*|comprueb\w*|lee\w*|busc\w*|encuentr\w*|localiz\w*|muestra\w*|lista\w*|`
+    + String.raw`check|read|search|find|locate|list|show)\b`, 'u',
+  )
+  const askInventory = /\b(?:dime|que|cuales|tell me|what)\b[^.!?\r\n]{0,90}\b(?:tengo|hay|have|new|pending)\b/u
+  const send = /^(?:(?:por favor[\s,]+|please\s+|quiero que\s+))?(?:envi\w*|manda\w*|send)\b/u
+  const noSend = /\b(?:no|sin|without|don't|never)\s+(?:lo\s+)?(?:envi\w*|mand\w*|send\w*)\b/u
+  const futureMail = /\b(?:cuando|cada vez que|whenever|when|as soon as)\b/u.test(query)
+    && /\b(?:lleg\w*|recib\w*|entr\w*|arriv\w*|receiv\w*)\b/u.test(query)
+    && /\b(?:avis\w*|notific\w*|respond\w*|borrador|notify|reply|draft)\b/u.test(query)
+  if (mail && futureMail) return ['phoenix_gmail_watch_create', 'phoenix_gmail_watch_status', 'connector_list']
+  if (mail && /^(?:(?:por favor[\s,]+|please\s+))?(?:respond\w*|contest\w*|reply|answer)\b/u.test(query.trimStart())) {
+    return noSend.test(query) || /\b(?:solo (?:un )?borrador|draft only)\b/u.test(query)
+      ? ['gmail_read', 'gmail_search', 'connector_list'] : ['gmail_reply', 'gmail_read', 'gmail_search', 'connector_list']
   }
-  if(createOffice.test(query.trimStart()))return ['phoenix_office_create','phoenix_office_read','fs_status']
-  if(inspect.test(firstClause))return local?['phoenix_office_read_path','glob','fs_status']:['phoenix_office_read','glob','read']
+  if (mail && send.test(query.trimStart()) && !noSend.test(query)) {
+    return /[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+/u.test(text)
+      ? ['gmail_send', 'connector_list'] : ['google_contacts_search', 'gmail_send', 'gmail_search']
+  }
+  if (contacts && (inspect.test(query) || askInventory.test(query))) return ['google_contacts_search', 'connector_list']
+  if (mail && (inspect.test(query) || askInventory.test(query))) {
+    return ['gmail_search', 'gmail_read', 'connector_list']
+  }
+  if (calendar && (inspect.test(query) || askInventory.test(query))) {
+    return ['google_calendar_list_events', 'connector_list']
+  }
+  if (drive && inspect.test(query)) return ['google_drive_search', 'connector_list']
+  if (office) {
+    // Native Office exports are distinct from scientific publishing or
+    // connected Google/Microsoft cloud documents; preserve their own routes.
+    if (/\b(?:google docs|google sheets|google slides|onedrive|sharepoint|onenote)\b/u.test(query)) return undefined
+    const advancedResearch = /\b(?:cientific\w*|tesis|monografia|investigacion|informe academico|academic research)\b/u.test(query)
+    if (advancedResearch) return undefined
+    const createOffice = new RegExp(
+      String.raw`^(?:(?:por favor[\s,]+|please\s+|quiero que\s+|puedes\s+|podrias\s+|can you\s+))?`
+      + String.raw`(?:crea\w*|gener\w*|haz\w*|elabora\w*|prepara\w*|escribe\w*|create|make|generate|write)\b`, 'u',
+    )
+    const editOffice = new RegExp(
+      String.raw`^(?:(?:por favor[\s,]+|please\s+|quiero que\s+|puedes\s+|podrias\s+|can you\s+))?`
+      + String.raw`(?:edit\w*|modif\w*|actualiz\w*|cambi\w*|corrig\w*|update|modify)\b`, 'u',
+    )
+    const attachedOffice = /\b(?:adjunt\w*|attached|uploaded)\b/u.test(firstClause)
+    const explicitLocalOffice = !attachedOffice && (new RegExp(
+      String.raw`\b(?:carpeta[s]?|folder[s]?|directorio[s]?|downloads|descargas|documentos|documents|`
+      + String.raw`escritorio|desktop|local|computadora|computer|workspace)\b`, 'u',
+    ).test(firstClause) || /[a-z]:[\\/]|(?:^|\s)\.{0,2}[\\/]\S+/iu.test(text)
+      || /[^\s/\\]+\.(?:xlsx|docx|pptx|pdf|csv|txt|md)\b/iu.test(firstClause))
+    if (editOffice.test(firstClause.trimStart()) && /\b(?:excel|xlsx|hoja de calculo|spreadsheet)\b/u.test(firstClause)) {
+      return explicitLocalOffice ? ['phoenix_office_read_path', 'phoenix_office_edit_path', 'glob', 'fs_status']
+        : ['phoenix_office_edit_xlsx', 'phoenix_office_read', 'glob', 'read']
+    }
+    if (createOffice.test(query.trimStart())) return ['phoenix_office_create', 'phoenix_office_read', 'fs_status']
+    if (inspect.test(firstClause) || /\b(?:abre|open)\b/u.test(firstClause)) {
+      return explicitLocalOffice ? ['phoenix_office_read_path', 'glob', 'fs_status'] : ['phoenix_office_read', 'glob', 'read']
+    }
+  }
+  // Distinguish personal library retrieval from web image discovery or generation.
+  const local = new RegExp(
+    String.raw`\b(?:carpeta[s]?|folder[s]?|directorio[s]?|downloads|descargas|documentos|documents|escritorio|`
+    + String.raw`desktop|computer|computadora|ordenador|local|que (?:ya )?tengo|on my pc)\b`, 'u',
+  )
+    .test(query) || /[a-z]:[\\/]|(?:^|\s)\.{0,2}\/\S+/iu.test(text)
+  const remote = /https?:\/\//iu.test(text) || /\b(?:internet|online|la web|the web|web search)\b/u.test(query)
+  if (remote || drive) return undefined
+  const find = /\b(?:busc\w*|encuentr\w*|localiz\w*|lista\w*|enumera\w*|find|search|locate|list|enumerate)\b/u
+  if (local && photo && find.test(query)) return ['glob', 'read_image', 'fs_status']
+  if (local && file && find.test(query)) return ['glob', 'fs_status', 'read']
+  // Create ordinary text/data files only. Creative or binary output belongs to
+  // its specialized tools. The write tool retains all existing path/approval checks.
+  const namedTextFile = /\b[\w-]+\.(?:txt|md|csv|json|yaml|yml|xml|log|ini|tsv|html|css|js|ts|py)\b/iu.test(text)
+  const create = /\b(?:crea\w*|hazme|escribe\w*|create|make|write)\b/u
+  if (file && namedTextFile && create.test(query)) return ['fs_status', 'write', 'read']
+  return undefined
+}
+
+
+/** Balance first visible schemas across separate explicit personal tasks.
+ * Never split quoted text, conditional instructions, or external writes.
+ * This is discovery only; lower permission checks still run. */
+function compoundPersonalCapabilities(query: string): readonly string[] | undefined {
+  if (/["“”«»\u0060]|^\s*(?:no|nunca|sin|never|without|do not|don't|explica\w*|explain|como|how)\b/u.test(query)
+    || /\b(?:cuando|si llega|cada vez|whenever|when|if)\b/u.test(query)) return undefined
+  // oxlint-disable-next-line @stylistic/max-len -- one explicit bilingual action boundary
+  const separator = /(?:\s+(?:y|and)\s+(?:(?:despues|then)\s+)?|;\s*)(?=(?:revisa\w*|verifica\w*|busca\w*|encuentra\w*|localiza\w*|lee\w*|crea\w*|hazme|genera\w*|prepara\w*|silenci\w*|mute|unmute|check|find|search|read|create|make)\b)/u
+  let clauses = query.split(separator)
+  // "Check my mail and my calendar" shares one explicit read verb.
+  if (clauses.length === 1) {
+    const readVerb = /^(revisa|verifica|comprueba|check|read)\b/u.exec(query)?.[1]
+    if (readVerb !== undefined) {
+      // oxlint-disable-next-line @stylistic/max-len -- anchored shared read-object boundary
+      const coordinated = query.split(/\s+(?:y|and)\s+(?=(?:mi|mis|my)\s+(?:correo|calendario|agenda|contactos?|inbox|calendar|contacts?)\b)/u)
+      if (coordinated.length > 1) clauses = [coordinated[0] ?? query, ...coordinated.slice(1).map(part => readVerb + ' ' + part)]
+    }
+  }
+  if (clauses.length < 2 || clauses.length > 4) return undefined
+  const groups = clauses.map(clause => localDeviceInitialCapabilities(clause) ?? personalAssistantInitialCapabilities(clause, clause))
+  if (groups.some(group => group === undefined || group.length === 0
+    || group.some(name => /^(?:gmail_send|gmail_reply|phoenix_gmail_watch_create)$/u.test(name)))) return undefined
+  const resolved = groups as readonly (readonly string[])[]
+  const result: string[] = []
+  for (let round = 0; round < 4; round++) {
+    for (const group of resolved) {
+      const name = group[round]
+      if (name !== undefined && !result.includes(name)) result.push(name)
+    }
+  }
+  return result
+}
+
+
+/** Offer only the native scoped local device adapter for an explicit user task. */
+function localDeviceInitialCapabilities(query: string): readonly string[] | undefined {
+  const task = query.trimStart().replace(/^(?:(?:por favor,?|please|puedes|podrias|me puedes|can you|could you)\s+){0,2}/u, '')
+  const action = /^(?:revis\w*|verific\w*|comprueb\w*|muestr\w*|lista\w*|silenci\w*|mute|unmute|check|inspect|show|list|control\w*)\b/u
+  if (!action.test(task)) return undefined
+  if (/\b(?:bocinas?|altavoces?|speakers?|audio del (?:pc|equipo)|audio de bestia|system audio)\b/u.test(task)
+    && !/\b(?:generar|genera|crea|create|generate)\s+(?:musica|audio|music)\b/u.test(task)) return ['phoenix_audio_control']
+  if (/\b(?:router|enrutador|red de mi casa|my home network|home router)\b/u.test(task)) return ['phoenix_network_intelligence']
+  return undefined
+}
+
+
+/** Standing local initiative or steering of the same work; never infer authorization from a mention. */
+function localAutonomyInitialCapabilities(query: string): readonly string[] | undefined {
+  if (!/\b(?:autonomia|autonom[oa]|iniciativa propia|24\s*[/ -]\s*7)\b/u.test(query)) return undefined
+  const task=query.trimStart().replace(/^(?:(?:por favor,?|please|quiero que|puedes|podrias|can you)\s+){0,3}/u,'')
+  // oxlint-disable-next-line @stylistic/max-len -- explicit anchored bilingual autonomy commands
+  if (/^(?:activa\w*|habilita\w*|inicia\w*|trabaja\w*|manten\w*|este\b|ajusta\w*|corrige\w*|reanuda\w*|pausa\w*|start|enable|steer|resume|pause)\b/u.test(task)) {
+    return ['phoenix_finix_autonomy','phoenix_finix_status','phoenix_task_list']
+  }
   return undefined
 }
 
 /** Pick high-confidence native starting points; never run it here. */
 function localInitialCapability(text: string): readonly string[] {
   const query = localDiscoveryText(text)
-  const office = nativeOfficeInitialCapabilities(text, query)
-  if (office !== undefined) return office
+  const autonomy = localAutonomyInitialCapabilities(query)
+  if (autonomy !== undefined) return autonomy
+  const personal = compoundPersonalCapabilities(query) ?? localDeviceInitialCapabilities(query)
+    ?? personalAssistantInitialCapabilities(text, query)
+  if (personal !== undefined) return personal
   const result: string[] = []
   if (localPythonExecutionIntent(text)) result.push('pwsh', 'bash')
   // Explicit Live Delivery activation offers only the native lifecycle and Goal entry.
@@ -551,10 +681,7 @@ function localInitialCapability(text: string): readonly string[] {
     && /\b(?:abre|abrir|visita|navega|open|visit|browse)\b/u.test(query)) {
     result.push(PUBLIC_BROWSER_NAVIGATE, READ_BROWSER_TAB)
   }
-  if (/\b(?:gmail|correo|inbox)\b/u.test(query)
-    && /\b(?:revisar?|lee|leer|busca|buscar|check|read|search|muestra)\b/u.test(query)) {
-    result.push('gmail_search', 'connector_list')
-  }
+
   if (/\b(?:movil|celular|telefono|android|apk|tailscale|mobile|phone)\b/u.test(query)
     && /\b(?:conecta\w*|vincula\w*|configura\w*|instala\w*|descarga\w*|pair\w*|connect\w*|setup|download|qr)\b/u.test(query)) result.push('phoenix_mobile_setup')
   if (/\b(?:pagina web|sitio web|website|landing page)\b/u.test(query)

@@ -143,6 +143,7 @@ export function registerMobileRoutes(ctx:Context):void{
         ...(persist?{ pairingStore:persist }:{}),
         savePhoto:bytes=>ctx.attachments.saveImage({ data:bytes,mediaType:'image/jpeg' }),
         saveNote:bytes=>ctx.attachments.saveFile({ data:bytes,mediaType:'audio/wav',name:'Nota de voz.wav' }),
+        notifyActivity:(mode)=>{ ctx.emit('phoenix/user-activity',{ mode }) },
         ...(asr&&tts?{ recognize:asr.recognize,synthesize:tts.synthesize,prepareVoice:()=>{asr.warm();tts.warm()},
           closeVoice:()=>{asr.close();tts.close()} }:{}) })
     }catch(error){asr?.close();tts?.close();throw error}

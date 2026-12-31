@@ -9,6 +9,7 @@ const PR='http://schemas.openxmlformats.org/package/2006/relationships'
 const xml=(text:string):string=>text.replace(/&/gu,'&amp;').replace(/</gu,'&lt;').replace(/>/gu,'&gt;').replace(/"/gu,'&quot;').replace(/'/gu,'&apos;')
 const TYPES=['column','bar','line','pie','donut','scatter'] as const
 type ChartType=typeof TYPES[number]
+/** A validated editable native chart with workbook-local cell ranges. */
 export type SheetChart = {
   readonly type: ChartType
   readonly title: string
@@ -19,9 +20,16 @@ export type SheetChart = {
   readonly xTitle?: string
   readonly yTitle?: string
 }
+/** One native OOXML part and its optional content-type override. */
 export type ChartEntry={ name:string;data:string;contentType?:string }
 
-/** Verify all chart ranges and numeric series against the actual bounded table. */
+/** Verify all chart ranges and numeric series against the actual bounded table.
+ * @param value - Untrusted chart list.
+ * @param rows - Validated source table, including its header.
+ * @param totalRow - Whether the last row is excluded from chart data by default.
+ * @param numeric - Predicate for a valid local numeric cell.
+ * @returns Validated charts with concrete source ranges.
+ */
 export function parseSheetCharts(value:unknown, rows:readonly (readonly string[])[], totalRow:boolean,
   numeric:(value:string)=>boolean):readonly SheetChart[] {
   if(value===undefined)return []
@@ -32,13 +40,16 @@ export function parseSheetCharts(value:unknown, rows:readonly (readonly string[]
   return value.map((raw:unknown)=>{
     if(raw===null||typeof raw!=='object'||Array.isArray(raw))throw Error('Grafico Excel invalido')
     const v=raw as Partial<SheetChart>
-    const { type,title,categoryColumn,series,xTitle,yTitle }=v
+    const { type,title,categoryColumn,xTitle,yTitle }=v
+    const rawSeries:unknown=v.series
+    if(!Array.isArray(rawSeries))throw Error('Rangos o tipo de grafico Excel invalidos')
+    const series:unknown[]=rawSeries
     const validAxis=(label:unknown):boolean=>label===undefined||typeof label==='string'&&label.trim().length>0&&label.length<=120
     if(!validAxis(xTitle)||!validAxis(yTitle))throw Error('Titulo de eje Excel invalido')
     const firstRow=v.firstRow??2,lastRow=v.lastRow??lastDataRow
     if(!TYPES.includes(type as ChartType)||typeof title!=='string'||!title.trim()||title.length>120
-      ||!integer(categoryColumn,1,columns)||!Array.isArray(series)||series.length<1||series.length>4
-      ||new Set(series).size!==series.length||!series.every(c=>integer(c,1,columns)&&c!==categoryColumn)
+      ||!integer(categoryColumn,1,columns)||series.length<1||series.length>4
+      ||new Set(series).size!==series.length||!series.every((c):c is number=>integer(c,1,columns)&&c!==categoryColumn)
       ||!integer(firstRow,2,rows.length)||!integer(lastRow,firstRow,rows.length))throw Error('Rangos o tipo de grafico Excel invalidos')
     if((type==='pie'||type==='donut')&&(series.length!==1||lastRow-firstRow+1>12))
       throw Error('El grafico circular necesita una sola serie y como maximo doce categorias')
@@ -57,24 +68,24 @@ export function parseSheetCharts(value:unknown, rows:readonly (readonly string[]
   })
 }
 const colName=(index:number):string=>{let out='',n=index;while(n>0){n--;out=String.fromCharCode(65+n%26)+out;n=Math.floor(n/26)}return out}
-const rel=(id:number,type:string,target:string):string=>'<Relationship Id="rId'+id+'" Type="'+R+'/'+type+'" Target="'+target+'"/>'
-const axisId=(id:number):string=>'<c:axId val="'+id+'"/>'
+const rel=(id:number,type:string,target:string):string=>'<Relationship Id="rId'+String(id)+'" Type="'+R+'/'+type+'" Target="'+target+'"/>'
+const axisId=(id:number):string=>'<c:axId val="'+String(id)+'"/>'
 const palette=(accent:string):readonly string[]=>[...new Set([accent,'C57A43','547FA6','8865A5','4D8D76','DCA64B','B46367',
   '577078','A38C63','478DAD','B5A5C8','759455','34445A'])]
 function chartDocument(chart:SheetChart,sheetName:string,accent:string):string {
   const sheet="'"+sheetName.replace(/'/gu,"''")+"'!"
-  const range=(col:number):string=>xml(sheet+'$'+colName(col)+'$'+chart.firstRow+':$'+colName(col)+'$'+chart.lastRow)
+  const range=(col:number):string=>xml(sheet+'$'+colName(col)+'$'+String(chart.firstRow)+':$'+colName(col)+'$'+String(chart.lastRow))
   const header=(col:number):string=>xml(sheet+'$'+colName(col)+'$1')
   const ref=(kind:'str'|'num',formula:string):string=>'<c:'+kind+'Ref><c:f>'+formula+'</c:f></c:'+kind+'Ref>'
   const rgb=palette(accent)
   const isLine=chart.type==='line',isScatter=chart.type==='scatter',isCircular=chart.type==='pie'||chart.type==='donut'
   const series=chart.series.map((col,i)=>{
-    const solid='<a:solidFill><a:srgbClr val="'+rgb[i]+'"/></a:solidFill>'
+    const solid='<a:solidFill><a:srgbClr val="'+(rgb[i]??accent)+'"/></a:solidFill>'
     const paint=isScatter?'<a:ln><a:noFill/></a:ln>':isLine?'<a:ln w="28575">'+solid+'</a:ln>':solid
-    const start='<c:ser><c:idx val="'+i+'"/><c:order val="'+i+'"/><c:tx>'+ref('str',header(col))+'</c:tx><c:spPr>'+paint+'</c:spPr>'
+    const start='<c:ser><c:idx val="'+String(i)+'"/><c:order val="'+String(i)+'"/><c:tx>'+ref('str',header(col))+'</c:tx><c:spPr>'+paint+'</c:spPr>'
     const marker=isLine||isScatter?'<c:marker><c:symbol val="circle"/><c:size val="5"/><c:spPr>'+solid+'</c:spPr></c:marker>':''
     const points=isCircular?Array.from({ length:chart.lastRow-chart.firstRow+1 },(_,n)=>
-      '<c:dPt><c:idx val="'+n+'"/><c:spPr><a:solidFill><a:srgbClr val="'+rgb[n%rgb.length]+'"/></a:solidFill>'
+      '<c:dPt><c:idx val="'+String(n)+'"/><c:spPr><a:solidFill><a:srgbClr val="'+(rgb[n%rgb.length]??accent)+'"/></a:solidFill>'
       +'<a:ln w="12700"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:ln></c:spPr></c:dPt>').join(''):''
     const data=isScatter?'<c:xVal>'+ref('num',range(chart.categoryColumn))+'</c:xVal><c:yVal>'+ref('num',range(col))+'</c:yVal>'
       :'<c:cat>'+ref('str',range(chart.categoryColumn))+'</c:cat><c:val>'+ref('num',range(col))+'</c:val>'
@@ -87,7 +98,7 @@ function chartDocument(chart:SheetChart,sheetName:string,accent:string):string {
   const axes=(id:number,cross:number,pos:string,type:'cat'|'val')=>'<c:'+type+'Ax>'+axisId(id)
     +'<c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="'+pos+'"/>'
     +(type==='val'?'<c:majorGridlines><c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="DDE5E8"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>':'')+axisTitle(pos==='b'?chart.xTitle:chart.yTitle)+'<c:numFmt formatCode="General" sourceLinked="1"/>'
-    +'<c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="'+cross+'"/>'
+    +'<c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="'+String(cross)+'"/>'
     +'<c:crosses val="autoZero"/>'+(type==='cat'?'<c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/>'
     :isScatter?'':'<c:crossBetween val="between"/>')+'</c:'+type+'Ax>'
   let plot:string
@@ -110,24 +121,32 @@ function chartDocument(chart:SheetChart,sheetName:string,accent:string):string {
     +'<c:chart>'+title+'<c:autoTitleDeleted val="0"/><c:plotArea><c:layout/>'+plot+axisMarkup+'</c:plotArea>'+legend
     +'<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/><c:showDLblsOverMax val="0"/></c:chart></c:chartSpace>'
 }
-/** Emit the sheet drawing, relationships and independently editable chart parts. */
+/** Emit the sheet drawing, relationships and independently editable chart parts.
+ * @param charts - Validated chart specifications.
+ * @param sheetName - Source worksheet name.
+ * @param sheetIndex - One-based worksheet index.
+ * @param rowCount - Number of rendered source rows.
+ * @param startChart - First globally unique chart index.
+ * @param accent - Theme accent color.
+ * @returns Native drawing, relationship and chart parts.
+ */
 export function buildSheetChartParts(charts:readonly SheetChart[],sheetName:string,sheetIndex:number,rowCount:number,
   startChart:number,accent:string):ChartEntry[] {
   if(!charts.length)return []
   const drawing=charts.map((_,i)=>'<xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>'
-    +(rowCount+1+i*17)+'</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="6000000" cy="3000000"/>'
-    +'<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="'+(i+1)+'" name="PHOENIX Chart '+(i+1)+'"/>'
+    +String(rowCount+1+i*17)+'</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="6000000" cy="3000000"/>'
+    +'<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="'+String(i+1)+'" name="PHOENIX Chart '+String(i+1)+'"/>'
     +'<xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>'
-    +'<a:graphic><a:graphicData uri="'+C+'"><c:chart r:id="rId'+(i+1)+'"/></a:graphicData></a:graphic></xdr:graphicFrame>'
+    +'<a:graphic><a:graphicData uri="'+C+'"><c:chart r:id="rId'+String(i+1)+'"/></a:graphicData></a:graphic></xdr:graphicFrame>'
     +'<xdr:clientData/></xdr:oneCellAnchor>').join('')
   const drawingXml=XML+'<xdr:wsDr xmlns:xdr="'+X+'" xmlns:a="'+A+'" xmlns:c="'+C+'" xmlns:r="'+R+'">'+drawing+'</xdr:wsDr>'
-  const links=charts.map((_,i)=>rel(i+1,'chart','../charts/chart'+(startChart+i)+'.xml')).join('')
+  const links=charts.map((_,i)=>rel(i+1,'chart','../charts/chart'+String(startChart+i)+'.xml')).join('')
   return [
-    { name:'xl/worksheets/_rels/sheet'+sheetIndex+'.xml.rels',data:XML+'<Relationships xmlns="'+PR+'">'
-      +rel(1,'drawing','../drawings/drawing'+sheetIndex+'.xml')+'</Relationships>' },
-    { name:'xl/drawings/drawing'+sheetIndex+'.xml',data:drawingXml,contentType:'application/vnd.openxmlformats-officedocument.drawing+xml' },
-    { name:'xl/drawings/_rels/drawing'+sheetIndex+'.xml.rels',data:XML+'<Relationships xmlns="'+PR+'">'+links+'</Relationships>' },
-    ...charts.map((chart,i)=>({ name:'xl/charts/chart'+(startChart+i)+'.xml',data:chartDocument(chart,sheetName,accent),
+    { name:'xl/worksheets/_rels/sheet'+String(sheetIndex)+'.xml.rels',data:XML+'<Relationships xmlns="'+PR+'">'
+      +rel(1,'drawing','../drawings/drawing'+String(sheetIndex)+'.xml')+'</Relationships>' },
+    { name:'xl/drawings/drawing'+String(sheetIndex)+'.xml',data:drawingXml,contentType:'application/vnd.openxmlformats-officedocument.drawing+xml' },
+    { name:'xl/drawings/_rels/drawing'+String(sheetIndex)+'.xml.rels',data:XML+'<Relationships xmlns="'+PR+'">'+links+'</Relationships>' },
+    ...charts.map((chart,i)=>({ name:'xl/charts/chart'+String(startChart+i)+'.xml',data:chartDocument(chart,sheetName,accent),
       contentType:'application/vnd.openxmlformats-officedocument.drawingml.chart+xml' })),
   ]
 }

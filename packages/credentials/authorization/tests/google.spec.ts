@@ -556,3 +556,32 @@ describe('Google Workspace API broker', () => {
       .rejects.toMatchObject({ code: 'GOOGLE_REAUTH_REQUIRED' })
   })
 })
+
+it('warms the native People API search cache only inside the authorized contacts service boundary', async () => {
+  const ctx = await harness()
+  await authorize(ctx)
+  const requests: Array<{ url: string; method: string }> = []
+  internals.fetch = (async (input, init) => {
+    requests.push({ url: typeof input==='string'?input:input instanceof URL?input.href:input.url, method: init?.method ?? 'GET' })
+    return new Response(JSON.stringify(requests.length === 1 ? {} : { results: [{ person: { names: [{ displayName: 'QA' }] } }] }), { status: 200 })
+  })
+  const result = await googleApi(ctx).request({ service: 'contacts', path: './people:searchContacts?query=QA&readMask=names%2CemailAddresses&pageSize=5' })
+  expect(result.ok).toBe(true)
+  expect(requests).toHaveLength(2)
+  const first = new URL(requests[0]!.url), second = new URL(requests[1]!.url)
+  expect(first.origin).toBe('https://people.googleapis.com')
+  expect(first.pathname).toBe('/v1/people:searchContacts')
+  expect(first.searchParams.get('query')).toBe('')
+  expect(second.searchParams.get('query')).toBe('QA')
+  expect(first.searchParams.get('readMask')).toBe('names,emailAddresses')
+  expect(requests.every(request => request.method === 'GET')).toBe(true)
+})
+it('does not run the named People API search when its native warmup fails', async () => {
+  const ctx = await harness()
+  await authorize(ctx)
+  const fetchSpy = vi.fn(async () => new Response('{"error":"temporary"}', { status: 503 }))
+  internals.fetch = fetchSpy
+  const result = await googleApi(ctx).request({ service: 'contacts', path: './people:searchContacts?query=QA&readMask=names%2CemailAddresses' })
+  expect(result).toMatchObject({ status: 503, ok: false })
+  expect(fetchSpy).toHaveBeenCalledOnce()
+})

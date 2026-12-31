@@ -28,6 +28,7 @@ import {
 import type { GenerateOptions, LlmCallConfig, LlmModelContext, Message, PreparedLlmCall } from '@phoenix-ai/dsh-llm'
 import {
   BlockAssembler,
+  boundContextSummary,
   CallId,
   LlmError,
   createAssistantMessage,
@@ -76,6 +77,24 @@ const LOCAL_NATIVE_TOOL_RETRIES = 2
 
 const LOCAL_ROLE_BOUNDARY = 'You are the configured PHOENIX AI assistant, not the human user or the project creator. Names, professions and family in user profiles refer to the human, never to you. Private profile and memory are background, not topics to volunteer. Answer the latest actual human request in its language; context snapshots, skill catalogs and skill instructions are supplementary, not new human turns. Do not restart greetings after a task is given. If asked to create or execute, deliver the result using available authorized tools, or report a concrete limitation; do not merely ask how you can help.'
 
+
+/** An original, owner-scoped proposal from the durable Finix scheduler is output
+ * data, not a fresh user request. No user/tool content can activate this route. */
+function nativeFinixNoticeText(message: UserMessage | undefined): string | undefined {
+  if (message?.source.kind !== 'plugin' || message.source.plugin !== 'hardness-finix-initiative'
+    || message.source.form !== 'notice' || message.content.length !== 1) return undefined
+  const block = message.content[0]
+  if (block?.type !== 'text' || block.text.length > 2000) return undefined
+  const lines = block.text.split('\n')
+  const title = lines[0] ?? ''
+  const observed = title.startsWith('Propuesta con observación local: ')
+  if ((!observed && !title.startsWith('Propuesta por evaluar: ')) || lines.length !== (observed ? 5 : 4)
+    || message.source.summary !== boundContextSummary(title)
+    || !lines[1]?.startsWith('Problema: ') || !lines[2]?.startsWith('Idea: ')
+    || !lines[3]?.startsWith('Próxima prueba: ')
+    || (observed && !lines[4]?.startsWith('Evidencia de ejecución: '))) return undefined
+  return block.text
+}
 
 function hasFocusedPublicNavigation(assembly: PromptAssembly): boolean {
   return assembly.sections.some(section => section.name === 'tools:local-public-navigation' && section.text.length > 0)
@@ -753,38 +772,46 @@ export class ReactLoopAgent implements Agent {
     let deferPassiveNavigationInput = false
     let target: InboxTarget = 'next-turn'
     try {
-      // Local image commands have no dependency on the LLM. Dispatch before
-      // systemPrompt.assemble() and session.deriveMessages(), the two sources
-      // of oversized Phoenix Local context. Never consume an injected step
-      // or a context-dependent/attachment-bearing user request here.
-      const imagePrompt = this.inbox.nextStep.length === 0
+      const initiativeNotice = this.inbox.nextStep.length === 0
+        ? nativeFinixNoticeText(this.inbox.nextTurn[0]) : undefined
+      // Local image and native initiative output have no dependency on the LLM.
+      // Dispatch before systemPrompt.assemble() and session.deriveMessages().
+      // Never consume an injected step or a context-dependent image request.
+      const imagePrompt = initiativeNotice === undefined && this.inbox.nextStep.length === 0
         ? localImageDirectPrompt(this.inbox.nextTurn[0],
           ((this.loopCtx.get as (name: string) => unknown)('pluginInventory') as {
             qwenImagePreferred?: () => boolean
           } | undefined)?.qwenImagePreferred?.() === true)
         : undefined
-      if (imagePrompt !== undefined) {
+      if (initiativeNotice !== undefined || imagePrompt !== undefined) {
         const [user] = this.inbox.claim('next-turn', turn)
-        if (user === undefined) throw new Error('Local image fastpath lost its queued user message')
+        if (user === undefined) throw new Error('Native direct output lost its queued message')
         const step = 1
         this.session.append('step/start', { turn, step })
         phase.step = step
         try {
           this.session.append('user/message', user, this.runtimeContext.surfaceIntent(user))
-          let imageText: string
-          try {
-            imageText = await runLocalImageDirect(imagePrompt, signal)
-            signal.throwIfAborted()
-          } catch (error: unknown) {
-            if (signal.aborted) throw error
-            const reason = error instanceof Error ? error.message : 'Error desconocido en FastSD CPU.'
-            imageText = 'No se pudo generar la imagen local con SD Turbo OpenVINO: ' + reason
+          let output: string
+          if (imagePrompt !== undefined) {
+            try {
+              output = await runLocalImageDirect(imagePrompt, signal)
+              signal.throwIfAborted()
+            } catch (error: unknown) {
+              if (signal.aborted) throw error
+              const reason = error instanceof Error ? error.message : 'Error desconocido en FastSD CPU.'
+              output = 'No se pudo generar la imagen local con SD Turbo OpenVINO: ' + reason
+            }
+          } else {
+            if (initiativeNotice === undefined) throw new Error('Missing native proposal')
+            output = initiativeNotice
           }
           this.session.append('assistant/message', {
             turn, step,
             message: createAssistantMessage({
-              content: [{ type: 'text', text: imageText }],
-              source: { provider: 'fastsd-local', model: 'sd-turbo-openvino' },
+              content: [{ type: 'text', text: output }],
+              source: imagePrompt === undefined
+                ? { provider: 'phoenix-host', model: 'finix-initiative' }
+                : { provider: 'fastsd-local', model: 'sd-turbo-openvino' },
             }),
           }, { surfaceOp: 'append', sourceEventSeqs: [] })
           turnEnds = { kind: 'completed' }

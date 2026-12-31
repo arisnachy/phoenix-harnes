@@ -43,6 +43,14 @@ export interface ProactivityHistoryEntry {
   readonly error?: string
 }
 
+/** Owner direction, monotonic revision, and last superseded draft (never completion evidence). */
+export interface FinixInitiative {
+  readonly revision: number
+  readonly guidance: readonly string[]
+  readonly checkpoint?: string
+  /** Most recent occurrence confirmed visible in the authorized chat. */
+  readonly deliveredNoticeId?: string
+}
 /** Durable task record stored by the engine. */
 export interface ProactivityTask {
   readonly id: string
@@ -66,6 +74,7 @@ export interface ProactivityTask {
   readonly targetAgentId?: string
   readonly executionPolicy?: 'companion-local' | 'companion-resident'
   /** Host-issued only by the immediate Finix chat path. */
+  readonly initiative?: FinixInitiative
   readonly companionLocalVideo?: true
   /** An automatic task that belongs to a finite UME mission (not a user recurring task). */
   readonly missionScope?: ScheduledMissionScope
@@ -99,6 +108,7 @@ export interface CreateProactivityTaskInput {
   readonly targetAgentId?: string
   readonly executionPolicy?: 'companion-local' | 'companion-resident'
   /** Host-issued only by the immediate Finix chat path. */
+  readonly companionInitiative?: true
   readonly companionLocalVideo?: true
   /** Scope applied only to non-user followups created within an active mission. */
   readonly missionScope?: ScheduledMissionScope
@@ -324,6 +334,7 @@ function addCalendar(
 function cloneTask(task: ProactivityTask): ProactivityTask {
   return { ...task, recurrence: { ...task.recurrence },
     ...(task.missionScope === undefined ? {} : { missionScope: { ...task.missionScope } }),
+    ...(task.initiative === undefined ? {} : { initiative: { ...task.initiative, guidance: [...task.initiative.guidance] } }),
     history: task.history.map(entry => ({ ...entry })) }
 }
 
@@ -406,6 +417,7 @@ function parseTask(raw: unknown): ProactivityTask {
     throw new Error('invalid proactivity task')
   }
   const recurrence = parseRecurrence(raw.recurrence)
+  const history = parseHistory(raw.history)
   if (raw.revealAt !== undefined && typeof raw.revealAt !== 'string') throw new Error('invalid revealAt')
   if (raw.preparationInstruction !== undefined && typeof raw.preparationInstruction !== 'string') throw new Error('invalid preparationInstruction')
   if (raw.prepareLeadMs !== undefined && typeof raw.prepareLeadMs !== 'number') throw new Error('invalid prepareLeadMs')
@@ -418,6 +430,25 @@ function parseTask(raw: unknown): ProactivityTask {
   if (raw.companionLocalVideo !== undefined && (raw.companionLocalVideo !== true || raw.executionPolicy !== 'companion-local'
     || raw.createdBy !== 'user' || raw.delivery !== 'work' || typeof raw.targetAgentId !== 'string'
     || recurrence.kind !== 'once' || raw.condition !== undefined || raw.preparationInstruction !== undefined)) throw new Error('invalid Finix video capability')
+  let initiative: FinixInitiative | undefined
+  if (raw.initiative !== undefined) {
+    const value = raw.initiative
+    if (!isRecord(value) || !Array.isArray(value.guidance)) throw new Error('invalid initiative')
+    const guidance:unknown[]=value.guidance
+    if (guidance.length > 20 || !guidance.every((note):note is string=>typeof note==='string'&&note.trim().length>0&&note.length<=500)
+      || value.revision !== guidance.length || (value.checkpoint !== undefined && (typeof value.checkpoint !== 'string' || value.checkpoint.length > 1200))
+      || (value.deliveredNoticeId !== undefined && (typeof value.deliveredNoticeId !== 'string'
+        || !history.some(row => row.idempotencyKey === value.deliveredNoticeId && row.phase === 'deliver'
+          && row.status === 'completed' && typeof row.summary === 'string')))
+      || raw.createdBy !== 'user' || raw.executionPolicy !== 'companion-local' || raw.delivery !== 'work'
+      || !raw.targetAgentId || raw.companionLocalVideo !== undefined
+      || raw.condition !== undefined || raw.preparationInstruction !== undefined
+      || raw.missionScope !== undefined || raw.visibility !== 'visible'
+      || recurrence.kind !== 'interval' || recurrence.everyMs < 300000 || recurrence.everyMs > 3600000) throw new Error('invalid initiative')
+    initiative = { revision:guidance.length,guidance:[...guidance],
+      ...(typeof value.checkpoint === 'string' ? { checkpoint:value.checkpoint } : {}),
+      ...(typeof value.deliveredNoticeId === 'string' ? { deliveredNoticeId:value.deliveredNoticeId } : {}) }
+  }
   const missionScope = raw.missionScope
   if (missionScope !== undefined && (!isRecord(missionScope)
     || typeof missionScope.sessionId !== 'string' || missionScope.sessionId.length === 0
@@ -452,12 +483,13 @@ function parseTask(raw: unknown): ProactivityTask {
     ...(raw.targetAgentId === undefined ? {} : { targetAgentId: nonEmpty(raw.targetAgentId, 'targetAgentId') }),
     ...((raw.executionPolicy === 'companion-local' || raw.executionPolicy === 'companion-resident') ? { executionPolicy: raw.executionPolicy } : {}),
     ...(raw.companionLocalVideo === true ? { companionLocalVideo: true } : {}),
+    ...(initiative === undefined ? {} : { initiative }),
     ...(missionScope === undefined ? {} : { missionScope: missionScope as unknown as ScheduledMissionScope }),
     ...(raw.attentionMode === undefined ? {} : { attentionMode: raw.attentionMode }),
     ...(raw.attentionPriority === undefined ? {} : { attentionPriority: raw.attentionPriority }),
     ...(raw.attentionText === undefined ? {} : { attentionText: boundedNonEmpty(raw.attentionText, 'attentionText', 320) }),
     status: raw.status,
-    history: parseHistory(raw.history),
+    history,
   }
 }
 
@@ -509,6 +541,13 @@ function occurrenceKey(taskId: string, phase: ProactivityPhase, scheduledFor: st
 
 function completedSummary(task: ProactivityTask, phase: ProactivityPhase, scheduledFor: string): string | undefined {
   return [...task.history].reverse().find(row => row.phase === phase && row.scheduledFor === scheduledFor && row.status === 'completed')?.summary
+}
+
+/** A due, explicitly requested companion interaction takes priority over recurring work. */
+function isDueInteractiveCompanionTask(task: ProactivityTask, nowMs: number): boolean {
+  return task.createdBy === 'user' && task.executionPolicy === 'companion-local' && task.delivery === 'work'
+    && task.recurrence.kind === 'once' && (task.status === 'scheduled' || task.status === 'running')
+    && Date.parse(task.nextRunAt) <= nowMs
 }
 
 function hasCompleted(task: ProactivityTask, phase: ProactivityPhase, scheduledFor: string): boolean {
@@ -627,6 +666,22 @@ export class ProactivityEngine {
           : { ...recurrence }
       if (input.executionPolicy === 'companion-local' && (input.delivery !== 'work' || input.condition !== undefined)) throw new Error('companion-local requires private work without a condition watch')
       if (input.executionPolicy === 'companion-resident' && (input.createdBy !== 'system' || input.delivery !== 'work' || input.condition !== undefined || input.preparationInstruction !== undefined)) throw new Error('invalid companion-resident policy')
+      const initiativeRequest:unknown=input.companionInitiative
+      if (initiativeRequest !== undefined) {
+        if (initiativeRequest !== true || input.createdBy !== 'user' || input.executionPolicy !== 'companion-local'
+          || input.delivery !== 'work' || !input.targetAgentId || input.companionLocalVideo !== undefined
+          || input.condition !== undefined || input.preparationInstruction !== undefined || input.missionScope !== undefined
+          || input.recipient !== undefined || (input.visibility !== undefined && input.visibility !== 'visible')
+          || normalizedRecurrence.kind !== 'interval' || normalizedRecurrence.everyMs < 300000 || normalizedRecurrence.everyMs > 3600000) {
+          throw new Error('invalid initiative scope or recurrence')
+        }
+        const existing = snapshot.tasks.find(item => item.initiative !== undefined && item.status !== 'cancelled' && item.status !== 'completed')
+        if (existing !== undefined) {
+          if (existing.targetAgentId === input.targetAgentId && existing.instruction === input.instruction
+            && JSON.stringify(existing.recurrence) === JSON.stringify(normalizedRecurrence)) return cloneTask(existing)
+          throw new Error('A standing Finix initiative already exists; steer or pause it instead')
+        }
+      }
       const task: ProactivityTask = {
         id: nonEmpty(this.id(), 'id'),
         title: nonEmpty(input.title, 'title'),
@@ -648,6 +703,7 @@ export class ProactivityEngine {
         ...(input.targetAgentId === undefined ? {} : { targetAgentId: nonEmpty(input.targetAgentId, 'targetAgentId') }),
         ...(input.executionPolicy === undefined ? {} : { executionPolicy: input.executionPolicy }),
         ...(input.companionLocalVideo === true ? { companionLocalVideo: true } : {}),
+        ...(input.companionInitiative === true ? { initiative: { revision:0, guidance:[] } } : {}),
         ...(input.missionScope === undefined || input.createdBy === 'user' ? {} : {
           missionScope: {
             sessionId: nonEmpty(input.missionScope.sessionId, 'missionScope.sessionId'),
@@ -711,6 +767,16 @@ export class ProactivityEngine {
     })
   }
 
+  /** Check a bounded foreground reservation without copying task instructions or history.
+   * @param now - Observation clock for due interactive work.
+   * @returns Whether a foreground companion request currently reserves priority.
+   */
+  hasForegroundCompanionRequest(now = new Date()): boolean {
+    const nowMs = now.getTime()
+    return this.state?.tasks.some(task => isDueInteractiveCompanionTask(task, nowMs)
+      && (task.status === 'running' || nowMs - Date.parse(task.nextRunAt) <= 60_000)) ?? false
+  }
+
   /**
    * Read the already-loaded task snapshot without filesystem I/O or queueing.
    * This is intentionally best-effort: before the host runtime has loaded the
@@ -767,6 +833,49 @@ export class ProactivityEngine {
    */
   cancel(id: string): Promise<ProactivityTask> { return this.setStatus(id, 'cancelled') }
 
+
+  /** Capture a real owner correction even while a read-only initiative runs.
+   * The original objective and all completed evidence remain intact.
+   * @param id - Exact initiative task identifier.
+   * @param owner - Authorized original target agent identifier.
+   * @param guidance - Owner's bounded new direction.
+   * @returns The durably updated task with preserved objective and evidence.
+   */
+  async steerInitiative(id: string, owner: string, guidance: string): Promise<ProactivityTask> {
+    return this.exclusive(async () => {
+      const snapshot = await this.snapshot()
+      const current = snapshot.tasks.find(task => task.id === id)
+      if (!current?.initiative || current.targetAgentId !== owner || current.createdBy !== 'user'
+        || !['scheduled','running','paused','failed'].includes(current.status)) throw new Error('initiative scope unavailable')
+      const note = boundedNonEmpty(guidance, 'initiative guidance', 500)
+      if (current.initiative.guidance.at(-1) === note) return cloneTask(current)
+      if (current.initiative.guidance.length >= 20) throw new Error('Consolidate the approved steering notes before adding more')
+      const next: ProactivityTask = { ...current, updatedAt:new Date().toISOString(),
+        initiative:{ ...current.initiative, revision:current.initiative.revision+1, guidance:[...current.initiative.guidance,note] } }
+      await this.commit(snapshot.tasks.map(task => task.id === id ? next : task))
+      return cloneTask(next)
+    })
+  }
+
+  /** Persist acknowledgement only after the native assistant receipt exists in the owner session.
+   * @param id Durable initiative identity.
+   * @param owner Exact original session.
+   * @param occurrence Completed material occurrence.
+   */
+  async recordInitiativeNotice(id: string, owner: string, occurrence: string): Promise<void> {
+    await this.exclusive(async () => {
+      const snapshot = await this.snapshot()
+      const task = snapshot.tasks.find(item => item.id === id)
+      if (!task?.initiative || task.targetAgentId !== owner || task.createdBy !== 'user'
+        || task.initiative.deliveredNoticeId === occurrence) return
+      const latest = task.history.findLast(row => row.phase === 'deliver' && row.status === 'completed'
+        && typeof row.summary === 'string' && /^Propuesta (?:por evaluar|con observación local): /u.test(row.summary))
+      if (latest?.idempotencyKey !== occurrence) return
+      const next: ProactivityTask = { ...task, initiative: { ...task.initiative, deliveredNoticeId:occurrence } }
+      await this.commit(snapshot.tasks.map(item => item.id === id ? next : item))
+    })
+  }
+
   /** Edit an ordinary visible task in place, preserving its identity and history.
    * @param id - Existing task identifier.
    * @param patch - User-authorized editable fields.
@@ -783,7 +892,7 @@ export class ProactivityEngine {
       const now = new Date()
       if (current === undefined || current.visibility !== 'visible' || current.createdBy === 'system'
         || current.condition !== undefined || current.preparationInstruction !== undefined || current.missionScope !== undefined
-        || current.executionPolicy === 'companion-resident' || current.companionLocalVideo === true || (current.status !== 'scheduled' && current.status !== 'paused')
+        || current.executionPolicy === 'companion-resident' || current.initiative !== undefined || current.companionLocalVideo === true || (current.status !== 'scheduled' && current.status !== 'paused')
         || (requireScheduled && current.status !== 'scheduled')
         || (current.status === 'scheduled' && Date.parse(current.nextRunAt) <= now.getTime())) {
         throw new Error('only ordinary future or paused tasks can be edited')
@@ -892,6 +1001,13 @@ export class ProactivityEngine {
         const state = await this.snapshot()
         const current = state.tasks.find(task => task.id === taskId)
         if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
+        if (leased.initiative && current.initiative && leased.initiative.revision !== current.initiative.revision) {
+          const keep = result.summary && result.summary !== 'NO_MATERIAL_UPDATE' ? result.summary.slice(0,1200) : current.initiative.checkpoint
+          const next: ProactivityTask = { ...current, status:current.status === 'running' ? 'scheduled' : current.status,
+            updatedAt:finishedAt, initiative:{ ...current.initiative, ...(keep === undefined ? {} : { checkpoint:keep }) } }
+          await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
+          return cloneTask(next)
+        }
         const externallyStopped = current.status === 'cancelled' || current.status === 'paused'
         const next: ProactivityTask = {
           ...current,
@@ -923,6 +1039,11 @@ export class ProactivityEngine {
         const state = await this.snapshot()
         const current = state.tasks.find(task => task.id === taskId)
         if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
+        if (leased.initiative && current.initiative && leased.initiative.revision !== current.initiative.revision) {
+          const next: ProactivityTask = { ...current, status:current.status === 'running' ? 'scheduled' : current.status, updatedAt:finishedAt }
+          await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
+          return cloneTask(next)
+        }
         const externallyStopped = current.status === 'cancelled' || current.status === 'paused'
         const next: ProactivityTask = {
           ...current,
@@ -973,7 +1094,9 @@ export class ProactivityEngine {
     const nowMs = now.getTime()
     if (!Number.isFinite(nowMs)) throw new Error('now must be a valid date')
     await this.recoverInterrupted(now)
-    const ids = await this.exclusive(async () => (await this.snapshot()).tasks.map(task => task.id))
+    const ids = await this.exclusive(async () => [...(await this.snapshot()).tasks]
+      .sort((a, b) => Number(isDueInteractiveCompanionTask(b, nowMs)) - Number(isDueInteractiveCompanionTask(a, nowMs)))
+      .map(task => task.id))
 
     for (const id of ids) {
       let task = await this.get(id)
@@ -996,8 +1119,10 @@ export class ProactivityEngine {
         if (task === undefined || task.status !== 'scheduled') break
         task = await this.prepareIfDue(task, scheduledFor, nowMs)
         if (task.status !== 'scheduled') break
+        if (task.preparationInstruction !== undefined && task.prepareLeadMs !== undefined
+          && !hasCompleted(task, 'prepare', scheduledFor)) break
         task = await this.executePhase(id, 'deliver', scheduledFor)
-        if (task.status !== 'scheduled') break
+        if (task.status !== 'scheduled' || !hasCompleted(task, 'deliver', scheduledFor)) break
         task = await this.advanceAfterDelivery(id, scheduledFor, now)
         if (task.status === 'completed') break
       }

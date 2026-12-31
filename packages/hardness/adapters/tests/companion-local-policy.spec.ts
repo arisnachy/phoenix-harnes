@@ -53,6 +53,19 @@ describe('Finix engine execution evidence', () => {
     expect(companionCognitivePlan('Revisa avances', false, true).selected).toContain('failure-immunization')
     expect(companionAvailableTools(['phoenix_amplifier', 'phoenix_cognitive_execute', 'bash']).allow).toEqual(['tool_search', 'phoenix_amplifier'])
   })
+  it('does not certify an unpaired or malformed recipe receipt, or promote caller-supplied fixtures', () => {
+    const events = [
+      { type: 'turn/start', time: 1, data: {} },
+      { type: 'tool/call', time: 2, data: { callId: 'bad', name: 'phoenix_amplifier', arguments: '{"operation":"recipe-test"}' } },
+      { type: 'tool/result', time: 3, data: { message: { source: { callId: 'bad' }, content: [{ content:[{ type:'text',text:'{"passed":8,"fixtures":[],"verifiedInputs":true,"program":{}}' }] }] } } },
+      { type: 'tool/result', time: 4, data: { message: { source: { callId: 'unpaired' }, content: [{ content:[{ type:'text',text:'{"passed":3,"fixtures":[1,2,3],"verifiedInputs":false,"program":{}}' }] }] } } },
+      { type: 'tool/call', time: 5, data: { callId: 'rejected', name: 'phoenix_amplifier', arguments: '{"operation":"recipe-test"}' } },
+      { type: 'tool/result', time: 6, data: { error:{ code:'FIXTURE_FAILED' }, message: { source: { callId: 'rejected' }, content: [] } } },
+    ] as unknown as SessionEvent[]
+    const receipts=companionEngineReceipts(events)
+    expect(receipts.map(r=>r.status)).toEqual(['unconfirmed','failed'])
+    expect(companionEngineSummary(receipts)).not.toContain('casos suministrados aprobados')
+  })
   it('correlates only actual child calls and results without exposing payloads', () => {
     const events = [
       { type: 'turn/start', time: 10, data: {} },

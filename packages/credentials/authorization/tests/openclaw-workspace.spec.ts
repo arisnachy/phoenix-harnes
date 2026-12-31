@@ -92,13 +92,13 @@ describe('OpenClaw Workspace authorization bridge', () => {
     })
     await requestGoogleWithOpenClaw('owner@example.com', {
       service: 'contacts',
-      path: 'people:searchContacts?query=Alice',
+      path: './people:searchContacts?query=Alice&pageSize=5',
     })
 
     expect(calls[0]?.slice(0, 3)).toEqual(['docs', 'cat', 'doc-1'])
     expect(calls[1]?.slice(0, 4)).toEqual(['sheets', 'get', 'sheet-1', 'Sheet1!A1:D20'])
     expect(calls[2]?.slice(0, 3)).toEqual(['slides', 'raw', 'deck-1'])
-    expect(calls[3]?.slice(0, 3)).toEqual(['contacts', 'search', 'Alice'])
+    expect(calls[3]?.slice(0, 5)).toEqual(['contacts', 'search', 'Alice', '--max', '5'])
   })
 
   it('runs GitHub device auth through gh and stores only a PHOENIX adoption marker', async () => {
@@ -161,4 +161,23 @@ describe('OpenClaw Workspace authorization bridge', () => {
       accountType: 'openclaw-gh',
     }))
   })
+})
+
+it('respects Gmail metadata/raw formats in the Gog bridge and does not widen minimal reads', async () => {
+  const calls: string[][] = []
+  openClawInternals.run = async (_command, args) => {
+    calls.push([...args])
+    return result('{}')
+  }
+  for (const format of ['full', 'metadata', 'raw']) {
+    await requestGoogleWithOpenClaw('owner@example.com', { service: 'gmail', path: 'users/me/messages/m1?format=' + format })
+  }
+  expect(calls.map(args => args.slice(0, 5))).toEqual([
+    ['gmail', 'get', 'm1', '--format', 'full'],
+    ['gmail', 'get', 'm1', '--format', 'metadata'],
+    ['gmail', 'get', 'm1', '--format', 'raw'],
+  ])
+  expect(await requestGoogleWithOpenClaw('owner@example.com', { service: 'gmail', path: 'users/me/messages/m1?format=minimal' })).toBeUndefined()
+  expect(await requestGoogleWithOpenClaw('owner@example.com', { service: 'gmail', path: 'users/me/messages/--help?format=full' })).toBeUndefined()
+  expect(calls).toHaveLength(3)
 })

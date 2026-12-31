@@ -26,6 +26,25 @@ function send(agent: Agent, text: string): void {
 }
 
 describe('Agent', () => {
+  it('delivers a validated native Finix initiative as a visible assistant turn without calling the model', async () => {
+    const adapter = new MockAdapter([textResponse('respuesta humana')])
+    const ctx = await harness(adapter)
+    const agent = ctx.agentLoop.create(SessionId('finix-native-initiative'), { provider: 'mock', model: 'mock' })
+    const summary = 'Propuesta por evaluar: Monitor local\nProblema: Fallos repetidos en informes\nIdea: Probar un monitor de resultados locales\nPróxima prueba: Ejecutar un caso aislado'
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: summary }],
+      source: { kind:'plugin', plugin:'hardness-finix-initiative', form:'notice', summary:summary.split('\n')[0]! } }))
+    await agent.whenIdle()
+    expect(adapter.requests).toHaveLength(0)
+    const visible = agent.session.events.filter(event => event.type === 'assistant/message')
+    expect(visible).toHaveLength(1)
+    const event = visible[0]
+    expect(event?.type === 'assistant/message' && event.data.message.source).toMatchObject({ provider:'phoenix-host', model:'finix-initiative' })
+    expect(event?.type === 'assistant/message' && event.data.message.content).toEqual([{ type:'text', text:summary }])
+    send(agent, summary)
+    await agent.whenIdle()
+    expect(adapter.requests).toHaveLength(1)
+    await ctx.fiber.dispose()
+  })
   it('uses the authenticated input transport in the actual model request and clears it on the next turn', async () => {
     const adapter = new MockAdapter([textResponse('ok'), textResponse('ok'), textResponse('ok'), textResponse('ok')])
     const ctx = await harness(adapter)

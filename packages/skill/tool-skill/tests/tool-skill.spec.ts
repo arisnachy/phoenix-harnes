@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import { Context } from '@phoenix-ai/cordis'
 import { createUserMessage, CallId, type Message } from '@phoenix-ai/dsh-llm'
 import { createScope, type Scope } from '@phoenix-ai/dsh-scope'
@@ -1348,4 +1349,37 @@ it('searches a bounded page of scoped model-invocable skills without loading the
   expect(result.isError).toBe(false)
   expect(result.value).toContain('browser-example')
   expect(result.value).not.toContain('PRIVATE FULL BODY')
+})
+
+it('loads the actual universal assistant skill once per direct request from every shipped preset', async () => {
+  const root = new URL('../../../../apps/cli/config/agent-presets/', import.meta.url)
+  const presets = ['code', 'creative-design', 'data-science', 'healthia-clinical', 'kira-max', 'kira-research',
+    'local-intelligence', 'persistent-autonomy', 'server-infrastructure', 'software-engineering', 'standard']
+  for (const preset of presets) {
+    const home = await tempDir('universal-assistant-' + preset)
+    const ctx = await setup(home)
+    await ctx.plugin(SkillFileSystem, {
+      providerName: 'shipped-universal-assistant', includeDefaultRoots: false, watch: false,
+      customSkillDirs: [fileURLToPath(new URL(preset + '/skills/', root))],
+    })
+    try {
+      const summary = (await ctx.skills.list()).find(item => item.name === 'phoenix-universal-assistant')
+      expect(summary, preset).toBeDefined()
+      expect(summary?.invocation.modelInvocable).toBe(true)
+      const agent = agentForCwd(home)
+      const request = createUserMessage({ content: [{ type: 'text', text: 'Revisa mi correo y mi calendario de mañana.' }], source: { kind: 'user' } })
+      const first = await proposeStep(ctx, agent, [request])
+      const second = await proposeStep(ctx, agent, [request])
+      if (first.kind !== 'enter' || second.kind !== 'enter') throw new Error('expected enter')
+      const selected = first.messages.filter(message =>
+        message.source.kind === 'skill-invocation' && message.source.name === 'phoenix-universal-assistant')
+      expect(selected, preset).toHaveLength(1)
+      expect(JSON.stringify(selected[0]?.content)).toContain('gmail_search')
+      expect(JSON.stringify(selected[0]?.content)).toContain('phoenix_task_create')
+      expect(second.messages.some(message => message.source.kind === 'skill-invocation')).toBe(false)
+      const unrelated = await proposeStep(ctx, agent, [createUserMessage({ content: [{ type: 'text', text: 'No revises mi correo.' }], source: { kind: 'user' } })])
+      if (unrelated.kind !== 'enter') throw new Error('expected enter')
+      expect(unrelated.messages.some(message => message.source.kind === 'skill-invocation')).toBe(false)
+    } finally { await ctx.fiber.dispose() }
+  }
 })

@@ -39,7 +39,7 @@ import { ApprovalPanel } from './skeleton/ApprovalPanel.tsx'
 import { todoDockEntry } from './skeleton/TodoPanel.tsx'
 import { queueDockEntry } from './queue/QueueDock.tsx'
 import { ConversationRoot } from './skeleton/ConversationRoot.tsx'
-import { loadFinixOutput, sendFinixMessage } from './input/finix-channel.ts'
+import { loadFinixOutput, sendFinixMessage, createForegroundActivityReporter } from './input/finix-channel.ts'
 import { recordProactivityAttention, refreshProactivityAttention } from './skeleton/ProactivityAttention.ts'
 import { ConversationSession, ConversationSessionHeader } from './skeleton/ConversationSession.tsx'
 import { DetailsPanel } from './skeleton/DetailsPanel.tsx'
@@ -281,6 +281,7 @@ export function apply(ctx: Context): void {
   // The per-session input machine registry (SessionInputResolver face; published as
   // ctx.conversation.input by the service below sharing this one instance).
   const inputHub = new InputHub(ctx, t)
+  const reportForegroundActivity = createForegroundActivityReporter(() => ctx.get('connection') as ConnectionHandle | undefined)
 
   // App Studio and form editing run through regular sessions, prompts, tools,
   // approvals and model routing. Browser events carry only fixed identifiers.
@@ -593,6 +594,7 @@ export function apply(ctx: Context): void {
       const inputTriggers = inputHub.inputTriggers(sessionId)
       return {
         keyboard: shell,
+        reportForegroundActivity,
         addImages: (files) => {
           try {
             const images = conversation.createDraftImages(files)

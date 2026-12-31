@@ -44,6 +44,9 @@ export interface WakeTrigger {
   readonly updatedAt: string
   readonly matchers: readonly WakeMatcher[]
   readonly targetAgentId?: string
+  /** Internal, consent-bound Gmail producer account hash; ordinary ingress cannot fire this rule. */
+  readonly gmailAccountHash?: string
+  readonly gmailDraft?: boolean
   readonly status: WakeTriggerStatus
   readonly fireCount: number
   readonly lastFiredAt?: string
@@ -61,6 +64,9 @@ export interface CreateWakeTriggerInput {
   readonly createdBy: WakeTriggerCreator
   readonly matchers?: readonly WakeMatcher[]
   readonly targetAgentId?: string
+  /** Internal, consent-bound Gmail producer account hash; ordinary ingress cannot fire this rule. */
+  readonly gmailAccountHash?: string
+  readonly gmailDraft?: boolean
 }
 
 /** Normalized event admitted to the Phoenix wake runtime. */
@@ -114,6 +120,12 @@ export interface WakeDispatchResult {
   readonly matched: number
   readonly fired: number
   readonly failed: number
+  readonly deferred?: number
+}
+
+/** A trusted runtime may defer before any message or effect was dispatched. */
+export class WakeDeferredError extends Error {
+  constructor(message: string) { super(message); this.name = 'WakeDeferredError' }
 }
 
 const EMPTY_SNAPSHOT: WakeSnapshot = { version: 1, triggers: [] }
@@ -256,6 +268,15 @@ function parseHistory(value: unknown): WakeTriggerHistoryEntry[] {
   })
 }
 
+function validateGmailBinding<T extends WakeTrigger>(trigger: T): T {
+  if (trigger.gmailDraft !== undefined && (typeof trigger.gmailDraft !== 'boolean' || trigger.gmailAccountHash === undefined))
+    throw Error('invalid Gmail draft consent')
+  if (trigger.gmailAccountHash !== undefined && (!/^[a-f0-9]{64}$/u.test(trigger.gmailAccountHash)
+    || trigger.source !== 'gmail' || trigger.eventType !== 'email.received' || trigger.mode !== 'notify'
+    || trigger.createdBy !== 'user' || trigger.targetAgentId === undefined)) throw Error('invalid consent-bound Gmail wake rule')
+  return trigger
+}
+
 function parseTrigger(value: unknown): WakeTrigger {
   if (!isRecord(value)) throw new Error('invalid wake trigger')
   if (value.mode !== 'notify' && value.mode !== 'act') throw new Error('invalid wake trigger mode')
@@ -263,10 +284,11 @@ function parseTrigger(value: unknown): WakeTrigger {
   if (value.status !== 'active' && value.status !== 'paused' && value.status !== 'cancelled' && value.status !== 'completed') {
     throw new Error('invalid wake trigger status')
   }
+  if (value.gmailDraft !== undefined && typeof value.gmailDraft !== 'boolean') throw Error('invalid Gmail draft consent')
   if (!Array.isArray(value.matchers) || value.matchers.length > MAX_MATCHERS) throw new Error('invalid wake trigger matchers')
   const fireCount = Number(value.fireCount)
   if (!Number.isSafeInteger(fireCount) || fireCount < 0) throw new Error('invalid wake trigger fireCount')
-  return {
+  return validateGmailBinding({
     id: nonEmpty(String(value.id ?? ''), 'trigger.id', 256),
     title: nonEmpty(String(value.title ?? ''), 'trigger.title', 240),
     source: nonEmpty(String(value.source ?? ''), 'trigger.source', 120),
@@ -279,11 +301,13 @@ function parseTrigger(value: unknown): WakeTrigger {
     updatedAt: iso(String(value.updatedAt ?? ''), 'trigger.updatedAt'),
     matchers: value.matchers.map(parseMatcher),
     ...(typeof value.targetAgentId === 'string' ? { targetAgentId: nonEmpty(value.targetAgentId, 'trigger.targetAgentId', 256) } : {}),
+    ...(value.gmailAccountHash === undefined ? {} : { gmailAccountHash: typeof value.gmailAccountHash === 'string' ? value.gmailAccountHash : '' }),
+    ...(value.gmailDraft === undefined ? {} : { gmailDraft: value.gmailDraft }),
     status: value.status,
     fireCount,
     ...(typeof value.lastFiredAt === 'string' ? { lastFiredAt: iso(value.lastFiredAt, 'trigger.lastFiredAt') } : {}),
     history: parseHistory(value.history),
-  }
+  })
 }
 
 function parseSnapshot(value: unknown): WakeSnapshot {
@@ -391,9 +415,20 @@ export class WakeEngine {
         updatedAt: now,
         matchers,
         ...(input.targetAgentId === undefined ? {} : { targetAgentId: nonEmpty(input.targetAgentId, 'trigger.targetAgentId', 256) }),
+        ...(input.gmailAccountHash === undefined ? {} : { gmailAccountHash: input.gmailAccountHash }),
+        ...(input.gmailDraft === undefined ? {} : { gmailDraft: input.gmailDraft }),
         status: 'active',
         fireCount: 0,
         history: [],
+      }
+      validateGmailBinding(trigger)
+      if (trigger.gmailAccountHash !== undefined) {
+        const existing = snapshot.triggers.find(candidate => candidate.gmailAccountHash === trigger.gmailAccountHash
+          && candidate.targetAgentId === trigger.targetAgentId && candidate.gmailDraft === trigger.gmailDraft
+          && candidate.instruction === trigger.instruction
+          && candidate.once === trigger.once && JSON.stringify(candidate.matchers) === JSON.stringify(trigger.matchers)
+          && (candidate.status === 'active' || candidate.status === 'paused'))
+        if (existing !== undefined) return cloneTrigger(existing)
       }
       if (snapshot.triggers.some(candidate => candidate.id === trigger.id)) throw new Error(`duplicate wake trigger id: ${trigger.id}`)
       await this.commit([...snapshot.triggers, trigger])
@@ -426,7 +461,8 @@ export class WakeEngine {
       const snapshot = await this.snapshot()
       const index = snapshot.triggers.findIndex(trigger => trigger.id === id)
       if (index < 0) throw new Error(`unknown wake trigger: ${id}`)
-      const current = snapshot.triggers[index]!
+      const current = snapshot.triggers[index]
+      if (current === undefined) throw Error('wake trigger disappeared')
       if ((current.status === 'completed' || current.status === 'cancelled') && status !== 'cancelled') {
         throw new Error(`wake trigger ${id} is terminal: ${current.status}`)
       }
@@ -469,13 +505,50 @@ export class WakeEngine {
     return run
   }
 
-  private async dispatch(event: WakeEvent): Promise<WakeDispatchResult> {
+  /** A read-only match check avoids staging a delivery for an irrelevant message.
+   * @param input - Normalized received-message wake event.
+   * @param triggerId - Exact owner-approved watch rule.
+   * @param accountHash - Current verified account fingerprint.
+   * @returns Whether the event matches the specified bound rule.
+   */
+  async matchesGmail(input: WakeEvent, triggerId: string, accountHash: string): Promise<boolean> {
+    const event = normalizeEvent(input)
+    const trigger = await this.get(triggerId)
+    return trigger !== undefined && trigger.gmailAccountHash !== undefined && trigger.gmailAccountHash === accountHash
+      && event.source === 'gmail' && event.eventType === 'email.received' && triggerMatches(trigger, event)
+  }
+
+  /** Deliver an actual local Gmail history event ONLY to its owner-approved rule.
+   * Ordinary event ingress must never impersonate this producer.
+   * @param input - Actual authenticated Gmail history event.
+   * @param triggerId - Exact owner-approved watch rule.
+   * @param accountHash - Verified account fingerprint bound to that rule.
+   * @returns Serialized scoped dispatch result.
+   */
+  emitGmail(input: WakeEvent, triggerId: string, accountHash: string): Promise<WakeDispatchResult> {
+    const event = normalizeEvent(input)
+    const scope = { triggerId, accountHash }
+    const run = this.runTail.then(() => this.dispatch(event, scope), () => this.dispatch(event, scope))
+    this.runTail = run.then(() => undefined, () => undefined)
+    return run
+  }
+
+  private async dispatch(event: WakeEvent, gmail?: { triggerId: string; accountHash: string }): Promise<WakeDispatchResult> {
+    const allowed = (trigger: WakeTrigger): boolean => triggerMatches(trigger, event) && (gmail === undefined
+      ? trigger.gmailAccountHash === undefined
+      : event.source === 'gmail' && event.eventType === 'email.received' && trigger.id === gmail.triggerId
+        && trigger.gmailAccountHash !== undefined && trigger.gmailAccountHash === gmail.accountHash)
     const candidates = await this.exclusive(async () =>
-      (await this.snapshot()).triggers.filter(trigger => triggerMatches(trigger, event)).map(cloneTrigger))
+      (await this.snapshot()).triggers.filter(allowed).map(cloneTrigger))
     let fired = 0
     let failed = 0
+    let deferred = 0
 
     for (const trigger of candidates) {
+      if (gmail !== undefined) {
+        const live = await this.get(trigger.id)
+        if (live === undefined || !allowed(live)) continue
+      }
       const idempotencyKey = `${trigger.id}:${event.id}`
       try {
         const result = await this.executor.execute({ trigger, event, idempotencyKey })
@@ -505,6 +578,7 @@ export class WakeEngine {
           await this.commit(snapshot.triggers.map(candidate => candidate.id === current.id ? next : candidate))
         })
       } catch (error: unknown) {
+        if (error instanceof WakeDeferredError) { deferred += 1; continue }
         failed += 1
         const firedAt = new Date().toISOString()
         const message = error instanceof Error ? error.message : String(error)
@@ -526,7 +600,7 @@ export class WakeEngine {
       }
     }
 
-    return { eventId: event.id, matched: candidates.length, fired, failed }
+    return { eventId: event.id, matched: candidates.length, fired, failed, ...(deferred === 0 ? {} : { deferred }) }
   }
 }
 

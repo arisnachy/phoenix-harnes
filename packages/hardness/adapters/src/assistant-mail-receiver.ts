@@ -2,7 +2,7 @@
 import { ProactivityDeferredError } from './proactivity-engine.ts'
 import { MailJobId } from './assistant-mail-types.ts'
 import type { AssistantMailTransport, MailAccount, MailJob, MailMessage } from './assistant-mail-types.ts'
-import type { MailJournal } from './assistant-mail-journal.ts'
+import { mailJobAuthorization, type MailJournal } from './assistant-mail-journal.ts'
 import type { MailOutbox } from './assistant-mail-outbox.ts'
 
 /** Verified work outcome; no acceptance-only result is deliverable. */
@@ -30,7 +30,8 @@ export class MailReceiver {
   private async recover(): Promise<void> {
     const account = await this.account()
     if (account.state !== 'ready') return
-    const known = new Set((await this.journal.list()).map(job => job.message.messageId))
+    const known = new Set((await this.journal.list())
+      .filter(job => job.message.inboxId === account.inboxId).map(job => job.message.messageId))
     const tokens = new Set<string>()
     let cursor: string | undefined
     let ingestionFailed = false
@@ -59,7 +60,8 @@ export class MailReceiver {
       if (this.isStopped()) return
       if (job.state === 'replied' || job.state === 'blocked') continue
       const current = await this.account()
-      if (current.state !== 'ready' || ![current.ownerEmail, ...current.contacts].includes(job.message.from)) {
+      const authorization = mailJobAuthorization(job, current)
+      if (authorization === undefined) {
         await this.journal.transition(job.id, 'blocked', { error: 'sender authorization is no longer active' })
         continue
       }
@@ -78,6 +80,11 @@ export class MailReceiver {
           await this.journal.transition(job.id, 'blocked', { error: 'work interrupted or approval required; inspect the persisted conversation before retrying' })
           continue
         }
+      }
+      const latest = mailJobAuthorization(finished, await this.account())
+      if (latest === undefined || latest.ownerEmail !== authorization.ownerEmail || latest.role !== authorization.role) {
+        await this.journal.transition(job.id, 'blocked', { error: 'sender or owner authorization changed during work' })
+        continue
       }
       if (finished.summary === undefined) throw new Error('pending mail reply has no durable content')
       await this.outbox.enqueue({ inboxId: finished.message.inboxId, messageId: finished.message.messageId, to: finished.message.from, text: finished.summary, idempotencyKey: `phoenix-mail-${finished.id}` })

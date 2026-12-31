@@ -3,7 +3,7 @@ import { MemoryProactivityStore, ProactivityEngine } from '../src/proactivity-en
 import { ensureFinixResident, observeFinix, executeFinixResident, finixAttention, latestFinixObservation } from '../src/companion-resident.ts'
 import type { HardnessService } from '@phoenix-ai/dsh-hardness'
 const now = new Date('2026-11-27T12:00:00Z')
-const hardness = { snapshot: () => ({ capabilities: [{ status: 'broken' }] }) } as unknown as Pick<HardnessService, 'snapshot'>
+const hardness = { snapshot: () => ({ formatVersion: 1, capabilities: [{ id: 'fixture', status: 'broken', dependencies: [], version: '1.0' }], evidence: [] }) } as unknown as Pick<HardnessService, 'snapshot'>
 describe('Finix resident', () => {
   it('deduplicates a durable system routine across startup and respects pause', async () => {
     const store = new MemoryProactivityStore()
