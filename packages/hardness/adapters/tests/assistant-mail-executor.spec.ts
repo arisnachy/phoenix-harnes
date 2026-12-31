@@ -43,4 +43,6 @@ it('keeps mail side effects behind the verified outbox and distinguishes contact
   expect(owner(call('phoenix_mail_manage', { action: 'forward' }))).toBeDefined()
   expect(contact(call('phoenix_mail_complete'))).toBeUndefined()
   expect(owner(call('phoenix_office_create'))).toBeUndefined()
+  expect(contact(call('phoenix_reminder_create'))).toBeDefined()
+  expect(owner(call('phoenix_reminder_create'))).toBeDefined()
 })

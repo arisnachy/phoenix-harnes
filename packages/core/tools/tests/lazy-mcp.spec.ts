@@ -2457,6 +2457,13 @@ it.each([
   ['Búscame el informe en Google Drive.', ['google_drive_search'], ['glob', 'write', 'gmail_send']],
   ['Avisame cuando llegue un correo nuevo a mi Gmail.', ['phoenix_gmail_watch_create','phoenix_gmail_watch_status'], ['gmail_send']],
   ['Avisame cuando aparezca el archivo informe.pdf en mi carpeta.', ['phoenix_local_file_watch_create','phoenix_local_file_watch_status'], ['gmail_send','write']],
+  ['Recuerdame mañana enviar el correo con el informe.', ['phoenix_reminder_create'], ['gmail_send','gmail_search','phoenix_office_create']],
+  ['Recuérdame mañana llevar las llaves.', ['phoenix_reminder_create'], ['write']],
+  ['Recuérdame cuando llegue un correo nuevo.', ['phoenix_gmail_watch_create'], ['phoenix_reminder_create','gmail_send']],
+  ['Recuérdame cuando cambie el archivo informe.pdf.', ['phoenix_local_file_watch_create'], ['phoenix_reminder_create']],
+  ['Recuérdame cuando baje el precio del café.', ['phoenix_watch_create'], ['phoenix_reminder_create']],
+  ['Recuérdame cuando sean las 9 mañana.', ['phoenix_reminder_create'], ['phoenix_watch_create']],
+  ['No me recuerdes enviar el correo.', [], ['phoenix_reminder_create','gmail_send']],
   ['Revisa el estado de los avisos locales de archivos en esta conversación.', ['phoenix_local_file_watch_status'], ['phoenix_local_file_watch_create','write']],
   ['Revisa los avisos activos de Gmail.', ['phoenix_gmail_watch_status'], ['phoenix_gmail_watch_create','gmail_send','gmail_search']],
   ['No me avises cuando cambie el archivo informe.pdf.', [], ['phoenix_local_file_watch_create','write']],
@@ -2500,7 +2507,7 @@ it.each([
   const adapter = new NavigationAdapter([{ text: 'Done.' }])
   const ctx = await mountAgentLoop(adapter)
   const operations = ['gmail_search', 'gmail_read', 'gmail_send', 'connector_list', 'glob', 'read_image',
-    'phoenix_gmail_watch_create', 'phoenix_gmail_watch_status', 'gmail_reply', 'phoenix_local_file_watch_create', 'phoenix_local_file_watch_status',
+    'phoenix_gmail_watch_create', 'phoenix_gmail_watch_status', 'gmail_reply', 'phoenix_local_file_watch_create', 'phoenix_local_file_watch_status', 'phoenix_reminder_create', 'phoenix_watch_create',
     'fs_status', 'write', 'read', 'computer', 'pwsh', 'web_search', 'image_generation', 'google_calendar_list_events',
     'google_contacts_search', 'phoenix_office_create', 'phoenix_office_read', 'phoenix_office_edit_xlsx',
     'phoenix_office_read_path', 'phoenix_office_edit_path',

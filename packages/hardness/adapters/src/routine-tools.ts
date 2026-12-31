@@ -6,6 +6,7 @@ import {
 } from '@phoenix-ai/dsh-tools'
 import type { ProactivityEngine, ProactivityTask } from './proactivity-engine.ts'
 import {
+  assertNativeReminderOwner,
   createProactivityCreateTool,
   createProactivityListTool,
   createProactivityWatchTool,
@@ -66,10 +67,12 @@ async function manageRoutine(
   taskOperation: (id: string) => Promise<ProactivityTask>,
   wakeOperation: (id: string) => Promise<WakeTrigger>,
   wake:WakeEngine,
+  proactivity:ProactivityEngine,
   agentId:string|undefined,
 ): Promise<Record<string, JsonValue>> {
   const parsed = routineId(value)
   if (parsed.kind === 'task') {
+    assertNativeReminderOwner(await proactivity.get(parsed.id),agentId)
     const task = await taskOperation(parsed.id)
     const kind: RoutineKind = task.condition === undefined
       ? task.recurrence.kind === 'interval' ? 'interval' : 'time'
@@ -214,7 +217,7 @@ export function createRoutineTools(
       schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
-    async execute(args,exec) { return manageRoutine(args.id, taskOperation, wakeOperation,wake,exec.agent?.id) },
+    async execute(args,exec) { return manageRoutine(args.id, taskOperation, wakeOperation,wake,proactivity,exec.agent?.id) },
     presentCall(args) { return { card: 'generic', title: `${verb} routine`, kind: 'execute', rawInput: args.id } },
   })
 

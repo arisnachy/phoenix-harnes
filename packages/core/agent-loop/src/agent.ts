@@ -122,6 +122,19 @@ function nativeLocalFileNoticeContent(message:UserMessage|undefined):{ content:C
   return { content:[{ type:'text',text:block.text }],valid:true }
 }
 
+/** A due static reminder is a native chat notice; its text is not an instruction. */
+function nativeReminderNoticeContent(message:UserMessage|undefined):{ content:ContentBlock[];valid:boolean }|undefined{
+  if(message?.source.kind!=='plugin'||message.source.plugin!=='hardness-native-reminder'||message.source.form!=='notice')return undefined
+  const invalid=():{ content:ContentBlock[];valid:boolean }=>({ content:[{ type:'text',text:'No se pudo verificar el recordatorio.' }],valid:false })
+  const block=message.content[0]
+  if(block?.type!=='text'||message.content.length!==1||block.text.length>1100)return invalid()
+  const lines=block.text.split('\n'),reminder=/^Recordatorio: (.+)$/u.exec(lines[0]??'')?.[1]
+  const stamp=/^Programado: (.+)$/u.exec(lines[1]??'')?.[1]
+  if(lines.length!==2||message.source.summary!==boundContextSummary('Recordatorio local')||!reminder||reminder.length>1024
+    ||/[\p{Cc}\p{Cf}]/u.test(reminder)||!stamp||!Number.isFinite(Date.parse(stamp))||new Date(stamp).toISOString()!==stamp)return invalid()
+  return { content:[{ type:'text',text:block.text }],valid:true }
+}
+
 function hasFocusedPublicNavigation(assembly: PromptAssembly): boolean {
   return assembly.sections.some(section => section.name === 'tools:local-public-navigation' && section.text.length > 0)
 }
@@ -801,7 +814,11 @@ export class ReactLoopAgent implements Agent {
       const initiativeNotice = this.inbox.nextStep.length === 0
         ? nativeFinixNoticeContent(this.inbox.nextTurn[0]) : undefined
       const localFileNotice=this.inbox.nextStep.length===0?nativeLocalFileNoticeContent(this.inbox.nextTurn[0]):undefined
-      const nativeNotice=initiativeNotice??localFileNotice
+      const reminderNotice=this.inbox.nextStep.length===0?nativeReminderNoticeContent(this.inbox.nextTurn[0]):undefined
+      const nativeNotice=initiativeNotice??localFileNotice??reminderNotice
+      const nativeModel=localFileNotice!==undefined?'local-file-wake':reminderNotice!==undefined?'native-reminder':'finix-initiative'
+      const nativePlugin=nativeModel==='local-file-wake'?'hardness-local-file-wake'
+        :nativeModel==='native-reminder'?'hardness-native-reminder':'hardness-finix-initiative'
       // Local image and native verified notices have no dependency on the LLM.
       // Dispatch before systemPrompt.assemble() and session.deriveMessages().
       // Never consume an injected step or a context-dependent image request.
@@ -820,8 +837,9 @@ export class ReactLoopAgent implements Agent {
         try {
           // Do not persist an unverified attachment or its untrusted source summary.
           const historyUser:UserMessage=nativeNotice?.valid===false?{ ...user,content:nativeNotice.content,
-            source:{ kind:'plugin',plugin:localFileNotice===undefined?'hardness-finix-initiative':'hardness-local-file-wake',form:'notice',
-              summary:localFileNotice===undefined?'Aviso nativo de Finix no verificado':'Aviso local de archivo no verificado' } }:user
+            source:{ kind:'plugin',plugin:nativePlugin,form:'notice',
+              summary:nativeModel==='local-file-wake'?'Aviso local de archivo no verificado'
+                :nativeModel==='native-reminder'?'Recordatorio no verificado':'Aviso nativo de Finix no verificado' } }:user
           this.session.append('user/message', historyUser, this.runtimeContext.surfaceIntent(historyUser))
           let content: ContentBlock[]
           if (imagePrompt !== undefined) {
@@ -844,7 +862,7 @@ export class ReactLoopAgent implements Agent {
             message: createAssistantMessage({
               content,
               source: imagePrompt === undefined
-                ? { provider: 'phoenix-host', model:localFileNotice===undefined?'finix-initiative':'local-file-wake' }
+                ? { provider: 'phoenix-host', model:nativeModel }
                 : { provider: 'fastsd-local', model: 'sd-turbo-openvino' },
             }),
           }, { surfaceOp: 'append', sourceEventSeqs: [] })

@@ -38,4 +38,9 @@ describe('PHOENIX proactivity protocol', () => {
     expect(PROACTIVITY_PROTOCOL).toContain('Never invent "the email associated with your account"')
     expect(PROACTIVITY_PROTOCOL).toContain('dedicated Phoenix mail identity is optional')
   })
+  it('teaches explicit native reminders separately from agently scheduled work',()=>{
+    expect(PROACTIVITY_PROTOCOL).toContain('phoenix_reminder_create')
+    expect(PROACTIVITY_PROTOCOL).toContain('without waking a model')
+  })
+
 })

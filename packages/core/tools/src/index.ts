@@ -467,6 +467,13 @@ function localPythonExecutionIntent(text: string): boolean {
 /** High-confidence personal workflows. The caller still filters by the visible
  * authorized catalog; offering a schema never approves a write or connector action. */
 function personalAssistantInitialCapabilities(text: string, query: string): readonly string[] | undefined {
+  const reminder=query.replace(/^[¿¡]+\s*/u,'').replace(/^(?:(?:por favor,?|please|puedes|podrias|can you|could you)\s+){0,3}/u,'')
+  if(/^(?:no|nunca|never|do not|don't)\s+(?:me\s+)?(?:recuerd\w*|record\w*|remind)\b/u.test(reminder))return []
+  const reminderRequest=/^(?:recuerdame|recordarme|me recuerdas|remind me)\b/u.test(reminder)
+    ||/^(?:ponme un recordatorio|crea un recordatorio|programa un recordatorio|schedule a reminder)\b/u.test(reminder)
+  const conditionalReminder=reminderRequest&&/\b(?:cuando|en cuanto|si|whenever|when|if|as soon as)\b/u.test(reminder)
+    && !/\b(?:cuando (?:sean|sea|den) (?:las|la)|when (?:it is|it's) \d)\b/u.test(reminder)
+  if(reminderRequest&&!conditionalReminder)return ['phoenix_reminder_create']
   // A prohibition is a constraint, not a request to open the mailbox.
   // Preserve a positive earlier reference (e.g. review mail, but do not send).
   const excludedMail = new RegExp(
@@ -485,7 +492,8 @@ function personalAssistantInitialCapabilities(text: string, query: string): read
   )
   const firstClause = query.split(/[!?;\r\n]+|\.(?=\s|$)/u, 1)[0] ?? ''
   const office = officeTerm.test(firstClause)
-  if (!mail && !calendar && !drive && !contacts && !file && !photo && !office) return undefined
+  if (!mail && !calendar && !drive && !contacts && !file && !photo && !office)
+    return conditionalReminder?['phoenix_watch_create']:undefined
   const instructional = new RegExp(
     String.raw`^(?:por favor[\s,]+|please\s+)?(?:explica\w*|ensena\w*|show me how|explain|`
     + String.raw`como (?:puedo|se|hago)|how (?:can|do|to))\b`, 'u',
@@ -514,23 +522,24 @@ function personalAssistantInitialCapabilities(text: string, query: string): read
   const askInventory = /\b(?:dime|que|cuales|tell me|what)\b[^.!?\r\n]{0,90}\b(?:tengo|hay|have|new|pending)\b/u
   const send = /^(?:(?:por favor[\s,]+|please\s+|quiero que\s+))?(?:envi\w*|manda\w*|send)\b/u
   const noSend = /\b(?:no|sin|without|don't|never)\s+(?:lo\s+)?(?:envi\w*|mand\w*|send\w*)\b/u
-  const futureMail = /\b(?:cuando|cada vez que|whenever|when|as soon as)\b/u.test(query)
+  const futureMail = /\b(?:cuando|en cuanto|cada vez que|whenever|when|as soon as)\b/u.test(query)
     && /\b(?:lleg\w*|recib\w*|entr\w*|arriv\w*|receiv\w*)\b/u.test(query)
-    && /\b(?:avis\w*|notific\w*|respond\w*|borrador|notify|reply|draft)\b/u.test(query)
+    && /\b(?:avis\w*|notific\w*|recuerd\w*|recordarme|remind|respond\w*|borrador|notify|reply|draft)\b/u.test(query)
   if (mail && futureMail) return ['phoenix_gmail_watch_create', 'phoenix_gmail_watch_status', 'connector_list']
   const watchSubject = /\b(?:avisos?|notificaciones?|vigilancias?|monitoreos?|seguimientos?)\b/u.test(query)
     || /\b(?:watch(?:es)?|monitoring|notifications?)\b/u.test(query)
   const watchStatus = watchSubject
     && /\b(?:estado|activos?|vigentes?|configurados?|status|active|configured)\b/u.test(query)
   if (mail && watchStatus) return ['phoenix_gmail_watch_status']
-  const futureFile = /\b(?:cuando|cada vez que|whenever|when|as soon as)\b/u.test(query)
+  const futureFile = /\b(?:cuando|en cuanto|cada vez que|whenever|when|as soon as)\b/u.test(query)
     && (/\b(?:apare[cz]\w*|cre[ae]\w*|cambi\w*|modifi\w*|actuali[zc]\w*|elimin\w*|borr\w*)\b/u.test(query)
       || /\b(?:appear\w*|creat\w*|chang\w*|modif\w*|delet\w*)\b/u.test(query))
-    && /\b(?:avis\w*|notific\w*|alert\w*|notify)\b/u.test(query)
+    && /\b(?:avis\w*|notific\w*|alert\w*|recuerd\w*|recordarme|remind|notify)\b/u.test(query)
   if (file && futureFile && !drive && !connectedOffice && !/https?:\/\//iu.test(text))
     return ['phoenix_local_file_watch_create', 'phoenix_local_file_watch_status']
   if (file && watchStatus && !drive && !connectedOffice && !/https?:\/\//iu.test(text))
     return ['phoenix_local_file_watch_status']
+  if(conditionalReminder)return ['phoenix_watch_create']
   if (mail && /^(?:(?:por favor[\s,]+|please\s+))?(?:respond\w*|contest\w*|reply|answer)\b/u.test(query.trimStart())) {
     return noSend.test(query) || /\b(?:solo (?:un )?borrador|draft only)\b/u.test(query)
       ? ['gmail_read', 'gmail_search', 'connector_list'] : ['gmail_reply', 'gmail_read', 'gmail_search', 'connector_list']
@@ -613,7 +622,7 @@ function compoundPersonalCapabilities(query: string): readonly string[] | undefi
   const groups = clauses.map(clause => localDeviceInitialCapabilities(clause) ?? personalAssistantInitialCapabilities(clause, clause))
   if (groups.some(group => group === undefined || group.length === 0
     || group.some(name => /^(?:gmail_send|gmail_reply|phoenix_gmail_watch_create)$/u.test(name)
-      || name==='phoenix_local_file_watch_create'))) return undefined
+      || name==='phoenix_local_file_watch_create'||name==='phoenix_reminder_create'))) return undefined
   const resolved = groups as readonly (readonly string[])[]
   const result: string[] = []
   for (let round = 0; round < 4; round++) {
