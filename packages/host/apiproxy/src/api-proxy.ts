@@ -24,6 +24,7 @@ import type { Agent, AgentHandle, ModelSelection, ModelSelectionRef, AgentOption
 import type {} from '@phoenix-ai/dsh-agent-presets/types'
 import { AttachmentError, admitEncodedFiles, admitEncodedImages } from '@phoenix-ai/dsh-attachment'
 import type { FileAttachmentRef, ImageAttachmentRef } from '@phoenix-ai/dsh-attachment'
+import { publicEvent, publicHistory } from './public-assistant.ts'
 import { createUserMessage, freezeMessage, ReasoningEffortId } from '@phoenix-ai/dsh-llm'
 import { errorChain } from '@phoenix-ai/dsh-llm'
 import type { ContentBlock, MessageSource } from '@phoenix-ai/dsh-llm'
@@ -965,7 +966,7 @@ function historyPage(
 ): { events: HistoryEntry[]; hasMore: boolean } {
   const page = paginate(events, beforeSeq, maxMessages ?? DEFAULT_MAX_MESSAGES)
   return {
-    events: page.events.map((event) => {
+    events: publicHistory(page.events).map((event) => {
       const view = viewFor(ctx, event, callId => backscanArgs(page.events, callId), scope)
       return { event, ...view === undefined ? {} : { view } }
     }),
@@ -4358,7 +4359,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
               callId => openCalls.get(session.id)?.get(callId) ?? backscanArgs(session.events, callId),
               ctx.agents.get(session.id),
             )
-            queue.push(frame({ type: 'session/event', sessionId: session.id, event, ...view === undefined ? {} : { view } }))
+            queue.push(frame({ type: 'session/event', sessionId: session.id, event: publicEvent(event), ...view === undefined ? {} : { view } }))
           }),
           ctx.on('session/created', (session: Session) => {
             subscribeSession(queue, session)

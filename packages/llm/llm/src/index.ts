@@ -41,6 +41,7 @@ export * from './types.ts'
 export * from './content.ts'
 export * from './message.ts'
 export * from './retry-policy.ts'
+export { classifyAssistantStream, publicBlocks, publicProse } from './public-content.ts'
 export { BlockAssembler } from './assembler.ts'
 export {
   callConfigEquals,

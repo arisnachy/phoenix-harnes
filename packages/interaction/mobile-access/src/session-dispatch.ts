@@ -2,7 +2,7 @@ import { projectAssistantCanvas, projectDelivery } from './delivery.ts'
 import { projectAnswerProgress, projectProgress } from './progress.ts'
 import { mediaForSession, readMediaChunk, type MobileMediaRef, type ReadMedia } from './media.ts'
 import type { Agent } from '@phoenix-ai/dsh-agent'
-import type { createUserMessage } from '@phoenix-ai/dsh-llm'
+import { publicBlocks, type createUserMessage } from '@phoenix-ai/dsh-llm'
 import type { Pairings } from './protocol.ts'
 
 type Action = ReturnType<Pairings['authorize']>
@@ -35,7 +35,7 @@ export function visibleAssistantText(agent:Agent,seq:number,conversation=false):
     return conversation?'Te dejé el resultado en el chat.':spokenDelivery(delivery)
   }
   if(row?.type!=='assistant/message')return undefined
-  const text=row.data.message.content.flatMap(block=>block.type==='text'?[block.text]:[]).join('').trim()
+  const text=publicBlocks(row.data.message).flatMap(block=>block.type==='text'?[block.text]:[]).join('').trim()
   const canvas=projectAssistantCanvas(text)
   if(canvas)return conversation?'Te dejé el resultado en el chat.':spokenDelivery(canvas)
   if(!text)return undefined
@@ -83,7 +83,7 @@ function notificationCursors(agent: Agent, visible: ReadonlySet<number>, latestN
     if (latestReplySeq === 0 && row.type === 'assistant/message' && completed.has(row.data.turn) && !laterTool.has(row.data.turn)
       && row.data.interrupted !== true && row.data.verifiedNativeNotice === undefined
       && row.data.message.source.provider !== 'phoenix-host'
-      && row.data.message.content.some(block => block.type === 'text' && block.text.trim().length > 0
+      && publicBlocks(row.data.message).some(block => block.type === 'text' && block.text.trim().length > 0
         || block.type === 'file' || block.type === 'image')) {
       latestReplySeq = row.seq
     }
@@ -115,7 +115,7 @@ function notificationPreview(agent: Agent, visible: ReadonlySet<number>, nativeS
     if (delivery) return { kind, seq, preview: shortPrivatePreview(delivery.title) }
   }
   if (row?.type !== 'assistant/message') throw new Error('Notification preview unavailable')
-  const text = row.data.message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
+  const text = publicBlocks(row.data.message).flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
   return { kind, seq, preview: shortPrivatePreview(text) }
 }
 
@@ -182,7 +182,7 @@ export function sessionDispatch(
         continue
       }
       const human = row.type === 'user/message' && row.data.source.kind === 'user'
-      const content = row.type === 'assistant/message' ? row.data.message.content : human ? row.data.content : undefined
+      const content = row.type === 'assistant/message' ? publicBlocks(row.data.message) : human ? row.data.content : undefined
       if (!content) continue
       const text = content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
       const transport=human&&'clientTransport' in row.data.source ? row.data.source.clientTransport : undefined
@@ -193,7 +193,7 @@ export function sessionDispatch(
         messages.push({ seq:row.seq,role:'delivery',...canvas,...(publicProgress?{ publicProgress }:{}),voiceEligible:!!spokenDelivery(canvas),...(media.length?{ media }:{}) })
         continue
       }
-      if (text || media.length) messages.push({
+      if (text || media.length || publicProgress) messages.push({
         ...(callAfter!==undefined&&row.seq>callAfter&&!human&&text?{ spoken:spokenOpening(text) }:{}),
         ...(publicProgress?{ publicProgress }:{}),
         seq: row.seq, role: human ? 'user' : 'assistant', ...(origin?{ origin }:{}), text, ...(media.length?{ media }:{}),
