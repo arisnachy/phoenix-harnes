@@ -164,6 +164,7 @@ export class MobileAccess {
               if(!allowed()||!voiceCall||!agent)throw Error('Call replaced before transcription completed')
               voiceCall.after=agent.session.events.at(-1)?.seq??0;voiceCall.spoken=voiceCall.after
               const result = await dispatch({ ...input, command:{ kind:'chat.send',text } },voiceCall.after)
+              if (!('status' in result)) throw new Error('Unexpected mobile submission result')
               return { status:result.status }
             }
             if(voiceCall?.lease!==undefined){
