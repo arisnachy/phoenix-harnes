@@ -6,6 +6,7 @@ import { lstat, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative } from 'node:path'
 
+/** Local native note creation contract. The worker verifies the authored section before returning. */
 export interface OneNoteBackend {
   create(input: { title: string; body: string }, signal: AbortSignal): Promise<{
     data: Buffer
@@ -17,6 +18,7 @@ const LIMIT = 24 * 1024 * 1024
 const SIGNATURE = Buffer.from('e4525c7b8cd8a74daeb15378d02996d3', 'hex')
 /** The MS-ONESTORE signature is a sanity check, not proof of native readability.
  * @param data - Local section bytes.
+ * @returns Whether the section has the expected bounded OneNote signature.
  */
 export function hasOneNoteSignature(data: Buffer): boolean {
   return data.length >= 1024 && data.length <= LIMIT && data.subarray(0, 16).equals(SIGNATURE)
