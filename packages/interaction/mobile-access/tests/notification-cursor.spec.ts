@@ -16,6 +16,9 @@ describe('private mobile notification cursor', () => {
     expect(() => parseCommand({ kind: 'session.read', notificationsOnly: true, session: 'other' })).toThrow()
     expect(() => parseCommand({ kind: 'session.stop', notificationsOnly: true })).toThrow()
     expect(parseCommand({ kind: 'session.read', notificationPreviewSeq: 7 })).toEqual({ kind: 'session.read', notificationPreviewSeq: 7 })
+    expect(parseCommand({ kind: 'session.read', includeNotificationCursor: true })).toEqual({ kind: 'session.read', includeNotificationCursor: true })
+    expect(() => parseCommand({ kind: 'session.read', includeNotificationCursor: false })).toThrow()
+    expect(() => parseCommand({ kind: 'session.read', includeNotificationCursor: true, noticesOnly: true })).toThrow()
     for (const value of [0, -1, 1.2, '7', null, Number.MAX_SAFE_INTEGER + 1]) {
       expect(() => parseCommand({ kind: 'session.read', notificationPreviewSeq: value })).toThrow()
     }
@@ -83,7 +86,12 @@ describe('private mobile notification cursor', () => {
     await expect(read(preview(4, delivery.seq))).resolves.toEqual({ kind: 'delivery', seq: delivery.seq, preview: 'QA private title' })
     await expect(read(preview(5, reply.seq))).rejects.toThrow()
     await expect(read(preview(6, native.seq))).resolves.toEqual({ kind: 'notice', seq: native.seq, preview: 'QA private native notice' })
+    const foreground = JSON.stringify({ version: 1, deviceId, workspace: 'synthetic', session: id, counter: 7,
+      timestamp: Date.now(), requestId: 'notification-foreground-7', command: { kind: 'session.read', includeNotificationCursor: true } })
+    const foregroundRead = await read(foreground) as { messages: { seq: number }[]; latestReplySeq: number; latestDeliverySeq: number }
+    expect(foregroundRead).toMatchObject({ ...expected, status: 'idle', latestReplySeq: later.seq })
+    expect(foregroundRead.messages.some(row => row.seq === later.seq)).toBe(true)
     pairs.revoke(deviceId)
-    await expect(read(preview(7, later.seq))).rejects.toThrow()
+    await expect(read(preview(8, later.seq))).rejects.toThrow()
   })
 })

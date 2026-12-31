@@ -23,7 +23,7 @@ function record(value: unknown): asserts value is Record<string, unknown> {
 }
 
 export interface VoiceFrame { kind: 'voice.frame' | 'voice.note'; stream: string; sequence: number; pcm: string; end: boolean; call?: string }
-type Command = { kind: 'session.stop' | 'chat.activity' } | { kind: 'session.read'; noticesOnly?: true; notificationsOnly?: true; notificationPreviewSeq?: number } | { kind: 'voice.cancel' | 'voice.start' | 'voice.end'; call?: string }
+type Command = { kind: 'session.stop' | 'chat.activity' } | { kind: 'session.read'; noticesOnly?: true; notificationsOnly?: true; notificationPreviewSeq?: number; includeNotificationCursor?: true } | { kind: 'voice.cancel' | 'voice.start' | 'voice.end'; call?: string }
   | { kind:'voice.next'; expected?:number; batch?:true; call?:string } | { kind: 'chat.send'; text: string } | VoiceFrame
   | { kind:'voice.speak'; seq:number; call?:string }
   | { kind:'attachment.read'; id:string; offset:number }
@@ -55,6 +55,10 @@ export function parseCommand(value: unknown): Command {
     const seq = value.notificationPreviewSeq
     check(Object.keys(value).length === 2 && typeof seq === 'number' && Number.isSafeInteger(seq) && seq > 0)
     return { kind, notificationPreviewSeq: seq }
+  }
+  if (kind === 'session.read' && 'includeNotificationCursor' in value) {
+    check(Object.keys(value).length === 2 && value.includeNotificationCursor === true)
+    return { kind, includeNotificationCursor: true }
   }
   if (kind === 'session.read' && 'notificationsOnly' in value) {
     check(Object.keys(value).length === 2 && value.notificationsOnly === true)

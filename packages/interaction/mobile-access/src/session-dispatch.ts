@@ -197,6 +197,7 @@ export function sessionDispatch(
     }
     const progress = projectProgress(agent.session.events, agent.status)
     return { status: agent.status, messages:messages.reverse(), ...(progress ? { progress } : {}),
-      ...(latestNativeNoticeSeq > 0 ? { latestNativeNoticeSeq } : {}) }
+      ...(input.command.includeNotificationCursor ? notificationCursors(agent, visible, latestNativeNoticeSeq)
+        : latestNativeNoticeSeq > 0 ? { latestNativeNoticeSeq } : {}) }
   }
 }
