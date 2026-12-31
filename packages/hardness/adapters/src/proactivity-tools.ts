@@ -91,25 +91,55 @@ function explicitReminderRequest(text:string):boolean{
     ||/^(?:ponme un recordatorio|crea un recordatorio|programa un recordatorio|schedule a reminder)\b/u.test(direct)
   return asks&&!conditional
 }
+// The real Host records system-prompt/skill snapshots and tool-repair feedback
+// as user/message events. They are context, never consent on their own. Any
+// other plugin notice or nonhuman message still closes the authorization boundary.
+function isReminderContextFrame(source:{ readonly kind:string;readonly plugin?:string;readonly form?:string }):boolean{
+  if(source.kind==='plugin')return (source.plugin==='@phoenix-ai/dsh-system-prompt'&&(source.form==='snapshot'||source.form===undefined))
+    ||((source.plugin==='time-context'||source.plugin==='tmux-context')&&source.form==='snapshot')
+    ||(source.plugin==='agent-loop'&&source.form===undefined)
+  return (source.kind==='skill-catalog'&&source.form==='catalog')
+    ||(source.kind==='skill-invocation'&&source.form==='instructions')
+}
 function ownerReminderRequest(exec:ToolRunContext):boolean{
-  const events=exec.agent?.session.events??[]
+  const session=exec.agent?.session
+  const events=session?.events??[]
   const start=events.findLastIndex(event=>event.type==='turn/start')
   if(start<0)return false
-  const current=events.slice(start+1).findLast(event=>event.type==='user/message')
+  const current=events.slice(start+1).findLast(event=>event.type==='user/message'&&!isReminderContextFrame(event.data.source))
   if(current?.type!=='user/message'||current.data.source.kind!=='user')return false
   const text=current.data.content.filter(block=>block.type==='text').map(block=>block.text).join('\n')
   if(explicitReminderRequest(text))return true
-  // One immediate short date/time clarification after an actual reminder request,
-  // never a reminder initiated from a tool result, plugin or unattended mission.
-  const previous=events.slice(0,start).findLastIndex(event=>event.type==='user/message'&&event.data.source.kind==='user')
+  // A clarification belongs to the immediately preceding turn, not an older
+  // human request separated by a plugin notification or an unattended mission.
+  const previousStart=events.slice(0,start).findLastIndex(event=>event.type==='turn/start')
   const clarification=text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trimStart()
   const time=/^(?:a las|para las|manana|hoy|at |tomorrow|today)\b/u.test(clarification)||/^\d{1,2}[:\/]/u.test(clarification)
   const day=/^el (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/u.test(clarification)
-  if(previous<0||text.length>100||(!time&&!day))return false
-  const prior=events[previous]
-  return prior?.type==='user/message'
+  if(previousStart<0||text.length>100||(!time&&!day))return false
+  const preceding=events.slice(previousStart+1,start)
+  const prior=preceding.findLast(event=>event.type==='user/message'&&!isReminderContextFrame(event.data.source))
+  return prior?.type==='user/message'&&prior.data.source.kind==='user'
     &&explicitReminderRequest(prior.data.content.filter(block=>block.type==='text').map(block=>block.text).join('\n'))
-    &&!events.slice(previous+1,start).some(event=>event.type==='tool/call'&&event.data.name==='phoenix_reminder_create')
+    &&!preceding.some(event=>event.type==='tool/call'&&event.data.name==='phoenix_reminder_create')
+}
+
+// A rejected static reminder cannot become an executable scheduled task by
+// retrying a different tool. Match the literal attempted reminder within the current turn.
+function isStaticReminderFallback(exec:ToolRunContext,title:string,instruction:string):boolean{
+  const session=exec.agent?.session
+  const events=session?.events??[]
+  const start=events.findLastIndex(event=>event.type==='turn/start')
+  if(start<0)return false
+  return events.slice(start+1).some((event)=>{
+    if(event.type!=='tool/call'||event.data.name!=='phoenix_reminder_create')return false
+    try{
+      const raw:unknown=JSON.parse(event.data.arguments)
+      if(typeof raw!=='object'||raw===null||!('text' in raw)||typeof raw.text!=='string')return false
+      const text=raw.text.trim()
+      return text.length>0&&text.length<=512&&(title.trim()===text||(text.length>=8&&instruction.includes(text)))
+    }catch{return false}
+  })
 }
 function targetAgent(exec: ToolRunContext): string | undefined {
   return exec.agent?.id
@@ -230,7 +260,7 @@ export function createProactivityCreateTool(
 ): ToolDefinition {
   return defineTool({
     name: 'phoenix_task_create',
-    description: 'Create durable scheduled work for Phoenix. Use it for reminders, follow-ups, recurring background intelligence, future office tasks, annual dates such as birthdays, private surprise preparation, and explicitly requested email delivery. For "send/email this now", use a one-shot task with runAt set to the current time and delivery=email. delivery=work can maintain an ongoing user objective in the background. Tasks survive Phoenix restarts and catch up after the computer was off.',
+    description: 'Create durable scheduled work for Phoenix. For a plain timed reminder use phoenix_reminder_create, never this tool as fallback. Use scheduled work for follow-ups, recurring background intelligence, future office tasks, annual dates such as birthdays, private surprise preparation, and explicitly requested email delivery. For "send/email this now", use a one-shot task with runAt set to the current time and delivery=email. delivery=work can maintain an ongoing user objective in the background. Tasks survive Phoenix restarts and catch up after the computer was off.',
     parameters: {
       title: { type: 'string', required: true },
       instruction: { type: 'string', required: true },
@@ -263,6 +293,8 @@ export function createProactivityCreateTool(
       }],
     },
     async execute(args, exec) {
+      if(isStaticReminderFallback(exec,args.title,args.instruction))
+        throw new ToolArgsError(['Use phoenix_reminder_create for this static reminder; do not convert it into agent work.'])
       const schedule = recurrence(args)
       const prepareLeadMs = minutesToMs(args.prepareLeadMinutes, 'prepareLeadMinutes')
       if ((args.preparationInstruction === undefined) !== (prepareLeadMs === undefined)) {
