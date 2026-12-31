@@ -128,6 +128,12 @@ describe('maybeRecordPair', () => {
 })
 
 describe('spliceRegion', () => {
+  it('normalizes only generated Windows CRLF text to the repository LF form', () => {
+    const doc = ['# T', 'outside prose', REGION_BEGIN, 'old', REGION_END, 'tail',''].join('\n')
+    const generated = [REGION_BEGIN, 'one', 'two', REGION_END].join('\r\n')
+    expect(spliceRegion(doc, generated)).toBe(['# T', 'outside prose', REGION_BEGIN, 'one', 'two', REGION_END, 'tail',''].join('\n'))
+  })
+
   it('replaces exactly the cordis-surface region', () => {
     const doc = `# T\n\nprose\n\n${REGION_BEGIN}\nold\n${REGION_END}\ntail\n`
     expect(spliceRegion(doc, `${REGION_BEGIN}\nnew\n${REGION_END}`))

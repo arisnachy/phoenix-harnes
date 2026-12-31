@@ -467,7 +467,13 @@ function localPythonExecutionIntent(text: string): boolean {
 /** High-confidence personal workflows. The caller still filters by the visible
  * authorized catalog; offering a schema never approves a write or connector action. */
 function personalAssistantInitialCapabilities(text: string, query: string): readonly string[] | undefined {
-  const mail = /\b(?:gmail|correo|correos|email|mail|buzon|inbox)\b/u.test(query)
+  // A prohibition is a constraint, not a request to open the mailbox.
+  // Preserve a positive earlier reference (e.g. review mail, but do not send).
+  const excludedMail = new RegExp(
+    String.raw`\b(?:sin|without|no|nunca|never|do not|don't)\s+(?:(?:envi\w*|mand\w*|revis\w*|le[ae]\w*|busc\w*|consult\w*|usar|uses?|send\w*|read\w*|check\w*|search\w*)\s+)?`
+    + String.raw`(?:(?:mi|mis|el|los|la|las|my|the|ningun(?:a)?|any)\s+)?(?:gmail|correos?|emails?|mail|buzon|inbox)\b`, 'gu',
+  )
+  const mail = /\b(?:gmail|correo|correos|email|mail|buzon|inbox)\b/u.test(query.replace(excludedMail, ''))
   const calendar = /\b(?:calendario|agenda|calendar|appointments|citas)\b/u.test(query)
   const drive = /\b(?:google drive|mi drive|my drive)\b/u.test(query)
   const contacts = /\b(?:contacto[s]?|contacts?|libreta de direcciones|address book)\b/u.test(query)
@@ -490,6 +496,17 @@ function personalAssistantInitialCapabilities(text: string, query: string): read
     + String.raw`read|search|find|create|open|check|envi\w*|mand\w*|avis\w*|notific\w*|respond\w*|notify|reply|send|edit\w*|modif\w*|actualiz\w*|cambi\w*|corrig\w*|update|modify)\b`, 'u',
   )
   if (instructional.test(query.trimStart()) || negated.test(query.trimStart())) return []
+  const createOffice = new RegExp(
+    String.raw`^(?:(?:por favor[\s,]+|please\s+|quiero que\s+|puedes\s+|podrias\s+|can you\s+))?`
+    + String.raw`(?:crea\w*|gener\w*|haz\w*|elabora\w*|prepara\w*|escribe\w*|create|make|generate|write)\b`, 'u',
+  )
+  const connectedOffice = /\b(?:google docs|google sheets|google slides|onedrive|sharepoint|onenote)\b/u.test(query)
+  const advancedResearch = /\b(?:cientific\w*|tesis|monografia|investigacion|informe academico|academic research)\b/u.test(query)
+  // The explicit document action outranks incidental words inside its title
+  // or requested contents (such as "agenda", "correo" and "revisar").
+  if (office && createOffice.test(firstClause.trimStart()) && !connectedOffice && !advancedResearch) {
+    return ['phoenix_office_create', 'phoenix_office_read', 'fs_status']
+  }
   const inspect = new RegExp(
     String.raw`\b(?:revisa\w*|verific\w*|comprueb\w*|lee\w*|busc\w*|encuentr\w*|localiz\w*|muestra\w*|lista\w*|`
     + String.raw`check|read|search|find|locate|list|show)\b`, 'u',
@@ -520,13 +537,8 @@ function personalAssistantInitialCapabilities(text: string, query: string): read
   if (office) {
     // Native Office exports are distinct from scientific publishing or
     // connected Google/Microsoft cloud documents; preserve their own routes.
-    if (/\b(?:google docs|google sheets|google slides|onedrive|sharepoint|onenote)\b/u.test(query)) return undefined
-    const advancedResearch = /\b(?:cientific\w*|tesis|monografia|investigacion|informe academico|academic research)\b/u.test(query)
-    if (advancedResearch) return undefined
-    const createOffice = new RegExp(
-      String.raw`^(?:(?:por favor[\s,]+|please\s+|quiero que\s+|puedes\s+|podrias\s+|can you\s+))?`
-      + String.raw`(?:crea\w*|gener\w*|haz\w*|elabora\w*|prepara\w*|escribe\w*|create|make|generate|write)\b`, 'u',
-    )
+    if (connectedOffice || advancedResearch) return undefined
+
     const editOffice = new RegExp(
       String.raw`^(?:(?:por favor[\s,]+|please\s+|quiero que\s+|puedes\s+|podrias\s+|can you\s+))?`
       + String.raw`(?:edit\w*|modif\w*|actualiz\w*|cambi\w*|corrig\w*|update|modify)\b`, 'u',
@@ -573,7 +585,7 @@ function compoundPersonalCapabilities(query: string): readonly string[] | undefi
   if (/["“”«»\u0060]|^\s*(?:no|nunca|sin|never|without|do not|don't|explica\w*|explain|como|how)\b/u.test(query)
     || /\b(?:cuando|si llega|cada vez|whenever|when|if)\b/u.test(query)) return undefined
   // oxlint-disable-next-line @stylistic/max-len -- one explicit bilingual action boundary
-  const separator = /(?:\s+(?:y|and)\s+(?:(?:despues|then)\s+)?|;\s*)(?=(?:revisa\w*|verifica\w*|busca\w*|encuentra\w*|localiza\w*|lee\w*|crea\w*|hazme|genera\w*|prepara\w*|silenci\w*|mute|unmute|check|find|search|read|create|make)\b)/u
+  const separator = /(?:\s+(?:y|and)\s+(?:(?:despues|then)\s+)?|;\s*|[.!?]\s+(?:(?:ademas|tambien|luego|despues|also|then|next)[,\s]+)?)(?=(?:revisa\w*|verifica\w*|comprueba\w*|busca\w*|encuentra\w*|localiza\w*|lee\w*|crea\w*|hazme|genera\w*|prepara\w*|silenci\w*|mute|unmute|check|find|search|read|create|make)\b)/u
   let clauses = query.split(separator)
   // "Check my mail and my calendar" shares one explicit read verb.
   if (clauses.length === 1) {
