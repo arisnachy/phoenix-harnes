@@ -7,11 +7,11 @@ const port = 49377
 const python = join(process.cwd(), 'Strata', 'components', 'control', '0.1.94', 'python', 'python.exe')
 const old = parseStrataOwnerReceipt([model.id, model.context, port, 29056, 'win:111', 'a'.repeat(64), true])!
 const current = { port, pid: 2288, ident: 'win:222', model: model.modelName, config: 'strata-' + model.modelName + '.json' }
-const row = { model: model.modelName, port, url: 'http://127.0.0.1:' + port, context: model.context, images: true, loaded: true,
+const row = { model: model.modelName, port, url: 'http://127.0.0.1:' + String(port), context: model.context, images: true, loaded: true,
   busy: false, activity: { queued: 0 }, api_key_required: false, started_by: 'this MCP server (pid 2288)' }
 const health = { service: 'strata', model: model.modelName, max_context: model.context, images: true, loaded: true, api_key: false }
 
-type ControllerStatus = { running: object[]; loading: boolean; install: { running: boolean } }
+type ControllerStatus = { running: unknown[]; loading: boolean; install: { running: boolean } }
 
 function io() {
   return {
@@ -163,4 +163,11 @@ describe('fail-closed replacement admission', () => {
     expect(await recoverReplacedStrataLease(alias,python,deps)).toBe(true)
     expect(deps.stop).toHaveBeenCalledOnce()
   })
+})
+
+it('refuses a non-object running row from the official controller', async () => {
+  const deps=io()
+  deps.officialStatus.mockResolvedValue({ running:[null],loading:false,install:{ running:false } })
+  expect(await recoverReplacedStrataLease(model,python,deps)).toBe(false)
+  expect(deps.stop).not.toHaveBeenCalled()
 })

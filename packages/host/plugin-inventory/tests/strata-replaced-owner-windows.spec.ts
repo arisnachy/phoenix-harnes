@@ -22,7 +22,7 @@ const platform=Object.getOwnPropertyDescriptor(process,'platform')!
 const model={ id:'strata:phoenix-fixture',modelName:'phoenix-fixture',context:262144,profileHash:'b'.repeat(64),vision:true }
 const port=49377
 const current={ port,pid:2288,ident:'win:222',model:model.modelName,config:'strata-'+model.modelName+'.json' }
-const row={ model:model.modelName,port,url:'http://127.0.0.1:'+port,context:model.context,images:true,loaded:true,
+const row={ model:model.modelName,port,url:'http://127.0.0.1:'+String(port),context:model.context,images:true,loaded:true,
   busy:false,activity:{ queued:0 },api_key_required:false,started_by:'this MCP server (pid 2288)' }
 const health={ service:'strata',model:model.modelName,max_context:model.context,images:true,loaded:true,api_key:false }
 let temp=''
@@ -86,4 +86,12 @@ describe('Windows replaced-lease adapter',()=>{
     expect(f.official).not.toHaveBeenCalled()
     expect(f.stop).not.toHaveBeenCalled()
   })
+})
+
+it('refuses a malformed current receipt even with a verified tracked server',async()=>{
+  const f=await fixture()
+  await writeFile(join(f.dir,'phoenix-owner.json'),'invalid receipt')
+  expect(await recoverReplacedManagedStrata(f.root,f.python,model,f.official,f.stop)).toBe(false)
+  expect(f.official).not.toHaveBeenCalled()
+  expect(f.stop).not.toHaveBeenCalled()
 })
