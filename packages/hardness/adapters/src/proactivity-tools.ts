@@ -5,7 +5,7 @@ import {
   type ToolDefinition,
   type ToolRunContext,
 } from '@phoenix-ai/dsh-tools'
-import type { ProactivityEngine, ProactivityRecurrence, ProactivityTask } from './proactivity-engine.ts'
+import { NATIVE_REMINDER_INSTRUCTION,type ProactivityEngine,type ProactivityRecurrence,type ProactivityTask } from './proactivity-engine.ts'
 import { activeScheduledMissionScope } from './mission-scope.ts'
 import { latestFinixObservation } from './companion-resident.ts'
 
@@ -56,6 +56,7 @@ function taskView(task: ProactivityTask): Record<string, JsonValue> {
     sender_identity: task.senderIdentity,
     created_by: task.createdBy,
     ...(task.executionPolicy === undefined ? {} : { execution_policy: task.executionPolicy }),
+    ...(task.nativeReminderText===undefined?{}:{ native_reminder_text:task.nativeReminderText }),
     ...(task.attentionMode === undefined ? {} : { attention_mode: task.attentionMode }),
     ...(task.attentionPriority === undefined ? {} : { attention_priority: task.attentionPriority }),
     ...(task.attentionText === undefined ? {} : { attention_text: task.attentionText }),
@@ -72,6 +73,44 @@ function taskView(task: ProactivityTask): Record<string, JsonValue> {
   }
 }
 
+/**
+ * Fence the model-facing native reminder view to its owning conversation.
+ * @param task - Existing durable task.
+ * @param agentId - Caller conversation.
+ */
+export function assertNativeReminderOwner(task:ProactivityTask|undefined,agentId:string|undefined):void{
+  if(task?.nativeReminderText!==undefined&&task.targetAgentId!==agentId)throw new ToolArgsError(['This reminder belongs to another conversation.'])
+}
+
+function explicitReminderRequest(text:string):boolean{
+  const normalized=text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim().replace(/^[¿¡]+\s*/u,'')
+  const direct=normalized.replace(/^(?:(?:por favor,?|please|puedes|podrias|can you|could you)\s+){0,3}/u,'')
+  const conditional=/\b(?:cuando|en cuanto|si|whenever|when|if|as soon as)\b/u.test(direct)
+    && !/\b(?:cuando (?:sean|sea|den) (?:las|la)|when (?:it is|it's) \d)\b/u.test(direct)
+  const asks=/^(?:recuerdame|recordarme|me recuerdas|remind me)\b/u.test(direct)
+    ||/^(?:ponme un recordatorio|crea un recordatorio|programa un recordatorio|schedule a reminder)\b/u.test(direct)
+  return asks&&!conditional
+}
+function ownerReminderRequest(exec:ToolRunContext):boolean{
+  const events=exec.agent?.session.events??[]
+  const start=events.findLastIndex(event=>event.type==='turn/start')
+  if(start<0)return false
+  const current=events.slice(start+1).findLast(event=>event.type==='user/message')
+  if(current?.type!=='user/message'||current.data.source.kind!=='user')return false
+  const text=current.data.content.filter(block=>block.type==='text').map(block=>block.text).join('\n')
+  if(explicitReminderRequest(text))return true
+  // One immediate short date/time clarification after an actual reminder request,
+  // never a reminder initiated from a tool result, plugin or unattended mission.
+  const previous=events.slice(0,start).findLastIndex(event=>event.type==='user/message'&&event.data.source.kind==='user')
+  const clarification=text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trimStart()
+  const time=/^(?:a las|para las|manana|hoy|at |tomorrow|today)\b/u.test(clarification)||/^\d{1,2}[:\/]/u.test(clarification)
+  const day=/^el (?:lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/u.test(clarification)
+  if(previous<0||text.length>100||(!time&&!day))return false
+  const prior=events[previous]
+  return prior?.type==='user/message'
+    &&explicitReminderRequest(prior.data.content.filter(block=>block.type==='text').map(block=>block.text).join('\n'))
+    &&!events.slice(previous+1,start).some(event=>event.type==='tool/call'&&event.data.name==='phoenix_reminder_create')
+}
 function targetAgent(exec: ToolRunContext): string | undefined {
   return exec.agent?.id
 }
@@ -135,6 +174,48 @@ function recurrence(args: {
     return { kind: 'yearly', everyYears, ...(args.timezone === undefined ? {} : { timezone: args.timezone }) }
   }
   return undefined
+}
+
+function validReminderInstant(input:string):boolean{
+  const parts=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|([+-])(\d{2}):(\d{2}))$/u.exec(input)
+  if(!parts)return false
+  const year=Number(parts[1]),month=Number(parts[2]),day=Number(parts[3])
+  const hour=Number(parts[4]),minute=Number(parts[5]),second=Number(parts[6]??'0')
+  const offsetHours=Number(parts[9]??'0'),offsetMinutes=Number(parts[10]??'0')
+  return year>=100&&month>=1&&month<=12&&day>=1&&day<=new Date(Date.UTC(year,month,0)).getUTCDate()
+    &&hour<24&&minute<60&&second<60&&offsetHours<=14&&offsetMinutes<60&&(offsetHours!==14||offsetMinutes===0)
+    &&parts[7]!=='-00:00'&&Number.isFinite(Date.parse(input))&&Date.parse(input)>=Date.now()-60_000
+}
+
+/**
+ * Schedule a static owner-requested reminder, not future agent execution.
+ * @param engine - Existing durable scheduler.
+ * @returns Native reminder creation tool.
+ */
+export function createNativeReminderTool(engine:ProactivityEngine):ToolDefinition{
+  return defineTool({
+    name:'phoenix_reminder_create',
+    description:'Schedule an explicit human-requested reminder as a silent native chat notice without waking any model. '
+      +'Do not use for research, sending mail, device actions or autonomous background work. Ask for an exact time if unknown.',
+    parameters:{
+      text:{ type:'string',required:true,description:'Concise literal reminder text, not an action for Phoenix.' },
+      runAt:{ type:'string',required:true,description:'Exact ISO-8601 time including offset or Z.' },
+      everyMinutes:{ type:'number' },everyWeeks:{ type:'number' },everyMonths:{ type:'number' },
+      everyYears:{ type:'number' },timezone:{ type:'string' },catchUp:{ type:'string',enum:['latest','skip'] },
+    },
+    output:{ schema:{ type:'object',additionalProperties:true },render:(_args,value)=>[{ type:'text',text:JSON.stringify(value) }] },
+    async execute(args,exec){
+      const agentId=targetAgent(exec),text=args.text.trim()
+      if(agentId===undefined||!ownerReminderRequest(exec))throw new ToolArgsError(['A direct human reminder request in this conversation is required.'])
+      if(!validReminderInstant(args.runAt))
+        throw new ToolArgsError(['Specify a future exact ISO-8601 reminder time with an offset.'])
+      const schedule=recurrence(args)
+      const task=await engine.create({ title:('Recordatorio: '+text).slice(0,120),instruction:NATIVE_REMINDER_INSTRUCTION,
+        nativeReminderText:text,runAt:args.runAt,createdBy:'user',targetAgentId:agentId,delivery:'chat',
+        catchUp:args.catchUp??'latest',...(schedule===undefined?{}:{ recurrence:schedule }) })
+      return taskView(task)
+    },
+  })
 }
 
 /**
@@ -294,8 +375,8 @@ export function createProactivityListTool(engine: ProactivityEngine): ToolDefini
       schema: { type: 'array', items: { type: 'object', additionalProperties: true } },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
-    async execute() {
-      return (await engine.list()).map(taskView)
+    async execute(_args,exec) {
+      return (await engine.list()).filter(task=>task.nativeReminderText===undefined||task.targetAgentId===exec.agent?.id).map(taskView)
     },
     presentCall() {
       return { card: 'generic', title: 'Phoenix tasks', kind: 'read' }
@@ -308,6 +389,7 @@ function managementTool(
   description: string,
   verb: string,
   operation: (id: string) => Promise<ProactivityTask>,
+  engine:ProactivityEngine,
 ): ToolDefinition {
   return defineTool({
     name,
@@ -317,7 +399,10 @@ function managementTool(
       schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
-    async execute(args) { return taskView(await operation(args.id)) },
+    async execute(args,exec) {
+      assertNativeReminderOwner(await engine.get(args.id),exec.agent?.id)
+      return taskView(await operation(args.id))
+    },
     presentCall(args) { return { card: 'generic', title: `${verb} task`, kind: 'execute', rawInput: args.id } },
   })
 }
@@ -392,6 +477,7 @@ export function createProactivityTools(
 ): readonly ToolDefinition[] {
   return [
     createProactivityCreateTool(engine, options),
+    createNativeReminderTool(engine),
     createProactivityWatchTool(engine),
     createProactivityListTool(engine),
     defineTool({
@@ -408,7 +494,8 @@ export function createProactivityTools(
         schema: { type: 'object', additionalProperties: true },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
       },
-      async execute(args) {
+      async execute(args,exec) {
+        assertNativeReminderOwner(await engine.get(args.id),exec.agent?.id)
         return taskView(await engine.update(args.id, {
           ...(args.title === undefined ? {} : { title: args.title }),
           ...(args.instruction === undefined ? {} : { instruction: args.instruction }),
@@ -418,11 +505,11 @@ export function createProactivityTools(
       },
       presentCall(args) { return { card: 'generic', title: 'Edit task', kind: 'execute', rawInput: args.id } },
     }),
-    managementTool('phoenix_task_run_now', 'Bring the next scheduled occurrence forward on explicit user request. Resets recurrence anchor. Returns queued schedule, not completion.', 'Queue now', id => engine.runNow(id)),
+    managementTool('phoenix_task_run_now', 'Bring the next scheduled occurrence forward on explicit user request. Resets recurrence anchor. Returns queued schedule, not completion.', 'Queue now', id => engine.runNow(id),engine),
     createFinixStatusTool(engine),
     createFinixDelegateTool(engine),
-    managementTool('phoenix_task_pause', 'Pause a scheduled Phoenix task without changing its recurrence anchor.', 'Pause', id => engine.pause(id)),
-    managementTool('phoenix_task_resume', 'Resume a paused or failed Phoenix task at its still-pending occurrence.', 'Resume', id => engine.resume(id)),
-    managementTool('phoenix_task_cancel', 'Permanently cancel a Phoenix scheduled task.', 'Cancel', id => engine.cancel(id)),
+    managementTool('phoenix_task_pause', 'Pause a scheduled Phoenix task without changing its recurrence anchor.', 'Pause', id => engine.pause(id),engine),
+    managementTool('phoenix_task_resume', 'Resume a paused or failed Phoenix task at its still-pending occurrence.', 'Resume', id => engine.resume(id),engine),
+    managementTool('phoenix_task_cancel', 'Permanently cancel a Phoenix scheduled task.', 'Cancel', id => engine.cancel(id),engine),
   ]
 }

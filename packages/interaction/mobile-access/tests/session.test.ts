@@ -29,9 +29,10 @@ void test('projects only visible text, steers running work and refuses cross-ses
   assert.deepEqual(actions,['steer','stop','followup'])
 })
 
-for(const model of ['finix-initiative','local-file-wake'] as const){
+for(const model of ['finix-initiative','local-file-wake','native-reminder'] as const){
   void test('shows only the public native '+model+' in the same mobile session, not the internal plugin envelope',async()=>{
-    const text=model==='finix-initiative'?'Propuesta por evaluar: Monitor local':'Aviso local: archivo creado.\nArchivo: `report.txt`'
+    const text=model==='finix-initiative'?'Propuesta por evaluar: Monitor local':model==='native-reminder'?'Recordatorio: Llevar el informe'
+      :'Aviso local: archivo creado.\nArchivo: `report.txt`'
     const events=[
       { seq:1,type:'user/message',data:{ source:{ kind:'plugin',plugin:'hardness-'+model,form:'notice' },content:[{ type:'text',text }] } },
       { seq:2,type:'assistant/message',data:{ message:{ source:{ provider:'phoenix-host',model },content:[{ type:'text',text }] } } },

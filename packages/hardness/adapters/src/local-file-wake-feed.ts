@@ -87,15 +87,23 @@ function parseRows(value:unknown):LocalFileWakeRow[]{
 export class LocalFileWakeLedger {
   private readonly file:MailFile<LocalFileWakeRow[]>
   constructor(path:string){this.file=new MailFile(path,()=>[],parseRows)}
-  /** @returns Durable validated watch rows. */
+  /** Read the durable native file watch baseline and receipt records.
+   * @returns Durable validated watch rows.
+   */
   list():Promise<LocalFileWakeRow[]>{return this.file.read()}
-  /** @param row New baseline or receipt. */
+  /** Atomically replace the record for one exact file watch.
+   * @param row New baseline or receipt.
+   */
   async put(row:LocalFileWakeRow):Promise<void>{await this.file.change(rows=>[...rows.filter(x=>x.triggerId!==row.triggerId),row])}
-  /** @param row Initial authorized baseline; never reset an existing watch. */
+  /** Persist a new authorized baseline only when its watch does not exist.
+   * @param row Initial authorized baseline; never reset an existing watch.
+   */
   async ensure(row:LocalFileWakeRow):Promise<void>{
     await this.file.change(rows=>rows.some(x=>x.triggerId===row.triggerId)?rows:[...rows,row])
   }
-  /** @param id Terminal or deleted rule id. */
+  /** Remove a terminal or deleted native watch from the metadata ledger.
+   * @param id Terminal or deleted rule id.
+   */
   async remove(id:string):Promise<void>{await this.file.change(rows=>rows.filter(row=>row.triggerId!==id))}
 }
 /** Arm one explicitly approved exact path. Caller enforces the owner consent gate.
@@ -137,7 +145,9 @@ export class LocalFileWakeFeed {
   private active:Promise<void>|undefined
   private stopped=false
   constructor(private readonly engine:WakeEngine,private readonly ledger:LocalFileWakeLedger){}
-  /** @returns Completed single serialized metadata pass. */
+  /** Reconcile authorized metadata; concurrent callers share the active pass.
+   * @returns Completed single serialized metadata pass.
+   */
   poll():Promise<void>{
     if(this.stopped)return Promise.resolve()
     if(!this.active)this.active=this.scan().finally(()=>{this.active=undefined})

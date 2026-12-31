@@ -16,6 +16,7 @@ import type { RpcResult } from '@phoenix-ai/dsh-host-apiproxy/api'
 import type { ObjectJsonSchema, ToolRestriction } from '@phoenix-ai/dsh-tools'
 import {
   ProactivityDeferredError,
+  NATIVE_REMINDER_INSTRUCTION,
   type ProactivityEngine,
   type ProactivityExecution,
   type ProactivityExecutionResult,
@@ -138,6 +139,7 @@ export interface ProactivityTaskView {
   readonly id: string
   readonly title: string
   readonly editable?: boolean
+  readonly nativeReminder?: true
   readonly instruction?: string
   readonly status: ProactivityTask['status']
   readonly nextRunAt: string
@@ -514,6 +516,44 @@ function scheduledChatReceipt(parent: Agent, input: ProactivityExecution): boole
   return false
 }
 
+async function nativeReminderIdle(parent:Agent,milliseconds=15_000):Promise<boolean>{
+  let timer:ReturnType<typeof setTimeout>|undefined
+  try{
+    return await Promise.race([parent.whenIdle().then(()=>true),
+      new Promise<boolean>((resolve)=>{timer=setTimeout(()=>{resolve(false)},milliseconds)})])
+  }
+  finally{if(timer!==undefined)clearTimeout(timer)}
+}
+
+async function deliverNativeReminder(
+  agents:ProactivityAgentRegistry,input:ProactivityExecution,config:ProactivityRuntimeConfig,
+):Promise<ProactivityExecutionResult>{
+  const task=input.task,reminder=task.nativeReminderText
+  if(input.phase!=='deliver'||task.createdBy!=='user'||task.delivery!=='chat'||!task.targetAgentId
+    ||task.instruction!==NATIVE_REMINDER_INSTRUCTION||typeof reminder!=='string'||!reminder.trim()||reminder.length>512
+    ||/[\p{Cc}\p{Cf}]/u.test(reminder)||!Number.isFinite(Date.parse(input.scheduledFor))
+    ||new Date(input.scheduledFor).toISOString()!==input.scheduledFor)throw Error('Invalid native reminder scope')
+  // Render the owner's content literally rather than creating an image/link or interpreting markup.
+  const literal=reminder.replace(/[\\\u0060*_[\]<!>]/gu,'\\$&')
+  const text='Recordatorio: '+literal+'\nProgramado: '+input.scheduledFor
+  const lease=await acquireExecutionAgent(agents,task.targetAgentId,config)
+  const parent=lease.agent
+  try{
+    if(parent.id!==task.targetAgentId)throw Error('Native reminder not delivered to an unrelated conversation')
+    const delivered=()=>parent.session.events.some(event=>event.type==='assistant/message'
+      &&event.data.message.source.provider==='phoenix-host'&&event.data.message.source.model==='native-reminder'
+      &&event.data.message.content.length===1&&event.data.message.content[0]?.type==='text'&&event.data.message.content[0].text===text)
+    if(delivered())return { summary:'Recovered native reminder receipt' }
+    const idle=()=>parent.status==='idle'
+    if(!idle()||!await nativeReminderIdle(parent,1000)||!idle())throw new ProactivityDeferredError('Foreground work is active')
+    if(delivered())return { summary:'Recovered native reminder receipt' }
+    parent.followup(createUserMessage({ content:[{ type:'text',text }],source:{ kind:'plugin',plugin:'hardness-native-reminder',
+      form:'notice',summary:boundContextSummary('Recordatorio local') } }))
+    if(!await nativeReminderIdle(parent)||!delivered())throw Error('Native reminder delivery not confirmed')
+    return { summary:'Native reminder delivered to owner chat' }
+  }finally{await lease.release()}
+}
+
 async function confirmChat(parent: Agent, input: ProactivityExecution): Promise<void> {
   await parent.whenIdle()
   if (scheduledChatEvents(parent) !== undefined && !scheduledChatReceipt(parent, input)) throw Error('scheduled chat not confirmed')
@@ -538,6 +578,7 @@ export function createProactivityExecutor(
   if (cycleMaxMs > 86_400_000) throw new Error('companionCycleMaxMs must not exceed one day')
   return {
     async execute(input): Promise<ProactivityExecutionResult> {
+      if(input.task.nativeReminderText!==undefined)return deliverNativeReminder(agents,input,config)
       if (input.task.executionPolicy === 'companion-resident') {
         if (config.executeResident === undefined) throw new ProactivityDeferredError('Finix resident runtime unavailable')
         return config.executeResident(input)
@@ -793,7 +834,8 @@ function taskView(task: ProactivityTask): ProactivityTaskView {
     ...(task.visibility === 'visible' && task.createdBy !== 'system' && task.condition === undefined
       && task.preparationInstruction === undefined && task.missionScope === undefined && task.executionPolicy !== 'companion-resident'
       && (task.status === 'paused' || (task.status === 'scheduled' && Date.parse(task.nextRunAt) > Date.now()))
-      ? { editable: true, instruction: task.instruction } : {}),
+      ? { editable: true, instruction: task.nativeReminderText??task.instruction } : {}),
+    ...(task.nativeReminderText===undefined?{}:{ nativeReminder:true as const }),
     status: task.status,
     nextRunAt: task.nextRunAt,
     recurrence: { ...task.recurrence },

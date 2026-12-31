@@ -4,6 +4,10 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { validateInitiativeDraft, type InitiativeDraft } from './initiative-draft.ts'
 
+/** Downgrade-safe instruction for a reminder: never execute its text as work. */
+export const NATIVE_REMINDER_INSTRUCTION='Display the native reminder only. Do not act on the reminder, '
+  +'invoke tools, send messages outside this chat or perform any other operation.'
+
 /** Durable lifecycle states for a proactive task. */
 export type ProactivityTaskStatus = 'scheduled' | 'running' | 'completed' | 'failed' | 'paused' | 'cancelled'
 /** Who originated the task. */
@@ -78,6 +82,8 @@ export interface ProactivityTask {
   readonly recipient?: string
   readonly targetAgentId?: string
   readonly executionPolicy?: 'companion-local' | 'companion-resident'
+  /** Exact authorized static reminder text, never a model task. */
+  readonly nativeReminderText?: string
   /** Host-issued only by the immediate Finix chat path. */
   readonly initiative?: FinixInitiative
   readonly companionLocalVideo?: true
@@ -112,6 +118,8 @@ export interface CreateProactivityTaskInput {
   readonly recipient?: string
   readonly targetAgentId?: string
   readonly executionPolicy?: 'companion-local' | 'companion-resident'
+  /** Exact authorized static reminder text, never a model task. */
+  readonly nativeReminderText?: string
   /** Host-issued only by the immediate Finix chat path. */
   readonly companionInitiative?: true
   /** Host-issued only by the approved start operation, never by steering. */
@@ -411,6 +419,20 @@ function parseRecurrence(raw: Record<string, unknown>): ProactivityRecurrence {
   throw new Error('invalid proactivity recurrence')
 }
 
+function parseNativeReminder(raw:Record<string,unknown>,recurrence:ProactivityRecurrence):string|undefined{
+  if(raw.nativeReminderText===undefined)return undefined
+  const value=raw.nativeReminderText
+  if(typeof value!=='string'||!value.trim()||value.length>512||/[\p{Cc}\p{Cf}]/u.test(value)
+    ||raw.createdBy!=='user'||raw.delivery!=='chat'||raw.visibility!=='visible'||raw.instruction!==NATIVE_REMINDER_INSTRUCTION
+    ||typeof raw.targetAgentId!=='string'||!raw.targetAgentId.trim()||raw.catchUp==='all'
+    ||raw.executionPolicy!==undefined||raw.initiative!==undefined||raw.companionInitiative!==undefined
+    ||raw.companionInitiativeDrafts!==undefined||raw.companionLocalVideo!==undefined||raw.missionScope!==undefined
+    ||raw.condition!==undefined||raw.preparationInstruction!==undefined||raw.prepareLeadMs!==undefined
+    ||raw.recipient!==undefined||raw.revealAt!==undefined||raw.senderIdentity==='user'
+    ||(recurrence.kind==='interval'&&recurrence.everyMs<60_000))throw Error('Invalid native reminder scope')
+  return value.trim()
+}
+
 function parseTask(raw: unknown): ProactivityTask {
   if (!isRecord(raw)
     || typeof raw.id !== 'string'
@@ -431,6 +453,7 @@ function parseTask(raw: unknown): ProactivityTask {
   }
   const recurrence = parseRecurrence(raw.recurrence)
   const history = parseHistory(raw.history)
+  const nativeReminderText=parseNativeReminder(raw,recurrence)
   if (raw.revealAt !== undefined && typeof raw.revealAt !== 'string') throw new Error('invalid revealAt')
   if (raw.preparationInstruction !== undefined && typeof raw.preparationInstruction !== 'string') throw new Error('invalid preparationInstruction')
   if (raw.prepareLeadMs !== undefined && typeof raw.prepareLeadMs !== 'number') throw new Error('invalid prepareLeadMs')
@@ -501,6 +524,7 @@ function parseTask(raw: unknown): ProactivityTask {
     ...(raw.targetAgentId === undefined ? {} : { targetAgentId: nonEmpty(raw.targetAgentId, 'targetAgentId') }),
     ...((raw.executionPolicy === 'companion-local' || raw.executionPolicy === 'companion-resident') ? { executionPolicy: raw.executionPolicy } : {}),
     ...(raw.companionLocalVideo === true ? { companionLocalVideo: true } : {}),
+    ...(nativeReminderText===undefined?{}:{ nativeReminderText }),
     ...(initiative === undefined ? {} : { initiative }),
     ...(missionScope === undefined ? {} : { missionScope: missionScope as unknown as ScheduledMissionScope }),
     ...(raw.attentionMode === undefined ? {} : { attentionMode: raw.attentionMode }),
@@ -684,6 +708,8 @@ export class ProactivityEngine {
           : { ...recurrence }
       if (input.executionPolicy === 'companion-local' && (input.delivery !== 'work' || input.condition !== undefined)) throw new Error('companion-local requires private work without a condition watch')
       if (input.executionPolicy === 'companion-resident' && (input.createdBy !== 'system' || input.delivery !== 'work' || input.condition !== undefined || input.preparationInstruction !== undefined)) throw new Error('invalid companion-resident policy')
+      const nativeReminderText=parseNativeReminder({ ...input,delivery:input.delivery??'chat',
+        visibility:input.visibility??'visible',catchUp:input.catchUp??'latest' },normalizedRecurrence)
       const initiativeRequest:unknown=input.companionInitiative
       const draftsRequest:unknown=input.companionInitiativeDrafts
       if(draftsRequest!==undefined&&(draftsRequest!==true||initiativeRequest!==true))throw Error('invalid initiative draft scope')
@@ -724,6 +750,7 @@ export class ProactivityEngine {
         ...(input.targetAgentId === undefined ? {} : { targetAgentId: nonEmpty(input.targetAgentId, 'targetAgentId') }),
         ...(input.executionPolicy === undefined ? {} : { executionPolicy: input.executionPolicy }),
         ...(input.companionLocalVideo === true ? { companionLocalVideo: true } : {}),
+        ...(nativeReminderText===undefined?{}:{ nativeReminderText }),
         ...(input.companionInitiative === true ? { initiative: { revision:0, guidance:[],
           ...(draftsRequest===true?{ draftsAllowed:true as const }:{}) } } : {}),
         ...(input.missionScope === undefined || input.createdBy === 'user' ? {} : {
@@ -756,6 +783,13 @@ export class ProactivityEngine {
           && candidate.missionScope?.epoch === task.missionScope?.epoch
           && JSON.stringify(candidate.recurrence) === JSON.stringify(task.recurrence))
         if (equivalent !== undefined) return cloneTask(equivalent)
+      }
+      if(task.nativeReminderText!==undefined){
+        const same=snapshot.tasks.find(candidate=>candidate.nativeReminderText===task.nativeReminderText
+          &&candidate.targetAgentId===task.targetAgentId&&candidate.nextRunAt===task.nextRunAt&&candidate.catchUp===task.catchUp
+          &&JSON.stringify(candidate.recurrence)===JSON.stringify(task.recurrence)
+          &&['scheduled','running','paused'].includes(candidate.status))
+        if(same!==undefined)return cloneTask(same)
       }
       if (snapshot.tasks.some(candidate => candidate.id === task.id)) throw new Error(`duplicate proactivity task id: ${task.id}`)
       await this.commit([...snapshot.tasks, task])
@@ -901,6 +935,7 @@ export class ProactivityEngine {
   /** Edit an ordinary visible task in place, preserving its identity and history.
    * @param id - Existing task identifier.
    * @param patch - User-authorized editable fields.
+   * @param requireScheduled - Reject paused tasks when the caller requires an active schedule.
    * @returns Persisted task snapshot.
    */
   async update(
@@ -919,6 +954,8 @@ export class ProactivityEngine {
         || (current.status === 'scheduled' && Date.parse(current.nextRunAt) <= now.getTime())) {
         throw new Error('only ordinary future or paused tasks can be edited')
       }
+      if(current.nativeReminderText!==undefined&&patch.catchUp==='all')
+        throw Error('Native reminder catch-up cannot generate a backlog burst.')
       const nextRunAt = patch.runAt === undefined ? current.nextRunAt : iso(patch.runAt, 'runAt')
       if (patch.runAt !== undefined && Date.parse(nextRunAt) < now.getTime() - 1000) throw new Error('runAt must be now or in the future')
       if (patch.catchUp !== undefined && !['latest', 'all', 'skip'].includes(patch.catchUp)) throw new Error('invalid catchUp')
@@ -929,9 +966,14 @@ export class ProactivityEngine {
       const next: ProactivityTask = {
         ...current,
         title: patch.title === undefined ? current.title : boundedNonEmpty(patch.title, 'title', 120),
-        instruction: patch.instruction === undefined ? current.instruction : boundedNonEmpty(patch.instruction, 'instruction', 6000),
+        instruction: current.nativeReminderText!==undefined||patch.instruction===undefined
+          ? current.instruction : boundedNonEmpty(patch.instruction,'instruction',6000),
+        ...(current.nativeReminderText===undefined?{}:{
+          nativeReminderText:boundedNonEmpty(patch.instruction??current.nativeReminderText,'reminder',512),
+        }),
         nextRunAt, recurrence, catchUp: patch.catchUp ?? current.catchUp, updatedAt: now.toISOString(),
       }
+      parseNativeReminder({ ...next },recurrence)
       await this.commit(snapshot.tasks.map(task => task.id === id ? next : task))
       return cloneTask(next)
     })

@@ -27,6 +27,7 @@ describe('HARDNESS proactivity adapter integration', () => {
 
       for (const name of ['ld_begin', 'ld_publish', 'ld_status', 'ld_done']) expect(context.tools.get(name)).toBeDefined()
       expect(context.tools.get('phoenix_task_create')).toBeDefined()
+      expect(context.tools.get('phoenix_reminder_create')).toBeDefined()
       expect(context.tools.get('phoenix_watch_create')).toBeDefined()
       expect(context.tools.get('phoenix_task_list')).toBeDefined()
       expect(context.tools.get('phoenix_task_pause')).toBeDefined()
@@ -47,6 +48,7 @@ describe('HARDNESS proactivity adapter integration', () => {
       dispose()
       dispose=undefined
       expect(context.tools.get('phoenix_task_create')).toBeUndefined()
+      expect(context.tools.get('phoenix_reminder_create')).toBeUndefined()
       expect(context.tools.get('phoenix_watch_create')).toBeUndefined()
       expect(context.tools.get('phoenix_wake_trigger_create')).toBeUndefined()
       expect(context.tools.get('phoenix_gmail_watch_create')).toBeUndefined()

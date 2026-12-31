@@ -965,7 +965,7 @@ describe('ChatView', () => {
     expect(h.toolOwners[0]?.inspectCall).toBe(h.inspectCall)
   })
 
-  it.each(['finix-initiative','local-file-wake'])('shows a native %s notice without unsolicited speech and still narrates a normal response', (model) => {
+  it.each(['finix-initiative','local-file-wake','native-reminder'])('shows a native %s notice without unsolicited speech and still narrates a normal response', (model) => {
     const speak=vi.spyOn(voiceAssistant,'speakVoiceAssistantResponse').mockImplementation(()=>{})
     try {
       const initiative={ ...assistant(2,'Propuesta por evaluar: Monitor local'),provenance:{ provider:'phoenix-host',model } }

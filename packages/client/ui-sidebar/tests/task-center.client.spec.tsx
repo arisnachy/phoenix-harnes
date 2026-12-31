@@ -82,4 +82,24 @@ describe('Scheduled Tasks Center', () => {
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(close).toHaveBeenCalledOnce()
   })
+  it('edits native reminders as literal text and never offers a backlog burst',async()=>{
+    const reminder={ ...scheduled,title:'Recordatorio: Llevar informe',delivery:'chat',nativeReminder:true,
+      editable:true,instruction:'Llevar informe',catchUp:'latest' }
+    const calls: { endpoint:string;payload:unknown }[]=[]
+    const connection:TaskCenterConnection={ rpc:{ async call(_channel,endpoint,payload){
+      calls.push({ endpoint,payload })
+      return { ok:true,value:endpoint==='list'?[reminder]:reminder }
+    } } }
+    render(<TaskCenter connection={connection} onClose={vi.fn()}/>)
+    await screen.findByText(reminder.title)
+    fireEvent.click(screen.getByRole('button',{ name:'Editar' }))
+    const input=screen.getByLabelText('Texto del recordatorio')
+    expect(input).toHaveProperty('value','Llevar informe')
+    expect(screen.queryByRole('option',{ name:'Recuperar todas (por lotes)' })).toBeNull()
+    fireEvent.change(input,{ target:{ value:'Llevar informe revisado' } })
+    fireEvent.click(screen.getByRole('button',{ name:'Guardar cambios' }))
+    await waitFor(()=>{expect(calls.find(call=>call.endpoint==='update')?.payload).toMatchObject({
+      id:reminder.id,instruction:'Llevar informe revisado',catchUp:'latest' })})
+  })
+
 })
