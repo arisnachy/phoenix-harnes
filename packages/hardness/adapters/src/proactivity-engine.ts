@@ -56,6 +56,8 @@ export interface FinixInitiative {
   readonly guidance: readonly string[]
   /** Exact owner-approved mode; absent for all legacy read-only initiatives. */
   readonly draftsAllowed?: true
+  /** Optional owner-approved name; absent for legacy single-initiative records. */
+  readonly name?: string
   readonly checkpoint?: string
   /** Most recent occurrence confirmed visible in the authorized chat. */
   readonly deliveredNoticeId?: string
@@ -124,6 +126,8 @@ export interface CreateProactivityTaskInput {
   readonly companionInitiative?: true
   /** Host-issued only by the approved start operation, never by steering. */
   readonly companionInitiativeDrafts?: true
+  /** Exact owner-approved name for a distinct standing initiative. */
+  readonly companionInitiativeName?: string
   readonly companionLocalVideo?: true
   /** Scope applied only to non-user followups created within an active mission. */
   readonly missionScope?: ScheduledMissionScope
@@ -426,12 +430,26 @@ function parseNativeReminder(raw:Record<string,unknown>,recurrence:ProactivityRe
     ||raw.createdBy!=='user'||raw.delivery!=='chat'||raw.visibility!=='visible'||raw.instruction!==NATIVE_REMINDER_INSTRUCTION
     ||typeof raw.targetAgentId!=='string'||!raw.targetAgentId.trim()||raw.catchUp==='all'
     ||raw.executionPolicy!==undefined||raw.initiative!==undefined||raw.companionInitiative!==undefined
-    ||raw.companionInitiativeDrafts!==undefined||raw.companionLocalVideo!==undefined||raw.missionScope!==undefined
+    ||raw.companionInitiativeDrafts!==undefined||raw.companionInitiativeName!==undefined
+    ||raw.companionLocalVideo!==undefined||raw.missionScope!==undefined
     ||raw.condition!==undefined||raw.preparationInstruction!==undefined||raw.prepareLeadMs!==undefined
     ||raw.recipient!==undefined||raw.revealAt!==undefined||raw.senderIdentity==='user'
     ||(recurrence.kind==='interval'&&recurrence.everyMs<60_000))throw Error('Invalid native reminder scope')
   return value.trim()
 }
+
+/** Validate a literal, single-line label before it enters an approval or the durable ledger.
+ * @param value - Untrusted proposed initiative label.
+ * @returns Canonical NFC single-line label.
+ */
+export function initiativeName(value: unknown): string {
+  if (typeof value !== 'string' || /[\p{C}\p{Zl}\p{Zp}]/u.test(value)) throw new Error('Invalid initiative name')
+  const name = value.trim().normalize('NFC')
+  if (!name || name.length > 80) throw new Error('Invalid initiative name')
+  return name
+}
+
+const MAX_ACTIVE_INITIATIVES = 4
 
 function parseTask(raw: unknown): ProactivityTask {
   if (!isRecord(raw)
@@ -482,7 +500,10 @@ function parseTask(raw: unknown): ProactivityTask {
       || raw.condition !== undefined || raw.preparationInstruction !== undefined
       || raw.missionScope !== undefined || raw.visibility !== 'visible'
       || recurrence.kind !== 'interval' || recurrence.everyMs < 300000 || recurrence.everyMs > 3600000) throw new Error('invalid initiative')
+    const name = value.name === undefined ? undefined : initiativeName(value.name)
+    if (name !== value.name) throw new Error('Invalid persisted initiative name')
     initiative = { revision:guidance.length,guidance:[...guidance],
+      ...(name === undefined ? {} : { name }),
       ...(value.draftsAllowed===true?{ draftsAllowed:true as const }:{}),
       ...(typeof value.checkpoint === 'string' ? { checkpoint:value.checkpoint } : {}),
       ...(typeof value.deliveredNoticeId === 'string' ? { deliveredNoticeId:value.deliveredNoticeId } : {}) }
@@ -712,6 +733,9 @@ export class ProactivityEngine {
         visibility:input.visibility??'visible',catchUp:input.catchUp??'latest' },normalizedRecurrence)
       const initiativeRequest:unknown=input.companionInitiative
       const draftsRequest:unknown=input.companionInitiativeDrafts
+      const rawName: unknown = input.companionInitiativeName
+      if (rawName !== undefined && initiativeRequest !== true) throw new Error('invalid initiative name scope')
+      const name = rawName === undefined ? undefined : initiativeName(rawName)
       if(draftsRequest!==undefined&&(draftsRequest!==true||initiativeRequest!==true))throw Error('invalid initiative draft scope')
       if (initiativeRequest !== undefined) {
         if (initiativeRequest !== true || input.createdBy !== 'user' || input.executionPolicy !== 'companion-local'
@@ -721,13 +745,16 @@ export class ProactivityEngine {
           || normalizedRecurrence.kind !== 'interval' || normalizedRecurrence.everyMs < 300000 || normalizedRecurrence.everyMs > 3600000) {
           throw new Error('invalid initiative scope or recurrence')
         }
-        const existing = snapshot.tasks.find(item => item.initiative !== undefined && item.status !== 'cancelled' && item.status !== 'completed')
+        const active = snapshot.tasks.filter(item => item.initiative !== undefined && item.status !== 'cancelled' && item.status !== 'completed')
+        const existing = active.find(item => name === undefined ? item.initiative?.name === undefined
+          : item.targetAgentId === input.targetAgentId && item.initiative?.name?.toLowerCase() === name.toLowerCase())
         if (existing !== undefined) {
           if (existing.targetAgentId === input.targetAgentId && existing.instruction === input.instruction
             && (existing.initiative?.draftsAllowed===true)===(draftsRequest===true)
             && JSON.stringify(existing.recurrence) === JSON.stringify(normalizedRecurrence)) return cloneTask(existing)
           throw new Error('A standing Finix initiative already exists; steer or pause it instead')
         }
+        if (active.length >= MAX_ACTIVE_INITIATIVES) throw new Error('Finix initiative capacity reached; cancel an existing initiative first')
       }
       const task: ProactivityTask = {
         id: nonEmpty(this.id(), 'id'),
@@ -752,6 +779,7 @@ export class ProactivityEngine {
         ...(input.companionLocalVideo === true ? { companionLocalVideo: true } : {}),
         ...(nativeReminderText===undefined?{}:{ nativeReminderText }),
         ...(input.companionInitiative === true ? { initiative: { revision:0, guidance:[],
+          ...(name === undefined ? {} : { name }),
           ...(draftsRequest===true?{ draftsAllowed:true as const }:{}) } } : {}),
         ...(input.missionScope === undefined || input.createdBy === 'user' ? {} : {
           missionScope: {

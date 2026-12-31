@@ -1076,66 +1076,71 @@ function installProactivityRpc(connection: HostConnectionHandle,
 export async function deliverFinixInitiativeNotice(engine: ProactivityEngine, agents: ProactivityAgentRegistry,
   config: ProactivityRuntimeConfig, now: Date = new Date()): Promise<void> {
   if (config.foregroundPriority?.isBusy()) return
-  const task = engine.peek().find(candidate => candidate.initiative !== undefined && candidate.status === 'scheduled'
-    && candidate.createdBy === 'user' && candidate.executionPolicy === 'companion-local'
-    && candidate.delivery === 'work' && candidate.targetAgentId !== undefined)
-  if (!task?.targetAgentId) return
-  const row = task.history.findLast(entry => entry.phase === 'deliver' && entry.status === 'completed'
-    && typeof entry.summary === 'string' && /^Propuesta (?:por evaluar|con observación local): /u.test(entry.summary))
-  const summary = row?.summary
-  if (row === undefined || summary === undefined || summary.length > 2000
-    || task.initiative?.deliveredNoticeId === row.idempotencyKey
-    || now.getTime() - Date.parse(row.finishedAt) > 86_400_000
-    || Date.parse(row.finishedAt) > now.getTime() + 5000) return
-  let lease: ExecutionAgentLease
-  try { lease = await acquireExecutionAgent(agents, task.targetAgentId, config) }
-  catch (error: unknown) { if (error instanceof ProactivityDeferredError) return; throw error }
-  try {
-    const current = await engine.get(task.id)
-    const agent = lease.agent
-    const ownerIdle=()=>!config.foregroundPriority?.isBusy()&&agent.status==='idle'
-      &&agent.inbox.nextTurn.length===0&&agent.inbox.nextStep.length===0
-    if (current?.status !== 'scheduled' || current.targetAgentId !== task.targetAgentId
-      || current.initiative?.revision !== task.initiative?.revision
-      || !ownerIdle()) return
-    // The visible native receipt is durable in the target session. A retry
-    // after an uncommitted or lost wake may queue again, never duplicate a
-    // committed assistant message or a still-pending notice.
-    const draft=row.draft
-    if(draft!==undefined&&current.initiative?.draftsAllowed!==true)return
-    const publicText=draft===undefined?summary:summary+'\nBorrador local: '+draft.name+' (archivo de revisión; no instalado).'
-    if(publicText.length>2000)return
-    const delivered = agent.session.events.findLast((event) => {
-      if(event.type!=='assistant/message'||event.data.message.source.provider!=='phoenix-host'
-        ||event.data.message.source.model!=='finix-initiative')return false
-      const blocks=event.data.message.content
-      if(blocks[0]?.type!=='text'||blocks[0].text!==publicText)return false
-      if(draft===undefined)return blocks.length===1
-      return blocks.length===2&&blocks[1]?.type==='file'&&matchesInitiativeDraftFile(blocks[1].attachment,draft)
-    })
-    if (delivered !== undefined) {
-      await engine.recordInitiativeNotice(task.id, task.targetAgentId, row.idempotencyKey)
+  // Inspect all eligible results before selecting a destination; silent or already
+  // acknowledged initiatives must not prevent another authorized owner from hearing theirs.
+  for (const task of engine.peek()) {
+    if (config.foregroundPriority?.isBusy()) return
+    if (task.initiative === undefined || task.status !== 'scheduled' || task.createdBy !== 'user'
+      || task.executionPolicy !== 'companion-local' || task.delivery !== 'work' || !task.targetAgentId) continue
+    const row = task.history.findLast(entry => entry.phase === 'deliver' && entry.status === 'completed'
+      && typeof entry.summary === 'string' && /^Propuesta (?:por evaluar|con observación local): /u.test(entry.summary))
+    const summary = row?.summary
+    if (row === undefined || summary === undefined || summary.length > 2000
+      || task.initiative.deliveredNoticeId === row.idempotencyKey
+      || now.getTime() - Date.parse(row.finishedAt) > 86_400_000
+      || Date.parse(row.finishedAt) > now.getTime() + 5000) continue
+    const draft = row.draft
+    const namedSummary = task.initiative.name === undefined ? summary : summary + '\nIniciativa: ' + task.initiative.name
+    const publicText = draft === undefined ? namedSummary : namedSummary + '\nBorrador local: ' + draft.name + ' (archivo de revisión; no instalado).'
+    if (publicText.length > 2000 || (draft !== undefined && task.initiative.draftsAllowed !== true)) continue
+    let lease: ExecutionAgentLease
+    try { lease = await acquireExecutionAgent(agents, task.targetAgentId, config) }
+    catch (error: unknown) { if (error instanceof ProactivityDeferredError) continue; throw error }
+    try {
+      const current = await engine.get(task.id)
+      const agent = lease.agent
+      const ownerIdle = () => !config.foregroundPriority?.isBusy() && agent.status === 'idle'
+        && agent.inbox.nextTurn.length === 0 && agent.inbox.nextStep.length === 0
+      if (current?.status !== 'scheduled' || current.targetAgentId !== task.targetAgentId
+        || current.initiative === undefined || current.initiative.revision !== task.initiative.revision
+        || current.initiative.name !== task.initiative.name
+        || current.initiative.deliveredNoticeId === row.idempotencyKey || !ownerIdle()) continue
+      // A committed assistant message is the durable proof; never duplicate an
+      // already delivered result or a notice still pending in the owner inbox.
+      if (draft !== undefined && current.initiative.draftsAllowed !== true) continue
+      const delivered = agent.session.events.findLast((event) => {
+        if (event.type !== 'assistant/message' || event.data.message.source.provider !== 'phoenix-host'
+          || event.data.message.source.model !== 'finix-initiative') return false
+        const blocks = event.data.message.content
+        if (blocks[0]?.type !== 'text' || blocks[0].text !== publicText) return false
+        if (draft === undefined) return blocks.length === 1
+        return blocks.length === 2 && blocks[1]?.type === 'file' && matchesInitiativeDraftFile(blocks[1].attachment, draft)
+      })
+      if (delivered !== undefined) {
+        await engine.recordInitiativeNotice(task.id, task.targetAgentId, row.idempotencyKey)
+        return
+      }
+      const content: ContentBlock[] = [{ type: 'text', text: publicText }]
+      if (draft !== undefined) {
+        if (config.saveInitiativeDraft === undefined) continue
+        let attachment: InitiativeDraftFile
+        try { attachment = await config.saveInitiativeDraft(draft) } catch { continue }
+        if (!matchesInitiativeDraftFile(attachment, draft)) continue
+        const latest = await engine.get(task.id)
+        if (latest?.status !== 'scheduled' || latest.targetAgentId !== task.targetAgentId || latest.initiative?.draftsAllowed !== true
+          || latest.initiative.revision !== current.initiative.revision || latest.initiative.deliveredNoticeId === row.idempotencyKey
+          || !latest.history.some(item => item.idempotencyKey === row.idempotencyKey && item.draft?.sha256 === draft.sha256)
+          || !ownerIdle()) continue
+        content.push({ type: 'file', attachment })
+      }
+      agent.followup(createUserMessage({
+        content,
+        source: { kind: 'plugin', plugin: 'hardness-finix-initiative', form: 'notice',
+          summary: boundContextSummary(summary.split('\n')[0] ?? '') },
+      }))
       return
-    }
-    const content:ContentBlock[]=[{ type:'text',text:publicText }]
-    if(draft!==undefined){
-      if(config.saveInitiativeDraft===undefined)return
-      let attachment:InitiativeDraftFile
-      try{attachment=await config.saveInitiativeDraft(draft)}catch{return}
-      if(!matchesInitiativeDraftFile(attachment,draft))return
-      const latest=await engine.get(task.id)
-      if(latest?.status!=='scheduled'||latest.targetAgentId!==task.targetAgentId||latest.initiative?.draftsAllowed!==true
-        ||latest.initiative.revision!==current.initiative?.revision||latest.initiative.deliveredNoticeId===row.idempotencyKey
-        ||!latest.history.some(item=>item.idempotencyKey===row.idempotencyKey&&item.draft?.sha256===draft.sha256)
-        ||!ownerIdle())return
-      content.push({ type:'file',attachment })
-    }
-    agent.followup(createUserMessage({
-      content,
-      source: { kind: 'plugin', plugin: 'hardness-finix-initiative', form: 'notice',
-        summary: boundContextSummary(summary.split('\n')[0] ?? '') },
-    }))
-  } finally { await lease.release() }
+    } finally { await lease.release() }
+  }
 }
 
 /**

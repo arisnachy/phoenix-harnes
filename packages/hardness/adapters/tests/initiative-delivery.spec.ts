@@ -91,3 +91,47 @@ describe('Finix native initiative delivery',()=>{
     expect(f.followup).not.toHaveBeenCalled()
   })
 })
+
+describe('named initiative notice selection', () => {
+  async function portfolio(firstSilent: boolean) {
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), {
+      execute: async ({ task }) => ({ summary: firstSilent && task.title === 'Quiet' ? 'NO_MATERIAL_UPDATE' : summary }),
+    })
+    const create = (name: string) => engine.create({ title: name, instruction: 'Review ' + name, runAt: now.toISOString(),
+      createdBy: 'user', targetAgentId: 'owner-chat', delivery: 'work', executionPolicy: 'companion-local',
+      recurrence: { kind: 'interval', everyMs: 300_000 }, companionInitiative: true, companionInitiativeName: name })
+    const first = await create('Quiet')
+    const second = await create('Useful')
+    await engine.runDue(now)
+    const pending: UserMessage[] = [], events: unknown[] = []
+    const owner = { status: 'idle', inbox: { nextTurn: pending, nextStep: [] }, session: { events },
+      followup: (message: UserMessage) => { pending.push(message) } }
+    const agents = { get: (id: string) => id === 'owner-chat' ? owner : undefined, roots: () => [], list: () => [] }
+    const config = { pollMs: 1000, privateWorkProvider: 'spawn', privateWorkResultChars: 2000 }
+    const finished = new Date((await engine.get(second.id))!.history[0]!.finishedAt)
+    const deliver = () => deliverFinixInitiativeNotice(engine, agents as never, config, finished)
+    return { engine, first, second, events, pending, deliver }
+  }
+
+  it('delivers a later useful initiative when the first scheduled initiative was silent', async () => {
+    const f = await portfolio(true)
+    await f.deliver()
+    expect(f.pending).toHaveLength(1)
+    expect(f.pending[0]?.content).toEqual([{ type: 'text', text: summary + '\nIniciativa: Useful' }])
+  })
+
+  it('does not starve another initiative after acknowledging an identical first result', async () => {
+    const f = await portfolio(false)
+    await f.deliver()
+    expect(f.pending[0]?.content).toEqual([{ type: 'text', text: summary + '\nIniciativa: Quiet' }])
+    f.pending.length = 0
+    f.events.push({ type: 'assistant/message', data: { message: { source: { provider: 'phoenix-host', model: 'finix-initiative' },
+      content: [{ type: 'text', text: summary + '\nIniciativa: Quiet' }] } } })
+    await f.deliver()
+    expect((await f.engine.get(f.first.id))?.initiative?.deliveredNoticeId).toBeDefined()
+    expect(f.pending).toHaveLength(0)
+    await f.deliver()
+    expect(f.pending[0]?.content).toEqual([{ type: 'text', text: summary + '\nIniciativa: Useful' }])
+    expect((await f.engine.get(f.second.id))?.initiative?.deliveredNoticeId).toBeUndefined()
+  })
+})
