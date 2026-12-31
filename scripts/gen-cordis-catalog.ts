@@ -713,6 +713,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   HomeDevice: 'Home Assistant device projection is owned by packages/home/home-gateway/README.md',
   HomeControlRequest: 'Home Assistant control request is owned by packages/home/home-gateway/README.md',
   HomeControlResult: 'Home Assistant control result is owned by packages/home/home-gateway/README.md',
+  GoogleWorkspaceService: 'fixed Google service boundaries are owned by packages/credentials/authorization/README.md',
   GoogleApiRequest: 'bounded Google API request is owned by packages/credentials/authorization/README.md',
   GoogleApiResponse: 'secret-free Google API response is owned by packages/credentials/authorization/README.md',
   KnobState: 'projection unit state fields are owned by packages/interaction/permission-presets/README.md',

@@ -498,6 +498,23 @@ function googleWorkspaceReadCapabilities(query: string): readonly string[] | und
   // Offering a schema is only discovery; broker OAuth and scoped restrictions still govern execution.
   const googleClause = query.split(/[!?;\r\n]+|\.(?=\s|$)/u, 1)[0] ?? ''
   const positiveGoogle = googleClause.split(/\b(?:sin|without|no|nunca|never|do not|don't)\b/u, 1)[0] ?? ''
+  // Copy-first writes are a separate, explicit opt-in workflow. Discovering
+  // this schema does not grant permission to create or edit a cloud document.
+  const explicitCopyAppend = new RegExp(
+    String.raw`^(?:(?:por favor[\s,]+|please\s+|puedes\s+|podrias\s+|can you\s+|quiero que\s+)){0,2}`
+    + String.raw`(?:agrega\w*|anade\w*|anexa\w*|inserta\w*|append|add|insert)\b`, 'u')
+  const docsCopy = /\b(?:copia|copy)\b/u.test(positiveGoogle)
+    && /\bgoogle docs\b|https:\/\/docs\.google\.com\/document\/d\//u.test(positiveGoogle)
+  if (explicitCopyAppend.test(positiveGoogle.trimStart()) && docsCopy) {
+    const offline = new RegExp(
+      String.raw`\b(?:sin|no|nunca|without|never|do not|don't)\b[^.!?]{0,55}`
+      + String.raw`\b(?:internet|online|web|nube|cloud|conectores|connectors)\b`, 'u')
+    const deniedWrite = new RegExp(
+      String.raw`\b(?:no|nunca|never|do not|don't)\s+(?:agreg\w*|anad\w*|anex\w*|insert\w*|append|add|cre\w*|create)\b`
+      + String.raw`[^.!?]{0,45}\b(?:copia|copy|nada|anything|texto|text)\b`, 'u')
+    if (offline.test(query) || deniedWrite.test(query)) return []
+    return ['google_docs_copy_append', 'google_docs_read', 'google_drive_search', 'connector_list']
+  }
   const googleReader = new RegExp(
     String.raw`^(?:(?:por favor[\s,]+|please\s+|puedes\s+|podrias\s+|can you\s+|quiero que\s+))?`
     + String.raw`(?:lee\w*|abre\w*|revisa\w*|verifica\w*|consulta\w*|muestra\w*|lista\w*|resume\w*|read|open|check|show|list|summarize)\b`,
