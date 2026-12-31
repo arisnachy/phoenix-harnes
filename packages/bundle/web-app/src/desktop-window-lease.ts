@@ -177,7 +177,7 @@ export async function handleDesktopWindowRequest(lease:DesktopWindowLease,port:n
 function record(value:unknown):Record<string,unknown>|undefined{
   return value!==null&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:undefined
 }
-function recentTimestamp(value:unknown,now:number,maxAge:number):boolean{
+function recentTimestamp(value:unknown,now:number,maxAge:number):value is string{
   if(typeof value!=='string')return false
   const stamp=Date.parse(value)
   return Number.isFinite(stamp)&&stamp<=now+5000&&now-stamp<maxAge
@@ -185,33 +185,52 @@ function recentTimestamp(value:unknown,now:number,maxAge:number):boolean{
 function runtimePath(value:unknown):string|undefined{
   return typeof value==='string'&&win32.isAbsolute(value)?win32.resolve(value).toLowerCase():undefined
 }
-/** A still-pending verified managed replacement, not an ordinary cold launch.
+/** A verified managed replacement, including a late browser registration after the same Host became healthy.
  * @param activeRecord - Git-private active runtime receipt.
  * @param updateState - Git-private update state.
  * @param actualRoot - Exact supervisor-provided runtime root.
  * @param now - Current clock in milliseconds.
+ * @param launch - Current Host identity and startup clock, required after health attestation.
  * @returns Whether a bounded historical browser lease may be recovered.
  */
-export function isManagedDesktopHandoff(activeRecord:unknown,updateState:unknown,actualRoot:string,now:number):boolean{
+export function isManagedDesktopHandoff(activeRecord:unknown,updateState:unknown,actualRoot:string,now:number,
+  launch?:{ pid:number;startedAt:number }):boolean{
   const active=record(activeRecord),state=record(updateState)
-  if(active?.schema!==1||active.healthyAt!==null||typeof active.target!=='string'||!/^[a-f0-9]{40}$/iu.test(active.target)
-    ||state?.status!=='restarting'||state.phase!=='restart'||state.target!==active.target)return false
+  if(active?.schema!==1||typeof active.target!=='string'||!/^[a-f0-9]{40}$/iu.test(active.target)||!state)return false
   const root=runtimePath(actualRoot),prior=runtimePath(active.previousHealthyPath)
-  return root!==undefined&&root===runtimePath(active.path)&&prior!==undefined&&prior!==root
-    &&recentTimestamp(active.activatedAt,now,HANDOFF_MAX_AGE_MS)&&recentTimestamp(state.at,now,15*60_000)
+  if(root===undefined||root!==runtimePath(active.path)||prior===undefined||prior===root
+    ||!recentTimestamp(active.activatedAt,now,HANDOFF_MAX_AGE_MS)||!recentTimestamp(state.at,now,15*60_000))return false
+  const restarting=state.status==='restarting'&&state.phase==='restart'&&state.target===active.target
+  // The supervisor writes the initial activation record without a healthyAt key,
+  // not necessarily with null. Do not mistake a missing key for a cold launch.
+  if(active.healthyAt===undefined||active.healthyAt===null)return restarting
+  const committed=state.status==='current'&&state.phase==='idle'&&state.current===active.target
+  if((!restarting&&!committed)||!launch||!Number.isSafeInteger(launch.pid)||launch.pid<=0||active.hostPid!==launch.pid
+    ||!Number.isFinite(launch.startedAt)||launch.startedAt>now+5000||!recentTimestamp(active.healthyAt,now,HANDOFF_MAX_AGE_MS)
+    ||record(active.launchIdentity)?.sourceHead!==active.target)return false
+  // The same Host can register after the supervisor's 60-second healthy timer.
+  // Tie the activation to this exact process startup, not merely a recent update.
+  const activation=Date.parse(active.activatedAt),healthy=Date.parse(active.healthyAt)
+  return activation<=launch.startedAt+5000&&launch.startedAt-activation<=90_000&&healthy>=launch.startedAt-5000
 }
 function managedHandoff():boolean{
   const install=process.env.PHOENIX_INSTALL_ROOT,runtime=process.env.PHOENIX_RUNTIME_ROOT
   if(!install||!runtime)return false
   try{
-    const query=spawnSync('git',['rev-parse','--path-format=absolute','--git-common-dir'],{
-      cwd:install,encoding:'utf8',windowsHide:true,timeout:1500,stdio:['ignore','pipe','ignore'],
-    })
-    if(query.status!==0||!query.stdout.trim())return false
-    const common=query.stdout.trim()
+    // Standard installations expose the Git-private control directory directly.
+    // Avoid a subprocess timeout under heavy startup load; worktrees retain rev-parse.
+    let common=join(install,'.git')
+    if(!existsSync(join(common,'phoenix-active-runtime.json'))){
+      const query=spawnSync('git',['rev-parse','--path-format=absolute','--git-common-dir'],{
+        cwd:install,encoding:'utf8',windowsHide:true,timeout:1500,stdio:['ignore','pipe','ignore'],
+      })
+      if(query.status!==0||!query.stdout.trim())return false
+      common=query.stdout.trim()
+    }
     const active:unknown=JSON.parse(readFileSync(join(common,'phoenix-active-runtime.json'),'utf8'))
     const update:unknown=JSON.parse(readFileSync(join(common,'phoenix-update-state.json'),'utf8'))
-    return isManagedDesktopHandoff(active,update,runtime,Date.now())
+    const now=Date.now()
+    return isManagedDesktopHandoff(active,update,runtime,now,{ pid:process.pid,startedAt:now-Math.round(process.uptime()*1000) })
   }catch{return false}
 }
 /** Mount the lease only on the official local Windows supervisor and canonical port.
@@ -221,8 +240,10 @@ function managedHandoff():boolean{
 export function registerDesktopWindowLease(ctx:Context):DesktopWindowLease|undefined {
   if(process.platform!=='win32'||process.env.PHOENIX_UPDATE_SUPERVISED!=='1'
     ||ctx.webServer.port!==3080||!process.env.LOCALAPPDATA)return undefined
+  const managed=managedHandoff()
+  if(managed)console.log('dsh web: verified managed desktop handoff')
   const lease=new DesktopWindowLease(fileStore(join(process.env.LOCALAPPDATA,'Phoenix','desktop-window-3080.json')),Date.now,
-    { managedHandoff:managedHandoff() })
+    { managedHandoff:managed })
   const dispose=ctx.webServer.register({ kind:'exact',path:'/phoenix-desktop-window',
     handler:(req,res)=>handleDesktopWindowRequest(lease,3080,req,res) })
   ctx.effect(() => () => { dispose() }, 'web-app: single desktop window lease')
