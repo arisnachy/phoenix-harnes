@@ -2554,6 +2554,11 @@ it.each([
   ['Revisa mi calendario de mañana sin correos.', ['google_calendar_list_events'], ['gmail_search','gmail_send']],
   ['Create a Word document called Meeting agenda. Also, check the computer speakers; retain the current settings.', ['phoenix_office_create','phoenix_audio_control'], ['gmail_search','google_calendar_list_events','phoenix_audio_status']],
   ['Crea una hoja Excel con cantidades y precios.', ['phoenix_office_create'], ['write', 'pwsh']],
+  ['Agrega una página nueva a mi sección OneNote adjunta.', ['phoenix_onenote_append_copy'], ['phoenix_onenote_create', 'pwsh', 'write']],
+  ['Crea una nota nueva en el archivo Agenda.one adjunto.', ['phoenix_onenote_append_copy'], ['phoenix_onenote_create', 'pwsh', 'write']],
+  ['Append a page to the attached OneNote section.', ['phoenix_onenote_append_copy'], ['phoenix_onenote_create', 'pwsh', 'write']],
+  ['No agregues una página a mi OneNote adjunto.', [], ['phoenix_onenote_append_copy']],
+  ['Agrega una página a mi OneNote de OneDrive.', [], ['phoenix_onenote_append_copy']],
   ['Crea una nota en OneNote local titulada Agenda del equipo.', ['phoenix_onenote_create'], ['phoenix_office_create', 'pwsh', 'google_workspace_request']],
   ['Crea una nota nueva en OneNote local titulada Agenda de Bruma Café. Nombre de la sección Agenda-Bruma-QA.one. Incluye solo estos datos ficticios: 08:00 Ana abre la cafetería; 09:00 Luis revisa inventario; 10:00 Rosa verifica limpieza; total 3 tareas. Adjunta el archivo editable .one real. No uses TXT ni Markdown como sustituto, no abras notas existentes, no uses internet, correo ni servicios cloud. Esta es una prueba local de una sola nota nueva.', ['phoenix_onenote_create'], ['phoenix_office_create', 'gmail_read', 'gmail_search', 'pwsh', 'google_workspace_request']],
   ['Crea una nota en OneNote local, sin correo ni nube.', ['phoenix_onenote_create'], ['gmail_read', 'gmail_search', 'google_workspace_request']],
@@ -2589,7 +2594,7 @@ it.each([
     'phoenix_gmail_watch_create', 'phoenix_gmail_watch_status', 'gmail_reply', 'phoenix_local_file_watch_create', 'phoenix_local_file_watch_status', 'phoenix_reminder_create', 'phoenix_watch_create',
     'fs_status', 'write', 'read', 'computer', 'system_app_search', 'phoenix_desktop_presence', 'pwsh', 'web_search', 'image_generation', 'google_calendar_list_events',
     'google_contacts_search', 'phoenix_office_create', 'phoenix_office_read', 'phoenix_office_edit_xlsx',
-    'phoenix_office_read_path', 'phoenix_office_edit_path', 'phoenix_onenote_create',
+    'phoenix_office_read_path', 'phoenix_office_edit_path', 'phoenix_onenote_create', 'phoenix_onenote_append_copy',
     'google_calendar_create_event', 'google_drive_search', 'google_workspace_request', 'phoenix_audio_control', 'phoenix_audio_status', 'phoenix_network_intelligence', 'phoenix_finix_autonomy', 'phoenix_finix_status']
   for (const name of operations) ctx.tools.register(tool(name))
   const agent = ctx.agentLoop.create(SessionId('personal-assistant'), { provider: 'phoenix-local', model: 'navigation-test' })

@@ -553,6 +553,17 @@ function personalAssistantInitialCapabilities(text: string, query: string): read
   const positiveCloud = query.split(/[!?;\r\n]+|\.(?=\s|$)/u).some(clause =>
     cloudMention.test(clause.split(/\b(?:sin|without|no|nunca|never|do not|don't)\b/u, 1)[0] ?? ''))
   const localOneNote = /\bonenote\b|\.one\b/u.test(firstClause) && !positiveCloud
+  const attachedOneNote = /\b(?:adjunt[oa]s?|attached|attachment)\b/u.test(firstClause)
+  const newOneNotePage = /\b(?:paginas?|notas?|pages?|notes?)\b/u.test(firstClause)
+  const appendOneNote = new RegExp(
+    String.raw`^(?:(?:por favor[\s,]+|please\s+|quiero que\s+|puedes\s+|podrias\s+|can you\s+))?`
+    + String.raw`(?:agreg\w*|anad\w*|insert\w*|incorpor\w*|append|add|insert)\b`, 'u',
+  )
+  if (localOneNote && attachedOneNote && newOneNotePage && (appendOneNote.test(firstClause.trimStart())
+    || (createOffice.test(firstClause.trimStart()) && /\b(?:en|in|into|dentro de)\b/u.test(firstClause)))) {
+    return ['phoenix_onenote_append_copy', 'fs_status']
+  }
+
   if (localOneNote && createOffice.test(firstClause.trimStart())) return ['phoenix_onenote_create', 'fs_status']
   // The explicit document action outranks incidental words inside its title
   // or requested contents (such as "agenda", "correo" and "revisar").
