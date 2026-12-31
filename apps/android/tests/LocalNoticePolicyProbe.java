@@ -18,6 +18,12 @@ public final class LocalNoticePolicyProbe {
         long a=cursors.getDeclaredField("notice").getLong(next),b=cursors.getDeclaredField("reply").getLong(next),c=cursors.getDeclaredField("delivery").getLong(next);
         if(a!=n||b!=r||c!=d)throw new AssertionError("Unexpected cursor advance: "+a+","+b+","+c);
     }
+    private static void retry(Method method,int seconds,int denied,boolean failed,boolean rejected,int delay,int count,boolean pause)throws Exception{
+        Object result=method.invoke(null,seconds,denied,failed,rejected);
+        Class<?> type=result.getClass();
+        if(type.getDeclaredField("seconds").getInt(result)!=delay||type.getDeclaredField("rejections").getInt(result)!=count||
+            type.getDeclaredField("paused").getBoolean(result)!=pause)throw new AssertionError("Unexpected private notification recovery policy");
+    }
     public static void main(String[] args)throws Exception{
         try{policy=Class.forName("ai.phoenix.mobile.LocalNoticePolicy");}
         catch(ClassNotFoundException missing){throw new AssertionError("Private background notifications need separate durable cursors",missing);}
@@ -38,6 +44,13 @@ public final class LocalNoticePolicyProbe {
         check(true,true,zero,value(1,9007199254740992L,1),0,true,"IGNORE",0,0,0,0);
         check(true,true,prior,value(90,15,18),2,false,"SEEN",0,100,15,20);
         check(true,true,prior,value(101,14,21),7,true,"SEEN",0,101,14,21);
-        System.out.println("Verified: no replay, split monotonic cursors, visual acknowledgement, disabled notifications, invalid projections and stable selection.");
+        Method retry=policy.getDeclaredMethod("retry",int.class,int.class,boolean.class,boolean.class);
+        retry(retry,5,0,true,true,10,1,false);
+        retry(retry,10,1,true,true,20,2,false);
+        retry(retry,20,2,true,true,40,3,true);
+        retry(retry,40,2,true,false,60,0,false);
+        retry(retry,60,0,true,false,60,0,false);
+        retry(retry,20,2,false,false,5,0,false);
+        System.out.println("Verified: independent cursors, no replay, visible acknowledgement and bounded rejection recovery.");
     }
 }

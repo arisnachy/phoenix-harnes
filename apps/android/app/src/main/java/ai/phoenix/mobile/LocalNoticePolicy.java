@@ -16,6 +16,17 @@ final class LocalNoticePolicy {
         final Cursors next;
         Decision(Action action,long sequence,Cursors next){this.action=action;this.sequence=sequence;this.next=next;}
     }
+    static final class Retry {
+        final int seconds,rejections;final boolean paused;
+        Retry(int seconds,int rejections,boolean paused){this.seconds=seconds;this.rejections=rejections;this.paused=paused;}
+    }
+    /** Refused access pauses fast polling; ordinary outages continue bounded automatic recovery. */
+    static Retry retry(int seconds,int rejections,boolean failed,boolean rejected){
+        if(!failed)return new Retry(5,0,false);
+        int delay=Math.min(60,Math.max(5,Math.min(60,seconds))*2);
+        int count=rejected?Math.min(3,Math.max(0,rejections)+1):0;
+        return new Retry(delay,count,count>=3);
+    }
     private LocalNoticePolicy(){}
     static boolean validSequence(long value){return value>=0&&value<=MAX_SEQUENCE;}
     /** Callers must commit a proposed ALERT only after successfully posting its notification. */

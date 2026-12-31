@@ -12,7 +12,7 @@ public final class LocalNoticeJob extends JobService {
         new Thread(()->{
             LocalNoticeService.PollResult result=LocalNoticeService.pollOnce(this,()->running==params&&!LocalNoticeService.running());
             new Handler(Looper.getMainLooper()).post(()->{
-                if(running!=params)return;running=null;jobFinished(params,result==LocalNoticeService.PollResult.RETRY);
+                if(running!=params)return;running=null;jobFinished(params,result==LocalNoticeService.PollResult.RETRY||result==LocalNoticeService.PollResult.REJECTED);
             });
         },"phoenix-private-notice-fallback").start();return true;
     }

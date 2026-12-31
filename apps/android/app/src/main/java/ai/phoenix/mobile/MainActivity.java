@@ -470,7 +470,9 @@ public final class MainActivity extends Activity {
             long checked=LocalNoticeService.lastContact(prefs);
             String time=checked>0?java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.DEFAULT,java.text.DateFormat.SHORT,new java.util.Locale("es","DO")).format(new java.util.Date(checked)):"Sin contacto";
             LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(24),dp(12),dp(24),dp(12));
-            content.addView(label("Último contacto: "+time+". "+(LocalNoticeService.running()?"Conexión privada activa.":"Android puede estar aplazando la conexión.")+" Las notificaciones usan tu vínculo privado, sin Firebase. Android puede retrasarlas en reposo.",14,GRAY,false));
+            String linkState=LocalNoticeService.awaitingAuthorization()?"Acceso no confirmado. Se reintentará sin borrar tu vínculo."
+                :LocalNoticeService.running()?"Servicio de avisos activo.":"Android puede estar aplazando la conexión.";
+            content.addView(label("Último contacto: "+time+"\n"+linkState+" Las notificaciones usan tu vínculo privado, sin Firebase. Android puede retrasarlas en reposo.",14,GRAY,false));
             Switch preview=new Switch(this);preview.setText("Mostrar texto del mensaje al desbloquear");preview.setChecked(LocalNoticeService.previews(prefs));
             preview.setOnCheckedChangeListener((v,checkedPreview)->LocalNoticeService.setPreview(this,checkedPreview));content.addView(preview);
             new AlertDialog.Builder(this).setTitle("Notificaciones privadas de Finix").setView(content)

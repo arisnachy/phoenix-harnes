@@ -22,11 +22,11 @@ public final class LocalNoticeService extends Service {
         CONTACT="localNoticeLastContact",POSTED_ID="localNoticePostedId",POSTED_SEQ="localNoticePostedSeq";
     private static final Object LEDGER=new Object();
     private static final AtomicBoolean polling=new AtomicBoolean();
-    private static volatile boolean foreground,alive;
+    private static volatile boolean foreground,alive,accessRejected;
     private ScheduledExecutorService timer;
-    private int retrySeconds=5;
+    private int retrySeconds=5, consecutiveRejections;
     interface Guard{boolean active();}
-    enum PollResult{OK,SKIP,RETRY}
+    enum PollResult{OK,SKIP,RETRY,REJECTED}
     static SharedPreferences prefs(Context c){return c.getSharedPreferences("private",0);}
     static boolean enabled(SharedPreferences p){return p.getBoolean(ENABLED,false);}
     static boolean previews(SharedPreferences p){return p.getBoolean(PREVIEW,false);}
@@ -38,6 +38,7 @@ public final class LocalNoticeService extends Service {
         }
     }
     static boolean running(){return alive;}
+    static boolean awaitingAuthorization(){return accessRejected;}
     static void foreground(boolean shown){foreground=shown;}
     static boolean backgroundAllowed(SharedPreferences p,String target){
         return enabled(p)&&!foreground&&!CallService.ownsPolling()&&!target.isEmpty()&&target.equals(p.getString("target",""));
@@ -98,7 +99,7 @@ public final class LocalNoticeService extends Service {
                 if(!target.equals(p.getString("target","")))return false;
                 if(!addCursors(p.edit().putBoolean(ENABLED,true).putBoolean(PREVIEW,preview),binding,latest).commit())return false;
             }
-            NativeNoticeWatch.cancel(c);ReplyWatch.cancel(c);ensureScheduled(c);return true;
+            accessRejected=false;NativeNoticeWatch.cancel(c);ReplyWatch.cancel(c);ensureScheduled(c);return true;
         }catch(Exception unavailable){return false;}
     }
     static boolean start(Context c){
@@ -113,7 +114,7 @@ public final class LocalNoticeService extends Service {
             posted=p.getInt(POSTED_ID,0);p.edit().remove(ENABLED).remove(PREVIEW).remove(BINDING).remove(NOTICE).remove(REPLY)
                 .remove(DELIVERY).remove(CONTACT).remove(POSTED_ID).remove(POSTED_SEQ).commit();
         }
-        c.getSystemService(JobScheduler.class).cancel(JOB_ID);if(posted!=0)manager(c).cancel(posted);
+        accessRejected=false;c.getSystemService(JobScheduler.class).cancel(JOB_ID);if(posted!=0)manager(c).cancel(posted);
         c.stopService(new Intent(c,LocalNoticeService.class));
     }
     static JSONObject foregroundRead(SharedPreferences p)throws Exception{
@@ -129,6 +130,7 @@ public final class LocalNoticeService extends Service {
         int mask=0;boolean dismiss=false;JSONArray rows=snapshot.optJSONArray("messages");
         synchronized(LEDGER){
             if(!enabled(p)||!binding.equals(identity(p.getString("target",""))))return;
+            accessRejected=false;
             long posted=p.getLong(POSTED_SEQ,0);
             if(rows!=null)for(int i=0;i<rows.length();i++){
                 JSONObject row=rows.optJSONObject(i);if(row==null)continue;long s=row.optLong("seq",-1);String role=row.optString("role");
@@ -161,11 +163,13 @@ public final class LocalNoticeService extends Service {
     static PollResult pollOnce(Context c,Guard guard){
         SharedPreferences p=prefs(c);String target=p.getString("target",""),binding=identity(target);
         if(binding.isEmpty()||!current(c,target,guard)||!polling.compareAndSet(false,true))return PollResult.SKIP;
+        boolean cursorAuthorized=false;
         try{
             channels(c);boolean notices=available(c,NOTICE_CHANNEL),replies=available(c,REPLY_CHANNEL);
             if(!notices&&!replies)return PollResult.SKIP;
             JSONObject snapshot=Channel.shared(p).notificationRequest(new JSONObject().put("kind","session.read").put("notificationsOnly",true),target,true);
             if(!current(c,target,guard))return PollResult.SKIP;
+            cursorAuthorized=true;accessRejected=false;
             if(snapshot.optBoolean("deleted")){
                 Channel.shared(p).replaceNotificationChat(snapshot,target);
                 synchronized(LEDGER){int old=p.getInt(POSTED_ID,0);
@@ -204,6 +208,11 @@ public final class LocalNoticeService extends Service {
                 if(old!=0&&old!=id)manager(c).cancel(old);
             }
             return PollResult.OK;
+        }catch(Channel.AccessRejected denied){
+            if(!current(c,target,guard))return PollResult.SKIP;
+            // A preview can become stale between two authorized reads; it is not a revoked device.
+            if(cursorAuthorized)return PollResult.RETRY;
+            accessRejected=true;return PollResult.REJECTED;
         }catch(Exception offline){return PollResult.RETRY;}finally{polling.set(false);}
     }
     private Notification serviceNotification(){
@@ -229,7 +238,10 @@ public final class LocalNoticeService extends Service {
             if(!enabled(prefs(this))||!prefs(this).contains("target")||!available(this,LINK_CHANNEL)||
                 (!available(this,REPLY_CHANNEL)&&!available(this,NOTICE_CHANNEL))){stopSelf();return;}
             PollResult result=pollOnce(this,()->alive);
-            retrySeconds=result==PollResult.RETRY?Math.min(60,retrySeconds*2):5;
+            LocalNoticePolicy.Retry retry=LocalNoticePolicy.retry(retrySeconds,consecutiveRejections,
+                result==PollResult.RETRY||result==PollResult.REJECTED,result==PollResult.REJECTED);
+            retrySeconds=retry.seconds;consecutiveRejections=retry.rejections;
+            if(retry.paused){stopSelf();return;}
             schedule(Math.max(retrySeconds,PhoneTools.conserve(this)?30:5));
         },seconds,TimeUnit.SECONDS);}catch(RejectedExecutionException stopped){}
     }
