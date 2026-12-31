@@ -12,6 +12,7 @@ import {
 } from './proactivity-tools.ts'
 import type { WakeEngine, WakeTrigger } from './wake-engine.ts'
 import {
+  assertWakeRuleOwner,
   createWakeTriggerListTool,
   createWakeTriggerTool,
 } from './wake-tools.ts'
@@ -64,6 +65,8 @@ async function manageRoutine(
   value: string,
   taskOperation: (id: string) => Promise<ProactivityTask>,
   wakeOperation: (id: string) => Promise<WakeTrigger>,
+  wake:WakeEngine,
+  agentId:string|undefined,
 ): Promise<Record<string, JsonValue>> {
   const parsed = routineId(value)
   if (parsed.kind === 'task') {
@@ -73,7 +76,9 @@ async function manageRoutine(
       : 'condition'
     return tagged('task', kind, task)
   }
-  return tagged('event', 'event', await wakeOperation(parsed.id))
+  assertWakeRuleOwner(await wake.get(parsed.id),agentId)
+  const { gmailAccountHash:_gmail,localFileBinding:_binding,...visible }=await wakeOperation(parsed.id)
+  return tagged('event','event',visible)
 }
 
 /**
@@ -209,7 +214,7 @@ export function createRoutineTools(
       schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
-    async execute(args) { return manageRoutine(args.id, taskOperation, wakeOperation) },
+    async execute(args,exec) { return manageRoutine(args.id, taskOperation, wakeOperation,wake,exec.agent?.id) },
     presentCall(args) { return { card: 'generic', title: `${verb} routine`, kind: 'execute', rawInput: args.id } },
   })
 

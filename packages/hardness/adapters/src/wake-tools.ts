@@ -13,6 +13,16 @@ import type {
   WakeTrigger,
 } from './wake-engine.ts'
 
+/**
+ * Ensure a protected watch is accessible only from its owner conversation.
+ * @param rule - The native wake rule.
+ * @param agentId - Caller conversation id.
+ */
+export function assertWakeRuleOwner(rule:WakeTrigger|undefined,agentId:string|undefined):void{
+  if((rule?.gmailAccountHash!==undefined||rule?.localFileBinding!==undefined)&&rule.targetAgentId!==agentId)
+    throw new ToolArgsError(['This watch belongs to another conversation.'])
+}
+
 function targetAgent(exec: ToolRunContext): string | undefined {
   return exec.agent?.id
 }
@@ -149,7 +159,8 @@ export function createWakeTriggerListTool(engine: WakeEngine): ToolDefinition {
     },
     async execute(_args, exec) {
       return (await engine.list())
-        .filter(rule => rule.gmailAccountHash === undefined || rule.targetAgentId === exec.agent?.id).map(triggerView)
+        .filter(rule => (rule.gmailAccountHash === undefined && rule.localFileBinding === undefined)
+          || rule.targetAgentId === exec.agent?.id).map(triggerView)
     },
     presentCall() {
       return { card: 'generic', title: 'Phoenix wake triggers', kind: 'read' }
@@ -174,8 +185,7 @@ function managementTool(
     },
     async execute(args, exec) {
       const existing = await engine.get(args.id)
-      if (existing?.gmailAccountHash !== undefined && existing.targetAgentId !== exec.agent?.id)
-        throw new ToolArgsError(['Gmail watch belongs to another conversation.'])
+      assertWakeRuleOwner(existing,exec.agent?.id)
       return triggerView(await operation(args.id))
     },
     presentCall(args) {

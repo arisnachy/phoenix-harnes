@@ -92,6 +92,32 @@ function wakePrompt(input: WakeExecution): string {
   return lines.join('\n')
 }
 
+const LOCAL_FILE_NOTICE_PLUGIN='hardness-local-file-wake'
+function localFileNotice(input:WakeExecution):string{
+  const { trigger,event }=input,path=event.attributes.path
+  const labels:Record<string,string>={ 'file.created':'creado','file.modified':'modificado','file.deleted':'eliminado' }
+  const label=Object.hasOwn(labels,event.eventType)?labels[event.eventType]:undefined
+  if(!label||trigger.source!=='local-filesystem'||event.source!=='local-filesystem'||trigger.eventType!==event.eventType
+    ||trigger.mode!=='notify'||!trigger.targetAgentId||typeof path!=='string'||!path||path.length>1024||/[`\\:\p{Cc}\p{Cf}]/u.test(path)
+    ||path.split('/').some(part=>!part||part==='.'||part==='..'))throw Error('Invalid scoped local file notice')
+  return 'Aviso local: archivo '+label+'.\nArchivo: `'+path+'`\nDetectado: '+event.occurredAt
+}
+async function deliverLocalFileNotice(parent:Agent,input:WakeExecution):Promise<WakeDispatchResultSummary>{
+  const text=localFileNotice(input)
+  const delivered=()=>parent.session.events.some(event=>event.type==='assistant/message'&&event.data.message.source.provider==='phoenix-host'
+    &&event.data.message.source.model==='local-file-wake'&&event.data.message.content.length===1
+    &&event.data.message.content[0]?.type==='text'&&event.data.message.content[0].text===text)
+  if(delivered())return { summary:'Native local file notice already committed' }
+  const idle=()=>parent.status==='idle'
+  if(!idle()||!await waitForIdle(parent,1000)||!idle())throw new WakeDeferredError('foreground work is active')
+  if(delivered())return { summary:'Native local file notice already committed' }
+  parent.followup(createUserMessage({ content:[{ type:'text',text }],source:{ kind:'plugin',plugin:LOCAL_FILE_NOTICE_PLUGIN,form:'notice',
+    summary:boundContextSummary(text.split('\n')[0]??'') } }))
+  if(!await waitForIdle(parent,15_000)||!delivered())throw Error('Native file notification delivery not confirmed')
+  return { summary:'Native local file notice committed to owner chat' }
+}
+type WakeDispatchResultSummary={ summary:string }
+
 /**
  * Create the wake executor that hands matched events to a live Phoenix agent.
  * @param agents - Registry view used to resolve the requested or fallback agent.
@@ -104,6 +130,7 @@ export function createWakeExecutor(
   return {
     async execute(input) {
       const targetId = input.trigger.targetAgentId
+      if(input.trigger.localFileBinding!==undefined&&!targetId)throw Error('Local file watch has no exact owner session')
       // A trigger belongs to the exact session that created it. Never fall back
       // to a different user's open conversation when the original is closed.
       const needsResume = targetId !== undefined && agents.get(targetId as never) === undefined
@@ -118,6 +145,7 @@ export function createWakeExecutor(
         : undefined
       try {
         const parent = resumed?.agent ?? chooseAgent(agents, targetId)
+        if(input.trigger.localFileBinding!==undefined)return await deliverLocalFileNotice(parent,input)
         const gmail = input.trigger.gmailAccountHash !== undefined
         const parentIdle=()=>parent.status==='idle'
         if (gmail && (!parentIdle() || !await waitForIdle(parent, 1000) || !parentIdle())) {

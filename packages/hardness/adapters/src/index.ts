@@ -60,6 +60,8 @@ import { wakeEvent } from './wake-engine.ts'
 import { createWakeExecutor, installWakeRuntime } from './wake-runtime.ts'
 import { createWakeTools } from './wake-tools.ts'
 import { createGmailWakeTools, gmailWakeToolGuard, installGmailWatchApproval } from './gmail-wake-tools.ts'
+import { createLocalFileWakeTools, installLocalFileWatchApproval } from './local-file-wake-tools.ts'
+import { LocalFileWakeFeed, LocalFileWakeLedger, installLocalFileWakeFeed } from './local-file-wake-feed.ts'
 import { createGmailBrokerFeedSource, GmailWakeFeed, GmailWakeLedger, installGmailWakeFeed, type GmailBroker } from './gmail-wake-feed.ts'
 import { createRoutineTools } from './routine-tools.ts'
 import { installRoutineProtocol } from './routine-protocol.ts'
@@ -517,6 +519,7 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
   const wake = acquireWakeEngine(wakeLedgerPath(config))
   disposers.push(() =>{  wake.release() })
   const gmailLedger = new GmailWakeLedger(wakeLedgerPath(config) + '.gmail.json')
+  const localFileLedger = new LocalFileWakeLedger(wakeLedgerPath(config) + '.local-files.json')
   const reality = acquireRealityContext(realityConfigFromEnvironment())
   disposers.push(() =>{  reality.release() })
 
@@ -681,6 +684,8 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
       disposers.push(installGmailWatchApproval(ctx))
       disposers.push(ctx.tools.guard(gmailWakeToolGuard))
       for (const tool of createGmailWakeTools(wake.engine, gmailLedger)) disposers.push(ctx.tools.register(tool))
+      disposers.push(installLocalFileWatchApproval(ctx))
+      for (const tool of createLocalFileWakeTools(wake.engine, localFileLedger)) disposers.push(ctx.tools.register(tool))
       for (const tool of createWakeTools(wake.engine)) {
         disposers.push(ctx.tools.register(tool))
       }
@@ -783,6 +788,8 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
       const gmailSource = createGmailBrokerFeedSource(() => (ctx.get as unknown as (name: string) => unknown)('googleApi') as GmailBroker | undefined)
       const gmailFeed = new GmailWakeFeed(wake.engine, gmailLedger, gmailSource)
       disposers.push(installGmailWakeFeed(gmailFeed, () => {ctx.logger.warn('Gmail wake ledger check failed')}))
+      disposers.push(installLocalFileWakeFeed(new LocalFileWakeFeed(wake.engine, localFileLedger),
+        () => {ctx.logger.warn('Local file wake ledger check failed')}))
       if (cloudClient !== undefined) {
         disposers.push(installBinanceCloudWakeBridge(
           ctx, cloudClient, join(dirname(binancePaperLedgerPath()), 'phoenix-cloud-paper-events.json'),

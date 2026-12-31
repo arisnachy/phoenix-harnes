@@ -45,6 +45,31 @@ describe('Agent', () => {
     expect(adapter.requests).toHaveLength(1)
     await ctx.fiber.dispose()
   })
+  it('delivers a native exact-file notice without calling a model, while ordinary text retains the model route',async()=>{
+    const adapter=new MockAdapter([textResponse('respuesta humana')]),ctx=await harness(adapter)
+    const agent=ctx.agentLoop.create(SessionId('local-file-notice'),{ provider:'mock',model:'mock' })
+    const text='Aviso local: archivo creado.\nArchivo: `incoming/report.txt`\nDetectado: 2026-12-31T07:00:00.000Z'
+    try{
+      agent.followup(createUserMessage({ content:[{ type:'text',text }],source:{ kind:'plugin',plugin:'hardness-local-file-wake',
+        form:'notice',summary:'Aviso local: archivo creado.' } }))
+      await agent.whenIdle();expect(adapter.requests).toHaveLength(0)
+      const visible=agent.session.events.findLast(event=>event.type==='assistant/message')
+      expect(visible?.type==='assistant/message'&&visible.data.message.source).toMatchObject({ provider:'phoenix-host',model:'local-file-wake' })
+      expect(visible?.type==='assistant/message'&&visible.data.message.content).toEqual([{ type:'text',text }])
+      send(agent,text);await agent.whenIdle();expect(adapter.requests).toHaveLength(1)
+    }finally{await ctx.fiber.dispose()}
+  })
+  it('does not dispatch an invalid privileged local-file notice through a model',async()=>{
+    const adapter=new MockAdapter([textResponse('unexpected')]),ctx=await harness(adapter)
+    const agent=ctx.agentLoop.create(SessionId('invalid-file-notice'),{ provider:'mock',model:'mock' })
+    try{
+      agent.followup(createUserMessage({ content:[{ type:'text',text:'Aviso local: archivo creado.\nArchivo: `../secret`\nDetectado: 2026-12-31T07:00:00.000Z' }],
+        source:{ kind:'plugin',plugin:'hardness-local-file-wake',form:'notice',summary:'Aviso local: archivo creado.' } }))
+      await agent.whenIdle();expect(adapter.requests).toHaveLength(0)
+      const result=agent.session.events.findLast(event=>event.type==='assistant/message')
+      expect(result?.type==='assistant/message'&&result.data.message.content).toEqual([{ type:'text',text:'No se pudo verificar el aviso local de archivo.' }])
+    }finally{await ctx.fiber.dispose()}
+  })
   it('uses the authenticated input transport in the actual model request and clears it on the next turn', async () => {
     const adapter = new MockAdapter([textResponse('ok'), textResponse('ok'), textResponse('ok'), textResponse('ok')])
     const ctx = await harness(adapter)

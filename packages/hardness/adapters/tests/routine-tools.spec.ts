@@ -295,4 +295,18 @@ describe('Phoenix Routine facade', () => {
     }, {} as never)
     expect((await wake.get('wake-1'))?.matchers[0]?.value).toBe(huge)
   })
+  it.each(['local-filesystem','gmail'] as const)('protects native %s rule management through the routine facade',async (source)=>{
+    const state=engines(),tools=createRoutineTools(state.proactivity,state.wake)
+    const rule=await state.wake.create({ title:'Private watch',source,eventType:source==='gmail'?'email.received':'file.created',
+      instruction:'Notify only',mode:'notify',createdBy:'user',targetAgentId:'owner-chat',
+      ...(source==='gmail'?{ gmailAccountHash:'a'.repeat(64) }:{ localFileBinding:'a'.repeat(64) }) })
+    const cancel=tools.find(candidate=>candidate.name==='phoenix_routine_cancel')!
+    await expect(cancel.execute({ id:'event:'+rule.id },{ agent:{ id:'other-chat' } } as never)).rejects.toThrow('another conversation')
+    expect((await state.wake.get(rule.id))?.status).toBe('active')
+    const result=await cancel.execute({ id:'event:'+rule.id },{ agent:{ id:'owner-chat' } } as never)
+    expect(result).toMatchObject({ status:'cancelled' })
+    expect(result).not.toHaveProperty('localFileBinding')
+    expect(result).not.toHaveProperty('gmailAccountHash')
+  })
+
 })
