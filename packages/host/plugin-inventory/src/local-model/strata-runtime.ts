@@ -4,7 +4,7 @@ import { readdir, realpath, stat, readFile, writeFile, rename, rm } from 'node:f
 import { basename, resolve, join, isAbsolute } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { callStrataTool, invalidateStrataLibrary } from './strata-library.ts'
-import { assertNoUntrackedStrata, recoverPreviousOwnedStrata, rememberStrataOwnerReceipt } from './strata-duplicate-recovery.ts'
+import { assertNoUntrackedStrata, recoverPreviousOwnedStrata, recoverReplacedManagedStrata, rememberStrataOwnerReceipt } from './strata-duplicate-recovery.ts'
 import { verifyStrataExpertResidency } from './strata-residency.ts'
 import { discoverStrata, ensureStrataControl, holdStrataLifecycle, waitForStrataMaintenance } from './strata-manager.ts'
 import type { LocalModelCatalogEntry } from './types.js'
@@ -415,11 +415,13 @@ export function releaseExitedStrata(pid: number | undefined, release: () => void
  * Start only the exact locally prepared variant. Never claim a foreign server or force-stop a model.
  * @param model - Exact installed model selected for startup.
  * @param port - Loopback port for the managed inference server.
+ * @param recoverReplacedOwner - Enable bounded recovery of the previous managed lease in always-on mode.
  * @returns Verified loopback URL, optional process ID, and a graceful stop handle for the managed instance.
  */
 export async function startInstalledStrata(
   model: StrataEntry,
   port: number,
+  recoverReplacedOwner = false,
 ): Promise<{ baseUrl: string; pid?: number; releaseIfExited: () => boolean; stop: () => Promise<void> }> {
   await waitForStrataMaintenance(180_000)
   const release = holdStrataLifecycle()
@@ -472,6 +474,29 @@ export async function startInstalledStrata(
             release()
           } }
         }
+      }
+    }
+    // A managed always-on profile can recover its exact previously reserved
+    // port when a verified official replacement outlived the old owner.
+    // On-demand and unverified servers retain the original refusal.
+    if (recoverReplacedOwner && running.length === 1 && !status.loading && obj(status.install).running !== true) {
+      const control = discoverStrata()
+      if (await recoverReplacedManagedStrata(control.installRoot, control.python, {
+        id: model.id, modelName: model.strataModelName, context: model.contextWindow,
+        ...(model.profileHash === undefined ? {} : { profileHash: model.profileHash }),
+        ...(model.vision === undefined ? {} : { vision: model.vision }),
+      }, () => callStrataTool('strata_status', { hardware:false }, 15_000),
+      port => callStrataTool('strata_stop', { port, force:false }, 120_000))) {
+        const after = obj(await callStrataTool('strata_status', { hardware:false }))
+        if (after.loading || obj(after.install).running === true || rows(after.running).length !== 0) {
+          throw new Error('Strata changed during recovery; no second model was started')
+        }
+        const rechecked = (await discoverProfiles(catalog, after)).find(x => x.id === model.id)
+        if (!rechecked || rechecked.profileHash !== model.profileHash || rechecked.contextWindow !== model.contextWindow
+          || rechecked.strataModelName !== model.strataModelName) {
+          throw new Error('Strata profile changed during recovery; no model was started')
+        }
+        running = []
       }
     }
     if (running.length || status.loading || obj(status.install).running === true) {
