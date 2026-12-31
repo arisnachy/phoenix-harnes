@@ -21,6 +21,9 @@ export { isFileAdmissionError } from './error.ts'
 export type { AttachmentErrorCode, FileAdmissionErrorCode, ImageAdmissionErrorCode } from './error.ts'
 export { admitEncodedFiles, admitEncodedImages } from './admission.ts'
 export { isTextFile, projectFileContent } from './file-content.ts'
+export { exportDocx, exportXlsx, exportPptx, zipOffice } from './office-export.ts'
+export { exportTextPdf } from './office-text-pdf.ts'
+export { editXlsxCopy } from './office-xlsx-edit.ts'
 export type { FileContentFormat, FileContentProjection } from './file-content.ts'
 export type {
   AttachmentId as AttachmentIdType,
@@ -55,7 +58,7 @@ export abstract class AttachmentStore extends Service {
   /** Deployment-resolved image policy used by authoritative and fast-path validation. */
   abstract readonly imageLimits: ImageAttachmentLimits
 
-  /** Deployment-resolved limits for arbitrary file uploads. Byte caps are omitted by default so the selected model/provider route owns size acceptance. */
+  /** Deployment-resolved file upload limits. By default the selected model/provider route owns size acceptance. */
   readonly fileLimits: FileAttachmentLimits = Object.freeze({
     maxFilesPerMessage: 20,
   })

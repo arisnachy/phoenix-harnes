@@ -1,6 +1,6 @@
 /** Deterministic, bounded projection of durable files into model-readable text. */
 
-import { unzipSync } from 'fflate'
+import { projectOfficeText } from './office-text.ts'
 import type { FileAttachmentRef } from './types.ts'
 
 /** The recognized projection kind, useful for diagnostics and UI previews. */
@@ -54,10 +54,11 @@ export function projectFileContent(
   if (ref.mediaType.toLowerCase() === PDF_MEDIA_TYPE || PDF_NAME.test(ref.name ?? '')) {
     const text = pdfText(data)
     if (text.length > 0) return boundedProjection(text, 'pdf', maxBytes, data.byteLength > maxBytes)
+    return undefined
   }
   if (OFFICE_MEDIA_TYPES.test(ref.mediaType) || OFFICE_NAMES.test(ref.name ?? '')) {
-    const text = officeOpenXmlText(data, ref.name)
-    if (text.length > 0) return boundedProjection(text, 'office-open-xml', maxBytes, data.byteLength > maxBytes)
+    const result = projectOfficeText(data, ref.name, ref.mediaType)
+    return result === undefined ? undefined : boundedProjection(result.text, 'office-open-xml', maxBytes, data.byteLength > maxBytes || result.truncated)
   }
   const printable = printableText(data)
   if (printable.length > 0) return boundedProjection(printable, 'printable-binary', maxBytes, data.byteLength > maxBytes)
@@ -85,50 +86,6 @@ function boundedProjection(
     format,
     truncated: sourceTruncated || text.length > maxBytes,
   }
-}
-
-function officeOpenXmlText(data: Uint8Array, name: string | undefined): string {
-  let entries: Record<string, Uint8Array>
-  try {
-    entries = unzipSync(data)
-  } catch {
-    return ''
-  }
-  const paths = Object.keys(entries)
-    .filter(path => officeXmlPath(path, name))
-    .sort()
-  return paths.map(path => xmlText(entries[path] as Uint8Array)).filter(Boolean).join(' ')
-}
-
-function officeXmlPath(path: string, name: string | undefined): boolean {
-  if (name?.toLowerCase().endsWith('.docx')) return path === 'word/document.xml'
-  if (name?.toLowerCase().endsWith('.pptx')) return /^ppt\/slides\/slide\d+\.xml$/iu.test(path)
-  if (name?.toLowerCase().endsWith('.xlsx')) {
-    return path === 'xl/sharedStrings.xml' || /^xl\/worksheets\/sheet\d+\.xml$/iu.test(path)
-  }
-  return /^(?:word\/document\.xml|ppt\/slides\/slide\d+\.xml|xl\/(?:sharedStrings|worksheets\/sheet\d+)\.xml)$/iu.test(path)
-}
-
-function xmlText(data: Uint8Array): string {
-  const source = new TextDecoder('utf-8', { fatal: false }).decode(data)
-  return decodeXmlEntities(source
-    .replace(/<[^>]*>/gu, ' ')
-    .replace(/\s+/gu, ' ')
-    .trim())
-}
-
-function decodeXmlEntities(value: string): string {
-  return value.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/giu, (_match, entity: string) => {
-    if (entity.toLowerCase() === 'amp') return '&'
-    if (entity.toLowerCase() === 'lt') return '<'
-    if (entity.toLowerCase() === 'gt') return '>'
-    if (entity.toLowerCase() === 'quot') return '"'
-    if (entity.toLowerCase() === 'apos') return "'"
-    const code = entity.toLowerCase().startsWith('#x')
-      ? Number.parseInt(entity.slice(2), 16)
-      : Number.parseInt(entity.slice(1), 10)
-    return Number.isSafeInteger(code) ? String.fromCodePoint(code) : ''
-  })
 }
 
 function pdfText(data: Uint8Array): string {
@@ -170,6 +127,17 @@ function pdfLiteral(source: string, start: number): { text: string; end: number 
       const next = source[index + 1]
       if (next === undefined) return undefined
       const escapes: Record<string, string> = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f' }
+      const octal = /^[0-7]{1,3}/u.exec(source.slice(index + 1, index + 4))?.[0]
+      if (octal !== undefined) {
+        const byte = Number.parseInt(octal, 8) % 256
+        value += new TextDecoder('windows-1252').decode(Uint8Array.of(byte))
+        index += octal.length
+        continue
+      }
+      if (next === '\r' || next === '\n') {
+        index += next === '\r' && source[index + 2] === '\n' ? 2 : 1
+        continue
+      }
       value += escapes[next] ?? next
       index += 1
       continue

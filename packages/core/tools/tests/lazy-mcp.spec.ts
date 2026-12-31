@@ -2424,3 +2424,33 @@ it.each([
   expect(options.tools.map(t=>t.name).includes('image_generation')).toBe(admitted)
   if(!admitted)expect(result.value).toMatchObject({ selected:0 })
 })
+
+it.each([
+  ['Crea una hoja Excel con cantidades y precios.', ['phoenix_office_create'], ['write','pwsh']],
+  ['Hazme una hoja de prueba en Excel con ingresos y gastos.', ['phoenix_office_create'], ['write','pwsh']],
+  ['Edita el archivo Excel adjunto y cambia la celda B2 a 10.', ['phoenix_office_edit_xlsx','phoenix_office_read'], ['pwsh','write']],
+  ['Edita el archivo Excel de mi carpeta de trabajo y cambia B2 a 10.', ['phoenix_office_read_path','phoenix_office_edit_path'], ['pwsh','write']],
+  ['Lee el documento Word de mi carpeta local.', ['phoenix_office_read_path'], ['phoenix_office_edit_path','write']],
+  ['Abre ventas.xlsx', ['phoenix_office_read_path'], ['phoenix_office_edit_path']],
+  ['Lee el Word adjunto que tenia en mi carpeta local.', ['phoenix_office_read'], ['phoenix_office_read_path']],
+  ['Genera una presentación PowerPoint sobre ventas.', ['phoenix_office_create'], ['write']],
+  ['Puedes crear un PDF de instrucciones para el equipo.', ['phoenix_office_create'], ['write']],
+  ['No generes un documento Word.', [], ['phoenix_office_create']],
+  ['Explícame cómo usar Excel.', [], ['phoenix_office_create']],
+  ['Crea un informe científico PDF.', [], ['phoenix_office_create']],
+] as const)('offers only the native Office capability for %s', async (text, expected, excluded) => {
+  const adapter = new NavigationAdapter([{ text:'Done.' }])
+  const ctx=await mountAgentLoop(adapter)
+  const operations=['phoenix_office_create','phoenix_office_read','phoenix_office_edit_xlsx','phoenix_office_read_path',
+    'phoenix_office_edit_path','pwsh','write','glob','read','fs_status']
+  for(const name of operations)ctx.tools.register(tool(name))
+  const agent=ctx.agentLoop.create(SessionId('native-office-release'),{ provider:'phoenix-local',model:'navigation-test' })
+  try{
+    const idle=waitForIdle(ctx,agent)
+    agent.followup(message(text,{ kind:'user' }))
+    await idle
+    const names=adapter.requests[0]?.tools?.map(item=>item.name)??[]
+    for(const name of expected)expect(names).toContain(name)
+    for(const name of excluded)expect(names).not.toContain(name)
+  }finally{await ctx.fiber.dispose()}
+})
