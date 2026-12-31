@@ -65,12 +65,29 @@ export async function startDesktopWindowPresence(root:HTMLElement):Promise<boole
       state=next
     }finally{checking=false}
   }
-  const timer=window.setInterval(()=>{void tick()},5000)
-  window.addEventListener('pagehide',()=>{
-    clearInterval(timer)
+  let timer:number|undefined
+  const startTimer=()=>{if(timer===undefined)timer=window.setInterval(()=>{void tick()},5000)}
+  const wake=()=>{if(!reloading){startTimer();void tick()}}
+  const visible=()=>{if(document.visibilityState==='visible')wake()}
+  const hide=(event?:PageTransitionEvent)=>{
+    clearInterval(timer);timer=undefined
+    // Back/forward cache suspends the page, not the tab. Retain the lease and
+    // re-establish presence immediately when the same page is restored.
+    if(event?.persisted)return
     window.removeEventListener('input',onInput,true)
     window.removeEventListener('keydown',onInput,true)
+    window.removeEventListener('pageshow',wake)
+    window.removeEventListener('focus',wake)
+    window.removeEventListener('online',wake)
+    window.removeEventListener('pagehide',hide)
+    document.removeEventListener('visibilitychange',visible)
     if(!reloading)void fetch(ENDPOINT,{ ...payload('release',id),keepalive:true }).catch(()=>{})
-  },{ once:true })
+  }
+  startTimer()
+  window.addEventListener('pageshow',wake)
+  window.addEventListener('focus',wake)
+  window.addEventListener('online',wake)
+  window.addEventListener('pagehide',hide)
+  document.addEventListener('visibilitychange',visible)
   return true
 }
