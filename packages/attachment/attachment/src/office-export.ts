@@ -4,7 +4,9 @@
  * Shared by Space and native attachment delivery.
  * Imported Office files remain preserved as original binary attachments.
  */
-import { buildSheetChartParts, parseSheetCharts, type ChartEntry } from './office-sheet-charts.ts'
+import { buildSheetChartParts, chartDocument, parseSheetCharts, type ChartEntry } from './office-sheet-charts.ts'
+import { preparePresentation, renderPresentationPage } from './office-presentation-design.ts'
+import { presentationChartWorkbook } from './office-presentation-chart.ts'
 
 const xml=(value:string):string=>value.replace(/&/gu,'&amp;').replace(/</gu,'&lt;')
   .replace(/>/gu,'&gt;').replace(/"/gu,'&quot;').replace(/'/gu,'&apos;')
@@ -22,14 +24,14 @@ function crc32(bytes:Buffer):number {
   return (n^0xffffffff)>>>0
 }
 /**
- * Build an uncompressed ZIP archive for Office XML parts, enforcing per-entry size bounds.
- * @param entries - Named archive entries containing UTF-8 XML or text.
+ * Build an uncompressed ZIP archive for Office XML and internal binary parts, enforcing per-entry size bounds.
+ * @param entries - Named archive entries containing UTF-8 XML or internal binary parts.
  * @returns ZIP bytes with local headers and central directory.
  */
-export function zipOffice(entries:readonly { name:string;data:string }[]):Buffer {
+export function zipOffice(entries:readonly { name:string;data:string|Uint8Array }[]):Buffer {
   const local:Buffer[]=[];const central:Buffer[]=[];let offset=0
   for(const item of entries){
-    const name=toBytes(item.name);const data=toBytes(item.data)
+    const name=toBytes(item.name);const data=typeof item.data==='string'?toBytes(item.data):Buffer.from(item.data)
     if(name.length>65535||data.length>20_000_000)throw new Error('Archivo Office demasiado grande')
     const crc=crc32(data)
     const header=Buffer.alloc(30)
@@ -57,15 +59,6 @@ function docRel(id:string,type:string,target:string):string {
 function packageRel(type:string,target:string):string {
   return XML+'<Relationships xmlns="'+PR+'"><Relationship Id="rId1" Type="'+OD+'/'+type+'" Target="'+target+'"/></Relationships>'
 }
-function shape(id:number,title:string,x:number,y:number,w:number,h:number,size:number,bold=false):string {
-  const lines=title.split(/\r?\n/u).map(line=>
-    '<a:p><a:pPr/><a:r><a:rPr lang="es-DO" sz="'+String(size)+'"'+(bold?' b="1"':'')+'/>'+
-    '<a:t>'+xml(line)+'</a:t></a:r><a:endParaRPr lang="es-DO"/></a:p>').join('')
-  return '<p:sp><p:nvSpPr><p:cNvPr id="'+String(id)+'" name="Text '+String(id)+'"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>'+
-    '<p:spPr><a:xfrm><a:off x="'+String(x)+'" y="'+String(y)+'"/><a:ext cx="'+String(w)+'" cy="'+String(h)+'"/></a:xfrm>'+
-    '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr>'+
-    '<p:txBody><a:bodyPr wrap="square"/><a:lstStyle/>'+lines+'</p:txBody></p:sp>'
-}
 const spTree='<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'+
   '<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>'
 /**
@@ -76,20 +69,14 @@ const spTree='<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:
 export function exportPptx(content:string):Buffer {
   let decoded:unknown
   try{decoded=JSON.parse(content)}catch{throw new Error('Presentación inválida')}
-  if(decoded===null||typeof decoded!=='object'||Array.isArray(decoded))throw new Error('Diapositivas invalidas')
-  const obj=decoded as { slides?:unknown }
-  if(!Array.isArray(obj.slides)||obj.slides.length<1||obj.slides.length>100)throw new Error('Diapositivas inválidas')
-  const slides=obj.slides.map((value:unknown)=>{
-    if(value===null||typeof value!=='object'||Array.isArray(value))throw new Error('Contenido de diapositiva invalido')
-    const s=value as { title?:unknown;body?:unknown }
-    if(typeof s.title!=='string'||typeof s.body!=='string'||s.title.length>240||s.body.length>6000)
-      throw new Error('Contenido de diapositiva inválido')
-    return { title:s.title,body:s.body }
-  })
-  const entries:{ name:string;data:string }[]=[]
+  const { pages:slides,theme,name:themeName }=preparePresentation(decoded)
+  const entries:{ name:string;data:string|Uint8Array }[]=[]
+  const chartContent=slides.map((s,i)=>s.chart===undefined?'':'<Override PartName="/ppt/charts/chart'+String(i+1)
+    +'.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>').join('')
   entries.push({ name:'[Content_Types].xml',data:XML+'<Types xmlns="'+CT+'">'+
     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'+
     '<Default Extension="xml" ContentType="application/xml"/>'+
+    (chartContent?'<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/>':'')+chartContent+
     '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>'+
     '<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>'+
     '<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>'+
@@ -115,10 +102,10 @@ export function exportPptx(content:string):Buffer {
   entries.push({ name:'ppt/slideLayouts/slideLayout1.xml',data:XML+'<p:sldLayout xmlns:p="'+P+'" xmlns:a="'+A+'" xmlns:r="'+OD+'" type="blank" preserve="1">'+
     '<p:cSld name="En blanco"><p:spTree>'+spTree+'</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>' })
   entries.push({ name:'ppt/slideLayouts/_rels/slideLayout1.xml.rels',data:packageRel('slideMaster','../slideMasters/slideMaster1.xml') })
-  const colors=['000000','FFFFFF','272727','F8F8F8','EC6B42','4B77B6','58A780','9568A6','E7B75C','3CA3A6','166EB3','8B468D']
+  const colors=[theme.ink,theme.paper,theme.deep,theme.canvas,theme.accent,theme.deep2,'58A780','9568A6','E7B75C','3CA3A6','166EB3','8B468D']
   const names=['dk1','lt1','dk2','lt2','accent1','accent2','accent3','accent4','accent5','accent6','hlink','folHlink']
   entries.push({ name:'ppt/theme/theme1.xml',data:XML+'<a:theme xmlns:a="'+A+'" name="PHOENIX"><a:themeElements>'+
-    '<a:clrScheme name="PHOENIX">'+names.map((n,i)=>'<a:'+n+'><a:srgbClr val="'+(colors[i]??'000000')+'"/></a:'+n+'>').join('')+'</a:clrScheme>'+
+    '<a:clrScheme name="PHOENIX '+themeName+'">'+names.map((n,i)=>'<a:'+n+'><a:srgbClr val="'+(colors[i]??'000000')+'"/></a:'+n+'>').join('')+'</a:clrScheme>'+
     '<a:fontScheme name="PHOENIX"><a:majorFont><a:latin typeface="Aptos Display"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Aptos"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme>'+
     '<a:fmtScheme name="PHOENIX"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="accent1"/></a:solidFill><a:solidFill><a:schemeClr val="accent2"/></a:solidFill></a:fillStyleLst>'+
     '<a:lnStyleLst><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="12700"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst>'+
@@ -126,12 +113,20 @@ export function exportPptx(content:string):Buffer {
     '<a:bgFillStyleLst><a:solidFill><a:schemeClr val="lt1"/></a:solidFill><a:solidFill><a:schemeClr val="lt2"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme>'+
     '</a:themeElements></a:theme>' })
   slides.forEach((s,i)=>{
+    const visual=renderPresentationPage(s,i,slides.length,theme)
     entries.push({ name:'ppt/slides/slide'+String(i+1)+'.xml',data:XML+'<p:sld xmlns:p="'+P+'" xmlns:a="'+A+'" xmlns:r="'+OD+'">'+
-      '<p:cSld><p:spTree>'+spTree+
-      shape(2,s.title,640000,600000,10900000,1100000,3400,true)+
-      shape(3,s.body,720000,1950000,10500000,4500000,2300)+
+      '<p:cSld>'+visual.background+'<p:spTree>'+spTree+visual.shapes+
       '</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>' })
-    entries.push({ name:'ppt/slides/_rels/slide'+String(i+1)+'.xml.rels',data:packageRel('slideLayout','../slideLayouts/slideLayout1.xml') })
+    if(s.chart===undefined){
+      entries.push({ name:'ppt/slides/_rels/slide'+String(i+1)+'.xml.rels',data:packageRel('slideLayout','../slideLayouts/slideLayout1.xml') })
+    }else{
+      const n=String(i+1)
+      entries.push({ name:'ppt/slides/_rels/slide'+n+'.xml.rels',data:XML+'<Relationships xmlns="'+PR+'">'
+        +docRel('rId1','slideLayout','../slideLayouts/slideLayout1.xml')+docRel('rId2','chart','../charts/chart'+n+'.xml')+'</Relationships>' })
+      entries.push({ name:'ppt/charts/chart'+n+'.xml',data:chartDocument(s.chart.spec,'Data',theme.accent,s.chart.rows) })
+      entries.push({ name:'ppt/charts/_rels/chart'+n+'.xml.rels',data:packageRel('package','../embeddings/chart'+n+'.xlsx') })
+      entries.push({ name:'ppt/embeddings/chart'+n+'.xlsx',data:zipOffice(presentationChartWorkbook(s.chart.rows)) })
+    }
   })
   return zipOffice(entries)
 }

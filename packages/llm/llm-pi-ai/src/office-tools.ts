@@ -92,7 +92,14 @@ export function installOfficeTools(ctx: Context): void {
       + 'Headers are styled and frozen by default; use a coherent theme suited to the purpose. Formulas remain editable; only present workbook-local sheet references are allowed. '
       + 'Optional charts per sheet: [{"type":"column","title":"Sales","categoryColumn":1,"series":[4]}] (1-based columns; optional firstRow/lastRow and xTitle/yTitle, data starts row 2). '
       + 'Choose column/bar/line/pie/donut/scatter according to the data; charts are native editable cell references, not screenshots. '
-      + 'PPTX uses serialized JSON {"slides":[{"title":"Overview","body":"Details"}]}. Scope: immutable new attachment, no overwrites or macros. '
+      + 'PPTX uses {"theme":"teal","slides":[{"layout":"cover","title":"Overview","body":"Details"}]}; native editable design. '
+      + 'Choose navy, teal, plum, slate or earth; layouts cover, content (title/body), metrics (metrics:[{label,value,detail?}]), '
+      + 'comparison (columns:[{heading,items:[...]}] exactly two), actions (items:[...]), chart (native editable chart and internal workbook). '
+      + 'Chart layout: chart:{type:column|bar|line|pie|donut|scatter,title,categories:[...],series:[{name,values:[...]}],caption,source}. '
+      + 'Supply exact numeric values only; use categoryTitle/valueTitle for category charts, xTitle/yTitle for scatter with numeric X values. '
+      + 'Optional kicker and footer; chart caption and source remain visible. '
+      + 'Use only supplied actual values, do not invent metrics, and keep slides concise; long text paginates. No flattened slide images. '
+      + 'Scope: immutable new attachment, no overwrites or macros. '
       + 'For advanced professional research reports retain phoenix_research_publish and its requirements. Do not claim visual QA, recalculation, or native app editing from this tool alone.',
     parameters: { type: 'object', additionalProperties: false, required: ['format', 'content'], properties: {
       format: { type: 'string', enum: ['docx', 'xlsx', 'pptx', 'pdf', 'txt', 'md'] },
