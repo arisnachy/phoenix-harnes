@@ -8,7 +8,7 @@
 import type { Context } from '@phoenix-ai/cordis'
 import { defineTool } from '@phoenix-ai/dsh-tools'
 import type { DiffCallView, DiffResultView, ToolResult } from '@phoenix-ai/dsh-tools'
-import type { FsWriteOutcome } from '@phoenix-ai/dsh-fs'
+import { FsError, type FsWriteIntent, type FsWriteOutcome } from '@phoenix-ai/dsh-fs'
 import type {} from '@phoenix-ai/dsh-fs'
 import type {} from '@phoenix-ai/dsh-system-prompt'
 import { computeHunkDiffs, diffsFromMeta } from './diff.ts'
@@ -73,6 +73,7 @@ ${verb} file
 interface WriteToolArgs {
   file_path: string
   content: string
+  create_only?: boolean
   sandbox_permissions?: string
   justification?: string
 }
@@ -86,7 +87,7 @@ export function applyWriteTool(ctx: Context, sandbox: FsSandboxController): void
   ctx.systemPrompt.section({
     name: 'tool:write',
     order: 101,
-    text: 'Use the write tool to create files or completely replace file contents. Existing files are overwritten, so read an existing file first (the default fs-observation-policy requires it) and prefer edit for targeted changes.',
+    text: 'Use the write tool to create files or completely replace file contents. Set create_only: true when the user asks to create a new file or forbids overwriting. If that target exists, choose an authorized new filename or ask before replacing it; never silently retry without create_only. Existing files are otherwise overwritten, so read an existing file first (the default fs-observation-policy requires it) and prefer edit for targeted changes.',
   })
 
   ctx.tools.register(defineTool({
@@ -95,6 +96,7 @@ export function applyWriteTool(ctx: Context, sandbox: FsSandboxController): void
     parameters: {
       file_path: { type: 'string', required: true, description: 'Path to write, resolved by the filesystem backend.' },
       content: { type: 'string', required: true, description: 'Full UTF-8 text content to write.' },
+      create_only: { type: 'boolean', description: 'True requires an absent target atomically; existing files are never replaced, even after reading.' },
       ...sandbox.escalationModes.length > 0 ? sandbox.schemaFields() : {},
     },
     output: {
@@ -132,7 +134,8 @@ export function applyWriteTool(ctx: Context, sandbox: FsSandboxController): void
       const target = await ctx.fs.resolve(input.filePath, sessionResolveOptions(exec, input.filePath, sandboxPolicy?.workspaceRoot))
       // Single-slot decision: the policy plugin produces createIfAbsent/
       // replaceIfVersion; the bare default is undefined (unconditional). No stat.
-      const intent = await ctx.waterfall('fs/write-intent', target, exec, () => undefined)
+      const policyIntent = await ctx.waterfall('fs/write-intent', target, exec, () => undefined)
+      const intent: FsWriteIntent | undefined = args.create_only === true ? { kind: 'createIfAbsent' } : policyIntent
       let outcome: FsWriteOutcome
       try {
         outcome = await ctx.fs.writeText(target, input.content, intent, exec.signal, sandboxPolicy)
@@ -140,6 +143,10 @@ export function applyWriteTool(ctx: Context, sandbox: FsSandboxController): void
         // A sandbox denial becomes the shared [sandbox: …] marker (the model
         // recognizes it from bash); stale/not-observed failures gain their
         // model-facing remedy; anything else passes through.
+        if (args.create_only === true && error instanceof FsError && error.code === 'FS_NOT_OBSERVED') {
+          throw new FsError('Target already exists; create_only refused to replace it. Use a new authorized filename or ask the user.',
+            error.code, { cause: error })
+        }
         throw remediateFsError(sandbox.mapError(error, sandboxPolicy))
       }
       // Record the present observation (a no-op when no policy plugin listens).

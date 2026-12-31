@@ -50,12 +50,16 @@ import { acquireRealityContext } from './reality-registry.ts'
 import { installRealityProtocol } from './reality-protocol.ts'
 import { installRealityContextProjection, realityConfigFromEnvironment, type RealityPromptRegistrar } from './reality-context.ts'
 import { createRealitySnapshotTool } from './reality-tool.ts'
-import { createProactivityExecutor, installProactivityRuntime } from './proactivity-runtime.ts'
+import { createForegroundPriority, createProactivityExecutor, deliverFinixInitiativeNotice, installProactivityRuntime } from './proactivity-runtime.ts'
+import { BackgroundResourceGovernor } from './background-resource-governor.ts'
+import { createFinixAutonomyTool, installFinixAutonomyApproval } from './finix-autonomy-tool.ts'
 import { createProactivityTools } from './proactivity-tools.ts'
 import { acquireWakeEngine } from './wake-registry.ts'
 import { wakeEvent } from './wake-engine.ts'
 import { createWakeExecutor, installWakeRuntime } from './wake-runtime.ts'
 import { createWakeTools } from './wake-tools.ts'
+import { createGmailWakeTools, gmailWakeToolGuard, installGmailWatchApproval } from './gmail-wake-tools.ts'
+import { createGmailBrokerFeedSource, GmailWakeFeed, GmailWakeLedger, installGmailWakeFeed, type GmailBroker } from './gmail-wake-feed.ts'
 import { createRoutineTools } from './routine-tools.ts'
 import { installRoutineProtocol } from './routine-protocol.ts'
 import { createLearnedSkillTool } from './learned-skill.ts'
@@ -244,6 +248,8 @@ export interface Config {
   privateWorkProvider?: string
   /** Maximum retained characters from one private preparation result. */
   privateWorkResultChars?: number
+  /** Maximum active duration of an autonomous read-only review cycle. */
+  companionCycleMaxMs?: number
   /** Configured mail identity reference used for office mail sent on the user's behalf. */
   userMailIdentity?: string
   /** Local mailbox settings; no provider activity until an owner enrolls. */
@@ -271,6 +277,7 @@ export const Config: z<Config> = z.object({
   wakeLedgerPath: z.string().default(''),
   privateWorkProvider: z.string().default('spawn'),
   privateWorkResultChars: z.number().default(12_000),
+  companionCycleMaxMs: z.number().default(600_000),
   userMailIdentity: z.string().default(''),
   harnessMailIdentity: z.string().default(''),
   mailDirectory: z.string().default(''),
@@ -508,6 +515,7 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
   disposers.push(() =>{  proactivity.release() })
   const wake = acquireWakeEngine(wakeLedgerPath(config))
   disposers.push(() =>{  wake.release() })
+  const gmailLedger = new GmailWakeLedger(wakeLedgerPath(config) + '.gmail.json')
   const reality = acquireRealityContext(realityConfigFromEnvironment())
   disposers.push(() =>{  reality.release() })
 
@@ -667,6 +675,11 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
       })) {
         disposers.push(ctx.tools.register(tool))
       }
+      disposers.push(installFinixAutonomyApproval(ctx))
+      disposers.push(ctx.tools.register(createFinixAutonomyTool(proactivity.engine)))
+      disposers.push(installGmailWatchApproval(ctx))
+      disposers.push(ctx.tools.guard(gmailWakeToolGuard))
+      for (const tool of createGmailWakeTools(wake.engine, gmailLedger)) disposers.push(ctx.tools.register(tool))
       for (const tool of createWakeTools(wake.engine)) {
         disposers.push(ctx.tools.register(tool))
       }
@@ -694,6 +707,10 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
         pollMs: config.taskPollMs ?? 15_000,
         privateWorkProvider: config.privateWorkProvider?.trim() || 'spawn',
         privateWorkResultChars: config.privateWorkResultChars ?? 12_000,
+        companionCycleMaxMs: config.companionCycleMaxMs ?? 600_000,
+        backgroundResources: new BackgroundResourceGovernor(),
+        foregroundPriority: createForegroundPriority(ctx, agents,
+          () => proactivity.engine.hasForegroundCompanionRequest()),
         ...(userMailIdentity === undefined ? {} : { userMailIdentity }),
         ...(harnessMailIdentity === undefined ? {} : { harnessMailIdentity }),
         resolveDefaultMailRecipient: () => connectedGoogleEmail(authorization),
@@ -749,11 +766,16 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
         new AttentionStore(`${taskLedgerPath(config)}.attention.json`),
         async () => [...await mailbox.attention(), ...finixAttention(proactivity.engine.peek())],
         () => ensureFinixResident(proactivity.engine),
+        runtimeConfig.foregroundPriority,
+        () => deliverFinixInitiativeNotice(proactivity.engine, agents, runtimeConfig),
       ))
       wake.bindExecutor(createWakeExecutor(agents, {
         composeResumedAgent: (agentCtx: Context) => composeResumedScheduledAgent(ctx, agentCtx),
       }))
       disposers.push(installWakeRuntime(ctx, wake.engine))
+      const gmailSource = createGmailBrokerFeedSource(() => (ctx.get as unknown as (name: string) => unknown)('googleApi') as GmailBroker | undefined)
+      const gmailFeed = new GmailWakeFeed(wake.engine, gmailLedger, gmailSource)
+      disposers.push(installGmailWakeFeed(gmailFeed, () => {ctx.logger.warn('Gmail wake ledger check failed')}))
       if (cloudClient !== undefined) {
         disposers.push(installBinanceCloudWakeBridge(
           ctx, cloudClient, join(dirname(binancePaperLedgerPath()), 'phoenix-cloud-paper-events.json'),

@@ -149,14 +149,24 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($shortcut.TargetPath)) { throw 'Phoenix shortcut target is empty' }
           $expectedPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
           if ($shortcut.TargetPath -ine $expectedPowerShell) {
-            throw "Phoenix shortcut must use visible Windows PowerShell: $($shortcut.TargetPath)"
+            throw "Phoenix shortcut must use the managed Windows PowerShell launcher: $($shortcut.TargetPath)"
           }
-          $expectedArgs = '-NoLogo -NoProfile -NoExit -Command "& ''.\phoenix-windows.cmd''"'
+          $managedLauncher = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)) 'Phoenix\phoenix-desktop-launch-managed.ps1'
+          $expectedRoot = (Resolve-Path .).Path
+          if (-not (Test-Path -LiteralPath $managedLauncher -PathType Leaf)) { throw 'Verified managed launcher is missing' }
+          $sha = [Security.Cryptography.SHA256]::Create()
+          try {
+            $expectedHash = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes((Join-Path $expectedRoot 'scripts\phoenix-desktop-launch.ps1'))))
+            $actualHash = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($managedLauncher)))
+            if ($actualHash -ne $expectedHash) { throw 'Managed launcher does not match the verified source' }
+          }
+          finally { $sha.Dispose() }
+          $expectedArgs = '-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $managedLauncher + '" -Root "' + $expectedRoot + '"'
           if ($shortcut.Arguments -ne $expectedArgs) {
             throw "Phoenix shortcut is not running the official Windows launcher: $($shortcut.Arguments)"
           }
           if ($shortcut.WindowStyle -ne 1) {
-            throw "Phoenix shortcut must show the PowerShell window: $($shortcut.WindowStyle)"
+            throw "Phoenix shortcut Windows style is incorrect: $($shortcut.WindowStyle)"
           }
           if ($shortcut.Arguments.Contains('Phoenix.exe') -or $shortcut.TargetPath.Contains('Phoenix.exe')) {
             throw 'Phoenix shortcut still references legacy Phoenix.exe'
@@ -184,7 +194,7 @@ jobs:
           if (-not (Test-Path $taskbarPath)) { throw 'Phoenix taskbar shortcut was not prepared' }
           $taskbar = $shell.CreateShortcut($taskbarPath)
           if ($taskbar.TargetPath -ne $shortcut.TargetPath -or $taskbar.Arguments -ne $shortcut.Arguments) {
-            throw 'Taskbar shortcut does not match the visible Phoenix PowerShell launcher'
+            throw 'Taskbar shortcut does not match the managed Phoenix launcher'
           }
 
           # Healthy links are not rewritten; a deleted link is recreated.

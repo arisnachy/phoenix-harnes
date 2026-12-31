@@ -29,6 +29,18 @@ void test('projects only visible text, steers running work and refuses cross-ses
   assert.deepEqual(actions,['steer','stop','followup'])
 })
 
+void test('shows only the public native initiative in the same mobile session, not the internal plugin envelope',async()=>{
+  const text='Propuesta por evaluar: Monitor local'
+  const events=[
+    { seq:1,type:'user/message',data:{ source:{ kind:'plugin',plugin:'hardness-finix-initiative',form:'notice' },content:[{ type:'text',text }] } },
+    { seq:2,type:'assistant/message',data:{ message:{ source:{ provider:'phoenix-host',model:'finix-initiative' },content:[{ type:'text',text }] } } },
+  ]
+  const agent={ id:'s',status:'idle',session:{ events,surface:{ nodes:[1,2] } } }
+  const run=sessionDispatch('w',()=>agent as never,createUserMessage)
+  const result=await run({ workspace:'w',session:'s',deviceId:'d',requestId:'12345678',command:{ kind:'session.read' } })
+  assert.deepEqual(result,{ status:'idle',messages:[{ seq:2,role:'assistant',text }] })
+})
+
 void test('voice frames fail closed when no speech recognizer was configured',async()=>{
   const agent={ id:'s',status:'idle',session:{ events:[],surface:{ nodes:[] } } }
   const run=sessionDispatch('workspace',()=>agent as never,createUserMessage)

@@ -77,6 +77,18 @@ describe('default deployment (with dsh-fs-observation-policy)', () => {
       expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('original')
     })
 
+    it('creates a new file with create_only and never replaces an observed existing file', async () => {
+      const created = await call('write', { file_path: 'created.txt', content: 'original', create_only: true })
+      expect(created.isError).toBe(false)
+      expect(await readFile(join(dir, 'created.txt'), 'utf8')).toBe('original')
+      expect((await call('read', { file_path: 'created.txt' })).isError).toBe(false)
+      const conflict = await call('write', { file_path: 'created.txt', content: 'replacement', create_only: true })
+      expect(conflict.isError).toBe(true)
+      expect(text(conflict)).toContain('already exists')
+      expect(text(conflict)).not.toContain('read the file, then retry')
+      expect(await readFile(join(dir, 'created.txt'), 'utf8')).toBe('original')
+    })
+
     it('allows overwriting after a read', async () => {
       await writeFile(join(dir, 'a.txt'), 'original')
       expect((await call('read', { file_path: 'a.txt' })).isError).toBe(false)
@@ -331,6 +343,13 @@ describe('bare provider (no dsh-fs-observation-policy)', () => {
     const result = await call('write', { file_path: 'new.txt', content: 'fresh' })
     expect(result.isError).toBe(false)
     expect(await readFile(join(dir, 'new.txt'), 'utf8')).toBe('fresh')
+  })
+
+  it('create_only protects an existing file even without an observation policy', async () => {
+    await writeFile(join(dir, 'a.txt'), 'original')
+    const conflict = await call('write', { file_path: 'a.txt', content: 'replacement', create_only: true })
+    expect(conflict.isError).toBe(true)
+    expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('original')
   })
 
   it('write unconditionally OVERWRITES an existing unread file', async () => {

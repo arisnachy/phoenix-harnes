@@ -149,6 +149,9 @@ export interface Agent {
 
 declare module '@phoenix-ai/cordis' {
   interface Events {
+    /** Content-free, ephemeral user interaction from an authenticated client.
+     * Never include a keystroke, transcript, microphone frame or session text. */
+    'phoenix/user-activity'(payload: { mode: 'typing' | 'voice' }): void
     // ---- lifecycle (emit) ----
     /**
      * A fully configured agent and live session were published. Setup is

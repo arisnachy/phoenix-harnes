@@ -151,3 +151,25 @@ describe('Phoenix WakeEngine', () => {
     expect(execute).toHaveBeenCalledTimes(1)
   })
 })
+
+it('isolates a consent-bound Gmail notification from generic webhooks, wildcards and changed accounts', async () => {
+  const store = new MemoryWakeStore()
+  const seen: WakeExecution[] = []
+  const engine = new WakeEngine(store, { execute: async (input) => { seen.push(input); return {} } }, { id: ids('bound', 'wild') })
+  const hash = 'a'.repeat(64)
+  const bound = await engine.create({ title: 'Gmail inbox', source: 'gmail', eventType: 'email.received', mode: 'notify',
+    instruction: 'Notify the owner only.', createdBy: 'user', targetAgentId: 'owner-chat', gmailAccountHash: hash })
+  await engine.create({ title: 'Generic wildcard', source: '*', eventType: '*', instruction: 'Other automation', createdBy: 'harness' })
+  expect(bound.gmailAccountHash).toBe(hash)
+  expect(await engine.emit(event)).toMatchObject({ fired: 1 })
+  expect(seen.map(row => row.trigger.id)).toEqual(['wild'])
+  const restarted = new WakeEngine(store, { execute: async (input) => { seen.push(input); return {} } })
+  expect(await restarted.emitGmail(event, bound.id, 'b'.repeat(64))).toMatchObject({ fired: 0 })
+  expect(await restarted.emitGmail(event, bound.id, hash)).toMatchObject({ fired: 1 })
+  expect(await restarted.emitGmail(event, bound.id, hash)).toMatchObject({ fired: 0 })
+  await restarted.pause(bound.id)
+  expect(await restarted.emitGmail({ ...event, id: 'later' }, bound.id, hash)).toMatchObject({ fired: 0 })
+  expect(seen.map(row => row.trigger.id)).toEqual(['wild', 'bound'])
+  await expect(engine.create({ title: 'Unauthorized Gmail', source: 'gmail', eventType: 'email.received', mode: 'act',
+    instruction: 'Send messages', createdBy: 'user', targetAgentId: 'owner-chat', gmailAccountHash: hash })).rejects.toThrow()
+})

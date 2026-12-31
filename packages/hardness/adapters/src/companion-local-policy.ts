@@ -129,6 +129,7 @@ export interface CompanionEngineReceipt {
   readonly engine: string
   readonly status: 'completed' | 'failed' | 'unavailable' | 'unconfirmed'
   readonly elapsedMs?: number
+  readonly suppliedFixturesPassed?: number
 }
 
 const COGNITIVE_TOOLS = new Set([
@@ -144,23 +145,55 @@ const COGNITIVE_TOOLS = new Set([
 export function companionEngineReceipts(events: readonly SessionEvent[]): readonly CompanionEngineReceipt[] {
   const start = events.findLastIndex(event => event.type === 'turn/start')
   if (start < 0) return []
-  const calls = new Map<string, { engine: string; at: number }>()
+  const calls = new Map<string, { engine: string; at: number; recipe: boolean }>()
   const receipts = new Map<string, CompanionEngineReceipt>()
   for (const event of events.slice(start)) {
     if (event.type === 'tool/call' && COGNITIVE_TOOLS.has(event.data.name)) {
-      calls.set(String(event.data.callId), { engine: event.data.name, at: event.time })
+      let recipe = false
+      if (event.data.name === 'phoenix_amplifier' && typeof event.data.arguments === 'string' && event.data.arguments.length <= 65_536) {
+        try {
+          const args: unknown = JSON.parse(event.data.arguments)
+          recipe = args !== null && typeof args === 'object' && 'operation' in args && args.operation === 'recipe-test'
+        } catch { /* Generic receipt remains possible without interpreting unknown arguments. */ }
+      }
+      calls.set(String(event.data.callId), { engine: event.data.name, at: event.time, recipe })
     } else if (event.type === 'tool/result') {
       const id = String(event.data.message.source.callId)
       const call = calls.get(id)
       if (call === undefined || receipts.has(id)) continue
       const failed = event.data.error !== undefined || event.data.message.content.some(block => block.isError === true)
-      receipts.set(id, { engine: call.engine, status: failed ? 'failed' : 'completed', elapsedMs: Math.max(0, event.time - call.at) })
+      const count = !failed && call.recipe ? recipeFixtureCount(event.data.message.content) : undefined
+      receipts.set(id, { engine: call.recipe ? 'phoenix_amplifier/recipe-test' : call.engine,
+        status: failed ? 'failed' : call.recipe && count === undefined ? 'unconfirmed' : 'completed',
+        elapsedMs: Math.max(0, event.time - call.at), ...(count === undefined ? {} : { suppliedFixturesPassed: count }) })
     }
   }
   for (const [id, call] of calls) {
     if (!receipts.has(id)) receipts.set(id, { engine: call.engine, status: 'unconfirmed' })
   }
   return [...receipts.values()].slice(-12)
+}
+
+/** Validate only a bounded result count from the real deterministic tool. Never return recipe inputs or outputs. */
+function recipeFixtureCount(content: Extract<SessionEvent, { type: 'tool/result' }>['data']['message']['content']): number | undefined {
+  const raw:unknown=content[0]
+  if(raw===null||typeof raw!=='object'||Array.isArray(raw))return undefined
+  const blocks=(raw as { content?:unknown }).content
+  if(!Array.isArray(blocks)||blocks.length!==1)return undefined
+  const item:unknown=blocks[0]
+  if(item===null||typeof item!=='object'||(item as { type?:unknown }).type!=='text'
+    ||typeof (item as { text?:unknown }).text!=='string')return undefined
+  const text = (item as { text:string }).text
+  if (typeof text !== 'string' || text.length > 65_536) return undefined
+  try {
+    const result: unknown = JSON.parse(text)
+    if (result === null || typeof result !== 'object' || Array.isArray(result)) return undefined
+    const v = result as { passed?: unknown; fixtures?: unknown; verifiedInputs?: unknown; program?: unknown }
+    if (typeof v.passed !== 'number' || !Number.isSafeInteger(v.passed) || v.passed < 3 || v.passed > 8
+      || !Array.isArray(v.fixtures) || v.fixtures.length !== v.passed || v.verifiedInputs !== false
+      || v.program === null || typeof v.program !== 'object') return undefined
+    return v.passed
+  } catch { return undefined }
 }
 
 /** Compile the actual selected dependency graph through the authorized deterministic tool pipeline.
@@ -262,7 +295,8 @@ export function companionOperationalChecks(plan: CognitiveWorkflowPlan, inspect:
  * @returns No arguments, result payloads or credentials.
  */
 export function companionEngineSummary(receipts: readonly CompanionEngineReceipt[]): string {
-  return receipts.map(receipt => `${receipt.engine}: ${receipt.status}${receipt.elapsedMs === undefined ? '' : ` (${receipt.elapsedMs} ms)`}`).join('; ')
+  return receipts.map(receipt => `${receipt.engine}: ${receipt.status}${receipt.elapsedMs === undefined ? '' : ` (${receipt.elapsedMs} ms)`}`
+    + (receipt.suppliedFixturesPassed === undefined ? '' : `; ${receipt.suppliedFixturesPassed}/${receipt.suppliedFixturesPassed} casos suministrados aprobados; sin validación independiente ni guardado`)).join('; ')
 }
 
 /** Fast, exact social messages do not require booting a local LLM. */

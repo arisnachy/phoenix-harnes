@@ -1,5 +1,6 @@
 /** Deterministic, permission-aware NEED resolver for HARDNESS. */
 
+import { inspectCapabilityDependencies } from './dependency-readiness.ts'
 import type {
   CapabilityDescriptor,
   CapabilityEvidence,
@@ -90,6 +91,8 @@ export function resolveCapabilityNeed(
     .sort((left, right) => left.id.localeCompare(right.id))
   const reasons: string[] = []
   const candidates: CapabilityDescriptor[] = []
+  const dependencyIndex = new Map(descriptors.map(item => [item.id, item]))
+  const granted = new Set(context.permissions ?? [])
 
   for (const descriptor of considered) {
     const exactTool = isExactToolKind(descriptor, need)
@@ -113,8 +116,9 @@ export function resolveCapabilityNeed(
       reasons.push(`${descriptor.id}: required permission is not granted`)
       continue
     }
-    if (descriptor.dependencies.some(dependency => !descriptors.some(candidate => candidate.id === dependency && candidate.status === 'verified'))) {
-      reasons.push(`${descriptor.id}: dependency is missing or unverified`)
+    const issues = inspectCapabilityDependencies(descriptor, dependencyIndex, granted)
+    if (issues.length > 0) {
+      reasons.push(`${descriptor.id}: dependency is not ready (${[...new Set(issues.map(issue => issue.kind))].join(', ')})`)
       continue
     }
     candidates.push(descriptor)

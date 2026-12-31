@@ -9,6 +9,10 @@ const PREFIX = '(?:[A-Za-z_][\\w.-]*:)?'
 type Kind = 'docx' | 'xlsx' | 'pptx'
 interface XmlPart { attrs: string; body: string }
 
+/** Decode only bounded XML character references, not DTDs or executable content.
+ * @param value - XML text.
+ * @returns Decoded plain text.
+ */
 function decode(value: string): string {
   return value.replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|amp|lt|gt|quot|apos);/giu, (full: string, entity: string) => {
     switch (entity.toLowerCase()) {
@@ -24,6 +28,11 @@ function decode(value: string): string {
   })
 }
 
+/** Read one exact quoted attribute from an OOXML element.
+ * @param attrs - Start-tag attributes.
+ * @param name - Exact attribute name.
+ * @returns Decoded value, if present.
+ */
 function attribute(attrs: string, name: string): string | undefined {
   for (const match of attrs.matchAll(/(?:^|\s)([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/gu)) {
     if (match[1] === name) return decode(match[2] ?? match[3] ?? '')
@@ -38,6 +47,11 @@ function elements(xml: string, name: string): XmlPart[] {
   return [...xml.matchAll(pattern)].map(match => ({ attrs: match[1] ?? '', body: match[2] ?? '' }))
 }
 
+/** Locate start tags by the bounded local element name.
+ * @param xml - XML text already bounded by the archive reader.
+ * @param name - Element local name.
+ * @returns Matching attribute strings.
+ */
 function startTags(xml: string, name: string): string[] {
   return [...xml.matchAll(new RegExp('<' + PREFIX + name + '\\b([^>]*)>', 'gu'))].map(match => match[1] ?? '')
 }
@@ -140,7 +154,12 @@ function sheet(xml: string, shared: readonly string[]): { text: string; truncate
 }
 
 /** Extract only bounded text-bearing Office parts. The ZIP filter runs before
- * decompression; skip all media, macro projects, embedded files and other parts. */
+ * decompression; skip all media, macro projects, embedded files and other parts.
+ * @param data - Untrusted Office package bytes.
+ * @param name - Optional original display filename.
+ * @param mediaType - Attachment media type.
+ * @returns Bounded readable projection, or undefined for unsupported input.
+ */
 export function projectOfficeText(
   data: Uint8Array, name: string | undefined, mediaType: string,
 ): { text: string; truncated: boolean } | undefined {

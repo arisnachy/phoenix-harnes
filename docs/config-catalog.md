@@ -788,6 +788,8 @@ export interface Config {
   privateWorkProvider?: string
   /** Maximum retained characters from one private preparation result. */
   privateWorkResultChars?: number
+  /** Maximum active duration of an autonomous read-only review cycle. */
+  companionCycleMaxMs?: number
   /** Configured mail identity reference used for office mail sent on the user's behalf. */
   userMailIdentity?: string
   /** Local mailbox settings; no provider activity until an owner enrolls. */
@@ -805,7 +807,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/hardness/adapters/src/index.ts:228`](../packages/hardness/adapters/src/index.ts)
+Source: [`packages/hardness/adapters/src/index.ts:232`](../packages/hardness/adapters/src/index.ts)
 
 <a id="phoenix-aidsh-headless"></a>
 
@@ -2933,7 +2935,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/fs/tool-fs/src/index.ts:26`](../packages/fs/tool-fs/src/index.ts)
+Source: [`packages/fs/tool-fs/src/index.ts:27`](../packages/fs/tool-fs/src/index.ts)
 
 <a id="phoenix-aidsh-tool-fs-search"></a>
 
@@ -3430,7 +3432,7 @@ export interface Config {
 export type ToolPresentationMode = 'native' | 'code' | 'both'
 ```
 
-Source: [`packages/core/tools/src/index.ts:1426`](../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:1587`](../packages/core/tools/src/index.ts)
 
 <a id="phoenix-aidsh-typert-loader"></a>
 
@@ -3609,7 +3611,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/bundle/web-app/src/index.ts:48`](../packages/bundle/web-app/src/index.ts)
+Source: [`packages/bundle/web-app/src/index.ts:49`](../packages/bundle/web-app/src/index.ts)
 
 <a id="phoenix-aidsh-web-fetch-http"></a>
 

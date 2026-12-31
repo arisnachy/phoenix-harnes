@@ -60,7 +60,7 @@ function residentInitiative(summary: string): string | undefined {
  */
 export function parseFinixOutput(value: unknown): readonly FinixOutput[] {
   if (!Array.isArray(value)) throw new Error('Respuesta de Finix inválida')
-  return value.filter(record).filter(row => row.executionPolicy === 'companion-local' || row.executionPolicy === 'companion-resident').flatMap(row => {
+  return value.filter(record).filter(row => row.executionPolicy === 'companion-local' || row.executionPolicy === 'companion-resident').flatMap((row) => {
     if (typeof row.id !== 'string' || typeof row.title !== 'string' || typeof row.status !== 'string' || !Array.isArray(row.recentHistory)) return []
     const resident = row.executionPolicy === 'companion-resident'
     const history = row.recentHistory.filter(record)
@@ -68,11 +68,15 @@ export function parseFinixOutput(value: unknown): readonly FinixOutput[] {
     const initiative = resident && latest?.status === 'completed' && typeof latest.summary === 'string' ? residentInitiative(latest.summary) : undefined
     const recurring = !resident && record(row.recurrence) && row.recurrence.kind !== 'once'
     const revision = typeof latest?.finishedAt === 'string' ? latest.finishedAt : undefined
-    return [{ id: row.id, title: row.title, status: row.status, ...(recurring ? { recurring: true } : {}), ...(revision === undefined ? {} : { revision }), ...(resident ? { resident: true } : {}), ...(initiative === undefined ? {} : { initiative }), recentHistory: (resident ? history.slice(-1) : history).flatMap(item => {
-      if (typeof item.status !== 'string') return []
-      const summary = typeof item.summary === 'string' ? (resident ? residentSummary(item.summary) : item.summary) : undefined
-      return [{ status: item.status, ...(summary === undefined ? {} : { summary }), ...(typeof item.error === 'string' ? { error: item.error } : {}) }]
-    }) }]
+    return [{
+      id: row.id, title: row.title, status: row.status, ...(recurring ? { recurring: true } : {}),
+      ...(revision === undefined ? {} : { revision }), ...(resident ? { resident: true } : {}),
+      ...(initiative === undefined ? {} : { initiative }),
+      recentHistory: (resident ? history.slice(-1) : history).flatMap((item) => {
+        if (typeof item.status !== 'string') return []
+        const summary = typeof item.summary === 'string' ? (resident ? residentSummary(item.summary) : item.summary) : undefined
+        return [{ status: item.status, ...(summary === undefined ? {} : { summary }), ...(typeof item.error === 'string' ? { error: item.error } : {}) }]
+      }) }]
   }).reverse()
 }
 /** Fetch the companion feed.
@@ -125,7 +129,9 @@ export function resolveFinixMessage(text: string, sessionId: string): string | u
  * @param instruction - Direct companion instruction.
  * @param signal - Cancellation signal for admission.
  */
-export async function sendFinixMessage(connection: ConnectionHandle | undefined, sessionId: string, instruction: string, signal: AbortSignal): Promise<void> {
+export async function sendFinixMessage(
+  connection: ConnectionHandle | undefined, sessionId: string, instruction: string, signal: AbortSignal,
+): Promise<void> {
   const message = instruction.trim()
   if (message.length === 0) throw new Error('Escribe un mensaje para Finix.')
   if (message.length > 6000) throw new Error('El mensaje de Finix admite hasta 6000 caracteres.')
@@ -133,4 +139,34 @@ export async function sendFinixMessage(connection: ConnectionHandle | undefined,
   if (!connection?.rpc) throw new Error('Finix: Host desconectado.')
   const result = await connection.rpc.call('/phoenix-tasks', 'finix-chat', { sessionId, instruction: message }, signal)
   if (!result.ok) throw new Error(result.error.message)
+}
+
+/** Best-effort, throttled presence on the existing private Host connection.
+ * No draft, session contents, audio, or delayed queue is retained.
+ * @param resolve - Resolve the existing authenticated Host connection.
+ * @param clock - Monotonic clock used for throttling activity pulses.
+ * @returns A non-queuing reporter for typing and voice activity.
+ */
+export function createForegroundActivityReporter(
+  resolve: () => ConnectionHandle | undefined,
+  clock: () => number = () => performance.now(),
+): (mode: 'typing' | 'voice') => void {
+  let previous: ConnectionHandle | undefined
+  const last: Record<'typing' | 'voice', number> = { typing: -Infinity, voice: -Infinity }
+  return (mode) => {
+    const connection = resolve()
+    if (connection !== previous) {
+      last.typing = -Infinity
+      last.voice = -Infinity
+      previous = connection
+    }
+    if (!connection?.rpc) return
+    const now = clock()
+    if (now - last[mode] < 1500) return
+    last[mode] = now
+    // Best effort only; a stale/failed connection must never block the composer.
+    try {
+      void connection.rpc.call('/phoenix-tasks', 'foreground-activity', { mode }, AbortSignal.timeout(2000)).catch(() => {})
+    } catch { /* An older or disconnected Host may not support this pulse. */ }
+  }
 }

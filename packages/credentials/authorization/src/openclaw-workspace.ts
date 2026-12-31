@@ -416,7 +416,15 @@ export async function requestGoogleWithOpenClaw(
       '--wrap-untrusted',
     ]
   } else if (request.service === 'gmail' && method === 'GET' && /^users\/me\/messages\/[^/]+$/u.test(path)) {
-    args = ['gmail', 'get', decodeURIComponent(path.split('/').at(-1) ?? ''), ...common, '--wrap-untrusted']
+    const id = decodeURIComponent(path.split('/').at(-1) ?? '')
+    const format = url.searchParams.get('format') ?? 'full'
+    // Gog supports full/metadata/raw, not minimal. Never widen a metadata or
+    // minimal request to a full read; use the authorized REST route instead.
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/u.test(id) || !['full', 'metadata', 'raw'].includes(format)) return undefined
+    const headers = url.searchParams.getAll('metadataHeaders')
+    if (headers.length && (format !== 'metadata' || headers.length > 20 || headers.some(value => !/^[A-Za-z0-9-]{1,64}$/u.test(value)))) return undefined
+    args = ['gmail', 'get', id, '--format', format,
+      ...(headers.length ? ['--headers', headers.join(',')] : []), ...common, '--wrap-untrusted']
   } else if (request.service === 'gmail' && method === 'POST' && path === 'users/me/messages/send') {
     const raw = parseBody(request.body)?.raw
     const message = typeof raw === 'string' ? parseRawMessage(raw) : undefined
@@ -449,7 +457,7 @@ export async function requestGoogleWithOpenClaw(
     const end = record(body?.end)
     if (typeof body?.summary === 'string' && typeof start?.dateTime === 'string' && typeof end?.dateTime === 'string') {
       const attendees = Array.isArray(body.attendees)
-        ? body.attendees.flatMap(candidate => {
+        ? body.attendees.flatMap((candidate) => {
           const item = record(candidate)
           return typeof item?.email === 'string' ? [item.email] : []
         })
@@ -491,7 +499,11 @@ export async function requestGoogleWithOpenClaw(
   } else if (request.service === 'contacts' && method === 'GET' && path === 'people/me/connections') {
     args = ['contacts', 'list', ...common, '--wrap-untrusted']
   } else if (request.service === 'contacts' && method === 'GET' && path === 'people:searchContacts') {
-    args = ['contacts', 'search', url.searchParams.get('query') ?? '', ...common, '--wrap-untrusted']
+    const query = url.searchParams.get('query') ?? ''
+    if (!query.trim() || query.trimStart().startsWith('-')) return undefined
+    const requested = Number(url.searchParams.get('pageSize') ?? '30')
+    const limit = Number.isFinite(requested) ? Math.min(30, Math.max(1, Math.trunc(requested))) : 30
+    args = ['contacts', 'search', query, '--max', String(limit), ...common, '--wrap-untrusted']
   }
 
   if (args === undefined) return undefined

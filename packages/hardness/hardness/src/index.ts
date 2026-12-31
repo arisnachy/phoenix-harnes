@@ -90,6 +90,7 @@ export type {
 } from './universal-evolution.ts'
 
 export type * from './types.ts'
+export { inspectCapabilityDependencies, type DependencyIssue } from './dependency-readiness.ts'
 
 function sameDescriptorRevision(left: CapabilityDescriptor, right: CapabilityDescriptor): boolean {
   return isDeepStrictEqual({ ...left, status: 'experimental' }, { ...right, status: 'experimental' })

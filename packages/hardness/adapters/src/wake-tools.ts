@@ -147,8 +147,9 @@ export function createWakeTriggerListTool(engine: WakeEngine): ToolDefinition {
       schema: { type: 'array', items: { type: 'object', additionalProperties: true } },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
-    async execute() {
-      return (await engine.list()).map(triggerView)
+    async execute(_args, exec) {
+      return (await engine.list())
+        .filter(rule => rule.gmailAccountHash === undefined || rule.targetAgentId === exec.agent?.id).map(triggerView)
     },
     presentCall() {
       return { card: 'generic', title: 'Phoenix wake triggers', kind: 'read' }
@@ -161,6 +162,7 @@ function managementTool(
   description: string,
   verb: string,
   operation: (id: string) => Promise<WakeTrigger>,
+  engine: WakeEngine,
 ): ToolDefinition {
   return defineTool({
     name,
@@ -170,7 +172,10 @@ function managementTool(
       schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
-    async execute(args) {
+    async execute(args, exec) {
+      const existing = await engine.get(args.id)
+      if (existing?.gmailAccountHash !== undefined && existing.targetAgentId !== exec.agent?.id)
+        throw new ToolArgsError(['Gmail watch belongs to another conversation.'])
       return triggerView(await operation(args.id))
     },
     presentCall(args) {
@@ -188,8 +193,8 @@ export function createWakeTools(engine: WakeEngine): readonly ToolDefinition[] {
   return [
     createWakeTriggerTool(engine),
     createWakeTriggerListTool(engine),
-    managementTool('phoenix_wake_trigger_pause', 'Pause a Phoenix wake trigger without deleting it.', 'Pause', id => engine.pause(id)),
-    managementTool('phoenix_wake_trigger_resume', 'Resume a paused Phoenix wake trigger.', 'Resume', id => engine.resume(id)),
-    managementTool('phoenix_wake_trigger_cancel', 'Cancel a Phoenix wake trigger permanently.', 'Cancel', id => engine.cancel(id)),
+    managementTool('phoenix_wake_trigger_pause', 'Pause a Phoenix wake trigger without deleting it.', 'Pause', id => engine.pause(id), engine),
+    managementTool('phoenix_wake_trigger_resume', 'Resume a paused Phoenix wake trigger.', 'Resume', id => engine.resume(id), engine),
+    managementTool('phoenix_wake_trigger_cancel', 'Cancel a Phoenix wake trigger permanently.', 'Cancel', id => engine.cancel(id), engine),
   ]
 }

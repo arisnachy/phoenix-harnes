@@ -29,6 +29,13 @@ async function bench() {
 }
 
 describe('tool-living', () => {
+  it('mounts governed native speaker control and denies a missing target before device access', async () => {
+    const root = await bench()
+    const tool = root.tools.get('phoenix_audio_control')
+    expect(tool).toBeDefined()
+    const raw = await tool!.execute({ operation: 'mute' }, {} as never) as string
+    expect(JSON.parse(raw)).toMatchObject({ status: 'denied', reason: 'CURRENT_TARGET_REQUIRED' })
+  })
   it('legacy living_act is unable to execute without an interactive approval', async()=>{
     const root=await bench()
     const id=LivingCreationId('generic-installed-app')

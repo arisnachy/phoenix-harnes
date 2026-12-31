@@ -59,10 +59,10 @@ function packageRel(type:string,target:string):string {
 }
 function shape(id:number,title:string,x:number,y:number,w:number,h:number,size:number,bold=false):string {
   const lines=title.split(/\r?\n/u).map(line=>
-    '<a:p><a:pPr/><a:r><a:rPr lang="es-DO" sz="'+size+'"'+(bold?' b="1"':'')+'/>'+
+    '<a:p><a:pPr/><a:r><a:rPr lang="es-DO" sz="'+String(size)+'"'+(bold?' b="1"':'')+'/>'+
     '<a:t>'+xml(line)+'</a:t></a:r><a:endParaRPr lang="es-DO"/></a:p>').join('')
-  return '<p:sp><p:nvSpPr><p:cNvPr id="'+id+'" name="Text '+id+'"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>'+
-    '<p:spPr><a:xfrm><a:off x="'+x+'" y="'+y+'"/><a:ext cx="'+w+'" cy="'+h+'"/></a:xfrm>'+
+  return '<p:sp><p:nvSpPr><p:cNvPr id="'+String(id)+'" name="Text '+String(id)+'"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>'+
+    '<p:spPr><a:xfrm><a:off x="'+String(x)+'" y="'+String(y)+'"/><a:ext cx="'+String(w)+'" cy="'+String(h)+'"/></a:xfrm>'+
     '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></p:spPr>'+
     '<p:txBody><a:bodyPr wrap="square"/><a:lstStyle/>'+lines+'</p:txBody></p:sp>'
 }
@@ -76,11 +76,13 @@ const spTree='<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:
 export function exportPptx(content:string):Buffer {
   let decoded:unknown
   try{decoded=JSON.parse(content)}catch{throw new Error('Presentación inválida')}
+  if(decoded===null||typeof decoded!=='object'||Array.isArray(decoded))throw new Error('Diapositivas invalidas')
   const obj=decoded as { slides?:unknown }
-  if(!obj||!Array.isArray(obj.slides)||obj.slides.length<1||obj.slides.length>100)throw new Error('Diapositivas inválidas')
+  if(!Array.isArray(obj.slides)||obj.slides.length<1||obj.slides.length>100)throw new Error('Diapositivas inválidas')
   const slides=obj.slides.map((value:unknown)=>{
+    if(value===null||typeof value!=='object'||Array.isArray(value))throw new Error('Contenido de diapositiva invalido')
     const s=value as { title?:unknown;body?:unknown }
-    if(!s||typeof s.title!=='string'||typeof s.body!=='string'||s.title.length>240||s.body.length>6000)
+    if(typeof s.title!=='string'||typeof s.body!=='string'||s.title.length>240||s.body.length>6000)
       throw new Error('Contenido de diapositiva inválido')
     return { title:s.title,body:s.body }
   })
@@ -92,16 +94,16 @@ export function exportPptx(content:string):Buffer {
     '<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>'+
     '<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>'+
     '<Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>'+
-    slides.map((_,i)=>'<Override PartName="/ppt/slides/slide'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>').join('')+
+    slides.map((_,i)=>'<Override PartName="/ppt/slides/slide'+String(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>').join('')+
     '</Types>' })
   entries.push({ name:'_rels/.rels',data:packageRel('officeDocument','ppt/presentation.xml') })
   entries.push({ name:'ppt/presentation.xml',data:XML+'<p:presentation xmlns:p="'+P+'" xmlns:a="'+A+'" xmlns:r="'+OD+'">'+
     '<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>'+
-    '<p:sldIdLst>'+slides.map((_,i)=>'<p:sldId id="'+(256+i)+'" r:id="rId'+(i+2)+'"/>').join('')+'</p:sldIdLst>'+
+    '<p:sldIdLst>'+slides.map((_,i)=>'<p:sldId id="'+String(256+i)+'" r:id="rId'+String(i+2)+'"/>').join('')+'</p:sldIdLst>'+
     '<p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>' })
   entries.push({ name:'ppt/_rels/presentation.xml.rels',data:XML+'<Relationships xmlns="'+PR+'">'+
     docRel('rId1','slideMaster','slideMasters/slideMaster1.xml')+
-    slides.map((_,i)=>docRel('rId'+(i+2),'slide','slides/slide'+(i+1)+'.xml')).join('')+'</Relationships>' })
+    slides.map((_,i)=>docRel('rId'+String(i+2),'slide','slides/slide'+String(i+1)+'.xml')).join('')+'</Relationships>' })
   entries.push({ name:'ppt/slideMasters/slideMaster1.xml',data:XML+'<p:sldMaster xmlns:p="'+P+'" xmlns:a="'+A+'" xmlns:r="'+OD+'">'+
     '<p:cSld name="PHOENIX"><p:spTree>'+spTree+'</p:spTree></p:cSld>'+
     '<p:clrMap accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" bg1="lt1" bg2="lt2" tx1="dk1" tx2="dk2" hlink="hlink" folHlink="folHlink"/>'+
@@ -116,7 +118,7 @@ export function exportPptx(content:string):Buffer {
   const colors=['000000','FFFFFF','272727','F8F8F8','EC6B42','4B77B6','58A780','9568A6','E7B75C','3CA3A6','166EB3','8B468D']
   const names=['dk1','lt1','dk2','lt2','accent1','accent2','accent3','accent4','accent5','accent6','hlink','folHlink']
   entries.push({ name:'ppt/theme/theme1.xml',data:XML+'<a:theme xmlns:a="'+A+'" name="PHOENIX"><a:themeElements>'+
-    '<a:clrScheme name="PHOENIX">'+names.map((n,i)=>'<a:'+n+'><a:srgbClr val="'+colors[i]+'"/></a:'+n+'>').join('')+'</a:clrScheme>'+
+    '<a:clrScheme name="PHOENIX">'+names.map((n,i)=>'<a:'+n+'><a:srgbClr val="'+(colors[i]??'000000')+'"/></a:'+n+'>').join('')+'</a:clrScheme>'+
     '<a:fontScheme name="PHOENIX"><a:majorFont><a:latin typeface="Aptos Display"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Aptos"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme>'+
     '<a:fmtScheme name="PHOENIX"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="accent1"/></a:solidFill><a:solidFill><a:schemeClr val="accent2"/></a:solidFill></a:fillStyleLst>'+
     '<a:lnStyleLst><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="12700"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst>'+
@@ -124,12 +126,12 @@ export function exportPptx(content:string):Buffer {
     '<a:bgFillStyleLst><a:solidFill><a:schemeClr val="lt1"/></a:solidFill><a:solidFill><a:schemeClr val="lt2"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme>'+
     '</a:themeElements></a:theme>' })
   slides.forEach((s,i)=>{
-    entries.push({ name:'ppt/slides/slide'+(i+1)+'.xml',data:XML+'<p:sld xmlns:p="'+P+'" xmlns:a="'+A+'" xmlns:r="'+OD+'">'+
+    entries.push({ name:'ppt/slides/slide'+String(i+1)+'.xml',data:XML+'<p:sld xmlns:p="'+P+'" xmlns:a="'+A+'" xmlns:r="'+OD+'">'+
       '<p:cSld><p:spTree>'+spTree+
       shape(2,s.title,640000,600000,10900000,1100000,3400,true)+
       shape(3,s.body,720000,1950000,10500000,4500000,2300)+
       '</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>' })
-    entries.push({ name:'ppt/slides/_rels/slide'+(i+1)+'.xml.rels',data:packageRel('slideLayout','../slideLayouts/slideLayout1.xml') })
+    entries.push({ name:'ppt/slides/_rels/slide'+String(i+1)+'.xml.rels',data:packageRel('slideLayout','../slideLayouts/slideLayout1.xml') })
   })
   return zipOffice(entries)
 }
@@ -137,7 +139,7 @@ export function exportPptx(content:string):Buffer {
 const W='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 function wordParagraph(line:string):string{
   const heading=/^(#{1,6})\s+(.+)$/u.exec(line)
-  const style=heading?'Heading'+Math.min((heading[1]??'').length,3):'Normal'
+  const style=heading?'Heading'+String(Math.min((heading[1]??'').length,3)):'Normal'
   const value=heading?.[2]??line.replace(/^\s*[-*]\s+/u,'• ')
   const runs=value.split(/(\*\*[^*]+\*\*)/gu).map((part)=>{
     const bold=part.startsWith('**')&&part.endsWith('**')&&part.length>4
@@ -156,7 +158,7 @@ export function exportDocx(content:string):Buffer {
   const styles=XML+'<w:styles xmlns:w="'+W+'">'+
     '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Aptos" w:hAnsi="Aptos"/><w:sz w:val="22"/><w:lang w:val="es-DO"/></w:rPr></w:rPrDefault></w:docDefaults>'+
     '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:style>'+
-    [1,2,3].map(level=>'<w:style w:type="paragraph" w:styleId="Heading'+level+'"><w:name w:val="heading '+level+'"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="'+(level-1)+'"/></w:pPr><w:rPr><w:b/><w:color w:val="23435E"/><w:sz w:val="'+(level===1?36:level===2?28:24)+'"/></w:rPr></w:style>').join('')+'</w:styles>'
+    [1,2,3].map(level=>'<w:style w:type="paragraph" w:styleId="Heading'+String(level)+'"><w:name w:val="heading '+String(level)+'"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="'+String(level-1)+'"/></w:pPr><w:rPr><w:b/><w:color w:val="23435E"/><w:sz w:val="'+String(level===1?36:level===2?28:24)+'"/></w:rPr></w:style>').join('')+'</w:styles>'
   const paragraphs=content.split(/\r?\n/u).map(wordParagraph).join('')
   return zipOffice([
     { name:'[Content_Types].xml',data:XML+'<Types xmlns="'+CT+'"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>' },
@@ -180,18 +182,23 @@ const LOCAL_FORMULAS = new Set([
   'IF','AND','OR','NOT','IFERROR','SUMIF','SUMIFS','COUNTIF','COUNTIFS','AVERAGEIF','AVERAGEIFS',
   'SUMPRODUCT','SUBTOTAL','LARGE','SMALL','INDEX','MATCH','VLOOKUP','HLOOKUP','TRUE','FALSE',
 ])
+/** Allow only bounded spreadsheet formulas and references to existing local sheets.
+ * @param value - Formula including its leading equals sign.
+ * @param names - Allowed normalized workbook sheet names.
+ * @returns Whether the formula passes the local-only grammar.
+ */
 export function isLocalSpreadsheetFormula(value:string,names:ReadonlySet<string>):boolean {
   if (!value.startsWith('=') || value.length>151) return false
-  let unknownSheet = false
+  const unknownSheets = new Set<string>()
   // Replace only validated, present workbook-local sheet references for the grammar check.
   // Preserve the original formula XML. No path, exterior workbook, 3-D range or INDIRECT.
   const qualified = /(?:'((?:[^']|'')+)'|([A-Z_][A-Z0-9_.]*))!\$?[A-Z]{1,3}\$?[1-9]\d{0,6}(?::\$?[A-Z]{1,3}\$?[1-9]\d{0,6})?\b/giu
   const localOnly = value.replace(qualified, (_whole: string, quoted: string | undefined, plain: string | undefined) => {
     const name=(quoted?.replace(/''/gu,"'")??plain??'').toUpperCase()
-    if(!names.has(name)) unknownSheet=true
+    if(!names.has(name)) unknownSheets.add(name)
     return '0'
   })
-  if (unknownSheet || !/^=[A-Z0-9$()+*\/,:\s.%<>=-]{1,150}$/iu.test(localOnly)) return false
+  if (unknownSheets.size>0 || !/^=[A-Z0-9$()+*\/,:\s.%<>=-]{1,150}$/iu.test(localOnly)) return false
   const refsRemoved=localOnly.slice(1).replace(/\$?[A-Z]{1,3}\$?[1-9]\d{0,6}\b(?!\s*\()/giu,'0')
   return [...refsRemoved.matchAll(/[A-Z][A-Z0-9.]*/giu)].every((match)=>{
     const name=match[0].toUpperCase()
@@ -235,7 +242,7 @@ function spreadsheetStyles(theme: SheetTheme): string {
     + '<font><b/><sz val="11"/><color rgb="'+theme.ink+'"/><name val="Aptos"/></font></fonts>'
   const fills = '<fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
     + fill(theme.header)+fill(theme.band)+fill(theme.total)+'</fills>'
-  const xf = (num: number, font: number, fillId: number): string => '<xf numFmtId="'+num+'" fontId="'+font+'" fillId="'+fillId
+  const xf = (num: number, font: number, fillId: number): string => '<xf numFmtId="'+String(num)+'" fontId="'+String(font)+'" fillId="'+String(fillId)
     +'" borderId="0" xfId="0" applyFont="1" applyFill="1" applyNumberFormat="1" applyAlignment="1">'
     +'<alignment vertical="center" wrapText="1"/></xf>'
   const variants = formatIds.flatMap((format) => {
@@ -247,18 +254,18 @@ function spreadsheetStyles(theme: SheetTheme): string {
     + '<numFmt numFmtId="165" formatCode="&quot;US$&quot; #,##0.00;[Red](&quot;US$&quot; #,##0.00)"/></numFmts>'
     + fonts+fills+'<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
     + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-    + '<cellXfs count="'+(2+variants.length)+'"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+    + '<cellXfs count="'+String(2+variants.length)+'"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
     + xf(0,1,2)+variants.join('')+'</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'
 }
 
 function cellXml(
   value:string,r:number,c:number,strictFormulas:boolean,formats:readonly SheetFormat[],total:boolean,names:ReadonlySet<string>,
 ):string {
-  const addr=column(c)+r
+  const addr=column(c)+String(r)
   const formula = r>1 && value.startsWith('=') && isLocalSpreadsheetFormula(value,names)
   const variant = total ? 4 : formula ? 2 + r%2 : r%2
   const style = r===1 ? 1 : 2+formatIds.indexOf(formats[c]??'general')*5+variant
-  const cell = '<c r="'+addr+'" s="'+style+'"'
+  const cell = '<c r="'+addr+'" s="'+String(style)+'"'
   if(r>1 && value.startsWith('=')) {
     if(formula) return cell+'><f>'+xml(value.slice(1))+'</f><v></v></c>'
     if(strictFormulas) throw new Error('Unsupported or non-local formula in cell '+addr+'. Use a supported local calculation or literal text.')
@@ -299,20 +306,20 @@ function renderWorksheet(
   const rows=[columns,...dataRows]
   const widths = columns.map((header: string, c: number) => Math.max(14, Math.min(48, Math.max(header.length+4,
     ...rows.slice(1).map(row => (row[c]??'').startsWith('=') ? 16 : (row[c]??'').length+3)))))
-  const cols = widths.map((width, c) => '<col min="'+(c+1)+'" max="'+(c+1)+'" width="'+width+'" customWidth="1"/>').join('')
+  const cols = widths.map((width, c) => '<col min="'+String(c+1)+'" max="'+String(c+1)+'" width="'+String(width)+'" customWidth="1"/>').join('')
   const body=rows.map((cells,i)=>{
     const height = Math.max(i===0?30:23, Math.min(120, 19*Math.max(1,...cells.map((value,c)=>
       value.startsWith('=') ? 1 : Math.ceil(value.length/Math.max(1,(widths[c]??14)-3))))))
-    return '<row r="'+(i+1)+'" ht="'+height+'" customHeight="1">'
+    return '<row r="'+String(i+1)+'" ht="'+String(height)+'" customHeight="1">'
       +cells.map((value,c)=>cellXml(value,i+1,c,strictFormulas,style.formats,i>0&&style.totalRow&&i===rows.length-1,names)).join('')+'</row>'
   }).join('')
-  const end = column(columns.length-1)+rows.length
+  const end = column(columns.length-1)+String(rows.length)
   const filterEnd = rows.length-(style.totalRow&&dataRows.length>0?1:0)
   const views = '<sheetViews><sheetView showGridLines="0" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>'
     +'<selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews>'
   const worksheet = XML+'<worksheet xmlns="'+S+'" xmlns:r="'+OD+'"><dimension ref="A1:'+end+'"/>'+views
     +'<sheetFormatPr defaultRowHeight="23"/><cols>'+cols+'</cols><sheetData>'+body+'</sheetData>'
-    +(filterEnd>1?'<autoFilter ref="A1:'+column(columns.length-1)+filterEnd+'"/>':'')
+    +(filterEnd>1?'<autoFilter ref="A1:'+column(columns.length-1)+String(filterEnd)+'"/>':'')
     +(hasCharts?'<drawing r:id="rId1"/>':'')+'</worksheet>'
   return worksheet
 }
@@ -331,7 +338,7 @@ export function exportXlsx(content:string, strictFormulas=false):Buffer {
   if(obj.sheets!==undefined&&(obj.columns!==undefined||obj.rows!==undefined||obj.charts!==undefined||!Array.isArray(obj.sheets)
     ||obj.sheets.length<1||obj.sheets.length>8))throw new Error('Libro de múltiples hojas inválido')
   const sheets=Array.isArray(obj.sheets)
-    ? obj.sheets.map((sheet,i)=>parseXlsxSheet(sheet,'Hoja '+(i+1),obj.theme??'navy'))
+    ? obj.sheets.map((sheet,i)=>parseXlsxSheet(sheet,'Hoja '+String(i+1),obj.theme??'navy'))
     : [parseXlsxSheet(obj,'PHOENIX')]
   if(sheets.reduce((sum,sheet)=>sum+sheet.columns.length*(sheet.dataRows.length+1),0)>40040)throw new Error('Libro Excel demasiado grande')
   const names=new Set(sheets.map(sheet=>sheet.style.name.toUpperCase()))
@@ -347,14 +354,14 @@ export function exportXlsx(content:string, strictFormulas=false):Buffer {
       charts,sheet.style.name,i+1,sheet.dataRows.length+1,nextChart,sheet.style.theme.header.slice(2),
     ))
     nextChart+=charts.length
-    return { name:'xl/worksheets/sheet'+(i+1)+'.xml',data:renderWorksheet(sheet,strictFormulas,names,charts.length>0) }
+    return { name:'xl/worksheets/sheet'+String(i+1)+'.xml',data:renderWorksheet(sheet,strictFormulas,names,charts.length>0) }
   })
-  const sheetsXml=sheets.map((sheet,i)=>'<sheet name="'+xml(sheet.style.name)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join('')
+  const sheetsXml=sheets.map((sheet,i)=>'<sheet name="'+xml(sheet.style.name)+'" sheetId="'+String(i+1)+'" r:id="rId'+String(i+1)+'"/>').join('')
   const types=entries.map(entry=>'<Override PartName="/'+entry.name
     +'" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('')
-  const chartTypes=chartParts.filter(entry=>entry.contentType!==undefined).map(entry=>'<Override PartName="/'+entry.name
+  const chartTypes=chartParts.filter((entry):entry is ChartEntry & { contentType:string }=>typeof entry.contentType==='string').map(entry=>'<Override PartName="/'+entry.name
     +'" ContentType="'+entry.contentType+'"/>').join('')
-  const relationships=entries.map((_,i)=>docRel('rId'+(i+1),'worksheet','worksheets/sheet'+(i+1)+'.xml')).join('')
+  const relationships=entries.map((_,i)=>docRel('rId'+String(i+1),'worksheet','worksheets/sheet'+String(i+1)+'.xml')).join('')
   const workbook=XML+'<workbook xmlns="'+S+'" xmlns:r="'+OD+'"><bookViews><workbookView activeTab="0"/></bookViews><sheets>'
     +sheetsXml+'</sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>'
   const primary=sheets[0]
@@ -367,7 +374,7 @@ export function exportXlsx(content:string, strictFormulas=false):Buffer {
     { name:'_rels/.rels',data:packageRel('officeDocument','xl/workbook.xml') },
     { name:'xl/workbook.xml',data:workbook },
     { name:'xl/_rels/workbook.xml.rels',data:XML+'<Relationships xmlns="'+PR+'">'+relationships
-      +docRel('rId'+(sheets.length+1),'styles','styles.xml')+'</Relationships>' },
+      +docRel('rId'+String(sheets.length+1),'styles','styles.xml')+'</Relationships>' },
     { name:'xl/styles.xml',data:spreadsheetStyles(primary.style.theme) },
     ...entries, ...chartParts,
   ])

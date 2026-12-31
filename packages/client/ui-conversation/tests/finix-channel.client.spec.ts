@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { InputHub } from '../src/client/input/hub.ts'
 import type { ClientContext, SessionFace } from '@phoenix-ai/dsh-client-runtime/client'
-import { finixInstruction, parseFinixOutput, resolveFinixMessage, sendFinixMessage, setFinixRecipient } from '../src/client/input/finix-channel.ts'
+import { finixInstruction, parseFinixOutput, resolveFinixMessage, sendFinixMessage, setFinixRecipient, createForegroundActivityReporter } from '../src/client/input/finix-channel.ts'
 describe('Finix shared composer', () => {
   it('recognizes exact leading addresses and custom names, not file mentions', () => {
     expect(finixInstruction('@finix revisa esto', 'Finix')).toBe('revisa esto')
@@ -77,4 +77,28 @@ it('keeps a normal Desktop prompt in the main conversation regardless of Finix a
     if (old === null) window.localStorage.removeItem(key)
     else window.localStorage.setItem(key, old)
   }
+})
+
+it('sends only short-lived activity mode, throttling repeated typing and never queuing a draft on reconnect', async () => {
+  const call = vi.fn(async () => ({ ok: true, value: null }))
+  const connection = { rpc: { call } } as unknown as Parameters<typeof sendFinixMessage>[0]
+  let clock = 10
+  let live = connection
+  const report = createForegroundActivityReporter(() => live, () => clock)
+  report('typing')
+  report('typing')
+  expect(call).toHaveBeenCalledTimes(1)
+  expect(call).toHaveBeenLastCalledWith('/phoenix-tasks', 'foreground-activity', { mode: 'typing' }, expect.anything())
+  clock += 1700
+  report('typing')
+  report('voice')
+  expect(call).toHaveBeenCalledTimes(3)
+  expect(call).toHaveBeenLastCalledWith('/phoenix-tasks', 'foreground-activity', { mode: 'voice' }, expect.anything())
+  live = undefined
+  clock += 2000
+  report('typing')
+  expect(call).toHaveBeenCalledTimes(3)
+  live = connection
+  report('typing')
+  expect(call).toHaveBeenCalledTimes(4)
 })

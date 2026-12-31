@@ -226,6 +226,7 @@ interface NativeSentenceStreamState {
 
 let voiceModelRouteResolver: VoiceModelRouteResolver | undefined
 let codexRealtimeUserTranscriptHandler: CodexRealtimeUserTranscriptHandler | undefined
+let codexRealtimeUserActivityHandler: ((active: boolean) => void) | undefined
 let codexRealtimeVoiceSession: CodexRealtimeVoiceSession | undefined
 let codexRealtimeVoiceGeneration = 0
 let codexRealtimeVoiceStarting = false
@@ -970,13 +971,19 @@ export function configureVoiceModelRouteResolver(resolver: VoiceModelRouteResolv
  * capture while Live is active; this callback receives text, not microphone data.
  * @param handler - Composer-owned finalized user-transcript admission callback.
  * @returns Disposer that removes this exact handler registration.
+ * @param activity - Optional callback for foreground voice activity without audio or transcript contents.
  */
 export function configureCodexRealtimeUserTranscriptHandler(
   handler: CodexRealtimeUserTranscriptHandler,
+  activity?: (active: boolean) => void,
 ): () => void {
   codexRealtimeUserTranscriptHandler = handler
+  codexRealtimeUserActivityHandler = activity
   return () => {
-    if (codexRealtimeUserTranscriptHandler === handler) codexRealtimeUserTranscriptHandler = undefined
+    if (codexRealtimeUserTranscriptHandler === handler) {
+      codexRealtimeUserTranscriptHandler = undefined
+      codexRealtimeUserActivityHandler = undefined
+    }
   }
 }
 
@@ -1376,6 +1383,7 @@ export async function tryStartCodexRealtimeVoice(
  * @returns Whether an active session was released; remote cleanup is best effort.
  */
 export async function stopCodexRealtimeVoice(): Promise<boolean> {
+  codexRealtimeUserActivityHandler?.(false)
   const session = codexRealtimeVoiceSession
   const starting = codexRealtimeVoiceStarting
   codexRealtimeVoiceGeneration += 1
@@ -1430,11 +1438,11 @@ export function watchAgentCodexRealtime(sessionKey: string): () => void {
       if (disposed || command.expiresAt <= Date.now()) { await complete(false, 'control-expired'); return }
       if (command.action.startsWith('ui-')) {
         // Only the native layout owner can execute or acknowledge presentation commands.
-        const result = await new Promise<{accepted: boolean; reason: string}>(resolve => {
-          const timer = window.setTimeout(() => resolve({accepted: false, reason: 'layout-receipt-timeout'}), 1500)
+        const result = await new Promise<{ accepted: boolean; reason: string }>((resolve) => {
+          const timer = window.setTimeout(() => resolve({ accepted: false, reason: 'layout-receipt-timeout' }), 1500)
           window.dispatchEvent(new CustomEvent('phoenix:agent-ui-control', { detail: {
             key: sessionKey, action: command.action, revision: command.text, expiresAt: command.expiresAt,
-            reply: (value: {accepted: boolean; reason: string}) => { window.clearTimeout(timer); resolve(value) },
+            reply: (value: { accepted: boolean; reason: string }) => { window.clearTimeout(timer); resolve(value) },
           } }))
         })
         await complete(result.accepted, result.reason)
@@ -1475,10 +1483,10 @@ export function watchAgentCodexRealtime(sessionKey: string): () => void {
         if (session?.key !== sessionKey) break
         if (session.events.readyState === 'open' && session.peer.connectionState === 'connected' && session.activeUtterance === undefined) {
           if (command.action === 'open') { await complete(true, 'voice-channel-connected', 'codex-live'); return }
-          const admitted = await new Promise<boolean | undefined>(resolve => {
+          const admitted = await new Promise<boolean | undefined>((resolve) => {
             const timer = window.setTimeout(() => resolve(undefined), 10_000)
             const sent = sendCodexRealtimeUtterance(session, { sessionKey, key: 'agent:' + command.id,
-              echoText: text, instructions: text, onAdmission: accepted => { window.clearTimeout(timer); resolve(accepted) } })
+              echoText: text, instructions: text, onAdmission: (accepted) => { window.clearTimeout(timer); resolve(accepted) } })
             if (!sent) { window.clearTimeout(timer); resolve(false) }
           })
           if (admitted !== true) {
@@ -1712,9 +1720,11 @@ function updateCodexRealtimePhase(payload: string): void {
     // VAD can recognize Kira's own loudspeaker during a buffered response.
     // It must not prematurely flip her state to listening while she speaks.
     if (session.activeUtterance !== undefined || session.audioDrainTimer !== undefined) return
+    codexRealtimeUserActivityHandler?.(true)
     publishVoiceAssistant({ ...voiceAssistantSnapshot, phase: 'listening' })
     return
   }
+  if (type.includes('speech_stopped')) codexRealtimeUserActivityHandler?.(false)
   // Some native V3 transports emit audio frames before a response.created
   // event. Only an already-authorized harness utterance may unmute them.
   if ((type.includes('output_audio') || type.startsWith('response.audio.'))
@@ -2141,6 +2151,8 @@ export interface VoiceRecognitionLike {
   onend: (() => void) | null
   onerror: ((event: { readonly error?: string }) => void) | null
   onresult: ((event: VoiceRecognitionResultEvent) => void) | null
+  onspeechstart?: (() => void) | null
+  onspeechend?: (() => void) | null
   start(): void
   stop(): void
   abort(): void
@@ -2184,12 +2196,14 @@ export function hasVoiceRecognition(scope: VoiceRecognitionWindow | undefined =
  * @param language - BCP-47 language sent to the browser recognizer.
  * @param scope - browser window used to resolve the constructor.
  * @returns configured recognition session, or undefined when unsupported.
+ * @param onActivity - Optional foreground presence callback for start and end of listening.
  */
 export function createVoiceRecognition(
   onTranscript: (text: string) => void,
   onState: (state: VoiceInputState) => void,
   language = typeof navigator === 'undefined' ? 'en-US' : navigator.language,
   scope: VoiceRecognitionWindow | undefined = typeof window === 'undefined' ? undefined : window as VoiceRecognitionWindow,
+  onActivity?: (active: boolean) => void,
 ): VoiceRecognitionLike | undefined {
   const Constructor = voiceRecognitionConstructor(scope)
   if (Constructor === undefined) return undefined
@@ -2199,8 +2213,11 @@ export function createVoiceRecognition(
   recognition.interimResults = false
   recognition.maxAlternatives = 1
   recognition.onstart = () => { onState('listening') }
-  recognition.onend = () => { onState('idle') }
+  recognition.onspeechstart = () => { onActivity?.(true) }
+  recognition.onspeechend = () => { onActivity?.(false) }
+  recognition.onend = () => { onActivity?.(false); onState('idle') }
   recognition.onerror = (event) => {
+    onActivity?.(false)
     onState(event.error === 'not-allowed' || event.error === 'service-not-allowed'
       ? 'permission-denied'
       : 'error')

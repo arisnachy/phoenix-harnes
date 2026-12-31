@@ -4,7 +4,9 @@ import type { Context } from '@phoenix-ai/cordis'
 import type { Agent, AgentRegistry } from '@phoenix-ai/dsh-agent'
 import { boundContextSummary, createUserMessage } from '@phoenix-ai/dsh-llm'
 import type { WakeDispatchResult, WakeEngine, WakeEvent, WakeExecution, WakeExecutor } from './wake-engine.ts'
-import { wakeEvent } from './wake-engine.ts'
+import { wakeEvent, WakeDeferredError } from './wake-engine.ts'
+import { GMAIL_WAKE_PLUGIN } from './gmail-wake-tools.ts'
+import { gmailAccountHash } from './gmail-wake-feed.ts'
 
 declare module '@phoenix-ai/cordis' {
   interface Events {
@@ -40,6 +42,15 @@ function chooseAgent(agents: Pick<AgentRegistry, 'get' | 'roots' | 'list'>, targ
   return agent
 }
 
+async function waitForIdle(agent: Agent, milliseconds: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([agent.whenIdle().then(() => true), new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => {resolve(false)}, milliseconds)
+    })])
+  } finally { if (timer !== undefined) clearTimeout(timer) }
+}
+
 function wakePrompt(input: WakeExecution): string {
   const { trigger, event, idempotencyKey } = input
   const lines = [
@@ -57,6 +68,14 @@ function wakePrompt(input: WakeExecution): string {
     `Event attributes: ${JSON.stringify(event.attributes)}`,
     '',
   ]
+  if (trigger.gmailAccountHash !== undefined) {
+    const messageId=event.attributes.message_id,account=event.attributes.account_email
+    let authorized=false
+    try{authorized=typeof account==='string'&&gmailAccountHash(account)===trigger.gmailAccountHash}catch{/* Fail closed. */}
+    lines.push('Gmail authorized read: '+JSON.stringify({ message_id:messageId,account_email:account,
+      draft:authorized&&typeof messageId==='string'&&trigger.gmailDraft===true
+        &&event.attributes.automatic!==true&&typeof event.attributes.sender==='string' }))
+  }
   if (trigger.mode === 'notify') {
     lines.push(
       'Wake behavior: notify the user naturally and concisely about the matched event. Do not perform external mutations merely because the event arrived.',
@@ -91,7 +110,7 @@ export function createWakeExecutor(
       if (needsResume && agents.resume === undefined) {
         throw new Error(`wake target "${targetId}" is not live or resumable`)
       }
-      const resumed = needsResume && targetId !== undefined && agents.resume !== undefined
+      const resumed = needsResume && agents.resume !== undefined
         ? await agents.resume({
           resumeSessionId: targetId as never,
           ...(options.composeResumedAgent === undefined ? {} : { setup: options.composeResumedAgent }),
@@ -99,18 +118,39 @@ export function createWakeExecutor(
         : undefined
       try {
         const parent = resumed?.agent ?? chooseAgent(agents, targetId)
-        parent.followup(createUserMessage({
+        const gmail = input.trigger.gmailAccountHash !== undefined
+        const parentIdle=()=>parent.status==='idle'
+        if (gmail && (!parentIdle() || !await waitForIdle(parent, 1000) || !parentIdle())) {
+          throw new WakeDeferredError('foreground work is active')
+        }
+        const message = createUserMessage({
           content: [{ type: 'text', text: wakePrompt(input) }],
           source: {
             kind: 'plugin',
-            plugin: 'hardness-adapters',
+            plugin: gmail ? GMAIL_WAKE_PLUGIN : 'hardness-adapters',
             form: 'notice',
             summary: boundContextSummary(`Wake: ${input.trigger.title}`),
           },
-        }))
+        })
+        parent.followup(message)
         // A cold-resumed session must finish its task before we release it;
         // otherwise a wake can be recorded as delivered while still pending.
-        if (resumed !== undefined) await parent.whenIdle()
+        if (gmail) {
+          if (!await waitForIdle(parent, 120_000)) throw Error('Gmail wake completion not yet confirmed')
+        } else if (resumed !== undefined) await parent.whenIdle()
+        if (gmail) {
+          const events=parent.session.events
+          const at=events.findLastIndex(event=>event.type==='user/message'&&event.data.id===message.id)
+          const end=events.findIndex((event,index)=>index>at&&event.type==='turn/end')
+          const finished=events[end]
+          if(at>=0&&end>at&&events.slice(at+1,end).some(event=>event.type==='user/message'&&event.data.source.kind==='user'))
+            throw Error('Gmail wake delivery was interrupted by user work')
+          if(at<0||end<0||finished?.type!=='turn/end'||finished.data.reason.kind!=='completed'
+            ||!events.slice(at+1,end).some(event=>event.type==='assistant/message'
+              &&event.data.message.content.some(block=>block.type==='text'&&block.text.trim())))
+            throw Error('Gmail wake response not confirmed')
+          return { summary:'Gmail notification turn completed with visible assistant text' }
+        }
         return {
           summary: resumed === undefined
             ? 'wake event accepted by the live Phoenix agent inbox'

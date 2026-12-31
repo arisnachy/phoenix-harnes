@@ -28,7 +28,8 @@ export const TurnTailNodeView = memo(function TurnTailNodeView({
     // Only the actual completed Turn closes the harness action. Do not voice
     // stale intermediate prose when a tool result arrived after that message.
     if (onPhone || closing === null || responseText === ''
-      || data.reason.kind !== 'completed' || data.branchUnavailable) return
+      || data.reason.kind !== 'completed' || data.branchUnavailable
+      || (closing.finalNode.provenance?.provider === 'phoenix-host' && closing.finalNode.provenance.model === 'finix-initiative')) return
     speakVoiceAssistantResponse(`${String(sessionId)}:assistant:${closing.turn}:${closing.step}`,
       responseText, closing.time, String(sessionId))
   }, [closing, data.branchUnavailable, data.reason.kind, node.key, onPhone, responseText, sessionId])

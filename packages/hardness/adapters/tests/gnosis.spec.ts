@@ -13,8 +13,8 @@ const schemas = [
 function descriptor(name: string, dependencies: string[] = [], status = 'verified') {
   return { id: 'tool:' + name, version: '1.0.0', status, dependencies }
 }
-function proof(name: string, outcome: string, version = '1.0.0') {
-  return { capabilityId: 'tool:' + name, descriptorVersion: version, outcome, inputSummary: 'PRIVATE', artifactRefs: ['PRIVATE'] }
+function proof(name: string, outcome: string, version = '1.0.0', caseId = outcome) {
+  return { capabilityId: 'tool:' + name, descriptorVersion: version, outcome, caseId, inputSummary: 'PRIVATE', artifactRefs: ['PRIVATE'] }
 }
 describe('PHOENIX GNOSIS', () => {
   it('finds bilingual tool concepts without a model call', () => {
@@ -43,6 +43,20 @@ describe('PHOENIX GNOSIS', () => {
     expect(graph.nodes.find(n => n.name === 'file_read')?.evidence).toBe('denied')
     expect(checkGnosis(graph,'file_read').state).toBe('recheck-required')
   })
+  it('does not keep a repaired case in conflict or overweight duplicate receipts', () => {
+    const graph = buildGnosisGraph(schemas, atlas([descriptor('image_generation')], [
+      proof('image_generation', 'failed', '1.0.0', 'render-fixture'),
+      proof('image_generation', 'failed', '1.0.0', 'render-fixture'),
+      proof('image_generation', 'passed', '1.0.0', 'render-fixture'),
+      proof('image_generation', 'passed', '1.0.0', 'render-fixture'),
+      proof('image_generation', 'failed', '0.9.0', 'render-fixture'),
+    ]))
+    const node = graph.nodes.find(n => n.name === 'image_generation')
+    expect(node?.evidence).toBe('passed')
+    expect(node?.evidenceCounts).toEqual({ passed: 1, failed: 0, denied: 0, stale: 1 })
+    expect(checkGnosis(graph, 'image_generation').state).toBe('registered-not-probed')
+  })
+
   it('does not claim execution or authorization from historical success', () => {
     const graph = buildGnosisGraph(schemas, atlas([descriptor('image_generation')], [proof('image_generation','passed')]))
     expect(checkGnosis(graph,'image_generation').state).toBe('registered-not-probed')
@@ -55,8 +69,22 @@ describe('PHOENIX GNOSIS', () => {
     expect(traceGnosis(graph,'hidden').nodes).toEqual([])
     expect(traceGnosis(graph,'image_generation').truncated).toBe(false)
   })
+  it('matches resolver readiness for indirect unavailable dependencies without exposing hidden ids', () => {
+    const graph = buildGnosisGraph(schemas, atlas([descriptor('image_generation', ['tool:file_read']),
+      descriptor('file_read', ['tool:private-leaf']), descriptor('private-leaf')]))
+    expect(checkGnosis(graph, 'image_generation').state).toBe('recheck-required')
+    expect(graph.nodes.find(n => n.name === 'image_generation')?.unresolvedDependencies).toBe(1)
+    expect(JSON.stringify(graph.nodes)).not.toContain('private-leaf')
+    const recovered = buildGnosisGraph([...schemas, { name: 'private-leaf', description: 'fixture' }],
+      atlas([descriptor('image_generation', ['tool:file_read']), descriptor('file_read', ['tool:private-leaf']), descriptor('private-leaf')]))
+    expect(checkGnosis(recovered, 'image_generation').state).toBe('registered-not-probed')
+    const cyclic = buildGnosisGraph(schemas, atlas([descriptor('image_generation', ['tool:file_read']),
+      descriptor('file_read', ['tool:image_generation'])]))
+    expect(checkGnosis(cyclic, 'image_generation').state).toBe('recheck-required')
+  })
+
   it('reflects removal on the next observation and bounds returned candidates', () => {
-    const many = Array.from({length:60},(_,i)=>({name:'tool_'+i,description:'image'}))
+    const many = Array.from({ length:60 },(_,i)=>({ name:'tool_'+i,description:'image' }))
     expect(searchGnosis(buildGnosisGraph(many,atlas()),'image',100)).toHaveLength(20)
     expect(searchGnosis(buildGnosisGraph([],atlas()),'image')).toEqual([])
   })

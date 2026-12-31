@@ -87,7 +87,7 @@ function editRangeOf(pending: PendingEdit | null, prevLength: number, nextLength
 export type InputBarProps = ComposerBarProps
 
 export function InputBar({
-  useSession, useInput, inputActions, keyboard, addImages, removeImage, draftImages,
+  useSession, useInput, inputActions, keyboard, addImages, removeImage, draftImages, reportForegroundActivity,
   resolveSubmitMode, toggleCommandMenu, stop, command, t,
   renderSlot, useNotices, useLexicon, useMenuLauncher,
   useProjection, sessionId, variant, disabled: inert = false, blocked,
@@ -231,6 +231,7 @@ export function InputBar({
   const appendVoiceText = useCallback((text: string): void => {
     if (keyboard === undefined || locked || machineBusy) return
     if (isLikelyVoiceAssistantEcho(text)) return
+    reportForegroundActivity?.('voice')
     interruptVoiceAssistantSpeech()
     const current = keyboard.snapshot.draft
     const separator = current !== '' && !/\s$/u.test(current) ? ' ' : ''
@@ -243,8 +244,29 @@ export function InputBar({
     keyboard.track(next, next.length)
     voiceSubmitPendingRef.current = true
     requestAnimationFrame(() => { inputRef.current?.focus({ preventScroll: true }) })
-  }, [keyboard, locked, machineBusy])
-  useEffect(() => configureCodexRealtimeUserTranscriptHandler(appendVoiceText), [appendVoiceText])
+  }, [keyboard, locked, machineBusy, reportForegroundActivity])
+  const voiceActivityTimer = useRef<ReturnType<typeof setInterval> | undefined>(undefined)
+  const voiceActivity = useCallback((active: boolean): void => {
+    if (voiceActivityTimer.current !== undefined) clearInterval(voiceActivityTimer.current)
+    voiceActivityTimer.current = undefined
+    if (!active || reportForegroundActivity === undefined) return
+    const deadline = performance.now() + 60_000
+    reportForegroundActivity('voice')
+    // VAD is already running for this user-authorized call. Renew only during
+    // its detected utterance and guard against a missed end event.
+    const timer = setInterval(() => {
+      if (performance.now() >= deadline) {
+        clearInterval(timer)
+        if (voiceActivityTimer.current === timer) voiceActivityTimer.current = undefined
+        return
+      }
+      reportForegroundActivity('voice')
+    }, 3000)
+    voiceActivityTimer.current = timer
+  }, [reportForegroundActivity])
+  useEffect(() => () => { voiceActivity(false) }, [voiceActivity])
+  useEffect(() => { if (!voiceEnabled) voiceActivity(false) }, [voiceEnabled, voiceActivity])
+  useEffect(() => configureCodexRealtimeUserTranscriptHandler(appendVoiceText, voiceActivity), [appendVoiceText, voiceActivity])
 
   const startVoiceRecognition = useCallback((): void => {
     const recognition = voiceRef.current
@@ -269,7 +291,7 @@ export function InputBar({
           setVoiceAssistantActive(false)
           voiceRef.current = null
         }
-      },
+      }, undefined, undefined, voiceActivity,
     )
     if (recognition === undefined) {
       setVoiceState('unsupported')
@@ -277,7 +299,7 @@ export function InputBar({
     }
     voiceRef.current = recognition
     return recognition
-  }, [appendVoiceText])
+  }, [appendVoiceText, voiceActivity])
   useEffect(() => () => {
     voiceStartingRef.current = false
     voiceRepairAbortRef.current?.abort()
@@ -731,6 +753,7 @@ export function InputBar({
   const onChange = (e: ChangeEvent<HTMLTextAreaElement>): void => {
     if (keyboard === undefined || locked) return // disabled/read-only states cannot edit the draft
     if (machineBusy) return // submitting is the read-only span; adjudicating holds the pending lock
+    reportForegroundActivity?.('typing')
     const next = e.target.value
     const pending = pendingEditRef.current
     pendingEditRef.current = null

@@ -1060,6 +1060,15 @@ describe('PHOENIX Local public-navigation focus', () => {
     expect(parsePublicNavigation('entra a YouTube y sube un video')).toBeUndefined()
   })
 
+  it('never navigates a bare local filename but preserves explicit public URLs', () => {
+    for (const filename of ['ventas.xlsx','informe.pdf','nota.docx','app.apk','datos.json','foto.jpg']) {
+      expect(parsePublicNavigation('Abre '+filename)).toBeUndefined()
+      expect(parsePublicNavigation('Open '+filename)).toBeUndefined()
+    }
+    expect(parsePublicNavigation('Abre https://example.com/informe.pdf')).toEqual({ url:'https://example.com/informe.pdf',language:'es' })
+    expect(parsePublicNavigation('Open example.com')).toEqual({ url:'https://example.com/',language:'en' })
+  })
+
   const knownRequests = [
     ['puedes navegar a listin diario', 'https://listindiario.com/'],
     ['entra a listin giario', 'https://listindiario.com/'],
@@ -1364,7 +1373,8 @@ describe('PHOENIX Local public-navigation focus', () => {
       const calendarRequestTools = adapter.requests[2]?.tools?.map(item => item.name) ?? []
       expect(calendarRequestTools).toContain('tool_search')
       expect(calendarRequestTools).not.toContain(navigateName)
-      expect(calendarRequestTools).not.toContain(calendarName)
+      // A newly explicit personal-calendar read now receives its authorized native starting point.
+      expect(calendarRequestTools).toContain(calendarName)
       expect(adapter.requests[0]?.system).toContain('web_search')
       expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('https://ejemplo.news/')
       expect(adapter.requests[2]?.system).not.toContain('latest human request is to open a public website')
@@ -2426,31 +2436,94 @@ it.each([
 })
 
 it.each([
-  ['Crea una hoja Excel con cantidades y precios.', ['phoenix_office_create'], ['write','pwsh']],
+  ['Activa la autonomía de Finix 24/7 para trabajar por iniciativa propia.', ['phoenix_finix_autonomy'], ['gmail_send','pwsh']],
+  ['Ajusta la tarea autónoma de Finix y prioriza mis archivos.', ['phoenix_finix_autonomy'], ['gmail_send','write']],
+  ['No actives la autonomía 24/7.', [], ['phoenix_finix_autonomy']],
+  ['Puedes revisar si Bestia está reproduciendo algo y silenciar mis bocinas?', ['phoenix_audio_control'], ['pwsh','computer','gmail_send']],
+  ['Revisa cuáles dispositivos están conectados al router de mi casa.', ['phoenix_network_intelligence'], ['pwsh','computer','gmail_send']],
+  ['No silencies mis bocinas.', [], ['phoenix_audio_control']],
+  ['Explícame cómo reiniciar mi router.', [], ['phoenix_network_intelligence']],
+  ['Revisa mi correo y mi calendario de mañana.', ['gmail_search','google_calendar_list_events'], ['gmail_send','google_calendar_create_event']],
+  ['Revisa mi correo y silencia mis bocinas.', ['gmail_search','phoenix_audio_control'], ['gmail_send','pwsh']],
+  ['Revisa mi correo y revisa mi calendario de manana.', ['gmail_search','google_calendar_list_events'], ['gmail_send','google_calendar_create_event']],
+  ['Busca una foto en Descargas y crea una hoja Excel.', ['glob','phoenix_office_create'], ['gmail_send','pwsh']],
+  ['Revisa mi correo y busca a Juan en mis contactos.', ['gmail_search','google_contacts_search'], ['gmail_send']],
+  ['Revisa mi correo y crea un archivo notas.txt.', ['gmail_search','fs_status'], ['gmail_send','pwsh']],
+  ['Revisa mi correo pero no revises mi calendario.', ['gmail_search'], ['google_calendar_list_events','gmail_send']],
+  ['Verifica mi correo y dime qué mensajes nuevos tengo.', ['gmail_search', 'gmail_read'], ['gmail_send', 'computer', 'web_search']],
+  ['Búscame una foto que tengo en la carpeta Descargas.', ['glob', 'read_image'], ['image_generation', 'computer', 'web_search']],
+  ['Ve a mi computadora y créame un archivo llamado notas.txt.', ['fs_status', 'write', 'read'], ['computer', 'pwsh', 'gmail_send']],
+  ['Revisa mi calendario de mañana.', ['google_calendar_list_events'], ['google_calendar_create_event', 'gmail_send']],
+  ['Búscame el informe en Google Drive.', ['google_drive_search'], ['glob', 'write', 'gmail_send']],
+  ['Avisame cuando llegue un correo nuevo a mi Gmail.', ['phoenix_gmail_watch_create','phoenix_gmail_watch_status'], ['gmail_send']],
+  ['Cuando reciba un correo nuevo, prepara un borrador.', ['phoenix_gmail_watch_create'], ['gmail_send']],
+  ['No me avises cuando llegue correo.', [], ['phoenix_gmail_watch_create','gmail_send']],
+  ['No revises mi correo.', [], ['gmail_search', 'gmail_read', 'gmail_send']],
+  ['Explícame cómo revisar mi correo.', [], ['gmail_search', 'gmail_read', 'gmail_send']],
+  ['Busca una foto de la ciudad en internet.', [], ['glob', 'read_image', 'image_generation']],
+  ['No crees un archivo llamado notas.txt.', [], ['write', 'computer', 'pwsh']],
+  ['Redacta un correo para Juan sin enviarlo.', [], ['gmail_send', 'google_workspace_request']],
+  ['Responde al correo de Juan.', ['gmail_reply','gmail_read'], ['gmail_send']],
+  ['Responde al correo de Juan pero no lo envies.', ['gmail_read'], ['gmail_reply','gmail_send']],
+  ['No respondas ese correo.', [], ['gmail_reply','gmail_send']],
+  ['Mándale un correo a Juan sobre la reunión.', ['google_contacts_search', 'gmail_send'], ['google_workspace_request']],
+  ['Envía un correo a qa@example.invalid con el asunto prueba.', ['gmail_send'], ['google_workspace_request']],
+  ['No envíes un correo a Juan.', [], ['gmail_send']],
+  ['Busca a Juan en mis contactos.', ['google_contacts_search'], ['gmail_send']],
+  ['Busca mi foto en Descargas, no crees ninguna imagen.', ['glob', 'read_image'], ['image_generation', 'write']],
+  ['Revisa mi correo, no mandes nada.', ['gmail_search', 'gmail_read'], ['gmail_send']],
+  ['Revisa mi agenda y no programes ninguna cita.', ['google_calendar_list_events'], ['google_calendar_create_event']],
+  ['Crea una hoja Excel con cantidades y precios.', ['phoenix_office_create'], ['write', 'pwsh']],
   ['Hazme una hoja de prueba en Excel con ingresos y gastos.', ['phoenix_office_create'], ['write','pwsh']],
   ['Edita el archivo Excel adjunto y cambia la celda B2 a 10.', ['phoenix_office_edit_xlsx','phoenix_office_read'], ['pwsh','write']],
   ['Edita el archivo Excel de mi carpeta de trabajo y cambia B2 a 10.', ['phoenix_office_read_path','phoenix_office_edit_path'], ['pwsh','write']],
   ['Lee el documento Word de mi carpeta local.', ['phoenix_office_read_path'], ['phoenix_office_edit_path','write']],
   ['Abre ventas.xlsx', ['phoenix_office_read_path'], ['phoenix_office_edit_path']],
   ['Lee el Word adjunto que tenia en mi carpeta local.', ['phoenix_office_read'], ['phoenix_office_read_path']],
+  ['No modifiques la hoja Excel.', [], ['phoenix_office_edit_xlsx','phoenix_office_edit_path']],
   ['Genera una presentación PowerPoint sobre ventas.', ['phoenix_office_create'], ['write']],
   ['Puedes crear un PDF de instrucciones para el equipo.', ['phoenix_office_create'], ['write']],
+  ['Lee el documento Word adjunto.', ['phoenix_office_read'], ['phoenix_office_create']],
   ['No generes un documento Word.', [], ['phoenix_office_create']],
   ['Explícame cómo usar Excel.', [], ['phoenix_office_create']],
   ['Crea un informe científico PDF.', [], ['phoenix_office_create']],
-] as const)('offers only the native Office capability for %s', async (text, expected, excluded) => {
-  const adapter = new NavigationAdapter([{ text:'Done.' }])
-  const ctx=await mountAgentLoop(adapter)
-  const operations=['phoenix_office_create','phoenix_office_read','phoenix_office_edit_xlsx','phoenix_office_read_path',
-    'phoenix_office_edit_path','pwsh','write','glob','read','fs_status']
-  for(const name of operations)ctx.tools.register(tool(name))
-  const agent=ctx.agentLoop.create(SessionId('native-office-release'),{ provider:'phoenix-local',model:'navigation-test' })
-  try{
-    const idle=waitForIdle(ctx,agent)
-    agent.followup(message(text,{ kind:'user' }))
+] as const)('offers the authorized personal workflow on step one: %s', async (text, expected, excluded) => {
+  const adapter = new NavigationAdapter([{ text: 'Done.' }])
+  const ctx = await mountAgentLoop(adapter)
+  const operations = ['gmail_search', 'gmail_read', 'gmail_send', 'connector_list', 'glob', 'read_image',
+    'phoenix_gmail_watch_create', 'phoenix_gmail_watch_status', 'gmail_reply',
+    'fs_status', 'write', 'read', 'computer', 'pwsh', 'web_search', 'image_generation', 'google_calendar_list_events',
+    'google_contacts_search', 'phoenix_office_create', 'phoenix_office_read', 'phoenix_office_edit_xlsx',
+    'phoenix_office_read_path', 'phoenix_office_edit_path',
+    'google_calendar_create_event', 'google_drive_search', 'google_workspace_request', 'phoenix_audio_control', 'phoenix_network_intelligence', 'phoenix_finix_autonomy', 'phoenix_finix_status']
+  for (const name of operations) ctx.tools.register(tool(name))
+  const agent = ctx.agentLoop.create(SessionId('personal-assistant'), { provider: 'phoenix-local', model: 'navigation-test' })
+  try {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message(text, { kind: 'user' }))
     await idle
-    const names=adapter.requests[0]?.tools?.map(item=>item.name)??[]
-    for(const name of expected)expect(names).toContain(name)
-    for(const name of excluded)expect(names).not.toContain(name)
-  }finally{await ctx.fiber.dispose()}
+    const names = adapter.requests[0]?.tools?.map(item => item.name) ?? []
+    for (const name of expected) expect(names).toContain(name)
+    for (const name of excluded) expect(names).not.toContain(name)
+  } finally { await ctx.fiber.dispose() }
+})
+it('never restores a revoked personal read or file write merely because a request matches the workflow', async () => {
+  const adapter = new NavigationAdapter([{ text: 'Done.' }, { text: 'Done.' }])
+  const ctx = await mountAgentLoop(adapter)
+  for (const name of ['gmail_search', 'gmail_read', 'connector_list', 'fs_status', 'write', 'read']) ctx.tools.register(tool(name))
+  const agent = ctx.agentLoop.create(SessionId('personal-scope'), { provider: 'phoenix-local', model: 'navigation-test' })
+  const disposeRestriction = agent.ctx.tools.restrict({ deny: ['gmail_search', 'gmail_read', 'write'] })
+  try {
+    let idle = waitForIdle(ctx, agent)
+    agent.followup(message('Verifica mi correo.', { kind: 'user' }))
+    await idle
+    const first = adapter.requests[0]?.tools?.map(item => item.name) ?? []
+    expect(first).not.toContain('gmail_search')
+    expect(first).not.toContain('gmail_read')
+    idle = waitForIdle(ctx, agent)
+    agent.followup(message('Créame un archivo llamado notas.txt.', { kind: 'user' }))
+    await idle
+    const second = adapter.requests[1]?.tools?.map(item => item.name) ?? []
+    expect(second).not.toContain('write')
+  } finally { disposeRestriction(); await ctx.fiber.dispose() }
 })

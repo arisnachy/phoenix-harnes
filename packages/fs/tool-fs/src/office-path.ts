@@ -39,6 +39,9 @@ async function workspaceFile(ctx:Context,exec:ToolExecution,requested:string) {
   return { target,data,name:basename(target.displayPath),mediaType,extension,sourceSha256:sha(data) }
 }
 
+/** Register scoped native Office file-reading and copy-editing tools.
+ * @param ctx - Host context owning file and permission services.
+ */
 export function applyOfficePathTools(ctx:Context):void {
   ctx.tools.register(defineTool({
     name:'phoenix_office_read_path',

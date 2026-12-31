@@ -133,7 +133,11 @@ function updateSheet(source:string,edits:readonly Edit[],names:ReadonlySet<strin
 }
 
 /** Update approved existing cells, retaining untouched Office parts and all chart definitions.
- * This is not a redaction or native Excel recalculation tool. */
+ * This is not a redaction or native Excel recalculation tool.
+ * @param data - Original workbook bytes.
+ * @param rawEdits - Untrusted explicit cell edits.
+ * @returns New workbook data and the verified edit count.
+ */
 export function editXlsxCopy(data:Uint8Array,rawEdits:unknown):{ data:Uint8Array;edits:number } {
   const edits=parseEdits(rawEdits),entries=unpack(data),parts=new Map<string,string>()
   for(const [path,bytes] of Object.entries(entries))if(/\.(?:xml|rels)$/iu.test(path))parts.set(path,verifyXml(bytes))

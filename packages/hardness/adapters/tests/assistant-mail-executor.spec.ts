@@ -2,7 +2,7 @@ import { SessionId } from '@phoenix-ai/dsh-session'
 import { ProactivityDeferredError } from '../src/proactivity-engine.ts'
 import { MailJobId, MailMessageId, MailThreadId } from '../src/assistant-mail-types.ts'
 import { describe, expect, it } from 'vitest'
-import { createMailCompletionTool, createMailExecutor, mailWorkResult } from '../src/assistant-mail-executor.ts'
+import { createMailCompletionTool, createMailExecutor, mailMissionGuard, mailWorkResult } from '../src/assistant-mail-executor.ts'
 
 describe('mail completion gate', () => {
   it('refuses acceptance-only output and requires concrete verification evidence', () => {
@@ -28,4 +28,19 @@ it('defers host startup before creating a mission when execution services have n
       authenticated: true, automatic: false },
   })).rejects.toBeInstanceOf(ProactivityDeferredError)
   await executor.stop()
+})
+
+it('keeps mail side effects behind the verified outbox and distinguishes contact from owner access', () => {
+  const call = (name: string, args: unknown = {}) => ({ name, arguments: args }) as never
+  const contact = mailMissionGuard('contact'), owner = mailMissionGuard('owner')
+  expect(contact(call('phoenix_mail_identity', { action: 'status' }))).toBeDefined()
+  expect(owner(call('phoenix_mail_identity', { action: 'status' }))).toBeUndefined()
+  expect(owner(call('phoenix_mail_identity', { action: 'replace' }))).toBeDefined()
+  expect(owner(call('phoenix_mail_send'))).toBeDefined()
+  expect(contact(call('gmail_read'))).toBeDefined()
+  expect(owner(call('gmail_read'))).toBeUndefined()
+  expect(contact(call('google_workspace_request'))).toBeDefined()
+  expect(owner(call('phoenix_mail_manage', { action: 'forward' }))).toBeDefined()
+  expect(contact(call('phoenix_mail_complete'))).toBeUndefined()
+  expect(owner(call('phoenix_office_create'))).toBeUndefined()
 })

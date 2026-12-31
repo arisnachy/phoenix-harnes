@@ -23,7 +23,7 @@ function record(value: unknown): asserts value is Record<string, unknown> {
 }
 
 export interface VoiceFrame { kind: 'voice.frame' | 'voice.note'; stream: string; sequence: number; pcm: string; end: boolean; call?: string }
-type Command = { kind: 'session.stop' | 'session.read' } | { kind: 'voice.cancel' | 'voice.start' | 'voice.end'; call?: string }
+type Command = { kind: 'session.stop' | 'session.read' | 'chat.activity' } | { kind: 'voice.cancel' | 'voice.start' | 'voice.end'; call?: string }
   | { kind:'voice.next'; expected?:number; batch?:true; call?:string } | { kind: 'chat.send'; text: string } | VoiceFrame
   | { kind:'voice.speak'; seq:number; call?:string }
   | { kind:'attachment.read'; id:string; offset:number }
@@ -50,6 +50,10 @@ export function parseCommand(value: unknown): Command {
     check(bytes.length <= 40960 && bytes.toString('base64url') === jpeg && bytes.length >= 20)
     check(bytes.readUInt16BE(0) === 0xffd8 && bytes.readUInt16BE(bytes.length - 2) === 0xffd9)
     return { kind, jpeg, text }
+  }
+  if (kind === 'chat.activity') {
+    check(Object.keys(value).length === 1)
+    return { kind }
   }
   if (kind === 'chat.send') {
     check(Object.keys(value).length === 2 && typeof text === 'string' && text.trim() && text.length <= 16000)
@@ -123,7 +127,7 @@ function restorePairing(row: PersistedPairing): Device {
   check(row && typeof row==='object' && /^[a-f0-9-]{36}$/u.test(row.id) && validScopePart(row.workspace) && validScopePart(row.session))
   check(row.previous===undefined || (validScopePart(row.previous) && row.previous!==row.session))
   check(Number.isSafeInteger(row.expires) && Number.isSafeInteger(row.counter) && row.counter>=0)
-  check(Array.isArray(row.actions) && row.actions.length>0 && row.actions.length<=actions.size && row.actions.every(a=>actions.has(a)))
+  check(Array.isArray(row.actions) && row.actions.length>0 && row.actions.length<=actions.size && row.actions.every((a:unknown)=>typeof a==='string'&&[...actions].some(action=>action===a)))
   check(new Set(row.actions).size===row.actions.length)
   check(Array.isArray(row.requests) && row.requests.length<=50000 && row.requests.every(id=>typeof id==='string'&&requestIdPattern.test(id)))
   check(Array.isArray(row.reads) && row.reads.length<=4096 && row.reads.every(id=>typeof id==='string'&&requestIdPattern.test(id)))
@@ -252,7 +256,7 @@ export class Pairings {
   permits(deviceId: string, workspace: string, session: string, action: Command['kind']): boolean {
     const device = this.devices.get(deviceId)
     return !!device?.confirmed && !device.replacement && device.expires > this.now() && device.workspace === workspace &&
-      device.session === session && device.actions.includes(action)
+      device.session === session && device.actions.includes(action==='chat.activity'?'chat.send':action)
   }
 
   authorize(body: string, signature: string) {
@@ -272,13 +276,15 @@ export class Pairings {
       && !device.requests.has(requestId) && !device.reads.has(requestId))
     const command = parseCommand(input.command)
     if(replacing)check(command.kind==='session.read')
+    // A typing pulse only matters now; never defer an old pulse into later work.
+    if(command.kind==='chat.activity')check(Math.abs(timestamp-this.now())<=4000)
     // Signed monotonic counters still reject any replay after read IDs age out.
     // Keep mutating IDs for the entire authorization lifetime.
     // Non-final microphone frames cannot submit a turn. The persistent signed
     // counter still covers each frame, while only final submissions need durable IDs.
-    const read=(command.kind==='voice.frame'&&!command.end)||command.kind==='session.read'||command.kind==='attachment.read'||
+    const read=(command.kind==='voice.frame'&&!command.end)||command.kind==='session.read'||command.kind==='attachment.read'||command.kind==='chat.activity'||
       (command.kind==='voice.next'&&command.expected!==undefined)
-    check(device.actions.includes(command.kind) && (read||device.requests.size < 50000))
+    check(device.actions.includes(command.kind==='chat.activity'?'chat.send':command.kind) && (read||device.requests.size < 50000))
     if(!device.replacement)this.store?.advance(deviceId,counter,requestId,read)
     device.counter = counter
     if(read){

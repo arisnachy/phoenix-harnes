@@ -89,6 +89,7 @@ interface BenchOptions {
   placeholder?: string
   t?: InputBarProps['t']
   command?: (line: string) => Promise<boolean>
+  reportForegroundActivity?: InputBarProps['reportForegroundActivity']
   accessory?: React.ReactNode
   overlay?: React.ReactNode
   leftItems?: React.ReactNode
@@ -175,6 +176,7 @@ function bench(over?: BenchOptions) {
     useInput: bindSnapshotSelector(shell.state),
     inputActions: shell.actions,
     keyboard: shell,
+    ...(over?.reportForegroundActivity === undefined ? {} : { reportForegroundActivity: over.reportForegroundActivity }),
     addImages: over?.addImages ?? (() => null),
     removeImage,
     draftImages: ids => ids.flatMap((id) => {
@@ -2101,4 +2103,13 @@ describe('command launcher chrome and control seats', () => {
     }
   })
 
+})
+
+it('reports a human edit before submit, without exposing draft contents or reporting restored drafts', () => {
+  const report = vi.fn()
+  const { textarea, shell } = bench({ reportForegroundActivity: report })
+  act(() => { shell.setDraft('restored private draft') })
+  expect(report).not.toHaveBeenCalled()
+  fireEvent.change(textarea, { target: { value: 'new private text' } })
+  expect(report).toHaveBeenCalledExactlyOnceWith('typing')
 })

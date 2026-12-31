@@ -3,20 +3,47 @@ import assert from 'node:assert/strict'
 import { privateAddress, parseCommand, Pairings, type PersistedPairing, type PairingStore } from '../src/protocol.ts'
 import { generateKeyPairSync, sign } from 'node:crypto'
 
-test('LAN only by default, explicit private overlay, no loopback or host ports', () => {
+void test('LAN only by default, explicit private overlay, no loopback or host ports', () => {
   for (const ip of ['192.168.1.20','10.0.1.9','172.31.4.1']) assert.ok(privateAddress(ip))
   for (const ip of ['127.0.0.1','0.0.0.0','8.8.8.8','169.254.1.2','172.32.1.1','100.72.0.1','10.01.2.3','::1']) assert.ok(!privateAddress(ip))
   assert.ok(privateAddress('100.72.0.1', true))
 })
 
-test('rejects arbitrary control, extra fields and wrong scope', () => {
+void test('rejects arbitrary control, extra fields and wrong scope', () => {
   for (const kind of ['shell.exec','dom.evaluate','screen.pointer','__proto__']) assert.throws(() => parseCommand({ kind }))
   assert.throws(() => parseCommand({ kind:'session.stop', path:'../files' }))
   assert.throws(() => parseCommand({ kind:'chat.send', text:'' }))
   assert.deepEqual(parseCommand({ kind:'session.stop' }), { kind:'session.stop' })
 })
 
-test('short-lived pairing, signed session scope, replay and revocation', () => {
+void test('typing pulse has no text, inherits existing confirmed chat.send scope, is fresh and replay protected',()=>{
+  const now=100000
+  const advanced:Array<{ counter:number;read:boolean }>=[]
+  const store:PairingStore={
+    load:()=>[],put:()=>{},advance:(_id,counter,_requestId,read)=>{advanced.push({ counter,read })},
+    remove:()=>{},clear:()=>{},
+  }
+  const pairs=new Pairings(()=>now,store)
+  const keys=generateKeyPairSync('ec',{ namedCurve:'prime256v1' })
+  const pub=keys.publicKey.export({ type:'spki',format:'der' }).toString('base64')
+  const proof=(s:string)=>sign('sha256',Buffer.from(s),keys.privateKey).toString('base64')
+  const connect=(actions:Parameters<Pairings['invite']>[2])=>{const token=pairs.invite('workspace','chat1',actions);const id=pairs.claim(token,pub,proof(token));pairs.confirm(id);return id}
+  const writer=connect(['chat.send','session.read']),reader=connect(['session.read'])
+  const body=(deviceId:string,counter:number,session='chat1',timestamp=now,command:unknown={ kind:'chat.activity' })=>JSON.stringify({ version:1,deviceId,workspace:'workspace',session,counter,timestamp,requestId:'typing-pulse-'+String(counter),command })
+  const accept=(s:string)=>pairs.authorize(s,proof(s))
+  assert.deepEqual(parseCommand({ kind:'chat.activity' }),{ kind:'chat.activity' })
+  assert.throws(()=>parseCommand({ kind:'chat.activity',text:'private draft' }))
+  assert.throws(()=>accept(body(reader,1)))
+  assert.throws(()=>accept(body(writer,1,'other')))
+  assert.throws(()=>accept(body(writer,1,'chat1',now-5000)))
+  assert.equal(accept(body(writer,1)).command.kind,'chat.activity')
+  assert.deepEqual(advanced.at(-1),{ counter:1,read:true })
+  assert.throws(()=>accept(body(writer,1)))
+  assert.equal(pairs.permits(writer,'workspace','chat1','chat.activity'),true)
+  pairs.revoke(writer);assert.throws(()=>accept(body(writer,2)))
+})
+
+void test('short-lived pairing, signed session scope, replay and revocation', () => {
   let now = 100000
   const pairs = new Pairings(() => now)
   const keys = generateKeyPairSync('ec', { namedCurve:'prime256v1' })
@@ -30,7 +57,7 @@ test('short-lived pairing, signed session scope, replay and revocation', () => {
   const id = pairs.claim(secret,pub,proof(secret))
   assert.throws(() => pairs.claim(secret,pub,proof(secret)))
   const body = (counter:number,session='chat1',kind='chat.send') => JSON.stringify({
-    version:1,deviceId:id,workspace:'workspace',session,counter,timestamp:now,requestId:'request-'+counter,
+    version:1,deviceId:id,workspace:'workspace',session,counter,timestamp:now,requestId:'request-'+String(counter),
     command: kind === 'chat.send' ? { kind,text:'Hola' } : { kind },
   })
   const accept = (s:string) => pairs.authorize(s,proof(s))
@@ -49,7 +76,7 @@ test('short-lived pairing, signed session scope, replay and revocation', () => {
 })
 
 
-test('unconfirmed device expires five minutes after claiming a still-valid invitation',()=>{
+void test('unconfirmed device expires five minutes after claiming a still-valid invitation',()=>{
   let now=100000
   const pairs=new Pairings(()=>now)
   const keys=generateKeyPairSync('ec',{ namedCurve:'prime256v1' })
@@ -60,12 +87,12 @@ test('unconfirmed device expires five minutes after claiming a still-valid invit
   now+=1000; assert.deepEqual(pairs.list(),[]); assert.throws(()=>pairs.confirm(id))
 })
 
-test('audio cursor must be a nonnegative integer, legacy devices remain supported',()=>{
+void test('audio cursor must be a nonnegative integer, legacy devices remain supported',()=>{
   for(const expected of [-1,1.5,null,'0'])assert.throws(()=>parseCommand({ kind:'voice.next',expected }))
   for(const cmd of [{ kind:'voice.next' },{ kind:'voice.next',expected:0 }])assert.deepEqual(parseCommand(cmd),cmd)
 })
 
-test('only confirmed deletion rotates a binding, lost receipts retry safely, old writes and foreign chats fail',async()=>{
+void test('only confirmed deletion rotates a binding, lost receipts retry safely, old writes and foreign chats fail',async()=>{
   const pairs=new Pairings()
   const keys=generateKeyPairSync('ec',{ namedCurve:'prime256v1' })
   const pub=keys.publicKey.export({ type:'spki',format:'der' }).toString('base64')
@@ -76,7 +103,7 @@ test('only confirmed deletion rotates a binding, lost receipts retry safely, old
   let counter=0
   const send=(session:string,command:unknown={ kind:'session.read' })=>{
     const body=JSON.stringify({ version:1,deviceId,workspace:'workspace',session,counter:++counter,
-      timestamp:Date.now(),requestId:'request-'+counter,command })
+      timestamp:Date.now(),requestId:'request-'+String(counter),command })
     return pairs.authorize(body,proof(body))
   }
   assert.equal(send('old').replacing,undefined)
@@ -102,7 +129,7 @@ test('only confirmed deletion rotates a binding, lost receipts retry safely, old
   assert.throws(()=>send('fresh'))
 })
 
-test('image uploads reject files, unexpected paths, oversize and untrusted metadata',()=>{
+void test('image uploads reject files, unexpected paths, oversize and untrusted metadata',()=>{
   const jpeg=Buffer.concat([Buffer.from([255,216]),Buffer.alloc(40),Buffer.from([255,217])]).toString('base64url')
   const cmd={ kind:'chat.photo',text:'Describe',jpeg }
   assert.deepEqual(parseCommand(cmd),cmd)
@@ -112,7 +139,7 @@ test('image uploads reject files, unexpected paths, oversize and untrusted metad
 })
 
 
-test('confirmed pairing survives Host reconstruction without replay or new permissions', () => {
+void test('confirmed pairing survives Host reconstruction without replay or new permissions', () => {
   const rows=new Map<string,PersistedPairing>()
   let fail=false
   const store:PairingStore={
@@ -161,7 +188,7 @@ test('confirmed pairing survives Host reconstruction without replay or new permi
   assert.equal(new Pairings(()=>now,store).list().length,0)
 })
 
-test('a temporary phone grant still expires even after successful confirmation',()=>{
+void test('a temporary phone grant still expires even after successful confirmation',()=>{
   let now=100000
   const pairs=new Pairings(()=>now)
   const k=generateKeyPairSync('ec',{ namedCurve:'prime256v1' })

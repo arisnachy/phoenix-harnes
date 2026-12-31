@@ -1136,3 +1136,19 @@ describe('browser voice adapter', () => {
     }
   })
 })
+
+it('reports actual speech start/end separately from the transcript and stops on error', () => {
+  const voice = vi.fn()
+  const transcript = vi.fn()
+  const recognition = createVoiceRecognition(transcript, vi.fn(), 'es-DO', { SpeechRecognition: FakeRecognition }, voice)
+  recognition?.onstart?.()
+  expect(voice).not.toHaveBeenCalled()
+  recognition?.onspeechstart?.()
+  expect(voice).toHaveBeenCalledExactlyOnceWith(true)
+  expect(transcript).not.toHaveBeenCalled()
+  recognition?.onspeechend?.()
+  expect(voice).toHaveBeenLastCalledWith(false)
+  recognition?.onspeechstart?.()
+  recognition?.onerror?.({ error: 'network' })
+  expect(voice).toHaveBeenLastCalledWith(false)
+})
