@@ -11,7 +11,7 @@ export type PhotoAttachment = Extract<Parameters<MessageFactory>[0]['content'][n
 export type NoteAttachment = Extract<Parameters<MessageFactory>[0]['content'][number],{ type:'file' }>['attachment']
 function speakableText(text:string):string|undefined{
   const value=text.replace(/```[\s\S]*?```/gu,' ').replace(/!?(?:\[([^\]\n]+)\]\([^)]*\))/gu,'$1')
-    .replace(/https?:\/\/[^\s]+/gu,'').replace(/[*_`#]+/gu,'').replace(/\s+/gu,' ').trim()
+    .replace(/https?:\/\/[^\s]+/giu,'').replace(/[*_`#]+/gu,'').replace(/\s+/gu,' ').trim()
   return value&&value.length<=32000?value:undefined
 }
 /** The same public answer has a conversational opening and optional written detail. */
@@ -64,6 +64,61 @@ export async function recoverMobileReadAgent(
   return resolve(input.session)
 }
 
+/** Only committed visible replies and qualified deliveries; no content leaves this projection. */
+function notificationCursors(agent: Agent, visible: ReadonlySet<number>, latestNativeNoticeSeq: number) {
+  const completed = new Set<number>()
+  const laterTool = new Set<number>()
+  let latestReplySeq = 0, latestDeliverySeq = 0
+  const events = agent.session.events
+  for (let i = events.length - 1; i >= 0; i--) {
+    const row = events[i]
+    if (!row) continue
+    if (row.type === 'turn/end' && row.data.reason.kind === 'completed') {
+      completed.add(row.data.turn)
+      continue
+    }
+    // Tool-only completed turns may contain a preamble, not a final reply.
+    if (row.type === 'tool/call' || row.type === 'tool/result') laterTool.add(row.data.turn)
+    if (!visible.has(row.seq)) continue
+    if (latestReplySeq === 0 && row.type === 'assistant/message' && completed.has(row.data.turn) && !laterTool.has(row.data.turn)
+      && row.data.interrupted !== true && row.data.verifiedNativeNotice === undefined
+      && row.data.message.source.provider !== 'phoenix-host'
+      && row.data.message.content.some(block => block.type === 'text' && block.text.trim().length > 0
+        || block.type === 'file' || block.type === 'image')) {
+      latestReplySeq = row.seq
+    }
+    if (latestDeliverySeq === 0 && row.type === 'tool/result' && completed.has(row.data.turn)
+      && !row.data.error && projectDelivery(row.data.meta)) latestDeliverySeq = row.seq
+    if (latestReplySeq > 0 && latestDeliverySeq > 0) break
+  }
+  return { status: agent.status, latestNativeNoticeSeq, latestReplySeq, latestDeliverySeq }
+}
+
+function shortPrivatePreview(text: string): string {
+  const clean = text.replace(/```[\s\S]*?(?:```|$)/gu, ' ').replace(/~~~[\s\S]*?(?:~~~|$)/gu, ' ')
+    .replace(/!?\[([^\]\n]+)\]\([^)]*\)/gu, '$1')
+    .replace(/https?:\/\/[^\s]+/giu, '').replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/[*_`#]+/gu, '')
+    .replace(/\s+/gu, ' ').trim()
+  if (!clean) return 'Tienes una novedad en PHOENIX.'
+  return clean.length <= 180 ? clean : clean.slice(0, 179).replace(/[\uD800-\uDBFF]$/u, '') + '…'
+}
+
+/** Exact latest notification only, for the already authorized private Android preview. */
+function notificationPreview(agent: Agent, visible: ReadonlySet<number>, nativeSeq: number, seq: number) {
+  const cursors = notificationCursors(agent, visible, nativeSeq)
+  const kind = seq === cursors.latestNativeNoticeSeq ? 'notice' : seq === cursors.latestReplySeq ? 'reply'
+    : seq === cursors.latestDeliverySeq ? 'delivery' : undefined
+  if (!kind || seq <= 0 || !visible.has(seq)) throw new Error('Notification preview unavailable')
+  const row = agent.session.events.find(event => event.seq === seq)
+  if (kind === 'delivery' && row?.type === 'tool/result' && !row.data.error) {
+    const delivery = projectDelivery(row.data.meta)
+    if (delivery) return { kind, seq, preview: shortPrivatePreview(delivery.title) }
+  }
+  if (row?.type !== 'assistant/message') throw new Error('Notification preview unavailable')
+  const text = row.data.message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
+  return { kind, seq, preview: shortPrivatePreview(text) }
+}
+
 /** Use only a workspace-scoped resolver. Never return raw history, tool arguments or reasoning. */
 export function sessionDispatch(
   workspace: string, resolve: (session: string) => Agent | undefined,
@@ -96,6 +151,10 @@ export function sessionDispatch(
         && row.surfaceOp === 'append'
     })?.seq ?? 0
     if (input.command.noticesOnly) return { status:agent.status,latestNativeNoticeSeq }
+    if (input.command.notificationsOnly) return notificationCursors(agent, visible, latestNativeNoticeSeq)
+    if (input.command.notificationPreviewSeq !== undefined) {
+      return notificationPreview(agent, visible, latestNativeNoticeSeq, input.command.notificationPreviewSeq)
+    }
     type VisibleMessage = {
       publicProgress?:{ title:string;paragraph:string }
       spoken?:string
@@ -142,6 +201,7 @@ export function sessionDispatch(
     }
     const progress = projectProgress(agent.session.events, agent.status)
     return { status: agent.status, messages:messages.reverse(), ...(progress ? { progress } : {}),
-      ...(latestNativeNoticeSeq > 0 ? { latestNativeNoticeSeq } : {}) }
+      ...(input.command.includeNotificationCursor ? notificationCursors(agent, visible, latestNativeNoticeSeq)
+        : latestNativeNoticeSeq > 0 ? { latestNativeNoticeSeq } : {}) }
   }
 }

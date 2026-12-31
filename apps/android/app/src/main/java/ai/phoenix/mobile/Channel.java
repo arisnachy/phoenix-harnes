@@ -66,7 +66,7 @@ final class Channel implements VoiceTransport {
             c.setUseCaches(false);
             JSONObject payload=new JSONObject(body);JSONObject speech=payload.optJSONObject("command");
             boolean typing=speech!=null&&"chat.activity".equals(speech.optString("kind"));
-            boolean notices=speech!=null&&"session.read".equals(speech.optString("kind"))&&speech.optBoolean("noticesOnly");
+            boolean notices=speech!=null&&"session.read".equals(speech.optString("kind"))&&(speech.optBoolean("noticesOnly")||speech.optBoolean("notificationsOnly")||speech.has("notificationPreviewSeq"));
             boolean finalVoice=speech!=null&&speech.optBoolean("end")&&java.util.Arrays.asList("voice.frame","voice.note").contains(speech.optString("kind"));
             c.setConnectTimeout(typing?TypingPulsePolicy.CONNECT_TIMEOUT_MS:notices?1500:4000);
             c.setReadTimeout(typing?TypingPulsePolicy.READ_TIMEOUT_MS:notices?2500:finalVoice?90000:8000);
@@ -127,6 +127,19 @@ final class Channel implements VoiceTransport {
     void chatReady(){changingChat=false;}
     @Override public synchronized JSONObject request(JSONObject command) throws Exception {
         return requestBound(command,null,false);
+    }
+
+    /** Bound a notification request again after taking the serialized signing/transport lock. */
+    synchronized JSONObject notificationRequest(JSONObject command,String expectedTarget,boolean background)throws Exception{
+        if(!expectedTarget.equals(prefs.getString("target",""))||expectedTarget.isEmpty()||
+            (background&&!LocalNoticeService.backgroundAllowed(prefs,expectedTarget)))throw new AccessRejected();
+        if(!"session.read".equals(command.optString("kind"))||command.length()!=2||
+            (!command.optBoolean("notificationsOnly")&&!command.has("notificationPreviewSeq")))throw new AccessRejected();
+        return requestBound(command,null,false);
+    }
+    synchronized void replaceNotificationChat(JSONObject receipt,String expectedTarget)throws Exception{
+        if(!LocalNoticeService.backgroundAllowed(prefs,expectedTarget))throw new AccessRejected();
+        replaceDeleted(receipt);chatReady();
     }
 
     /** Create the immutable call identity without waiting on the network lock. */

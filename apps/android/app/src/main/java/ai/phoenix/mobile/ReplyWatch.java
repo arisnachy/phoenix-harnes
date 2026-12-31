@@ -31,7 +31,7 @@ public final class ReplyWatch extends JobService {
         }
         return false;
     }
-    static boolean enabled(SharedPreferences prefs){return prefs.getLong("watchUntil",0)>System.currentTimeMillis();}
+    static boolean enabled(SharedPreferences prefs){return !LocalNoticeService.enabled(prefs)&&prefs.getLong("watchUntil",0)>System.currentTimeMillis();}
     static void cancel(Context ctx){
         ctx.getSharedPreferences("private",0).edit().remove("watchUntil").remove("watchAfter").apply();
         ctx.getSystemService(JobScheduler.class).cancel(ID);

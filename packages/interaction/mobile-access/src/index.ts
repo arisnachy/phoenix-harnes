@@ -164,6 +164,7 @@ export class MobileAccess {
               if(!allowed()||!voiceCall||!agent)throw Error('Call replaced before transcription completed')
               voiceCall.after=agent.session.events.at(-1)?.seq??0;voiceCall.spoken=voiceCall.after
               const result = await dispatch({ ...input, command:{ kind:'chat.send',text } },voiceCall.after)
+              if (!('status' in result)) throw new Error('Unexpected mobile submission result')
               return { status:result.status }
             }
             if(voiceCall?.lease!==undefined){
@@ -189,8 +190,11 @@ export class MobileAccess {
           }
           const result = await dispatch(input,call&&call.session===input.session?call.after:undefined)
           if(input.command.kind==='attachment.read'&&!pairs.permits(input.deviceId,input.workspace,input.session,'attachment.read'))throw new Error('Attachment access revoked')
-          if (input.command.kind === 'session.read' && input.command.noticesOnly) {
-            if (!pairs.permits(input.deviceId,input.workspace,input.session,'session.read')) throw new Error('Session access revoked')
+          if (input.command.kind === 'session.read' && !pairs.permits(input.deviceId,input.workspace,input.session,'session.read')) {
+            throw new Error('Session access revoked')
+          }
+          if (input.command.kind === 'session.read' && (input.command.noticesOnly || input.command.notificationsOnly
+            || input.command.notificationPreviewSeq !== undefined)) {
             return result
           }
           if (input.command.kind === 'session.read') return { ...result, ...(call&&call.session===input.session?{ voiceAfter:call.after,...(call.voiceInput?{ voiceInput:call.voiceInput }:{}) }:{}), photoAvailable:!!config.savePhoto&&photoAllowed(),typingAvailable:typingAllowed(),
