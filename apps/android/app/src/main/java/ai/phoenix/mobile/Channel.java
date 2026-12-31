@@ -66,9 +66,10 @@ final class Channel implements VoiceTransport {
             c.setUseCaches(false);
             JSONObject payload=new JSONObject(body);JSONObject speech=payload.optJSONObject("command");
             boolean typing=speech!=null&&"chat.activity".equals(speech.optString("kind"));
+            boolean notices=speech!=null&&"session.read".equals(speech.optString("kind"))&&speech.optBoolean("noticesOnly");
             boolean finalVoice=speech!=null&&speech.optBoolean("end")&&java.util.Arrays.asList("voice.frame","voice.note").contains(speech.optString("kind"));
-            c.setConnectTimeout(typing?TypingPulsePolicy.CONNECT_TIMEOUT_MS:4000);
-            c.setReadTimeout(typing?TypingPulsePolicy.READ_TIMEOUT_MS:finalVoice?90000:8000);
+            c.setConnectTimeout(typing?TypingPulsePolicy.CONNECT_TIMEOUT_MS:notices?1500:4000);
+            c.setReadTimeout(typing?TypingPulsePolicy.READ_TIMEOUT_MS:notices?2500:finalVoice?90000:8000);
             c.setRequestMethod("POST");
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type","application/json");
@@ -79,7 +80,7 @@ final class Channel implements VoiceTransport {
                 byte[] buf = new byte[8192];
                 int n;
                 while ((n = in.read(buf)) != -1) {
-                    if (bytes.size() + n > (typing?4096:4194304)) throw new IOException();
+                    if (bytes.size() + n > ((typing||notices)?4096:4194304)) throw new IOException();
                     bytes.write(buf,0,n);
                 }
                 JSONObject result=new JSONObject(bytes.toString("UTF-8"));success=true;return result;

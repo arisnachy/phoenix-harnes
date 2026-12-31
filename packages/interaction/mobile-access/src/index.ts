@@ -189,6 +189,10 @@ export class MobileAccess {
           }
           const result = await dispatch(input,call&&call.session===input.session?call.after:undefined)
           if(input.command.kind==='attachment.read'&&!pairs.permits(input.deviceId,input.workspace,input.session,'attachment.read'))throw new Error('Attachment access revoked')
+          if (input.command.kind === 'session.read' && input.command.noticesOnly) {
+            if (!pairs.permits(input.deviceId,input.workspace,input.session,'session.read')) throw new Error('Session access revoked')
+            return result
+          }
           if (input.command.kind === 'session.read') return { ...result, ...(call&&call.session===input.session?{ voiceAfter:call.after,...(call.voiceInput?{ voiceInput:call.voiceInput }:{}) }:{}), photoAvailable:!!config.savePhoto&&photoAllowed(),typingAvailable:typingAllowed(),
             mediaAvailable: !!config.readMedia && pairs.permits(input.deviceId,input.workspace,input.session,'attachment.read'), callAvailable:callReady(),voiceAvailable: !!speech && !!config.saveNote && local() &&
             pairs.permits(input.deviceId,input.workspace,input.session,'voice.note') &&

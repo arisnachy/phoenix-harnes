@@ -39,6 +39,7 @@ describe('Agent', () => {
     expect(visible).toHaveLength(1)
     const event = visible[0]
     expect(event?.type === 'assistant/message' && event.data.message.source).toMatchObject({ provider:'phoenix-host', model:'finix-initiative' })
+    expect(event?.type === 'assistant/message' && event.data.verifiedNativeNotice).toBe('finix-initiative')
     expect(event?.type === 'assistant/message' && event.data.message.content).toEqual([{ type:'text', text:summary }])
     send(agent, summary)
     await agent.whenIdle()
@@ -55,6 +56,7 @@ describe('Agent', () => {
       await agent.whenIdle();expect(adapter.requests).toHaveLength(0)
       const visible=agent.session.events.findLast(event=>event.type==='assistant/message')
       expect(visible?.type==='assistant/message'&&visible.data.message.source).toMatchObject({ provider:'phoenix-host',model:'local-file-wake' })
+      expect(visible?.type === 'assistant/message' && visible.data.verifiedNativeNotice).toBe('local-file-wake')
       expect(visible?.type==='assistant/message'&&visible.data.message.content).toEqual([{ type:'text',text }])
       send(agent,text);await agent.whenIdle();expect(adapter.requests).toHaveLength(1)
     }finally{await ctx.fiber.dispose()}
@@ -68,6 +70,7 @@ describe('Agent', () => {
       await agent.whenIdle();expect(adapter.requests).toHaveLength(0)
       const result=agent.session.events.findLast(event=>event.type==='assistant/message')
       expect(result?.type==='assistant/message'&&result.data.message.content).toEqual([{ type:'text',text:'No se pudo verificar el aviso local de archivo.' }])
+      expect(result?.type === 'assistant/message' && result.data.verifiedNativeNotice).toBeUndefined()
     }finally{await ctx.fiber.dispose()}
   })
   it('renders native reminder text as a notice, not a new model instruction',async()=>{
@@ -81,6 +84,7 @@ describe('Agent', () => {
       expect(adapter.requests).toHaveLength(0)
       const visible=agent.session.events.findLast(event=>event.type==='assistant/message')
       expect(visible?.type==='assistant/message'&&visible.data.message.source).toMatchObject({ provider:'phoenix-host',model:'native-reminder' })
+      expect(visible?.type === 'assistant/message' && visible.data.verifiedNativeNotice).toBe('native-reminder')
       expect(visible?.type==='assistant/message'&&visible.data.message.content).toEqual([{ type:'text',text }])
       send(agent,text);await agent.whenIdle();expect(adapter.requests).toHaveLength(1)
     }finally{await ctx.fiber.dispose()}
@@ -95,6 +99,7 @@ describe('Agent', () => {
       expect(adapter.requests).toHaveLength(0)
       const visible=agent.session.events.findLast(event=>event.type==='assistant/message')
       expect(visible?.type==='assistant/message'&&visible.data.message.content).toEqual([{ type:'text',text:'No se pudo verificar el recordatorio.' }])
+      expect(visible?.type === 'assistant/message' && visible.data.verifiedNativeNotice).toBeUndefined()
     }finally{await ctx.fiber.dispose()}
   })
   it('uses the authenticated input transport in the actual model request and clears it on the next turn', async () => {

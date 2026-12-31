@@ -199,3 +199,11 @@ void test('a temporary phone grant still expires even after successful confirmat
   now+=86400001
   assert.equal(pairs.list().length,0)
 })
+
+void test('notices-only is a strict minimal option of the existing session.read action',()=>{
+  assert.deepEqual(parseCommand({ kind:'session.read',noticesOnly:true }),{ kind:'session.read',noticesOnly:true })
+  assert.deepEqual(parseCommand({ kind:'session.read' }),{ kind:'session.read' })
+  for(const noticesOnly of [false,1,'true',null])assert.throws(()=>parseCommand({ kind:'session.read',noticesOnly }))
+  assert.throws(()=>parseCommand({ kind:'session.read',noticesOnly:true,session:'foreign' }))
+  assert.throws(()=>parseCommand({ kind:'session.stop',noticesOnly:true }))
+})

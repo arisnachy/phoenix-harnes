@@ -258,7 +258,7 @@ Source: [`packages/core/session/src/types.ts:272`](../packages/core/session/src/
  * marker distinguishes that prefix without re-deriving interruption from turn
  * boundaries. An aborted turn with no such event streamed no visible content.
  */
-'assistant/message': { turn: number; step: number; message: AssistantMessage; usage?: TokenUsage; interrupted?: true }
+'assistant/message': { turn: number; step: number; message: AssistantMessage; usage?: TokenUsage; interrupted?: true; verifiedNativeNotice?: 'finix-initiative' | 'local-file-wake' | 'native-reminder' }
 ```
 
 Types: [TokenUsage](subsystems/llm-streaming.md)
