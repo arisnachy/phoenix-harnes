@@ -1,7 +1,11 @@
 import { publicBlocks, publicProse, type StreamChunk } from '@phoenix-ai/dsh-llm'
 import type { SessionEvent } from '@phoenix-ai/dsh-session'
 
-/** Strip private adapter replay and reasoning from RPC copies, never from engine history. */
+/** Strip private adapter replay and reasoning from RPC copies, never from engine history.
+ * @param event - Original event in the engine session.
+ * @param suppressText - Whether this source chunk belongs to a classified private block.
+ * @returns An event safe for the public assistant interface.
+ */
 export function publicEvent(event: SessionEvent, suppressText = false): SessionEvent {
   if (event.type === 'assistant/message') {
     const { message } = event.data
@@ -47,6 +51,9 @@ function* classificationWindow(page: readonly SessionEvent[], snapshot: readonly
  * Earlier sessions can have a private preamble split across ordinary text
  * deltas. Decide on the whole block before projecting any fragment. Suppress
  * the raw source chunks only; the canonical message retains its public suffix.
+ * @param events - Exact event page requested by the client.
+ * @param snapshot - Immutable session snapshot used only to classify the final partial step.
+ * @returns The same page boundaries with public assistant events projected.
  */
 export function publicHistory(events: readonly SessionEvent[], snapshot: readonly SessionEvent[] = events): SessionEvent[] {
   const steps = new Map<string, { provider?: string; tool: boolean; blocks: Map<number, string[]> }>()

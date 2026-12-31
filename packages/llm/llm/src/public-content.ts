@@ -56,7 +56,12 @@ function localPlan(value: string, tool: boolean): boolean {
     && (intent || !/^use (?:a|the) tool (?:to|for)\b/iu.test(action))
 }
 
-/** Classify assistant prose only. Never infer visibility from the language of a response. */
+/** Classify assistant prose only. Never infer visibility from the language of a response.
+ * @param raw - Complete assistant text block as produced by the model.
+ * @param provider - Provider provenance used by the conservative local heuristic.
+ * @param tool - Whether the current step includes a tool call.
+ * @returns Text that belongs on the public assistant surface.
+ */
 export function publicProse(raw: string, provider: string | undefined, tool: boolean): string {
   let text = raw
   const local = provider === 'phoenix-local'
@@ -80,7 +85,10 @@ export function publicProse(raw: string, provider: string | undefined, tool: boo
   return final < 0 ? '' : text.slice(final + finalChannel.length).trimStart()
 }
 
-/** Read-only backstop for old sessions, including disconnected Android clients. */
+/** Read-only backstop for old sessions, including disconnected Android clients.
+ * @param message - Materialized assistant message in engine history.
+ * @returns Independent list of projected public content blocks.
+ */
 export function publicBlocks(message: AssistantMessage): ContentBlock[] {
   const tool = message.content.some(b => b.type === 'tool-call')
   return message.content.map((block) => {
@@ -110,6 +118,9 @@ function toolBoundary(chunk: StreamChunk): boolean {
  * Run before language repair, logging and assembly. Hold only ambiguous prefixes
  * until a native tool or final boundary. A private block stays typed reasoning
  * for the engine. No speculative text delta is sent and then retracted.
+ * @param input - Adapter stream before language repair and assembly.
+ * @param provider - Provider identity for local-specific conservative classification.
+ * @returns Async stream with private planning separated from public text.
  */
 export async function* classifyAssistantStream(
   input: AsyncIterable<StreamChunk>, provider: string,
