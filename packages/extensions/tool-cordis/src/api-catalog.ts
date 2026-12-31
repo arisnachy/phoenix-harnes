@@ -502,7 +502,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'readonly fileLimits: FileAttachmentLimits = Object.freeze({ maxFilesPerMessage: 20, })',
-        description: 'Deployment-resolved limits for arbitrary file uploads. Byte caps are omitted by default so the selected model/provider route owns size acceptance.',
+        description: 'Deployment-resolved file upload limits. By default the selected model/provider route owns size acceptance.',
         parameters: [],
       },
       {
@@ -3371,6 +3371,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'options', description: 'the full request. A LOOP-built request carries the process-local {@link markAgentLoopRequest} identity and arrives deep-frozen (mutation throws): its content is a pure function of the session log (the reconstructability Agent Note), so listeners read it, never rewrite it. Hand-built calls do not carry that marker; their messages already obey the immutable creation contract.' }],
   },
   {
+    name: 'phoenix/user-activity',
+    mode: 'emit',
+    signature: '\'phoenix/user-activity\'(payload: { mode: \'typing\' | \'voice\' }): void',
+    summary: 'Content-free, ephemeral user interaction from an authenticated client.',
+    description: 'Content-free, ephemeral user interaction from an authenticated client. Never include a keystroke, transcript, microphone frame or session text.',
+    parameters: [{ name: 'payload', description: 'Authenticated typing or voice presence only; no message content.' }],
+  },
+  {
     name: 'phoenix/wake-event',
     mode: 'emit',
     signature: '\'phoenix/wake-event\'(event: WakeEvent): void',
@@ -4928,7 +4936,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MessageSourceMap',
-    declaration: 'export interface MessageSourceMap {\n    user: {\n        kind: \'user\';\n        voiceNote?: FileAttachmentRef;\n        clientTransport?: \'phoenix-mobile\' | \'host-rpc\';\n    };\n    plugin: {\n        kind: \'plugin\';\n        plugin: string;\n    } & ContextFormed;\n    model: ModelMessageSource;\n    tool: ToolMessageSource;\n}',
+    declaration: 'export interface MessageSourceMap {\n    user: {\n        kind: \'user\';\n        voiceNote?: FileAttachmentRef;\n        clientTransport?: \'phoenix-mobile\' | \'host-rpc\';\n        liveCall?: true;\n    };\n    plugin: {\n        kind: \'plugin\';\n        plugin: string;\n    } & ContextFormed;\n    model: ModelMessageSource;\n    tool: ToolMessageSource;\n}',
   },
   {
     name: 'MissionComplexity',

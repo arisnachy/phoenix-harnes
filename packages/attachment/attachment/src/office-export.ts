@@ -137,16 +137,102 @@ export function exportPptx(content:string):Buffer {
 }
 
 const W='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+function wordRuns(value:string,header=false):string {
+  return value.split(/(\*\*[^*]+\*\*)/gu).map((part)=>{
+    const bold=part.startsWith('**')&&part.endsWith('**')&&part.length>4
+    const safe=(bold?part.slice(2,-2):part).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/gu,'')
+    const format=(bold||header?'<w:b/>':'')+(header?'<w:color w:val="FFFFFF"/>':'')
+    return '<w:r>'+(format?'<w:rPr>'+format+'</w:rPr>':'')+'<w:t xml:space="preserve">'+xml(safe)+'</w:t></w:r>'
+  }).join('')
+}
 function wordParagraph(line:string):string{
   const heading=/^(#{1,6})\s+(.+)$/u.exec(line)
   const style=heading?'Heading'+String(Math.min((heading[1]??'').length,3)):'Normal'
   const value=heading?.[2]??line.replace(/^\s*[-*]\s+/u,'• ')
-  const runs=value.split(/(\*\*[^*]+\*\*)/gu).map((part)=>{
-    const bold=part.startsWith('**')&&part.endsWith('**')&&part.length>4
-    const safe=(bold?part.slice(2,-2):part).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/gu,'')
-    return '<w:r>'+(bold?'<w:rPr><w:b/></w:rPr>':'')+'<w:t xml:space="preserve">'+xml(safe)+'</w:t></w:r>'
+  return '<w:p><w:pPr><w:pStyle w:val="'+style+'"/></w:pPr>'+wordRuns(value)+'</w:p>'
+}
+type WordAlignment='left'|'center'|'right'
+
+/** Parse a bounded pipe row; escaped pipes remain literal cell content. */
+function wordTableRow(line:string):string[]|undefined {
+  const input=line.trim()
+  if(!input.includes('|'))return undefined
+  const cells:string[]=[]
+  let current='',separators=0,leading=false,trailing=false
+  for(let index=0;index<input.length;index++){
+    const ch=input[index]??''
+    const next=input[index+1]
+    if(ch==='\\'&&(next==='|'||next==='\\')){current+=next;index++;continue}
+    if(ch==='|'){
+      separators++
+      if(index===0)leading=true
+      if(index===input.length-1)trailing=true
+      cells.push(current.trim());current=''
+    }else current+=ch
+  }
+  cells.push(current.trim())
+  if(leading)cells.shift()
+  if(trailing)cells.pop()
+  return separators>0&&cells.length>0&&cells.length<=16?cells:undefined
+}
+
+function wordTableAlignments(line:string|undefined,columns:number):WordAlignment[]|undefined {
+  if(line===undefined)return undefined
+  const cells=wordTableRow(line)
+  if(cells===undefined||cells.length!==columns||!cells.every(cell=>/^:?-{3,}:?$/u.test(cell)))return undefined
+  return cells.map(cell=>cell.endsWith(':')?(cell.startsWith(':')?'center':'right'):'left')
+}
+
+function wordTable(rows:readonly (readonly string[])[],alignments:readonly WordAlignment[]):string {
+  const width=Math.floor(9360/alignments.length)
+  const border=['top','left','bottom','right','insideH','insideV'].map(edge=>
+    '<w:'+edge+' w:val="single" w:sz="4" w:color="D9E2E8"/>').join('')
+  const margins=['top','bottom','left','right'].map(edge=>'<w:'+edge+' w:w="90" w:type="dxa"/>').join('')
+  const grid=alignments.map(()=>'<w:gridCol w:w="'+String(width)+'"/>').join('')
+  const body=rows.map((row,index)=>{
+    const isHeader=index===0
+    const fill=isHeader?'23435E':index%2===0?'F3F7FA':'FFFFFF'
+    const cells=row.map((value,column)=>'<w:tc><w:tcPr><w:tcW w:w="'+String(width)+'" w:type="dxa"/>'+
+      '<w:shd w:val="clear" w:color="auto" w:fill="'+fill+'"/><w:vAlign w:val="center"/></w:tcPr>'+
+      '<w:p><w:pPr><w:pStyle w:val="Normal"/><w:spacing w:after="0"/><w:jc w:val="'+(alignments[column]??'left')+'"/></w:pPr>'+
+      wordRuns(value,isHeader)+'</w:p></w:tc>').join('')
+    return '<w:tr><w:trPr><w:cantSplit/>'+(isHeader?'<w:tblHeader/>':'')+'</w:trPr>'+cells+'</w:tr>'
   }).join('')
-  return '<w:p><w:pPr><w:pStyle w:val="'+style+'"/></w:pPr>'+runs+'</w:p>'
+  return '<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>'+border+
+    '</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar>'+margins+'</w:tblCellMar></w:tblPr>'+
+    '<w:tblGrid>'+grid+'</w:tblGrid>'+body+'</w:tbl>'
+}
+
+/** Recognize explicit Markdown table structure before paragraph conversion. */
+function wordDocumentBody(content:string):string {
+  const lines=content.split(/\r?\n/u),blocks:string[]=[]
+  let fence:string|undefined
+  for(let index=0;index<lines.length;index++){
+    const line=lines[index]??''
+    const marker=/^\s{0,3}(\x60{3,}|~{3,})/u.exec(line)?.[1]
+    if(marker!==undefined){
+      if(fence===undefined)fence=marker
+      else if(marker[0]===fence[0]&&marker.length>=fence.length&&line.trim()===marker)fence=undefined
+      blocks.push(wordParagraph(line));continue
+    }
+    if(fence===undefined){
+      const header=wordTableRow(line)
+      const alignments=header===undefined?undefined:wordTableAlignments(lines[index+1],header.length)
+      if(header!==undefined&&alignments!==undefined){
+        const rows=[header]
+        index++
+        while(index+1<lines.length){
+          const row=wordTableRow(lines[index+1]??'')
+          if(row===undefined||row.length!==header.length)break
+          if(rows.length>=1001)throw Error('Tabla Word demasiado grande')
+          rows.push(row);index++
+        }
+        blocks.push(wordTable(rows,alignments));continue
+      }
+    }
+    blocks.push(wordParagraph(line))
+  }
+  return blocks.join('')
 }
 /**
  * Export native Markdown to editable Word; advanced layouts belong to dedicated tools. No remote content or macros.
@@ -159,7 +245,7 @@ export function exportDocx(content:string):Buffer {
     '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Aptos" w:hAnsi="Aptos"/><w:sz w:val="22"/><w:lang w:val="es-DO"/></w:rPr></w:rPrDefault></w:docDefaults>'+
     '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:style>'+
     [1,2,3].map(level=>'<w:style w:type="paragraph" w:styleId="Heading'+String(level)+'"><w:name w:val="heading '+String(level)+'"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="'+String(level-1)+'"/></w:pPr><w:rPr><w:b/><w:color w:val="23435E"/><w:sz w:val="'+String(level===1?36:level===2?28:24)+'"/></w:rPr></w:style>').join('')+'</w:styles>'
-  const paragraphs=content.split(/\r?\n/u).map(wordParagraph).join('')
+  const paragraphs=wordDocumentBody(content)
   return zipOffice([
     { name:'[Content_Types].xml',data:XML+'<Types xmlns="'+CT+'"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>' },
     { name:'_rels/.rels',data:packageRel('officeDocument','word/document.xml') },

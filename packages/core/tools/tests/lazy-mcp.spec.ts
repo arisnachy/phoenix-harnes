@@ -2473,6 +2473,11 @@ it.each([
   ['Busca mi foto en Descargas, no crees ninguna imagen.', ['glob', 'read_image'], ['image_generation', 'write']],
   ['Revisa mi correo, no mandes nada.', ['gmail_search', 'gmail_read'], ['gmail_send']],
   ['Revisa mi agenda y no programes ninguna cita.', ['google_calendar_list_events'], ['google_calendar_create_event']],
+  ['Crea un documento Word (.docx) titulado Agenda de Bruma Café, con una tabla de tres tareas y responsables ficticios: 08:00 abrir con Ana, 09:00 revisar inventario con Luis, 10:00 limpiar con Rosa. Adjunta el archivo Word final. Además, revisa si las bocinas de Bestia están silenciadas y dime su volumen actual. Solo consulta el estado de audio y conserva sus ajustes. Todo es una prueba con datos ficticios; trabaja localmente en este espacio, sin correos ni servicios web.', ['phoenix_office_create','phoenix_audio_control'], ['gmail_search','gmail_send','google_calendar_list_events','phoenix_audio_status']],
+  ['Revisa mi correo. Después, revisa mi calendario de mañana.', ['gmail_search','google_calendar_list_events'], ['gmail_send','google_calendar_create_event']],
+  ['Crea un Word titulado Agenda del equipo con tareas para revisar. Sin correos.', ['phoenix_office_create'], ['gmail_search','google_calendar_list_events']],
+  ['Revisa mi calendario de mañana sin correos.', ['google_calendar_list_events'], ['gmail_search','gmail_send']],
+  ['Create a Word document called Meeting agenda. Also, check the computer speakers; retain the current settings.', ['phoenix_office_create','phoenix_audio_control'], ['gmail_search','google_calendar_list_events','phoenix_audio_status']],
   ['Crea una hoja Excel con cantidades y precios.', ['phoenix_office_create'], ['write', 'pwsh']],
   ['Hazme una hoja de prueba en Excel con ingresos y gastos.', ['phoenix_office_create'], ['write','pwsh']],
   ['Edita el archivo Excel adjunto y cambia la celda B2 a 10.', ['phoenix_office_edit_xlsx','phoenix_office_read'], ['pwsh','write']],
@@ -2495,7 +2500,7 @@ it.each([
     'fs_status', 'write', 'read', 'computer', 'pwsh', 'web_search', 'image_generation', 'google_calendar_list_events',
     'google_contacts_search', 'phoenix_office_create', 'phoenix_office_read', 'phoenix_office_edit_xlsx',
     'phoenix_office_read_path', 'phoenix_office_edit_path',
-    'google_calendar_create_event', 'google_drive_search', 'google_workspace_request', 'phoenix_audio_control', 'phoenix_network_intelligence', 'phoenix_finix_autonomy', 'phoenix_finix_status']
+    'google_calendar_create_event', 'google_drive_search', 'google_workspace_request', 'phoenix_audio_control', 'phoenix_audio_status', 'phoenix_network_intelligence', 'phoenix_finix_autonomy', 'phoenix_finix_status']
   for (const name of operations) ctx.tools.register(tool(name))
   const agent = ctx.agentLoop.create(SessionId('personal-assistant'), { provider: 'phoenix-local', model: 'navigation-test' })
   try {

@@ -827,7 +827,9 @@ export function spliceRegion(content: string, region: string): string {
   const begin = begins[0] ?? -1
   const end = ends[0] ?? -1
   if (end < begin) throw new Error('cordis-surface END marker precedes its BEGIN')
-  return [...lines.slice(0, begin), ...region.split('\n'), ...lines.slice(end + 1)].join('\n')
+  // Generated signatures can inherit CRLF from Windows TypeScript source.
+  // Canonicalize the generated region only; authored prose remains unchanged.
+  return [...lines.slice(0, begin), ...region.replace(/\r\n/gu, '\n').split('\n'), ...lines.slice(end + 1)].join('\n')
 }
 
 /** The declared-vs-rendered inputs {@link walkPartitionProblems} judges. */

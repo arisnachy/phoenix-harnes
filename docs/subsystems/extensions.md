@@ -571,6 +571,23 @@ Source: [`packages/extensions/cordis-host-runner/src/types.ts`](../../packages/e
 
 ### `phoenix/*` events
 
+<a id="phoenixuser-activity--emit"></a>
+
+#### `phoenix/user-activity` — emit
+
+Content-free, ephemeral user interaction from an authenticated client. Never include a keystroke, transcript, microphone frame or session text.
+
+```ts cordis-catalog
+/** Content-free, ephemeral user interaction from an authenticated client.
+ * Never include a keystroke, transcript, microphone frame or session text.
+ * @mode emit
+ * @param payload - Authenticated typing or voice presence only; no message content.
+ */
+'phoenix/user-activity'(payload: { mode: 'typing' | 'voice' }): void
+```
+
+Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
+
 <a id="phoenixwake-event--emit"></a>
 
 #### `phoenix/wake-event` — emit

@@ -85,7 +85,7 @@ export function installOfficeTools(ctx: Context): void {
   runtime.tools.register({
     name: 'phoenix_office_create',
     description: 'Create a real downloadable editable Word DOCX, Excel XLSX, PowerPoint PPTX, local TXT/Markdown note, or ordinary text PDF. '
-      + 'Use actual content, not a screenshot or a fabricated file path. DOCX/notes/PDF use text or Markdown headings; XLSX uses serialized JSON '
+      + 'Use actual content, not a screenshot or a fabricated file path. DOCX/notes/PDF use text or Markdown headings; DOCX converts valid Markdown pipe tables into native editable Word cells. XLSX uses serialized JSON '
       + '{"columns":["Item","Value"],"rows":[["A","12"],["Total","=SUM(B2:B2)"]]} (strings, native formulas, no invented cache). '
       + 'Optional XLSX keys: sheetName, theme (navy/teal/plum/slate), totalRow (boolean), formats (one per column: general/integer/number/percent/currency-dop/currency-usd). '
       + 'For a workbook with multiple sheets use {"theme":"teal","sheets":[{"sheetName":"Ventas","columns":[...],"rows":[...],"formats":[...]}]}; max eight. '

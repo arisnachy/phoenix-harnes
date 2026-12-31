@@ -150,7 +150,10 @@ export interface Agent {
 declare module '@phoenix-ai/cordis' {
   interface Events {
     /** Content-free, ephemeral user interaction from an authenticated client.
-     * Never include a keystroke, transcript, microphone frame or session text. */
+     * Never include a keystroke, transcript, microphone frame or session text.
+     * @mode emit
+     * @param payload - Authenticated typing or voice presence only; no message content.
+     */
     'phoenix/user-activity'(payload: { mode: 'typing' | 'voice' }): void
     // ---- lifecycle (emit) ----
     /**

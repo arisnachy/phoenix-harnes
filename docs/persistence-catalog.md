@@ -536,7 +536,7 @@ Source: [`packages/hardness/adapters/src/artifact-runtime.ts:19`](../packages/ha
 'hardness/delivery': Delivery
 ```
 
-Source: [`packages/hardness/adapters/src/live-delivery.ts:29`](../packages/hardness/adapters/src/live-delivery.ts)
+Source: [`packages/hardness/adapters/src/live-delivery.ts:31`](../packages/hardness/adapters/src/live-delivery.ts)
 
 <a id="hardnesskernel--log-only"></a>
 
