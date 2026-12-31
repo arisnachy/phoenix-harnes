@@ -67,6 +67,7 @@ describe('universal assistant natural activation', () => {
     'Revisa mi calendario de mañana.',
     'Crea una hoja Excel con las ventas.',
     'Avísame cuando llegue un correo nuevo.',
+    'Avísame cuando cambie el archivo informe.pdf.',
     'Recuérdame mañana llevar los documentos.',
     'Puedes revisar si mi PC está reproduciendo audio y silenciar las bocinas?',
     'Find the spreadsheet in my Documents folder.',

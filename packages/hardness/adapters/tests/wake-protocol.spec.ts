@@ -21,6 +21,8 @@ describe('Phoenix wake protocol', () => {
 
   it('separates event-driven triggers from schedules and polling watches', () => {
     expect(WAKE_PROTOCOL).toContain('phoenix_wake_trigger_create')
+    expect(WAKE_PROTOCOL).toContain('phoenix_local_file_watch_create')
+    expect(WAKE_PROTOCOL).toContain('phoenix_local_file_watch_status')
     expect(WAKE_PROTOCOL).toContain('phoenix_task_create')
     expect(WAKE_PROTOCOL).toContain('phoenix_watch_create')
     expect(WAKE_PROTOCOL).toContain('Prefer event-driven wake over polling')

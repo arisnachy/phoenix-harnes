@@ -1376,6 +1376,7 @@ it('loads the actual universal assistant skill once per direct request from ever
       expect(selected, preset).toHaveLength(1)
       expect(JSON.stringify(selected[0]?.content)).toContain('gmail_search')
       expect(JSON.stringify(selected[0]?.content)).toContain('phoenix_task_create')
+      expect(JSON.stringify(selected[0]?.content)).toContain('phoenix_local_file_watch_create')
       expect(second.messages.some(message => message.source.kind === 'skill-invocation')).toBe(false)
       const unrelated = await proposeStep(ctx, agent, [createUserMessage({ content: [{ type: 'text', text: 'No revises mi correo.' }], source: { kind: 'user' } })])
       if (unrelated.kind !== 'enter') throw new Error('expected enter')
