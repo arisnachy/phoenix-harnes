@@ -279,6 +279,25 @@ function validatedActiveRuntime(root) {
   return { ...value, path: candidate }
 }
 
+// The newly launched Host may start its own watcher before the supervisor
+// stamps the real health checkpoint. The old source checkout is not a reason
+// to rebuild the exact runtime this process is booting. Do not declare it
+// current yet: only the supervisor can attest health, or roll it back.
+function awaitingOwnRuntimeHealth(root, now = Date.now()) {
+  if (process.env.PHOENIX_UPDATE_SUPERVISED !== '1') return false
+  const runtime = process.env.PHOENIX_RUNTIME_ROOT?.trim()
+  const active = readActiveRuntime(root)
+  if (!runtime || !active || Number.isFinite(Date.parse(active.healthyAt ?? ''))
+    || runtimePathKey(runtime) !== runtimePathKey(active.path)
+    || !sameRepositoryWorktree(root, runtime)) return false
+  const age = now - Date.parse(active.activatedAt ?? '')
+  if (!Number.isFinite(age) || age < 0 || age > 300_000) return false
+  const state = durableUpdateState(root)
+  if (!state || state.target !== active.target || !['restarting', 'applying', 'ready', 'preparing'].includes(state.status)) return false
+  const head = git(runtime, ['rev-parse', 'HEAD'], { allowFailure: true })
+  return head.ok && head.stdout === active.target
+}
+
 function effectiveCurrentCommit(root) {
   return validatedActiveRuntime(root)?.target ?? currentCommit(root)
 }
@@ -1431,6 +1450,10 @@ async function watch(root, parentPid) {
       await waitForPollOrParentExit(root, parentPid, pollInterval())
       continue
     }
+    if (awaitingOwnRuntimeHealth(root)) {
+      await waitForPollOrParentExit(root, parentPid, 3000)
+      continue
+    }
     let inspection
     let repollImmediately = false
     try {
@@ -1518,6 +1541,13 @@ async function watch(root, parentPid) {
         case 'isolate':
         case 'apply':
         case 'replace': {
+          // Health can become verified while the asynchronous channel fetch
+          // runs. Reconcile once more before touching the staging worktree.
+          if (reconcileAlreadyActiveTarget(root, inspection)) {
+            pending = undefined
+            preparedTarget = undefined
+            break
+          }
           // A failed staging allocation is separate from the isolated runtime cap.
           // Keep the current Host and do not rerun preparation on every poll.
           if (!manualRefreshRequested && Date.now() < nextStageRetryAt) break

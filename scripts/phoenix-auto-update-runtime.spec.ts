@@ -12,6 +12,47 @@ const desktop = readFileSync(resolve('apps/desktop-windows/Program.cs'), 'utf8')
 const build = readFileSync(resolve('scripts/build.ts'), 'utf8')
 const stableWorkflow = readFileSync(resolve('.github/workflows/phoenix-stable-update-channel.yml'), 'utf8')
 
+describe('new Host does not rebuild the release it is still booting', () => {
+  it('waits only for the exact supervised candidate with a fresh unattested health marker', () => {
+    const start = updater.indexOf('function awaitingOwnRuntimeHealth(root')
+    const end = updater.indexOf('\nfunction effectiveCurrentCommit', start)
+    expect(start).toBeGreaterThan(0)
+    expect(end).toBeGreaterThan(start)
+    const now=Date.parse('2026-12-31T03:13:00Z')
+    const target='a'.repeat(40)
+    let value: { target:string;path:string;activatedAt:string;healthyAt?:string }|undefined={
+      target,path:'own-runtime',activatedAt:'2026-12-31T03:12:00Z',
+    }
+    let state={ status:'restarting',target }
+    let head=target
+    const env={ PHOENIX_UPDATE_SUPERVISED:'1',PHOENIX_RUNTIME_ROOT:'own-runtime' }
+    const { awaitingOwnRuntimeHealth }=runInNewContext(
+      updater.slice(start,end)+'\n({awaitingOwnRuntimeHealth})',
+      { process:{ env },readActiveRuntime:()=>value,durableUpdateState:()=>state,
+        runtimePathKey:(path:string)=>path,sameRepositoryWorktree:()=>true,
+        git:()=>({ ok:true,stdout:head }),Date },
+    ) as { awaitingOwnRuntimeHealth:(root:string,now:number)=>boolean }
+    expect(awaitingOwnRuntimeHealth('source',now)).toBe(true)
+    expect(awaitingOwnRuntimeHealth('source',now+301_000)).toBe(false)
+    value={ ...value!,healthyAt:'2026-12-31T03:13:00Z' }
+    expect(awaitingOwnRuntimeHealth('source',now)).toBe(false)
+    value={ target,path:'another-runtime',activatedAt:'2026-12-31T03:12:00Z' }
+    expect(awaitingOwnRuntimeHealth('source',now)).toBe(false)
+    value={ target,path:'own-runtime',activatedAt:'2026-12-31T03:12:00Z' }
+    head='b'.repeat(40)
+    expect(awaitingOwnRuntimeHealth('source',now)).toBe(false)
+    head=target
+    state={ status:'error',target }
+    expect(awaitingOwnRuntimeHealth('source',now)).toBe(false)
+    state={ status:'restarting',target }
+    env.PHOENIX_UPDATE_SUPERVISED='0'
+    expect(awaitingOwnRuntimeHealth('source',now)).toBe(false)
+    const watch=updater.slice(updater.indexOf('async function watch(root, parentPid)'))
+    expect(watch.indexOf('if (awaitingOwnRuntimeHealth(root))')).toBeGreaterThan(0)
+    expect(watch.indexOf('if (awaitingOwnRuntimeHealth(root))')).toBeLessThan(watch.indexOf('inspection = inspectUpdate'))
+  })
+})
+
 describe('automatic live repair of paused runtime storage', () => {
   it('invokes the guarded helper for the exact target and rechecks capacity before staging', () => {
     const begin = updater.indexOf("console.error('[PHOENIX UPDATE] storage capacity blocked; attempting guarded live repair now.')")
