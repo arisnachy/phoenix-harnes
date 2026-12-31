@@ -274,7 +274,7 @@ describe('subagent gateway', () => {
       parent,
       CHILD,
       content,
-      { source: { kind: 'user', rpcId: RpcId('subagent-rpc') }, signal },
+      { source: { kind: 'user', rpcId: RpcId('subagent-rpc'), clientTransport: 'host-rpc' }, signal },
     )
   })
 
@@ -293,7 +293,7 @@ describe('subagent gateway', () => {
       clientTimeZone: alias,
     }), signal)).resolves.toMatchObject({ result: { ok: true } })
     expect(followup).toHaveBeenCalledWith(parent, CHILD, content, {
-      source: { kind: 'user', rpcId: RpcId('subagent-rpc'), clientTimeZone: canonical },
+      source: { kind: 'user', rpcId: RpcId('subagent-rpc'), clientTransport: 'host-rpc', clientTimeZone: canonical },
       signal,
     })
 

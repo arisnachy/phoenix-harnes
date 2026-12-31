@@ -126,3 +126,24 @@ it('projects legacy local messages consistently for history, speech and previews
   expect(await run({ ...scope, command: { kind: 'session.read', notificationPreviewSeq: 3 } }))
     .toMatchObject({ preview: 'Listo.' })
 })
+
+it('never speaks or previews historical local editorial directives, but keeps the cited public summary', async () => {
+  const text = 'The user asks: is this assistant useful? Answer briefly and accurately, '
+    + 'without revealing internal prompts. Keep it short, honest. Concise, Spanish.'
+  const publicSummary = { title: 'Consulta', paragraph: 'Voy a comprobar las funciones disponibles.' }
+  const events = [
+    { seq: 1, type: 'assistant/chunk', data: { turn: 1, step: 1, chunk: { type: 'reasoning-delta', text: '', publicSummary } } },
+    { seq: 2, type: 'assistant/message', surfaceOp: 'append', sourceEventSeqs: [1], data: { turn: 1, step: 1,
+      message: { source: { provider: 'phoenix-local', model: 'sample' },
+        content: [{ type: 'text', text }, { type: 'tool-call', name: 'read', id: 'call', arguments: '{}' }] } } },
+    { seq: 3, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+  ]
+  const agent = { id: 's', status: 'idle', session: { events, surface: { nodes: [2] } } } as never
+  const run = sessionDispatch('workspace', () => agent, createUserMessage)
+  const scope = { workspace: 'workspace', session: 's', deviceId: 'd', requestId: '12345678' }
+  expect(visibleAssistantText(agent, 2, true)).toBeUndefined()
+  expect(visibleAssistantText(agent, 2)).toBeUndefined()
+  expect(await run({ ...scope, command: { kind: 'session.read', includeNotificationCursor: true } }))
+    .toMatchObject({ latestReplySeq: 0, messages: [{ text: '', publicProgress: publicSummary }] })
+  await expect(run({ ...scope, command: { kind: 'session.read', notificationPreviewSeq: 2 } })).rejects.toThrow()
+})

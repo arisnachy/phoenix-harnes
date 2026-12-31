@@ -19,3 +19,5 @@ Suppressing every preamble hides real progress. A locale filter breaks multiling
 ## Consequences
 
 Ambiguous prefixes can wait until the tool boundary or finish. Unmarked prose classification is conservative and cannot guarantee detection of arbitrary paraphrases. No stored session is rewritten. Synthetic regression tests cover fragmented text, authoritative blocks, calls, replay, mobile speech, notification previews and public summaries.
+
+For the separately reproduced third-person task recap followed by imperative editorial directives, require local provenance, a tool boundary, an anchored response-style command plus independent privacy or terminal brevity evidence outside quoted examples. A paginated read that ends in the middle of a step may finish classification against that exact immutable step, without expanding the returned page. The tests also require the existing host-rpc client provenance on child prompts.

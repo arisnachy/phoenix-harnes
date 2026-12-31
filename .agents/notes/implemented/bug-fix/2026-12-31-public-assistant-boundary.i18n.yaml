@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-31-public-assistant-boundary.md
-2026-12-31-public-assistant-boundary.md: d46b2e987178ed791a369415a4f0e0bfc4eae79f
-2026-12-31-public-assistant-boundary.zh.md: 1130ce096146ccfc843ffdfdd95904b5700a0bf3
+2026-12-31-public-assistant-boundary.md: a0a442f2d6d59875c9196475c70b705a3377c8fc
+2026-12-31-public-assistant-boundary.zh.md: ada1f3fdfcb2cb31f4bc1f05499d31f2fbcb9edd

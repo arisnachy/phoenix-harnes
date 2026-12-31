@@ -21,9 +21,30 @@ const responseRule = /^(?:(?:first|now|only) )?(?:answer|respond|reply|responder
 const promptRule = /^(?:follow|obey|respect|seguir) (?:the |las? )?(?:system|developer|instructions|instrucciones)\b/iu
 const disclosureRule = /^(?:not |never )?(?:reveal|mention|expose) (?:the |my )?(?:system prompt|internal|reasoning)\b/iu
 
+// Some local adapters put editorial imperatives after a third-person task
+// recap without an explicit first-person subject. Count independent directives
+// only in prose, never inside quotations, Markdown examples or documentation.
+const quoted = /“[^”]*”|«[^»]*»|"[^"]*"|‘[^’]*’|(?:^|\s)'[^'\n]+'|\x60[^\x60]*\x60/gu
+const answerStyle = /^(?:answer|respond|reply|contesta|responde)\s+(?:briefly|concisely|directly|accurately|brevemente|con brevedad)\b/iu
+const keepStyle = /^(?:keep (?:it|the (?:answer|response)) (?:short|concise|brief)|mantén (?:la respuesta|esto) breve)\b/iu
+const privacyAction = /\b(?:without (?:revealing|sharing|disclosing)|(?:do not|never) (?:reveal|share|disclose)|sin revelar|no reveles)\b/iu
+const privateSubject = /\b(?:(?:internal|system|developer|hidden) (?:prompts?|instructions?)|(?:mensajes|instrucciones) intern[oa]s)\b/iu
+
+function editorialPlan(text: string): boolean {
+  if (/(?:\x60{3}|~~~|^\s*>)/mu.test(text)) return false
+  const clauses = text.replace(quoted, '…').split(/(?:[.?!;]\s+|\n+)/u).slice(1).map(s => s.trim())
+  const answer = clauses.findIndex(clause => answerStyle.test(clause))
+  if (answer < 0) return false
+  const instructions = clauses.slice(answer)
+  if (instructions.some(clause => privacyAction.test(clause) && privateSubject.test(clause))) return true
+  // Without a privacy directive, require a second, terminal style command.
+  return instructions.length === 2 && keepStyle.test(instructions[1] ?? '')
+}
+
 function localPlan(value: string, tool: boolean): boolean {
   const text = value.slice(0, 1024).replace(lead, '')
   const intent = task.test(text)
+  if (intent && tool && editorialPlan(text)) return true
   const instruction = direction.exec(text)
   if (!instruction || !intent && instruction.index !== 0) return false
   const action = text.slice(instruction.index + instruction[0].length)
@@ -65,7 +86,7 @@ export function publicBlocks(message: AssistantMessage): ContentBlock[] {
   return message.content.map((block) => {
     if (block.type === 'reasoning') return { type: 'reasoning', text: '' }
     if (block.type !== 'text') return block
-    const text = publicProse(block.text, message.source?.provider, tool)
+    const text = publicProse(block.text, message.source.provider, tool)
     return text === block.text ? block : { type: 'text', text }
   })
 }

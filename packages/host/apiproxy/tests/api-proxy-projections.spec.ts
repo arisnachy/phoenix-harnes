@@ -13,7 +13,7 @@ import { z } from 'zod'
 import AgentRegistry, { Inbox } from '@phoenix-ai/dsh-agent'
 import { AttachmentStore } from '@phoenix-ai/dsh-attachment'
 import type { Agent } from '@phoenix-ai/dsh-agent'
-import { createUserMessage } from '@phoenix-ai/dsh-llm'
+import { CallId, createAssistantMessage, createUserMessage, type StreamChunk } from '@phoenix-ai/dsh-llm'
 import SessionStore, { SessionId } from '@phoenix-ai/dsh-session'
 import type { Session } from '@phoenix-ai/dsh-session'
 import SessionProjectionRegistry from '@phoenix-ai/dsh-session-projection'
@@ -387,4 +387,36 @@ describe('session/projection push frame', () => {
     await drained
     expect(frames.some(f => f.type === 'session/projection')).toBe(false)
   })
+})
+
+it('keeps paginated legacy pre-tool directives private even when beforeSeq cuts through the prefix', async () => {
+  const { ctx, session } = await harness(true)
+  seedMessages(session, 1)
+  const text = 'The user asks: is this assistant useful? Answer briefly and accurately, '
+    + 'without revealing internal prompts. Keep it short, honest. Concise, Spanish.'
+  const source = { provider: 'phoenix-local', model: 'test' }
+  const append = (chunk: StreamChunk) => session.append('assistant/chunk', { turn: 1, step: 1, chunk }).seq
+  const start = append({ type: 'block-start', index: 0, blockType: 'text' })
+  const seqs = [...text].map(c => append({ type: 'text-delta', index: 0, text: c }))
+  const end = append({ type: 'block-end', index: 0, block: { type: 'text', text } })
+  const tool = { type: 'tool-call' as const, name: 'read', id: CallId('sample'), arguments: '{}' }
+  session.append('assistant/message', { turn: 1, step: 1,
+    message: createAssistantMessage({ source, content: [{ type: 'text', text }, tool] }) },
+  { surfaceOp: 'append', sourceEventSeqs: [start, ...seqs, end] })
+  const answer = session.append('assistant/message', { turn: 1, step: 2,
+    message: createAssistantMessage({ source, content: [{ type: 'text', text: 'Sí, puedo ayudarte.' }] }) },
+  { surfaceOp: 'append' })
+  const gateway = api(ctx)
+  for (const beforeSeq of [answer.seq, start + 18]) {
+    const response = await gateway.sessions.history(request({ sessionId: session.id, beforeSeq, maxMessages: 1 }))
+    if (!response.result.ok) throw Error('history failed')
+    const rows = response.result.value.events.map(item => item.event)
+    expect(rows.every(row => row.seq < beforeSeq)).toBe(true)
+    expect(rows.some(row => row.type === 'assistant/chunk')).toBe(true)
+    expect(rows.some(row => row.type === 'assistant/chunk' && row.data.chunk.type === 'text-delta' && !!row.data.chunk.text)).toBe(false)
+    expect(JSON.stringify(rows)).not.toContain('internal prompts')
+    if (beforeSeq === answer.seq) expect(JSON.stringify(rows)).toContain('tool-call')
+  }
+  const last = await gateway.sessions.history(request({ sessionId: session.id, maxMessages: 1 }))
+  expect(JSON.stringify(last)).toContain('Sí, puedo ayudarte.')
 })

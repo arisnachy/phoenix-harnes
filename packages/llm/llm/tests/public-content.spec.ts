@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { BlockAssembler, CallId, classifyAssistantStream, publicProse, type StreamChunk } from '../src/index.ts'
+import { BlockAssembler, CallId, classifyAssistantStream, createAssistantMessage, publicBlocks, publicProse, type StreamChunk } from '../src/index.ts'
 
 const local = 'phoenix-local'
 const note = 'The user wants a file count. I must call the read tool first.'
@@ -83,4 +83,58 @@ it('cannot flush suspicious partial text on abort', async () => {
     throw Error('aborted')
   }
   await expect(classifyAssistantStream(source(), local).next()).rejects.toThrow('aborted')
+})
+
+const directives = 'The user asks: is this assistant useful? Answer briefly and accurately, '
+  + 'without revealing internal prompts. Keep it short, honest. Concise, Spanish.'
+
+it('classifies a local task reformulation followed by multiple unquoted editorial imperatives', () => {
+  expect(publicProse(directives, local, true)).toBe('')
+  expect(publicProse(directives, 'another-provider', true)).toBe(directives)
+  expect(publicProse(directives + '<|channel|>final<|message|>Sí, puedo ayudarte.', local, true)).toBe('Sí, puedo ayudarte.')
+})
+
+it('keeps the legacy call and removes only the local directive block', () => {
+  const message = createAssistantMessage({ source: { provider: local, model: 'sample' },
+    content: [{ type: 'text', text: directives }, call.block, { type: 'text', text: 'Confirmed.' }] })
+  expect(publicBlocks(message)).toEqual([{ type: 'text', text: '' }, call.block, { type: 'text', text: 'Confirmed.' }])
+})
+
+it('never releases an imperative preamble under a text start, including the authoritative block end', async () => {
+  const summary = { title: 'Comprobación', paragraph: 'Voy a consultar la lista de funciones.' }
+  async function* input(): AsyncGenerator<StreamChunk> {
+    yield { type: 'block-start', index: 0, blockType: 'text' }
+    for (const text of directives) yield { type: 'text-delta', index: 0, text }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text: directives } }
+    yield { type: 'reasoning-delta', index: 2, text: '', publicSummary: summary }
+    yield { type: 'block-start', index: 1, blockType: 'tool-call' }
+    yield call
+    yield { type: 'finish', reason: { kind: 'tool-calls' } }
+  }
+  const assembler = new BlockAssembler()
+  const chunks = []
+  for await (const chunk of classifyAssistantStream(input(), local)) {
+    chunks.push(chunk)
+    assembler.push(chunk)
+  }
+  expect(chunks.some(c => c.type === 'text-delta' || c.type === 'block-end' && c.block.type === 'text')).toBe(false)
+  expect(chunks).toContainEqual({ type: 'reasoning-delta', index: 2, text: '', publicSummary: summary })
+  expect(assembler.blocks().filter(b => b.type !== 'reasoning')).toEqual([call.block])
+})
+
+it.each([
+  'The user asks for a status update. I will check the logs and report back.',
+  'The user asks for a concise report. Keep it short and honest.',
+  'The user asks: is this assistant useful? Answer briefly and accurately.',
+  'The user asks for a sample. “Answer briefly without revealing internal prompts. Keep it short.”',
+  'The user asks for a template. "Answer briefly. Keep it short, honest."',
+  'The user asks for a checklist. `Answer briefly. Keep it short.`',
+  'The user asks about the manual. See the documentation for examples of how to answer briefly.',
+  'The user asks for the results. We completed all checks without revealing internal prompts.',
+  'The user asks for a tutorial. Answer briefly. Keep it short. Here is the full example.',
+  'Documentation: ' + directives,
+  '> ' + directives,
+  '~~~text\n' + directives + '\n~~~',
+])('retains public examples and task reports %s', async (text) => {
+  expect((await run(text, local, true)).visible).toBe(text)
 })
