@@ -64,6 +64,33 @@ export async function recoverMobileReadAgent(
   return resolve(input.session)
 }
 
+/** Only committed visible replies and qualified deliveries; no content leaves this projection. */
+function notificationCursors(agent: Agent, visible: ReadonlySet<number>, latestNativeNoticeSeq: number) {
+  const completed = new Set<number>()
+  let latestReplySeq = 0, latestDeliverySeq = 0
+  const events = agent.session.events
+  for (let i = events.length - 1; i >= 0; i--) {
+    const row = events[i]
+    if (!row) continue
+    if (row.type === 'turn/end' && row.data.reason.kind === 'completed') {
+      completed.add(row.data.turn)
+      continue
+    }
+    if (!visible.has(row.seq)) continue
+    if (latestReplySeq === 0 && row.type === 'assistant/message' && completed.has(row.data.turn)
+      && row.data.interrupted !== true && row.data.verifiedNativeNotice === undefined
+      && row.data.message.source.provider !== 'phoenix-host'
+      && row.data.message.content.some(block => block.type === 'text' && block.text.trim().length > 0
+        || block.type === 'file' || block.type === 'image')) {
+      latestReplySeq = row.seq
+    }
+    if (latestDeliverySeq === 0 && row.type === 'tool/result' && completed.has(row.data.turn)
+      && !row.data.error && projectDelivery(row.data.meta)) latestDeliverySeq = row.seq
+    if (latestReplySeq > 0 && latestDeliverySeq > 0) break
+  }
+  return { status: agent.status, latestNativeNoticeSeq, latestReplySeq, latestDeliverySeq }
+}
+
 /** Use only a workspace-scoped resolver. Never return raw history, tool arguments or reasoning. */
 export function sessionDispatch(
   workspace: string, resolve: (session: string) => Agent | undefined,
@@ -96,6 +123,7 @@ export function sessionDispatch(
         && row.surfaceOp === 'append'
     })?.seq ?? 0
     if (input.command.noticesOnly) return { status:agent.status,latestNativeNoticeSeq }
+    if (input.command.notificationsOnly) return notificationCursors(agent, visible, latestNativeNoticeSeq)
     type VisibleMessage = {
       publicProgress?:{ title:string;paragraph:string }
       spoken?:string
