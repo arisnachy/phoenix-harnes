@@ -68,12 +68,14 @@ it('uses the real local HTTP handler to reserve one open and request an existing
   const lease=new DesktopWindowLease(f.store,f.clock)
   const server=createServer((req,res)=>{void handleDesktopWindowRequest(lease,(server.address() as AddressInfo).port,req,res)})
   await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve))
-  const base='http://127.0.0.1:'+(server.address() as AddressInfo).port
+  const base=`http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const request=async(data:object,origin=base)=>{
     const r=await fetch(base+'/phoenix-desktop-window',{ method:'POST',
       headers:{ 'content-type':'application/json',origin,'x-phoenix-desktop-window':'1' },
       body:JSON.stringify(data) })
-    return { status:r.status,body:await r.json() }
+    const body:unknown=await r.json()
+    if(body===null||typeof body!=='object'||Array.isArray(body))throw Error('Invalid fixture response')
+    return { status:r.status,body:body as Record<string,unknown> }
   }
   try{
     expect((await request({ action:'reopen' })).body).toEqual({ decision:'open' })
@@ -87,5 +89,5 @@ it('uses the real local HTTP handler to reserve one open and request an existing
     expect((await request({ action:'reopen' })).body).toEqual({ decision:'reused' })
     expect((await request({ action:'release',id:a })).body).toEqual({ ok:true })
     expect((await request({ action:'reopen' })).body).toEqual({ decision:'open' })
-  }finally{await new Promise<void>(resolve=>server.close(()=>resolve()))}
+  }finally{await new Promise<void>(resolve=>server.close(()=>{resolve()}))}
 })

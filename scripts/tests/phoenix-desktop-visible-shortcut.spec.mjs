@@ -32,3 +32,12 @@ test('the background source launcher remains available for other supervised call
   assert.match(launcher, /Tee-Object -FilePath \$logPath -Append/u)
   assert.match(launcher, /& \$pnpm.Source phoenix @launchArgs/u)
 })
+
+test('verified isolated updates refresh a durable launcher instead of pointing at stale source code', () => {
+  assert.match(shortcut, /\$launcherSourcePath = Join-Path \$assetRootPath 'scripts\\phoenix-desktop-launch\.ps1'/u)
+  assert.match(shortcut, /\$managedLauncherPath = Join-Path \$phoenixState 'phoenix-desktop-launch-managed\.ps1'/u)
+  assert.match(shortcut, /\[IO\.File\]::Replace\(\$tempLauncher, \$managedLauncherPath, \$backupLauncher\)/u)
+  assert.match(shortcut, /-File.*\$managedLauncherPath.*-Root.*\$rootPath/u)
+  assert.match(launcher, /\[string\]\$Root/u)
+  assert.match(launcher, /Resolve-Path -LiteralPath \$Root/u)
+})

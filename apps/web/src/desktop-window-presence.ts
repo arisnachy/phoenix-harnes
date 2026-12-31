@@ -31,7 +31,7 @@ function unsavedText():boolean{
   if([...document.querySelectorAll('textarea')].some(el=>el.getClientRects().length>0&&el.value.trim().length>0))return true
   const active=document.activeElement
   if(active instanceof HTMLTextAreaElement||active instanceof HTMLInputElement)return active.value.trim().length>0
-  return active instanceof HTMLElement&&active.isContentEditable&&(active.innerText??'').trim().length>0
+  return active instanceof HTMLElement&&active.isContentEditable&&active.innerText.trim().length>0
 }
 /** Reserve the current local browser tab and refresh it on a Host generation change.
  * @param root - Web application mount element before user work is loaded.

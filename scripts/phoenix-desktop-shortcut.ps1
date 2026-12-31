@@ -15,12 +15,12 @@ $assetRootPath = if ([string]::IsNullOrWhiteSpace($AssetRoot)) {
 else {
   (Resolve-Path -LiteralPath $AssetRoot).Path
 }
-$launcherPath = Join-Path $rootPath 'scripts\phoenix-desktop-launch.ps1'
+$launcherSourcePath = Join-Path $assetRootPath 'scripts\phoenix-desktop-launch.ps1'
 $windowsLauncher = Join-Path $rootPath 'phoenix-windows.cmd'
 $markdownOpenPath = Join-Path $rootPath 'scripts\phoenix-markdown-open.ps1'
 $fallbackLogoAssetPath = Join-Path $assetRootPath 'apps\web\public\phoenix-emblem.png'
 
-foreach ($required in @($launcherPath, $windowsLauncher, $markdownOpenPath, $fallbackLogoAssetPath)) {
+foreach ($required in @($launcherSourcePath, $windowsLauncher, $markdownOpenPath, $fallbackLogoAssetPath)) {
   if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
     throw "PHOENIX shell integration file is missing: $required"
   }
@@ -44,6 +44,40 @@ if ([string]::IsNullOrWhiteSpace($localAppData)) {
 
 $phoenixState = Join-Path $localAppData 'Phoenix'
 New-Item -ItemType Directory -Force -Path $phoenixState | Out-Null
+
+# A verified isolated runtime may be newer than the durable checkout. Keep
+# the launcher itself in the product state directory, not in a disposable
+# runtime worktree, and still start the canonical checkout when no Host is up.
+$managedLauncherPath = Join-Path $phoenixState 'phoenix-desktop-launch-managed.ps1'
+$sourceLauncherHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $launcherSourcePath).Hash
+if (-not (Test-Path -LiteralPath $managedLauncherPath -PathType Leaf) -or
+    (Get-FileHash -Algorithm SHA256 -LiteralPath $managedLauncherPath).Hash -ne $sourceLauncherHash) {
+  $tempLauncher = Join-Path $phoenixState ("phoenix-desktop-launch-" + [Guid]::NewGuid().ToString('N') + ".tmp")
+  try {
+    [IO.File]::Copy($launcherSourcePath, $tempLauncher, $false)
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $tempLauncher).Hash -ne $sourceLauncherHash) {
+      throw 'PHOENIX launcher copy failed integrity check.'
+    }
+    if (Test-Path -LiteralPath $managedLauncherPath -PathType Leaf) {
+      # Windows PowerShell can bind a null backup path as an empty string.
+      # Use an owned same-directory backup and keep it if validation fails.
+      $backupLauncher = $tempLauncher + '.bak'
+      [IO.File]::Replace($tempLauncher, $managedLauncherPath, $backupLauncher)
+      if ((Get-FileHash -Algorithm SHA256 -LiteralPath $managedLauncherPath).Hash -ne $sourceLauncherHash) {
+        throw 'PHOENIX launcher replacement failed integrity check; backup retained.'
+      }
+      Remove-Item -LiteralPath $backupLauncher -ErrorAction SilentlyContinue
+    }
+    else {
+      [IO.File]::Move($tempLauncher, $managedLauncherPath)
+    }
+  }
+  finally {
+    if (Test-Path -LiteralPath $tempLauncher -PathType Leaf) {
+      Remove-Item -LiteralPath $tempLauncher -ErrorAction SilentlyContinue
+    }
+  }
+}
 
 # The user's desktop icon is a separate brand asset, not the orange web emblem.
 # The installer stores the approved gold phoenix here. Prefer it on every
@@ -154,7 +188,7 @@ if (-not (Test-Path -LiteralPath $powerShellExe -PathType Leaf)) {
   throw "Windows PowerShell is missing: $powerShellExe"
 }
 $targetPath = $powerShellExe
-$arguments = '-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "scripts\phoenix-desktop-launch.ps1"'
+$arguments = '-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $managedLauncherPath + '" -Root "' + $rootPath + '"'
 $windowStyle = 1
 $workingDirectory = $rootPath
 $iconLocation = "$iconPath,0"
@@ -180,7 +214,7 @@ function Remove-LegacyPhoenixShortcut([string]$ShortcutPath) {
 $taskbarDirectory = Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'
 
 # Remove only obsolete PHOENIX HARDNESS aliases. Canonical Phoenix.lnk
-# starts a visible PowerShell window in the user's durable checkout.
+# starts the verified managed launcher for the durable checkout.
 $legacyLocations = @(
   (Join-Path $desktopPath 'Phoenix.lnk'),
   (Join-Path $desktopPath 'PHOENIX HARDNESS.lnk'),
@@ -220,8 +254,8 @@ function Set-PhoenixShortcut([string]$ShortcutPath) {
   $shortcut.Save()
 }
 
-# One canonical shortcut name everywhere. Always open the visible
-# PowerShell window at the durable checkout; never relaunch an obsolete native binary.
+# One canonical shortcut name everywhere. Use the managed launcher
+# for the durable checkout; never relaunch an obsolete native binary.
 $shortcutPath = Join-Path $desktopPath 'Phoenix.lnk'
 $startMenuShortcutPath = Join-Path $programsPath 'Phoenix.lnk'
 $taskbarShortcutPath = Join-Path $taskbarDirectory 'Phoenix.lnk'

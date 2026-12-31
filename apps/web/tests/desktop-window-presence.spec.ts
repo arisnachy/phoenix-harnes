@@ -11,7 +11,8 @@ function fixture() {
   let draft=''
   let result = { primary:true,generation:'first',refresh:'first' }
   const fetch=vi.fn(async (_url:string, init:RequestInit)=>{
-    const action=JSON.parse(String(init.body)) as { action:string }
+    if(typeof init.body!=='string')throw Error('Missing fixture body')
+    const action=JSON.parse(init.body) as { action:string }
     return { ok:true,json:async()=>action.action==='pulse'?result:{ ok:true } }
   })
   class Element { readonly isFixture = true }
@@ -50,12 +51,12 @@ describe('Desktop browser presence',()=>{
     await vi.advanceTimersByTimeAsync(10000)
     expect(f.reload).toHaveBeenCalledOnce()
     f.listeners.get('pagehide')?.()
-    expect(f.fetch.mock.calls.some(([,init])=>String(init.body).includes('"action":"release"'))).toBe(false)
+    expect(f.fetch.mock.calls.some(([,init])=>typeof init.body==='string'&&init.body.includes('"action":"release"'))).toBe(false)
   })
   it('releases its previously verified presence when the actual window leaves',async()=>{
     const f=fixture()
     expect(await startDesktopWindowPresence(f.root)).toBe(true)
     f.listeners.get('pagehide')?.()
-    expect(f.fetch.mock.calls.some(([,init])=>String(init.body).includes('"action":"release"'))).toBe(true)
+    expect(f.fetch.mock.calls.some(([,init])=>typeof init.body==='string'&&init.body.includes('"action":"release"'))).toBe(true)
   })
 })

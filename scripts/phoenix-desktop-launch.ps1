@@ -1,10 +1,15 @@
 [CmdletBinding()]
-param([switch]$Background)
+param([switch]$Background, [string]$Root = '')
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$rootPath = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+$rootPath = if ([string]::IsNullOrWhiteSpace($Root)) {
+  (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+}
+else {
+  (Resolve-Path -LiteralPath $Root).Path
+}
 $localAppData = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
 $statePath = Join-Path $localAppData 'Phoenix'
 New-Item -ItemType Directory -Force -Path $statePath | Out-Null

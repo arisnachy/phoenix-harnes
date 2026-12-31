@@ -8,6 +8,7 @@ import type { Context } from '@phoenix-ai/cordis'
 const LEASE_MS=90_000
 const OPENING_MS=15_000
 const ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iu
+/** Persisted, content-free presence for one local desktop browser view. */
 export interface WindowLeaseState {
   readonly primary?: string
   readonly seenAt?: number
@@ -24,9 +25,11 @@ function validState(value:unknown,now:number):WindowLeaseState|undefined {
   const opening=typeof r.openingUntil==='number'&&Number.isFinite(r.openingUntil)&&r.openingUntil>now&&r.openingUntil<=now+OPENING_MS
   return { ...(primary?{ primary:r.primary,seenAt:r.seenAt }:{}),...(opening?{ openingUntil:r.openingUntil }:{}) }
 }
+/** Serialize launch reservations and confirm a single registered desktop browser. */
 export class DesktopWindowLease {
   private state:WindowLeaseState
   private refresh=randomUUID()
+  /** Unique Host lifetime; a changed generation requests a safe client reload. */
   readonly generation=randomUUID()
   private persistedAt=0
   constructor(private readonly store:Store,private readonly now:()=>number=Date.now){
@@ -40,15 +43,24 @@ export class DesktopWindowLease {
     const now=this.now()
     if(force||now-this.persistedAt>=10_000){this.store.save({ ...this.state });this.persistedAt=now}
   }
+  /** Reuse the primary browser or reserve a new launch atomically.
+   * @param refresh - Request refresh when the existing view is reused.
+   * @returns The verified opener instruction.
+   */
   requestOpen(refresh=true):Decision{
     const state=this.current()
     if(state.primary!==undefined){if(refresh)this.refresh=randomUUID();return 'reused'}
     if(state.openingUntil!==undefined)return 'opening'
     this.state={ openingUntil:this.now()+OPENING_MS };this.commit(true);return 'open'
   }
+  /** Release this Host's unused opening reservation after a failed launch. */
   openFailed():void{
     if(this.current().primary===undefined){this.state={};this.commit(true)}
   }
+  /** Renew a content-free browser heartbeat or reject a duplicate.
+   * @param id - Opaque tab identity.
+   * @returns Ownership and refresh tokens for the local view.
+   */
   pulse(id:string):{ primary:boolean;generation:string;refresh:string }{
     if(!ID.test(id))throw Error('invalid browser identifier')
     const previous=this.current().primary
@@ -58,6 +70,9 @@ export class DesktopWindowLease {
     }
     return { primary:false,generation:this.generation,refresh:this.refresh }
   }
+  /** Release only the currently registered browser identity.
+   * @param id - Opaque tab identity.
+   */
   release(id:string):void{
     if(this.current().primary===id){this.state={};this.commit(true)}
   }
@@ -89,8 +104,11 @@ export function allowLocalWindowRequest(remote:string|undefined,headers:Incoming
 async function requestBody(req:IncomingMessage):Promise<Record<string,unknown>> {
   const chunks:Buffer[]=[]
   let size=0
-  for await(const chunk of req){
-    const b=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk)
+  for await(const chunk of req as AsyncIterable<unknown>){
+    let b:Buffer
+    if(typeof chunk==='string')b=Buffer.from(chunk)
+    else if(chunk instanceof Uint8Array)b=Buffer.from(chunk)
+    else throw Error('invalid request chunk')
     size+=b.length
     if(size>512)throw Error('body too large')
     chunks.push(b)

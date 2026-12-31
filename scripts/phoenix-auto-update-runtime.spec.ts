@@ -34,7 +34,7 @@ describe('new Host does not rebuild the release it is still booting', () => {
     ) as { awaitingOwnRuntimeHealth:(root:string,now:number)=>boolean }
     expect(awaitingOwnRuntimeHealth('source',now)).toBe(true)
     expect(awaitingOwnRuntimeHealth('source',now+301_000)).toBe(false)
-    value={ ...value!,healthyAt:'2026-12-31T03:13:00Z' }
+    value={ ...value,healthyAt:'2026-12-31T03:13:00Z' }
     expect(awaitingOwnRuntimeHealth('source',now)).toBe(false)
     value={ target,path:'another-runtime',activatedAt:'2026-12-31T03:12:00Z' }
     expect(awaitingOwnRuntimeHealth('source',now)).toBe(false)
