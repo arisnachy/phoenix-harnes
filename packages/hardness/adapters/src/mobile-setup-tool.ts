@@ -2,9 +2,10 @@ import { defineTool, type ToolDefinition } from '@phoenix-ai/dsh-tools'
 
 interface LoopbackServer { host:string;port:number }
 function record(value:unknown):value is Record<string,unknown>{return !!value&&typeof value==='object'&&!Array.isArray(value)}
+const PUBLIC_APK_PATH='packages/interaction/mobile-access/runtime/PHOENIX-Mobile.apk'
 const PUBLIC_APK = new RegExp(
   '^https://raw\\.githubusercontent\\.com/arisnachy/phoenix-harnes/[a-f0-9]{40}/'
-  + 'packages/interaction/mobile-access/runtime/PHOENIX-Mobile\\.apk$', 'u',
+  + PUBLIC_APK_PATH.replace(/[.]/gu,'\\.') + '$', 'u',
 )
 
 /** Project only observed, non-secret setup data from the exact loopback owner route. */
