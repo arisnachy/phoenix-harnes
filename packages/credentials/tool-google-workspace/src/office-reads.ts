@@ -28,7 +28,11 @@ function boundedString(value: unknown, max = 500): string {
   return value
 }
 
-/** Admit a bare resource ID or a narrowly recognized Google sharing URL, not an arbitrary network destination. */
+/** Admit a bare resource ID or a narrowly recognized Google sharing URL, not an arbitrary network destination.
+ * @param value - User-supplied ID or canonical Google sharing URL.
+ * @param format - The expected Google document family.
+ * @returns Exact resource ID for the authorized broker path.
+ */
 export function workspaceFileId(value: string, format: GoogleFormat): string {
   const input = value.trim()
   if (FILE_ID.test(input)) return input
@@ -40,23 +44,33 @@ export function workspaceFileId(value: string, format: GoogleFormat): string {
   return match[1]
 }
 
-/** Slide page IDs are scoped to an explicitly chosen presentation. */
+/** Slide page IDs are scoped to an explicitly chosen presentation.
+ * @param value - Exact candidate slide page ID.
+ * @returns Validated page identifier.
+ */
 export function workspacePageId(value: string): string {
   if (!PAGE_ID.test(value)) throw new ToolArgsError(['Supply the exact slide page ID from google_slides_metadata.'])
   return value
 }
 
-/** Fixed-depth field mask for tab metadata and optional body text; leaf children expose identities only. */
+/** Fixed-depth field mask for tab metadata and optional body text; leaf children expose identities only.
+ * @param metadataOnly - Whether to exclude all tab body content.
+ * @returns Fixed Google Docs field mask.
+ */
 export function documentFields(metadataOnly: boolean): string {
   const meta = 'tabProperties(tabId,title)'
   const fields = (depth: number): string => meta + (metadataOnly ? '' : ',documentTab(body(content))')
     + ',childTabs(' + (depth > 0 ? fields(depth - 1) : meta) + ')'
   return 'documentId,title,tabs(' + fields(3) + ')'
 }
+/** Fixed spreadsheet metadata mask; excludes cell values. */
 export const SHEETS_FIELDS = 'spreadsheetId,properties(title,locale),sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)))'
+/** Fixed presentation metadata mask; excludes slide and speaker-note content. */
 export const SLIDES_FIELDS = 'presentationId,title,slides(objectId)'
 
-/** Fixed-depth field mask projects shape and table text, never notes or image URLs. */
+/** Fixed-depth field mask projects shape and table text, never notes or image URLs.
+ * @returns Fixed Google Slides single-page field mask.
+ */
 export function slideFields(): string {
   const text = 'text(textElements(textRun(content)))'
   const element = (depth: number): string => 'objectId,shape(' + text + '),table(tableRows(tableCells(' + text + ')))'
@@ -130,7 +144,13 @@ function docBody(content: unknown, budget: Budget, depth = 0): string {
   return parts.join('')
 }
 
-/** Project only the requested document's tabs and literal text. Partial structures are explicitly marked. */
+/** Project only the requested document's tabs and literal text. Partial structures are explicitly marked.
+ * @param value - Untrusted Google response JSON.
+ * @param documentId - Exact expected document identity.
+ * @param metadataOnly - Whether to project tab metadata without body text.
+ * @param maxChars - Bounded literal text budget.
+ * @returns Verified document projection with explicit partial status.
+ */
 export function projectDocument(value: unknown, documentId: string, metadataOnly: boolean, maxChars?: number): Projection {
   const obj = verified(value, 'documentId', documentId)
   if (!Array.isArray(obj.tabs) || obj.tabs.length === 0) throw Error('Google Docs did not return the requested tab structure.')
@@ -172,7 +192,11 @@ export function projectDocument(value: unknown, documentId: string, metadataOnly
   return { data: { documentId, title, metadataOnly, tabs, partial: budget.partial, source: 'untrusted' }, truncated: budget.truncated }
 }
 
-/** Project sheet titles and grid limits, excluding cell data. */
+/** Project sheet titles and grid limits, excluding cell data.
+ * @param value - Untrusted spreadsheet metadata JSON.
+ * @param spreadsheetId - Exact expected spreadsheet identity.
+ * @returns Verified bounded sheet metadata.
+ */
 export function projectSheetsMetadata(value: unknown, spreadsheetId: string): Projection {
   const obj = verified(value, 'spreadsheetId', spreadsheetId)
   const properties = record(obj.properties)
@@ -203,7 +227,10 @@ interface SheetRange {
 function columnIndex(text: string): number {
   return text.toUpperCase().split('').reduce((total, char) => total * 26 + char.charCodeAt(0) - 64, 0)
 }
-/** Explicit sheet and bounded A1 cell rectangle only. No named ranges, entire rows or entire columns. */
+/** Explicit sheet and bounded A1 cell rectangle only. No named ranges, entire rows or entire columns.
+ * @param input - Exact sheet-qualified A1 request.
+ * @returns Validated and bounded A1 rectangle.
+ */
 export function sheetRange(input: string): SheetRange {
   const range = input.trim()
   // Quoted titles may contain spaces and doubled apostrophes, but never path separators or controls.
@@ -219,13 +246,22 @@ export function sheetRange(input: string): SheetRange {
   }
   return { raw: range, sheet, firstRow, lastRow, firstColumn, lastColumn }
 }
-/** Encode an A1 string in one fixed Google API path segment. */
+/** Encode an A1 string in one fixed Google API path segment.
+ * @param range - Previously validated A1 rectangle.
+ * @returns Safely encoded path segment.
+ */
 export function encodeRange(range: SheetRange): string {
   return encodeURIComponent(range.raw).replace(/[!'()*]/gu, char => '%' + char.charCodeAt(0).toString(16).toUpperCase())
 }
+/** Allowed Google Sheets cell rendering options; formulas remain literal text. */
 export const VALUE_RENDER = ['FORMATTED_VALUE', 'UNFORMATTED_VALUE', 'FORMULA'] as const
 
-/** Verify the response matches the exact range, retaining literal typed cells. */
+/** Verify the response matches the exact range, retaining literal typed cells.
+ * @param value - Untrusted Google Sheets values JSON.
+ * @param requested - Exact requested A1 rectangle.
+ * @param valueRender - Authorized response rendering option.
+ * @returns Verified literal bounded range values.
+ */
 export function projectSheetRange(value: unknown, requested: SheetRange, valueRender: string): Projection {
   const obj = record(value)
   if (!obj) throw Error('Invalid Google Sheets range response.')
@@ -258,7 +294,11 @@ export function projectSheetRange(value: unknown, requested: SheetRange, valueRe
   return { data: { range: actual.raw, valueRender, values: result, majorDimension: 'ROWS', source: 'untrusted' }, truncated: false }
 }
 
-/** List slide identities without loading slide or speaker-note contents. */
+/** List slide identities without loading slide or speaker-note contents.
+ * @param value - Untrusted presentation metadata JSON.
+ * @param presentationId - Exact expected presentation identity.
+ * @returns Verified ordered page identities.
+ */
 export function projectSlidesMetadata(value: unknown, presentationId: string): Projection {
   const obj = verified(value, 'presentationId', presentationId)
   const pages = obj.slides === undefined ? [] : obj.slides
@@ -283,7 +323,12 @@ function slideText(text: unknown, budget: Budget): string {
   return parts.join('')
 }
 
-/** Read visible literal text and table text from one exact slide; do not export image or speaker-note data. */
+/** Read visible literal text and table text from one exact slide; do not export image or speaker-note data.
+ * @param value - Untrusted single-page Google Slides JSON.
+ * @param pageId - Exact expected slide identity.
+ * @param maxChars - Bounded literal text budget.
+ * @returns Verified text and table projection with omission markers.
+ */
 export function projectSlidePage(value: unknown, pageId: string, maxChars?: number): Projection {
   const obj = verified(value, 'objectId', pageId)
   const budget = textBudget(maxChars)
