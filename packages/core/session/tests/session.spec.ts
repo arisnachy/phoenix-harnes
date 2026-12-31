@@ -1752,7 +1752,7 @@ describe('verified native notice event provenance',()=>{
     const data={ turn:1,step:1,message,verifiedNativeNotice:'native-reminder' as const }
     const row=session.append('assistant/message',data,{ surfaceOp:'append',sourceEventSeqs:[] })
     session.append('turn/end',{ turn:1,reason:{ kind:'completed' } })
-    const replay=Session.create(SessionId('native-notice-replayed'),JSON.parse(JSON.stringify(session.events)))
+    const replay=Session.create(SessionId('native-notice-replayed'),JSON.parse(JSON.stringify(session.events)) as readonly SessionEvent[])
     expect(replay.events.find(event=>event.seq===row.seq)?.data).toMatchObject({ verifiedNativeNotice:'native-reminder' })
     const wrong=Session.create(SessionId('native-notice-wrong'))
     wrong.append('turn/start',{ turn:1 })
