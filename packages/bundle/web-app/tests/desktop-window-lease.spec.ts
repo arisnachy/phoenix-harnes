@@ -138,6 +138,33 @@ describe('Phoenix desktop single window lease',()=>{
     expect(isManagedDesktopHandoff(active,state,runtime,now+900000)).toBe(false)
     expect(isManagedDesktopHandoff(active,state,'C:/Phoenix/wrong',now)).toBe(false)
   })
+  it('uses the actual supervisor receipt, which omits healthyAt before starting a new Host',()=>{
+    const now=Date.parse('2026-12-31T06:43:14.000Z'),target='b'.repeat(40),runtime='C:/Phoenix/active'
+    const active={ schema:1,target,path:runtime,previousHealthyPath:'C:/Phoenix/previous',activatedAt:'2026-12-31T06:43:10.327Z' }
+    const state={ status:'restarting',phase:'restart',target,at:'2026-12-31T06:37:48.143Z' }
+    expect(isManagedDesktopHandoff(active,state,runtime,now)).toBe(true)
+    expect(isManagedDesktopHandoff(active,{ ...state,target:'a'.repeat(40) },runtime,now)).toBe(false)
+  })
+  it('recovers a verified late registration after the actual same Host health checkpoint',()=>{
+    const now=Date.parse('2026-12-31T06:44:18.000Z'),target='b'.repeat(40),runtime='C:/Phoenix/active'
+    const active={ schema:1,target,path:runtime,previousHealthyPath:'C:/Phoenix/previous',activatedAt:'2026-12-31T06:43:10.327Z',
+      healthyAt:'2026-12-31T06:44:10.865Z',hostPid:31452,launchIdentity:{ sourceHead:target } }
+    const state={ status:'current',phase:'idle',current:target,at:'2026-12-31T06:44:17.000Z' }
+    const launch={ pid:31452,startedAt:Date.parse('2026-12-31T06:43:12.379Z') }
+    expect(isManagedDesktopHandoff(active,state,runtime,now,launch)).toBe(true)
+    // The real previous update opened a browser but never got a heartbeat.
+    // Its expired reservation must not cause another automatic browser open.
+    const f=fixture(),old=new DesktopWindowLease(f.store,f.clock)
+    expect(old.requestOpen(false)).toBe('open')
+    f.advance(23*60_000)
+    const replacement=new DesktopWindowLease(f.store,f.clock,{ managedHandoff:isManagedDesktopHandoff(active,state,runtime,now,launch) })
+    expect(replacement.requestOpen(false)).toBe('opening')
+    expect(replacement.requestOpen(true)).toBe('open')
+    expect(isManagedDesktopHandoff(active,state,runtime,now,{ ...launch,pid:99 })).toBe(false)
+    expect(isManagedDesktopHandoff(active,state,runtime,now,{ ...launch,startedAt:now-2000 })).toBe(false)
+    expect(isManagedDesktopHandoff({ ...active,launchIdentity:{ sourceHead:'a'.repeat(40) } },state,runtime,now,launch)).toBe(false)
+    expect(isManagedDesktopHandoff(active,{ ...state,current:'a'.repeat(40) },runtime,now,launch)).toBe(false)
+  })
   it('rejects untrusted remote and cross-site presence calls',()=>{
     const headers={ host:'127.0.0.1:3080',origin:'http://127.0.0.1:3080','x-phoenix-desktop-window':'1' }
     expect(allowLocalWindowRequest('127.0.0.1',headers,3080)).toBe(true)
