@@ -34,19 +34,19 @@ describe('PHOENIX Windows desktop shortcut', () => {
     expect(source).not.toMatch(/Start-Process[^\n]*-Wait/u)
     expect(source).toContain('$sizes = @(16, 24, 32, 48, 64, 128, 256)')
     expect(source).not.toContain('-NoExit -File')
-    expect(source).not.toContain('-WindowStyle Hidden -ExecutionPolicy Bypass -File')
+    expect(source).toContain('-WindowStyle Hidden -ExecutionPolicy Bypass -File')
     expect(source).not.toContain('$windowStyle = 7')
     expect(source).toContain('$windowStyle = 1')
     expect(source).toContain('$targetPath = $powerShellExe')
-    expect(source).toContain('phoenix-windows.cmd')
+    expect(source).toContain('phoenix-desktop-launch.ps1')
   })
 
-  it('uses visible PowerShell and the official Windows launcher in the durable checkout', async () => {
+  it('uses one hidden PowerShell activation path in the durable checkout', async () => {
     const { readFileSync } = await import('node:fs')
     const shortcut = readFileSync(new URL('./phoenix-desktop-shortcut.ps1', import.meta.url), 'utf8')
     expect(shortcut).toContain('$targetPath = $powerShellExe')
-    expect(shortcut).toContain('-NoLogo -NoProfile -NoExit -Command')
-    expect(shortcut).toContain('phoenix-windows.cmd')
+    expect(shortcut).toContain('-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File')
+    expect(shortcut).toContain('phoenix-desktop-launch.ps1')
     expect(shortcut).toContain('$workingDirectory = $rootPath')
     expect(shortcut).toContain('$shortcut.WindowStyle = $windowStyle')
     expect(shortcut).toContain('Set-PhoenixShortcut $shortcutPath')
@@ -56,7 +56,7 @@ describe('PHOENIX Windows desktop shortcut', () => {
     expect(shortcut).toContain('$shortcut.Arguments -ceq $arguments')
     expect(shortcut).toContain('$shortcut.WorkingDirectory -ieq $workingDirectory')
     expect(shortcut).toContain('Test-Path -LiteralPath $ShortcutPath -PathType Leaf')
-    expect(shortcut).not.toContain('-WindowStyle Hidden -ExecutionPolicy Bypass -File')
+    expect(shortcut).not.toContain('-NoExit -Command')
   })
 
   it('invokes the setup script without exposing a console window', () => {

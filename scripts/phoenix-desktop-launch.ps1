@@ -1,10 +1,15 @@
 [CmdletBinding()]
-param([switch]$Background)
+param([switch]$Background, [string]$Root = '')
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$rootPath = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+$rootPath = if ([string]::IsNullOrWhiteSpace($Root)) {
+  (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+}
+else {
+  (Resolve-Path -LiteralPath $Root).Path
+}
 $localAppData = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
 $statePath = Join-Path $localAppData 'Phoenix'
 New-Item -ItemType Directory -Force -Path $statePath | Out-Null
@@ -33,6 +38,20 @@ try {
   $env:PHOENIX_DESKTOP_CONSOLE = '0'
   $env:PHOENIX_SOURCE_ROOT = $rootPath
 
+  # A ready, authenticated local Host owns the browser lease. A second
+  # shortcut click must refresh that view, not start another host or browser.
+  if (-not $Background) {
+    try {
+      $presence = Invoke-RestMethod -Uri 'http://127.0.0.1:3080/phoenix-desktop-window' -Method Post -ContentType 'application/json' -Headers @{
+        'x-phoenix-desktop-window' = '1'; Origin = 'http://127.0.0.1:3080'
+      } -Body '{"action":"reopen"}' -TimeoutSec 2
+      if ($presence.decision -eq 'reused' -or $presence.decision -eq 'opening') { exit 0 }
+      if ($presence.decision -eq 'open') { Start-Process -FilePath 'http://127.0.0.1:3080/'; exit 0 }
+    }
+    catch {
+      # Older Host or Host absent: the existing guarded startup path below applies.
+    }
+  }
   # A previously running Host can serve stale JS if the checkout changed.
   # Validate/rebuild the frontend BEFORE opening that existing process.
   # The guard is read-only with respect to Git and refuses a failed build;
