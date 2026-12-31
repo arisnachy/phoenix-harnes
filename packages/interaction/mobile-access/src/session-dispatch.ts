@@ -87,6 +87,15 @@ export function sessionDispatch(
       if (!readMedia) throw new Error('Attachment reader unavailable')
       return readMediaChunk(mediaForSession(agent.session.events,visible),input.command.id,input.command.offset,readMedia)
     }
+    const latestNativeNoticeSeq = agent.session.events.findLast((row) => {
+      if (row.type !== 'assistant/message' || !visible.has(row.seq)) return false
+      const notice = row.data.verifiedNativeNotice
+      const source = row.data.message.source
+      return (notice === 'finix-initiative' || notice === 'local-file-wake' || notice === 'native-reminder')
+        && source.kind === 'model' && source.provider === 'phoenix-host' && source.model === notice
+        && row.surfaceOp === 'append'
+    })?.seq ?? 0
+    if (input.command.noticesOnly) return { status:agent.status,latestNativeNoticeSeq }
     type VisibleMessage = {
       publicProgress?:{ title:string;paragraph:string }
       spoken?:string
@@ -132,6 +141,7 @@ export function sessionDispatch(
       })
     }
     const progress = projectProgress(agent.session.events, agent.status)
-    return { status: agent.status, messages:messages.reverse(), ...(progress ? { progress } : {}) }
+    return { status: agent.status, messages:messages.reverse(), ...(progress ? { progress } : {}),
+      ...(latestNativeNoticeSeq > 0 ? { latestNativeNoticeSeq } : {}) }
   }
 }

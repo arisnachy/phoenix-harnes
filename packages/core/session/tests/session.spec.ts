@@ -1742,3 +1742,24 @@ it('keeps media progress durable and ignorable without adding model context', ()
   expect(session.events.slice(-2).map(e=>e.type)).toEqual(['tool/media-preview','tool/media-preview'])
   expect(session.deriveMessages()).toEqual(before)
 })
+
+describe('verified native notice event provenance',()=>{
+  it('preserves a verified native notice in persisted replay but rejects mismatched provenance',()=>{
+    const session=Session.create(SessionId('native-notice-replay'))
+    session.append('turn/start',{ turn:1 })
+    const message=createMessage({ role:'assistant',content:[{ type:'text',text:'Recordatorio ficticio' }],
+      source:{ kind:'model',provider:'phoenix-host',model:'native-reminder' } })
+    const data={ turn:1,step:1,message,verifiedNativeNotice:'native-reminder' as const }
+    const row=session.append('assistant/message',data,{ surfaceOp:'append',sourceEventSeqs:[] })
+    session.append('turn/end',{ turn:1,reason:{ kind:'completed' } })
+    const replay=Session.create(SessionId('native-notice-replayed'),JSON.parse(JSON.stringify(session.events)))
+    expect(replay.events.find(event=>event.seq===row.seq)?.data).toMatchObject({ verifiedNativeNotice:'native-reminder' })
+    const wrong=Session.create(SessionId('native-notice-wrong'))
+    wrong.append('turn/start',{ turn:1 })
+    expect(()=>wrong.append('assistant/message',{ ...data,verifiedNativeNotice:'local-file-wake' as const },
+      { surfaceOp:'append' })).toThrow(/native notice/i)
+    expect(()=>wrong.append('assistant/message',{ ...data,message:createMessage({ role:'assistant',
+      content:message.content,source:{ kind:'model',provider:'ordinary',model:'native-reminder' } }) },
+    { surfaceOp:'append' })).toThrow(/native notice/i)
+  })
+})

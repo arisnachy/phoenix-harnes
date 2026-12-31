@@ -228,3 +228,25 @@ void test('completed mobile progress rejects retry, uncited, cross-step and hidd
     { seq:12,role:'assistant',text:'Resultado 12' },
   ])
 })
+
+void test('minimal native notices cursor excludes model text, legacy, hidden and mismatched notices',async()=>{
+  const notice=(seq:number,model:string,verifiedNativeNotice?:string,provider='phoenix-host')=>({
+    seq,type:'assistant/message',surfaceOp:'append',data:{ ...(verifiedNativeNotice?{ verifiedNativeNotice }:{}),
+      message:{ source:{ kind:'model',provider,model },content:[{ type:'text',text:'private payload' }] } },
+  })
+  const events=[notice(1,'finix-initiative','finix-initiative'),notice(2,'native-reminder','native-reminder'),
+    notice(3,'local-file-wake'),notice(4,'ordinary','native-reminder'),notice(5,'native-reminder','native-reminder','other'),
+    notice(6,'local-file-wake','local-file-wake'),...Array.from({ length:105 },(_,i)=>notice(7+i,'ordinary'))]
+  const agent={ id:'s',status:'idle',session:{ events,surface:{ nodes:events.map(row=>row.seq).filter(seq=>seq!==6) } } }
+  const run=sessionDispatch('w',()=>agent as never,createUserMessage)
+  const scope={ workspace:'w',session:'s',deviceId:'d',requestId:'12345678' }
+  const minimal={ ...scope,command:{ kind:'session.read' as const,noticesOnly:true as const } }
+  assert.deepEqual(await run(minimal),{ status:'idle',latestNativeNoticeSeq:2 })
+  const full=await run({ ...scope,command:{ kind:'session.read' } })
+  assert.equal((full as { latestNativeNoticeSeq?:number }).latestNativeNoticeSeq,2)
+  assert.equal((full as { messages:unknown[] }).messages.length,100)
+  await assert.rejects(run({ ...minimal,session:'foreign' }))
+  await assert.rejects(run({ ...minimal,workspace:'foreign' }))
+  agent.session.surface.nodes=[]
+  assert.deepEqual(await run(minimal),{ status:'idle',latestNativeNoticeSeq:0 })
+})

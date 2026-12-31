@@ -283,6 +283,8 @@ public final class MainActivity extends Activity {
                             else armWatch();
                         }).show();return true;
                 });
+                menu.getMenu().add(NativeNoticeWatch.enabled(prefs)?"Avisos de Finix · activos":"Activar avisos de Finix")
+                    .setOnMenuItemClickListener(item->{nativeNoticeSettings();return true;});
                 menu.getMenu().add("Acciones del teléfono").setOnMenuItemClickListener(item->{phoneActions();return true;});
                 menu.getMenu().add("Actualizaciones").setOnMenuItemClickListener(item->{updateSettings();return true;});
                 menu.getMenu().add("Desvincular dispositivo").setOnMenuItemClickListener(item -> { forget.performClick(); return true; });
@@ -326,7 +328,7 @@ public final class MainActivity extends Activity {
             forget.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("¿Eliminar la clave de este teléfono?")
                 .setMessage("Revoca también el dispositivo en Desktop.").setNegativeButton("Cancelar",null)
                 .setPositiveButton("Desvincular",(dialog,i) -> {
-                    ReplyWatch.cancel(this);
+                    ReplyWatch.cancel(this);NativeNoticeWatch.cancel(this);pendingNativeNoticeGrant=false;
                     endCall();if(capture!=null)capture.cancel();
                     epoch++;
                     worker.execute(() -> {
@@ -461,6 +463,41 @@ public final class MainActivity extends Activity {
     }
     private void armWatch(){
         if(authorized)notice(ReplyWatch.arm(this,visibleSeq)?"Aviso activado":"Revisa los permisos de notificaciones.");
+    }
+    private boolean armingNativeNotice,pendingNativeNoticeGrant;
+    private void nativeNoticeSettings(){
+        if(NativeNoticeWatch.enabled(prefs)){
+            long checked=NativeNoticeWatch.lastContact(prefs);
+            String time=checked>0?java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.DEFAULT,java.text.DateFormat.SHORT,new java.util.Locale("es","DO")).format(new java.util.Date(checked)):"Sin contacto";
+            new AlertDialog.Builder(this).setTitle("Avisos privados de Finix")
+                .setMessage("Última comprobación: "+time+". Funciona con tu vínculo actual, incluso tras reiniciar. Android puede retrasar las alertas en reposo.")
+                .setNegativeButton("Cerrar",null).setPositiveButton("Desactivar",(d,w)->{NativeNoticeWatch.cancel(this);notice("Avisos desactivados");}).show();
+            return;
+        }
+        if(!authorized||callActive||callConnecting||armingNativeNotice){notice("Conecta con Desktop y termina la llamada antes de activar los avisos.");return;}
+        new AlertDialog.Builder(this).setTitle("Avisos privados de Finix")
+            .setMessage("Comprobaré en segundo plano los avisos nuevos de Finix en este chat. No se enviará contenido de mensajes ni audio al sistema de notificaciones. Android puede retrasar las entregas. No se reenviarán avisos anteriores.")
+            .setNegativeButton("Cancelar",null).setPositiveButton("Activar",(d,w)->{
+                if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},76);
+                else armNativeNotice();
+            }).show();
+    }
+    private void resumeNativeNoticePermission(){
+        if(!pendingNativeNoticeGrant||!active||!authorized||callActive||callConnecting||armingNativeNotice)return;
+        pendingNativeNoticeGrant=false;
+        armNativeNotice();
+    }
+    private void armNativeNotice(){
+        if(!authorized||armingNativeNotice||callActive||callConnecting)return;
+        armingNativeNotice=true;int current=epoch;
+        worker.execute(()->{
+            boolean armed=NativeNoticeWatch.arm(this);
+            ui.post(()->{
+                armingNativeNotice=false;
+                if(current==epoch&&active)notice(armed?"Avisos de Finix activados":"No pude activar los avisos. Verifica permisos, conexión y versión de Desktop.");
+            });
+        });
     }
     private void pickPhoto(){
         if(!authorized||!photoAvailable){
@@ -613,9 +650,11 @@ public final class MainActivity extends Activity {
         photoAvailable=reply.optBoolean("photoAvailable");typingAvailable=reply.optBoolean("typingAvailable",false);voiceAvailable=reply.optBoolean("voiceAvailable"); mediaAvailable=reply.optBoolean("mediaAvailable"); callAvailable=reply.optBoolean("callAvailable");
         if(callActive&&!callAvailable)endCall();
         visibleSeq=ReplyWatch.latest(rows);
+
         if(ReplyWatch.enabled(prefs)&&ReplyWatch.hasReply(reply,prefs.getLong("watchAfter",Long.MAX_VALUE)))ReplyWatch.cancel(this);
         displayProgress(reply.optJSONObject("progress"),state);
         access(true, state.equals("running"));
+        resumeNativeNoticePermission();
         notice(state.equals("running") ? "En curso   ·   Puedes dar indicaciones" : "Conectado   ·   PC");
 
         String next = rows.toString();
@@ -665,6 +704,7 @@ public final class MainActivity extends Activity {
             }
             scroll.post(()->{if(tail)moveToTail();renderingFeed=false;});
         }
+        NativeNoticeWatch.observe(this,reply);
         if(!callOwned&&!CallService.ownsPolling())ui.postDelayed(poll,state.equals("running")?750:PhoneTools.conserve(this)?8000:3000);
     }
     private AlertDialog mediaDialog;
@@ -1036,6 +1076,10 @@ public final class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){
         super.onRequestPermissionsResult(request,permissions,grants);
         if(request==75&&grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)armWatch();
+        if(request==76){
+            pendingNativeNoticeGrant=grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED;
+            resumeNativeNoticePermission();
+        }
         if(request==32&&grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED&&active)scanQrCamera();
         if(request==31){requestingMic=false;ui.post(this::resumeMicrophonePermission);}
     }
@@ -1130,8 +1174,8 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onStart(){super.onStart();if(!callBound)callBound=bindService(new android.content.Intent(this,CallService.class),callConnection,BIND_AUTO_CREATE);}
     @Override protected void onStop(){if(callBound){if(callService!=null)callService.unobserve(callObserver);unbindService(callConnection);callBound=false;callService=null;}super.onStop();}
-    @Override protected void onResume() { super.onResume(); if(finix!=null)finix.onResume(); active=true; screenCaptureAllowed=prefs.contains("target")&&prefs.getBoolean("allow_screenshots",false);if(screenCaptureAllowed)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);else getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE); if(callService!=null)updateCallView(callService.snapshot()); resumeMicrophonePermission();refresh();resumeUpdate(); }
-    @Override protected void onPause() { active=false;screenCaptureAllowed=false;getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE); if(qrCamera!=null){qrCamera.close();qrCamera=null;} if(callScreen!=null)callScreen.hide(); if(mediaDialog!=null)mediaDialog.dismiss(); if(finix!=null)finix.onPause(); if(capture!=null) capture.cancel(); ui.removeCallbacks(poll);ui.removeCallbacks(updatePoll); super.onPause(); }
+    @Override protected void onResume() { super.onResume(); if(finix!=null)finix.onResume(); active=true; NativeNoticeWatch.foreground(true); NativeNoticeWatch.ensureScheduled(this); screenCaptureAllowed=prefs.contains("target")&&prefs.getBoolean("allow_screenshots",false);if(screenCaptureAllowed)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);else getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE); if(callService!=null)updateCallView(callService.snapshot()); resumeMicrophonePermission();resumeNativeNoticePermission();refresh();resumeUpdate(); }
+    @Override protected void onPause() { active=false;NativeNoticeWatch.foreground(false);screenCaptureAllowed=false;getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE); if(qrCamera!=null){qrCamera.close();qrCamera=null;} if(callScreen!=null)callScreen.hide(); if(mediaDialog!=null)mediaDialog.dismiss(); if(finix!=null)finix.onPause(); if(capture!=null) capture.cancel(); ui.removeCallbacks(poll);ui.removeCallbacks(updatePoll); super.onPause(); }
     @Override protected void onDestroy() { epoch++; if(qrCamera!=null){qrCamera.close();qrCamera=null;} dismissCallView(); if(finix!=null)finix.destroy(); if(capture!=null) capture.cancel(); worker.shutdownNow(); attachmentWorker.shutdownNow(); super.onDestroy(); }
 
 }

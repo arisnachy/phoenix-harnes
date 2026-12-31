@@ -338,6 +338,12 @@ function assertMessageEventShape(event: Record<string, unknown>, subject: string
     if (sourceRecord['kind'] !== 'model' || !hasProviderModel(sourceRecord)) {
       throw new Error(`${subject} message must have model source`)
     }
+    const notice = record?.['verifiedNativeNotice']
+    if (notice !== undefined && (
+      (notice !== 'finix-initiative' && notice !== 'local-file-wake' && notice !== 'native-reminder')
+      || sourceRecord['provider'] !== 'phoenix-host' || sourceRecord['model'] !== notice
+      || event['surfaceOp'] !== 'append'
+    )) throw new Error(`${subject} has invalid verified native notice provenance`)
     return
   }
   if (type !== 'tool/result') return
@@ -639,6 +645,9 @@ export class Session {
       ...(type === 'tool/media-preview' ? { ignorable: true as const } : {}),
       ...(surfaceMetadataSnapshot as { surfaceOp?: unknown; sourceEventSeqs?: unknown }),
     } as unknown as SessionEvent<T>)
+    if (event.type === 'assistant/message' && 'verifiedNativeNotice' in (event.data as Record<string, unknown>)) {
+      assertMessageEventShape(event, `session event at seq ${event.seq}`)
+    }
     this.surfaceManager.validateNext(event as SessionEvent)
 
     if (entry !== undefined) entry.appending = true

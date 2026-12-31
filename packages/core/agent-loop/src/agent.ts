@@ -865,6 +865,7 @@ export class ReactLoopAgent implements Agent {
                 ? { provider: 'phoenix-host', model:nativeModel }
                 : { provider: 'fastsd-local', model: 'sd-turbo-openvino' },
             }),
+            ...(nativeNotice?.valid === true ? { verifiedNativeNotice:nativeModel } : {}),
           }, { surfaceOp: 'append', sourceEventSeqs: [] })
           turnEnds = { kind: 'completed' }
         } finally {
