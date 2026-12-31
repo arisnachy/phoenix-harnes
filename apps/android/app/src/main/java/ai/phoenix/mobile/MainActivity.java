@@ -69,8 +69,9 @@ public final class MainActivity extends Activity {
     private String last = "";
     private final java.util.ArrayList<String> renderedRows=new java.util.ArrayList<>();
     private final java.util.ArrayList<Integer> rowEnds=new java.util.ArrayList<>();
-    private volatile boolean active, authorized;
-    private boolean reading, sending;
+    private volatile boolean active, authorized, typingAvailable, sending;
+    private long lastTypingPulse=-1;
+    private boolean reading;
     private volatile int epoch;
     private static final int INK = 0xff271f20, FIRE = 0xffb33d1b, GRAY = 0xff675e5a, PAPER = 0xfffffaf6;
 
@@ -123,7 +124,7 @@ public final class MainActivity extends Activity {
         if(finix!=null){finix.destroy();finix=null;}
         if(capture!=null)capture.cancel();
         progressCard=null;progressExpanded=false;voiceAvailable=false;voice=null;call=null;
-        epoch++;
+        epoch++;typingAvailable=false;lastTypingPulse=-1;
         last = "";renderedRows.clear();rowEnds.clear();followTail=true;renderingFeed=false;latest=null;progressIndicator=null;
         channel.chatReady();
         boolean linked = prefs.contains("target");if(!linked){screenCaptureAllowed=false;getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);}
@@ -243,6 +244,13 @@ public final class MainActivity extends Activity {
             scroll.addView(box); root.addView(scroll);
             submit.setOnClickListener(v -> review());
         } else {
+            field.addTextChangedListener(new android.text.TextWatcher(){
+                @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                @Override public void onTextChanged(CharSequence s,int start,int before,int count){
+                    if(count>0||before>0)sendTypingPulse();
+                }
+                @Override public void afterTextChanged(android.text.Editable s){}
+            });
             LinearLayout actions = new LinearLayout(this);
             stop = button("Detener tarea",false); Button forget = button("Desvincular",false);
             actions.setGravity(Gravity.END);
@@ -585,7 +593,7 @@ public final class MainActivity extends Activity {
                     if(callActive&&e instanceof java.io.IOException&&!(e instanceof javax.net.ssl.SSLException)&&!(e instanceof Channel.AccessRejected)){
                         ui.postDelayed(poll,1200);return;
                     }
-                    voiceAvailable=false;callAvailable=false; if(callActive||callConnecting)endCall();if(capture!=null)capture.cancel(); access(false, false);
+                    voiceAvailable=false;callAvailable=false;typingAvailable=false;lastTypingPulse=-1; if(callActive||callConnecting)endCall();if(capture!=null)capture.cancel(); access(false, false);
                     String suffix = "";
                     try { suffix = new JSONObject(prefs.getString("target","")).getString("deviceId").substring(0,8); }
                     catch (Exception ignored) { }
@@ -602,7 +610,7 @@ public final class MainActivity extends Activity {
         JSONArray rows=reply.optJSONArray("messages");
         String state=reply.optString("status");
         if(rows==null||state.isEmpty())return;
-        photoAvailable=reply.optBoolean("photoAvailable");voiceAvailable=reply.optBoolean("voiceAvailable"); mediaAvailable=reply.optBoolean("mediaAvailable"); callAvailable=reply.optBoolean("callAvailable");
+        photoAvailable=reply.optBoolean("photoAvailable");typingAvailable=reply.optBoolean("typingAvailable",false);voiceAvailable=reply.optBoolean("voiceAvailable"); mediaAvailable=reply.optBoolean("mediaAvailable"); callAvailable=reply.optBoolean("callAvailable");
         if(callActive&&!callAvailable)endCall();
         visibleSeq=ReplyWatch.latest(rows);
         if(ReplyWatch.enabled(prefs)&&ReplyWatch.hasReply(reply,prefs.getLong("watchAfter",Long.MAX_VALUE)))ReplyWatch.cancel(this);
@@ -1081,6 +1089,19 @@ public final class MainActivity extends Activity {
         ui.removeCallbacks(updatePoll);ui.post(updatePoll);
     }
 
+    /** One brief advisory signal while editing; no draft text or message content is sent. */
+    private void sendTypingPulse(){
+        if(!active||!authorized||!typingAvailable||sending||field==null||!field.hasFocus())return;
+        long at=SystemClock.elapsedRealtime();
+        if(!TypingPulsePolicy.offer(at,lastTypingPulse,true))return;
+        lastTypingPulse=at;int current=epoch;
+        String target=prefs.getString("target","");
+        worker.execute(()->{
+            if(current!=epoch||!active||!authorized||!typingAvailable||sending
+                ||!TypingPulsePolicy.fresh(SystemClock.elapsedRealtime(),at))return;
+            try{channel.activity(at,target);}catch(Exception ignored){/* A dropped presence pulse is never a chat failure. */}
+        });
+    }
     private void action(String kind,String text) {sendAction(kind,text,null);}
     private void sendAction(String kind,String text,String photo) {
         if (!authorized || sending) return;

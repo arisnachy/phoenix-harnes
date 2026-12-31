@@ -64,10 +64,11 @@ final class Channel implements VoiceTransport {
             c.setSSLSocketFactory(factory(target.getString("pin")));
             c.setInstanceFollowRedirects(false);
             c.setUseCaches(false);
-            c.setConnectTimeout(4000);
             JSONObject payload=new JSONObject(body);JSONObject speech=payload.optJSONObject("command");
+            boolean typing=speech!=null&&"chat.activity".equals(speech.optString("kind"));
             boolean finalVoice=speech!=null&&speech.optBoolean("end")&&java.util.Arrays.asList("voice.frame","voice.note").contains(speech.optString("kind"));
-            c.setReadTimeout(finalVoice?90000:8000);
+            c.setConnectTimeout(typing?TypingPulsePolicy.CONNECT_TIMEOUT_MS:4000);
+            c.setReadTimeout(typing?TypingPulsePolicy.READ_TIMEOUT_MS:finalVoice?90000:8000);
             c.setRequestMethod("POST");
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type","application/json");
@@ -78,7 +79,7 @@ final class Channel implements VoiceTransport {
                 byte[] buf = new byte[8192];
                 int n;
                 while ((n = in.read(buf)) != -1) {
-                    if (bytes.size() + n > 4194304) throw new IOException();
+                    if (bytes.size() + n > (typing?4096:4194304)) throw new IOException();
                     bytes.write(buf,0,n);
                 }
                 JSONObject result=new JSONObject(bytes.toString("UTF-8"));success=true;return result;
@@ -115,6 +116,12 @@ final class Channel implements VoiceTransport {
         return request(command);
     }
 
+    /** Check freshness and binding again after acquiring the transport lock, before allocating a counter or signing. */
+    synchronized void activity(long observedAt,String expectedTarget)throws Exception{
+        if(changingChat||!TypingPulsePolicy.fresh(android.os.SystemClock.elapsedRealtime(),observedAt)
+            ||!expectedTarget.equals(prefs.getString("target","")))return;
+        requestBound(new JSONObject().put("kind","chat.activity"),null,false);
+    }
     private volatile boolean changingChat;
     void chatReady(){changingChat=false;}
     @Override public synchronized JSONObject request(JSONObject command) throws Exception {
