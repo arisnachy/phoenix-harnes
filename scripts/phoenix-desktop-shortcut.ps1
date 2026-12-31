@@ -147,14 +147,14 @@ Get-ChildItem -LiteralPath $phoenixState -Filter 'phoenix-browser-*.ico' -File -
   Remove-Item -Force -ErrorAction SilentlyContinue
 
 # Use the official Windows launcher in the durable checkout. Keep PowerShell
-# visible so launch errors remain inspectable, and use the working directory
+# on one browser surface; the launcher logs errors and shows failures. Use the working directory
 # rather than interpolating a path into the command (spaces are safe).
 $powerShellExe = Join-Path $PSHOME 'powershell.exe'
 if (-not (Test-Path -LiteralPath $powerShellExe -PathType Leaf)) {
   throw "Windows PowerShell is missing: $powerShellExe"
 }
 $targetPath = $powerShellExe
-$arguments = '-NoLogo -NoProfile -NoExit -Command "& ''.\phoenix-windows.cmd''"'
+$arguments = '-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "scripts\phoenix-desktop-launch.ps1"'
 $windowStyle = 1
 $workingDirectory = $rootPath
 $iconLocation = "$iconPath,0"

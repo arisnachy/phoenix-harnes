@@ -22,6 +22,7 @@ import * as FrontendStatic from '@phoenix-ai/dsh-host-frontend-static'
 import { launchEnvironmentOf } from '@phoenix-ai/dsh-launch-environment'
 import { registerMiniBrowserRoutes } from './mini-browser.ts'
 import { registerDesktopLiveRoutes } from './desktop-live.ts'
+import { registerDesktopWindowLease } from './desktop-window-lease.ts'
 import { registerMobileRoutes } from './mobile-routes.ts'
 import { registerHealthRoutes } from './health-routes.ts'
 import { registerLocalImageRoutes } from './local-image-routes.ts'
@@ -269,6 +270,7 @@ export function apply(ctx: Context, config: Config): void {
   // A local Chromium session shared with Phoenix's MCP Chrome connector. Never a remote iframe.
   registerMiniBrowserRoutes(ctx)
   registerDesktopLiveRoutes(ctx)
+  const desktopWindow = registerDesktopWindowLease(ctx)
   ctx.inject(['webServer', 'agents', 'attachments'], (mobileCtx) => {
     registerMobileRoutes(mobileCtx)
   })
@@ -309,8 +311,14 @@ export function apply(ctx: Context, config: Config): void {
         console.log(`dsh web: ${webUrl}${lanCandidate === undefined ? '' : ` (LAN: http://${lanCandidate}:${String(port)})`}`)
       }
       if (handoffBrowser) {
+        const windowDecision = desktopWindow?.requestOpen(false)
+        if(windowDecision==='reused'||windowDecision==='opening'){
+          console.log('dsh web: using the existing Phoenix desktop window')
+          return
+        }
         console.log('dsh web: opening the default browser; pass --no-open to disable')
         void internals.openBrowser(webUrl).catch((error: unknown) => {
+          desktopWindow?.openFailed()
           const reason = error instanceof Error ? error.message : String(error)
           console.error(`web-app: could not open the default browser because ${reason}; visit ${webUrl} manually`)
         })

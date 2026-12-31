@@ -4,7 +4,8 @@
  * in @phoenix-ai/dsh-client-web; this file only finds the mount point.
  */
 import { AppWebEntry } from '@phoenix-ai/dsh-client-web'
+import { startDesktopWindowPresence } from './desktop-window-presence.ts'
 
 const el = document.getElementById('root')
 if (el === null) throw new Error('web app: missing #root')
-void new AppWebEntry(el).run()
+void startDesktopWindowPresence(el).then((ownsWindow) => { if (ownsWindow) void new AppWebEntry(el).run() })
