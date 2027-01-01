@@ -31,11 +31,17 @@ export const INITIATIVE_DRAFT_OUTPUT_SCHEMA: ObjectJsonSchema = {
 }
 
 /** Produce a material new inert artifact only within the owner-approved draft mode. */
-export const INITIATIVE_DRAFT_OUTPUT_GUIDE = 'Drafts are explicitly enabled for this task. If useful, return draft.kind=document with a complete original plain-text checklist, brief, or prototype specification in draft.body (no data from unapproved sources). For a new numeric tool, call phoenix_amplifier recipe-test with structured payload {inputs,output,expression,fixtures} for one expression or a full program and 3-8 distinct synthetic fixtures, and return draft.kind=numeric-tool only after a successful current-cycle receipt. For a useful text-table prototype, use table-recipe-test with synthetic table fixtures and return draft.kind=table-tool only after a successful current-cycle receipt bound to that definition. The Host preserves a plain-text inert specification, not a registered tool. No executable installation, filesystem path, credential, publication, external action or permission change. The Host will preserve the draft for review; never claim it has been promoted or independently validated.'
+export const INITIATIVE_DRAFT_OUTPUT_GUIDE = [
+  'Draft mode is optional: finish the one useful proposal first, then include an inert draft if it fits this cycle.',
+  'A document draft is a complete original plain-text checklist, brief, or prototype specification in draft.body, not raw private data.',
+  'For a numeric or table-tool draft, perform one successful current-cycle phoenix_amplifier recipe-test or table-recipe-test bound to the exact definition and 3-8 distinct synthetic fixtures; otherwise omit the draft and propose that reversible test next.',
+  'Preserve the artifact for owner review only. No executable installation, path, credential, publication, external action, permission change, or claim of promotion.',
+].join(' ')
 /** Bounded original initiative guidance distinguishing observed receipts from hypotheses.
  */
 export const INITIATIVE_OUTPUT_GUIDE = [
   'Return exactly one material new idea or kind=none when there is no useful new development.',
+  'This is a short bounded cycle, not a full project. Use the existing aggregate observation; make at most one call per useful evidence question and do not repeat the same aggregate query without new evidence. Once there is a useful grounded hypothesis or sufficient evidence, promptly call structured_output with one proposal. Defer further research or prototype work to its next reversible experiment rather than spending the whole cycle on tool calls.',
   'For a proposal give concise title (5–100 chars), concrete problem (15–320), original idea (25–700), specific reversible next experiment (15–450), and basis.',
   'basis=hypothesis for conceptual work, basis=observed only for an actual successful authorized native read or pure verification in this cycle.',
   'Name the actual evidenceTool if observed. Never pretend a proposed tool, prototype, or product was implemented or tested.',

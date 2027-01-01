@@ -23,6 +23,10 @@ describe('Finix draft structured work',()=>{
     expect(f.start.mock.calls[0]?.[0]).toBe('spawn')
     const schema=f.start.mock.calls[0]?.[1] as { outputSchema:{ properties:Record<string,unknown> } }
     expect(schema.outputSchema.properties).toHaveProperty('draft')
+    const prompt=(f.start.mock.calls[0]?.[1] as { prompt:{ text:string }[] }).prompt.map(item=>item.text).join(' ')
+    expect(prompt).toContain('do not repeat the same aggregate query without new evidence')
+    expect(prompt).toContain('promptly call structured_output with one proposal')
+    expect(prompt).toContain('otherwise omit the draft and propose that reversible test next')
     expect((await f.engine.get(task.id))?.history[0]).toMatchObject({ draft:{ body:text,mediaType:'text/plain' } })
     const options=f.start.mock.calls[0]?.[1] as { toolFilter:{ allow:string[] } }
     expect(options.toolFilter.allow).not.toContain('bash')
