@@ -2,6 +2,28 @@
 import { executeNumericRecipe, verifyNumericRecipe } from './amplifier.ts'
 
 type CheckedRecipe = ReturnType<typeof verifyNumericRecipe>
+
+/** Convert a single expression to the same bounded DAG verifier; never execute text. */
+function checkedRecipe(data: Record<string, unknown>): CheckedRecipe {
+  if (Object.hasOwn(data, 'program')) {
+    if (Object.keys(data).some(key => !['id', 'title', 'program', 'fixtures'].includes(key))) throw Error('FACTORY_FIELDS')
+    return verifyNumericRecipe({ program: data.program, fixtures: data.fixtures })
+  }
+  if (Object.keys(data).some(key => !['id', 'title', 'inputs', 'output', 'expression', 'fixtures'].includes(key))
+    || typeof data.output !== 'string' || !Array.isArray(data.fixtures) || data.fixtures.length > 8) throw Error('FACTORY_FIELDS')
+  const output = data.output
+  const fixtures = (data.fixtures as unknown[]).map((fixture) => {
+    if (fixture === null || typeof fixture !== 'object' || Array.isArray(fixture)) throw Error('FACTORY_FIELDS')
+    const row = fixture as Record<string, unknown>
+    if (Object.keys(row).some(key => key !== 'inputs' && key !== 'expected')) throw Error('FACTORY_FIELDS')
+    return { inputs: row.inputs, expected: typeof row.expected === 'number' ? { [output]: row.expected } : row.expected }
+  })
+  return verifyNumericRecipe({
+    program: { inputs: data.inputs, steps: [{ id: 'formula', dependsOn: [], output, expression: data.expression }] },
+    fixtures,
+  })
+}
+
 interface Entry {
   id: string
   title: string
@@ -44,26 +66,28 @@ export class SessionToolFactory {
     const value: unknown = JSON.parse(raw)
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('FACTORY_INPUT')
     const data = value as Record<string, unknown>
-    const scope = this.scope(key, operation === 'create')
+    const scope = this.scope(key, false)
     if (operation === 'list') {
       if (Object.keys(data).length !== 0) throw Error('FACTORY_FIELDS')
       return { tools: [...(scope?.tools.values() ?? [])].map(entry => this.describe(entry)) }
     }
     const id = data.id
-    if (typeof id !== 'string' || !/^[a-z][a-z0-9-]{0,47}$/u.test(id)) throw Error('FACTORY_ID')
+    if (typeof id !== 'string' || !/^[a-z][a-z0-9_-]{0,47}$/u.test(id)) throw Error('FACTORY_ID')
     if (operation === 'create') {
-      if (Object.keys(data).some(k => !['id', 'title', 'program', 'fixtures'].includes(k))
-        || typeof data.title !== 'string' || data.title.trim().length === 0
+      if (typeof data.title !== 'string' || data.title.trim().length === 0
         || data.title.length > 100) throw Error('FACTORY_FIELDS')
-      const recipe = verifyNumericRecipe({ program: data.program, fixtures: data.fixtures })
+      const recipe = checkedRecipe(data)
+      // A rejected definition must never consume a session slot.
+      const targetScope = scope ?? this.scope(key, true)
+      if (targetScope === undefined) throw Error('FACTORY_SCOPE_REQUIRED')
       const entry: Entry = { id, title: data.title.trim(), recipe }
-      const existing = scope!.tools.get(id)
+      const existing = targetScope.tools.get(id)
       if (existing !== undefined) {
         if (JSON.stringify(existing) !== JSON.stringify(entry)) throw Error('FACTORY_ID_EXISTS')
         return { ...this.describe(existing), reused: true }
       }
-      if (scope!.tools.size >= 16) throw Error('FACTORY_TOOL_LIMIT')
-      scope!.tools.set(id, entry)
+      if (targetScope.tools.size >= 16) throw Error('FACTORY_TOOL_LIMIT')
+      targetScope.tools.set(id, entry)
       return { ...this.describe(entry), reused: false }
     }
     if (operation === 'remove') {

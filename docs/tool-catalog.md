@@ -3127,7 +3127,7 @@ Source: [`packages/core/tool-living/src/index.ts`](../packages/core/tool-living/
 
 ### `phoenix_tool_factory`
 
-Create and reuse temporary fixture-tested numerical tools in the current session. create input_json={id,title,program:{inputs:[id],steps:[{id,dependsOn,output,expression}]},fixtures:[{inputs,expected}]}; run={id,inputs}; list={}; remove={id}. Expressions use numbers, {var:id}, or {op:add|sub|mul|div|min|max,args:[expr,expr]}. No eval, code installation, I/O, credentials or clinical data. Fixtures are supplied by the caller, not independent semantic validation. Tools expire after 24 hours or host restart. Persistent recipes require phoenix_recipe.
+Create temporary numerical tools with 3-8 passing test cases. list needs no payload. create payload={id,title,inputs,output,expression,fixtures}; run payload={id,inputs}; remove payload={id}. Use JSON objects, not expression strings. No eval, code installation, I/O, credentials or clinical data. Caller fixtures are not independent validation; tools expire after 24h or host restart. Persistent recipes require phoenix_recipe.
 
 ```json
 {
@@ -3142,13 +3142,18 @@ Create and reuse temporary fixture-tested numerical tools in the current session
         "remove"
       ]
     },
+    "payload": {
+      "type": "object",
+      "description": "Recommended structured JSON. For create, example: {\"id\":\"double\",\"title\":\"Double\",\"inputs\":[\"x\"],\"output\":\"y\",\"expression\":{\"op\":\"mul\",\"args\":[{\"var\":\"x\"},2]},\"fixtures\":[{\"inputs\":{\"x\":1},\"expected\":2},{\"inputs\":{\"x\":2},\"expected\":4},{\"inputs\":{\"x\":3},\"expected\":6}]}. Expressions are a number, {\"var\":\"x\"}, or {\"op\":\"add|sub|mul|div|min|max\",\"args\":[expression,expression]}. For a multi-step DAG supply program:{inputs,steps:[{id,dependsOn:[step IDs],output:string,expression}]} instead; fixture expected must map every named output. Run: {\"id\":\"double\",\"inputs\":{\"x\":9}}.",
+      "additionalProperties": true
+    },
     "input_json": {
-      "type": "string"
+      "type": "string",
+      "description": "Legacy JSON string in place of payload; never supply both. Optional for list only."
     }
   },
   "required": [
-    "operation",
-    "input_json"
+    "operation"
   ]
 }
 ```
