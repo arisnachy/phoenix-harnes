@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "7be4611d23b2ce079a58305861e108a5ea911f12",
-  "publishedAt": "2027-01-01T11:08:16Z",
+  "sourceCommit": "362072117f38264783a6598ae7669fdd076781d7",
+  "publishedAt": "2027-01-01T11:26:32Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "362072117f38264783a6598ae7669fdd076781d7",
+      "publishedAt": "2027-01-01T11:26:32Z",
+      "summary": "feat(finix): describe reviewed local recipes before reuse (#2919)",
+      "prNumber": 2919,
+      "changes": [
+        "feat(finix): describe reviewed local recipes before reuse (#2919)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "7be4611d23b2ce079a58305861e108a5ea911f12",
       "publishedAt": "2027-01-01T11:08:16Z",
