@@ -104,6 +104,12 @@ describe('tool-living', () => {
     expect((await call('table-foreign', run, actor('qa-other'))).isError).toBe(true)
     expect((await call('table-child', run, actor('qa-table-child', 'subagent'))).isError).toBe(true)
     expect((await call('table-ambiguous', { ...run, input_json: '{}' })).isError).toBe(true)
+    for (const [index, input_json] of ['null', '[]', '42', '{}', JSON.stringify({ ...run.payload, extra: true })].entries()) {
+      expect((await call('table-malformed-' + String(index), { operation: 'run-table', input_json })).isError).toBe(true)
+    }
+    expect((await call('numeric-null', { operation: 'run', input_json: 'null' })).isError).toBe(true)
+    expect(records).toHaveLength(1)
+
     const result = await call('table-run', run, actor('qa-table-b'))
     expect(result.isError || typeof result.value !== 'string' ? undefined : JSON.parse(result.value)).toMatchObject({ results: { rows: [{ item: 'D' }] }, fixtureCount: 3, externalValidation: false })
     const record = records[0]
