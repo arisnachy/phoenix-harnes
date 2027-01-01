@@ -2000,6 +2000,24 @@ describe('command launcher chrome and control seats', () => {
     }
   })
 
+  it.each([
+    { locale: en, label: 'Voice options' },
+    { locale: es, label: 'Opciones de voz' },
+    { locale: zh, label: '语音选项' },
+  ])('names the native voice options disclosure in the selected locale: $label', ({ locale, label }) => {
+    const available = vi.spyOn(voiceAdapter, 'hasVoiceRecognition').mockReturnValue(true)
+    try {
+      const { view } = bench({ t: makeTranslate(locale, en, commonZh) })
+      const disclosure = view.getByRole('group', { name: label })
+      expect(disclosure.tagName).toBe('DETAILS')
+      expect(disclosure.querySelector('summary')?.getAttribute('aria-label')).toBe(label)
+      expect(disclosure.querySelector('summary')?.getAttribute('title')).toBe(label)
+    } finally {
+      available.mockRestore()
+      cleanup()
+    }
+  })
+
   it('offers Kokoro/natural voice only after explicit opt-in on Quicksilver rejection', async () => {
     const available = vi.spyOn(voiceAdapter, 'hasVoiceRecognition').mockReturnValue(true)
     const support = vi.spyOn(voiceAdapter, 'hasCodexRealtimeVoiceSupport').mockReturnValue(true)
@@ -2018,7 +2036,7 @@ describe('command launcher chrome and control seats', () => {
       await act(async () => { await Promise.resolve() })
       expect(recognition).not.toHaveBeenCalled()
       expect(voiceAdapter.getVoiceAssistantSnapshot().active).toBe(false)
-      const voiceMenu = view.container.querySelector('summary[aria-label="Opciones de voz"]')?.closest('details')
+      const voiceMenu = view.container.querySelector('summary[aria-label="语音选项"]')?.closest('details')
       expect(voiceMenu?.open).toBe(false)
       expect(voiceMenu?.querySelector('[data-phoenix-voice-alternative]')).not.toBeNull()
       voiceMenu!.open = true

@@ -141,6 +141,7 @@ export const zh = {
   'input.stop': '停止生成',
   'input.send': '发送消息',
   'input.voice.start': '开始语音助手',
+  'input.voice.options': '语音选项',
   'input.voice.stop': '停止语音助手',
   'input.voice.codexRealtimeFailed':
     'Codex 实时语音未启动；PHOENIX 没有切换到备用语音。请检查 Codex 登录或更新。',
@@ -512,6 +513,7 @@ export const en = {
   'input.stop': 'Stop generating',
   'input.send': 'Send message',
   'input.voice.start': 'Start voice assistant',
+  'input.voice.options': 'Voice options',
   'input.voice.stop': 'Stop voice assistant',
   'input.voice.codexRealtimeFailed':
     'Codex Realtime did not start; PHOENIX did not switch to fallback speech. Check Codex login or update.',
@@ -947,6 +949,7 @@ export const es = {
   'input.stop': 'Detener generación',
   'input.send': 'Enviar mensaje',
   'input.voice.start': 'Iniciar asistente de voz',
+  'input.voice.options': 'Opciones de voz',
   'input.voice.stop': 'Detener asistente de voz',
   'input.voice.codexRealtimeFailed':
     'Codex Realtime no inició; PHOENIX no cambió a la voz de respaldo. ' +

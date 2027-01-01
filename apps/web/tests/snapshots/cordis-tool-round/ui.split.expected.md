@@ -1,0 +1,120 @@
+- button "Expandir barra superior"
+- button "Buscar sesiones":
+  - img
+- button "Aplicaciones PHOENIX"
+- button "Abrir perfil": PX
+- link "Connect mobile":
+  - /url: /phoenix-mobile?sessionId=session-{{uuid}}
+- paragraph: "Use only Cordis tools. First call cordis_inspect_self with no arguments. Then call cordis_define with plugin kind \"new\", idPrefix \"snap\", name \"snapshot noop\", purpose \"does nothing, for the snapshot\", code.host exactly \"return { name: \"snapshot-noop\", apply(ctx) {} }\" and code.client exactly \"return { inject: [\"slots\"], apply(ctx) { ctx.slots.register({ name: \"shell.overlay\", id: \"snapshot-probe\" }, () => React.createElement(\"div\", { \"data-snapshot-probe\": \"loaded\" })) } }\". Read its returned pluginId and packageId, then call cordis_run with those exact IDs and mode \"run\". After the run request returns, reply exactly CORDIS_UI_READY and stop."
+- text: {{clock}}
+- button "Copy":
+  - img
+- button "Add reaction"
+- strong: Kira
+- text: ϟ deepseek-v4-flash ·For you
+- paragraph: CORDIS_UI_READY
+- button "Tools" [expanded]: "3 operations recorded · latest: command execution"
+- button "Context injection System internal":
+  - img
+  - img
+  - text: Context injection System internal
+- button "Context injection skill-catalog":
+  - img
+  - img
+  - text: Context injection skill-catalog
+- 'button "cordis_inspect_self {}"':
+  - img
+  - img
+  - text: "cordis_inspect_self {}"
+- button "Register Cordis Plugin snapshot noop does nothing, for the snapshot Ready" [expanded]:
+  - img
+  - text: Register Cordis Plugin snapshot noop does nothing, for the snapshot Ready
+- tablist "Plugin source":
+  - tab "Client"
+  - tab "Host" [selected]
+- tabpanel "Host":
+  - text: javascript
+  - button "Copy"
+  - code: "return { name: \"snapshot-noop\", apply(ctx) {} }"
+- text: Result Defined snap-1/pkg-1 (snapshot noop); it is not running yet. Use cordis_run to activate this Package. Run controls live in the Cordis panel above Settings
+- button "Inspect"
+- img
+- text: Run Cordis Plugin snap-1 · pkg-1 Ready
+- button "Inspect"
+- text: snap-1/pkg-1 is starting asynchronously (run-1).
+- button "Reasoning Reasoning phase ended":
+  - img
+  - img
+  - text: Reasoning Reasoning phase ended
+- button "Copy":
+  - img
+- button "Add reaction"
+- button "Good response":
+  - img
+- button "Bad response":
+  - img
+- button "Read answer aloud"
+- button "Branch into a new conversation":
+  - img
+- text: {{clock}} Ran for {{duration}}
+- strong: Kira
+- text: ϟ deepseek-v4-flash ·For you
+- paragraph: The Cordis Plugin is running.
+- button "Tools" [expanded]
+- button "Context injection cordis-host-runner":
+  - img
+  - img
+  - text: Context injection cordis-host-runner
+- button "Copy":
+  - img
+- button "Add reaction"
+- button "Good response":
+  - img
+- button "Bad response":
+  - img
+- button "Read answer aloud"
+- button "Branch into a new conversation":
+  - img
+- text: {{clock}} Ran for {{duration}}
+- paragraph: Use only Cordis tools. Call cordis_stop with pluginId "snap-1". After it succeeds, reply exactly CORDIS_UI_DONE and stop.
+- text: {{clock}}
+- button "Copy":
+  - img
+- button "Add reaction"
+- strong: Kira
+- text: ϟ deepseek-v4-flash ·For you
+- paragraph: CORDIS_UI_DONE
+- button "Tools" [expanded]: "1 operation recorded · latest: tool use"
+- img
+- text: Stop Cordis Plugin snap-1
+- button "Inspect"
+- text: Dynamic Plugin snap-1 is stopped; its definition and versions remain.
+- button "Copy":
+  - img
+- button "Add reaction"
+- button "Good response":
+  - img
+- button "Bad response":
+  - img
+- button "Read answer aloud"
+- button "Branch into a new conversation":
+  - img
+- text: {{clock}} Ran for {{duration}}
+- textbox "Message the agent"
+- button "Commands":
+  - img
+- button "Add files":
+  - img
+- button "Capture screen"
+- button "Camera photo"
+- 'button "Access mode, current: Workspace Write"': Workspace Write
+- button "Select model, current DeepSeek V4 Flash":
+  - text: DeepSeek V4 Flash
+  - img
+- button "0% of context used"
+- group "Voice options"
+- button "Start voice assistant"
+- button "Send message" [disabled]
+- button "3 turns · 7 steps LLM {{duration}} Tool call {{duration}} Cache hit 77% Input 66.5K tok Output 321 tok"
+- complementary "Centro de actividad de Finix y Kira":
+  - button "Abrir Finix"
