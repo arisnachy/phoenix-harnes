@@ -1,10 +1,11 @@
-import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { chmodSync, lstatSync } from 'node:fs'
 import type { DatabaseSync } from 'node:sqlite'
-import type { PairingStore, PersistedPairing } from './protocol.ts'
+import { privateAddress, type PairingStore, type PersistedPairing } from './protocol.ts'
 
-export interface RememberedGateway { address:string; overlay:boolean; cert:string; key:string }
+export interface RememberedGateway { address:string; overlay:boolean; cert:string; key:string; transport?:'embedded' }
+export interface PendingGatewayMigration { offer:string; source:string; target:RememberedGateway & { transport:'embedded' }; proven:string[] }
 type DeviceRecord = Omit<PersistedPairing,'requests'|'reads'> & { requestCount:number; readCount:number }
 function check(value:unknown):asserts value { if(!value)throw Error('Mobile persistence rejected') }
 function record(value:unknown):value is Record<string,unknown>{return !!value&&typeof value==='object'&&!Array.isArray(value)}
@@ -30,7 +31,8 @@ export class EncryptedPairingStore implements PairingStore {
         'CREATE TABLE IF NOT EXISTS receipts(seq INTEGER PRIMARY KEY,device TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,'+
         'request TEXT NOT NULL,read INTEGER NOT NULL,mac TEXT NOT NULL,UNIQUE(device,request));'+
         'CREATE INDEX IF NOT EXISTS receipts_device_read ON receipts(device,read,seq);'+
-        'CREATE TABLE IF NOT EXISTS gateway(id INTEGER PRIMARY KEY CHECK(id=1),sealed TEXT NOT NULL);')
+        'CREATE TABLE IF NOT EXISTS gateway(id INTEGER PRIMARY KEY CHECK(id=1),sealed TEXT NOT NULL);'+
+        'CREATE TABLE IF NOT EXISTS gateway_migration(id INTEGER PRIMARY KEY CHECK(id=1),sealed TEXT NOT NULL);')
     }catch(error){this.db.close();this.key.fill(0);throw error}
   }
   close():void{this.db.close();this.key.fill(0)}
@@ -123,10 +125,105 @@ export class EncryptedPairingStore implements PairingStore {
     if(!row)return undefined
     const value=this.open(row.sealed,'gateway-v1')
     check(record(value)&&typeof value.address==='string'&&typeof value.overlay==='boolean'&&typeof value.cert==='string'&&typeof value.key==='string')
-    return { address:value.address,overlay:value.overlay,cert:value.cert,key:value.key }
+    check(value.transport===undefined||(value.transport==='embedded'&&value.overlay===true&&privateAddress(value.address,true)&&!privateAddress(value.address,false)))
+    return { address:value.address,overlay:value.overlay,cert:value.cert,key:value.key,...(value.transport==='embedded'?{ transport:'embedded' as const }:{}) }
   }
   setGateway(value:RememberedGateway):void{
-    this.db.prepare('INSERT INTO gateway(id,sealed) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET sealed=excluded.sealed').run(this.seal(value,'gateway-v1'))
+    check(value.transport===undefined||(value.transport==='embedded'&&value.overlay===true&&privateAddress(value.address,true)&&!privateAddress(value.address,false)))
+    this.transact(()=>this.writeGateway(value))
   }
-  clearGateway():void{this.transact(()=>{this.db.exec('DELETE FROM gateway;DELETE FROM devices')})}
+  private writeGateway(value:RememberedGateway):void{
+    this.db.prepare('INSERT INTO gateway(id,sealed) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET sealed=excluded.sealed').run(this.seal(value,'gateway-v1'))
+    this.db.exec('DELETE FROM gateway_migration')
+  }
+  private gatewayFingerprint(gateway:RememberedGateway):string{
+    return createHash('sha256').update(JSON.stringify([gateway.address,gateway.overlay,gateway.cert,gateway.transport??'legacy'])).digest('hex')
+  }
+  private checkEmbedded(value:unknown):asserts value is RememberedGateway & { transport:'embedded' }{
+    check(record(value)&&value.transport==='embedded'&&value.overlay===true&&typeof value.address==='string'
+      &&privateAddress(value.address,true)&&!privateAddress(value.address,false)
+      &&typeof value.cert==='string'&&value.cert.length>0&&value.cert.length<=16000
+      &&typeof value.key==='string'&&value.key.length>0&&value.key.length<=16000)
+  }
+  /** Encrypted, source-bound migration state; never contains a new pairing or changes a grant. */
+  pendingMigration():PendingGatewayMigration|undefined{
+    const current=this.gateway()
+    if(!current||current.transport==='embedded')return undefined
+    const row=this.db.prepare('SELECT sealed FROM gateway_migration WHERE id=1').get()
+    if(!row)return undefined
+    const value=this.open(row.sealed,'gateway-migration-v1')
+    check(record(value)&&typeof value.source==='string'&&typeof value.offer==='string'&&/^[a-zA-Z0-9_-]{43}$/u.test(value.offer))
+    if(value.source!==this.gatewayFingerprint(current))return undefined
+    this.checkEmbedded(value.target)
+    check(value.target.address!==current.address&&Array.isArray(value.proven)&&value.proven.length<=32
+      &&value.proven.every((id:unknown)=>typeof id==='string'&&pidPattern.test(id))&&new Set(value.proven).size===value.proven.length)
+    return { offer:value.offer,source:value.source,target:value.target,proven:value.proven as string[] }
+  }
+  private putMigration(value:PendingGatewayMigration):void{
+    this.db.prepare('INSERT INTO gateway_migration(id,sealed) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET sealed=excluded.sealed')
+      .run(this.seal(value,'gateway-migration-v1'))
+  }
+  /** Owner explicitly opted into migration. The old endpoint remains authoritative until a signed probe succeeds. */
+  prepareMigration(target:RememberedGateway):PendingGatewayMigration{
+    this.checkEmbedded(target)
+    return this.transact(()=>{
+      const source=this.gateway()
+      check(source&&source.transport===undefined&&source.address!==target.address)
+      const prior=this.pendingMigration()
+      if(prior){
+        check(prior.target.address===target.address&&prior.target.cert===target.cert&&prior.target.key===target.key)
+        return prior
+      }
+      const next={ offer:randomBytes(32).toString('base64url'),source:this.gatewayFingerprint(source),target:{ ...target },proven:[] }
+      this.putMigration(next)
+      return next
+    })
+  }
+  /** Only call after the same remembered device has authenticated through the new route. */
+  proveMigration(id:string,offer:string):void{
+    this.transact(()=>this.recordMigrationProof(id,offer))
+  }
+  private recordMigrationProof(id:string,offer:string):PendingGatewayMigration{
+    const prior=this.pendingMigration(),device=this.get(id)
+    check(prior&&prior.offer===offer&&device.expires>Date.now()&&Array.isArray(device.actions)&&device.actions.includes('session.read'))
+    if(prior.proven.includes(id))return prior
+    check(prior.proven.length<32)
+    const next={ ...prior,proven:[...prior.proven,id] }
+    this.putMigration(next)
+    return next
+  }
+  /** Commit the new remembered endpoint only when every required device proves it.
+   * Include persisted grants as well as the live registry (which may be replacing a session).
+   * Proof and promotion share one transaction, without altering device keys or receipts.
+   */
+  acknowledgeMigration(id:string,offer:string,confirmed:readonly string[]):RememberedGateway|undefined{
+    check(confirmed.length<=32&&confirmed.every(value=>pidPattern.test(value)))
+    return this.transact(()=>this.completeMigration(this.recordMigrationProof(id,offer),confirmed))
+  }
+  /** After revocation or an empty remembered gateway, an ACK may no longer be
+   * necessary. Only the already prepared and attached route can be promoted by the Host.
+   */
+  completeMigrationIfReady(offer:string,confirmed:readonly string[]):RememberedGateway|undefined{
+    check(confirmed.length<=32&&confirmed.every(value=>pidPattern.test(value)))
+    return this.transact(()=>{
+      const state=this.pendingMigration()
+      if(state?.offer!==offer)return
+      return this.completeMigration(state,confirmed)
+    })
+  }
+  private completeMigration(state:PendingGatewayMigration,confirmed:readonly string[]):RememberedGateway|undefined{
+    const required=new Set(confirmed)
+    const rows=this.db.prepare('SELECT id FROM devices LIMIT 33').all()
+    check(rows.length<=32)
+    for(const row of rows){
+      check(typeof row.id==='string')
+      if(this.get(row.id).expires>Date.now())required.add(row.id)
+    }
+    check(required.size<=32)
+    if(![...required].every(device=>state.proven.includes(device)))return
+    this.writeGateway(state.target)
+    return state.target
+  }
+  clearMigration():void{this.db.exec('DELETE FROM gateway_migration')}
+  clearGateway():void{this.transact(()=>{this.db.exec('DELETE FROM gateway_migration;DELETE FROM gateway;DELETE FROM devices')})}
 }

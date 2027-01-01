@@ -52,6 +52,7 @@ public final class ReplyWatch extends JobService {
         cancel(ctx);return false;
     }
     @Override public boolean onStartJob(JobParameters params){
+        EmbeddedTailnet.initialize(this);
         SharedPreferences prefs=getSharedPreferences("private",0);
         if(!enabled(prefs)||!prefs.contains("target"))return false;
         if(CallService.ownsPolling()){

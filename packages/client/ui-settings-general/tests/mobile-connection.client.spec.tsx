@@ -35,3 +35,35 @@ describe('Mobile connection explicit durable choice',()=>{
       JSON.parse(init.body as string).remember===false)).toBe(true))
   })
 })
+
+it('bundled engine offers official sign-in without a separate Tailscale install',async()=>{
+  const enabled={ ...status,embedded:{ available:true,enabled:false,ready:false,state:'Stopped' } }
+  const fetch=vi.fn(async(_url:unknown,init:RequestInit)=>{
+    const body=JSON.parse(init.body as string)
+    return { ok:true,json:async()=>body.action==='embedded-enable'?{ available:true,enabled:true,ready:false,state:'NeedsLogin',loginUrl:'https://login.tailscale.com/a/fixture' }:enabled }
+  })
+  vi.stubGlobal('fetch',fetch)
+  const confirm=vi.spyOn(window,'confirm').mockReturnValue(true)
+  const props={ t:(k:string)=>(en as Record<string,string>)[k]??k } as unknown as ComponentProps<typeof MobileConnectionSection>
+  render(<MobileConnectionSection {...props}/>)
+  const activate=await screen.findByRole('button',{ name:'Enable integrated connection' })
+  expect(screen.queryByRole('link',{ name:'Tailscale for Android' })).toBeNull()
+  expect(fetch.mock.calls.every(([,init])=>JSON.parse(init.body as string).action==='status')).toBe(true)
+  fireEvent.click(activate)
+  await waitFor(()=>{expect(fetch.mock.calls.some(([,init])=>JSON.parse(init.body as string).action==='embedded-enable'&&JSON.parse(init.body as string).confirm===true)).toBe(true)})
+  expect(confirm).toHaveBeenCalled()
+  expect((await screen.findByRole('link',{ name:'Continue official sign-in' })).getAttribute('href')).toBe('https://login.tailscale.com/a/fixture')
+})
+
+it('disables new pairings while confirmed phones are moving, without disabling manual revocation',async()=>{
+  const migrating={ ...status,active:true,remembered:true,migrationPending:true,
+    embedded:{ available:true,enabled:true,ready:true,state:'Running' },
+    devices:[{ id:'fixture1',confirmed:true },{ id:'fixture2',confirmed:false }] }
+  vi.stubGlobal('fetch',vi.fn(async()=>({ ok:true,json:async()=>migrating })))
+  const props={ t:(k:string)=>(en as Record<string,string>)[k]??k } as unknown as ComponentProps<typeof MobileConnectionSection>
+  render(<MobileConnectionSection {...props}/>)
+  expect(await screen.findByText(en['mobile.embeddedMigrating'])).toBeDefined()
+  expect((screen.getByRole('button',{ name:en['mobile.pairQr'] }) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByRole('button',{ name:en['mobile.confirm'] }) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByRole('button',{ name:en['mobile.revoke'] }) as HTMLButtonElement).disabled).toBe(false)
+})

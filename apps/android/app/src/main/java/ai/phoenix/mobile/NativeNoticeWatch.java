@@ -116,6 +116,7 @@ public final class NativeNoticeWatch extends JobService {
         getSystemService(NotificationManager.class).notify(ID,n);
     }
     @Override public boolean onStartJob(JobParameters params){
+        EmbeddedTailnet.initialize(this);
         SharedPreferences prefs=getSharedPreferences("private",0);
         String identity=binding(prefs);
         if(!enabled(prefs)||identity.isEmpty()||foreground||CallService.ownsPolling()||!notificationsAvailable(this))return false;

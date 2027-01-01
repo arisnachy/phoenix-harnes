@@ -104,3 +104,98 @@ test('remembered phone authenticates after two independent Windows Host processe
     store=await openRememberedStore(dir);assert.ok(store);assert.equal(new Pairings(Date.now,store).list().length,0)
   }finally{store?.close();if(dirname(resolve(dir))===resolve(tmpdir()))rmSync(dir,{ recursive:true,force:true })}
 })
+
+test('embedded gateway marker survives encrypted store reopen and cannot describe LAN',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'phoenix-embedded-gateway-'))
+  const k=randomBytes(32),file=join(dir,'pairs.sqlite')
+  let store:EncryptedPairingStore|undefined
+  try{
+    store=new EncryptedPairingStore(file,k)
+    const embedded={ address:'100.70.1.2',overlay:true,cert:'fixture-cert',key:'fixture-key',transport:'embedded' as const }
+    store.setGateway(embedded)
+    store.close();store=new EncryptedPairingStore(file,k)
+    assert.deepEqual(store.gateway(),embedded)
+    assert.throws(()=>store!.setGateway({ ...embedded,address:'192.168.0.2' }))
+    assert.deepEqual(store.gateway(),embedded)
+  }finally{store?.close();if(dirname(resolve(dir))===resolve(tmpdir()))rmSync(dir,{ recursive:true,force:true })}
+})
+
+test('embedded migration persists the old grant, requires same device and offer, and rejects stale routes',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'phoenix-route-migration-'))
+  const k=randomBytes(32),file=join(dir,'pairs.sqlite')
+  let store:EncryptedPairingStore|undefined
+  try{
+    store=new EncryptedPairingStore(file,k)
+    const pairs=new Pairings(Date.now,store)
+    const phone=generateKeyPairSync('ec',{ namedCurve:'prime256v1' })
+    const proof=(raw:string)=>sign('sha256',Buffer.from(raw),phone.privateKey).toString('base64')
+    const token=pairs.invite('workspace','chat1',['session.read'])
+    const id=pairs.claim(token,phone.publicKey.export({ type:'spki',format:'der' }).toString('base64'),proof(token))
+    pairs.confirm(id)
+    const legacy={ address:'100.70.1.1',overlay:true,cert:'legacy-cert',key:'legacy-key' }
+    const embedded={ address:'100.70.1.2',overlay:true,cert:'new-cert',key:'new-key',transport:'embedded' as const }
+    store.setGateway(legacy)
+    const pending=store.prepareMigration(embedded)
+    assert.deepEqual(store.gateway(),legacy)
+    assert.equal(pending.target.address,embedded.address)
+    assert.deepEqual(pending.proven,[])
+    assert.equal(store.prepareMigration(embedded).offer,pending.offer)
+    assert.throws(()=>store!.prepareMigration({ ...embedded,address:'192.168.0.2' }))
+    assert.throws(()=>store!.proveMigration('00000000-0000-0000-0000-000000000000',pending.offer))
+    assert.throws(()=>store!.proveMigration(id,'wrong-offer'))
+    store.close();store=new EncryptedPairingStore(file,k)
+    assert.deepEqual(store.pendingMigration(),pending)
+    assert.equal(new Pairings(Date.now,store).list()[0]?.id,id)
+    store.proveMigration(id,pending.offer)
+    assert.deepEqual(store.pendingMigration()?.proven,[id])
+    assert.deepEqual(store.gateway(),legacy) // Never retire the old route merely on a probe.
+    store.proveMigration(id,pending.offer)
+    assert.deepEqual(store.pendingMigration()?.proven,[id])
+    store.setGateway({ ...legacy,address:'100.70.1.9' })
+    assert.equal(store.pendingMigration(),undefined)
+    assert.equal(new Pairings(Date.now,store).list()[0]?.id,id)
+  }finally{store?.close();if(dirname(resolve(dir))===resolve(tmpdir()))rmSync(dir,{ recursive:true,force:true })}
+})
+
+test('migration ACK promotion is atomic and cannot omit another confirmed device',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'phoenix-migration-all-'))
+  const key=randomBytes(32),file=join(dir,'pairings.sqlite')
+  let store:EncryptedPairingStore|undefined
+  try{
+    store=new EncryptedPairingStore(file,key)
+    const pairs=new Pairings(Date.now,store)
+    const add=()=>{const phone=generateKeyPairSync('ec',{ namedCurve:'prime256v1' })
+      const token=pairs.invite('workspace','chat1',['session.read'])
+      const id=pairs.claim(token,phone.publicKey.export({ type:'spki',format:'der' }).toString('base64'),
+        sign('sha256',Buffer.from(token),phone.privateKey).toString('base64'))
+      pairs.confirm(id);return id}
+    const one=add(),two=add()
+    const legacy={ address:'100.70.1.1',overlay:true,cert:'legacy-cert',key:'legacy-key' }
+    const embedded={ address:'100.70.1.2',overlay:true,cert:'new-cert',key:'new-key',transport:'embedded' as const }
+    store.setGateway(legacy)
+    const pending=store.prepareMigration(embedded)
+    assert.equal(store.acknowledgeMigration(one,pending.offer,[one]),undefined)
+    assert.deepEqual(store.gateway(),legacy)
+    assert.deepEqual(store.pendingMigration()?.proven,[one])
+    store.close();store=new EncryptedPairingStore(file,key)
+    assert.deepEqual(store.acknowledgeMigration(two,pending.offer,[one,two]),embedded)
+    assert.deepEqual(store.gateway(),embedded)
+    assert.equal(store.pendingMigration(),undefined)
+    store.close();store=new EncryptedPairingStore(file,key)
+    assert.deepEqual(store.gateway(),embedded)
+    assert.deepEqual(new Pairings(Date.now,store).list().map(row=>row.id).sort(),[one,two].sort())
+  }finally{store?.close();if(dirname(resolve(dir))===resolve(tmpdir()))rmSync(dir,{ recursive:true,force:true })}
+})
+test('a remembered gateway with no confirmed phone can move without waiting for an impossible ACK',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'phoenix-empty-migration-'))
+  let store:EncryptedPairingStore|undefined
+  try{
+    store=new EncryptedPairingStore(join(dir,'pairs.sqlite'),randomBytes(32))
+    store.setGateway({ address:'100.70.1.1',overlay:true,cert:'legacy',key:'old' })
+    const target={ address:'100.70.1.2',overlay:true,cert:'new',key:'new-key',transport:'embedded' as const }
+    const pending=store.prepareMigration(target)
+    assert.equal(store.completeMigrationIfReady('wrong-offer',[]),undefined)
+    assert.deepEqual(store.completeMigrationIfReady(pending.offer,[]),target)
+    assert.deepEqual(store.gateway(),target)
+  }finally{store?.close();if(dirname(resolve(dir))===resolve(tmpdir()))rmSync(dir,{ recursive:true,force:true })}
+})

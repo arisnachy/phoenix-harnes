@@ -53,7 +53,7 @@ public final class CallService extends Service {
     private boolean previousSpeaker,foreground,muted,speaking,awaitingReply,replyStarted,earlyVoice,focusPaused;
     private long connectedAt,awaitingSince;
     private String message="Llamada finalizada",activity="idle";
-    @Override public void onCreate(){super.onCreate();prefs=getSharedPreferences("private",MODE_PRIVATE);channel=Channel.shared(prefs);}
+    @Override public void onCreate(){super.onCreate();EmbeddedTailnet.initialize(this);prefs=getSharedPreferences("private",MODE_PRIVATE);channel=Channel.shared(prefs);}
     @Override public IBinder onBind(Intent intent){return binder;}
     void observe(Observer value){observer=value;life.attachView();publish();if(life.active()&&lastSessionRead!=null)publishRead(lastSessionRead);}
     void unobserve(Observer value){if(observer==value){observer=null;life.detachView();}}

@@ -59,3 +59,48 @@ void test('signed notices-only snapshot retains read scope, never carries bodies
   pairs.revoke(device)
   await assert.rejects(request(body(2)))
 })
+
+void test('only a signed read through the new private listener proves or acknowledges a migration',async()=>{
+  const pairs=new Pairings(),token=pairs.invite('private','only',['session.read'])
+  const keys=generateKeyPairSync('ec',{ namedCurve:'prime256v1' })
+  const signBody=(s:string)=>sign('sha256',Buffer.from(s),keys.privateKey).toString('base64')
+  const key=keys.publicKey.export({ format:'der',type:'spki' }).toString('base64')
+  const device=pairs.claim(token,key,signBody(token))
+  pairs.confirm(device)
+  const offer='a'.repeat(43)
+  let counter=0,dispatches=0
+  const acknowledged:string[]=[]
+  const dispatch=async()=>{dispatches++;return { status:'idle' }}
+  const command=(field:string,value:string)=>{const sequence=++counter;return JSON.stringify({ version:1,deviceId:device,workspace:'private',
+    session:'only',counter:sequence,timestamp:Date.now(),requestId:'migration-'+String(sequence),command:{ kind:'session.read',[field]:value } })}
+  const migration={ offer,acknowledge:(id:string,receipt:string)=>{assert.equal(receipt,offer);acknowledged.push(id)} }
+  const call=(body:string,options?:Parameters<typeof route>[5])=>route(pairs,'/command',body,signBody(body),dispatch,options)
+  await assert.rejects(call(command('routeProbe',offer))) // Old route is never proof.
+  await assert.rejects(call(command('routeAck','b'.repeat(43)),{ migration }))
+  assert.deepEqual(await call(command('routeProbe',offer),{ migration }),{ routeVerified:offer })
+  assert.deepEqual(acknowledged,[])
+  assert.deepEqual(await call(command('routeAck',offer),{ migration }),{ routeAcknowledged:offer })
+  assert.deepEqual(acknowledged,[device])
+  assert.equal(dispatches,0)
+  pairs.revoke(device)
+  await assert.rejects(call(command('routeAck',offer),{ migration }))
+})
+void test('legacy route offers only the public candidate to confirmed full reads, never background notices',async()=>{
+  const pairs=new Pairings(),token=pairs.invite('private','only',['session.read'])
+  const keys=generateKeyPairSync('ec',{ namedCurve:'prime256v1' })
+  const signBody=(s:string)=>sign('sha256',Buffer.from(s),keys.privateKey).toString('base64')
+  const key=keys.publicKey.export({ format:'der',type:'spki' }).toString('base64')
+  const device=pairs.claim(token,key,signBody(token))
+  let counter=0
+  const offer={ address:'100.70.1.2',port:29443 as const,pin:'b'.repeat(64),overlay:true as const,transport:'embedded' as const,offer:'a'.repeat(43) }
+  const full=(command:unknown)=>{const sequence=++counter;const body=JSON.stringify({ version:1,deviceId:device,workspace:'private',
+    session:'only',counter:sequence,timestamp:Date.now(),requestId:'migration-offer-'+String(sequence),command })
+  return route(pairs,'/command',body,signBody(body),async()=>({ status:'idle' }),{ offer:()=>offer })}
+  await assert.rejects(full({ kind:'session.read' }))
+  pairs.confirm(device)
+  assert.deepEqual(await full({ kind:'session.read',notificationsOnly:true }),{ status:'idle' })
+  assert.deepEqual(await full({ kind:'session.read' }),{ status:'idle',routeOffer:offer })
+  assert.deepEqual(await full({ kind:'session.read',includeNotificationCursor:true }),{ status:'idle',routeOffer:offer })
+  pairs.revoke(device)
+  await assert.rejects(full({ kind:'session.read' }))
+})

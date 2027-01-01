@@ -23,3 +23,10 @@ describe('Mobile setup is read-only and owner scoped',()=>{
     expect(createMobileSetupTool(()=>server).name).toBe('phoenix_mobile_setup')
   })
 })
+
+it('projects embedded network availability without exposing private login links or node identities',async()=>{
+  const response=vi.fn(async()=>new Response(JSON.stringify({ ...status,embedded:{ available:true,enabled:true,ready:false,state:'NeedsLogin',loginUrl:'PRIVATE_LOGIN_URL',address:'PRIVATE_ADDRESS' } }))) as unknown as typeof fetch
+  const result=await mobileSetupStatus(server,false,signal,response)
+  expect(result).toMatchObject({ embedded:{ available:true,enabled:true,ready:false,state:'NeedsLogin' } })
+  expect(JSON.stringify(result)).not.toMatch(/PRIVATE_LOGIN_URL|PRIVATE_ADDRESS/u)
+})

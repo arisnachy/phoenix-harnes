@@ -7,6 +7,7 @@ import android.os.*;
 public final class LocalNoticeJob extends JobService {
     private volatile JobParameters running;
     @Override public boolean onStartJob(JobParameters params){
+        EmbeddedTailnet.initialize(this);
         if(LocalNoticeService.running()||!LocalNoticeService.enabled(LocalNoticeService.prefs(this)))return false;
         running=params;
         new Thread(()->{

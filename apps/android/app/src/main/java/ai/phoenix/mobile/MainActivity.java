@@ -116,6 +116,7 @@ public final class MainActivity extends Activity {
                 ui.post(()->{if(active)notice(removed?"Supertonic retirado del dispositivo":"No se pudo retirar todo el paquete anterior");});
             },"legacy-voice-cleanup").start();
         }
+        EmbeddedTailnet.initialize(this);
         channel = Channel.shared(prefs);
         updatePrefs=getSharedPreferences("updates",MODE_PRIVATE);updater=new AndroidUpdater(this);
         show();
@@ -210,6 +211,8 @@ public final class MainActivity extends Activity {
             intro.setLineSpacing(dp(3),1);intro.setPadding(0,dp(6),0,dp(18));box.addView(intro);
             field.setHint("Invitación privada");
             field.setInputType(0x81);
+            Button privateNetwork=button("Configurar conexión privada integrada",false);
+            privateNetwork.setOnClickListener(v->privateNetworkSettings());box.addView(privateNetwork);
             Button liveQr = button("Escanear QR",true);
             liveQr.setOnClickListener(v -> scanQrCamera());box.addView(liveQr);
             Button qr = button("Elegir QR de la galería",false);
@@ -285,6 +288,7 @@ public final class MainActivity extends Activity {
                 });
                 menu.getMenu().add(LocalNoticeService.enabled(prefs)?"Notificaciones privadas · activas":"Activar notificaciones privadas")
                     .setOnMenuItemClickListener(item->{nativeNoticeSettings();return true;});
+                menu.getMenu().add("Conexión privada integrada").setOnMenuItemClickListener(item->{privateNetworkSettings();return true;});
                 menu.getMenu().add("Acciones del teléfono").setOnMenuItemClickListener(item->{phoneActions();return true;});
                 menu.getMenu().add("Actualizaciones").setOnMenuItemClickListener(item->{updateSettings();return true;});
                 menu.getMenu().add("Desvincular dispositivo").setOnMenuItemClickListener(item -> { forget.performClick(); return true; });
@@ -601,6 +605,64 @@ public final class MainActivity extends Activity {
         }).show();
     }
 
+    private void privateNetworkSettings(){
+        if(callActive||callConnecting||capture!=null){notice("Termina la llamada o nota antes de cambiar la conexión.");return;}
+        EmbeddedTailnet engine=EmbeddedTailnet.initialize(this);
+        LinearLayout details=new LinearLayout(this);details.setOrientation(LinearLayout.VERTICAL);
+        details.setPadding(dp(24),dp(6),dp(24),dp(12));
+        TextView statusChip=label(engine.enabled()?"MOTOR INTEGRADO · COMPROBAR ESTADO":"MOTOR INTEGRADO · SIN ACTIVAR",11,FIRE,true);
+        statusChip.setBackground(panel(0xffffe8d8,10));statusChip.setPadding(dp(10),dp(10),dp(10),dp(10));details.addView(statusChip);
+        TextView summary=label("Conecta de forma privada con tu PC, incluso fuera de casa. Tailscale ya viene dentro de PHOENIX.",15,INK,false);
+        summary.setPadding(0,dp(18),0,dp(12));summary.setLineSpacing(dp(3),1);details.addView(summary);
+        for(String step:new String[]{"1. Activa la conexión integrada en Desktop y en el móvil.",
+                "2. Inicia sesión con la misma cuenta en el navegador oficial.",
+                "3. PHOENIX verifica el nuevo enlace sin borrar tu vínculo actual."}){
+            TextView line=label(step,14,GRAY,false);line.setPadding(0,dp(7),0,dp(7));details.addView(line);
+        }
+        TextView note=label("No necesitas descargar otra app ni configurar una VPN general.",13,FIRE,true);
+        note.setPadding(0,dp(15),0,dp(4));details.addView(note);
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Conexión privada integrada").setView(details)
+            .setNegativeButton("Cerrar",null)
+            .setPositiveButton(engine.enabled()?"Comprobar / continuar":"Activar y configurar",(d,w)->{
+                notice("Preparando conexión privada…");
+                worker.execute(()->{
+                    try{
+                        if(!engine.enabled())engine.enable();
+                        JSONObject state=engine.status();
+                        if(!"Running".equals(state.optString("State"))){
+                            engine.beginLogin();
+                            for(int i=0;i<12;i++){
+                                state=engine.status();
+                                if("Running".equals(state.optString("State"))||!state.optString("LoginURL","").isEmpty())break;
+                                Thread.sleep(300);
+                            }
+                        }
+                        final JSONObject snapshot=state;
+                        ui.post(()->{
+                            if(!active)return;
+                            String login=snapshot.optString("LoginURL","");
+                            if("Running".equals(snapshot.optString("State"))){notice("Red privada activa. Conservamos tu vinculación.");if(prefs.contains("target"))refresh();}
+                            else if(!login.isEmpty()){
+                                try{startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(login)));notice("Completa la autenticación oficial y vuelve a PHOENIX.");}
+                                catch(Exception e){notice("No se pudo abrir el navegador oficial.");}
+                            }else notice("Pendiente de autorización. Vuelve a comprobar la conexión privada.");
+                        });
+                    }catch(Exception e){ui.post(()->{if(active)notice("Conexión privada pendiente. Tu vínculo no se ha eliminado.");});}
+                });
+            });
+        if(engine.enabled())dialog.setNeutralButton("Desactivar",(d,w)->new AlertDialog.Builder(this)
+            .setTitle("Desactivar conexión integrada").setMessage("El motor dejará de conectarse automáticamente. La identidad y vinculación guardadas se conservan.")
+            .setNegativeButton("Cancelar",null).setPositiveButton("Desactivar",(dd,ww)->worker.execute(()->{
+                try{engine.disable();ui.post(()->{if(active){notice("Conexión privada desactivada.");refresh();}});}
+                catch(Exception e){ui.post(()->{if(active)notice("No se pudo desactivar la conexión.");});}
+            })).show());
+        AlertDialog displayed=dialog.show();
+        if(displayed.getWindow()!=null)displayed.getWindow().setBackgroundDrawable(panel(PAPER,24));
+        displayed.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setTextColor(FIRE);
+        displayed.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).setTextColor(GRAY);
+        if(displayed.getButton(android.content.DialogInterface.BUTTON_NEUTRAL)!=null)displayed.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setTextColor(FIRE);
+    }
+    private boolean migrationInProgress;
     private void refresh() {
         ui.removeCallbacks(poll);
         if (!active || !prefs.contains("target")) return;
@@ -608,7 +670,7 @@ public final class MainActivity extends Activity {
             if (callService != null) callService.requestRefresh();
             return;
         }
-        if (reading || capture != null) return;
+        if (reading || capture != null || migrationInProgress) return;
         reading = true;
         int current = epoch;
         worker.execute(() -> {
@@ -632,6 +694,7 @@ public final class MainActivity extends Activity {
                     reading = false;
                     if (!active || current != epoch || CallService.ownsPolling()) return;
                     renderSessionRead(reply,false);
+                    maybeMigrate(reply,current);
                 });
             } catch (Exception e) {
                 android.util.Log.w("PhoenixMobile","Session sync: "+e.getClass().getSimpleName());
@@ -649,6 +712,20 @@ public final class MainActivity extends Activity {
                     ui.postDelayed(poll,5000);
                 });
             }
+        });
+    }
+    private void maybeMigrate(JSONObject reply,int current){
+        if(migrationInProgress||callActive||callConnecting||capture!=null||CallService.ownsPolling()||
+            !channel.migrationDue(reply))return;
+        migrationInProgress=true;
+        worker.execute(()->{
+            boolean migrated=false;
+            try{migrated=channel.migrateFromRead(reply);}catch(Exception ignored){/* Keep previously verified target. */}
+            final boolean changed=migrated;
+            ui.post(()->{
+                migrationInProgress=false;
+                if(active&&current==epoch){if(changed)notice("Conexión privada integrada · vínculo conservado");ui.removeCallbacks(poll);ui.postDelayed(poll,800);}
+            });
         });
     }
     /** The Activity renders the service's one authenticated snapshot during calls;
@@ -1036,6 +1113,7 @@ public final class MainActivity extends Activity {
     }
     private void beginCall(){
         if(!active||!authorized||!callAvailable||callActive||callConnecting)return;
+        if(migrationInProgress){ui.postDelayed(this::beginCall,500);return;}
         if(capture!=null){notice("Termina la nota de voz antes de llamar.");return;}
         try{
             android.content.Intent intent=new android.content.Intent(this,CallService.class).setAction(CallService.START);

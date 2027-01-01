@@ -25,3 +25,15 @@ test('separates short-lived package access from device authorization', async () 
   now += 121000
   assert.equal(mobile.take(new URL(other.url).pathname),undefined)
 })
+
+test('embedded invitations explicitly select the app-native private transport',async()=>{
+  const pairs=new Pairings(),bytes=Buffer.from('test-only'),sha=createHash('sha256').update(bytes).digest('hex')
+  const embedded={ address:'100.70.1.2',port:29443,fingerprint:'a'.repeat(64),overlay:true,transport:'embedded' as const }
+  const mobile=new MobileDistribution(embedded,pairs,bytes,sha)
+  const invitation=await mobile.pair('ws','s',['session.read'])
+  assert.equal(JSON.parse(invitation.manual).transport,'embedded')
+  assert.throws(()=>new MobileDistribution({ ...embedded,address:'192.168.0.2' },pairs,bytes,sha))
+  assert.throws(()=>new MobileDistribution({ ...embedded,port:9443 },pairs,bytes,sha))
+  const legacy=new MobileDistribution({ address:'100.70.1.2',port:29443,fingerprint:'a'.repeat(64),overlay:true },pairs,bytes,sha)
+  assert.equal(JSON.parse((await legacy.pair('ws','s',['session.read'])).manual).transport,undefined)
+})

@@ -8,9 +8,9 @@ import { dirname,isAbsolute,join,resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import type { IncomingMessage,ServerResponse } from 'node:http'
 import type { Context } from '@phoenix-ai/cordis'
-import { MobileAccess, LocalAsr, ResidentTts, privateAddress, publicReleaseQr, openRememberedStore,
+import { MobileAccess, EmbeddedNetworkManager, LocalAsr, ResidentTts, privateAddress, publicReleaseQr, openRememberedStore,
   rememberedPairingAvailable, rememberedOptIn, enableRemembered, disableRemembered,
-  type MobileMediaRef, type EncryptedPairingStore, type RememberedGateway } from '@phoenix-ai/dsh-mobile-access'
+  type MobileMediaRef, type EncryptedPairingStore, type RememberedGateway, type PendingGatewayMigration } from '@phoenix-ai/dsh-mobile-access'
 import { SessionId } from '@phoenix-ai/dsh-session'
 import { AttachmentId } from '@phoenix-ai/dsh-attachment'
 import { createUserMessage } from '@phoenix-ai/dsh-llm'
@@ -50,7 +50,8 @@ async function localProfile(directory=profileDir()):Promise<Profile>{
  * @param interfaces - current OS network interface inventory.
  * @returns addresses available for an owner-selected mobile listener.
  */
-export function mobileAddresses(interfaces=networkInterfaces()){
+type MobileAddress={ address:string;overlay:boolean;transport?:'embedded' }
+export function mobileAddresses(interfaces=networkInterfaces()):MobileAddress[]{
   return Object.entries(interfaces).flatMap(([name,list])=>(list??[])
     .filter(n=>n.family==='IPv4'&&!n.internal&&(privateAddress(n.address,false)
       ||(/^(?:tailscale(?: tunnel)?|tailscale0)$/iu.test(name)&&privateAddress(n.address,true))))
@@ -58,7 +59,7 @@ export function mobileAddresses(interfaces=networkInterfaces()){
 }
 /** Resume only the explicitly approved interface and a still-valid pinned certificate. */
 export function rememberedInterface(gateway:RememberedGateway,addresses=mobileAddresses(),now=Date.now()):boolean{
-  if(!addresses.some(item=>item.address===gateway.address&&item.overlay===gateway.overlay))return false
+  if(!addresses.some(item=>item.address===gateway.address&&item.overlay===gateway.overlay&&item.transport===gateway.transport))return false
   try{
     const cert=new X509Certificate(gateway.cert)
     return !!cert.checkIP(gateway.address)&&Date.parse(cert.validFrom)<=now&&now<Date.parse(cert.validTo)
@@ -72,8 +73,9 @@ function owner(req:IncomingMessage,post:boolean):boolean{
 function json(res:ServerResponse,code:number,data:unknown){res.writeHead(code,{ 'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff' });res.end(JSON.stringify(data))}
 async function body(req:IncomingMessage){let size=0;const parts:Buffer[]=[];for await(const c of req as AsyncIterable<Buffer>){size+=c.length;if(size>4096)throw Error();parts.push(c)}const value:unknown=JSON.parse(Buffer.concat(parts).toString('utf8'));if(!record(value))throw Error();return value}
 
-async function certificate(address:string,durable=false){
-  if(!mobileAddresses().some(v=>v.address===address))throw Error()
+async function certificate(address:string,durable=false,embedded?:EmbeddedNetworkManager){
+  if(embedded?(!embedded.isCurrent(address)||privateAddress(address,false)||!privateAddress(address,true))
+    :!mobileAddresses().some(v=>v.address===address))throw Error()
   const exe=process.platform==='win32'?join(process.env.ProgramFiles||'C:\\Program Files','Git','usr','bin','openssl.exe'):'openssl'
   const dir=await mkdtemp(join(tmpdir(),'phoenix-mobile-tls-'))
   const cert=join(dir,'cert.pem'),key=join(dir,'key.pem')
@@ -99,17 +101,35 @@ async function release(){
 
 function ownerPage(nonce:string):string{return '<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
 '<title>PHOENIX Mobile</title><style>body{font:16px system-ui;background:#faf8f4;color:#302820;max-width:720px;margin:40px auto;padding:0 20px}section{background:white;border:1px solid #ddd5c9;border-radius:20px;padding:22px;margin:16px 0}button,select{font:inherit;border-radius:12px;padding:11px 14px;margin:5px;border:1px solid #ded7cd}button{background:#ad4528;color:white;border:0;cursor:pointer}button:disabled{opacity:.5}img{max-width:100%;height:auto}pre{white-space:pre-wrap;word-break:break-word}small{color:#706861}</style>'+
-'<h1>✦ PHOENIX Mobile</h1><p>Conecta este equipo con tu teléfono mediante una sesión privada. No se abre ningún puerto público.</p><section><h2>1 · Sesión e interfaz privada</h2><label>Conversación <select id="session"></select></label><br><label>Dirección <select id="address"></select></label><br><label><input id="remember" type="checkbox" checked> Recordar este dispositivo hasta revocar el acceso (también al reiniciar)</label><br><button id="start">Activar acceso privado</button><button id="stop">Desactivar</button><p id="status">Consultando estado…</p></section>'+
+'<h1>✦ PHOENIX Mobile</h1><p>Conecta este equipo con tu teléfono mediante una sesión privada. No se abre ningún puerto público.</p><section id="embeddedNetwork" hidden><h2>Conexión privada integrada</h2><p>PHOENIX incorpora el motor de Tailscale. No necesitas instalar una app adicional.</p><p id="embeddedState" role="status">Consultando estado.</p><button id="embeddedEnable">Activar red integrada</button><button id="embeddedCheck">Comprobar</button><button id="embeddedLogin">Autenticar</button><button id="embeddedDisable">Desactivar red integrada</button><a id="embeddedSignIn" hidden target="_blank" rel="noopener noreferrer">Abrir autenticación oficial</a><p><small>Usa la misma cuenta en Desktop y Mobile. El vínculo anterior permanece hasta verificar la nueva conexión.</small></p></section><section><h2>1 · Sesión e interfaz privada</h2><label>Conversación <select id="session"></select></label><br><label>Dirección <select id="address"></select></label><br><label><input id="remember" type="checkbox" checked> Recordar este dispositivo hasta revocar el acceso (también al reiniciar)</label><br><button id="start">Activar acceso privado</button><button id="stop">Desactivar</button><p id="status">Consultando estado…</p></section>'+
 '<section><h2>2 · Instalar y vincular</h2><button id="download">QR de descarga</button><button id="pair">QR de vinculación</button><p><small>La descarga y la vinculación tienen códigos distintos. Verifica la huella y confirma el dispositivo en ambos lados.</small></p><img id="qr" hidden alt="Código QR temporal"><pre id="receipt"></pre></section><section><h2>3 · Dispositivos</h2><div id="devices"></div></section>'+
 '<script nonce="'+nonce+'">'+
-"const el=id=>document.getElementById(id);const query=new URLSearchParams(location.search);let priorActive=false;async function invoke(action,other={}){const r=await fetch('/phoenix-mobile/api',{method:'POST',headers:{'content-type':'application/json','x-phoenix-mini-browser':'1'},body:JSON.stringify({action,...other})});if(!r.ok)throw Error('No disponible. Comprueba perfil, sesión y permisos.');return r.json()}" +
-"async function refresh(){try{const d=await invoke('status');el('status').textContent=d.active?(d.remembered?'Acceso privado activo · vínculo permanente':'Acceso privado activo · vínculo temporal'):d.remembered?'Recuperando el vínculo guardado':d.ready?'Disponible · no activado':'APK verificada y perfil local pendientes';for(const [id,values] of [['session',d.sessions],['address',d.addresses]]){const select=el(id),previous=select.value;select.replaceChildren();for(const v of values){const opt=document.createElement('option');opt.value=v.id||v.address;opt.textContent=v.label||v.address+(v.overlay?' · red privada':'');select.append(opt)}if([...select.options].some(o=>o.value===previous))select.value=previous;else if(id==='session'&&query.has('sessionId'))select.value=query.get('sessionId')}const box=el('devices');box.replaceChildren();for(const v of d.devices){const row=document.createElement('div');row.textContent=v.id.slice(0,8)+(v.confirmed?' · vinculado':' · pendiente');const b=document.createElement('button');b.textContent=v.confirmed?'Revocar':'Confirmar';b.onclick=()=>act(v.confirmed?'revoke':'confirm',{id:v.id});row.append(b);box.append(row)}el('start').disabled=d.active||d.remembered||d.recoveryError||!d.ready;if(d.active)el('remember').checked=!!d.remembered;else if(priorActive)el('remember').checked=true;priorActive=d.active;el('remember').disabled=!d.rememberAvailable||d.active;el('stop').disabled=!d.active&&!d.remembered&&!d.recoveryError;el('pair').disabled=!d.active;el('download').disabled=!d.ready}catch(e){el('status').textContent=e.message}}" +
-"async function act(action,other={}){try{const d=await invoke(action,other);if(d.qr){el('qr').src=d.qr;el('qr').hidden=false;el('receipt').textContent=d.sha256?'SHA-256: '+d.sha256:d.manual||'Comprueba la huella en Android.'}else if(action==='stop'){el('qr').hidden=true;el('receipt').textContent=''}await refresh()}catch(e){el('status').textContent=e.message}}el('start').onclick=()=>{const persist=!el('remember').disabled&&el('remember').checked;if(confirm('Activar acceso privado solo en esta interfaz y conversación?'+(persist?' Hasta que revoques, se conservará la autorización y se reconectará al reiniciar.':'')))act('start',{session:el('session').value,address:el('address').value,remember:persist})};el('stop').onclick=()=>act('stop');el('pair').onclick=()=>act('pair',{session:el('session').value});el('download').onclick=()=>act('download');refresh();setInterval(refresh,4000);</script>"}
+"const el=id=>document.getElementById(id);const query=new URLSearchParams(location.search);let priorActive=false,qrKind='';async function invoke(action,other={}){const r=await fetch('/phoenix-mobile/api',{method:'POST',headers:{'content-type':'application/json','x-phoenix-mini-browser':'1'},body:JSON.stringify({action,...other})});if(!r.ok)throw Error('No disponible. Comprueba perfil, sesión y permisos.');return r.json()}" +
+"async function refresh(){try{const d=await invoke('status');updateEmbedded(d);if(d.migrationPending&&qrKind==='pair'){el('qr').hidden=true;el('receipt').textContent='';qrKind=''}el('status').textContent=d.active?(d.remembered?'Acceso privado activo · vínculo permanente':'Acceso privado activo · vínculo temporal'):d.remembered?'Recuperando el vínculo guardado':d.ready?'Disponible · no activado':'APK verificada y perfil local pendientes';for(const [id,values] of [['session',d.sessions],['address',d.addresses]]){const select=el(id),previous=select.value;select.replaceChildren();for(const v of values){const opt=document.createElement('option');opt.value=v.id||v.address;opt.textContent=v.label||v.address+(v.overlay?' · red privada':'');select.append(opt)}if([...select.options].some(o=>o.value===previous))select.value=previous;else if(id==='session'&&query.has('sessionId'))select.value=query.get('sessionId');else if(id==='address'&&values.some(v=>v.transport==='embedded'))select.value=values.find(v=>v.transport==='embedded').address}const box=el('devices');box.replaceChildren();for(const v of d.devices){const row=document.createElement('div');row.textContent=v.id.slice(0,8)+(v.confirmed?' · vinculado':' · pendiente');const b=document.createElement('button');b.disabled=!v.confirmed&&d.migrationPending===true;b.textContent=v.confirmed?'Revocar':'Confirmar';b.onclick=()=>act(v.confirmed?'revoke':'confirm',{id:v.id});row.append(b);box.append(row)}el('start').disabled=d.active||d.remembered||d.recoveryError||!d.ready;if(d.active)el('remember').checked=!!d.remembered;else if(priorActive)el('remember').checked=true;priorActive=d.active;el('remember').disabled=!d.rememberAvailable||d.active;el('stop').disabled=!d.active&&!d.remembered&&!d.recoveryError;el('pair').disabled=!d.active||d.migrationPending===true;el('download').disabled=!d.ready}catch(e){el('status').textContent=e.message}}" +
+"async function act(action,other={}){try{const d=await invoke(action,other);if(d.qr){qrKind=action;el('qr').src=d.qr;el('qr').hidden=false;el('receipt').textContent=d.sha256?'SHA-256: '+d.sha256:d.manual||'Comprueba la huella en Android.'}else if(action==='stop'){el('qr').hidden=true;el('receipt').textContent=''}await refresh()}catch(e){el('status').textContent=e.message}}el('start').onclick=()=>{const persist=!el('remember').disabled&&el('remember').checked;if(confirm('Activar acceso privado solo en esta interfaz y conversación?'+(persist?' Hasta que revoques, se conservará la autorización y se reconectará al reiniciar.':'')))act('start',{session:el('session').value,address:el('address').value,remember:persist})};el('stop').onclick=()=>act('stop');el('pair').onclick=()=>act('pair',{session:el('session').value});el('download').onclick=()=>act('download');function updateEmbedded(d){const e=d.embedded;el('embeddedNetwork').hidden=!e?.available;if(!e?.available)return;el('embeddedState').textContent=d.migrationPending?'Migrando el vínculo existente…':e.ready?'Red integrada lista':e.enabled?'Pendiente de autenticación':'Desactivada';el('embeddedEnable').hidden=e.enabled;el('embeddedCheck').hidden=!e.enabled;el('embeddedLogin').hidden=!e.enabled||e.ready;el('embeddedDisable').hidden=!e.enabled;if(e.ready||!e.enabled){el('embeddedSignIn').hidden=true;el('embeddedSignIn').removeAttribute('href')}}function official(u){try{const v=new URL(u);return v.protocol==='https:'&&v.hostname==='login.tailscale.com'&&!v.port&&!v.username&&!v.password&&!v.hash&&v.pathname.startsWith('/a/')&&v.pathname.length>3?v.href:null}catch{return null}}async function embeddedAct(action){if(action==='embedded-enable'&&!confirm('¿Activar la red privada integrada? Tu vínculo actual se conserva.'))return;if(action==='embedded-disable'&&!confirm('¿Desactivar la red integrada? El vínculo guardado se conserva.'))return;try{const d=await invoke(action,{confirm:true});const url=official(d.loginUrl),link=el('embeddedSignIn');link.hidden=!url;if(url)link.href=url;else link.removeAttribute('href');if(d.ready&&!d.active&&!d.existingBinding)el('address').value='';await refresh()}catch(e){el('embeddedState').textContent=e.message}}el('embeddedEnable').onclick=()=>embeddedAct('embedded-enable');el('embeddedCheck').onclick=()=>embeddedAct('embedded-status');el('embeddedLogin').onclick=()=>embeddedAct('embedded-login');el('embeddedDisable').onclick=()=>embeddedAct('embedded-disable');refresh();setInterval(refresh,4000);</script>"}
 
 /** Loopback-only owner controls; on boot resume only previously opted-in private access. */
 export function registerMobileRoutes(ctx:Context):void{
   if(ctx.webServer.host!=='127.0.0.1')return
   const mobile=new MobileAccess()
+  // Read the durable opt-in and verify the packaged helper without activating it.
+  const embeddedManager=EmbeddedNetworkManager.open(profileDir(),runtimeDir).catch(()=>undefined)
+  async function embeddedStatus(){
+    const manager=await embeddedManager
+    const snapshot=manager?.snapshot()
+    return { available:manager?.available===true,enabled:manager?.enabled===true,ready:snapshot?.ready===true,state:snapshot?.state??'Unavailable' }
+  }
+  async function availableAddresses():Promise<MobileAddress[]>{
+    const legacy=mobileAddresses(),manager=await embeddedManager
+    const state=manager?.snapshot()
+    if(state?.ready&&state.address&&manager?.isCurrent(state.address)&&!legacy.some(x=>x.address===state.address))
+      return [...legacy,{ address:state.address,overlay:true,transport:'embedded' }]
+    return legacy
+  }
+  async function refreshEmbedded(){
+    const manager=await embeddedManager
+    if(manager?.enabled){await manager.reconnect();await ensureMigration().catch(()=>{})}
+  }
   ctx.on('session/durably-deleted',(id,createEmpty)=>mobile.deleted(id,createEmpty))
   const resolveAgent=(id:string)=>ctx.agents?.get(SessionId(id))
   const resumeAgent=async(id:string):Promise<void>=>{
@@ -132,14 +152,58 @@ export function registerMobileRoutes(ctx:Context):void{
   let recoveryError=false
   let disposed=false
   let disabled=false
-  async function startGateway(selected:{ address:string;overlay:boolean },tls:{ cert:string;key:string },persist?:EncryptedPairingStore){
+  let migrating:Promise<void>|undefined
+  function migrationControl(pending:PendingGatewayMigration,persist:EncryptedPairingStore){
+    return { offer:pending.offer,acknowledge:(device:string,offer:string)=>{
+      if(store!==persist||disabled||disposed)throw Error('Migration stopped')
+      const current=persist.gateway()
+      // An ACK may be repeated after promotion but before the old listener closes.
+      if(current?.transport==='embedded'&&current.address===pending.target.address&&current.cert===pending.target.cert)return
+      const confirmed=mobile.status().devices.filter(item=>item.confirmed).map(item=>item.id)
+      const promoted=persist.acknowledgeMigration(device,offer,confirmed)
+      if(promoted){remembered=promoted;mobile.promoteEmbeddedMigration(offer)}
+    } }
+  }
+  function promoteIfComplete(pending:PendingGatewayMigration,persist:EncryptedPairingStore){
+    if(disposed||disabled||store!==persist)return
+    const required=mobile.status().devices.filter(item=>item.confirmed).map(item=>item.id)
+    const completed=persist.completeMigrationIfReady(pending.offer,required)
+    if(completed){remembered=completed;mobile.promoteEmbeddedMigration(pending.offer)}
+  }
+  async function ensureMigration():Promise<void>{
+    if(migrating)return migrating
+    const persist=store,source=remembered
+    if(disposed||disabled||!persist||!source||source.transport==='embedded'||!mobile.status().active||mobile.status().transport==='embedded')return
+    const manager=await embeddedManager
+    const address=manager?.snapshot().address
+    if(!manager?.enabled||!address||!manager.isCurrent(address)||source.address===address)return
+    if(migrating)return migrating
+    migrating=(async()=>{
+      if(disposed||disabled||store!==persist||remembered!==source)return
+      let pending=persist.pendingMigration()
+      if(!pending){
+        const tls=await certificate(address,true,manager)
+        if(disposed||disabled||store!==persist||remembered!==source||!manager.isCurrent(address))return
+        pending=persist.prepareMigration({ address,overlay:true,transport:'embedded',...tls })
+      }
+      if(pending.target.address!==address||!manager.isCurrent(address))return
+      await mobile.addEmbeddedMigration({ address,cert:pending.target.cert,key:pending.target.key,bridge:manager,
+        migration:migrationControl(pending,persist) })
+      promoteIfComplete(pending,persist)
+    })().finally(()=>{migrating=undefined})
+    return migrating
+  }
+  async function startGateway(selected:MobileAddress,tls:{ cert:string;key:string },
+    persist?:EncryptedPairingStore,embedded?:EmbeddedNetworkManager,migration?:PendingGatewayMigration){
     const { profile,apk }=await release()
     const local=profile.voice
     const asr=local?new LocalAsr(local.asrPython,['-I',resolve(runtimeDir,'local-asr.py'),local.asrModel]):undefined
     const tts=local?new ResidentTts(local.ttsPython,['-I',resolve(runtimeDir,'local-piper.py'),local.ttsModel]):undefined
     try{
       await mobile.start({ enabled:true,workspace:'phoenix-desktop',address:selected.address,port:29443,overlay:selected.overlay,
-        ...tls,apk,sha256:profile.apkSha256,resolve:resolveAgent,resume:resumeAgent,message:createUserMessage,readMedia:trustedRead,
+        ...tls,apk,sha256:profile.apkSha256,...(embedded?{ embedded }:{}),
+        ...(migration&&persist?{ migration:migrationControl(migration,persist) }:{}),
+        resolve:resolveAgent,resume:resumeAgent,message:createUserMessage,readMedia:trustedRead,
         ...(persist?{ pairingStore:persist }:{}),
         savePhoto:bytes=>ctx.attachments.saveImage({ data:bytes,mediaType:'image/jpeg' }),
         saveNote:bytes=>ctx.attachments.saveFile({ data:bytes,mediaType:'audio/wav',name:'Nota de voz.wav' }),
@@ -156,8 +220,23 @@ export function registerMobileRoutes(ctx:Context):void{
       remembered=store.gateway()
       if(!remembered)throw Error('Saved mobile gateway unavailable')
     }
-    if(!remembered||!rememberedInterface(remembered)||disposed||disabled)return
-    await startGateway(remembered,remembered,store)
+    if(!remembered||disposed||disabled)return
+    const manager=remembered.transport==='embedded'?await embeddedManager:undefined
+    if(remembered.transport==='embedded'&&!manager?.enabled)return
+    if(manager)await manager.reconnect()
+    const addresses=await availableAddresses()
+    if(rememberedInterface(remembered,addresses)){
+      await startGateway(remembered,remembered,store,manager)
+      if(!remembered.transport)await ensureMigration().catch(()=>{})
+    }else if(remembered.transport===undefined&&store){
+      // A phone which already proved the embedded route can recover even if
+      // the system Tailscale interface is unavailable during a reboot.
+      const pending=store.pendingMigration(),privateManager=await embeddedManager
+      if(!pending||!privateManager?.enabled||!privateManager.isCurrent(pending.target.address)
+        ||!rememberedInterface(pending.target,addresses))return
+      await startGateway(pending.target,pending.target,store,privateManager,pending)
+      promoteIfComplete(pending,store)
+    }else return
     recoveryError=false
     if(disposed||disabled)mobile.suspend()
   }
@@ -183,11 +262,11 @@ export function registerMobileRoutes(ctx:Context):void{
       if(data.action==='setup-status'||data.action==='setup-download'){
         const published=await release().catch(()=>undefined)
         const state=mobile.status()
-        const addresses=mobileAddresses()
+        const addresses=await availableAddresses()
         const tailscaleInstalled=process.platform==='win32'&&existsSync(join(process.env.ProgramFiles??'C:\\Program Files','Tailscale','tailscale.exe'))
         const result={ ready:!!published,active:state.active,confirmed:state.devices.filter(device=>device.confirmed).length,
           privateOverlay:addresses.some(item=>item.overlay),lan:addresses.some(item=>!item.overlay),tailscaleInstalled,
-          remembered:!!remembered,recoveryError,sessionAvailable:(ctx.agents?.list()??[]).length>0 }
+          remembered:!!remembered,recoveryError,sessionAvailable:(ctx.agents?.list()??[]).length>0,embedded:await embeddedStatus() }
         // This read-only setup surface never emits a pairing token, device ID, local IP or temporary private download.
         const download=published?.profile.downloadCommit && data.action==='setup-download'
           ? await publicReleaseQr(published.profile.downloadCommit,published.profile.apkSha256):undefined
@@ -196,12 +275,30 @@ export function registerMobileRoutes(ctx:Context):void{
       if(data.action==='status'){
         const ready=await release().then(()=>true,()=>false)
         json(res,200,{ ...mobile.status(),ready,rememberAvailable:rememberedPairingAvailable(),remembered:!!remembered,recoveryError,
-          addresses:mobileAddresses(),sessions:(ctx.agents?.list()??[]).map(a=>({ id:a.id,label:String(a.id).slice(0,16)+' · '+a.status })) });return
+          embedded:await embeddedStatus(),addresses:await availableAddresses(),sessions:(ctx.agents?.list()??[]).map(a=>({ id:a.id,label:String(a.id).slice(0,16)+' · '+a.status })) });return
+      }
+      if(data.action==='embedded-status'||data.action==='embedded-enable'||data.action==='embedded-login'||data.action==='embedded-disable'){
+        const manager=await embeddedManager
+        if(!manager?.available)throw Error()
+        if(data.action!=='embedded-status'&&data.confirm!==true)throw Error()
+        if(data.action==='embedded-enable')await manager.enable()
+        else if(data.action==='embedded-login')await manager.login()
+        else if(data.action==='embedded-disable'){
+          await migrating?.catch(()=>{})
+          mobile.stopEmbeddedMigration()
+          if(mobile.status().transport==='embedded')mobile.suspend()
+          await manager.disable()
+        }else if(manager.enabled)await manager.reconnect()
+        if(data.action!=='embedded-disable')await ensureMigration().catch(()=>{})
+        // Only this explicit local-owner configuration action reveals the official login URL.
+        const status=manager.snapshot()
+        json(res,200,{ ...await embeddedStatus(),...(status.loginUrl?{ loginUrl:status.loginUrl }:{}),
+          existingBinding:!!remembered,active:mobile.status().active });return
       }
       if(data.action==='start'&&typeof data.session==='string'&&typeof data.address==='string'){
         await restoreInFlight
         if(mobile.status().active||disposed||rememberedOptIn(profileDir()))throw Error()
-        const selected=mobileAddresses().find(x=>x.address===data.address)
+        const selected=(await availableAddresses()).find(x=>x.address===data.address)
         if(!selected||!resolveAgent(data.session)||(data.remember!==undefined&&typeof data.remember!=='boolean'))throw Error()
         disabled=true
         disableRemembered(profileDir())
@@ -210,10 +307,13 @@ export function registerMobileRoutes(ctx:Context):void{
         if(data.remember===true&&!persist)throw Error()
         try{
           persist?.clearGateway()
-          const tls=await certificate(selected.address,!!persist)
-          await startGateway(selected,tls,persist)
+          const manager=selected.transport==='embedded'?await embeddedManager:undefined
+          if(selected.transport==='embedded'&&!manager?.isCurrent(selected.address))throw Error()
+          const tls=await certificate(selected.address,!!persist,manager)
+          await startGateway(selected,tls,persist,manager)
           if(persist){
-            const gateway={ address:selected.address,overlay:selected.overlay,...tls }
+            const gateway={ address:selected.address,overlay:selected.overlay,
+              ...(selected.transport?{ transport:selected.transport }:{}),...tls }
             persist.setGateway(gateway);enableRemembered(profileDir());store=persist;remembered=gateway
           }
           disabled=false;recoveryError=false
@@ -221,7 +321,7 @@ export function registerMobileRoutes(ctx:Context):void{
         json(res,200,mobile.status());return
       }
       if(data.action==='stop'){
-        disabled=true;await restoreInFlight
+        disabled=true;await restoreInFlight;await migrating?.catch(()=>{})
         try{disableRemembered(profileDir());store?.clearGateway();mobile.stop()}
         finally{mobile.suspend();store?.close();store=undefined;remembered=undefined}
         recoveryError=false;json(res,200,mobile.status());return
@@ -249,10 +349,11 @@ export function registerMobileRoutes(ctx:Context):void{
   } })
   ctx.effect(()=>{
     scheduleRestore()
-    const retry=setInterval(()=>{if(!mobile.status().active&&!disabled)scheduleRestore()},15000)
+    void refreshEmbedded()
+    const retry=setInterval(()=>{void refreshEmbedded();if(!mobile.status().active&&!disabled)scheduleRestore()},15000)
     retry.unref?.()
     return ()=>{
-      disposed=true;disabled=true;clearInterval(retry);mobile.suspend();dispose()
+      disposed=true;disabled=true;clearInterval(retry);mobile.suspend();dispose();void embeddedManager.then(manager=>manager?.shutdown())
       const releaseStore=()=>{store?.close();store=undefined}
       if(restoreInFlight)void restoreInFlight.finally(releaseStore);else releaseStore()
     }

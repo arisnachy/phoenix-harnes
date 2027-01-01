@@ -48,6 +48,9 @@
     "runtime/local-piper.py",
     "runtime/PHOENIX-Mobile.apk",
     "runtime/runtime-v1.json",
+    "runtime/phoenix-private-link.exe",
+    "runtime/private-link-runtime-v1.json",
+    "runtime/THIRD-PARTY-NOTICES.txt",
     "lib/types/**/*.d.ts"
   ]
 }
