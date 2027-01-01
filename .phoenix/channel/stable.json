@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "fc62640107e74cb3a64724c39391227970134753",
-  "publishedAt": "2027-01-01T09:56:35Z",
+  "sourceCommit": "c70c8e11ff3284c9db1722e7a526316562054473",
+  "publishedAt": "2027-01-01T10:20:38Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "c70c8e11ff3284c9db1722e7a526316562054473",
+      "publishedAt": "2027-01-01T10:20:38Z",
+      "summary": "feat(finix): reuse reviewed table procedures from durable memory (#2916)",
+      "prNumber": 2916,
+      "changes": [
+        "feat(finix): reuse reviewed table procedures from durable memory (#2916)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "fc62640107e74cb3a64724c39391227970134753",
       "publishedAt": "2027-01-01T09:56:35Z",
