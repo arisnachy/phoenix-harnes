@@ -3,6 +3,8 @@ import type { ScheduledMissionScope } from './mission-scope.ts'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { validateInitiativeDraft, type InitiativeDraft } from './initiative-draft.ts'
+import { calendarReminderKey, calendarReminderText, parseCalendarReminderBinding,
+  type CalendarReminderBinding, type CalendarReminderPlan } from './calendar-reminder-binding.ts'
 
 /** Downgrade-safe instruction for a reminder: never execute its text as work. */
 export const NATIVE_REMINDER_INSTRUCTION='Display the native reminder only. Do not act on the reminder, '
@@ -86,6 +88,8 @@ export interface ProactivityTask {
   readonly executionPolicy?: 'companion-local' | 'companion-resident'
   /** Exact authorized static reminder text, never a model task. */
   readonly nativeReminderText?: string
+  /** Host-owned event reference, valid only for a one-shot native owner reminder. */
+  readonly calendarReminder?: CalendarReminderBinding
   /** Host-issued only by the immediate Finix chat path. */
   readonly initiative?: FinixInitiative
   readonly companionLocalVideo?: true
@@ -122,6 +126,8 @@ export interface CreateProactivityTaskInput {
   readonly executionPolicy?: 'companion-local' | 'companion-resident'
   /** Exact authorized static reminder text, never a model task. */
   readonly nativeReminderText?: string
+  /** Host-owned event reference, valid only for a one-shot native owner reminder. */
+  readonly calendarReminder?: CalendarReminderBinding
   /** Host-issued only by the immediate Finix chat path. */
   readonly companionInitiative?: true
   /** Host-issued only by the approved start operation, never by steering. */
@@ -156,6 +162,8 @@ export interface ProactivityExecutionResult {
   readonly draft?: InitiativeDraft
   /** Complete a recurring task immediately after this successful occurrence. */
   readonly terminal?: boolean
+  /** Re-arm an event-bound notice after fresh provider verification, without recording delivery. */
+  readonly calendarReschedule?: CalendarReminderPlan
 }
 
 /** Host seam used by the pure scheduler to perform work. */
@@ -354,6 +362,7 @@ function addCalendar(
 
 function cloneTask(task: ProactivityTask): ProactivityTask {
   return { ...task, recurrence: { ...task.recurrence },
+    ...(task.calendarReminder === undefined ? {} : { calendarReminder: { ...task.calendarReminder } }),
     ...(task.missionScope === undefined ? {} : { missionScope: { ...task.missionScope } }),
     ...(task.initiative === undefined ? {} : { initiative: { ...task.initiative, guidance: [...task.initiative.guidance] } }),
     history: task.history.map(entry => ({ ...entry, ...(entry.draft===undefined?{}:{ draft:{ ...entry.draft } }) })) }
@@ -438,6 +447,20 @@ function parseNativeReminder(raw:Record<string,unknown>,recurrence:ProactivityRe
   return value.trim()
 }
 
+function parseBoundCalendar(raw: Record<string, unknown>, recurrence: ProactivityRecurrence,
+  nativeText: string | undefined): CalendarReminderBinding | undefined {
+  if (raw.calendarReminder === undefined) return undefined
+  const binding = parseCalendarReminderBinding(raw.calendarReminder)
+  const runAt = raw.nextRunAt ?? raw.runAt
+  const due = typeof runAt === 'string' ? Date.parse(runAt) : NaN
+  if (!binding || recurrence.kind !== 'once' || raw.targetAgentId !== binding.ownerAgentId || raw.catchUp !== 'latest'
+    || nativeText !== calendarReminderText(binding) || !Number.isFinite(due)
+    || due < Date.parse(binding.startAt) - binding.leadMinutes * 60_000 || due > Date.parse(binding.endAt)) {
+    throw Error('Invalid calendar-bound native reminder scope or time')
+  }
+  return binding
+}
+
 /** Validate a literal, single-line label before it enters an approval or the durable ledger.
  * @param value - Untrusted proposed initiative label.
  * @returns Canonical NFC single-line label.
@@ -472,6 +495,7 @@ function parseTask(raw: unknown): ProactivityTask {
   const recurrence = parseRecurrence(raw.recurrence)
   const history = parseHistory(raw.history)
   const nativeReminderText=parseNativeReminder(raw,recurrence)
+  const calendarReminder = parseBoundCalendar(raw, recurrence, nativeReminderText)
   if (raw.revealAt !== undefined && typeof raw.revealAt !== 'string') throw new Error('invalid revealAt')
   if (raw.preparationInstruction !== undefined && typeof raw.preparationInstruction !== 'string') throw new Error('invalid preparationInstruction')
   if (raw.prepareLeadMs !== undefined && typeof raw.prepareLeadMs !== 'number') throw new Error('invalid prepareLeadMs')
@@ -546,6 +570,7 @@ function parseTask(raw: unknown): ProactivityTask {
     ...((raw.executionPolicy === 'companion-local' || raw.executionPolicy === 'companion-resident') ? { executionPolicy: raw.executionPolicy } : {}),
     ...(raw.companionLocalVideo === true ? { companionLocalVideo: true } : {}),
     ...(nativeReminderText===undefined?{}:{ nativeReminderText }),
+    ...(calendarReminder === undefined ? {} : { calendarReminder }),
     ...(initiative === undefined ? {} : { initiative }),
     ...(missionScope === undefined ? {} : { missionScope: missionScope as unknown as ScheduledMissionScope }),
     ...(raw.attentionMode === undefined ? {} : { attentionMode: raw.attentionMode }),
@@ -731,6 +756,7 @@ export class ProactivityEngine {
       if (input.executionPolicy === 'companion-resident' && (input.createdBy !== 'system' || input.delivery !== 'work' || input.condition !== undefined || input.preparationInstruction !== undefined)) throw new Error('invalid companion-resident policy')
       const nativeReminderText=parseNativeReminder({ ...input,delivery:input.delivery??'chat',
         visibility:input.visibility??'visible',catchUp:input.catchUp??'latest' },normalizedRecurrence)
+      const calendarReminder = parseBoundCalendar({ ...input, catchUp: input.catchUp ?? 'latest' }, normalizedRecurrence, nativeReminderText)
       const initiativeRequest:unknown=input.companionInitiative
       const draftsRequest:unknown=input.companionInitiativeDrafts
       const rawName: unknown = input.companionInitiativeName
@@ -778,6 +804,7 @@ export class ProactivityEngine {
         ...(input.executionPolicy === undefined ? {} : { executionPolicy: input.executionPolicy }),
         ...(input.companionLocalVideo === true ? { companionLocalVideo: true } : {}),
         ...(nativeReminderText===undefined?{}:{ nativeReminderText }),
+        ...(calendarReminder === undefined ? {} : { calendarReminder }),
         ...(input.companionInitiative === true ? { initiative: { revision:0, guidance:[],
           ...(name === undefined ? {} : { name }),
           ...(draftsRequest===true?{ draftsAllowed:true as const }:{}) } } : {}),
@@ -812,8 +839,15 @@ export class ProactivityEngine {
           && JSON.stringify(candidate.recurrence) === JSON.stringify(task.recurrence))
         if (equivalent !== undefined) return cloneTask(equivalent)
       }
-      if(task.nativeReminderText!==undefined){
-        const same=snapshot.tasks.find(candidate=>candidate.nativeReminderText===task.nativeReminderText
+      if (task.calendarReminder !== undefined) {
+        const key = calendarReminderKey(task.calendarReminder)
+        const same = snapshot.tasks.find(candidate => candidate.calendarReminder !== undefined
+          && calendarReminderKey(candidate.calendarReminder) === key)
+        if (same !== undefined) return cloneTask(same)
+      }
+      if(task.nativeReminderText!==undefined && task.calendarReminder === undefined){
+        const same=snapshot.tasks.find(candidate=>candidate.calendarReminder === undefined
+          &&candidate.nativeReminderText===task.nativeReminderText
           &&candidate.targetAgentId===task.targetAgentId&&candidate.nextRunAt===task.nextRunAt&&candidate.catchUp===task.catchUp
           &&JSON.stringify(candidate.recurrence)===JSON.stringify(task.recurrence)
           &&['scheduled','running','paused'].includes(candidate.status))
@@ -976,7 +1010,8 @@ export class ProactivityEngine {
       const current = snapshot.tasks.find(task => task.id === id)
       const now = new Date()
       if (current === undefined || current.visibility !== 'visible' || current.createdBy === 'system'
-        || current.condition !== undefined || current.preparationInstruction !== undefined || current.missionScope !== undefined
+        || current.calendarReminder !== undefined || current.condition !== undefined
+        || current.preparationInstruction !== undefined || current.missionScope !== undefined
         || current.executionPolicy === 'companion-resident' || current.initiative !== undefined || current.companionLocalVideo === true || (current.status !== 'scheduled' && current.status !== 'paused')
         || (requireScheduled && current.status !== 'scheduled')
         || (current.status === 'scheduled' && Date.parse(current.nextRunAt) <= now.getTime())) {
@@ -1101,6 +1136,22 @@ export class ProactivityEngine {
           return cloneTask(next)
         }
         const externallyStopped = current.status === 'cancelled' || current.status === 'paused'
+        if (result.calendarReschedule !== undefined) {
+          if (externallyStopped) return cloneTask(current)
+          const plan = result.calendarReschedule
+          const binding = parseBoundCalendar({ ...current, calendarReminder: plan.binding,
+            nextRunAt: plan.runAt }, current.recurrence, plan.text)
+          if (phase !== 'deliver' || current.status !== 'running' || !current.calendarReminder || !binding
+            || calendarReminderKey(binding) !== calendarReminderKey(current.calendarReminder)
+            || binding.leadMinutes !== current.calendarReminder.leadMinutes || Date.parse(plan.runAt) <= Date.parse(scheduledFor)) {
+            throw Error('Invalid calendar reminder reschedule')
+          }
+          const next: ProactivityTask = { ...current, calendarReminder: binding, nativeReminderText: plan.text,
+            title: ('Recordatorio: ' + binding.title).slice(0, 120), nextRunAt: iso(plan.runAt, 'calendar reschedule'),
+            status: 'scheduled', updatedAt: finishedAt }
+          await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
+          return cloneTask(next)
+        }
         let draft:InitiativeDraft|undefined
         if(!externallyStopped&&current.status==='running'&&phase==='deliver'
           &&leased.initiative?.draftsAllowed===true&&current.initiative?.draftsAllowed===true
