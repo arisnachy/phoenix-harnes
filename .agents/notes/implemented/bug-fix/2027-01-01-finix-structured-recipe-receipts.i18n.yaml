@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2027-01-01-finix-structured-recipe-receipts.md
-2027-01-01-finix-structured-recipe-receipts.md: 5c9fc5f2975b2195fb563cdf7a7a11821444aa18
-2027-01-01-finix-structured-recipe-receipts.zh.md: e90e2a2650e0e3bade0ab10bf49aa39d9bca8bd0
+2027-01-01-finix-structured-recipe-receipts.md: 1a918e27b8146ee6874e91c392010b16b12d5ddb
+2027-01-01-finix-structured-recipe-receipts.zh.md: 5f3f211c43e617ea9b3b406911e904967bfacb19

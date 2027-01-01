@@ -3,7 +3,7 @@ import { Context } from '@phoenix-ai/cordis'
 import { createScope } from '@phoenix-ai/dsh-scope'
 import AgentRegistry, { emitAgentEvent, type Agent } from '@phoenix-ai/dsh-agent'
 import AgentLoop from '@phoenix-ai/dsh-agent-loop'
-import LlmRuntime, { CallId, createUserMessage, LlmAdapter } from '@phoenix-ai/dsh-llm'
+import LlmRuntime, { CallId, createUserMessage, createToolResultMessage, LlmAdapter } from '@phoenix-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@phoenix-ai/dsh-llm'
 import { CodeRuntime } from '@phoenix-ai/dsh-code-runtime'
 import type { CodeRunRequest, CodeRunResult } from '@phoenix-ai/dsh-code-runtime'
@@ -2680,5 +2680,74 @@ it('never restores a revoked personal read or file write merely because a reques
     await idle
     const second = adapter.requests[1]?.tools?.map(item => item.name) ?? []
     expect(second).not.toContain('write')
+  } finally { disposeRestriction(); await ctx.fiber.dispose() }
+})
+
+
+it.each([
+  ['Prueba privada y ficticia. Crea una herramienta numérica original, reutilizable y temporal para calcular cuántas unidades reponer. No instales nada.', true],
+  ['Create a temporary numerical tool for a local calculation.', true],
+  ["Create a temporary numerical tool. Don't create files.", true],
+  ['No crees una herramienta numérica temporal.', false],
+  ['Crea una herramienta numérica temporal. No la crees.', false],
+  ['Explícame cómo crear una herramienta numérica temporal.', false],
+  ['Crea una herramienta de metal para mi casa.', false],
+  ['Crea una herramienta numérica persistente para la biblioteca.', false],
+] as const)('offers only the temporary numeric tool schema for a direct bounded request: %s', async (text, expected) => {
+  const { ctx, agent } = await mount()
+  Object.assign(agent, { options: { provider: 'phoenix-local' } })
+  for (const name of ['phoenix_tool_factory', 'phoenix_self_tool_library', 'pwsh', 'write']) ctx.tools.register(tool(name))
+  try {
+    const assembly = await ctx.systemPrompt.assemble({ scope: agent, incomingUserText: text, requestProvider: 'phoenix-local' })
+    const names = assembly.tools.map(item => item.name)
+    expect(names.includes('phoenix_tool_factory')).toBe(expected)
+    expect(names).not.toContain('phoenix_self_tool_library')
+  } finally { await ctx.fiber.dispose() }
+})
+
+it.each([
+  [true, 'Ahora usa esa misma herramienta temporal que acabas de crear, sin volver a crearla, para calcular 30 y 17.', true],
+  [false, 'Ahora usa esa misma herramienta temporal que acabas de crear, sin volver a crearla, para calcular 30 y 17.', false],
+  [true, 'Usa restock para calcular 30 y 17.', true],
+  [true, 'Usa esa misma herramienta temporal. No la uses.', false],
+  [true, 'Usa esa misma herramienta temporal. No uses internet.', true],
+  [true, 'Explica cómo usar esa misma herramienta temporal.', false],
+  [false, 'Usa restock para calcular 30 y 17.', false],
+] as const)('reoffers a temporary numeric tool only with an actual same-session creation: %s / %s', async (proof, text, expected) => {
+  const { ctx, agent } = await mount()
+  await ctx.plugin(SessionStore)
+  Object.assign(agent, { options: { provider: 'phoenix-local' }, session: ctx.sessions.create() })
+  for (const name of ['phoenix_tool_factory', 'phoenix_self_tool_library', 'system_runtime_inspect']) ctx.tools.register(tool(name))
+  if (proof) {
+    const callId = CallId('made')
+    agent.session.append('tool/call', { turn: 1, step: 1, name: 'phoenix_tool_factory', callId,
+      arguments: JSON.stringify({ operation: 'create', payload: { id: 'restock' } }) })
+    agent.session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({ callId, isError: false,
+      content: [{ type: 'text', text: JSON.stringify({ id: 'restock', fixturesPassed: 3, deterministic: true,
+        persistent: false, externalPermissions: false }) }] }) }, { surfaceOp: 'append' })
+  }
+  try {
+    const assembly = await ctx.systemPrompt.assemble({ scope: agent, requestProvider: 'phoenix-local',
+      incomingUserText: text })
+    const names = assembly.tools.map(item => item.name)
+    expect(names.includes('phoenix_tool_factory')).toBe(expected)
+    expect(names).not.toContain('phoenix_self_tool_library')
+  } finally { await ctx.fiber.dispose() }
+})
+
+
+it('never restores a temporary numeric tool denied by the active scope', async () => {
+  const adapter = new NavigationAdapter([{ text: 'Done.' }])
+  const ctx = await mountAgentLoop(adapter)
+  for (const name of ['phoenix_tool_factory', 'phoenix_self_tool_library']) ctx.tools.register(tool(name))
+  const agent = ctx.agentLoop.create(SessionId('temporary-numeric-denied'), { provider: 'phoenix-local', model: 'navigation-test' })
+  const disposeRestriction = agent.ctx.tools.restrict({ deny: ['phoenix_tool_factory'] })
+  try {
+    const idle = waitForIdle(ctx, agent)
+    agent.followup(message('Crea una herramienta numérica temporal para una prueba local.', { kind: 'user' }))
+    await idle
+    const names = adapter.requests[0]?.tools?.map(item => item.name) ?? []
+    expect(names).not.toContain('phoenix_tool_factory')
+    expect(names).not.toContain('phoenix_self_tool_library')
   } finally { disposeRestriction(); await ctx.fiber.dispose() }
 })
