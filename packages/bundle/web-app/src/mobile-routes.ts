@@ -70,7 +70,8 @@ export function rememberedInterface(gateway:RememberedGateway,addresses=mobileAd
 function owner(req:IncomingMessage,post:boolean):boolean{
   if(!miniBrowserRequestAllowed({ remoteAddress:req.socket.remoteAddress,host:req.headers.host,origin:req.headers.origin,
     marker:post?miniBrowserSingleHeader(req.headers['x-phoenix-mini-browser']):'1',fetchSite:req.headers['sec-fetch-site'] }))return false
-  return !post || (req.headers.origin==='http://'+req.headers.host||req.headers.origin==='https://'+req.headers.host)&&req.headers['content-type']==='application/json'
+  const host=req.headers.host
+  return !post || typeof host==='string'&&(req.headers.origin==='http://'+host||req.headers.origin==='https://'+host)&&req.headers['content-type']==='application/json'
 }
 function json(res:ServerResponse,code:number,data:unknown){res.writeHead(code,{ 'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff' });res.end(JSON.stringify(data))}
 async function body(req:IncomingMessage){let size=0;const parts:Buffer[]=[];for await(const c of req as AsyncIterable<Buffer>){size+=c.length;if(size>4096)throw Error();parts.push(c)}const value:unknown=JSON.parse(Buffer.concat(parts).toString('utf8'));if(!record(value))throw Error();return value}
@@ -142,8 +143,8 @@ export function registerMobileRoutes(ctx:Context):void{
     const manager=await embeddedManager
     if(manager?.enabled){await manager.reconnect();await ensureMigration().catch(()=>{})}
   }
-  ctx.on('session/durably-deleted',(id,createEmpty)=>mobile.deleted(id,createEmpty))
-  const resolveAgent=(id:string)=>ctx.agents?.get(SessionId(id))
+  ctx.on('session/durably-deleted',(id,createEmpty)=>{mobile.deleted(id,createEmpty)})
+  const resolveAgent=(id:string)=>ctx.agents.get(SessionId(id))
   const resumeAgent=async(id:string):Promise<void>=>{
     const lookup=ctx.get('typert')?.lookups.get('agent')
     if(!lookup)throw Error('Session resolver unavailable')
@@ -165,6 +166,9 @@ export function registerMobileRoutes(ctx:Context):void{
   let disposed=false
   let disabled=false
   let migrating:Promise<void>|undefined
+  // Owner stop/disposal and migration may change while an awaited operation is pending.
+  const stopping=():boolean=>disposed||disabled
+  const currentMigration=():Promise<void>|undefined=>migrating
   function migrationControl(pending:PendingGatewayMigration,persist:EncryptedPairingStore){
     return { offer:pending.offer,acknowledge:(device:string,offer:string)=>{
       if(store!==persist||disabled||disposed)throw Error('Migration stopped')
@@ -183,19 +187,22 @@ export function registerMobileRoutes(ctx:Context):void{
     if(completed){remembered=completed;mobile.promoteEmbeddedMigration(pending.offer)}
   }
   async function ensureMigration():Promise<void>{
-    if(migrating)return migrating
+    const existing=currentMigration()
+    if(existing)return existing
     const persist=store,source=remembered
-    if(disposed||disabled||!persist||!source||source.transport==='embedded'||!mobile.status().active||mobile.status().transport==='embedded')return
+    if(stopping()||!persist||!source||source.transport==='embedded'||!mobile.status().active||mobile.status().transport==='embedded')return
+    const canMigrate=():boolean=>!stopping()&&store===persist&&remembered===source
     const manager=await embeddedManager
     const address=manager?.snapshot().address
     if(!manager?.enabled||!address||!manager.isCurrent(address)||source.address===address)return
-    if(migrating)return migrating
+    const ongoing=currentMigration()
+    if(ongoing)return ongoing
     migrating=(async()=>{
-      if(disposed||disabled||store!==persist||remembered!==source)return
+      if(!canMigrate())return
       let pending=persist.pendingMigration()
       if(!pending){
         const tls=await certificate(address,true,manager)
-        if(disposed||disabled||store!==persist||remembered!==source||!manager.isCurrent(address))return
+        if(!canMigrate()||!manager.isCurrent(address))return
         pending=persist.prepareMigration({ address,overlay:true,transport:'embedded',...tls })
       }
       if(pending.target.address!==address||!manager.isCurrent(address))return
@@ -206,8 +213,12 @@ export function registerMobileRoutes(ctx:Context):void{
     return migrating
   }
   async function startGateway(selected:MobileAddress,tls:{ cert:string;key:string },
-    persist?:EncryptedPairingStore,embedded?:EmbeddedNetworkManager,migration?:PendingGatewayMigration){
+    persist?:EncryptedPairingStore,embedded?:EmbeddedNetworkManager,migration?:PendingGatewayMigration,
+    canStart:()=>boolean=()=>true):Promise<boolean>{
+    if(!canStart())return false
     const { profile,apk }=await release()
+    // Do not reopen a private listener if the owner stopped or disposed while checking the APK.
+    if(!canStart())return false
     const local=profile.voice
     const asr=local?new LocalAsr(local.asrPython,['-I',resolve(runtimeDir,'local-asr.py'),local.asrModel]):undefined
     const tts=local?new ResidentTts(local.ttsPython,['-I',resolve(runtimeDir,'local-piper.py'),local.ttsModel]):undefined
@@ -246,34 +257,41 @@ export function registerMobileRoutes(ctx:Context):void{
         ...(asr&&tts?{ recognize:asr.recognize,synthesize:tts.synthesize,prepareVoice:()=>{asr.warm();tts.warm()},
           closeVoice:()=>{asr.close();tts.close()} }:{}) })
     }catch(error){asr?.close();tts?.close();throw error}
+    return true
   }
   async function restore():Promise<void>{
-    if(disposed||disabled||mobile.status().active||!rememberedOptIn(profileDir()))return
+    if(stopping()||mobile.status().active||!rememberedOptIn(profileDir()))return
     if(!store){
       store=await openRememberedStore(profileDir())
       if(!store)throw Error('Saved mobile store unavailable')
       remembered=store.gateway()
       if(!remembered)throw Error('Saved mobile gateway unavailable')
     }
-    if(!remembered||disposed||disabled)return
-    const manager=remembered.transport==='embedded'?await embeddedManager:undefined
-    if(remembered.transport==='embedded'&&!manager?.enabled)return
+    const persist=store,source=remembered
+    if(!source||stopping())return
+    const canRestore=():boolean=>!stopping()&&store===persist&&remembered===source
+    const manager=source.transport==='embedded'?await embeddedManager:undefined
+    if(!canRestore()||(source.transport==='embedded'&&!manager?.enabled))return
     if(manager)await manager.reconnect()
+    if(!canRestore())return
     const addresses=await availableAddresses()
-    if(rememberedInterface(remembered,addresses)){
-      await startGateway(remembered,remembered,store,manager)
-      if(!remembered.transport)await ensureMigration().catch(()=>{})
-    }else if(remembered.transport===undefined&&store){
+    if(!canRestore())return
+    let started=false
+    if(rememberedInterface(source,addresses)){
+      started=await startGateway(source,source,persist,manager,undefined,canRestore)
+      if(started&&!source.transport&&canRestore())await ensureMigration().catch(()=>{})
+    }else if(source.transport===undefined){
       // A phone which already proved the embedded route can recover even if
       // the system Tailscale interface is unavailable during a reboot.
-      const pending=store.pendingMigration(),privateManager=await embeddedManager
-      if(!pending||!privateManager?.enabled||!privateManager.isCurrent(pending.target.address)
+      const pending=persist.pendingMigration(),privateManager=await embeddedManager
+      if(!canRestore()||!pending||!privateManager?.enabled||!privateManager.isCurrent(pending.target.address)
         ||!rememberedInterface(pending.target,addresses))return
-      await startGateway(pending.target,pending.target,store,privateManager,pending)
-      promoteIfComplete(pending,store)
-    }else return
+      started=await startGateway(pending.target,pending.target,persist,privateManager,pending,canRestore)
+      if(started)promoteIfComplete(pending,persist)
+    }
+    if(!started)return
     recoveryError=false
-    if(disposed||disabled)mobile.suspend()
+    if(stopping())mobile.suspend()
   }
   function scheduleRestore(){
     if(restoreInFlight||disposed||disabled||mobile.status().active)return
@@ -301,7 +319,7 @@ export function registerMobileRoutes(ctx:Context):void{
         const tailscaleInstalled=process.platform==='win32'&&existsSync(join(process.env.ProgramFiles??'C:\\Program Files','Tailscale','tailscale.exe'))
         const result={ ready:!!published,active:state.active,confirmed:state.devices.filter(device=>device.confirmed).length,
           privateOverlay:addresses.some(item=>item.overlay),lan:addresses.some(item=>!item.overlay),tailscaleInstalled,
-          remembered:!!remembered,recoveryError,sessionAvailable:(ctx.agents?.list()??[]).length>0,embedded:await embeddedStatus() }
+          remembered:!!remembered,recoveryError,sessionAvailable:ctx.agents.list().length>0,embedded:await embeddedStatus() }
         // This read-only setup surface never emits a pairing token, device ID, local IP or temporary private download.
         const download=published?.profile.downloadCommit && data.action==='setup-download'
           ? await publicReleaseQr(published.profile.downloadCommit,published.profile.apkSha256):undefined
@@ -310,7 +328,7 @@ export function registerMobileRoutes(ctx:Context):void{
       if(data.action==='status'){
         const ready=await release().then(()=>true,()=>false)
         json(res,200,{ ...mobile.status(),ready,rememberAvailable:rememberedPairingAvailable(),remembered:!!remembered,recoveryError,
-          embedded:await embeddedStatus(),addresses:await availableAddresses(),sessions:(ctx.agents?.list()??[]).map(a=>({ id:a.id,label:String(a.id).slice(0,16)+' · '+a.status })) });return
+          embedded:await embeddedStatus(),addresses:await availableAddresses(),sessions:ctx.agents.list().map(a=>({ id:a.id,label:String(a.id).slice(0,16)+' · '+a.status })) });return
       }
       if(data.action==='embedded-status'||data.action==='embedded-enable'||data.action==='embedded-login'||data.action==='embedded-disable'){
         const manager=await embeddedManager
@@ -389,7 +407,7 @@ export function registerMobileRoutes(ctx:Context):void{
     scheduleRestore()
     void refreshEmbedded()
     const retry=setInterval(()=>{void refreshEmbedded();if(!mobile.status().active&&!disabled)scheduleRestore()},15000)
-    retry.unref?.()
+    retry.unref()
     return ()=>{
       disposed=true;disabled=true;clearInterval(retry);mobile.suspend();dispose();void embeddedManager.then(manager=>manager?.shutdown())
       const releaseStore=()=>{store?.close();store=undefined}
