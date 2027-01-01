@@ -6,8 +6,17 @@ const UNSAFE_KEYS=new Set(['__proto__','prototype','constructor'])
 type Obj=Record<string,unknown>
 function fail(code:string):never{throw Error(`FLOW_${code}`)}
 function required<T>(v:T|undefined,code:string):T{if(v===undefined)return fail(code);return v}
+/**
+ * Recursively freeze trusted, freshly normalized JSON data only.
+ * @param v - normalized value owned by the caller.
+ * @returns the immutable value.
+ */
 function freeze<T>(v:T):T{if(v!==null&&typeof v==='object'){for(const item of Object.values(v))freeze(item);Object.freeze(v)}return v}
-/** Reject prototype-bearing objects, symbols, hidden properties and accessors before reading. */
+/**
+ * Reject prototype-bearing objects, symbols, hidden properties and accessors before reading.
+ * @param raw - already-parsed JSON-compatible record, never a live proxy.
+ * @returns the checked own-data record; not a copy.
+ */
 function obj(raw:unknown):Obj{
   if(raw===null||typeof raw!=='object'||Array.isArray(raw))return fail('OBJECT')
   const proto:unknown=Object.getPrototypeOf(raw)
@@ -20,13 +29,31 @@ function obj(raw:unknown):Obj{
   }
   return raw as Obj
 }
+/**
+ * Reject unknown or missing fields in a strict JSON record.
+ * @param raw - already-parsed JSON object.
+ * @param required - allowed keys that must appear.
+ * @param optional - additional allowed keys.
+ * @returns the checked own-data record; not a copy.
+ */
 function fields(raw:unknown,required:readonly string[],optional:readonly string[]=[]):Obj{
   const v=obj(raw),allowed=new Set([...required,...optional])
   if(required.some(k=>!Object.hasOwn(v,k))||Object.keys(v).some(k=>!allowed.has(k)))return fail('FIELD')
   return v
 }
+/**
+ * Check a bounded safe identifier.
+ * @param v - untrusted identifier value.
+ * @returns the validated identifier.
+ */
 function id(v:unknown):string{if(typeof v!=='string'||!ID.test(v)||UNSAFE_KEYS.has(v))return fail('ID');return v}
 function integer(v:unknown,max=Number.MAX_SAFE_INTEGER):number{if(typeof v!=='number'||!Number.isSafeInteger(v)||v<1||v>max)return fail('LIMIT');return v}
+/**
+ * Check a nonempty, bounded array of own data before reading elements.
+ * @param raw - already-parsed JSON array.
+ * @param max - maximum allowed number of elements.
+ * @returns the checked array; not a copy.
+ */
 function array(raw:unknown,max:number):unknown[]{
   if(!Array.isArray(raw)||Object.getPrototypeOf(raw)!==Array.prototype||raw.length<1||raw.length>max)return fail('LIMIT')
   const descriptors=Object.getOwnPropertyDescriptors(raw)
@@ -60,6 +87,12 @@ function references(n:FlowNode):FlowRef[]{
   const refs=n.when?[n.when.ref]:[]
   switch(n.kind){case 'input':return refs;case 'recipe':return refs.concat(Object.values(n.inputs));case 'condition':return refs.concat(n.left,n.right);case 'join':return refs.concat(n.sources)}
 }
+/**
+ * Read only an own field from a validated data record.
+ * @param r - checked or normalized record.
+ * @param k - requested key.
+ * @returns the value or undefined if absent.
+ */
 function own<T>(r:Readonly<Record<string,T>>,k:string):T|undefined{return Object.hasOwn(r,k)?r[k]:undefined}
 /**
  * Validate and normalize bounded declarative JSON data without conferring execution authority.
@@ -99,7 +132,7 @@ const unknown:FlowSimValue=Object.freeze({ kind:'unknown' }),unreachable:FlowSim
 export function readSimulatedFlowPort(values:ReadonlyMap<string,Readonly<Record<string,FlowSimValue>>>,ref:FlowRef):FlowSimValue{
   return own(values.get(ref.node)??{},ref.port)??unknown
 }
-function value(v:unknown,t:FlowPortType):FlowValue{if(typeof v!==t||(typeof v==='number'&&(!Number.isFinite(v)||Math.abs(v)>1e12))||(typeof v==='string'&&v.length>MAX_VALUE_LEN))return fail('VALUE');return v as FlowValue}
+function value(v:unknown,t:FlowPortType):FlowValue{if(typeof v!==t||(typeof v==='number'&&(!Number.isFinite(v)||Math.abs(v)>1e12))||(typeof v==='string'&&v.length>MAX_VALUE_LEN))return fail('VALUE');return Object.is(v,-0)?0:v as FlowValue}
 /**
  * Simulate reachability without invoking a recipe, tool, script or model.
  * @param raw - a declarative flow definition parsed from a size-limited JSON message.
@@ -107,9 +140,8 @@ function value(v:unknown,t:FlowPortType):FlowValue{if(typeof v!==t||(typeof v===
  * @returns immutable known, unknown and unreachable values; no execution receipts.
  */
 export function simulateFlow(raw:unknown,inputs:unknown):FlowSimulation{
-  const { definition:f,order }=validateFlowDefinition(raw),data=obj(inputs)
-  if(!sameKeys(data,f.inputSchema))return fail('FIELD')
-  const initial=new Map(Object.entries(f.inputSchema).map(([k,t])=>[k,value(data[k],t)]))
+  const { definition:f,order }=validateFlowDefinition(raw)
+  const initial=new Map(Object.entries(validateFlowValues(f.inputSchema,inputs)))
   const byId=new Map(f.nodes.map(n=>[n.id,n])),values=new Map<string,Record<string,FlowSimValue>>(),nodes:FlowSimulation['nodes'][number][]=[]
   const get=(r:FlowRef):FlowSimValue=>readSimulatedFlowPort(values,r)
   for(const name of order){
@@ -144,4 +176,22 @@ export function simulateFlow(raw:unknown,inputs:unknown):FlowSimulation{
     nodes,outputs:Object.fromEntries(Object.entries(f.outputRefs).map(([k,r])=>[k,get(r)])),
     simulationOnly:true,executionAuthorized:false,effectsExecuted:0,
   })
+}
+/**
+ * Validate and copy scalar values against a previously validated schema.
+ * @param types - validated scalar field schema.
+ * @param raw - already-parsed JSON data with exactly the declared fields, or a nonempty patch.
+ * @param partial - permit a nonempty subset of declared keys only.
+ * @returns a new immutable record of typed values.
+ */
+export function validateFlowValues(types:FlowSchema,raw:unknown,partial=false):Readonly<Record<string,FlowValue>>{
+  const v=obj(raw),keys=Object.keys(v)
+  if(partial?keys.length===0:!sameKeys(v,types))return fail('FIELD')
+  return freeze(Object.fromEntries(keys.map(k=>[k,value(v[k],required(own(types,k),'FIELD'))])))
+}
+
+// Shared strict JSON ingress primitives; not an authorization service.
+export {
+  obj as parseFlowObject, fields as parseFlowFields, id as parseFlowId,
+  array as parseFlowArray, freeze as freezeFlowData, own as readFlowOwn,
 }
