@@ -5,6 +5,8 @@ import { expect, it } from 'vitest'
 import { launchWebScaffold } from './scaffold.ts'
 import { connectFreshWorkspace, newEnglishPage } from './support.ts'
 import { effectiveApprovalPolicy } from '@phoenix-ai/dsh-user-approval'
+import type {} from '@phoenix-ai/dsh-permission-presets'
+import type {} from '@phoenix-ai/dsh-sandbox-policy'
 
 it('enables full local access through the actual menu while preserving interactive authorization', async () => {
   const scaffold = await launchWebScaffold()
