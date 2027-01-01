@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "13b577a81bbe3cb532d18a0b390628bc8754fef9",
-  "publishedAt": "2027-01-01T02:40:08Z",
+  "sourceCommit": "95442c7579aa3438d73a4581428302bec58873c9",
+  "publishedAt": "2027-01-01T04:42:04Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,18 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "95442c7579aa3438d73a4581428302bec58873c9",
+      "publishedAt": "2027-01-01T04:42:04Z",
+      "summary": "feat(ask): session-authorized image comparisons with legacy-safe choices (#2903)",
+      "prNumber": 2903,
+      "changes": [
+        "feat(proactivity): durable native Calendar reminders (#2901)",
+        "fix(web): interactive full access and native editorial verification (#2902)",
+        "feat(ask): session-authorized image comparisons with legacy-safe choices (#2903)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "13b577a81bbe3cb532d18a0b390628bc8754fef9",
       "publishedAt": "2027-01-01T02:40:08Z",
