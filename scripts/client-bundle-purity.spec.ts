@@ -155,6 +155,14 @@ describe('client bundle purity gate', () => {
     expect(resolveId('@phoenix-ai/dsh-user-questions/types')).toBeNull()
   })
 
+  it('admits only the deterministic workflow Flow contract, not the Host workflow package', () => {
+    expect(resolveId('@phoenix-ai/dsh-workflow/flow')).toBeNull()
+    expect(() => resolveId('@phoenix-ai/dsh-workflow')).toThrow(/purity/)
+    expect(() => resolveId('@phoenix-ai/dsh-workflow/types')).toThrow(/purity/)
+    expect(() => resolveId('@phoenix-ai/dsh-workflow/flow/nested')).toThrow(/purity/)
+    expect(() => resolveId('@phoenix-ai/dsh-workflow/client')).toThrow(/purity/)
+  })
+
   it('lets exact generated Remote contributions inline without admitting their package implementation', () => {
     expect(resolveId('@phoenix-ai/dsh-goal/remote')).toBeNull()
     expect(() => resolveId('@phoenix-ai/dsh-goal')).toThrow(/purity/)

@@ -14,6 +14,10 @@ import { GeoMap, parseGeoMapSpec, type GeoMapSpec } from './GeoMap.tsx'
 import { SceneMap, parseSceneMapSpec, type SceneMapSpec } from './SceneMap.tsx'
 import { DiagramSurface, parseDiagramSpec, type DiagramSpec } from './DiagramSurface.tsx'
 import { GenerativeCanvas, parseCanvasSpec, type CanvasAction, type CanvasSpec } from './GenerativeCanvas.tsx'
+import { FlowSimulation } from './FlowSimulation.tsx'
+import { parseFlowSimulationSpec, withinFlowPreviewBudget, flowJsonMarker, type FlowJsonMarker, type FlowSimulationSpec } from './FlowSimulationSpec.ts'
+import type { ChatViewSlotProps } from '../contract/slots.ts'
+import { es } from '../locales.ts'
 import { VisualIntelligence } from './VisualIntelligence.tsx'
 import { VisualDeliveryBoundary } from './VisualDeliveryBoundary.tsx'
 import { parseVisualIntelligence, type VisualIntelligenceSpec } from './VisualIntelligenceContract.ts'
@@ -23,18 +27,31 @@ import { SportsGameCenter } from './SportsGameCenter.tsx'
 import { SportsWinProbability } from './SportsWinProbability.tsx'
 import { validTrackedPick,type SportsTrackedPick } from './SportsBetProgress.tsx'
 import { SportsTicketLiveTracker,type TicketDailyResearchBoard } from './SportsTicketLiveTracker.tsx'
-import {SportsLeagueBadge} from './SportsLeagueIdentity.tsx'
-import {ForecastTicketScope,ForecastTicketSummary,ForecastTicketLegStatus} from './SportsForecastLive.tsx'
-import {SportsMarkedMatch} from './SportsMarkedMatch.tsx'
-import {importSportsForecast} from './SportsForecastAutoLink.ts'
-export {sportsFavoriteSide} from './SportsMarkedMatch.tsx'
+import { SportsLeagueBadge } from './SportsLeagueIdentity.tsx'
+import { ForecastTicketScope,ForecastTicketSummary,ForecastTicketLegStatus } from './SportsForecastLive.tsx'
+import { SportsMarkedMatch } from './SportsMarkedMatch.tsx'
+import { importSportsForecast } from './SportsForecastAutoLink.ts'
+export { sportsFavoriteSide } from './SportsMarkedMatch.tsx'
 import { SportsNewsPanel } from './SportsNewsPanel.tsx'
 import { SportsOddsDisplay } from './SportsOddsDisplay.tsx'
-import {SportsResearchTable,type SportsResearchTableProps} from './SportsResearchTable.tsx'
+import { SportsResearchTable,type SportsResearchTableProps } from './SportsResearchTable.tsx'
 
 const MAX_UI_BLOCKS = 6
 const MAX_TEXT = 1200
 const MAX_SHORT_TEXT = 180
+
+// Shared legacy component selector; keep exactly the established component names.
+const LEGACY_UI_COMPONENTS = [
+  'visual_intelligence', 'ui_canvas', 'scale_form', 'smart_form',
+  'smart_form_library', 'adaptive_app', 'adaptive_form', 'adaptive_control',
+  'adaptive_field_result', 'spreadsheet', 'spreadsheet_patch', 'space_patch',
+  'geo_map', 'scene_map', 'diagram', 'status_pill',
+  'agent_line', 'smart_card', 'metric_card', 'event_card',
+  'comparison', 'timeline', 'sports_espn_dashboard', 'sports_game_card',
+  'sports_schedule_card', 'sports_ticket_card', 'sports_ticket_bundle_card', 'sports_odds_card',
+].join('|')
+const legacyComponentMarker = String.raw`"component"\s*:\s*"(?:${LEGACY_UI_COMPONENTS})"`
+
 
 type Status = 'positive' | 'neutral' | 'warning' | 'negative' | 'info'
 
@@ -109,116 +126,227 @@ type SportsLineup = { team:string;confirmed:boolean;players:SportsPlayer[] }
 type SportsBullpen = { team:string;pitchers:SportsPlayer[];note:string }
 type SportsResearch = { favorite:string;method:string;source:string;evidence:string[] }
 type SportsGameCard = {
-  component: 'sports_game_card'; version: 1
+  component: 'sports_game_card'
+  version: 1
   props: {
-    title: string; subtitle?: string; status?: string; when: string; venue?: string
-    home: SportsSide; away: SportsSide; source: string
+    title: string
+    subtitle?: string
+    status?: string
+    when: string
+    venue?: string
+    home: SportsSide
+    away: SportsSide
+    source: string
     highlights?: Array<{ label: string; value: string; image?: string; detail?: string }>
-    pitchers?: SportsPitcher[]; lineups?: SportsLineup[]; bullpen?: SportsBullpen[]
-    sport?: string; league?: string; providerLeague?:string; eventDate?:string; phase?:'pre'|'in'|'post'; country?: string; eventId?: string; broadcast?: string; research?: SportsResearch; favorite?:string
+    pitchers?: SportsPitcher[]
+    lineups?: SportsLineup[]
+    bullpen?: SportsBullpen[]
+    sport?: string
+    league?: string
+    providerLeague?:string
+    eventDate?:string
+    phase?:'pre'|'in'|'post'
+    country?: string
+    eventId?: string
+    broadcast?: string
+    research?: SportsResearch
+    favorite?:string
     periods?: Array<{ label:string;away:string;home:string }>
-    note?: string; askPrompt?: string; trackedBets?: SportsTrackedPick[]
+    note?: string
+    askPrompt?: string
+    trackedBets?: SportsTrackedPick[]
   }
 }
 /** Compact, chat-only scoreboards. Individual matches keep sports_game_card unchanged. */
 type SportsScheduleEvent = {
-  eventId?:string;when:string;status?:string;phase?:'pre'|'in'|'post';venue?:string
-  away:SportsSide;home:SportsSide;featured?:string;favorite?:string;askPrompt?:string;trackedBets?:SportsTrackedPick[]
+  eventId?:string
+  when:string
+  status?:string
+  phase?:'pre'|'in'|'post'
+  venue?:string
+  away:SportsSide
+  home:SportsSide
+  featured?:string
+  favorite?:string
+  askPrompt?:string
+  trackedBets?:SportsTrackedPick[]
 }
 type SportsScheduleCard = {
-  component:'sports_schedule_card';version:1
+  component:'sports_schedule_card'
+  version:1
   props:{
-    title:string;date:string;sport?:string;league?:string;providerLeague?:string;source:string;total:number
-    events:SportsScheduleEvent[];note?:string
+    title:string
+    date:string
+    sport?:string
+    league?:string
+    providerLeague?:string
+    source:string
+    total:number
+    events:SportsScheduleEvent[]
+    note?:string
   }
 }
 
 /** Data-driven ESPN surface: templates expand with sections rather than one card per sport. */
 type SportsEspnItem = { label:string;value?:string;detail?:string;image?:string;href?:string;action?:{ label:string;prompt:string } }
 type SportsEspnSection = {
-  heading:string;kind:'metrics'|'list'|'articles';items:SportsEspnItem[]
+  heading:string
+  kind:'metrics'|'list'|'articles'
+  items:SportsEspnItem[]
 }
 type SportsEspnDashboard = {
-  component:'sports_espn_dashboard';version:1
+  component:'sports_espn_dashboard'
+  version:1
   props:{
     view:'team'|'player'|'event'|'standings'|'news'|'leaders'|'search'
-    title:string;subtitle:string;source:string;checkedAt:string
-    image?:string;sections:SportsEspnSection[];note:string
+    title:string
+    subtitle:string
+    source:string
+    checkedAt:string
+    image?:string
+    sections:SportsEspnSection[]
+    note:string
   }
 }
 
-type SportsResearchTableBlock = {component:'sports_research_table';version:1;
-  props:SportsResearchTableProps}
+type SportsResearchTableBlock = { component:'sports_research_table'
+  version:1
+  props:SportsResearchTableProps }
 
 type SportsOddsCard = {
-  component: 'sports_odds_card'; version: 1
-  props: { title:string;source:string;subtitle?:string;note:string
+  component: 'sports_odds_card'
+  version: 1
+  props: { title:string
+    source:string
+    subtitle?:string
+    note:string
     rows:Array<{ event:string;market:string;selection:string;bookmaker:string;price:string;point?:string }> }
 }
 /** Render-only projection of the server's fully sourced per-leg dossier. */
 type SportsTicketNarrative = {
-  eventId:string;selected:string;title:string
+  eventId:string
+  selected:string
+  title:string
   status:'documented'|'conditional'
   selectionWhy:string
   favorable:string[]
   contradictions:string[]
-  researchSteps?:Array<{key:string;title:string;critical:boolean;
-    state:'verified'|'partial'|'missing'|'conflict'|'stale';detail:string;sources?:string[];
-    group?:'universal'|'specialist'}>
-  news:Array<{headline:string;publisher:string;publishedAt:string|null;
-    articleUrl:string|null;imageUrl:string|null}>
-  globalNews:Array<{publisher:string;headline:string;indexedAt:string|null;articleUrl:string;status:string}>
-  externalOpinions:Array<{publisher:string;headline:string;publishedAt:string|null;
-    discoveryUrl:string;status:string}>
-  venue:{name:string|null;city:string|null;venueSplit:string;games:number;wins:number;losses:number}
-  directOpponentHistory:{status:string;note:string;games:number;wins:number;losses:number}
-  referee:{names:string[];bias:'not-assessed';note:string}
-  weather:{status:string;description:string;source:string|null}
-  imagery:{imageUrl:string|null;articleUrl:string|null;attribution:string|null}
-  percentage:{value:number|null;kind:string;warning:string}
-  externalModel:{provider:string;status:string;selection:string|null;
-    modelProbabilityPercent:number|null;updatedAt:string|null;sourceUrl:string|null}
-  sources:Array<{name:string;status:string;url:string|null}>
+  researchSteps?:Array<{ key:string
+    title:string
+    critical:boolean
+    state:'verified'|'partial'|'missing'|'conflict'|'stale'
+    detail:string
+    sources?:string[]
+    group?:'universal'|'specialist' }>
+  news:Array<{ headline:string
+    publisher:string
+    publishedAt:string|null
+    articleUrl:string|null
+    imageUrl:string|null }>
+  globalNews:Array<{ publisher:string;headline:string;indexedAt:string|null;articleUrl:string;status:string }>
+  externalOpinions:Array<{ publisher:string
+    headline:string
+    publishedAt:string|null
+    discoveryUrl:string
+    status:string }>
+  venue:{ name:string|null;city:string|null;venueSplit:string;games:number;wins:number;losses:number }
+  directOpponentHistory:{ status:string;note:string;games:number;wins:number;losses:number }
+  referee:{ names:string[];bias:'not-assessed';note:string }
+  weather:{ status:string;description:string;source:string|null }
+  imagery:{ imageUrl:string|null;articleUrl:string|null;attribution:string|null }
+  percentage:{ value:number|null;kind:string;warning:string }
+  externalModel:{ provider:string
+    status:string
+    selection:string|null
+    modelProbabilityPercent:number|null
+    updatedAt:string|null
+    sourceUrl:string|null }
+  sources:Array<{ name:string;status:string;url:string|null }>
   explanationForChat:string
 }
 
 type SportsTicketCard = {
-  component: 'sports_ticket_card'; version: 1
+  component: 'sports_ticket_card'
+  version: 1
   props: {
-    title: string; subtitle?: string; source: string
-    legs: Array<{ event: string; selection: string; price: string; bookmaker: string; when?: string; image?: string
-      sport?:string;country?:string;league?:string;market?:string;player?:string;rationale?:string
-      homeLogo?:string;awayLogo?:string;homeTeam?:string;awayTeam?:string
-      eventId?:string;eventDate?:string;providerLeague?:string;trackedBet?:SportsTrackedPick;
-      narrative?:SportsTicketNarrative;legWinProbabilityPercent?:number|null;
-      legProbabilitySource?:string;marketNoVigPercent?:number|null;
-      bookmakerBreakEvenPct?:number;
-      decisionVerdict?:'hold'|'exclude'|'caution'|'candidate';
-      researchStatus?:string;pendingEvidence?:string[];
-      referenceOdds?:{bookmaker:string;price:number;reason:string;source?:string;
-        nonCotizable:true};
-      webOddsResearch?:Array<{provider:string;url:string;status:string;
-        pageObservedAt:string;quoteUpdatedAt:null;bookmakerVerified:false;
-        referenceMoneylines:unknown[]}>;
-      oddsReferenceNote?:string;displayStatus?:'research-selection';riskNotes?:string[];
-      quoteStatus?:'unpriced'|'espn-observed'|'provider-observed';
-      quoteSource?:string;quoteSelection?:string;quoteMarket?:string;
-      quoteEventId?:string;quoteObservedAt?:string|null;
-      bookmakerUpdatedAt?:string|null;quoteAcceptedByBookmaker?:false }>
-    requestedLegs?:number; combinedOdds: string; stake?: string; grossReturn?: string; note: string
+    title: string
+    subtitle?: string
+    source: string
+    legs: Array<{ event: string
+      selection: string
+      price: string
+      bookmaker: string
+      when?: string
+      image?: string
+      sport?:string
+      country?:string
+      league?:string
+      market?:string
+      player?:string
+      rationale?:string
+      homeLogo?:string
+      awayLogo?:string
+      homeTeam?:string
+      awayTeam?:string
+      eventId?:string
+      eventDate?:string
+      providerLeague?:string
+      trackedBet?:SportsTrackedPick
+      narrative?:SportsTicketNarrative
+      legWinProbabilityPercent?:number|null
+      legProbabilitySource?:string
+      marketNoVigPercent?:number|null
+      bookmakerBreakEvenPct?:number
+      decisionVerdict?:'hold'|'exclude'|'caution'|'candidate'
+      researchStatus?:string
+      pendingEvidence?:string[]
+      referenceOdds?:{ bookmaker:string
+        price:number
+        reason:string
+        source?:string
+        nonCotizable:true }
+      webOddsResearch?:Array<{ provider:string
+        url:string
+        status:string
+        pageObservedAt:string
+        quoteUpdatedAt:null
+        bookmakerVerified:false
+        referenceMoneylines:unknown[] }>
+      oddsReferenceNote?:string
+      displayStatus?:'research-selection'
+      riskNotes?:string[]
+      quoteStatus?:'unpriced'|'espn-observed'|'provider-observed'
+      quoteSource?:string
+      quoteSelection?:string
+      quoteMarket?:string
+      quoteEventId?:string
+      quoteObservedAt?:string|null
+      bookmakerUpdatedAt?:string|null
+      quoteAcceptedByBookmaker?:false }>
+    requestedLegs?:number
+    combinedOdds: string
+    stake?: string
+    grossReturn?: string
+    note: string
     ticketReference?:string
-    askPrompt?: string;chatNarrative?:SportsTicketNarrative[];
+    askPrompt?: string
+    chatNarrative?:SportsTicketNarrative[]
     narrativeInstruction?:string
     /** Transparent backend research metadata, preserved even for partial tickets. */
-    discoveryAudit?:unknown;dataCounts?:Record<string,number>;
-    dailyResearchBoard?:TicketDailyResearchBoard;individualQuotes?:unknown[];
-    pricePreview?:unknown[];pricePreviewOffers?:number;pricePreviewEvents?:number;
+    discoveryAudit?:unknown
+    dataCounts?:Record<string,number>
+    dailyResearchBoard?:TicketDailyResearchBoard
+    individualQuotes?:unknown[]
+    pricePreview?:unknown[]
+    pricePreviewOffers?:number
+    pricePreviewEvents?:number
     presentationStatus?:'final-research'|'research-selection'
   }
 }
 
-type SportsTicketBundleCard = {component:'sports_ticket_bundle_card';version:1;
-  props:{title:string;source:string;tickets:SportsTicketCard['props'][]}}
+type SportsTicketBundleCard = { component:'sports_ticket_bundle_card'
+  version:1
+  props:{ title:string;source:string;tickets:SportsTicketCard['props'][] } }
 
 type StatusPillBlock = {
   component: 'status_pill'
@@ -232,13 +360,16 @@ type AgentLineBlock = {
 }
 const supportedTones: readonly PhoenixStatusTone[] = ['positive', 'warning', 'negative', 'info', 'neutral']
 
-export type GenerativeUiBlock = EventCard | MetricCard | ComparisonCard | TimelineCard | SmartCard | SportsGameCard | SportsScheduleCard | SportsTicketCard | SportsTicketBundleCard | SportsOddsCard | SportsEspnDashboard | SportsResearchTableBlock
-  | CanvasSpec | VisualIntelligenceSpec | ScaleFormSpec | SmartFormSpec | SmartLibrarySpec | SpreadsheetSpec | SpreadsheetPatchSpec | SpacePatchSpec | GeoMapSpec | SceneMapSpec | DiagramSpec | StatusPillBlock | AgentLineBlock | AdaptiveAppProposalSpec | AdaptiveFormProposalSpec | AdaptiveWorkspaceProposalSpec | AdaptiveFieldResultSpec
+export type GenerativeUiBlock = EventCard | MetricCard | ComparisonCard | TimelineCard | SmartCard | SportsGameCard
+  | SportsScheduleCard | SportsTicketCard | SportsTicketBundleCard | SportsOddsCard | SportsEspnDashboard | SportsResearchTableBlock
+  | CanvasSpec | FlowSimulationSpec | VisualIntelligenceSpec | ScaleFormSpec | SmartFormSpec | SmartLibrarySpec | SpreadsheetSpec
+  | SpreadsheetPatchSpec | SpacePatchSpec | GeoMapSpec | SceneMapSpec | DiagramSpec | StatusPillBlock | AgentLineBlock
+  | AdaptiveAppProposalSpec | AdaptiveFormProposalSpec | AdaptiveWorkspaceProposalSpec | AdaptiveFieldResultSpec
 
 export type GenerativeUiSegment =
   | { kind: 'markdown'; text: string }
   | { kind: 'ui'; block: GenerativeUiBlock }
-  | { kind: 'notice'; text: string }
+  | { kind: 'notice'; text: string; localeKey?: 'flow.invalidPreview' | 'flow.incompletePreview' }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -693,14 +824,14 @@ const sportsTicket = (value: Record<string, unknown>): value is SportsTicketCard
       && p.combinedOdds==='No disponible' && /TICKET INCOMPLETO/u.test(String(p.note))))
     && p.legs.length <= 12 && p.legs.every(x => isRecord(x)
       && hasOnlyKeys(x,['event','selection','price','bookmaker','when','image','sport','country','league','market','player','rationale',
-      'homeLogo','awayLogo','homeTeam','awayTeam','eventId','eventDate','providerLeague','trackedBet',
-      'narrative','legWinProbabilityPercent','legProbabilitySource','legProbabilityWarning','marketNoVigPercent',
-      'bookmakerBreakEvenPct',
-      'decisionVerdict',
-      'marketRiskTier','decisionReview','specialistResearch','researchStatus','pendingEvidence',
-      'preliminaryEvidenceTier','referenceOdds','webOddsResearch','oddsReferenceNote','displayStatus','riskNotes',
-      'quoteStatus','quoteSource','quoteSelection','quoteMarket','quoteEventId',
-      'quoteObservedAt','bookmakerUpdatedAt','quoteAcceptedByBookmaker'])
+        'homeLogo','awayLogo','homeTeam','awayTeam','eventId','eventDate','providerLeague','trackedBet',
+        'narrative','legWinProbabilityPercent','legProbabilitySource','legProbabilityWarning','marketNoVigPercent',
+        'bookmakerBreakEvenPct',
+        'decisionVerdict',
+        'marketRiskTier','decisionReview','specialistResearch','researchStatus','pendingEvidence',
+        'preliminaryEvidenceTier','referenceOdds','webOddsResearch','oddsReferenceNote','displayStatus','riskNotes',
+        'quoteStatus','quoteSource','quoteSelection','quoteMarket','quoteEventId',
+        'quoteObservedAt','bookmakerUpdatedAt','quoteAcceptedByBookmaker'])
       && isText(x.event) && isText(x.selection) && isText(x.price,32)
       && isText(x.bookmaker) && optionalText(x.when) && trustedPortrait(x.image)
       && trustedPortrait(x.homeLogo) && trustedPortrait(x.awayLogo)
@@ -762,8 +893,8 @@ function sportsTicketBundle(value: Record<string,unknown>): value is SportsTicke
   const p=value.props
   return isText(p.title,160)&&isText(p.source,320)&&Array.isArray(p.tickets)
     &&p.tickets.length>0&&p.tickets.length<=5&&p.tickets.every(x=>
-      isRecord(x)&&typeof x.ticketReference==='string'
-      &&sportsTicket({component:'sports_ticket_card',version:1,props:x}))
+    isRecord(x)&&typeof x.ticketReference==='string'
+      &&sportsTicket({ component:'sports_ticket_card',version:1,props:x }))
     &&new Set(p.tickets.map(x=>x.ticketReference)).size===p.tickets.length
 }
 export function parseGenerativeUiBlock(value: unknown): GenerativeUiBlock | null {
@@ -785,6 +916,7 @@ export function parseGenerativeUiBlock(value: unknown): GenerativeUiBlock | null
     case 'comparison': return validateComparison(value) ? value : null
     case 'timeline': return validateTimeline(value) ? value : null
     case 'smart_card': return validateSmartCard(value) ? value : null
+    case 'flow_simulation': return parseFlowSimulationSpec(value)
     case 'ui_canvas': return parseCanvasSpec(value)
     case 'visual_intelligence': return parseVisualIntelligence(value)
     case 'scale_form': return parseScaleForm(value)
@@ -822,6 +954,48 @@ function appendMarkdown(segments: GenerativeUiSegment[], text: string): void {
   else segments.push({ kind: 'markdown', text })
 }
 
+/** Bound serialized Flow previews before parsing untrusted fenced JSON. */
+function parseGenerativeUiSource(source: string, marker = flowJsonMarker(source)): GenerativeUiBlock | null {
+  if (marker === 'duplicate' || marker === 'partial') return null
+  if (marker === 'flow' && !withinFlowPreviewBudget(source)) return null
+  // All existing non-Flow components retain their own established limits.
+  return parseGenerativeUiBlock(JSON.parse(source))
+}
+
+interface OpenMarkupFence { readonly index: number; readonly bodyStart: number; readonly marker: string; readonly label: string }
+/** Track real Markdown fences so Flow examples inside code stay literal. */
+function openMarkupFence(text: string): OpenMarkupFence | undefined {
+  let opening: OpenMarkupFence | undefined
+  for (const match of text.matchAll(/^[ \t]*(`{3,}|~{3,})([^\r\n]*)\r?(?:\n|$)/gm)) {
+    const marker = match[1] ?? ''
+    const label = (match[2] ?? '').trim().toLowerCase()
+    if (opening) {
+      if (!label && marker[0] === opening.marker[0] && marker.length >= opening.marker.length) opening = undefined
+    } else {
+      const index = match.index ?? 0
+      opening = { index, bodyStart: index + match[0].length, marker, label }
+    }
+  }
+  return opening
+}
+
+/** Recognize a still-open Flow fence with the same case/space rules as the
+ * completed fence. Do not mistake nested examples inside ordinary code for
+ * machine UI. An ambiguous component prefix is hidden only while streaming. */
+function pendingFlowFence(text: string, streaming: boolean): { index: number; body: string; marker: FlowJsonMarker } | undefined {
+  const opening = openMarkupFence(text)
+  if (!opening || opening.marker !== '```' || opening.label !== 'json' && opening.label !== 'generative-ui') return undefined
+  const body = text.slice(opening.bodyStart)
+  const marker = flowJsonMarker(body)
+  if (marker === 'none' || marker === 'ambiguous' && !streaming) return undefined
+  return { index: opening.index, body, marker }
+}
+
+function flowNotice(incomplete: boolean): GenerativeUiSegment {
+  const localeKey = incomplete ? 'flow.incompletePreview' : 'flow.invalidPreview'
+  return { kind: 'notice', localeKey, text: es[localeKey] }
+}
+
 type SplitGenerativeUiOptions = {
   streaming?: boolean
 }
@@ -843,22 +1017,25 @@ export function splitGenerativeUiText(
 
   for (const match of text.matchAll(fence)) {
     const index = match.index ?? 0
-    appendMarkdown(segments, text.slice(cursor, index))
     const raw = match[0]
     const body = match[1]
     let parsed: GenerativeUiBlock | null = null
+    const flowMarker = body === undefined ? 'none' : flowJsonMarker(body)
+    if (flowMarker !== 'none' && (text[index - 1] === '`' || openMarkupFence(text.slice(0, index)) !== undefined)) continue
+    appendMarkdown(segments, text.slice(cursor, index))
     if (rendered < MAX_UI_BLOCKS && body !== undefined) {
       try {
-        parsed = parseGenerativeUiBlock(JSON.parse(body))
+        parsed = parseGenerativeUiSource(body, flowMarker)
       } catch {
         parsed = null
       }
     }
     if (parsed === null) {
-      if (/"component"\s*:\s*"(?:sports_game_card|sports_schedule_card|sports_ticket_card|sports_ticket_bundle_card)"/.test(body ?? ''))
+      if (flowMarker !== 'none' && flowMarker !== 'ambiguous') segments.push(flowNotice(flowMarker === 'partial'))
+      else if (/"component"\s*:\s*"(?:sports_game_card|sports_schedule_card|sports_ticket_card|sports_ticket_bundle_card)"/.test(body ?? ''))
         segments.push({ kind: 'notice', text: 'La tarjeta deportiva no pudo validarse. Kira debe consultar de nuevo el evento y entregar los datos verificados.' })
       else if (/"component"\s*:\s*"(?:spreadsheet|spreadsheet_patch)"/.test(body ?? ''))
-        segments.push({kind:'notice',text:'La hoja NO se modificó: la operación recibida no cumple el formato del editor. Kira debe emitir spreadsheet_patch con la revisión actual, filas completas y valores válidos.'})
+        segments.push({ kind:'notice',text:'La hoja NO se modificó: la operación recibida no cumple el formato del editor. Kira debe emitir spreadsheet_patch con la revisión actual, filas completas y valores válidos.' })
       else if (/"component"\s*:\s*"(?:visual_intelligence|ui_canvas|scale_form|smart_form|smart_form_library|adaptive_app|adaptive_form|adaptive_control|adaptive_field_result|spreadsheet|spreadsheet_patch|space_patch|geo_map|scene_map|diagram|status_pill|agent_line|smart_card|metric_card|event_card|comparison|timeline|sports_espn_dashboard|sports_game_card|sports_schedule_card|sports_ticket_card|sports_ticket_bundle_card|sports_odds_card)"/.test(body ?? ''))
         segments.push({ kind: 'notice', text: 'Esta interfaz no pudo mostrarse. Pide a Kira que la actualice.' })
       else appendMarkdown(segments, raw)
@@ -871,9 +1048,22 @@ export function splitGenerativeUiText(
   }
 
   let tail = text.slice(cursor)
+  const flowPending = pendingFlowFence(tail, options.streaming === true)
+  if (flowPending) {
+    appendMarkdown(segments, tail.slice(0, flowPending.index))
+    if (options.streaming !== true) {
+      let block: GenerativeUiBlock | null = null
+      if (rendered < MAX_UI_BLOCKS) {
+        try { block = parseGenerativeUiSource(flowPending.body, flowPending.marker) } catch { /* invalid Flow */ }
+      }
+      if (block) segments.push({ kind: 'ui', block })
+      else segments.push(flowNotice(flowPending.marker === 'partial'))
+    }
+    tail = ''
+  }
   if (options.streaming === true) {
     const lastJsonFence = tail.lastIndexOf('```json')
-    const relevantJson = lastJsonFence >= 0 && /"component"\s*:\s*"(?:visual_intelligence|ui_canvas|scale_form|smart_form|smart_form_library|adaptive_app|adaptive_form|adaptive_control|adaptive_field_result|spreadsheet|spreadsheet_patch|space_patch|geo_map|scene_map|diagram|status_pill|agent_line|smart_card|metric_card|event_card|comparison|timeline|sports_espn_dashboard|sports_game_card|sports_schedule_card|sports_ticket_card|sports_ticket_bundle_card|sports_odds_card)"/.test(tail.slice(lastJsonFence))
+    const relevantJson = lastJsonFence >= 0 && new RegExp(legacyComponentMarker).test(tail.slice(lastJsonFence))
       ? lastJsonFence : -1
     const unfinishedFence = Math.max(tail.lastIndexOf('```generative-ui'), relevantJson)
     if (unfinishedFence >= 0) tail = tail.slice(0, unfinishedFence)
@@ -886,7 +1076,7 @@ export function splitGenerativeUiText(
       appendMarkdown(segments, tail.slice(0, unfinished.index))
       let block: GenerativeUiBlock | null = null
       if (rendered < MAX_UI_BLOCKS) {
-        try { block = parseGenerativeUiBlock(JSON.parse(unfinished[1] ?? '')) } catch { /* invalid UI */ }
+        try { block = parseGenerativeUiSource(unfinished[1] ?? '') } catch { /* invalid UI */ }
       }
       if (block) segments.push({ kind: 'ui', block })
       else segments.push({ kind: 'notice', text: 'La interfaz llegó incompleta. Pide a Kira que la actualice.' })
@@ -911,16 +1101,29 @@ function expandRawCanvases(segments: GenerativeUiSegment[], streaming: boolean):
   const result: GenerativeUiSegment[] = []
   let count = segments.filter(segment => segment.kind === 'ui').length
   for (const segment of segments) {
-    if (segment.kind !== 'markdown' || !segment.text.includes('"component"') || segment.text.includes('```')) {
+    if (segment.kind !== 'markdown' || !segment.text.includes('{') || segment.text.includes('```')) {
       result.push(segment)
       continue
     }
     const source = segment.text
-    const startPattern = /^[ \t]*\{\s*"component"\s*:\s*"(?:visual_intelligence|ui_canvas|scale_form|smart_form|smart_form_library|adaptive_app|adaptive_form|adaptive_control|adaptive_field_result|spreadsheet|spreadsheet_patch|space_patch|geo_map|scene_map|diagram|status_pill|agent_line|smart_card|metric_card|event_card|comparison|timeline|sports_espn_dashboard|sports_game_card|sports_schedule_card|sports_ticket_card|sports_ticket_bundle_card|sports_odds_card)"/gm
-    let cursor = 0
+    const startPattern = new RegExp(String.raw`^[ \t]*\{\s*${legacyComponentMarker}`, 'gm')
+    const starts = new Map<number, FlowJsonMarker>()
     for (const match of source.matchAll(startPattern)) {
-      if (count >= MAX_UI_BLOCKS) break
       const start = (match.index ?? 0) + (match[0]?.indexOf('{') ?? 0)
+      starts.set(start, 'none')
+    }
+    // The existing raw form starts with the component property. Recognize
+    // encoded or partial Flow markers without scanning arbitrary JSON trees.
+    for (const match of source.matchAll(/^[ \t]*\{/gm)) {
+      const start = (match.index ?? 0) + (match[0]?.indexOf('{') ?? 0)
+      const marker = flowJsonMarker(source.slice(start, start + 256))
+      if (marker !== 'none' && (marker !== 'ambiguous' || streaming)) starts.set(start, marker)
+    }
+    let cursor = 0
+    for (const [start, marker] of [...starts.entries()].sort(([a], [b]) => a - b)) {
+      // The cap limits native renders, not machine-text suppression. Preserve
+      // legacy over-cap blocks, but consume recognized Flow even at the cap.
+      if (count >= MAX_UI_BLOCKS && marker === 'none') continue
       if (start < cursor) continue
       let nesting = 0
       let stringMode = false
@@ -945,14 +1148,18 @@ function expandRawCanvases(segments: GenerativeUiSegment[], streaming: boolean):
         break
       }
       if (end === -1) {
-        result.push({ kind: 'notice', text: 'La interfaz llegó incompleta. Pide a Kira que la actualice.' })
+        result.push(marker === 'none'
+          ? { kind: 'notice', text: 'La interfaz llegó incompleta. Pide a Kira que la actualice.' } : flowNotice(true))
         cursor = source.length
         break
       }
       let block: GenerativeUiBlock | null = null
-      try { block = parseGenerativeUiBlock(JSON.parse(source.slice(start, end))) } catch { /* invalid UI */ }
+      if (count < MAX_UI_BLOCKS) {
+        try { block = parseGenerativeUiSource(source.slice(start, end)) } catch { /* invalid UI */ }
+      }
       if (block === null)
-        result.push({ kind: 'notice', text: 'Esta interfaz no pudo mostrarse. Pide a Kira que la actualice.' })
+        result.push(marker === 'none'
+          ? { kind: 'notice', text: 'Esta interfaz no pudo mostrarse. Pide a Kira que la actualice.' } : flowNotice(false))
       else {
         result.push({ kind: 'ui', block })
         count += 1
@@ -995,7 +1202,7 @@ function SportsTicketCalculator({ combinedOdds,initialStake }:{ combinedOdds:str
   </section>
 }
 /** Auto-link structured Kira forecasts, not fabricated receipts. */
-function SportsForecastAutoRegistration({legs}:{legs:SportsTicketCard['props']['legs']}):ReactNode{
+function SportsForecastAutoRegistration({ legs }:{ legs:SportsTicketCard['props']['legs'] }):ReactNode{
   useEffect(()=>{importSportsForecast(legs)},[legs])
   return null
 }
@@ -1089,7 +1296,7 @@ const statusClass = (status: Status | undefined): string =>
   status === undefined ? '' : (css[status] ?? '')
 
 
-function SportsTicketResearchNarrative({value,index}:{value:SportsTicketNarrative;index:number}):ReactNode{
+function SportsTicketResearchNarrative({ value,index }:{ value:SportsTicketNarrative;index:number }):ReactNode{
   const label=value.percentage.kind==='market-no-vig'?'Implícita del mercado (sin margen)':
     value.percentage.kind==='exploratory-recent-form'?'Exploratoria (no calibrada)':'Sin estimación'
   const photo=value.news.find(x=>x.imageUrl!==null&&x.articleUrl!==null)
@@ -1121,10 +1328,10 @@ function SportsTicketResearchNarrative({value,index}:{value:SportsTicketNarrativ
         <li key={step.key+'-'+i}>
           <strong>{step.state==='verified'?'✓':step.state==='partial'?'◐':
             step.state==='conflict'?'!':step.state==='stale'?'↻':'○'}
-            {' '}{step.key} · {step.title}</strong> · {step.state==='verified'?'Dato comprobado':
-              step.state==='partial'?'Dato parcial':step.state==='conflict'?'Contradictorio':
+          {' '}{step.key} · {step.title}</strong> · {step.state==='verified'?'Dato comprobado':
+            step.state==='partial'?'Dato parcial':step.state==='conflict'?'Contradictorio':
               step.state==='stale'?'Obsoleto':'Dato no obtenido'}
-            {' '}· {step.detail}
+          {' '}· {step.detail}
           {step.sources?.length?<small> · Fuentes previstas: {step.sources.join(' → ')}</small>:null}
         </li>)}</ul>:<p>No se recibió un checklist detallado para esta pata.
           PHOENIX debe obtener y mostrar datos, no darla por investigada sin evidencia.</p>}
@@ -1175,11 +1382,11 @@ function SportsTicketResearchNarrative({value,index}:{value:SportsTicketNarrativ
         <summary>Prensa internacional y opiniones externas</summary>
         {value.globalNews.map((item,i)=><p key={'g'+i}><a href={item.articleUrl}
           target="_blank" rel="noopener noreferrer">{item.headline}</a>
-          {' '}· {item.publisher} · indexado {item.indexedAt?.slice(0,10)??'sin hora'}
+        {' '}· {item.publisher} · indexado {item.indexedAt?.slice(0,10)??'sin hora'}
         </p>)}
         {value.externalOpinions.map((item,i)=><p key={'e'+i}><a href={item.discoveryUrl}
           target="_blank" rel="noopener noreferrer">{item.headline}</a>
-          {' '}· {item.publisher} · titular indexado, no pronóstico verificado.
+        {' '}· {item.publisher} · titular indexado, no pronóstico verificado.
         </p>)}
       </details>}
     {value.sources.length>0&&<details className={css.sportsTicketNarrativeMore}>
@@ -1194,8 +1401,9 @@ function SportsTicketResearchNarrative({value,index}:{value:SportsTicketNarrativ
   </section>
 }
 
-export function GenerativeUi({ block, onAction, conversationId, allowArtifactAuto=false, allowArtifactOpen=false }: { block: GenerativeUiBlock; onAction?: CanvasAction | undefined; conversationId?: string; allowArtifactAuto?:boolean; allowArtifactOpen?:boolean }): ReactNode {
+export function GenerativeUi({ block, onAction, conversationId, allowArtifactAuto=false, allowArtifactOpen=false, t }: { block: GenerativeUiBlock; onAction?: CanvasAction | undefined; conversationId?: string; allowArtifactAuto?:boolean; allowArtifactOpen?:boolean; t?: ChatViewSlotProps['t'] | undefined }): ReactNode {
   switch (block.component) {
+    case 'flow_simulation': return <FlowSimulation key={JSON.stringify([block.props.definition,block.props.inputs])} spec={block} t={t} />
     case 'ui_canvas': return <GenerativeCanvas spec={block} onAction={onAction} />
     case 'visual_intelligence': return <VisualDeliveryBoundary key={block.props.id} spec={block}>
       <VisualIntelligence spec={block} onAction={onAction} conversationId={conversationId} />
@@ -1239,16 +1447,16 @@ export function GenerativeUi({ block, onAction, conversationId, allowArtifactAut
         && section.items.some(item=>/%/u.test(item.value??'')))
       const marketProbability=winSection&&/mercado/iu.test(winSection.heading)
       const winItems=winSection?.items.filter(item=>/%/u.test(item.value??''))
-        .slice(0,3).map(item=>({...item,label:
-          (marketProbability?'Implícita mercado · ':'Prob. ganar · ')+item.label}))??[]
+        .slice(0,3).map(item=>({ ...item,label:
+          (marketProbability?'Implícita mercado · ':'Prob. ganar · ')+item.label }))??[]
       // Never hide the opposite side of a valid odds pair in the expanded
       // section while promoting just one single price to the top-level card.
       const oddsSection=insightSections.find(section=>/Cuotas completas|Cuotas y mercados/iu.test(section.heading))
-      const oddsItems=oddsSection?.items.slice(0,1).map(item=>({...item,
-        label:'Cuotas · '+item.label}))??[]
+      const oddsItems=oddsSection?.items.slice(0,1).map(item=>({ ...item,
+        label:'Cuotas · '+item.label }))??[]
       const formSection=insightSections.find(section=>/Forma reciente|Estadísticas verificadas/iu.test(section.heading))
       const formItems=formSection?.items.filter(item=>!participants.some(p=>p.label===item.label))
-        .slice(0,1).map(item=>({...item,label:'Forma · '+item.label}))??[]
+        .slice(0,1).map(item=>({ ...item,label:'Forma · '+item.label }))??[]
       const preview=p.view==='event'?
         [...participants,...winItems,...oddsItems,...formItems].slice(0,7):
         p.sections.flatMap(section=>section.items).slice(0,2)
@@ -1257,7 +1465,7 @@ export function GenerativeUi({ block, onAction, conversationId, allowArtifactAut
         <header className={css.sportsHeadline}>
           <div><span className={css.sportsKicker}>PHOENIX · {p.view==='event'?'PARTIDO':'INTELIGENCIA DEPORTIVA'}</span>
             <h3>{sportsDisplayText(p.title)}</h3><p>{sportsDisplayText(p.subtitle)}</p></div>
-          {p.image&&<SportsPortrait label={sportsDisplayText(p.title)} logo={p.image} {...(p.view==='player'?{variant:'player' as const}:{})}/>}
+          {p.image&&<SportsPortrait label={sportsDisplayText(p.title)} logo={p.image} {...(p.view==='player'?{ variant:'player' as const }:{})}/>}
         </header>
         <div className={css.sportsEspnPreview}>
           {preview.map((item,i)=><div key={i} className={css.sportsEspnPreviewRow}>
@@ -1323,7 +1531,9 @@ export function GenerativeUi({ block, onAction, conversationId, allowArtifactAut
               <div className={css.sportsSlateMeta}>
                 <strong>{e.when}</strong><span className={css.sportsSlatePhase}>{pending?'Participantes pendientes':phase==='pre'?'No iniciado':phase==='in'?'● En vivo':phase==='post'?'Finalizado':live?.status??e.status??'Estado sin confirmar'}</span>
               </div>
-              {pending?<p className={css.sportsSlateUnknown}>Participantes pendientes de confirmar. No se muestra marcador ni análisis sin un encuentro verificado.</p>
+              {pending?<p className={css.sportsSlateUnknown}>
+                Participantes pendientes de confirmar. No se muestra marcador ni análisis sin un encuentro verificado.
+              </p>
                 :<SportsMarkedMatch away={away} home={home} hasStarted={hasStarted}
                   favorite={e.favorite} trackedBets={e.trackedBets} sport={p.sport}
                   league={p.providerLeague??p.league} date={p.date}
@@ -1357,13 +1567,13 @@ export function GenerativeUi({ block, onAction, conversationId, allowArtifactAut
             <header className={css.sportsHeadline}>
               <div><span className={css.sportsKicker}>{sportsDisplayText(
                 [p.league??p.sport?.toUpperCase()??'DEPORTES',p.country].filter(Boolean).join(' · '))}</span>
-                <h3 className={css.sportsGameTitleSr}>{sportsDisplayText(p.title)}</h3></div>
+              <h3 className={css.sportsGameTitleSr}>{sportsDisplayText(p.title)}</h3></div>
               {(live?.status??p.status)&&<span className={css.sportsStatus}>{live?.status??p.status}</span>}
             </header>
             <small className={css.sportsGameWhen}>◷ {p.when}</small>
             <SportsMarkedMatch
-              away={{...p.away,...(hasStarted&&live?.awayScore!==undefined?{score:live.awayScore}:{})}}
-              home={{...p.home,...(hasStarted&&live?.homeScore!==undefined?{score:live.homeScore}:{})}}
+              away={{ ...p.away,...(hasStarted&&live?.awayScore!==undefined?{ score:live.awayScore }:{}) }}
+              home={{ ...p.home,...(hasStarted&&live?.homeScore!==undefined?{ score:live.homeScore }:{}) }}
               hasStarted={hasStarted} favorite={p.favorite??p.research?.favorite}
               trackedBets={p.trackedBets} sport={p.sport} league={p.providerLeague??p.league}
               date={p.eventDate} eventId={p.eventId} game={live} meta={meta}/>
@@ -1459,8 +1669,13 @@ export function GenerativeUi({ block, onAction, conversationId, allowArtifactAut
             <span style={{ width:`${100*p.legs.length/requested}%` }}/>
           </div>
           <ForecastTicketSummary/>
-          {incomplete&&<p className={css.sportsTicketMissing}>Faltan {requested-p.legs.length} selecciones por verificar. Esto no es un ticket completo.</p>}
-          {unpriced&&!receipt&&<p className={css.sportsTicketMissing}>{quotedLegs} / {requested} selecciones con precio y dirección investigados; falta una combinada completa y verificable. Los partidos pendientes son hipótesis, no apuestas aprobadas.</p>}
+          {incomplete&&<p className={css.sportsTicketMissing}>
+            Faltan {requested-p.legs.length} selecciones por verificar. Esto no es un ticket completo.
+          </p>}
+          {unpriced&&!receipt&&<p className={css.sportsTicketMissing}>
+            {quotedLegs} / {requested} selecciones con precio y dirección investigados;
+            falta una combinada completa y verificable. Los partidos pendientes son hipótesis, no apuestas aprobadas.
+          </p>}
         </header>
         <div className={css.sportsTicketGroups}>{[...groups].map(([heading,legs])=>
           <section key={heading} className={css.sportsTicketGroup} aria-label={heading}>
@@ -1471,71 +1686,71 @@ export function GenerativeUi({ block, onAction, conversationId, allowArtifactAut
               </span>
               <span>{heading}</span>
             </span><small>{legs.length} {legs.length===1?'pata':'patas'}</small></h4>
-            <div className={css.sportsLegs}>{legs.map(leg=>{
+            <div className={css.sportsLegs}>{legs.map((leg)=>{
               const legQuoted=Number.isFinite(Number(leg.price))&&Number(leg.price)>1&&
                 Number(leg.price)<1000&&leg.bookmaker!=='Sin casa confirmada'
               const narrative=narrativeForLeg(leg)
               return <article key={p.legs.indexOf(leg)} className={css.sportsLeg}>
-              <span className={css.sportsTicketLegNumber}>{String(p.legs.indexOf(leg)+1).padStart(2,'0')}</span>
-              <div className={css.sportsTicketLegMain}>
-                <span className={css.sportsTicketEvent}>{leg.event}{leg.when?' · '+leg.when:''}</span>
-                <div className={css.sportsTicketPick}>
-                  {(leg.homeLogo||leg.awayLogo||leg.homeTeam||leg.awayTeam||leg.image)&&<span className={css.sportsTicketLogos}>
-                    {(leg.awayTeam||leg.awayLogo)&&<SportsPortrait label={leg.awayTeam??'Visitante'} logo={leg.awayLogo}/>}
-                    {(leg.homeTeam||leg.homeLogo)&&<SportsPortrait label={leg.homeTeam??'Local'} logo={leg.homeLogo}/>}
-                    {leg.image&&<SportsPortrait label={leg.player??leg.selection} logo={leg.image} variant="player"/>}
-                  </span>}
-                  <strong>{leg.selection}</strong>
+                <span className={css.sportsTicketLegNumber}>{String(p.legs.indexOf(leg)+1).padStart(2,'0')}</span>
+                <div className={css.sportsTicketLegMain}>
+                  <span className={css.sportsTicketEvent}>{leg.event}{leg.when?' · '+leg.when:''}</span>
+                  <div className={css.sportsTicketPick}>
+                    {(leg.homeLogo||leg.awayLogo||leg.homeTeam||leg.awayTeam||leg.image)&&<span className={css.sportsTicketLogos}>
+                      {(leg.awayTeam||leg.awayLogo)&&<SportsPortrait label={leg.awayTeam??'Visitante'} logo={leg.awayLogo}/>}
+                      {(leg.homeTeam||leg.homeLogo)&&<SportsPortrait label={leg.homeTeam??'Local'} logo={leg.homeLogo}/>}
+                      {leg.image&&<SportsPortrait label={leg.player??leg.selection} logo={leg.image} variant="player"/>}
+                    </span>}
+                    <strong>{leg.selection}</strong>
+                  </div>
+                  <small>{[leg.market,leg.player?'Jugador · '+leg.player:undefined,
+                    legQuoted||receipt?leg.bookmaker:undefined].filter(Boolean).join(' · ')}</small>
+                  {leg.decisionVerdict&&<p className={css.sportsTicketNarrativeCaution}>
+                    <strong>Estado de revisión:</strong>{' '}
+                    {leg.decisionVerdict==='hold'?'Mantener en revisión':
+                      leg.decisionVerdict==='exclude'?'Excluir de la combinada':
+                        leg.decisionVerdict==='caution'?'Precaución · requiere corroboración':'Candidata condicional'}
+                  </p>}
+                  {typeof leg.bookmakerBreakEvenPct==='number'&&<p className={css.sportsTicketNarrativeCaution}>
+                    <strong>Umbral de equilibrio:</strong>{' '}{leg.bookmakerBreakEvenPct.toFixed(1)}%
+                    {' '}· probabilidad mínima para cubrir esta cuota.
+                  </p>}
+                  {leg.referenceOdds&&<p className={css.sportsTicketNarrativeCaution}>
+                    <strong>ESPN Core · {leg.referenceOdds.bookmaker}:
+                      {' '}{leg.referenceOdds.price.toFixed(2)} decimal</strong>
+                    {' '}· precio observado, sin hora de actualización comprobada.
+                    No equivale a cuota aceptada por la casa.</p>}
+                  {leg.webOddsResearch?.length?<details className={css.sportsTicketNarrativeMore}>
+                    <summary>Fuentes de cuotas web consultadas ({leg.webOddsResearch.length})</summary>
+                    <ul>{leg.webOddsResearch.map((x,i)=><li key={i}>
+                      <a href={x.url} target="_blank" rel="noopener noreferrer">
+                        {x.provider}</a> · {x.status}
+                    </li>)}</ul>
+                  </details>:null}
+                  {narrative?<SportsTicketResearchNarrative value={narrative} index={p.legs.indexOf(leg)}/>:
+                    <details className={css.sportsTicketReason}>
+                      <summary>Ver fundamento</summary>
+                      {leg.rationale&&<p>{sportsDisplayText(leg.rationale)}</p>}
+                      {leg.pendingEvidence?.length?<ul>{leg.pendingEvidence.map((item,i)=>
+                        <li key={i}>{sportsDisplayText(item)}</li>)}</ul>:
+                        <p>Sin expediente especializado, lesiones y quintetos verificados para esta pata.
+                          La cuota o la forma reciente no justifican por sí solas la selección.</p>}
+                    </details>}
                 </div>
-                <small>{[leg.market,leg.player?'Jugador · '+leg.player:undefined,
-                  legQuoted||receipt?leg.bookmaker:undefined].filter(Boolean).join(' · ')}</small>
-                {leg.decisionVerdict&&<p className={css.sportsTicketNarrativeCaution}>
-                  <strong>Estado de revisión:</strong>{' '}
-                  {leg.decisionVerdict==='hold'?'Mantener en revisión':
-                    leg.decisionVerdict==='exclude'?'Excluir de la combinada':
-                    leg.decisionVerdict==='caution'?'Precaución · requiere corroboración':'Candidata condicional'}
-                </p>}
-                {typeof leg.bookmakerBreakEvenPct==='number'&&<p className={css.sportsTicketNarrativeCaution}>
-                  <strong>Umbral de equilibrio:</strong>{' '}{leg.bookmakerBreakEvenPct.toFixed(1)}%
-                  {' '}· probabilidad mínima para cubrir esta cuota.
-                </p>}
-                {leg.referenceOdds&&<p className={css.sportsTicketNarrativeCaution}>
-                  <strong>ESPN Core · {leg.referenceOdds.bookmaker}:
-                    {' '}{leg.referenceOdds.price.toFixed(2)} decimal</strong>
-                  {' '}· precio observado, sin hora de actualización comprobada.
-                  No equivale a cuota aceptada por la casa.</p>}
-                {leg.webOddsResearch?.length?<details className={css.sportsTicketNarrativeMore}>
-                  <summary>Fuentes de cuotas web consultadas ({leg.webOddsResearch.length})</summary>
-                  <ul>{leg.webOddsResearch.map((x,i)=><li key={i}>
-                    <a href={x.url} target="_blank" rel="noopener noreferrer">
-                      {x.provider}</a> · {x.status}
-                  </li>)}</ul>
-                </details>:null}
-                {narrative?<SportsTicketResearchNarrative value={narrative} index={p.legs.indexOf(leg)}/>:
-                  <details className={css.sportsTicketReason}>
-                    <summary>Ver fundamento</summary>
-                    {leg.rationale&&<p>{sportsDisplayText(leg.rationale)}</p>}
-                    {leg.pendingEvidence?.length?<ul>{leg.pendingEvidence.map((item,i)=>
-                      <li key={i}>{sportsDisplayText(item)}</li>)}</ul>:
-                      <p>Sin expediente especializado, lesiones y quintetos verificados para esta pata.
-                        La cuota o la forma reciente no justifican por sí solas la selección.</p>}
-                  </details>}
-              </div>
-              {unpriced&&!receipt&&!legQuoted
-                ? <span className={css.sportsTicketVerified} aria-label="Partido verificado">✓ Evento</span>
-                : <div className={css.sportsTicketPrice}>
-                  <small>{receipt?'CUOTA DEL RECIBO':unpriced?(leg.quoteStatus==='espn-observed'?'ESPN OBSERVADA':'CUOTA OBSERVADA'):'CUOTA'}</small>
-                  <b aria-label={`Cuota ${leg.price}`}>{leg.price}</b>
-                  {leg.quoteSource&&<small title={leg.quoteSource}>
-                    {sportsDisplayText(leg.quoteSource)}</small>}
-                </div>}
-              <ForecastTicketLegStatus leg={leg} index={p.legs.indexOf(leg)}/>
-            </article>})}</div>
+                {unpriced&&!receipt&&!legQuoted
+                  ? <span className={css.sportsTicketVerified} aria-label="Partido verificado">✓ Evento</span>
+                  : <div className={css.sportsTicketPrice}>
+                    <small>{receipt?'CUOTA DEL RECIBO':unpriced?(leg.quoteStatus==='espn-observed'?'ESPN OBSERVADA':'CUOTA OBSERVADA'):'CUOTA'}</small>
+                    <b aria-label={`Cuota ${leg.price}`}>{leg.price}</b>
+                    {leg.quoteSource&&<small title={leg.quoteSource}>
+                      {sportsDisplayText(leg.quoteSource)}</small>}
+                  </div>}
+                <ForecastTicketLegStatus leg={leg} index={p.legs.indexOf(leg)}/>
+              </article>})}</div>
           </section>)}</div>
         {incomplete&&<section className={css.sportsTicketGroup} aria-label="Selecciones pendientes">
           <h4>Selecciones pendientes · {requested-p.legs.length}</h4>
           <div className={css.sportsLegs}>
-            {Array.from({length:requested-p.legs.length},(_,i)=><article
+            {Array.from({ length:requested-p.legs.length },(_,i)=><article
               key={'pending-'+i} className={css.sportsLeg}
               aria-label={'Pata '+(p.legs.length+i+1)+' pendiente'}>
               <span className={css.sportsTicketLegNumber}>{String(p.legs.length+i+1).padStart(2,'0')}</span>
@@ -1586,7 +1801,7 @@ export function GenerativeUi({ block, onAction, conversationId, allowArtifactAut
         {legsWithoutNarrative.length>0&&<section className={css.sportsTicketNarrative}
           aria-label="Explicación pendiente por selección">
           <h4>Kira · Revisión individual de las selecciones</h4>
-          {legsWithoutNarrative.map(leg=>{const i=p.legs.indexOf(leg); return <div key={leg.eventId??i}
+          {legsWithoutNarrative.map((leg)=>{const i=p.legs.indexOf(leg); return <div key={leg.eventId??i}
             className={css.sportsTicketNarrativeContext}>
             <strong>{String(i+1).padStart(2,'0')} · {leg.selection}</strong>
             <p>{leg.rationale? sportsDisplayText(leg.rationale):
@@ -1607,7 +1822,9 @@ export function GenerativeUi({ block, onAction, conversationId, allowArtifactAut
         <footer className={css.sportsFoot}>
           <strong>{receipt?'Metas enlazadas al recibo · aceptación y pago sin verificar':'Ticket investigado · Aceptación de la casa sin verificar'}</strong>
           <span>Mercados sujetos a verificación</span>
-          <details className={css.sportsTicketDisclaimer}><summary>Metodología y advertencias</summary><p>{sportsDisplayText(p.note)}</p></details>
+          <details className={css.sportsTicketDisclaimer}>
+            <summary>Metodología y advertencias</summary><p>{sportsDisplayText(p.note)}</p>
+          </details>
           {onAction&&<button type="button" onClick={()=>{ onAction('Kira, muestra los marcadores y jugadas en vivo de los partidos de este ticket, agrupados por deporte y liga. Para cada encuentro usa sports_chat_games y liveOnly si ya comenzó. No supongas resultados ni partidos activos. Encuentros: '+p.legs.map(l=>[l.sport,l.league,l.event].filter(Boolean).join(' / ')).join('; '),'draft') }}>Ver juegos de mi ticket en vivo</button>}
           {onAction&&<button type="button" onClick={()=>{ onAction('Kira, haz seguimiento y liquidación preliminar de las selecciones reales de este ticket. Usa sports_chat_ticket_track con los IDs ESPN y mercados exactos SOLO si fueron capturados y verificados. Verifica reglas del operador y el recibo para diferenciar apuesta aceptada, resultado provisional, anulación y pago. Si faltan IDs/fecha, identifícalos antes de calcular. Selecciones: '+p.legs.map(l=>[l.event,l.selection,l.market,l.bookmaker,l.price].join(' / ')).join('; '),'draft') }}>Verificar si ganó o perdió</button>}
           {p.askPrompt&&onAction&&<button type="button" onClick={() => {if(p.askPrompt)onAction(p.askPrompt,'draft')}}>Revisar selecciones</button>}
@@ -1622,9 +1839,16 @@ export function GenerativeUi({ block, onAction, conversationId, allowArtifactAut
         <section className={css.card} data-generative-ui="event_card">
           <Header title={title} subtitle={subtitle} badge={badge} />
           <div className={css.eventGrid}>
-            <div className={css.participant}><Initial {...left} /><strong>{left.label}</strong>{left.meta && <small>{left.meta}</small>}</div>
-            <div className={css.eventCenter}>{center.eyebrow && <small>{center.eyebrow}</small>}<strong>{center.value}</strong>{center.detail && <span>{center.detail}</span>}</div>
-            <div className={css.participant}><Initial {...right} /><strong>{right.label}</strong>{right.meta && <small>{right.meta}</small>}</div>
+            <div className={css.participant}>
+              <Initial {...left} /><strong>{left.label}</strong>{left.meta && <small>{left.meta}</small>}
+            </div>
+            <div className={css.eventCenter}>
+              {center.eyebrow && <small>{center.eyebrow}</small>}<strong>{center.value}</strong>
+              {center.detail && <span>{center.detail}</span>}
+            </div>
+            <div className={css.participant}>
+              <Initial {...right} /><strong>{right.label}</strong>{right.meta && <small>{right.meta}</small>}
+            </div>
           </div>
           {footer && <footer className={css.footer}>{footer}</footer>}
         </section>

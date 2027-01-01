@@ -76,6 +76,9 @@
     },
     {
       "path": "../ui-settings"
+    },
+    {
+      "path": "../../workflow/workflow"
     }
   ],
   "exclude": [

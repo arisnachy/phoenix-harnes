@@ -83,11 +83,11 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
         for (let index = 0; index < segments.length; index++) {
           const segment = segments[index]
           if (!segment) continue
-          if (segment.kind === 'notice') hasRejectedVisual = true
+          if (segment.kind === 'notice' && segment.localeKey === undefined) hasRejectedVisual = true
           if (segment.kind === 'ui') {
-            if (segment.block.component === 'visual_intelligence' || segment.block.component === 'ui_canvas') hasInlineVisual = true
+            if (segment.block.component === 'visual_intelligence' || segment.block.component === 'ui_canvas' || segment.block.component === 'flow_simulation') hasInlineVisual = true
             rendered.push(<GenerativeUi key={first+':ui:'+index} block={segment.block}
-              onAction={onUiAction} allowArtifactAuto={allowArtifactAuto===true&&!streaming&&!interrupted}
+              onAction={onUiAction} t={t} allowArtifactAuto={allowArtifactAuto===true&&!streaming&&!interrupted}
               allowArtifactOpen={allowArtifactOpen===true&&!interrupted}
               {...(conversationId === undefined ? {} : { conversationId })} />)
             continue
@@ -95,7 +95,7 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
           // Native schema-validated UI takes priority. Only remaining
           // inert plaintext is reformatted; code and Markdown stay intact.
           const presentation = segment.kind === 'markdown'
-            ? splitPlainOutputText(segment.text) : [{ kind:'markdown' as const,text:segment.text }]
+            ? splitPlainOutputText(segment.text) : [{ kind:'markdown' as const,text:segment.localeKey === undefined ? segment.text : t(segment.localeKey) }]
           for (let j = 0; j < presentation.length; j++) {
             const part = presentation[j]
             if (!part) continue

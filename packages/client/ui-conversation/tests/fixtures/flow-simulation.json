@@ -1,0 +1,180 @@
+{
+  "component": "flow_simulation",
+  "version": 1,
+  "props": {
+    "title": "Inventario de cafetería",
+    "subtitle": "Escenario ficticio de reposición",
+    "definition": {
+      "schemaVersion": 1,
+      "id": "inventory-preview",
+      "version": 1,
+      "inputSchema": {
+        "stock": "number",
+        "target": "number",
+        "enabled": "boolean",
+        "product": "string"
+      },
+      "nodes": [
+        {
+          "id": "stock",
+          "kind": "input",
+          "key": "stock"
+        },
+        {
+          "id": "target",
+          "kind": "input",
+          "key": "target"
+        },
+        {
+          "id": "product",
+          "kind": "input",
+          "key": "product"
+        },
+        {
+          "id": "enabled",
+          "kind": "input",
+          "key": "enabled"
+        },
+        {
+          "id": "needs-stock",
+          "kind": "condition",
+          "left": {
+            "node": "stock",
+            "port": "value"
+          },
+          "right": {
+            "node": "target",
+            "port": "value"
+          },
+          "operator": "lt",
+          "when": {
+            "ref": {
+              "node": "enabled",
+              "port": "value"
+            },
+            "equals": true
+          }
+        },
+        {
+          "id": "restock",
+          "kind": "recipe",
+          "recipe": {
+            "id": "r-restock",
+            "version": 1,
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "inputs": {
+            "stock": {
+              "node": "stock",
+              "port": "value"
+            },
+            "target": {
+              "node": "target",
+              "port": "value"
+            }
+          },
+          "inputSchema": {
+            "stock": "number",
+            "target": "number"
+          },
+          "outputSchema": {
+            "quantity": "number"
+          },
+          "when": {
+            "ref": {
+              "node": "needs-stock",
+              "port": "value"
+            },
+            "equals": true
+          }
+        },
+        {
+          "id": "maintain",
+          "kind": "recipe",
+          "recipe": {
+            "id": "r-maintain",
+            "version": 1,
+            "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "inputs": {
+            "stock": {
+              "node": "stock",
+              "port": "value"
+            }
+          },
+          "inputSchema": {
+            "stock": "number"
+          },
+          "outputSchema": {
+            "quantity": "number"
+          },
+          "when": {
+            "ref": {
+              "node": "needs-stock",
+              "port": "value"
+            },
+            "equals": false
+          }
+        },
+        {
+          "id": "merge",
+          "kind": "join",
+          "sources": [
+            {
+              "node": "restock",
+              "port": "quantity"
+            },
+            {
+              "node": "maintain",
+              "port": "quantity"
+            }
+          ]
+        }
+      ],
+      "outputRefs": {
+        "decision": {
+          "node": "needs-stock",
+          "port": "value"
+        },
+        "quantity": {
+          "node": "merge",
+          "port": "value"
+        }
+      },
+      "budget": {
+        "maxNodes": 8
+      },
+      "trigger": {
+        "kind": "manual"
+      }
+    },
+    "inputs": {
+      "stock": 75,
+      "target": 100,
+      "enabled": true,
+      "product": "Café de origen (ficticio)"
+    },
+    "labels": {
+      "inputs": {
+        "stock": "Existencias",
+        "target": "Objetivo",
+        "enabled": "Evaluar reposición",
+        "product": "Producto"
+      },
+      "nodes": {
+        "stock": "Existencias",
+        "target": "Objetivo",
+        "product": "Producto",
+        "enabled": "Evaluar reposición",
+        "needs-stock": "¿Falta inventario?",
+        "restock": "Preparar reposición",
+        "maintain": "Mantener inventario",
+        "merge": "Cantidad propuesta"
+      },
+      "outputs": {
+        "decision": "Requiere reposición",
+        "quantity": "Cantidad calculada por receta"
+      }
+    }
+  }
+}

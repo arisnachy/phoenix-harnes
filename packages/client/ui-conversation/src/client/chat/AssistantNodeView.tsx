@@ -27,7 +27,7 @@ export const AssistantNodeView = memo(function AssistantNodeView({
   ).map(segment => segment.kind === 'ui'
     ? ('title' in segment.block.props ? segment.block.props.title
       : 'label' in segment.block.props ? segment.block.props.label : 'Interfaz interactiva')
-    : segment.text).join('\n').trim(), [responseText, data.status])
+    : segment.kind === 'notice' && segment.localeKey !== undefined ? t(segment.localeKey) : segment.text).join('\n').trim(), [responseText, data.status, t])
   // Contextual/tool-bearing assistant steps wait for the owning harness turn
   // to close. A durable conversational tail may stream through native Codex.
   const turn = node.location.kind === 'turn' || node.location.kind === 'step'
