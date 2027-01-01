@@ -21,6 +21,9 @@ export async function mobileSetupStatus(server:unknown,download:boolean,signal:A
     const value:unknown=await result.json()
     if(!record(value)||typeof value.ready!=='boolean')return { available:false as const,reason:'Invalid setup status.' }
     const publicDownload=record(value.publicDownload)?value.publicDownload:undefined
+    const info=record(value.embedded)?value.embedded:undefined
+    const embedded=info?{ available:info.available===true,enabled:info.enabled===true,ready:info.ready===true,
+      state:typeof info.state==='string'&&/^(?:Unavailable|NoState|InUseOtherUser|NeedsLogin|NeedsMachineAuth|Stopped|Starting|Running)$/u.test(info.state)?info.state:'Unavailable' }:undefined
     const apk=download&&publicDownload&&typeof publicDownload.url==='string'&&PUBLIC_APK.test(publicDownload.url)
       &&typeof publicDownload.sha256==='string'&&/^[a-f0-9]{64}$/u.test(publicDownload.sha256)
       &&typeof publicDownload.qr==='string'&&publicDownload.qr.length<=100000&&/^data:image\/png;base64,[A-Za-z0-9+/=]+$/u.test(publicDownload.qr)
@@ -28,13 +31,14 @@ export async function mobileSetupStatus(server:unknown,download:boolean,signal:A
     return { available:true as const,ownerConsole,ready:value.ready,active:value.active===true,confirmed:typeof value.confirmed==='number'
       &&Number.isSafeInteger(value.confirmed)&&value.confirmed>=0?value.confirmed:0,privateOverlay:value.privateOverlay===true,
     lan:value.lan===true,tailscaleInstalled:value.tailscaleInstalled===true,remembered:value.remembered===true,
-    recoveryError:value.recoveryError===true,sessionAvailable:value.sessionAvailable===true,...(apk?{ apk }:{}) }
+    recoveryError:value.recoveryError===true,sessionAvailable:value.sessionAvailable===true,
+    ...(embedded?{ embedded }:{}),...(apk?{ apk }:{}) }
   }catch{return { available:false as const,reason:'The local setup service did not respond.' }}
 }
 
 /** Read-only guide. The owner console alone controls gateway activation, confirmation and pairing QR. */
 export function createMobileSetupTool(server:()=>LoopbackServer|undefined):ToolDefinition{
-  return defineTool({ name:'phoenix_mobile_setup',description:'Diagnose PHOENIX Mobile pairing, APK, private Tailscale or LAN readiness on this local Desktop. Use when the owner asks to connect a phone, recover pairing, set up Tailscale, or download the APK. It provides an actual local owner-console link and optional verified public APK download QR; never exposes a device identity, private IP, pairing token or QR. Explain the observed next step, use the console for owner-approved activation and pairing, ask the owner to install/sign into Tailscale on Android and same account when needed. Do not configure public ports, capture credentials, expand device scopes, or claim install/connection before evidence.',
+  return defineTool({ name:'phoenix_mobile_setup',description:'Diagnose PHOENIX Mobile pairing, APK, private Tailscale or LAN readiness on this local Desktop. Use when the owner asks to connect a phone, recover pairing, set up Tailscale, or download the APK. It provides an actual local owner-console link and optional verified public APK download QR; never exposes a device identity, private IP, pairing token or QR. Explain the observed next step, use the console for owner-approved activation and pairing, if embedded.available, guide the owner to the integrated private connection in both apps, with same-account authentication on the official website; no separate Tailscale app download. Only explain legacy external Tailscale if the integrated package is unavailable. Preserve remembered pairing during transient loss. Do not configure public ports, capture credentials, expand device scopes, or claim install/connection before evidence.',
     parameters:{ download:{ type:'boolean',description:'True only when the owner requests the public APK download or download QR.' } },
     output:{ schema:{ type:'object',additionalProperties:true },render:(_args,value)=>{
       const { apk,...status }=value as Awaited<ReturnType<typeof mobileSetupStatus>>&{ apk?:{ url:string;sha256:string;qr:string } }

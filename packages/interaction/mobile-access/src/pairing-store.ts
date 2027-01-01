@@ -2,9 +2,9 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEq
 import { createRequire } from 'node:module'
 import { chmodSync, lstatSync } from 'node:fs'
 import type { DatabaseSync } from 'node:sqlite'
-import type { PairingStore, PersistedPairing } from './protocol.ts'
+import { privateAddress, type PairingStore, type PersistedPairing } from './protocol.ts'
 
-export interface RememberedGateway { address:string; overlay:boolean; cert:string; key:string }
+export interface RememberedGateway { address:string; overlay:boolean; cert:string; key:string; transport?:'embedded' }
 type DeviceRecord = Omit<PersistedPairing,'requests'|'reads'> & { requestCount:number; readCount:number }
 function check(value:unknown):asserts value { if(!value)throw Error('Mobile persistence rejected') }
 function record(value:unknown):value is Record<string,unknown>{return !!value&&typeof value==='object'&&!Array.isArray(value)}
@@ -123,9 +123,11 @@ export class EncryptedPairingStore implements PairingStore {
     if(!row)return undefined
     const value=this.open(row.sealed,'gateway-v1')
     check(record(value)&&typeof value.address==='string'&&typeof value.overlay==='boolean'&&typeof value.cert==='string'&&typeof value.key==='string')
-    return { address:value.address,overlay:value.overlay,cert:value.cert,key:value.key }
+    check(value.transport===undefined||(value.transport==='embedded'&&value.overlay===true&&privateAddress(value.address,true)&&!privateAddress(value.address,false)))
+    return { address:value.address,overlay:value.overlay,cert:value.cert,key:value.key,...(value.transport==='embedded'?{ transport:'embedded' as const }:{}) }
   }
   setGateway(value:RememberedGateway):void{
+    check(value.transport===undefined||(value.transport==='embedded'&&value.overlay===true&&privateAddress(value.address,true)&&!privateAddress(value.address,false)))
     this.db.prepare('INSERT INTO gateway(id,sealed) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET sealed=excluded.sealed').run(this.seal(value,'gateway-v1'))
   }
   clearGateway():void{this.transact(()=>{this.db.exec('DELETE FROM gateway;DELETE FROM devices')})}

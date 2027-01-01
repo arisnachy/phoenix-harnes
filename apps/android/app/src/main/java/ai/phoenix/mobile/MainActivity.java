@@ -116,6 +116,7 @@ public final class MainActivity extends Activity {
                 ui.post(()->{if(active)notice(removed?"Supertonic retirado del dispositivo":"No se pudo retirar todo el paquete anterior");});
             },"legacy-voice-cleanup").start();
         }
+        EmbeddedTailnet.initialize(this);
         channel = Channel.shared(prefs);
         updatePrefs=getSharedPreferences("updates",MODE_PRIVATE);updater=new AndroidUpdater(this);
         show();
@@ -210,6 +211,8 @@ public final class MainActivity extends Activity {
             intro.setLineSpacing(dp(3),1);intro.setPadding(0,dp(6),0,dp(18));box.addView(intro);
             field.setHint("Invitación privada");
             field.setInputType(0x81);
+            Button privateNetwork=button("Configurar conexión privada integrada",false);
+            privateNetwork.setOnClickListener(v->privateNetworkSettings());box.addView(privateNetwork);
             Button liveQr = button("Escanear QR",true);
             liveQr.setOnClickListener(v -> scanQrCamera());box.addView(liveQr);
             Button qr = button("Elegir QR de la galería",false);
@@ -285,6 +288,7 @@ public final class MainActivity extends Activity {
                 });
                 menu.getMenu().add(LocalNoticeService.enabled(prefs)?"Notificaciones privadas · activas":"Activar notificaciones privadas")
                     .setOnMenuItemClickListener(item->{nativeNoticeSettings();return true;});
+                menu.getMenu().add("Conexión privada integrada").setOnMenuItemClickListener(item->{privateNetworkSettings();return true;});
                 menu.getMenu().add("Acciones del teléfono").setOnMenuItemClickListener(item->{phoneActions();return true;});
                 menu.getMenu().add("Actualizaciones").setOnMenuItemClickListener(item->{updateSettings();return true;});
                 menu.getMenu().add("Desvincular dispositivo").setOnMenuItemClickListener(item -> { forget.performClick(); return true; });
@@ -601,6 +605,47 @@ public final class MainActivity extends Activity {
         }).show();
     }
 
+    private void privateNetworkSettings(){
+        if(callActive||callConnecting||capture!=null){notice("Termina la llamada o nota antes de cambiar la conexión.");return;}
+        EmbeddedTailnet engine=EmbeddedTailnet.initialize(this);
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Conexión privada integrada")
+            .setMessage("PHOENIX incorpora el motor de Tailscale. Inicia sesión en el navegador oficial con la misma cuenta que utilizas en Desktop. No necesitas instalar otra app ni configurar una VPN general. Tu vínculo actual se conserva.")
+            .setNegativeButton("Cerrar",null)
+            .setPositiveButton(engine.enabled()?"Comprobar / continuar":"Activar y configurar",(d,w)->{
+                notice("Preparando conexión privada…");
+                worker.execute(()->{
+                    try{
+                        if(!engine.enabled())engine.enable();
+                        JSONObject state=engine.status();
+                        if(!"Running".equals(state.optString("State"))){
+                            engine.beginLogin();
+                            for(int i=0;i<12;i++){
+                                state=engine.status();
+                                if("Running".equals(state.optString("State"))||!state.optString("LoginURL","").isEmpty())break;
+                                Thread.sleep(300);
+                            }
+                        }
+                        final JSONObject snapshot=state;
+                        ui.post(()->{
+                            if(!active)return;
+                            String login=snapshot.optString("LoginURL","");
+                            if("Running".equals(snapshot.optString("State"))){notice("Red privada activa. Conservamos tu vinculación.");if(prefs.contains("target"))refresh();}
+                            else if(!login.isEmpty()){
+                                try{startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(login)));notice("Completa la autenticación oficial y vuelve a PHOENIX.");}
+                                catch(Exception e){notice("No se pudo abrir el navegador oficial.");}
+                            }else notice("Pendiente de autorización. Vuelve a comprobar la conexión privada.");
+                        });
+                    }catch(Exception e){ui.post(()->{if(active)notice("Conexión privada pendiente. Tu vínculo no se ha eliminado.");});}
+                });
+            });
+        if(engine.enabled())dialog.setNeutralButton("Desactivar",(d,w)->new AlertDialog.Builder(this)
+            .setTitle("Desactivar conexión integrada").setMessage("El motor dejará de conectarse automáticamente. La identidad y vinculación guardadas se conservan.")
+            .setNegativeButton("Cancelar",null).setPositiveButton("Desactivar",(dd,ww)->worker.execute(()->{
+                try{engine.disable();ui.post(()->{if(active){notice("Conexión privada desactivada.");refresh();}});}
+                catch(Exception e){ui.post(()->{if(active)notice("No se pudo desactivar la conexión.");});}
+            })).show());
+        dialog.show();
+    }
     private void refresh() {
         ui.removeCallbacks(poll);
         if (!active || !prefs.contains("target")) return;

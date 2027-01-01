@@ -1,0 +1,36 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp,writeFile,mkdir,rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join,dirname,resolve } from 'node:path'
+import { createHash } from 'node:crypto'
+import { EmbeddedNetworkManager, type EmbeddedNodeFactory } from '../src/embedded-network.ts'
+
+void test('new install stays off, explicit setup persists node identity, restart recovers without another login',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'phoenix-embedded-network-'))
+  try{
+    const runtime=join(dir,'runtime'),profile=join(dir,'profile')
+    await mkdir(runtime);await mkdir(profile)
+    const fixture=Buffer.from('fake helper fixture only')
+    await writeFile(join(runtime,'phoenix-private-link.exe'),fixture)
+    await writeFile(join(runtime,'private-link-runtime-v1.json'),JSON.stringify({ version:1,sha256:createHash('sha256').update(fixture).digest('hex') }))
+    let starts=0,logins=0,closes=0;const names:string[]=[]
+    const factory:EmbeddedNodeFactory=async (_p,_sha,stateDir,name)=>{
+      names.push(name);assert.ok(stateDir.startsWith(profile))
+      return { start:async()=>{starts++;return { state:'Running',ready:true,address:'100.70.1.2' }},status:async()=>({ state:'Running',ready:true,address:'100.70.1.2' }),beginLogin:async()=>{logins++;return { state:'Running',ready:true,address:'100.70.1.2' }},close:async()=>{closes++},isCurrent:a=>a==='100.70.1.2',attach:async()=>{},detach:()=>{} }
+    }
+    let m=await EmbeddedNetworkManager.open(profile,runtime,factory)
+    assert.equal(m.enabled,false)
+    assert.equal((await m.reconnect()).ready,false);assert.equal(starts,0)
+    assert.equal((await m.enable()).ready,true);assert.equal(starts,1)
+    assert.match(names[0]!,/^phoenix-desktop-[a-z0-9]+$/)
+    await m.shutdown()
+    m=await EmbeddedNetworkManager.open(profile,runtime,factory)
+    assert.equal(m.enabled,true);assert.equal((await m.reconnect()).ready,true)
+    assert.equal(names[0],names[1]);assert.equal(logins,0)
+    await m.disable()
+    assert.equal(m.enabled,false);assert.equal(closes,2)
+    m=await EmbeddedNetworkManager.open(profile,runtime,factory)
+    assert.equal((await m.reconnect()).ready,false);assert.equal(starts,2)
+  }finally{if(dirname(resolve(dir))===resolve(tmpdir()))await rm(dir,{ recursive:true,force:true })}
+})

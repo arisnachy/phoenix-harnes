@@ -38,6 +38,7 @@ describe('Mobile owner routes',()=>{
     await handler?.(post,res)
     expect(code).toBe(200)
     expect(JSON.parse(response)).toMatchObject({ active:false,sessions:[],remembered:false,recoveryError:false })
+    expect(JSON.parse(response)).toMatchObject({ embedded:{ enabled:false,ready:false } })
     const download={ ...post,async *[Symbol.asyncIterator]() { yield Buffer.from('{"action":"download"}') } }
     await handler?.(download,res)
     expect(code).toBe(200)

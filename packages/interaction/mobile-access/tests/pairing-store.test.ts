@@ -104,3 +104,18 @@ test('remembered phone authenticates after two independent Windows Host processe
     store=await openRememberedStore(dir);assert.ok(store);assert.equal(new Pairings(Date.now,store).list().length,0)
   }finally{store?.close();if(dirname(resolve(dir))===resolve(tmpdir()))rmSync(dir,{ recursive:true,force:true })}
 })
+
+test('embedded gateway marker survives encrypted store reopen and cannot describe LAN',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'phoenix-embedded-gateway-'))
+  const k=randomBytes(32),file=join(dir,'pairs.sqlite')
+  let store:EncryptedPairingStore|undefined
+  try{
+    store=new EncryptedPairingStore(file,k)
+    const embedded={ address:'100.70.1.2',overlay:true,cert:'fixture-cert',key:'fixture-key',transport:'embedded' as const }
+    store.setGateway(embedded)
+    store.close();store=new EncryptedPairingStore(file,k)
+    assert.deepEqual(store.gateway(),embedded)
+    assert.throws(()=>store!.setGateway({ ...embedded,address:'192.168.0.2' }))
+    assert.deepEqual(store.gateway(),embedded)
+  }finally{store?.close();if(dirname(resolve(dir))===resolve(tmpdir()))rmSync(dir,{ recursive:true,force:true })}
+})

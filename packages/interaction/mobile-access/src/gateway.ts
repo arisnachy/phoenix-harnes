@@ -2,8 +2,16 @@ import { X509Certificate } from 'node:crypto'
 import { createServer } from 'node:https'
 import { networkInterfaces } from 'node:os'
 import { Pairings, privateAddress } from './protocol.ts'
+import { startEmbeddedIngress, type EmbeddedIngress } from './embedded-ingress.ts'
 
 type Dispatch = (input: ReturnType<Pairings['authorize']>) => Promise<unknown>
+
+/** Owner-enabled app-scoped relay. Its control process is private to the Host. */
+export interface EmbeddedGatewayBridge {
+  isCurrent(address:string):boolean
+  attach(port:number,secret:Buffer):Promise<void>
+  detach():void
+}
 
 export function certificatePin(cert: string): string {
   return new X509Certificate(cert).fingerprint256.replaceAll(':', '').toLowerCase()
@@ -36,9 +44,16 @@ export async function startMobileGateway(options: {
   pairs: Pairings
   dispatch: Dispatch
   takeApk?: (path: string) => Buffer | undefined
+  embedded?: EmbeddedGatewayBridge
 }) {
   const { address, port, overlay, cert, key, pairs, dispatch } = options
-  bindAllowed(address, port, assignedAddresses(), overlay)
+  const embedded=options.embedded
+  if(embedded){
+    if(!overlay||port!==29443||privateAddress(address,false)||!privateAddress(address,true)||!embedded.isCurrent(address))throw Error('Private embedded listener required')
+  }else bindAllowed(address, port, assignedAddresses(), overlay)
+  const sourceAllowed=(remote:string)=>embedded
+    ?remote==='127.0.0.1'&&embedded.isCurrent(address)
+    :privateAddress(remote,overlay)&&assignedAddresses().includes(address)
   if (!new X509Certificate(cert).checkIP(address)) throw new Error('Certificate does not cover interface')
   const server = createServer({ cert, key, minVersion: 'TLSv1.3', maxHeaderSize: 4096, requestTimeout: 10000 }, (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
@@ -46,8 +61,7 @@ export async function startMobileGateway(options: {
     res.setHeader('X-Content-Type-Options', 'nosniff')
     async function handle(): Promise<void> {
       if (req.method === 'GET' && req.headers.origin === undefined && req.headers.cookie === undefined
-        && req.headers.host === address + ':' + String(port) && privateAddress(req.socket.remoteAddress ?? '', overlay)
-        && assignedAddresses().includes(address)) {
+        && req.headers.host === address + ':' + String(port) && sourceAllowed(req.socket.remoteAddress ?? '')) {
         const bytes = options.takeApk?.(req.url ?? '')
         if (!bytes) throw new Error('Rejected')
         res.setHeader('Content-Type', 'application/vnd.android.package-archive')
@@ -57,7 +71,7 @@ export async function startMobileGateway(options: {
       }
       if (req.method !== 'POST' || req.headers.origin !== undefined || req.headers.cookie !== undefined
         || req.headers.host !== address + ':' + String(port) || req.headers['content-type'] !== 'application/json'
-        || !privateAddress(req.socket.remoteAddress ?? '', overlay) || !assignedAddresses().includes(address)) throw new Error('Rejected')
+        || !sourceAllowed(req.socket.remoteAddress ?? '')) throw new Error('Rejected')
       const signature = req.headers['x-phoenix-signature']
       if (typeof signature !== 'string' || signature.length > 128) throw new Error('Rejected')
       const chunks: Buffer[] = []
@@ -82,7 +96,17 @@ export async function startMobileGateway(options: {
   })
   server.maxConnections = 16
   server.setTimeout(15000, socket => socket.destroy())
-  await new Promise<void>((resolve, reject) => {
+  let ingress:EmbeddedIngress|undefined
+  if(embedded){
+    ingress=await startEmbeddedIngress((socket)=>{
+      if(!embedded.isCurrent(address)){socket.destroy();return}
+      // This HTTPS server is intentionally not listening on a TCP interface.
+      // Only sockets admitted by the authenticated bridge enter its TLS stack.
+      server.emit('connection',socket)
+    })
+    try{await embedded.attach(ingress.port,ingress.secret)}
+    catch(error){void ingress.close();embedded.detach();throw error}
+  }else await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
     server.listen({ host: address, port, exclusive: true }, () => {
       server.off('error', reject)
@@ -92,7 +116,7 @@ export async function startMobileGateway(options: {
   return {
     fingerprint: certificatePin(cert),
     close: () => {
-      server.close()
+      if(ingress){void ingress.close();embedded?.detach()}else server.close()
       server.closeAllConnections()
     },
   }

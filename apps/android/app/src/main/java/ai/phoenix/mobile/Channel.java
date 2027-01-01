@@ -38,6 +38,8 @@ final class Channel implements VoiceTransport {
             || port < 1024 || port > 65535 || port == 3080 || obj.getInt("version") != 1
             || !obj.getString("token").matches("[A-Za-z0-9_-]{43}") || !obj.getString("pin").matches("[a-f0-9]{64}")
             || obj.getString("workspace").isEmpty() || obj.getString("session").isEmpty()) throw new IOException();
+        String transport=obj.optString("transport","");
+        if(!transport.isEmpty()&&(!"embedded".equals(transport)||!overlay||port!=29443))throw new IOException();
         return obj;
     }
 
@@ -57,6 +59,25 @@ final class Channel implements VoiceTransport {
         tlsPin=pin;tlsFactory=tls.getSocketFactory();return tlsFactory;
     }
     private JSONObject post(JSONObject target,String path,String body,String signature)throws Exception{
+        EmbeddedTailnet engine=EmbeddedTailnet.current();
+        String route=EmbeddedTargetPolicy.route(target.getString("address"),target.getInt("port"),target.optBoolean("overlay"),target.optString("transport",""),engine!=null&&engine.enabled(),true);
+        if("embedded".equals(route)){
+            JSONObject payload=new JSONObject(body);JSONObject speech=payload.optJSONObject("command");
+            boolean typing=speech!=null&&"chat.activity".equals(speech.optString("kind"));
+            boolean notices=speech!=null&&"session.read".equals(speech.optString("kind"))&&(speech.optBoolean("noticesOnly")||speech.optBoolean("notificationsOnly")||speech.has("notificationPreviewSeq"));
+            boolean finalVoice=speech!=null&&speech.optBoolean("end")&&java.util.Arrays.asList("voice.frame","voice.note").contains(speech.optString("kind"));
+            long timeout=typing?TypingPulsePolicy.CONNECT_TIMEOUT_MS+TypingPulsePolicy.READ_TIMEOUT_MS:notices?4000:finalVoice?94000:12000;
+            try{
+                byte[] reply=engine.post(target.getString("address"),target.getString("pin"),path,signature,body.getBytes(StandardCharsets.UTF_8),timeout,(typing||notices)?4096:4194304);
+                return new JSONObject(new String(reply,StandardCharsets.UTF_8));
+            }catch(Exception e){
+                String message=e.getMessage();
+                if("private gateway rejected request".equals(message))throw new AccessRejected();
+                if(message!=null&&(message.contains("gateway certificate")||message.contains("x509:")))throw new SSLException("No se pudo verificar la huella privada");
+                throw new IOException("Conexión privada incorporada no disponible",e);
+            }
+        }
+        if(!"legacy".equals(route))throw new IOException("Conexión privada desactivada o pendiente");
         URL url = new URL("https",target.getString("address"),target.getInt("port"),path);
         HttpsURLConnection c = (HttpsURLConnection)url.openConnection(Proxy.NO_PROXY);
         boolean success=false;
@@ -108,6 +129,8 @@ final class Channel implements VoiceTransport {
         String id = post(target,"/pair",body,MobileWire.sign(keys.getPrivate(),token)).getString("deviceId");
         JSONObject config = new JSONObject();
         for (String k : new String[]{"address","port","workspace","session","pin"}) config.put(k,target.get(k));
+        config.put("overlay",target.optBoolean("overlay"));
+        if(!target.optString("transport","").isEmpty())config.put("transport",target.getString("transport"));
         if (!prefs.edit().putString("target",config.put("deviceId",id).toString()).putLong("counter",0).commit()) throw new IOException();
     }
 

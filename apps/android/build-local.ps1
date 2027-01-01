@@ -1,6 +1,8 @@
-param([Parameter(Mandatory)][string]$OutputDir,[Parameter(Mandatory)][string]$KeyStore,[string]$RepositoryRoot=(Join-Path $PSScriptRoot '../..'))
+param([Parameter(Mandatory)][string]$OutputDir,[Parameter(Mandatory)][string]$KeyStore,[string]$RepositoryRoot=(Join-Path $PSScriptRoot '../..'),[string]$TailnetAar,[string]$TailnetSha256)
 $ErrorActionPreference='Stop'
 if (!$env:PHOENIX_APK_PASS) {throw 'Missing signing password'}
+if(!$TailnetAar -or !$TailnetSha256 -or $TailnetSha256 -notmatch '^[a-fA-F0-9]{64}$'){throw 'Verified embedded Tailscale AAR required for this APK build'}
+if(!(Test-Path -LiteralPath $TailnetAar -PathType Leaf) -or (Get-FileHash -LiteralPath $TailnetAar -Algorithm SHA256).Hash -ne $TailnetSha256.ToUpperInvariant()){throw 'Embedded Tailscale AAR digest mismatch'}
 $qr=Join-Path $env:ANDROID_HOME '../zxing.jar'
 if (!(Test-Path $qr)) {Invoke-WebRequest 'https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar' -OutFile $qr}
 if ((Get-FileHash $qr).Hash -ne '8D8064C1636FDAEF7189DD9055C7D59950A8940A12F2293956446EC3C109FD82') {throw 'ZXing digest mismatch'}
@@ -22,6 +24,20 @@ $jar=Join-Path $env:ANDROID_HOME 'platforms/android-35/android.jar'
 $tools=Join-Path $env:ANDROID_HOME 'build-tools/35.0.0'
 $work=Join-Path $OutputDir ([guid]::NewGuid().ToString())
 New-Item -ItemType Directory "$work/classes","$work/dex","$work/assets"|Out-Null
+# The library is part of the single signed APK, not an installed companion app.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$tailnetDir=Join-Path $work 'tailnet'
+New-Item -ItemType Directory "$tailnetDir","$tailnetDir/lib/arm64-v8a","$tailnetDir/lib/x86_64"|Out-Null
+$zip=[IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $TailnetAar).Path)
+try{
+ foreach($entry in @('classes.jar','jni/arm64-v8a/libgojni.so','jni/x86_64/libgojni.so')){
+  $file=$zip.GetEntry($entry)
+  if(!$file -or $file.Length -le 0 -or $file.Length -gt 32MB){throw "Invalid embedded network entry: $entry"}
+  $destination=Join-Path $tailnetDir ($entry -replace '^jni/','lib/')
+  [IO.Compression.ZipFileExtensions]::ExtractToFile($file,$destination,$false)
+ }
+}finally{$zip.Dispose()}
+$tailnetJar=Join-Path $tailnetDir 'classes.jar'
 Copy-Item -Path "$base/assets/*" -Destination "$work/assets" -Recurse
 $root=(Resolve-Path -LiteralPath $RepositoryRoot).Path
 $esbuild=Join-Path $root 'node_modules/.pnpm/esbuild@0.28.1/node_modules/esbuild/lib/main.js'
@@ -36,13 +52,15 @@ function Assert-AndroidStep { if ($LASTEXITCODE -ne 0) { throw "Android build fa
 Assert-AndroidStep
 & "$tools/aapt2.exe" link "$work/resources.zip" -A "$work/assets" --manifest "$base/AndroidManifest.xml" -I $jar -o "$work/base.apk"
 Assert-AndroidStep
-& "$env:JAVA_HOME/bin/javac.exe" -encoding UTF-8 --release 8 -classpath "$jar;$qr;$($markdownJars -join ';')" -d "$work/classes" (Get-ChildItem "$base/java" -Filter *.java -Recurse).FullName
+& "$env:JAVA_HOME/bin/javac.exe" -encoding UTF-8 --release 8 -classpath "$jar;$qr;$($markdownJars -join ';');$tailnetJar" -d "$work/classes" (Get-ChildItem "$base/java" -Filter *.java -Recurse).FullName
 Assert-AndroidStep
 & "$env:JAVA_HOME/bin/jar.exe" cf "$work/classes.jar" -C "$work/classes" .
 Assert-AndroidStep
-& "$tools/d8.bat" --lib $jar --min-api 29 "$qr" @markdownJars --output "$work/dex" "$work/classes.jar"
+& "$tools/d8.bat" --lib $jar --min-api 29 "$qr" @markdownJars "$tailnetJar" --output "$work/dex" "$work/classes.jar"
 Assert-AndroidStep
 & "$env:JAVA_HOME/bin/jar.exe" uf "$work/base.apk" -C "$work/dex" classes.dex
+Assert-AndroidStep
+& "$env:JAVA_HOME/bin/jar.exe" uf "$work/base.apk" -C "$tailnetDir" lib
 Assert-AndroidStep
 & "$tools/zipalign.exe" -p 4 "$work/base.apk" "$work/aligned.apk"
 Assert-AndroidStep

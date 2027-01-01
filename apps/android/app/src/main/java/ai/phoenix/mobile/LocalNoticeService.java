@@ -222,6 +222,7 @@ public final class LocalNoticeService extends Service {
             .setOnlyAlertOnce(true).setContentIntent(open(this)).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"Detener",stop).build()).build();
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId){
+        EmbeddedTailnet.initialize(this);
         if(intent!=null&&STOP.equals(intent.getAction())){cancel(this);return START_NOT_STICKY;}
         if(!enabled(prefs(this))||!prefs(this).contains("target")){stopSelf();return START_NOT_STICKY;}
         channels(this);if(!available(this,LINK_CHANNEL)){stopSelf();return START_NOT_STICKY;}

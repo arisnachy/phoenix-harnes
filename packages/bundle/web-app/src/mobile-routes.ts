@@ -8,7 +8,7 @@ import { dirname,isAbsolute,join,resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import type { IncomingMessage,ServerResponse } from 'node:http'
 import type { Context } from '@phoenix-ai/cordis'
-import { MobileAccess, LocalAsr, ResidentTts, privateAddress, publicReleaseQr, openRememberedStore,
+import { MobileAccess, EmbeddedNetworkManager, LocalAsr, ResidentTts, privateAddress, publicReleaseQr, openRememberedStore,
   rememberedPairingAvailable, rememberedOptIn, enableRemembered, disableRemembered,
   type MobileMediaRef, type EncryptedPairingStore, type RememberedGateway } from '@phoenix-ai/dsh-mobile-access'
 import { SessionId } from '@phoenix-ai/dsh-session'
@@ -50,7 +50,8 @@ async function localProfile(directory=profileDir()):Promise<Profile>{
  * @param interfaces - current OS network interface inventory.
  * @returns addresses available for an owner-selected mobile listener.
  */
-export function mobileAddresses(interfaces=networkInterfaces()){
+type MobileAddress={ address:string;overlay:boolean;transport?:'embedded' }
+export function mobileAddresses(interfaces=networkInterfaces()):MobileAddress[]{
   return Object.entries(interfaces).flatMap(([name,list])=>(list??[])
     .filter(n=>n.family==='IPv4'&&!n.internal&&(privateAddress(n.address,false)
       ||(/^(?:tailscale(?: tunnel)?|tailscale0)$/iu.test(name)&&privateAddress(n.address,true))))
@@ -58,7 +59,7 @@ export function mobileAddresses(interfaces=networkInterfaces()){
 }
 /** Resume only the explicitly approved interface and a still-valid pinned certificate. */
 export function rememberedInterface(gateway:RememberedGateway,addresses=mobileAddresses(),now=Date.now()):boolean{
-  if(!addresses.some(item=>item.address===gateway.address&&item.overlay===gateway.overlay))return false
+  if(!addresses.some(item=>item.address===gateway.address&&item.overlay===gateway.overlay&&item.transport===gateway.transport))return false
   try{
     const cert=new X509Certificate(gateway.cert)
     return !!cert.checkIP(gateway.address)&&Date.parse(cert.validFrom)<=now&&now<Date.parse(cert.validTo)
@@ -72,8 +73,9 @@ function owner(req:IncomingMessage,post:boolean):boolean{
 function json(res:ServerResponse,code:number,data:unknown){res.writeHead(code,{ 'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff' });res.end(JSON.stringify(data))}
 async function body(req:IncomingMessage){let size=0;const parts:Buffer[]=[];for await(const c of req as AsyncIterable<Buffer>){size+=c.length;if(size>4096)throw Error();parts.push(c)}const value:unknown=JSON.parse(Buffer.concat(parts).toString('utf8'));if(!record(value))throw Error();return value}
 
-async function certificate(address:string,durable=false){
-  if(!mobileAddresses().some(v=>v.address===address))throw Error()
+async function certificate(address:string,durable=false,embedded?:EmbeddedNetworkManager){
+  if(embedded?(!embedded.isCurrent(address)||privateAddress(address,false)||!privateAddress(address,true))
+    :!mobileAddresses().some(v=>v.address===address))throw Error()
   const exe=process.platform==='win32'?join(process.env.ProgramFiles||'C:\\Program Files','Git','usr','bin','openssl.exe'):'openssl'
   const dir=await mkdtemp(join(tmpdir(),'phoenix-mobile-tls-'))
   const cert=join(dir,'cert.pem'),key=join(dir,'key.pem')
@@ -110,6 +112,24 @@ function ownerPage(nonce:string):string{return '<!doctype html><html lang="es"><
 export function registerMobileRoutes(ctx:Context):void{
   if(ctx.webServer.host!=='127.0.0.1')return
   const mobile=new MobileAccess()
+  // Read the durable opt-in and verify the packaged helper without activating it.
+  const embeddedManager=EmbeddedNetworkManager.open(profileDir(),runtimeDir).catch(()=>undefined)
+  async function embeddedStatus(){
+    const manager=await embeddedManager
+    const snapshot=manager?.snapshot()
+    return { available:manager?.available===true,enabled:manager?.enabled===true,ready:snapshot?.ready===true,state:snapshot?.state??'Unavailable' }
+  }
+  async function availableAddresses():Promise<MobileAddress[]>{
+    const legacy=mobileAddresses(),manager=await embeddedManager
+    const state=manager?.snapshot()
+    if(state?.ready&&state.address&&manager?.isCurrent(state.address)&&!legacy.some(x=>x.address===state.address))
+      return [...legacy,{ address:state.address,overlay:true,transport:'embedded' }]
+    return legacy
+  }
+  async function refreshEmbedded(){
+    const manager=await embeddedManager
+    if(manager?.enabled)await manager.reconnect()
+  }
   ctx.on('session/durably-deleted',(id,createEmpty)=>mobile.deleted(id,createEmpty))
   const resolveAgent=(id:string)=>ctx.agents?.get(SessionId(id))
   const resumeAgent=async(id:string):Promise<void>=>{
@@ -132,14 +152,16 @@ export function registerMobileRoutes(ctx:Context):void{
   let recoveryError=false
   let disposed=false
   let disabled=false
-  async function startGateway(selected:{ address:string;overlay:boolean },tls:{ cert:string;key:string },persist?:EncryptedPairingStore){
+  async function startGateway(selected:MobileAddress,tls:{ cert:string;key:string },
+    persist?:EncryptedPairingStore,embedded?:EmbeddedNetworkManager){
     const { profile,apk }=await release()
     const local=profile.voice
     const asr=local?new LocalAsr(local.asrPython,['-I',resolve(runtimeDir,'local-asr.py'),local.asrModel]):undefined
     const tts=local?new ResidentTts(local.ttsPython,['-I',resolve(runtimeDir,'local-piper.py'),local.ttsModel]):undefined
     try{
       await mobile.start({ enabled:true,workspace:'phoenix-desktop',address:selected.address,port:29443,overlay:selected.overlay,
-        ...tls,apk,sha256:profile.apkSha256,resolve:resolveAgent,resume:resumeAgent,message:createUserMessage,readMedia:trustedRead,
+        ...tls,apk,sha256:profile.apkSha256,...(embedded?{ embedded }:{}),
+        resolve:resolveAgent,resume:resumeAgent,message:createUserMessage,readMedia:trustedRead,
         ...(persist?{ pairingStore:persist }:{}),
         savePhoto:bytes=>ctx.attachments.saveImage({ data:bytes,mediaType:'image/jpeg' }),
         saveNote:bytes=>ctx.attachments.saveFile({ data:bytes,mediaType:'audio/wav',name:'Nota de voz.wav' }),
@@ -156,8 +178,12 @@ export function registerMobileRoutes(ctx:Context):void{
       remembered=store.gateway()
       if(!remembered)throw Error('Saved mobile gateway unavailable')
     }
-    if(!remembered||!rememberedInterface(remembered)||disposed||disabled)return
-    await startGateway(remembered,remembered,store)
+    if(!remembered||disposed||disabled)return
+    const manager=remembered.transport==='embedded'?await embeddedManager:undefined
+    if(remembered.transport==='embedded'&&!manager?.enabled)return
+    if(manager)await manager.reconnect()
+    if(!rememberedInterface(remembered,await availableAddresses()))return
+    await startGateway(remembered,remembered,store,manager)
     recoveryError=false
     if(disposed||disabled)mobile.suspend()
   }
@@ -183,11 +209,11 @@ export function registerMobileRoutes(ctx:Context):void{
       if(data.action==='setup-status'||data.action==='setup-download'){
         const published=await release().catch(()=>undefined)
         const state=mobile.status()
-        const addresses=mobileAddresses()
+        const addresses=await availableAddresses()
         const tailscaleInstalled=process.platform==='win32'&&existsSync(join(process.env.ProgramFiles??'C:\\Program Files','Tailscale','tailscale.exe'))
         const result={ ready:!!published,active:state.active,confirmed:state.devices.filter(device=>device.confirmed).length,
           privateOverlay:addresses.some(item=>item.overlay),lan:addresses.some(item=>!item.overlay),tailscaleInstalled,
-          remembered:!!remembered,recoveryError,sessionAvailable:(ctx.agents?.list()??[]).length>0 }
+          remembered:!!remembered,recoveryError,sessionAvailable:(ctx.agents?.list()??[]).length>0,embedded:await embeddedStatus() }
         // This read-only setup surface never emits a pairing token, device ID, local IP or temporary private download.
         const download=published?.profile.downloadCommit && data.action==='setup-download'
           ? await publicReleaseQr(published.profile.downloadCommit,published.profile.apkSha256):undefined
@@ -196,12 +222,27 @@ export function registerMobileRoutes(ctx:Context):void{
       if(data.action==='status'){
         const ready=await release().then(()=>true,()=>false)
         json(res,200,{ ...mobile.status(),ready,rememberAvailable:rememberedPairingAvailable(),remembered:!!remembered,recoveryError,
-          addresses:mobileAddresses(),sessions:(ctx.agents?.list()??[]).map(a=>({ id:a.id,label:String(a.id).slice(0,16)+' · '+a.status })) });return
+          embedded:await embeddedStatus(),addresses:await availableAddresses(),sessions:(ctx.agents?.list()??[]).map(a=>({ id:a.id,label:String(a.id).slice(0,16)+' · '+a.status })) });return
+      }
+      if(data.action==='embedded-status'||data.action==='embedded-enable'||data.action==='embedded-login'||data.action==='embedded-disable'){
+        const manager=await embeddedManager
+        if(!manager?.available)throw Error()
+        if(data.action!=='embedded-status'&&data.confirm!==true)throw Error()
+        if(data.action==='embedded-enable')await manager.enable()
+        else if(data.action==='embedded-login')await manager.login()
+        else if(data.action==='embedded-disable'){
+          if(mobile.status().transport==='embedded')mobile.suspend()
+          await manager.disable()
+        }else if(manager.enabled)await manager.reconnect()
+        // Only this explicit local-owner configuration action reveals the official login URL.
+        const status=manager.snapshot()
+        json(res,200,{ ...await embeddedStatus(),...(status.loginUrl?{ loginUrl:status.loginUrl }:{}),
+          existingBinding:!!remembered,active:mobile.status().active });return
       }
       if(data.action==='start'&&typeof data.session==='string'&&typeof data.address==='string'){
         await restoreInFlight
         if(mobile.status().active||disposed||rememberedOptIn(profileDir()))throw Error()
-        const selected=mobileAddresses().find(x=>x.address===data.address)
+        const selected=(await availableAddresses()).find(x=>x.address===data.address)
         if(!selected||!resolveAgent(data.session)||(data.remember!==undefined&&typeof data.remember!=='boolean'))throw Error()
         disabled=true
         disableRemembered(profileDir())
@@ -210,10 +251,13 @@ export function registerMobileRoutes(ctx:Context):void{
         if(data.remember===true&&!persist)throw Error()
         try{
           persist?.clearGateway()
-          const tls=await certificate(selected.address,!!persist)
-          await startGateway(selected,tls,persist)
+          const manager=selected.transport==='embedded'?await embeddedManager:undefined
+          if(selected.transport==='embedded'&&!manager?.isCurrent(selected.address))throw Error()
+          const tls=await certificate(selected.address,!!persist,manager)
+          await startGateway(selected,tls,persist,manager)
           if(persist){
-            const gateway={ address:selected.address,overlay:selected.overlay,...tls }
+            const gateway={ address:selected.address,overlay:selected.overlay,
+              ...(selected.transport?{ transport:selected.transport }:{}),...tls }
             persist.setGateway(gateway);enableRemembered(profileDir());store=persist;remembered=gateway
           }
           disabled=false;recoveryError=false
@@ -249,10 +293,11 @@ export function registerMobileRoutes(ctx:Context):void{
   } })
   ctx.effect(()=>{
     scheduleRestore()
-    const retry=setInterval(()=>{if(!mobile.status().active&&!disabled)scheduleRestore()},15000)
+    void refreshEmbedded()
+    const retry=setInterval(()=>{void refreshEmbedded();if(!mobile.status().active&&!disabled)scheduleRestore()},15000)
     retry.unref?.()
     return ()=>{
-      disposed=true;disabled=true;clearInterval(retry);mobile.suspend();dispose()
+      disposed=true;disabled=true;clearInterval(retry);mobile.suspend();dispose();void embeddedManager.then(manager=>manager?.shutdown())
       const releaseStore=()=>{store?.close();store=undefined}
       if(restoreInFlight)void restoreInFlight.finally(releaseStore);else releaseStore()
     }

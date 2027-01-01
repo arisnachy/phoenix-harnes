@@ -1,6 +1,6 @@
 import { Pairings, type PairingStore } from './protocol.ts'
 import { MobileDistribution } from './distribution.ts'
-import { certificatePin, startMobileGateway } from './gateway.ts'
+import { certificatePin, startMobileGateway, type EmbeddedGatewayBridge } from './gateway.ts'
 import { recoverMobileReadAgent, sessionDispatch, submitMobileMessage, visibleAssistantText, type NoteAttachment, type PhotoAttachment } from './session-dispatch.ts'
 import { pcmWave } from './note.ts'
 import { MobileSpeech, type Recognize } from './speech.ts'
@@ -12,6 +12,7 @@ import { MobileTypingPresence } from './typing-presence.ts'
 
 interface HostOptions {
   enabled: boolean
+  embedded?: EmbeddedGatewayBridge
   pairingStore?: PairingStore
   workspace: string
   address: string
@@ -35,6 +36,7 @@ interface HostOptions {
 }
 
 interface Active {
+  transport?: 'embedded'
   address: string
   overlay: boolean
   speech?: MobileSpeech
@@ -64,7 +66,7 @@ export class MobileAccess {
     try {
       const { workspace, cert, key, address, port, overlay, resolve, message } = config
       const pairs = new Pairings(Date.now,config.pairingStore)
-      const release = new MobileDistribution({ address, port, overlay, fingerprint: certificatePin(cert) },
+      const release = new MobileDistribution({ address, port, overlay, fingerprint: certificatePin(cert),...(config.embedded?{ transport:'embedded' as const }:{}) },
         pairs, config.apk, config.sha256)
       const speech = config.recognize ? new MobileSpeech(config.recognize) : undefined
       const speaker=config.synthesize?new MobileSpeaker(config.synthesize):undefined
@@ -73,7 +75,7 @@ export class MobileAccess {
       const voiceDiagnostics=new MobileVoiceDiagnostics()
       const typingPresence=new MobileTypingPresence()
       const server = await startMobileGateway({
-        address, port, cert, key, overlay, pairs, takeApk: path => release.take(path),
+        address, port, cert, key, overlay, pairs,...(config.embedded?{ embedded:config.embedded }:{}), takeApk: path => release.take(path),
         dispatch: input => voiceDiagnostics.trace(input.command, async () => {
           if(input.replacing){
             const next=await pairs.replace(input.deviceId,input.session)
@@ -210,7 +212,7 @@ export class MobileAccess {
         throw new Error('Mobile access stopped')
       }
       this.current = {
-        pairs,voiceDiagnostics,release,close:server.close,workspace,resolve,address,overlay,mediaReady:!!config.readMedia,
+        pairs,voiceDiagnostics,release,close:server.close,workspace,resolve,address,overlay,...(config.embedded?{ transport:'embedded' as const }:{}),mediaReady:!!config.readMedia,
         noteReady:!!config.saveNote,calls,...(speaker?{ speaker }:{}),
         ...(config.closeVoice?{ closeVoice:config.closeVoice }:{}),...(speech?{ speech }:{}),
       }
@@ -224,6 +226,7 @@ export class MobileAccess {
 
   status() { return { active: !!this.current, devices: this.current?.pairs.list() ?? [],
     ...(this.current?{ address:this.current.address,overlay:this.current.overlay,
+      ...(this.current.transport?{ transport:this.current.transport }:{}),
       voiceDiagnostics:{ asrReady:!!this.current.speech,ttsReady:!!this.current.speaker,activeCalls:this.current.calls.size,
         ...this.current.voiceDiagnostics.snapshot() } }:{}) } }
   download() { return this.active().release.download() }
@@ -278,3 +281,5 @@ export { publicReleaseQr } from './distribution.ts'
 
 export { openRememberedStore, rememberedPairingAvailable, rememberedOptIn, enableRemembered, disableRemembered } from './remembered.ts'
 export type { EncryptedPairingStore, RememberedGateway } from './pairing-store.ts'
+
+export { EmbeddedNetworkManager } from './embedded-network.ts'
