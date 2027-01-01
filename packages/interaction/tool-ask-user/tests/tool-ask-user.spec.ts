@@ -75,6 +75,34 @@ describe('ask_user_question tool', () => {
     expect(parameters.properties.questions.items.properties.options.items.properties).not.toHaveProperty('preview')
   })
 
+  it('forwards an attested image option ID on the model-facing tool without changing the answer label', async () => {
+    const ctx = await setup()
+    const seen: AskUserQuestionRequest[] = []
+    ctx.userQuestions.registerProvider({ async ask(request) {
+      seen.push(request)
+      return { answers: [{ id: 'q', selected: ['Concept A'] }] }
+    } })
+    const attachmentId = 'sha256:' + 'a'.repeat(64)
+    const own = stubAgent('image-owner')
+    Object.assign(own.session, { surface: { nodes: [0] }, events: [{
+      type: 'user/message', data: { source: { kind: 'user' }, content: [{
+        type: 'image', attachment: { attachmentId, mediaType: 'image/png', bytes: 1024, width: 64, height: 64 },
+      }] },
+    }] })
+    ctx.agents.enter(own, undefined)
+    const question = { id: 'q', question: 'Which concept?', options: [
+      { label: 'Concept A', visual: { kind: 'image', attachmentId, caption: 'Design A' } }, { label: 'Concept B' },
+    ] }
+    try {
+      const result = await ctx.tools.execute({
+        signal: testToolSignal, callId: CallId('ask-image'), name: 'ask_user_question',
+        arguments: { questions: [question] }, agent: own,
+      })
+      expect(result.isError).toBe(false)
+      expect(seen[0]?.questions).toEqual([question])
+      expect(result.value).toEqual({ answers: [{ id: 'q', selected: ['Concept A'] }] })
+    } finally { await ctx.fiber.dispose() }
+  })
   it('asks the registered user-questions provider and projects structured answers to text', async () => {
     const ctx = await setup()
     const seen: AskUserQuestionRequest[] = []

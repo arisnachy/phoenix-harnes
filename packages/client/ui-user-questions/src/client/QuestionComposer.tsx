@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
 import clsx from 'clsx'
 import {
   Button, IconCheckOutline14, IconChevronDownOutline14, IconChevronLeftOutline14,
@@ -15,6 +15,7 @@ import {
 } from '@phoenix-ai/dsh-user-questions/types'
 import { PlanReviewPanel } from './PlanReviewPanel.tsx'
 import { QuestionCountdown } from './QuestionCountdown.tsx'
+import type { QuestionPreviewLoader } from './image-preview.ts'
 import css from './QuestionComposer.module.css'
 
 interface DraftAnswer {
@@ -123,14 +124,61 @@ export function QuestionComposer(props: QuestionComposerProps) {
   const question = useMemo(() => new PendingQuestion(props.matched), [props.matched])
   const review = useMemo(() => planReviewOf(question.questions), [question])
   return review === undefined
-    ? <QuestionFlow key={question.key} pending={question} t={props.t} />
+    ? <QuestionFlow
+      key={question.key} pending={question} t={props.t}
+      loadPreview={props.sessionId === props.matched.sessionId ? props.loadPreview : undefined}
+    />
     : <PlanReviewPanel key={question.key} pending={question} review={review} t={props.t} />
 }
 
-function OptionVisual({ visual }: { visual: AskUserQuestionVisual | undefined }) {
+function OptionImage({ visual, loadPreview, t }: {
+  visual: Extract<AskUserQuestionVisual, { kind: 'image' }>
+  loadPreview: QuestionPreviewLoader | undefined
+  t: QuestionComposerProps['t']
+}) {
+  const [state, setState] = useState<{ id: string; url?: string; failed?: true }>({ id: visual.attachmentId })
+  useEffect(() => {
+    let disposed = false
+    let url: string | undefined
+    const id = visual.attachmentId
+    setState({ id })
+    if (loadPreview === undefined || typeof URL.createObjectURL !== 'function') {
+      setState({ id, failed: true })
+      return
+    }
+    void loadPreview(id).then((blob) => {
+      if (disposed) return
+      url = URL.createObjectURL(blob)
+      setState({ id, url })
+    }).catch(() => {
+      if (!disposed) setState({ id, failed: true })
+    })
+    return () => {
+      disposed = true
+      if (url !== undefined) URL.revokeObjectURL(url)
+    }
+  }, [visual.attachmentId, loadPreview])
+  if (state.id !== visual.attachmentId || loadPreview !== undefined && !state.failed && state.url === undefined) {
+    return <span className={css.imageStatus}>{t('visual.loading')}</span>
+  }
+  if (state.failed || state.url === undefined) return <span className={css.imageStatus}>{t('visual.unavailable')}</span>
+  return <img className={css.optionImage} src={state.url} alt={visual.caption ?? t('visual.imageAlt')} />
+}
+
+function OptionVisual({ visual, loadPreview, t }: {
+  visual: AskUserQuestionVisual | undefined
+  loadPreview: QuestionPreviewLoader | undefined
+  t: QuestionComposerProps['t']
+}) {
   // Defensive for older/malformed client carriers too. Only a validated color
   // becomes CSS; all metrics and captions are plain React text.
   if (!isAskUserQuestionVisual(visual)) return null
+  if (visual.kind === 'image') return (
+    <span className={css.visual} data-question-visual='image'>
+      <OptionImage visual={visual} loadPreview={loadPreview} t={t} />
+      {visual.caption !== undefined && <span className={css.visualCaption}>{visual.caption}</span>}
+    </span>
+  )
   return (
     <span className={css.visual} data-question-visual={visual.kind}>
       {visual.kind === 'palette'
@@ -157,7 +205,7 @@ function OptionVisual({ visual }: { visual: AskUserQuestionVisual | undefined })
   )
 }
 
-function QuestionFlow({ pending, t }: { pending: PendingQuestion } & Pick<QuestionComposerProps, 't'>) {
+function QuestionFlow({ pending, t, loadPreview }: { pending: PendingQuestion; loadPreview: QuestionPreviewLoader | undefined } & Pick<QuestionComposerProps, 't'>) {
   const questions = pending.questions
   const [index, setIndex] = useState(0)
   const [drafts, setDrafts] = useState<DraftAnswer[]>(() => questions.map(() => ({
@@ -338,7 +386,13 @@ function QuestionFlow({ pending, t }: { pending: PendingQuestion } & Pick<Questi
               {question.detail !== undefined && (
                 <div className={css.detail}><MarkdownText text={question.detail} suppressImages /></div>
               )}
-              <div className={css.options} role={question.multiSelect === true ? 'group' : 'radiogroup'}>
+              <div
+                className={clsx(css.options,
+                  (question.options?.length ?? 0) >= 2
+                  && question.options?.every(option => (option.imagePreview ?? option.visual)?.kind === 'image')
+                  && css.imageOptions)}
+                role={question.multiSelect === true ? 'group' : 'radiogroup'}
+              >
                 {(question.options ?? []).map((option, optionIndex) => {
                   const selected = draft.selected.includes(option.label)
                   const display = parseRecommendedLabel(option.label)
@@ -374,7 +428,7 @@ function QuestionFlow({ pending, t }: { pending: PendingQuestion } & Pick<Questi
                             <span className={css.description}>{option.description}</span>
                           )}
                         </span>
-                        <OptionVisual visual={option.visual} />
+                        <OptionVisual visual={option.imagePreview ?? option.visual} loadPreview={loadPreview} t={t} />
                       </span>
                     </button>
                   )

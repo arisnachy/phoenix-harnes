@@ -160,6 +160,23 @@
   padding: 4px 12px;
 }
 
+/* A visual decision should show its options together, not as a long list.
+   Auto-fit collapses to one column when the actual composer seat is narrow. */
+.imageOptions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 8px;
+}
+
+.imageOptions .option {
+  min-width: 0;
+  border-color: var(--dsw-alias-border-l2);
+}
+
+.imageOptions .customRow {
+  grid-column: 1 / -1;
+}
+
 .option {
   display: flex;
   /* flex-start, not center: with a wrapped description the indicator must
@@ -472,6 +489,21 @@
   margin: 8px 0 4px;
 }
 
+.optionImage {
+  display: block;
+  max-width: min(100%, 280px);
+  max-height: 176px;
+  width: auto;
+  height: auto;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  object-fit: contain;
+}
+
+.imageStatus {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+}
 .palette {
   display: flex;
   width: min(100%, 280px);

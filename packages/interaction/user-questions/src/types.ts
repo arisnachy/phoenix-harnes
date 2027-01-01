@@ -12,11 +12,48 @@
 export type AskUserQuestionVisual =
   | { kind: 'palette'; colors: string[]; caption?: string }
   | { kind: 'comparison'; metrics: { label: string; value: string }[]; caption?: string }
+  | { kind: 'image'; attachmentId: string; caption?: string }
 
 function visualRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+export const MAX_QUESTION_IMAGE_BYTES = 2 * 1024 * 1024
+export const MAX_QUESTION_IMAGE_OPTIONS = 6
+export const MAX_QUESTION_IMAGE_EDGE = 2048
+
+/** Minimal trusted shape needed to admit a stored, opaque raster reference. */
+export interface QuestionImageReference {
+  attachmentId: string
+  mediaType: 'image/png' | 'image/jpeg' | 'image/webp'
+  bytes: number
+  width: number
+  height: number
+}
+
+/**
+ * An ASK preview ID is not a path, URL or data URI.
+ * @param value - Untrusted identifier.
+ * @returns Whether the value is a canonical opaque attachment ID.
+ */
+export function isQuestionImageId(value: unknown): value is string {
+  return typeof value === 'string' && /^sha256:[a-f0-9]{64}$/u.test(value)
+}
+
+/**
+ * Check the actual durable reference again at both Host and Client boundaries.
+ * @param value - Attachment metadata to validate.
+ * @returns Whether its identity, raster type and bounds are supported.
+ */
+export function isQuestionImageReference(value: unknown): value is QuestionImageReference {
+  if (!visualRecord(value) || !isQuestionImageId(value.attachmentId)) return false
+  const { mediaType, bytes, width, height } = value
+  const positiveInteger = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
+  return (mediaType === 'image/png' || mediaType === 'image/jpeg' || mediaType === 'image/webp')
+    && positiveInteger(bytes) && bytes <= MAX_QUESTION_IMAGE_BYTES
+    && positiveInteger(width) && width <= MAX_QUESTION_IMAGE_EDGE
+    && positiveInteger(height) && height <= MAX_QUESTION_IMAGE_EDGE
+}
 function visualText(value: unknown, max: number): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= max
     && !/[\u0000-\u001f\u007f]/u.test(value)
@@ -30,6 +67,10 @@ function visualText(value: unknown, max: number): value is string {
  */
 export function isAskUserQuestionVisual(value: unknown): value is AskUserQuestionVisual {
   if (!visualRecord(value) || value.caption !== undefined && !visualText(value.caption, 120)) return false
+  if (value.kind === 'image') {
+    return Object.keys(value).every(key => ['kind', 'attachmentId', 'caption'].includes(key))
+      && isQuestionImageId(value.attachmentId)
+  }
   if (value.kind === 'palette') {
     return Object.keys(value).every(key => ['kind', 'colors', 'caption'].includes(key))
       && Array.isArray(value.colors) && value.colors.length >= 2 && value.colors.length <= 5
@@ -51,7 +92,7 @@ export interface AskUserQuestionOption {
   label: string
   /** Optional extra context rendered by capable UIs. */
   description?: string
-  /** Optional native palette or comparison values, never the submitted answer. */
+  /** Optional native palette, comparison, or authorized raster, never the submitted answer. */
   visual?: AskUserQuestionVisual
   /** Explicit system recommendation used when the user does not answer in time. */
   recommended?: boolean

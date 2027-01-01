@@ -12,6 +12,7 @@ import type { PropsLocale, PropsRuntime } from '@phoenix-ai/dsh-client-ui-slots'
 import type {} from '@phoenix-ai/dsh-client-ui-conversation/client'
 import type { PendingWait } from '@phoenix-ai/dsh-client-runtime/client'
 import type { QuestionResponsePayload } from '@phoenix-ai/dsh-api-remotes/client'
+import type { QuestionPreviewLoader } from '../image-preview.ts'
 
 /** The pending question carrier the owner dispatches into the composer slot. */
 export type QuestionWait = PendingWait<'question'>
@@ -145,4 +146,4 @@ export class PendingQuestion {
  * whole behavior surface.
  */
 export type QuestionComposerProps =
-  PropsRuntime<'conversation.composer'> & { matched: QuestionWait } & PropsLocale<'question'>
+  PropsRuntime<'conversation.composer'> & { matched: QuestionWait; loadPreview?: QuestionPreviewLoader } & PropsLocale<'question'>

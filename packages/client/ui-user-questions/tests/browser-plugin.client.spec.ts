@@ -46,14 +46,16 @@ describe('apply', () => {
     expect(ctx.slots.entries('conversation.composer')).toHaveLength(1)
   })
 
-  it('registers the question entry: routing selector, no inject face', async () => {
+  it('registers the question entry with a session-scoped preview loader', async () => {
     const { ctx, slots } = await bench()
     await ctx.plugin({ inject: [...inject], apply }).await()
     const entry = slots.entries('conversation.composer')[0]!
     expect(entry.component).toBe(QuestionComposer)
-    // The whole behavior surface rides the matched carrier: no business face;
-    // copy rides the standard locale seat.
-    expect(entry.inject).toBeUndefined()
+    const bind = entry.inject as (id: string) => { loadPreview: (id: string) => Promise<Blob> }
+    expect(bind).toBeTypeOf('function')
+    const opaque = 'sha256:' + 'a'.repeat(64)
+    // The isolated registry does not expose a session. No fallback fetch or file access.
+    await expect(bind('absent').loadPreview(opaque)).rejects.toThrow('Question session unavailable.')
     expect(entry.locale).toBe('question')
     // The selector narrows the chain currency: question wait in → that wait; none → null.
     const select = entry.select as (owner: { interactions: readonly { kind: string }[] }) => unknown

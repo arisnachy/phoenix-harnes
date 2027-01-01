@@ -64,7 +64,7 @@
 
 ### `ask_user_question`
 
-询问用户一个简洁问题，以便在继续前获得确认、选择或缺失的信息。每个问题具有稳定的 id，答案会返回该 id。仅当用户允许自主继续且决定风险较低时，Phoenix 才会在一分钟后采用最安全的推荐选项；用户希望亲自决定或明确要求等待时，设置 `require_human=true`，不得自动选项或在无人回答时继续。自动答案只解决当前步骤的决定，不代表任务完成、取消或阻塞。必要时调整策略，继续直至验证交付物。健康症状、病史、用药、同意、财务等敏感问题使用 `sensitive=true`，超时返回空答案，不得臆造用户事实或同意。
+询问用户一个简洁问题，以便在继续前获得确认、选择或缺失的信息。每个问题具有稳定的 id，答案会返回该 id。仅当用户允许自主继续且决定风险较低时，Phoenix 才会在一分钟后采用最安全的推荐选项；用户希望亲自决定或明确要求等待时，设置 `require_human=true`，不得自动选项或在无人回答时继续。自动答案只解决当前步骤的决定，不代表任务完成、取消或阻塞。必要时调整策略，继续直至验证交付物。健康症状、病史、用药、同意、财务等敏感问题使用 `sensitive=true`，超时返回空答案，不得臆造用户事实或同意。 视觉比较使用原生选项：色板、比较指标，或同一可见会话中通过 read_image 的 for_question=true 获得的有界栅格 attachmentId。不得将 URL 或路径传递给提问。
 
 ```json
 {
@@ -110,19 +110,24 @@
                 },
                 "visual": {
                   "type": "object",
-                  "description": "Optional native palette (2-5 HEX colors) or comparison (1-4 literal label/value metrics). No URLs, CSS or executable content.",
+                  "description": "Optional native palette, literal comparison metrics, or same-session raster image with an opaque attachmentId. No URLs, paths, CSS or executable content.",
                   "additionalProperties": false,
                   "properties": {
                     "kind": {
                       "type": "string",
                       "enum": [
                         "palette",
-                        "comparison"
+                        "comparison",
+                        "image"
                       ]
                     },
                     "caption": {
                       "type": "string",
                       "description": "Optional short caption."
+                    },
+                    "attachmentId": {
+                      "type": "string",
+                      "description": "Image only: sha256 attachment ID from a visible same-session image. Use read_image with for_question=true to get it."
                     },
                     "colors": {
                       "type": "array",
@@ -939,6 +944,10 @@ Read a user-requested Office file in the selected session workspace, without ope
     "file_path": {
       "type": "string",
       "description": "Path to the image file, resolved by the filesystem backend."
+    },
+    "for_question": {
+      "type": "boolean",
+      "description": "For a visual ASK choice, expose the opaque same-session attachment ID. Not a file path or URL."
     }
   },
   "required": [

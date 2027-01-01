@@ -24,3 +24,9 @@ No direct invalidation; `dsh-tool-ask-user` owns the model-visible tool call and
 
 - **Unsubmitted drafts are not durable** — reconnect resync or a full page reload restores the host-owned pending request with the same rpcId, but a composer unmount resets local option and custom-text drafts.
 - **One request owns the composer at a time** — later pending requests remain in the session snapshot and become visible after the earlier request resolves.
+
+### Image option rendering
+
+The web composer resolves an authorized image through the pending question's existing matching session binding and attachment RPC. It checks identity, raster metadata, byte length and signature before creating a temporary browser blob URL, revokes the URL on replacement/unmount, and preserves a readable text fallback and the original answer label. No external image URLs. Native Android visual parity is not part of this web slice.
+
+Image comparisons use equal-width cards in wide seats and a single column in narrow seats. The Host projects the authorized image as the optional additive `imagePreview` wire field; stale strict readers drop it and keep the answer label.

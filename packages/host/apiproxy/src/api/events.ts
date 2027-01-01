@@ -6,7 +6,7 @@
  * signal is a local stream-control parameter, independent of the request (never on the wire).
  */
 
-import type { AskUserQuestionItem, QuestionDeadline } from '@phoenix-ai/dsh-user-questions/types'
+import type { AskUserQuestionItem, AskUserQuestionOption, AskUserQuestionVisual, QuestionDeadline } from '@phoenix-ai/dsh-user-questions/types'
 import type { ApprovalDeadline, ApprovalOutcome, ApprovalRequestId } from '@phoenix-ai/dsh-user-approval/types'
 import type { Message } from '@phoenix-ai/dsh-llm/types'
 import type { MessageId } from '@phoenix-ai/dsh-llm/brand'
@@ -66,12 +66,21 @@ export interface EventsApi {
  * Mux stream frames: raw session-event passthrough + control frames +
  * approval/question frames (requested = answerable server-request, the rest are pure pushes).
  */
+/**
+ * Additive wire presentation: older clients strip the optional preview field
+ * and retain every answer label. Native model-facing image visuals stay in
+ * the service's own question vocabulary.
+ */
+export type AskUserQuestionWireItem = Omit<AskUserQuestionItem, 'options'> & {
+  options?: Array<AskUserQuestionOption & { imagePreview?: Extract<AskUserQuestionVisual, { kind: 'image' }> }>
+}
+
 export type MuxFrame =
   | { type: 'session/event'; sessionId: SessionId; event: SessionEvent; view?: ToolEventView }
   | { type: 'session/subscribed'; sessionId: SessionId; lastSeq: number }
   | { type: 'approval/requested'; sessionId: SessionId; approvalId: ApprovalRequestId; toolName: string; callId?: CallId; reason?: string; deadline?: ApprovalDeadline }
   | { type: 'approval/resolved'; sessionId: SessionId; approvalId: ApprovalRequestId; outcome: ApprovalOutcome }
-  | { type: 'question/requested'; sessionId: SessionId; questions: AskUserQuestionItem[]; deadline?: QuestionDeadline }
+  | { type: 'question/requested'; sessionId: SessionId; questions: AskUserQuestionWireItem[]; deadline?: QuestionDeadline }
   | { type: 'question/resolved'; sessionId: SessionId; questionRpcId: RpcId; outcome: 'answered' | 'cancelled' }
   /**
    * Complete transient inbox state after every enqueue, mutation, claim, or

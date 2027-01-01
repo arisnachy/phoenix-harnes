@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type {
   ConversationSnapshot, SessionId, SessionListState, WorkspaceListState,
 } from '@phoenix-ai/dsh-client-runtime/client'
@@ -458,4 +458,84 @@ it('renders native palette swatches and comparison facts while submitting only t
   expect(option.getAttribute('aria-checked')).toBe('true')
   fireEvent.keyDown(option, { key: 'Enter' })
   expect(respond).toHaveBeenCalledWith(answeredEnvelope('visual-ask', [{ id: 'design', selected: ['Editorial'] }]))
+})
+it('renders a local image preview through the session loader, revokes its blob, and submits only its label', async () => {
+  const respond = vi.fn(() => Promise.resolve<RpcReceipt>({ accepted: true }))
+  const id = 'sha256:' + 'a'.repeat(64)
+  const carrier = new PendingWait('question', RpcId('image-ask'), SID, {
+    questions: [{ id: 'design', question: 'Choose a concept', options: [
+      { label: 'Concept A', imagePreview: { kind: 'image', attachmentId: id, caption: 'Concept preview' } },
+    ] }],
+  }, respond)
+  const loadPreview = vi.fn(async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }))
+  const create = vi.fn(() => 'blob:local-question-preview')
+  const revoke = vi.fn()
+  vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: create, revokeObjectURL: revoke }))
+  try {
+    const { unmount } = render(<QuestionComposer
+      matched={carrier} interactions={[carrier]} {...kit}
+      t={seatOver(en, commonEn)} loadPreview={loadPreview}
+    />)
+    const preview = await screen.findByRole('img', { name: 'Concept preview' })
+    expect(preview.getAttribute('src')).toBe('blob:local-question-preview')
+    expect(loadPreview).toHaveBeenCalledExactlyOnceWith(id)
+    const option = screen.getByRole('radio', { name: 'Concept A' })
+    fireEvent.click(option)
+    fireEvent.keyDown(option, { key: 'Enter' })
+    expect(respond).toHaveBeenCalledWith(answeredEnvelope('image-ask', [{ id: 'design', selected: ['Concept A'] }]))
+    unmount()
+    expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:local-question-preview')
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('keeps the label usable when the image is unavailable and never loads a mismatched session', async () => {
+  const respond = vi.fn(() => Promise.resolve<RpcReceipt>({ accepted: true }))
+  const carrier = new PendingWait('question', RpcId('image-missing'), SID, {
+    questions: [{ id: 'design', question: 'Choose a concept', options: [
+      { label: 'Concept A', imagePreview: { kind: 'image', attachmentId: 'sha256:' + 'b'.repeat(64) } },
+    ] }],
+  }, respond)
+  const loadPreview = vi.fn(async () => { throw Error('private transport detail') })
+  const { unmount } = render(<QuestionComposer
+    matched={carrier} interactions={[carrier]} {...kit}
+    t={seatOver(en, commonEn)} loadPreview={loadPreview}
+  />)
+  await screen.findByText('Preview unavailable')
+  const option = screen.getByRole('radio', { name: 'Concept A' })
+  fireEvent.click(option)
+  fireEvent.keyDown(option, { key: 'Enter' })
+  expect(respond).toHaveBeenCalledWith(answeredEnvelope('image-missing', [{ id: 'design', selected: ['Concept A'] }]))
+  unmount()
+  loadPreview.mockClear()
+  render(<QuestionComposer
+    matched={carrier} interactions={[carrier]} {...kit} sessionId={'foreign' as SessionId}
+    t={seatOver(en, commonEn)} loadPreview={loadPreview}
+  />)
+  await screen.findByText('Preview unavailable')
+  expect(loadPreview).not.toHaveBeenCalled()
+})
+
+it('does not mint a blob URL for a preview that resolves after the question unmounts', async () => {
+  const respond = vi.fn(() => Promise.resolve<RpcReceipt>({ accepted: true }))
+  const carrier = new PendingWait('question', RpcId('image-late'), SID, {
+    questions: [{ id: 'design', question: 'Choose', options: [
+      { label: 'Concept A', imagePreview: { kind: 'image', attachmentId: 'sha256:' + 'c'.repeat(64) } },
+    ] }],
+  }, respond)
+  let deliver!: (value: Blob) => void
+  const loadPreview = vi.fn(() => new Promise<Blob>((resolve) => { deliver = resolve }))
+  const create = vi.fn(() => 'blob:late')
+  const revoke = vi.fn()
+  vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: create, revokeObjectURL: revoke }))
+  try {
+    const { unmount } = render(<QuestionComposer
+      matched={carrier} interactions={[carrier]} {...kit}
+      t={seatOver(en, commonEn)} loadPreview={loadPreview}
+    />)
+    await waitFor(() => expect(loadPreview).toHaveBeenCalledOnce())
+    unmount()
+    deliver(new Blob([new Uint8Array([1])], { type: 'image/png' }))
+    await Promise.resolve()
+    expect(create).not.toHaveBeenCalled()
+  } finally { vi.unstubAllGlobals() }
 })

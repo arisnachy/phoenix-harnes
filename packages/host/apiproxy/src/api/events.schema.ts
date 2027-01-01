@@ -5,8 +5,8 @@
  */
 
 import { z } from 'zod'
-import { isAskUserQuestionVisual, type AskUserQuestionItem, type AskUserQuestionVisual } from '@phoenix-ai/dsh-user-questions/types'
-import type { HostFrame, MuxFrame } from './events.ts'
+import { isAskUserQuestionVisual, type AskUserQuestionVisual } from '@phoenix-ai/dsh-user-questions/types'
+import type { AskUserQuestionWireItem, HostFrame, MuxFrame } from './events.ts'
 import type { Wire } from './rpc.schema.ts'
 import { rpcErrorSchema, rpcIdSchema } from './rpc.schema.ts'
 import { approvalRequestIdSchema } from './approvals.schema.ts'
@@ -24,8 +24,11 @@ export const askUserQuestionItemSchema = z.object({
   detail: z.string().optional(),
   options: z.array(z.object({
     label: z.string(), description: z.string().optional(), recommended: z.boolean().optional(),
-    visual: z.custom<AskUserQuestionVisual>(isAskUserQuestionVisual).optional(),
-  })).optional(),
+    visual: z.custom<AskUserQuestionVisual>(value => isAskUserQuestionVisual(value) && value.kind !== 'image').optional(),
+    imagePreview: z.custom<Extract<AskUserQuestionVisual, { kind: 'image' }>>(
+      value => isAskUserQuestionVisual(value) && value.kind === 'image',
+    ).optional(),
+  }).refine(option => option.visual === undefined || option.imagePreview === undefined)).optional(),
   multiSelect: z.boolean().optional(),
   sensitive: z.boolean().optional(),
   requireHuman: z.boolean().optional(),
@@ -34,7 +37,7 @@ export const askUserQuestionItemSchema = z.object({
   intent: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('plan-review'), approve: z.string() }),
   ]).optional(),
-}) satisfies z.ZodType<Wire<AskUserQuestionItem>>
+}) satisfies z.ZodType<Wire<AskUserQuestionWireItem>>
 
 /** Unified message envelope carried by transient queue frames. */
 const messageSchema = z.object({
