@@ -78,6 +78,37 @@ describe('tool-living', () => {
     expect((await call('qa-missing', { operation: 'create' })).isError).toBe(true)
     expect((await call('qa-missing-run', { operation: 'run' })).isError).toBe(true)
   })
+  it('verifies a single-expression recipe through the real read-only amplifier transport', async () => {
+    const root = await bench()
+    const call = (id: string, args: Record<string, unknown>) => root.tools.execute({ name: 'phoenix_amplifier',
+      callId: CallId(id), arguments: args, signal: new AbortController().signal })
+    const payload = {
+      inputs: ['target', 'stock'], output: 'units', expression: {
+        op: 'max', args: [0, { op: 'sub', args: [{ var: 'target' }, { var: 'stock' }] }],
+      }, fixtures: [{ inputs: { target: 10, stock: 3 }, expected: 7 },
+        { inputs: { target: 10, stock: 15 }, expected: 0 }, { inputs: { target: 24, stock: 24 }, expected: { units: 0 } }],
+    }
+    const result = await call('qa-simple-recipe', { operation: 'recipe-test', payload })
+    expect(result.isError).toBe(false)
+    if (result.isError || typeof result.value !== 'string') throw Error('Expected a native receipt')
+    expect(JSON.parse(result.value)).toMatchObject({ passed: 3, verifiedInputs: false,
+      program: { inputs: ['target', 'stock'], steps: [{ id: 'formula', dependsOn: [], output: 'units' }] },
+      fixtures: [{ expected: { units: 7 } }, { expected: { units: 0 } }, { expected: { units: 0 } }],
+    })
+    expect((await call('qa-simple-bad', { operation: 'recipe-test', payload: { ...payload, expression: 'process.exit()' } })).isError).toBe(true)
+    expect((await call('qa-simple-mixed', { operation: 'recipe-test', payload, input_json: '{}' })).isError).toBe(true)
+    expect((await call('qa-simple-absent', { operation: 'recipe-test' })).isError).toBe(true)
+    const legacy = await call('qa-legacy-recipe', { operation: 'recipe-test', input_json: JSON.stringify(payload) })
+    expect(legacy.isError).toBe(false)
+    if (legacy.isError || typeof legacy.value !== 'string') throw Error('Expected a legacy receipt')
+    expect(JSON.parse(legacy.value)).toEqual(JSON.parse(result.value))
+    const logos = await call('qa-structured-logos', { operation: 'logos', payload: {
+      variables: { x: 3 }, expression: { op: 'mul', args: [{ var: 'x' }, 2] }, constraints: [{ op: 'eq', value: 6 }],
+    } })
+    expect(logos.isError).toBe(false)
+    if (logos.isError || typeof logos.value !== 'string') throw Error('Expected a read-only arithmetic receipt')
+    expect(JSON.parse(logos.value)).toMatchObject({ value: 6, valid: true })
+  })
   it('mounts governed native speaker control and denies a missing target before device access', async () => {
     const root = await bench()
     const tool = root.tools.get('phoenix_audio_control')

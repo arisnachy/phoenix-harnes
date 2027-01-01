@@ -1,5 +1,5 @@
 /** Session-owned, fixture-tested numeric tools. No eval, shell, I/O, or new permissions. */
-import { executeNumericRecipe, verifyNumericRecipe } from './amplifier.ts'
+import { executeNumericRecipe, verifyNumericRecipe, verifySingleExpressionRecipe } from './amplifier.ts'
 
 type CheckedRecipe = ReturnType<typeof verifyNumericRecipe>
 
@@ -11,17 +11,7 @@ function checkedRecipe(data: Record<string, unknown>): CheckedRecipe {
   }
   if (Object.keys(data).some(key => !['id', 'title', 'inputs', 'output', 'expression', 'fixtures'].includes(key))
     || typeof data.output !== 'string' || !Array.isArray(data.fixtures) || data.fixtures.length > 8) throw Error('FACTORY_FIELDS')
-  const output = data.output
-  const fixtures = (data.fixtures as unknown[]).map((fixture) => {
-    if (fixture === null || typeof fixture !== 'object' || Array.isArray(fixture)) throw Error('FACTORY_FIELDS')
-    const row = fixture as Record<string, unknown>
-    if (Object.keys(row).some(key => key !== 'inputs' && key !== 'expected')) throw Error('FACTORY_FIELDS')
-    return { inputs: row.inputs, expected: typeof row.expected === 'number' ? { [output]: row.expected } : row.expected }
-  })
-  return verifyNumericRecipe({
-    program: { inputs: data.inputs, steps: [{ id: 'formula', dependsOn: [], output, expression: data.expression }] },
-    fixtures,
-  })
+  return verifySingleExpressionRecipe({ inputs: data.inputs, output: data.output, expression: data.expression, fixtures: data.fixtures })
 }
 
 interface Entry {

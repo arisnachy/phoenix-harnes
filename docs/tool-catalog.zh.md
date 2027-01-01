@@ -2817,7 +2817,7 @@ Legacy Living action entry. Enforces the same explicit human confirmation and cl
 
 ### `phoenix_amplifier`
 
-Read-only deterministic structured verification (max 32 KiB JSON). logos: {variables:{id:number},expression:number|{var:id}|{op:add|sub|mul|div|min|max,args:[expr,expr]},constraints:[{op:eq|lt|le|gt|ge,value:number}]}; compression: {variables,steps:[{output,expression}]}; compile: {steps:[{id,dependsOn,requires?,produces?}]}; epistemic: {at:epochMs,evidence:[{id,claim,source,observed,expires,stance:supports|opposes}]}; counterfactual: {baseline,interventions,equations:[{output,expression}],outcome}; analogy: {source,target,mapping:[{source,target}],sourceEdges,targetEdges:[{from,to,relation}]}; mentor: {skills,attempts:[{skill,exercise,correct}]}; babel: {translation,glossary:[{target}],placeholders}; sentinel: {origin:user|external|tool,effect:read|write|external|permission,revisionVerified}; morphogenesis: {before,after,preserved} (field IDs). Use only non-sensitive inputs. No external execution, storage, authority, source authentication or semantic correctness guarantee. compile-run: {program:{inputs:[id],steps:[{id,dependsOn,output,expression}]},inputs:{id:number}}; recipe-test: {program,fixtures:[{inputs,expected}]} (3–8 distinct cases). analogy-find: {source,target,sourceEdges,targetEdges} (max 8 nodes each). mentor-grade: {skills,exercises:[{id,skill,answer,expected}]}; babel-segments: {segments:[{id,source,translation}],glossary:[{source,target}]}.
+Read-only deterministic structured verification (max 32 KiB JSON). recipe-test: structured payload for single-expression or multi-step numeric recipes, 3-8 fixtures. logos: {variables:{id:number},expression:number|{var:id}|{op:add|sub|mul|div|min|max,args:[expr,expr]},constraints:[{op:eq|lt|le|gt|ge,value:number}]}; compression: {variables,steps:[{output,expression}]}; compile: {steps:[{id,dependsOn,requires?,produces?}]}; epistemic: {at:epochMs,evidence:[{id,claim,source,observed,expires,stance:supports|opposes}]}; counterfactual: {baseline,interventions,equations:[{output,expression}],outcome}; analogy: {source,target,mapping:[{source,target}],sourceEdges,targetEdges:[{from,to,relation}]}; mentor: {skills,attempts:[{skill,exercise,correct}]}; babel: {translation,glossary:[{target}],placeholders}; sentinel: {origin:user|external|tool,effect:read|write|external|permission,revisionVerified}; morphogenesis: {before,after,preserved} (field IDs). Use only non-sensitive inputs. No external execution, storage, authority, source authentication or semantic correctness guarantee. compile-run: {program:{inputs:[id],steps:[{id,dependsOn,output,expression}]},inputs:{id:number}}; recipe-test: {inputs,output,expression,fixtures:[{inputs,expected}]} or {program,fixtures:[{inputs,expected}]} (3-8 distinct cases). analogy-find: {source,target,sourceEdges,targetEdges} (max 8 nodes each). mentor-grade: {skills,exercises:[{id,skill,answer,expected}]}; babel-segments: {segments:[{id,source,translation}],glossary:[{source,target}]}.
 
 ```json
 {
@@ -2843,13 +2843,18 @@ Read-only deterministic structured verification (max 32 KiB JSON). logos: {varia
         "babel-segments"
       ]
     },
+    "payload": {
+      "type": "object",
+      "description": "Use structured JSON instead of an escaped string. For recipe-test: {\"inputs\":[\"x\"],\"output\":\"y\",\"expression\":{\"op\":\"mul\",\"args\":[{\"var\":\"x\"},2]},\"fixtures\":[{\"inputs\":{\"x\":1},\"expected\":2},{\"inputs\":{\"x\":2},\"expected\":4},{\"inputs\":{\"x\":3},\"expected\":6}]}. For multiple steps supply program and fixture expected maps as described. A successful result returns the canonical verified program and fixtures; never claim independent validation.",
+      "additionalProperties": true
+    },
     "input_json": {
-      "type": "string"
+      "type": "string",
+      "description": "Legacy JSON string instead of payload. Supply exactly one."
     }
   },
   "required": [
-    "operation",
-    "input_json"
+    "operation"
   ]
 }
 ```
