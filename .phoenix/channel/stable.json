@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "bf9abe8d219a3fd041be40c73c964a5cf2624313",
-  "publishedAt": "2027-01-01T08:14:51Z",
+  "sourceCommit": "83864299de90d8258b1a9549f38701ad42c27cf8",
+  "publishedAt": "2027-01-01T08:46:48Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "83864299de90d8258b1a9549f38701ad42c27cf8",
+      "publishedAt": "2027-01-01T08:46:48Z",
+      "summary": "fix(finix): detect persistent inventory drops and present safe resident status (#2912)",
+      "prNumber": 2912,
+      "changes": [
+        "fix(finix): detect persistent inventory drops and present safe resident status (#2912)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "bf9abe8d219a3fd041be40c73c964a5cf2624313",
       "publishedAt": "2027-01-01T08:14:51Z",
