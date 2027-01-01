@@ -4,7 +4,7 @@ import type { BackgroundResourceGate } from './background-resource-governor.ts'
 import { matchesInitiativeDraftFile, type InitiativeDraft, type InitiativeDraftFile } from './initiative-draft.ts'
 import { INITIATIVE_OUTPUT_GUIDE, INITIATIVE_OUTPUT_SCHEMA, INITIATIVE_DRAFT_OUTPUT_GUIDE, INITIATIVE_DRAFT_OUTPUT_SCHEMA, initiativeSummary, observedInitiativeTools, prepareInitiativeDraft, NO_MATERIAL_UPDATE } from './initiative-proposal.ts'
 import { activeInitiativeExperiment, INITIATIVE_EXPERIMENT_OUTPUT_GUIDE, INITIATIVE_EXPERIMENT_OUTPUT_SCHEMA, initiativeExperimentProposal,
-  isInitiativeNoticeSummary, verifiedInitiativeExperimentReview } from './initiative-experiment.ts'
+  isInitiativeNoticeSummary, verifiedInitiativeExperimentReview, type InitiativeExperiment } from './initiative-experiment.ts'
 import { COMPANION_LOCAL_MODEL, companionAvailableTools, COMPANION_LOCAL_PERSONA, COMPANION_VIDEO_TOOL, COMPANION_VIDEO_PERSONA, companionVideoReceipt, companionVideoRequest, companionGreeting, companionFailure, companionCognitivePlan, companionCognitiveContext, companionWantsCognitiveReceipt, companionCognitiveReceipt, companionCompilePlan, companionEngineReceipts, companionEngineSummary, companionOperationalChecks, companionOperationalEngine, type CompanionOperationalResult } from './companion-local-policy.ts'
 import { AttentionStore, parseAttentionReceipt } from './proactivity-attention-store.ts'
 import { parseFinixChat, parseScheduledTaskCreation, parseScheduledTaskId, parseScheduledTaskUpdate } from './proactivity-rpc-input.ts'
@@ -145,6 +145,8 @@ export interface ProactivityTaskView {
   readonly title: string
   readonly editable?: boolean
   readonly nativeReminder?: true
+  readonly initiative?: true
+  readonly nextExperiment?: Pick<InitiativeExperiment, 'title' | 'next' | 'state' | 'attempts'>
   readonly instruction?: string
   readonly status: ProactivityTask['status']
   readonly nextRunAt: string
@@ -887,15 +889,22 @@ export function createProactivityExecutor(
 }
 
 function taskView(task: ProactivityTask): ProactivityTaskView {
+  const initiative = task.visibility === 'visible' ? task.initiative : undefined
+  const experiment = initiative?.nextExperiment
+  const currentExperiment = experiment !== undefined && experiment.revision === initiative?.revision
+    && task.status !== 'cancelled' && task.status !== 'completed' ? experiment : undefined
   return {
     id: task.id,
     title: task.title,
     ...(task.visibility === 'visible' && task.createdBy !== 'system' && task.condition === undefined
       && task.preparationInstruction === undefined && task.missionScope === undefined && task.executionPolicy !== 'companion-resident'
-      && task.calendarReminder === undefined
+      && task.calendarReminder === undefined && task.initiative === undefined && task.companionLocalVideo !== true
       && (task.status === 'paused' || (task.status === 'scheduled' && Date.parse(task.nextRunAt) > Date.now()))
       ? { editable: true, instruction: task.nativeReminderText??task.instruction } : {}),
     ...(task.nativeReminderText===undefined?{}:{ nativeReminder:true as const }),
+    ...(initiative === undefined ? {} : { initiative: true as const }),
+    ...(currentExperiment === undefined ? {} : { nextExperiment: { title: currentExperiment.title,
+      next: currentExperiment.next, state: currentExperiment.state, attempts: currentExperiment.attempts } }),
     status: task.status,
     nextRunAt: task.nextRunAt,
     recurrence: { ...task.recurrence },

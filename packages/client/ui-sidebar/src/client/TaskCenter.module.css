@@ -158,3 +158,15 @@
   .ideas { grid-template-columns: 1fr; }
   .form { padding: 16px; }
 }
+
+
+.experiment {
+  margin: 11px 0 2px; padding: 11px 13px; border: 1px solid var(--dsw-alias-border-l2, #e4e4e7);
+  border-radius: 12px; border-inline-start: 3px solid var(--dsw-specific-phoenix-accent, #b45e3d);
+  background: var(--dsw-alias-fill-l1, #fff); overflow-wrap: anywhere;
+}
+.experiment[data-state="none"] { border-inline-start-width: 1px; }
+.experimentTop { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 5px 12px; margin-bottom: 5px; color: var(--dsw-alias-label-secondary, #666); font-size: 11px; }
+.experimentTop span:first-child { font-weight: 650; }
+.experiment strong { display: block; font-size: 13px; font-weight: 600; line-height: 1.45; }
+.experiment p { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary, #666); }
