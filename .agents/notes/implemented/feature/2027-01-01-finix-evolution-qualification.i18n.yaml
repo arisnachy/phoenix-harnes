@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2027-01-01-finix-evolution-qualification.md
+2027-01-01-finix-evolution-qualification.md: 6ef58c97c1c3d8da2561fae164362a09281a521c
+2027-01-01-finix-evolution-qualification.zh.md: c7d7283396d7a2c8eb100270073201e24d0621ee
