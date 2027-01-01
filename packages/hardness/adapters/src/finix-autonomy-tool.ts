@@ -76,7 +76,9 @@ function initiativeReceipt(task: ProactivityTask) {
   return { status: task.status, identity: 'finix', id: task.id, initiative: true,
     name: task.initiative?.name ?? null, goal: task.instruction,
     next_run_at: task.nextRunAt, revision: task.initiative?.revision ?? 0,
-    drafts_allowed: task.initiative?.draftsAllowed === true, latest: task.history.at(-1)?.summary ?? null }
+    drafts_allowed: task.initiative?.draftsAllowed === true, latest: task.history.at(-1)?.summary ?? null,
+    next_experiment: task.initiative?.nextExperiment === undefined ? null : { ...task.initiative.nextExperiment,
+      state: task.initiative.nextExperiment.revision === task.initiative.revision ? task.initiative.nextExperiment.state : 'superseded' } }
 }
 
 /** Expose the owner-scoped persistent initiative control through the native tool registry.

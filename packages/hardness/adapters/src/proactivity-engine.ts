@@ -3,6 +3,8 @@ import type { ScheduledMissionScope } from './mission-scope.ts'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { validateInitiativeDraft, type InitiativeDraft } from './initiative-draft.ts'
+import { activeInitiativeExperiment, advanceInitiativeExperiment, isInitiativeNoticeSummary, parseInitiativeExperiment,
+  type InitiativeExperiment, type InitiativeExperimentUpdate } from './initiative-experiment.ts'
 import { calendarReminderKey, calendarReminderText, parseCalendarReminderBinding,
   type CalendarReminderBinding, type CalendarReminderPlan } from './calendar-reminder-binding.ts'
 
@@ -61,6 +63,8 @@ export interface FinixInitiative {
   /** Optional owner-approved name; absent for legacy single-initiative records. */
   readonly name?: string
   readonly checkpoint?: string
+  /** Current bounded experiment, subordinate to the same owner revision and scope. */
+  readonly nextExperiment?: InitiativeExperiment
   /** Most recent occurrence confirmed visible in the authorized chat. */
   readonly deliveredNoticeId?: string
 }
@@ -160,6 +164,8 @@ export interface ProactivityExecutionResult {
   readonly summary?: string
   /** Pure proposed payload; the engine decides whether to commit it. */
   readonly draft?: InitiativeDraft
+  /** Optional Host-validated experiment proposal or current-cycle review. */
+  readonly experiment?: InitiativeExperimentUpdate
   /** Complete a recurring task immediately after this successful occurrence. */
   readonly terminal?: boolean
   /** Re-arm an event-bound notice after fresh provider verification, without recording delivery. */
@@ -360,11 +366,38 @@ function addCalendar(
     : zonedLocalToEpoch(target, milliseconds, recurrence.timezone)).toISOString()
 }
 
+function exactFailedOccurrence(current: ProactivityTask | undefined,
+  expected: Pick<ProactivityTask, 'updatedAt' | 'nextRunAt'>,
+  failure: Pick<ProactivityHistoryEntry, 'idempotencyKey' | 'finishedAt' | 'scheduledFor'>): ProactivityHistoryEntry | undefined {
+  const last = current?.history.at(-1)
+  if (current?.status !== 'failed' || current.updatedAt !== expected.updatedAt || current.nextRunAt !== expected.nextRunAt
+    || last?.status !== 'failed' || last.phase !== 'deliver' || last.idempotencyKey !== failure.idempotencyKey
+    || last.finishedAt !== failure.finishedAt || last.scheduledFor !== failure.scheduledFor) return undefined
+  return last
+}
+
+type ReadOnlyIntervalTask = ProactivityTask & { recurrence: Extract<ProactivityRecurrence, { kind: 'interval' }> }
+function isReadOnlyIntervalTask(task: ProactivityTask): task is ReadOnlyIntervalTask {
+  return task.delivery === 'work' && task.recurrence.kind === 'interval' && task.catchUp === 'latest'
+    && task.recipient === undefined && task.condition === undefined && task.preparationInstruction === undefined
+    && task.missionScope === undefined && task.nativeReminderText === undefined && task.calendarReminder === undefined
+    && task.companionLocalVideo === undefined
+}
+
+function nextRegularIntervalAfter(scheduledFor: string, interval: number, nowMs: number): string | undefined {
+  const anchor = Date.parse(scheduledFor)
+  if (!Number.isFinite(anchor)) return undefined
+  const nextMs = anchor + Math.max(1, Math.floor((nowMs - anchor) / interval) + 1) * interval
+  if (!Number.isFinite(nextMs) || nextMs <= nowMs || !Number.isFinite(new Date(nextMs).getTime())) return undefined
+  return new Date(nextMs).toISOString()
+}
+
 function cloneTask(task: ProactivityTask): ProactivityTask {
   return { ...task, recurrence: { ...task.recurrence },
     ...(task.calendarReminder === undefined ? {} : { calendarReminder: { ...task.calendarReminder } }),
     ...(task.missionScope === undefined ? {} : { missionScope: { ...task.missionScope } }),
-    ...(task.initiative === undefined ? {} : { initiative: { ...task.initiative, guidance: [...task.initiative.guidance] } }),
+    ...(task.initiative === undefined ? {} : { initiative: { ...task.initiative, guidance: [...task.initiative.guidance],
+      ...(task.initiative.nextExperiment === undefined ? {} : { nextExperiment: { ...task.initiative.nextExperiment } }) } }),
     history: task.history.map(entry => ({ ...entry, ...(entry.draft===undefined?{}:{ draft:{ ...entry.draft } }) })) }
 }
 
@@ -526,7 +559,9 @@ function parseTask(raw: unknown): ProactivityTask {
       || recurrence.kind !== 'interval' || recurrence.everyMs < 300000 || recurrence.everyMs > 3600000) throw new Error('invalid initiative')
     const name = value.name === undefined ? undefined : initiativeName(value.name)
     if (name !== value.name) throw new Error('Invalid persisted initiative name')
+    const nextExperiment = value.nextExperiment === undefined ? undefined : parseInitiativeExperiment(value.nextExperiment, guidance.length)
     initiative = { revision:guidance.length,guidance:[...guidance],
+      ...(nextExperiment === undefined ? {} : { nextExperiment }),
       ...(name === undefined ? {} : { name }),
       ...(value.draftsAllowed===true?{ draftsAllowed:true as const }:{}),
       ...(typeof value.checkpoint === 'string' ? { checkpoint:value.checkpoint } : {}),
@@ -1019,26 +1054,50 @@ export class ProactivityEngine {
     return this.exclusive(async () => {
       const snapshot = await this.snapshot()
       const current = snapshot.tasks.find(task => task.id === expected.id)
-      const last = current?.history.at(-1)
-      if (current?.status !== 'failed' || current.updatedAt !== expected.updatedAt || current.nextRunAt !== expected.nextRunAt
+      const last = exactFailedOccurrence(current, expected, failure)
+      if (current === undefined || last === undefined || !isReadOnlyIntervalTask(current)
         || current.createdBy !== 'system' || current.executionPolicy !== 'companion-resident'
-        || current.delivery !== 'work' || current.recurrence.kind !== 'interval'
-        || current.recurrence.everyMs < 60_000 || current.catchUp !== 'latest'
-        || current.targetAgentId !== undefined || current.recipient !== undefined
-        || current.condition !== undefined || current.preparationInstruction !== undefined
-        || current.missionScope !== undefined || current.initiative !== undefined
-        || current.nativeReminderText !== undefined || current.companionLocalVideo !== undefined
-        || last?.status !== 'failed' || last.phase !== 'deliver'
-        || last.idempotencyKey !== failure.idempotencyKey || last.finishedAt !== failure.finishedAt
-        || last.scheduledFor !== failure.scheduledFor) return false
-      const anchor = Date.parse(last.scheduledFor)
-      if (!Number.isFinite(anchor)) return false
-      const interval = current.recurrence.everyMs
-      const nextMs = anchor + Math.max(1, Math.floor((nowMs - anchor) / interval) + 1) * interval
-      if (!Number.isFinite(nextMs) || nextMs <= nowMs || !Number.isFinite(new Date(nextMs).getTime())) return false
-      const next: ProactivityTask = {
-        ...current, status: 'scheduled', nextRunAt: new Date(nextMs).toISOString(), updatedAt: now.toISOString(),
-      }
+        || current.recurrence.everyMs < 60_000 || current.targetAgentId !== undefined || current.initiative !== undefined) return false
+      const nextRunAt = nextRegularIntervalAfter(last.scheduledFor, current.recurrence.everyMs, nowMs)
+      if (nextRunAt === undefined) return false
+      const next: ProactivityTask = { ...current, status: 'scheduled', nextRunAt, updatedAt: now.toISOString() }
+      await this.commit(snapshot.tasks.map(task => task.id === current.id ? next : task))
+      return true
+    })
+  }
+
+  /** Skip an exhausted transient failure only for an already-approved standing Finix initiative.
+   * The old occurrence stays failed, and a pending experiment is visibly blocked rather than replayed forever.
+   * @param expected - Exact task snapshot and owner revision at retry admission.
+   * @param failure - Exact exhausted persisted failure receipt.
+   * @param now - Clock after the bounded retry backoff.
+   * @returns Whether the next regular cycle was safely rearmed.
+   */
+  async rearmExhaustedInitiative(
+    expected: Pick<ProactivityTask, 'id' | 'updatedAt' | 'nextRunAt' | 'initiative' | 'targetAgentId'>,
+    failure: Pick<ProactivityHistoryEntry, 'idempotencyKey' | 'finishedAt' | 'scheduledFor'>,
+    now: Date,
+  ): Promise<boolean> {
+    const nowMs = now.getTime()
+    if (!Number.isFinite(nowMs)) return false
+    return this.exclusive(async () => {
+      const snapshot = await this.snapshot()
+      const current = snapshot.tasks.find(task => task.id === expected.id)
+      const last = exactFailedOccurrence(current, expected, failure)
+      if (current === undefined || last === undefined || !isReadOnlyIntervalTask(current)
+        || current.createdBy !== 'user' || current.executionPolicy !== 'companion-local' || current.initiative === undefined
+        || current.initiative.revision !== expected.initiative?.revision || !current.targetAgentId
+        || current.targetAgentId !== expected.targetAgentId
+        || current.recurrence.everyMs < 300_000 || current.recurrence.everyMs > 3_600_000
+        || !/^Finix \[LOCAL_(?:TIMEOUT|CONNECTION|LIMIT)\]:/u.test(last.error ?? '')) return false
+      const nextRunAt = nextRegularIntervalAfter(last.scheduledFor, current.recurrence.everyMs, nowMs)
+      if (nextRunAt === undefined) return false
+      const pending = activeInitiativeExperiment(current.initiative.nextExperiment, current.initiative.revision)
+      const transition = pending === undefined ? undefined : advanceInitiativeExperiment(pending, current.initiative.revision,
+        last.idempotencyKey, now.toISOString(), { kind: 'review', id: pending.id, outcome: 'blocked',
+          observation: 'El motor local agotó los intentos de esta ocurrencia. La iniciativa se conserva y puede buscar otra prueba en el siguiente ciclo.' })
+      const next: ProactivityTask = { ...current, status: 'scheduled', nextRunAt, updatedAt: now.toISOString(),
+        ...(transition?.experiment === undefined ? {} : { initiative: { ...current.initiative, nextExperiment: transition.experiment } }) }
       await this.commit(snapshot.tasks.map(task => task.id === current.id ? next : task))
       return true
     })
@@ -1079,7 +1138,7 @@ export class ProactivityEngine {
       if (!task?.initiative || task.targetAgentId !== owner || task.createdBy !== 'user'
         || task.initiative.deliveredNoticeId === occurrence) return
       const latest = task.history.findLast(row => row.phase === 'deliver' && row.status === 'completed'
-        && typeof row.summary === 'string' && /^Propuesta (?:por evaluar|con observación local): /u.test(row.summary))
+        && isInitiativeNoticeSummary(row.summary))
       if (latest?.idempotencyKey !== occurrence) return
       const next: ProactivityTask = { ...task, initiative: { ...task.initiative, deliveredNoticeId:occurrence } }
       await this.commit(snapshot.tasks.map(item => item.id === id ? next : item))
@@ -1244,10 +1303,19 @@ export class ProactivityEngine {
           await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
           return cloneTask(next)
         }
+        const eligible = !externallyStopped && current.status === 'running' && phase === 'deliver' && current.initiative !== undefined
+        const pending = eligible
+          ? activeInitiativeExperiment(current.initiative?.nextExperiment, current.initiative?.revision ?? -1) : undefined
+        const proposed = pending === undefined && result.experiment?.kind === 'proposal' && result.summary?.startsWith('Propuesta ')
+        const transition = eligible && current.initiative !== undefined && (pending !== undefined || proposed)
+          ? advanceInitiativeExperiment(current.initiative.nextExperiment, current.initiative.revision, idempotencyKey, finishedAt,
+            pending === undefined ? result.experiment : result.experiment?.kind === 'review' ? result.experiment : undefined)
+          : undefined
+        const summary = transition?.summary ?? (pending === undefined ? result.summary : 'NO_MATERIAL_UPDATE')
         let draft:InitiativeDraft|undefined
-        if(!externallyStopped&&current.status==='running'&&phase==='deliver'
+        if(!externallyStopped&&current.status==='running'&&phase==='deliver'&&pending===undefined
           &&leased.initiative?.draftsAllowed===true&&current.initiative?.draftsAllowed===true
-          &&result.draft!==undefined&&result.summary?.startsWith('Propuesta ')){
+          &&result.draft!==undefined&&summary?.startsWith('Propuesta ')){
           try{
             const candidate=validateInitiativeDraft(result.draft)
             const prior=current.history.flatMap(row=>row.draft===undefined?[]:[row.draft])
@@ -1258,9 +1326,12 @@ export class ProactivityEngine {
           ...current,
           status: externallyStopped ? current.status : result.terminal === true ? 'completed' : 'scheduled',
           updatedAt: finishedAt,
+          ...(transition?.experiment === undefined || current.initiative === undefined ? {} : {
+            initiative: { ...current.initiative, nextExperiment: transition.experiment },
+          }),
           history: [...current.history, {
             phase, scheduledFor, idempotencyKey, startedAt, finishedAt, status: 'completed',
-            ...(result.summary === undefined ? {} : { summary: result.summary }), ...(draft===undefined?{}:{ draft }),
+            ...(summary === undefined ? {} : { summary }), ...(draft===undefined?{}:{ draft }),
           }],
         }
         await this.commit(state.tasks.map(item => item.id === taskId ? next : item))
