@@ -85,6 +85,7 @@ describe('durable experiment in the existing Finix initiative ledger', () => {
       expect(observation.length).toBeGreaterThan(450)
       const review = verifiedInitiativeExperimentReview({ kind: 'review', id: pending.id, outcome: 'observed',
         observation, evidenceTool: 'phoenix_amplifier' }, pending.id, ['phoenix_amplifier'])
+      if (review === undefined) throw Error('missing verified review')
       const next = new ProactivityEngine(new JsonProactivityStore(path), { execute: async () => ({ ...noChange, experiment: review }) })
       await next.runDue(cycle(1))
       const cold = new ProactivityEngine(new JsonProactivityStore(path), { execute: async () => noChange })
