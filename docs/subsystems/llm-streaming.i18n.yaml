@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/llm-streaming.md
-llm-streaming.md: b51228e99a0b04667f8b2e8626179cf74ba1ad1d
-llm-streaming.zh.md: 4cbbcab5ac81ba6426933b2c8d8c13cfedad577a
+llm-streaming.md: ab03a6b4619eadb2c12a7384e39b576849b9af84
+llm-streaming.zh.md: 99fed7041645a7a0e79f2f4a8161ec2a77b78c17
