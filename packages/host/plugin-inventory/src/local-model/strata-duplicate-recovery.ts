@@ -129,6 +129,34 @@ async function getJson<T>(port: number, path: string, method = 'GET'): Promise<T
   return await response.json() as T
 }
 
+/** Detach the four identity fields of each Windows listener from untrusted JSON.
+ * @param value - Decoded PowerShell inventory response.
+ * @returns Only structurally valid candidate listeners, not ownership authorization.
+ */
+export function parseWindowsStrataListenerRows(value: unknown): Listener[] {
+  if (!Array.isArray(value)) throw new Error('Invalid Strata process inventory')
+  const rows: unknown[] = value
+  return rows.flatMap((row) => {
+    if (!record(row) || !isPid(row.pid) || !isPort(row.port)
+      || typeof row.token !== 'string' || typeof row.executable !== 'string') return []
+    return [{ pid: row.pid, port: row.port, token: row.token, executable: row.executable }]
+  })
+}
+
+/** Parse only an engine registration whose filename agrees with its PID.
+ * @param filename - Exact basename of the bounded registration file.
+ * @param value - Decoded registration, not trusted to authorize any action.
+ * @returns A candidate parent/process identity or undefined for malformed registration.
+ */
+export function parseStrataProcessRegistration(
+  filename: string, value: unknown,
+): { pid: number; parentPid: number; token: string } | undefined {
+  if (!record(value) || value.role !== 'engine' || !isPid(value.pid) || !record(value.parent)
+    || !isPid(value.parent.pid) || typeof value.parent.token !== 'string' || !/^w:\d+$/u.test(value.parent.token)
+    || filename !== String(value.pid) + '.json') return undefined
+  return { pid: value.pid, parentPid: value.parent.pid, token: value.parent.token.replace(/^w:/u, 'win:') }
+}
+
 /** Windows uses process creation time from Get-Process, the same identity as Strata. */
 export async function windowsStrataListeners(pids: readonly number[]): Promise<Listener[]> {
   if (process.platform !== 'win32' || pids.length === 0) return []
@@ -150,10 +178,7 @@ export async function windowsStrataListeners(pids: readonly number[]): Promise<L
     windowsHide: true, timeout: 10_000, maxBuffer: 128_000,
     env: { ...process.env, PHOENIX_STRATA_OWNER_PIDS: pids.join(',') },
   })
-  const data: unknown = JSON.parse(stdout)
-  if (!Array.isArray(data)) throw new Error('Invalid Strata process inventory')
-  return data.filter((l): l is Listener => l && isPid(l.pid) && isPort(l.port)
-    && typeof l.token === 'string' && typeof l.executable === 'string')
+  return parseWindowsStrataListenerRows(JSON.parse(stdout) as unknown)
 }
 
 /** The upstream status command only knows configured ports and the most recent
@@ -173,11 +198,10 @@ export async function assertNoUntrackedStrata(root: string, knownPorts: readonly
       const file = join(dir, n)
       const info = await lstat(file)
       if (!info.isFile() || info.isSymbolicLink() || info.size > 8192) continue
-      const r = JSON.parse(await readFile(file, 'utf8'))
-      if (r.role !== 'engine' || !isPid(r.pid) || !isPid(r.parent?.pid) || typeof r.parent.token !== 'string'
-        || !/^w:\d+$/u.test(r.parent.token) || n !== String(r.pid) + '.json') continue
-      try { process.kill(r.pid, 0) } catch { continue }
-      parents.set(r.parent.pid, r.parent.token.replace(/^w:/u, 'win:'))
+      const registration = parseStrataProcessRegistration(n, JSON.parse(await readFile(file, 'utf8')) as unknown)
+      if (!registration) continue
+      try { process.kill(registration.pid, 0) } catch { continue }
+      parents.set(registration.parentPid, registration.token)
     } catch { /* A stale or malformed registration is not an owner. */ }
   }
   const listeners = await windowsStrataListeners([...parents.keys()])
