@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildStyledDocsRequests, parseStyledDocsPlan } from '../src/docs-studio-layout.ts'
+import { buildStyledDocsRequests, parseStyledDocsPlan, verifyStyledDocsReadback } from '../src/docs-studio-layout.ts'
 
 const request = {
   title: 'Caf\u00e9 \u{1f9ea}', subtitle: 'Informe', kicker: 'OPS', theme: 'executive',
@@ -33,6 +33,48 @@ describe('native Google Docs styled layout', () => {
     expect(textStyles[6]?.textStyle).toMatchObject({ italic: true })
   })
 
+  it.each(['executive', 'editorial', 'scientific', 'creative'])('keeps every line of a callout inside its border on narrow screens (%s)', (theme) => {
+    const result = buildStyledDocsRequests(parseStyledDocsPlan({ ...request, theme }), { tabId: 't.0', revision: 'r1' })
+    const callout = result.batch.requests.flatMap(entry => 'updateParagraphStyle' in entry ? [entry.updateParagraphStyle] : [])
+      .find(entry => entry.paragraphStyle.shading !== undefined)
+    expect(callout?.paragraphStyle).toMatchObject({
+      indentStart: { magnitude: 18, unit: 'PT' },
+      indentFirstLine: { magnitude: 18, unit: 'PT' },
+      indentEnd: { magnitude: 10, unit: 'PT' },
+      borderLeft: { width: { magnitude: 3, unit: 'PT' }, padding: { magnitude: 6, unit: 'PT' } },
+    })
+    expect(callout?.fields.split(',')).toEqual(expect.arrayContaining(['indentStart', 'indentFirstLine', 'indentEnd', 'borderLeft', 'shading']))
+  })
+  it('does not certify a callout when the native readback drops its first-line or right inset', () => {
+    const blank = { tabId: 't.0', revision: 'before', text: '\n' }
+    const compiled = buildStyledDocsRequests(parseStyledDocsPlan({ ...request, theme: 'editorial' }), blank)
+    const ps = compiled.batch.requests.flatMap(entry => 'updateParagraphStyle' in entry ? [entry.updateParagraphStyle] : [])
+    const ts = compiled.batch.requests.flatMap(entry => 'updateTextStyle' in entry ? [entry.updateTextStyle] : [])
+    const lines = compiled.text.split('\n').slice(0, -1)
+    const paragraphs = ps.map((entry, i) => {
+      const startIndex = entry.range.startIndex, endIndex = entry.range.endIndex + 1
+      return { startIndex, endIndex, paragraph: {
+        paragraphStyle: entry.paragraphStyle,
+        elements: [{ startIndex, endIndex, textRun: { content: lines[i] + '\n', textStyle: ts[i]?.textStyle } }],
+      } }
+    })
+    const readback = { documentId: 'qaDoc', revisionId: 'after', tabs: [{
+      tabProperties: { tabId: 't.0' }, documentTab: {
+        body: { content: [{ endIndex: 1, sectionBreak: {} }, ...paragraphs] },
+        namedStyles: { styles: [...new Set(ps.map(p => p.paragraphStyle.namedStyleType))]
+          .map(namedStyleType => ({ namedStyleType, textStyle: {} })) },
+      },
+    }] }
+    expect(() => verifyStyledDocsReadback(readback, 'qaDoc', blank, compiled)).not.toThrow()
+    for (const key of ['indentFirstLine', 'indentEnd'] as const) {
+      const faulty = structuredClone(readback)
+      const callout = faulty.tabs[0]?.documentTab.body.content.find(entry => 'paragraph' in entry && entry.paragraph?.paragraphStyle.shading)
+      if (!callout || !('paragraph' in callout) || !callout.paragraph) throw Error('Missing callout fixture.')
+      if (key === 'indentFirstLine') delete callout.paragraph.paragraphStyle.indentFirstLine
+      else delete callout.paragraph.paragraphStyle.indentEnd
+      expect(() => verifyStyledDocsReadback(faulty, 'qaDoc', blank, compiled)).toThrow()
+    }
+  })
   it('chooses meaningfully different native typography, accent colors and spacing for other themes', () => {
     const executive = buildStyledDocsRequests(parseStyledDocsPlan(request), { tabId: 't.0', revision: 'r1' })
     const editorial = buildStyledDocsRequests(parseStyledDocsPlan({ ...request, theme: 'editorial' }), { tabId: 't.0', revision: 'r1' })

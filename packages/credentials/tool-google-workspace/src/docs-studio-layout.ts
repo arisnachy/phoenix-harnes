@@ -94,6 +94,8 @@ type ParagraphStyle = {
   borderBottom?: Border
   borderLeft?: Border
   indentStart?: Dimension
+  indentFirstLine?: Dimension
+  indentEnd?: Dimension
   shading?: { backgroundColor: Color }
 }
 type TextStyle = { weightedFontFamily: { fontFamily: string }; fontSize: Dimension; foregroundColor: Color; bold: boolean; italic: boolean }
@@ -126,7 +128,12 @@ function styles(role: Role, theme: typeof THEMES[Theme]): { paragraphStyle: Para
     keepWithNext: role === 'title' || role === 'subtitle' || role === 'heading' || role === 'kicker',
     avoidWidowAndOrphan: true,
     ...(role === 'title' ? { borderBottom: border(theme.accent, 2, 8) } : {}),
-    ...(role === 'callout' ? { shading: { backgroundColor: color(theme.tint) }, borderLeft: border(theme.accent, 3, 5), indentStart: pt(12) } : {}),
+    // Explicit first-line and continuation indents prevent the Android Docs
+    // renderer from positioning the first line on top of the accent border.
+    ...(role === 'callout' ? {
+      shading: { backgroundColor: color(theme.tint) }, borderLeft: border(theme.accent, 3, 6),
+      indentStart: pt(18), indentFirstLine: pt(18), indentEnd: pt(10),
+    } : {}),
   }
   const textStyle: TextStyle = {
     weightedFontFamily: { fontFamily: role === 'title' || role === 'heading' ? theme.titleFont : theme.bodyFont },
@@ -195,20 +202,53 @@ export function readBlankStyledDoc(value: unknown, documentId: string): Editable
   return blank
 }
 
-function matchesTextStyle(value: unknown, expected: TextStyle): boolean {
+function namedTextStyles(value: unknown): Map<string, Row> {
+  const styles = plainRecord(value).styles
+  if (!Array.isArray(styles) || styles.length < 1 || styles.length > 32) throw Error('Incomplete named style metadata.')
+  const result = new Map<string, Row>()
+  for (const item of styles) {
+    const row = plainRecord(item)
+    const name = row.namedStyleType
+    if (typeof name !== 'string' || !name || result.has(name)) throw Error('Ambiguous named style metadata.')
+    result.set(name, plainRecord(row.textStyle))
+  }
+  return result
+}
+
+function matchesTextStyle(value: unknown, expected: TextStyle, named: Row, normal: Row): boolean {
   const style = plainRecord(value)
-  const fontFamily = plainRecord(style.weightedFontFamily).fontFamily
-  const size = plainRecord(style.fontSize)
-  const rgb = plainRecord(plainRecord(plainRecord(style.foregroundColor).color).rgbColor)
+  // Google omits redundant inline values when they match the paragraph's named
+  // style. Resolve only fields actually present in this same document revision;
+  // an explicit malformed inline property is never replaced by an inherited one.
+  const effective = (key: string): unknown => Object.hasOwn(style, key) ? style[key]
+    : Object.hasOwn(named, key) ? named[key] : normal[key]
+  const fontFamily = plainRecord(effective('weightedFontFamily')).fontFamily
+  const size = plainRecord(effective('fontSize'))
+  const rgb = plainRecord(plainRecord(plainRecord(effective('foregroundColor')).color).rgbColor)
   const expectedRgb = expected.foregroundColor.color.rgbColor
   return fontFamily === expected.weightedFontFamily.fontFamily && size.unit === 'PT' && size.magnitude === expected.fontSize.magnitude
-    && (style.bold === true) === expected.bold && (style.italic === true) === expected.italic
+    && effective('bold') === expected.bold && effective('italic') === expected.italic
     && (['red','green','blue'] as const).every((key) => {
       const component = rgb[key] ?? 0
       return typeof component === 'number' && Math.abs(component - expectedRgb[key]) < 0.001
     })
 }
 
+function matchesDimension(value: unknown, expected: Dimension | undefined): boolean {
+  const dimension = plainRecord(value)
+  return expected !== undefined && dimension.unit === expected.unit
+    && typeof dimension.magnitude === 'number' && Math.abs(dimension.magnitude - expected.magnitude) < 0.001
+}
+
+function verifyCalloutInsets(value: Row, expected: ParagraphStyle): void {
+  if (!expected.shading) return
+  const left = plainRecord(value.borderLeft)
+  if (!matchesDimension(value.indentStart, expected.indentStart)
+    || !matchesDimension(value.indentFirstLine, expected.indentFirstLine)
+    || !matchesDimension(value.indentEnd, expected.indentEnd)
+    || !matchesDimension(left.width, expected.borderLeft?.width)
+    || !matchesDimension(left.padding, expected.borderLeft?.padding)) throw Error('Cannot verify callout insets.')
+}
 /** Verify exact new text, new revision, paragraph roles and explicit typography from a fresh read.
  * Visual review remains a separate step; this check does not certify page layout.
  * @param value - Independent native Docs response.
@@ -220,17 +260,27 @@ export function verifyStyledDocsReadback(value: unknown, documentId: string, bla
   compiled: ReturnType<typeof buildStyledDocsRequests>): void {
   const after = readEditableDocsTab(value, documentId, blank.tabId)
   if (after.revision === blank.revision || after.text !== compiled.text) throw Error('Cannot verify complete styled document text.')
-  const content = plainRecord(plainRecord(singleTab(value).documentTab).body).content
+  const tab = plainRecord(singleTab(value).documentTab)
+  const content = plainRecord(tab.body).content
+  const named = namedTextStyles(tab.namedStyles)
+  const normal = named.get('NORMAL_TEXT')
+  if (!normal) throw Error('Cannot verify normal text style.')
   const ps = compiled.batch.requests.flatMap(r => 'updateParagraphStyle' in r ? [r.updateParagraphStyle] : [])
   const ts = compiled.batch.requests.flatMap(r => 'updateTextStyle' in r ? [r.updateTextStyle] : [])
   if (!Array.isArray(content) || content.length !== ps.length + 1 || ps.length !== ts.length) throw Error('Cannot verify paragraph count.')
   for (let i = 0; i < ps.length; i++) {
     const p = plainRecord(plainRecord(content[i + 1]).paragraph)
-    const expected = ps[i]?.paragraphStyle.namedStyleType, textStyle = ts[i]?.textStyle
-    if (expected === undefined || textStyle === undefined || (plainRecord(p.paragraphStyle).namedStyleType ?? 'NORMAL_TEXT') !== expected) throw Error('Cannot verify native paragraph style.')
+    const expectedParagraph = ps[i]?.paragraphStyle, textStyle = ts[i]?.textStyle
+    const actualParagraph = plainRecord(p.paragraphStyle)
+    if (expectedParagraph === undefined || textStyle === undefined
+      || (actualParagraph.namedStyleType ?? 'NORMAL_TEXT') !== expectedParagraph.namedStyleType) throw Error('Cannot verify native paragraph style.')
+    const expected = expectedParagraph.namedStyleType
+    verifyCalloutInsets(actualParagraph, expectedParagraph)
+    const paragraphStyle = named.get(expected)
+    if (!paragraphStyle) throw Error('Cannot verify inherited paragraph typography.')
     if (!Array.isArray(p.elements)) throw Error('Cannot verify styled text runs.')
     const runs = (p.elements as unknown[]).map(item => plainRecord(plainRecord(item).textRun))
       .filter(run => typeof run.content === 'string' && run.content.replace(/\n/gu, '') !== '')
-    if (!runs.length || runs.some(run => !matchesTextStyle(run.textStyle, textStyle))) throw Error('Cannot verify explicit typography or color.')
+    if (!runs.length || runs.some(run => !matchesTextStyle(run.textStyle, textStyle, paragraphStyle, normal))) throw Error('Cannot verify explicit typography or color.')
   }
 }

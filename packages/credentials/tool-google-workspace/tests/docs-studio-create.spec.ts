@@ -16,7 +16,7 @@ const root = { id: rootId, mimeType: 'application/vnd.google-apps.folder', owned
 const created = { id: documentId, name: input.title, mimeType: docMime, ownedByMe: true, trashed: false, parents: [rootId] }
 const titleColor = { color: { rgbColor: { red: 20 / 255, green: 45 / 255, blue: 78 / 255 } } }
 const mutedColor = { color: { rgbColor: { red: 72 / 255, green: 97 / 255, blue: 116 / 255 } } }
-type Fault = 'shared-root' | 'shared-new' | 'not-blank' | 'create-timeout' | 'write-timeout' | 'wrong-text' | 'wrong-style' | 'changed-owner'
+type Fault = 'shared-root' | 'shared-new' | 'not-blank' | 'create-timeout' | 'write-timeout' | 'wrong-text' | 'wrong-style' | 'changed-owner' | 'inherited-size' | 'wrong-inherited-size' | 'missing-inherited-size' | 'malformed-inline-size' | 'ambiguous-named-style' | 'wrong-inherited-emphasis'
 
 function docFixture(written: boolean, fault?: Fault) {
   const para = (start: number, text: string, namedStyleType: string, textStyle: object) => ({
@@ -27,14 +27,26 @@ function docFixture(written: boolean, fault?: Fault) {
   })
   const titleStyle = { weightedFontFamily: { fontFamily: 'Arial' }, fontSize: { magnitude: 34, unit: 'PT' }, foregroundColor: titleColor, bold: true }
   const subtitleStyle = { weightedFontFamily: { fontFamily: 'Arial' }, fontSize: { magnitude: 14, unit: 'PT' }, foregroundColor: mutedColor }
-  const bodyStyle = { weightedFontFamily: { fontFamily: 'Arial' }, fontSize: { magnitude: 11, unit: 'PT' }, foregroundColor: titleColor }
+  const inherited = fault === 'inherited-size' || fault === 'wrong-inherited-size' || fault === 'missing-inherited-size'
+    || fault === 'malformed-inline-size' || fault === 'ambiguous-named-style' || fault === 'wrong-inherited-emphasis'
+  const bodyStyle = { weightedFontFamily: { fontFamily: 'Arial' }, foregroundColor: titleColor,
+    ...inherited ? fault === 'malformed-inline-size' ? { fontSize: {} } : {} : { fontSize: { magnitude: 11, unit: 'PT' } } }
+  const normal = { namedStyleType: 'NORMAL_TEXT', textStyle: {
+    fontSize: { magnitude: fault === 'wrong-inherited-size' ? 12 : 11, unit: 'PT' },
+    bold: false, italic: fault === 'wrong-inherited-emphasis', weightedFontFamily: { fontFamily: 'Arial' },
+  } }
+  const namedStyles = fault !== 'missing-inherited-size' ? { styles: [
+    normal, { namedStyleType: 'TITLE', textStyle: { fontSize: { magnitude: 26, unit: 'PT' } } },
+    { namedStyleType: 'SUBTITLE', textStyle: { fontSize: { magnitude: 15, unit: 'PT' } } },
+    ...(fault === 'ambiguous-named-style' ? [normal] : []),
+  ] } : undefined
   const paragraphs = written ? [
     para(1, input.title + '\n', fault === 'wrong-style' ? 'NORMAL_TEXT' : 'TITLE', titleStyle),
     para(12, input.subtitle + '\n', 'SUBTITLE', subtitleStyle),
     para(30, fault === 'wrong-text' ? 'Ventas: RD$999\n' : 'Ventas: RD$100\n', 'NORMAL_TEXT', bodyStyle),
   ] : [para(1, fault === 'not-blank' ? 'Existing\n' : '\n', 'NORMAL_TEXT', {})]
   return { documentId, title: input.title, revisionId: written ? 'rev-2' : 'rev-1',
-    tabs: [{ tabProperties: { tabId, title: 'Tab 1' }, documentTab: { body: { content: [{ endIndex: 1, sectionBreak: {} }, ...paragraphs] } } }],
+    tabs: [{ tabProperties: { tabId, title: 'Tab 1' }, documentTab: { body: { content: [{ endIndex: 1, sectionBreak: {} }, ...paragraphs] }, ...namedStyles ? { namedStyles } : {} } }],
   }
 }
 
@@ -96,6 +108,17 @@ describe('new native private styled Google Docs', () => {
       expect(h.fallback).not.toHaveBeenCalled()
     } finally { await h.ctx.fiber.dispose() }
   })
+  it('verifies provider-normalized text styles inherited from the exact native named style', async () => {
+    const h = await mount('allowed-once', 'inherited-size')
+    try {
+      const result = await h.execute()
+      expect(result.isError, JSON.stringify(result.content)).toBe(false)
+      expect(result.value).toMatchObject({ ok: true, data: { textVerified: true, styleVerified: true } })
+      const reads = h.request.mock.calls.map(c => c[0]).filter(r => r.method === 'GET' && r.service === 'docs')
+      expect(reads.every(r => new URLSearchParams(r.path.split('?')[1]).get('fields')?.includes('namedStyles'))).toBe(true)
+      expect(h.request.mock.calls.map(c => c[0]).filter(r => r.method === 'POST')).toHaveLength(2)
+    } finally { await h.ctx.fiber.dispose() }
+  })
   it('never dispatches an external request on rejection', async () => {
     const h = await mount('rejected')
     try {
@@ -104,7 +127,7 @@ describe('new native private styled Google Docs', () => {
       expect(h.request).not.toHaveBeenCalled()
     } finally { await h.ctx.fiber.dispose() }
   })
-  it.each([['shared-root',0], ['shared-new',1], ['not-blank',1], ['create-timeout',1], ['write-timeout',2], ['wrong-text',2], ['wrong-style',2], ['changed-owner',2]] as const)('refuses or stops ambiguous/unsafe writes: %s', async (fault, count) => {
+  it.each([['shared-root',0], ['shared-new',1], ['not-blank',1], ['create-timeout',1], ['write-timeout',2], ['wrong-text',2], ['wrong-style',2], ['changed-owner',2], ['wrong-inherited-size',2], ['missing-inherited-size',2], ['malformed-inline-size',2], ['ambiguous-named-style',2], ['wrong-inherited-emphasis',2]] as const)('refuses or stops ambiguous/unsafe writes: %s', async (fault, count) => {
     const h = await mount('allowed-once', fault)
     try {
       const result = await h.execute()

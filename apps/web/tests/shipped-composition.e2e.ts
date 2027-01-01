@@ -170,7 +170,7 @@ it('assembles the shipped Web catalog, file-reference guidance, retry policy, an
   expect(scaffold.ctx.permissionPresets.defaultPreset).toBe('workspace-write')
   expect(scaffold.ctx.permissionPresets.resolve('danger-full-access')).toMatchObject({
     sandbox: 'danger-full-access',
-    approval: 'never',
+    approval: 'ask',
   })
 
   const commandHandle = await scaffold.ctx.agents.create({
