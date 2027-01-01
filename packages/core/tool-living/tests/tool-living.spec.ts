@@ -31,6 +31,90 @@ async function bench() {
 }
 
 describe('tool-living', () => {
+  it('saves an exact pure table recipe only after human review and reuses it after cold memory recovery', async () => {
+    const root = await bench()
+    const scope = (session: string) => session.startsWith('qa-table-') ? 'qa-project' : 'other-project'
+    const records: Array<Record<string, unknown>> = []
+    const memory = {
+      projectIdForSession: scope,
+      allCognitiveRecords: () => records,
+      rememberCognitive: (input: Record<string, unknown>) => {
+        const row = { ...input, status: 'active', provenance: { sourceEventType: input.sourceEventType } }
+        records.push(row)
+        return Promise.resolve(row)
+      },
+    }
+    root.provide('learningMemory', memory as never)
+    const payload = {
+      id: 'clean-items', title: 'Clean synthetic items', kind: 'table', columns: ['item'],
+      steps: [{ op: 'trim', column: 'item' }, { op: 'upper', column: 'item' }],
+      fixtures: [' A ', ' b ', 'c'].map(item => ({ inputs: { rows: [{ item }] }, expected: { rows: [{ item: item.trim().toUpperCase() }] } })),
+    }
+    let reviewed = 0
+    let automatic = true
+    root.provide('userQuestions', { ask(input: { questions: Array<{ id: string; detail: string; sensitive: boolean; options: Array<{ label: string; recommended?: boolean }> }> }) {
+      const q = input.questions[0]
+      if (!q) throw Error('Expected one approval question')
+      expect(q.sensitive).toBe(true)
+      expect(JSON.parse(q.detail)).toEqual(payload)
+      expect(q.options.find(option => option.recommended)?.label).toBe('Cancelar')
+      reviewed++
+      const option = q.options[1]
+      if (!option) throw Error('Expected approval option')
+      return Promise.resolve({ automatic, answers: [{ id: q.id, selected: [option.label] }] })
+    } } as never)
+    const actor = (id: string, origin?: string) => ({
+      id, session: { id, seq: 1, header: origin ? { origin } : {}, events: [], append: () => ({}) },
+    } as unknown as Agent)
+    const call = (id: string, args: Record<string, unknown>, agent = actor('qa-table-a')) => root.tools.execute({
+      name: 'phoenix_recipe', callId: CallId(id), arguments: args, agent, signal: new AbortController().signal,
+    })
+    expect((await call('table-auto', { operation: 'save-table', payload })).isError).toBe(true)
+    expect(records).toHaveLength(0)
+    automatic = false
+    const save = await call('table-save', { operation: 'save-table', payload })
+    expect(save.isError).toBe(false)
+    if (save.isError || typeof save.value !== 'string') throw Error('Expected approved table receipt')
+    const r = JSON.parse(save.value) as { id: string; stored: boolean; reused: boolean; fixtures: number }
+    expect(r).toMatchObject({ stored: true, reused: false, fixtures: 3 })
+    expect(r.id).toMatch(/^[a-f0-9]{64}$/u)
+    expect(records).toHaveLength(1)
+    expect(records[0]?.subject).toBe('phoenix.amplifier.table-recipe.v1.' + r.id)
+    const repeat = await call('table-repeat', { operation: 'save-table', input_json: JSON.stringify(payload) })
+    expect(repeat.isError || typeof repeat.value !== 'string' ? undefined : JSON.parse(repeat.value)).toMatchObject({ reused: true, id: r.id })
+    expect(reviewed).toBe(2)
+    const catalog = await call('table-catalog', { operation: 'list' })
+    expect(catalog.isError).toBe(false)
+    if (catalog.isError || typeof catalog.value !== 'string') throw Error('Expected scoped recipe catalog')
+    expect(JSON.parse(catalog.value)).toMatchObject({ recipes: [
+      { id: r.id, kind: 'table', name: 'clean-items', inputs: ['item'], outputs: ['item'], fixtures: 3 },
+    ] })
+    expect(catalog.value).not.toContain('Clean synthetic items')
+    expect(catalog.value).not.toContain('expected')
+    const legacyList = await call('table-legacy-catalog', { operation: 'list', input_json: '{ }' })
+    expect(legacyList.isError).toBe(false)
+    expect((await call('table-list-invalid', { operation: 'list', payload: { id: r.id } })).isError).toBe(true)
+    const foreignCatalog = await call('table-foreign-catalog', { operation: 'list' }, actor('qa-other'))
+    expect(foreignCatalog.isError || typeof foreignCatalog.value !== 'string' ? undefined : JSON.parse(foreignCatalog.value))
+      .toMatchObject({ recipes: [] })
+    expect((await call('table-child-catalog', { operation: 'list' }, actor('qa-table-child', 'subagent'))).isError).toBe(true)
+    // Simulate reopening a process by replacing the stored record objects, not by caching a checked recipe.
+    records.splice(0, records.length, ...JSON.parse(JSON.stringify(records)) as Array<Record<string, unknown>>)
+    const run = { operation: 'run-table', payload: { id: r.id, inputs: { rows: [{ item: ' d ' }] } } }
+    expect((await call('table-foreign', run, actor('qa-other'))).isError).toBe(true)
+    expect((await call('table-child', run, actor('qa-table-child', 'subagent'))).isError).toBe(true)
+    expect((await call('table-ambiguous', { ...run, input_json: '{}' })).isError).toBe(true)
+    const result = await call('table-run', run, actor('qa-table-b'))
+    expect(result.isError || typeof result.value !== 'string' ? undefined : JSON.parse(result.value)).toMatchObject({ results: { rows: [{ item: 'D' }] }, fixtureCount: 3, externalValidation: false })
+    const record = records[0]
+    if (!record || typeof record.value !== 'string') throw Error('Expected stored definition')
+    record.value += ' '
+    expect((await call('table-tampered', run)).isError).toBe(true)
+    const corrupted = await call('table-corrupted-catalog',{ operation: 'list' })
+    expect(corrupted.isError || typeof corrupted.value !== 'string' ? undefined : JSON.parse(corrupted.value))
+      .toMatchObject({ recipes: [] })
+  })
+
   it('shows the current factory operation without claiming a creation before execution', async () => {
     const root = await bench()
     const tool = root.tools.get('phoenix_tool_factory')

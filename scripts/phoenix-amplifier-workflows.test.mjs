@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {runAmplifier,executeNumericRecipe,verifyNumericRecipe} from '../packages/core/tool-living/src/amplifier.ts'
-import {saveNumericRecipe,runStoredNumericRecipe} from '../packages/core/tool-living/src/amplifier-memory.ts'
+import {saveNumericRecipe,runStoredNumericRecipe,saveTableRecipe,runStoredTableRecipe,listStoredRecipes} from '../packages/core/tool-living/src/amplifier-memory.ts'
 import {livingActionSafety} from '../packages/core/tool-living/src/living-action-safety.ts'
 const run=(op,x)=>runAmplifier(op,JSON.stringify(x))
 const program={inputs:['x'],steps:[{id:'final',dependsOn:['first'],output:'z',expression:{op:'add',args:[{var:'y'},1]}},{id:'first',dependsOn:[],output:'y',expression:{op:'mul',args:[{var:'x'},2]}}]}
@@ -19,7 +19,7 @@ test('compiler executes topologically and validates actual numeric references an
 test('saved recipes require human approval, are deduplicated, scope-bound and tamper-checked',async()=>{
   const records=[]
   let approvals=0
-  const memory={projectIdForSession:id=>id==='s'||id==='s2'?'p':'other',allCognitiveRecords:()=>records,rememberCognitive:async input=>{const row={...input,status:'active'};records.push(row);return row}}
+  const memory={projectIdForSession:id=>id==='s'||id==='s2'?'p':'other',allCognitiveRecords:()=>records,rememberCognitive:async input=>{const row={...input,status:'active',provenance:{sourceEventType:input.sourceEventType}};records.push(row);return row}}
   const context={memory,sessionId:'s',eventSeq:1,ask:{ask:async()=>{approvals++;return {answers:[{id:'amplifier-save-recipe',selected:['Guardar este procedimiento numérico']}]}}}}
   await assert.rejects(saveNumericRecipe(JSON.stringify(recipe),{...context,ask:undefined}),/APPROVAL_REQUIRED/)
   const saved=await saveNumericRecipe(JSON.stringify(recipe),context)
@@ -30,6 +30,85 @@ test('saved recipes require human approval, are deduplicated, scope-bound and ta
   assert.throws(()=>runStoredNumericRecipe(saved.id,{x:5},{...context,sessionId:'outside'}),/NOT_FOUND/)
   records[0].value+=' '
   assert.throws(()=>runStoredNumericRecipe(saved.id,{x:5},context),/NOT_FOUND/)
+})
+const tableDefinition = {
+  id:'clean-items',title:'Clean fictitious items',kind:'table',columns:['item'],
+  steps:[{op:'trim',column:'item'},{op:'upper',column:'item'}],
+  fixtures:[' A ','b ','C'].map(item=>({inputs:{rows:[{item}]},expected:{rows:[{item:item.trim().toUpperCase()}]}})),
+}
+const allowTable = async request => ({ answers:[{id:request.questions[0].id,selected:[request.questions[0].options[1].label]}] })
+function recipeFixture() {
+  const records=[]
+  let project='p'
+  const memory={projectIdForSession:()=>project,allCognitiveRecords:()=>records,rememberCognitive:async input=>{
+    const row={...input,status:'active',provenance:{sourceEventType:input.sourceEventType}};records.push(row);return row
+  }}
+  return {records,memory,changeScope:next=>{project=next},context:{memory,sessionId:'s',eventSeq:1,ask:{ask:allowTable}}}
+}
+test('table save rejects credential-like and contact fixture data before asking or writing',async()=>{
+  const f=recipeFixture();let asked=0
+  const ctx={...f.context,ask:{ask:async request=>{asked++;return allowTable(request)}}}
+  for(const item of ['qa@example.invalid','https://example.invalid/path','Bearer qa-fixture-only','password=synthetic']){
+    const def={...tableDefinition,fixtures:[...tableDefinition.fixtures.slice(0,2),{inputs:{rows:[{item}]},expected:{rows:[{item:item.toUpperCase()}]}}]}
+    await assert.rejects(saveTableRecipe(JSON.stringify(def),ctx),/AMPLIFIER_RECIPE_SENSITIVE_INPUT/)
+  }
+  assert.equal(asked,0);assert.equal(f.records.length,0)
+})
+test('table and numeric recipes share one quota including forgotten records',async()=>{
+  const f=recipeFixture()
+  for(let i=0;i<31;i++)f.records.push({subject:'phoenix.amplifier.recipe.'+i,projectId:'p',sessionId:'s',status:'forgotten'})
+  const saved=await saveTableRecipe(JSON.stringify(tableDefinition),f.context)
+  assert.equal(f.records.length,32)
+  assert.equal((await saveTableRecipe(JSON.stringify(tableDefinition),f.context)).id,saved.id)
+  await assert.rejects(saveNumericRecipe(JSON.stringify(recipe),f.context),/QUOTA/)
+  await assert.rejects(saveTableRecipe(JSON.stringify({...tableDefinition,id:'next'}),f.context),/QUOTA/)
+})
+test('table recipe approval rejects duplicate contradictory answers and drift during the wait',async()=>{
+  const f=recipeFixture()
+  await assert.rejects(saveTableRecipe(JSON.stringify(tableDefinition),{...f.context,ask:{ask:async request=>{
+    const approved=await allowTable(request)
+    return {answers:[...approved.answers,{id:request.questions[0].id,selected:['Cancelar']}]}
+  }}}),/APPROVAL_REQUIRED/)
+  await assert.rejects(saveTableRecipe(JSON.stringify(tableDefinition),{...f.context,ask:{ask:async request=>{
+    f.changeScope('changed');return allowTable(request)
+  }}}),/SCOPE_CHANGED/)
+  assert.equal(f.records.length,0)
+})
+test('table recipe save verifies the actual active ledger readback and rejects pre-cancellation',async()=>{
+  const f=recipeFixture()
+  const cancel=new AbortController();cancel.abort()
+  await assert.rejects(saveTableRecipe(JSON.stringify(tableDefinition),{...f.context,signal:cancel.signal}),/APPROVAL_REQUIRED/)
+  assert.equal(f.records.length,0)
+  const memory={...f.memory,rememberCognitive:async input=>({...input,status:'active'})}
+  await assert.rejects(saveTableRecipe(JSON.stringify(tableDefinition),{...f.context,memory}),/PERSISTENCE_UNVERIFIED/)
+})
+test('table recipe is not a numeric recipe and cannot use alternate sessions without scope',async()=>{
+  const f=recipeFixture();f.changeScope(undefined)
+  const saved=await saveTableRecipe(JSON.stringify(tableDefinition),f.context)
+  assert.throws(()=>runStoredNumericRecipe(saved.id,{x:5},f.context),/NOT_FOUND/)
+  f.records[0].provenance={sourceEventType:'unrelated-tool'}
+  assert.throws(()=>runStoredTableRecipe(saved.id,{rows:[]},f.context),/NOT_FOUND/)
+  f.records[0].provenance={sourceEventType:'tool/phoenix_recipe_save_table'}
+  assert.throws(()=>runStoredTableRecipe(saved.id,{rows:[]},{...f.context,sessionId:'another'}),/NOT_FOUND/)
+  f.records[0].status='forgotten'
+  assert.throws(()=>runStoredTableRecipe(saved.id,{rows:[]},f.context),/NOT_FOUND/)
+})
+test('recipe catalog returns bounded schema metadata without private fixture values',async()=>{
+  const f=recipeFixture()
+  const numeric=await saveNumericRecipe(JSON.stringify(recipe),f.context)
+  const table=await saveTableRecipe(JSON.stringify(tableDefinition),f.context)
+  const catalog=listStoredRecipes(f.context)
+  assert.deepEqual(catalog.recipes,[{id:numeric.id,kind:'numeric',inputs:['x'],outputs:['y','z'],fixtures:3},
+    {id:table.id,kind:'table',name:'clean-items',inputs:['item'],outputs:['item'],fixtures:3}])
+  assert.equal(catalog.externalPermissions,false)
+  assert.equal(JSON.stringify(catalog).includes('expected'),false)
+  f.records[0].status='forgotten'
+  f.records[1].provenance={sourceEventType:'unrelated'}
+  assert.deepEqual(listStoredRecipes(f.context).recipes,[])
+  assert.equal(listStoredRecipes(f.context).omittedInvalid,1)
+  for(let i=0;i<40;i++)f.records.push({subject:'phoenix.amplifier.recipe.'+i,projectId:'p',sessionId:'s',status:'active'})
+  const bounded=listStoredRecipes(f.context)
+  assert.equal(bounded.truncated,true);assert.equal(bounded.omittedInvalid,32)
 })
 test('expired-only claims remain explicit unknown, not silently supported',()=>{
   const report=run('epistemic',{at:10,evidence:[{id:'e',claim:'claim',source:'src',observed:1,expires:9,stance:'supports'}]})
