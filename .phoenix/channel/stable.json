@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "bd0a71e0016ee4dac411abd7b5290d2f32bdf0a4",
-  "publishedAt": "2027-01-01T13:50:31Z",
+  "sourceCommit": "b83fc595aa8e69ae316222b3d28690335829346c",
+  "publishedAt": "2027-01-01T14:19:35Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "b83fc595aa8e69ae316222b3d28690335829346c",
+      "publishedAt": "2027-01-01T14:19:35Z",
+      "summary": "fix(finix): honor typed consumer contracts without weakening discovery (#2924)",
+      "prNumber": 2924,
+      "changes": [
+        "fix(finix): honor typed consumer contracts without weakening discovery (#2924)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "bd0a71e0016ee4dac411abd7b5290d2f32bdf0a4",
       "publishedAt": "2027-01-01T13:50:31Z",
