@@ -280,7 +280,7 @@ function discoveryContext(raw: unknown): string {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new ProactivityDeferredError('Finix awaits verified aggregate signals')
   const v = raw as Record<string, unknown>
   const counts = ['tools', 'capabilities', 'degraded', 'failed', 'repeated', 'due', 'running'] as const
-  if (counts.some(key => typeof v[key] !== 'number' || !Number.isSafeInteger(v[key]) || Number(v[key]) < 0 || Number(v[key]) > 1_000_000)
+  if (counts.some(key => typeof v[key] !== 'number' || !Number.isSafeInteger(v[key]) || v[key] < 0 || v[key] > 1_000_000)
     || (v.memory !== 'normal' && v.memory !== 'pressure' && v.memory !== 'unknown')) {
     throw new ProactivityDeferredError('Finix awaits verified aggregate signals')
   }

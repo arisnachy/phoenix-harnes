@@ -642,11 +642,11 @@ function parseSnapshot(value: unknown): ProactivitySnapshot {
 /** In-memory store used by deterministic tests and ephemeral compositions. */
 export class MemoryProactivityStore implements ProactivityStore {
   private snapshot: ProactivitySnapshot = EMPTY_SNAPSHOT
-  async load(): Promise<ProactivitySnapshot> {
-    return { version: 1, tasks: this.snapshot.tasks.map(cloneTask) }
+  load(): Promise<ProactivitySnapshot> {
+    return Promise.resolve().then(() => ({ version: 1, tasks: this.snapshot.tasks.map(cloneTask) }))
   }
-  async save(snapshot: ProactivitySnapshot): Promise<void> {
-    this.snapshot = { version: 1, tasks: snapshot.tasks.map(cloneTask) }
+  save(snapshot: ProactivitySnapshot): Promise<void> {
+    return Promise.resolve().then(() => { this.snapshot = { version: 1, tasks: snapshot.tasks.map(cloneTask) } })
   }
 }
 
@@ -1295,7 +1295,7 @@ export class ProactivityEngine {
         ...(preparationResult === undefined ? {} : { preparationResult }),
       })
       const finishedAt = new Date().toISOString()
-      return this.exclusive(async () => {
+      return await this.exclusive(async () => {
         const state = await this.snapshot()
         const current = state.tasks.find(task => task.id === taskId)
         if (current === undefined) throw new Error(`unknown proactivity task: ${taskId}`)
@@ -1325,9 +1325,9 @@ export class ProactivityEngine {
         }
         const eligible = !externallyStopped && current.status === 'running' && phase === 'deliver' && current.initiative !== undefined
         const pending = eligible
-          ? activeInitiativeExperiment(current.initiative?.nextExperiment, current.initiative?.revision ?? -1) : undefined
+          ? activeInitiativeExperiment(current.initiative.nextExperiment, current.initiative.revision) : undefined
         const proposed = pending === undefined && result.experiment?.kind === 'proposal' && result.summary?.startsWith('Propuesta ')
-        const transition = eligible && current.initiative !== undefined && (pending !== undefined || proposed)
+        const transition = eligible && (pending !== undefined || proposed)
           ? advanceInitiativeExperiment(current.initiative.nextExperiment, current.initiative.revision, idempotencyKey, finishedAt,
             pending === undefined ? result.experiment : result.experiment?.kind === 'review' ? result.experiment : undefined)
           : undefined

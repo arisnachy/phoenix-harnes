@@ -95,14 +95,15 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
     if (!loadOutput) return
     const controller = new AbortController()
     let pending = false
+    const isActive = ():boolean => !controller.signal.aborted
     const refresh = async (): Promise<void> => {
-      if (pending || controller.signal.aborted) return
+      if (pending || !isActive()) return
       pending = true
       try {
         const value = await loadOutput(controller.signal)
-        if (!controller.signal.aborted) { setRows(value); setError(undefined); setLoaded(true) }
+        if (isActive()) { setRows(value); setError(undefined); setLoaded(true) }
       } catch (cause) {
-        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause))
+        if (isActive()) setError(cause instanceof Error ? cause.message : String(cause))
       } finally { pending = false }
     }
     void refresh()
@@ -120,8 +121,8 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
   const [muted, setMuted] = useState(false)
   useEffect(() => {
     if (!muted) return
-    const timer = window.setTimeout(() => setMuted(false), 3_600_000)
-    return () => window.clearTimeout(timer)
+    const timer = window.setTimeout(() => { setMuted(false) }, 3_600_000)
+    return () => { window.clearTimeout(timer) }
   }, [muted])
   const showNotice = !muted && !open && notice !== undefined && revision !== acknowledged
   return <aside className={css.dock} data-finix-dock="" data-open={open ? 'true' : 'false'} data-hero={hero ? 'true' : 'false'} data-available={available ? 'true' : 'false'} aria-label="Centro de actividad de Finix y Kira">
@@ -136,7 +137,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
       </div>
       {editingName && <form className={css.nameForm} onSubmit={(event) => {
         event.preventDefault(); setName(saveCompanionName(draftName)); setEditingName(false)
-      }}><label>Nombre<input aria-label="Nombre de tu compañero" value={draftName} maxLength={24} onChange={event => setDraftName(event.currentTarget.value)} /></label><button type="submit">Guardar</button></form>}
+      }}><label>Nombre<input aria-label="Nombre de tu compañero" value={draftName} maxLength={24} onChange={(event) => { setDraftName(event.currentTarget.value) }} /></label><button type="submit">Guardar</button></form>}
       <div className={css.items} ref={feed} role="log" aria-label="Conversación de Finix" onScroll={(event) => {
         const el = event.currentTarget
         follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
@@ -159,7 +160,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
           onClick={() => window.dispatchEvent(new CustomEvent('phoenix:open-task-center', { detail: 'companion' }))}>
           <PhoenixUiIcon name="target" size={15} tone="neutral" /> Ver misiones
         </button>
-        <button type="button" aria-pressed={muted} onClick={() => setMuted(value => !value)}>
+        <button type="button" aria-pressed={muted} onClick={() => { setMuted(value => !value) }}>
           {muted ? 'Reactivar avisos' : 'Silenciar avisos 1 h'}
         </button>
       </div>
@@ -179,7 +180,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
         <div className={css.composerRow}>
           <textarea ref={composerInput} aria-label={'Mensaje para ' + name} placeholder={composerSession === undefined ? 'Abre una conversación…' : 'Habla con ' + name + '…'} rows={1} maxLength={6000} value={draft}
             disabled={submitMessage === undefined || composerSession === undefined || sending}
-            onChange={event => setDraft(event.currentTarget.value)}
+            onChange={(event) => { setDraft(event.currentTarget.value) }}
             onKeyDown={(event) => {
               if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
               event.preventDefault()
@@ -192,7 +193,7 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
         <p className={css.hint}>{composerSession === undefined ? 'Selecciona un espacio y una conversación.' : 'También desde el input principal con @finix-local · misión: objetivo'}</p>
       </form>
     </section>}
-    {showNotice && <div className={css.speech} role="status" data-finix-initiative-bubble=""><button type="button" className={css.speechText} onClick={onToggle}><strong>{name}</strong><span>{notice}</span></button><button type="button" className={css.speechClose} aria-label="Descartar aviso de Finix" onClick={() => setAcknowledged(revision)}>×</button></div>}
+    {showNotice && <div className={css.speech} role="status" data-finix-initiative-bubble=""><button type="button" className={css.speechText} onClick={onToggle}><strong>{name}</strong><span>{notice}</span></button><button type="button" className={css.speechClose} aria-label="Descartar aviso de Finix" onClick={() => { setAcknowledged(revision) }}>×</button></div>}
     <button type="button" className={css.launcher} aria-label={open ? 'Ocultar Finix' : 'Abrir Finix'} aria-expanded={open} aria-controls={open ? id : undefined} onClick={onToggle} title={open ? 'Cerrar ' + name : name + ' · Consultar avances, pendientes y bloqueos'}>
       <LivingMascot pose={pose} />{(running || showNotice) && <span className={css.dot} aria-label={running ? 'Trabajando' : 'Aviso pendiente'} />}
     </button>

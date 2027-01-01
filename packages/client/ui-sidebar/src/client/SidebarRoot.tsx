@@ -112,7 +112,7 @@ export function SidebarRoot({
         title?: string
         sections?: unknown
         palette?: string
-      }>).detail
+      } | null | undefined>).detail
       if (!detail || typeof detail.app !== 'string' || !/^[a-z][a-z0-9-]{0,47}$/u.test(detail.app)) return
       const sections = Array.isArray(detail.sections) && detail.sections.length <= 12
         && detail.sections.every((v: unknown) => v && typeof v === 'object'
@@ -150,12 +150,14 @@ export function SidebarRoot({
   // Native self commands share the existing explicit chat preflight/apply channel.
   const navigateNative = (target:NativeTarget):void => {
     if (target !== 'tasks') setTasksOpen(false)
-    if(target==='home'){closeSpace();startSession()}
-    else if(target==='tasks'){closeSpace();setCompanionTasks(false);setTasksOpen(true)}
-    else if(target==='connectors')openFeature('connectors',t('nav.connectors'))
-    else if(target==='team'){closeSpace();window.dispatchEvent(new Event('phoenix:toggle-team-directory'))}
-    else if(target==='library')openLibrary()
-    else if(target==='healthia'){closeSpace();navigateAdaptive('healthia','doctor')}
+    switch(target){
+      case 'home':closeSpace();startSession();break
+      case 'tasks':closeSpace();setCompanionTasks(false);setTasksOpen(true);break
+      case 'connectors':openFeature('connectors',t('nav.connectors'));break
+      case 'team':closeSpace();window.dispatchEvent(new Event('phoenix:toggle-team-directory'));break
+      case 'library':openLibrary();break
+      case 'healthia':closeSpace();navigateAdaptive('healthia','doctor');break
+    }
   }
   const nativeLabel=(target:NativeTarget):string=>target==='healthia'?'Healthia':t(('nav.'+target) as Parameters<typeof t>[0])
   useEffect(()=>{
