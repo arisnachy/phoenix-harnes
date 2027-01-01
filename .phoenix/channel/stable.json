@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "b83fc595aa8e69ae316222b3d28690335829346c",
-  "publishedAt": "2027-01-01T14:19:35Z",
+  "sourceCommit": "b38d6bab032a9d9454a0a36e5631483178bbb8af",
+  "publishedAt": "2027-01-01T17:11:04Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,21 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "b38d6bab032a9d9454a0a36e5631483178bbb8af",
+      "publishedAt": "2027-01-01T17:11:04Z",
+      "summary": "Guide autonomous draft cycles toward early grounded proposals (#2930)",
+      "prNumber": 2930,
+      "changes": [
+        "Guide autonomous recipe recovery with exact numeric and table contracts (#2925)",
+        "Regenerate public tool catalog for autonomous recipe recovery (#2926)",
+        "Mobile 0.28: persistent app-private network and recoverable migration (#2927)",
+        "Declare exact embedded private network runtime package assets (#2928)",
+        "Mobile 0.29: synced language and premium private conversation navigation (#2929)",
+        "Guide autonomous draft cycles toward early grounded proposals (#2930)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "b83fc595aa8e69ae316222b3d28690335829346c",
       "publishedAt": "2027-01-01T14:19:35Z",
