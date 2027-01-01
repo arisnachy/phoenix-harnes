@@ -1,11 +1,15 @@
-/** Bounded, pure string-table recipes. Data only: no code, regex, I/O or permissions. */
+/** Bounded, pure literal-table recipes. Data only: no code, I/O or permissions. */
 import { createHash } from 'node:crypto'
 type Row = Record<string, string>
+type NumericOperand = number | { column: string }
+type NumericOperator = 'add' | 'sub' | 'mul' | 'div' | 'min' | 'max'
+const numericOperators: readonly NumericOperator[] = ['add', 'sub', 'mul', 'div', 'min', 'max']
 type Transform = { op: 'trim' | 'lower' | 'upper'; column: string }
   | { op: 'filter-equals'; column: string; value: string }
   | { op: 'project'; columns: string[] }
   | { op: 'distinct' }
-  | { op: 'sort'; column: string; direction: 'asc' | 'desc' }
+  | { op: 'sort' | 'sort-number'; column: string; direction: 'asc' | 'desc' }
+  | { op: 'calculate'; output: string; operator: NumericOperator; args: [NumericOperand, NumericOperand] }
 /** Canonical bounded table recipe with an exact supplied-fixture fingerprint. */
 export interface CheckedTableRecipe {
   columns: string[]
@@ -18,8 +22,8 @@ const MAX_ROWS = 64
 const MAX_COLUMNS = 12
 const MAX_STEPS = 8
 const MAX_BYTES = 8192
-const STEP_REPAIR = 'FACTORY_TABLE_STEP: use 1-8 string-table operations: trim, lower, upper, filter-equals, ' +
-  'project, distinct, sort; for numeric calculation use phoenix_amplifier recipe-test or logos; for metrics use phoenix_evolution_analyze metrics.'
+const STEP_REPAIR = 'FACTORY_TABLE_STEP: use 1-8 literal-table operations: trim, lower, upper, filter-equals, ' +
+  'project, distinct, sort, sort-number, calculate; for non-table numeric calculation use phoenix_amplifier recipe-test or logos; for metrics use phoenix_evolution_analyze metrics.'
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 const exact = (value: Record<string, unknown>, keys: readonly string[]): boolean =>
@@ -38,6 +42,28 @@ function columns(value: unknown): string[] {
 function cell(value: unknown): string {
   if (typeof value !== 'string' || value.length > 256) throw Error('FACTORY_TABLE_CELL')
   return value
+}
+function boundedNumber(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || Math.abs(value) > 1e12) throw Error('FACTORY_TABLE_NUMBER')
+  return value
+}
+function numericCell(value: unknown): number {
+  const text = cell(value)
+  // Explicit ASCII decimal/exponent only. No whitespace, formula, hexadecimal, Infinity or coercion.
+  if (!/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/u.test(text)) throw Error('FACTORY_TABLE_NUMBER')
+  const result = boundedNumber(Number(text))
+  if (result === 0 && /[1-9]/u.test((text.split(/[eE]/u)[0] ?? ''))) throw Error('FACTORY_TABLE_NUMBER')
+  return result
+}
+function calculate(operator: NumericOperator, a: number, b: number): number {
+  switch (operator) {
+    case 'add': return boundedNumber(a + b)
+    case 'sub': return boundedNumber(a - b)
+    case 'mul': return boundedNumber(a * b)
+    case 'div': if (b === 0) throw Error('FACTORY_TABLE_DIV_ZERO'); return boundedNumber(a / b)
+    case 'min': return Math.min(a, b)
+    case 'max': return Math.max(a, b)
+  }
 }
 function readRows(value: unknown, fields: readonly string[]): Row[] {
   if (!isRecord(value) || !exact(value, ['rows'])) throw Error('FACTORY_TABLE_INPUT')
@@ -70,8 +96,20 @@ function parseSteps(value: unknown, input: string[]): { steps: Transform[]; outp
       return { op, columns: selected }
     }
     if (op === 'distinct' && exact(raw, ['op'])) return { op }
-    if (op === 'sort' && exact(raw, ['op', 'column', 'direction']) && (raw.direction === 'asc' || raw.direction === 'desc')) {
+    if ((op === 'sort' || op === 'sort-number') && exact(raw, ['op', 'column', 'direction']) && (raw.direction === 'asc' || raw.direction === 'desc')) {
       return { op, column: activeColumn(raw.column), direction: raw.direction }
+    }
+    if (op === 'calculate' && exact(raw, ['op', 'output', 'operator', 'args'])
+      && numericOperators.includes(raw.operator as NumericOperator) && Array.isArray(raw.args) && raw.args.length === 2) {
+      const name = column(raw.output)
+      if (input.includes(name) || output.includes(name) || output.length >= MAX_COLUMNS) throw Error('FACTORY_TABLE_COLUMN')
+      const operand = (value: unknown): NumericOperand => {
+        if (isRecord(value) && exact(value, ['column'])) return { column: activeColumn(value.column) }
+        return boundedNumber(value)
+      }
+      const args: [NumericOperand, NumericOperand] = [operand(raw.args[0]), operand(raw.args[1])]
+      output = [...output, name]
+      return { op, output: name, operator: raw.operator as NumericOperator, args }
     }
     throw Error(STEP_REPAIR)
   })
@@ -101,6 +139,18 @@ function transformRows(initial: Row[], steps: readonly Transform[]): Row[] {
         break
       }
       case 'sort': rows = [...rows].sort((a, b) => compare(cell(a[step.column]), cell(b[step.column])) * (step.direction === 'asc' ? 1 : -1)); break
+      case 'sort-number': {
+        const direction = step.direction === 'asc' ? 1 : -1
+        rows = rows.map(row => ({ row, value: numericCell(row[step.column]) }))
+          .sort((a, b) => (a.value - b.value) * direction).map(item => item.row)
+        break
+      }
+      case 'calculate': {
+        const value = (row: Row, operand: NumericOperand) => typeof operand === 'number' ? operand : numericCell(row[operand.column])
+        rows = rows.map(row => ({ ...row,
+          [step.output]: String(calculate(step.operator, value(row, step.args[0]), value(row, step.args[1]))) }))
+        break
+      }
     }
   }
   if (Buffer.byteLength(JSON.stringify({ rows }), 'utf8') > MAX_BYTES) throw Error('FACTORY_TABLE_OUTPUT_LIMIT')

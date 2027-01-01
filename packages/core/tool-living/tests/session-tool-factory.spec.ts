@@ -126,3 +126,71 @@ describe('session table tool factory', () => {
     expect(run({ rows: [{ item: '=1+1', state: 'ACTIVE', note: '' }] })).toMatchObject({ results: { rows: [{ item: '=1+1' }] } })
   })
 })
+
+const numericTable = {
+  id: 'rank-fixtures', title: 'Rank synthetic work items', kind: 'table', columns: ['item', 'utility', 'effort'],
+  steps: [
+    { op: 'calculate', output: 'score', operator: 'div', args: [{ column: 'utility' }, { column: 'effort' }] },
+    { op: 'calculate', output: 'priority', operator: 'min', args: [{ column: 'score' }, 8] },
+    { op: 'sort-number', column: 'priority', direction: 'desc' },
+    { op: 'project', columns: ['item', 'priority'] },
+  ],
+  fixtures: [
+    { inputs: { rows: [{ item: 'A', utility: '10', effort: '2' }, { item: 'B', utility: '40', effort: '2' }] },
+      expected: { rows: [{ item: 'B', priority: '8' }, { item: 'A', priority: '5' }] } },
+    { inputs: { rows: [{ item: 'C', utility: '-3', effort: '2' }] },
+      expected: { rows: [{ item: 'C', priority: '-1.5' }] } },
+    { inputs: { rows: [{ item: 'D', utility: '0.5', effort: '2' }] },
+      expected: { rows: [{ item: 'D', priority: '0.25' }] } },
+  ],
+}
+
+describe('bounded numeric table calculations', () => {
+  it('verifies and executes derived columns and numeric ranking, not lexicographic sort', () => {
+    const factory = new SessionToolFactory()
+    const receipt = factory.execute('numeric-table-a', 'create', JSON.stringify(numericTable))
+    expect(receipt).toMatchObject({ kind: 'table', fixturesPassed: 3, deterministic: true, externalPermissions: false })
+    const run = (rows: unknown[]) => factory.execute('numeric-table-a', 'run', JSON.stringify({ id: numericTable.id, inputs: { rows } }))
+    expect(run([{ item: 'F', utility: '2', effort: '1' }, { item: 'E', utility: '7', effort: '1' }, { item: 'H', utility: '-2', effort: '1' }, { item: 'G', utility: '-1', effort: '1' }]))
+      .toMatchObject({ results: { rows: [{ item: 'E', priority: '7' }, { item: 'F', priority: '2' }, { item: 'G', priority: '-1' }, { item: 'H', priority: '-2' }] } })
+    expect(() => run([{ item: 'X', utility: '2', effort: '0' }])).toThrow('FACTORY_TABLE_DIV_ZERO')
+    for (const utility of ['', ' 2', '0x10', '=2+2', 'Infinity', '1e13']) {
+      expect(() => run([{ item: 'X', utility, effort: '1' }])).toThrow('FACTORY_TABLE_NUMBER')
+    }
+  })
+
+  it('supports the bounded arithmetic operators, validates every numeric sort row and rejects overflow', () => {
+    const factory = new SessionToolFactory()
+    const def = { id: 'arithmetic', title: 'Literal arithmetic', kind: 'table', columns: ['x'], steps: [
+      { op: 'calculate', output: 'sum', operator: 'add', args: [{ column: 'x' }, 3] },
+      { op: 'calculate', output: 'difference', operator: 'sub', args: [{ column: 'sum' }, 1] },
+      { op: 'calculate', output: 'product', operator: 'mul', args: [{ column: 'difference' }, 2] },
+      { op: 'calculate', output: 'highest', operator: 'max', args: [{ column: 'product' }, 10] },
+      { op: 'sort-number', column: 'x', direction: 'asc' },
+      { op: 'project', columns: ['x', 'highest'] },
+    ], fixtures: [
+      { inputs: { rows: [{ x: '12' }, { x: '2' }] }, expected: { rows: [{ x: '2', highest: '10' }, { x: '12', highest: '28' }] } },
+      { inputs: { rows: [{ x: '-3' }] }, expected: { rows: [{ x: '-3', highest: '10' }] } },
+      { inputs: { rows: [{ x: '0' }] }, expected: { rows: [{ x: '0', highest: '10' }] } },
+    ] }
+    factory.execute('arithmetic-a', 'create', JSON.stringify(def))
+    const run = (rows: unknown[]) => factory.execute('arithmetic-a', 'run', JSON.stringify({ id: def.id, inputs: { rows } }))
+    expect(run([{ x: '1e1' }, { x: '2' }])).toMatchObject({ results: { rows: [{ x: '2', highest: '10' }, { x: '1e1', highest: '24' }] } })
+    expect(() => run([{ x: '1000000000000' }])).toThrow('FACTORY_TABLE_NUMBER')
+    expect(() => run([{ x: '1e-9999' }])).toThrow('FACTORY_TABLE_NUMBER')
+    const sortOnly = { ...def, id: 'sort-only', steps: [{ op: 'sort-number', column: 'x', direction: 'asc' }],
+      fixtures: [1,2,3].map(x => ({ inputs: { rows: [{ x: String(x) }] }, expected: { rows: [{ x: String(x) }] } })) }
+    factory.execute('arithmetic-a', 'create', JSON.stringify(sortOnly))
+    expect(() => factory.execute('arithmetic-a', 'run', JSON.stringify({ id: sortOnly.id, inputs: { rows: [{ x: 'not numeric' }] } })))
+      .toThrow('FACTORY_TABLE_NUMBER')
+  })
+  it('rejects overwriting input columns, unsafe operands and extra fields without registering anything', () => {
+    const factory = new SessionToolFactory()
+    const create = (step: unknown) => factory.execute('numeric-table-b', 'create', JSON.stringify({ ...numericTable, steps: [step] }))
+    expect(() => create({ ...numericTable.steps[0], output: 'utility' })).toThrow('FACTORY_TABLE_COLUMN')
+    expect(() => create({ ...numericTable.steps[0], args: [{ column: '__proto__' }, 2] })).toThrow('FACTORY_TABLE_COLUMN')
+    expect(() => create({ ...numericTable.steps[0], args: ['2+2', 2] })).toThrow('FACTORY_TABLE_NUMBER')
+    expect(() => create({ ...numericTable.steps[0], code: 'eval' })).toThrow('FACTORY_TABLE_STEP')
+    expect(factory.execute('numeric-table-b', 'list', '{}')).toEqual({ tools: [] })
+  })
+})

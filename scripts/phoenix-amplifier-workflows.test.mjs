@@ -143,3 +143,22 @@ test('Sentinel deny-only connector safety rejects protected fields, credentials 
   assert.equal(livingActionSafety({password:'not-a-real-secret'}),false)
   assert.equal(livingActionSafety(JSON.parse('{"__proto__":{}}')),false)
 })
+
+test('numeric table receipt binds the definition; approved saved table runs and stays scoped',async()=>{
+  const def={id:'rank-ratios',title:'Rank synthetic tasks',kind:'table',columns:['gain','cost'],
+    steps:[{op:'calculate',output:'ratio',operator:'div',args:[{column:'gain'},{column:'cost'}]},
+      {op:'project',columns:['ratio']}],
+    fixtures:[2,4,6].map(gain=>({inputs:{rows:[{gain:String(gain),cost:'2'}]},expected:{rows:[{ratio:String(gain/2)}]}}))}
+  const proof=run('table-recipe-test',def)
+  assert.equal(proof.passed,3)
+  assert.equal(proof.externalPermissions,false)
+  assert.equal(proof.persistent,false)
+  assert.match(proof.definitionFingerprint,/^[a-f0-9]{64}$/)
+  const f=recipeFixture()
+  await assert.rejects(saveTableRecipe(JSON.stringify(def),{...f.context,ask:undefined}),/APPROVAL_REQUIRED/)
+  const saved=await saveTableRecipe(JSON.stringify(def),f.context)
+  assert.deepEqual(runStoredTableRecipe(saved.id,{rows:[{gain:'9',cost:'2'}]},f.context).results.rows,[{ratio:'4.5'}])
+  assert.throws(()=>runStoredTableRecipe(saved.id,{rows:[{gain:'9',cost:'0'}]},f.context),/FACTORY_TABLE_DIV_ZERO/)
+  f.changeScope('other')
+  assert.throws(()=>runStoredTableRecipe(saved.id,{rows:[]},f.context),/NOT_FOUND/)
+})

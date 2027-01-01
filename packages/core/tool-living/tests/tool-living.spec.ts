@@ -201,6 +201,16 @@ describe('tool-living', () => {
     expect(JSON.parse(verify.value)).toMatchObject({ kind: 'table', passed: 3, verifiedInputs: false,
       persistent: false, externalValidation: false, externalPermissions: false })
     expect(JSON.parse(verify.value)).not.toHaveProperty('fixtures')
+    const numericPayload = { id: 'rank-utility', title: 'Rank synthetic scores', kind: 'table', columns: ['gain', 'cost'],
+      steps: [{ op: 'calculate', output: 'score', operator: 'div', args: [{ column: 'gain' }, { column: 'cost' }] }],
+      fixtures: [2, 4, 6].map(gain => ({ inputs: { rows: [{ gain: String(gain), cost: '2' }] },
+        expected: { rows: [{ gain: String(gain), cost: '2', score: String(gain/2) }] } })),
+    }
+    const numericProof = await root.tools.execute({ name: 'phoenix_amplifier', callId: CallId('qa-numeric-table-proof'),
+      arguments: { operation: 'table-recipe-test', payload: numericPayload }, signal: new AbortController().signal })
+    expect(numericProof.isError).toBe(false)
+    if (numericProof.isError || typeof numericProof.value !== 'string') throw Error('Expected numeric table receipt')
+    expect(JSON.parse(numericProof.value)).toMatchObject({ kind: 'table', passed: 3, persistent: false, externalPermissions: false })
     const before = await call('qa-table-before-create', { operation: 'list' })
     expect(before.isError ? undefined : before.value).toBe('{"tools":[]}')
     const made = await call('qa-table-create', { operation: 'create', payload })
