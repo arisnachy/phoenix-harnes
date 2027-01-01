@@ -1,13 +1,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { sessionDispatch } from '../src/session-dispatch.ts'
-import { createUserMessage } from '../../../llm/llm/src/message.ts'
+import { createAssistantMessage, createUserMessage } from '../../../llm/llm/src/message.ts'
+
+// Historical fixture rows still require model provenance for the public-content boundary.
+const fixtureSource = { kind:'model',provider:'mock',model:'mock' } as const
 
 void test('projects only visible text, steers running work and refuses cross-session access', async () => {
   const actions: string[] = []
   const events = [
     { seq: 1, type: 'user/message', data: createUserMessage({ source: { kind:'user' }, content:[{ type:'text',text:'old' }] }) },
-    { seq: 2, type: 'assistant/message', data: { message: { content: [{ type:'reasoning', text:'hidden' }, { type:'text',text:'public' }] } } },
+    { seq: 2, type: 'assistant/message', data: { message: { source:fixtureSource, content: [{ type:'reasoning', text:'hidden' }, { type:'text',text:'public' }] } } },
     { seq: 3, type: 'user/message', data: { source: { kind:'plugin' }, content: [{ type:'text',text:'internal' }] } },
     { seq: 4, type: 'tool/result', data: { secret:'internal' } },
   ]
@@ -35,7 +38,7 @@ for(const model of ['finix-initiative','local-file-wake','native-reminder'] as c
       :'Aviso local: archivo creado.\nArchivo: `report.txt`'
     const events=[
       { seq:1,type:'user/message',data:{ source:{ kind:'plugin',plugin:'hardness-'+model,form:'notice' },content:[{ type:'text',text }] } },
-      { seq:2,type:'assistant/message',data:{ message:{ source:{ provider:'phoenix-host',model },content:[{ type:'text',text }] } } },
+      { seq:2,type:'assistant/message',data:{ message:{ source:{ kind:'model',provider:'phoenix-host',model },content:[{ type:'text',text }] } } },
     ]
     const agent={ id:'s',status:'idle',session:{ events,surface:{ nodes:[1,2] } } }
     const run=sessionDispatch('w',()=>agent as never,createUserMessage)
@@ -110,7 +113,7 @@ void test('mobile projects explicit read-only ui_canvas chart and caption, not o
   const fence=(value:unknown)=>'Aquí está tu gráfico.\n\n'+String.fromCharCode(96).repeat(3)+'json\n'+JSON.stringify(value)+'\n'+String.fromCharCode(96).repeat(3)
   const invalid={ ...canvas,props:{ ...canvas.props,children:[...canvas.props.children,{ type:'button',label:'Enviar',prompt:'private action',action:'submit' }] } }
   const texts=[fence(canvas),fence({ example:canvas }),fence(invalid)]
-  const events=texts.map((text,i)=>({ seq:i+1,type:'assistant/message',data:{ message:{ content:[{ type:'text',text }] } } }))
+  const events=texts.map((text,i)=>({ seq:i+1,type:'assistant/message',data:{ message:{ source:fixtureSource, content:[{ type:'text',text }] } } }))
   const agent={ id:'s',status:'idle',session:{ events,surface:{ nodes:[1,2,3] } } }
   const run=sessionDispatch('w',()=>agent as never,createUserMessage)
   const result=await run({ workspace:'w',session:'s',deviceId:'d',requestId:'12345678',command:{ kind:'session.read' } }) as { messages:Array<{ role:string;text:string;figures?:unknown }> }
@@ -123,8 +126,8 @@ void test('voice can start from a committed visible reply while work continues, 
   const { visibleAssistantText }=await import('../src/session-dispatch.ts')
   const events=[
     { seq:1,type:'assistant/chunk', data:{ chunk:{ type:'reasoning-delta',text:'hidden' } } },
-    { seq:2,type:'assistant/message',data:{ message:{ content:[{ type:'text',text:'Primera frase.' },{ type:'reasoning',text:'private' }] } } },
-    { seq:3,type:'assistant/message',data:{ message:{ content:[{ type:'text',text:'unpublished' }] } } },
+    { seq:2,type:'assistant/message',data:{ message:{ source:fixtureSource, content:[{ type:'text',text:'Primera frase.' },{ type:'reasoning',text:'private' }] } } },
+    { seq:3,type:'assistant/message',data:{ message:{ source:fixtureSource, content:[{ type:'text',text:'unpublished' }] } } },
   ]
   const agent={ status:'running',session:{ events,surface:{ nodes:[2] } } } as never
   assert.equal(visibleAssistantText(agent,2),'Primera frase.')
@@ -136,7 +139,7 @@ void test('voice can start from a committed visible reply while work continues, 
 void test('speech uses only committed public text, strips markup and names a real visual delivery instead of reading JSON',async()=>{
   const { visibleAssistantText }=await import('../src/session-dispatch.ts')
   const events=[
-    { seq:1,type:'assistant/message',data:{ message:{ content:[{ type:'text',text:'**Hola** [documento](https://example.com).' }] } } },
+    { seq:1,type:'assistant/message',data:{ message:{ source:fixtureSource, content:[{ type:'text',text:'**Hola** [documento](https://example.com).' }] } } },
     { seq:2,type:'tool/result',data:{ meta:{ artifact:{ id:'delivery-1',mime:'application/vnd.phoenix.visual+json',title:'Resultados',executable:false,data:{ visualType:'chart',chartType:'bar',title:'Resultados',xKey:'x',series:[{ dataKey:'y' }],data:[{ x:'A',y:2 }] } } } } },
     { seq:3,type:'tool/result',data:{ error:{ code:'bad' },meta:{ artifact:{ id:'delivery-2',mime:'text/plain',title:'Failed',data:'secret',executable:false } } } },
   ]
@@ -148,7 +151,7 @@ void test('speech uses only committed public text, strips markup and names a rea
 
 void test('visible code-only answers acknowledge the chat without reading code',async()=>{
   const { visibleAssistantText }=await import('../src/session-dispatch.ts')
-  const events=[{ seq:1,type:'assistant/message',data:{ message:{ content:[{ type:'text',text:'```js alert(42)```' }] } } }]
+  const events=[{ seq:1,type:'assistant/message',data:{ message:{ source:fixtureSource, content:[{ type:'text',text:'```js alert(42)```' }] } } }]
   const agent={ session:{ events,surface:{ nodes:[1] } } } as never
   assert.equal(visibleAssistantText(agent,1),'La respuesta está disponible para leer en el chat.')
 })
@@ -156,7 +159,7 @@ void test('visible code-only answers acknowledge the chat without reading code',
 void test('live call has a spoken opening and full chat, scoped to authorized public messages',async()=>{
   const { spokenOpening,visibleAssistantText }=await import('../src/session-dispatch.ts')
   const text='Hay dos opciones. ¿Quieres la más rápida?\n\n| Tiempo | Precio |\n| 5 | 10 |'
-  const events=[{ seq:8,type:'assistant/message',data:{ message:{ content:[{ type:'text',text },{ type:'reasoning',text:'secret' }] } } }]
+  const events=[{ seq:8,type:'assistant/message',data:{ message:{ source:fixtureSource, content:[{ type:'text',text },{ type:'reasoning',text:'secret' }] } } }]
   const queued:unknown[]=[]
   const agent={ id:'s',status:'running',session:{ events,surface:{ nodes:[8] } },steer:(request:unknown)=>queued.push(request) }
   const run=sessionDispatch('w',()=>agent as never,createUserMessage)
@@ -178,12 +181,12 @@ void test('keeps the authentic public summary with a visible answer after the ac
     { seq:2,type:'step/start',data:{ turn:1,step:1 } },
     { seq:3,type:'assistant/chunk',data:{ turn:1,step:1,chunk:{ type:'reasoning-delta',text:'',publicSummary:{ title:'Enfoque inicial',paragraph:'Comparar opciones de transporte.' } } } },
     { seq:4,type:'assistant/chunk',data:{ turn:1,step:1,chunk:{ type:'reasoning-delta',text:'PRIVATE',publicSummary:{ title:'Invalid',paragraph:'PRIVATE' } } } },
-    { seq:5,type:'assistant/message',surfaceOp:'append',sourceEventSeqs:[3,4],data:{ turn:1,step:1,message:{ content:[{ type:'text',text:'El tren tarda diez minutos.' }] } } },
+    { seq:5,type:'assistant/message',surfaceOp:'append',sourceEventSeqs:[3,4],data:{ turn:1,step:1,message:{ source:fixtureSource, content:[{ type:'text',text:'El tren tarda diez minutos.' }] } } },
     { seq:6,type:'turn/end',data:{ turn:1 } },
     { seq:7,type:'turn/start',data:{ turn:2 } },
     { seq:8,type:'step/start',data:{ turn:2,step:1 } },
     { seq:9,type:'assistant/chunk',data:{ turn:2,step:1,chunk:{ type:'reasoning-delta',text:'',publicSummary:{ title:'Otro enfoque',paragraph:'Revisar el pronóstico.' } } } },
-    { seq:10,type:'assistant/message',surfaceOp:'append',sourceEventSeqs:[3,9],data:{ turn:2,step:1,message:{ content:[{ type:'text',text:'Lloverá.' }] } } },
+    { seq:10,type:'assistant/message',surfaceOp:'append',sourceEventSeqs:[3,9],data:{ turn:2,step:1,message:{ source:fixtureSource, content:[{ type:'text',text:'Lloverá.' }] } } },
     { seq:11,type:'turn/end',data:{ turn:2 } },
   ]
   const agent={ id:'s',status:'idle',session:{ events,surface:{ nodes:[5,10] } } }
@@ -202,7 +205,7 @@ void test('keeps the authentic public summary with a visible answer after the ac
 
 void test('completed mobile progress rejects retry, uncited, cross-step and hidden summaries',async()=>{
   const summary=(seq:number,turn:number,step:number,paragraph:string,text='')=>({ seq,type:'assistant/chunk',data:{ turn,step,chunk:{ type:'reasoning-delta',text,publicSummary:{ title:'Avance',paragraph } } } })
-  const answer=(seq:number,step:number,sources:number[],surfaceOp:unknown='append')=>({ seq,type:'assistant/message',surfaceOp,sourceEventSeqs:sources,data:{ turn:1,step,message:{ content:[{ type:'text',text:'Resultado '+seq }] } } })
+  const answer=(seq:number,step:number,sources:number[],surfaceOp:unknown='append')=>({ seq,type:'assistant/message',surfaceOp,sourceEventSeqs:sources,data:{ turn:1,step,message:{ source:fixtureSource, content:[{ type:'text',text:'Resultado '+seq }] } } })
   const events=[
     { seq:1,type:'turn/start',data:{ turn:1 } },
     summary(2,1,1,'retry-old'),
@@ -227,6 +230,20 @@ void test('completed mobile progress rejects retry, uncited, cross-step and hidd
     { seq:11,role:'assistant',text:'Resultado 11' },
     { seq:12,role:'assistant',text:'Resultado 12' },
   ])
+})
+
+void test('local model protocol reasoning stays out of phone chat and spoken output',async()=>{
+  const { visibleAssistantText }=await import('../src/session-dispatch.ts')
+  const message=createAssistantMessage({
+    source:{ provider:'phoenix-local',model:'fixture' },
+    content:[{ type:'text',text:'<think>synthetic-private-note</think>Resultado visible.' }],
+  })
+  const events=[{ seq:1,type:'assistant/message',data:{ message } }]
+  const agent={ id:'s',status:'idle',session:{ events,surface:{ nodes:[1] } } } as never
+  const run=sessionDispatch('w',()=>agent,createUserMessage)
+  const result=await run({ workspace:'w',session:'s',deviceId:'d',requestId:'12345678',command:{ kind:'session.read' } })
+  assert.deepEqual(result,{ status:'idle',messages:[{ seq:1,role:'assistant',text:'Resultado visible.' }] })
+  assert.equal(visibleAssistantText(agent,1),'Resultado visible.')
 })
 
 void test('minimal native notices cursor excludes model text, legacy, hidden and mismatched notices',async()=>{

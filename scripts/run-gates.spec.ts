@@ -160,6 +160,18 @@ describe('gate graph validation', () => {
     },
   )
 
+  it.each([
+    ['ci-windows-blocking', 'windows-build'],
+    ['ci-windows-complete', 'build'],
+  ] as const)('requires built mobile transport contracts in %s', (mode, dependency) => {
+    const gates = withPnpmEntrypoint(() => gatesForMode(mode))
+    const mobile = gates.filter(subject => subject.id === 'mobile-contracts')
+    expect(mobile).toHaveLength(1)
+    expect(mobile[0]?.needs).toEqual([dependency])
+    expect(mobile[0]?.allowFailure).not.toBe(true)
+    expect(mobile[0]?.displayCommand).toBe('pnpm run test:mobile:contracts')
+  })
+
   it('keeps native Windows coverage blocking while retaining the observational inventory', () => {
     const complete = withPnpmEntrypoint(() => gatesForMode('ci-windows-complete'))
     const observational = withPnpmEntrypoint(() => gatesForMode('ci-windows-observational'))

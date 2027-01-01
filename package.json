@@ -34,6 +34,7 @@
     "business": "node scripts/phoenix-business.mjs",
     "test:business": "node --test scripts/phoenix-business.test.mjs scripts/phoenix-book-quality.test.mjs scripts/phoenix-book-continuity.test.mjs scripts/phoenix-business-commerce.test.mjs scripts/phoenix-business-factory.test.mjs scripts/phoenix-business-mission.test.mjs scripts/phoenix-business-shopify.test.mjs && node --experimental-strip-types --test packages/core/tool-business/tests/mission.test.mjs",
     "business:factory": "node scripts/phoenix-business-factory.mjs",
+    "test:mobile:contracts": "node --experimental-strip-types --test --test-concurrency=2 \"packages/interaction/mobile-access/tests/*.test.ts\"",
     "test:business:factory": "node --test scripts/phoenix-business-factory.test.mjs",
     "business:commerce": "node scripts/phoenix-business-commerce.mjs",
     "test:commerce": "node --test scripts/phoenix-business-commerce.test.mjs",

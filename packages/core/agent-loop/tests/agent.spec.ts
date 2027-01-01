@@ -129,6 +129,51 @@ describe('Agent', () => {
     await ctx.fiber.dispose()
   })
 
+  it('does not turn a conflicting Host RPC call marker into paired Android authority', async () => {
+    const adapter = new MockAdapter([textResponse('ok')])
+    const ctx = await harness(adapter)
+    try {
+      const agent = ctx.agentLoop.create(SessionId('origin-conflicting-call'), { provider: 'mock', model: 'mock' })
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Revisa la interfaz' }],
+        source: { kind: 'user', clientTransport: 'host-rpc', liveCall: true } }))
+      await agent.whenIdle()
+      expect(adapter.requests).toHaveLength(1)
+      expect(adapter.requests[0]?.system).toContain('standard PHOENIX Host interface')
+      expect(adapter.requests[0]?.system).not.toContain('authenticated PHOENIX Mobile')
+      expect(adapter.requests[0]?.system).not.toContain('natural spoken opening')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('uses the new device after human steering and not a stale device on a plugin wake', async () => {
+    const adapter = new MockAdapter(['hang', textResponse('corrected'), textResponse('background result')])
+    const ctx = await harness(adapter)
+    try {
+      const agent = ctx.agentLoop.create(SessionId('origin-cross-client-steer'), { provider: 'mock', model: 'mock' })
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Prepara un informe' }],
+        source: { kind: 'user', clientTransport: 'phoenix-mobile', liveCall: true } }))
+      await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+      expect(adapter.requests[0]?.system).toContain('authenticated PHOENIX Mobile call')
+      expect(adapter.requests[0]?.system).toContain('natural spoken opening')
+      agent.steer(createUserMessage({ content: [{ type: 'text', text: 'Corrige el título' }],
+        source: { kind: 'user', clientTransport: 'host-rpc' } }))
+      await agent.whenIdle()
+      expect(adapter.requests).toHaveLength(2)
+      expect(adapter.requests[1]?.system).toContain('standard PHOENIX Host interface')
+      expect(adapter.requests[1]?.system).not.toContain('natural spoken opening')
+      agent.steer(createUserMessage({ content: [{ type: 'text', text: 'Resultado sintético listo' }],
+        source: { kind: 'plugin', plugin: 'test' } }))
+      await agent.whenIdle()
+      expect(adapter.requests).toHaveLength(3)
+      expect(adapter.requests[2]?.system).not.toContain('authenticated PHOENIX Mobile')
+      expect(adapter.requests[2]?.system).not.toContain('standard PHOENIX Host interface')
+      expect(adapter.requests[2]?.system).not.toContain('natural spoken opening')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('keeps complete capabilities for operational tasks but avoids verbose identity on greetings', async () => {
     const adapter = new MockAdapter([textResponse('hola'), textResponse('verificado')])
     const ctx = await harness(adapter)
