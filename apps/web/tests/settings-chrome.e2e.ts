@@ -174,7 +174,7 @@ describe('web e2e: settings modal and General preferences', () => {
     expect(confirmed.events.map(event => [event.type, event.data])).toEqual([
       ['permission/preset', { preset: 'danger-full-access' }],
       ['sandbox/mode', { mode: 'danger-full-access' }],
-      ['approval/policy', { policy: 'never' }],
+      ['approval/policy', { policy: 'ask' }],
     ])
     await page.keyboard.press('Escape')
     expect(tripwire.pageErrors).toEqual([])

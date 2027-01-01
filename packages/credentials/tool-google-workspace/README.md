@@ -27,7 +27,7 @@ These tools use fixed service paths and field masks, make only GET requests thro
 - `google_docs_create_styled` creates a new editable native document in the account-owned My Drive root, with executive, editorial, scientific or creative type and color palettes.
 - The model supplies a bounded semantic composition: title, optional kicker and subtitle, and heading, body, callout or caption paragraphs. The Host computes the native document styles and exact ranges.
 - The complete approved composition is bound to one pinned OAuth grant. The operation verifies a newly created private file, an empty tab, its revision, the exact text and explicit typography after the write, and owner-only permissions. An uncertain result is not retried.
-- The readback does not certify the visual page layout. Inline images, tables, charts and complex editing are deferred.
+- The readback resolves omitted redundant inline typography against the exact native paragraph named style and NORMAL_TEXT from the same document revision; absent or ambiguous style evidence still fails closed. The readback does not certify the visual page layout. Inline images, tables, charts and complex editing are deferred.
 
 ## Model Experience
 

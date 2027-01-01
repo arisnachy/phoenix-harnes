@@ -349,9 +349,8 @@
         bundledTypeScript: true
 
     # Every shipped CLI mode starts with the same file-effect boundary.
-    # An explicit danger-full-access environment selection carries the same
-    # no-approval policy as the matching permission preset; other modes retain
-    # the interactive approval default below.
+    # Headless/base full access retains the deterministic no-prompt policy.
+    # Interactive Web overrides the approval row and preset table explicitly.
     - id: sandbox
       name: '@phoenix-ai/dsh-sandbox-local'
 
@@ -374,8 +373,8 @@
     - id: approval
       name: '@phoenix-ai/dsh-user-approval'
       config:
-        # Full access is already the user's explicit permission choice; a
-        # second approval escalation would contradict that selected mode.
+        # Base full access is unattended and rejects explicit approval requests.
+        # Interactive Web overrides this policy; high-risk requests still require a human answer.
         policy: !!js "(process.env.DSH_PERMISSION_MODE ?? 'workspace-write') === 'danger-full-access' ? 'never' : 'ask'"
 
     - id: permission

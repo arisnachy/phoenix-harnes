@@ -20,6 +20,27 @@
     # Mature conversations are user-initiated; set PHOENIX_MATURE_CONVERSATION=0 to disable.
     matureConversation: !!js process.env.PHOENIX_MATURE_CONVERSATION !== '0'
 
+# Web/Desktop is an interactive surface: unrestricted LOCAL file access does
+# not authorize a reviewed external action. Keep the approval answerer reachable.
+# Headless/base and explicit later deployment overrides retain their own policies.
+- id: approval
+  config:
+    policy: ask
+
+- id: permission
+  config:
+    presets:
+      read-only:
+        sandbox: read-only
+        approval: ask
+      workspace-write:
+        sandbox: workspace-write
+        approval: ask
+      danger-full-access:
+        sandbox: danger-full-access
+        approval: ask
+        description: Full local file access; operations requiring approval still ask.
+
 # TODO: Re-enable shared HMR for Web after its reload lifecycle is tested.
 - id: hmr
   disabled: true

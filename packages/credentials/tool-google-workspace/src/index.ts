@@ -635,7 +635,7 @@ export function apply(ctx: Context): void {
         const driveFields = 'id,name,mimeType,ownedByMe,trashed,driveId,parents'
         const getFile = (id: string) => json({ service:'drive',method:'GET',path:'files/' + id + '?' + new URLSearchParams({ fields:driveFields }).toString() })
         const permissions = (id: string) => json({ service:'drive',method:'GET',path:'files/' + id + '/permissions?' + new URLSearchParams({ fields:'nextPageToken,permissions(id,type,role,deleted,pendingOwner)',pageSize:'100' }).toString() })
-        const getDoc = (id: string) => json({ service:'docs',method:'GET',path:'documents/' + id + '?' + new URLSearchParams({ includeTabsContent:'true',suggestionsViewMode:'SUGGESTIONS_INLINE',fields:documentFields(false).replace('documentId,title,','documentId,title,revisionId,') }).toString() })
+        const getDoc = (id: string) => json({ service:'docs',method:'GET',path:'documents/' + id + '?' + new URLSearchParams({ includeTabsContent:'true',suggestionsViewMode:'SUGGESTIONS_INLINE',fields:'documentId,title,revisionId,tabs(tabProperties(tabId,title),documentTab(body(content),namedStyles(styles(namedStyleType,textStyle))),childTabs(tabProperties(tabId)))' }).toString() })
         const rootId = projectPrivateDriveRoot(await getFile('root'))
         const ownerId = assertOwnerOnlyPermissions(await permissions(rootId))
         let newId: string | undefined
