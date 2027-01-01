@@ -12,8 +12,9 @@ export const NO_MATERIAL_UPDATE = 'NO_MATERIAL_UPDATE'
 export const INITIATIVE_OUTPUT_SCHEMA: ObjectJsonSchema = {
   type:'object',additionalProperties:false,
   properties:{
-    kind:{ type:'string',enum:['none','proposal'] },title:{ type:'string' },problem:{ type:'string' },idea:{ type:'string' },
-    next:{ type:'string' },basis:{ type:'string',enum:['hypothesis','observed'] },evidenceTool:{ type:'string',enum:Object.keys(evidenceLabels) },
+    kind:{ type:'string',enum:['none','proposal'] },title:{ type:'string',description:'5–100 characters.' },
+    problem:{ type:'string',description:'15–320 characters.' },idea:{ type:'string',description:'25–700 characters.' },
+    next:{ type:'string',description:'15–450 characters; one specific reversible test.' },basis:{ type:'string',enum:['hypothesis','observed'] },evidenceTool:{ type:'string',enum:Object.keys(evidenceLabels) },
   },
   required:['kind'],
 }
@@ -35,7 +36,7 @@ export const INITIATIVE_DRAFT_OUTPUT_GUIDE = 'Drafts are explicitly enabled for 
  */
 export const INITIATIVE_OUTPUT_GUIDE = [
   'Return exactly one material new idea or kind=none when there is no useful new development.',
-  'For a proposal give concise title, concrete problem, original idea, specific reversible next experiment, and basis.',
+  'For a proposal give concise title (5–100 chars), concrete problem (15–320), original idea (25–700), specific reversible next experiment (15–450), and basis.',
   'basis=hypothesis for conceptual work, basis=observed only for an actual successful authorized native read or pure verification in this cycle.',
   'Name the actual evidenceTool if observed. Never pretend a proposed tool, prototype, or product was implemented or tested.',
   'Do not repeat prior ideas, invent market evidence, promise sales, request secrets, touch production, or schedule work outside the approved goal.',

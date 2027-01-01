@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { advanceInitiativeExperiment, activeInitiativeExperiment, parseInitiativeExperiment } from '../src/initiative-experiment.ts'
+import { advanceInitiativeExperiment, activeInitiativeExperiment, parseInitiativeExperiment, verifiedInitiativeExperimentReview, INITIATIVE_EXPERIMENT_OUTPUT_SCHEMA, INITIATIVE_EXPERIMENT_OUTPUT_GUIDE } from '../src/initiative-experiment.ts'
 
 const proposal = { kind: 'proposal' as const, title: 'Verificar un fallo de inventario',
   next: 'Comparar una observación autorizada con el resultado anterior.' }
@@ -59,4 +59,23 @@ describe('Finix next experiment', () => {
     expect(() => parseInitiativeExperiment({ ...first, revision: 2 }, 0)).toThrow()
     expect(() => parseInitiativeExperiment({ ...first, state: 'observed', observation: 'Inventado.' }, 0)).toThrow()
   })
+})
+
+
+it('keeps a detailed bounded receipt from the real local model rather than silently losing the successful cycle', () => {
+  const first = start()
+  const observation = ('Synthetic inventory check confirmed three cases and its limits. '.repeat(14)).slice(0, 746).trim()
+  expect(observation.length).toBeGreaterThan(450)
+  const raw = { kind: 'review', id: first.id, outcome: 'observed', observation, evidenceTool: 'phoenix_amplifier' }
+  const reviewed = verifiedInitiativeExperimentReview(raw, first.id, ['phoenix_amplifier'])
+  expect(reviewed).toMatchObject({ kind: 'review', observation, evidenceTool: 'phoenix_amplifier' })
+  const transition = advanceInitiativeExperiment(first, 0, 't2', t2, reviewed)
+  expect(transition.experiment).toMatchObject({ state: 'observed', attempts: 1, observation })
+  expect(parseInitiativeExperiment(JSON.parse(JSON.stringify(transition.experiment)), 0)).toEqual(transition.experiment)
+  expect(verifiedInitiativeExperimentReview(raw, first.id, [])).toBeUndefined()
+  expect(verifiedInitiativeExperimentReview({ ...raw, id: 'another-id' }, first.id, ['phoenix_amplifier'])).toBeUndefined()
+  expect(verifiedInitiativeExperimentReview({ ...raw, observation: 'x'.repeat(801) }, first.id, ['phoenix_amplifier'])).toBeUndefined()
+  expect(verifiedInitiativeExperimentReview({ ...raw, observation: 'Invalid\u0000receipt' }, first.id, ['phoenix_amplifier'])).toBeUndefined()
+  expect(INITIATIVE_EXPERIMENT_OUTPUT_SCHEMA.properties?.observation?.description).toContain('800')
+  expect(INITIATIVE_EXPERIMENT_OUTPUT_GUIDE).toContain('800')
 })
