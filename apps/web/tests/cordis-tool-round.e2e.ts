@@ -21,6 +21,7 @@ import { connectFreshWorkspace, newEnglishPage, saveFailureShot } from './suppor
 
 const FIXTURE = fileURLToPath(new URL('./snapshots/cordis-tool-round/session.jsonl', import.meta.url))
 const UI_EXPECTED = fileURLToPath(new URL('./snapshots/cordis-tool-round/ui.expected.md', import.meta.url))
+const UI_EXPECTED_SPLIT = fileURLToPath(new URL('./snapshots/cordis-tool-round/ui.split.expected.md', import.meta.url))
 const MODE = webSnapshotMode()
 const CORDIS_TOOLS = ['cordis_inspect_self', 'cordis_define', 'cordis_run', 'cordis_stop'] as const
 const PACKAGE_CODE = 'return { name: "snapshot-noop", apply(ctx) {} }'
@@ -185,9 +186,31 @@ describe('web e2e: Cordis tools use their owned cards', () => {
       async () => page.getByRole('button', { name: 'Back to bottom', exact: true }).count(),
       { timeout: 10_000 },
     ).toBe(0)
+    const voiceOptions = page.getByRole('group', { name: 'Voice options' })
+    const voiceToggle = voiceOptions.locator('summary')
+    expect(await voiceToggle.getAttribute('aria-label')).toBe('Voice options')
+    await voiceToggle.press('Enter')
+    await expect.poll(() => voiceOptions.evaluate(node => (node as HTMLDetailsElement).open)).toBe(true)
+    await voiceToggle.press('Enter')
+    await expect.poll(() => voiceOptions.evaluate(node => (node as HTMLDetailsElement).open)).toBe(false)
+    await voiceToggle.evaluate(node => (node as HTMLElement).blur())
+    expect(await page.getByRole('link', { name: 'Connect mobile' }).count()).toBe(1)
+    expect(await page.getByRole('button', { name: 'Reasoning Internal reasoning hidden' }).count()).toBe(0)
+    expect(await page.getByRole('button', { name: 'Reasoning Reasoning phase ended' }).count()).toBeGreaterThanOrEqual(1)
+    // The directory may initially paint a selection placeholder during replay.
+    // Pin the actual model identity before taking the settled accessibility snapshot.
+    await page.getByRole('button', { name: /^Select model, current DeepSeek[- ]V4[- ]Flash$/ })
+      .waitFor({ timeout: 15_000 })
     await page.mouse.move(0, 0)
     const snapshot = await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd)
-    await compareOrRefreshGolden(UI_EXPECTED, snapshot, MODE)
+    // Asynchronous activation may resolve before the first turn settles or
+    // resume it as a separate completed turn. The durable log selects the
+    // corresponding exact golden; neither path may introduce an extra failure.
+    const ends = sessionEvents.filter(event => event.type === 'turn/end')
+    expect(ends.every(event => event.data.reason.kind === 'completed')).toBe(true)
+    expect([2, 3]).toContain(ends.length)
+    expect(await page.getByRole('button', { name: 'Context injection cordis-host-runner' }).count()).toBe(1)
+    await compareOrRefreshGolden(ends.length === 3 ? UI_EXPECTED_SPLIT : UI_EXPECTED, snapshot, MODE)
   })
 
   it.skipIf(MODE === 'record')('stayed clean: no page errors or reconnect churn', () => {

@@ -1165,8 +1165,8 @@ export function InputBar({
             <ContextMeter useProjection={useProjection} t={t} />
             {((voiceEnabled && (useAlternativeVoice || voiceAssistant.audioBlocked === true))
               || (!voiceEnabled && (codexVoiceFailure !== null || voiceState !== 'unsupported'))) && (
-              <details className={css.voiceMenu}>
-                <summary aria-label="Opciones de voz" title="Opciones de voz">
+              <details className={css.voiceMenu} aria-label={t('input.voice.options')}>
+                <summary aria-label={t('input.voice.options')} title={t('input.voice.options')}>
                   <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
                     <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>

@@ -3,6 +3,8 @@
   - img
 - button "Aplicaciones PHOENIX"
 - button "Abrir perfil": PX
+- link "Connect mobile":
+  - /url: /phoenix-mobile?sessionId=session-{{uuid}}
 - paragraph: "Use only Cordis tools. First call cordis_inspect_self with no arguments. Then call cordis_define with plugin kind \"new\", idPrefix \"snap\", name \"snapshot noop\", purpose \"does nothing, for the snapshot\", code.host exactly \"return { name: \"snapshot-noop\", apply(ctx) {} }\" and code.client exactly \"return { inject: [\"slots\"], apply(ctx) { ctx.slots.register({ name: \"shell.overlay\", id: \"snapshot-probe\" }, () => React.createElement(\"div\", { \"data-snapshot-probe\": \"loaded\" })) } }\". Read its returned pluginId and packageId, then call cordis_run with those exact IDs and mode \"run\". After the run request returns, reply exactly CORDIS_UI_READY and stop."
 - text: {{clock}}
 - button "Copy":
@@ -20,18 +22,10 @@
   - img
   - img
   - text: Context injection skill-catalog
-- button "Reasoning Internal reasoning hidden":
-  - img
-  - img
-  - text: Reasoning Internal reasoning hidden
 - 'button "cordis_inspect_self {}"':
   - img
   - img
   - text: "cordis_inspect_self {}"
-- button "Reasoning Internal reasoning hidden":
-  - img
-  - img
-  - text: Reasoning Internal reasoning hidden
 - button "Register Cordis Plugin snapshot noop does nothing, for the snapshot Ready" [expanded]:
   - img
   - text: Register Cordis Plugin snapshot noop does nothing, for the snapshot Ready
@@ -44,18 +38,14 @@
   - code: "return { name: \"snapshot-noop\", apply(ctx) {} }"
 - text: Result Defined snap-1/pkg-1 (snapshot noop); it is not running yet. Use cordis_run to activate this Package. Run controls live in the Cordis panel above Settings
 - button "Inspect"
-- button "Reasoning Internal reasoning hidden":
-  - img
-  - img
-  - text: Reasoning Internal reasoning hidden
 - img
 - text: Run Cordis Plugin snap-1 · pkg-1 Ready
 - button "Inspect"
 - text: snap-1/pkg-1 is starting asynchronously (run-1).
-- button "Reasoning Internal reasoning hidden":
+- button "Reasoning Reasoning phase ended":
   - img
   - img
-  - text: Reasoning Internal reasoning hidden
+  - text: Reasoning Reasoning phase ended
 - strong: Kira
 - text: ϟ deepseek-v4-flash ·For you
 - paragraph: The Cordis Plugin is running.
@@ -107,10 +97,11 @@
 - button "Capture screen"
 - button "Camera photo"
 - 'button "Access mode, current: Workspace Write"': Workspace Write
-- button "Select model":
-  - text: Select model
+- button "Select model, current DeepSeek V4 Flash":
+  - text: DeepSeek V4 Flash
   - img
 - button "0% of context used"
+- group "Voice options"
 - button "Start voice assistant"
 - button "Send message" [disabled]
 - button "2 turns · 7 steps LLM {{duration}} Tool call {{duration}} Cache hit 77% Input 66.5K tok Output 321 tok"
