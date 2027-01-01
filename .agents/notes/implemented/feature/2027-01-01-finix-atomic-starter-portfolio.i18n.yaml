@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2027-01-01-finix-atomic-starter-portfolio.md
-2027-01-01-finix-atomic-starter-portfolio.md: ef3731119ad472e1512ceefc83854a4c7c3aec7d
-2027-01-01-finix-atomic-starter-portfolio.zh.md: e474dbf2789993e21b34e70f16fd8bb51bc21883
+2027-01-01-finix-atomic-starter-portfolio.md: f9af49e3d4722237c7e857d20b1b5dafdff715ab
+2027-01-01-finix-atomic-starter-portfolio.zh.md: 212341e641d7a8aa4f5ad14d3c09941258d8ff4b

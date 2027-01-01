@@ -32,6 +32,55 @@ function receipt(error=false,operation='recipe-test',cases:typeof fixtures=fixtu
     { type:'tool/result',data:{ error,message:{ source:{ callId:'qa-numeric' },content:[{ isError:error,content:[{ type:'text',text:JSON.stringify({ program,fixtures:cases,passed:3,verifiedInputs:false }) }] }] } } },
   ] as unknown as SessionEvent[]
 }
+function structuredReceipt(args: unknown, returned: unknown): readonly SessionEvent[] {
+  return [
+    { type: 'turn/start', data: { turn: 1 } },
+    { type: 'tool/call', data: { name: 'phoenix_amplifier', callId: 'qa-structured', arguments: JSON.stringify(args) } },
+    { type: 'tool/result', data: { message: { source: { callId: 'qa-structured' }, content: [
+      { isError: false, content: [{ type: 'text', text: JSON.stringify(returned) }] },
+    ] } } },
+  ] as unknown as SessionEvent[]
+}
+
+describe('structured numeric initiative receipts', () => {
+  const request = { kind: 'proposal', draft: { kind: 'numeric-tool' } }
+  const expression = { op: 'mul', args: [{ var: 'n' }, 2] }
+  const payload = { inputs: ['n'], output: 'd', expression, fixtures: [
+    { inputs: { n: 1 }, expected: 2 }, { inputs: { n: 3 }, expected: 6 }, { inputs: { n: 0 }, expected: { d: 0 } },
+  ] }
+  const actual = { program: { inputs: ['n'], steps: [{ id: 'formula', dependsOn: [], output: 'd', expression }] },
+    fixtures, passed: 3, verifiedInputs: false }
+
+  it('retains the exact receipt from an approved structured single-expression recipe call', () => {
+    const args = { operation: 'recipe-test', payload }
+    const draft = prepare(request, true, structuredReceipt(args, actual))
+    expect(draft).toMatchObject({ kind: 'numeric-tool', fixturesPassed: 3 })
+    expect(draft && JSON.parse(draft.body)).toEqual(actual)
+    expect(prepare(request, false, structuredReceipt(args, actual))).toBeUndefined()
+    expect(prepare(request, true, structuredReceipt({ ...args, input_json: '{}' }, actual))).toBeUndefined()
+  })
+
+  it('accepts the same legacy DAG returned in topological order, including valid dotted output IDs', () => {
+    const first = { id: 'first', dependsOn: [], output: 'a.one', expression: { op: 'mul', args: [{ var: 'n' }, 2] } }
+    const second = { id: 'second', dependsOn: ['first'], output: 'b-two', expression: { op: 'add', args: [{ var: 'a.one' }, 1] } }
+    const cases = [
+      { inputs: { n: 1 }, expected: { 'a.one': 2, 'b-two': 3 } },
+      { inputs: { n: 3 }, expected: { 'a.one': 6, 'b-two': 7 } },
+      { inputs: { n: 0 }, expected: { 'a.one': 0, 'b-two': 1 } },
+    ]
+    const raw = { program: { inputs: ['n'], steps: [second, first] }, fixtures: cases }
+    const canonical = { program: { inputs: ['n'], steps: [first, second] }, fixtures: cases, passed: 3, verifiedInputs: false }
+    const draft = prepare(request, true, structuredReceipt({ operation: 'recipe-test', input_json: JSON.stringify(raw) }, canonical))
+    expect(draft).toMatchObject({ kind: 'numeric-tool', fixturesPassed: 3 })
+    expect(draft && JSON.parse(draft.body)).toEqual(canonical)
+  })
+  it('rejects a receipt for a different expression despite identical fixtures when inputs used the legacy program form', () => {
+    const altered = { program: { ...program, steps: [{ id: 'double', dependsOn: [], output: 'd', expression: { op: 'add', args: [{ var: 'n' }, 1] } }] },
+      fixtures, passed: 3, verifiedInputs: false }
+    expect(prepare(request, true, structuredReceipt({ operation: 'recipe-test', input_json: JSON.stringify({ program, fixtures }) }, altered)))
+      .toBeUndefined()
+  })
+})
 describe('Finix committed inert draft qualification',()=>{
   it('requires host-approved draft mode; old tasks and no material result do not create anything',()=>{
     expect(prepare(document,false)).toBeUndefined()

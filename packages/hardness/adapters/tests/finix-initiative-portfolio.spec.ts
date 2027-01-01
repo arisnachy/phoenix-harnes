@@ -261,3 +261,11 @@ describe('atomic starter portfolio', () => {
     } finally { await ctx.fiber.dispose() }
   })
 })
+
+
+it('describes the built-in portfolio owner review rather than requiring a second generic confirmation', () => {
+  const tool = createFinixAutonomyTool(new ProactivityEngine(new MemoryProactivityStore(), noWork))
+  expect(tool.description).toContain('built-in approval')
+  expect(tool.description).toContain('Do not ask for the same approval with ask_user_question')
+  expect(tool.description).toContain('No initiatives are saved until approval succeeds')
+})

@@ -38,7 +38,7 @@ function numberMap(value:unknown):readonly [string,number][]|undefined{
   if(!object(value)||Object.keys(value).length<1||Object.keys(value).length>64)return undefined
   const pairs:[string,number][]=[]
   for(const [key,n] of Object.entries(value)){
-    if(!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/u.test(key)||typeof n!=='number'||!Number.isFinite(n))return undefined
+    if(!/^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/u.test(key)||typeof n!=='number'||!Number.isFinite(n))return undefined
     pairs.push([key,n])
   }
   return pairs.sort(([a],[b])=>a.localeCompare(b))
@@ -57,6 +57,56 @@ function fixtureSignature(value:unknown):string|undefined{
     signatures.push(JSON.stringify([inputs,expected]))
   }
   return JSON.stringify(signatures)
+}
+/** Canonical structural correlation with the requested program, not a second evaluator. */
+function programSignature(raw: unknown): string | undefined {
+  if (!object(raw) || !fields(raw, ['inputs', 'steps']) || !Array.isArray(raw.inputs) || !Array.isArray(raw.steps)
+    || raw.inputs.length < 1 || raw.inputs.length > 64 || raw.steps.length < 1 || raw.steps.length > 16) return undefined
+  const identifier = (value: unknown): value is string => typeof value === 'string' && /^[a-z][a-z0-9_.-]{0,63}$/u.test(value)
+  const ids = (value: unknown): string[] | undefined => {
+    if (!Array.isArray(value) || value.length > 64 || !value.every(identifier) || new Set(value).size !== value.length) return undefined
+    return value
+  }
+  const inputs = ids(raw.inputs)
+  if (inputs === undefined) return undefined
+  let remaining = 512
+  function expression(value: unknown, depth = 0): unknown {
+    if (--remaining < 0 || depth > 16) throw Error('expression bound')
+    if (typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 1e12) return value
+    if (!object(value)) throw Error('expression object required')
+    if (Object.hasOwn(value, 'var') && Object.keys(value).length === 1 && identifier(value.var)) return { var: value.var }
+    if (!fields(value, ['op', 'args']) || !['add', 'sub', 'mul', 'div', 'min', 'max'].includes(String(value.op))
+      || !Array.isArray(value.args) || value.args.length !== 2) throw Error('invalid expression')
+    return { op: value.op, args: (value.args as unknown[]).map(item => expression(item, depth + 1)) }
+  }
+  const steps: { id: string; dependsOn: string[]; output: string; expression: unknown }[] = []
+  try {
+    for (const step of raw.steps as unknown[]) {
+      if (!object(step) || !fields(step, ['id', 'dependsOn', 'output', 'expression']) || !identifier(step.id) || !identifier(step.output)) return undefined
+      const dependsOn = ids(step.dependsOn)
+      if (dependsOn === undefined || steps.some(existing => existing.id === step.id || existing.output === step.output)) return undefined
+      steps.push({ id: step.id, dependsOn: [...dependsOn].sort(), output: step.output, expression: expression(step.expression) })
+    }
+  } catch { return undefined }
+  return JSON.stringify({ inputs, steps: steps.sort((a, b) => a.id.localeCompare(b.id)) })
+}
+
+function recipeInputSignature(input: unknown): string | undefined {
+  if (!object(input)) return undefined
+  if (Object.hasOwn(input, 'program')) {
+    if (!fields(input, ['program', 'fixtures'])) return undefined
+    const program = programSignature(input.program), fixtures = fixtureSignature(input.fixtures)
+    return program === undefined || fixtures === undefined ? undefined : JSON.stringify([program, fixtures])
+  }
+  if (!fields(input, ['inputs', 'output', 'expression', 'fixtures']) || typeof input.output !== 'string'
+    || !Array.isArray(input.fixtures) || input.fixtures.length > 8) return undefined
+  const output = input.output
+  const fixtures: unknown[] = []
+  for (const row of input.fixtures as unknown[]) {
+    if (!object(row) || !fields(row, ['inputs', 'expected'])) return undefined
+    fixtures.push({ inputs: row.inputs, expected: typeof row.expected === 'number' ? { [output]: row.expected } : row.expected })
+  }
+  return recipeInputSignature({ program: { inputs: input.inputs, steps: [{ id: 'formula', dependsOn: [], output, expression: input.expression }] }, fixtures })
 }
 function numericReceipt(raw:unknown):raw is { program: Record<string,unknown>;fixtures:unknown[];passed:number;verifiedInputs:false }{
   if(!object(raw)||!fields(raw,['program','fixtures','passed','verifiedInputs'])||!object(raw.program)
@@ -78,8 +128,9 @@ function recipeFromCurrentTurn(events:readonly SessionEvent[]):InitiativeDraft|u
   for(const event of events.slice(start)){
     if(event.type==='tool/call'&&event.data.name==='phoenix_amplifier'){
       const args=json(event.data.arguments)
-      const input=object(args)&&args.operation==='recipe-test'?json(args.input_json):undefined
-      const signature=object(input)&&object(input.program)?fixtureSignature(input.fixtures):undefined
+      const input=object(args)&&args.operation==='recipe-test'&&!(Object.hasOwn(args,'payload')&&Object.hasOwn(args,'input_json'))
+        ? Object.hasOwn(args,'payload') ? args.payload : json(args.input_json) : undefined
+      const signature=recipeInputSignature(input)
       if(signature!==undefined)pending.set(event.data.callId,signature)
       continue
     }
@@ -91,7 +142,7 @@ function recipeFromCurrentTurn(events:readonly SessionEvent[]):InitiativeDraft|u
     if(event.data.error||block===undefined||block.isError)continue
     for(const chunk of block.content){
       const result=chunk.type==='text'?json(chunk.text):undefined
-      if(!numericReceipt(result)||fixtureSignature(result.fixtures)!==signature)continue
+      if(!numericReceipt(result)||recipeInputSignature({ program: result.program, fixtures: result.fixtures })!==signature)continue
       try{checked=makeDraft('numeric-tool',JSON.stringify(result,null,2),result.passed)}catch{continue}
     }
   }

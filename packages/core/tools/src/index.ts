@@ -1,4 +1,4 @@
-import { recentCapabilityReceipt } from './local-capability-history.js'
+import { recentCapabilityReceipt, recentSessionNumericTools } from './local-capability-history.js'
 /**
  * Tool registry, model presentation modes, and pre/guard/around/post/result
  * execution pipeline.
@@ -813,11 +813,44 @@ function localWebsitePreviewIntent(text: string, query: string): boolean {
     && /\b(?:visor|vista previa|preview|legibilidad|agent[\s-]readab(?:le|ility))\b/u.test(task)
 }
 
+/** Only explicit temporary numeric creation or reuse from this session's own receipts.
+ * This selects one already permitted schema; receipts are not proof of live availability. */
+function localTemporaryNumericToolIntent(query: string, events: NonNullable<Partial<Agent>['session']>['events']): boolean {
+  const clauses = query.split(/[!?;\r\n]+|\.(?=\s|$)/u)
+  let recent: readonly string[] | undefined
+  const createVerb = '(?:crees|generes|create|generate)'
+  const reuseVerb = '(?:uses|ejecutes|reutilices|use|run|reuse)'
+  const denied = (verb: string): boolean => new RegExp(
+    String.raw`\b(?:no|nunca|never|do not|don't)\s+(?:(?:la|lo)\s+${verb}\b|${verb}\s+`
+      + String.raw`(?:it|(?:la|esa|esta|una|the|that|a)\s+(?:herramienta|receta|temporary\s+tool|numeric(?:al)?\s+tool|tool))`
+      + String.raw`\b|${verb}(?=\s*(?:[.!?;]|$)))`, 'u',
+  ).test(query)
+  const createDenied = denied(createVerb), reuseDenied = denied(reuseVerb)
+  for (const clause of clauses) {
+    const task = clause.trimStart().replace(/^(?:(?:por favor,?|please|ahora|now|quiero que|puedes|can you)\s+){0,3}/u, '')
+    const positive = task.split(/\b(?:no|nunca|sin|never|without|do not|don't)\b/u, 1)[0] ?? ''
+    const temporary = /\b(?:temporal|temporary|session[- ]local|de esta sesion)\b/u.test(positive)
+    const numeric = /^(?:crea|creame|genera|generame|disena)\s+(?:(?:un|una)\s+)?(?:herramienta|receta)\s+numerica\b/u.test(positive)
+      || /^(?:create|build|generate|design)\s+(?:(?:a|an)\s+)?(?:temporary\s+)?numeric(?:al)?\s+(?:tool|recipe)\b/u.test(positive)
+    if (numeric && temporary && !createDenied && !/\b(?:persistente|persistent|permanente|permanent)\b/u.test(positive)) return true
+    if (reuseDenied || !/^(?:usa|utiliza|ejecuta|reutiliza|use|run|reuse)\b/u.test(positive)) continue
+    recent ??= recentSessionNumericTools(events)
+    if (recent.length === 0) continue
+    const same = new RegExp(String.raw`\b(?:esa misma|esta misma|la misma|that same|the same)\s+`
+      + String.raw`(?:herramienta temporal|temporary tool|temporary numeric(?:al)? tool)\b`, 'u')
+    if (same.test(positive)) return true
+    const tokens: readonly string[] = positive.match(/[a-z][a-z0-9_-]{0,47}/gu) ?? []
+    if (recent.some(id => tokens.includes(id))) return true
+  }
+  return false
+}
+
 /** Pick high-confidence native starting points; never run it here. */
-function localInitialCapability(text: string): readonly string[] {
+function localInitialCapability(text: string, events: NonNullable<Partial<Agent>['session']>['events'] = []): readonly string[] {
   const query = localDiscoveryText(text)
   const autonomy = localAutonomyInitialCapabilities(query)
   if (autonomy !== undefined) return autonomy
+  if (localTemporaryNumericToolIntent(query, events)) return ['phoenix_tool_factory']
   if (localWebsitePreviewIntent(text, query)) return ['phoenix_website_preview']
   const personal = compoundPersonalCapabilities(query) ?? localDeviceInitialCapabilities(query)
     ?? personalAssistantInitialCapabilities(text, query)
@@ -3138,7 +3171,7 @@ export class ToolRuntime extends Service {
           if (explicit.length === LOCAL_DISCOVERY_LIMIT) break
         }
       }
-      const requested = localInitialCapability(human)
+      const requested = localInitialCapability(human, (scope as Partial<Agent>).session?.events ?? [])
       // An app-opening route requires the exact-name discovery capability first.
       // Legacy catalogs without it may offer existing read-only environment inspection,
       // but never promote a direct Computer mutation as a substitute.

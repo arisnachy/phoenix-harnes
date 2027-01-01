@@ -33,7 +33,7 @@ export const INITIATIVE_DRAFT_OUTPUT_SCHEMA: ObjectJsonSchema = {
 }
 
 /** Produce a material new inert artifact only within the owner-approved draft mode. */
-export const INITIATIVE_DRAFT_OUTPUT_GUIDE = 'Drafts are explicitly enabled for this task. If useful, return draft.kind=document with a complete original plain-text checklist, brief, or prototype specification in draft.body (no data from unapproved sources). For a new numeric tool, call phoenix_amplifier recipe-test with three to eight distinct synthetic fixtures, and return draft.kind=numeric-tool only after a successful current-cycle receipt. No executable installation, filesystem path, credential, publication, external action or permission change. The Host will preserve the draft for review; never claim it has been promoted or independently validated.'
+export const INITIATIVE_DRAFT_OUTPUT_GUIDE = 'Drafts are explicitly enabled for this task. If useful, return draft.kind=document with a complete original plain-text checklist, brief, or prototype specification in draft.body (no data from unapproved sources). For a new numeric tool, call phoenix_amplifier recipe-test with structured payload {inputs,output,expression,fixtures} for one expression or a full program and 3-8 distinct synthetic fixtures, and return draft.kind=numeric-tool only after a successful current-cycle receipt. No executable installation, filesystem path, credential, publication, external action or permission change. The Host will preserve the draft for review; never claim it has been promoted or independently validated.'
 /** Bounded original initiative guidance distinguishing observed receipts from hypotheses.
  */
 export const INITIATIVE_OUTPUT_GUIDE = [
