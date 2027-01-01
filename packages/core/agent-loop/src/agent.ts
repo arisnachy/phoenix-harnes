@@ -28,6 +28,7 @@ import {
 import type { GenerateOptions, LlmCallConfig, LlmModelContext, Message, PreparedLlmCall } from '@phoenix-ai/dsh-llm'
 import {
   BlockAssembler,
+  classifyAssistantStream,
   boundContextSummary,
   CallId,
   LlmError,
@@ -1219,7 +1220,7 @@ export class ReactLoopAgent implements Agent {
       }
       this.modelBoundaryActive = true
       try {
-        const stream = preparedCall?.stream(request) ?? this.loopCtx.llm.stream(request)
+        const stream = classifyAssistantStream(preparedCall?.stream(request) ?? this.loopCtx.llm.stream(request), request.provider)
         signal.throwIfAborted()
         const guarded = language === 'es' ? checkSpanishStream(stream, human, undefined, spanishLexicalCandidates, async (entries) => {
           signal.throwIfAborted()

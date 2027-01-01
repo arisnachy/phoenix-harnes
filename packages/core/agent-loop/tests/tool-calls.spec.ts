@@ -987,3 +987,28 @@ it('stops identical terminal video retries immediately but admits a changed repa
   await agent.whenIdle()
   expect(attempts).toEqual(['first', 'repair'])
 })
+
+it('keeps synthetic local planning out of visible deltas and text while still dispatching the call', async () => {
+  const note = 'The user wants a file count. I must call the read tool first.'
+  const adapter = new MockAdapter([[
+    { type: 'block-start', index: 0, blockType: 'text' },
+    ...note.split('').map(text => ({ type: 'text-delta' as const, index: 0, text })),
+    { type: 'block-end', index: 0, block: { type: 'text', text: note } },
+    { type: 'block-start', index: 1, blockType: 'tool-call' },
+    { type: 'block-end', index: 1, block: { type: 'tool-call', id: CallId('sample'), name: 'read', arguments: JSON.stringify({ path: 'sample.txt' }) } },
+    { type: 'finish', reason: { kind: 'tool-calls' } },
+  ], textResponse('Hay tres archivos.')])
+  const ctx = await harness(adapter)
+  ctx.llm.registerAdapter(['phoenix-local'], adapter)
+  const execute = vi.fn(async () => [{ type: 'text' as const, text: '3' }])
+  ctx.tools.register(defineContentToolFixture({ name: 'read', description: 'Count files', parameters: { path: { type: 'string', required: true } }, execute }))
+  const agent = ctx.agentLoop.create(SessionId('private-plan'), { provider: 'phoenix-local', model: 'mock' })
+  agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Read sample.txt for the file count.' }], source: { kind: 'user' } }))
+  await agent.whenIdle()
+  expect(execute).toHaveBeenCalledTimes(1)
+  const chunks = events(agent).flatMap(e => e.type === 'assistant/chunk' ? [e.data.chunk] : [])
+  expect(chunks.flatMap(c => c.type === 'text-delta' ? [c.text] : []).join('')).not.toContain(note)
+  const blocks = events(agent).flatMap(e => e.type === 'assistant/message' ? e.data.message.content : [])
+  expect(blocks.filter(b => b.type === 'text')).toEqual([{ type: 'text', text: 'Hay tres archivos.' }])
+  expect(blocks.some(b => b.type === 'tool-call')).toBe(true)
+})

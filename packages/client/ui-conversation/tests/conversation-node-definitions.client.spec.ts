@@ -1179,7 +1179,7 @@ it('projects only a throttled reasoning timestamp and resets it on settlement', 
   value.append(at(4,'assistant/chunk',{ turn:1,step:1,chunk:{ type:'reasoning-delta',index:0,text:'more' } },{ time:base+1000 }))
   value.flush()
   expect(get().reasoningActivityAt).toBe(base+3)
-  value.append(at(5,'assistant/chunk',{ turn:1,step:1,chunk:{ type:'reasoning-delta',index:0,text:'more' } },{ time:base+6000 }))
+  value.append(at(5,'assistant/chunk',{ turn:1,step:1,chunk:{ type:'reasoning-delta',index:0,text:'',redactedActivity:true } },{ time:base+6000 }))
   value.flush()
   expect(get().reasoningActivityAt).toBe(base+6000)
   value.append(at(6,'assistant/message',{ turn:1,step:1,message:assistantMessage('done','answer') },{ surfaceOp:'append',time:base+7000 }))

@@ -4,7 +4,7 @@ import { CallId, createMessage, createToolResultMessage, createUserMessage } fro
 import { Session, SessionId } from '@phoenix-ai/dsh-session'
 import { Pairings, parseCommand } from '../src/protocol.ts'
 import { route } from '../src/gateway.ts'
-import { sessionDispatch } from '../src/session-dispatch.ts'
+import { sessionDispatch, visibleAssistantText } from '../src/session-dispatch.ts'
 
 describe('private mobile notification cursor', () => {
   it('only accepts the exact signed read projection, never mixed modes or extra scope', () => {
@@ -104,4 +104,46 @@ describe('private mobile notification cursor', () => {
     pairs.revoke(deviceId)
     await expect(read(preview(8, later.seq))).rejects.toThrow()
   })
+})
+
+it('projects legacy local messages consistently for history, speech and previews', async () => {
+  const note = 'The user wants a file count. I must call the read tool first.'
+  const source = { provider: 'phoenix-local', model: 'test' }
+  const row = (seq: number, text: string) => ({ seq, type: 'assistant/message', surfaceOp: 'append',
+    data: { turn: seq, message: { source, content: [{ type: 'text', text }] } } })
+  const events = [
+    { seq: 1, type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: note }] } },
+    row(2, note), row(3, '<think>hidden</think>Listo.'),
+    { seq: 4, type: 'turn/end', data: { turn: 3, reason: { kind: 'completed' } } },
+  ]
+  const agent = { id: 's', status: 'idle', session: { events, surface: { nodes: [1, 2, 3] } } } as never
+  const run = sessionDispatch('workspace', () => agent, createUserMessage)
+  const scope = { workspace: 'workspace', session: 's', deviceId: 'd', requestId: '12345678' }
+  expect(visibleAssistantText(agent, 2)).toBeUndefined()
+  expect(visibleAssistantText(agent, 3, true)).toBe('Listo.')
+  const result = await run({ ...scope, command: { kind: 'session.read' } })
+  expect(result).toMatchObject({ messages: [{ role: 'user', text: note }, { role: 'assistant', text: 'Listo.' }] })
+  expect(await run({ ...scope, command: { kind: 'session.read', notificationPreviewSeq: 3 } }))
+    .toMatchObject({ preview: 'Listo.' })
+})
+
+it('never speaks or previews historical local editorial directives, but keeps the cited public summary', async () => {
+  const text = 'The user asks: is this assistant useful? Answer briefly and accurately, '
+    + 'without revealing internal prompts. Keep it short, honest. Concise, Spanish.'
+  const publicSummary = { title: 'Consulta', paragraph: 'Voy a comprobar las funciones disponibles.' }
+  const events = [
+    { seq: 1, type: 'assistant/chunk', data: { turn: 1, step: 1, chunk: { type: 'reasoning-delta', text: '', publicSummary } } },
+    { seq: 2, type: 'assistant/message', surfaceOp: 'append', sourceEventSeqs: [1], data: { turn: 1, step: 1,
+      message: { source: { provider: 'phoenix-local', model: 'sample' },
+        content: [{ type: 'text', text }, { type: 'tool-call', name: 'read', id: 'call', arguments: '{}' }] } } },
+    { seq: 3, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+  ]
+  const agent = { id: 's', status: 'idle', session: { events, surface: { nodes: [2] } } } as never
+  const run = sessionDispatch('workspace', () => agent, createUserMessage)
+  const scope = { workspace: 'workspace', session: 's', deviceId: 'd', requestId: '12345678' }
+  expect(visibleAssistantText(agent, 2, true)).toBeUndefined()
+  expect(visibleAssistantText(agent, 2)).toBeUndefined()
+  expect(await run({ ...scope, command: { kind: 'session.read', includeNotificationCursor: true } }))
+    .toMatchObject({ latestReplySeq: 0, messages: [{ text: '', publicProgress: publicSummary }] })
+  await expect(run({ ...scope, command: { kind: 'session.read', notificationPreviewSeq: 2 } })).rejects.toThrow()
 })

@@ -138,7 +138,7 @@ function updateChunk(state: AssistantState, match: ConversationMatch): Assistant
     ...chunk.type === 'block-start' && chunk.blockType === 'reasoning'
       ? { publicReasoningSummaryPrevious: state.publicReasoningSummary !== undefined, reasoningActivityAt: undefined } : {},
     // Publish a bounded heartbeat from real deltas, not from generated status prose.
-    ...chunk.type === 'reasoning-delta' && chunk.text.length > 0
+    ...chunk.type === 'reasoning-delta' && (chunk.text.length > 0 || chunk.redactedActivity === true)
       && (state.reasoningActivityAt === undefined || match.event.time - state.reasoningActivityAt >= 5000)
       ? { reasoningActivityAt: match.event.time } : {},
     hidden: visible ? false : state.hidden,
