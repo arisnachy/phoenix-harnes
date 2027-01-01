@@ -3495,7 +3495,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/interaction/user-questions/src/index.ts:64`](../packages/interaction/user-questions/src/index.ts)
+Source: [`packages/interaction/user-questions/src/index.ts:65`](../packages/interaction/user-questions/src/index.ts)
 
 <a id="phoenix-aidsh-voice"></a>
 

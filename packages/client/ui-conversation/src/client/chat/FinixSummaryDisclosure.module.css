@@ -24,3 +24,12 @@
 }
 .chevron { opacity: .65; flex: none; }
 .paragraph { color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; font-weight: 400; line-height: 1.4; opacity: .90; margin-block-start: .3em; white-space: normal; overflow-wrap: anywhere; }
+
+.section[data-public-summary="settled"] {
+  margin-block-end: 12px;
+  padding: 8px 12px;
+  border-inline-start: 2px solid var(--dsw-alias-border-l2);
+}
+.section[data-public-summary="settled"] .title {
+  font-weight: 600;
+}

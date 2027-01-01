@@ -2005,3 +2005,28 @@ it('shows a hidden public summary beside the mascot during prefill, not a blank 
   act(() => h.set({ running: false, chat: chatSnapshotFixture({ nodes: [user(1, 'Compara refrigeración')], turnTimings: new Map([[1, { startTime, endTime: Date.now() }]]), turnEnds: new Map([[1, 3]]) }) }))
   expect(view.queryByText(paragraph)).toBeNull()
 })
+
+
+it('retains the actual public summary beside a reopened settled assistant answer without exposing reasoning text', () => {
+  const base = chatSnapshotFixture({ nodes: [
+    user(1, 'Synthetic comparison'),
+    { ...assistant(2, 'The public answer.'), blocks: [
+      { kind: 'reasoning', text: 'PRIVATE_REASONING_FIXTURE' },
+      { kind: 'text', text: 'The public answer.' },
+    ] },
+  ], turnEnds: new Map([[1, 3]]) })
+  const stored = base.nodes.values().find(node => node.kind === 'assistant-step')!
+  const section = { title: 'Comparación por grupos', paragraph: 'Comparé los pesos de los dos estratos.', receivedAt: 1_500 }
+  const summaryNode = { ...stored, data: { ...stored.data as object, publicReasoningSummary: section } } as typeof stored
+  const chat = { ...base, nodes: {
+    get: (key: string) => key === stored.key ? summaryNode : base.nodes.get(key),
+    values: () => base.nodes.values().map(node => node.key === stored.key ? summaryNode : node),
+  } }
+  const h = makeHarness({ chat, running: false }, undefined, makeTranslate(es, commonEs))
+  const view = render(<h.ChatView {...h.props} />)
+  expect(view.getByText('The public answer.')).toBeTruthy()
+  expect(view.getByText(section.title)).toBeTruthy()
+  expect(view.getByText(section.paragraph)).toBeTruthy()
+  expect(view.container.textContent).not.toContain('PRIVATE_REASONING_FIXTURE')
+  expect(view.getAllByText(section.paragraph)).toHaveLength(1)
+})

@@ -3742,11 +3742,15 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AskUserQuestionOption',
-    declaration: 'export interface AskUserQuestionOption {\n    label: string;\n    description?: string;\n    recommended?: boolean;\n}',
+    declaration: 'export interface AskUserQuestionOption {\n    label: string;\n    description?: string;\n    visual?: AskUserQuestionVisual;\n    recommended?: boolean;\n}',
   },
   {
     name: 'AskUserQuestionRequest',
     declaration: 'export interface AskUserQuestionRequest {\n    questions: AskUserQuestionItem[];\n    agent?: Agent;\n    signal?: AbortSignal;\n    deadline?: QuestionDeadline;\n}',
+  },
+  {
+    name: 'AskUserQuestionVisual',
+    declaration: 'export type AskUserQuestionVisual = {\n    kind: \'palette\';\n    colors: string[];\n    caption?: string;\n} | {\n    kind: \'comparison\';\n    metrics: {\n        label: string;\n        value: string;\n    }[];\n    caption?: string;\n};',
   },
   {
     name: 'AssembleContext',

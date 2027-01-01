@@ -115,6 +115,19 @@ describe('UserQuestionService', () => {
     expect(p.ask).not.toHaveBeenCalled()
   })
 
+  it('rejects invalid native visuals at the service boundary before calling the provider', async () => {
+    const ctx = new Context()
+    await ctx.plugin(UserQuestionService)
+    const p = provider('approved')
+    ctx.userQuestions.registerProvider(p)
+    await expect(ctx.userQuestions.ask({ questions: [{
+      id: 'theme', question: 'Select a style', options: [{
+        label: 'Design', visual: { kind: 'palette', colors: ['url(https://example.invalid)', '#FFFFFF'] },
+      }],
+    }] })).rejects.toMatchObject({ code: 'BAD_VISUAL' })
+    expect(p.seen).toHaveLength(0)
+  })
+
   it('rejects empty question batches before reaching the provider', async () => {
     const ctx = new Context()
     await ctx.plugin(UserQuestionService)

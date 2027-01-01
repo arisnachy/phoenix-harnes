@@ -5,7 +5,7 @@
  */
 
 import { z } from 'zod'
-import type { AskUserQuestionItem } from '@phoenix-ai/dsh-user-questions/types'
+import { isAskUserQuestionVisual, type AskUserQuestionItem, type AskUserQuestionVisual } from '@phoenix-ai/dsh-user-questions/types'
 import type { HostFrame, MuxFrame } from './events.ts'
 import type { Wire } from './rpc.schema.ts'
 import { rpcErrorSchema, rpcIdSchema } from './rpc.schema.ts'
@@ -22,8 +22,12 @@ export const askUserQuestionItemSchema = z.object({
   question: z.string(),
   header: z.string().optional(),
   detail: z.string().optional(),
-  options: z.array(z.object({ label: z.string(), description: z.string().optional(), recommended: z.boolean().optional() })).optional(),
+  options: z.array(z.object({
+    label: z.string(), description: z.string().optional(), recommended: z.boolean().optional(),
+    visual: z.custom<AskUserQuestionVisual>(isAskUserQuestionVisual).optional(),
+  })).optional(),
   multiSelect: z.boolean().optional(),
+  sensitive: z.boolean().optional(),
   // Presentation intent: a tagged union on the wire, so an unknown tag is a
   // rejected frame rather than a silently generic render.
   intent: z.discriminatedUnion('kind', [

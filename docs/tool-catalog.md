@@ -83,9 +83,13 @@ Ask the user a concise question when you need confirmation, a choice, or missing
             "type": "string",
             "description": "Optional short heading for the question, such as \"Confirm\" or \"Choose Mode\"."
           },
+          "detail": {
+            "type": "string",
+            "description": "Brief contextual Markdown (up to 2000 characters): what you found, the tradeoff, and why a real user decision matters. No secrets, remote images, or executable content."
+          },
           "options": {
             "type": "array",
-            "description": "Optional choices to show the user. If you recommend one, put it first and append \"(Recommended)\" to that label.",
+            "description": "Optional choices to show the user. If you recommend one, put it first and set recommended=true. Keep labels in the conversation language.",
             "items": {
               "type": "object",
               "additionalProperties": true,
@@ -97,6 +101,54 @@ Ask the user a concise question when you need confirmation, a choice, or missing
                 "description": {
                   "type": "string",
                   "description": "One sentence explaining the tradeoff or impact."
+                },
+                "visual": {
+                  "type": "object",
+                  "description": "Optional native palette (2-5 HEX colors) or comparison (1-4 literal label/value metrics). No URLs, CSS or executable content.",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "palette",
+                        "comparison"
+                      ]
+                    },
+                    "caption": {
+                      "type": "string",
+                      "description": "Optional short caption."
+                    },
+                    "colors": {
+                      "type": "array",
+                      "description": "Palette only: 2-5 #RRGGBB colors.",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "metrics": {
+                      "type": "array",
+                      "description": "Comparison only: 1-4 factual label/value pairs.",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "label": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "label",
+                          "value"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
                 },
                 "recommended": {
                   "type": "boolean",

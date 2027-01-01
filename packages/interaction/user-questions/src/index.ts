@@ -21,6 +21,7 @@ declare module '@phoenix-ai/cordis' {
 import type {
   AskUserQuestionAnswer, AskUserQuestionItem, QuestionDeadline,
 } from './types.ts'
+import { isAskUserQuestionVisual } from './types.ts'
 
 export type {
   AskUserQuestionAnswer, AskUserQuestionAnswerItem, AskUserQuestionIntent, AskUserQuestionItem,
@@ -150,6 +151,9 @@ export class UserQuestionService extends Service {
     // something invisible — in front of the user. Caught at the asker, where
     // the mistake is, rather than in each UI.
     for (const question of request.questions) {
+      if (question.options?.some(option => option.visual !== undefined && !isAskUserQuestionVisual(option.visual))) {
+        throw new UserQuestionError('unsupported or invalid native option visual', 'BAD_VISUAL')
+      }
       const intent = question.intent
       if (intent === undefined) continue
       if (!(question.options ?? []).some(option => option.label === intent.approve)) {

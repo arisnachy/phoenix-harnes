@@ -12,7 +12,9 @@ Model-facing `ask_user_question` tool over `ctx.userQuestions`. It lets the mode
 - `id` — required stable id on each question, echoed in the answer.
 - `question` — required question text for each question.
 - `header` — optional short heading.
-- `options` — optional choices with `label` and `description`. If recommending a choice, put it first and append `(Recommended)` to that label.
+- `detail` — optional decision-relevant context in Markdown (up to 2000 characters). The generic question renderer does not load model-provided remote images.
+- `options` — optional choices with `label` and `description`. If recommending a choice, put it first and set `recommended: true`; keep labels in the conversation language.
+- `visual` on an option: a native `palette` of 2–5 literal `#RRGGBB` colors or `comparison` of 1–4 factual label/value pairs. An optional caption explains the visual. Only the original option label is submitted; no remote resources are loaded.
 - `multi_select` — whether that question may return more than one selected option.
 
 The tool calls `ctx.userQuestions.ask()` and returns canonical `{ answers: [{ id, selected, custom? }], automatic? }`. `selected` contains option labels; `custom` carries a free-form answer, supplementing `selected` for a multi-select question and overriding it for a single-select question. `automatic: true` is present only when the deadline selected the recommendation; it resolves the current decision and never signals mission completion. The Native renderer preserves the compact JSON text shape `{ "answers": [{ "id": "...", "selected": ["..."], "custom": "..." }], "automatic": true }` when applicable.
@@ -27,7 +29,7 @@ This is the Consumer package for the user-questions seam. It does not render UI 
 
 #### What the model sees
 
-The model sees the generated [`ask_user_question` schema](../../../docs/tool-catalog.md#phoenix-aidsh-tool-ask-user), including question ids, prompts, headings, options, and multi-select flags.
+The model sees the generated [`ask_user_question` schema](../../../docs/tool-catalog.md#phoenix-aidsh-tool-ask-user), including question ids, prompts, headings, context, options, and multi-select flags. The local reduced catalog keeps the admitted question tool visible; it does not add permissions to a restricted agent.
 
 #### Token effect
 

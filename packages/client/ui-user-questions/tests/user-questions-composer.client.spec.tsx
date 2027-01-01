@@ -156,6 +156,17 @@ describe('QuestionComposer', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: '正在提交…' }).disabled).toBe(true)
   })
 
+  it('renders decision context as text without fetching a model-provided remote image', () => {
+    const respond = vi.fn(() => Promise.resolve<RpcReceipt>({ accepted: true }))
+    const carrier = new PendingWait('question', RpcId('context-safe'), SID, { questions: [{
+      id: 'design', question: 'Choose a layout', detail: '**Editorial** is the longer option.\n\n![Tracking image](https://example.invalid/pixel.png)',
+      options: [{ label: 'Editorial' }, { label: 'Compact' }],
+    }] }, respond)
+    const { container } = render(<QuestionComposer matched={carrier} interactions={[carrier]} {...kit} t={seatOver(en, commonEn)} />)
+    expect(container.textContent).toContain('Editorial is the longer option.')
+    expect(container.querySelector('img[src="https://example.invalid/pixel.png"]')).toBeNull()
+    expect(respond).not.toHaveBeenCalled()
+  })
   it('renders plan detail through the shared assistant Markdown primitive', () => {
     const carrier = new PendingWait(
       'question',
@@ -426,4 +437,25 @@ describe('parseRecommendedLabel', () => {
     expect(parseRecommendedLabel('稳妥 (推荐)')).toEqual({ label: '稳妥', recommended: true })
     expect(parseRecommendedLabel('Plain')).toEqual({ label: 'Plain', recommended: false })
   })
+})
+
+it('renders native palette swatches and comparison facts while submitting only the original choice', () => {
+  const respond = vi.fn(() => Promise.resolve<RpcReceipt>({ accepted: true }))
+  const carrier = new PendingWait('question', RpcId('visual-ask'), SID, {
+    questions: [{ id: 'design', question: 'Choose a direction', options: [
+      { label: 'Editorial', visual: { kind: 'palette', colors: ['#B45B39', '#F8F7F4'], caption: 'Warm colors' } },
+      { label: 'Compact', visual: { kind: 'comparison', metrics: [{ label: 'Pages', value: '3' }] } },
+    ] }],
+  }, respond)
+  const { container } = render(<QuestionComposer matched={carrier} interactions={[carrier]} {...kit} t={seatOver(en, commonEn)} />)
+  expect(container.querySelectorAll('[data-question-swatch]')).toHaveLength(2)
+  expect(screen.getByText('Warm colors')).toBeTruthy()
+  expect(screen.getByText('Pages')).toBeTruthy()
+  expect(screen.getByText('3')).toBeTruthy()
+  expect(container.querySelectorAll('img, iframe, video')).toHaveLength(0)
+  const option = screen.getByRole('radio', { name: 'Editorial' })
+  fireEvent.click(option)
+  expect(option.getAttribute('aria-checked')).toBe('true')
+  fireEvent.keyDown(option, { key: 'Enter' })
+  expect(respond).toHaveBeenCalledWith(answeredEnvelope('visual-ask', [{ id: 'design', selected: ['Editorial'] }]))
 })

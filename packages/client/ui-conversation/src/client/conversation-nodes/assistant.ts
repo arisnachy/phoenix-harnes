@@ -368,8 +368,9 @@ export const assistantDefinition: ConversationNodeDefinition<AssistantState> = {
       const current = context.current.get('chat')
       if (!state.hidden || current === undefined || current === null) return null
     }
+    const hasSettledPublicSummary = projected.data.status === 'settled' && projected.data.publicReasoningSummary !== undefined
     return chatNode(context, 'assistant-step', projected.anchorSeq, projected.data, {
-      visibility: projected.settled?.interrupted === true || projected.visible ? 'visible' : 'hidden',
+      visibility: projected.settled?.interrupted === true || projected.visible || hasSettledPublicSummary ? 'visible' : 'hidden',
     })
   },
 }

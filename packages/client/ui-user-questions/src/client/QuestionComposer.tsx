@@ -9,7 +9,10 @@ import {
   PendingQuestion, planReviewOf,
   type QuestionAnswer, type QuestionComposerProps,
 } from './contract/slots.ts'
-import { automaticAnswerForQuestion, automaticAnswerForQuestions } from '@phoenix-ai/dsh-user-questions/types'
+import {
+  automaticAnswerForQuestion, automaticAnswerForQuestions, isAskUserQuestionVisual,
+  type AskUserQuestionVisual,
+} from '@phoenix-ai/dsh-user-questions/types'
 import { PlanReviewPanel } from './PlanReviewPanel.tsx'
 import { QuestionCountdown } from './QuestionCountdown.tsx'
 import css from './QuestionComposer.module.css'
@@ -122,6 +125,36 @@ export function QuestionComposer(props: QuestionComposerProps) {
   return review === undefined
     ? <QuestionFlow key={question.key} pending={question} t={props.t} />
     : <PlanReviewPanel key={question.key} pending={question} review={review} t={props.t} />
+}
+
+function OptionVisual({ visual }: { visual: AskUserQuestionVisual | undefined }) {
+  // Defensive for older/malformed client carriers too. Only a validated color
+  // becomes CSS; all metrics and captions are plain React text.
+  if (!isAskUserQuestionVisual(visual)) return null
+  return (
+    <span className={css.visual} data-question-visual={visual.kind}>
+      {visual.kind === 'palette'
+        ? (
+          <span className={css.palette}>
+            {visual.colors.map((color, index) => (
+              <span key={color + String(index)} className={css.swatch} data-question-swatch={color}
+                style={{ backgroundColor: color }} role="img" aria-label={color} title={color} />
+            ))}
+          </span>
+        )
+        : (
+          <span className={css.metrics}>
+            {visual.metrics.map((metric, index) => (
+              <span className={css.metric} key={metric.label + String(index)}>
+                <span className={css.metricValue}>{metric.value}</span>
+                <span className={css.metricLabel}>{metric.label}</span>
+              </span>
+            ))}
+          </span>
+        )}
+      {visual.caption !== undefined && <span className={css.visualCaption}>{visual.caption}</span>}
+    </span>
+  )
 }
 
 function QuestionFlow({ pending, t }: { pending: PendingQuestion } & Pick<QuestionComposerProps, 't'>) {
@@ -303,7 +336,7 @@ function QuestionFlow({ pending, t }: { pending: PendingQuestion } & Pick<Questi
           <>
             <div className={css.body} data-question-scroll>
               {question.detail !== undefined && (
-                <div className={css.detail}><MarkdownText text={question.detail} /></div>
+                <div className={css.detail}><MarkdownText text={question.detail} suppressImages /></div>
               )}
               <div className={css.options} role={question.multiSelect === true ? 'group' : 'radiogroup'}>
                 {(question.options ?? []).map((option, optionIndex) => {
@@ -341,6 +374,7 @@ function QuestionFlow({ pending, t }: { pending: PendingQuestion } & Pick<Questi
                             <span className={css.description}>{option.description}</span>
                           )}
                         </span>
+                        <OptionVisual visual={option.visual} />
                       </span>
                     </button>
                   )

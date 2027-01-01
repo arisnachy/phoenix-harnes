@@ -2670,6 +2670,9 @@ export class ToolRuntime extends Service {
       return [...view.visible.values()].filter(definition =>
         definition.name === TOOL_SEARCH_NAME || definition.name === RUN_CODE_NAME
         || definition.name === NATIVE_IMAGE_GENERATION_TOOL || definition.name === 'system_runtime_inspect'
+        // Human-owned decisions can arise after any tool result, not only at initial routing.
+        // Keep the admitted question schema available, without discovering or executing it.
+        || definition.name === 'ask_user_question'
         || (definition.name === 'skill_search' && view.visible.has('skill'))
         || selected.has(definition.name))
     }

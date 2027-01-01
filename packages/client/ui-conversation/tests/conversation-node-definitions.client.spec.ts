@@ -1215,3 +1215,20 @@ it('materializes summary-only progress before any reasoning or visible assistant
   expect(node(current, 'assistant-step')).toMatchObject({ visibility: 'hidden', data: { blocks: [], publicReasoningSummary: section } })
   expect(current.order).toEqual([])
 })
+
+
+it('preserves a settled tool-only step with a validated public summary without exposing private blocks', () => {
+  const section = { title: 'Comprobación', paragraph: 'Verifico los valores aportados.' }
+  const value = assembler([
+    at(1, 'turn/start', { turn: 1 }), at(2, 'step/start', { turn: 1, step: 1 }),
+    at(3, 'assistant/chunk', { turn: 1, step: 1, chunk: { type: 'reasoning-delta', index: 0, text: '', publicSummary: section } }),
+    at(4, 'assistant/message', { turn: 1, step: 1, message: {
+      ...assistantMessage('summary-tool-only', ''),
+      content: [{ type: 'tool-call', id: 'call-summary', name: 'read', arguments: '{}' }],
+    } }, { surfaceOp: 'append' }),
+    at(5, 'step/end', { turn: 1, step: 1 }),
+  ])
+  expect(node(snapshot(value), 'assistant-step')).toMatchObject({
+    visibility: 'visible', data: { status: 'settled', publicReasoningSummary: section },
+  })
+})

@@ -2,6 +2,7 @@ import { phoneAudio } from './phone-audio.ts'
 import { memo, useCallback, useEffect, useMemo } from 'react'
 import type { ChatNodeViewProps, TurnTailOwnerProps } from '../contract/slots.ts'
 import { AssistantMarkdown } from './AssistantMarkdown.tsx'
+import { FinixSummaryDisclosure } from './FinixSummaryDisclosure.tsx'
 import { splitGenerativeUiText } from './GenerativeUi.tsx'
 import { isRecentSheetSubmission } from './active-sheet-context.ts'
 import { assistantText } from './turn-assistant.ts'
@@ -64,18 +65,25 @@ export const AssistantNodeView = memo(function AssistantNodeView({
       : fileMentions(owner) ?? workspaceFileMentions?.({ cwd, openFile }),
     [cwd, fileMentions, openFile, owner, workspaceFileMentions],
   )
+  // Persist the separately generated public section after settlement, not raw
+  // reasoning blocks or the technical phase-closed marker. During streaming
+  // the turn-level status owns this same information, avoiding duplication.
+  const publicSummary = data.status === 'running' ? undefined : data.publicReasoningSummary
   return (
-    <AssistantMarkdown
-      blocks={data.blocks}
-      streaming={data.status === 'running'}
-      interrupted={data.status === 'interrupted'}
-      renderMessageImages={renderMessageImages}
-      mentions={mentions}
-      onUiAction={onUiAction}
-      conversationId={String(sessionId)}
-      allowArtifactAuto={owner!==undefined&&data.status==='settled'}
-      allowArtifactOpen={data.status!=='interrupted'&&(turn?.status==='open'||isRecentSheetSubmission(String(sessionId),data.time))}
-      t={t}
-    />
+    <>
+      {publicSummary !== undefined && <FinixSummaryDisclosure section={publicSummary} defaultOpen />}
+      <AssistantMarkdown
+        blocks={data.blocks}
+        streaming={data.status === 'running'}
+        interrupted={data.status === 'interrupted'}
+        renderMessageImages={renderMessageImages}
+        mentions={mentions}
+        onUiAction={onUiAction}
+        conversationId={String(sessionId)}
+        allowArtifactAuto={owner!==undefined&&data.status==='settled'}
+        allowArtifactOpen={data.status!=='interrupted'&&(turn?.status==='open'||isRecentSheetSubmission(String(sessionId),data.time))}
+        t={t}
+      />
+    </>
   )
 })
