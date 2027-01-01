@@ -2,6 +2,8 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@phoenix-ai/cordis'
+import type { Agent } from '@phoenix-ai/dsh-agent'
+import { CallId } from '@phoenix-ai/dsh-llm'
 import { afterEach, describe, expect, it } from 'vitest'
 import SystemPrompt from '@phoenix-ai/dsh-system-prompt'
 import ToolRuntime from '@phoenix-ai/dsh-tools'
@@ -29,6 +31,53 @@ async function bench() {
 }
 
 describe('tool-living', () => {
+  it('lists temporary tools using the model-facing operation alone', async () => {
+    const root = await bench()
+    const agent = { id: 'qa-formula', session: { id: 'qa-formula', header: {}, events: [], append: () => ({}) } } as unknown as Agent
+    const result = await root.tools.execute({ name: 'phoenix_tool_factory', callId: CallId('qa-list'),
+      arguments: { operation: 'list' }, agent, signal: new AbortController().signal })
+    expect(result.isError).toBe(false)
+    expect(result.isError ? undefined : result.value).toBe('{"tools":[]}')
+  })
+
+  it('creates a native single-expression tool from structured payload, verifies distinct fixtures, and runs an unseen case', async () => {
+    const root = await bench()
+    const agent = { id: 'qa-formula', session: { id: 'qa-formula', header: {}, events: [], append: () => ({}) } } as unknown as Agent
+    const call = (id: string, args: Record<string, unknown>) => root.tools.execute({ name: 'phoenix_tool_factory',
+      callId: CallId(id), arguments: args, agent, signal: new AbortController().signal })
+    const create = await call('qa-create', { operation: 'create', payload: {
+      id: 'restock_needed', title: 'Restock to target', inputs: ['target', 'stock'], output: 'units',
+      expression: { op: 'max', args: [0, { op: 'sub', args: [{ var: 'target' }, { var: 'stock' }] }] },
+      fixtures: [{ inputs: { target: 10, stock: 3 }, expected: 7 },
+        { inputs: { target: 10, stock: 15 }, expected: 0 },
+        { inputs: { target: 24, stock: 24 }, expected: { units: 0 } }],
+    } })
+    expect(create.isError).toBe(false)
+    if (create.isError || typeof create.value !== 'string') throw Error('Expected a factory receipt')
+    expect(JSON.parse(create.value)).toMatchObject({
+      id: 'restock_needed', fixturesPassed: 3, persistent: false, externalPermissions: false,
+    })
+    const run = await call('qa-unseen', { operation: 'run', payload: { id: 'restock_needed', inputs: { target: 30, stock: 17 } } })
+    expect(run.isError).toBe(false)
+    if (run.isError || typeof run.value !== 'string') throw Error('Expected a factory result')
+    expect(JSON.parse(run.value)).toMatchObject({ results: { units: 13 }, fixtureCount: 3 })
+    const foreign = { id: 'qa-other', session: { id: 'qa-other', header: {}, events: [], append: () => ({}) } } as unknown as Agent
+    expect((await root.tools.execute({ name: 'phoenix_tool_factory', callId: CallId('qa-forbidden'),
+      arguments: { operation: 'run', payload: { id: 'restock_needed', inputs: { target: 30, stock: 17 } } },
+      agent: foreign, signal: new AbortController().signal })).isError).toBe(true)
+  })
+  it('keeps legacy JSON transport and rejects ambiguous or missing payloads', async () => {
+    const root = await bench()
+    const agent = { id: 'qa-legacy', session: { id: 'qa-legacy', header: {}, events: [], append: () => ({}) } } as unknown as Agent
+    const call = (id: string, args: Record<string, unknown>) => root.tools.execute({ name: 'phoenix_tool_factory',
+      callId: CallId(id), arguments: args, agent, signal: new AbortController().signal })
+    const listed = await call('qa-legacy-list', { operation: 'list', input_json: '{}' })
+    expect(listed.isError).toBe(false)
+    expect(listed.isError ? undefined : listed.value).toBe('{"tools":[]}')
+    expect((await call('qa-conflict', { operation: 'list', payload: {}, input_json: '{}' })).isError).toBe(true)
+    expect((await call('qa-missing', { operation: 'create' })).isError).toBe(true)
+    expect((await call('qa-missing-run', { operation: 'run' })).isError).toBe(true)
+  })
   it('mounts governed native speaker control and denies a missing target before device access', async () => {
     const root = await bench()
     const tool = root.tools.get('phoenix_audio_control')

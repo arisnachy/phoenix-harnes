@@ -510,13 +510,25 @@ export function apply(ctx: Context): void {
   ctx.systemPrompt.section({ name:'phoenix:tool-factory',order:118,text:'When no existing tool fits a useful numerical task, create a session-local deterministic tool with phoenix_tool_factory and three to eight distinct passing fixtures. Discover and reuse existing session tools using list before creating duplicates. You can create/run/remove them without extra approval because they have no shell, filesystem, network or external permissions. Explain results with existing interactive graphics when useful. For durable cross-session promotion use phoenix_recipe and its approval workflow. Arbitrary executable skills must still use existing sandbox and authorization.' })
   ctx.tools.register(defineTool({
     name:'phoenix_tool_factory',
-    description:'Create and reuse temporary fixture-tested numerical tools in the current session. create input_json={id,title,program:{inputs:[id],steps:[{id,dependsOn,output,expression}]},fixtures:[{inputs,expected}]}; run={id,inputs}; list={}; remove={id}. Expressions use numbers, {var:id}, or {op:add|sub|mul|div|min|max,args:[expr,expr]}. No eval, code installation, I/O, credentials or clinical data. Fixtures are supplied by the caller, not independent semantic validation. Tools expire after 24 hours or host restart. Persistent recipes require phoenix_recipe.',
-    parameters:{ operation:{ type:'string',required:true,enum:['create','run','list','remove'] },input_json:{ type:'string',required:true } },
+    description:'Create temporary numerical tools with 3-8 passing test cases. list needs no payload. create payload={id,title,inputs,output,expression,fixtures}; run payload={id,inputs}; remove payload={id}. Use JSON objects, not expression strings. No eval, code installation, I/O, credentials or clinical data. Caller fixtures are not independent validation; tools expire after 24h or host restart. Persistent recipes require phoenix_recipe.',
+    parameters:{
+      operation:{ type:'string',required:true,enum:['create','run','list','remove'] },
+      payload:{ type:'object',additionalProperties:true,description:'Recommended structured JSON. For create, example: {"id":"double","title":"Double","inputs":["x"],"output":"y","expression":{"op":"mul","args":[{"var":"x"},2]},"fixtures":[{"inputs":{"x":1},"expected":2},{"inputs":{"x":2},"expected":4},{"inputs":{"x":3},"expected":6}]}. Expressions are a number, {"var":"x"}, or {"op":"add|sub|mul|div|min|max","args":[expression,expression]}. For a multi-step DAG supply program:{inputs,steps:[{id,dependsOn:[step IDs],output:string,expression}]} instead; fixture expected must map every named output. Run: {"id":"double","inputs":{"x":9}}.' },
+      input_json:{ type:'string',description:'Legacy JSON string in place of payload; never supply both. Optional for list only.' },
+    },
     output:{ schema:{ type:'string' },render:(_args,value)=>[{ type:'text' as const,text:value }] },
     isConcurrencySafe:()=>false,
     execute(args,exec){
       if(!exec.agent||exec.agent.session.header.origin==='subagent')throw Error('FACTORY_OWNER_REQUIRED')
-      return Promise.resolve(JSON.stringify(sessionTools.execute(String(exec.agent.session.id),args.operation,args.input_json)))
+      if(args.payload!==undefined&&args.input_json!==undefined)throw Error('FACTORY_FIELDS: supply payload OR input_json, not both')
+      const raw=args.payload===undefined?args.input_json:JSON.stringify(args.payload)
+      if(raw===undefined&&args.operation!=='list')throw Error('FACTORY_FIELDS: use the structured payload described in the tool schema')
+      try {
+        return Promise.resolve(JSON.stringify(sessionTools.execute(String(exec.agent.session.id),args.operation,raw??'{}')))
+      } catch (error) {
+        if (!(error instanceof Error)) throw error
+        throw Error((error instanceof SyntaxError ? 'FACTORY_JSON_INVALID' : error.message) + '. For a single result use output as a variable name, expression as a JSON object (not text), and 3-8 fixtures with numeric expected values. For multi-step programs dependsOn contains step IDs, not initial input names.')
+      }
     },
     presentCall:()=>({ card:'generic',title:'PHOENIX · Herramienta creada y verificada',kind:'other' as const }),
   }))
