@@ -1,7 +1,8 @@
+import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../../../../../packages/client/ui-theme/src/styles/base.css'
 import '../../../../../packages/client/ui-theme/src/styles/design-platform.css'
-import { TaskCenter, type TaskCenterConnection } from '../../../../../packages/client/ui-sidebar/src/client/TaskCenter.tsx'
+import { TaskCenter } from '../../../../../packages/client/ui-sidebar/src/client/TaskCenter.tsx'
 
 const base = { createdBy: 'user', delivery: 'work', initiative: true, executionPolicy: 'companion-local', recentHistory: [], nextRunAt: '2027-01-01T06:54:43Z' }
 const items = [
@@ -18,10 +19,10 @@ const items = [
 document.body.style.fontFamily = 'var(--dsw-font-family)'
 document.body.style.margin = '0'
 document.body.style.background = '#f7f6f2'
-const connection: TaskCenterConnection = { rpc: { call(_channel, endpoint) {
+const connection = { rpc: { call(_channel, endpoint) {
   if (endpoint !== 'list') throw Error('QA only reads')
   return Promise.resolve({ ok: true, value: items })
 } } }
 const root = document.getElementById('root')
 if (!root) throw Error('Missing QA mount')
-createRoot(root).render(<TaskCenter connection={connection} onClose={() => {}} companion />)
+createRoot(root).render(createElement(TaskCenter, { connection, onClose: () => {}, companion: true }))
