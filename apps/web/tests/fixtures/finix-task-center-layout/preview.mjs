@@ -16,12 +16,24 @@ const items = [
     nextExperiment: { title: 'Validar un prototipo ficticio', next: 'Comparar solamente los resultados sintéticos de la prueba.', state: 'blocked', attempts: 3 } },
 ]
 
+const resident = {
+  id: 'qa-resident', title: 'Finix · vigilancia residente', status: 'scheduled', createdBy: 'system',
+  executionPolicy: 'companion-resident', delivery: 'work',
+  nextRunAt: '2027-01-01T06:54:43Z', recurrence: { kind: 'interval', everyMs: 1800000 },
+  recentHistory: [{ status: 'completed', finishedAt: '2027-01-01T06:24:43Z',
+    summary: JSON.stringify({ identity: 'finix', tools: 253, capabilities: 406, degraded: 0,
+      failed: 0, repeated: 0, due: 0, running: 0, memory: 'normal', next: 'verify',
+      inventory: { state: 'reduced', baselineTools: 802, baselineCapabilities: 955,
+        consecutive: 2, since: '2027-01-01T05:54:43.000Z', review: true } }) }],
+}
+const rows = new URLSearchParams(location.search).has('resident') ? [resident] : items
+
 document.body.style.fontFamily = 'var(--dsw-font-family)'
 document.body.style.margin = '0'
 document.body.style.background = '#f7f6f2'
 const connection = { rpc: { call(_channel, endpoint) {
   if (endpoint !== 'list') throw Error('QA only reads')
-  return Promise.resolve({ ok: true, value: items })
+  return Promise.resolve({ ok: true, value: rows })
 } } }
 const root = document.getElementById('root')
 if (!root) throw Error('Missing QA mount')

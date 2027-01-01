@@ -19,6 +19,7 @@ import { ConversationViewRegistry } from './conversation/view-registry.ts'
 export { isAppendSurfaceEvent, isReplacementSurfaceEvent } from '@phoenix-ai/dsh-session/surface'
 
 export { SlotRegistry } from './slots.ts'
+export { presentFinixResidentObservation, type FinixResidentPresentation } from './finix-resident-observation.ts'
 export { ConversationEventRegistry } from './conversation/event-registry.ts'
 export { ConversationViewRegistry } from './conversation/view-registry.ts'
 export { ConversationNodeAssembler } from './sessions/conversation-assembler.ts'

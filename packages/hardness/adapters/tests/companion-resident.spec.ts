@@ -79,3 +79,81 @@ describe('Finix resident', () => {
     await expect(engine.create({ title: 'fake', instruction: 'fake', runAt: now.toISOString(), createdBy: 'user', delivery: 'work', executionPolicy: 'companion-resident' })).rejects.toThrow()
   })
 })
+
+describe('Finix resident inventory continuity', () => {
+  const period = 30 * 60_000
+  const inventoryAtlas = (count: number) => ({
+    snapshot: () => ({ formatVersion: 1, capabilities: Array.from({ length: count }, (_, i) => ({
+      id: 'fixture-' + String(i), version: '1.0', status: 'verified', dependencies: [],
+    })), evidence: [] }),
+  }) as unknown as Pick<HardnessService, 'snapshot'>
+
+  it('treats a partial startup as unconfirmed, recovers silently, and flags only a persistent inventory change', async () => {
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => ({}) })
+    await ensureFinixResident(engine, now)
+    const resident = (await engine.list())[0]!
+    const at = (n: number) => new Date(now.getTime() + n * period)
+    const healthy = observeFinix([], inventoryAtlas(955), 802, at(0), { free: 50, total: 100 })
+    const row = (observation: ReturnType<typeof observeFinix>, n: number) => ({
+      phase: 'deliver' as const, scheduledFor: at(n).toISOString(), idempotencyKey: 'inventory-' + String(n),
+      startedAt: at(n).toISOString(), finishedAt: at(n).toISOString(), status: 'completed' as const, summary: JSON.stringify(observation),
+    })
+    const baseline = { ...resident, history: [row(healthy, 0)] }
+    const drop = observeFinix([baseline], inventoryAtlas(406), 253, at(1), { free: 50, total: 100 })
+    expect(drop).toMatchObject({ next: 'observe', inventory: { state: 'partial', baselineTools: 802, baselineCapabilities: 955, consecutive: 1 } })
+    const first = { ...baseline, history: [...baseline.history, row(drop, 1)] }
+    expect(finixAttention([first], at(1))).toEqual([])
+    const recovered = observeFinix([first], inventoryAtlas(955), 802, at(2), { free: 50, total: 100 })
+    expect(recovered.inventory).toBeUndefined()
+    expect(recovered.next).toBe('observe')
+    const stillReduced = observeFinix([first], inventoryAtlas(406), 253, at(2), { free: 50, total: 100 })
+    expect(stillReduced).toMatchObject({ next: 'verify', inventory: { state: 'reduced', baselineTools: 802, baselineCapabilities: 955, consecutive: 2 } })
+    const second = { ...first, history: [...first.history, row(stillReduced, 2)] }
+    const finding = finixAttention([second], at(2))[0]
+    expect(finding?.detail).toContain('802')
+    expect(finding?.detail).toContain('253')
+    expect(finding?.detail).toContain('955')
+    expect(finding?.detail).toContain('406')
+    expect(finding?.detail).not.toContain('0 capacidades')
+    expect(observeFinix([second], inventoryAtlas(406), 253, at(3), { free: 50, total: 100 }).next).toBe('observe')
+    expect(observeFinix([second], inventoryAtlas(405), 257, at(3), { free: 50, total: 100 }).next).toBe('observe')
+    const restored = { ...second, history: [...second.history, row(recovered, 3)] }
+    const anotherDrop = observeFinix([restored], inventoryAtlas(406), 253, at(4), { free: 50, total: 100 })
+    const anotherFirst = { ...restored, history: [...restored.history, row(anotherDrop, 4)] }
+    const anotherReduced = observeFinix([anotherFirst], inventoryAtlas(406), 253, at(5), { free: 50, total: 100 })
+    const anotherSecond = { ...anotherFirst, history: [...anotherFirst.history, row(anotherReduced, 5)] }
+    expect(finixAttention([anotherSecond], at(5))[0]?.revision).not.toBe(finding?.revision)
+    expect(observeFinix([baseline], inventoryAtlas(955), 795, at(1), { free: 50, total: 100 }).inventory).toBeUndefined()
+    expect(observeFinix([baseline], inventoryAtlas(406), 253, at(6), { free: 50, total: 100 }).inventory).toBeUndefined()
+  })
+
+  it('never republishes arbitrary historical fields or future clock observations', async () => {
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => ({}) })
+    await ensureFinixResident(engine, now)
+    const task = (await engine.list())[0]!
+    const clean = observeFinix([], inventoryAtlas(955), 802, now, { free: 50, total: 100 })
+    const row = { phase: 'deliver' as const, scheduledFor: now.toISOString(), idempotencyKey: 'inventory-test',
+      startedAt: now.toISOString(), finishedAt: now.toISOString(), status: 'completed' as const,
+      summary: JSON.stringify({ ...clean, unexpectedPrivateField: 'DO_NOT_EXPORT' }) }
+    const stored = { ...task, history: [row] }
+    const result = latestFinixObservation([stored], now)
+    expect(result?.observation).toEqual(clean)
+    expect(JSON.stringify(result?.observation)).not.toContain('DO_NOT_EXPORT')
+    const future = { ...row, finishedAt: new Date(now.getTime() + 1).toISOString() }
+    expect(latestFinixObservation([{ ...stored, history: [future] }], now)).toBeUndefined()
+    expect(latestFinixObservation([{ ...stored, history: [{ ...row, finishedAt: 'not-a-date' }] }], now)).toBeUndefined()
+  })
+})
+
+it('atomically deduplicates concurrent resident startup and never revives a cancelled routine', async () => {
+  const store = new MemoryProactivityStore()
+  const engine = new ProactivityEngine(store, { execute: async () => ({ summary: 'ok' }) })
+  await Promise.all(Array.from({ length: 8 }, () => ensureFinixResident(engine, now)))
+  const rows = await engine.list()
+  expect(rows).toHaveLength(1)
+  const original = rows[0]!
+  await engine.cancel(original.id)
+  const cold = new ProactivityEngine(store, { execute: async () => ({ summary: 'ok' }) })
+  await Promise.all(Array.from({ length: 5 }, () => ensureFinixResident(cold, now)))
+  expect(await cold.list()).toMatchObject([{ id: original.id, status: 'cancelled' }])
+})

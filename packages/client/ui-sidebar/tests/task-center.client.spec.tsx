@@ -153,3 +153,33 @@ it('distinguishes a recorded observation from a blocked task and never presents 
   expect(screen.queryByText('Previous check synthetic fixture.')).toBeNull()
   expect(call.mock.calls.every(args => args[1] === 'list')).toBe(true)
 })
+
+it('renders a resident observation in cards and history without raw JSON', async () => {
+  const summary = JSON.stringify({ identity: 'finix', tools: 253, capabilities: 406, degraded: 0, failed: 0,
+    repeated: 0, due: 0, running: 0, memory: 'normal', next: 'verify',
+    inventory: { state: 'reduced', baselineTools: 802, baselineCapabilities: 955, consecutive: 2,
+      since: '2027-01-01T05:24:43.133Z', review: true }, unexpectedPrivateField: 'DO_NOT_RENDER' })
+  const resident = { ...scheduled, id: 'resident-qa', createdBy: 'system', title: 'Finix vigilancia residente',
+    executionPolicy: 'companion-resident', recurrence: { kind: 'interval', everyMs: 1800000 },
+    recentHistory: [{ status: 'completed', finishedAt: '2027-01-01T05:54:48.375Z', summary }] }
+  const call = vi.fn().mockResolvedValue({ ok: true, value: [resident] })
+  render(<TaskCenter connection={{ rpc: { call } }} onClose={vi.fn()} />)
+  await screen.findByText(/Finix vigilancia residente/)
+  expect(screen.getByText(/Inventario reducido/)).toBeTruthy()
+  expect(screen.queryByText(/DO_NOT_RENDER/)).toBeNull()
+  expect(screen.queryByText(/"identity":/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Historial' }))
+  expect(screen.getByText(/herramientas.*802.*253/i)).toBeTruthy()
+  expect(screen.queryByText(/DO_NOT_RENDER/)).toBeNull()
+})
+
+
+it('does not treat arbitrary history fields of an ordinary task as a resident card', async () => {
+  const history = [{ status: 'completed', finishedAt: '2027-01-01T05:54:48.375Z', summary: 'Resultado normal',
+    residentObservation: { title: 'FAKE RESIDENT', tools: 999, capabilities: 999, detail: 'UNVERIFIED' } }]
+  const call = vi.fn().mockResolvedValue({ ok: true, value: [{ ...scheduled, recentHistory: history }] })
+  render(<TaskCenter connection={{ rpc: { call } }} onClose={vi.fn()} />)
+  await screen.findByText('Weekly class review')
+  expect(screen.queryByText('FAKE RESIDENT')).toBeNull()
+  expect(screen.getByText(/Resultado normal/)).toBeTruthy()
+})
