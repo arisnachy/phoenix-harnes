@@ -2,6 +2,8 @@
 
 English | [中文](README.zh.md)
 
+A settled assistant step displays its latest independently generated public summary beside the answer, including after history reconstruction. The public section starts expanded and may be collapsed. Streaming status remains turn-owned; raw reasoning is never rendered or spoken.
+
 Inline result frames place available commands such as expand, copy and export in a single overflow menu. The expanded dialog fills narrow screens and returns keyboard focus to the result when it closes.
 
 Passive HTML pages show remote images in a script-disabled iframe; executable HTML requests image-network consent per document and cannot use script network connections.

@@ -320,7 +320,7 @@ function reasoningItems(node: OrderedChatNode, data: AssistantChatData): Activit
 }
 
 function hasAssistantSurface(data: AssistantChatData): boolean {
-  if (data.status === 'interrupted') return true
+  if (data.status === 'interrupted' || (data.status === 'settled' && data.publicReasoningSummary !== undefined)) return true
   return data.blocks.some((block) => {
     if (block.kind === 'reasoning' || block.kind === 'tool-call') return false
     if (block.kind === 'text') return block.text.trim() !== ''

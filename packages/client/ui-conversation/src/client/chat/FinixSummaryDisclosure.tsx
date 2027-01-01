@@ -8,11 +8,18 @@ export interface FinixSummarySection {
   readonly receivedAt?: number
 }
 
-/** The localized title stays beside Finix; its matching paragraph is opt-in. */
-export function FinixSummaryDisclosure({ section }: { readonly section: FinixSummarySection }) {
-  const [open, setOpen] = useState(false)
+/**
+ * Render an already validated public section, never the model's private text.
+ * @param props - Public section and whether historical detail starts expanded.
+ * @returns The accessible disclosure of that public section.
+ */
+export function FinixSummaryDisclosure({ section, defaultOpen = false }: {
+  readonly section: FinixSummarySection
+  readonly defaultOpen?: boolean
+}) {
+  const [open, setOpen] = useState(defaultOpen)
   return (
-    <span className={css.section}>
+    <span className={css.section} data-public-summary={defaultOpen ? 'settled' : 'disclosure'}>
       <button type="button" className={css.title} aria-expanded={open} onClick={() => { setOpen(value => !value) }}>
         {section.title}
         <span className={css.chevron} aria-hidden="true">{open ? '\u2304' : '\u203a'}</span>
