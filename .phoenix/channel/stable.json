@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "3bfd3a0c877e5d59ff6731d5f47aa1fe73005203",
-  "publishedAt": "2027-01-01T06:03:20Z",
+  "sourceCommit": "6880269dab3b5ba15cc661dac33c6871219df504",
+  "publishedAt": "2027-01-01T06:32:57Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "6880269dab3b5ba15cc661dac33c6871219df504",
+      "publishedAt": "2027-01-01T06:32:57Z",
+      "summary": "fix(autonomy): verify recipe drafts and route temporary tools directly (#2907)",
+      "prNumber": 2907,
+      "changes": [
+        "fix(autonomy): verify recipe drafts and route temporary tools directly (#2907)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "3bfd3a0c877e5d59ff6731d5f47aa1fe73005203",
       "publishedAt": "2027-01-01T06:03:20Z",
