@@ -547,7 +547,10 @@ export function apply(ctx: Context): void {
         throw Error((error instanceof SyntaxError ? 'FACTORY_JSON_INVALID' : error.message) + '. For a single result use output as a variable name, expression as a JSON object (not text), and 3-8 fixtures with numeric expected values. For multi-step programs dependsOn contains step IDs, not initial input names.')
       }
     },
-    presentCall:()=>({ card:'generic',title:'PHOENIX · Herramienta creada y verificada',kind:'other' as const }),
+    presentCall: args => ({ card: 'generic', title: 'PHOENIX · ' + ({
+      list: 'Consultar herramientas temporales', create: 'Preparar herramienta temporal',
+      run: 'Ejecutar herramienta temporal', remove: 'Retirar herramienta temporal',
+    } as Record<string, string>)[args.operation], kind: args.operation === 'list' ? 'read' as const : 'other' as const }),
   }))
 
   ctx.tools.register(defineTool({

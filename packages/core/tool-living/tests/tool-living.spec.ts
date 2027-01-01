@@ -31,6 +31,17 @@ async function bench() {
 }
 
 describe('tool-living', () => {
+  it('shows the current factory operation without claiming a creation before execution', async () => {
+    const root = await bench()
+    const tool = root.tools.get('phoenix_tool_factory')
+    const present = (operation: string, payload?: unknown) => tool?.presentCall?.({
+      operation, ...(payload === undefined ? {} : { payload }),
+    })
+    expect(present('list')).toMatchObject({ title: 'PHOENIX · Consultar herramientas temporales', kind: 'read' })
+    expect(present('create', {})).toMatchObject({ title: 'PHOENIX · Preparar herramienta temporal', kind: 'other' })
+    expect(present('run', {})).toMatchObject({ title: 'PHOENIX · Ejecutar herramienta temporal', kind: 'other' })
+    expect(present('remove', {})).toMatchObject({ title: 'PHOENIX · Retirar herramienta temporal', kind: 'other' })
+  })
   it('lists temporary tools using the model-facing operation alone', async () => {
     const root = await bench()
     const agent = { id: 'qa-formula', session: { id: 'qa-formula', header: {}, events: [], append: () => ({}) } } as unknown as Agent

@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2027-01-01-finix-inert-table-prototype.md
-2027-01-01-finix-inert-table-prototype.md: 852d71f022bb4bb4109441c1ed4de5516ec593af
-2027-01-01-finix-inert-table-prototype.zh.md: 2595a0b599c0837babd9f94d2e0f9e8b81b09e1b
+2027-01-01-finix-inert-table-prototype.md: 1e7c958e8cd6faaaa04d90d42ecfc3cda7f684f2
+2027-01-01-finix-inert-table-prototype.zh.md: 4130bf286303c1d1fa8e096aa1eeda6942faec52
