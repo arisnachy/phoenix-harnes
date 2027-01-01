@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "a5357aed112214a01940284545f38b1de7f5da27",
-  "publishedAt": "2027-01-01T05:04:23Z",
+  "sourceCommit": "16c2d298e21d483b8773fec01867415d79e8f327",
+  "publishedAt": "2027-01-01T05:25:41Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "16c2d298e21d483b8773fec01867415d79e8f327",
+      "publishedAt": "2027-01-01T05:25:41Z",
+      "summary": "fix(autonomy): simplify native tool factory and preserve capacity on invalid input (#2905)",
+      "prNumber": 2905,
+      "changes": [
+        "fix(autonomy): simplify native tool factory and preserve capacity on invalid input (#2905)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "a5357aed112214a01940284545f38b1de7f5da27",
       "publishedAt": "2027-01-01T05:04:23Z",
