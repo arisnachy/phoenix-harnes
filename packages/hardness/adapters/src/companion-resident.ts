@@ -201,6 +201,22 @@ export function latestFinixObservation(
   } catch { return undefined }
 }
 
+
+/** Sanitize resident history for task RPC without discarding valid historical aggregates.
+ * @param summary - Stored resident summary.
+ * @param finishedAt - Exact completion time.
+ * @param now - Projection clock.
+ * @returns A safe observation JSON or undefined.
+ */
+export function projectFinixObservationSummary(summary: string | undefined, finishedAt: string, now = new Date()): string | undefined {
+  const at = Date.parse(finishedAt)
+  if (summary === undefined || !Number.isFinite(at) || at > now.getTime()) return undefined
+  try {
+    const observation = parseObservation(JSON.parse(summary) as unknown, at)
+    return observation === undefined ? undefined : JSON.stringify(observation)
+  } catch { return undefined }
+}
+
 /** A stable receipt suppresses repeated unchanged findings; observations with no action stay quiet.
  * @param tasks - Durable task records.
  * @param now - Observation clock.

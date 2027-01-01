@@ -1,3 +1,4 @@
+import { presentFinixResidentObservation, type FinixResidentPresentation } from '@phoenix-ai/dsh-client-runtime/client'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import css from './TaskCenter.module.css'
 
@@ -46,6 +47,7 @@ interface Task {
     readonly summary?: string
     readonly error?: string
     readonly finishedAt: string
+    readonly residentObservation?: FinixResidentPresentation
   }[]
 }
 
@@ -92,7 +94,16 @@ function decodeTasks(value: unknown): Task[] {
         object(entry) && typeof entry.status === 'string' && typeof entry.finishedAt === 'string'
         && (entry.summary === undefined || typeof entry.summary === 'string')
         && (entry.error === undefined || typeof entry.error === 'string'))
+        .map(entry => ({ status: entry.status, finishedAt: entry.finishedAt,
+          ...(entry.summary === undefined ? {} : { summary: entry.summary }),
+          ...(entry.error === undefined ? {} : { error: entry.error }) }))
       : []
+    const safeHistory = raw.executionPolicy === 'companion-resident' ? history.map((entry) => {
+      const residentObservation = entry.summary === undefined ? undefined : presentFinixResidentObservation(entry.summary)
+      return { status: entry.status, finishedAt: entry.finishedAt,
+        ...(residentObservation === undefined ? {} : { residentObservation, summary: residentObservation.summary }),
+        ...(entry.error === undefined ? {} : { error: 'La observación residente no concluyó.' }) }
+    }) : history
     const initiative = raw.initiative === true
     const experiment = initiative && raw.status !== 'cancelled' && raw.status !== 'completed'
       ? decodeExperiment(raw.nextExperiment) : undefined
@@ -107,7 +118,7 @@ function decodeTasks(value: unknown): Task[] {
       ...(experiment === undefined ? {} : { nextExperiment: experiment }),
       ...(raw.nativeReminder===true?{ nativeReminder:true as const }:{}),
       ...(raw.catchUp === 'latest' || raw.catchUp === 'all' || raw.catchUp === 'skip' ? { catchUp: raw.catchUp } : {}),
-      recentHistory: history,
+      recentHistory: safeHistory,
     }
   })
 }
@@ -487,7 +498,17 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
                           {task.nextExperiment?.state === 'pending' && <p>{task.nextExperiment.next}</p>}
                           {task.nextExperiment?.state === 'observed' && <p>Observación registrada; no confirma una mejora instalada.</p>}
                         </div>}
-                        {latest && <p className={css.history} title={latest.summary ?? latest.error ?? ''}>
+                        {task.executionPolicy === 'companion-resident' && latest?.residentObservation ? <div className={css.residentObservation} data-state={latest.residentObservation.inventoryState}>
+                          <div className={css.residentHeader}>
+                            <strong>{latest.residentObservation.title}</strong>
+                            <time dateTime={latest.finishedAt}>Última revisión: {dateLabel(latest.finishedAt)}</time>
+                          </div>
+                          <div className={css.residentMetrics}>
+                            <span><b>{latest.residentObservation.tools}</b>Herramientas</span>
+                            <span><b>{latest.residentObservation.capabilities}</b>Capacidades</span>
+                          </div>
+                          <p>{latest.residentObservation.detail}</p>
+                        </div> : latest && <p className={css.history} title={latest.summary ?? latest.error ?? ''}>
                           Último resultado: {latest.summary ?? latest.error ?? latest.status}
                         </p>}
                         <div className={css.actions}>

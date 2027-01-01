@@ -102,3 +102,26 @@ it('sends only short-lived activity mode, throttling repeated typing and never q
   report('typing')
   expect(call).toHaveBeenCalledTimes(4)
 })
+
+it('shows a confirmed inventory change naturally and keeps the revision stable across fluctuations', () => {
+  const base = { identity: 'finix', tools: 253, capabilities: 406, degraded: 0, failed: 0, repeated: 0, due: 0, running: 0, memory: 'normal' }
+  const item = (next: string, inventory: Record<string, unknown>, tools = 253, finishedAt = '2027-01-01T05:25:18.122Z') => ({
+    id: 'resident', title: 'Finix residente', status: 'scheduled', executionPolicy: 'companion-resident',
+    recentHistory: [{ status: 'completed', finishedAt, summary: JSON.stringify({ ...base, tools, next, inventory, hidden: 'DO_NOT_SHOW' }) }],
+  })
+  const since = '2027-01-01T05:24:43.133Z'
+  const baseline = { baselineTools: 802, baselineCapabilities: 955, since }
+  const partial = parseFinixOutput([item('observe', { ...baseline, state: 'partial', consecutive: 1 })])[0]!
+  expect(partial.recentHistory[0]?.summary).toContain('pendiente de confirmación')
+  expect(partial.initiative).toBeUndefined()
+  const reduced = { ...baseline, state: 'reduced', consecutive: 2, review: true }
+  const first = parseFinixOutput([item('verify', reduced)])[0]!
+  const second = parseFinixOutput([item('verify', reduced, 257, '2027-01-01T05:54:48.375Z')])[0]!
+  expect(first.initiative).toContain('802')
+  expect(first.initiative).toContain('253')
+  expect(first.initiative).toContain('955')
+  expect(first.initiative).toContain('406')
+  expect(first.revision).toBe(second.revision)
+  expect(JSON.stringify(first)).not.toContain('DO_NOT_SHOW')
+  expect(parseFinixOutput([item('verify', { ...reduced, since: 'not-a-date' })])[0]?.initiative).toBeUndefined()
+})

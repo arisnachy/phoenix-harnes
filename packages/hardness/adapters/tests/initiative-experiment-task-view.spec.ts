@@ -53,3 +53,28 @@ it('projects the current experiment into the actual task RPC without editable co
     expect((await list()).find(row => row.id === goal.id)).not.toHaveProperty('nextExperiment')
   } finally { stop() }
 })
+
+it('task RPC projects only bounded resident aggregate history and no arbitrary fields', async () => {
+  const now = new Date()
+  const summary = JSON.stringify({ identity: 'finix', tools: 802, capabilities: 955, degraded: 0,
+    failed: 0, repeated: 0, due: 0, running: 0, memory: 'normal', next: 'observe', unknownPrivateField: 'DO_NOT_EXPORT' })
+  const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => ({ summary }) })
+  const resident = await engine.create({ title: 'Resident QA', instruction: 'Synthetic', runAt: now.toISOString(),
+    createdBy: 'system', delivery: 'work', executionPolicy: 'companion-resident', recurrence: { kind: 'interval', everyMs: 1800000 } })
+  await engine.runDue(now)
+  const ctx = new Context()
+  let handle: ((endpoint: string, input: unknown) => Promise<unknown>) | undefined
+  ctx.provide('connection', { rpc: { handle: (_channel: string, callback: typeof handle) => {
+    handle = callback
+    return async () => {}
+  } } } as unknown as HostConnectionHandle)
+  const stop = installProactivityRuntime(ctx, engine, 60_000)
+  try {
+    const response = await handle?.('list', {}) as { ok: boolean; value: { id: string; recentHistory: { summary?: string }[] }[] }
+    expect(response.ok).toBe(true)
+    const row = response.value.find(item => item.id === resident.id)
+    expect(row?.recentHistory[0]?.summary).toContain('"tools":802')
+    expect(JSON.stringify(row)).not.toContain('DO_NOT_EXPORT')
+    expect(JSON.stringify(row)).not.toContain('unknownPrivateField')
+  } finally { stop(); await ctx.fiber.dispose() }
+})

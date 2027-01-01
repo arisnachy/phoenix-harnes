@@ -1,3 +1,4 @@
+import { projectFinixObservationSummary } from './companion-resident.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { calendarReminderKey, calendarReminderText, parseCalendarReminderBinding, type CalendarReminderBinding, type CalendarReminderRevalidation } from './calendar-reminder-binding.ts'
 import type { BackgroundResourceGate } from './background-resource-governor.ts'
@@ -916,14 +917,16 @@ function taskView(task: ProactivityTask): ProactivityTaskView {
     ...(task.attentionMode === undefined ? {} : { attentionMode: task.attentionMode }),
     ...(task.attentionPriority === undefined ? {} : { attentionPriority: task.attentionPriority }),
     ...(task.attentionText === undefined ? {} : { attentionText: task.attentionText }),
-    recentHistory: task.history.slice(-10).map(row => ({
-      phase: row.phase,
-      scheduledFor: row.scheduledFor,
-      finishedAt: row.finishedAt,
-      status: row.status,
-      ...(row.summary === undefined ? {} : { summary: row.summary }),
-      ...(row.error === undefined ? {} : { error: row.error }),
-    })),
+    recentHistory: task.history.slice(-10).map((row) => {
+      const resident = task.executionPolicy === 'companion-resident'
+      const summary = resident
+        ? row.status === 'completed' ? projectFinixObservationSummary(row.summary, row.finishedAt) : undefined
+        : row.summary
+      const error = resident && row.error !== undefined
+        ? 'La observación residente no concluyó. Consulta el diagnóstico local.' : row.error
+      return { phase: row.phase, scheduledFor: row.scheduledFor, finishedAt: row.finishedAt, status: row.status,
+        ...(summary === undefined ? {} : { summary }), ...(error === undefined ? {} : { error }) }
+    }),
   }
 }
 

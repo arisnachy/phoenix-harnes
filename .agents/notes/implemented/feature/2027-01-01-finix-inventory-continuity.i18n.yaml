@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2027-01-01-finix-inventory-continuity.md
-2027-01-01-finix-inventory-continuity.md: effa1491205a2125cb2a1d59ee0a8b877e3c586e
-2027-01-01-finix-inventory-continuity.zh.md: 1558ade5e0c00e346505ec3dba39bb9b2d7e573a
+2027-01-01-finix-inventory-continuity.md: 13134a92c95e8c0da6d182d1d9ca706154e4cea2
+2027-01-01-finix-inventory-continuity.zh.md: f6a1f4c283a54c563ea4a5993c345799c53b3e5c

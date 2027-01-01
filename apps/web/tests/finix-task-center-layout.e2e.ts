@@ -11,7 +11,8 @@ it('shows all four initiatives on wide screens and keeps mobile tabs and control
   const root = fileURLToPath(new URL('./fixtures/finix-task-center-layout', import.meta.url))
   const server = await createServer({ root, configFile: false, esbuild: { jsx: 'automatic' },
     resolve: { alias: { react: resolve(REPO_ROOT, 'apps/web/node_modules/react'),
-      'react-dom': resolve(REPO_ROOT, 'apps/web/node_modules/react-dom') } },
+      'react-dom': resolve(REPO_ROOT, 'apps/web/node_modules/react-dom'),
+      '@phoenix-ai/dsh-client-runtime/client': resolve(REPO_ROOT, 'packages/client/runtime/src/client/finix-resident-observation.ts') } },
     server: { host: '127.0.0.1', port: 0, fs: { allow: [REPO_ROOT] } } })
   try {
     await server.listen()
@@ -57,6 +58,16 @@ it('shows all four initiatives on wide screens and keeps mobile tabs and control
       await dialog.locator('li').last().getByRole('button', { name: 'Reanudar' }).scrollIntoViewIfNeeded()
       expect(await dialog.locator('li').last().getByRole('button', { name: 'Reanudar' }).isVisible()).toBe(true)
       expect(await dialog.getByRole('button', { name: 'Editar', exact: true }).count()).toBe(0)
+      await page.goto(`http://127.0.0.1:${address.port}/?resident=1`)
+      const resident = dialog.locator('[data-state="reduced"]')
+      await resident.getByText('Inventario reducido', { exact: true }).waitFor()
+      expect(await resident.getByText('253', { exact: true }).isVisible()).toBe(true)
+      expect(await resident.getByText('406', { exact: true }).isVisible()).toBe(true)
+      expect(await resident.getByText(/802 a 253/).isVisible()).toBe(true)
+      expect(await resident.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
+      expect(await dialog.getByText(/"identity":/).count()).toBe(0)
+      await page.setViewportSize({ width: 1200, height: 1000 })
+      expect(await resident.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
       expect(errors).toEqual([])
     } finally { await browser.close() }
   } finally { await server.close() }

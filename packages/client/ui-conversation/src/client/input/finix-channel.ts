@@ -1,3 +1,4 @@
+import { presentFinixResidentObservation } from '@phoenix-ai/dsh-client-runtime/client'
 import type { ConnectionHandle } from '@phoenix-ai/dsh-api-remotes/client'
 import { readCompanionName } from '../skeleton/companion-name.ts'
 
@@ -29,31 +30,6 @@ export interface FinixOutput {
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
-/** Translate verified resident snapshots, not arbitrary model text. */
-function residentSummary(summary: string): string | undefined {
-  try {
-    const value: unknown = JSON.parse(summary)
-    if (!record(value) || value.identity !== 'finix') return undefined
-    const { tools, capabilities, degraded, failed, repeated, due, running, memory, next } = value
-    if (![tools, capabilities, degraded, failed, repeated, due, running].every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0)) return undefined
-    if (memory !== 'normal' && memory !== 'pressure' && memory !== 'unknown') return undefined
-    const actions = { diagnose: 'Investigar tareas fallidas', resources: 'Revisar recursos del equipo', 'review-due': 'Revisar el planificador', verify: 'Verificar capacidades degradadas', observe: 'Continuar observando' }
-    if (typeof next !== 'string' || !Object.hasOwn(actions, next)) return undefined
-    return `Observación del sistema: ${tools} herramientas registradas, ${capabilities} capacidades declaradas, ${degraded} degradadas. Tareas fallidas recientes: ${failed} (${repeated} repetidas); vencidas: ${due}; en ejecución: ${running}. Memoria: ${memory === 'normal' ? 'normal' : memory === 'pressure' ? 'bajo presión' : 'desconocida'}. Próxima iniciativa propuesta: ${actions[next as keyof typeof actions]}.`
-  } catch { return undefined }
-}
-/** An unsolicited speech bubble requires a validated material resident observation. */
-function residentInitiative(summary: string): string | undefined {
-  if (residentSummary(summary) === undefined) return undefined
-  const snapshot = JSON.parse(summary) as { next: string; failed: number; repeated: number; due: number; degraded: number }
-  switch (snapshot.next) {
-    case 'diagnose': return snapshot.failed > 0 ? `Detecté ${snapshot.failed} tareas con fallos recientes. Revisemos su causa.` : undefined
-    case 'resources': return 'Detecté presión de memoria. Propongo revisar los recursos del equipo.'
-    case 'review-due': return snapshot.due > 0 ? `Hay ${snapshot.due} tareas vencidas. Propongo revisar el planificador.` : undefined
-    case 'verify': return snapshot.degraded > 0 ? `Detecté ${snapshot.degraded} capacidades degradadas. Propongo verificarlas.` : undefined
-    default: return undefined
-  }
-}
 /** Parse the host task view without exposing unrelated tasks.
  * @param value - Host response.
  * @returns Validated companion output rows.
@@ -65,17 +41,18 @@ export function parseFinixOutput(value: unknown): readonly FinixOutput[] {
     const resident = row.executionPolicy === 'companion-resident'
     const history = row.recentHistory.filter(record)
     const latest = history.at(-1)
-    const initiative = resident && latest?.status === 'completed' && typeof latest.summary === 'string' ? residentInitiative(latest.summary) : undefined
+    const observation = resident && latest?.status === 'completed' && typeof latest.summary === 'string' ? presentFinixResidentObservation(latest.summary) : undefined
+    const initiative = observation?.initiative
     const recurring = !resident && record(row.recurrence) && row.recurrence.kind !== 'once'
-    const revision = typeof latest?.finishedAt === 'string' ? latest.finishedAt : undefined
+    const revision = observation?.revision ?? (typeof latest?.finishedAt === 'string' ? latest.finishedAt : undefined)
     return [{
       id: row.id, title: row.title, status: row.status, ...(recurring ? { recurring: true } : {}),
       ...(revision === undefined ? {} : { revision }), ...(resident ? { resident: true } : {}),
       ...(initiative === undefined ? {} : { initiative }),
       recentHistory: (resident ? history.slice(-1) : history).flatMap((item) => {
         if (typeof item.status !== 'string') return []
-        const summary = typeof item.summary === 'string' ? (resident ? residentSummary(item.summary) : item.summary) : undefined
-        return [{ status: item.status, ...(summary === undefined ? {} : { summary }), ...(typeof item.error === 'string' ? { error: item.error } : {}) }]
+        const summary = typeof item.summary === 'string' ? (resident ? presentFinixResidentObservation(item.summary)?.summary : item.summary) : undefined
+        return [{ status: item.status, ...(summary === undefined ? {} : { summary }), ...(typeof item.error === 'string' ? { error: resident ? 'La observación residente no concluyó.' : item.error } : {}) }]
       }) }]
   }).reverse()
 }

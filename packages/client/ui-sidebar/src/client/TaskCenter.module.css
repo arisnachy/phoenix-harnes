@@ -184,3 +184,16 @@
 .list[data-initiative-grid="true"] .actions { margin-top: auto; padding-top: 12px; }
 .experiment[data-state="observed"] { border-inline-start-color: var(--dsw-static-green-500, #16824b); }
 .experiment[data-state="blocked"] { border-inline-start-color: var(--dsw-static-amber-600, #ce861c); }
+
+.residentObservation {
+  margin-top: 10px; padding: 11px; border: 1px solid var(--dsw-alias-border-l2, #ddd);
+  border-radius: 10px; background: var(--dsw-alias-fill-l2, #f5f5f6); overflow-wrap: anywhere;
+}
+.residentHeader { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 5px 10px; }
+.residentHeader strong { font-size: 12px; font-weight: 700; }
+.residentHeader time { font-size: 10px; color: var(--dsw-alias-label-tertiary, #7b7b82); }
+.residentObservation[data-state="partial"], .residentObservation[data-state="reduced"] { border-inline-start: 3px solid #cf8b32; }
+.residentMetrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.residentMetrics > span { display: flex; flex-direction: column; gap: 2px; font-size: 10px; color: var(--dsw-alias-label-secondary, #666); }
+.residentMetrics b { color: var(--dsw-alias-label-primary, #222); font-size: 19px; font-variant-numeric: tabular-nums; }
+.residentObservation p { font-size: 11px; line-height: 1.5; margin: 8px 0 0; }
