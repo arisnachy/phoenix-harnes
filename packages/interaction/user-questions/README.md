@@ -54,3 +54,5 @@ No direct invalidation; the named consumer owns any request-prefix changes.
 **Sensitive questions.**
 
 Each question may declare `sensitive: true`. When its deadline expires, the automatic answer carries an empty `selected` array regardless of recommended labels. UI, reconnect recovery, and the model-facing consumer share the same policy; `automatic: true` is never proof that a patient answered or consented.
+
+**Human-owned decisions.** A question with `requireHuman: true`, or a `plan-review` intent, has no automatic deadline; the whole live batch waits for the human answer or cancellation. Automatic submissions cannot resolve a human-owned question, and timed submissions must match the host policy at expiry. Sensitive questions without this mode retain the existing empty-answer timeout. Pending requests survive browser reconnection to the live Host, not Host process restarts.

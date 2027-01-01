@@ -805,6 +805,10 @@ export const es = {
   'bash.failed': 'No se completó',
   'bash.stopped': 'Detenido',
   'ask.rowTitle': 'Hacer pregunta',
+  'ask.waiting': 'Esperando tu respuesta',
+  'ask.cancelled': 'Cancelada',
+  'ask.interrupted': 'Interrumpida',
+  'ask.answered': 'Respuestas: {answered}/{total}',
   'todo.rowTitle': 'Actualizar tareas',
 
   'image.captureScreen': 'Capturar pantalla',

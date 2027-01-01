@@ -83,6 +83,8 @@ interface AskUserQuestionItem {
   multiSelect?: boolean
   /** Personal/sensitive question: expiration must never supply a fabricated answer or approval. */
   sensitive?: boolean
+  /** Explicit human-owned decision: wait until the owner answers or cancels. */
+  requireHuman?: boolean
   /** Optional presentation intent for capable UIs; absent asks for the generic option list. */
   intent?: AskUserQuestionIntent
 }
@@ -90,7 +92,7 @@ interface AskUserQuestionItem {
 
 ## 提问请求
 
-`AskUserQuestionRequest` 是跨包请求。`questions` 是数组，这样 UI 可以在一个流程中呈现相关提示，同时保持每个回答有稳定的 id。`deadline` 由 `ask()` 注入并携带 60 秒自动回答窗口。如提供 `agent`，它必须与存活调用方是同一实例；只有当当前注册表将该实例识别为运行时根时，交互 seam 才会接纳该 agent。
+`AskUserQuestionRequest` 是跨包请求。`questions` 是数组，UI 可在一个流程中展示相关问题，并为每个答案保留稳定的 id。`ask()` 为普通决定提供默认 60 秒截止时间；若任何问题要求 `requireHuman: true` 或携带 `plan-review` 意图，整组实时问答不设置自动截止时间。若提供 `agent`，它必须是实时注册表认可的运行时根调用者。
 
 ```ts type-equiv
 /** Request for a human answer. */

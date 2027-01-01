@@ -872,6 +872,11 @@ function matchesQuestions(payload: QuestionResponsePayload, pending: PendingQues
   if (payload.sessionId !== pending.sessionId) return false
   const answers = payload.answer.answers
   if (answers.length !== pending.questions.length) return false
+  if (payload.answer.automatic === true) {
+    if (pending.deadline === undefined || Date.now() < pending.deadline.expiresAt) return false
+    const expected = automaticAnswerForQuestions(pending.questions).answers
+    if (JSON.stringify(answers) !== JSON.stringify(expected)) return false
+  }
   return answers.every((answer, index) => {
     const question = pending.questions[index] as AskUserQuestionItem
     if (answer.id !== question.id) return false

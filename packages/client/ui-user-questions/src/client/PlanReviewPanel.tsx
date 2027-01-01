@@ -52,6 +52,7 @@ export function PlanReviewPanel({ pending, review, t }: PlanReviewPanelProps) {
   const automaticAnswer = useMemo(() => automaticAnswerForQuestion({
     id: review.id,
     question: review.question,
+    intent: { kind: 'plan-review', approve: review.approve.label },
     options: [review.approve, ...(decline === undefined ? [] : [decline])],
   }), [decline, review.approve, review.id, review.question])
   const settle = useCallback((send: () => Promise<void>): void => {

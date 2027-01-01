@@ -577,6 +577,8 @@ it('preserves native visual option data in a question and rejects arbitrary styl
     { label: 'Warm', visual: { kind: 'palette', colors: ['#AABBCC', '#FF5500'], caption: 'Warm colors' } },
     { label: 'Fast', visual: { kind: 'comparison', metrics: [{ label: 'Time', value: '2 min' }] } },
   ] }
+  expect(askUserQuestionItemSchema.parse({ ...q, requireHuman: true })).toEqual({ ...q, requireHuman: true })
+  expect(askUserQuestionItemSchema.safeParse({ ...q, requireHuman: 'true' }).success).toBe(false)
   expect(askUserQuestionItemSchema.parse(q)).toEqual(q)
   expect(askUserQuestionItemSchema.safeParse({ ...q, options: [{ label: 'Unsafe',
     visual: { kind: 'palette', colors: ['#FFFFFF', 'url(https://example.invalid/a)'] } }] }).success).toBe(false)

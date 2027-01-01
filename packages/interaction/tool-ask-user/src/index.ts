@@ -7,7 +7,7 @@
  */
 
 import type { Context } from '@phoenix-ai/cordis'
-import { defineTool, ToolArgsError } from '@phoenix-ai/dsh-tools'
+import { defineTool, ToolArgsError, type ToolRunContext } from '@phoenix-ai/dsh-tools'
 import '@phoenix-ai/dsh-user-questions'
 import { isAskUserQuestionVisual } from '@phoenix-ai/dsh-user-questions/types'
 import { registerClinicalLongitudinalTool } from './clinical-tools.ts'
@@ -17,10 +17,30 @@ export const inject = ['tools', 'userQuestions']
 
 const description = 'Ask the user a concise question when you need confirmation, a choice, or missing information before proceeding. '
   + 'Send one or more questions, each with a stable id that will be echoed in the answer. '
-  + 'If the user does not answer within one minute, Phoenix applies the safest recommended option; mark that option with recommended=true. '
+  + 'For a low-risk decision where the user permits autonomous continuation, Phoenix applies the safest recommended option after one minute. '
+  + 'If the user wants to decide personally or says to wait for their choice, set require_human=true: do not use an automatic answer or proceed without them. '
   + 'An automatic answer is only a decision for this step: it never completes, cancels, or blocks an active mission. '
   + 'Use it, change strategy when needed, and continue until the requested deliverable is verified. '
   + 'For health symptoms, history, medication, consent, finances or other sensitive questions set sensitive=true: expiry then returns no answer, never an inferred fact or consent.'
+
+function explicitlyWaitsForHuman(exec: ToolRunContext): boolean {
+  const events = exec.agent?.session.events ?? []
+  const start = events.findLastIndex(event => event.type === 'turn/start')
+  if (start < 0) return false
+  const human = events.slice(start + 1).findLast(event => event.type === 'user/message' && event.data.source.kind === 'user')
+  if (human?.type !== 'user/message') return false
+  const text = human.data.content.filter(block => block.type === 'text').map(block => block.text).join('\n')
+    .normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  return text.split(/[.!?;\n]+/u).some((clause) => {
+    if (/\b(?:no|not|don't|do not)\s+(?:esperes|esperar|wait)\b/u.test(clause)) return false
+    return /\b(?:espera|aguarda)\s+mi\s+(?:decision|eleccion|respuesta|confirmacion)\b/u.test(clause)
+      || /\b(?:espera|aguarda)\s+(?:a|hasta)\s+que\s+(?:yo\s+|te\s+)?(?:decida|elija|responda|confirme|diga)\b/u.test(clause)
+      || /\bno\s+(?:elijas|decidas|selecciones)\s+(?:por mi|automaticamente)\b/u.test(clause)
+      || /\bwait\s+for\s+my\s+(?:decision|choice|answer|response|confirmation)\b/u.test(clause)
+      || /\bwait\s+until\s+i\s+(?:decide|choose|respond|confirm|answer)\b/u.test(clause)
+      || /\b(?:do not|don't)\s+(?:choose|select|decide)\s+(?:for me|automatically)\b/u.test(clause)
+  })
+}
 
 export function apply(ctx: Context): void {
   ctx.tools.register(defineTool({
@@ -75,6 +95,10 @@ export function apply(ctx: Context): void {
                 },
               },
             },
+            require_human: {
+              type: 'boolean',
+              description: 'When true, leave the decision open until the user explicitly answers or cancels. Use whenever they ask you to wait for their choice; never infer consent.',
+            },
             sensitive: {
               type: 'boolean',
               description: 'Mark sensitive clinical, identity, consent, or other personal questions. On expiration, no option is selected; do not treat an automatic answer as a patient statement.',
@@ -122,6 +146,7 @@ export function apply(ctx: Context): void {
       ))) {
         throw new ToolArgsError(['Unsupported option visual. Use bounded HEX colors or literal comparison label/value pairs.'])
       }
+      const humanWait = explicitlyWaitsForHuman(exec)
       const result = await ctx.userQuestions.ask({
         questions: args.questions.map(question => ({
           id: question.id,
@@ -136,6 +161,7 @@ export function apply(ctx: Context): void {
           })) } : {},
           ...question.multi_select !== undefined ? { multiSelect: question.multi_select } : {},
           ...question.sensitive !== undefined ? { sensitive: question.sensitive } : {},
+          ...humanWait || question.require_human === true ? { requireHuman: true } : {},
         })),
         ...exec.agent !== undefined ? { agent: exec.agent } : {},
         signal: exec.signal,

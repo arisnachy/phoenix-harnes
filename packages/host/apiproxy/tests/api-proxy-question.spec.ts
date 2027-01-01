@@ -20,7 +20,7 @@ async function harness(): Promise<{ ctx: Context; api: ApiProxy }> {
 
 function agent(ctx: Context): Agent {
   const session = ctx.sessions.create()
-  const value = { id: session.id, session, status: 'idle', ctx } as Agent
+  const value = { id: session.id, session, status: 'idle', ctx, inbox: { hasPending: false } } as Agent
   ctx.agents.register(value)
   return value
 }
@@ -96,6 +96,33 @@ describe('question response validation', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('keeps human-only decisions pending past one minute and refuses an automatic submitted answer', async () => {
+    vi.useFakeTimers()
+    const abort = new AbortController()
+    const reconnect = new AbortController()
+    try {
+      const { ctx, api } = await harness()
+      const mux = openMux(api, abort)
+      const asked = ctx.userQuestions.ask({ agent: agent(ctx), questions: [{
+        id: 'style', question: 'Choose your style', requireHuman: true,
+        options: [{ label: 'A', recommended: true }, { label: 'B' }],
+      }] })
+      const envelope = await mux.waitForQuestion()
+      expect(envelope.payload.deadline).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(mux.envelopes.some(item => item.payload.type === 'question/resolved')).toBe(false)
+      abort.abort()
+      const resumed = await openMux(api, reconnect).waitForQuestion()
+      expect(resumed.rpcId).toBe(envelope.rpcId)
+      expect(resumed.payload.deadline).toBeUndefined()
+      expect(await api.respond({ type: 'client-response', rpcId: envelope.rpcId, result: { ok: true, value: {
+        sessionId: envelope.payload.sessionId, answer: { automatic: true, answers: [{ id: 'style', selected: ['A'] }] },
+      } } })).toEqual({ accepted: false, reason: 'bad-response' })
+      expect(await api.respond(answer(resumed, ['B']))).toEqual({ accepted: true })
+      await expect(asked).resolves.toEqual({ answers: [{ id: 'style', selected: ['B'] }] })
+    } finally { abort.abort(); reconnect.abort(); vi.useRealTimers() }
   })
 
   it('accepts selected options with custom text for multi-select questions', async () => {

@@ -58,7 +58,7 @@ This table connects model-visible tool names to the plugin package and service s
 
 ### `ask_user_question`
 
-Ask the user a concise question when you need confirmation, a choice, or missing information before proceeding. Send one or more questions, each with a stable id that will be echoed in the answer. If the user does not answer within one minute, Phoenix applies the safest recommended option; mark that option with recommended=true. An automatic answer is only a decision for this step: it never completes, cancels, or blocks an active mission. Use it, change strategy when needed, and continue until the requested deliverable is verified. For health symptoms, history, medication, consent, finances or other sensitive questions set sensitive=true: expiry then returns no answer, never an inferred fact or consent.
+Ask the user a concise question when you need confirmation, a choice, or missing information before proceeding. Send one or more questions, each with a stable id that will be echoed in the answer. For a low-risk decision where the user permits autonomous continuation, Phoenix applies the safest recommended option after one minute. If the user wants to decide personally or says to wait for their choice, set require_human=true: do not use an automatic answer or proceed without them. An automatic answer is only a decision for this step: it never completes, cancels, or blocks an active mission. Use it, change strategy when needed, and continue until the requested deliverable is verified. For health symptoms, history, medication, consent, finances or other sensitive questions set sensitive=true: expiry then returns no answer, never an inferred fact or consent.
 
 ```json
 {
@@ -159,6 +159,10 @@ Ask the user a concise question when you need confirmation, a choice, or missing
                 "label"
               ]
             }
+          },
+          "require_human": {
+            "type": "boolean",
+            "description": "When true, leave the decision open until the user explicitly answers or cancels. Use whenever they ask you to wait for their choice; never infer consent."
           },
           "sensitive": {
             "type": "boolean",

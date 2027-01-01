@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-08-31-automatic-question-continuation.md
-2026-08-31-automatic-question-continuation.md: 7d69faed3fc80a728e9bd5a53588be0d4e3deacd
-2026-08-31-automatic-question-continuation.zh.md: bacb4d4664b85e75388597ad58b291b53242a8d9
+2026-08-31-automatic-question-continuation.md: 8d19e4c3b2a3271ea08a271a083c2b8f1f363ca8
+2026-08-31-automatic-question-continuation.zh.md: b0399694ea7c65eb81ab8e7091a554d262e9cf84

@@ -65,3 +65,5 @@ Append-only; newly visible content follows the reusable request prefix and does 
 Set `sensitive: true` for symptoms, clinical history, treatments, consent, identity or any question whose answer must come from a human. The existing 60-second ASK countdown remains visible; on expiry it returns `{ selected: [] }` and `automatic: true` rather than choosing a diagnosis, symptom, drug or consent. The ordinary decision flow is unchanged.
 
 The optional `clinical_longitudinal` tool can create a pseudonymous patient ID, request explicit ASK consent before encrypted recording, and retrieve a patient-scoped dated timeline and same-unit lab deltas. It requires a separately configured local vault key; Phoenix does not silently save clinical data.
+
+**Explicit human decisions.** Set `require_human: true` when the owner wants to choose personally. PHOENIX also recognizes an explicit wait request in the current human message. The live question has no automatic deadline; the owner can answer, skip or cancel. A recommendation does not substitute for consent. It does not yet persist pending calls across a Host restart.

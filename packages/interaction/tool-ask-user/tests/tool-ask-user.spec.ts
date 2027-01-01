@@ -140,6 +140,41 @@ describe('ask_user_question tool', () => {
     expect(seen).toHaveLength(1)
     await ctx.fiber.dispose()
   })
+  it.each([
+    { text: 'Pregúntame cuál elijo y espera mi decisión.', requireHuman: true, flag: undefined },
+    { text: 'Wait for my choice.', requireHuman: true, flag: false },
+    { text: 'Espera hasta que te confirme.', requireHuman: true, flag: undefined },
+    { text: 'No esperes mi respuesta; elige la opción segura.', requireHuman: false, flag: undefined },
+    { text: 'Choose a style.', requireHuman: true, flag: true },
+    { text: 'Choose a style.', requireHuman: false, flag: undefined },
+  ])('honors explicit human wait wording: $text', async ({ text, requireHuman, flag }) => {
+    const ctx = await setup()
+    const seen: AskUserQuestionRequest[] = []
+    ctx.userQuestions.registerProvider({ async ask(request) {
+      seen.push(request)
+      return { answers: [{ id: 'style', selected: ['B'] }] }
+    } })
+    const own = stubAgent('ask-wait')
+    ctx.agents.enter(own, undefined)
+    Object.assign(own.session, { events: [
+      { type: 'turn/start', data: {} },
+      { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text }] } },
+      { type: 'user/message', data: { source: { kind: 'plugin' }, content: [{ type: 'text', text: 'Choose a default.' }] } },
+    ] })
+    const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('ask-wait'), name: 'ask_user_question', agent: own,
+      arguments: { questions: [{ id: 'style', question: 'Choose', ...flag === undefined ? {} : { require_human: flag }, options: [{ label: 'A', recommended: true }, { label: 'B' }] }] },
+    })
+    expect(result.isError).toBe(false)
+    if (requireHuman) {
+      expect(seen[0]?.questions[0]).toMatchObject({ requireHuman: true })
+      expect(seen[0]?.deadline).toBeUndefined()
+    } else {
+      expect(seen[0]?.questions[0]?.requireHuman).toBeUndefined()
+      expect(seen[0]?.deadline).toBeDefined()
+    }
+    await ctx.fiber.dispose()
+  })
+
   it('forwards sensitive questions to the existing ASK provider', async () => {
     const ctx = await setup()
     const seen: AskUserQuestionRequest[] = []
