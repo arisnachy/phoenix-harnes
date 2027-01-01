@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "95442c7579aa3438d73a4581428302bec58873c9",
-  "publishedAt": "2027-01-01T04:42:04Z",
+  "sourceCommit": "a5357aed112214a01940284545f38b1de7f5da27",
+  "publishedAt": "2027-01-01T05:04:23Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "a5357aed112214a01940284545f38b1de7f5da27",
+      "publishedAt": "2027-01-01T05:04:23Z",
+      "summary": "Recover recurring resident observations after exhausted retries (#2904)",
+      "prNumber": 2904,
+      "changes": [
+        "Recover recurring resident observations after exhausted retries (#2904)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "95442c7579aa3438d73a4581428302bec58873c9",
       "publishedAt": "2027-01-01T04:42:04Z",
