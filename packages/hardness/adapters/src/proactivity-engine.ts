@@ -715,148 +715,196 @@ export class ProactivityEngine {
   async create(input: CreateProactivityTaskInput): Promise<ProactivityTask> {
     return this.exclusive(async () => {
       const snapshot = await this.snapshot()
-      const now = new Date().toISOString()
-      const recurrence = input.recurrence ?? { kind: 'once' as const }
-      if (recurrence.kind === 'interval') finitePositive(recurrence.everyMs, 'recurrence.everyMs')
-      if (recurrence.kind === 'calendar') {
-        finitePositive(recurrence.every, 'recurrence.every')
-        if (recurrence.timezone !== undefined) canonicalTimezone(recurrence.timezone, 'recurrence.timezone')
-      }
-      if (recurrence.kind === 'yearly') {
-        finitePositive(recurrence.everyYears, 'recurrence.everyYears')
-        if (recurrence.timezone !== undefined) canonicalTimezone(recurrence.timezone, 'recurrence.timezone')
-      }
-      if ((input.prepareLeadMs === undefined) !== (input.preparationInstruction === undefined)) {
-        throw new Error('preparationInstruction and prepareLeadMs must be supplied together')
-      }
-      if (input.missionScope !== undefined
-        && (!Number.isSafeInteger(input.missionScope.epoch) || input.missionScope.epoch < 0)) {
-        throw new Error('invalid missionScope.epoch')
-      }
-      const normalizedRecurrence: ProactivityRecurrence = recurrence.kind === 'yearly'
-        ? {
-          kind: 'yearly',
-          everyYears: recurrence.everyYears,
-          ...(recurrence.timezone === undefined ? {} : { timezone: canonicalTimezone(recurrence.timezone, 'recurrence.timezone') }),
-        }
-        : recurrence.kind === 'calendar'
-          ? {
-            kind: 'calendar',
-            unit: recurrence.unit,
-            every: recurrence.every,
-            ...(recurrence.timezone === undefined ? {} : { timezone: canonicalTimezone(recurrence.timezone, 'recurrence.timezone') }),
-            ...(recurrence.unit === 'month' ? {
-              anchorDay: recurrence.timezone === undefined
-                ? new Date(iso(input.runAt, 'runAt')).getUTCDate()
-                : zonedParts(Date.parse(input.runAt), recurrence.timezone).day,
-            } : {}),
-          }
-          : { ...recurrence }
-      if (input.executionPolicy === 'companion-local' && (input.delivery !== 'work' || input.condition !== undefined)) throw new Error('companion-local requires private work without a condition watch')
-      if (input.executionPolicy === 'companion-resident' && (input.createdBy !== 'system' || input.delivery !== 'work' || input.condition !== undefined || input.preparationInstruction !== undefined)) throw new Error('invalid companion-resident policy')
-      const nativeReminderText=parseNativeReminder({ ...input,delivery:input.delivery??'chat',
-        visibility:input.visibility??'visible',catchUp:input.catchUp??'latest' },normalizedRecurrence)
-      const calendarReminder = parseBoundCalendar({ ...input, catchUp: input.catchUp ?? 'latest' }, normalizedRecurrence, nativeReminderText)
-      const initiativeRequest:unknown=input.companionInitiative
-      const draftsRequest:unknown=input.companionInitiativeDrafts
-      const rawName: unknown = input.companionInitiativeName
-      if (rawName !== undefined && initiativeRequest !== true) throw new Error('invalid initiative name scope')
-      const name = rawName === undefined ? undefined : initiativeName(rawName)
-      if(draftsRequest!==undefined&&(draftsRequest!==true||initiativeRequest!==true))throw Error('invalid initiative draft scope')
-      if (initiativeRequest !== undefined) {
-        if (initiativeRequest !== true || input.createdBy !== 'user' || input.executionPolicy !== 'companion-local'
-          || input.delivery !== 'work' || !input.targetAgentId || input.companionLocalVideo !== undefined
-          || input.condition !== undefined || input.preparationInstruction !== undefined || input.missionScope !== undefined
-          || input.recipient !== undefined || (input.visibility !== undefined && input.visibility !== 'visible')
-          || normalizedRecurrence.kind !== 'interval' || normalizedRecurrence.everyMs < 300000 || normalizedRecurrence.everyMs > 3600000) {
-          throw new Error('invalid initiative scope or recurrence')
-        }
-        const active = snapshot.tasks.filter(item => item.initiative !== undefined && item.status !== 'cancelled' && item.status !== 'completed')
-        const existing = active.find(item => name === undefined ? item.initiative?.name === undefined
-          : item.targetAgentId === input.targetAgentId && item.initiative?.name?.toLowerCase() === name.toLowerCase())
-        if (existing !== undefined) {
-          if (existing.targetAgentId === input.targetAgentId && existing.instruction === input.instruction
-            && (existing.initiative?.draftsAllowed===true)===(draftsRequest===true)
-            && JSON.stringify(existing.recurrence) === JSON.stringify(normalizedRecurrence)) return cloneTask(existing)
-          throw new Error('A standing Finix initiative already exists; steer or pause it instead')
-        }
-        if (active.length >= MAX_ACTIVE_INITIATIVES) throw new Error('Finix initiative capacity reached; cancel an existing initiative first')
-      }
-      const task: ProactivityTask = {
-        id: nonEmpty(this.id(), 'id'),
-        title: nonEmpty(input.title, 'title'),
-        instruction: nonEmpty(input.instruction, 'instruction'),
-        createdBy: input.createdBy,
-        createdAt: now,
-        updatedAt: now,
-        nextRunAt: iso(input.runAt, 'runAt'),
-        recurrence: normalizedRecurrence,
-        catchUp: input.catchUp ?? 'latest',
-        visibility: input.visibility ?? 'visible',
-        ...(input.revealAt === undefined ? {} : { revealAt: iso(input.revealAt, 'revealAt') }),
-        ...(input.preparationInstruction === undefined ? {} : { preparationInstruction: nonEmpty(input.preparationInstruction, 'preparationInstruction') }),
-        ...(input.prepareLeadMs === undefined ? {} : { prepareLeadMs: finitePositive(input.prepareLeadMs, 'prepareLeadMs') }),
-        ...(input.condition === undefined ? {} : { condition: nonEmpty(input.condition, 'condition') }),
-        delivery: input.delivery ?? 'chat',
-        senderIdentity: input.senderIdentity ?? 'auto',
-        ...(input.recipient === undefined ? {} : { recipient: nonEmpty(input.recipient, 'recipient') }),
-        ...(input.targetAgentId === undefined ? {} : { targetAgentId: nonEmpty(input.targetAgentId, 'targetAgentId') }),
-        ...(input.executionPolicy === undefined ? {} : { executionPolicy: input.executionPolicy }),
-        ...(input.companionLocalVideo === true ? { companionLocalVideo: true } : {}),
-        ...(nativeReminderText===undefined?{}:{ nativeReminderText }),
-        ...(calendarReminder === undefined ? {} : { calendarReminder }),
-        ...(input.companionInitiative === true ? { initiative: { revision:0, guidance:[],
-          ...(name === undefined ? {} : { name }),
-          ...(draftsRequest===true?{ draftsAllowed:true as const }:{}) } } : {}),
-        ...(input.missionScope === undefined || input.createdBy === 'user' ? {} : {
-          missionScope: {
-            sessionId: nonEmpty(input.missionScope.sessionId, 'missionScope.sessionId'),
-            missionId: nonEmpty(input.missionScope.missionId, 'missionScope.missionId'),
-            epoch: input.missionScope.epoch,
-          },
-        }),
-        ...(input.attentionMode === undefined ? {} : { attentionMode: input.attentionMode }),
-        ...(input.attentionPriority === undefined ? {} : { attentionPriority: input.attentionPriority }),
-        ...(input.attentionText === undefined ? {} : { attentionText: boundedNonEmpty(input.attentionText, 'attentionText', 320) }),
-        status: 'scheduled',
-        history: [],
-      }
-      // Phoenix-created follow-ups are idempotent while the same mission is
-      // active. User-requested copies remain deliberate and are not collapsed.
-      if (task.createdBy !== 'user') {
-        const equivalent = snapshot.tasks.find(candidate =>
-          candidate.createdBy !== 'user'
-          && (candidate.status === 'scheduled' || candidate.status === 'running' || candidate.status === 'paused')
-          && candidate.title === task.title
-          && candidate.instruction === task.instruction
-          && candidate.condition === task.condition
-          && candidate.delivery === task.delivery
-          && candidate.recipient === task.recipient
-          && candidate.targetAgentId === task.targetAgentId
-          && candidate.executionPolicy === task.executionPolicy
-          && candidate.missionScope?.missionId === task.missionScope?.missionId
-          && candidate.missionScope?.epoch === task.missionScope?.epoch
-          && JSON.stringify(candidate.recurrence) === JSON.stringify(task.recurrence))
-        if (equivalent !== undefined) return cloneTask(equivalent)
-      }
-      if (task.calendarReminder !== undefined) {
-        const key = calendarReminderKey(task.calendarReminder)
-        const same = snapshot.tasks.find(candidate => candidate.calendarReminder !== undefined
-          && calendarReminderKey(candidate.calendarReminder) === key)
-        if (same !== undefined) return cloneTask(same)
-      }
-      if(task.nativeReminderText!==undefined && task.calendarReminder === undefined){
-        const same=snapshot.tasks.find(candidate=>candidate.calendarReminder === undefined
-          &&candidate.nativeReminderText===task.nativeReminderText
-          &&candidate.targetAgentId===task.targetAgentId&&candidate.nextRunAt===task.nextRunAt&&candidate.catchUp===task.catchUp
-          &&JSON.stringify(candidate.recurrence)===JSON.stringify(task.recurrence)
-          &&['scheduled','running','paused'].includes(candidate.status))
-        if(same!==undefined)return cloneTask(same)
-      }
-      if (snapshot.tasks.some(candidate => candidate.id === task.id)) throw new Error(`duplicate proactivity task id: ${task.id}`)
-      await this.commit([...snapshot.tasks, task])
-      return cloneTask(task)
+      const planned = this.planCreate(input, snapshot)
+      if (planned.added) await this.commit([...snapshot.tasks, planned.task])
+      return cloneTask(planned.task)
     })
+  }
+
+  /**
+   * Atomically start distinct reviewed named initiatives without replacing existing work.
+   * @param owner - Exact authorized conversation identity.
+   * @param lines - One to four reviewed goals with cadence and optional inert drafts.
+   * @returns The exact preserved or newly scheduled tasks in the reviewed order.
+   */
+  async createInitiativePortfolio(
+    owner: string, lines: readonly { name: string; goal: string; everyMinutes: number; drafts: boolean }[],
+  ): Promise<ProactivityTask[]> {
+    return this.exclusive(async () => {
+      const targetAgentId = nonEmpty(owner, 'owner')
+      if (lines.length < 1 || lines.length > MAX_ACTIVE_INITIATIVES) throw Error('Finix portfolio must include one to four named initiatives')
+      const original = await this.snapshot()
+      const tasks = [...original.tasks]
+      const results: ProactivityTask[] = []
+      const names = new Set<string>()
+      const now = new Date().toISOString()
+      for (const line of lines) {
+        const name = initiativeName(line.name)
+        if (names.has(name.toLowerCase())) throw Error('Finix portfolio names must be distinct')
+        names.add(name.toLowerCase())
+        const goal = boundedNonEmpty(line.goal, 'goal', 1500)
+        if (!Number.isSafeInteger(line.everyMinutes) || line.everyMinutes < 5 || line.everyMinutes > 60 || typeof line.drafts !== 'boolean') {
+          throw Error('Finix initiative cadence or draft scope invalid')
+        }
+        const planned = this.planCreate({
+          title: name, instruction: goal, createdBy: 'user', runAt: now, targetAgentId,
+          recurrence: { kind: 'interval', everyMs: line.everyMinutes * 60_000 }, catchUp: 'latest',
+          delivery: 'work', executionPolicy: 'companion-local', visibility: 'visible',
+          companionInitiative: true, companionInitiativeName: name,
+          ...(line.drafts ? { companionInitiativeDrafts: true as const } : {}), attentionMode: 'result',
+        }, { version: 1, tasks })
+        if (planned.added) tasks.push(planned.task)
+        results.push(planned.task)
+      }
+      // One store commit after all validation, capacity and conflict checks. No intermediate state is visible.
+      if (tasks.length !== original.tasks.length) await this.commit(tasks)
+      return results.map(cloneTask)
+    })
+  }
+
+  private planCreate(input: CreateProactivityTaskInput, snapshot: ProactivitySnapshot): { task: ProactivityTask; added: boolean } {
+    const now = new Date().toISOString()
+    const recurrence = input.recurrence ?? { kind: 'once' as const }
+    if (recurrence.kind === 'interval') finitePositive(recurrence.everyMs, 'recurrence.everyMs')
+    if (recurrence.kind === 'calendar') {
+      finitePositive(recurrence.every, 'recurrence.every')
+      if (recurrence.timezone !== undefined) canonicalTimezone(recurrence.timezone, 'recurrence.timezone')
+    }
+    if (recurrence.kind === 'yearly') {
+      finitePositive(recurrence.everyYears, 'recurrence.everyYears')
+      if (recurrence.timezone !== undefined) canonicalTimezone(recurrence.timezone, 'recurrence.timezone')
+    }
+    if ((input.prepareLeadMs === undefined) !== (input.preparationInstruction === undefined)) {
+      throw new Error('preparationInstruction and prepareLeadMs must be supplied together')
+    }
+    if (input.missionScope !== undefined
+      && (!Number.isSafeInteger(input.missionScope.epoch) || input.missionScope.epoch < 0)) {
+      throw new Error('invalid missionScope.epoch')
+    }
+    const normalizedRecurrence: ProactivityRecurrence = recurrence.kind === 'yearly'
+      ? {
+        kind: 'yearly',
+        everyYears: recurrence.everyYears,
+        ...(recurrence.timezone === undefined ? {} : { timezone: canonicalTimezone(recurrence.timezone, 'recurrence.timezone') }),
+      }
+      : recurrence.kind === 'calendar'
+        ? {
+          kind: 'calendar',
+          unit: recurrence.unit,
+          every: recurrence.every,
+          ...(recurrence.timezone === undefined ? {} : { timezone: canonicalTimezone(recurrence.timezone, 'recurrence.timezone') }),
+          ...(recurrence.unit === 'month' ? {
+            anchorDay: recurrence.timezone === undefined
+              ? new Date(iso(input.runAt, 'runAt')).getUTCDate()
+              : zonedParts(Date.parse(input.runAt), recurrence.timezone).day,
+          } : {}),
+        }
+        : { ...recurrence }
+    if (input.executionPolicy === 'companion-local' && (input.delivery !== 'work' || input.condition !== undefined)) throw new Error('companion-local requires private work without a condition watch')
+    if (input.executionPolicy === 'companion-resident' && (input.createdBy !== 'system' || input.delivery !== 'work' || input.condition !== undefined || input.preparationInstruction !== undefined)) throw new Error('invalid companion-resident policy')
+    const nativeReminderText=parseNativeReminder({ ...input,delivery:input.delivery??'chat',
+      visibility:input.visibility??'visible',catchUp:input.catchUp??'latest' },normalizedRecurrence)
+    const calendarReminder = parseBoundCalendar({ ...input, catchUp: input.catchUp ?? 'latest' }, normalizedRecurrence, nativeReminderText)
+    const initiativeRequest:unknown=input.companionInitiative
+    const draftsRequest:unknown=input.companionInitiativeDrafts
+    const rawName: unknown = input.companionInitiativeName
+    if (rawName !== undefined && initiativeRequest !== true) throw new Error('invalid initiative name scope')
+    const name = rawName === undefined ? undefined : initiativeName(rawName)
+    if(draftsRequest!==undefined&&(draftsRequest!==true||initiativeRequest!==true))throw Error('invalid initiative draft scope')
+    if (initiativeRequest !== undefined) {
+      if (initiativeRequest !== true || input.createdBy !== 'user' || input.executionPolicy !== 'companion-local'
+        || input.delivery !== 'work' || !input.targetAgentId || input.companionLocalVideo !== undefined
+        || input.condition !== undefined || input.preparationInstruction !== undefined || input.missionScope !== undefined
+        || input.recipient !== undefined || (input.visibility !== undefined && input.visibility !== 'visible')
+        || normalizedRecurrence.kind !== 'interval' || normalizedRecurrence.everyMs < 300000 || normalizedRecurrence.everyMs > 3600000) {
+        throw new Error('invalid initiative scope or recurrence')
+      }
+      const active = snapshot.tasks.filter(item => item.initiative !== undefined && item.status !== 'cancelled' && item.status !== 'completed')
+      const existing = active.find(item => name === undefined ? item.initiative?.name === undefined
+        : item.targetAgentId === input.targetAgentId && item.initiative?.name?.toLowerCase() === name.toLowerCase())
+      if (existing !== undefined) {
+        if (existing.targetAgentId === input.targetAgentId && existing.instruction === input.instruction
+          && (existing.initiative?.draftsAllowed===true)===(draftsRequest===true)
+          && JSON.stringify(existing.recurrence) === JSON.stringify(normalizedRecurrence)) {
+          return { task: cloneTask(existing), added: false }
+        }
+        throw new Error('A standing Finix initiative already exists; steer or pause it instead')
+      }
+      if (active.length >= MAX_ACTIVE_INITIATIVES) throw new Error('Finix initiative capacity reached; cancel an existing initiative first')
+    }
+    const task: ProactivityTask = {
+      id: nonEmpty(this.id(), 'id'),
+      title: nonEmpty(input.title, 'title'),
+      instruction: nonEmpty(input.instruction, 'instruction'),
+      createdBy: input.createdBy,
+      createdAt: now,
+      updatedAt: now,
+      nextRunAt: iso(input.runAt, 'runAt'),
+      recurrence: normalizedRecurrence,
+      catchUp: input.catchUp ?? 'latest',
+      visibility: input.visibility ?? 'visible',
+      ...(input.revealAt === undefined ? {} : { revealAt: iso(input.revealAt, 'revealAt') }),
+      ...(input.preparationInstruction === undefined ? {} : { preparationInstruction: nonEmpty(input.preparationInstruction, 'preparationInstruction') }),
+      ...(input.prepareLeadMs === undefined ? {} : { prepareLeadMs: finitePositive(input.prepareLeadMs, 'prepareLeadMs') }),
+      ...(input.condition === undefined ? {} : { condition: nonEmpty(input.condition, 'condition') }),
+      delivery: input.delivery ?? 'chat',
+      senderIdentity: input.senderIdentity ?? 'auto',
+      ...(input.recipient === undefined ? {} : { recipient: nonEmpty(input.recipient, 'recipient') }),
+      ...(input.targetAgentId === undefined ? {} : { targetAgentId: nonEmpty(input.targetAgentId, 'targetAgentId') }),
+      ...(input.executionPolicy === undefined ? {} : { executionPolicy: input.executionPolicy }),
+      ...(input.companionLocalVideo === true ? { companionLocalVideo: true } : {}),
+      ...(nativeReminderText===undefined?{}:{ nativeReminderText }),
+      ...(calendarReminder === undefined ? {} : { calendarReminder }),
+      ...(input.companionInitiative === true ? { initiative: { revision:0, guidance:[],
+        ...(name === undefined ? {} : { name }),
+        ...(draftsRequest===true?{ draftsAllowed:true as const }:{}) } } : {}),
+      ...(input.missionScope === undefined || input.createdBy === 'user' ? {} : {
+        missionScope: {
+          sessionId: nonEmpty(input.missionScope.sessionId, 'missionScope.sessionId'),
+          missionId: nonEmpty(input.missionScope.missionId, 'missionScope.missionId'),
+          epoch: input.missionScope.epoch,
+        },
+      }),
+      ...(input.attentionMode === undefined ? {} : { attentionMode: input.attentionMode }),
+      ...(input.attentionPriority === undefined ? {} : { attentionPriority: input.attentionPriority }),
+      ...(input.attentionText === undefined ? {} : { attentionText: boundedNonEmpty(input.attentionText, 'attentionText', 320) }),
+      status: 'scheduled',
+      history: [],
+    }
+    // Phoenix-created follow-ups are idempotent while the same mission is
+    // active. User-requested copies remain deliberate and are not collapsed.
+    if (task.createdBy !== 'user') {
+      const equivalent = snapshot.tasks.find(candidate =>
+        candidate.createdBy !== 'user'
+        && (candidate.status === 'scheduled' || candidate.status === 'running' || candidate.status === 'paused')
+        && candidate.title === task.title
+        && candidate.instruction === task.instruction
+        && candidate.condition === task.condition
+        && candidate.delivery === task.delivery
+        && candidate.recipient === task.recipient
+        && candidate.targetAgentId === task.targetAgentId
+        && candidate.executionPolicy === task.executionPolicy
+        && candidate.missionScope?.missionId === task.missionScope?.missionId
+        && candidate.missionScope?.epoch === task.missionScope?.epoch
+        && JSON.stringify(candidate.recurrence) === JSON.stringify(task.recurrence))
+      if (equivalent !== undefined) return { task: cloneTask(equivalent), added: false }
+    }
+    if (task.calendarReminder !== undefined) {
+      const key = calendarReminderKey(task.calendarReminder)
+      const same = snapshot.tasks.find(candidate => candidate.calendarReminder !== undefined
+        && calendarReminderKey(candidate.calendarReminder) === key)
+      if (same !== undefined) return { task: cloneTask(same), added: false }
+    }
+    if(task.nativeReminderText!==undefined && task.calendarReminder === undefined){
+      const same=snapshot.tasks.find(candidate=>candidate.calendarReminder === undefined
+        &&candidate.nativeReminderText===task.nativeReminderText
+        &&candidate.targetAgentId===task.targetAgentId&&candidate.nextRunAt===task.nextRunAt&&candidate.catchUp===task.catchUp
+        &&JSON.stringify(candidate.recurrence)===JSON.stringify(task.recurrence)
+        &&['scheduled','running','paused'].includes(candidate.status))
+      if(same!==undefined)return { task: cloneTask(same), added: false }
+    }
+    if (snapshot.tasks.some(candidate => candidate.id === task.id)) throw new Error(`duplicate proactivity task id: ${task.id}`)
+    return { task, added: true }
   }
 
   /**

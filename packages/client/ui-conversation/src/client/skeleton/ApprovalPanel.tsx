@@ -93,7 +93,7 @@ function ApprovalFlow({ pending, command, t }: {
             deadline={pending.deadline}
             onExpire={answer}
             onChoose={answer}
-            labels={{ allow: t('approval.allowOnce'), reject: t('approval.reject'), automatic: t('approval.waiting'), seconds: 'seconds remaining' }}
+            labels={{ allow: t('approval.allowOnce'), reject: t('approval.reject'), automatic: t('approval.automatic'), seconds: t('approval.secondsRemaining') }}
           />}
       </div>
     </div>

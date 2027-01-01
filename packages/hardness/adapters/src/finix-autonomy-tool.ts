@@ -17,6 +17,21 @@ function parameters(value: unknown): { goal: string; everyMinutes: number; draft
   return { goal, everyMinutes, drafts:raw.drafts===true, ...(name === undefined ? {} : { name }) }
 }
 
+function portfolioParameters(value: unknown): { name: string; goal: string; everyMinutes: number; drafts: boolean }[] {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new ToolArgsError(['Invalid Finix portfolio'])
+  const entry = value as Record<string, unknown>
+  if (Object.keys(entry).some(key => key !== 'operation' && key !== 'initiatives') || !Array.isArray(entry.initiatives)
+    || entry.initiatives.length < 1 || entry.initiatives.length > 4) throw new ToolArgsError(['Review one to four named initiatives'])
+  const names = new Set<string>()
+  return (entry.initiatives as unknown[]).map((item) => {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)
+      || Object.keys(item).some(key => !['name', 'goal', 'everyMinutes', 'drafts'].includes(key))) throw new ToolArgsError(['Invalid portfolio initiative fields'])
+    const parsed = parameters(item)
+    if (parsed.name === undefined || names.has(parsed.name.toLowerCase())) throw new ToolArgsError(['Every initiative needs a distinct name'])
+    names.add(parsed.name.toLowerCase())
+    return { ...parsed, name: parsed.name }
+  })
+}
 /** Standing work and its exact goal/destination need a visible human review.
  * @param ctx - Host tool registry context.
  * @returns Disposer for the exact persistent-initiative approval hook.
@@ -27,9 +42,22 @@ export function installFinixAutonomyApproval(ctx: Context): () => void {
     const prior = await next()
     if (prior.kind === 'deny') return prior
     const raw:unknown=exec.arguments
-    if(raw===null||typeof raw!=='object'||Array.isArray(raw)||(raw as { operation?:unknown }).operation!=='start')return prior
+    if(raw===null||typeof raw!=='object'||Array.isArray(raw))return prior
+    const operation=(raw as { operation?:unknown }).operation
+    if(operation!=='start'&&operation!=='start-portfolio')return prior
     if (!exec.agent?.id) return { kind:'deny', reason:'An authorized owner conversation is required' }
     try {
+      if (operation === 'start-portfolio') {
+        if (exec.agent.session.header.origin === 'subagent') return { kind:'deny', reason:'An authorized root conversation must review the portfolio' }
+        const lines = portfolioParameters(raw)
+        const reason = [
+          `Activar ${lines.length} iniciativas persistentes de Finix en esta conversación. Se guardan juntas o ninguna.`,
+          'Trabajan bajo tus prioridades y recursos: lectura autorizada y pruebas puras. No envíos, gastos, publicación, cambios externos ni instalación.',
+          ...lines.map(line => `${line.name} · Cada ${line.everyMinutes} min · Borradores privados inertes: ${line.drafts ? 'sí' : 'no'}\n${line.goal}`),
+          'Puedes pausar, cancelar y revisar cada iniciativa por separado.',
+        ].join('\n')
+        return { kind:'ask', reason: prior.kind === 'ask' && prior.reason ? prior.reason + '\n\n' + reason : reason, risk:'medium', reversible:true }
+      }
       const { goal, everyMinutes, drafts, name } = parameters(raw)
       const reason = [
         'Autorizar una misión propia de Finix, persistente hasta pausarla o cancelarla.',
@@ -58,11 +86,15 @@ function initiativeReceipt(task: ProactivityTask) {
 export function createFinixAutonomyTool(engine: ProactivityEngine): ToolDefinition {
   return defineTool({
     name: NAME,
-    description:'Start an explicitly approved persistent Finix local initiative; supply a distinct name for additional initiatives. '
+    description:'Start an explicitly approved persistent Finix local initiative, or start-portfolio with 1-4 distinct named initiatives reviewed together. '
       + 'List this conversation’s initiatives; select the exact ID for status, steer, pause, resume or cancel when several exist. '
       + 'This is a schedule receipt, not proof of completed work. No arbitrary actions or model/provider changes.',
     parameters:{
-      operation:{ type:'string',required:true,enum:['start','list','status','steer','pause','resume','cancel'] },
+      operation:{ type:'string',required:true,enum:['start','start-portfolio','list','status','steer','pause','resume','cancel'] },
+      initiatives:{ type:'array',description:'For start-portfolio only, one to four named objectives reviewed together and committed atomically.',
+        items:{ type:'object',additionalProperties:false,properties:{
+          name:{ type:'string',required:true },goal:{ type:'string',required:true },everyMinutes:{ type:'number' },drafts:{ type:'boolean' },
+        } } },
       goal:{ type:'string',description:'Exact owner-approved standing goal, required to start.' },
       name:{ type:'string',description:'Optional distinct owner-approved label for a new initiative, 1-80 characters.' },
       initiativeId:{ type:'string',description:'Exact ID from this conversation’s initiative list; required for control when multiple exist.' },
@@ -78,6 +110,12 @@ export function createFinixAutonomyTool(engine: ProactivityEngine): ToolDefiniti
       const tasks = (await engine.list()).filter(task => task.initiative !== undefined && task.targetAgentId === owner
         && task.status !== 'cancelled' && task.status !== 'completed')
       if (args.operation === 'list') return { identity: 'finix', initiatives: tasks.map(initiativeReceipt) }
+      if (args.operation === 'start-portfolio') {
+        if (exec.agent.session.header.origin === 'subagent') throw new ToolArgsError(['An authorized root conversation must review the portfolio'])
+        const lines = portfolioParameters(args)
+        const saved = await engine.createInitiativePortfolio(owner, lines)
+        return { identity: 'finix', initiatives: saved.map(initiativeReceipt) }
+      }
       if (args.operation === 'start') {
         const { goal, everyMinutes, drafts, name } = parameters(args)
         const task = await engine.create({ title: name ?? 'Finix iniciativa propia', instruction: goal, createdBy: 'user',
