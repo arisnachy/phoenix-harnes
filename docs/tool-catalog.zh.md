@@ -34,7 +34,7 @@
 | `@phoenix-ai/dsh-tool-fs-search` | `glob`、`grep` | `ctx.tools`、`ctx.subprocess`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | glob 和 grep 是无条件可用的发现工具，通过 ctx.subprocess spawn 随包提供的 ripgrep 二进制文件（`@vscode/ripgrep`），并作为普通前台调用运行，绝不作为后台任务；无需在宿主机安装 `rg`，也不经过 shell 层。本目录使用 `sampleOverCapGlobResults: true`；部署必须显式选择该行为。结果超过上限时，会通过可选的 ctx.spillStore 后端保存完整的格式化列表；在共置部署中，如果后端公开本地路径，返回的定位信息可供后续读取／搜索。 |
 | `@phoenix-ai/dsh-tool-terminal` | `terminal_close`、`terminal_list`、`terminal_open`、`terminal_read`、`terminal_send`、`terminal_signal` | `ctx.tools`、`ctx.terminals`、`ctx.systemPrompt`、`ctx.jobs at call time for run_in_background` | `tool/call`、`tool/result` | - | 这 6 个终端工具需要选择启用，用于补充一次性 bash／文件系统工具。`terminal_send(run_in_background: true)` 会注册到 `ctx.jobs`；schema 不包含 TUI、具名按键序列、BEL、调整尺寸、自动启动和跨 agent 共享。 |
 | `@phoenix-ai/dsh-tool-goal` | `create_goal`、`get_goal`、`specialist_lab`、`update_goal` | `ctx.tools`、`ctx.agents`、`ctx.goals`、`ctx.systemPrompt`、`a calling Agent in an authorized open turn` | `tool/call`、`goal/change for mutations`、`tool/result` | - | create、edit、pause 和 resume 要求直接来自人类的根权限；complete 和 blocked 也接受确切的当前 Goal Round。blocked 的默认下限是 3 个获准的 Round。 |
-| `@phoenix-ai/dsh-tool-google-workspace` | `gmail_read`, `gmail_reply`, `gmail_search`, `gmail_send`, `google_calendar_create_event`, `google_calendar_list_events`, `google_contacts_search`, `google_docs_copy_append`, `google_docs_read`, `google_drive_search`, `google_sheets_metadata`, `google_sheets_read_range`, `google_slides_metadata`, `google_slides_read_page`, `google_workspace_request` | `ctx.tools`, `ctx.googleApi` | `tool/call`, `bounded Google Workspace request through the host OAuth broker`, `tool/result` | - | The schema harvest supplies a non-networking googleApi seam. Live calls stay inside the Host-owned OAuth broker, which fixes the Google service root and scope, injects the Bearer token only at fetch time, and never exposes OAuth material to the model-facing tool package. |
+| `@phoenix-ai/dsh-tool-google-workspace` | `gmail_read`, `gmail_reply`, `gmail_search`, `gmail_send`, `google_calendar_create_event`, `google_calendar_list_events`, `google_contacts_search`, `google_docs_copy_append`, `google_docs_create_styled`, `google_docs_read`, `google_drive_search`, `google_sheets_metadata`, `google_sheets_read_range`, `google_slides_metadata`, `google_slides_read_page`, `google_workspace_request` | `ctx.tools`, `ctx.googleApi` | `tool/call`, `bounded Google Workspace request through the host OAuth broker`, `tool/result` | - | The schema harvest supplies a non-networking googleApi seam. Live calls stay inside the Host-owned OAuth broker, which fixes the Google service root and scope, injects the Bearer token only at fetch time, and never exposes OAuth material to the model-facing tool package. |
 | `@phoenix-ai/dsh-tool-home-gateway` | `home_control`、`home_list_devices` | `ctx.tools`、`ctx.home`、`ctx.systemPrompt` | `tool/call`、`tool/result`、`Home Assistant request at execution time` | - | schema harvest 使用私有 fake endpoint，绝不发起请求。Live 部署在操作员提供私有 endpoint、token 变量和两个 allowlist 前保持禁用。 |
 | `@phoenix-ai/dsh-schedule` | `schedule_create`、`schedule_delete`、`schedule_list` | `ctx.tools`、`ctx.sessions`、Session 持久化、未来创建的 live 根 Agent | `tool/call`、`schedule/change create or delete`、`tool/result` | - | 仅在选择启用的 Schedule 插件加载后创建的 live 根 Agent scope 内注册。版本 1 接受 after_seconds、显式绝对 at 和有界固定速率 every_seconds，并披露 session-local 交付；管理读取与变更必须通过共享的 Session 持久化 barrier。 |
 | `@phoenix-ai/dsh-tool-business` | `business_plan_mission` | `ctx.tools`, `ctx.systemPrompt`, `ctx.mcpConnectors (optional at execution)` | `tool/call`, `tool/result` | - | Read-only intent and live MCP capability planning. Tool names and connection status never confer publication rights. |
@@ -2051,6 +2051,74 @@ Find matching names and email addresses in the connected Google Contacts. Treat 
     "destination_title",
     "tab_id",
     "text"
+  ]
+}
+```
+
+来源：[`packages/credentials/tool-google-workspace/src/index.ts`](../packages/credentials/tool-google-workspace/src/index.ts)
+
+### `google_docs_create_styled`
+
+在我的云端硬盘中创建一个全新的私人可编辑 Google Docs 文档，采用符合用途的编辑排版。提供准确标题、可选的引题和副标题、executive|editorial|scientific|creative 主题，以及语义化的 heading/body/callout/caption 文本块。Host 计算原生 Docs 文本范围、字体、配色和段落格式，并验证精确文字、样式和私人所有权。需要明确审核完整内容；绝不修改现有文档、共享文件或重试结果不确定的写入。本版文本排版不嵌入图像、图表或表格，也不声明经过视觉审核。原生富媒体成果发布另行处理。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "title": {
+      "type": "string",
+      "description": "Exact title for the new private document and its heading."
+    },
+    "subtitle": {
+      "type": "string",
+      "description": "Optional subtitle, one paragraph."
+    },
+    "kicker": {
+      "type": "string",
+      "description": "Optional short category above the title."
+    },
+    "theme": {
+      "type": "string",
+      "description": "Choose the editorial theme appropriate to the audience and purpose.",
+      "enum": [
+        "executive",
+        "editorial",
+        "scientific",
+        "creative"
+      ]
+    },
+    "blocks": {
+      "type": "array",
+      "description": "1–60 semantic blocks, at least one body. Total text up to 8000 characters.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "heading",
+              "body",
+              "callout",
+              "caption"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "description": "Exact literal single paragraph; no embedded markup, external actions or arbitrary styles."
+          }
+        },
+        "required": [
+          "role",
+          "text"
+        ]
+      }
+    }
+  },
+  "required": [
+    "title",
+    "theme",
+    "blocks"
   ]
 }
 ```

@@ -82,12 +82,23 @@ export function projectPrivateDriveRoot(value: unknown): string {
  * @returns Verified private copy identity and title.
  */
 export function verifyPrivateDocsCopy(value: unknown, sourceId: string, title: string, rootId: string): { id: string; title: string } {
+  const created = verifyPrivateDocsCreated(value, title, rootId)
+  if (created.id === sourceId) throw Error('Cannot verify a distinct copy; never edit the original.')
+  return created
+}
+/** Verify a new account-owned native document at the approved private root.
+ * @param value - Drive result metadata.
+ * @param title - Exact approved title.
+ * @param rootId - Verified private My Drive root.
+ * @returns Verified new document identity and title.
+ */
+export function verifyPrivateDocsCreated(value: unknown, title: string, rootId: string): { id: string; title: string } {
   const file = row(value)
-  const copyId = id(file.id)
-  if (copyId === sourceId || copyId === rootId || file.name !== title || file.mimeType !== DOCS
+  const documentId = id(file.id)
+  if (documentId === rootId || file.name !== title || file.mimeType !== DOCS
     || file.ownedByMe !== true || !privateLocation(file)
-    || !Array.isArray(file.parents) || file.parents.length !== 1 || file.parents[0] !== rootId) throw Error('Cannot verify the copy as a distinct account-owned document in the intended parent.')
-  return { id: copyId, title }
+    || !Array.isArray(file.parents) || file.parents.length !== 1 || file.parents[0] !== rootId) throw Error('Cannot verify the distinct account-owned document in the intended parent.')
+  return { id: documentId, title }
 }
 /** Require a complete permission list containing only the active user owner.
  * @param value - Drive permission listing.

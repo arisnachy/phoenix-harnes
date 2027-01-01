@@ -498,6 +498,21 @@ function googleWorkspaceReadCapabilities(query: string): readonly string[] | und
   // Offering a schema is only discovery; broker OAuth and scoped restrictions still govern execution.
   const googleClause = query.split(/[!?;\r\n]+|\.(?=\s|$)/u, 1)[0] ?? ''
   const positiveGoogle = googleClause.split(/\b(?:sin|without|no|nunca|never|do not|don't)\b/u, 1)[0] ?? ''
+  // Explicitly requested NEW documents use the typed native compositor.
+  // The tool's private creation review is still mandatory; discovery grants nothing.
+  const explicitDocsCreate = new RegExp(
+    String.raw`^(?:(?:por favor[\s,]+|please\s+|puedes\s+|podrias\s+|can you\s+|quiero que\s+)){0,2}`
+    + String.raw`(?:crea\w*|genera\w*|hazme|create|generate|make)\b`, 'u')
+  if (explicitDocsCreate.test(positiveGoogle.trimStart()) && /\bgoogle docs\b/u.test(positiveGoogle)
+    && /\b(?:documento\w*|informe\w*|reporte\w*|propuesta\w*|carta\w*|report\w*|document\w*|proposal\w*|letter\w*)\b/u.test(positiveGoogle)
+    && !/\b(?:copia|copy|existente|existing)\b|https:\/\/docs\.google\.com\/document\/d\//u.test(positiveGoogle)) {
+    const denyRemote = new RegExp(
+      String.raw`\b(?:sin|no|nunca|without|never|do not|don't)\b[^.!?]{0,55}`
+      + String.raw`\b(?:internet|online|web|nube|cloud|conectores|connectors)\b`, 'u')
+    const denyCreate = /\b(?:no|nunca|never|do not|don't)\s+(?:cre\w*|gener\w*|create|generate|make)\b/u
+    if (denyRemote.test(query) || denyCreate.test(query)) return []
+    return ['google_docs_create_styled', 'connector_list']
+  }
   // Copy-first writes are a separate, explicit opt-in workflow. Discovering
   // this schema does not grant permission to create or edit a cloud document.
   const explicitCopyAppend = new RegExp(

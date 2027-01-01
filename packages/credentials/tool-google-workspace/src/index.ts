@@ -22,10 +22,11 @@ import {
 } from './office-reads.ts'
 import { readableGmailMessage } from './gmail-readable.ts'
 import {
-  parseDocsCopyAppend, projectPrivateDriveRoot, verifyDocsCopySource, verifyPrivateDocsCopy,
+  parseDocsCopyAppend, projectPrivateDriveRoot, verifyDocsCopySource, verifyPrivateDocsCopy, verifyPrivateDocsCreated,
   assertOwnerOnlyPermissions, readEditableDocsTab, buildDocsAppendRequest, verifyDocsAppendReadback,
 } from './office-edits.ts'
 import { parseGmailReply, gmailReplyPreview, gmailReplyMetadataPath, verifyGmailReplyMetadata } from './gmail-reply.ts'
+import { parseStyledDocsPlan, buildStyledDocsRequests, readBlankStyledDoc, verifyStyledDocsReadback } from './docs-studio-layout.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'tool-google-workspace'
@@ -116,14 +117,44 @@ function clampInteger(value: number | undefined, fallback: number, min: number, 
   return Math.min(max, Math.max(min, Math.trunc(resolved)))
 }
 
+function calendarInstant(value: unknown): number | undefined {
+  if (typeof value !== 'string') return undefined
+  const date = /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u.exec(value)
+  if (!date) return undefined
+  const year = Number(date[1]), month = Number(date[2]), day = Number(date[3])
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+  if (year < 1 || month < 1 || month > 12 || day < 1 || day > (monthDays[month - 1] ?? 0)) return undefined
+  const instant = Date.parse(value)
+  return Number.isFinite(instant) ? instant : undefined
+}
+
+function calendarEventTime(data: JsonValue | undefined): number | undefined {
+  return data && typeof data === 'object' && !Array.isArray(data) ? calendarInstant(data.dateTime) : undefined
+}
+
+function verifyCalendarReceipt(result: WorkspaceToolResult, expected: { summary: string; start: number; end: number }): void {
+  const data = result.data
+  if (result.truncated || !data || typeof data !== 'object' || Array.isArray(data)
+    || typeof data.id !== 'string' || !data.id.trim() || data.id.length > 1024 || /\p{Cc}/u.test(data.id)
+    || data.status !== 'confirmed' || data.summary !== expected.summary
+    || calendarEventTime(data.start) !== expected.start || calendarEventTime(data.end) !== expected.end) {
+    throw new ToolOutcomeUnknownError('Cita sin confirmaci\u00f3n exacta. Comprueba la agenda antes de repetir; no se crear\u00e1 otra autom\u00e1ticamente.')
+  }
+}
+
 async function call(ctx: Context, request: GoogleApiRequest,
   dispatch = (request: GoogleApiRequest) => ctx.googleApi.request(request)): Promise<WorkspaceToolResult> {
   const sending = request.service === 'gmail' && request.method === 'POST'
     && /^users\/[^/]+\/messages\/send$/u.test(request.path.split('?')[0] ?? '')
+  const scheduling = request.service === 'calendar' && request.method === 'POST'
+    && /^calendars\/[^/]+\/events$/u.test(request.path.split('?')[0] ?? '')
   const response = await dispatch(request).catch((error: unknown) => {
-    if (!sending || request.signal?.aborted || (error instanceof Error && error.name.startsWith('Authorization'))) throw error
+    if ((!sending && !scheduling) || request.signal?.aborted || (error instanceof Error && error.name.startsWith('Authorization'))) throw error
+    if (scheduling) throw new ToolOutcomeUnknownError('Cita sin confirmar. Comprueba la agenda antes de repetir.')
     throw new ToolOutcomeUnknownError('Envío sin confirmar. Comprueba Enviados antes de repetir.')
   })
+  if (scheduling && response.status >= 500) throw new ToolOutcomeUnknownError('Cita sin confirmar. Comprueba la agenda antes de repetir.')
   if (sending && response.status >= 500) throw new ToolOutcomeUnknownError('Gmail sin confirmar. Consulta Enviados.')
   if (!response.ok || response.status < 200 || response.status >= 300) {
     const guidance = response.status === 401 ? 'Reautoriza la cuenta.'
@@ -170,12 +201,18 @@ function reviewExternalChange(reason: string, prior: PreToolDecision): PreToolDe
 /** The native tool registry's shared approval gate covers every model and code-mode call. */
 function installWorkspaceMutationReview(ctx: Context): void {
   ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
-    if (!['gmail_send', 'gmail_reply', 'google_calendar_create_event', 'google_workspace_request', 'google_docs_copy_append'].includes(exec.name)) return next()
+    if (!['gmail_send', 'gmail_reply', 'google_calendar_create_event', 'google_workspace_request', 'google_docs_copy_append', 'google_docs_create_styled'].includes(exec.name)) return next()
     const prior = await next()
     if (prior.kind === 'deny') return prior
     const raw = exec.arguments
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { kind: 'deny', reason: 'Invalid action arguments.' }
     const args = raw as Record<string, unknown>
+    if (exec.name === 'google_docs_create_styled') {
+      try {
+        const plan = parseStyledDocsPlan(args)
+        return reviewExternalChange('Autoriza crear un documento nuevo privado en Mi unidad con este contenido completo y tema editorial. No se modifica ni comparte ning\u00fan archivo existente.\n\n' + JSON.stringify(plan, null, 2), prior)
+      } catch { return { kind: 'deny', reason: 'Se requiere un plan editorial completo y v\u00e1lido para un documento nuevo.' } }
+    }
     if (exec.name === 'google_docs_copy_append') {
       try {
         const edit = parseDocsCopyAppend(args)
@@ -385,6 +422,10 @@ export function apply(ctx: Context): void {
     },
     output: OUTPUT,
     async execute(args, exec) {
+      const start = calendarInstant(args.start), end = calendarInstant(args.end)
+      if (start === undefined || end === undefined) throw new ToolArgsError(['Start and end must be valid RFC3339 date-times with an explicit offset.'])
+      if (end <= start) throw new ToolArgsError(['Event end must follow its start.'])
+      if (!args.summary.trim()) throw new ToolArgsError(['Event summary must not be blank.'])
       const calendarId = encodeURIComponent(args.calendar_id?.trim() || 'primary')
       const body = {
         summary: args.summary,
@@ -401,7 +442,7 @@ export function apply(ctx: Context): void {
           attendees: args.attendees.map(email => ({ email: requireHeaderValue('attendee email', email) })),
         }),
       }
-      return call(ctx, {
+      const result = await call(ctx, {
         service: 'calendar',
         path: `calendars/${calendarId}/events`,
         method: 'POST',
@@ -409,6 +450,8 @@ export function apply(ctx: Context): void {
         body: JSON.stringify(body),
         signal: exec.signal,
       })
+      verifyCalendarReceipt(result, { summary: args.summary, start, end })
+      return result
     },
     presentCall: args => ({ card: 'generic', title: 'Create Google Calendar event', kind: 'execute', rawInput: args.summary }),
   }))
@@ -500,6 +543,72 @@ export function apply(ctx: Context): void {
       return boundedRead(result, data => projectDocument(data, id, metadataOnly, max))
     },
     presentCall: args => ({ card: 'generic', title: 'Read Google Docs', kind: 'search', rawInput: args.metadata_only ? 'Metadata' : 'Document text' }),
+  }))
+  ctx.tools.register(defineTool({
+    name: 'google_docs_create_styled',
+    description: 'Create one NEW private editable Google Docs document with a purpose-specific editorial layout in My Drive. '
+      + 'Provide exact title, optional kicker/subtitle, theme executive|editorial|scientific|creative, and semantic heading/body/callout/caption blocks. '
+      + 'The Host computes native Docs ranges, typography, palette and paragraph formatting, verifies exact text/style and private ownership. '
+      + 'Requires an explicit review of the complete content; never changes existing documents, shares files, or retries uncertain writes. '
+      + 'This text layout does not embed images, charts or tables; do not claim visual review. Native rich artifact publication is separate.',
+    parameters: {
+      title: { type: 'string', required: true, description: 'Exact title for the new private document and its heading.' },
+      subtitle: { type: 'string', description: 'Optional subtitle, one paragraph.' },
+      kicker: { type: 'string', description: 'Optional short category above the title.' },
+      theme: { type: 'string', required: true, enum: ['executive','editorial','scientific','creative'], description: 'Choose the editorial theme appropriate to the audience and purpose.' },
+      blocks: {
+        type: 'array', required: true, description: '1–60 semantic blocks, at least one body. Total text up to 8000 characters.',
+        items: { type:'object', additionalProperties:false, properties:{
+          role: { type:'string', required:true, enum:['heading','body','callout','caption'] },
+          text: { type:'string', required:true, description:'Exact literal single paragraph; no embedded markup, external actions or arbitrary styles.' },
+        } },
+      },
+    },
+    output: OUTPUT,
+    async execute(args, exec) {
+      const plan = parseStyledDocsPlan(args)
+      return ctx.googleApi.nativeWorkspaceTransaction(['drive','docs'], async (dispatch) => {
+        const json = async (request: GoogleApiRequest): Promise<JsonValue> => {
+          const result = await call(ctx, { ...request, signal: exec.signal }, dispatch)
+          if (result.truncated || result.data === null || typeof result.data !== 'object' || Array.isArray(result.data)) throw Error('Google response is incomplete.')
+          return result.data
+        }
+        const driveFields = 'id,name,mimeType,ownedByMe,trashed,driveId,parents'
+        const getFile = (id: string) => json({ service:'drive',method:'GET',path:'files/' + id + '?' + new URLSearchParams({ fields:driveFields }).toString() })
+        const permissions = (id: string) => json({ service:'drive',method:'GET',path:'files/' + id + '/permissions?' + new URLSearchParams({ fields:'nextPageToken,permissions(id,type,role,deleted,pendingOwner)',pageSize:'100' }).toString() })
+        const getDoc = (id: string) => json({ service:'docs',method:'GET',path:'documents/' + id + '?' + new URLSearchParams({ includeTabsContent:'true',suggestionsViewMode:'SUGGESTIONS_INLINE',fields:documentFields(false).replace('documentId,title,','documentId,title,revisionId,') }).toString() })
+        const rootId = projectPrivateDriveRoot(await getFile('root'))
+        const ownerId = assertOwnerOnlyPermissions(await permissions(rootId))
+        let newId: string | undefined
+        try {
+          const created = await json({
+            service:'drive', method:'POST', path:'files?' + new URLSearchParams({ ignoreDefaultVisibility:'true', fields:driveFields }).toString(),
+            headers:{ 'content-type':'application/json' }, body:JSON.stringify({ name:plan.title, mimeType:'application/vnd.google-apps.document', parents:[rootId] }),
+          })
+          newId = verifyPrivateDocsCreated(created, plan.title, rootId).id
+          const verifyPrivacy = async (id: string) => {
+            if (verifyPrivateDocsCreated(await getFile(id), plan.title, rootId).id !== id
+              || assertOwnerOnlyPermissions(await permissions(id)) !== ownerId) throw Error('Cannot verify private document owner.')
+          }
+          await verifyPrivacy(newId)
+          const blank = readBlankStyledDoc(await getDoc(newId), newId)
+          const compiled = buildStyledDocsRequests(plan, blank)
+          const updated = await json({ service:'docs',method:'POST',path:'documents/' + newId + ':batchUpdate',
+            headers:{ 'content-type':'application/json' },body:JSON.stringify(compiled.batch) })
+          if (Array.isArray(updated) || updated === null || typeof updated !== 'object' || updated.documentId !== newId
+            || !Array.isArray(updated.replies) || updated.replies.length !== compiled.batch.requests.length) throw Error('Cannot verify complete write receipt.')
+          verifyStyledDocsReadback(await getDoc(newId), newId, blank, compiled)
+          await verifyPrivacy(newId)
+          return { status:200,ok:true,truncated:false,data:{ documentId:newId, title:plan.title, tabId:blank.tabId, theme:plan.theme,
+            textVerified:true, styleVerified:true, visualReviewed:false, url:'https://docs.google.com/document/d/' + newId + '/edit' } }
+        } catch {
+          throw new ToolOutcomeUnknownError(newId
+            ? 'Documento ' + newId + ': no se pudo confirmar la composici\u00f3n completa. Rev\u00edsalo antes de repetir; no se comparti\u00f3 ni se borr\u00f3 nada.'
+            : 'Creaci\u00f3n sin confirmar. Verifica Mi unidad antes de repetir; no se crearon archivos adicionales autom\u00e1ticamente.')
+        }
+      }, exec.signal)
+    },
+    presentCall: args => ({ card:'generic',title:'Create styled private Google Docs',kind:'execute',rawInput:{ title:args.title, theme:args.theme } }),
   }))
   ctx.tools.register(defineTool({
     name: 'google_docs_copy_append',
