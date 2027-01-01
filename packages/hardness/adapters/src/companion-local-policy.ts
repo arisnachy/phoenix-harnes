@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { readTableProof } from './initiative-draft.ts'
 import type { Agent, AgentOptions } from '@phoenix-ai/dsh-agent'
 import { CallId,explicitStandaloneSingle15Request } from '@phoenix-ai/dsh-llm'
 import type { SessionEvent } from '@phoenix-ai/dsh-session'
@@ -178,8 +179,9 @@ export function companionEngineReceipts(events: readonly SessionEvent[]): readon
 /** Validate only a bounded result count from the real deterministic tool. Never return recipe inputs or outputs. */
 function recipeFixtureCount(content: Extract<SessionEvent, { type: 'tool/result' }>['data']['message']['content'],
   recipe: 'recipe-test' | 'table-recipe-test'): number | undefined {
-  if (recipe === 'table-recipe-test' && content.length !== 1) return undefined
-  const raw:unknown=content[0]
+  const rawContent: unknown = content
+  if (!Array.isArray(rawContent) || (recipe === 'table-recipe-test' && rawContent.length !== 1)) return undefined
+  const raw:unknown=rawContent[0]
   if(raw===null||typeof raw!=='object'||Array.isArray(raw))return undefined
   const blocks=(raw as { content?:unknown }).content
   if(!Array.isArray(blocks)||blocks.length!==1)return undefined
@@ -191,15 +193,7 @@ function recipeFixtureCount(content: Extract<SessionEvent, { type: 'tool/result'
   try {
     const result: unknown = JSON.parse(text)
     if (result === null || typeof result !== 'object' || Array.isArray(result)) return undefined
-    if (recipe === 'table-recipe-test') {
-      const row = result as Record<string, unknown>
-      const fields = ['kind', 'passed', 'fixtureFingerprint', 'verifiedInputs', 'persistent', 'externalValidation', 'externalPermissions']
-      if (Object.keys(row).length !== fields.length || fields.some(key => !Object.hasOwn(row, key))
-        || row.kind !== 'table' || typeof row.passed !== 'number' || !Number.isInteger(row.passed) || row.passed < 3 || row.passed > 8
-        || row.verifiedInputs !== false || row.persistent !== false || row.externalValidation !== false || row.externalPermissions !== false
-        || typeof row.fixtureFingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(row.fixtureFingerprint)) return undefined
-      return row.passed
-    }
+    if (recipe === 'table-recipe-test') return readTableProof(result)?.passed
     const v = result as { passed?: unknown; fixtures?: unknown; verifiedInputs?: unknown; program?: unknown }
     if (typeof v.passed !== 'number' || !Number.isSafeInteger(v.passed) || v.passed < 3 || v.passed > 8
       || !Array.isArray(v.fixtures) || v.fixtures.length !== v.passed || v.verifiedInputs !== false

@@ -24,14 +24,14 @@ export const INITIATIVE_DRAFT_OUTPUT_SCHEMA: ObjectJsonSchema = {
   ...INITIATIVE_OUTPUT_SCHEMA,
   properties:{ ...INITIATIVE_OUTPUT_SCHEMA.properties,draft:{
     type:'object',additionalProperties:false,properties:{
-      kind:{ type:'string',enum:['document','numeric-tool'] },
+      kind:{ type:'string',enum:['document','numeric-tool','table-tool'] },
       body:{ type:'string',description:'Actual useful inert plain-text document, only for document kind.' },
     },required:['kind'],
   } },
 }
 
 /** Produce a material new inert artifact only within the owner-approved draft mode. */
-export const INITIATIVE_DRAFT_OUTPUT_GUIDE = 'Drafts are explicitly enabled for this task. If useful, return draft.kind=document with a complete original plain-text checklist, brief, or prototype specification in draft.body (no data from unapproved sources). For a new numeric tool, call phoenix_amplifier recipe-test with structured payload {inputs,output,expression,fixtures} for one expression or a full program and 3-8 distinct synthetic fixtures, and return draft.kind=numeric-tool only after a successful current-cycle receipt. No executable installation, filesystem path, credential, publication, external action or permission change. The Host will preserve the draft for review; never claim it has been promoted or independently validated.'
+export const INITIATIVE_DRAFT_OUTPUT_GUIDE = 'Drafts are explicitly enabled for this task. If useful, return draft.kind=document with a complete original plain-text checklist, brief, or prototype specification in draft.body (no data from unapproved sources). For a new numeric tool, call phoenix_amplifier recipe-test with structured payload {inputs,output,expression,fixtures} for one expression or a full program and 3-8 distinct synthetic fixtures, and return draft.kind=numeric-tool only after a successful current-cycle receipt. For a useful text-table prototype, use table-recipe-test with synthetic table fixtures and return draft.kind=table-tool only after a successful current-cycle receipt bound to that definition. The Host preserves a plain-text inert specification, not a registered tool. No executable installation, filesystem path, credential, publication, external action or permission change. The Host will preserve the draft for review; never claim it has been promoted or independently validated.'
 /** Bounded original initiative guidance distinguishing observed receipts from hypotheses.
  */
 export const INITIATIVE_OUTPUT_GUIDE = [

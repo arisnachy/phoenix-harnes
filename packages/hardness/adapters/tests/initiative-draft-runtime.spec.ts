@@ -2,13 +2,14 @@ import { describe,expect,it,vi } from 'vitest'
 import { createProactivityExecutor } from '../src/proactivity-runtime.ts'
 import { MemoryProactivityStore,ProactivityEngine } from '../src/proactivity-engine.ts'
 import { prepareInitiativeDraft } from '../src/initiative-draft.ts'
+import { runAmplifier } from '../../../core/tool-living/src/amplifier.ts'
 
 const now=new Date('2026-12-31T05:35:00.000Z')
 const text='Draft a useful original inventory process with a practical table, three synthetic tests and a reversible review procedure.'
 const structured={ kind:'proposal',title:'Inventory review',problem:'Stock counts need a consistent verification method.',idea:'Prepare an original reusable inventory verification checklist.',next:'Review three fictional transactions without modifying production.',basis:'hypothesis',draft:{ kind:'document',body:text } }
-function fixture(store=new MemoryProactivityStore()){
+function fixture(store=new MemoryProactivityStore(), output: unknown=structured, events: unknown[]=[]){
   const parent={ id:'background-owned',whenIdle:async()=>{},ctx:{ tools:{ schemas:()=>[{ name:'system_environment_inspect' },{ name:'phoenix_amplifier' },{ name:'bash' },{ name:'gmail_send' },{ name:'phoenix_office_create' }] } } }
-  const start=vi.fn(async(_provider:string,_options:unknown)=>({ result:Promise.resolve({ stopReason:'completed',output:[],structured }),dispose:async()=>{} }))
+  const start=vi.fn(async(_provider:string,_options:unknown)=>({ result:Promise.resolve({ stopReason:'completed',output:[],structured:output }),localAgent:{ session:{ events } },dispose:async()=>{} }))
   const executor=createProactivityExecutor({ get:()=>undefined,roots:()=>[],list:()=>[],create:async()=>({ agent:parent,dispose:async()=>{} }) } as never,{ getProvider:()=>({ capabilities:{ persona:true,toolFilter:true,outputSchema:true } }),start } as never,{ pollMs:1000,privateWorkProvider:'spawn',privateWorkResultChars:2000 })
   return { engine:new ProactivityEngine(store,executor),start }
 }
@@ -27,6 +28,33 @@ describe('Finix draft structured work',()=>{
     expect(options.toolFilter.allow).not.toContain('bash')
     expect(options.toolFilter.allow).not.toContain('gmail_send')
     expect(options.toolFilter.allow).not.toContain('phoenix_office_create')
+  })
+  it('offers a table prototype only in approved draft mode and persists a real verified receipt through the executor', async () => {
+    const payload = { id: 'trim-catalog', title: 'Fictitious catalog', kind: 'table', columns: ['item'], steps: [{ op: 'trim', column: 'item' }],
+      fixtures: ['A', 'B', 'C'].map(item => ({ inputs: { rows: [{ item: ' '+item }] }, expected: { rows: [{ item }] } })) }
+    const receipt = runAmplifier('table-recipe-test', JSON.stringify(payload))
+    const events = [{ type: 'turn/start', data: { turn: 1 } },
+      { type: 'tool/call', data: { name: 'phoenix_amplifier', callId: 'table', arguments: JSON.stringify({ operation: 'table-recipe-test', payload }) } },
+      { type: 'tool/result', data: { message: { source: { callId: 'table' }, content: [{ isError: false, content: [{ type: 'text', text: JSON.stringify(receipt) }] }] } } }]
+    const output = { ...structured, draft: { kind: 'table-tool' } }
+    const allowed = fixture(new MemoryProactivityStore(), output, events)
+    const task = await allowed.engine.create({ ...request, companionInitiativeDrafts: true })
+    await allowed.engine.runDue(now)
+    const options = allowed.start.mock.calls[0]?.[1] as {
+      outputSchema: { properties: { draft: { properties: { kind: { enum: string[] } } } } }
+      toolFilter: { allow: string[] }
+    }
+    expect(options.outputSchema.properties.draft.properties.kind.enum).toContain('table-tool')
+    expect(options.toolFilter.allow).toContain('phoenix_amplifier')
+    expect(options.toolFilter.allow).not.toContain('phoenix_tool_factory')
+    expect(options.toolFilter.allow).not.toContain('bash')
+    const history = (await allowed.engine.get(task.id))?.history[0]
+    expect(history?.draft).toMatchObject({ kind: 'document', mediaType: 'text/plain' })
+    expect(history?.draft && JSON.parse(history.draft.body)).toMatchObject({ schema: 'phoenix.inert-table-prototype.v1', definition: payload })
+    const denied = fixture(new MemoryProactivityStore(), output, events)
+    const privateTask = await denied.engine.create(request)
+    await denied.engine.runDue(now)
+    expect((await denied.engine.get(privateTask.id))?.history[0]).not.toHaveProperty('draft')
   })
   it('does not ask the child to generate more files once the approved quota is exhausted',async()=>{
     const store=new MemoryProactivityStore()
