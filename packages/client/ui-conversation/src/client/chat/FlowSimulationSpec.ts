@@ -1,8 +1,10 @@
 /** Bounded native Flow preview. The model supplies data, never executable code or actions. */
 import { simulateFlow, validateFlowDefinition, type FlowDefinition, type FlowValue } from '@phoenix-ai/dsh-workflow/flow'
 
+/** Maximum UTF-8 byte length of one serialized Flow preview. */
 export const MAX_FLOW_PREVIEW_BYTES = 64 * 1024
 type Labels = Readonly<Record<string, string>>
+/** Immutable, versioned, browser-only Flow preview with typed inputs and optional labels. */
 export interface FlowSimulationSpec {
   readonly component: 'flow_simulation'
   readonly version: 1
@@ -49,6 +51,8 @@ function labels(value: unknown, allowed: readonly string[]): Labels | undefined 
  * not a live proxy or objects supplied by other runtimes; own-data checks
  * reject accessors, inherited fields and unsafe keys before reading them. The Flow contract validates
  * the exact input ports and the canonical graph; no recipe body is accepted.
+ * @param value - Already parsed JSON envelope to validate.
+ * @returns A normalized immutable preview, or null if invalid.
  */
 export function parseFlowSimulationSpec(value: unknown): FlowSimulationSpec | null {
   try {
@@ -80,7 +84,11 @@ export function parseFlowSimulationSpec(value: unknown): FlowSimulationSpec | nu
   } catch { return null }
 }
 
-/** Reject oversized serialized Flow previews before JSON.parse. */
+/**
+ * Reject oversized serialized Flow previews before JSON.parse.
+ * @param source - Serialized preview text.
+ * @returns Whether the preview fits the UTF-8 byte budget.
+ */
 export function withinFlowPreviewBudget(source: string): boolean {
   return source.length <= MAX_FLOW_PREVIEW_BYTES && new TextEncoder().encode(source).byteLength <= MAX_FLOW_PREVIEW_BYTES
 }
@@ -122,6 +130,8 @@ function spaces(source: string, start: number): number {
 /**
  * Classify a root object marker from serialized JSON, including an unfinished
  * stream. This is not a JSON validator, and does not admit any preview itself.
+ * @param source - Serialized JSON or an incomplete prefix.
+ * @returns The root marker classification, without validating or executing a preview.
  */
 export function flowJsonMarker(source: string): FlowJsonMarker {
   let cursor = spaces(source, 0)

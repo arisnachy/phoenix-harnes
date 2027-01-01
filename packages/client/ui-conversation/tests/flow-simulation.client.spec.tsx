@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { AssistantMarkdown } from '../src/client/chat/AssistantMarkdown.tsx'
-import { parseFlowSimulationSpec } from '../src/client/chat/FlowSimulationSpec.ts'
+import { flowJsonMarker, MAX_FLOW_PREVIEW_BYTES, parseFlowSimulationSpec, withinFlowPreviewBudget } from '../src/client/chat/FlowSimulationSpec.ts'
 import { GenerativeUi, parseGenerativeUiBlock, splitGenerativeUiText } from '../src/client/chat/GenerativeUi.tsx'
 import fixture from './fixtures/flow-simulation.json'
 import { en, es, zh, type ConversationKey } from '../src/client/locales.ts'
@@ -21,6 +21,109 @@ describe('native Flow V1 simulation', () => {
     expect(parseGenerativeUiBlock({ ...fixture,
       props: { ...fixture.props, inputs: { ...fixture.props.inputs, stock: Infinity } },
     })).toBeNull()
+  })
+
+  it('accepts optional display labels and rejects non-JSON objects, malformed envelopes and unsafe text', () => {
+    const { title, definition, inputs } = fixture.props
+    const bare = { ...fixture, props: { title, definition, inputs } }
+    const parsed = parseFlowSimulationSpec(bare)
+    expect(parsed?.props.subtitle).toBeUndefined()
+    expect(parsed?.props.labels).toBeUndefined()
+    const partial = parseFlowSimulationSpec({ ...bare, props: { ...bare.props, labels: { nodes: { stock: 'Stock' } } } })
+    expect(partial?.props.labels).toEqual({ nodes: { stock: 'Stock' } })
+    expect(parseFlowSimulationSpec({ ...bare, props: { ...bare.props, labels: {} } })?.props.labels).toEqual({})
+    expect(parseFlowSimulationSpec(Object.assign(Object.create(null), bare))).not.toBeNull()
+    for (const invalid of [null, [], 1, new Date(), { ...bare, version: 2 }, { ...bare, component: 'other' },
+      { ...bare, [Symbol('private')]: true }, Object.create(bare),
+      { ...bare, props: { ...bare.props, title: '   ' } },
+      { ...bare, props: { ...bare.props, title: 'x\u0000y' } },
+      { ...bare, props: { ...bare.props, subtitle: 4 } },
+      { ...bare, props: { ...bare.props, labels: { inputs: { stock: 'x'.repeat(101) } } } },
+    ]) expect(parseFlowSimulationSpec(invalid)).toBeNull()
+  })
+
+  it('bounds actual serialized bytes and normalized previews, including valid large typed inputs', () => {
+    expect(withinFlowPreviewBudget('x'.repeat(MAX_FLOW_PREVIEW_BYTES))).toBe(true)
+    expect(withinFlowPreviewBudget('x'.repeat(MAX_FLOW_PREVIEW_BYTES + 1))).toBe(false)
+    expect(withinFlowPreviewBudget('á'.repeat(MAX_FLOW_PREVIEW_BYTES / 2 + 1))).toBe(false)
+    const keys = Array.from({ length: 16 }, (_, i) => 'field-' + String(i))
+    const inputSchema = Object.fromEntries(keys.map(key => [key, 'string']))
+    const definition = {
+      ...fixture.props.definition, inputSchema, budget: { maxNodes: 16 },
+      nodes: keys.map(key => ({ id: key, kind: 'input', key })),
+      outputRefs: { first: { node: keys[0], port: 'value' } },
+    }
+    const input = Object.fromEntries(keys.map(key => [key, 'x'.repeat(4096)]))
+    const spec = { ...fixture, props: { title: 'Large typed fixture', definition, inputs: input } }
+    expect(parseFlowSimulationSpec({ ...spec, props: { ...spec.props,
+      inputs: Object.fromEntries(keys.map(key => [key, 'small'])) } })).not.toBeNull()
+    expect(parseFlowSimulationSpec(spec)).toBeNull()
+  })
+
+  it('distinguishes unfinished root markers from ordinary and invalid JSON without authorizing a preview', () => {
+    const cases = [
+      ['plain text', 'none'], ['{"' + 'x'.repeat(129) + '":1}', 'none'],
+      ['{"\\uZZZZ":1}', 'none'], ['{"other', 'none'], ['{"co', 'ambiguous'],
+      ['{"component"', 'ambiguous'], ['{"component"?', 'none'], ['{"component":', 'ambiguous'],
+      ['{"component":"fl', 'ambiguous'], ['{"component":null}', 'none'],
+      ['{"component":"flow_simulation","unclosed', 'flow'],
+      ['{"component":"flow_simulation","component"', 'duplicate'],
+    ] as const
+    for (const [source, result] of cases) expect(flowJsonMarker(source)).toBe(result)
+  })
+
+  it('renders known number and string outputs with default labels and withholds invalid oversized drafts', () => {
+    const { title, definition, inputs } = fixture.props
+    const block = parseGenerativeUiBlock({ ...fixture, props: { title, inputs, definition: {
+      ...definition, outputRefs: { current: { node: 'stock', port: 'value' }, 'product-name': { node: 'product', port: 'value' } },
+    } } })
+    if (!block) throw Error('Flow preview not recognized')
+    const action = vi.fn()
+    const { container } = render(<GenerativeUi block={block} onAction={action} />)
+    const outputs = () => within(container.querySelector('[data-flow-outputs]') as HTMLElement)
+    expect(outputs().getByText('75')).toBeTruthy()
+    expect(outputs().getByText(fixture.props.inputs.product)).toBeTruthy()
+    const stock = screen.getByRole('spinbutton', { name: 'stock' })
+    fireEvent.change(stock, { target: { value: '125' } })
+    expect(outputs().getByText('125')).toBeTruthy()
+    const product = screen.getByRole('textbox', { name: 'product' })
+    fireEvent.change(product, { target: { value: 'Café nuevo' } })
+    expect(outputs().getByText('Café nuevo')).toBeTruthy()
+    fireEvent.change(product, { target: { value: 'x'.repeat(4097) } })
+    expect(screen.getByRole('alert').textContent).toContain('product')
+    expect(container.querySelector('[data-flow-outputs]')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Restablecer' }))
+    expect(outputs().getByText(fixture.props.inputs.product)).toBeTruthy()
+    expect(action).not.toHaveBeenCalled()
+  })
+
+  it('replaces the native preview without retaining stale typed drafts when input ports change', () => {
+    function replacement(inputSchema: Record<string, string>, inputs: Record<string, boolean | string>) {
+      const keys = Object.keys(inputSchema)
+      const block = parseGenerativeUiBlock({ component: 'flow_simulation', version: 1, props: {
+        title: 'Replacement preview', inputs, definition: {
+          schemaVersion: 1, id: 'replacement-preview', version: 1, inputSchema,
+          nodes: keys.map(key => ({ id: key, kind: 'input', key })),
+          outputRefs: { result: { node: keys[0], port: 'value' } }, budget: { maxNodes: keys.length }, trigger: { kind: 'manual' },
+        },
+      } })
+      if (!block) throw Error('Replacement preview not recognized')
+      return block
+    }
+    const initial = parseGenerativeUiBlock(fixture)
+    if (!initial) throw Error('Flow preview not recognized')
+    const action = vi.fn()
+    const view = render(<GenerativeUi block={initial} onAction={action} />)
+    const show = (block: ReturnType<typeof replacement>) => view.rerender(<GenerativeUi block={block} onAction={action} />)
+    show(replacement({ stock: 'boolean' }, { stock: true }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('checkbox', { name: 'stock' })).toHaveProperty('checked', true)
+    show(replacement({ stock: 'string', extra: 'string' }, { stock: 'Nuevo', extra: 'Dato' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('textbox', { name: 'stock' })).toHaveProperty('value', 'Nuevo')
+    expect(screen.getByRole('textbox', { name: 'extra' })).toHaveProperty('value', 'Dato')
+    expect(screen.getByText('Nuevo')).toBeTruthy()
+    expect(action).not.toHaveBeenCalled()
   })
 
   it('renders the known decision and changes branches from native controls without invoking chat', () => {
