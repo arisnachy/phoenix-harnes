@@ -89,6 +89,8 @@ describe('session table tool factory', () => {
     const factory = new SessionToolFactory()
     const create = (def: unknown) => factory.execute('session-a', 'create', JSON.stringify(def))
     expect(() => create({ ...rowDefinition, steps: [{ op: 'eval', code: 'process.exit()' }] })).toThrow('FACTORY_TABLE_STEP')
+    expect(() => create({ ...rowDefinition, steps: [{ op: 'aggregate', column: 'item' }] }))
+      .toThrow(/FACTORY_TABLE_STEP.*trim.*sort.*recipe-test/u)
     expect(() => create({ ...rowDefinition, steps: [{ op: 'project', columns: ['item'] }, { op: 'trim', column: 'note' }] })).toThrow('FACTORY_TABLE_COLUMN')
     expect(() => create({ ...rowDefinition, columns: ['__proto__'] })).toThrow('FACTORY_TABLE_COLUMN')
     expect(() => create({ ...rowDefinition, program: definition.program })).toThrow('FACTORY_FIELDS')
