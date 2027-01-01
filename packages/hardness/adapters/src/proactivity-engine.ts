@@ -952,6 +952,50 @@ export class ProactivityEngine {
   cancel(id: string): Promise<ProactivityTask> { return this.setStatus(id, 'cancelled') }
 
 
+  /**
+   * A failed system-only resident observation must not disable its entire
+   * lifelong cadence. Advance past the exhausted occurrence, retaining every
+   * failed receipt; no effect-bearing task or user pause can use this path.
+   * @param expected - Snapshot from the retry pass.
+   * @param failure - Exact last failed occurrence receipt.
+   * @param now - Clock after the retry backoff.
+   * @returns Whether the next future resident observation was durably armed.
+   */
+  async rearmExhaustedResident(
+    expected: Pick<ProactivityTask, 'id' | 'updatedAt' | 'nextRunAt'>,
+    failure: Pick<ProactivityHistoryEntry, 'idempotencyKey' | 'finishedAt' | 'scheduledFor'>,
+    now: Date,
+  ): Promise<boolean> {
+    const nowMs = now.getTime()
+    if (!Number.isFinite(nowMs)) return false
+    return this.exclusive(async () => {
+      const snapshot = await this.snapshot()
+      const current = snapshot.tasks.find(task => task.id === expected.id)
+      const last = current?.history.at(-1)
+      if (current?.status !== 'failed' || current.updatedAt !== expected.updatedAt || current.nextRunAt !== expected.nextRunAt
+        || current.createdBy !== 'system' || current.executionPolicy !== 'companion-resident'
+        || current.delivery !== 'work' || current.recurrence.kind !== 'interval'
+        || current.recurrence.everyMs < 60_000 || current.catchUp !== 'latest'
+        || current.targetAgentId !== undefined || current.recipient !== undefined
+        || current.condition !== undefined || current.preparationInstruction !== undefined
+        || current.missionScope !== undefined || current.initiative !== undefined
+        || current.nativeReminderText !== undefined || current.companionLocalVideo !== undefined
+        || last?.status !== 'failed' || last.phase !== 'deliver'
+        || last.idempotencyKey !== failure.idempotencyKey || last.finishedAt !== failure.finishedAt
+        || last.scheduledFor !== failure.scheduledFor) return false
+      const anchor = Date.parse(last.scheduledFor)
+      if (!Number.isFinite(anchor)) return false
+      const interval = current.recurrence.everyMs
+      const nextMs = anchor + Math.max(1, Math.floor((nowMs - anchor) / interval) + 1) * interval
+      if (!Number.isFinite(nextMs) || nextMs <= nowMs || !Number.isFinite(new Date(nextMs).getTime())) return false
+      const next: ProactivityTask = {
+        ...current, status: 'scheduled', nextRunAt: new Date(nextMs).toISOString(), updatedAt: now.toISOString(),
+      }
+      await this.commit(snapshot.tasks.map(task => task.id === current.id ? next : task))
+      return true
+    })
+  }
+
   /** Capture a real owner correction even while a read-only initiative runs.
    * The original objective and all completed evidence remain intact.
    * @param id - Exact initiative task identifier.

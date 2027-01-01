@@ -532,7 +532,7 @@ it('does not mint a blob URL for a preview that resolves after the question unmo
       matched={carrier} interactions={[carrier]} {...kit}
       t={seatOver(en, commonEn)} loadPreview={loadPreview}
     />)
-    await waitFor(() => expect(loadPreview).toHaveBeenCalledOnce())
+    await waitFor(() => { expect(loadPreview).toHaveBeenCalledOnce() })
     unmount()
     deliver(new Blob([new Uint8Array([1])], { type: 'image/png' }))
     await Promise.resolve()

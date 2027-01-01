@@ -80,12 +80,15 @@ export async function retryFailedProactivityTasks(
     if (!recoverGreeting && task.executionPolicy === 'companion-local' && /^Finix \[LOCAL_(?:DISABLED|INSTALL|MEMORY|CONTEXT|REFUSAL|ABORTED)\]/u.test(latest.error ?? '')) continue
     if (latest.error === 'scheduled chat requires review') continue
     const attempts = failedAttempts(task.history, latest)
-    if (!recoverGreeting && attempts >= policy.maxAttempts) continue
     const finishedAt = Date.parse(latest.finishedAt)
     if (!Number.isFinite(finishedAt)) continue
     if (!recoverGreeting && nowMs < finishedAt + delayForAttempt(attempts, policy)) continue
 
     try {
+      if (!recoverGreeting && attempts >= policy.maxAttempts) {
+        if (await engine.rearmExhaustedResident(task, latest, now)) resumed += 1
+        continue
+      }
       await engine.resume(task.id, latest.finishedAt)
       resumed += 1
     } catch {
