@@ -60,6 +60,14 @@ type RecipeCatalogEntry = {
   fixtures: number
 }
 type RecipeCatalog = { recipes: RecipeCatalogEntry[]; omittedInvalid: number; truncated: boolean; externalPermissions: false }
+type RecipeDescription = RecipeCatalogEntry & {
+  runOperation: 'run' | 'run-table'
+  inputShape: 'numeric-object' | 'literal-string-rows'
+  operations: string[]
+  deterministic: true
+  externalPermissions: false
+  independentValidation: false
+}
 type StoredTableResult = ReturnType<typeof executeTableRecipe> & {
   id: string
   fixtureCount: number
@@ -213,6 +221,33 @@ export function runStoredTableRecipe(digest: unknown, inputs: unknown, ctx: Reci
   const checked = verifyTableRecipe(exactTableDefinition(stored.definition))
   return { ...executeTableRecipe(checked, inputs), id: stored.id, fixtureCount: checked.passed,
     externalValidation: false, externalPermissions: false }
+}
+
+/** Describe the reusable shape of an exact reviewed procedure without returning
+ * its fixture values, expressions, filter literals or new execution permissions.
+ * @param digest - Exact approved recipe SHA-256.
+ * @param kind - Numeric or table kind from the catalog.
+ * @param ctx - Current root-session memory scope.
+ * @returns Revalidated input/output shapes and the appropriate pure operation.
+ */
+export function describeStoredRecipe(digest: unknown, kind: unknown, ctx: RecipeContext): RecipeDescription {
+  if (kind !== 'numeric' && kind !== 'table') throw Error('AMPLIFIER_RECIPE_FIELDS')
+  const stored = storedDefinition(kind === 'table' ? TABLE_PREFIX : PREFIX, digest, ctx)
+  checkedSize(stored.definition)
+  const flags = { deterministic: true, externalPermissions: false, independentValidation: false } as const
+  if (kind === 'table') {
+    const definition = exactTableDefinition(stored.definition)
+    const checked = verifyTableRecipe(definition)
+    if (typeof definition.id !== 'string') throw Error('FACTORY_FIELDS')
+    return { id: stored.id, kind, name: definition.id, inputs: checked.columns, outputs: checked.outputColumns,
+      fixtures: checked.passed, runOperation: 'run-table', inputShape: 'literal-string-rows',
+      operations: checked.steps.map(step => step.op), ...flags }
+  }
+  const checked = verifyNumericRecipe(JSON.parse(stored.definition) as unknown)
+  return { id: stored.id, kind, inputs: checked.program.inputs, outputs: checked.program.steps.map(step => step.output),
+    fixtures: checked.passed, runOperation: 'run', inputShape: 'numeric-object',
+    operations: checked.program.steps.map(step => typeof step.expression === 'number' ? 'constant'
+      : 'var' in step.expression ? 'variable' : step.expression.op), ...flags }
 }
 
 /** List only approved, valid reusable procedure metadata in the calling scope.

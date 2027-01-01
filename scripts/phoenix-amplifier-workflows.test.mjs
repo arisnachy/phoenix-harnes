@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {runAmplifier,executeNumericRecipe,verifyNumericRecipe} from '../packages/core/tool-living/src/amplifier.ts'
-import {saveNumericRecipe,runStoredNumericRecipe,saveTableRecipe,runStoredTableRecipe,listStoredRecipes} from '../packages/core/tool-living/src/amplifier-memory.ts'
+import {saveNumericRecipe,runStoredNumericRecipe,saveTableRecipe,runStoredTableRecipe,listStoredRecipes,describeStoredRecipe} from '../packages/core/tool-living/src/amplifier-memory.ts'
 import {livingActionSafety} from '../packages/core/tool-living/src/living-action-safety.ts'
 const run=(op,x)=>runAmplifier(op,JSON.stringify(x))
 const program={inputs:['x'],steps:[{id:'final',dependsOn:['first'],output:'z',expression:{op:'add',args:[{var:'y'},1]}},{id:'first',dependsOn:[],output:'y',expression:{op:'mul',args:[{var:'x'},2]}}]}
@@ -27,6 +27,15 @@ test('saved recipes require human approval, are deduplicated, scope-bound and ta
   assert.equal((await saveNumericRecipe(JSON.stringify(recipe),context)).reused,true)
   assert.equal(approvals,1)
   assert.equal(runStoredNumericRecipe(saved.id,{x:5},{...context,sessionId:'s2'}).results.z,11)
+  assert.deepEqual(describeStoredRecipe(saved.id,'numeric',{...context,sessionId:'s2'}),{
+    id:saved.id,kind:'numeric',inputs:['x'],outputs:['y','z'],fixtures:3,runOperation:'run',
+    inputShape:'numeric-object',operations:['mul','add'],deterministic:true,externalPermissions:false,independentValidation:false,
+  })
+  assert.throws(()=>describeStoredRecipe(saved.id,'numeric',{...context,sessionId:'outside'}),/NOT_FOUND/)
+  assert.throws(()=>describeStoredRecipe(saved.id,'table',context),/NOT_FOUND/)
+  assert.throws(()=>describeStoredRecipe(saved.id,'unknown',context),/FIELDS/)
+  assert.equal(approvals,1)
+
   assert.throws(()=>runStoredNumericRecipe(saved.id,{x:5},{...context,sessionId:'outside'}),/NOT_FOUND/)
   records[0].value+=' '
   assert.throws(()=>runStoredNumericRecipe(saved.id,{x:5},context),/NOT_FOUND/)
