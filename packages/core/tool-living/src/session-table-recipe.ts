@@ -18,6 +18,8 @@ const MAX_ROWS = 64
 const MAX_COLUMNS = 12
 const MAX_STEPS = 8
 const MAX_BYTES = 8192
+const STEP_REPAIR = 'FACTORY_TABLE_STEP: use 1-8 string-table operations: trim, lower, upper, filter-equals, ' +
+  'project, distinct, sort; for numeric calculation use phoenix_amplifier recipe-test or logos; for metrics use phoenix_evolution_analyze metrics.'
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 const exact = (value: Record<string, unknown>, keys: readonly string[]): boolean =>
@@ -46,7 +48,7 @@ function readRows(value: unknown, fields: readonly string[]): Row[] {
   })
 }
 function parseSteps(value: unknown, input: string[]): { steps: Transform[]; output: string[] } {
-  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_STEPS) throw Error('FACTORY_TABLE_STEP')
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_STEPS) throw Error(STEP_REPAIR)
   let output = [...input]
   const activeColumn = (name: unknown): string => {
     const key = column(name)
@@ -54,7 +56,7 @@ function parseSteps(value: unknown, input: string[]): { steps: Transform[]; outp
     return key
   }
   const steps = value.map((raw: unknown): Transform => {
-    if (!isRecord(raw)) throw Error('FACTORY_TABLE_STEP')
+    if (!isRecord(raw)) throw Error(STEP_REPAIR)
     const op = raw.op
     if ((op === 'trim' || op === 'lower' || op === 'upper') && exact(raw, ['op', 'column'])) {
       return { op, column: activeColumn(raw.column) }
@@ -71,7 +73,7 @@ function parseSteps(value: unknown, input: string[]): { steps: Transform[]; outp
     if (op === 'sort' && exact(raw, ['op', 'column', 'direction']) && (raw.direction === 'asc' || raw.direction === 'desc')) {
       return { op, column: activeColumn(raw.column), direction: raw.direction }
     }
-    throw Error('FACTORY_TABLE_STEP')
+    throw Error(STEP_REPAIR)
   })
   return { steps, output }
 }
