@@ -196,3 +196,18 @@ it('distinguishes model-selected missions from owner-assigned objectives', async
   expect(screen.getByText('Creada por ti')).toBeTruthy()
   expect(call.mock.calls.every(args => args[1] === 'list')).toBe(true)
 })
+it('presents a focused Fénix missions workspace and does not preconfigure goals when exploring', async () => {
+  const kira = { ...scheduled, id: 'kira-ordinary', title: 'Tarea de Kira' }
+  const resident = { ...scheduled, id: 'finix-resident', title: 'Observación residente', createdBy: 'system',
+    executionPolicy: 'companion-resident', recurrence: { kind: 'interval', everyMs: 1800000 } }
+  const call = vi.fn().mockResolvedValue({ ok: true, value: [kira, resident] })
+  const view = render(<TaskCenter connection={{ rpc: { call } }} onClose={vi.fn()} companion />)
+  await screen.findByText('Observación residente · Residente')
+  expect(screen.queryByText('Tarea de Kira')).toBeNull()
+  expect(screen.getByText('Objetivos propios y resultados comprobables')).toBeTruthy()
+  expect((view.container.querySelector('[data-companion="true"]') as HTMLElement).style.insetInlineStart).toBe('0px')
+  fireEvent.click(screen.getByRole('button', { name: 'Explorar' }))
+  expect(screen.getByText('Exploración por iniciativa propia')).toBeTruthy()
+  expect(screen.queryByText('Vigilar precios y ofertas')).toBeNull()
+  expect(call.mock.calls.every(args => args[1] === 'list')).toBe(true)
+})

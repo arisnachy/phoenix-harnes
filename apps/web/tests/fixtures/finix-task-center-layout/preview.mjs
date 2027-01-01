@@ -37,4 +37,8 @@ const connection = { rpc: { call(_channel, endpoint) {
 } } }
 const root = document.getElementById('root')
 if (!root) throw Error('Missing QA mount')
+if (new URLSearchParams(location.search).has('sidebar')) {
+  root.dataset.phoenixTaskSidebar = 'true'
+  root.style.width = '240px'
+}
 createRoot(root).render(createElement(TaskCenter, { connection, onClose: () => {}, companion: true }))

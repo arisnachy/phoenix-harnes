@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { readCompanionName, saveCompanionName } from './companion-name.ts'
 import type { FinixOutput } from '../input/finix-channel.ts'
 import type { ProactivityAttentionItem } from '../contract/slots.ts'
-import { MarkdownText } from '@phoenix-ai/dsh-client-ui-primitives'
+import { MarkdownText, PhoenixUiIcon } from '@phoenix-ai/dsh-client-ui-primitives'
 import { LivingMascot, type MascotPose } from '../chat/LivingMascot.tsx'
 import css from './CompanionDock.module.css'
 interface Props {
@@ -155,6 +155,10 @@ export function CompanionDock({ open, hero = false, available = true, team, onTo
         </article>)}
       </div>
       <div className={css.shortcuts}>
+        <button type="button" className={css.missionsShortcut} aria-label="Ver misiones de Fénix"
+          onClick={() => window.dispatchEvent(new CustomEvent('phoenix:open-task-center', { detail: 'companion' }))}>
+          <PhoenixUiIcon name="target" size={15} tone="neutral" /> Ver misiones
+        </button>
         <button type="button" aria-pressed={muted} onClick={() => setMuted(value => !value)}>
           {muted ? 'Reactivar avisos' : 'Silenciar avisos 1 h'}
         </button>
