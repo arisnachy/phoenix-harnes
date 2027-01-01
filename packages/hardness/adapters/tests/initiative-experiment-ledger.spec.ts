@@ -71,6 +71,31 @@ describe('durable experiment in the existing Finix initiative ledger', () => {
     }
   })
 
+  it('keeps a complete verified observation in durable history while the task record remains downgrade-safe', async () => {
+    const tmp = resolve(tmpdir())
+    const dir = await mkdtemp(join(tmp, 'finix-experiment-ledger-'))
+    try {
+      const path = join(dir, 'ledger.json')
+      const engine = new ProactivityEngine(new JsonProactivityStore(path), { execute: async () => proposed })
+      const task = await engine.create(request)
+      await engine.runDue(now)
+      const pending = (await engine.get(task.id))?.initiative?.nextExperiment
+      if (pending === undefined) throw Error('missing experiment')
+      const observation = 'Synthetic numerical fixture was checked with its limits. '.repeat(13).trim()
+      expect(observation.length).toBeGreaterThan(450)
+      const review = verifiedInitiativeExperimentReview({ kind: 'review', id: pending.id, outcome: 'observed',
+        observation, evidenceTool: 'phoenix_amplifier' }, pending.id, ['phoenix_amplifier'])
+      const next = new ProactivityEngine(new JsonProactivityStore(path), { execute: async () => ({ ...noChange, experiment: review }) })
+      await next.runDue(cycle(1))
+      const cold = new ProactivityEngine(new JsonProactivityStore(path), { execute: async () => noChange })
+      const saved = await cold.get(task.id)
+      expect(saved?.initiative?.nextExperiment).toMatchObject({ id: pending.id, state: 'observed', attempts: 1 })
+      expect(saved?.initiative?.nextExperiment?.observation?.length).toBeLessThanOrEqual(450)
+      expect(saved?.history.at(-1)?.summary).toContain(observation)
+    } finally {
+      if (resolve(dir).startsWith(tmp + sep) && basename(dir).startsWith('finix-experiment-ledger-')) await rm(dir, { recursive: true, force: true })
+    }
+  })
   it('marks no-evidence after three complete cycles once and keeps the initiative scheduled', async () => {
     let attempts = 0
     const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => ++attempts === 1 ? proposed : noChange })
