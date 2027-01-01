@@ -9,7 +9,7 @@ import ApprovalService, { type ApprovalOutcome, type ApprovalRequest } from '@ph
 import { CallId, createToolResultMessage } from '@phoenix-ai/dsh-llm'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import { JsonProactivityStore, MemoryProactivityStore, ProactivityEngine } from '../src/proactivity-engine.ts'
-import { createProactivityExecutor } from '../src/proactivity-runtime.ts'
+import { createProactivityExecutor, retryFailedProactivityTasks } from '../src/proactivity-runtime.ts'
 import { createFinixAutonomyTool, installFinixAutonomyApproval } from '../src/finix-autonomy-tool.ts'
 
 const noWork = { execute: async () => ({}) }
@@ -123,6 +123,10 @@ describe('Finix self-directed discovery', () => {
     expect(options[0]?.prompt[0]?.text).toContain('"degraded":2')
     expect(options[0]?.prompt[0]?.text).not.toContain('PRIVATE_INPUT_MUST_NOT_REACH_DISCOVERY')
     expect(options[0]?.prompt[0]?.text).not.toContain('Current user message')
+    expect(options[0]?.prompt[0]?.text).toContain('The next experiment must be executable by you')
+    expect(options[0]?.prompt[0]?.text).toContain('Spanish (Latin America)')
+    expect(options[0]?.prompt[0]?.text).not.toContain('governed isolated Kira handoff')
+    expect(options[0]).toMatchObject({ outputSchema: { required: ['kind', 'title', 'problem', 'idea', 'next', 'basis'] } })
     expect(options[0]?.toolFilter.allow).toEqual(['phoenix_amplifier', 'phoenix_evolution_analyze'])
     let actual = await engine.get(row.id)
     const mission = actual?.initiative?.nextExperiment
@@ -140,4 +144,42 @@ describe('Finix self-directed discovery', () => {
     expect(actual?.initiative?.nextExperiment).toMatchObject({ id: mission.id, state: 'observed' })
     expect(options[1]?.prompt[0]?.text).toContain(mission.id)
     expect(actual?.history.at(-1)?.summary).toContain('Fixture consistency review')
-  })})
+  })
+  it('repairs a malformed proposal on the same scheduled occurrence without inventing success', async () => {
+    const parent = { whenIdle: async () => {}, ctx: { tools: { schemas: () => [{ name: 'phoenix_amplifier' }] } } }
+    const prompts: string[] = []
+    const executor = createProactivityExecutor({
+      get: () => undefined, roots: () => [], list: () => [],
+      create: async () => ({ agent: parent, dispose: async () => {} }),
+    } as never, {
+      getProvider: () => ({ capabilities: { persona: true, toolFilter: true, outputSchema: true } }),
+      start: async (_provider: string, args: { prompt: { text: string }[] }) => {
+        prompts.push(args.prompt[0]!.text)
+        const structured = { kind: 'proposal', title: 'Verificar redundancia de pruebas',
+          problem: 'Las pruebas ficticias repiten verificaciones.',
+          idea: prompts.length === 1 ? 'x'.repeat(701) : 'Comparar tres casos de prueba ficticios para elegir una verificación reutilizable.',
+          next: 'Simular tres casos con una receta numérica pura.', basis: 'hypothesis' }
+        return { result: Promise.resolve({ stopReason: 'completed', output: [], structured }),
+          localAgent: { session: { events: [] } }, dispose: async () => {} }
+      },
+    } as never, {
+      pollMs: 1000, privateWorkProvider: 'spawn', privateWorkResultChars: 2000,
+      discoveryObservation: () => ({ tools: 800, capabilities: 950, degraded: 0, failed: 0, repeated: 0, due: 0, running: 1, memory: 'normal' }),
+    })
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), executor)
+    await createFinixAutonomyTool(engine).execute(start as never, owner('owner-chat'))
+    const created = (await engine.list())[0]!
+    await engine.runDue(new Date(created.nextRunAt))
+    const failed = (await engine.get(created.id))!
+    expect(failed.history.at(-1)).toMatchObject({ status: 'failed', error: 'invalid initiative field: idea' })
+    expect(failed.initiative?.nextExperiment).toBeUndefined()
+    const retryAt = new Date(Date.parse(failed.history.at(-1)!.finishedAt) + 60_001)
+    expect(await retryFailedProactivityTasks(engine, retryAt)).toBe(1)
+    await engine.runDue(retryAt)
+    const recovered = (await engine.get(created.id))!
+    expect(prompts[1]).toContain('"repair":"invalid initiative field: idea"')
+    expect(recovered.history.map(item => item.scheduledFor)).toEqual([created.nextRunAt, created.nextRunAt])
+    expect(recovered.history.map(item => item.status)).toEqual(['failed', 'completed'])
+    expect(recovered.initiative?.nextExperiment).toMatchObject({ state: 'pending', title: 'Verificar redundancia de pruebas' })
+  })
+})
