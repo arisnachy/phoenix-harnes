@@ -130,3 +130,15 @@ it('silences and re-enables initiative bubbles without clearing activity', async
   await waitFor(() => expect(view.getByText('Necesita atención · Informe')).toBeTruthy())
   expect(view.queryByText('Necesita atención · Monitor')).toBeNull()
 })
+it('opens the mission center directly without submitting a chat or creating a mission', () => {
+  const submitMessage = vi.fn(async () => {})
+  const opened = vi.fn()
+  window.addEventListener('phoenix:open-task-center', opened)
+  try {
+    const view = render(<CompanionDock open onToggle={vi.fn()} composerSession="session-a" submitMessage={submitMessage} />)
+    fireEvent.click(view.getByRole('button', { name: 'Ver misiones de Fénix' }))
+    expect(opened).toHaveBeenCalledOnce()
+    expect((opened.mock.calls[0]?.[0] as CustomEvent).detail).toBe('companion')
+    expect(submitMessage).not.toHaveBeenCalled()
+  } finally { window.removeEventListener('phoenix:open-task-center', opened) }
+})

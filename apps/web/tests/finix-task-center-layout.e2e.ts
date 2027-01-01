@@ -68,6 +68,12 @@ it('shows all four initiatives on wide screens and keeps mobile tabs and control
       expect(await dialog.getByText(/"identity":/).count()).toBe(0)
       await page.setViewportSize({ width: 1200, height: 1000 })
       expect(await resident.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
+      await page.goto(`http://127.0.0.1:${address.port}/?sidebar=1`)
+      await page.getByText('Comparar rendimiento de herramientas').waitFor()
+      expect(await dialog.evaluate(el => Math.round(el.getBoundingClientRect().left))).toBe(240)
+      await page.setViewportSize({ width: 390, height: 844 })
+      await expect.poll(() => dialog.evaluate(el => Math.round(el.getBoundingClientRect().left))).toBe(0)
+      expect(await dialog.evaluate(el => el.clientWidth)).toBe(390)
       expect(errors).toEqual([])
     } finally { await browser.close() }
   } finally { await server.close() }

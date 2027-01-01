@@ -1,5 +1,6 @@
 import { presentFinixResidentObservation, type FinixResidentPresentation } from '@phoenix-ai/dsh-client-runtime/client'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { PhoenixUiIcon } from '@phoenix-ai/dsh-client-ui-primitives'
 import css from './TaskCenter.module.css'
 
 type RpcResult =
@@ -33,6 +34,7 @@ interface Task {
   readonly editable?: boolean
   readonly nativeReminder?: true
   readonly initiative?: true
+  readonly discovery?: true
   readonly nextExperiment?: NextExperiment
   readonly instruction?: string
   readonly catchUp?: 'latest' | 'all' | 'skip'
@@ -115,6 +117,8 @@ function decodeTasks(value: unknown): Task[] {
       recurrence: recurrence as Recurrence,
       ...(!initiative && raw.editable === true && typeof raw.instruction === 'string' ? { editable: true, instruction: raw.instruction } : {}),
       ...(initiative ? { initiative: true as const } : {}),
+      ...(initiative && raw.discovery === true && raw.createdBy === 'user' && raw.executionPolicy === 'companion-local'
+        && raw.delivery === 'work' ? { discovery: true as const } : {}),
       ...(experiment === undefined ? {} : { nextExperiment: experiment }),
       ...(raw.nativeReminder===true?{ nativeReminder:true as const }:{}),
       ...(raw.catchUp === 'latest' || raw.catchUp === 'all' || raw.catchUp === 'skip' ? { catchUp: raw.catchUp } : {}),
@@ -185,10 +189,13 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
   const [sidebarEdge, setSidebarEdge] = useState(0)
   const surface = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (companion) return
     const sidebar = surface.current?.parentElement
-    if (!sidebar) return
-    const measure = (): void => { setSidebarEdge(Math.max(0, sidebar.getBoundingClientRect().right)) }
+    if (!sidebar || sidebar.dataset.phoenixTaskSidebar !== 'true') return
+    const measure = (): void => {
+      const edge = sidebar.getBoundingClientRect().right
+      // A mobile drawer or a standalone mount must never squeeze the task workspace.
+      setSidebarEdge(window.innerWidth > 760 && edge < window.innerWidth - 400 ? Math.max(0, edge) : 0)
+    }
     measure()
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure)
     observer?.observe(sidebar)
@@ -218,7 +225,9 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
       const response = await connection.rpc.call('/phoenix-tasks', 'list', {}, signal)
       if (!response.ok) throw new Error(response.error.message)
       if (signal?.aborted === true) return
-      setTasks(decodeTasks(response.value))
+      const decoded = decodeTasks(response.value)
+      setTasks(companion ? decoded.filter(task => task.initiative === true || task.executionPolicy === 'companion-local'
+        || task.executionPolicy === 'companion-resident') : decoded)
       setError('')
     } catch (cause: unknown) {
       if (signal?.aborted === true) return
@@ -226,7 +235,7 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
     } finally {
       if (signal?.aborted !== true) setLoading(false)
     }
-  }, [connection])
+  }, [connection, companion])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -340,23 +349,26 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
   }
 
   return (
-    <div ref={surface} className={css.overlay} data-companion={companion} style={companion ? undefined : { insetInlineStart: sidebarEdge }}>
+    <div ref={surface} className={css.overlay} data-companion={companion} style={{ insetInlineStart: sidebarEdge }}>
       <section className={css.dialog} aria-labelledby="phoenix-tasks-title">
         <header className={css.header}>
           <div>
             <h2 id="phoenix-tasks-title">{companion ? 'Misiones de Fénix' : 'Tareas'}</h2>
-            <p>Delega trabajos y recupera tu tiempo.</p>
+            <p>{companion ? 'Objetivos propios y resultados comprobables' : 'Delega trabajos y recupera tu tiempo.'}</p>
           </div>
           <div className={css.headerActions}>
             {!companion && <button type="button" className={css.refresh} onClick={openSettings}>⚙ Configuración</button>}
-            <button type="button" className={css.primary} onClick={startCreate}>＋ Nueva tarea</button>
+            <button type="button" className={css.primary} onClick={startCreate}>{companion ? '＋ Delegar tarea' : '＋ Nueva tarea'}</button>
             <button type="button" aria-label="Volver al chat" className={css.close} onClick={onClose}>×</button>
           </div>
         </header>
         <nav className={css.tabs} aria-label="Vistas de tareas">
-          <button type="button" aria-pressed={view === 'explore'} onClick={() => { setView('explore') }}>Explorar</button>
-          <button type="button" aria-pressed={view === 'tasks'} onClick={() => { setView('tasks') }}>Mis tareas ({tasks.length})</button>
-          <button type="button" aria-pressed={view === 'history'} onClick={() => { setView('history') }}>Historial</button>
+          <button type="button" aria-pressed={view === 'explore'} onClick={() => { setView('explore') }}>
+            {companion && <PhoenixUiIcon name="sparkles" size={18} tone="neutral" />}Explorar</button>
+          <button type="button" aria-pressed={view === 'tasks'} onClick={() => { setView('tasks') }}>
+            {companion && <PhoenixUiIcon name="target" size={18} tone="neutral" />}{companion ? 'Misiones' : 'Mis tareas'} ({tasks.length})</button>
+          <button type="button" aria-pressed={view === 'history'} onClick={() => { setView('history') }}>
+            {companion && <PhoenixUiIcon name="clock" size={18} tone="neutral" />}Historial</button>
         </nav>
         <div className={css.body}>
           {error && <p className={css.error} role="alert">{error}</p>}
@@ -429,17 +441,33 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
             </form>
           </div>}
           {(view === 'explore' || (view === 'tasks' && !loading && tasks.length === 0)) && <div className={css.explore}>
-            <div className={css.hero}>
-              <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <rect x="3" y="5" width="18" height="16" rx="4" /><path d="M8 3v4m8-4v4M3 10h18m-13 5 3 3 5-6" />
-              </svg>
-              <h3>¿Qué quieres automatizar?</h3>
-              <p>PHOENIX puede ayudarte con trabajos recurrentes y seguimientos.</p>
-              <button type="button" className={css.refresh} onClick={startCreate}>＋ Crear mi propia tarea</button>
-            </div>
-            <div className={css.ideas}>{ideas.map(idea => <button type="button" key={idea.title} onClick={() => {
-              setTitle(idea.title); setInstruction(idea.instruction); setFrequency(idea.frequency); startCreate()
-            }}><span aria-hidden="true">{idea.icon}</span><div><strong>{idea.title}</strong><p>{idea.instruction}</p></div></button>)}</div>
+            {companion ? <div className={css.discoveryOverview}>
+              <div className={css.discoveryIcon}><PhoenixUiIcon name="sparkles" size={27} tone="neutral" /></div>
+              <div>
+                <h3>Exploración por iniciativa propia</h3>
+                <p>Fénix detecta oportunidades y elige sus propios objetivos. Prueba ideas, conserva el progreso
+                  y presenta resultados; no necesita una lista de misiones prefabricadas.</p>
+                {tasks.some(task => task.discovery && ['scheduled', 'running', 'paused', 'failed'].includes(task.status))
+                  ? <button type="button" className={css.refresh} onClick={() => { setView('tasks'); setFilter('all'); setSearch('') }}>
+                    Ver el estado de la exploración</button>
+                  : <><p className={css.discoveryHint}>En el chat, pide «Activa la exploración autónoma de Fénix».
+                    Se mostrará una revisión única del alcance antes de iniciar.</p>
+                  <button type="button" className={css.refresh} onClick={onClose}>Volver al chat para activar</button></>}
+                <button type="button" className={css.refresh} onClick={startCreate}>Delegar una tarea concreta</button>
+              </div>
+            </div> : <>
+              <div className={css.hero}>
+                <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="5" width="18" height="16" rx="4" /><path d="M8 3v4m8-4v4M3 10h18m-13 5 3 3 5-6" />
+                </svg>
+                <h3>¿Qué quieres automatizar?</h3>
+                <p>PHOENIX puede ayudarte con trabajos recurrentes y seguimientos.</p>
+                <button type="button" className={css.refresh} onClick={startCreate}>＋ Crear mi propia tarea</button>
+              </div>
+              <div className={css.ideas}>{ideas.map(idea => <button type="button" key={idea.title} onClick={() => {
+                setTitle(idea.title); setInstruction(idea.instruction); setFrequency(idea.frequency); startCreate()
+              }}><span aria-hidden="true">{idea.icon}</span><div><strong>{idea.title}</strong><p>{idea.instruction}</p></div></button>)}</div>
+            </>}
           </div>}
           {view === 'history' && <div className={css.tasks}>
             <div className={css.taskHeading}><h3>Historial de ejecuciones</h3><button type="button" className={css.refresh} onClick={() => { void refresh() }}>Actualizar</button></div>
@@ -454,7 +482,7 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
           </div>}
           {view === 'tasks' && <div className={css.tasks}>
             <div className={css.taskHeading}>
-              <div><h3>Mis automatizaciones</h3><span>{activeCount} activas · {tasks.length} en total</span></div>
+              <div><h3>{companion ? 'Misiones y actividad' : 'Mis automatizaciones'}</h3><span>{activeCount} activas · {tasks.length} en total</span></div>
               <button type="button" className={css.refresh} onClick={() => { void refresh() }}>Actualizar</button>
             </div>
             {tasks.length > 0 && <div className={css.filters}>
@@ -466,7 +494,7 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
             </div>}
             {loading ? <p className={css.empty}>Cargando tareas…</p>
               : ordered.length === 0 ? <p className={css.empty}>
-                Aún no hay tareas. Puedes crear una aquí o pedirle a Kira que programe alguna por ti.
+                {companion ? 'Aún no hay misiones de Fénix.' : 'Aún no hay tareas. Puedes crear una aquí o pedirle a Kira que programe alguna por ti.'}
               </p>
                 : visible.length === 0 ? <p className={css.empty}>No hay tareas que coincidan con el filtro.</p>
                   : <ul className={css.list} data-initiative-grid={visible.every(task => task.initiative === true)}>
@@ -478,8 +506,9 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
                           <span className={css.status} data-status={task.status}>{LABELS[task.status]}</span>
                         </div>
                         <div className={css.meta}>
-                          <span>{task.createdBy === 'user' ? 'Creada por ti'
+                          <span>{task.discovery ? 'Exploración autorizada por ti' : task.createdBy === 'user' ? 'Creada por ti'
                             : task.createdBy === 'harness' ? 'Creada por Kira' : 'Sistema'}</span>
+                          {task.discovery && <span className={css.discoveryBadge}>Objetivos elegidos por Fénix</span>}
                           <span>{recurrenceLabel(task.recurrence)}</span>
                           <span>{task.delivery === 'work' ? 'Trabajo' : task.delivery === 'chat' ? 'Chat' : 'Correo'}</span>
                         </div>
@@ -491,7 +520,8 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
                           <div className={css.experimentTop}>
                             <span>{task.nextExperiment?.state === 'pending' ? 'Pendiente de prueba'
                               : task.nextExperiment?.state === 'observed' ? 'Experimento observado'
-                                : task.nextExperiment?.state === 'blocked' ? 'Prueba bloqueada' : 'Sin próxima prueba registrada'}</span>
+                                : task.nextExperiment?.state === 'blocked' ? 'Prueba bloqueada'
+                                  : task.discovery ? 'Aún no ha elegido una misión' : 'Sin próxima prueba registrada'}</span>
                             {task.nextExperiment && <span>{task.nextExperiment.attempts} de 3 intentos</span>}
                           </div>
                           {task.nextExperiment && <strong>{task.nextExperiment.title}</strong>}

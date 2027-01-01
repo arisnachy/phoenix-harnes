@@ -8,6 +8,10 @@ import { activeInitiativeExperiment, advanceInitiativeExperiment, isInitiativeNo
 import { calendarReminderKey, calendarReminderText, parseCalendarReminderBinding,
   type CalendarReminderBinding, type CalendarReminderPlan } from './calendar-reminder-binding.ts'
 
+/** Permanent authority boundary, not a prescriptive mission. */
+export const FINIX_DISCOVERY_SCOPE = 'Choose useful original local missions independently. Use only authorized aggregate evidence and pure reversible tests; no personal files, conversations, connectors, external actions, installation or permission changes.'
+export const FINIX_DISCOVERY_TITLE = 'Fénix · exploración autónoma'
+
 /** Downgrade-safe instruction for a reminder: never execute its text as work. */
 export const NATIVE_REMINDER_INSTRUCTION='Display the native reminder only. Do not act on the reminder, '
   +'invoke tools, send messages outside this chat or perform any other operation.'
@@ -58,6 +62,8 @@ export interface ProactivityHistoryEntry {
 export interface FinixInitiative {
   readonly revision: number
   readonly guidance: readonly string[]
+  /** Owner authorizes discovery; individual objectives are chosen by Finix, not prescribed. */
+  readonly discovery?: true
   /** Exact owner-approved mode; absent for all legacy read-only initiatives. */
   readonly draftsAllowed?: true
   /** Optional owner-approved name; absent for legacy single-initiative records. */
@@ -134,6 +140,8 @@ export interface CreateProactivityTaskInput {
   readonly calendarReminder?: CalendarReminderBinding
   /** Host-issued only by the immediate Finix chat path. */
   readonly companionInitiative?: true
+  /** Host-issued self-directed discovery mode with immutable narrow scope. */
+  readonly companionDiscovery?: true
   /** Host-issued only by the approved start operation, never by steering. */
   readonly companionInitiativeDrafts?: true
   /** Exact owner-approved name for a distinct standing initiative. */
@@ -472,7 +480,7 @@ function parseNativeReminder(raw:Record<string,unknown>,recurrence:ProactivityRe
     ||raw.createdBy!=='user'||raw.delivery!=='chat'||raw.visibility!=='visible'||raw.instruction!==NATIVE_REMINDER_INSTRUCTION
     ||typeof raw.targetAgentId!=='string'||!raw.targetAgentId.trim()||raw.catchUp==='all'
     ||raw.executionPolicy!==undefined||raw.initiative!==undefined||raw.companionInitiative!==undefined
-    ||raw.companionInitiativeDrafts!==undefined||raw.companionInitiativeName!==undefined
+    ||raw.companionInitiativeDrafts!==undefined||raw.companionInitiativeName!==undefined||raw.companionDiscovery!==undefined
     ||raw.companionLocalVideo!==undefined||raw.missionScope!==undefined
     ||raw.condition!==undefined||raw.preparationInstruction!==undefined||raw.prepareLeadMs!==undefined
     ||raw.recipient!==undefined||raw.revealAt!==undefined||raw.senderIdentity==='user'
@@ -548,6 +556,9 @@ function parseTask(raw: unknown): ProactivityTask {
     const guidance:unknown[]=value.guidance
     if (guidance.length > 20 || !guidance.every((note):note is string=>typeof note==='string'&&note.trim().length>0&&note.length<=500)
       || value.revision !== guidance.length || (value.draftsAllowed!==undefined&&value.draftsAllowed!==true)
+      || (value.discovery !== undefined && (value.discovery !== true || raw.instruction !== FINIX_DISCOVERY_SCOPE
+        || raw.title !== FINIX_DISCOVERY_TITLE || value.name !== undefined || raw.recipient !== undefined
+        || raw.revealAt !== undefined || raw.prepareLeadMs !== undefined))
       || (value.checkpoint !== undefined && (typeof value.checkpoint !== 'string' || value.checkpoint.length > 1200))
       || (value.deliveredNoticeId !== undefined && (typeof value.deliveredNoticeId !== 'string'
         || !history.some(row => row.idempotencyKey === value.deliveredNoticeId && row.phase === 'deliver'
@@ -561,6 +572,7 @@ function parseTask(raw: unknown): ProactivityTask {
     if (name !== value.name) throw new Error('Invalid persisted initiative name')
     const nextExperiment = value.nextExperiment === undefined ? undefined : parseInitiativeExperiment(value.nextExperiment, guidance.length)
     initiative = { revision:guidance.length,guidance:[...guidance],
+      ...(value.discovery === true ? { discovery: true as const } : {}),
       ...(nextExperiment === undefined ? {} : { nextExperiment }),
       ...(name === undefined ? {} : { name }),
       ...(value.draftsAllowed===true?{ draftsAllowed:true as const }:{}),
@@ -841,6 +853,11 @@ export class ProactivityEngine {
       visibility:input.visibility??'visible',catchUp:input.catchUp??'latest' },normalizedRecurrence)
     const calendarReminder = parseBoundCalendar({ ...input, catchUp: input.catchUp ?? 'latest' }, normalizedRecurrence, nativeReminderText)
     const initiativeRequest:unknown=input.companionInitiative
+    const discoveryRequest: unknown = input.companionDiscovery
+    if (discoveryRequest !== undefined && (discoveryRequest !== true || initiativeRequest !== true
+      || input.title !== FINIX_DISCOVERY_TITLE || input.instruction !== FINIX_DISCOVERY_SCOPE
+      || input.companionInitiativeName !== undefined || input.revealAt !== undefined
+      || input.prepareLeadMs !== undefined)) throw new Error('invalid autonomous discovery scope')
     const draftsRequest:unknown=input.companionInitiativeDrafts
     const rawName: unknown = input.companionInitiativeName
     if (rawName !== undefined && initiativeRequest !== true) throw new Error('invalid initiative name scope')
@@ -855,8 +872,10 @@ export class ProactivityEngine {
         throw new Error('invalid initiative scope or recurrence')
       }
       const active = snapshot.tasks.filter(item => item.initiative !== undefined && item.status !== 'cancelled' && item.status !== 'completed')
-      const existing = active.find(item => name === undefined ? item.initiative?.name === undefined
-        : item.targetAgentId === input.targetAgentId && item.initiative?.name?.toLowerCase() === name.toLowerCase())
+      const existing = active.find(item => discoveryRequest === true
+        ? item.initiative?.discovery === true && item.targetAgentId === input.targetAgentId
+        : item.initiative?.discovery !== true && (name === undefined ? item.initiative?.name === undefined
+          : item.targetAgentId === input.targetAgentId && item.initiative?.name?.toLowerCase() === name.toLowerCase()))
       if (existing !== undefined) {
         if (existing.targetAgentId === input.targetAgentId && existing.instruction === input.instruction
           && (existing.initiative?.draftsAllowed===true)===(draftsRequest===true)
@@ -891,6 +910,7 @@ export class ProactivityEngine {
       ...(nativeReminderText===undefined?{}:{ nativeReminderText }),
       ...(calendarReminder === undefined ? {} : { calendarReminder }),
       ...(input.companionInitiative === true ? { initiative: { revision:0, guidance:[],
+        ...(discoveryRequest === true ? { discovery: true as const } : {}),
         ...(name === undefined ? {} : { name }),
         ...(draftsRequest===true?{ draftsAllowed:true as const }:{}) } } : {}),
       ...(input.missionScope === undefined || input.createdBy === 'user' ? {} : {

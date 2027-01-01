@@ -27,6 +27,6 @@ describe('Finix creative initiative quality gate', () => {
   })
   it('rejects incomplete or overlong model output instead of announcing a fake result', () => {
     expect(()=>initiativeSummary({ kind:'proposal', title:'Idea' }, [], [])).toThrow()
-    expect(()=>initiativeSummary({ ...proposal, idea:'x'.repeat(1001) }, [], [])).toThrow()
+    expect(()=>initiativeSummary({ ...proposal, idea:'x'.repeat(1001) }, [], [])).toThrow('invalid initiative field: idea')
   })
 })

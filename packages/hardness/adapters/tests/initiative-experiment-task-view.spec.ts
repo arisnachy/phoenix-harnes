@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { Context } from '@phoenix-ai/cordis'
 import type { HostConnectionHandle } from '@phoenix-ai/dsh-client-connection'
-import { MemoryProactivityStore, ProactivityEngine } from '../src/proactivity-engine.ts'
+import { FINIX_DISCOVERY_TITLE, FINIX_DISCOVERY_SCOPE, MemoryProactivityStore, ProactivityEngine } from '../src/proactivity-engine.ts'
 import { installProactivityRuntime } from '../src/proactivity-runtime.ts'
 
 it('projects the current experiment into the actual task RPC without editable controls or hidden scope', async () => {
@@ -77,4 +77,27 @@ it('task RPC projects only bounded resident aggregate history and no arbitrary f
     expect(JSON.stringify(row)).not.toContain('DO_NOT_EXPORT')
     expect(JSON.stringify(row)).not.toContain('unknownPrivateField')
   } finally { stop(); await ctx.fiber.dispose() }
+})
+it('exposes autonomous origin only on a valid visible standing discovery task', async () => {
+  const engine = new ProactivityEngine(new MemoryProactivityStore(), { execute: async () => ({}) })
+  const now = new Date(Date.now() + 600_000).toISOString()
+  const task = await engine.create({ title: FINIX_DISCOVERY_TITLE, instruction: FINIX_DISCOVERY_SCOPE, targetAgentId: 'qa-owner',
+    createdBy: 'user', delivery: 'work', executionPolicy: 'companion-local', companionInitiative: true,
+    companionDiscovery: true, runAt: now, recurrence: { kind: 'interval', everyMs: 900_000 }, catchUp: 'latest' })
+  const ctx = new Context()
+  let handle: ((endpoint: string, input: unknown) => Promise<unknown>) | undefined
+  ctx.provide('connection', { rpc: { handle: (_channel: string, callback: typeof handle) => {
+    handle = callback
+    return async () => {}
+  } } } as unknown as HostConnectionHandle)
+  const stop = installProactivityRuntime(ctx, engine, 60_000)
+  try {
+    const result = await handle?.('list', {}) as { ok: boolean; value: Record<string, unknown>[] }
+    expect(result.ok).toBe(true)
+    const visible = result.value.find(row => row.id === task.id)
+    expect(visible).toMatchObject({ initiative: true, discovery: true })
+    expect(visible).not.toHaveProperty('targetAgentId')
+    expect(visible).not.toHaveProperty('instruction')
+    expect(visible).not.toHaveProperty('editable')
+  } finally { stop() }
 })

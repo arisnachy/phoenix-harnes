@@ -1,7 +1,7 @@
 /** Owner-approved local initiatives with durable, scoped steering. */
 import type { Context } from '@phoenix-ai/cordis'
 import { defineTool, ToolArgsError, type PreToolDecision, type ToolDefinition } from '@phoenix-ai/dsh-tools'
-import { initiativeName, type ProactivityEngine, type ProactivityTask } from './proactivity-engine.ts'
+import { FINIX_DISCOVERY_SCOPE, FINIX_DISCOVERY_TITLE, initiativeName, type ProactivityEngine, type ProactivityTask } from './proactivity-engine.ts'
 
 const NAME = 'phoenix_finix_autonomy'
 
@@ -15,6 +15,18 @@ function parameters(value: unknown): { goal: string; everyMinutes: number; draft
   if (raw.initiativeId !== undefined) throw new ToolArgsError(['Start a separate initiative without an existing ID.'])
   const name = raw.name === undefined ? undefined : initiativeName(raw.name)
   return { goal, everyMinutes, drafts:raw.drafts===true, ...(name === undefined ? {} : { name }) }
+}
+
+function discoveryParameters(value: unknown): { everyMinutes: number; drafts: boolean } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ToolArgsError(['Invalid autonomous discovery'])
+  const raw = value as Record<string, unknown>
+  if (Object.keys(raw).some(key => !['operation', 'everyMinutes', 'drafts'].includes(key))) {
+    throw new ToolArgsError(['Autonomous discovery does not accept predefined missions or other scope fields'])
+  }
+  const everyMinutes = raw.everyMinutes ?? 15
+  if (typeof everyMinutes !== 'number' || !Number.isSafeInteger(everyMinutes) || everyMinutes < 5 || everyMinutes > 60
+    || (raw.drafts !== undefined && typeof raw.drafts !== 'boolean')) throw new ToolArgsError(['Choose a discovery interval from 5 to 60 minutes'])
+  return { everyMinutes, drafts: raw.drafts === true }
 }
 
 function portfolioParameters(value: unknown): { name: string; goal: string; everyMinutes: number; drafts: boolean }[] {
@@ -44,9 +56,22 @@ export function installFinixAutonomyApproval(ctx: Context): () => void {
     const raw:unknown=exec.arguments
     if(raw===null||typeof raw!=='object'||Array.isArray(raw))return prior
     const operation=(raw as { operation?:unknown }).operation
-    if(operation!=='start'&&operation!=='start-portfolio')return prior
+    if(operation!=='start'&&operation!=='start-portfolio'&&operation!=='start-discovery')return prior
     if (!exec.agent?.id) return { kind:'deny', reason:'An authorized owner conversation is required' }
     try {
+      if (operation === 'start-discovery') {
+        if (exec.agent.session.header.origin === 'subagent') return { kind:'deny', reason:'An authorized root conversation must review autonomous discovery' }
+        const { everyMinutes, drafts } = discoveryParameters(raw)
+        const reason = [
+          'Autorizar exploración autónoma: los objetivos los elige Fénix, no se precargan misiones.',
+          'Cada ' + String(everyMinutes) + ' minutos, cuando tus tareas y los recursos lo permitan.',
+          'Puede detectar oportunidades, elegir una misión y hacer pruebas puras con datos agregados autorizados.',
+          drafts ? 'Puede guardar borradores privados inertes; máximo 16, sin instalación automática.' : 'Sin almacenamiento de borradores.',
+          'No lee cuentas, archivos privados ni conversaciones; no envía, gasta, publica, instala ni modifica permisos.',
+          'Puedes revisar, dirigir, pausar o cancelar la exploración en esta conversación.',
+        ].join('\n')
+        return { kind:'ask', reason: prior.kind === 'ask' && prior.reason ? prior.reason + '\n\n' + reason : reason, risk:'medium', reversible:true }
+      }
       if (operation === 'start-portfolio') {
         if (exec.agent.session.header.origin === 'subagent') return { kind:'deny', reason:'An authorized root conversation must review the portfolio' }
         const lines = portfolioParameters(raw)
@@ -75,6 +100,7 @@ export function installFinixAutonomyApproval(ctx: Context): () => void {
 function initiativeReceipt(task: ProactivityTask) {
   return { status: task.status, identity: 'finix', id: task.id, initiative: true,
     name: task.initiative?.name ?? null, goal: task.instruction,
+    ...(task.initiative?.discovery === true ? { discovery: true } : {}),
     next_run_at: task.nextRunAt, revision: task.initiative?.revision ?? 0,
     drafts_allowed: task.initiative?.draftsAllowed === true, latest: task.history.at(-1)?.summary ?? null,
     next_experiment: task.initiative?.nextExperiment === undefined ? null : { ...task.initiative.nextExperiment,
@@ -88,18 +114,19 @@ function initiativeReceipt(task: ProactivityTask) {
 export function createFinixAutonomyTool(engine: ProactivityEngine): ToolDefinition {
   return defineTool({
     name: NAME,
-    description:'Use start or start-portfolio to submit the built-in approval for persistent Finix local work; the portfolio reviews 1-4 named goals together. '
+    description:'Use start-discovery when the user wants Finix to choose its own creative missions instead of supplying fixed goals. It reviews only a bounded exploration scope, with no predefined goal or name. '
+      + 'Use start or start-portfolio for specific owner-supplied goals; the built-in approval reviews 1-4 named goals together for a portfolio. '
       + 'When the user requests a review before activation and has provided the goals, call this operation directly to show its approval card. '
       + 'No initiatives are saved until approval succeeds. Do not ask for the same approval with ask_user_question; ask only for missing details. '
       + 'List this conversation’s initiatives; select the exact ID for status, steer, pause, resume or cancel when several exist. '
       + 'This is a schedule receipt, not proof of completed work. No arbitrary actions or model/provider changes.',
     parameters:{
-      operation:{ type:'string',required:true,enum:['start','start-portfolio','list','status','steer','pause','resume','cancel'] },
+      operation:{ type:'string',required:true,enum:['start','start-portfolio','start-discovery','list','status','steer','pause','resume','cancel'] },
       initiatives:{ type:'array',description:'For start-portfolio only, one to four named objectives shown in one native owner review and committed atomically only after approval.',
         items:{ type:'object',additionalProperties:false,properties:{
           name:{ type:'string',required:true },goal:{ type:'string',required:true },everyMinutes:{ type:'number' },drafts:{ type:'boolean' },
         } } },
-      goal:{ type:'string',description:'Exact owner-approved standing goal, required to start.' },
+      goal:{ type:'string',description:'Exact owner-approved standing goal, required for start only; omit for start-discovery.' },
       name:{ type:'string',description:'Optional distinct owner-approved label for a new initiative, 1-80 characters.' },
       initiativeId:{ type:'string',description:'Exact ID from this conversation’s initiative list; required for control when multiple exist.' },
       everyMinutes:{ type:'number',description:'Local review interval 5–60 minutes; defaults to 10. CPU observation continues independently.' },
@@ -114,6 +141,16 @@ export function createFinixAutonomyTool(engine: ProactivityEngine): ToolDefiniti
       const tasks = (await engine.list()).filter(task => task.initiative !== undefined && task.targetAgentId === owner
         && task.status !== 'cancelled' && task.status !== 'completed')
       if (args.operation === 'list') return { identity: 'finix', initiatives: tasks.map(initiativeReceipt) }
+      if (args.operation === 'start-discovery') {
+        if (exec.agent.session.header.origin === 'subagent') throw new ToolArgsError(['An authorized root conversation must review autonomous discovery'])
+        const { everyMinutes, drafts } = discoveryParameters(args)
+        const task = await engine.create({ title: FINIX_DISCOVERY_TITLE, instruction: FINIX_DISCOVERY_SCOPE,
+          createdBy: 'user', targetAgentId: owner, runAt: new Date().toISOString(),
+          recurrence: { kind: 'interval', everyMs: everyMinutes * 60_000 },
+          catchUp: 'latest', delivery: 'work', executionPolicy: 'companion-local', companionInitiative: true,
+          companionDiscovery: true, ...(drafts ? { companionInitiativeDrafts: true as const } : {}), attentionMode: 'result' })
+        return { ...initiativeReceipt(task), queued: task.status === 'scheduled' || task.status === 'running' }
+      }
       if (args.operation === 'start-portfolio') {
         if (exec.agent.session.header.origin === 'subagent') throw new ToolArgsError(['An authorized root conversation must review the portfolio'])
         const lines = portfolioParameters(args)

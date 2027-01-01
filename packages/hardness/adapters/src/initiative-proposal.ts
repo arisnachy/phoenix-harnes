@@ -42,10 +42,10 @@ export const INITIATIVE_OUTPUT_GUIDE = [
   'Do not repeat prior ideas, invent market evidence, promise sales, request secrets, touch production, or schedule work outside the approved goal.',
 ].join(' ')
 
-function clean(raw: unknown, min: number, max: number): string {
-  if(typeof raw!=='string'||raw.length>max||/[\p{Cf}\x00-\x08\x0b-\x1f\x7f]/u.test(raw))throw Error('invalid initiative field')
+function clean(raw: unknown, min: number, max: number, field: string): string {
+  if(typeof raw!=='string'||raw.length>max||/[\p{Cf}\x00-\x08\x0b-\x1f\x7f]/u.test(raw))throw Error('invalid initiative field: ' + field)
   const value=raw.replace(/\s+/gu,' ').trim()
-  if(value.length<min)throw Error('non-actionable initiative field')
+  if(value.length<min)throw Error('non-actionable initiative field: ' + field)
   return value
 }
 function normal(text:string):string{return text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim()}
@@ -105,7 +105,7 @@ export function initiativeSummary(structured: unknown, history: readonly string[
   const raw=structured as Record<string,unknown>
   if(raw.kind==='none')return NO_MATERIAL_UPDATE
   if(raw.kind!=='proposal')throw Error('invalid initiative result kind')
-  const title=clean(raw.title,5,100),problem=clean(raw.problem,15,320),idea=clean(raw.idea,25,700),next=clean(raw.next,15,450)
+  const title=clean(raw.title,5,100,'title'),problem=clean(raw.problem,15,320,'problem'),idea=clean(raw.idea,25,700,'idea'),next=clean(raw.next,15,450,'next')
   if(raw.basis!=='hypothesis'&&raw.basis!=='observed')throw Error('invalid initiative basis')
   const evidence=typeof raw.evidenceTool==='string'&&Object.hasOwn(evidenceLabels,raw.evidenceTool)
     &&observed.includes(raw.evidenceTool)?evidenceLabels[raw.evidenceTool]:undefined

@@ -27,8 +27,8 @@ import { NATIVE_MENU_KEY, readNativeMenu, recoverNativeMenu, nativeMenuOperation
 import css from './SidebarRoot.module.css'
 // Keep runtime navigation local to the sidebar plugin (client bundle purity).
 const HEALTHIA_NAV = {
-  doctor: [{id:'overview',label:'Inicio clínico'},{id:'patients',label:'Pacientes'},{id:'encounters',label:'Consultas'},{id:'records',label:'Historia clínica'},{id:'prescriptions',label:'Recetas e informes'},{id:'forms',label:'Formularios'},{id:'capabilities',label:'Capacidades'},{id:'exchange',label:'Intercambios'}],
-  patient: [{id:'overview',label:'Mi espacio'},{id:'appointments',label:'Citas'},{id:'records',label:'Mi expediente'},{id:'documents',label:'Documentos'},{id:'consent',label:'Autorizaciones'},{id:'capabilities',label:'Capacidades'},{id:'exchange',label:'Compartir con mi médico'}],
+  doctor: [{ id:'overview',label:'Inicio clínico' },{ id:'patients',label:'Pacientes' },{ id:'encounters',label:'Consultas' },{ id:'records',label:'Historia clínica' },{ id:'prescriptions',label:'Recetas e informes' },{ id:'forms',label:'Formularios' },{ id:'capabilities',label:'Capacidades' },{ id:'exchange',label:'Intercambios' }],
+  patient: [{ id:'overview',label:'Mi espacio' },{ id:'appointments',label:'Citas' },{ id:'records',label:'Mi expediente' },{ id:'documents',label:'Documentos' },{ id:'consent',label:'Autorizaciones' },{ id:'capabilities',label:'Capacidades' },{ id:'exchange',label:'Compartir con mi médico' }],
 } as const
 
 /**
@@ -82,8 +82,11 @@ export function SidebarRoot({
     return ()=>{window.removeEventListener('storage',onStorage);window.removeEventListener('focus',recover)}
   },[])
   const [adaptive, setAdaptive] = useState<{
-    app: string; role: 'doctor' | 'patient'; section: string
-    title?: string; palette?: 'pearl'|'ocean'|'sage'|'iris'|'amber'
+    app: string
+    role: 'doctor' | 'patient'
+    section: string
+    title?: string
+    palette?: 'pearl'|'ocean'|'sage'|'iris'|'amber'
     sections: readonly { id: string; label: string }[]
   }>({ app: 'general', role: 'doctor', section: 'overview', sections: [] })
   const [iconOverrides, setIconOverrides] = useState(() => readPhoenixNavigationIcons())
@@ -102,7 +105,14 @@ export function SidebarRoot({
   }
   useEffect(() => {
     const onState = (event: Event): void => {
-      const detail = (event as CustomEvent<{ app?: string; role?: string; section?: string; title?: string; sections?: unknown; palette?: string }>).detail
+      const detail = (event as CustomEvent<{
+        app?: string
+        role?: string
+        section?: string
+        title?: string
+        sections?: unknown
+        palette?: string
+      }>).detail
       if (!detail || typeof detail.app !== 'string' || !/^[a-z][a-z0-9-]{0,47}$/u.test(detail.app)) return
       const sections = Array.isArray(detail.sections) && detail.sections.length <= 12
         && detail.sections.every((v: unknown) => v && typeof v === 'object'
@@ -115,7 +125,7 @@ export function SidebarRoot({
         app: detail.app,
         role: detail.role === 'patient' ? 'patient' : 'doctor',
         section: typeof detail.section === 'string' ? detail.section : 'overview',
-        ...(typeof detail.title === 'string' ? {title:detail.title.slice(0,60)} : {}),
+        ...(typeof detail.title === 'string' ? { title:detail.title.slice(0,60) } : {}),
         palette: ['pearl','ocean','sage','iris','amber'].includes(detail.palette ?? '')
           ? detail.palette as 'pearl'|'ocean'|'sage'|'iris'|'amber' : 'pearl',
         sections,
@@ -152,7 +162,7 @@ export function SidebarRoot({
     const onControl=(event:Event):void=>{
       const value=(event as CustomEvent<unknown>).detail
       if(!value||typeof value!=='object')return
-      const r=value as {requestId?:unknown;phase?:unknown;command?:{operation?:unknown}}
+      const r=value as { requestId?:unknown;phase?:unknown;command?:{ operation?:unknown } }
       if(r.command?.operation!=='native-menu'||typeof r.requestId!=='string'||r.requestId.length>90||!['preflight','apply'].includes(String(r.phase)))return
       let ok=false,reason='INVALID_NATIVE_MENU_COMMAND'
       try{
@@ -165,9 +175,9 @@ export function SidebarRoot({
           }
         }
         ok=true
-        reason=result.reason+' · '+JSON.stringify({revision:result.state.revision,entries:result.state.entries.map(entry=>({...entry,label:entry.label??nativeLabel(entry.target)}))})
+        reason=result.reason+' · '+JSON.stringify({ revision:result.state.revision,entries:result.state.entries.map(entry=>({ ...entry,label:entry.label??nativeLabel(entry.target) })) })
       }catch(error){reason=error instanceof Error&&/^[A-Z_]+$/u.test(error.message)?error.message:'NATIVE_MENU_STORAGE_FAILED'}
-      window.dispatchEvent(new CustomEvent('phoenix:adaptive-control-result',{detail:{requestId:r.requestId,phase:r.phase,ok,reason}}))
+      window.dispatchEvent(new CustomEvent('phoenix:adaptive-control-result',{ detail:{ requestId:r.requestId,phase:r.phase,ok,reason } }))
     }
     window.addEventListener('phoenix:adaptive-control-request',onControl)
     return ()=>{window.removeEventListener('phoenix:adaptive-control-request',onControl)}
@@ -233,6 +243,7 @@ export function SidebarRoot({
   return (
     <div
       ref={column}
+      data-phoenix-task-sidebar="true"
       data-app-palette={adaptive.app.startsWith('app-') ? adaptive.palette : undefined}
       data-living-season={livingPresence?.season === 'christmas' ? 'christmas' : undefined}
       className={clsx(
@@ -313,7 +324,7 @@ export function SidebarRoot({
           <button type="button" className={css.navLink} onClick={() => { navigateAdaptive('general') }} aria-label="Volver a PHOENIX General" title={!wide ? 'PHOENIX General' : undefined}>
             <IconPanelLeftOutline16 size={19} />{wide && <span>PHOENIX · General</span>}
           </button>
-          {navigationItems.map(item => {
+          {navigationItems.map((item) => {
             const icon = choosePhoenixNavigationIcon(adaptive.app, adaptive.role, item.id, item.label, iconOverrides)
             return (
               <button key={item.id} type="button" className={css.navLink}
@@ -328,36 +339,36 @@ export function SidebarRoot({
           })}
         </nav>
       ) : (
-      <nav className={css.primaryNavigation} aria-label="Navegación principal">
-        {nativeMenu.entries.map(entry=>{
-          const title=entry.label??nativeLabel(entry.target)
-          return <button key={entry.id} type="button" className={css.navLink} aria-label={title} title={wide?undefined:title}
-            onClick={() => { navigateNative(entry.target) }} data-native-menu-id={entry.id} data-native-target={entry.target}>
-            {entry.target==='home'?<svg viewBox="0 0 24 24" width={wide?19:18} height={wide?19:18} fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></svg>
-              :entry.target==='tasks'?<svg viewBox="0 0 24 24" width={wide?19:18} height={wide?19:18} fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
-              :entry.target==='connectors'?<IconPlugOutline16 size={wide?19:18}/>
-              :entry.target==='team'?<IconAgentPresetOutline16 size={wide?19:18}/>
-              :entry.target==='library'?<IconFolderOpenOutline16 size={wide?19:18}/>
-              :<PhoenixLogo size={wide?19:18}/>}
-            {wide&&<span>{title}</span>}
+        <nav className={css.primaryNavigation} aria-label="Navegación principal">
+          {nativeMenu.entries.map((entry)=>{
+            const title=entry.label??nativeLabel(entry.target)
+            return <button key={entry.id} type="button" className={css.navLink} aria-label={title} title={wide?undefined:title}
+              onClick={() => { navigateNative(entry.target) }} data-native-menu-id={entry.id} data-native-target={entry.target}>
+              {entry.target==='home'?<svg viewBox="0 0 24 24" width={wide?19:18} height={wide?19:18} fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></svg>
+                :entry.target==='tasks'?<svg viewBox="0 0 24 24" width={wide?19:18} height={wide?19:18} fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
+                  :entry.target==='connectors'?<IconPlugOutline16 size={wide?19:18}/>
+                    :entry.target==='team'?<IconAgentPresetOutline16 size={wide?19:18}/>
+                      :entry.target==='library'?<IconFolderOpenOutline16 size={wide?19:18}/>
+                        :<PhoenixLogo size={wide?19:18}/>}
+              {wide&&<span>{title}</span>}
+            </button>
+          })}
+          <button type="button" className={clsx(css.navLink, css.companionLink)} aria-label="Fénix · compañero de trabajo" title={!wide ? 'Fénix' : undefined}
+            onClick={() => window.dispatchEvent(new Event('phoenix:open-companion'))}>
+            <svg viewBox="0 0 24 24" width={wide ? 19 : 18} height={wide ? 19 : 18} aria-hidden="true">
+              <path d="M5 10 4 3l6 4 2-4 2 4 6-4-1 7a9 9 0 1 1-14 0Z" fill="#E8A255" stroke="#B77938" strokeWidth="1" strokeLinejoin="round"/>
+              <path d="M6 12c1.7-2.4 4.2-2 6 0 1.8-2 4.3-2.4 6 0 2.8 5-1.5 8-6 8s-8.8-3-6-8Z" fill="#FFF0CE"/>
+              <ellipse cx="9" cy="13.5" rx="1.8" ry="2.3" fill="#503827"/><ellipse cx="15" cy="13.5" rx="1.8" ry="2.3" fill="#503827"/>
+              <circle cx="8.5" cy="12.9" r=".6" fill="#fff"/><circle cx="14.5" cy="12.9" r=".6" fill="#fff"/>
+              <path d="m10.5 16 1.5 1.7 1.5-1.7" fill="#B77938" stroke="#B77938" strokeWidth=".6" strokeLinejoin="round"/>
+            </svg>
+            {wide && <span>Fénix</span>}
           </button>
-        })}
-        <button type="button" className={clsx(css.navLink, css.companionLink)} aria-label="Fénix · compañero de trabajo" title={!wide ? 'Fénix' : undefined}
-          onClick={() => window.dispatchEvent(new Event('phoenix:open-companion'))}>
-          <svg viewBox="0 0 24 24" width={wide ? 19 : 18} height={wide ? 19 : 18} aria-hidden="true">
-            <path d="M5 10 4 3l6 4 2-4 2 4 6-4-1 7a9 9 0 1 1-14 0Z" fill="#E8A255" stroke="#B77938" strokeWidth="1" strokeLinejoin="round"/>
-            <path d="M6 12c1.7-2.4 4.2-2 6 0 1.8-2 4.3-2.4 6 0 2.8 5-1.5 8-6 8s-8.8-3-6-8Z" fill="#FFF0CE"/>
-            <ellipse cx="9" cy="13.5" rx="1.8" ry="2.3" fill="#503827"/><ellipse cx="15" cy="13.5" rx="1.8" ry="2.3" fill="#503827"/>
-            <circle cx="8.5" cy="12.9" r=".6" fill="#fff"/><circle cx="14.5" cy="12.9" r=".6" fill="#fff"/>
-            <path d="m10.5 16 1.5 1.7 1.5-1.7" fill="#B77938" stroke="#B77938" strokeWidth=".6" strokeLinejoin="round"/>
-          </svg>
-          {wide && <span>Fénix</span>}
-        </button>
-        {wide&&nativeRecovery!=='healthy'&&<div className={css.iconEditor} role="status">
-          <small>{nativeRecovery==='restored'?'PHOENIX restauró el último menú válido.':nativeRecovery==='defaulted'?'PHOENIX recuperó la navegación básica. No se encontró una revisión válida.':'PHOENIX no pudo reparar el almacenamiento; mantiene una vista segura.'}</small>
-          <button type="button" className={css.iconCustomize} onClick={() => { setNativeRecovery('healthy') }}>Cerrar aviso</button>
-        </div>}
-      </nav>
+          {wide&&nativeRecovery!=='healthy'&&<div className={css.iconEditor} role="status">
+            <small>{nativeRecovery==='restored'?'PHOENIX restauró el último menú válido.':nativeRecovery==='defaulted'?'PHOENIX recuperó la navegación básica. No se encontró una revisión válida.':'PHOENIX no pudo reparar el almacenamiento; mantiene una vista segura.'}</small>
+            <button type="button" className={css.iconCustomize} onClick={() => { setNativeRecovery('healthy') }}>Cerrar aviso</button>
+          </div>}
+        </nav>
       )}
 
       {/* The browsing region fills the column between the controls and the
@@ -382,7 +393,7 @@ export function SidebarRoot({
                       <span>{item.label}</span>
                       <select aria-label={`Icono de ${item.label}`}
                         value={iconOverrides[phoenixNavigationIconScope(adaptive.app, adaptive.role, item.id)] ?? 'auto'}
-                        onChange={event => { setSectionIcon(item.id, event.target.value) }}>
+                        onChange={(event) => { setSectionIcon(item.id, event.target.value) }}>
                         <option value="auto">Automático</option>
                         {PHOENIX_NAVIGATION_ICON_CHOICES.map(choice => (
                           <option key={choice.name} value={choice.name}>{choice.label}</option>
