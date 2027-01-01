@@ -12,7 +12,7 @@ describe('@phoenix-ai/dsh-tool-google-workspace', () => {
   })
 })
 
-function workspace(status: number, body: string) {
+function workspace(status: number, body: string | Error) {
   const paths: string[] = []
   type Tool = { name: string; execute: (args: Record<string, string>, exec: { signal: AbortSignal }) => Promise<unknown> }
   const tools = new Map<string, Tool>()
@@ -21,6 +21,7 @@ function workspace(status: number, body: string) {
     on: () => () => {},
     googleApi: { request: async ({ path }: { path: string }) => {
       paths.push(path)
+      if (body instanceof Error) throw body
       return { status, ok: status >= 200 && status < 300, body }
     } },
   } as never)
@@ -51,11 +52,58 @@ it('requires a message receipt and never automatically resends', async () => {
   await expect(workspace(200, '{"id":"sent"}').run('gmail_send', args)).resolves.toMatchObject({ data: { id: 'sent' } })
 })
 
-async function guardedWorkspace(approval: 'allowed-once' | 'rejected' | 'unavailable' | undefined) {
+const appointment = { summary: 'Synthetic calendar appointment', start: '2027-01-05T09:00:00-04:00', end: '2027-01-05T09:30:00-04:00' }
+const confirmedAppointment = {
+  id: 'synthetic-event-123', status: 'confirmed', summary: appointment.summary,
+  start: { dateTime: '2027-01-05T13:00:00Z' }, end: { dateTime: '2027-01-05T13:30:00Z' },
+}
+
+it('confirms an appointment only when Google returns its exact event and equivalent instants', async () => {
+  const h = workspace(200, JSON.stringify(confirmedAppointment))
+  await expect(h.run('google_calendar_create_event', appointment)).resolves.toMatchObject({ ok: true, data: confirmedAppointment })
+  expect(h.paths).toEqual(['calendars/primary/events'])
+})
+
+it.each([
+  {}, { ...confirmedAppointment, id: '' }, { ...confirmedAppointment, status: 'cancelled' },
+  { ...confirmedAppointment, summary: 'Different appointment' },
+  { ...confirmedAppointment, start: { dateTime: '2027-01-05T14:00:00Z' } },
+  { ...confirmedAppointment, end: { dateTime: '2027-01-05T14:30:00Z' } },
+])('does not invent calendar success or repeat a write when its receipt is incomplete or different', async (receipt) => {
+  const h = workspace(200, JSON.stringify(receipt))
+  await expect(h.run('google_calendar_create_event', appointment)).rejects.toMatchObject({ code: 'TOOL_OUTCOME_UNKNOWN' })
+  expect(h.paths).toEqual(['calendars/primary/events'])
+})
+
+it('treats a calendar server failure as an uncertain write rather than a safe retry', async () => {
+  const h = workspace(503, '{}')
+  await expect(h.run('google_calendar_create_event', appointment)).rejects.toMatchObject({ code: 'TOOL_OUTCOME_UNKNOWN' })
+  expect(h.paths).toEqual(['calendars/primary/events'])
+})
+
+it('treats transport loss after a calendar POST as uncertain and does not retry it', async () => {
+  const h = workspace(200, new Error('socket closed after write'))
+  await expect(h.run('google_calendar_create_event', appointment)).rejects.toMatchObject({ code: 'TOOL_OUTCOME_UNKNOWN' })
+  expect(h.paths).toEqual(['calendars/primary/events'])
+})
+
+it.each([
+  { ...appointment, start: '2027-02-30T09:00:00-04:00' },
+  { ...appointment, start: '2027-01-05T09:00:00' },
+  { ...appointment, end: appointment.start },
+  { ...appointment, end: '2027-01-05T08:00:00-04:00' },
+])('rejects invalid dates before sending an appointment to Google', async (args) => {
+  const h = workspace(200, JSON.stringify(confirmedAppointment))
+  await expect(h.run('google_calendar_create_event', args)).rejects.toThrow(/RFC3339|end/i)
+  expect(h.paths).toHaveLength(0)
+})
+
+async function guardedWorkspace(approval: 'allowed-once' | 'rejected' | 'unavailable' | undefined,
+  receipt = '{"id":"synthetic-receipt"}') {
   const ctx = new Context()
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  const request = vi.fn(async (_request: { path: string; body?: string }) => ({ status: 200, ok: true, body: '{"id":"synthetic-receipt"}' }))
+  const request = vi.fn(async (_request: { path: string; body?: string }) => ({ status: 200, ok: true, body: receipt }))
   const ask = vi.fn(async (_request: { reason?: string; risk?: string; reversible?: boolean }) => approval)
   ctx.provide('googleApi', { request } as never)
   if (approval !== undefined) ctx.provide('approval', { request: ask } as never)
@@ -66,6 +114,25 @@ async function guardedWorkspace(approval: 'allowed-once' | 'rejected' | 'unavail
     callId: `test-${++n}` as never, agent: agent as never, signal: new AbortController().signal })
   return { ctx, request, ask, execute }
 }
+
+it('keeps calendar approval intact and sends exactly one confirmed write through the real tool registry', async () => {
+  const h = await guardedWorkspace('allowed-once', JSON.stringify(confirmedAppointment))
+  try {
+    const result = await h.execute('google_calendar_create_event', appointment)
+    expect(result.isError).toBe(false)
+    expect(h.ask).toHaveBeenCalledOnce()
+    expect(h.request).toHaveBeenCalledOnce()
+    expect(h.request.mock.calls[0]?.[0]?.path).toBe('calendars/primary/events')
+  } finally { await h.ctx.fiber.dispose() }
+})
+
+it('never opens a calendar request without the existing required approval', async () => {
+  const h = await guardedWorkspace('rejected', JSON.stringify(confirmedAppointment))
+  try {
+    expect((await h.execute('google_calendar_create_event', appointment)).isError).toBe(true)
+    expect(h.request).not.toHaveBeenCalled()
+  } finally { await h.ctx.fiber.dispose() }
+})
 
 const email = { to: 'recipient@example.invalid', cc: 'copy@example.invalid', bcc: 'hidden@example.invalid',
   subject: 'Synthetic approval', body: 'Exact draft\nSecond line' }
