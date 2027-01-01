@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "362072117f38264783a6598ae7669fdd076781d7",
-  "publishedAt": "2027-01-01T11:26:32Z",
+  "sourceCommit": "1a53cba48ffdf011a30b1da768329e012d66f6cf",
+  "publishedAt": "2027-01-01T11:52:40Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "1a53cba48ffdf011a30b1da768329e012d66f6cf",
+      "publishedAt": "2027-01-01T11:52:40Z",
+      "summary": "fix(strata): validate Windows recovery inventory identities (#2920)",
+      "prNumber": 2920,
+      "changes": [
+        "fix(strata): validate Windows recovery inventory identities (#2920)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "362072117f38264783a6598ae7669fdd076781d7",
       "publishedAt": "2027-01-01T11:26:32Z",
