@@ -45,9 +45,9 @@ final class AndroidUpdater {
             Release release=new Release(version,code,sha,UpdatePolicy.download(manifest.getString("downloadCommit")),false);
             if(download){download(release);release=release.ready();}
             listener.result(release,null);
-        }catch(Exception ex){listener.result(null,"No se pudo verificar la actualización. La versión actual sigue funcionando.");}finally{running.set(false);}},"phoenix-mobile-update").start();
+        }catch(Exception ex){listener.result(null,MobileLocale.text("No se pudo verificar la actualización. La versión actual sigue funcionando."));}finally{running.set(false);}},"phoenix-mobile-update").start();
     }
-    void fetch(Release release,Listener listener){if(!running.compareAndSet(false,true))return;new Thread(()->{try{download(release);listener.result(release.ready(),null);}catch(Exception ex){listener.result(null,"La descarga no pasó la verificación. No se instaló nada.");}finally{running.set(false);}},"phoenix-mobile-download").start();}
+    void fetch(Release release,Listener listener){if(!running.compareAndSet(false,true))return;new Thread(()->{try{download(release);listener.result(release.ready(),null);}catch(Exception ex){listener.result(null,MobileLocale.text("La descarga no pasó la verificación. No se instaló nada."));}finally{running.set(false);}},"phoenix-mobile-download").start();}
     private static HttpURLConnection connect(String address)throws Exception{
         if(!address.startsWith("https://raw.githubusercontent.com/arisnachy/phoenix-harnes/"))throw new SecurityException("release origin");
         HttpURLConnection c=(HttpURLConnection)new URL(address).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(8000);c.setReadTimeout(20000);c.setRequestProperty("Accept-Encoding","identity");
@@ -79,5 +79,5 @@ final class AndroidUpdater {
     }
     boolean canInstall(){return context.getPackageManager().canRequestPackageInstalls();}
     Intent permissionIntent(){return new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+context.getPackageName()));}
-    void install(Release release,java.util.function.Consumer<Intent> success,java.util.function.Consumer<String> failure){new Thread(()->{try{verify(file(context),release);if(!canInstall())throw new SecurityException("system permission");Intent intent=new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://ai.phoenix.mobile.update/apk"),"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);success.accept(intent);}catch(Exception e){failure.accept("No se pudo confirmar el paquete de actualización. No se instaló nada.");}},"phoenix-mobile-install-check").start();}
+    void install(Release release,java.util.function.Consumer<Intent> success,java.util.function.Consumer<String> failure){new Thread(()->{try{verify(file(context),release);if(!canInstall())throw new SecurityException("system permission");Intent intent=new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://ai.phoenix.mobile.update/apk"),"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);success.accept(intent);}catch(Exception e){failure.accept(MobileLocale.text("No se pudo confirmar el paquete de actualización. No se instaló nada."));}},"phoenix-mobile-install-check").start();}
 }

@@ -72,6 +72,8 @@ public final class MainActivity extends Activity {
     private volatile boolean active, authorized, typingAvailable, sending;
     private long lastTypingPulse=-1;
     private boolean reading;
+    private boolean navigationBusy;
+    private boolean navigationAvailable;
     private volatile int epoch;
     private static final int INK = 0xff271f20, FIRE = 0xffb33d1b, GRAY = 0xff675e5a, PAPER = 0xfffffaf6;
 
@@ -113,7 +115,7 @@ public final class MainActivity extends Activity {
         if(LegacyVoiceCleanup.present(getNoBackupFilesDir())) {
             new Thread(()->{
                 boolean removed=LegacyVoiceCleanup.retire(getNoBackupFilesDir());
-                ui.post(()->{if(active)notice(removed?"Supertonic retirado del dispositivo":"No se pudo retirar todo el paquete anterior");});
+                ui.post(()->{if(active)notice(removed?MobileLocale.text("Supertonic retirado del dispositivo"):MobileLocale.text("No se pudo retirar todo el paquete anterior"));});
             },"legacy-voice-cleanup").start();
         }
         EmbeddedTailnet.initialize(this);
@@ -121,11 +123,14 @@ public final class MainActivity extends Activity {
         updatePrefs=getSharedPreferences("updates",MODE_PRIVATE);updater=new AndroidUpdater(this);
         show();
     }
+    private String renderedLocale;
     private void show() {
+        renderedLocale=MobileLocale.language();
         if(finix!=null){finix.destroy();finix=null;}
         if(capture!=null)capture.cancel();
         progressCard=null;progressExpanded=false;voiceAvailable=false;voice=null;call=null;
         epoch++;typingAvailable=false;lastTypingPulse=-1;
+        navigationAvailable=false;navigationBusy=false;
         last = "";renderedRows.clear();rowEnds.clear();followTail=true;renderingFeed=false;latest=null;progressIndicator=null;
         channel.chatReady();
         boolean linked = prefs.contains("target");if(!linked){screenCaptureAllowed=false;getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);}
@@ -148,17 +153,19 @@ public final class MainActivity extends Activity {
         brand.setLetterSpacing(linked?-0.015f:0.135f);
         brand.setPadding(0,0,0,0);
         title.addView(brand);
-        status = label(linked ? "Conectando con tu PC…" : "Conexión privada",12,GRAY,false);
+        status = label(linked ? MobileLocale.text("Conectando con tu PC…") : MobileLocale.text("Conexión privada"),12,GRAY,false);
         status.setPadding(0,dp(2),0,dp(3));
         title.addView(status);
         header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         Button options = button("···",false);
-        options.setContentDescription("Opciones de conexión");
+        options.setContentDescription(MobileLocale.text("Opciones de conexión"));
         options.setTextSize(22); options.setMinWidth(dp(46)); options.setPadding(dp(10),0,dp(10),0);
         if (linked) {
+            Button conversations=button("☰",false);conversations.setContentDescription(MobileLocale.text("Conversaciones"));conversations.setTextSize(19);
+            conversations.setOnClickListener(v->showConversations());header.addView(conversations,new LinearLayout.LayoutParams(dp(42),dp(48)));
             call=new MobileIconButton(this,MobileIconButton.Glyph.CALL,FIRE);
             call.setBackground(panel(0xfff4e8df,24));
-            call.setContentDescription("Iniciar llamada de voz");
+            call.setContentDescription(MobileLocale.text("Iniciar llamada de voz"));
             call.setVisibility(View.VISIBLE); call.setEnabled(false); call.setOnClickListener(v->toggleCall());
             LinearLayout.LayoutParams callParams=new LinearLayout.LayoutParams(dp(48),dp(48));
             callParams.setMargins(0,0,dp(8),0); header.addView(call,callParams);
@@ -192,7 +199,7 @@ public final class MainActivity extends Activity {
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         field.setSaveEnabled(false);
         field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        submit = button(linked ? "Enviar" : "Revisar invitación",true);
+        submit = button(linked ? MobileLocale.text("Enviar") : MobileLocale.text("Revisar invitación"),true);
         if (!linked) {
             scroll = new ScrollView(this);
             LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
@@ -205,43 +212,43 @@ public final class MainActivity extends Activity {
             finix=new FinixView(this);
             hero.addView(finix,new FrameLayout.LayoutParams(dp(144),dp(144),Gravity.CENTER));
             box.addView(hero,new LinearLayout.LayoutParams(-1,dp(172)));
-            TextView headline=label("Tu PC, en tu bolsillo",30,INK,true);
+            TextView headline=label(MobileLocale.text("Tu PC, en tu bolsillo"),30,INK,true);
             headline.setLetterSpacing(-0.035f);headline.setPadding(0,dp(22),0,dp(2));box.addView(headline);
-            TextView intro=label("Abre Conectar móvil en PHOENIX Desktop. Escanea el QR de vinculación y compara la huella en ambos dispositivos.",15,GRAY,false);
+            TextView intro=label(MobileLocale.text("Abre Conectar móvil en PHOENIX Desktop. Escanea el QR de vinculación y compara la huella en ambos dispositivos."),15,GRAY,false);
             intro.setLineSpacing(dp(3),1);intro.setPadding(0,dp(6),0,dp(18));box.addView(intro);
-            field.setHint("Invitación privada");
+            field.setHint(MobileLocale.text("Invitación privada"));
             field.setInputType(0x81);
-            Button privateNetwork=button("Configurar conexión privada integrada",false);
+            Button privateNetwork=button(MobileLocale.text("Configurar conexión privada integrada"),false);
             privateNetwork.setOnClickListener(v->privateNetworkSettings());box.addView(privateNetwork);
-            Button liveQr = button("Escanear QR",true);
+            Button liveQr = button(MobileLocale.text("Escanear QR"),true);
             liveQr.setOnClickListener(v -> scanQrCamera());box.addView(liveQr);
-            Button qr = button("Elegir QR de la galería",false);
+            Button qr = button(MobileLocale.text("Elegir QR de la galería"),false);
             qr.setOnClickListener(v -> startActivityForResult(new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
                 .setType("image/*").addCategory(android.content.Intent.CATEGORY_OPENABLE).putExtra(android.content.Intent.EXTRA_LOCAL_ONLY,true),17));
             LinearLayout.LayoutParams qrParams=new LinearLayout.LayoutParams(-1,-2);
             qrParams.topMargin=dp(10);box.addView(qr,qrParams);
-            Button toggle=button("Usar código manual  ＋",false);toggle.setBackgroundColor(Color.TRANSPARENT);
+            Button toggle=button(MobileLocale.text("Usar código manual  ＋"),false);toggle.setBackgroundColor(Color.TRANSPARENT);
             box.addView(toggle);
             LinearLayout manual=new LinearLayout(this);manual.setOrientation(LinearLayout.VERTICAL);
             manual.setVisibility(View.GONE);box.addView(manual);
             manual.addView(field);
-            manual.addView(label("La invitación caduca en 60 segundos.",13,GRAY,false));
+            manual.addView(label(MobileLocale.text("La invitación caduca en 60 segundos."),13,GRAY,false));
             manual.addView(submit);
             toggle.setOnClickListener(v->{
                 boolean expand=manual.getVisibility()!=View.VISIBLE;
                 manual.setVisibility(expand?View.VISIBLE:View.GONE);
-                toggle.setText(expand?"Ocultar código manual  −":"Usar código manual  ＋");
+                toggle.setText(expand?MobileLocale.text("Ocultar código manual  −"):MobileLocale.text("Usar código manual  ＋"));
                 if(expand)scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
             });
-            Button release=button("Actualizaciones",false);release.setBackgroundColor(Color.TRANSPARENT);
+            Button release=button(MobileLocale.text("Actualizaciones"),false);release.setBackgroundColor(Color.TRANSPARENT);
             release.setOnClickListener(v->updateSettings());box.addView(release);
-            TextView credits = label("Lector QR · ZXing · Licencia Apache 2.0",12,GRAY,false);
+            TextView credits = label(MobileLocale.text("Lector QR · ZXing · Licencia Apache 2.0"),12,GRAY,false);
             credits.setGravity(Gravity.CENTER);credits.setOnClickListener(v -> {
                 try (java.io.InputStream in = getAssets().open("ZXing.txt");
                      java.util.Scanner sc = new java.util.Scanner(in,"UTF-8")) {
                     sc.useDelimiter("\\A");
-                    new AlertDialog.Builder(this).setTitle("ZXing").setMessage(sc.next()).setPositiveButton("Cerrar",null).show();
-                } catch (Exception e) { notice("No pude abrir la licencia."); }
+                    new AlertDialog.Builder(this).setTitle("ZXing").setMessage(sc.next()).setPositiveButton(MobileLocale.text("Cerrar"),null).show();
+                } catch (Exception e) { notice(MobileLocale.text("No pude abrir la licencia.")); }
             });
             box.addView(credits);
             scroll.addView(box); root.addView(scroll);
@@ -255,43 +262,43 @@ public final class MainActivity extends Activity {
                 @Override public void afterTextChanged(android.text.Editable s){}
             });
             LinearLayout actions = new LinearLayout(this);
-            stop = button("Detener tarea",false); Button forget = button("Desvincular",false);
+            stop = button(MobileLocale.text("Detener tarea"),false); Button forget = button(MobileLocale.text("Desvincular"),false);
             actions.setGravity(Gravity.END);
             actions.addView(stop); root.addView(actions);
             stop.setVisibility(View.GONE);
             options.setOnClickListener(v -> {
                 PopupMenu menu=new PopupMenu(this,options);
-                menu.getMenu().add(screenCaptureAllowed?"Proteger capturas":"Permitir capturas").setOnMenuItemClickListener(item->{toggleScreenCapture();return true;});
-                menu.getMenu().add("Interrumpir con voz · experimental").setCheckable(true)
+                menu.getMenu().add(screenCaptureAllowed?MobileLocale.text("Proteger capturas"):MobileLocale.text("Permitir capturas")).setOnMenuItemClickListener(item->{toggleScreenCapture();return true;});
+                menu.getMenu().add(MobileLocale.text("Interrumpir con voz · experimental")).setCheckable(true)
                     .setChecked(prefs.getBoolean("duplex",false)).setOnMenuItemClickListener(item->{
-                        if(!item.isChecked())new AlertDialog.Builder(this).setTitle("Interrumpir con voz")
-                            .setMessage("Durante una llamada visible el micrófono podrá seguir escuchando mientras habla Finix. Requiere filtros de eco y ruido. Si el teléfono no los admite, usa el botón para interrumpir.")
-                            .setNegativeButton("Cancelar",null).setPositiveButton("Activar",(d,w)->prefs.edit().putBoolean("duplex",true).apply()).show();
+                        if(!item.isChecked())new AlertDialog.Builder(this).setTitle(MobileLocale.text("Interrumpir con voz"))
+                            .setMessage(MobileLocale.text("Durante una llamada visible el micrófono podrá seguir escuchando mientras habla Finix. Requiere filtros de eco y ruido. Si el teléfono no los admite, usa el botón para interrumpir."))
+                            .setNegativeButton(MobileLocale.text("Cancelar"),null).setPositiveButton(MobileLocale.text("Activar"),(d,w)->prefs.edit().putBoolean("duplex",true).apply()).show();
                         else prefs.edit().putBoolean("duplex",false).apply();
                         return true;
                     });
-                menu.getMenu().add("Equipo · Dot de ChatGPT").setOnMenuItemClickListener(item->{
-                    if(callActive||callConnecting||capture!=null)notice("Termina la llamada o la nota antes de abrir Dot.");
+                menu.getMenu().add(MobileLocale.text("Equipo · Dot de ChatGPT")).setOnMenuItemClickListener(item->{
+                    if(callActive||callConnecting||capture!=null)notice(MobileLocale.text("Termina la llamada o la nota antes de abrir Dot."));
                     else DotPanel.show(this,prefs,field);
                     return true;
                 });
-                if(!LocalNoticeService.enabled(prefs))menu.getMenu().add(ReplyWatch.enabled(prefs)?"Cancelar aviso de respuesta":"Avisarme de la próxima respuesta").setOnMenuItemClickListener(item->{
-                    if(ReplyWatch.enabled(prefs)){ReplyWatch.cancel(this);notice("Aviso desactivado");return true;}
-                    if(!authorized){notice("Conecta con Desktop antes de activar avisos.");return true;}
-                    new AlertDialog.Builder(this).setTitle("Aviso privado de Finix")
-                        .setMessage("Durante las próximas 12 horas se comprobará periódicamente este chat en segundo plano. Recibirás un solo aviso sin contenido. Android puede retrasarlo.")
-                        .setNegativeButton("Cancelar",null).setPositiveButton("Activar",(d,w)->{
+                if(!LocalNoticeService.enabled(prefs))menu.getMenu().add(ReplyWatch.enabled(prefs)?MobileLocale.text("Cancelar aviso de respuesta"):MobileLocale.text("Avisarme de la próxima respuesta")).setOnMenuItemClickListener(item->{
+                    if(ReplyWatch.enabled(prefs)){ReplyWatch.cancel(this);notice(MobileLocale.text("Aviso desactivado"));return true;}
+                    if(!authorized){notice(MobileLocale.text("Conecta con Desktop antes de activar avisos."));return true;}
+                    new AlertDialog.Builder(this).setTitle(MobileLocale.text("Aviso privado de Finix"))
+                        .setMessage(MobileLocale.text("Durante las próximas 12 horas se comprobará periódicamente este chat en segundo plano. Recibirás un solo aviso sin contenido. Android puede retrasarlo."))
+                        .setNegativeButton(MobileLocale.text("Cancelar"),null).setPositiveButton(MobileLocale.text("Activar"),(d,w)->{
                             if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
                                 requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},75);
                             else armWatch();
                         }).show();return true;
                 });
-                menu.getMenu().add(LocalNoticeService.enabled(prefs)?"Notificaciones privadas · activas":"Activar notificaciones privadas")
+                menu.getMenu().add(LocalNoticeService.enabled(prefs)?MobileLocale.text("Notificaciones privadas · activas"):MobileLocale.text("Activar notificaciones privadas"))
                     .setOnMenuItemClickListener(item->{nativeNoticeSettings();return true;});
-                menu.getMenu().add("Conexión privada integrada").setOnMenuItemClickListener(item->{privateNetworkSettings();return true;});
-                menu.getMenu().add("Acciones del teléfono").setOnMenuItemClickListener(item->{phoneActions();return true;});
-                menu.getMenu().add("Actualizaciones").setOnMenuItemClickListener(item->{updateSettings();return true;});
-                menu.getMenu().add("Desvincular dispositivo").setOnMenuItemClickListener(item -> { forget.performClick(); return true; });
+                menu.getMenu().add(MobileLocale.text("Conexión privada integrada")).setOnMenuItemClickListener(item->{privateNetworkSettings();return true;});
+                menu.getMenu().add(MobileLocale.text("Acciones del teléfono")).setOnMenuItemClickListener(item->{phoneActions();return true;});
+                menu.getMenu().add(MobileLocale.text("Actualizaciones")).setOnMenuItemClickListener(item->{updateSettings();return true;});
+                menu.getMenu().add(MobileLocale.text("Desvincular dispositivo")).setOnMenuItemClickListener(item -> { forget.performClick(); return true; });
                 menu.show();
             });
             scroll = new ScrollView(this);
@@ -299,9 +306,9 @@ public final class MainActivity extends Activity {
             chatTimeline=new LinearLayout(this);chatTimeline.setOrientation(LinearLayout.VERTICAL);chatTimeline.addView(feed,new LinearLayout.LayoutParams(-1,-2));
             LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(-2,-2);pp.setMargins(0,dp(8),0,dp(8));
             scroll.addView(chatTimeline); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));root.addView(progressCard,pp);
-            latest=button("↓ Ir al último mensaje",false);latest.setVisibility(View.GONE);latest.setOnClickListener(v->{followTail=true;moveToTail();});root.addView(latest);
+            latest=button(MobileLocale.text("↓ Ir al último mensaje"),false);latest.setVisibility(View.GONE);latest.setOnClickListener(v->{followTail=true;moveToTail();});root.addView(latest);
             scroll.setOnScrollChangeListener((v,x,y,ox,oy)->{if(renderingFeed)return;followTail=chatTimeline.getHeight()-scroll.getHeight()-y<=dp(36);latest.setVisibility(followTail?View.GONE:View.VISIBLE);});
-            field.setHint("Escribe a PHOENIX…");
+            field.setHint(MobileLocale.text("Escribe a PHOENIX…"));
             access(false, false);
             LinearLayout composer=new LinearLayout(this);
             composer.setGravity(Gravity.BOTTOM);
@@ -309,15 +316,15 @@ public final class MainActivity extends Activity {
             GradientDrawable shell=panel(Color.WHITE,30); shell.setStroke(dp(1),0xffded7cd);
             composer.setBackground(shell);composer.setElevation(dp(3));
             field.setPadding(dp(10),dp(10),dp(5),dp(10));
-            Button add=button("＋",false);add.setContentDescription("Agregar al chat");
+            Button add=button("＋",false);add.setContentDescription(MobileLocale.text("Agregar al chat"));
             add.setPadding(0,0,0,0);add.setTextSize(23);add.setBackgroundColor(Color.TRANSPARENT);
             add.setOnClickListener(v->composerMenu(add));composer.addView(add,new LinearLayout.LayoutParams(dp(44),dp(48)));
             composer.addView(field,new LinearLayout.LayoutParams(0,-2,1));
-            voice=new MobileIconButton(this,MobileIconButton.Glyph.MICROPHONE,FIRE); voice.setBackground(panel(0xfff4e8df,24)); voice.setContentDescription("Grabar nota de voz");
+            voice=new MobileIconButton(this,MobileIconButton.Glyph.MICROPHONE,FIRE); voice.setBackground(panel(0xfff4e8df,24)); voice.setContentDescription(MobileLocale.text("Grabar nota de voz"));
             voice.setVisibility(View.VISIBLE); voice.setEnabled(false); voice.setOnClickListener(v -> toggleVoice());
             composer.addView(voice,new LinearLayout.LayoutParams(dp(48),dp(48)));
             submit=new MobileIconButton(this,MobileIconButton.Glyph.SEND,Color.WHITE);
-            submit.setBackground(panel(FIRE,24)); submit.setContentDescription("Enviar mensaje");
+            submit.setBackground(panel(FIRE,24)); submit.setContentDescription(MobileLocale.text("Enviar mensaje"));
             submit.setEnabled(false);
             submit.setPadding(0,0,0,0); submit.setMinWidth(dp(44));
             LinearLayout.LayoutParams sendParams=new LinearLayout.LayoutParams(dp(48),dp(48)); sendParams.setMargins(dp(5),0,0,0);
@@ -329,15 +336,15 @@ public final class MainActivity extends Activity {
                 String text = field.getText().toString().trim();
                 if (!text.isEmpty()) action("chat.send",text);
             });
-            forget.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("¿Eliminar la clave de este teléfono?")
-                .setMessage("Revoca también el dispositivo en Desktop.").setNegativeButton("Cancelar",null)
-                .setPositiveButton("Desvincular",(dialog,i) -> {
+            forget.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle(MobileLocale.text("¿Eliminar la clave de este teléfono?"))
+                .setMessage(MobileLocale.text("Revoca también el dispositivo en Desktop.")).setNegativeButton(MobileLocale.text("Cancelar"),null)
+                .setPositiveButton(MobileLocale.text("Desvincular"),(dialog,i) -> {
                     ReplyWatch.cancel(this);NativeNoticeWatch.cancel(this);LocalNoticeService.cancel(this);pendingNativeNoticeGrant=false;
                     endCall();if(capture!=null)capture.cancel();
                     epoch++;
                     worker.execute(() -> {
                         try { channel.forget(); ui.post(this::show); }
-                        catch (Exception e) { ui.post(() -> notice("No se pudo borrar la clave.")); }
+                        catch (Exception e) { ui.post(() -> notice(MobileLocale.text("No se pudo borrar la clave."))); }
                     });
                 }).show());
         }
@@ -351,7 +358,7 @@ public final class MainActivity extends Activity {
             android.net.Uri selected=data.getData();
             if(!"content".equals(selected.getScheme())||"ai.phoenix.mobile.update".equals(selected.getAuthority()))return;
             if(request==PhoneTools.DOCUMENT){
-                try{PhoneTools.inspect(this,selected);}catch(RuntimeException error){notice("No hay visor compatible para este archivo.");}
+                try{PhoneTools.inspect(this,selected);}catch(RuntimeException error){notice(MobileLocale.text("No hay visor compatible para este archivo."));}
             }else preparePhoto(selected);
             return;
         }
@@ -375,7 +382,7 @@ public final class MainActivity extends Activity {
                 String invitation = new com.google.zxing.qrcode.QRCodeReader().decode(new com.google.zxing.BinaryBitmap(
                     new com.google.zxing.common.HybridBinarizer(source))).getText();
                 ui.post(() -> { if (current == epoch) { field.setText(invitation); review(); } });
-            } catch (Exception e) { ui.post(() -> notice("No pude leer ese QR. Prueba con la imagen original.")); }
+            } catch (Exception e) { ui.post(() -> notice(MobileLocale.text("No pude leer ese QR. Prueba con la imagen original."))); }
         });
     }
     private void scanQrCamera() {
@@ -393,16 +400,16 @@ public final class MainActivity extends Activity {
         try {
             JSONObject target = Channel.invitation(field.getText().toString().trim());
             field.setText("");
-            new AlertDialog.Builder(this).setTitle("Confirma tu PC")
-                .setMessage(target.getString("address")+"\n\nHuella SHA-256\n"+target.getString("pin"))
-                .setNegativeButton("Cancelar",null).setPositiveButton("Vincular",(dialog,i) -> {
+            new AlertDialog.Builder(this).setTitle(MobileLocale.text("Confirma tu PC"))
+                .setMessage(target.getString("address")+MobileLocale.text("\n\nHuella SHA-256\n")+target.getString("pin"))
+                .setNegativeButton(MobileLocale.text("Cancelar"),null).setPositiveButton(MobileLocale.text("Vincular"),(dialog,i) -> {
                     submit.setEnabled(false);
                     worker.execute(() -> {
                         try { channel.pair(target); ui.post(this::show); }
                         catch (Exception e) { ui.post(() -> { submit.setEnabled(true); notice(Channel.pairingError(e)); }); }
                     });
                 }).show();
-        } catch (Exception e) { notice("Revisa la invitación de Desktop."); }
+        } catch (Exception e) { notice(MobileLocale.text("Revisa la invitación de Desktop.")); }
     }
     private void figure(JSONObject figure) {
         JSONArray labels = figure.optJSONArray("labels"), rows = figure.optJSONArray("rows");
@@ -445,17 +452,17 @@ public final class MainActivity extends Activity {
         pane.addView(table); card.addView(pane);
         for(String key:new String[]{"caption","source","note"}){
             final String value=figure.optString(key,"");
-            if(!value.isEmpty())card.addView(label((key.equals("source")?"Fuente: ":key.equals("note")?"Nota: ":"")+value,12,GRAY,false));
+            if(!value.isEmpty())card.addView(label((key.equals("source")?MobileLocale.text("Fuente: "):key.equals("note")?MobileLocale.text("Nota: "):"")+value,12,GRAY,false));
         }
         feed.addView(card);
     }
     private void access(boolean allowed, boolean running) {
         authorized = allowed;
-        submit.setEnabled(allowed && !sending);
-        stop.setEnabled(allowed && running); stop.setVisibility(allowed && running ? View.VISIBLE : View.GONE);
+        submit.setEnabled(allowed && !sending&&!navigationBusy);
+        stop.setEnabled(allowed && running&&!navigationBusy); stop.setVisibility(allowed && running ? View.VISIBLE : View.GONE);
         field.setEnabled(callActive||capture == null);
-        if(voice!=null){boolean ready=allowed&&(voiceAvailable||callActive);voice.setVisibility(callActive?View.GONE:View.VISIBLE);voice.setEnabled(ready);voice.setAlpha(ready?1f:0.45f);voice.setContentDescription(ready?"Grabar nota de voz":"Nota de voz no disponible: revisa los permisos y el motor local en Desktop");}
-        if(call!=null){boolean ready=allowed&&(callAvailable||callActive);call.setVisibility(callActive?View.GONE:View.VISIBLE);call.setEnabled(ready);call.setAlpha(ready?1f:0.45f);call.setContentDescription(ready?"Iniciar llamada de voz":"Llamada no disponible: revisa los permisos y el motor local en Desktop");}
+        if(voice!=null){boolean ready=allowed&&(voiceAvailable||callActive);voice.setVisibility(callActive?View.GONE:View.VISIBLE);voice.setEnabled(ready);voice.setAlpha(ready?1f:0.45f);voice.setContentDescription(ready?MobileLocale.text("Grabar nota de voz"):MobileLocale.text("Nota de voz no disponible: revisa los permisos y el motor local en Desktop"));}
+        if(call!=null){boolean ready=allowed&&(callAvailable||callActive);call.setVisibility(callActive?View.GONE:View.VISIBLE);call.setEnabled(ready);call.setAlpha(ready?1f:0.45f);call.setContentDescription(ready?MobileLocale.text("Iniciar llamada de voz"):MobileLocale.text("Llamada no disponible: revisa los permisos y el motor local en Desktop"));}
         if (!allowed) {
             if(progressCard!=null)progressCard.setVisibility(View.GONE);
             if(mediaDialog!=null)mediaDialog.dismiss();
@@ -466,35 +473,35 @@ public final class MainActivity extends Activity {
         }
     }
     private void armWatch(){
-        if(authorized)notice(ReplyWatch.arm(this,visibleSeq)?"Aviso activado":"Revisa los permisos de notificaciones.");
+        if(authorized)notice(ReplyWatch.arm(this,visibleSeq)?MobileLocale.text("Aviso activado"):MobileLocale.text("Revisa los permisos de notificaciones."));
     }
     private boolean armingNativeNotice,pendingNativeNoticeGrant,pendingNoticePreview=true;
     private void nativeNoticeSettings(){
         if(LocalNoticeService.enabled(prefs)){
             long checked=LocalNoticeService.lastContact(prefs);
-            String time=checked>0?java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.DEFAULT,java.text.DateFormat.SHORT,new java.util.Locale("es","DO")).format(new java.util.Date(checked)):"Sin contacto";
+            String time=checked>0?java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.DEFAULT,java.text.DateFormat.SHORT,new java.util.Locale("es","DO")).format(new java.util.Date(checked)):MobileLocale.text("Sin contacto");
             LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(24),dp(12),dp(24),dp(12));
-            String linkState=LocalNoticeService.awaitingAuthorization()?"Acceso no confirmado. Se reintentará sin borrar tu vínculo."
-                :LocalNoticeService.running()?"Servicio de avisos activo.":"Android puede estar aplazando la conexión.";
-            content.addView(label("Último contacto: "+time+"\n"+linkState+" Las notificaciones usan tu vínculo privado, sin Firebase. Android puede retrasarlas en reposo.",14,GRAY,false));
-            Switch preview=new Switch(this);preview.setText("Mostrar texto del mensaje al desbloquear");preview.setChecked(LocalNoticeService.previews(prefs));
+            String linkState=LocalNoticeService.awaitingAuthorization()?MobileLocale.text("Acceso no confirmado. Se reintentará sin borrar tu vínculo.")
+                :LocalNoticeService.running()?MobileLocale.text("Servicio de avisos activo."):MobileLocale.text("Android puede estar aplazando la conexión.");
+            content.addView(label(MobileLocale.text("Último contacto: ")+time+"\n"+linkState+MobileLocale.text(" Las notificaciones usan tu vínculo privado, sin Firebase. Android puede retrasarlas en reposo."),14,GRAY,false));
+            Switch preview=new Switch(this);preview.setText(MobileLocale.text("Mostrar texto del mensaje al desbloquear"));preview.setChecked(LocalNoticeService.previews(prefs));
             preview.setOnCheckedChangeListener((v,checkedPreview)->LocalNoticeService.setPreview(this,checkedPreview));content.addView(preview);
-            new AlertDialog.Builder(this).setTitle("Notificaciones privadas de Finix").setView(content)
-                .setNegativeButton("Cerrar",null).setNeutralButton("Reanudar",(d,w)->{LocalNoticeService.ensureScheduled(this);LocalNoticeService.start(this);})
-                .setPositiveButton("Desactivar",(d,w)->{LocalNoticeService.cancel(this);notice("Notificaciones desactivadas");}).show();return;
+            new AlertDialog.Builder(this).setTitle(MobileLocale.text("Notificaciones privadas de Finix")).setView(content)
+                .setNegativeButton(MobileLocale.text("Cerrar"),null).setNeutralButton(MobileLocale.text("Reanudar"),(d,w)->{LocalNoticeService.ensureScheduled(this);LocalNoticeService.start(this);})
+                .setPositiveButton(MobileLocale.text("Desactivar"),(d,w)->{LocalNoticeService.cancel(this);notice(MobileLocale.text("Notificaciones desactivadas"));}).show();return;
         }
-        if(!authorized||callActive||callConnecting||armingNativeNotice){notice("Conecta con Desktop y termina la llamada antes de activar las notificaciones.");return;}
+        if(!authorized||callActive||callConnecting||armingNativeNotice){notice(MobileLocale.text("Conecta con Desktop y termina la llamada antes de activar las notificaciones."));return;}
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(24),dp(12),dp(24),dp(12));
-        content.addView(label("Recibe respuestas, entregas y avisos de Finix por tu conexión privada al PC, sin Firebase ni servicios externos de notificaciones. Android mostrará una conexión activa que puedes detener. En reposo puede retrasar avisos. No se reenviarán mensajes anteriores.",14,GRAY,false));
-        Switch preview=new Switch(this);preview.setText("Mostrar texto del mensaje al desbloquear");preview.setChecked(true);content.addView(preview);
-        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Notificaciones privadas de Finix").setView(content)
-            .setNegativeButton("Cancelar",null).setPositiveButton("Activar",(d,w)->{
+        content.addView(label(MobileLocale.text("Recibe respuestas, entregas y avisos de Finix por tu conexión privada al PC, sin Firebase ni servicios externos de notificaciones. Android mostrará una conexión activa que puedes detener. En reposo puede retrasar avisos. No se reenviarán mensajes anteriores."),14,GRAY,false));
+        Switch preview=new Switch(this);preview.setText(MobileLocale.text("Mostrar texto del mensaje al desbloquear"));preview.setChecked(true);content.addView(preview);
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(MobileLocale.text("Notificaciones privadas de Finix")).setView(content)
+            .setNegativeButton(MobileLocale.text("Cancelar"),null).setPositiveButton(MobileLocale.text("Activar"),(d,w)->{
                 pendingNoticePreview=preview.isChecked();
                 if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
                     requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},76);
                 else armNativeNotice();
             });
-        if(NativeNoticeWatch.enabled(prefs))dialog.setNeutralButton("Desactivar avisos anteriores",(d,w)->NativeNoticeWatch.cancel(this));
+        if(NativeNoticeWatch.enabled(prefs))dialog.setNeutralButton(MobileLocale.text("Desactivar avisos anteriores"),(d,w)->NativeNoticeWatch.cancel(this));
         dialog.show();
     }
     private void resumeNativeNoticePermission(){
@@ -510,15 +517,15 @@ public final class MainActivity extends Activity {
                 armingNativeNotice=false;
                 if(current!=epoch||!active)return;
                 boolean started=armed&&LocalNoticeService.start(this);
-                notice(started?"Notificaciones privadas activadas":armed?"Avisos activados; Android decidirá cuándo comprobarlos.":"No pude activar los avisos. Verifica permisos, conexión y versión de Desktop.");
+                notice(started?MobileLocale.text("Notificaciones privadas activadas"):armed?MobileLocale.text("Avisos activados; Android decidirá cuándo comprobarlos."):MobileLocale.text("No pude activar los avisos. Verifica permisos, conexión y versión de Desktop."));
             });
         });
     }
     private void pickPhoto(){
         if(!authorized||!photoAvailable){
-            new AlertDialog.Builder(this).setTitle("Imagen local no disponible")
-                .setMessage("Necesitas un Host con imágenes móviles, un modelo local y una vinculación que incluya ese permiso.")
-                .setPositiveButton("Cerrar",null).show();return;
+            new AlertDialog.Builder(this).setTitle(MobileLocale.text("Imagen local no disponible"))
+                .setMessage(MobileLocale.text("Necesitas un Host con imágenes móviles, un modelo local y una vinculación que incluya ese permiso."))
+                .setPositiveButton(MobileLocale.text("Cerrar"),null).show();return;
         }
         PhoneTools.pick(this,PhoneTools.PHOTO);
     }
@@ -532,67 +539,67 @@ public final class MainActivity extends Activity {
                     LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(dp(20),dp(8),dp(20),0);
                     ImageView preview=new ImageView(this);preview.setImageBitmap(BitmapFactory.decodeByteArray(jpeg,0,jpeg.length));
                     panel.addView(preview,new LinearLayout.LayoutParams(-1,dp(180)));
-                    EditText prompt=new EditText(this);prompt.setHint("¿Qué quieres comprobar?");
-                    prompt.setText(field.getText().length()>0?field.getText():"Describe esta imagen.");
+                    EditText prompt=new EditText(this);prompt.setHint(MobileLocale.text("¿Qué quieres comprobar?"));
+                    prompt.setText(field.getText().length()>0?field.getText():MobileLocale.text("Describe esta imagen."));
                     prompt.setMaxLines(4);panel.addView(prompt);
-                    AlertDialog review=new AlertDialog.Builder(this).setTitle("Compartir con Bestia")
-                        .setMessage("Se enviará esta copia reducida sin metadatos y tu pregunta al chat vinculado.")
-                        .setView(panel).setNegativeButton("Cancelar",null).setPositiveButton("Enviar",null).create();
+                    AlertDialog review=new AlertDialog.Builder(this).setTitle(MobileLocale.text("Compartir con Bestia"))
+                        .setMessage(MobileLocale.text("Se enviará esta copia reducida sin metadatos y tu pregunta al chat vinculado."))
+                        .setView(panel).setNegativeButton(MobileLocale.text("Cancelar"),null).setPositiveButton(MobileLocale.text("Enviar"),null).create();
                     review.setOnDismissListener(d->java.util.Arrays.fill(jpeg,(byte)0));review.show();
                     review.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
                         String question=prompt.getText().toString().trim();
-                        if(question.isEmpty()||question.length()>500){prompt.setError("Escribe entre 1 y 500 caracteres");return;}
+                        if(question.isEmpty()||question.length()>500){prompt.setError(MobileLocale.text("Escribe entre 1 y 500 caracteres"));return;}
                         if(!active||epoch!=current||!authorized||!photoAvailable||sending)return;
                         String payload=java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(jpeg);
                         review.dismiss();sendAction("chat.photo",question,payload);
                     });
                 });
-            }catch(Exception error){ui.post(()->{if(current==epoch)notice("No pude preparar la imagen. Elige una foto estática más pequeña.");});}
+            }catch(Exception error){ui.post(()->{if(current==epoch)notice(MobileLocale.text("No pude preparar la imagen. Elige una foto estática más pequeña."));});}
         });
     }
     private boolean canOpenComposerAction(){
-        if(!active||callActive||callConnecting||capture!=null){notice("Termina la llamada o la nota antes de salir.");return false;}
+        if(!active||callActive||callConnecting||capture!=null){notice(MobileLocale.text("Termina la llamada o la nota antes de salir."));return false;}
         return true;
     }
     private void composerMenu(View anchor){
         PopupMenu menu=new PopupMenu(this,anchor);
-        menu.getMenu().add("Dot de ChatGPT").setOnMenuItemClickListener(item->{
+        menu.getMenu().add(MobileLocale.text("Dot de ChatGPT")).setOnMenuItemClickListener(item->{
             if(canOpenComposerAction())DotPanel.show(this,prefs,field);return true;
         });
-        menu.getMenu().add("Agregar imagen o captura").setOnMenuItemClickListener(item->{
+        menu.getMenu().add(MobileLocale.text("Agregar imagen o captura")).setOnMenuItemClickListener(item->{
             if(canOpenComposerAction())pickPhoto();return true;
         });
-        menu.getMenu().add("Explorar archivos locales").setOnMenuItemClickListener(item->{
+        menu.getMenu().add(MobileLocale.text("Explorar archivos locales")).setOnMenuItemClickListener(item->{
             if(canOpenComposerAction())PhoneTools.pick(this,PhoneTools.DOCUMENT);return true;
         });
         menu.show();
     }
     private void phoneActions(){
-        String[] actions={"Compartir borrador…","Permisos de PHOENIX","Diagnóstico del teléfono","Actualización firmada",
-            "Enviar imagen o captura a Bestia…","Explorar archivos locales…","Preparar WhatsApp…","Crear evento de calendario…",
-            "Administrar aplicaciones","Configurar notificaciones"};
-        new AlertDialog.Builder(this).setTitle("En este teléfono").setItems(actions,(dialog,index)->{
-            if(!active||callActive||callConnecting||capture!=null){notice("Termina la llamada o la nota antes de salir.");return;}
+        String[] actions={MobileLocale.text("Compartir borrador…"),MobileLocale.text("Permisos de PHOENIX"),MobileLocale.text("Diagnóstico del teléfono"),MobileLocale.text("Actualización firmada"),
+            MobileLocale.text("Enviar imagen o captura a Bestia…"),MobileLocale.text("Explorar archivos locales…"),MobileLocale.text("Preparar WhatsApp…"),MobileLocale.text("Crear evento de calendario…"),
+            MobileLocale.text("Administrar aplicaciones"),MobileLocale.text("Configurar notificaciones")};
+        new AlertDialog.Builder(this).setTitle(MobileLocale.text("En este teléfono")).setItems(actions,(dialog,index)->{
+            if(!active||callActive||callConnecting||capture!=null){notice(MobileLocale.text("Termina la llamada o la nota antes de salir."));return;}
             try{
                 switch(index){
                     case 0:
                         String draft=field.getText().toString().trim();
-                        if(draft.isEmpty()){notice("Escribe primero el borrador en el chat.");return;}
-                        new AlertDialog.Builder(this).setTitle("Revisa el texto antes de compartir").setMessage(draft)
-                            .setNegativeButton("Cancelar",null).setPositiveButton("Elegir app",(d,w)->{
+                        if(draft.isEmpty()){notice(MobileLocale.text("Escribe primero el borrador en el chat."));return;}
+                        new AlertDialog.Builder(this).setTitle(MobileLocale.text("Revisa el texto antes de compartir")).setMessage(draft)
+                            .setNegativeButton(MobileLocale.text("Cancelar"),null).setPositiveButton(MobileLocale.text("Elegir app"),(d,w)->{
                                 if(!active||callActive||!draft.equals(field.getText().toString().trim()))return;
                                 android.content.Intent send=new android.content.Intent(android.content.Intent.ACTION_SEND)
                                     .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT,draft);
-                                try{startActivity(android.content.Intent.createChooser(send,"Elige la app y el destinatario"));}
-                                catch(android.content.ActivityNotFoundException ex){notice("No hay aplicaciones compatibles.");}
+                                try{startActivity(android.content.Intent.createChooser(send,MobileLocale.text("Elige la app y el destinatario")));}
+                                catch(android.content.ActivityNotFoundException ex){notice(MobileLocale.text("No hay aplicaciones compatibles."));}
                             }).show();
                         break;
                     case 1:startActivity(new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         android.net.Uri.parse("package:"+getPackageName())));break;
                     case 2:
-                        new AlertDialog.Builder(this).setTitle("Diagnóstico local")
+                        new AlertDialog.Builder(this).setTitle(MobileLocale.text("Diagnóstico local"))
                             .setMessage(PhoneTools.diagnostics(this))
-                            .setPositiveButton("Cerrar",null).show();break;
+                            .setPositiveButton(MobileLocale.text("Cerrar"),null).show();break;
                     case 3:checkUpdate(true);break;
                     case 4:pickPhoto();break;
                     case 5:PhoneTools.pick(this,PhoneTools.DOCUMENT);break;
@@ -601,30 +608,30 @@ public final class MainActivity extends Activity {
                     case 9:startActivity(new android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName()));break;
                 }
-            }catch(RuntimeException unavailable){notice("Esta acción no está disponible en tu teléfono.");}
+            }catch(RuntimeException unavailable){notice(MobileLocale.text("Esta acción no está disponible en tu teléfono."));}
         }).show();
     }
 
     private void privateNetworkSettings(){
-        if(callActive||callConnecting||capture!=null){notice("Termina la llamada o nota antes de cambiar la conexión.");return;}
+        if(callActive||callConnecting||capture!=null){notice(MobileLocale.text("Termina la llamada o nota antes de cambiar la conexión."));return;}
         EmbeddedTailnet engine=EmbeddedTailnet.initialize(this);
         LinearLayout details=new LinearLayout(this);details.setOrientation(LinearLayout.VERTICAL);
         details.setPadding(dp(24),dp(6),dp(24),dp(12));
-        TextView statusChip=label(engine.enabled()?"MOTOR INTEGRADO · COMPROBAR ESTADO":"MOTOR INTEGRADO · SIN ACTIVAR",11,FIRE,true);
+        TextView statusChip=label(engine.enabled()?MobileLocale.text("MOTOR INTEGRADO · COMPROBAR ESTADO"):MobileLocale.text("MOTOR INTEGRADO · SIN ACTIVAR"),11,FIRE,true);
         statusChip.setBackground(panel(0xffffe8d8,10));statusChip.setPadding(dp(10),dp(10),dp(10),dp(10));details.addView(statusChip);
-        TextView summary=label("Conecta de forma privada con tu PC, incluso fuera de casa. Tailscale ya viene dentro de PHOENIX.",15,INK,false);
+        TextView summary=label(MobileLocale.text("Conecta de forma privada con tu PC, incluso fuera de casa. Tailscale ya viene dentro de PHOENIX."),15,INK,false);
         summary.setPadding(0,dp(18),0,dp(12));summary.setLineSpacing(dp(3),1);details.addView(summary);
-        for(String step:new String[]{"1. Activa la conexión integrada en Desktop y en el móvil.",
-                "2. Inicia sesión con la misma cuenta en el navegador oficial.",
-                "3. PHOENIX verifica el nuevo enlace sin borrar tu vínculo actual."}){
+        for(String step:new String[]{MobileLocale.text("1. Activa la conexión integrada en Desktop y en el móvil."),
+                MobileLocale.text("2. Inicia sesión con la misma cuenta en el navegador oficial."),
+                MobileLocale.text("3. PHOENIX verifica el nuevo enlace sin borrar tu vínculo actual.")}){
             TextView line=label(step,14,GRAY,false);line.setPadding(0,dp(7),0,dp(7));details.addView(line);
         }
-        TextView note=label("No necesitas descargar otra app ni configurar una VPN general.",13,FIRE,true);
+        TextView note=label(MobileLocale.text("No necesitas descargar otra app ni configurar una VPN general."),13,FIRE,true);
         note.setPadding(0,dp(15),0,dp(4));details.addView(note);
-        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Conexión privada integrada").setView(details)
-            .setNegativeButton("Cerrar",null)
-            .setPositiveButton(engine.enabled()?"Comprobar / continuar":"Activar y configurar",(d,w)->{
-                notice("Preparando conexión privada…");
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(MobileLocale.text("Conexión privada integrada")).setView(details)
+            .setNegativeButton(MobileLocale.text("Cerrar"),null)
+            .setPositiveButton(engine.enabled()?MobileLocale.text("Comprobar / continuar"):MobileLocale.text("Activar y configurar"),(d,w)->{
+                notice(MobileLocale.text("Preparando conexión privada…"));
                 worker.execute(()->{
                     try{
                         if(!engine.enabled())engine.enable();
@@ -641,20 +648,20 @@ public final class MainActivity extends Activity {
                         ui.post(()->{
                             if(!active)return;
                             String login=snapshot.optString("LoginURL","");
-                            if("Running".equals(snapshot.optString("State"))){notice("Red privada activa. Conservamos tu vinculación.");if(prefs.contains("target"))refresh();}
+                            if("Running".equals(snapshot.optString("State"))){notice(MobileLocale.text("Red privada activa. Conservamos tu vinculación."));if(prefs.contains("target"))refresh();}
                             else if(!login.isEmpty()){
-                                try{startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(login)));notice("Completa la autenticación oficial y vuelve a PHOENIX.");}
-                                catch(Exception e){notice("No se pudo abrir el navegador oficial.");}
-                            }else notice("Pendiente de autorización. Vuelve a comprobar la conexión privada.");
+                                try{startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(login)));notice(MobileLocale.text("Completa la autenticación oficial y vuelve a PHOENIX."));}
+                                catch(Exception e){notice(MobileLocale.text("No se pudo abrir el navegador oficial."));}
+                            }else notice(MobileLocale.text("Pendiente de autorización. Vuelve a comprobar la conexión privada."));
                         });
-                    }catch(Exception e){ui.post(()->{if(active)notice("Conexión privada pendiente. Tu vínculo no se ha eliminado.");});}
+                    }catch(Exception e){ui.post(()->{if(active)notice(MobileLocale.text("Conexión privada pendiente. Tu vínculo no se ha eliminado."));});}
                 });
             });
-        if(engine.enabled())dialog.setNeutralButton("Desactivar",(d,w)->new AlertDialog.Builder(this)
-            .setTitle("Desactivar conexión integrada").setMessage("El motor dejará de conectarse automáticamente. La identidad y vinculación guardadas se conservan.")
-            .setNegativeButton("Cancelar",null).setPositiveButton("Desactivar",(dd,ww)->worker.execute(()->{
-                try{engine.disable();ui.post(()->{if(active){notice("Conexión privada desactivada.");refresh();}});}
-                catch(Exception e){ui.post(()->{if(active)notice("No se pudo desactivar la conexión.");});}
+        if(engine.enabled())dialog.setNeutralButton(MobileLocale.text("Desactivar"),(d,w)->new AlertDialog.Builder(this)
+            .setTitle(MobileLocale.text("Desactivar conexión integrada")).setMessage(MobileLocale.text("El motor dejará de conectarse automáticamente. La identidad y vinculación guardadas se conservan."))
+            .setNegativeButton(MobileLocale.text("Cancelar"),null).setPositiveButton(MobileLocale.text("Desactivar"),(dd,ww)->worker.execute(()->{
+                try{engine.disable();ui.post(()->{if(active){notice(MobileLocale.text("Conexión privada desactivada."));refresh();}});}
+                catch(Exception e){ui.post(()->{if(active)notice(MobileLocale.text("No se pudo desactivar la conexión."));});}
             })).show());
         AlertDialog displayed=dialog.show();
         if(displayed.getWindow()!=null)displayed.getWindow().setBackgroundDrawable(panel(PAPER,24));
@@ -663,6 +670,90 @@ public final class MainActivity extends Activity {
         if(displayed.getButton(android.content.DialogInterface.BUTTON_NEUTRAL)!=null)displayed.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setTextColor(FIRE);
     }
     private boolean migrationInProgress;
+    private boolean canSwitchConversation(){return active&&authorized&&!navigationBusy&&!sending&&!callActive&&!callConnecting&&!CallService.ownsPolling()&&capture==null&&!requestingMic&&!notePermissionPending&&!callPermissionPending&&!migrationInProgress;}
+    private void showConversations(){showConversations(0);}
+    private void showConversations(int offset){
+        if(!authorized){notice(MobileLocale.text("Conecta con tu PC primero."));return;}
+        if(!navigationAvailable){new AlertDialog.Builder(this).setTitle(MobileLocale.text("Conversaciones")).setMessage(MobileLocale.text("En PHOENIX Desktop, abre Conectar móvil y pulsa Permitir conversaciones en este dispositivo. No necesitas vincularlo otra vez.")).setPositiveButton(MobileLocale.text("Entendido"),null).show();return;}
+        if(!canSwitchConversation()){notice(MobileLocale.text("Termina la llamada o el envío antes de cambiar de conversación."));return;}
+        navigationBusy=true;final int current=epoch;
+        worker.execute(()->{
+            try{
+                JSONObject result=channel.request(new JSONObject().put("kind","session.list").put("offset",offset));
+                JSONArray sessions=result.getJSONArray("conversations");final int next=result.optInt("nextOffset",-1);
+                ui.post(()->{
+                    if(current!=epoch)return;navigationBusy=false;refresh();if(!active)return;
+                    renderConversationPicker(sessions,offset,next);
+                });
+            }catch(Exception e){ui.post(()->{if(current==epoch){navigationBusy=false;notice(MobileLocale.text("No pude cargar las conversaciones. Comprueba los permisos y la conexión."));refresh();}});}
+        });
+    }
+    private void renderConversationPicker(JSONArray sessions,int offset,int next){
+        String activeSession="";
+        try{activeSession=new JSONObject(prefs.getString("target","")).optString("session","");}catch(JSONException ignored){}
+        LinearLayout sheet=new LinearLayout(this);sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setPadding(dp(22),dp(18),dp(22),dp(18));sheet.setBackground(panel(PAPER,28));
+        AlertDialog dialog=new AlertDialog.Builder(this).setView(sheet).create();
+        LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout heading=new LinearLayout(this);heading.setOrientation(LinearLayout.VERTICAL);
+        TextView title=label(MobileLocale.text("Conversaciones"),24,INK,true);title.setPadding(0,0,0,dp(2));heading.addView(title);
+        TextView subtitle=label(MobileLocale.text("Tu espacio de trabajo"),13,GRAY,false);subtitle.setPadding(0,0,0,0);heading.addView(subtitle);
+        header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
+        Button close=button("×",false);close.setContentDescription(MobileLocale.text("Cerrar"));close.setTextSize(23);close.setPadding(0,0,0,0);
+        close.setOnClickListener(v->dialog.dismiss());header.addView(close,new LinearLayout.LayoutParams(dp(44),dp(44)));sheet.addView(header);
+        Button create=button(MobileLocale.text("＋ Nueva conversación"),true);create.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams createParams=new LinearLayout.LayoutParams(-1,dp(52));createParams.setMargins(0,dp(22),0,dp(14));
+        create.setOnClickListener(v->{dialog.dismiss();requestConversationSelection(null);});sheet.addView(create,createParams);
+        TextView recent=label(MobileLocale.text("Historial"),12,GRAY,true);recent.setLetterSpacing(.045f);sheet.addView(recent);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setClipToPadding(false);
+        LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);scroll.addView(rows);
+        for(int i=0;i<sessions.length();i++){
+            JSONObject row=sessions.optJSONObject(i);if(row==null)continue;
+            String target=row.optString("id","");if(target.isEmpty())continue;
+            boolean selected=activeSession.equals(target),running=row.optBoolean("running");
+            String name=row.optString("title","").trim();if(name.isEmpty())name=MobileLocale.text("Conversación");
+            String date=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT,java.util.Locale.forLanguageTag(MobileLocale.language())).format(new java.util.Date(row.optLong("updatedAt")));
+            LinearLayout item=new LinearLayout(this);item.setOrientation(LinearLayout.HORIZONTAL);item.setGravity(Gravity.CENTER_VERTICAL);
+            item.setPadding(dp(12),dp(11),dp(10),dp(11));GradientDrawable bg=panel(selected?0xffffeee4:Color.WHITE,16);
+            bg.setStroke(dp(1),selected?0xffce7655:0xffe9e1d9);item.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x18b33d1b),bg,null));
+            TextView glyph=label(selected?"✓":"◯",16,selected?FIRE:GRAY,true);glyph.setGravity(Gravity.CENTER);glyph.setPadding(0,0,0,0);
+            glyph.setBackground(panel(selected?0xfff9d7c6:0xfff6f1ec,12));item.addView(glyph,new LinearLayout.LayoutParams(dp(34),dp(34)));
+            LinearLayout detail=new LinearLayout(this);detail.setOrientation(LinearLayout.VERTICAL);detail.setPadding(dp(12),0,dp(8),0);
+            TextView nameView=label(name,15,INK,true);nameView.setMaxLines(2);nameView.setEllipsize(android.text.TextUtils.TruncateAt.END);nameView.setPadding(0,0,0,dp(3));detail.addView(nameView);
+            TextView meta=label(date,11,GRAY,false);meta.setPadding(0,0,0,0);detail.addView(meta);
+            if(running){TextView state=label(MobileLocale.text("● En curso"),11,0xff28784c,true);state.setPadding(0,dp(4),0,0);detail.addView(state);}
+            item.addView(detail,new LinearLayout.LayoutParams(0,-2,1));
+            TextView badge=label(selected?MobileLocale.text("Actual"):"›",selected?11:23,selected?FIRE:GRAY,selected);badge.setGravity(Gravity.CENTER);
+            badge.setPadding(dp(7),dp(4),dp(7),dp(4));if(selected)badge.setBackground(panel(0xfff9d7c6,10));item.addView(badge);
+            item.setClickable(true);item.setFocusable(true);item.setContentDescription(name+", "+date+(selected?", "+MobileLocale.text("Actual"):"")+(running?", "+MobileLocale.text("En curso"):""));
+            item.setOnClickListener(v->{dialog.dismiss();if(!selected)requestConversationSelection(target);});
+            LinearLayout.LayoutParams rowParams=new LinearLayout.LayoutParams(-1,-2);rowParams.setMargins(0,0,0,dp(8));rows.addView(item,rowParams);
+        }
+        if(sessions.length()==0){TextView empty=label(MobileLocale.text("Aún no hay conversaciones anteriores."),14,GRAY,false);empty.setGravity(Gravity.CENTER);empty.setPadding(dp(12),dp(30),dp(12),dp(30));rows.addView(empty);}
+        if(next>offset){Button more=button(MobileLocale.text("Más conversaciones"),false);more.setOnClickListener(v->{dialog.dismiss();showConversations(next);});rows.addView(more,new LinearLayout.LayoutParams(-1,dp(48)));}
+        if(offset>0){Button previous=button(MobileLocale.text("Conversaciones anteriores"),false);previous.setOnClickListener(v->{dialog.dismiss();showConversations(Math.max(0,offset-100));});rows.addView(previous,new LinearLayout.LayoutParams(-1,dp(48)));}
+        int screen=getResources().getDisplayMetrics().heightPixels;
+        sheet.addView(scroll,new LinearLayout.LayoutParams(-1,Math.min(dp(410),Math.max(dp(150),screen/2))));
+        dialog.show();Window window=dialog.getWindow();if(window!=null){window.setBackgroundDrawableResource(android.R.color.transparent);window.setLayout(Math.min(getResources().getDisplayMetrics().widthPixels-dp(28),dp(520)),-2);if(!screenCaptureAllowed)window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);}
+    }
+    private void requestConversationSelection(String target){
+        if(field!=null&&field.getText().length()>0){new AlertDialog.Builder(this).setTitle(MobileLocale.text("Hay texto sin enviar")).setMessage(MobileLocale.text("Envía o borra el borrador antes de abrir otra conversación.")).setPositiveButton(MobileLocale.text("Entendido"),null).show();return;}
+        selectConversation(target);
+    }
+    private void selectConversation(String target){
+        if(!canSwitchConversation()){notice(MobileLocale.text("Termina la llamada o el envío antes de cambiar de conversación."));return;}
+        navigationBusy=true;ui.removeCallbacks(poll);final int current=epoch;
+        submit.setEnabled(false);stop.setEnabled(false);if(call!=null)call.setEnabled(false);if(voice!=null)voice.setEnabled(false);
+        worker.execute(()->{
+            try{
+                JSONObject command=new JSONObject().put("kind",target==null?"session.new":"session.open");if(target!=null)command.put("target",target);
+                JSONObject receipt=channel.request(command);
+                if(receipt.optBoolean("unchanged")){ui.post(()->{if(current==epoch){navigationBusy=false;refresh();}});return;}
+                channel.replaceDeleted(receipt);
+                ui.post(()->{if(current!=epoch)return;reading=false;sending=false;authorized=false;ReplyWatch.cancel(this);if(mediaDialog!=null)mediaDialog.dismiss();show();notice(MobileLocale.text("Conversación abierta"));});
+            }catch(Exception e){ui.post(()->{if(current==epoch){navigationBusy=false;notice(MobileLocale.text("No pude cambiar de conversación. Comprobando el vínculo."));refresh();}});}
+        });
+    }
     private void refresh() {
         ui.removeCallbacks(poll);
         if (!active || !prefs.contains("target")) return;
@@ -670,13 +761,13 @@ public final class MainActivity extends Activity {
             if (callService != null) callService.requestRefresh();
             return;
         }
-        if (reading || capture != null || migrationInProgress) return;
+        if (reading || capture != null || migrationInProgress || navigationBusy) return;
         reading = true;
         int current = epoch;
         worker.execute(() -> {
             try {
                 JSONObject reply = LocalNoticeService.foregroundRead(prefs);
-                if(reply.optBoolean("deleted")){
+                if(reply.optBoolean("deleted")||reply.optBoolean("switched")){
                     if(current!=epoch)return;
                     authorized=false;
                     channel.replaceDeleted(reply);
@@ -686,7 +777,7 @@ public final class MainActivity extends Activity {
                         endCall();ReplyWatch.cancel(this);
                         if(mediaDialog!=null)mediaDialog.dismiss();
                         show();
-                        notice("Conversación eliminada en Desktop · Chat nuevo");
+                        notice(reply.optBoolean("switched")?MobileLocale.text("Conversación abierta"):MobileLocale.text("Conversación eliminada en Desktop · Chat nuevo"));
                     });
                     return;
                 }
@@ -708,7 +799,7 @@ public final class MainActivity extends Activity {
                     String suffix = "";
                     try { suffix = new JSONObject(prefs.getString("target","")).getString("deviceId").substring(0,8); }
                     catch (Exception ignored) { }
-                    notice(e instanceof Channel.AccessRejected?"Confirma el dispositivo en Desktop → Conectar móvil. Si no aparece, vincula con un QR nuevo · " + suffix:"Reconectando al PC. Comprueba Tailscale y el acceso privado · " + suffix);
+                    notice(e instanceof Channel.AccessRejected?MobileLocale.text("Confirma el dispositivo en Desktop → Conectar móvil. Si no aparece, vincula con un QR nuevo · ") + suffix:MobileLocale.text("Reconectando al PC. Comprueba Tailscale y el acceso privado · ") + suffix);
                     ui.postDelayed(poll,5000);
                 });
             }
@@ -724,14 +815,22 @@ public final class MainActivity extends Activity {
             final boolean changed=migrated;
             ui.post(()->{
                 migrationInProgress=false;
-                if(active&&current==epoch){if(changed)notice("Conexión privada integrada · vínculo conservado");ui.removeCallbacks(poll);ui.postDelayed(poll,800);}
+                if(active&&current==epoch){if(changed)notice(MobileLocale.text("Conexión privada integrada · vínculo conservado"));ui.removeCallbacks(poll);ui.postDelayed(poll,800);}
             });
         });
     }
     /** The Activity renders the service's one authenticated snapshot during calls;
      * only ordinary chat owns its own network poll. */
     private void renderSessionRead(JSONObject reply,boolean callOwned){
+        navigationAvailable=reply.optBoolean("navigationAvailable");
         if(!active)return;
+        // Apply changed host language without disrupting an active call, recording or pending send.
+        if(!MobileLocale.language().equals(renderedLocale)&&!callOwned&&!callActive&&!callConnecting&&!sending&&capture==null){
+            String draft=field==null?"":field.getText().toString();
+            show();
+            if(field!=null)field.setText(draft);
+            return;
+        }
         JSONArray rows=reply.optJSONArray("messages");
         String state=reply.optString("status");
         if(rows==null||state.isEmpty())return;
@@ -743,7 +842,7 @@ public final class MainActivity extends Activity {
         displayProgress(reply.optJSONObject("progress"),state);
         access(true, state.equals("running"));
         resumeNativeNoticePermission();
-        notice(state.equals("running") ? "En curso   ·   Puedes dar indicaciones" : "Conectado   ·   PC");
+        notice(state.equals("running") ? MobileLocale.text("En curso   ·   Puedes dar indicaciones") : MobileLocale.text("Conectado   ·   PC"));
 
         String next = rows.toString();
         if (!next.equals(last)) {
@@ -761,7 +860,7 @@ public final class MainActivity extends Activity {
                 if (row == null) continue;
                 boolean mine = "user".equals(row.optString("role"));
                 boolean delivery = "delivery".equals(row.optString("role"));
-                TextView author=label(delivery ? row.optString("title") : mine ? ("android".equals(row.optString("origin"))?"Tú · Android":"host".equals(row.optString("origin"))?"Tú · Host":"Tú") : "PHOENIX",delivery ? 18 : 12,mine ? GRAY : FIRE,true);
+                TextView author=label(delivery ? row.optString("title") : mine ? ("android".equals(row.optString("origin"))?MobileLocale.text("Tú · Android"):"host".equals(row.optString("origin"))?MobileLocale.text("Tú · Host"):MobileLocale.text("Tú")) : "PHOENIX",delivery ? 18 : 12,mine ? GRAY : FIRE,true);
                 author.setGravity(mine?Gravity.END:Gravity.START);
                 author.setPadding(dp(4),dp(14),dp(4),dp(4));feed.addView(author);
                 if(!mine)completedProgress(row.optJSONObject("publicProgress"));
@@ -798,7 +897,7 @@ public final class MainActivity extends Activity {
     private AlertDialog mediaDialog;
     private void attachment(JSONObject ref) {
         if(ref==null)return;
-        String name=AttachmentFilePolicy.safeName(ref.optString("name","Adjunto")),type=AttachmentFilePolicy.safeMime(ref.optString("mediaType",""));
+        String name=AttachmentFilePolicy.safeName(ref.optString("name",MobileLocale.text("Adjunto"))),type=AttachmentFilePolicy.safeMime(ref.optString("mediaType",""));
         long size=ref.optLong("bytes",0);
         LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(panel(0xfff7f0eb,18));card.setPadding(dp(12),dp(10),dp(12),dp(10));
@@ -809,7 +908,7 @@ public final class MainActivity extends Activity {
         if(AttachmentFilePolicy.inlineImage(type,size)){
             ImageView image=new ImageView(this);image.setAdjustViewBounds(true);image.setMaxHeight(dp(300));image.setContentDescription(name);
             image.setVisibility(View.GONE);card.addView(image,new LinearLayout.LayoutParams(-1,-2));
-            Button preview=button("Ver en el chat",false);card.addView(preview);
+            Button preview=button(MobileLocale.text("Ver en el chat"),false);card.addView(preview);
             preview.setEnabled(mediaAvailable);
             preview.setOnClickListener(v->loadInlineImage(ref,preview,image));
             image.setOnClickListener(v->attachmentAction(ref,name,type,"open",preview));
@@ -819,8 +918,8 @@ public final class MainActivity extends Activity {
             });
         }
         LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.CENTER_VERTICAL);card.addView(actions);
-        Button open=button(type.startsWith("audio/")?"Reproducir":"Abrir",false);
-        Button download=button("Descargar",false),share=button("Compartir",false);
+        Button open=button(type.startsWith("audio/")?MobileLocale.text("Reproducir"):MobileLocale.text("Abrir"),false);
+        Button download=button(MobileLocale.text("Descargar"),false),share=button(MobileLocale.text("Compartir"),false);
         for(Button action:new Button[]{open,download,share}){
             action.setEnabled(mediaAvailable);action.setTextSize(12);action.setContentDescription(action.getText()+" "+name);
             actions.addView(action,new LinearLayout.LayoutParams(0,-2,1));
@@ -833,7 +932,7 @@ public final class MainActivity extends Activity {
     private boolean attachmentAllowed(int current){return active&&authorized&&mediaAvailable&&current==epoch;}
     private void loadInlineImage(JSONObject ref,Button preview,ImageView image){
         if(!active||!authorized||!mediaAvailable||!preview.isEnabled())return;
-        int current=epoch;preview.setEnabled(false);preview.setText("Cargando imagen\u2026");inlinePreviewsInFlight++;
+        int current=epoch;preview.setEnabled(false);preview.setText(MobileLocale.text("Cargando imagen\u2026"));inlinePreviewsInFlight++;
         attachmentWorker.execute(()->{
             java.io.File file=null;
             try{
@@ -847,11 +946,11 @@ public final class MainActivity extends Activity {
                 Bitmap bitmap=BitmapFactory.decodeFile(file.getAbsolutePath(),options);
                 if(bitmap==null)throw new IllegalStateException("Image unsupported");
                 ui.post(()->{
-                    if(!attachmentAllowed(current)||!image.isAttachedToWindow()){bitmap.recycle();if(current==epoch&&preview.isAttachedToWindow()){preview.setText("Ver en el chat");preview.setEnabled(mediaAvailable);}return;}
+                    if(!attachmentAllowed(current)||!image.isAttachedToWindow()){bitmap.recycle();if(current==epoch&&preview.isAttachedToWindow()){preview.setText(MobileLocale.text("Ver en el chat"));preview.setEnabled(mediaAvailable);}return;}
                     image.setImageBitmap(bitmap);image.setVisibility(View.VISIBLE);preview.setVisibility(View.GONE);
                 });
             }catch(Exception ex){ui.post(()->{
-                if(current==epoch&&preview.isAttachedToWindow()){preview.setText("Ver en el chat");preview.setEnabled(mediaAvailable);}
+                if(current==epoch&&preview.isAttachedToWindow()){preview.setText(MobileLocale.text("Ver en el chat"));preview.setEnabled(mediaAvailable);}
             });}
             finally{if(file!=null)file.delete();ui.post(()->inlinePreviewsInFlight=Math.max(0,inlinePreviewsInFlight-1));}
         });
@@ -859,7 +958,7 @@ public final class MainActivity extends Activity {
 
     private void attachmentAction(JSONObject ref,String name,String type,String action,Button control){
         if(!active||!authorized||!mediaAvailable)return;
-        int current=epoch;control.setEnabled(false);notice("Preparando adjunto privado.");
+        int current=epoch;control.setEnabled(false);notice(MobileLocale.text("Preparando adjunto privado."));
         attachmentWorker.execute(()->{
             java.io.File file=null;boolean handedOff=false;
             try{
@@ -876,7 +975,7 @@ public final class MainActivity extends Activity {
                 if(!attachmentAllowed(current))throw new SecurityException();
                 if(action.equals("download")){
                     AttachmentExports.download(this,file,name,type);
-                    ui.post(()->{control.setEnabled(authorized&&mediaAvailable);if(current==epoch)notice("Descargado en Descargas / PHOENIX: "+name);});
+                    ui.post(()->{control.setEnabled(authorized&&mediaAvailable);if(current==epoch)notice(MobileLocale.text("Descargado en Descargas / PHOENIX: ")+name);});
                 }else{
                     android.content.Intent chooser=AttachmentExports.chooser(this,file,name,type,action.equals("share"));
                     final java.io.File shared=file;
@@ -884,10 +983,10 @@ public final class MainActivity extends Activity {
                     ui.post(()->{
                         control.setEnabled(authorized&&mediaAvailable);
                         if(!attachmentAllowed(current)){shared.delete();return;}
-                        try{startActivity(chooser);}catch(RuntimeException ex){shared.delete();notice("No hay una aplicaci\u00f3n compatible. Puedes descargar el archivo.");}
+                        try{startActivity(chooser);}catch(RuntimeException ex){shared.delete();notice(MobileLocale.text("No hay una aplicaci\u00f3n compatible. Puedes descargar el archivo."));}
                     });
                 }
-            }catch(Exception ex){ui.post(()->{control.setEnabled(authorized&&mediaAvailable);if(current==epoch)notice("No se pudo preparar el adjunto.");});}
+            }catch(Exception ex){ui.post(()->{control.setEnabled(authorized&&mediaAvailable);if(current==epoch)notice(MobileLocale.text("No se pudo preparar el adjunto."));});}
             finally{if(file!=null&&!handedOff)file.delete();}
         });
     }
@@ -905,12 +1004,12 @@ public final class MainActivity extends Activity {
                 Bitmap bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.length,opts);
                 if(bitmap==null)throw new IllegalStateException();
                 ImageView img=new ImageView(this);img.setAdjustViewBounds(true);img.setImageBitmap(bitmap);
-                content.addView(img);mediaDialog=new AlertDialog.Builder(this).setTitle(name).setView(content).setPositiveButton("Cerrar",null).create();
+                content.addView(img);mediaDialog=new AlertDialog.Builder(this).setTitle(name).setView(content).setPositiveButton(MobileLocale.text("Cerrar"),null).create();
                 mediaDialog.setOnDismissListener(v->bitmap.recycle());
             } else if(type.startsWith("text/")) {
                 ScrollView sc=new ScrollView(this);TextView text=label(new String(bytes,java.nio.charset.StandardCharsets.UTF_8).substring(0,Math.min(new String(bytes,java.nio.charset.StandardCharsets.UTF_8).length(),16000)),15,INK,false);
                 text.setTextIsSelectable(true);sc.addView(text);content.addView(sc);
-                mediaDialog=new AlertDialog.Builder(this).setTitle(name).setView(content).setPositiveButton("Cerrar",null).create();
+                mediaDialog=new AlertDialog.Builder(this).setTitle(name).setView(content).setPositiveButton(MobileLocale.text("Cerrar"),null).create();
             } else if(type.startsWith("audio/")||type.startsWith("video/")||type.equals("application/pdf")) {
                 java.io.File file=java.io.File.createTempFile("private-media-",".bin",getCacheDir());
                 try(java.io.FileOutputStream out=new java.io.FileOutputStream(file)){out.write(bytes);}
@@ -918,7 +1017,7 @@ public final class MainActivity extends Activity {
                     android.os.ParcelFileDescriptor fd=android.os.ParcelFileDescriptor.open(file,android.os.ParcelFileDescriptor.MODE_READ_ONLY);
                     android.graphics.pdf.PdfRenderer pdf=new android.graphics.pdf.PdfRenderer(fd);
                     ImageView image=new ImageView(this);image.setAdjustViewBounds(true);content.addView(image);
-                    LinearLayout row=new LinearLayout(this); Button prev=button("Anterior",false),next=button("Siguiente",false);
+                    LinearLayout row=new LinearLayout(this); Button prev=button(MobileLocale.text("Anterior"),false),next=button(MobileLocale.text("Siguiente"),false);
                     TextView pageLabel=label("",12,GRAY,false);row.addView(prev);row.addView(pageLabel,new LinearLayout.LayoutParams(0,-2,1));row.addView(next);content.addView(row);
                     int[] page={0}; Bitmap[] rendered={null};
                     Runnable render=()->{
@@ -936,44 +1035,44 @@ public final class MainActivity extends Activity {
                     prev.setOnClickListener(v->{if(page[0]>0){page[0]--;render.run();}});
                     next.setOnClickListener(v->{if(page[0]+1<pdf.getPageCount()){page[0]++;render.run();}});
                     render.run();
-                    mediaDialog=new AlertDialog.Builder(this).setTitle(name).setView(content).setPositiveButton("Cerrar",null).create();
+                    mediaDialog=new AlertDialog.Builder(this).setTitle(name).setView(content).setPositiveButton(MobileLocale.text("Cerrar"),null).create();
                     mediaDialog.setOnDismissListener(v->{if(rendered[0]!=null)rendered[0].recycle();pdf.close();file.delete();});
                 }else if(type.startsWith("audio/")){
                     android.media.MediaPlayer player=new android.media.MediaPlayer();
                     player.setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build());
-                    TextView elapsed=label("Preparando audio…",14,GRAY,false);content.addView(elapsed);
+                    TextView elapsed=label(MobileLocale.text("Preparando audio…"),14,GRAY,false);content.addView(elapsed);
                     SeekBar seek=new SeekBar(this);seek.setEnabled(false);content.addView(seek);
-                    Button play=button("Reproducir",true);play.setEnabled(false);content.addView(play);
+                    Button play=button(MobileLocale.text("Reproducir"),true);play.setEnabled(false);content.addView(play);
                     final boolean[] closed={false},ready={false};
                     Runnable tick=new Runnable(){public void run(){if(closed[0]||!ready[0])return;try{int position=player.getCurrentPosition(),length=player.getDuration();seek.setProgress(position);elapsed.setText(audioTime(position)+" / "+audioTime(length));if(player.isPlaying())ui.postDelayed(this,250);}catch(IllegalStateException ignored){}}};
                     player.setOnPreparedListener(mp->{if(closed[0])return;ready[0]=true;seek.setMax(mp.getDuration());seek.setEnabled(true);play.setEnabled(true);tick.run();});
-                    player.setOnCompletionListener(mp->{play.setText("Reproducir");tick.run();});
-                    player.setOnErrorListener((mp,a,b)->{ready[0]=false;play.setEnabled(false);seek.setEnabled(false);elapsed.setText("No se pudo reproducir este audio");return true;});
+                    player.setOnCompletionListener(mp->{play.setText(MobileLocale.text("Reproducir"));tick.run();});
+                    player.setOnErrorListener((mp,a,b)->{ready[0]=false;play.setEnabled(false);seek.setEnabled(false);elapsed.setText(MobileLocale.text("No se pudo reproducir este audio"));return true;});
                     seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onStartTrackingTouch(SeekBar bar){}public void onStopTrackingTouch(SeekBar bar){if(ready[0]&&!closed[0]){player.seekTo(bar.getProgress());tick.run();}}public void onProgressChanged(SeekBar bar,int progress,boolean user){if(user&&ready[0])elapsed.setText(audioTime(progress)+" / "+audioTime(bar.getMax()));}});
-                    play.setOnClickListener(v->{if(!ready[0]||closed[0])return;if(player.isPlaying()){player.pause();play.setText("Reproducir");}else{player.start();play.setText("Pausar");tick.run();}});
-                    mediaDialog=new AlertDialog.Builder(this).setTitle(name).setView(content).setPositiveButton("Cerrar",null).create();
+                    play.setOnClickListener(v->{if(!ready[0]||closed[0])return;if(player.isPlaying()){player.pause();play.setText(MobileLocale.text("Reproducir"));}else{player.start();play.setText(MobileLocale.text("Pausar"));tick.run();}});
+                    mediaDialog=new AlertDialog.Builder(this).setTitle(name).setView(content).setPositiveButton(MobileLocale.text("Cerrar"),null).create();
                     mediaDialog.setOnDismissListener(v->{closed[0]=true;ui.removeCallbacks(tick);player.release();file.delete();});
                     try{player.setDataSource(file.getAbsolutePath());player.prepareAsync();}catch(Exception ex){player.release();closed[0]=true;file.delete();throw ex;}
                 }else{
                     VideoView video=new VideoView(this);video.setVideoPath(file.getAbsolutePath());
                     MediaController controller=new MediaController(this);controller.setAnchorView(video);video.setMediaController(controller);
                     content.addView(video,new LinearLayout.LayoutParams(-1,dp(245)));
-                    Button play=button("Reproducir",true);content.addView(play);play.setOnClickListener(v->{if(video.isPlaying()){video.pause();play.setText("Reproducir");}else{video.start();play.setText("Pausar");}});
-                    mediaDialog=new AlertDialog.Builder(this).setTitle(name).setView(content).setPositiveButton("Cerrar",null).create();
+                    Button play=button(MobileLocale.text("Reproducir"),true);content.addView(play);play.setOnClickListener(v->{if(video.isPlaying()){video.pause();play.setText(MobileLocale.text("Reproducir"));}else{video.start();play.setText(MobileLocale.text("Pausar"));}});
+                    mediaDialog=new AlertDialog.Builder(this).setTitle(name).setView(content).setPositiveButton(MobileLocale.text("Cerrar"),null).create();
                     mediaDialog.setOnDismissListener(v->{video.stopPlayback();file.delete();});
                 }
             } else {
-                mediaDialog=new AlertDialog.Builder(this).setTitle(name).setMessage("Archivo recibido y verificado. La vista nativa para este formato aún no está disponible.").setPositiveButton("Cerrar",null).create();
+                mediaDialog=new AlertDialog.Builder(this).setTitle(name).setMessage(MobileLocale.text("Archivo recibido y verificado. La vista nativa para este formato aún no está disponible.")).setPositiveButton(MobileLocale.text("Cerrar"),null).create();
             }
             mediaDialog.show();
-        }catch(Exception ex){notice("No se pudo mostrar el archivo.");}
+        }catch(Exception ex){notice(MobileLocale.text("No se pudo mostrar el archivo."));}
         finally{java.util.Arrays.fill(bytes,(byte)0);}
     }
     private void moveToTail(){if(scroll==null||feed==null)return;boolean previous=renderingFeed;renderingFeed=true;scroll.scrollTo(0,Math.max(0,chatTimeline.getHeight()-scroll.getHeight()));if(latest!=null)latest.setVisibility(View.GONE);followTail=true;renderingFeed=previous;}
     private static String audioTime(int milliseconds){int seconds=Math.max(0,milliseconds/1000);return String.format(java.util.Locale.ROOT,"%d:%02d",seconds/60,seconds%60);}
     private void toggleScreenCapture(){
-        if(screenCaptureAllowed){prefs.edit().putBoolean("allow_screenshots",false).apply();screenCaptureAllowed=false;getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);notice("Capturas protegidas");return;}
-        new AlertDialog.Builder(this).setTitle("Permitir capturas de prueba").setMessage("La pantalla puede contener conversaciones privadas. Podrás volver a protegerla desde este menú. La invitación y el acceso seguirán protegidos.").setNegativeButton("Cancelar",null).setPositiveButton("Permitir",(dialog,which)->{prefs.edit().putBoolean("allow_screenshots",true).apply();screenCaptureAllowed=true;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);notice("Capturas permitidas");}).show();
+        if(screenCaptureAllowed){prefs.edit().putBoolean("allow_screenshots",false).apply();screenCaptureAllowed=false;getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);notice(MobileLocale.text("Capturas protegidas"));return;}
+        new AlertDialog.Builder(this).setTitle(MobileLocale.text("Permitir capturas de prueba")).setMessage(MobileLocale.text("La pantalla puede contener conversaciones privadas. Podrás volver a protegerla desde este menú. La invitación y el acceso seguirán protegidos.")).setNegativeButton(MobileLocale.text("Cancelar"),null).setPositiveButton(MobileLocale.text("Permitir"),(dialog,which)->{prefs.edit().putBoolean("allow_screenshots",true).apply();screenCaptureAllowed=true;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);notice(MobileLocale.text("Capturas permitidas"));}).show();
     }
     /** A genuine, completed public advance is presentation metadata, never a chat reply. */
     private void completedProgress(JSONObject summary){
@@ -1003,11 +1102,11 @@ public final class MainActivity extends Activity {
             progressIndicator.setContentDescription(activityLabel(activity));progressBody.setVisibility(View.GONE);
         }else{
             progressTitle.setVisibility(View.VISIBLE);
-            progressTitle.setText(activity.equals("thinking")?title:"Último avance · "+activityLabel(activity));
+            progressTitle.setText(activity.equals("thinking")?title:MobileLocale.text("Último avance · ")+activityLabel(activity));
             progressBody.setText(paragraph);progressBody.setVisibility(View.VISIBLE);
         }
     }
-    private String activityLabel(String value){switch(value){case "searching-tools":return "Buscando herramientas";case "searching":return "Buscando fuentes";case "browsing":return "Navegando";case "reading":return "Leyendo";case "writing":return "Escribiendo";case "executing":return "Ejecutando";case "verifying":return "Verificando";case "generating-image":return "Generando imagen";case "running-tools":return "Herramientas en ejecución";case "thinking":return "Actividad de razonamiento";default:return "Preparando respuesta";}}
+    private String activityLabel(String value){switch(value){case "searching-tools":return MobileLocale.text("Buscando herramientas");case "searching":return MobileLocale.text("Buscando fuentes");case "browsing":return MobileLocale.text("Navegando");case "reading":return MobileLocale.text("Leyendo");case "writing":return MobileLocale.text("Escribiendo");case "executing":return MobileLocale.text("Ejecutando");case "verifying":return MobileLocale.text("Verificando");case "generating-image":return MobileLocale.text("Generando imagen");case "running-tools":return MobileLocale.text("Herramientas en ejecución");case "thinking":return MobileLocale.text("Actividad de razonamiento");default:return MobileLocale.text("Preparando respuesta");}}
 
     private void callNotice(String message,String activity){if(callStatus!=null)callStatus.setText(message);if(callAvatar!=null)callAvatar.activity(activity);notice(message);}
     private void selectCallView(boolean chat,boolean save){
@@ -1015,7 +1114,7 @@ public final class MainActivity extends Activity {
         chatView=chat;
         if(save)prefs.edit().putBoolean("callWithChat",chat).apply();
         if(callBar.getParent()!=null)((ViewGroup)callBar.getParent()).removeView(callBar);
-        switchView.setText(chat?"Ver a Finix":"Ver chat");
+        switchView.setText(chat?MobileLocale.text("Ver a Finix"):MobileLocale.text("Ver chat"));
         if(chat){
             root.addView(callBar,Math.min(1,root.getChildCount()),new LinearLayout.LayoutParams(-1,dp(58)));
             callScreen.hide();
@@ -1033,7 +1132,7 @@ public final class MainActivity extends Activity {
     }
     private void chooseOutput(){
         final android.media.AudioManager audioManager=callService==null?null:callService.audioManager(); if(audioManager==null||!callActive)return;
-        AlertDialog.Builder menu=new AlertDialog.Builder(this).setTitle("Salida de la llamada");
+        AlertDialog.Builder menu=new AlertDialog.Builder(this).setTitle(MobileLocale.text("Salida de la llamada"));
         if(Build.VERSION.SDK_INT>=31){
             java.util.List<android.media.AudioDeviceInfo> devices=audioManager.getAvailableCommunicationDevices();
             String[] names=new String[devices.size()];
@@ -1043,23 +1142,23 @@ public final class MainActivity extends Activity {
                 android.media.AudioDeviceInfo d=devices.get(i);
                 if(current!=null&&current.getId()==d.getId())selected=i;
                 switch(d.getType()){
-                    case android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER:names[i]="Altavoz";break;
-                    case android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE:names[i]="Auricular del teléfono";break;
+                    case android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER:names[i]=MobileLocale.text("Altavoz");break;
+                    case android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE:names[i]=MobileLocale.text("Auricular del teléfono");break;
                     case android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO:
-                    case android.media.AudioDeviceInfo.TYPE_BLE_HEADSET:names[i]="Bluetooth · "+d.getProductName();break;
+                    case android.media.AudioDeviceInfo.TYPE_BLE_HEADSET:names[i]=MobileLocale.text("Bluetooth · ")+d.getProductName();break;
                     default:names[i]=d.getProductName().toString();
                 }
             }
             menu.setSingleChoiceItems(names,selected,(dialog,i)->{
                 dialog.dismiss();if(!callActive||audioManager==null)return;
                 try{if(audioManager.setCommunicationDevice(devices.get(i)))return;}catch(RuntimeException ignored){}
-                callNotice("No se pudo cambiar la salida de audio","idle");
+                callNotice(MobileLocale.text("No se pudo cambiar la salida de audio"),"idle");
             });
         }else{
-            menu.setSingleChoiceItems(new String[]{"Altavoz","Auricular o salida del sistema"},audioManager.isSpeakerphoneOn()?0:1,
+            menu.setSingleChoiceItems(new String[]{MobileLocale.text("Altavoz"),MobileLocale.text("Auricular o salida del sistema")},audioManager.isSpeakerphoneOn()?0:1,
                 (dialog,i)->{dialog.dismiss();if(callActive&&audioManager!=null)audioManager.setSpeakerphoneOn(i==0);});
         }
-        menu.setNegativeButton("Cancelar",null).show();
+        menu.setNegativeButton(MobileLocale.text("Cancelar"),null).show();
     }
     private void openCallScreen(){
         callScreen=new Dialog(this,android.R.style.Theme_Material_Light_NoActionBar);
@@ -1069,17 +1168,17 @@ public final class MainActivity extends Activity {
         LinearLayout content=callHome=new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);content.setGravity(Gravity.CENTER);
         content.setPadding(dp(16),dp(36),dp(16),dp(36));content.setBackgroundColor(PAPER);
-        TextView brand=label("PHOENIX  ·  VOZ PRIVADA",12,FIRE,true);brand.setLetterSpacing(.12f);content.addView(brand);
+        TextView brand=label(MobileLocale.text("PHOENIX  ·  VOZ PRIVADA"),12,FIRE,true);brand.setLetterSpacing(.12f);content.addView(brand);
         callAvatar=new FinixView(this);
         content.addView(callAvatar,new LinearLayout.LayoutParams(dp(232),0,1));
         content.addView(label("Finix",32,INK,true));
-        callStatus=label("Llamando a Finix…",16,GRAY,false);callStatus.setGravity(Gravity.CENTER);content.addView(callStatus);
-        TextView interrupt=label("Interrumpir respuesta",15,FIRE,true);
+        callStatus=label(MobileLocale.text("Llamando a Finix…"),16,GRAY,false);callStatus.setGravity(Gravity.CENTER);content.addView(callStatus);
+        TextView interrupt=label(MobileLocale.text("Interrumpir respuesta"),15,FIRE,true);
         interrupt.setGravity(Gravity.CENTER);interrupt.setPadding(dp(12),dp(16),dp(12),dp(16));
         interrupt.setOnClickListener(v->{if(callService!=null)callService.interrupt();});
         content.addView(interrupt);
         android.widget.CheckBox duplex=new android.widget.CheckBox(this);
-        duplex.setText("Interrumpir con mi voz");duplex.setTextColor(INK);duplex.setChecked(prefs.getBoolean("duplex",false));
+        duplex.setText(MobileLocale.text("Interrumpir con mi voz"));duplex.setTextColor(INK);duplex.setChecked(prefs.getBoolean("duplex",false));
         duplex.setOnCheckedChangeListener((button,enabled)->{
             prefs.edit().putBoolean("duplex",enabled).apply();
             if(callService!=null)callService.duplexChanged(enabled);
@@ -1089,23 +1188,24 @@ public final class MainActivity extends Activity {
         elapsedCall=new Chronometer(this);elapsedCall.setTextSize(13);elapsedCall.setTextColor(GRAY);
         elapsedCall.setBase(SystemClock.elapsedRealtime());elapsedCall.setGravity(Gravity.CENTER);
         callBar.addView(elapsedCall,new LinearLayout.LayoutParams(dp(54),-1));
-        switchView=callButton("Ver chat");switchView.setOnClickListener(v->selectCallView(!chatView,true));
+        switchView=callButton(MobileLocale.text("Ver chat"));switchView.setOnClickListener(v->selectCallView(!chatView,true));
         callBar.addView(switchView,new LinearLayout.LayoutParams(0,dp(46),1.35f));
-        audioChoice=callButton("Audio");audioChoice.setOnClickListener(v->chooseOutput());
+        audioChoice=callButton(MobileLocale.text("Audio"));audioChoice.setOnClickListener(v->chooseOutput());
         LinearLayout.LayoutParams audioParams=new LinearLayout.LayoutParams(0,dp(46),1);
         audioParams.setMargins(dp(4),0,dp(4),0);callBar.addView(audioChoice,audioParams);
         callMic=new MobileIconButton(this,MobileIconButton.Glyph.MICROPHONE,FIRE);
-        callMic.setBackground(panel(0xfff4e8df,24));callMic.setContentDescription("Silenciar micrófono");
+        callMic.setBackground(panel(0xfff4e8df,24));callMic.setContentDescription(MobileLocale.text("Silenciar micrófono"));
         callMic.setEnabled(false);callMic.setOnClickListener(v->toggleVoice());
         callBar.addView(callMic,new LinearLayout.LayoutParams(dp(48),dp(48)));
         MobileIconButton hang=new MobileIconButton(this,MobileIconButton.Glyph.END_CALL,Color.WHITE);
-        hang.setBackground(panel(0xffb93432,24));hang.setContentDescription("Colgar");hang.setOnClickListener(v->endCall());
+        hang.setBackground(panel(0xffb93432,24));hang.setContentDescription(MobileLocale.text("Colgar"));hang.setOnClickListener(v->endCall());
         LinearLayout.LayoutParams endParams=new LinearLayout.LayoutParams(dp(48),dp(48));endParams.setMargins(dp(4),0,0,0);
         callBar.addView(hang,endParams);
         callScreen.setContentView(content);callScreen.setCancelable(false);
         selectCallView(prefs.getBoolean("callWithChat",false),false);callAvatar.activity("preparing");
     }
     private void toggleCall(){
+        if(navigationBusy)return;
         if(callActive||callConnecting){endCall();return;}
         if(!active||!authorized||!callAvailable)return;
         if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){callPermissionPending=true;requestingMic=true;requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},31);return;}
@@ -1114,15 +1214,15 @@ public final class MainActivity extends Activity {
     private void beginCall(){
         if(!active||!authorized||!callAvailable||callActive||callConnecting)return;
         if(migrationInProgress){ui.postDelayed(this::beginCall,500);return;}
-        if(capture!=null){notice("Termina la nota de voz antes de llamar.");return;}
+        if(capture!=null){notice(MobileLocale.text("Termina la nota de voz antes de llamar."));return;}
         try{
             android.content.Intent intent=new android.content.Intent(this,CallService.class).setAction(CallService.START);
             startForegroundService(intent);
             if(!callBound)callBound=bindService(new android.content.Intent(this,CallService.class),callConnection,BIND_AUTO_CREATE);
-        }catch(RuntimeException ex){notice("Android no pudo iniciar la llamada en segundo plano.");}
+        }catch(RuntimeException ex){notice(MobileLocale.text("Android no pudo iniciar la llamada en segundo plano."));}
     }
     private void endCall(){
-        if(callService!=null)callService.end("Llamada finalizada");
+        if(callService!=null)callService.end(MobileLocale.text("Llamada finalizada"));
         else if(callActive||callConnecting)stopService(new android.content.Intent(this,CallService.class));
         callActive=false;callConnecting=false;awaitingReply=false;dismissCallView();
     }
@@ -1133,7 +1233,7 @@ public final class MainActivity extends Activity {
         if(callBar!=null&&callBar.getParent()!=null)((ViewGroup)callBar.getParent()).removeView(callBar);
         callBar=null;callHome=null;switchView=null;audioChoice=null;elapsedCall=null;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        if(call!=null){call.glyph(MobileIconButton.Glyph.CALL);call.setContentDescription("Iniciar llamada de voz");call.setVisibility(View.VISIBLE);call.setEnabled(authorized&&callAvailable);}
+        if(call!=null){call.glyph(MobileIconButton.Glyph.CALL);call.setContentDescription(MobileLocale.text("Iniciar llamada de voz"));call.setVisibility(View.VISIBLE);call.setEnabled(authorized&&callAvailable);}
         if(voice!=null){voice.setVisibility(View.VISIBLE);voice.setEnabled(authorized&&voiceAvailable);}
     }
     private void updateCallView(CallService.Snapshot snapshot){
@@ -1145,22 +1245,23 @@ public final class MainActivity extends Activity {
             if(callScreen==null)openCallScreen();
             else if(!chatView&&!callScreen.isShowing())selectCallView(false,false);
             if(elapsedCall!=null&&snapshot.connected){elapsedCall.setBase(snapshot.connectedAt);elapsedCall.start();}
-            if(callMic!=null){callMic.setEnabled(snapshot.connected);callMic.glyph(callMuted?MobileIconButton.Glyph.MIC_MUTED:MobileIconButton.Glyph.MICROPHONE);callMic.setContentDescription(callMuted?"Activar micrófono":"Silenciar micrófono");}
+            if(callMic!=null){callMic.setEnabled(snapshot.connected);callMic.glyph(callMuted?MobileIconButton.Glyph.MIC_MUTED:MobileIconButton.Glyph.MICROPHONE);callMic.setContentDescription(callMuted?MobileLocale.text("Activar micrófono"):MobileLocale.text("Silenciar micrófono"));}
             if(call!=null)call.setVisibility(View.GONE);if(voice!=null)voice.setVisibility(View.GONE);
             callNotice(snapshot.message,snapshot.activity);
         }else if(was||callScreen!=null){dismissCallView();notice(snapshot.message);refresh();if(pendingUpdate!=null&&announcedVersion!=pendingUpdate.code)showUpdate();}
     }
     private void toggleVoice(){
+        if(navigationBusy)return;
         if(callActive){if(callService!=null)callService.toggleMute();return;}
-        if(capture!=null){capture.finish();voice.setEnabled(false);notice("Procesando voz.");return;}
+        if(capture!=null){capture.finish();voice.setEnabled(false);notice(MobileLocale.text("Procesando voz."));return;}
         if(!active||!authorized||!voiceAvailable)return;
         if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){notePermissionPending=true;requestingMic=true;requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},31);return;}
         startVoice();
     }
     private void resumeMicrophonePermission(){
         if(!active||requestingMic)return;
-        if(callPermissionPending){callPermissionPending=false;if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED)beginCall();else notice("Concede el permiso de micrófono para llamar.");}
-        if(notePermissionPending){notePermissionPending=false;if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED)startVoice();else notice("Concede el permiso de micrófono para grabar.");}
+        if(callPermissionPending){callPermissionPending=false;if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED)beginCall();else notice(MobileLocale.text("Concede el permiso de micrófono para llamar."));}
+        if(notePermissionPending){notePermissionPending=false;if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED)startVoice();else notice(MobileLocale.text("Concede el permiso de micrófono para grabar."));}
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){
         super.onRequestPermissionsResult(request,permissions,grants);
@@ -1176,54 +1277,55 @@ public final class MainActivity extends Activity {
         if(capture!=null||!active||!authorized||!voiceAvailable||callActive||callConnecting)return;
         if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED)return;
         int current=epoch,token=++captureToken;
-        ui.removeCallbacks(poll);voice.glyph(MobileIconButton.Glyph.STOP);voice.setContentDescription("Terminar y enviar nota de voz");submit.setEnabled(false);field.setEnabled(false);notice("Micrófono activo · toca Parar para enviar");
+        ui.removeCallbacks(poll);voice.glyph(MobileIconButton.Glyph.STOP);voice.setContentDescription(MobileLocale.text("Terminar y enviar nota de voz"));submit.setEnabled(false);field.setEnabled(false);notice(MobileLocale.text("Micrófono activo · toca Parar para enviar"));
         capture=new VoiceCapture(channel,result->ui.post(()->{
             if(token!=captureToken)return;capture=null;
             if(current!=epoch||!active)return;
-            voice.glyph(MobileIconButton.Glyph.MICROPHONE);voice.setContentDescription("Grabar nota de voz");access(authorized,false);notice(result);refresh();
+            voice.glyph(MobileIconButton.Glyph.MICROPHONE);voice.setContentDescription(MobileLocale.text("Grabar nota de voz"));access(authorized,false);notice(MobileLocale.text(result));refresh();
         }),true,false,()->{},()->{});capture.start();
     }
     private final Runnable poll = this::refresh;
     private final Runnable updatePoll=new Runnable(){public void run(){if(!active)return;checkUpdate(false);ui.postDelayed(this,900000);}};
     private void updateSettings(){
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(dp(24),dp(12),dp(24),dp(12));
-        Switch automatic=new Switch(this);automatic.setText("Descargar automáticamente por Wi-Fi");automatic.setChecked(updatePrefs.getBoolean("auto_wifi",true));automatic.setOnCheckedChangeListener((v,checked)->updatePrefs.edit().putBoolean("auto_wifi",checked).apply());panel.addView(automatic);
-        panel.addView(label("Busca versiones estables verificadas al abrir la aplicación. Android te pedirá instalarla y conservará esta vinculación.",14,GRAY,false));
-        new AlertDialog.Builder(this).setTitle("Actualizaciones de PHOENIX").setView(panel).setNegativeButton("Cerrar",null).setPositiveButton("Buscar ahora",(d,i)->checkUpdate(true)).show();
+        Switch automatic=new Switch(this);automatic.setText(MobileLocale.text("Descargar automáticamente por Wi-Fi"));automatic.setChecked(updatePrefs.getBoolean("auto_wifi",true));automatic.setOnCheckedChangeListener((v,checked)->updatePrefs.edit().putBoolean("auto_wifi",checked).apply());panel.addView(automatic);
+        panel.addView(label(MobileLocale.text("Busca versiones estables verificadas al abrir la aplicación. Android te pedirá instalarla y conservará esta vinculación."),14,GRAY,false));
+        new AlertDialog.Builder(this).setTitle(MobileLocale.text("Actualizaciones de PHOENIX")).setView(panel).setNegativeButton(MobileLocale.text("Cerrar"),null).setPositiveButton(MobileLocale.text("Buscar ahora"),(d,i)->checkUpdate(true)).show();
     }
     private void checkUpdate(boolean manual){
         if(updater==null||!active||callActive||callConnecting)return;
         long now=System.currentTimeMillis();if(!manual&&now-lastUpdateCheck<900000)return;lastUpdateCheck=now;
-        if(manual)notice("Buscando actualizaciones seguras…");
+        if(manual)notice(MobileLocale.text("Buscando actualizaciones seguras…"));
         updater.check(updatePrefs.getBoolean("auto_wifi",true)&&updater.wifi(),(release,error)->ui.post(()->{
             if(isFinishing())return;
             if(error!=null){if(manual&&active)notice(error);return;}
-            if(release==null){if(manual&&active)notice("Estás usando la última versión estable");return;}
+            if(release==null){if(manual&&active)notice(MobileLocale.text("Estás usando la última versión estable"));return;}
             pendingUpdate=release;if(active&&!callActive&&!callConnecting&&(manual||announcedVersion!=release.code))showUpdate();
         }));
     }
     private void showUpdate(){
         if(pendingUpdate==null||updateDialogOpen||callActive||callConnecting||!active||isFinishing())return;
         AndroidUpdater.Release release=pendingUpdate;announcedVersion=release.code;updateDialogOpen=true;
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("PHOENIX Mobile "+release.version+" disponible")
-            .setMessage(release.ready?"La APK estable está descargada y verificada con la firma original. Conserva tu vinculación al instalar.":"Hay una versión estable nueva. Puedes descargarla aquí y Android te solicitará confirmar la instalación.")
-            .setNegativeButton("Más tarde",null).setPositiveButton(release.ready?"Instalar":"Descargar",(d,i)->{
-                if(release.ready)requestInstall(release);else{notice("Descargando versión estable…");updater.fetch(release,(result,error)->ui.post(()->{if(isFinishing())return;if(error!=null){if(active)notice(error);return;}pendingUpdate=result;if(active&&!callActive&&!callConnecting)showUpdate();}));}
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(MobileLocale.text("PHOENIX Mobile ")+release.version+MobileLocale.text(" disponible"))
+            .setMessage(release.ready?MobileLocale.text("La APK estable está descargada y verificada con la firma original. Conserva tu vinculación al instalar."):MobileLocale.text("Hay una versión estable nueva. Puedes descargarla aquí y Android te solicitará confirmar la instalación."))
+            .setNegativeButton(MobileLocale.text("Más tarde"),null).setPositiveButton(release.ready?MobileLocale.text("Instalar"):MobileLocale.text("Descargar"),(d,i)->{
+                if(release.ready)requestInstall(release);else{notice(MobileLocale.text("Descargando versión estable…"));updater.fetch(release,(result,error)->ui.post(()->{if(isFinishing())return;if(error!=null){if(active)notice(error);return;}pendingUpdate=result;if(active&&!callActive&&!callConnecting)showUpdate();}));}
             }).create();dialog.setOnDismissListener(d->updateDialogOpen=false);dialog.show();
     }
     private void requestInstall(AndroidUpdater.Release release){
-        if(!updater.canInstall()){pendingInstall=release;try{startActivity(updater.permissionIntent());}catch(Exception e){pendingInstall=null;notice("Android no permite instalar desde esta aplicación.");}return;}
-        updater.install(release,intent->ui.post(()->{if(active&&!isFinishing())try{startActivity(intent);}catch(Exception ex){notice("No se pudo abrir el instalador de Android.");}}),error->ui.post(()->{if(active&&!isFinishing())notice(error);}));
+        if(!updater.canInstall()){pendingInstall=release;try{startActivity(updater.permissionIntent());}catch(Exception e){pendingInstall=null;notice(MobileLocale.text("Android no permite instalar desde esta aplicación."));}return;}
+        updater.install(release,intent->ui.post(()->{if(active&&!isFinishing())try{startActivity(intent);}catch(Exception ex){notice(MobileLocale.text("No se pudo abrir el instalador de Android."));}}),error->ui.post(()->{if(active&&!isFinishing())notice(error);}));
     }
     private void resumeUpdate(){
         if(updater==null)return;
-        if(pendingInstall!=null){AndroidUpdater.Release release=pendingInstall;pendingInstall=null;if(updater.canInstall())requestInstall(release);else notice("Instalación no autorizada; conservas la versión actual.");}
+        if(pendingInstall!=null){AndroidUpdater.Release release=pendingInstall;pendingInstall=null;if(updater.canInstall())requestInstall(release);else notice(MobileLocale.text("Instalación no autorizada; conservas la versión actual."));}
         else if(pendingUpdate!=null&&announcedVersion!=pendingUpdate.code)showUpdate();
         ui.removeCallbacks(updatePoll);ui.post(updatePoll);
     }
 
     /** One brief advisory signal while editing; no draft text or message content is sent. */
     private void sendTypingPulse(){
+        if(navigationBusy)return;
         if(!active||!authorized||!typingAvailable||sending||field==null||!field.hasFocus())return;
         long at=SystemClock.elapsedRealtime();
         if(!TypingPulsePolicy.offer(at,lastTypingPulse,true))return;
@@ -1256,7 +1358,7 @@ public final class MainActivity extends Activity {
                 ui.post(() -> {
                     if (current != epoch) return;
                     sending = false; submit.setEnabled(authorized);
-                    new AlertDialog.Builder(this).setMessage("No recibí confirmación. Revisa el chat antes de repetir.").setPositiveButton("Cerrar",null).show();
+                    new AlertDialog.Builder(this).setMessage(MobileLocale.text("No recibí confirmación. Revisa el chat antes de repetir.")).setPositiveButton(MobileLocale.text("Cerrar"),null).show();
                 });
             }
         });

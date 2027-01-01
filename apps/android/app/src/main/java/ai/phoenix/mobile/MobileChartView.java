@@ -14,7 +14,7 @@ final class MobileChartView extends View {
     private final float density;
     MobileChartView(Context context,JSONObject figure){
         super(context);labels=figure.optJSONArray("labels");rows=figure.optJSONArray("rows");kind=figure.optString("chartType","");
-        density=getResources().getDisplayMetrics().density;setContentDescription("Gráfica de datos: "+figure.optString("title"));
+        density=getResources().getDisplayMetrics().density;setContentDescription(MobileLocale.text("Gráfica de datos: ")+figure.optString("title"));
     }
     private float d(float v){return v*density;}
     static boolean supports(String kind){return java.util.Arrays.asList("bar","line","area","scatter","pie","donut","candlestick").contains(kind);}

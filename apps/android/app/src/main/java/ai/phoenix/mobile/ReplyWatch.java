@@ -41,7 +41,8 @@ public final class ReplyWatch extends JobService {
         SharedPreferences prefs=ctx.getSharedPreferences("private",0);
         NotificationManager manager=ctx.getSystemService(NotificationManager.class);
         if(!prefs.contains("target")||!manager.areNotificationsEnabled())return false;
-        manager.createNotificationChannel(new NotificationChannel(CHANNEL,"Respuestas de Finix",NotificationManager.IMPORTANCE_DEFAULT));
+        Channel.shared(prefs);
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL,MobileLocale.text("Respuestas de Finix"),NotificationManager.IMPORTANCE_DEFAULT));
         if(manager.getNotificationChannel(CHANNEL).getImportance()==NotificationManager.IMPORTANCE_NONE)return false;
         prefs.edit().putLong("watchAfter",after).putLong("watchUntil",System.currentTimeMillis()+43200000L).apply();
         JobInfo job=new JobInfo.Builder(ID,new ComponentName(ctx,ReplyWatch.class))
@@ -74,10 +75,11 @@ public final class ReplyWatch extends JobService {
                 if(!ready&&!invalid){jobFinished(params,true);return;}
                 prefs.edit().remove("watchAfter").remove("watchUntil").apply();
                 if(ready){
+                    getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL,MobileLocale.text("Respuestas de Finix"),NotificationManager.IMPORTANCE_DEFAULT));
                     PendingIntent open=PendingIntent.getActivity(this,ID,new Intent(this,MainActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE);
                     Notification n=new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info)
-                        .setContentTitle("Finix").setContentText("Tienes una respuesta en PHOENIX.")
+                        .setContentTitle("Finix").setContentText(MobileLocale.text("Tienes una respuesta en PHOENIX."))
                         .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).setContentIntent(open).build();
                     try{getSystemService(NotificationManager.class).notify(ID,n);}catch(SecurityException ignored){}
                 }

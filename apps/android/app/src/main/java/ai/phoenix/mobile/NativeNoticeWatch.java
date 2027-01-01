@@ -39,9 +39,10 @@ public final class NativeNoticeWatch extends JobService {
         return Channel.shared(prefs).request(new JSONObject().put("kind","session.read").put("noticesOnly",true));
     }
     private static boolean notificationsAvailable(Context ctx){
+        Channel.shared(ctx.getSharedPreferences("private",0));
         NotificationManager manager=ctx.getSystemService(NotificationManager.class);
         if(!manager.areNotificationsEnabled())return false;
-        manager.createNotificationChannel(new NotificationChannel(CHANNEL,"Avisos de Finix",NotificationManager.IMPORTANCE_LOW));
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL,MobileLocale.text("Avisos de Finix"),NotificationManager.IMPORTANCE_LOW));
         NotificationChannel channel=manager.getNotificationChannel(CHANNEL);
         return channel!=null&&channel.getImportance()!=NotificationManager.IMPORTANCE_NONE;
     }
@@ -107,10 +108,11 @@ public final class NativeNoticeWatch extends JobService {
         }
     }
     private void publishNotice(){
+        if(!notificationsAvailable(this))return;
         PendingIntent open=PendingIntent.getActivity(this,ID,new Intent(this,MainActivity.class)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE);
         Notification n=new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("Finix").setContentText("Tienes un aviso en PHOENIX.")
+            .setContentTitle("Finix").setContentText(MobileLocale.text("Tienes un aviso en PHOENIX."))
             .setVisibility(Notification.VISIBILITY_SECRET).setOnlyAlertOnce(true)
             .setAutoCancel(true).setContentIntent(open).build();
         getSystemService(NotificationManager.class).notify(ID,n);

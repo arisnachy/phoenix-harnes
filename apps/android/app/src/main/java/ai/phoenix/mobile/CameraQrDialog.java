@@ -35,14 +35,14 @@ final class CameraQrDialog implements SurfaceHolder.Callback {
         this.activity=activity;
         this.result=result;
         dialog=new Dialog(activity);
-        dialog.setTitle("Escanear QR de vinculación");
+        dialog.setTitle(MobileLocale.text("Escanear QR de vinculación"));
         LinearLayout layout=new LinearLayout(activity);layout.setOrientation(LinearLayout.VERTICAL);
-        TextView help=new TextView(activity);help.setText("Apunta al QR recién generado en tu PC.");
+        TextView help=new TextView(activity);help.setText(MobileLocale.text("Apunta al QR recién generado en tu PC."));
         help.setPadding(20,20,20,20);layout.addView(help);
         SurfaceView preview=new SurfaceView(activity);
         int height=(int)(activity.getResources().getDisplayMetrics().heightPixels*0.52);
         layout.addView(preview,new LinearLayout.LayoutParams(-1,height));
-        Button cancel=new Button(activity);cancel.setText("Cancelar");cancel.setOnClickListener(v->close());layout.addView(cancel);
+        Button cancel=new Button(activity);cancel.setText(MobileLocale.text("Cancelar"));cancel.setOnClickListener(v->close());layout.addView(cancel);
         preview.getHolder().addCallback(this);
         dialog.setContentView(layout);dialog.setOnDismissListener(d->close());
         dialog.show();
@@ -70,7 +70,7 @@ final class CameraQrDialog implements SurfaceHolder.Callback {
                 try { decoding.execute(()->decode(y,w,h)); } catch (RuntimeException e){busy.set(false);}
             });
             camera.startPreview();
-        } catch (Exception e) { close();result.error("No pude abrir la cámara. Usa Leer imagen QR."); }
+        } catch (Exception e) { close();result.error(MobileLocale.text("No pude abrir la cámara. Usa Leer imagen QR.")); }
     }
     private void decode(byte[] y,int w,int h){
         try {

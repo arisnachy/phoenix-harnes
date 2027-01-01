@@ -28,6 +28,7 @@ type Command = { kind: 'session.stop' | 'chat.activity' } | { kind: 'session.rea
   | { kind:'voice.speak'; seq:number; call?:string }
   | { kind:'attachment.read'; id:string; offset:number }
   | { kind:'chat.photo'; jpeg:string; text:string }
+  | { kind:'session.list';offset?:number } | { kind:'session.new' } | { kind:'session.open'; target:string }
 export function parseCommand(value: unknown): Command {
   record(value)
   const { kind, text, call } = value
@@ -36,6 +37,9 @@ export function parseCommand(value: unknown): Command {
     && (kind === 'voice.start' || kind === 'voice.end' || kind === 'voice.cancel' || kind === 'voice.frame' || kind === 'voice.next' || kind === 'voice.speak'))
   const lease = typeof call === 'string' ? { call } : {}
   const extra = hasCall ? 1 : 0
+  if(kind==='session.list'&&'offset' in value){check(Object.keys(value).length===2&&typeof value.offset==='number'&&Number.isSafeInteger(value.offset)&&value.offset>=0&&value.offset<=100000);return { kind,offset:value.offset }}
+  if(kind==='session.list'||kind==='session.new') { check(Object.keys(value).length===1);return { kind } }
+  if(kind==='session.open') { check(Object.keys(value).length===2&&validScopePart(value.target));return { kind,target:value.target } }
   if(kind==='voice.next' && 'expected' in value){
     const expected=value.expected
     const batch='batch' in value && value.batch===true
@@ -120,6 +124,8 @@ interface Device extends Scope {
   key: KeyObject
   previous?:string
   replacement?:()=>Promise<string>
+  navigation?: NavigationState
+  navigating?: Promise<string>
   confirmed: boolean
   counter: number
   requests: Set<string>
@@ -143,7 +149,13 @@ export interface PairingStore {
   advance(id: string, counter: number, requestId: string, read: boolean): void
   remove(id: string): void
   clear(): void
+  loadNavigation?(id:string):NavigationState|undefined
+  saveNavigation?(id:string,state:NavigationState):void
+  switchNavigation?(id:string,from:string,to:string,state:NavigationState):void
 }
+
+export interface NavigationState { allowed:boolean; switchedFrom?:string; pending?:{ from:string; target:string; create:boolean } }
+function navigationAction(kind:Command['kind']):boolean{return kind==='session.list'||kind==='session.open'||kind==='session.new'}
 
 const actions = new Set<Command['kind']>(['session.read','session.stop','chat.send','attachment.read','chat.photo',
   'voice.note','voice.frame','voice.start','voice.speak','voice.next','voice.cancel','voice.end'])
@@ -193,12 +205,22 @@ export class Pairings {
       const device=restorePairing(row)
       if(device.expires<=this.now()){store?.remove(row.id);continue}
       check((device.expires===Number.MAX_SAFE_INTEGER||device.expires<=this.now()+86400000)&&!this.devices.has(row.id))
+      const navigation=store?.loadNavigation?.(row.id)
+      if(navigation){
+        // A legacy Host may have replaced this binding during rollback.
+        device.navigation={ allowed:navigation.allowed,
+          ...(navigation.switchedFrom===row.previous&&navigation.switchedFrom?{ switchedFrom:navigation.switchedFrom }:{}),
+          ...(navigation.pending?.from===row.session?{ pending:navigation.pending }:{}) }
+        if(device.navigation.pending!==navigation.pending||device.navigation.switchedFrom!==navigation.switchedFrom){
+          store?.saveNavigation?.(row.id,device.navigation)
+        }
+      }
       this.devices.set(row.id,device)
     }
   }
 
   invite(workspace: string, session: string, actions: readonly Command['kind'][]): string {
-    check(workspace && session && actions.length)
+    check(workspace && session && actions.length&&actions.every(action=>!navigationAction(action)))
     const token = randomBytes(32).toString('base64url')
     this.invitation = { token, scope: { workspace, session, actions: [...actions], expires: this.now() + 60000 } }
     return token
@@ -229,7 +251,8 @@ export class Pairings {
         this.devices.delete(id)
         return []
       }
-      return [{ id, confirmed: item.confirmed, session: item.session, expires: item.expires, actions: [...item.actions] }]
+      return [{ id, confirmed: item.confirmed, session: item.session, expires: item.expires,
+        actions: [...item.actions],navigation:item.navigation?.allowed===true }]
     })
   }
 
@@ -250,6 +273,54 @@ export class Pairings {
     this.devices.set(id,confirmed)
   }
 
+  setNavigation(id:string,allowed:boolean):void {
+    const device=this.devices.get(id)
+    check(device?.confirmed&&device.expires>this.now()&&!device.replacement&&device.actions.includes('session.read'))
+    if(this.store)check(this.store.saveNavigation&&this.store.switchNavigation)
+    if(device.navigation?.allowed===allowed)return
+    const state:NavigationState={ allowed,...(device.navigation?.switchedFrom?{ switchedFrom:device.navigation.switchedFrom }:{}) }
+    this.store?.saveNavigation?.(id,state);device.navigation=state
+  }
+
+  navigationAllowed(id:string,from:string):boolean {
+    const d=this.devices.get(id)
+    return !!d?.confirmed&&d.expires>this.now()&&d.session===from&&!d.replacement&&d.navigation?.allowed===true
+  }
+
+  switched(id:string,from:string):boolean {return this.devices.get(id)?.navigation?.switchedFrom===from}
+
+  pendingNavigation(id:string,from:string):boolean {return this.devices.get(id)?.navigation?.pending?.from===from}
+
+  async navigate(id:string,from:string,requested:{ target:string;create:boolean }|undefined,
+    prepare:(target:string,create:boolean)=>Promise<void>):Promise<string>{
+    const d=this.devices.get(id);check(d&&this.navigationAllowed(id,from))
+    if(requested&&d.navigation?.pending){
+      check(requested.target===d.navigation.pending.target&&requested.create===d.navigation.pending.create)
+    }
+    if(d.navigating)return d.navigating
+    const pending=d.navigation?.pending??(requested?{ from,...requested }:undefined)
+    check(pending&&pending.from===from&&validScopePart(pending.target)&&pending.target!==from)
+    const state:NavigationState={ ...d.navigation,allowed:true,pending }
+    this.store?.saveNavigation?.(id,state);d.navigation=state
+    const work=(async()=>{
+      await prepare(pending.target,pending.create)
+      check(this.devices.get(id)===d&&d.navigation===state&&this.navigationAllowed(id,from))
+      const next:NavigationState={ allowed:true,switchedFrom:from }
+      this.store?.switchNavigation?.(id,from,pending.target,next)
+      d.previous=from;d.session=pending.target;d.navigation=next
+      return pending.target
+    })()
+    d.navigating=work
+    try{return await work}catch(error){
+      // Keep a pending creation across transient failures/restarts so a retry cannot create twice.
+      if(!pending.create&&d.navigation===state){
+        const next:NavigationState={ allowed:true,...(state.switchedFrom?{ switchedFrom:state.switchedFrom }:{}) }
+        this.store?.saveNavigation?.(id,next);d.navigation=next
+      }
+      throw error
+    }finally{delete d.navigating}
+  }
+
   deleted(session:string,createEmpty:()=>Promise<string>):string[]{
     const affected:string[]=[]
     if(this.invitation?.scope.session===session)delete this.invitation
@@ -258,6 +329,7 @@ export class Pairings {
       if(!device.confirmed||device.expires<=this.now()){this.devices.delete(id);this.store?.remove(id);continue}
       // Until replacement succeeds, no obsolete session grant may survive a restart.
       this.store?.remove(id)
+      if(device.navigation)device.navigation={ allowed:device.navigation.allowed }
       let pending:Promise<string>|undefined
       device.replacement=()=>pending??=createEmpty()
       affected.push(id)
@@ -276,6 +348,7 @@ export class Pairings {
     const replaced={ ...device,previous:from,session:next }
     delete replaced.replacement
     this.store?.put(persistedPairing(id,replaced))
+    if(device.navigation)this.store?.saveNavigation?.(id,device.navigation)
     device.previous=from
     device.session=next
     delete device.replacement
@@ -287,7 +360,7 @@ export class Pairings {
   permits(deviceId: string, workspace: string, session: string, action: Command['kind']): boolean {
     const device = this.devices.get(deviceId)
     return !!device?.confirmed && !device.replacement && device.expires > this.now() && device.workspace === workspace &&
-      device.session === session && device.actions.includes(action==='chat.activity'?'chat.send':action)
+      device.session === session && (!device.navigation?.pending||action==='session.read') && device.actions.includes(action==='chat.activity'?'chat.send':action)
   }
 
   authorize(body: string, signature: string) {
@@ -313,9 +386,10 @@ export class Pairings {
     // Keep mutating IDs for the entire authorization lifetime.
     // Non-final microphone frames cannot submit a turn. The persistent signed
     // counter still covers each frame, while only final submissions need durable IDs.
-    const read=(command.kind==='voice.frame'&&!command.end)||command.kind==='session.read'||command.kind==='attachment.read'||command.kind==='chat.activity'||
+    const read=(command.kind==='voice.frame'&&!command.end)||command.kind==='session.read'||command.kind==='session.list'||command.kind==='attachment.read'||command.kind==='chat.activity'||
       (command.kind==='voice.next'&&command.expected!==undefined)
-    check(device.actions.includes(command.kind==='chat.activity'?'chat.send':command.kind) && (read||device.requests.size < 50000))
+    check((navigationAction(command.kind)?this.navigationAllowed(deviceId,session):device.actions.includes(command.kind==='chat.activity'?'chat.send':command.kind)) && (read||device.requests.size < 50000))
+    if(device.navigation?.pending)check(command.kind==='session.read'||navigationAction(command.kind))
     if(!device.replacement)this.store?.advance(deviceId,counter,requestId,read)
     device.counter = counter
     if(read){

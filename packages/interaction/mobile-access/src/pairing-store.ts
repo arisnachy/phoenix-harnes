@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 import { createRequire } from 'node:module'
 import { chmodSync, lstatSync } from 'node:fs'
 import type { DatabaseSync } from 'node:sqlite'
-import { privateAddress, type PairingStore, type PersistedPairing } from './protocol.ts'
+import { privateAddress, type NavigationState, type PairingStore, type PersistedPairing } from './protocol.ts'
 
 export interface RememberedGateway { address:string; overlay:boolean; cert:string; key:string; transport?:'embedded' }
 export interface PendingGatewayMigration { offer:string; source:string; target:RememberedGateway & { transport:'embedded' }; proven:string[] }
@@ -32,7 +32,8 @@ export class EncryptedPairingStore implements PairingStore {
         'request TEXT NOT NULL,read INTEGER NOT NULL,mac TEXT NOT NULL,UNIQUE(device,request));'+
         'CREATE INDEX IF NOT EXISTS receipts_device_read ON receipts(device,read,seq);'+
         'CREATE TABLE IF NOT EXISTS gateway(id INTEGER PRIMARY KEY CHECK(id=1),sealed TEXT NOT NULL);'+
-        'CREATE TABLE IF NOT EXISTS gateway_migration(id INTEGER PRIMARY KEY CHECK(id=1),sealed TEXT NOT NULL);')
+        'CREATE TABLE IF NOT EXISTS gateway_migration(id INTEGER PRIMARY KEY CHECK(id=1),sealed TEXT NOT NULL);'+
+        'CREATE TABLE IF NOT EXISTS device_navigation(device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,sealed TEXT NOT NULL);')
     }catch(error){this.db.close();this.key.fill(0);throw error}
   }
   close():void{this.db.close();this.key.fill(0)}
@@ -120,6 +121,29 @@ export class EncryptedPairingStore implements PairingStore {
   }
   remove(id:string):void{this.db.prepare('DELETE FROM devices WHERE id=?').run(id)}
   clear():void{this.db.exec('DELETE FROM devices')}
+  loadNavigation(id:string):NavigationState|undefined{
+    const row=this.db.prepare('SELECT sealed FROM device_navigation WHERE device=?').get(id)
+    if(!row)return undefined
+    const value=this.open(row.sealed,'navigation:'+id)
+    const part=(v:unknown)=>typeof v==='string'&&v.length>0&&v.length<=256
+    check(record(value)&&typeof value.allowed==='boolean'&&(value.switchedFrom===undefined||part(value.switchedFrom)))
+    check(value.pending===undefined||(value.allowed&&record(value.pending)&&part(value.pending.from)&&part(value.pending.target)&&typeof value.pending.create==='boolean'))
+    return value as unknown as NavigationState
+  }
+  saveNavigation(id:string,state:NavigationState):void{
+    this.transact(()=>{this.get(id);this.writeNavigation(id,state)})
+  }
+  private writeNavigation(id:string,state:NavigationState):void{
+    this.db.prepare('INSERT INTO device_navigation(device,sealed) VALUES(?,?) ON CONFLICT(device) DO UPDATE SET sealed=excluded.sealed').run(id,this.seal(state,'navigation:'+id))
+  }
+  switchNavigation(id:string,from:string,to:string,state:NavigationState):void{
+    this.transact(()=>{
+      const value=this.get(id),navigation=this.loadNavigation(id)
+      check(value.session===from&&navigation?.allowed&&navigation.pending?.from===from&&navigation.pending.target===to)
+      this.db.prepare('UPDATE devices SET sealed=? WHERE id=?').run(this.seal({ ...value,session:to,previous:from },'pairing:'+id),id)
+      this.writeNavigation(id,state)
+    })
+  }
   gateway():RememberedGateway|undefined{
     const row=this.db.prepare('SELECT sealed FROM gateway WHERE id=1').get()
     if(!row)return undefined

@@ -34,21 +34,21 @@ final class EmbeddedTailnet {
     synchronized void enable()throws Exception{
         String name=settings.getString("nodeName",null);
         if(name==null)name="phoenix-mobile-"+UUID.randomUUID().toString().replace("-","").substring(0,12);
-        if(!settings.edit().putBoolean("enabled",true).putString("nodeName",name).commit())throw new IOException("No se pudo guardar el acceso privado");
+        if(!settings.edit().putBoolean("enabled",true).putString("nodeName",name).commit())throw new IOException(MobileLocale.text("No se pudo guardar el acceso privado"));
         retryAfter=0;ensure();
     }
     synchronized void disable()throws Exception{
-        if(!settings.edit().putBoolean("enabled",false).commit())throw new IOException("No se pudo desactivar el acceso privado");
+        if(!settings.edit().putBoolean("enabled",false).commit())throw new IOException(MobileLocale.text("No se pudo desactivar el acceso privado"));
         if(nativeNode!=null){try{nativeNode.close();}finally{nativeNode=null;}}
     }
     private void ensure()throws Exception{
-        if(!enabled())throw new IOException("Conexión incorporada desactivada");
+        if(!enabled())throw new IOException(MobileLocale.text("Conexión incorporada desactivada"));
         if(nativeNode!=null)return;
         long now=SystemClock.elapsedRealtime();
-        if(now<retryAfter)throw new IOException("Reconectando la red privada");
+        if(now<retryAfter)throw new IOException(MobileLocale.text("Reconectando la red privada"));
         retryAfter=now+10000L;
         File dir=new File(context.getNoBackupFilesDir(),"phoenix-tailnet");
-        if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("No se pudo preparar el motor privado");
+        if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException(MobileLocale.text("No se pudo preparar el motor privado"));
         Connection candidate=null;
         try{
             go.Seq.setContext(context);
@@ -61,7 +61,7 @@ final class EmbeddedTailnet {
             nativeNode=candidate;
         }catch(Exception|LinkageError e){
             if(candidate!=null)try{candidate.close();}catch(Exception ignored){}
-            throw new IOException("Motor privado no disponible",e);
+            throw new IOException(MobileLocale.text("Motor privado no disponible"),e);
         }
     }
     private static boolean official(String value){
@@ -83,7 +83,7 @@ final class EmbeddedTailnet {
     }
     synchronized byte[] post(String peer,String pin,String path,String signature,byte[] body,long timeout,long limit)throws Exception{
         JSONObject result=status();
-        if(!"Running".equals(result.optString("State"))||!EmbeddedTargetPolicy.overlay(result.optString("Address")))throw new IOException("Red privada pendiente de conexión");
+        if(!"Running".equals(result.optString("State"))||!EmbeddedTargetPolicy.overlay(result.optString("Address")))throw new IOException(MobileLocale.text("Red privada pendiente de conexión"));
         return nativeNode.post(peer,pin,path,signature,body,timeout,limit);
     }
 }

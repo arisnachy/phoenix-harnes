@@ -24,7 +24,7 @@ final class Channel implements VoiceTransport {
         if(instance==null)instance=new Channel(prefs);
         return instance;
     }
-    Channel(SharedPreferences prefs) { this.prefs = prefs; }
+    Channel(SharedPreferences prefs) { this.prefs = prefs; MobileLocale.select(prefs.getString("hostLocale",null)); }
 
     static JSONObject invitation(String value) throws Exception {
         JSONObject obj = new JSONObject(value);
@@ -74,11 +74,11 @@ final class Channel implements VoiceTransport {
             }catch(Exception e){
                 String message=e.getMessage();
                 if("private gateway rejected request".equals(message))throw new AccessRejected();
-                if(message!=null&&(message.contains("gateway certificate")||message.contains("x509:")))throw new SSLException("No se pudo verificar la huella privada");
-                throw new IOException("Conexión privada incorporada no disponible",e);
+                if(message!=null&&(message.contains("gateway certificate")||message.contains("x509:")))throw new SSLException(MobileLocale.text("No se pudo verificar la huella privada"));
+                throw new IOException(MobileLocale.text("Conexión privada incorporada no disponible"),e);
             }
         }
-        if(!"legacy".equals(route))throw new IOException("Conexión privada desactivada o pendiente");
+        if(!"legacy".equals(route))throw new IOException(MobileLocale.text("Conexión privada desactivada o pendiente"));
         URL url = new URL("https",target.getString("address"),target.getInt("port"),path);
         HttpsURLConnection c = (HttpsURLConnection)url.openConnection(Proxy.NO_PROXY);
         boolean success=false;
@@ -111,12 +111,12 @@ final class Channel implements VoiceTransport {
     }
 
     static String pairingError(Exception error) {
-        if(error instanceof AccessRejected)return "Desktop rechazó la invitación. Genera un QR nuevo y confirma antes de que caduque.";
-        if(error instanceof SSLException)return "La conexión cifrada no se pudo verificar. Comprueba la huella SHA-256 y genera otro QR.";
+        if(error instanceof AccessRejected)return MobileLocale.text("Desktop rechazó la invitación. Genera un QR nuevo y confirma antes de que caduque.");
+        if(error instanceof SSLException)return MobileLocale.text("La conexión cifrada no se pudo verificar. Comprueba la huella SHA-256 y genera otro QR.");
         if(error instanceof SocketTimeoutException||error instanceof ConnectException||error instanceof NoRouteToHostException)
-            return "No pude llegar a tu PC. Comprueba el mismo Wi-Fi, acceso privado y firewall local.";
-        if(error instanceof GeneralSecurityException)return "Android no pudo preparar la clave privada de vinculación. Inténtalo otra vez.";
-        return "No se pudo vincular. Comprueba que el acceso privado está activo y genera un QR nuevo.";
+            return MobileLocale.text("No pude llegar a tu PC. Comprueba el mismo Wi-Fi, acceso privado y firewall local.");
+        if(error instanceof GeneralSecurityException)return MobileLocale.text("Android no pudo preparar la clave privada de vinculación. Inténtalo otra vez.");
+        return MobileLocale.text("No se pudo vincular. Comprueba que el acceso privado está activo y genera un QR nuevo.");
     }
     synchronized void pair(JSONObject target) throws Exception {
         // Never overwrite the existing Keystore identity on a repeated scan.
@@ -198,7 +198,18 @@ final class Channel implements VoiceTransport {
         if(changingChat)throw new AccessRejected();
         String target=prefs.getString("target","");
         if(identity!=null&&!identity.permits(target,ending))throw new AccessRejected();
-        return sendSigned(new JSONObject(target),command);
+        JSONObject result=sendSigned(new JSONObject(target),command);
+        // Pinned TLS + authenticated command; old hosts omit the optional locale field.
+        if("session.read".equals(command.optString("kind"))&&result.has("localePreference")
+            &&target.equals(prefs.getString("target",""))){
+            String locale=result.isNull("localePreference")?null:result.optString("localePreference","");
+            if(locale==null||MobileLocale.valid(locale)){
+                if(locale==null)prefs.edit().remove("hostLocale").apply();
+                else if(!locale.equals(prefs.getString("hostLocale",null)))prefs.edit().putString("hostLocale",locale).apply();
+                MobileLocale.select(locale);
+            }
+        }
+        return result;
     }
     private JSONObject sendSigned(JSONObject dest,JSONObject command)throws Exception{
         long next = prefs.getLong("counter",0)+1;
@@ -271,8 +282,8 @@ final class Channel implements VoiceTransport {
     synchronized void replaceDeleted(JSONObject receipt)throws Exception{
         JSONObject dest=new JSONObject(prefs.getString("target",""));
         String next=receipt.getString("replacement");
-        if(!receipt.getBoolean("deleted")||!dest.getString("session").equals(receipt.getString("previous"))||
-            !next.matches("session-[0-9a-f-]{36}")||next.equals(dest.getString("session")))throw new IOException();
+        if((!receipt.optBoolean("deleted")&&!receipt.optBoolean("switched"))||!dest.getString("session").equals(receipt.getString("previous"))||
+            (receipt.optBoolean("deleted")?!next.matches("session-[0-9a-f-]{36}"):(next.isEmpty()||next.length()>256))||next.equals(dest.getString("session")))throw new IOException();
         if(!prefs.edit().putString("target",dest.put("session",next).toString()).commit())throw new IOException();
         changingChat=true;
     }
@@ -282,5 +293,6 @@ final class Channel implements VoiceTransport {
         store.deleteEntry(ALIAS);
         tlsFactory=null;tlsPin=null;
         if (!prefs.edit().clear().commit()) throw new IOException();
+        MobileLocale.select(null);
     }
 }
