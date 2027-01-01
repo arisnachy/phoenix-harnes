@@ -83,6 +83,8 @@ interface AskUserQuestionItem {
   multiSelect?: boolean
   /** Personal/sensitive question: expiration must never supply a fabricated answer or approval. */
   sensitive?: boolean
+  /** Explicit human-owned decision: wait until the owner answers or cancels. */
+  requireHuman?: boolean
   /** Optional presentation intent for capable UIs; absent asks for the generic option list. */
   intent?: AskUserQuestionIntent
 }
@@ -90,7 +92,7 @@ interface AskUserQuestionItem {
 
 ## Ask request
 
-`AskUserQuestionRequest` is the cross-package request. `questions` is an array so a UI can present related prompts in one flow while preserving a stable id per answer. `deadline` is supplied by `ask()` and carries the 60-second automatic-answer window. When present, `agent` is the exact live caller; the interaction seam admits it only while the live registry identifies that instance as a runtime root.
+`AskUserQuestionRequest` is the cross-package request. `questions` is an array so a UI can present related prompts in one flow while preserving a stable id per answer. `deadline` is supplied by `ask()` for ordinary decisions and carries the 60-second automatic-answer window. A batch with `requireHuman: true` or a `plan-review` intent has no automatic deadline. When present, `agent` is the exact live caller; the interaction seam admits it only while the live registry identifies that instance as a runtime root.
 
 ```ts type-equiv
 /** Request for a human answer. */

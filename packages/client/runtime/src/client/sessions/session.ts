@@ -624,8 +624,21 @@ export class Session implements SessionFace {
     this.openError = null
     this.notifier.markDirty()
     try {
-      let { result } = await this.history({ maxMessages: PAGE_MESSAGES })
+      let pageMessages = PAGE_MESSAGES
+      const read = async () => {
+        try { return (await this.history({ maxMessages: pageMessages })).result }
+        catch (error) { return transportError<never>(error) }
+      }
+      let result = await read()
       if (generation !== this.openGeneration) return
+      // A stale transport can time out while the Host is already healthy.
+      // Retry one read of this same session only, with a smaller tail page;
+      // session-not-found, permission errors and all other failures stay final.
+      if (!result.ok && result.error.code === 'internal' && /^signal timed out$/iu.test(result.error.message.trim())) {
+        pageMessages = 10
+        result = await read()
+        if (generation !== this.openGeneration) return
+      }
       if (!result.ok) {
         this.openState = 'error'
         this.openError = result.error
@@ -635,7 +648,7 @@ export class Session implements SessionFace {
       // Gap detection: baseline past the window tail and liveBuffer did not cover it -> pull the tail page once more.
       const tailSeq = this.windowTailSeq()
       if (this.subscribedLastSeq !== null && tailSeq !== null && this.subscribedLastSeq > tailSeq) {
-        result = (await this.history({ maxMessages: PAGE_MESSAGES })).result
+        result = await read()
         if (generation !== this.openGeneration) return
         if (result.ok) this.installWindow(result.value.events, result.value.hasMore, result.value.projections)
       }

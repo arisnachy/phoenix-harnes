@@ -28,6 +28,7 @@ export const askUserQuestionItemSchema = z.object({
   })).optional(),
   multiSelect: z.boolean().optional(),
   sensitive: z.boolean().optional(),
+  requireHuman: z.boolean().optional(),
   // Presentation intent: a tagged union on the wire, so an unknown tag is a
   // rejected frame rather than a silently generic render.
   intent: z.discriminatedUnion('kind', [

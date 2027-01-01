@@ -55,6 +55,39 @@ describe('UserQuestionService', () => {
     ])).toEqual({ answers: [{ id: 'consent', selected: [] }] })
   })
 
+  it('does not select an option for a human-only decision or a plan approval', () => {
+    const options = [{ label: 'Approve', recommended: true }, { label: 'Decline' }]
+    expect(automaticAnswerForQuestion({ id: 'choice', question: 'Choose', requireHuman: true, options }))
+      .toEqual({ id: 'choice', selected: [] })
+    expect(automaticAnswerForQuestion({ id: 'plan', question: 'Approve?', intent: { kind: 'plan-review', approve: 'Approve' }, options }))
+      .toEqual({ id: 'plan', selected: [] })
+  })
+
+  it('publishes no automatic deadline when a question requires the owner or reviews a plan', async () => {
+    const ctx = new Context()
+    await ctx.plugin(UserQuestionService)
+    const p = provider('B')
+    ctx.userQuestions.registerProvider(p)
+    for (const decision of [
+      { id: 'design', question: 'Choose', requireHuman: true, options: [{ label: 'A' }, { label: 'B' }] },
+      { id: 'plan', question: 'Review', detail: 'Proposed plan', intent: { kind: 'plan-review' as const, approve: 'B' }, options: [{ label: 'A' }, { label: 'B' }] },
+    ]) await ctx.userQuestions.ask({ questions: [decision] })
+    expect(p.seen).toHaveLength(2)
+    for (const request of p.seen) expect(request.deadline).toBeUndefined()
+    await ctx.fiber.dispose()
+  })
+
+  it('rejects a provider that tries to resolve a human-only decision automatically', async () => {
+    const ctx = new Context()
+    await ctx.plugin(UserQuestionService)
+    ctx.userQuestions.registerProvider({ async ask() {
+      return { answers: [{ id: 'style', selected: ['A'] }], automatic: true }
+    } })
+    await expect(ctx.userQuestions.ask({ questions: [{ id: 'style', question: 'Choose', requireHuman: true }] }))
+      .rejects.toMatchObject({ code: 'ASK_HUMAN_REQUIRED' })
+    await ctx.fiber.dispose()
+  })
+
   it('delegates ask requests to the registered provider', async () => {
     const ctx = new Context()
     await ctx.plugin(UserQuestionService)

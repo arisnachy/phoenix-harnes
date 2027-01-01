@@ -171,6 +171,16 @@ export class UserQuestionService extends Service {
     if (this.provider === undefined) {
       throw new UserQuestionError('no user-questions provider is registered', 'NO_PROVIDER')
     }
+    if (request.questions.some(question => question.requireHuman === true || question.intent?.kind === 'plan-review')) {
+      // A human-owned decision never inherits a timeout from a caller or a previous question.
+      const waiting = { ...request }
+      delete waiting.deadline
+      const answer = await this.provider.ask(waiting)
+      if (answer.automatic === true) {
+        throw new UserQuestionError('This decision requires a human answer; the automatic provider result was rejected.', 'ASK_HUMAN_REQUIRED')
+      }
+      return answer
+    }
     const deadline = createQuestionDeadline({
       now: Date.now(),
       timeoutMs: this.config.timeoutMs ?? DEFAULT_TIMEOUT_MS,

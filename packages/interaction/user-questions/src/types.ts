@@ -99,6 +99,8 @@ export interface AskUserQuestionItem {
   multiSelect?: boolean
   /** Personal/sensitive question: expiration must never supply a fabricated answer or approval. */
   sensitive?: boolean
+  /** Explicit human-owned decision: wait until the owner answers or cancels. */
+  requireHuman?: boolean
   /** Optional presentation intent for capable UIs; absent asks for the generic option list. */
   intent?: AskUserQuestionIntent
 }
@@ -152,6 +154,7 @@ function recommendedOption(question: AskUserQuestionItem): AskUserQuestionOption
  * @returns The structured answer for the expired question.
  */
 export function automaticAnswerForQuestion(question: AskUserQuestionItem): AskUserQuestionAnswerItem {
+  if (question.requireHuman === true || question.intent?.kind === 'plan-review') return { id: question.id, selected: [] }
   if (question.sensitive === true) return { id: question.id, selected: [] }
   if (question.multiSelect === true) {
     const selected = (question.options ?? [])

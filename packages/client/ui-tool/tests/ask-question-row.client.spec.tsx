@@ -14,7 +14,7 @@ import { makeTranslate } from '@phoenix-ai/dsh-client-test-runtime'
 import { zh as commonZh } from '@phoenix-ai/dsh-client-locale/src/locales/zh.ts'
 // Export discipline: packages/client/AGENTS.md.
 import { AskQuestionRow, askQuestionToolview } from '../src/client/tool/toolviews/ask-question-row.tsx'
-import { zh } from '@phoenix-ai/dsh-client-ui-conversation/src/client/locales.ts'
+import { es, zh } from '@phoenix-ai/dsh-client-ui-conversation/src/client/locales.ts'
 
 afterEach(cleanup)
 
@@ -50,6 +50,14 @@ describe('AskQuestionRow', () => {
     expect(screen.getByText('提问')).toBeTruthy()
     expect(screen.getByText('等待回答')).toBeTruthy()
     expect(view.container.querySelector('[data-state="running"]')).not.toBeNull()
+  })
+
+  it('renders the wait and answered states in the configured Spanish locale', () => {
+    const spanish = makeTranslate(es, commonZh)
+    const view = render(<AskQuestionRow {...rowProps(runningCall(ARGS))} t={spanish} />)
+    expect(screen.getByText('Esperando tu respuesta')).toBeTruthy()
+    view.rerender(<AskQuestionRow {...rowProps(resultNode(ARGS, answers([{ id: 'a', selected: ['x'] }])))} t={spanish} />)
+    expect(screen.getByText('Respuestas: 1/1')).toBeTruthy()
   })
 
   it('settled result counts answered entries (selected choices or custom text)', () => {
