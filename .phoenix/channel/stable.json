@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "8e9535a439fccc4c6575afbae678de95e3588f1e",
-  "publishedAt": "2027-01-01T18:08:12Z",
+  "sourceCommit": "25ed0047abce7b2b110853395b34205c4751c83a",
+  "publishedAt": "2027-01-01T18:35:24Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "25ed0047abce7b2b110853395b34205c4751c83a",
+      "publishedAt": "2027-01-01T18:35:24Z",
+      "summary": "Prevent stale mobile gateway recovery after owner shutdown (#2933)",
+      "prNumber": 2933,
+      "changes": [
+        "Prevent stale mobile gateway recovery after owner shutdown (#2933)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "8e9535a439fccc4c6575afbae678de95e3588f1e",
       "publishedAt": "2027-01-01T18:08:12Z",
