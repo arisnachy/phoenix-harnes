@@ -36,7 +36,8 @@ try{
  $aar=Join-Path $dest 'phoenix-tailnet.aar'
  & $go build -trimpath -ldflags '-s -w' -tags $tags -o $exe ./cmd/phoenix-private-link;AssertGoStep
  & $gomobile bind -target 'android/arm64,android/amd64' -androidapi 29 -javapkg ai.phoenix -tags $tags -trimpath -ldflags '-s -w' -o $aar ./mobilebind;AssertGoStep
- $receipt=[ordered]@{version=1;sha256=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant();aarSha256=(Get-FileHash -LiteralPath $aar -Algorithm SHA256).Hash.ToLowerInvariant();tailscale='v1.106.7';gomobile=$expectedMobile}
+ $noticesSha256=& (Join-Path $PSScriptRoot 'collect-notices.ps1') -OutputDir $dest -GoRoot $GoRoot
+ $receipt=[ordered]@{version=1;noticesSha256=$noticesSha256;sha256=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant();aarSha256=(Get-FileHash -LiteralPath $aar -Algorithm SHA256).Hash.ToLowerInvariant();tailscale='v1.106.7';gomobile=$expectedMobile}
  [IO.File]::WriteAllText((Join-Path $dest 'private-link-runtime-v1.json'),($receipt | ConvertTo-Json),(New-Object Text.UTF8Encoding($false)))
  $receipt | ConvertTo-Json -Compress
 }finally{Pop-Location}

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "sha256": "3675d5c618d86d1057d071500ae9ddbb97df13eede408a46730982ac82c939f6",
+  "aarSha256": "b0b18cdc1d0ae124b6b86c78bbfcfaa7b4680ae2003a308f8af364f21e151278",
+  "tailscale": "v1.106.7",
+  "gomobile": "v0.0.0-20261210021432-8278c22f72ca",
+  "noticesSha256": "a44b3517fe82cdfdcbe07a5ea5da603f43e63bc950700120a2cafe97396d9f36"
+}

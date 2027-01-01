@@ -33,6 +33,7 @@ export class EmbeddedNetworkManager implements EmbeddedGatewayBridge{
   private node:NodeControl|undefined
   private inflight:Promise<EmbeddedNodeStatus>|undefined
   private retryAt=0
+  private relay:{ address:string;port:number;secret:Buffer;attachedTo?:NodeControl;attaching:boolean }|undefined
   private current:EmbeddedNodeStatus={ ...off }
   private constructor(profile:string,runtime:string,receipt:string|undefined,config:Config|undefined,factory:EmbeddedNodeFactory){
     this.profile=profile;this.executable=join(runtime,'phoenix-private-link.exe');this.receipt=receipt;this.config=config;this.factory=factory
@@ -81,7 +82,10 @@ export class EmbeddedNetworkManager implements EmbeddedGatewayBridge{
   private async reconnectOnce():Promise<EmbeddedNodeStatus>{
     if(this.node){
       this.current=await this.node.status()
-      if(this.current.state==='Unavailable'){await this.node.close();this.node=undefined}
+      if(this.current.state==='Unavailable'){
+        if(this.relay)delete this.relay.attachedTo
+        await this.node.close();this.node=undefined
+      }else if(this.current.ready)await this.restoreRelay()
       return this.snapshot()
     }
     if(Date.now()<this.retryAt)return this.snapshot()
@@ -96,7 +100,9 @@ export class EmbeddedNetworkManager implements EmbeddedGatewayBridge{
       this.node=node
       this.current=await node.start()
       if(!this.enabled){await node.close();this.node=undefined;this.current={ ...off }}
+      else if(this.current.ready)await this.restoreRelay()
     }catch{
+      if(this.relay)delete this.relay.attachedTo
       if(this.node){await this.node.close().catch(()=>{});this.node=undefined}
       this.current={ state:'Unavailable',ready:false }
     }
@@ -109,13 +115,45 @@ export class EmbeddedNetworkManager implements EmbeddedGatewayBridge{
     if(!this.current.ready&&!this.current.loginUrl)this.current=await this.node.beginLogin()
     return this.snapshot()
   }
-  isCurrent(address:string):boolean{return this.enabled&&!!this.node&&this.node.isCurrent(address)}
-  async attach(port:number,secret:Buffer):Promise<void>{
-    if(!this.enabled||!this.node)throw Error('Private connection unavailable')
-    await this.node.attach(port,secret)
+  /** Reattach only the prior authenticated loopback ingress after a helper restart.
+   * Preserve the original certified address; never silently switch endpoints.
+   */
+  private async restoreRelay():Promise<void>{
+    const relay=this.relay,node=this.node
+    if(!relay||!node||relay.attaching||relay.attachedTo===node||!node.isCurrent(relay.address))return
+    relay.attaching=true
+    try{
+      await node.attach(relay.port,relay.secret)
+      if(this.relay===relay&&this.node===node&&this.enabled)relay.attachedTo=node
+      else node.detach()
+    }catch{
+      // Keep the desired ingress for the next bounded reconnect; do not
+      // claim that the gateway is reachable until attaching succeeds.
+      if(this.relay===relay)delete relay.attachedTo
+    }finally{relay.attaching=false}
   }
-  detach():void{this.node?.detach()}
+  isCurrent(address:string):boolean{
+    return this.enabled&&!!this.node&&this.node.isCurrent(address)&&
+      (!this.relay||this.relay.address===address&&this.relay.attachedTo===this.node)
+  }
+  async attach(port:number,secret:Buffer):Promise<void>{
+    const node=this.node,address=this.current.address
+    if(!this.enabled||!node||!address||!node.isCurrent(address)||this.relay||secret.length!==32)throw Error('Private connection unavailable')
+    const relay={ address,port,secret:Buffer.from(secret),attaching:true }
+    this.relay=relay
+    try{
+      await node.attach(port,relay.secret)
+      if(this.relay!==relay||this.node!==node||!this.enabled){node.detach();throw Error('Private connection changed')}
+      this.relay.attachedTo=node
+    }catch(error){if(this.relay===relay)this.detach();throw error}finally{relay.attaching=false}
+  }
+  detach():void{
+    const relay=this.relay;this.relay=undefined
+    relay?.secret.fill(0)
+    this.node?.detach()
+  }
   async shutdown():Promise<void>{
+    this.detach()
     await this.inflight?.catch(()=>{})
     const node=this.node;this.node=undefined;this.current={ ...off }
     if(node)await node.close()

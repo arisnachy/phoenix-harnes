@@ -1,8 +1,9 @@
-param([Parameter(Mandatory)][string]$OutputDir,[Parameter(Mandatory)][string]$KeyStore,[string]$RepositoryRoot=(Join-Path $PSScriptRoot '../..'),[string]$TailnetAar,[string]$TailnetSha256)
+param([Parameter(Mandatory)][string]$OutputDir,[Parameter(Mandatory)][string]$KeyStore,[string]$RepositoryRoot=(Join-Path $PSScriptRoot '../..'),[string]$TailnetAar,[string]$TailnetSha256,[string]$TailnetNotices,[string]$TailnetNoticesSha256)
 $ErrorActionPreference='Stop'
 if (!$env:PHOENIX_APK_PASS) {throw 'Missing signing password'}
 if(!$TailnetAar -or !$TailnetSha256 -or $TailnetSha256 -notmatch '^[a-fA-F0-9]{64}$'){throw 'Verified embedded Tailscale AAR required for this APK build'}
 if(!(Test-Path -LiteralPath $TailnetAar -PathType Leaf) -or (Get-FileHash -LiteralPath $TailnetAar -Algorithm SHA256).Hash -ne $TailnetSha256.ToUpperInvariant()){throw 'Embedded Tailscale AAR digest mismatch'}
+if(!$TailnetNotices -or $TailnetNoticesSha256 -notmatch '^[a-fA-F0-9]{64}$' -or !(Test-Path -LiteralPath $TailnetNotices -PathType Leaf) -or (Get-FileHash -LiteralPath $TailnetNotices -Algorithm SHA256).Hash -ne $TailnetNoticesSha256.ToUpperInvariant()){throw 'Verified private link license notices required'}
 $qr=Join-Path $env:ANDROID_HOME '../zxing.jar'
 if (!(Test-Path $qr)) {Invoke-WebRequest 'https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar' -OutFile $qr}
 if ((Get-FileHash $qr).Hash -ne '8D8064C1636FDAEF7189DD9055C7D59950A8940A12F2293956446EC3C109FD82') {throw 'ZXing digest mismatch'}
@@ -39,6 +40,7 @@ try{
 }finally{$zip.Dispose()}
 $tailnetJar=Join-Path $tailnetDir 'classes.jar'
 Copy-Item -Path "$base/assets/*" -Destination "$work/assets" -Recurse
+Copy-Item -LiteralPath $TailnetNotices -Destination "$work/assets/PRIVATE-LINK-NOTICES.txt"
 $root=(Resolve-Path -LiteralPath $RepositoryRoot).Path
 $esbuild=Join-Path $root 'node_modules/.pnpm/esbuild@0.28.1/node_modules/esbuild/lib/main.js'
 $entry=Join-Path $root 'apps/android/finix-mobile-entry.ts'
