@@ -86,12 +86,14 @@ function initiativeReceipt(task: ProactivityTask) {
 export function createFinixAutonomyTool(engine: ProactivityEngine): ToolDefinition {
   return defineTool({
     name: NAME,
-    description:'Start an explicitly approved persistent Finix local initiative, or start-portfolio with 1-4 distinct named initiatives reviewed together. '
+    description:'Use start or start-portfolio to submit the built-in approval for persistent Finix local work; the portfolio reviews 1-4 named goals together. '
+      + 'When the user requests a review before activation and has provided the goals, call this operation directly to show its approval card. '
+      + 'No initiatives are saved until approval succeeds. Do not ask for the same approval with ask_user_question; ask only for missing details. '
       + 'List this conversation’s initiatives; select the exact ID for status, steer, pause, resume or cancel when several exist. '
       + 'This is a schedule receipt, not proof of completed work. No arbitrary actions or model/provider changes.',
     parameters:{
       operation:{ type:'string',required:true,enum:['start','start-portfolio','list','status','steer','pause','resume','cancel'] },
-      initiatives:{ type:'array',description:'For start-portfolio only, one to four named objectives reviewed together and committed atomically.',
+      initiatives:{ type:'array',description:'For start-portfolio only, one to four named objectives shown in one native owner review and committed atomically only after approval.',
         items:{ type:'object',additionalProperties:false,properties:{
           name:{ type:'string',required:true },goal:{ type:'string',required:true },everyMinutes:{ type:'number' },drafts:{ type:'boolean' },
         } } },
