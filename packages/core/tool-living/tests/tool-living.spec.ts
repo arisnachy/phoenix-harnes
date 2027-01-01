@@ -79,6 +79,21 @@ describe('tool-living', () => {
     expect(r).toMatchObject({ stored: true, reused: false, fixtures: 3 })
     expect(r.id).toMatch(/^[a-f0-9]{64}$/u)
     expect(records).toHaveLength(1)
+    const describeArgs = { operation: 'describe', payload: { id: r.id, kind: 'table' } }
+    const description = await call('table-describe', describeArgs, actor('qa-table-b'))
+    expect(description.isError).toBe(false)
+    if (description.isError || typeof description.value !== 'string') throw Error('Expected reviewed recipe description')
+    expect(JSON.parse(description.value)).toEqual({
+      id: r.id, kind: 'table', name: 'clean-items', inputs: ['item'], outputs: ['item'], fixtures: 3,
+      runOperation: 'run-table', inputShape: 'literal-string-rows', operations: ['trim', 'upper'],
+      deterministic: true, externalPermissions: false, independentValidation: false,
+    })
+    expect((await call('table-describe-wrong-kind', { operation: 'describe', payload: { id: r.id, kind: 'numeric' } })).isError).toBe(true)
+    expect((await call('table-describe-foreign', describeArgs, actor('qa-other'))).isError).toBe(true)
+    expect((await call('table-describe-child', describeArgs, actor('qa-table-child', 'subagent'))).isError).toBe(true)
+    expect((await call('table-describe-extra', { operation: 'describe', payload: { ...describeArgs.payload, extra: true } })).isError).toBe(true)
+    expect(records).toHaveLength(1)
+
     expect(records[0]?.subject).toBe('phoenix.amplifier.table-recipe.v1.' + r.id)
     const repeat = await call('table-repeat', { operation: 'save-table', input_json: JSON.stringify(payload) })
     expect(repeat.isError || typeof repeat.value !== 'string' ? undefined : JSON.parse(repeat.value)).toMatchObject({ reused: true, id: r.id })
@@ -116,6 +131,7 @@ describe('tool-living', () => {
     if (!record || typeof record.value !== 'string') throw Error('Expected stored definition')
     record.value += ' '
     expect((await call('table-tampered', run)).isError).toBe(true)
+    expect((await call('table-describe-tampered', describeArgs)).isError).toBe(true)
     const corrupted = await call('table-corrupted-catalog',{ operation: 'list' })
     expect(corrupted.isError || typeof corrupted.value !== 'string' ? undefined : JSON.parse(corrupted.value))
       .toMatchObject({ recipes: [] })

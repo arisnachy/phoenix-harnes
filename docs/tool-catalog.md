@@ -3077,7 +3077,7 @@ Source: [`packages/core/tool-living/src/index.ts`](../packages/core/tool-living/
 
 ### `phoenix_recipe`
 
-Save a reusable numeric DAG or pure string-table recipe after 3-8 distinct passing synthetic fixtures and exact human ASK approval. Same project or exact session only; no personal or sensitive data. save payload={program:{inputs:[id],steps:[{id,dependsOn,output,expression}]},fixtures:[{inputs,expected}]}; save-table payload={id,title,kind:"table",columns:[id],steps:[{op,column?}],fixtures:[{inputs:{rows:[{column:string}]},expected:{rows:[{column:string}]}}]}; run and run-table payload={id,inputs}; list takes no payload and returns only reviewed scope-local identifiers and field schemas. Saves at most 2,000 bytes. No external actions or automatic skill promotion.
+Save a reusable numeric DAG or pure string-table recipe after 3-8 distinct passing synthetic fixtures and exact human ASK approval. Same project or exact session only; no personal or sensitive data. save payload={program:{inputs:[id],steps:[{id,dependsOn,output,expression}]},fixtures:[{inputs,expected}]}; save-table payload={id,title,kind:"table",columns:[id],steps:[{op,column?}],fixtures:[{inputs:{rows:[{column:string}]},expected:{rows:[{column:string}]}}]}; run payload={id,inputs:{namedField:number}}; run-table payload={id,inputs:{rows:[{column:string}]}}; list takes no payload and returns only reviewed scope-local identifiers and field schemas. describe payload={id,kind}, with kind numeric or table, revalidates an exact approved procedure and returns its run operation, input shape and operation names without fixture values or expression/filter literals. Saves at most 2,000 bytes. No external actions or automatic skill promotion.
 
 ```json
 {
@@ -3090,7 +3090,8 @@ Save a reusable numeric DAG or pure string-table recipe after 3-8 distinct passi
         "run",
         "save-table",
         "run-table",
-        "list"
+        "list",
+        "describe"
       ]
     },
     "payload": {
