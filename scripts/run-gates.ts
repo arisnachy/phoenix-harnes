@@ -478,6 +478,7 @@ function webSnapshotGate(needs: string[]): Gate {
 function ciWindowsBlockingGates(): Gate[] {
   return [
     ciBuildGate('windows-build', { label: 'build' }),
+    pnpmScript('mobile-contracts', 'test:mobile:contracts', { label: 'mobile transport contracts', needs: ['windows-build'] }),
     pnpmScript('windows-site', 'docs:build', { label: 'production site' }),
   ]
 }
@@ -499,6 +500,7 @@ function ciWindowsCompleteGates(): Gate[] {
   return [
     ciBuildGate(),
     pnpmScript('windows-site', 'docs:build', { label: 'production site' }),
+    pnpmScript('mobile-contracts', 'test:mobile:contracts', { label: 'mobile transport contracts', needs: ['build'] }),
     ...coverage,
     ...observational,
   ]

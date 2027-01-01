@@ -23,3 +23,7 @@ Cross-device human steering continues work using the latest verified origin, whi
 ## Testing
 
 The incompatible Host marker test fails before the correction; the cross-client steering and subsequent plugin wake test passes. The corrected agent loop passes 615 tests across 29 suites. Mobile session tests originally fail 8/17 due to malformed fixture source, then pass 18/18 including the new local-model privacy regression. The full mobile Node lane passes 66/66, and native notice and cursor Vitest suites pass 6/6. Scoped lint and whitespace checks pass. None of these tests reads user messages, starts a physical call, requests additional permissions or changes production state.
+
+## Required regression lane
+
+The 66 Node mobile tests were not included in the protected Windows build gate, allowing malformed fixtures to survive. Add a named required mobile-contracts gate to both Windows blocking and complete aggregates, dependent on the corresponding successful built runtime. The existing guard executes this aggregate; no workflow permissions, bypasses, exclusions or prior checks change. The new local script uses two Node test workers. Two gate-graph tests failed before the addition; the full gate-graph suite then passed 60 tests with one platform-specific skip and the exact named command passed 66/66.
