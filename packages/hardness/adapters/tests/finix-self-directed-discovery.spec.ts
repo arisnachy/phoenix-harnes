@@ -52,13 +52,13 @@ describe('Finix self-directed discovery', () => {
     try {
       const engine = new ProactivityEngine(new JsonProactivityStore(path), noWork)
       const tool = createFinixAutonomyTool(engine)
-      const first = await tool.execute(start as never, owner('owner-chat'))
+      const first = await tool.execute(start, owner('owner-chat'))
       expect(first).toMatchObject({ discovery: true, queued: true })
       const stored = (await engine.list())[0]!
       expect(stored.initiative).toMatchObject({ discovery: true, revision: 0 })
       expect(stored.initiative?.nextExperiment).toBeUndefined()
       const reopened = new ProactivityEngine(new JsonProactivityStore(path), noWork)
-      const second = await createFinixAutonomyTool(reopened).execute(start as never, owner('owner-chat'))
+      const second = await createFinixAutonomyTool(reopened).execute(start, owner('owner-chat'))
       expect(second).toMatchObject({ id: stored.id, discovery: true })
       expect(await reopened.list()).toHaveLength(1)
       expect(await createFinixAutonomyTool(reopened).execute({ operation: 'list' }, owner('other-chat')))
@@ -78,7 +78,7 @@ describe('Finix self-directed discovery', () => {
       { ...start, name: 'Do this project' }, { ...start, everyMinutes: 1 }]) {
       await expect(tool.execute(bad as never, owner('owner-chat'))).rejects.toThrow()
     }
-    await expect(tool.execute(start as never, owner('child', 'subagent'))).rejects.toThrow()
+    await expect(tool.execute(start, owner('child', 'subagent'))).rejects.toThrow()
     await expect(engine.create({
       title: 'Fake discovery', instruction: 'Run an unrelated fixed mission', createdBy: 'user',
       runAt: new Date().toISOString(), recurrence: { kind: 'interval', everyMs: 600_000 },
@@ -108,14 +108,14 @@ describe('Finix self-directed discovery', () => {
         return { result: Promise.resolve({ stopReason: 'completed', output: [], structured: response }),
           localAgent: { session: { events } }, dispose: async () => {} }
       },
-    } as never, {
+    } as unknown as Parameters<typeof createProactivityExecutor>[1], {
       pollMs: 1000, privateWorkProvider: 'spawn', privateWorkResultChars: 2000,
       discoveryObservation: () => ({ tools: 800, capabilities: 950, degraded: 2, failed: 3, repeated: 2,
         due: 1, running: 1, memory: 'normal', privateText: 'PRIVATE_INPUT_MUST_NOT_REACH_DISCOVERY' }),
-    } as never)
+    })
     const engine = new ProactivityEngine(new MemoryProactivityStore(), executor)
     const tool = createFinixAutonomyTool(engine)
-    await tool.execute(start as never, owner('owner-chat'))
+    await tool.execute(start, owner('owner-chat'))
     const row = (await engine.list())[0]!
     const at = new Date(row.nextRunAt)
     await engine.runDue(at)
@@ -167,7 +167,7 @@ describe('Finix self-directed discovery', () => {
       discoveryObservation: () => ({ tools: 800, capabilities: 950, degraded: 0, failed: 0, repeated: 0, due: 0, running: 1, memory: 'normal' }),
     })
     const engine = new ProactivityEngine(new MemoryProactivityStore(), executor)
-    await createFinixAutonomyTool(engine).execute(start as never, owner('owner-chat'))
+    await createFinixAutonomyTool(engine).execute(start, owner('owner-chat'))
     const created = (await engine.list())[0]!
     await engine.runDue(new Date(created.nextRunAt))
     const failed = (await engine.get(created.id))!

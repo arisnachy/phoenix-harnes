@@ -34,7 +34,7 @@ describe('Finix output', () => {
   it('reads actual output and shows the shared-input instruction', async () => {
     const loadOutput = vi.fn(async () => [{ id:'1',title:'Hola',status:'completed',recentHistory:[{ status:'completed',summary:'Hola, soy Finix' }] }])
     const view = render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)
-    await waitFor(() => expect(view.getByText('Hola, soy Finix')).toBeTruthy())
+    await waitFor(() => { expect(view.getByText('Hola, soy Finix')).toBeTruthy() })
     expect(view.getByText(/Selecciona un espacio y una conversación/)).toBeTruthy()
     expect(view.queryByText('Delegar y administrar tareas')).toBeNull()
   })
@@ -43,7 +43,7 @@ describe('Finix output', () => {
 it('shows a dismissible speech bubble for a material initiative only when minimized', async () => {
   const loadOutput = vi.fn(async () => [{ id:'r',title:'Monitor',status:'scheduled',resident:true,initiative:'Detecté 3 tareas fallidas.',recentHistory:[] }])
   const view = render(<CompanionDock open={false} onToggle={vi.fn()} loadOutput={loadOutput} />)
-  await waitFor(() => expect(view.getByText('Detecté 3 tareas fallidas.')).toBeTruthy())
+  await waitFor(() => { expect(view.getByText('Detecté 3 tareas fallidas.')).toBeTruthy() })
   fireEvent.click(view.getByRole('button', { name: 'Descartar aviso de Finix' }))
   expect(view.queryByText('Detecté 3 tareas fallidas.')).toBeNull()
 })
@@ -54,14 +54,14 @@ it('clears the conversation locally without removing the durable mission and sho
   let summary = 'Hallazgo anterior'
   const loadOutput = vi.fn(async () => [{ id:'mission-1',title:'Mejorar PHOENIX',status:'scheduled',recurring:true,revision,recentHistory:[{ status:'completed',summary }] }])
   const view = render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)
-  await waitFor(() => expect(view.getByText('Hallazgo anterior')).toBeTruthy())
+  await waitFor(() => { expect(view.getByText('Hallazgo anterior')).toBeTruthy() })
   fireEvent.click(view.getByRole('button', { name:'Limpiar conversación de Finix' }))
   expect(view.queryByText('Hallazgo anterior')).toBeNull()
   expect(view.queryByText('Completado')).toBeNull()
   view.unmount()
   revision = '2026-11-29T13:00:00Z'; summary = 'Nuevo hallazgo'
   const next = render(<CompanionDock open onToggle={vi.fn()} loadOutput={loadOutput} />)
-  await waitFor(() => expect(next.getByText('Nuevo hallazgo')).toBeTruthy())
+  await waitFor(() => { expect(next.getByText('Nuevo hallazgo')).toBeTruthy() })
   window.localStorage.removeItem('phoenix.finix.feed-cleared.v1')
 })
 
@@ -75,10 +75,10 @@ it('sends a direct message once, then refreshes the shared output', async () => 
   expect(submitMessage).not.toHaveBeenCalled()
   fireEvent.keyDown(input, { key: 'Enter' })
   fireEvent.click(view.getByRole('button', { name: 'Enviar a Finix' }))
-  await waitFor(() => expect(input.value).toBe(''))
+  await waitFor(() => { expect(input.value).toBe('') })
   expect(submitMessage).toHaveBeenCalledTimes(1)
   expect(submitMessage).toHaveBeenCalledWith('misión: revisar sistema', expect.any(AbortSignal))
-  await waitFor(() => expect(loadOutput.mock.calls.length).toBeGreaterThan(1))
+  await waitFor(() => { expect(loadOutput.mock.calls.length).toBeGreaterThan(1) })
 })
 
 it('preserves an unsent draft on failure and isolates drafts by session', async () => {
@@ -88,7 +88,7 @@ it('preserves an unsent draft on failure and isolates drafts by session', async 
   const input = view.getByRole('textbox', { name: 'Mensaje para Finix' }) as HTMLTextAreaElement
   fireEvent.change(input, { target: { value: 'Conservar mensaje' } })
   fireEvent.click(view.getByRole('button', { name: 'Enviar a Finix' }))
-  await waitFor(() => expect(view.getByRole('alert').textContent).toContain('Host desconectado'))
+  await waitFor(() => { expect(view.getByRole('alert').textContent).toContain('Host desconectado') })
   expect(input.value).toBe('Conservar mensaje')
   view.rerender(<CompanionDock open onToggle={toggle} composerSession="session-b" submitMessage={submitMessage} />)
   expect(input.value).toBe('')
@@ -100,7 +100,7 @@ it('preserves an unsent draft on failure and isolates drafts by session', async 
 it('surfaces a failed resident task without waiting for an initiative summary', async () => {
   const loadOutput = async () => [{ id: 'r', title: 'Monitor', status: 'failed', resident: true, recentHistory: [] }]
   const view = render(<CompanionDock open={false} onToggle={vi.fn()} loadOutput={loadOutput} />)
-  await waitFor(() => expect(view.getByText('Necesita atención · Monitor')).toBeTruthy())
+  await waitFor(() => { expect(view.getByText('Necesita atención · Monitor')).toBeTruthy() })
 })
 
 it('prepares a scoped question without sending or replacing a draft', () => {
@@ -118,7 +118,7 @@ it('silences and re-enables initiative bubbles without clearing activity', async
   const loadOutput = async () => [{ id: 'r', title: 'Monitor', status: 'failed', resident: true, recentHistory: [] }]
   const props = { loadOutput, onToggle: vi.fn() }
   const view = render(<CompanionDock open={false} {...props} />)
-  await waitFor(() => expect(view.getByText('Necesita atención · Monitor')).toBeTruthy())
+  await waitFor(() => { expect(view.getByText('Necesita atención · Monitor')).toBeTruthy() })
   view.rerender(<CompanionDock open {...props} />)
   fireEvent.click(view.getByRole('button', { name: 'Silenciar avisos 1 h' }))
   view.rerender(<CompanionDock open={false} {...props} />)
@@ -127,7 +127,7 @@ it('silences and re-enables initiative bubbles without clearing activity', async
   fireEvent.click(view.getByRole('button', { name: 'Reactivar avisos' }))
   const next = async () => [{ id: 'new', title: 'Informe', status: 'failed', resident: true, recentHistory: [] }]
   view.rerender(<CompanionDock open={false} {...props} loadOutput={next} />)
-  await waitFor(() => expect(view.getByText('Necesita atención · Informe')).toBeTruthy())
+  await waitFor(() => { expect(view.getByText('Necesita atención · Informe')).toBeTruthy() })
   expect(view.queryByText('Necesita atención · Monitor')).toBeNull()
 })
 it('opens the mission center directly without submitting a chat or creating a mission', () => {
