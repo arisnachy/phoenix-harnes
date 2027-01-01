@@ -813,9 +813,9 @@ function localWebsitePreviewIntent(text: string, query: string): boolean {
     && /\b(?:visor|vista previa|preview|legibilidad|agent[\s-]readab(?:le|ility))\b/u.test(task)
 }
 
-/** Only explicit temporary numeric creation or reuse from this session's own receipts.
+/** Only explicit temporary numeric/table creation or reuse from this session's own receipts.
  * This selects one already permitted schema; receipts are not proof of live availability. */
-function localTemporaryNumericToolIntent(query: string, events: NonNullable<Partial<Agent>['session']>['events']): boolean {
+function localTemporaryToolIntent(query: string, events: NonNullable<Partial<Agent>['session']>['events']): boolean {
   const clauses = query.split(/[!?;\r\n]+|\.(?=\s|$)/u)
   let recent: readonly string[] | undefined
   const createVerb = '(?:crees|generes|create|generate)'
@@ -832,7 +832,12 @@ function localTemporaryNumericToolIntent(query: string, events: NonNullable<Part
     const temporary = /\b(?:temporal|temporary|session[- ]local|de esta sesion)\b/u.test(positive)
     const numeric = /^(?:crea|creame|genera|generame|disena)\s+(?:(?:un|una)\s+)?(?:herramienta|receta)\s+numerica\b/u.test(positive)
       || /^(?:create|build|generate|design)\s+(?:(?:a|an)\s+)?(?:temporary\s+)?numeric(?:al)?\s+(?:tool|recipe)\b/u.test(positive)
-    if (numeric && temporary && !createDenied && !/\b(?:persistente|persistent|permanente|permanent)\b/u.test(positive)) return true
+    const spanishTable = new RegExp(String.raw`^(?:crea|creame|genera|generame|disena)\s+(?:(?:un|una)\s+)?(?:herramienta|receta)\s+`
+      + String.raw`(?:tabular\b|de tablas\b|temporal\s+para\s+(?:limpiar|filtrar|ordenar|transformar)\s+tablas\b)`, 'u')
+    const table = spanishTable.test(positive)
+      || /^(?:create|build|generate|design)\s+(?:(?:a|an)\s+)?(?:temporary\s+)?(?:table|tabular)\s+(?:tool|recipe)\b/u.test(positive)
+    if ((numeric || table) && temporary && !createDenied
+      && !/\b(?:persistente|persistent|permanente|permanent)\b/u.test(positive)) return true
     if (reuseDenied || !/^(?:usa|utiliza|ejecuta|reutiliza|use|run|reuse)\b/u.test(positive)) continue
     recent ??= recentSessionNumericTools(events)
     if (recent.length === 0) continue
@@ -850,7 +855,7 @@ function localInitialCapability(text: string, events: NonNullable<Partial<Agent>
   const query = localDiscoveryText(text)
   const autonomy = localAutonomyInitialCapabilities(query)
   if (autonomy !== undefined) return autonomy
-  if (localTemporaryNumericToolIntent(query, events)) return ['phoenix_tool_factory']
+  if (localTemporaryToolIntent(query, events)) return ['phoenix_tool_factory']
   if (localWebsitePreviewIntent(text, query)) return ['phoenix_website_preview']
   const personal = compoundPersonalCapabilities(query) ?? localDeviceInitialCapabilities(query)
     ?? personalAssistantInitialCapabilities(text, query)

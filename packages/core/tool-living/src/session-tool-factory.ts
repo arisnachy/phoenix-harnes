@@ -1,10 +1,12 @@
-/** Session-owned, fixture-tested numeric tools. No eval, shell, I/O, or new permissions. */
+/** Session-owned, fixture-tested numeric and text-table tools. No eval, shell, I/O, or new permissions. */
 import { executeNumericRecipe, verifyNumericRecipe, verifySingleExpressionRecipe } from './amplifier.ts'
 
-type CheckedRecipe = ReturnType<typeof verifyNumericRecipe>
+import { executeTableRecipe, verifyTableRecipe, type CheckedTableRecipe } from './session-table-recipe.ts'
+type CheckedRecipe = ReturnType<typeof verifyNumericRecipe> | CheckedTableRecipe
 
 /** Convert a single expression to the same bounded DAG verifier; never execute text. */
 function checkedRecipe(data: Record<string, unknown>): CheckedRecipe {
+  if (data.kind === 'table') return verifyTableRecipe(data)
   if (Object.hasOwn(data, 'program')) {
     if (Object.keys(data).some(key => !['id', 'title', 'program', 'fixtures'].includes(key))) throw Error('FACTORY_FIELDS')
     return verifyNumericRecipe({ program: data.program, fixtures: data.fixtures })
@@ -44,8 +46,11 @@ export class SessionToolFactory {
 
   private describe(entry: Entry) {
     return {
-      id: entry.id, title: entry.title, inputs: entry.recipe.program.inputs,
-      outputs: entry.recipe.program.steps.map(step => step.output),
+      id: entry.id, title: entry.title,
+      ...('program' in entry.recipe
+        ? { inputs: entry.recipe.program.inputs, outputs: entry.recipe.program.steps.map(step => step.output) }
+        : { kind: 'table', inputs: ['rows'], outputs: ['rows'],
+          inputColumns: entry.recipe.columns, outputColumns: entry.recipe.outputColumns }),
       fixturesPassed: entry.recipe.passed, deterministic: true,
       externalValidation: false, persistent: false, externalPermissions: false,
     }
@@ -87,6 +92,8 @@ export class SessionToolFactory {
     if (operation !== 'run' || Object.keys(data).some(k => k !== 'id' && k !== 'inputs')) throw Error('FACTORY_FIELDS')
     const entry = scope?.tools.get(id)
     if (entry === undefined) throw Error('FACTORY_TOOL_NOT_FOUND')
-    return { ...executeNumericRecipe(entry.recipe.program, data.inputs), id, fixtureCount: entry.recipe.passed, externalValidation: false }
+    const result = 'program' in entry.recipe
+      ? executeNumericRecipe(entry.recipe.program, data.inputs) : executeTableRecipe(entry.recipe, data.inputs)
+    return { ...result, id, fixtureCount: entry.recipe.passed, externalValidation: false }
   }
 }

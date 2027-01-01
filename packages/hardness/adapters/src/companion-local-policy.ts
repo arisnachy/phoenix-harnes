@@ -145,15 +145,16 @@ const COGNITIVE_TOOLS = new Set([
 export function companionEngineReceipts(events: readonly SessionEvent[]): readonly CompanionEngineReceipt[] {
   const start = events.findLastIndex(event => event.type === 'turn/start')
   if (start < 0) return []
-  const calls = new Map<string, { engine: string; at: number; recipe: boolean }>()
+  const calls = new Map<string, { engine: string; at: number; recipe: false | 'recipe-test' | 'table-recipe-test' }>()
   const receipts = new Map<string, CompanionEngineReceipt>()
   for (const event of events.slice(start)) {
     if (event.type === 'tool/call' && COGNITIVE_TOOLS.has(event.data.name)) {
-      let recipe = false
+      let recipe: false | 'recipe-test' | 'table-recipe-test' = false
       if (event.data.name === 'phoenix_amplifier' && typeof event.data.arguments === 'string' && event.data.arguments.length <= 65_536) {
         try {
           const args: unknown = JSON.parse(event.data.arguments)
-          recipe = args !== null && typeof args === 'object' && 'operation' in args && args.operation === 'recipe-test'
+          if (args !== null && typeof args === 'object' && 'operation' in args
+            && (args.operation === 'recipe-test' || args.operation === 'table-recipe-test')) recipe = args.operation
         } catch { /* Generic receipt remains possible without interpreting unknown arguments. */ }
       }
       calls.set(String(event.data.callId), { engine: event.data.name, at: event.time, recipe })
@@ -162,20 +163,22 @@ export function companionEngineReceipts(events: readonly SessionEvent[]): readon
       const call = calls.get(id)
       if (call === undefined || receipts.has(id)) continue
       const failed = event.data.error !== undefined || event.data.message.content.some(block => block.isError === true)
-      const count = !failed && call.recipe ? recipeFixtureCount(event.data.message.content) : undefined
-      receipts.set(id, { engine: call.recipe ? 'phoenix_amplifier/recipe-test' : call.engine,
+      const count = !failed && call.recipe ? recipeFixtureCount(event.data.message.content, call.recipe) : undefined
+      receipts.set(id, { engine: call.recipe ? 'phoenix_amplifier/' + call.recipe : call.engine,
         status: failed ? 'failed' : call.recipe && count === undefined ? 'unconfirmed' : 'completed',
         elapsedMs: Math.max(0, event.time - call.at), ...(count === undefined ? {} : { suppliedFixturesPassed: count }) })
     }
   }
   for (const [id, call] of calls) {
-    if (!receipts.has(id)) receipts.set(id, { engine: call.engine, status: 'unconfirmed' })
+    if (!receipts.has(id)) receipts.set(id, { engine: call.recipe ? 'phoenix_amplifier/' + call.recipe : call.engine, status: 'unconfirmed' })
   }
   return [...receipts.values()].slice(-12)
 }
 
 /** Validate only a bounded result count from the real deterministic tool. Never return recipe inputs or outputs. */
-function recipeFixtureCount(content: Extract<SessionEvent, { type: 'tool/result' }>['data']['message']['content']): number | undefined {
+function recipeFixtureCount(content: Extract<SessionEvent, { type: 'tool/result' }>['data']['message']['content'],
+  recipe: 'recipe-test' | 'table-recipe-test'): number | undefined {
+  if (recipe === 'table-recipe-test' && content.length !== 1) return undefined
   const raw:unknown=content[0]
   if(raw===null||typeof raw!=='object'||Array.isArray(raw))return undefined
   const blocks=(raw as { content?:unknown }).content
@@ -188,6 +191,15 @@ function recipeFixtureCount(content: Extract<SessionEvent, { type: 'tool/result'
   try {
     const result: unknown = JSON.parse(text)
     if (result === null || typeof result !== 'object' || Array.isArray(result)) return undefined
+    if (recipe === 'table-recipe-test') {
+      const row = result as Record<string, unknown>
+      const fields = ['kind', 'passed', 'fixtureFingerprint', 'verifiedInputs', 'persistent', 'externalValidation', 'externalPermissions']
+      if (Object.keys(row).length !== fields.length || fields.some(key => !Object.hasOwn(row, key))
+        || row.kind !== 'table' || typeof row.passed !== 'number' || !Number.isInteger(row.passed) || row.passed < 3 || row.passed > 8
+        || row.verifiedInputs !== false || row.persistent !== false || row.externalValidation !== false || row.externalPermissions !== false
+        || typeof row.fixtureFingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(row.fixtureFingerprint)) return undefined
+      return row.passed
+    }
     const v = result as { passed?: unknown; fixtures?: unknown; verifiedInputs?: unknown; program?: unknown }
     if (typeof v.passed !== 'number' || !Number.isSafeInteger(v.passed) || v.passed < 3 || v.passed > 8
       || !Array.isArray(v.fixtures) || v.fixtures.length !== v.passed || v.verifiedInputs !== false
