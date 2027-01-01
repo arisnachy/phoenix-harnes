@@ -158,3 +158,29 @@
   .ideas { grid-template-columns: 1fr; }
   .form { padding: 16px; }
 }
+
+
+.experiment {
+  margin: 11px 0 2px; padding: 11px 13px; border: 1px solid var(--dsw-alias-border-l2, #e4e4e7);
+  border-radius: 12px; border-inline-start: 3px solid var(--dsw-specific-phoenix-accent, #b45e3d);
+  background: var(--dsw-alias-fill-l1, #fff); overflow-wrap: anywhere;
+}
+.experiment[data-state="none"] { border-inline-start-width: 1px; }
+.experimentTop { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 5px 12px; margin-bottom: 5px; color: var(--dsw-alias-label-secondary, #666); font-size: 11px; }
+.experimentTop span:first-child { font-weight: 650; }
+.experiment strong { display: block; font-size: 13px; font-weight: 600; line-height: 1.45; }
+.experiment p { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary, #666); }
+
+
+/* A persistent portfolio stays legible at wide and touch-sized viewports. */
+.header, .tabs { flex-shrink: 0; }
+.tabs { min-height: 44px; align-items: stretch; }
+.tabs button { min-height: 44px; box-sizing: border-box; }
+.list[data-initiative-grid="true"] { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 325px), 1fr)); gap: 12px; }
+.list[data-initiative-grid="true"] .task {
+  display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--dsw-alias-border-l2, #e4e4e7);
+  border-radius: 14px; padding: 15px; background: var(--dsw-specific-menu, #fff);
+}
+.list[data-initiative-grid="true"] .actions { margin-top: auto; padding-top: 12px; }
+.experiment[data-state="observed"] { border-inline-start-color: var(--dsw-static-green-500, #16824b); }
+.experiment[data-state="blocked"] { border-inline-start-color: var(--dsw-static-amber-600, #ce861c); }

@@ -19,11 +19,20 @@ type Recurrence =
   | { kind: 'calendar'; unit: 'week' | 'month'; every: number; timezone?: string }
   | { kind: 'yearly'; everyYears: number; timezone?: string }
 
+interface NextExperiment {
+  readonly title: string
+  readonly next: string
+  readonly state: 'pending' | 'observed' | 'blocked'
+  readonly attempts: number
+}
+
 interface Task {
   readonly id: string
   readonly title: string
   readonly editable?: boolean
   readonly nativeReminder?: true
+  readonly initiative?: true
+  readonly nextExperiment?: NextExperiment
   readonly instruction?: string
   readonly catchUp?: 'latest' | 'all' | 'skip'
   readonly status: TaskStatus
@@ -50,6 +59,18 @@ function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+function decodeExperiment(value: unknown): NextExperiment | undefined {
+  if (!object(value)) return undefined
+  const { title, next, state, attempts } = value
+  if (typeof title !== 'string' || title.length < 5 || title.length > 100 || title !== title.trim()
+    || typeof next !== 'string' || next.length < 15 || next.length > 450 || next !== next.trim()
+    || /[\p{Cf}\x00-\x1f\x7f]/u.test(title + next)
+    || (state !== 'pending' && state !== 'observed' && state !== 'blocked')
+    || typeof attempts !== 'number' || !Number.isInteger(attempts) || attempts < 0 || attempts > 3
+    || (state === 'pending' ? attempts >= 3 : attempts === 0)) return undefined
+  return { title, next, state, attempts }
+}
+
 function decodeTasks(value: unknown): Task[] {
   if (!Array.isArray(value)) throw new Error('La respuesta del servidor no contiene una lista de tareas')
   return value.map((raw: unknown): Task => {
@@ -72,13 +93,18 @@ function decodeTasks(value: unknown): Task[] {
         && (entry.summary === undefined || typeof entry.summary === 'string')
         && (entry.error === undefined || typeof entry.error === 'string'))
       : []
+    const initiative = raw.initiative === true
+    const experiment = initiative && raw.status !== 'cancelled' && raw.status !== 'completed'
+      ? decodeExperiment(raw.nextExperiment) : undefined
     return {
       id: raw.id, title: raw.title, status: raw.status as TaskStatus,
       nextRunAt: raw.nextRunAt,
       createdBy: raw.createdBy, delivery: raw.delivery,
       ...((raw.executionPolicy === 'companion-local' || raw.executionPolicy === 'companion-resident') ? { executionPolicy: raw.executionPolicy } : {}),
       recurrence: recurrence as Recurrence,
-      ...(raw.editable === true && typeof raw.instruction === 'string' ? { editable: true, instruction: raw.instruction } : {}),
+      ...(!initiative && raw.editable === true && typeof raw.instruction === 'string' ? { editable: true, instruction: raw.instruction } : {}),
+      ...(initiative ? { initiative: true as const } : {}),
+      ...(experiment === undefined ? {} : { nextExperiment: experiment }),
       ...(raw.nativeReminder===true?{ nativeReminder:true as const }:{}),
       ...(raw.catchUp === 'latest' || raw.catchUp === 'all' || raw.catchUp === 'skip' ? { catchUp: raw.catchUp } : {}),
       recentHistory: history,
@@ -431,42 +457,57 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
               : ordered.length === 0 ? <p className={css.empty}>
                 Aún no hay tareas. Puedes crear una aquí o pedirle a Kira que programe alguna por ti.
               </p>
-                : visible.length === 0 ? <p className={css.empty}>No hay tareas que coincidan con el filtro.</p> : <ul className={css.list}>
-                  {visible.map((task) => {
-                    const latest = task.recentHistory[task.recentHistory.length - 1]
-                    return <li key={task.id} className={css.task}>
-                      <div className={css.taskTop}>
-                        <strong>{task.title}{task.executionPolicy === 'companion-local' ? ' · Fénix local' : task.executionPolicy === 'companion-resident' ? ' · Residente' : ''}</strong>
-                        <span className={css.status} data-status={task.status}>{LABELS[task.status]}</span>
-                      </div>
-                      <div className={css.meta}>
-                        <span>{task.createdBy === 'user' ? 'Creada por ti'
-                          : task.createdBy === 'harness' ? 'Creada por Kira' : 'Sistema'}</span>
-                        <span>{recurrenceLabel(task.recurrence)}</span>
-                        <span>{task.delivery === 'work' ? 'Trabajo' : task.delivery === 'chat' ? 'Chat' : 'Correo'}</span>
-                      </div>
-                      <p className={css.next}>Próxima ejecución: {dateLabel(task.nextRunAt)}</p>
-                      {latest && <p className={css.history} title={latest.summary ?? latest.error ?? ''}>
+                : visible.length === 0 ? <p className={css.empty}>No hay tareas que coincidan con el filtro.</p>
+                  : <ul className={css.list} data-initiative-grid={visible.every(task => task.initiative === true)}>
+                    {visible.map((task) => {
+                      const latest = task.recentHistory[task.recentHistory.length - 1]
+                      return <li key={task.id} className={css.task}>
+                        <div className={css.taskTop}>
+                          <strong>{task.title}{task.executionPolicy === 'companion-local' ? ' · Fénix local' : task.executionPolicy === 'companion-resident' ? ' · Residente' : ''}</strong>
+                          <span className={css.status} data-status={task.status}>{LABELS[task.status]}</span>
+                        </div>
+                        <div className={css.meta}>
+                          <span>{task.createdBy === 'user' ? 'Creada por ti'
+                            : task.createdBy === 'harness' ? 'Creada por Kira' : 'Sistema'}</span>
+                          <span>{recurrenceLabel(task.recurrence)}</span>
+                          <span>{task.delivery === 'work' ? 'Trabajo' : task.delivery === 'chat' ? 'Chat' : 'Correo'}</span>
+                        </div>
+                        <p className={css.next}>{task.initiative && task.status === 'paused' ? 'Sin ejecución hasta reanudar'
+                          : task.initiative && (task.status === 'cancelled' || task.status === 'completed') ? 'Sin próximas ejecuciones'
+                            : task.initiative && task.status === 'failed' ? 'Sin ejecución programada; revisa el bloqueo'
+                              : `Próxima ejecución: ${dateLabel(task.nextRunAt)}`}</p>
+                        {task.initiative && <div className={css.experiment} data-state={task.nextExperiment?.state ?? 'none'}>
+                          <div className={css.experimentTop}>
+                            <span>{task.nextExperiment?.state === 'pending' ? 'Pendiente de prueba'
+                              : task.nextExperiment?.state === 'observed' ? 'Experimento observado'
+                                : task.nextExperiment?.state === 'blocked' ? 'Prueba bloqueada' : 'Sin próxima prueba registrada'}</span>
+                            {task.nextExperiment && <span>{task.nextExperiment.attempts} de 3 intentos</span>}
+                          </div>
+                          {task.nextExperiment && <strong>{task.nextExperiment.title}</strong>}
+                          {task.nextExperiment?.state === 'pending' && <p>{task.nextExperiment.next}</p>}
+                          {task.nextExperiment?.state === 'observed' && <p>Observación registrada; no confirma una mejora instalada.</p>}
+                        </div>}
+                        {latest && <p className={css.history} title={latest.summary ?? latest.error ?? ''}>
                         Último resultado: {latest.summary ?? latest.error ?? latest.status}
-                      </p>}
-                      <div className={css.actions}>
-                        {task.editable && <button type="button" disabled={busy || actingId !== null} onClick={() => { startEdit(task) }}>Editar</button>}
-                        {task.editable && task.status === 'scheduled' && <button type="button" disabled={actingId !== null} onClick={() => {
-                          if (window.confirm('Ejecutar la próxima ocurrencia ahora y recalcular la recurrencia desde este momento?')) void changeStatus(task.id, 'run-now')
-                        }}>Ejecutar ahora</button>}
-                        {(task.status === 'scheduled' || task.status === 'running')
+                        </p>}
+                        <div className={css.actions}>
+                          {task.editable && <button type="button" disabled={busy || actingId !== null} onClick={() => { startEdit(task) }}>Editar</button>}
+                          {task.editable && task.status === 'scheduled' && <button type="button" disabled={actingId !== null} onClick={() => {
+                            if (window.confirm('Ejecutar la próxima ocurrencia ahora y recalcular la recurrencia desde este momento?')) void changeStatus(task.id, 'run-now')
+                          }}>Ejecutar ahora</button>}
+                          {(task.status === 'scheduled' || task.status === 'running')
                           && <button type="button" disabled={actingId !== null}
                             onClick={() => { void changeStatus(task.id, 'pause') }}>Pausar</button>}
-                        {(task.status === 'paused' || task.status === 'failed')
+                          {(task.status === 'paused' || task.status === 'failed')
                           && <button type="button" disabled={actingId !== null}
                             onClick={() => { void changeStatus(task.id, 'resume') }}>Reanudar</button>}
-                        {task.status !== 'cancelled' && task.status !== 'completed'
+                          {task.status !== 'cancelled' && task.status !== 'completed'
                           && <button type="button" disabled={actingId !== null}
                             onClick={() => { void changeStatus(task.id, 'cancel') }}>Cancelar</button>}
-                      </div>
-                    </li>
-                  })}
-                </ul>}
+                        </div>
+                      </li>
+                    })}
+                  </ul>}
           </div>}
         </div>
       </section>

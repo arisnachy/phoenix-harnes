@@ -103,3 +103,53 @@ describe('Scheduled Tasks Center', () => {
   })
 
 })
+
+
+it('presents a clear next experiment in the same task card without permitting a scope edit', async () => {
+  const goal = { ...scheduled, title: 'Evolución', executionPolicy: 'companion-local', initiative: true, editable: true,
+    instruction: 'Do not render this raw instruction', nextExperiment: { title: 'Comparar inventario sintético',
+      next: 'Comprobar la siguiente observación local.', state: 'pending', attempts: 1 } }
+  const call = vi.fn().mockResolvedValue({ ok: true, value: [goal] })
+  render(<TaskCenter connection={{ rpc: { call } }} onClose={vi.fn()} companion />)
+  await screen.findByText('Comparar inventario sintético')
+  expect(screen.getByText('Comprobar la siguiente observación local.')).toBeTruthy()
+  expect(screen.getByText('Pendiente de prueba')).toBeTruthy()
+  expect(screen.getByText('1 de 3 intentos')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Editar' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Ejecutar ahora' })).toBeNull()
+  expect(screen.queryByText('Do not render this raw instruction')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Pausar' })).toBeTruthy()
+  expect(call.mock.calls.every(args => args[1] === 'list')).toBe(true)
+})
+
+it('labels paused work correctly and ignores malformed experiment metadata without hiding other tasks', async () => {
+  const paused = { ...scheduled, id: 'qa-paused', title: 'Pausada QA', status: 'paused', initiative: true,
+    nextExperiment: { title: 'Pending synthetic check', next: 'Check the next synthetic fixture.', state: 'pending', attempts: 2 } }
+  const malformed = { ...scheduled, id: 'qa-invalid', title: 'Otros datos QA', initiative: true,
+    nextExperiment: { title: 'Invalid experiment', next: 'Untrusted attempt', state: 'observed', attempts: 9999 } }
+  const call = vi.fn().mockResolvedValue({ ok: true, value: [paused, malformed] })
+  render(<TaskCenter connection={{ rpc: { call } }} onClose={vi.fn()} companion />)
+  await screen.findByText('Pending synthetic check')
+  expect(screen.getByText('Sin ejecución hasta reanudar')).toBeTruthy()
+  expect(screen.getByText('Otros datos QA')).toBeTruthy()
+  expect(screen.queryByText('Invalid experiment')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Reanudar' })).toBeTruthy()
+  expect(call.mock.calls.every(args => args[1] === 'list')).toBe(true)
+})
+
+
+it('distinguishes a recorded observation from a blocked task and never presents either as installed', async () => {
+  const observed = { ...scheduled, id: 'qa-observed', title: 'Observación QA', initiative: true,
+    nextExperiment: { title: 'Inventory observed', next: 'Previous check synthetic fixture.', state: 'observed', attempts: 1 } }
+  const blocked = { ...scheduled, id: 'qa-blocked', title: 'Bloqueo QA', initiative: true, status: 'failed',
+    nextExperiment: { title: 'Inventory blocked', next: 'Previous check synthetic fixture.', state: 'blocked', attempts: 3 } }
+  const call = vi.fn().mockResolvedValue({ ok: true, value: [observed, blocked] })
+  render(<TaskCenter connection={{ rpc: { call } }} onClose={vi.fn()} companion />)
+  await screen.findByText('Inventory observed')
+  expect(screen.getByText('Experimento observado')).toBeTruthy()
+  expect(screen.getByText('Observación registrada; no confirma una mejora instalada.')).toBeTruthy()
+  expect(screen.getByText('Prueba bloqueada')).toBeTruthy()
+  expect(screen.getByText('Sin ejecución programada; revisa el bloqueo')).toBeTruthy()
+  expect(screen.queryByText('Previous check synthetic fixture.')).toBeNull()
+  expect(call.mock.calls.every(args => args[1] === 'list')).toBe(true)
+})
