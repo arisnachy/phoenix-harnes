@@ -3077,7 +3077,7 @@ Source: [`packages/core/tool-living/src/index.ts`](../packages/core/tool-living/
 
 ### `phoenix_recipe`
 
-Save a reusable numeric DAG after 3–8 distinct passing supplied fixtures and exact human ASK approval, or run a saved recipe by its returned SHA-256 id. Same project or exact session only; never pass sensitive or personal information. save input_json={program:{inputs:[id],steps:[{id,dependsOn,output,expression}]},fixtures:[{inputs,expected}]}; run input_json={id,inputs}. No external actions or automatic skill promotion.
+Save a reusable numeric DAG or pure string-table recipe after 3-8 distinct passing synthetic fixtures and exact human ASK approval. Same project or exact session only; no personal or sensitive data. save payload={program:{inputs:[id],steps:[{id,dependsOn,output,expression}]},fixtures:[{inputs,expected}]}; save-table payload={id,title,kind:"table",columns:[id],steps:[{op,column?}],fixtures:[{inputs:{rows:[{column:string}]},expected:{rows:[{column:string}]}}]}; run and run-table payload={id,inputs}; list takes no payload and returns only reviewed scope-local identifiers and field schemas. Saves at most 2,000 bytes. No external actions or automatic skill promotion.
 
 ```json
 {
@@ -3087,16 +3087,24 @@ Save a reusable numeric DAG after 3–8 distinct passing supplied fixtures and e
       "type": "string",
       "enum": [
         "save",
-        "run"
+        "run",
+        "save-table",
+        "run-table",
+        "list"
       ]
     },
+    "payload": {
+      "type": "object",
+      "description": "Structured recipe definition or exact saved id and inputs.",
+      "additionalProperties": true
+    },
     "input_json": {
-      "type": "string"
+      "type": "string",
+      "description": "Legacy JSON string instead of payload; never supply both."
     }
   },
   "required": [
-    "operation",
-    "input_json"
+    "operation"
   ]
 }
 ```
@@ -3133,7 +3141,7 @@ Source: [`packages/core/tool-living/src/index.ts`](../packages/core/tool-living/
 
 ### `phoenix_tool_factory`
 
-Create temporary numeric or text-table tools with 3-8 distinct passing test cases. list needs no payload. create payload={id,title,inputs,output,expression,fixtures}; run payload={id,inputs}; remove payload={id}. Table create={id,title,kind:"table",columns:[id],steps:[{op,column?}],fixtures:[{inputs:{rows:[{column:string}]},expected:{rows:[{column:string}]}}]}; run inputs={rows:[{column:string}]}. Use JSON objects, not expression strings. No eval, code installation, I/O, credentials or clinical data. Caller fixtures are not independent validation; tools expire after 24h or host restart. Only numeric recipes can persist via phoenix_recipe.
+Create temporary numeric or text-table tools with 3-8 distinct passing test cases. list needs no payload. create payload={id,title,inputs,output,expression,fixtures}; run payload={id,inputs}; remove payload={id}. Table create={id,title,kind:"table",columns:[id],steps:[{op,column?}],fixtures:[{inputs:{rows:[{column:string}]},expected:{rows:[{column:string}]}}]}; run inputs={rows:[{column:string}]}. Use JSON objects, not expression strings. No eval, code installation, I/O, credentials or clinical data. Caller fixtures are not independent validation; tools expire after 24h or host restart. Reviewed numeric or table recipes can persist via phoenix_recipe after exact human approval.
 
 ```json
 {

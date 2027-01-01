@@ -1,5 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { Context } from '@phoenix-ai/cordis'
+import SessionStore, { SessionId } from '@phoenix-ai/dsh-session'
+import LearningMemoryService from '../packages/session/session-learning/src/index.ts'
+import { saveTableRecipe, runStoredTableRecipe, listStoredRecipes } from '../packages/core/tool-living/src/amplifier-memory.ts'
+import { mkdtemp } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { localQaOrigin, verifyInventoryRecipe, createLocalQaClient } from './phoenix-finix-evolution-qa.ts'
 
 const recipe = {
@@ -191,4 +198,50 @@ test('a long inference yields when foreground starts after admission', async () 
   const at = Date.now()
   await assert.rejects(client.complete([], [], new AbortController().signal), /Foreground/)
   assert.ok(Date.now() - at < 2000)
+})
+
+void test('approved table recipes survive a real LearningMemoryService cold reopen', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'phoenix-qa-reviewed-recipe-'))
+  const path = join(dir, 'memory.jsonl')
+  const make = async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(LearningMemoryService, { path })
+    ctx.sessions.create(SessionId('qa-recipe-synthetic'))
+    await ctx.learningMemory.ready()
+    return ctx
+  }
+  const definition = { id: 'clean-items', title: 'Synthetic clean items', kind: 'table', columns: ['item'],
+    steps: [{ op: 'trim', column: 'item' }, { op: 'upper', column: 'item' }],
+    fixtures: ['A','B','C'].map(item => ({ inputs: { rows: [{ item: ' ' + item }] }, expected: { rows: [{ item }] } })),
+  }
+  const first = await make()
+  let id: string
+  try {
+    const result = await saveTableRecipe(JSON.stringify(definition), { memory: first.learningMemory,
+      sessionId: 'qa-recipe-synthetic', eventSeq: 1, ask: { ask(input) {
+        const q = input.questions[0]
+        assert.ok(q)
+        assert.equal(q.sensitive, true)
+        assert.deepEqual(JSON.parse(q.detail), definition)
+        const option = q.options[1]
+        assert.ok(option)
+        return Promise.resolve({ answers: [{ id: q.id, selected: [option.label] }] })
+      } } })
+    id = result.id
+    assert.equal(result.reused, false)
+    assert.equal(first.learningMemory.allCognitiveRecords().filter(row => row.subject === 'phoenix.amplifier.table-recipe.v1.' + id).length, 1)
+  } finally { await first.fiber.dispose() }
+  const second = await make()
+  try {
+    const scope = { memory: second.learningMemory, sessionId: 'qa-recipe-synthetic', eventSeq: 2 }
+    assert.deepEqual(listStoredRecipes(scope).recipes, [{ id, kind: 'table', name: 'clean-items', inputs: ['item'], outputs: ['item'], fixtures: 3 }])
+    assert.deepEqual(runStoredTableRecipe(id, { rows: [{ item: ' d ' }] },scope).results.rows, [{ item: 'D' }])
+    assert.throws(() => runStoredTableRecipe(id, { rows: [] }, { ...scope, sessionId: 'outside-qa' }), /NOT_FOUND/)
+    const record = second.learningMemory.allCognitiveRecords().find(row => row.subject === 'phoenix.amplifier.table-recipe.v1.' + id)
+    assert.ok(record)
+    await second.learningMemory.forgetCognitive(record.id)
+    assert.deepEqual(listStoredRecipes(scope).recipes, [])
+    assert.throws(() => runStoredTableRecipe(id, { rows: [] }, scope), /NOT_FOUND/)
+  } finally { await second.fiber.dispose() }
 })
