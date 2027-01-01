@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "1637624e4cb31f513bfe5dccf79d7709f03c66ce",
-  "publishedAt": "2027-01-01T01:30:18Z",
+  "sourceCommit": "450014049539d7861994a7070a701df02f3caa07",
+  "publishedAt": "2027-01-01T02:11:40Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,17 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "450014049539d7861994a7070a701df02f3caa07",
+      "publishedAt": "2027-01-01T02:11:40Z",
+      "summary": "Merge pull request #2899 from arisnachy/fix/ask-human-wait-20261231",
+      "prNumber": 2899,
+      "changes": [
+        "fix(ask): wait for human decisions and localize question states",
+        "fix(history): retry transient read timeout with a smaller page"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "1637624e4cb31f513bfe5dccf79d7709f03c66ce",
       "publishedAt": "2027-01-01T01:30:18Z",
