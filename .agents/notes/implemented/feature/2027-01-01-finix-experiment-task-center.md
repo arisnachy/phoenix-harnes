@@ -16,6 +16,10 @@ Keep the single authenticated task workspace and scheduler. Project only the cur
 
 A separate dashboard would duplicate task history and controls. A raw tool receipt would expose unrelated internal metadata and fail to make the next concrete test readable. Editing the approved initiative through an ordinary task form would contradict its owner-scoped lifecycle.
 
+## Consequences
+
+The existing workspace now displays the current experiment without expanding the user's approved scope. A blocked or paused experiment remains visible but cannot be run or edited through an ordinary task form. Observed remains an evidence state, not a deployed fix.
+
 ## Testing
 
 The actual task RPC is exercised against an isolated memory ledger with a real scheduled occurrence, pause, owner steering, cancellation, concealed task and ordinary task controls. Browser component tests check pending, observed and blocked presentation, malformed metadata, honest scheduling labels and absence of restricted edit/run-now controls. No production task was started. A keyless Chromium test now verifies the four cards in two rows on a wide viewport, mobile single-column layout without horizontal overflow, readable 44-pixel-or-larger tabs, scroll to controls and absence of edit affordances. Rollout requires separate qualification.
