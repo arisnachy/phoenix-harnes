@@ -201,6 +201,9 @@ describe('tool-living', () => {
     expect(JSON.parse(verify.value)).toMatchObject({ kind: 'table', passed: 3, verifiedInputs: false,
       persistent: false, externalValidation: false, externalPermissions: false })
     expect(JSON.parse(verify.value)).not.toHaveProperty('fixtures')
+    const amplifierSchema = root.tools.schemas().find(item => item.name === 'phoenix_amplifier')
+    expect(amplifierSchema?.description).toContain('calculate')
+    expect(amplifierSchema?.description).toContain('sort-number')
     const numericPayload = { id: 'rank-utility', title: 'Rank synthetic scores', kind: 'table', columns: ['gain', 'cost'],
       steps: [{ op: 'calculate', output: 'score', operator: 'div', args: [{ column: 'gain' }, { column: 'cost' }] }],
       fixtures: [2, 4, 6].map(gain => ({ inputs: { rows: [{ gain: String(gain), cost: '2' }] },
