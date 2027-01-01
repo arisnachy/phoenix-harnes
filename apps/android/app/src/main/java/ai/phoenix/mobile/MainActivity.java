@@ -608,8 +608,20 @@ public final class MainActivity extends Activity {
     private void privateNetworkSettings(){
         if(callActive||callConnecting||capture!=null){notice("Termina la llamada o nota antes de cambiar la conexión.");return;}
         EmbeddedTailnet engine=EmbeddedTailnet.initialize(this);
-        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Conexión privada integrada")
-            .setMessage("PHOENIX incorpora el motor de Tailscale. Inicia sesión en el navegador oficial con la misma cuenta que utilizas en Desktop. No necesitas instalar otra app ni configurar una VPN general. Tu vínculo actual se conserva.")
+        LinearLayout details=new LinearLayout(this);details.setOrientation(LinearLayout.VERTICAL);
+        details.setPadding(dp(24),dp(6),dp(24),dp(12));
+        TextView statusChip=label(engine.enabled()?"MOTOR INTEGRADO · COMPROBAR ESTADO":"MOTOR INTEGRADO · SIN ACTIVAR",11,FIRE,true);
+        statusChip.setBackground(panel(0xffffe8d8,10));statusChip.setPadding(dp(10),dp(10),dp(10),dp(10));details.addView(statusChip);
+        TextView summary=label("Conecta de forma privada con tu PC, incluso fuera de casa. Tailscale ya viene dentro de PHOENIX.",15,INK,false);
+        summary.setPadding(0,dp(18),0,dp(12));summary.setLineSpacing(dp(3),1);details.addView(summary);
+        for(String step:new String[]{"1. Activa la conexión integrada en Desktop y en el móvil.",
+                "2. Inicia sesión con la misma cuenta en el navegador oficial.",
+                "3. PHOENIX verifica el nuevo enlace sin borrar tu vínculo actual."}){
+            TextView line=label(step,14,GRAY,false);line.setPadding(0,dp(7),0,dp(7));details.addView(line);
+        }
+        TextView note=label("No necesitas descargar otra app ni configurar una VPN general.",13,FIRE,true);
+        note.setPadding(0,dp(15),0,dp(4));details.addView(note);
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Conexión privada integrada").setView(details)
             .setNegativeButton("Cerrar",null)
             .setPositiveButton(engine.enabled()?"Comprobar / continuar":"Activar y configurar",(d,w)->{
                 notice("Preparando conexión privada…");
@@ -644,7 +656,11 @@ public final class MainActivity extends Activity {
                 try{engine.disable();ui.post(()->{if(active){notice("Conexión privada desactivada.");refresh();}});}
                 catch(Exception e){ui.post(()->{if(active)notice("No se pudo desactivar la conexión.");});}
             })).show());
-        dialog.show();
+        AlertDialog displayed=dialog.show();
+        if(displayed.getWindow()!=null)displayed.getWindow().setBackgroundDrawable(panel(PAPER,24));
+        displayed.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setTextColor(FIRE);
+        displayed.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).setTextColor(GRAY);
+        if(displayed.getButton(android.content.DialogInterface.BUTTON_NEUTRAL)!=null)displayed.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setTextColor(FIRE);
     }
     private boolean migrationInProgress;
     private void refresh() {

@@ -8,6 +8,7 @@ type MobileStatus = {
   active: boolean
   rememberAvailable?: boolean
   remembered?: boolean
+  migrationPending?:boolean
   recoveryError?: boolean
   address?: string
   transport?:'embedded'
@@ -48,9 +49,10 @@ export function MobileConnectionSection({ t }:Props) {
       const data=await invoke('status') as MobileStatus
       if(!mounted.current)return
       setStatus(data)
+      if(data.migrationPending)setReceipt(previous=>previous?.manual?undefined:previous)
       if(data.embedded?.ready)setLoginUrl(undefined)
       setSession(previous=>data.sessions.some(x=>x.id===previous)?previous:data.sessions[0]?.id??'')
-      setAddress(previous=>data.address??(data.addresses.some(x=>x.address===previous)?previous:data.addresses[0]?.address??''))
+      setAddress(previous=>data.address??(data.addresses.some(x=>x.address===previous)?previous:data.addresses.find(x=>x.transport==='embedded')?.address??data.addresses[0]?.address??''))
     }catch{if(mounted.current)setError(true)}
   },[])
   useEffect(()=>{
@@ -91,6 +93,7 @@ export function MobileConnectionSection({ t }:Props) {
       const response=await invoke(action,{ confirm:true })
       if(!mounted.current)return
       setLoginUrl(officialSignIn(response.loginUrl))
+      if(response.ready===true&&!status?.active&&!status?.remembered)setAddress('')
       await refresh()
     }catch{if(mounted.current)setError(true)}
     finally{if(mounted.current)setBusy(false)}
@@ -106,7 +109,7 @@ export function MobileConnectionSection({ t }:Props) {
     {status?.embedded?.available&&<section className={css.card} data-phoenix-embedded-network="">
       <div className={css.heading}><div><h3>{t('mobile.embeddedTitle')}</h3><p>{t('mobile.embeddedDescription')}</p></div>
         <span className={css.badge} data-active={status.embedded.ready}>{t(status.embedded.ready?'mobile.embeddedReady':status.embedded.enabled?'mobile.embeddedPending':'mobile.embeddedOff')}</span></div>
-      {status.active&&status.transport!=='embedded'&&<p>{t('mobile.embeddedLegacyPreserved')}</p>}
+      {status.migrationPending?<p role='status'>{t('mobile.embeddedMigrating')}</p>:status.active&&status.transport!=='embedded'&&<p>{t('mobile.embeddedLegacyPreserved')}</p>}
       <div className={css.buttons}>
         {!status.embedded.enabled?<button type="button" className={css.primary} disabled={busy} onClick={()=>{void actEmbedded('embedded-enable')}}>{t('mobile.embeddedActivate')}</button>:
           <><button type="button" disabled={busy} onClick={()=>{void actEmbedded('embedded-status')}}>{t('mobile.embeddedCheck')}</button>
@@ -151,7 +154,7 @@ export function MobileConnectionSection({ t }:Props) {
     <section className={css.card}><h3>{t('mobile.install')}</h3><p>{t('mobile.installHint')}</p>
       <div className={css.buttons}>
         <button type="button" disabled={busy||!status?.ready} onClick={()=>void act('download')}>{t('mobile.downloadQr')}</button>
-        <button type="button" className={css.primary} disabled={busy||!status?.active||!session} onClick={()=>void act('pair',{ session })}>{t('mobile.pairQr')}</button>
+        <button type="button" className={css.primary} disabled={busy||!status?.active||status.migrationPending||!session} onClick={()=>void act('pair',{ session })}>{t('mobile.pairQr')}</button>
       </div>
       {receipt&&<div className={css.qr}><img src={receipt.qr} alt={t('mobile.qrAlt')}/>
         {receipt.sha256&&<p className={css.hash}>SHA-256: {receipt.sha256}</p>}
@@ -164,7 +167,7 @@ export function MobileConnectionSection({ t }:Props) {
       {!status?.devices.length&&<p>{t('mobile.noDevices')}</p>}
       {status?.devices.map(device=><div className={css.device} key={device.id}>
         <span><strong>{device.id.slice(0,8)}</strong> · {device.confirmed?t('mobile.confirmed'):t('mobile.pending')}</span>
-        <button type="button" disabled={busy} onClick={()=>{
+        <button type="button" disabled={busy||!device.confirmed&&status.migrationPending===true} onClick={()=>{
           if(window.confirm(device.confirmed?t('mobile.confirmRevoke'):t('mobile.confirmDevice')))
             void act(device.confirmed?'revoke':'confirm',{ id:device.id })
         }}>{device.confirmed?t('mobile.revoke'):t('mobile.confirm')}</button>

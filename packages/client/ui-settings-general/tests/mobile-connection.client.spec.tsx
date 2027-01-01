@@ -54,3 +54,16 @@ it('bundled engine offers official sign-in without a separate Tailscale install'
   expect(confirm).toHaveBeenCalled()
   expect((await screen.findByRole('link',{ name:'Continue official sign-in' })).getAttribute('href')).toBe('https://login.tailscale.com/a/fixture')
 })
+
+it('disables new pairings while confirmed phones are moving, without disabling manual revocation',async()=>{
+  const migrating={ ...status,active:true,remembered:true,migrationPending:true,
+    embedded:{ available:true,enabled:true,ready:true,state:'Running' },
+    devices:[{ id:'fixture1',confirmed:true },{ id:'fixture2',confirmed:false }] }
+  vi.stubGlobal('fetch',vi.fn(async()=>({ ok:true,json:async()=>migrating })))
+  const props={ t:(k:string)=>(en as Record<string,string>)[k]??k } as unknown as ComponentProps<typeof MobileConnectionSection>
+  render(<MobileConnectionSection {...props}/>)
+  expect(await screen.findByText(en['mobile.embeddedMigrating'])).toBeDefined()
+  expect((screen.getByRole('button',{ name:en['mobile.pairQr'] }) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByRole('button',{ name:en['mobile.confirm'] }) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByRole('button',{ name:en['mobile.revoke'] }) as HTMLButtonElement).disabled).toBe(false)
+})

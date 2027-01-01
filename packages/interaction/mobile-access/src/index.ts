@@ -298,6 +298,7 @@ export class MobileAccess {
   status() { return { active: !!this.current, devices: this.current?.pairs.list() ?? [],
     ...(this.current?{ address:this.current.address,overlay:this.current.overlay,
       ...(this.current.transport?{ transport:this.current.transport }:{}),
+      ...(this.adding||this.current.secondary||this.current.routes.migration?{ migrationPending:true as const }:{}),
       voiceDiagnostics:{ asrReady:!!this.current.speech,ttsReady:!!this.current.speaker,activeCalls:this.current.calls.size,
         ...this.current.voiceDiagnostics.snapshot() } }:{}) } }
   download() { return this.active().release.download() }

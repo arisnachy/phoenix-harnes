@@ -1,5 +1,6 @@
 import { describe,it,expect } from 'vitest'
 import { readFileSync } from 'node:fs'
+import { Script } from 'node:vm'
 import { registerMobileRoutes,mobileAddresses,rememberedInterface } from '../src/mobile-routes.ts'
 
 describe('Mobile owner routes',()=>{
@@ -30,6 +31,11 @@ describe('Mobile owner routes',()=>{
     expect(response).toContain('id="remember"')
     expect(response).toContain('id="remember" type="checkbox" checked')
     expect(response).toContain('Hasta que revoques')
+    expect(response).toContain('id="embeddedNetwork" hidden')
+    expect(response).toContain('Activar red integrada')
+    const script=/<script nonce="[^"]+">([\s\S]*)<\/script>/u.exec(response)?.[1]
+    expect(script).toBeDefined()
+    expect(()=>new Script(script??'')).not.toThrow()
     await handler?.({ method:'POST',url:'/phoenix-mobile/api',socket:{ remoteAddress:'127.0.0.1' },headers:{ host:'127.0.0.1:3080',origin:'https://untrusted.example','content-type':'application/json','x-phoenix-mini-browser':'1' } },res)
     expect(code).toBe(403)
     const post={ method:'POST',url:'/phoenix-mobile/api',socket:{ remoteAddress:'127.0.0.1' },headers:{
