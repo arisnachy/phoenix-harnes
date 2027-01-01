@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "450014049539d7861994a7070a701df02f3caa07",
-  "publishedAt": "2027-01-01T02:11:40Z",
+  "sourceCommit": "13b577a81bbe3cb532d18a0b390628bc8754fef9",
+  "publishedAt": "2027-01-01T02:40:08Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "13b577a81bbe3cb532d18a0b390628bc8754fef9",
+      "publishedAt": "2027-01-01T02:40:08Z",
+      "summary": "Merge pull request #2900 from arisnachy/feat/google-docs-agenda-receipts-release-20261231",
+      "prNumber": 2900,
+      "changes": [
+        "feat(workspace): native styled documents and verified calendar receipts"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "450014049539d7861994a7070a701df02f3caa07",
       "publishedAt": "2027-01-01T02:11:40Z",
