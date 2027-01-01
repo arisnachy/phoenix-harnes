@@ -1,14 +1,11 @@
 /** Quality gate for new, reviewable local initiative proposals. */
 import type { ObjectJsonSchema } from '@phoenix-ai/dsh-tools'
 import type { SessionEvent } from '@phoenix-ai/dsh-session'
+import { INITIATIVE_EVIDENCE_LABELS as evidenceLabels } from './initiative-experiment.ts'
 
 /** Sentinel indicating that an initiative cycle produced no new material finding.
  */
 export const NO_MATERIAL_UPDATE = 'NO_MATERIAL_UPDATE'
-const evidenceLabels: Readonly<Record<string,string>> = {
-  system_environment_inspect:'estado del equipo',system_runtime_inspect:'inventario de herramientas',
-  phoenix_evolution_analyze:'evidencia operativa',phoenix_amplifier:'prueba determinista local',
-}
 
 /** Strict structured result schema for one reviewable proposal or no material development.
  */

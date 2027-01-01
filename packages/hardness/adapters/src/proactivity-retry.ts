@@ -86,7 +86,7 @@ export async function retryFailedProactivityTasks(
 
     try {
       if (!recoverGreeting && attempts >= policy.maxAttempts) {
-        if (await engine.rearmExhaustedResident(task, latest, now)) resumed += 1
+        if (await engine.rearmExhaustedResident(task, latest, now) || await engine.rearmExhaustedInitiative(task, latest, now)) resumed += 1
         continue
       }
       await engine.resume(task.id, latest.finishedAt)
