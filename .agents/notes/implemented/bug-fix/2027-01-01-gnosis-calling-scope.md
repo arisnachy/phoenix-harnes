@@ -22,4 +22,4 @@ Discovery reports only tools currently visible to the calling agent, includes it
 
 ## Testing
 
-A test reproduced the wrong global result: private_global was returned instead of local_only. After the fix exactly the scoped tools are shown, another scope sees only the shared tool, and search/check/trace never return the hidden identifier. Existing GNOSIS and registry scope tests passed (38 tests over three suites). Adapter type checking passed.
+A test reproduced the wrong global result: private_global was returned instead of local_only. After the fix exactly the scoped tools are shown, another scope sees only the shared tool, and search/check/trace never return the hidden identifier. A registered Host integration test mounts the actual adapter and restricted agent registry; it returns the local fixture and GNOSIS, not the global fixture. Existing GNOSIS, adapter and registry scope tests passed (46 tests over four suites). Host type checking passed.
