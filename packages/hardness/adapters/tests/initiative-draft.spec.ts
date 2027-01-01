@@ -1,18 +1,15 @@
 import { createHash } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { JsonProactivityStore, ProactivityEngine } from '../src/proactivity-engine.ts'
 import { describe, expect, it } from 'vitest'
 import * as proposal from '../src/initiative-proposal.ts'
-import { saveInitiativeDraftFile } from '../src/initiative-draft.ts'
+import { saveInitiativeDraftFile, type InitiativeDraft } from '../src/initiative-draft.ts'
+import { runAmplifier } from '../../../core/tool-living/src/amplifier.ts'
 import type { SessionEvent } from '@phoenix-ai/dsh-session'
 
-interface Draft {
-  kind:'document'|'numeric-tool'
-  name:string
-  mediaType:string
-  sha256:string
-  bytes:number
-  body:string
-  fixturesPassed?:number
-}
+type Draft = InitiativeDraft
 const api=proposal as unknown as {
   prepareInitiativeDraft:(raw:unknown,allowed:boolean,events:readonly SessionEvent[])=>Draft|undefined
   validateInitiativeDraft:(raw:unknown)=>Draft
@@ -121,5 +118,71 @@ describe('Finix committed inert draft qualification',()=>{
     expect(draft.mediaType).toBe('application/json')
     expect(JSON.parse(draft.body)).toMatchObject({ program,fixtures,passed:3,verifiedInputs:false })
     expect(api.validateInitiativeDraft(draft)).toEqual(draft)
+  })
+})
+
+describe('verified inert table prototypes', () => {
+  const request = { kind: 'proposal', draft: { kind: 'table-tool' } }
+  const payload = { kind: 'table', id: 'clean-catalog', title: 'Fictitious catalog', columns: ['item'],
+    steps: [{ op: 'trim', column: 'item' }], fixtures: [
+      { inputs: { rows: [{ item: ' A ' }] }, expected: { rows: [{ item: 'A' }] } },
+      { inputs: { rows: [{ item: ' B ' }] }, expected: { rows: [{ item: 'B' }] } },
+      { inputs: { rows: [{ item: ' C ' }] }, expected: { rows: [{ item: 'C' }] } },
+    ] }
+  const actual = () => runAmplifier('table-recipe-test', JSON.stringify(payload)) as Record<string, unknown>
+  it('preserves the exact current-cycle native verifier proof as an inert rollback-readable document', () => {
+    const verified = actual()
+    expect(verified.definitionFingerprint).toBe(createHash('sha256').update(JSON.stringify(payload)).digest('hex'))
+    const events = structuredReceipt({ operation: 'table-recipe-test', payload }, verified)
+    expect(prepare(request, false, events)).toBeUndefined()
+    const draft = prepare(request, true, events)
+    expect(draft).toMatchObject({ kind: 'document', mediaType: 'text/plain' })
+    expect(draft).not.toHaveProperty('fixturesPassed')
+    if (!draft) throw Error('missing verified draft')
+    expect(JSON.parse(draft.body)).toMatchObject({ schema: 'phoenix.inert-table-prototype.v1', definition: payload,
+      verification: { passed: 3, definitionFingerprint: verified.definitionFingerprint, externalValidation: false, installed: false } })
+    expect(api.validateInitiativeDraft(draft)).toEqual(draft)
+    const legacy = prepare(request, true, structuredReceipt({ operation: 'table-recipe-test', input_json: JSON.stringify(payload) }, verified))
+    expect(legacy?.sha256).toBe(draft.sha256)
+  })
+  it('retains an approved inert prototype through a cold JSON ledger and suppresses a duplicate', async () => {
+    const draft = prepare(request, true, structuredReceipt({ operation: 'table-recipe-test', payload }, actual()))
+    if (!draft) throw Error('missing verified inert draft')
+    const directory = await mkdtemp(join(tmpdir(), 'phoenix-table-draft-qa-'))
+    try {
+      const path = join(directory, 'ledger.json')
+      const now = new Date('2027-01-01T09:00:00.000Z')
+      const executor = { execute: async () => ({ summary: 'Propuesta por evaluar: Tabla ficticia', draft }) }
+      const engine = new ProactivityEngine(new JsonProactivityStore(path), executor)
+      const task = await engine.create({ title: 'Synthetic table review', instruction: 'Review text table prototype with fictitious data.',
+        createdBy: 'user', targetAgentId: 'owner-qa', executionPolicy: 'companion-local', companionInitiative: true,
+        companionInitiativeDrafts: true, recurrence: { kind: 'interval', everyMs: 300000 }, runAt: now.toISOString(),
+        delivery: 'work', catchUp: 'latest' })
+      await engine.runDue(now)
+      const cold = new ProactivityEngine(new JsonProactivityStore(path), executor)
+      expect((await cold.get(task.id))?.history[0]?.draft).toEqual(draft)
+      await cold.runDue(new Date(now.getTime() + 300000))
+      expect((await cold.get(task.id))?.history.filter(row => row.draft !== undefined)).toHaveLength(1)
+      await cold.cancel(task.id)
+      const closed = await new ProactivityEngine(new JsonProactivityStore(path), executor).get(task.id)
+      expect(closed?.status).toBe('cancelled')
+      expect(closed?.history[0]?.draft).toEqual(draft)
+    } finally { await rm(directory, { recursive: true, force: true }) }
+  })
+  it('rejects mismatched, stale, failed, ambiguous, and unbound receipts', () => {
+    const verified = actual(), args = { operation: 'table-recipe-test', payload }
+    const altered = { ...payload, steps: [{ op: 'upper', column: 'item' }] }
+    const { definitionFingerprint: _omitted, ...old } = verified
+    expect(prepare(request, true, structuredReceipt({ ...args, payload: altered }, verified))).toBeUndefined()
+    expect(prepare(request, true, structuredReceipt(args, old))).toBeUndefined()
+    expect(prepare(request, true, structuredReceipt(args, { ...verified, passed: 7 }))).toBeUndefined()
+    expect(prepare(request, true, structuredReceipt(args, { ...verified, unknown: 'not evidence' }))).toBeUndefined()
+    expect(prepare(request, true, structuredReceipt({ ...args, input_json: '{}' }, verified))).toBeUndefined()
+    const events = structuredReceipt(args, verified)
+    expect(prepare(request, true, [...events, { type: 'turn/start', data: { turn: 2 } } as SessionEvent])).toBeUndefined()
+    expect(prepare(request, true, [...events, events[2]!])).toBeUndefined()
+    const failed = { ...events[2], data: { ...events[2]!.data, error: { code: 'rejected' } } } as SessionEvent
+    expect(prepare(request, true, [events[0]!, events[1]!, failed])).toBeUndefined()
+    expect(prepare({ kind: 'proposal', draft: { kind: 'table-tool', body: 'Model supplied content' } }, true, events)).toBeUndefined()
   })
 })

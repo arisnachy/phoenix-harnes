@@ -149,6 +149,70 @@ function recipeFromCurrentTurn(events:readonly SessionEvent[]):InitiativeDraft|u
   return checked
 }
 
+/** Read only the allowlisted native table proof fields, accepting the old unbound receipt only for counts.
+ * @param raw - Current tool result payload, not model prose.
+ * @param requireDefinition - Require a hash binding the exact verified definition for a draft.
+ * @returns Validated aggregate proof without row data, or no evidence.
+ */
+export function readTableProof(raw: unknown, requireDefinition = false):
+  { passed: number; fixtureFingerprint: string; definitionFingerprint?: string } | undefined {
+  const required = ['kind', 'passed', 'fixtureFingerprint', 'verifiedInputs', 'persistent', 'externalValidation', 'externalPermissions']
+  if (!object(raw) || !fields(raw, [...required, 'definitionFingerprint']) || required.some(key => !Object.hasOwn(raw, key))
+    || raw.kind !== 'table' || typeof raw.passed !== 'number' || !Number.isInteger(raw.passed) || raw.passed < 3 || raw.passed > 8
+    || raw.verifiedInputs !== false || raw.persistent !== false || raw.externalValidation !== false || raw.externalPermissions !== false
+    || typeof raw.fixtureFingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(raw.fixtureFingerprint)) return undefined
+  const bound = raw.definitionFingerprint
+  if ((bound !== undefined || requireDefinition) && (typeof bound !== 'string' || !/^[a-f0-9]{64}$/u.test(bound))) return undefined
+  return { passed: raw.passed, fixtureFingerprint: raw.fixtureFingerprint, ...(typeof bound === 'string' ? { definitionFingerprint: bound } : {}) }
+}
+
+function tablePrototypeFromCurrentTurn(events: readonly SessionEvent[]): InitiativeDraft | undefined {
+  const start = events.findLastIndex(event => event.type === 'turn/start')
+  if (start < 0) return undefined
+  const calls = new Set<string>(), results = new Set<string>()
+  const pending = new Map<string, { definition: Record<string, unknown>; fingerprint: string; count: number; draft?: InitiativeDraft }>()
+  for (const event of events.slice(start)) {
+    if (event.type === 'tool/call') {
+      const id = String(event.data.callId)
+      if (calls.has(id) || results.has(id)) { pending.delete(id); continue }
+      calls.add(id)
+      if (calls.size > 256) return undefined
+      if (event.data.name !== 'phoenix_amplifier') continue
+      const args = json(event.data.arguments)
+      if (!object(args) || args.operation !== 'table-recipe-test' || !fields(args, ['operation', 'payload', 'input_json'])
+        || Object.hasOwn(args, 'payload') === Object.hasOwn(args, 'input_json')) continue
+      const definition = Object.hasOwn(args, 'payload') ? args.payload : json(args.input_json)
+      const expected = ['id', 'title', 'kind', 'columns', 'steps', 'fixtures']
+      if (!object(definition) || definition.kind !== 'table' || !fields(definition, expected)
+        || expected.some(key => !Object.hasOwn(definition, key)) || !Array.isArray(definition.fixtures)
+        || definition.fixtures.length < 3 || definition.fixtures.length > 8) continue
+      const encoded = JSON.stringify(definition)
+      if (Buffer.byteLength(encoded, 'utf8') > 8192) continue
+      pending.set(id, { definition, fingerprint: createHash('sha256').update(encoded, 'utf8').digest('hex'), count: definition.fixtures.length })
+      continue
+    }
+    if (event.type !== 'tool/result') continue
+    const id = String(event.data.message.source.callId)
+    if (results.has(id)) { pending.delete(id); continue }
+    results.add(id)
+    if (results.size > 256) return undefined
+    const candidate = pending.get(id)
+    if (candidate === undefined || event.data.error || event.data.message.content.length !== 1) continue
+    const block = event.data.message.content[0]
+    if (block === undefined || block.isError || block.content.length !== 1 || block.content[0]?.type !== 'text') continue
+    const proof = readTableProof(json(block.content[0].text), true)
+    if (proof === undefined || proof.passed !== candidate.count || proof.definitionFingerprint !== candidate.fingerprint) continue
+    // Use the legacy plain-text document kind: older hosts can still read the inert artifact.
+    const document = { schema: 'phoenix.inert-table-prototype.v1', definition: candidate.definition,
+      verification: { ...proof, verifiedInputs: false, externalValidation: false, installed: false },
+      note: 'Prototipo inerte. Casos suministrados, no validación independiente. No ejecutar, instalar ni publicar sin revisión.' }
+    try {
+      const readable = JSON.stringify(document, null, 2)
+      candidate.draft = makeDraft('document', Buffer.byteLength(readable, 'utf8') <= MAX_BYTES ? readable : JSON.stringify(document))
+    } catch { /* Invalid or oversized inert content remains a proposal, not an artifact. */ }
+  }
+  return [...pending.values()].findLast(candidate => candidate.draft !== undefined)?.draft
+}
 /** Prepare one inert draft only under a Host-approved mode and from actual native recipe receipts.
  * @param raw Untrusted structured child result.
  * @param allowed Host-issued draft mode; never inferred from the child.
@@ -160,6 +224,7 @@ export function prepareInitiativeDraft(raw:unknown,allowed:boolean,events:readon
   const draft=raw.draft
   if(draft.kind==='document'&&fields(draft,['kind','body'])&&validText(draft.body))return makeDraft('document',draft.body)
   if(draft.kind==='numeric-tool'&&fields(draft,['kind']))return recipeFromCurrentTurn(events)
+  if(draft.kind==='table-tool'&&fields(draft,['kind']))return tablePrototypeFromCurrentTurn(events)
   return undefined
 }
 

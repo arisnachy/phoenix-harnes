@@ -1,5 +1,6 @@
 /** Provider-neutral bounded deterministic reasoning. No eval, network, disk,
  * background workers, secret access, authority grants or automatic execution. */
+import { createHash } from 'node:crypto'
 import { verifyTableRecipe } from './session-table-recipe.ts'
 type Obj=Record<string,unknown>
 const LIMIT=64
@@ -379,6 +380,7 @@ export function runAmplifier(operation:string,raw:string):unknown{
       if (Buffer.byteLength(raw, 'utf8') > 8192) throw Error('FACTORY_INPUT_LIMIT')
       const verified = verifyTableRecipe(x)
       return { kind: 'table', passed: verified.passed, fixtureFingerprint: verified.fixtureFingerprint,
+        definitionFingerprint: createHash('sha256').update(JSON.stringify(x), 'utf8').digest('hex'),
         verifiedInputs: false, persistent: false, externalValidation: false, externalPermissions: false }
     }
     case 'analogy-find':return findAnalogy(x)

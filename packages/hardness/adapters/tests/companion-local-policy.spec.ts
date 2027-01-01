@@ -59,8 +59,10 @@ describe('Finix engine execution evidence', () => {
       ] } } },
     ]
     const events = [{ type: 'turn/start', time: 1, data: {} }, ...event('good', receipt),
+      ...event('bound', { ...receipt, definitionFingerprint: 'b'.repeat(64) }),
       ...event('unknown', { ...receipt, fixtureFingerprint: 'bad', secret: 'not evidence' }), ...event('failed', receipt, true)] as unknown as SessionEvent[]
     expect(companionEngineReceipts(events)).toEqual([
+      { engine: 'phoenix_amplifier/table-recipe-test', status: 'completed', elapsedMs: 4, suppliedFixturesPassed: 3 },
       { engine: 'phoenix_amplifier/table-recipe-test', status: 'completed', elapsedMs: 4, suppliedFixturesPassed: 3 },
       { engine: 'phoenix_amplifier/table-recipe-test', status: 'unconfirmed', elapsedMs: 4 },
       { engine: 'phoenix_amplifier/table-recipe-test', status: 'failed', elapsedMs: 4 },
