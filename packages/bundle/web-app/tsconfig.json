@@ -51,6 +51,12 @@
       "path": "../../interaction/mobile-access"
     },
     {
+      "path": "../../settings/settings"
+    },
+    {
+      "path": "../../host/apiproxy"
+    },
+    {
       "path": "../../core/agent"
     },
     {

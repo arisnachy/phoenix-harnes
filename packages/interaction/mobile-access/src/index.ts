@@ -9,6 +9,10 @@ import { MobileSpeaker, type Synthesize } from './speaker.ts'
 import { MobileVoiceDiagnostics } from './voice-diagnostics.ts'
 import { MobileCallRegistry } from './call-lease.ts'
 import { MobileTypingPresence } from './typing-presence.ts'
+import { randomUUID } from 'node:crypto'
+import { mobileLocaleField } from './locale.ts'
+
+export interface MobileConversation { id:string;title:string;updatedAt:number;running:boolean;blank:boolean }
 
 interface HostOptions {
   enabled: boolean
@@ -28,10 +32,13 @@ interface HostOptions {
   closeVoice?: () => void
   prepareVoice?: () => void
   notifyActivity?: (mode: 'typing' | 'voice') => void
+  readLocale?: () => 'es' | 'en' | 'zh' | undefined
   readMedia?: ReadMedia
   savePhoto?: (bytes:Buffer)=>Promise<PhotoAttachment>
   saveNote?: (bytes:Buffer)=>Promise<NoteAttachment>
   resume?: (session: string) => Promise<void>
+  conversations?: () => Promise<MobileConversation[]>
+  createConversation?: (id:string,from:string) => Promise<void>
   resolve: Parameters<typeof sessionDispatch>[1]
   message: Parameters<typeof sessionDispatch>[2]
 }
@@ -84,8 +91,33 @@ export class MobileAccess {
       const typingPresence=new MobileTypingPresence()
       const execute:Active['dispatch'] = input => voiceDiagnostics.trace(input.command, async () => {
         if(input.replacing){
+          const switched=pairs.switched(input.deviceId,input.session)
           const next=await pairs.replace(input.deviceId,input.session)
-          return { deleted:true,previous:input.session,replacement:next }
+          return { ...(switched?{ switched:true }:{ deleted:true }),previous:input.session,replacement:next }
+        }
+        const navigationAllowed=()=>!!config.conversations&&!!config.createConversation&&
+          pairs.navigationAllowed(input.deviceId,input.session)
+        const prepare=async(target:string,create:boolean)=>{
+          if(!navigationAllowed()||calls.get(input.deviceId)||!config.conversations||!config.createConversation){
+            throw Error('Conversation navigation unavailable')
+          }
+          if(create){await config.createConversation(target,input.session);return}
+          if(!(await config.conversations()).some(item=>item.id===target))throw Error('Conversation not found')
+        }
+        if(input.command.kind==='session.list'){
+          if(!navigationAllowed()||!config.conversations)throw Error('Conversation navigation unavailable')
+          const conversations=await config.conversations()
+          if(!navigationAllowed())throw Error('Conversation navigation revoked')
+          const visible=conversations.filter(item=>!item.blank||item.id===input.session)
+          const offset=input.command.offset??0,end=offset+100
+          return { conversations:visible.slice(offset,end),...(end<visible.length&&end<=100000?{ nextOffset:end }:{}) }
+        }
+        if(input.command.kind==='session.open'||input.command.kind==='session.new'||(input.command.kind==='session.read'&&pairs.pendingNavigation(input.deviceId,input.session))){
+          if(!navigationAllowed()||calls.get(input.deviceId))throw Error('Conversation navigation unavailable')
+          const requested=input.command.kind==='session.open'?{ target:input.command.target,create:false }:input.command.kind==='session.new'?{ target:`session-${randomUUID()}`,create:true }:undefined
+          if(requested?.target===input.session)return { unchanged:true }
+          const next=await pairs.navigate(input.deviceId,input.session,requested,prepare)
+          return { switched:true,previous:input.session,replacement:next }
         }
         const agent=resolve(input.session) ?? (input.command.kind==='session.read'
           ? await recoverMobileReadAgent(input,resolve,config.resume,()=>pairs.permits(input.deviceId,input.workspace,input.session,'session.read'))
@@ -201,11 +233,12 @@ export class MobileAccess {
         if (input.command.kind === 'session.read' && !pairs.permits(input.deviceId,input.workspace,input.session,'session.read')) {
           throw new Error('Session access revoked')
         }
+        const localeField = input.command.kind === 'session.read' ? mobileLocaleField(config.readLocale) : {}
         if (input.command.kind === 'session.read' && (input.command.noticesOnly || input.command.notificationsOnly
             || input.command.notificationPreviewSeq !== undefined)) {
-          return result
+          return { ...result, ...localeField }
         }
-        if (input.command.kind === 'session.read') return { ...result, ...(call&&call.session===input.session?{ voiceAfter:call.after,...(call.voiceInput?{ voiceInput:call.voiceInput }:{}) }:{}), photoAvailable:!!config.savePhoto&&photoAllowed(),typingAvailable:typingAllowed(),
+        if (input.command.kind === 'session.read') return { ...result, ...localeField, navigationAvailable:navigationAllowed(), ...(call&&call.session===input.session?{ voiceAfter:call.after,...(call.voiceInput?{ voiceInput:call.voiceInput }:{}) }:{}), photoAvailable:!!config.savePhoto&&photoAllowed(),typingAvailable:typingAllowed(),
           mediaAvailable: !!config.readMedia && pairs.permits(input.deviceId,input.workspace,input.session,'attachment.read'), callAvailable:callReady(),voiceAvailable: !!speech && !!config.saveNote && local() &&
             pairs.permits(input.deviceId,input.workspace,input.session,'voice.note') &&
             pairs.permits(input.deviceId,input.workspace,input.session,'voice.cancel') &&
@@ -318,6 +351,7 @@ export class MobileAccess {
     if(this.adding||active.secondary||active.routes.migration)throw Error('Private route migration in progress')
     active.pairs.confirm(id)
   }
+  setNavigation(id:string,allowed:boolean){this.active().pairs.setNavigation(id,allowed)}
   deleted(session:string, createEmpty:()=>Promise<string>){
     const active=this.current
     if(!active)return

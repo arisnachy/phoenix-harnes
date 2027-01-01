@@ -23,15 +23,15 @@ final class PhoneTools {
         int level=battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
         ConnectivityManager cm=ctx.getSystemService(ConnectivityManager.class);
         NetworkCapabilities net=cm.getNetworkCapabilities(cm.getActiveNetwork());
-        String link=net==null?"Sin red activa":net.hasTransport(NetworkCapabilities.TRANSPORT_VPN)?"VPN":
+        String link=net==null?MobileLocale.text("Sin red activa"):net.hasTransport(NetworkCapabilities.TRANSPORT_VPN)?"VPN":
             net.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)?"WiFi":
-            net.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)?"Datos móviles":"Otra conexión";
+            net.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)?MobileLocale.text("Datos móviles"):MobileLocale.text("Otra conexión");
         StatFs fs=new StatFs(ctx.getFilesDir().getAbsolutePath());
-        return "Android "+Build.VERSION.RELEASE+"  ·  "+link+"\nBatería  "+(level>=0&&level<=100?level+" %":"desconocida")+
-            (battery.isCharging()?"  ·  Cargando":"")+"\nEspacio disponible  "+
+        return "Android "+Build.VERSION.RELEASE+"  ·  "+link+MobileLocale.text("\nBatería  ")+(level>=0&&level<=100?level+" %":MobileLocale.text("desconocida"))+
+            (battery.isCharging()?MobileLocale.text("  ·  Cargando"):"")+MobileLocale.text("\nEspacio disponible  ")+
             android.text.format.Formatter.formatFileSize(ctx,fs.getAvailableBytes())+
-            "\nSincronización  "+(conserve(ctx)?"Ahorro de energía":"Normal")+
-            "\n\nEstos datos se muestran solo aquí.";
+            MobileLocale.text("\nSincronización  ")+(conserve(ctx)?MobileLocale.text("Ahorro de energía"):MobileLocale.text("Normal"))+
+            MobileLocale.text("\n\nEstos datos se muestran solo aquí.");
     }
     static void pick(Activity host,int code){
         Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
@@ -44,11 +44,11 @@ final class PhoneTools {
         if(mime==null)mime="application/octet-stream";
         Intent open=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         if(mime.equals("application/vnd.android.package-archive")||mime.equals("application/octet-stream")){
-            Toast.makeText(host,"Formato sin visor seguro. Para actualizar PHOENIX usa Actualizaciones.",Toast.LENGTH_LONG).show();return;
+            Toast.makeText(host,MobileLocale.text("Formato sin visor seguro. Para actualizar PHOENIX usa Actualizaciones."),Toast.LENGTH_LONG).show();return;
         }
         if(!mime.startsWith("image/")&&!mime.startsWith("audio/")&&!mime.startsWith("video/")&&
                 !mime.equals("application/pdf")&&!mime.equals("text/plain"))throw new IllegalArgumentException();
-        host.startActivity(Intent.createChooser(open,"Abrir el archivo seleccionado con…"));
+        host.startActivity(Intent.createChooser(open,MobileLocale.text("Abrir el archivo seleccionado con…")));
     }
     static byte[] prepareImage(Context host,Uri uri)throws Exception{
         Bitmap bitmap=ImageDecoder.decodeBitmap(ImageDecoder.createSource(host.getContentResolver(),uri),(decoder,info,source)->{
@@ -75,14 +75,14 @@ final class PhoneTools {
         }finally{bitmap.recycle();}
     }
     static void draft(Activity host,String text,boolean whatsapp){
-        if(text.isEmpty()){Toast.makeText(host,"Primero escribe el borrador.",Toast.LENGTH_LONG).show();return;}
-        new AlertDialog.Builder(host).setTitle(whatsapp?"Revisar para WhatsApp":"Revisar evento")
-            .setMessage(text+"\n\nCompleta y confirma en la otra aplicación.").setNegativeButton("Cancelar",null)
-            .setPositiveButton("Continuar",(dialog,id)->{
+        if(text.isEmpty()){Toast.makeText(host,MobileLocale.text("Primero escribe el borrador."),Toast.LENGTH_LONG).show();return;}
+        new AlertDialog.Builder(host).setTitle(whatsapp?MobileLocale.text("Revisar para WhatsApp"):MobileLocale.text("Revisar evento"))
+            .setMessage(text+MobileLocale.text("\n\nCompleta y confirma en la otra aplicación.")).setNegativeButton(MobileLocale.text("Cancelar"),null)
+            .setPositiveButton(MobileLocale.text("Continuar"),(dialog,id)->{
                 Intent intent=whatsapp?new Intent(Intent.ACTION_SEND).setType("text/plain")
                     .setPackage("com.whatsapp").putExtra(Intent.EXTRA_TEXT,text):
                     new Intent(Intent.ACTION_INSERT,CalendarContract.Events.CONTENT_URI).putExtra(CalendarContract.Events.TITLE,text);
-                try{host.startActivity(intent);}catch(RuntimeException e){Toast.makeText(host,"Aplicación no disponible.",Toast.LENGTH_LONG).show();}
+                try{host.startActivity(intent);}catch(RuntimeException e){Toast.makeText(host,MobileLocale.text("Aplicación no disponible."),Toast.LENGTH_LONG).show();}
             }).show();
     }
 }

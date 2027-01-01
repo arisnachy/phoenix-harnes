@@ -69,10 +69,11 @@ public final class LocalNoticeService extends Service {
     }
     private static NotificationManager manager(Context c){return c.getSystemService(NotificationManager.class);}
     private static void channels(Context c){
+        Channel.shared(prefs(c)); // Restore the saved locale before creating channel names.
         NotificationManager m=manager(c);
-        m.createNotificationChannel(new NotificationChannel(LINK_CHANNEL,"Conexión privada de PHOENIX",NotificationManager.IMPORTANCE_LOW));
-        m.createNotificationChannel(new NotificationChannel(REPLY_CHANNEL,"Respuestas de Finix",NotificationManager.IMPORTANCE_DEFAULT));
-        m.createNotificationChannel(new NotificationChannel(NOTICE_CHANNEL,"Avisos de Finix",NotificationManager.IMPORTANCE_LOW));
+        m.createNotificationChannel(new NotificationChannel(LINK_CHANNEL,MobileLocale.text("Conexión privada de PHOENIX"),NotificationManager.IMPORTANCE_LOW));
+        m.createNotificationChannel(new NotificationChannel(REPLY_CHANNEL,MobileLocale.text("Respuestas de Finix"),NotificationManager.IMPORTANCE_DEFAULT));
+        m.createNotificationChannel(new NotificationChannel(NOTICE_CHANNEL,MobileLocale.text("Avisos de Finix"),NotificationManager.IMPORTANCE_LOW));
     }
     private static boolean available(Context c,String channel){
         NotificationManager m=manager(c);NotificationChannel ch=m.getNotificationChannel(channel);
@@ -154,7 +155,7 @@ public final class LocalNoticeService extends Service {
     private static int postId(String binding,long sequence){return 100000+(int)((binding+":"+sequence).hashCode()&0x3fffffff);}
     private static void post(Context c,String channel,int id,String title,String preview){
         Notification publicNotice=new Notification.Builder(c,channel).setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("PHOENIX").setContentText("Tienes una novedad privada.").setVisibility(Notification.VISIBILITY_PUBLIC).build();
+            .setContentTitle("PHOENIX").setContentText(MobileLocale.text("Tienes una novedad privada.")).setVisibility(Notification.VISIBILITY_PUBLIC).build();
         Notification n=new Notification.Builder(c,channel).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(title)
             .setContentText(preview).setStyle(new Notification.BigTextStyle().bigText(preview)).setVisibility(Notification.VISIBILITY_PRIVATE)
             .setPublicVersion(publicNotice).setContentIntent(open(c)).setAutoCancel(true).setOnlyAlertOnce(true).build();
@@ -169,8 +170,8 @@ public final class LocalNoticeService extends Service {
             if(!notices&&!replies)return PollResult.SKIP;
             JSONObject snapshot=Channel.shared(p).notificationRequest(new JSONObject().put("kind","session.read").put("notificationsOnly",true),target,true);
             if(!current(c,target,guard))return PollResult.SKIP;
-            cursorAuthorized=true;accessRejected=false;
-            if(snapshot.optBoolean("deleted")){
+            cursorAuthorized=true;accessRejected=false;channels(c); // Refresh names after a verified locale update.
+            if(snapshot.optBoolean("deleted")||snapshot.optBoolean("switched")){
                 Channel.shared(p).replaceNotificationChat(snapshot,target);
                 synchronized(LEDGER){int old=p.getInt(POSTED_ID,0);
                     if(p.edit().remove(POSTED_ID).remove(POSTED_SEQ).commit()&&old!=0)manager(c).cancel(old);}
@@ -190,9 +191,9 @@ public final class LocalNoticeService extends Service {
                 if(decision.action!=LocalNoticePolicy.Action.ALERT){p.edit().putLong(CONTACT,System.currentTimeMillis()).apply();return PollResult.OK;}
             }
             long seq=decision.sequence;String kind=seq==latest.notice?"notice":seq==latest.delivery?"delivery":"reply";
-            String title="notice".equals(kind)?"Finix · Aviso":"delivery".equals(kind)?"Finix · Entrega":"Finix";
+            String title="notice".equals(kind)?MobileLocale.text("Finix · Aviso"):"delivery".equals(kind)?MobileLocale.text("Finix · Entrega"):"Finix";
             String channel="notice".equals(kind)?NOTICE_CHANNEL:REPLY_CHANNEL;
-            String text="Tienes una novedad en PHOENIX.";
+            String text=MobileLocale.text("Tienes una novedad en PHOENIX.");
             if(preview){
                 JSONObject actual=Channel.shared(p).notificationRequest(new JSONObject().put("kind","session.read").put("notificationPreviewSeq",seq),target,true);
                 String content=actual.optString("preview","");
@@ -217,9 +218,9 @@ public final class LocalNoticeService extends Service {
     }
     private Notification serviceNotification(){
         PendingIntent stop=PendingIntent.getService(this,SERVICE_ID,new Intent(this,LocalNoticeService.class).setAction(STOP),PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this,LINK_CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("PHOENIX · Conexión privada")
-            .setContentText("Avisos directos por tu vínculo privado").setVisibility(Notification.VISIBILITY_SECRET).setOngoing(true)
-            .setOnlyAlertOnce(true).setContentIntent(open(this)).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,"Detener",stop).build()).build();
+        return new Notification.Builder(this,LINK_CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(MobileLocale.text("PHOENIX · Conexión privada"))
+            .setContentText(MobileLocale.text("Avisos directos por tu vínculo privado")).setVisibility(Notification.VISIBILITY_SECRET).setOngoing(true)
+            .setOnlyAlertOnce(true).setContentIntent(open(this)).addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,MobileLocale.text("Detener"),stop).build()).build();
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         EmbeddedTailnet.initialize(this);

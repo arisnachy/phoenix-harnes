@@ -1,9 +1,16 @@
 import { describe,it,expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { Script } from 'node:vm'
-import { registerMobileRoutes,mobileAddresses,rememberedInterface } from '../src/mobile-routes.ts'
+import { registerMobileRoutes,mobileAddresses,rememberedInterface,readMobileLocalePreference } from '../src/mobile-routes.ts'
 
 describe('Mobile owner routes',()=>{
+  it('reads only the explicit supported language from durable Host settings',()=>{
+    for(const preference of ['es','en','zh','fr',undefined]){
+      const ctx={ get:(key:string)=>key==='settings'?{ get:(namespace:string)=>{expect(namespace).toBe('locale');return { preference,private:'not returned' }} }:undefined } as never
+      expect(readMobileLocalePreference(ctx)).toBe(preference==='fr'?undefined:preference)
+    }
+    expect(readMobileLocalePreference({ get:()=>undefined } as never)).toBeUndefined()
+  })
   it('does not advertise unrelated carrier-grade NAT as a trusted overlay',()=>{
     const ipv4=(address:string)=>({ address,family:'IPv4' as const,internal:false,netmask:'255.255.255.0',mac:'00:00:00:00:00:00',cidr:null })
     expect(mobileAddresses({ 'Wi-Fi':[ipv4('10.0.0.68')],Carrier:[ipv4('100.64.9.3')],Tailscale:[ipv4('100.69.1.2')] }))

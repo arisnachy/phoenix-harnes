@@ -1,4 +1,4 @@
-import { createHash, randomBytes, X509Certificate } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, X509Certificate } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdtemp, readFile, lstat, unlink, rmdir } from 'node:fs/promises'
@@ -11,7 +11,9 @@ import type { Context } from '@phoenix-ai/cordis'
 import { MobileAccess, EmbeddedNetworkManager, LocalAsr, ResidentTts, privateAddress, publicReleaseQr, openRememberedStore,
   rememberedPairingAvailable, rememberedOptIn, enableRemembered, disableRemembered,
   type MobileMediaRef, type EncryptedPairingStore, type RememberedGateway, type PendingGatewayMigration } from '@phoenix-ai/dsh-mobile-access'
+import { settingsNamespace } from '@phoenix-ai/dsh-settings'
 import { SessionId } from '@phoenix-ai/dsh-session'
+import { RpcId } from '@phoenix-ai/dsh-host-apiproxy'
 import { AttachmentId } from '@phoenix-ai/dsh-attachment'
 import { createUserMessage } from '@phoenix-ai/dsh-llm'
 import type {} from '@phoenix-ai/dsh-agent'
@@ -105,8 +107,18 @@ function ownerPage(nonce:string):string{return '<!doctype html><html lang="es"><
 '<section><h2>2 · Instalar y vincular</h2><button id="download">QR de descarga</button><button id="pair">QR de vinculación</button><p><small>La descarga y la vinculación tienen códigos distintos. Verifica la huella y confirma el dispositivo en ambos lados.</small></p><img id="qr" hidden alt="Código QR temporal"><pre id="receipt"></pre></section><section><h2>3 · Dispositivos</h2><div id="devices"></div></section>'+
 '<script nonce="'+nonce+'">'+
 "const el=id=>document.getElementById(id);const query=new URLSearchParams(location.search);let priorActive=false,qrKind='';async function invoke(action,other={}){const r=await fetch('/phoenix-mobile/api',{method:'POST',headers:{'content-type':'application/json','x-phoenix-mini-browser':'1'},body:JSON.stringify({action,...other})});if(!r.ok)throw Error('No disponible. Comprueba perfil, sesión y permisos.');return r.json()}" +
-"async function refresh(){try{const d=await invoke('status');updateEmbedded(d);if(d.migrationPending&&qrKind==='pair'){el('qr').hidden=true;el('receipt').textContent='';qrKind=''}el('status').textContent=d.active?(d.remembered?'Acceso privado activo · vínculo permanente':'Acceso privado activo · vínculo temporal'):d.remembered?'Recuperando el vínculo guardado':d.ready?'Disponible · no activado':'APK verificada y perfil local pendientes';for(const [id,values] of [['session',d.sessions],['address',d.addresses]]){const select=el(id),previous=select.value;select.replaceChildren();for(const v of values){const opt=document.createElement('option');opt.value=v.id||v.address;opt.textContent=v.label||v.address+(v.overlay?' · red privada':'');select.append(opt)}if([...select.options].some(o=>o.value===previous))select.value=previous;else if(id==='session'&&query.has('sessionId'))select.value=query.get('sessionId');else if(id==='address'&&values.some(v=>v.transport==='embedded'))select.value=values.find(v=>v.transport==='embedded').address}const box=el('devices');box.replaceChildren();for(const v of d.devices){const row=document.createElement('div');row.textContent=v.id.slice(0,8)+(v.confirmed?' · vinculado':' · pendiente');const b=document.createElement('button');b.disabled=!v.confirmed&&d.migrationPending===true;b.textContent=v.confirmed?'Revocar':'Confirmar';b.onclick=()=>act(v.confirmed?'revoke':'confirm',{id:v.id});row.append(b);box.append(row)}el('start').disabled=d.active||d.remembered||d.recoveryError||!d.ready;if(d.active)el('remember').checked=!!d.remembered;else if(priorActive)el('remember').checked=true;priorActive=d.active;el('remember').disabled=!d.rememberAvailable||d.active;el('stop').disabled=!d.active&&!d.remembered&&!d.recoveryError;el('pair').disabled=!d.active||d.migrationPending===true;el('download').disabled=!d.ready}catch(e){el('status').textContent=e.message}}" +
+"async function refresh(){try{const d=await invoke('status');updateEmbedded(d);if(d.migrationPending&&qrKind==='pair'){el('qr').hidden=true;el('receipt').textContent='';qrKind=''}el('status').textContent=d.active?(d.remembered?'Acceso privado activo · vínculo permanente':'Acceso privado activo · vínculo temporal'):d.remembered?'Recuperando el vínculo guardado':d.ready?'Disponible · no activado':'APK verificada y perfil local pendientes';for(const [id,values] of [['session',d.sessions],['address',d.addresses]]){const select=el(id),previous=select.value;select.replaceChildren();for(const v of values){const opt=document.createElement('option');opt.value=v.id||v.address;opt.textContent=v.label||v.address+(v.overlay?' · red privada':'');select.append(opt)}if([...select.options].some(o=>o.value===previous))select.value=previous;else if(id==='session'&&query.has('sessionId'))select.value=query.get('sessionId');else if(id==='address'&&values.some(v=>v.transport==='embedded'))select.value=values.find(v=>v.transport==='embedded').address}const box=el('devices');box.replaceChildren();for(const v of d.devices){const row=document.createElement('div');row.textContent=v.id.slice(0,8)+(v.confirmed?' · vinculado':' · pendiente');const b=document.createElement('button');b.disabled=!v.confirmed&&d.migrationPending===true;b.textContent=v.confirmed?'Revocar':'Confirmar';b.onclick=()=>act(v.confirmed?'revoke':'confirm',{id:v.id});row.append(b);if(v.confirmed){const navigation=document.createElement('button');navigation.textContent=v.navigation?'Desactivar conversaciones':'Permitir conversaciones';navigation.onclick=()=>{if(v.navigation||confirm('¿Permitir que este dispositivo vea, cree y cambie tus conversaciones de PHOENIX Desktop? No incluye agentes secundarios.'))act('navigation',{id:v.id,enabled:!v.navigation})};row.append(navigation)}box.append(row)}el('start').disabled=d.active||d.remembered||d.recoveryError||!d.ready;if(d.active)el('remember').checked=!!d.remembered;else if(priorActive)el('remember').checked=true;priorActive=d.active;el('remember').disabled=!d.rememberAvailable||d.active;el('stop').disabled=!d.active&&!d.remembered&&!d.recoveryError;el('pair').disabled=!d.active||d.migrationPending===true;el('download').disabled=!d.ready}catch(e){el('status').textContent=e.message}}" +
 "async function act(action,other={}){try{const d=await invoke(action,other);if(d.qr){qrKind=action;el('qr').src=d.qr;el('qr').hidden=false;el('receipt').textContent=d.sha256?'SHA-256: '+d.sha256:d.manual||'Comprueba la huella en Android.'}else if(action==='stop'){el('qr').hidden=true;el('receipt').textContent=''}await refresh()}catch(e){el('status').textContent=e.message}}el('start').onclick=()=>{const persist=!el('remember').disabled&&el('remember').checked;if(confirm('Activar acceso privado solo en esta interfaz y conversación?'+(persist?' Hasta que revoques, se conservará la autorización y se reconectará al reiniciar.':'')))act('start',{session:el('session').value,address:el('address').value,remember:persist})};el('stop').onclick=()=>act('stop');el('pair').onclick=()=>act('pair',{session:el('session').value});el('download').onclick=()=>act('download');function updateEmbedded(d){const e=d.embedded;el('embeddedNetwork').hidden=!e?.available;if(!e?.available)return;el('embeddedState').textContent=d.migrationPending?'Migrando el vínculo existente…':e.ready?'Red integrada lista':e.enabled?'Pendiente de autenticación':'Desactivada';el('embeddedEnable').hidden=e.enabled;el('embeddedCheck').hidden=!e.enabled;el('embeddedLogin').hidden=!e.enabled||e.ready;el('embeddedDisable').hidden=!e.enabled;if(e.ready||!e.enabled){el('embeddedSignIn').hidden=true;el('embeddedSignIn').removeAttribute('href')}}function official(u){try{const v=new URL(u);return v.protocol==='https:'&&v.hostname==='login.tailscale.com'&&!v.port&&!v.username&&!v.password&&!v.hash&&v.pathname.startsWith('/a/')&&v.pathname.length>3?v.href:null}catch{return null}}async function embeddedAct(action){if(action==='embedded-enable'&&!confirm('¿Activar la red privada integrada? Tu vínculo actual se conserva.'))return;if(action==='embedded-disable'&&!confirm('¿Desactivar la red integrada? El vínculo guardado se conserva.'))return;try{const d=await invoke(action,{confirm:true});const url=official(d.loginUrl),link=el('embeddedSignIn');link.hidden=!url;if(url)link.href=url;else link.removeAttribute('href');if(d.ready&&!d.active&&!d.existingBinding)el('address').value='';await refresh()}catch(e){el('embeddedState').textContent=e.message}}el('embeddedEnable').onclick=()=>embeddedAct('embedded-enable');el('embeddedCheck').onclick=()=>embeddedAct('embedded-status');el('embeddedLogin').onclick=()=>embeddedAct('embedded-login');el('embeddedDisable').onclick=()=>embeddedAct('embedded-disable');refresh();setInterval(refresh,4000);</script>"}
+
+/** Read only the public presentation preference from the Host-owned locale section.
+ * @param ctx - The local Host context; the settings service is optional.
+ * @returns An explicit shipped language, or undefined to follow device settings.
+ */
+export function readMobileLocalePreference(ctx:Context):'es'|'en'|'zh'|undefined{
+  const section=ctx.get('settings')?.get(settingsNamespace('locale')) as { preference?:unknown }|undefined
+  const value=section?.preference
+  return value==='es'||value==='en'||value==='zh'?value:undefined
+}
 
 /** Loopback-only owner controls; on boot resume only previously opted-in private access. */
 export function registerMobileRoutes(ctx:Context):void{
@@ -204,6 +216,29 @@ export function registerMobileRoutes(ctx:Context):void{
         ...tls,apk,sha256:profile.apkSha256,...(embedded?{ embedded }:{}),
         ...(migration&&persist?{ migration:migrationControl(migration,persist) }:{}),
         resolve:resolveAgent,resume:resumeAgent,message:createUserMessage,readMedia:trustedRead,
+        conversations:async()=>{
+          const proxy=ctx.get('apiProxy');if(!proxy)throw Error('Session list unavailable')
+          const reply=await proxy.sessions.list({ rpcId:RpcId(randomUUID()),payload:{} })
+          if(!reply.result.ok)throw Error('Session list unavailable')
+          return reply.result.value.items.filter(item=>item.origin!=='subagent').map((item)=>{
+            const values=item.projections?.values as Record<string,unknown>|undefined
+            const title=values?.title
+            return { id:item.sessionId,title:typeof title==='string'?title.slice(0,180):'',updatedAt:item.updatedAt,running:item.running,blank:item.blank }
+          })
+        },
+        createConversation:async(id,from)=>{
+          const proxy=ctx.get('apiProxy');if(!proxy)throw Error('Session creation unavailable')
+          const list=await proxy.sessions.list({ rpcId:RpcId(randomUUID()),payload:{} })
+          if(!list.result.ok)throw Error('Session list unavailable')
+          const current=list.result.value.items.find(item=>item.sessionId===from&&item.origin!=='subagent')
+          const existing=list.result.value.items.find(item=>item.sessionId===id)
+          if(existing){if(existing.origin==='subagent')throw Error('Session unavailable');return}
+          if(!current)throw Error('Session unavailable')
+          const reply=await proxy.sessions.create({ rpcId:RpcId(randomUUID()),payload:{ sessionId:SessionId(id),
+            ...(current.cwd?{ cwd:current.cwd }:{}),...(current.agentPreset?{ agentPreset:current.agentPreset }:{}) } })
+          if(!reply.result.ok||reply.result.value.sessionId!==id)throw Error('Session creation unavailable')
+        },
+        readLocale:()=>readMobileLocalePreference(ctx),
         ...(persist?{ pairingStore:persist }:{}),
         savePhoto:bytes=>ctx.attachments.saveImage({ data:bytes,mediaType:'image/jpeg' }),
         saveNote:bytes=>ctx.attachments.saveFile({ data:bytes,mediaType:'audio/wav',name:'Nota de voz.wav' }),
@@ -343,6 +378,9 @@ export function registerMobileRoutes(ctx:Context):void{
       if((data.action==='confirm'||data.action==='revoke')&&typeof data.id==='string'){
         if(data.action==='confirm')mobile.confirm(data.id);else mobile.revoke(data.id)
         json(res,200,mobile.status());return
+      }
+      if(data.action==='navigation'&&typeof data.id==='string'&&typeof data.enabled==='boolean'){
+        mobile.setNavigation(data.id,data.enabled);json(res,200,mobile.status());return
       }
       json(res,400,{})
     }catch{json(res,409,{})}

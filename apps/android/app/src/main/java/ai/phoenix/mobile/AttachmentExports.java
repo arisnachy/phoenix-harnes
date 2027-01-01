@@ -35,7 +35,7 @@ final class AttachmentExports {
             :new Intent(Intent.ACTION_VIEW).setDataAndType(uri,AttachmentFilePolicy.safeMime(type));
         request.setClipData(ClipData.newUri(context.getContentResolver(),AttachmentFilePolicy.safeName(name),uri));
         request.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        Intent chooser=Intent.createChooser(request,share?"Compartir adjunto":"Abrir adjunto con");
+        Intent chooser=Intent.createChooser(request,share?MobileLocale.text("Compartir adjunto"):MobileLocale.text("Abrir adjunto con"));
         chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         chooser.setClipData(request.getClipData());
         return chooser;
