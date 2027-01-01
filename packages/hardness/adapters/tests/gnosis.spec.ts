@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { HardnessService } from '@phoenix-ai/dsh-hardness'
-import { buildGnosisGraph, checkGnosis, searchGnosis, traceGnosis } from '../src/gnosis.ts'
+import type { Agent } from '@phoenix-ai/dsh-agent'
+import type { ToolRunContext } from '@phoenix-ai/dsh-tools'
+import { buildGnosisGraph, checkGnosis, searchGnosis, traceGnosis, createGnosisTool } from '../src/gnosis.ts'
 type Atlas = ReturnType<HardnessService['snapshot']>
 function atlas(capabilities: unknown[] = [], evidence: unknown[] = []): Atlas {
   return { formatVersion: 1, capabilities, evidence } as Atlas
@@ -17,6 +19,27 @@ function proof(name: string, outcome: string, version = '1.0.0', caseId = outcom
   return { capabilityId: 'tool:' + name, descriptorVersion: version, outcome, caseId, inputSummary: 'PRIVATE', artifactRefs: ['PRIVATE'] }
 }
 describe('PHOENIX GNOSIS', () => {
+  it('uses the calling agent scope for every registry projection, including local-only tools', async () => {
+    const local = { id: 'local-owner' } as Agent
+    const restricted = { id: 'restricted-owner' } as Agent
+    const globalSchemas = [{ name: 'shared', description: 'shared fixture' }, { name: 'private_global', description: 'restricted fixture' }]
+    const scopedSchemas = (exec?: ToolRunContext) => exec?.agent === local
+      ? [globalSchemas[0]!, { name: 'local_only', description: 'session fixture' }]
+      : exec?.agent === restricted ? [globalSchemas[0]!] : globalSchemas
+    const tool = createGnosisTool({ snapshot: () => atlas([descriptor('shared', ['tool:private_global']), descriptor('private_global'),
+      descriptor('local_only')]) }, scopedSchemas)
+    const run = async (agent: Agent, operation: string, query?: string) => tool.execute(
+      { operation, ...(query === undefined ? {} : { query }) },
+      { agent, signal: new AbortController().signal } as ToolRunContext)
+    const localInventory = await run(local, 'inspect')
+    expect(localInventory).toMatchObject({ result: { total: 2, nodes: [{ name: 'local_only' }, { name: 'shared' }] } })
+    expect(JSON.stringify(localInventory)).not.toContain('private_global')
+    const restrictedInventory = await run(restricted, 'inspect')
+    expect(restrictedInventory).toMatchObject({ result: { total: 1, nodes: [{ name: 'shared' }] } })
+    expect(JSON.stringify(await run(restricted, 'search', 'private_global'))).not.toContain('private_global')
+    expect(JSON.stringify(await run(restricted, 'trace', 'shared'))).not.toContain('private_global')
+    expect(await run(restricted, 'check', 'local_only')).toMatchObject({ result: { state: 'unknown', candidates: [] } })
+  })
   it('finds bilingual tool concepts without a model call', () => {
     const graph = buildGnosisGraph(schemas, atlas())
     expect(searchGnosis(graph, 'quiero crear una imagen')[0]?.name).toBe('image_generation')
