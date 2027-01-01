@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "1a53cba48ffdf011a30b1da768329e012d66f6cf",
-  "publishedAt": "2027-01-01T11:52:40Z",
+  "sourceCommit": "9b3b32b7aac7c71c68be8ff55acad5747c501ccf",
+  "publishedAt": "2027-01-01T12:22:20Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "9b3b32b7aac7c71c68be8ff55acad5747c501ccf",
+      "publishedAt": "2027-01-01T12:22:20Z",
+      "summary": "fix(chat): name voice disclosure and stabilize Cordis browser replay (#2921)",
+      "prNumber": 2921,
+      "changes": [
+        "fix(chat): name voice disclosure and stabilize Cordis browser replay (#2921)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "1a53cba48ffdf011a30b1da768329e012d66f6cf",
       "publishedAt": "2027-01-01T11:52:40Z",
