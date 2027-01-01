@@ -34,7 +34,7 @@ import { installHumanPresenceProtocol } from './presence-protocol.ts'
 import { installHumanOSSelfModel, type HumanOSPromptRegistrar } from './humanos-self-model.ts'
 import { installInitiativeContextProjection, type InitiativePromptRegistrar } from './initiative-context.ts'
 import { installAdaptiveCognitiveGuidance, type AdaptiveCognitivePromptRegistrar } from './adaptive-cognitive-guidance.ts'
-import { ensureFinixResident, executeFinixResident, finixAttention } from './companion-resident.ts'
+import { ensureFinixResident, executeFinixResident, finixAttention, observeFinix } from './companion-resident.ts'
 import { installConnectorProtocol } from './connector-protocol.ts'
 import { acquireBinancePaperAutomation } from './binance-paper-automation.ts'
 import { mountBinancePaperDashboardRoute } from './binance-paper-route.ts'
@@ -753,6 +753,7 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
           return saveInitiativeDraftFile(store as InitiativeDraftStore,draft)
         },
         executeResident: (input: import('./proactivity-engine.ts').ProactivityExecution) => executeFinixResident(input, proactivity.engine, hardness, tools.schemas().length),
+        discoveryObservation: () => observeFinix(proactivity.engine.peek(), hardness, tools.schemas().length, new Date()),
         companionHistory: (input: import('./proactivity-engine.ts').ProactivityExecution): string => {
           const session = input.task.targetAgentId
           if (session === undefined) return ''

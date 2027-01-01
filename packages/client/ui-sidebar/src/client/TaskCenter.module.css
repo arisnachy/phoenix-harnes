@@ -86,6 +86,11 @@
 .status[data-status="failed"] { color: #a52727; background: #fff0ef; }
 .status[data-status="cancelled"], .status[data-status="paused"] { color: #606371; background: #f1f1f4; }
 .meta { display: flex; gap: 6px 12px; flex-wrap: wrap; margin-top: 8px; color: var(--dsw-alias-label-tertiary, #7b7b82); font-size: 11px; }
+.discoveryBadge {
+  color: var(--dsw-alias-label-primary, #303038);
+  border: 1px solid var(--dsw-alias-border-l2, #dedee3);
+  border-radius: 6px; padding: 2px 6px; font-weight: 650;
+}
 .next { margin: 8px 0 0; font-size: 11px; }
 .history {
   margin: 8px 0 0; padding: 8px; border-radius: 7px;

@@ -33,6 +33,7 @@ interface Task {
   readonly editable?: boolean
   readonly nativeReminder?: true
   readonly initiative?: true
+  readonly discovery?: true
   readonly nextExperiment?: NextExperiment
   readonly instruction?: string
   readonly catchUp?: 'latest' | 'all' | 'skip'
@@ -115,6 +116,8 @@ function decodeTasks(value: unknown): Task[] {
       recurrence: recurrence as Recurrence,
       ...(!initiative && raw.editable === true && typeof raw.instruction === 'string' ? { editable: true, instruction: raw.instruction } : {}),
       ...(initiative ? { initiative: true as const } : {}),
+      ...(initiative && raw.discovery === true && raw.createdBy === 'user' && raw.executionPolicy === 'companion-local'
+        && raw.delivery === 'work' ? { discovery: true as const } : {}),
       ...(experiment === undefined ? {} : { nextExperiment: experiment }),
       ...(raw.nativeReminder===true?{ nativeReminder:true as const }:{}),
       ...(raw.catchUp === 'latest' || raw.catchUp === 'all' || raw.catchUp === 'skip' ? { catchUp: raw.catchUp } : {}),
@@ -478,8 +481,9 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
                           <span className={css.status} data-status={task.status}>{LABELS[task.status]}</span>
                         </div>
                         <div className={css.meta}>
-                          <span>{task.createdBy === 'user' ? 'Creada por ti'
+                          <span>{task.discovery ? 'Exploración autorizada por ti' : task.createdBy === 'user' ? 'Creada por ti'
                             : task.createdBy === 'harness' ? 'Creada por Kira' : 'Sistema'}</span>
+                          {task.discovery && <span className={css.discoveryBadge}>Objetivos elegidos por Fénix</span>}
                           <span>{recurrenceLabel(task.recurrence)}</span>
                           <span>{task.delivery === 'work' ? 'Trabajo' : task.delivery === 'chat' ? 'Chat' : 'Correo'}</span>
                         </div>
@@ -491,7 +495,8 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
                           <div className={css.experimentTop}>
                             <span>{task.nextExperiment?.state === 'pending' ? 'Pendiente de prueba'
                               : task.nextExperiment?.state === 'observed' ? 'Experimento observado'
-                                : task.nextExperiment?.state === 'blocked' ? 'Prueba bloqueada' : 'Sin próxima prueba registrada'}</span>
+                                : task.nextExperiment?.state === 'blocked' ? 'Prueba bloqueada'
+                                  : task.discovery ? 'Aún no ha elegido una misión' : 'Sin próxima prueba registrada'}</span>
                             {task.nextExperiment && <span>{task.nextExperiment.attempts} de 3 intentos</span>}
                           </div>
                           {task.nextExperiment && <strong>{task.nextExperiment.title}</strong>}
