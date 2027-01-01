@@ -1,5 +1,11 @@
-/** Pure, bounded DAG topology shared with the existing amplifier contract. */
+/** Pure, bounded DAG topology vocabulary matching the legacy amplifier order. */
 export interface WorkflowGraphNode { readonly id: string; readonly dependsOn: readonly string[] }
+/**
+ * Compile the topology of already-normalized dependency nodes, rejecting cycles.
+ * @param nodes - bounded nodes and their dependency identities.
+ * @param errorPrefix - prefix used by the caller to identify contract errors.
+ * @returns deterministic dependency-first order; no execution is authorized.
+ */
 export function compileWorkflowGraph(nodes: readonly WorkflowGraphNode[], errorPrefix='FLOW'): string[] {
   const fail=(code:string):never=>{throw Error(`${errorPrefix}_${code}`)}
   if(nodes.length>64||nodes.some(n=>n.dependsOn.length>64))fail('LIMIT')
@@ -13,6 +19,6 @@ export function compileWorkflowGraph(nodes: readonly WorkflowGraphNode[], errorP
     if(!n)throw Error(`${errorPrefix}_UNKNOWN_DEPENDENCY`)
     visiting.add(key); n.dependsOn.forEach(visit); visiting.delete(key); done.add(key); order.push(key)
   }
-  nodes.forEach(n=>visit(n.id))
+  for(const n of nodes)visit(n.id)
   return order
 }

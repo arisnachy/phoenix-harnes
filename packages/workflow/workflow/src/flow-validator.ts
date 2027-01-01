@@ -5,11 +5,12 @@ const ID=/^[a-z][a-z0-9_.-]{0,63}$/u
 const UNSAFE_KEYS=new Set(['__proto__','prototype','constructor'])
 type Obj=Record<string,unknown>
 function fail(code:string):never{throw Error(`FLOW_${code}`)}
+function required<T>(v:T|undefined,code:string):T{if(v===undefined)return fail(code);return v}
 function freeze<T>(v:T):T{if(v!==null&&typeof v==='object'){for(const item of Object.values(v))freeze(item);Object.freeze(v)}return v}
 /** Reject prototype-bearing objects, symbols, hidden properties and accessors before reading. */
 function obj(raw:unknown):Obj{
   if(raw===null||typeof raw!=='object'||Array.isArray(raw))return fail('OBJECT')
-  const proto=Object.getPrototypeOf(raw)
+  const proto:unknown=Object.getPrototypeOf(raw)
   if(proto!==Object.prototype&&proto!==null)return fail('OBJECT')
   const descriptors=Object.getOwnPropertyDescriptors(raw)
   for(const k of Reflect.ownKeys(descriptors)){
@@ -60,6 +61,11 @@ function references(n:FlowNode):FlowRef[]{
   switch(n.kind){case 'input':return refs;case 'recipe':return refs.concat(Object.values(n.inputs));case 'condition':return refs.concat(n.left,n.right);case 'join':return refs.concat(n.sources)}
 }
 function own<T>(r:Readonly<Record<string,T>>,k:string):T|undefined{return Object.hasOwn(r,k)?r[k]:undefined}
+/**
+ * Validate and normalize bounded declarative JSON data without conferring execution authority.
+ * @param raw - a flow definition already parsed from a size-limited JSON message.
+ * @returns an immutable definition and deterministic topological order.
+ */
 export function validateFlowDefinition(raw:unknown):FlowPlan{
   const x=fields(raw,['schemaVersion','id','version','inputSchema','nodes','outputRefs','budget','trigger']);if(x.schemaVersion!==1)return fail('VERSION')
   const inputSchema=schema(x.inputSchema),nodes=array(x.nodes,MAX_NODES).map(parseNode),budget={ maxNodes:integer(fields(x.budget,['maxNodes']).maxNodes,MAX_NODES) }
@@ -70,13 +76,13 @@ export function validateFlowDefinition(raw:unknown):FlowPlan{
   for(const r of [...nodes.flatMap(references),...Object.values(outputRefs)])if(!byId.has(r.node))return fail('REFERENCE')
   const order=compileWorkflowGraph(nodes.map(n=>({ id:n.id,dependsOn:[...new Set(references(n).map(r=>r.node))] })))
   const ports=new Map<string,FlowSchema>()
-  const type=(r:FlowRef):FlowPortType=>{const t=own(ports.get(r.node)??{},r.port);if(t===undefined)return fail('REFERENCE');return t}
-  for(const name of order){const n=byId.get(name);if(!n)return fail('REFERENCE');if(n.when&&type(n.when.ref)!=='boolean')return fail('TYPE')
+  const type=(r:FlowRef):FlowPortType=>required(own(required(ports.get(r.node),'REFERENCE'),r.port),'REFERENCE')
+  for(const name of order){const n=required(byId.get(name),'REFERENCE');if(n.when&&type(n.when.ref)!=='boolean')return fail('TYPE')
     switch(n.kind){
-      case 'input':{const t=own(inputSchema,n.key);if(t===undefined)return fail('REFERENCE');ports.set(name,{ value:t });break}
+      case 'input':{const t=required(own(inputSchema,n.key),'REFERENCE');ports.set(name,{ value:t });break}
       case 'condition':{const a=type(n.left),b=type(n.right);if(a!==b||(n.operator!=='eq'&&a!=='number'))return fail('TYPE');ports.set(name,{ value:'boolean' });break}
       case 'recipe':{for(const [k,r] of Object.entries(n.inputs))if(type(r)!==own(n.inputSchema,k))return fail('TYPE');ports.set(name,n.outputSchema);break}
-      case 'join':{const first=n.sources[0];if(!first)return fail('REFERENCE');const t=type(first);if(n.sources.some(r=>type(r)!==t))return fail('TYPE');ports.set(name,{ value:t });break}
+      case 'join':{const t=type(required(n.sources[0],'REFERENCE'));if(n.sources.some(r=>type(r)!==t))return fail('TYPE');ports.set(name,{ value:t });break}
     }
   }
   Object.values(outputRefs).forEach(type)
@@ -84,23 +90,37 @@ export function validateFlowDefinition(raw:unknown):FlowPlan{
   return freeze({ definition,order,executionAuthorized:false })
 }
 const unknown:FlowSimValue=Object.freeze({ kind:'unknown' }),unreachable:FlowSimValue=Object.freeze({ kind:'unreachable' })
+/**
+ * Resolve a simulated port, conservatively representing absent state as unknown.
+ * @param values - simulated output records keyed by node identity.
+ * @param ref - requested node-port reference.
+ * @returns a simulated value, or unknown for absent node/port state.
+ */
+export function readSimulatedFlowPort(values:ReadonlyMap<string,Readonly<Record<string,FlowSimValue>>>,ref:FlowRef):FlowSimValue{
+  return own(values.get(ref.node)??{},ref.port)??unknown
+}
 function value(v:unknown,t:FlowPortType):FlowValue{if(typeof v!==t||(typeof v==='number'&&(!Number.isFinite(v)||Math.abs(v)>1e12))||(typeof v==='string'&&v.length>MAX_VALUE_LEN))return fail('VALUE');return v as FlowValue}
-/** Never invokes a recipe, tool, script or model: even recipe outputs that would be known at runtime remain hypothetical. */
+/**
+ * Simulate reachability without invoking a recipe, tool, script or model.
+ * @param raw - a declarative flow definition parsed from a size-limited JSON message.
+ * @param inputs - JSON-compatible scalar input values keyed by the declared input schema.
+ * @returns immutable known, unknown and unreachable values; no execution receipts.
+ */
 export function simulateFlow(raw:unknown,inputs:unknown):FlowSimulation{
   const { definition:f,order }=validateFlowDefinition(raw),data=obj(inputs)
   if(!sameKeys(data,f.inputSchema))return fail('FIELD')
   const initial=new Map(Object.entries(f.inputSchema).map(([k,t])=>[k,value(data[k],t)]))
   const byId=new Map(f.nodes.map(n=>[n.id,n])),values=new Map<string,Record<string,FlowSimValue>>(),nodes:FlowSimulation['nodes'][number][]=[]
-  const get=(r:FlowRef):FlowSimValue=>own(values.get(r.node)??{},r.port)??unknown
+  const get=(r:FlowRef):FlowSimValue=>readSimulatedFlowPort(values,r)
   for(const name of order){
-    const n=byId.get(name);if(!n)return fail('REFERENCE')
+    const n=required(byId.get(name),'REFERENCE')
     const g=n.when?get(n.when.ref):undefined
     const gatedOff=g?.kind==='unreachable'||(g?.kind==='known'&&g.value!==n.when?.equals)
     const conditional=g?.kind==='unknown'
     let status:FlowSimulation['nodes'][number]['status']='hypothetical',output:Record<string,FlowSimValue>={ value:unknown }
     if(gatedOff){status='skipped';output={ value:unreachable };if(n.kind==='recipe')output=Object.fromEntries(Object.keys(n.outputSchema).map(k=>[k,unreachable]))}
     else if(n.kind==='input'){
-      const v=initial.get(n.key);if(v===undefined)return fail('VALUE')
+      const v=required(initial.get(n.key),'VALUE')
       status='known';output={ value:{ kind:'known',value:v } }
     }
     else if(n.kind==='condition'){
