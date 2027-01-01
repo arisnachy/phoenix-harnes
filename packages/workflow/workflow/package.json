@@ -26,6 +26,10 @@
       "types": "./lib/types/types.d.ts",
       "default": "./lib/types/types.js"
     },
+    "./flow": {
+      "types": "./lib/types/flow.d.ts",
+      "default": "./lib/types/flow.js"
+    },
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },

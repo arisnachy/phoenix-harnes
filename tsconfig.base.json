@@ -91,6 +91,7 @@
       "@phoenix-ai/dsh-llm/brand": ["./packages/llm/llm/src/brand.ts"],
       "@phoenix-ai/dsh-llm-retry/types": ["./packages/llm/llm-retry/src/types.ts"],
       "@phoenix-ai/dsh-workflow/types": ["./packages/workflow/workflow/src/types.ts"],
+      "@phoenix-ai/dsh-workflow/flow": ["./packages/workflow/workflow/src/flow.ts"],
       "@phoenix-ai/dsh-tool-workflow/types": ["./packages/workflow/tool-workflow/src/types.ts"],
       "@phoenix-ai/dsh-llm/message": ["./packages/llm/llm/src/message.ts"],
       "@phoenix-ai/dsh-commands/brand": ["./packages/interaction/commands/src/brand.ts"],
