@@ -6,6 +6,7 @@ type Transform = { op: 'trim' | 'lower' | 'upper'; column: string }
   | { op: 'project'; columns: string[] }
   | { op: 'distinct' }
   | { op: 'sort'; column: string; direction: 'asc' | 'desc' }
+/** Canonical bounded table recipe with an exact supplied-fixture fingerprint. */
 export interface CheckedTableRecipe {
   columns: string[]
   outputColumns: string[]
@@ -103,6 +104,10 @@ function transformRows(initial: Row[], steps: readonly Transform[]): Row[] {
   if (Buffer.byteLength(JSON.stringify({ rows }), 'utf8') > MAX_BYTES) throw Error('FACTORY_TABLE_OUTPUT_LIMIT')
   return rows
 }
+/** Validate declarative table steps and evaluate three to eight distinct fixtures.
+ * @param value - Untrusted synthetic definition, including exact test expectations.
+ * @returns Verified detached recipe and fingerprint, not permission or independent validation.
+ */
 export function verifyTableRecipe(value: Record<string, unknown>): CheckedTableRecipe {
   if (!exact(value, ['id', 'title', 'kind', 'columns', 'steps', 'fixtures']) || value.kind !== 'table'
     || typeof value.id !== 'string' || !/^[a-z][a-z0-9_-]{0,47}$/u.test(value.id)
@@ -124,6 +129,11 @@ export function verifyTableRecipe(value: Record<string, unknown>): CheckedTableR
   }
   return { columns: input, outputColumns: parsed.output, steps: parsed.steps, passed: seen.size, fixtureFingerprint: evidence.digest('hex') }
 }
-export function executeTableRecipe(recipe: CheckedTableRecipe, inputs: unknown) {
+/** Apply a previously checked recipe to new, bounded literal rows.
+ * @param recipe - Validated program from the factory or verifier.
+ * @param inputs - Exact input row map, treated as data only.
+ * @returns Deterministic output rows without evaluating their strings.
+ */
+export function executeTableRecipe(recipe: CheckedTableRecipe, inputs: unknown): { results: { rows: Row[] }; deterministic: true } {
   return { results: { rows: transformRows(readRows(inputs, recipe.columns), recipe.steps) }, deterministic: true }
 }
