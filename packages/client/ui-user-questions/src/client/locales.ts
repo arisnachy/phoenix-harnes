@@ -2,6 +2,9 @@
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
+  'visual.loading': '正在加载预览',
+  'visual.unavailable': '预览不可用',
+  'visual.imageAlt': '选项预览图',
   'error.incomplete': '请先完成这道问题。',
   'error.unanswered': '请选择一个选项或填写自定义答案。',
   'nav.prev': '上一题',
@@ -27,6 +30,9 @@ export type QuestionKey = keyof typeof zh
 
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
+  'visual.loading': 'Loading preview',
+  'visual.unavailable': 'Preview unavailable',
+  'visual.imageAlt': 'Option preview',
   'error.incomplete': 'Please complete this question first.',
   'error.unanswered': 'Please select an option or enter a custom answer.',
   'nav.prev': 'Previous question',
@@ -50,6 +56,9 @@ export const en = {
 
 /** Spanish dictionary. */
 export const es = {
+  'visual.loading': 'Cargando vista previa',
+  'visual.unavailable': 'Vista previa no disponible',
+  'visual.imageAlt': 'Vista previa de la opción',
   'error.incomplete': 'Completa esta pregunta primero.',
   'error.unanswered': 'Selecciona una opción o escribe una respuesta personalizada.',
   'nav.prev': 'Pregunta anterior',

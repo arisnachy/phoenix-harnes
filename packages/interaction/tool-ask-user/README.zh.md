@@ -14,7 +14,7 @@
 - `header`：可选的简短标题。
 - `detail`：可选的 Markdown 决策背景（最多 2000 字符）。普通提问组件不会加载模型提供的远程图片。
 - `options`：可选的 `label` 和 `description` 选项。推荐项放在首位并设置 `recommended: true`，标签使用当前对话语言。
-- 选项的 `visual`：原生 `palette` 支持 2–5 个 `#RRGGBB` 颜色，`comparison` 支持 1–4 个事实标签和值。可附简短说明；仅提交选项原标签，不加载远程资源。
+- 选项的 `visual`：原生 `palette` 包含 2-5 个 `#RRGGBB` 颜色，`comparison` 包含 1-4 对事实标签和值，或使用当前会话可见且获准的栅格图像的 opaque `attachmentId` 作为 `image`。使用原生 `read_image(for_question: true)` 成功读取后获得该 ID。最多六个图像选项，仅允许 PNG/JPEG/WebP，每张不超过 2 MiB 且每边不超过 2048 像素。可选说明文字用于解释；只提交原始选项标签，不接受 URL、文件路径或远程资源。
 - `multi_select`：该问题是否可以返回多个选中的选项。
 
 工具调用 `ctx.userQuestions.ask()`，并返回规范的 `{ answers: [{ id, selected, custom? }], automatic? }`。`selected` 包含选项标签；`custom` 携带自由填写的回答，对于多选题会补充 `selected`，对于单选题则会覆盖它。仅当截止时间选择了推荐项时才会带有 `automatic: true`；它只解决当前决定，从不表示任务完成。Native 渲染器会在适用时保留紧凑的 JSON 文本形式 `{ "answers": [{ "id": "...", "selected": ["..."], "custom": "..." }], "automatic": true }`。

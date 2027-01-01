@@ -124,9 +124,10 @@ export function imageRefFromValue(image: ImageReadValue['image']): ImageAttachme
  * coordinates measured on the attached image back onto the original file.
  * @param displayPath - the backend-resolved path rendered in the envelope's `<path>` element.
  * @param image - the image metadata to summarize.
+ * @param forQuestion - include the opaque image ID only for explicit Ask previews.
  * @returns the model-facing envelope; the image itself rides the adjacent image block.
  */
-export function formatImageReadOutput(displayPath: string, image: ImageReadValue['image']): string {
+export function formatImageReadOutput(displayPath: string, image: ImageReadValue['image'], forQuestion = false): string {
   let scaled = ''
   if (image.originalDimensions !== undefined) {
     // Integer rounding can give the two axes slightly different ratios, so the
@@ -140,7 +141,7 @@ export function formatImageReadOutput(displayPath: string, image: ImageReadValue
   }
   return `<path>${displayPath}</path>
 <type>image</type>
-<content>
+${forQuestion && /^sha256:[a-f0-9]{64}$/u.test(image.attachmentId) ? '<attachment_id>' + image.attachmentId + '</attachment_id>\n' : ''}<content>
 ${image.mediaType} image, ${image.width}x${image.height} px, ${image.bytes} bytes${scaled}
 </content>`
 }
@@ -148,11 +149,12 @@ ${image.mediaType} image, ${image.width}x${image.height} px, ${image.bytes} byte
 /**
  * Project one structured image read into its model-facing envelope and image.
  * @param value - the image-read outcome.
+ * @param forQuestion - include the opaque ID only when explicitly requested.
  * @returns the two content blocks used by native and nested dispatches.
  */
-function imageReadContent(value: ImageReadValue): ContentBlock[] {
+function imageReadContent(value: ImageReadValue, forQuestion: boolean): ContentBlock[] {
   return [
-    { type: 'text', text: formatImageReadOutput(value.path, value.image) },
+    { type: 'text', text: formatImageReadOutput(value.path, value.image, forQuestion) },
     { type: 'image', attachment: imageRefFromValue(value.image) },
   ]
 }
@@ -174,6 +176,7 @@ export function applyReadImageTool(ctx: Context): void {
       + 'Independent files may be read concurrently in small batches. Requires the current model to accept image input.',
     parameters: {
       file_path: { type: 'string', required: true, description: 'Path to the image file, resolved by the filesystem backend.' },
+      for_question: { type: 'boolean', description: 'For a visual ASK choice, expose the opaque same-session attachment ID. Not a file path or URL.' },
     },
     output: {
       schema: {
@@ -184,7 +187,7 @@ export function applyReadImageTool(ctx: Context): void {
           image: IMAGE_VALUE_SCHEMA,
         },
       },
-      render: (_args, value) => imageReadContent(value),
+      render: (args, value) => imageReadContent(value, args.for_question === true),
     },
     // Content-addressed attachment writes are idempotent, so concurrent reads
     // of the same file cannot conflict.

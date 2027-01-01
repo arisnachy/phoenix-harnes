@@ -18,6 +18,7 @@ import type { ComposerChainProps } from '@phoenix-ai/dsh-client-ui-conversation/
 import type {} from '@phoenix-ai/dsh-client-locale/client'
 import type { QuestionWait } from './contract/slots.ts'
 import { QuestionComposer } from './QuestionComposer.tsx'
+import { readQuestionPreview } from './image-preview.ts'
 import { en, es, zh, type QuestionKey } from './locales.ts'
 
 export { PendingQuestion } from './contract/slots.ts'
@@ -54,7 +55,16 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, es }), 'ui-user-questions: dictionaries')
 
   ctx.slots.inject('conversation.composer', () => ctx.slots.register(
-    { name: 'conversation.composer', select: selectQuestion, locale: NS },
+    {
+      name: 'conversation.composer', select: selectQuestion, locale: NS,
+      inject: sessionId => ({
+        loadPreview: async (attachmentId: string) => {
+          const binding = ctx.get('sessions')?.binding(sessionId)
+          if (!binding || binding.sessionId !== sessionId) throw Error('Question session unavailable.')
+          return readQuestionPreview(binding.session, attachmentId)
+        },
+      }),
+    },
     QuestionComposer,
   ))
 }

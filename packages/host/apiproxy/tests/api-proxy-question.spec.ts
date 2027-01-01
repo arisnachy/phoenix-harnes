@@ -6,6 +6,10 @@ import UserQuestionService from '@phoenix-ai/dsh-user-questions'
 import type { ApiProxy, MuxFrame, RpcRequest } from '@phoenix-ai/dsh-host-apiproxy/api'
 import { RpcId } from '@phoenix-ai/dsh-host-apiproxy/api/rpc'
 import { createApiProxy } from '../src/api-proxy.ts'
+import { createUserMessage } from '@phoenix-ai/dsh-llm'
+import { AttachmentId } from '@phoenix-ai/dsh-attachment'
+import { z } from 'zod'
+import { askUserQuestionItemSchema } from '../src/api/events.schema.ts'
 
 async function harness(): Promise<{ ctx: Context; api: ApiProxy }> {
   const ctx = new Context()
@@ -70,6 +74,45 @@ function answer(
 }
 
 describe('question response validation', () => {
+  it('keeps image questions answerable in a legacy client on initial delivery and reconnect', async () => {
+    const { ctx, api } = await harness()
+    const abort = new AbortController()
+    const reconnect = new AbortController()
+    try {
+      const owner = agent(ctx)
+      const id = AttachmentId('sha256:' + 'd'.repeat(64))
+      owner.session.append('turn/start', { turn: 1 })
+      owner.session.append('user/message', createUserMessage({
+        source: { kind: 'user' }, content: [{ type: 'image', attachment: {
+          attachmentId: id, mediaType: 'image/png', bytes: 64, width: 16, height: 16,
+        } }],
+      }), { surfaceOp: 'append' })
+      const oldOption = z.object({
+        label: z.string(), description: z.string().optional(), recommended: z.boolean().optional(),
+        visual: z.custom(value => typeof value === 'object' && value !== null
+          && ['palette', 'comparison'].includes(String((value as { kind?: unknown }).kind))).optional(),
+      })
+      const mux = openMux(api, abort)
+      const asked = ctx.userQuestions.ask({ agent: owner, questions: [{
+        id: 'direction', question: 'Choose the design', requireHuman: true,
+        options: [{ label: 'Green', visual: { kind: 'image', attachmentId: id, caption: 'Sample' } }, { label: 'Other' }],
+      }] })
+      void asked.catch(() => {})
+      const envelope = await mux.waitForQuestion()
+      const option = envelope.payload.questions[0]?.options?.[0]
+      expect(oldOption.parse(option)).toEqual({ label: 'Green' })
+      expect(askUserQuestionItemSchema.parse(envelope.payload.questions[0]).options?.[0]).toMatchObject({
+        label: 'Green', imagePreview: { kind: 'image', attachmentId: id, caption: 'Sample' },
+      })
+      abort.abort()
+      const resumed = await openMux(api, reconnect).waitForQuestion()
+      expect(resumed.rpcId).toBe(envelope.rpcId)
+      expect(resumed.payload.questions).toEqual(envelope.payload.questions)
+      expect(await api.respond(answer(resumed, ['Green']))).toEqual({ accepted: true })
+      await expect(asked).resolves.toEqual({ answers: [{ id: 'direction', selected: ['Green'] }] })
+    } finally { abort.abort(); reconnect.abort(); await ctx.fiber.dispose() }
+  })
+
   it('publishes the deadline and resolves an unanswered confirmation with the safe option', async () => {
     vi.useFakeTimers()
     try {

@@ -481,6 +481,21 @@ describe('events frame schemas', () => {
     expect(askUserQuestionItemSchema.parse({ id: 'q', question: 'Q?' }).id).toBe('q')
   })
 
+  it('accepts only unambiguous native image preview wire metadata', () => {
+    const imagePreview = { kind: 'image', attachmentId: 'sha256:' + 'e'.repeat(64), caption: 'Example' }
+    const parse = (option: object) => askUserQuestionItemSchema.parse({
+      id: 'q', question: 'Choose', options: [{ label: 'A', ...option }],
+    })
+    expect(parse({ imagePreview }).options?.[0]).toMatchObject({ label: 'A', imagePreview })
+    for (const invalid of [
+      { imagePreview: { ...imagePreview, attachmentId: 'https://example.invalid/image.png' } },
+      { imagePreview: { ...imagePreview, url: 'https://example.invalid/image.png' } },
+      { imagePreview: { kind: 'palette', colors: ['#000000', '#ffffff'] } },
+      { imagePreview, visual: { kind: 'palette', colors: ['#000000', '#ffffff'] } },
+      { visual: imagePreview },
+    ]) expect(() => parse(invalid)).toThrow()
+  })
+
   it('rejects an empty question batch (ask() guarantees at least one, so an empty frame is host breakage)', () => {
     expect(() => muxFrameSchema.parse({ type: 'question/requested', sessionId: 's', questions: [] })).toThrow()
   })

@@ -3756,7 +3756,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AskUserQuestionVisual',
-    declaration: 'export type AskUserQuestionVisual = {\n    kind: \'palette\';\n    colors: string[];\n    caption?: string;\n} | {\n    kind: \'comparison\';\n    metrics: {\n        label: string;\n        value: string;\n    }[];\n    caption?: string;\n};',
+    declaration: 'export type AskUserQuestionVisual = {\n    kind: \'palette\';\n    colors: string[];\n    caption?: string;\n} | {\n    kind: \'comparison\';\n    metrics: {\n        label: string;\n        value: string;\n    }[];\n    caption?: string;\n} | {\n    kind: \'image\';\n    attachmentId: string;\n    caption?: string;\n};',
   },
   {
     name: 'AssembleContext',

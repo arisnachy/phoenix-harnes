@@ -206,6 +206,17 @@ describe('read_image happy path', () => {
     expect(Buffer.from(stored.data)).toEqual(PNG_1X1)
   })
 
+  it('exposes the durable opaque ID only when an Ask preview is requested', async () => {
+    await writeFile(join(dir, 'red.png'), PNG_1X1)
+    const ctx = await setup()
+    const normal = await readImage(ctx, { file_path: 'red.png' }, agentOn('vision-model'))
+    expect(normal.isError).toBe(false)
+    expect(text(normal)).not.toContain('<attachment_id>')
+    const preview = await readImage(ctx, { file_path: 'red.png', for_question: true }, agentOn('vision-model'))
+    expect(preview.isError).toBe(false)
+    const image = preview.content[1] as { type: string; attachment: ImageAttachmentRef }
+    expect(text(preview)).toContain('<attachment_id>' + image.attachment.attachmentId + '</attachment_id>')
+  })
   it('emits fs/observed for the read image', async () => {
     await writeFile(join(dir, 'red.png'), PNG_1X1)
     const ctx = await setup()

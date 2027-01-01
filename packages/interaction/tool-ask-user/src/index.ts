@@ -21,6 +21,7 @@ const description = 'Ask the user a concise question when you need confirmation,
   + 'If the user wants to decide personally or says to wait for their choice, set require_human=true: do not use an automatic answer or proceed without them. '
   + 'An automatic answer is only a decision for this step: it never completes, cancels, or blocks an active mission. '
   + 'Use it, change strategy when needed, and continue until the requested deliverable is verified. '
+  + 'For a visual comparison, use native option visuals: palette, comparison, or a bounded same-session raster attachmentId from read_image with for_question=true. Never pass URLs or paths to the question. '
   + 'For health symptoms, history, medication, consent, finances or other sensitive questions set sensitive=true: expiry then returns no answer, never an inferred fact or consent.'
 
 function explicitlyWaitsForHuman(exec: ToolRunContext): boolean {
@@ -76,11 +77,12 @@ export function apply(ctx: Context): void {
                   description: { type: 'string', description: 'One sentence explaining the tradeoff or impact.' },
                   visual: {
                     type: 'object',
-                    description: 'Optional native palette (2-5 HEX colors) or comparison (1-4 literal label/value metrics). No URLs, CSS or executable content.',
+                    description: 'Optional native palette, literal comparison metrics, or same-session raster image with an opaque attachmentId. No URLs, paths, CSS or executable content.',
                     additionalProperties: false,
                     properties: {
-                      kind: { type: 'string', required: true, enum: ['palette', 'comparison'] },
+                      kind: { type: 'string', required: true, enum: ['palette', 'comparison', 'image'] },
                       caption: { type: 'string', description: 'Optional short caption.' },
+                      attachmentId: { type: 'string', description: 'Image only: sha256 attachment ID from a visible same-session image. Use read_image with for_question=true to get it.' },
                       colors: { type: 'array', items: { type: 'string' }, description: 'Palette only: 2-5 #RRGGBB colors.' },
                       metrics: { type: 'array', description: 'Comparison only: 1-4 factual label/value pairs.',
                         items: { type: 'object', additionalProperties: false, properties: {
@@ -144,7 +146,7 @@ export function apply(ctx: Context): void {
       if (args.questions.some(question => question.options?.some(
         option => option.visual !== undefined && !isAskUserQuestionVisual(option.visual),
       ))) {
-        throw new ToolArgsError(['Unsupported option visual. Use bounded HEX colors or literal comparison label/value pairs.'])
+        throw new ToolArgsError(['Unsupported option visual. Use bounded HEX colors, literal comparison label/value pairs, or a same-session image attachment ID.'])
       }
       const humanWait = explicitlyWaitsForHuman(exec)
       const result = await ctx.userQuestions.ask({

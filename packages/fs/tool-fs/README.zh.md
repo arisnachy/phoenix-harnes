@@ -173,3 +173,7 @@ Use the edit tool for targeted changes to existing UTF-8 text files. It replaces
 - **工具结果卡片没有内嵌图像预览**：UI 表面以通用形式渲染图像结果（持久引用而非像素）；内嵌渲染延后到 UI 包处理。
 - **没有附件局部读取工具**：图片具有文件路径时，agent 可以用其他可用工具裁剪。粘贴或拖入但没有路径的图片无法按更高分辨率重新读取。
 - **没有超时接口**：`read`/`write`/`edit` 不接受超时参数，也不声明 `timeout-policy` 预算；取消只通过 `exec.signal` 传递（见[提供方理由](../README.zh.md#no-timeouts-on-file-io)）。
+
+### 可选的 Ask 预览引用
+
+原生图像读取设置 `for_question: true` 后，元数据封套会包含已有的不透明附件 ID。默认输出不变。提问服务独立授权当前会话可见的图像；设置此参数不会扩大文件系统权限。

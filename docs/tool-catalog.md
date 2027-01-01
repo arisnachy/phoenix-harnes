@@ -58,7 +58,7 @@ This table connects model-visible tool names to the plugin package and service s
 
 ### `ask_user_question`
 
-Ask the user a concise question when you need confirmation, a choice, or missing information before proceeding. Send one or more questions, each with a stable id that will be echoed in the answer. For a low-risk decision where the user permits autonomous continuation, Phoenix applies the safest recommended option after one minute. If the user wants to decide personally or says to wait for their choice, set require_human=true: do not use an automatic answer or proceed without them. An automatic answer is only a decision for this step: it never completes, cancels, or blocks an active mission. Use it, change strategy when needed, and continue until the requested deliverable is verified. For health symptoms, history, medication, consent, finances or other sensitive questions set sensitive=true: expiry then returns no answer, never an inferred fact or consent.
+Ask the user a concise question when you need confirmation, a choice, or missing information before proceeding. Send one or more questions, each with a stable id that will be echoed in the answer. For a low-risk decision where the user permits autonomous continuation, Phoenix applies the safest recommended option after one minute. If the user wants to decide personally or says to wait for their choice, set require_human=true: do not use an automatic answer or proceed without them. An automatic answer is only a decision for this step: it never completes, cancels, or blocks an active mission. Use it, change strategy when needed, and continue until the requested deliverable is verified. For a visual comparison, use native option visuals: palette, comparison, or a bounded same-session raster attachmentId from read_image with for_question=true. Never pass URLs or paths to the question. For health symptoms, history, medication, consent, finances or other sensitive questions set sensitive=true: expiry then returns no answer, never an inferred fact or consent.
 
 ```json
 {
@@ -104,19 +104,24 @@ Ask the user a concise question when you need confirmation, a choice, or missing
                 },
                 "visual": {
                   "type": "object",
-                  "description": "Optional native palette (2-5 HEX colors) or comparison (1-4 literal label/value metrics). No URLs, CSS or executable content.",
+                  "description": "Optional native palette, literal comparison metrics, or same-session raster image with an opaque attachmentId. No URLs, paths, CSS or executable content.",
                   "additionalProperties": false,
                   "properties": {
                     "kind": {
                       "type": "string",
                       "enum": [
                         "palette",
-                        "comparison"
+                        "comparison",
+                        "image"
                       ]
                     },
                     "caption": {
                       "type": "string",
                       "description": "Optional short caption."
+                    },
+                    "attachmentId": {
+                      "type": "string",
+                      "description": "Image only: sha256 attachment ID from a visible same-session image. Use read_image with for_question=true to get it."
                     },
                     "colors": {
                       "type": "array",
@@ -931,6 +936,10 @@ Read a PNG/JPEG/WebP/GIF file and return the image itself. Harness validates and
     "file_path": {
       "type": "string",
       "description": "Path to the image file, resolved by the filesystem backend."
+    },
+    "for_question": {
+      "type": "boolean",
+      "description": "For a visual ASK choice, expose the opaque same-session attachment ID. Not a file path or URL."
     }
   },
   "required": [

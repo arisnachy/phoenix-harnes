@@ -22,6 +22,7 @@ import type {
   AskUserQuestionAnswer, AskUserQuestionItem, QuestionDeadline,
 } from './types.ts'
 import { isAskUserQuestionVisual } from './types.ts'
+import { authorizeQuestionImageOptions } from './image-options.ts'
 
 export type {
   AskUserQuestionAnswer, AskUserQuestionAnswerItem, AskUserQuestionIntent, AskUserQuestionItem,
@@ -167,6 +168,9 @@ export class UserQuestionService extends Service {
           `question ${question.id} declares intent ${intent.kind} without the detail it reviews`,
           'BAD_INTENT')
       }
+    }
+    if (!authorizeQuestionImageOptions(request.questions, agent)) {
+      throw new UserQuestionError('Image options must refer to bounded raster images already visible in this conversation.', 'BAD_VISUAL')
     }
     if (this.provider === undefined) {
       throw new UserQuestionError('no user-questions provider is registered', 'NO_PROVIDER')

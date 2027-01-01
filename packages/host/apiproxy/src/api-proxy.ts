@@ -1631,6 +1631,19 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     broadcast({ type: 'session/queue', sessionId: session.id, items: queueItems(agent, event.data) })
   })
 
+  /** Project authorized images on an additive wire field so older clients keep their labels. */
+  function questionWireOptions(questions: readonly AskUserQuestionItem[]) {
+    return questions.map(question => question.options === undefined ? question : ({
+      ...question,
+      options: question.options.map(({ label, description, recommended, visual }) => ({
+        label,
+        ...description === undefined ? {} : { description },
+        ...recommended === undefined ? {} : { recommended },
+        ...visual === undefined ? {} : visual.kind === 'image' ? { imagePreview: visual } : { visual },
+      })),
+    }))
+  }
+
   /** Remove a wait before settling it: synchronous deletion makes the first claimant win. */
   function claimQuestion(pending: PendingQuestion, outcome: 'answered' | 'cancelled'): void {
     pendingQuestions.delete(pending.rpcId)
@@ -1676,7 +1689,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         const envelope: RpcRequest<MuxFrame> = {
           rpcId,
           payload: {
-            type: 'question/requested', sessionId, questions: request.questions,
+            type: 'question/requested', sessionId, questions: questionWireOptions(request.questions),
             ...request.deadline === undefined ? {} : { deadline: request.deadline },
           },
         }
@@ -4311,7 +4324,7 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
             rpcId: pending.rpcId,
             payload: {
               type: 'question/requested', sessionId: pending.sessionId,
-              questions: pending.questions,
+              questions: questionWireOptions(pending.questions),
               ...pending.deadline === undefined ? {} : { deadline: pending.deadline },
             },
           })
