@@ -204,6 +204,15 @@ describe('tool-living', () => {
     const amplifierSchema = root.tools.schemas().find(item => item.name === 'phoenix_amplifier')
     expect(amplifierSchema?.description).toContain('calculate')
     expect(amplifierSchema?.description).toContain('sort-number')
+    const params = amplifierSchema?.parameters.properties as Record<string, { description?: string }> | undefined
+    const example = /Numeric table example payload: (.+?) End example\./u.exec(params?.payload?.description ?? '')
+    expect(example?.[1]).toBeDefined()
+    const examplePayload: unknown = JSON.parse(example?.[1] ?? '{}')
+    const exampleReceipt = await root.tools.execute({ name: 'phoenix_amplifier', callId: CallId('qa-worked-table-example'),
+      arguments: { operation: 'table-recipe-test', payload: examplePayload }, signal: new AbortController().signal })
+    expect(exampleReceipt.isError).toBe(false)
+    if (exampleReceipt.isError || typeof exampleReceipt.value !== 'string') throw Error('Expected executable worked example')
+    expect(JSON.parse(exampleReceipt.value)).toMatchObject({ kind: 'table', passed: 3, persistent: false, externalPermissions: false })
     const numericPayload = { id: 'rank-utility', title: 'Rank synthetic scores', kind: 'table', columns: ['gain', 'cost'],
       steps: [{ op: 'calculate', output: 'score', operator: 'div', args: [{ column: 'gain' }, { column: 'cost' }] }],
       fixtures: [2, 4, 6].map(gain => ({ inputs: { rows: [{ gain: String(gain), cost: '2' }] },

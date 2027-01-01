@@ -187,7 +187,8 @@ describe('bounded numeric table calculations', () => {
   it('rejects overwriting input columns, unsafe operands and extra fields without registering anything', () => {
     const factory = new SessionToolFactory()
     const create = (step: unknown) => factory.execute('numeric-table-b', 'create', JSON.stringify({ ...numericTable, steps: [step] }))
-    expect(() => create({ ...numericTable.steps[0], output: 'utility' })).toThrow('FACTORY_TABLE_COLUMN')
+    expect(() => create({ ...numericTable.steps[0], output: 'utility' })).toThrow(/FACTORY_TABLE_COLUMN.*new output column/u)
+    expect(() => create({ ...numericTable.steps[0], args: [{ column: 'future_score' }, 2] })).toThrow(/FACTORY_TABLE_COLUMN.*active column/u)
     expect(() => create({ ...numericTable.steps[0], args: [{ column: '__proto__' }, 2] })).toThrow('FACTORY_TABLE_COLUMN')
     expect(() => create({ ...numericTable.steps[0], args: ['2+2', 2] })).toThrow('FACTORY_TABLE_NUMBER')
     expect(() => create({ ...numericTable.steps[0], code: 'eval' })).toThrow('FACTORY_TABLE_STEP')

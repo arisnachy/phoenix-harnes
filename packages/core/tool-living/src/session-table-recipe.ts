@@ -78,7 +78,8 @@ function parseSteps(value: unknown, input: string[]): { steps: Transform[]; outp
   let output = [...input]
   const activeColumn = (name: unknown): string => {
     const key = column(name)
-    if (!output.includes(key)) throw Error('FACTORY_TABLE_COLUMN')
+    if (!output.includes(key)) throw Error('FACTORY_TABLE_COLUMN: reference an active column from inputs or earlier calculate steps, ' +
+      'not a projected-away or future column')
     return key
   }
   const steps = value.map((raw: unknown): Transform => {
@@ -102,7 +103,9 @@ function parseSteps(value: unknown, input: string[]): { steps: Transform[]; outp
     if (op === 'calculate' && exact(raw, ['op', 'output', 'operator', 'args'])
       && numericOperators.includes(raw.operator as NumericOperator) && Array.isArray(raw.args) && raw.args.length === 2) {
       const name = column(raw.output)
-      if (input.includes(name) || output.includes(name) || output.length >= MAX_COLUMNS) throw Error('FACTORY_TABLE_COLUMN')
+      if (input.includes(name) || output.includes(name)) throw Error('FACTORY_TABLE_COLUMN: calculate requires a new output column, ' +
+        'not an existing input or active output')
+      if (output.length >= MAX_COLUMNS) throw Error('FACTORY_TABLE_COLUMN: maximum 12 active columns; project unused columns first')
       const operand = (value: unknown): NumericOperand => {
         if (isRecord(value) && exact(value, ['column'])) return { column: activeColumn(value.column) }
         return boundedNumber(value)
