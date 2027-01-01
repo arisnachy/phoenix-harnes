@@ -4,6 +4,12 @@ import {
   type AskUserQuestionItem,
 } from './types.ts'
 
+/** Defensive runtime check without widening the typed session arrays to any[]. */
+function hasRuntimeSurface(events: unknown, surface: unknown): boolean {
+  return Array.isArray(events) && surface !== null && typeof surface === 'object'
+    && Array.isArray((surface as { nodes?: unknown }).nodes)
+}
+
 /** Collect only still-visible, finalized user or successful tool image blocks. */
 function collectImageRefs(content: unknown, requested: Set<string>, found: Map<string, number>, depth = 0): boolean {
   if (!Array.isArray(content) || depth > 4) return true
@@ -45,7 +51,7 @@ export function authorizeQuestionImageOptions(questions: readonly AskUserQuestio
   if (!requested.size) return true
   if (agent === undefined) return false
   const { events, surface } = agent.session
-  if (!Array.isArray(events) || !Array.isArray(surface?.nodes)) return false
+  if (!hasRuntimeSurface(events, surface)) return false
   const found = new Map<string, number>()
   for (let i = surface.nodes.length - 1; i >= 0 && found.size !== requested.size; i--) {
     const seq = surface.nodes[i]
@@ -53,7 +59,7 @@ export function authorizeQuestionImageOptions(questions: readonly AskUserQuestio
     const event = events[seq]
     if (event?.type === 'user/message' && event.data.source.kind === 'user') {
       if (!collectImageRefs(event.data.content, requested, found)) return false
-    } else if (event?.type === 'tool/result' && event.data.message.isError !== true && event.data.error === undefined) {
+    } else if (event?.type === 'tool/result' && event.data.error === undefined && event.data.message.content[0].isError !== true) {
       if (!collectImageRefs(event.data.message.content, requested, found)) return false
     }
   }
