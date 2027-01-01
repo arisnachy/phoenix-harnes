@@ -71,6 +71,8 @@ Host integration 通过 `ctx.get('googleApi')` 显式取得 broker，再调用 `
 
 对于可信的 Host 专用多服务变更序列，`nativeWorkspaceTransaction<T>` 接收固定的 `GoogleWorkspaceService` 集合及使用有界请求器的回调。所需 scope 必须已存在于同一个有效的原生 OAuth 授权中。开始前和每次请求前都检查持久授权；取消、权限变化、过期或凭据轮换时停止后续请求。请求器不会切换账户、在操作中刷新授权或自动重试写入；回调结束后即关闭。面向模型的编辑仍必须通过常规工具完整审批；该方法本身不授予权限。
 
+对于可信的后台读取，Host 专用的 nativeWorkspaceReadTransaction<T> 可在固定授权前续期现有原生授权，但不会替换账户、允许写操作或在回调中续期。续期前，持久化授权必须仍与内存授权匹配；续期结果采用条件提交，以免延迟响应恢复已撤销或替换的授权。绑定账户的调用方必须先验证当前账户身份，再读取获准的确切资源。
+
 Google installed application 不支持 incremental authorization，因此挂载的 provider 会在一次浏览器授权中请求配置的 suite scope 集合。但它会在 Host 内存中保留 Google **实际** 返回的 scopes，而不是假设用户同意了全部权限。未获授权 scope 对应的能力会以 `GOOGLE_SCOPE_DENIED` fail closed；如果用户希望更改授权范围，可以明确重新连接。在同一个 PHOENIX 进程内，接近过期的 access token 会由 Host broker 刷新；refresh-token rotation 只存在于 Host 内存中，绝不持久化。使用 sensitive/restricted scopes 的部署仍必须满足 Google 的 OAuth verification 要求。
 
 当前 Windows restricted-token sandbox 限制写操作，但不限制读操作，因此不能把 `$DSH_HOME/.credentials.yaml` 变成 secret vault。不得在 `credentials-local` 上重新启用 durable Google refresh token。要实现安全的持久化，必须使用独立 credential broker，其存储与 IPC 对任意同 UID 的模型/工具进程不可访问。

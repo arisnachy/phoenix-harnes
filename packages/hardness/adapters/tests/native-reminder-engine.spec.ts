@@ -1,4 +1,4 @@
-import { describe,expect,it } from 'vitest'
+import { describe,expect,it,vi } from 'vitest'
 import { mkdtemp,rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname,join,resolve } from 'node:path'
@@ -49,14 +49,18 @@ describe('native reminders on the persistent proactivity engine',()=>{
     expect(await engine.list()).toEqual([])
   })
   it('keeps generic updates from turning a native reminder into a task instruction',async()=>{
-    const engine=new ProactivityEngine(new MemoryProactivityStore(),{ execute:async()=>({}) })
-    const first=await engine.create(input)
-    const edited=await engine.update(first.id,{ instruction:'Run a tool instead' })
-    expect(edited.nativeReminderText).toBe('Run a tool instead')
-    expect(edited.instruction).toBe(instruction)
-    await expect(engine.update(first.id,{ catchUp:'all' })).rejects.toThrow('reminder')
-    const moved=await engine.update(first.id,{ runAt:'2027-01-01T10:00:00.000-04:00' })
-    expect(moved.nativeReminderText).toBe('Run a tool instead')
-    expect(moved.instruction).toBe(instruction)
+    vi.useFakeTimers({ toFake:['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-12-31T08:00:00.000-04:00'))
+      const engine=new ProactivityEngine(new MemoryProactivityStore(),{ execute:async()=>({}) })
+      const first=await engine.create(input)
+      const edited=await engine.update(first.id,{ instruction:'Run a tool instead' })
+      expect(edited.nativeReminderText).toBe('Run a tool instead')
+      expect(edited.instruction).toBe(instruction)
+      await expect(engine.update(first.id,{ catchUp:'all' })).rejects.toThrow('reminder')
+      const moved=await engine.update(first.id,{ runAt:'2027-01-01T10:00:00.000-04:00' })
+      expect(moved.nativeReminderText).toBe('Run a tool instead')
+      expect(moved.instruction).toBe(instruction)
+    } finally { vi.useRealTimers() }
   })
 })

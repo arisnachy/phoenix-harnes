@@ -6,6 +6,8 @@ Model-facing Gmail, Google Calendar, Google Drive, and bounded advanced Google W
 
 The dedicated tools cover Gmail search/read/send, Calendar event listing/creation, Drive and Contacts search, and bounded Docs, Sheets, and Slides reads, plus explicit private-copy Docs text append and new private styled Docs creation. `google_workspace_request` is the escape hatch for Workspace operations not yet represented by a dedicated tool; it still accepts only one enumerated Google service and a relative path under that service.
 
+A reviewed google_calendar_create_event also requests a private local Phoenix reminder 30 minutes before the confirmed event by default (reminder_minutes, integer 0–10080; remind_in_phoenix=false opts out). The native linked path pins the same account and calendar for the write and returns a separate phoenixReminder receipt. A confirmed appointment is never duplicated when the local notice cannot be scheduled. At delivery the Host revalidates the exact event using the same account, reschedules a moved appointment, suppresses a cancelled/unverified event, and does not wake the LLM. Existing Google alerts are not modified. A non-native connector may create the reviewed appointment but reports the local linked reminder as unavailable.
+
 ## Dedicated document reads
 
 - `google_docs_read` accepts an exact document ID or canonical sharing URL and returns bounded tab text and tables. Metadata-only mode lists tab identities without body content. Partial projections are explicit.

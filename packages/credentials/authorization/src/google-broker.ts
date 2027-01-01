@@ -69,6 +69,12 @@ interface GoogleGrant {
   scopes: readonly string[]
 }
 
+function sameGoogleGrant(left: GoogleGrant | undefined, right: GoogleGrant): boolean {
+  return left !== undefined && left.accessToken === right.accessToken && left.refreshToken === right.refreshToken
+    && left.expiresAt === right.expiresAt && left.scopes.length === right.scopes.length
+    && right.scopes.every(scope => left.scopes.includes(scope))
+}
+
 interface DurableGoogleGrantV1 {
   provider: 'google-oauth'
   version: 1
@@ -206,6 +212,77 @@ export interface GoogleApiResponse {
   ok: boolean
   contentType?: string
   body: string
+}
+
+/** Provider-confirmed calendar identity, for internal scheduling only. */
+export interface GoogleCalendarIdentity {
+  readonly accountKey: string
+  readonly calendarId: string
+}
+
+/** Host-only linkage from one reviewed creation to a persistent owner notice. */
+export interface GoogleCalendarReminderScheduler {
+  link(input: {
+    readonly identity: GoogleCalendarIdentity
+    readonly ownerAgentId: string
+    readonly leadMinutes: number
+    readonly event: unknown
+  }): Promise<{ readonly taskId: string; readonly runAt: string } | undefined>
+}
+
+// Privately scoped to this Host graph, not a Cordis service or model-visible tool.
+const calendarReminderSchedulers = new WeakMap<Context, { readonly scheduler: GoogleCalendarReminderScheduler }>()
+
+/** Register the trusted Host's reminder linker for its own root graph.
+ * @param ctx - Host context used to identify the root graph.
+ * @param scheduler - Local scheduler restricted to reviewed calendar creation.
+ * @returns Idempotent disposer that cannot remove a later registration.
+ */
+export function installGoogleCalendarReminderScheduler(ctx: Context, scheduler: GoogleCalendarReminderScheduler): () => void {
+  const root = ctx.root
+  if (calendarReminderSchedulers.has(root)) throw Error('Calendar reminder scheduler is already installed')
+  const registration = { scheduler }
+  calendarReminderSchedulers.set(root, registration)
+  return () => {
+    if (calendarReminderSchedulers.get(root) === registration) calendarReminderSchedulers.delete(root)
+  }
+}
+
+/** Resolve only the trusted scheduler in the calling Host graph.
+ * @param ctx - Context of the reviewed Workspace tool.
+ * @returns The optional private scheduler, never a model-callable service.
+ */
+export function getGoogleCalendarReminderScheduler(ctx: Context): GoogleCalendarReminderScheduler | undefined {
+  return calendarReminderSchedulers.get(ctx.root)?.scheduler
+}
+
+function calendarIdentifier(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 1024
+    && /^[A-Za-z0-9_.@+\-]+$/u.test(value) && value !== '.' && value !== '..'
+}
+
+/**
+ * Read the actual calendar account and target while the native broker pins the same authorization.
+ * @param request - Host-only requester scoped to the existing Calendar permission.
+ * @param calendar - Exact requested calendar id, or the primary alias.
+ * @returns A hashed account binding and canonical provider calendar id.
+ */
+export async function readNativeCalendarIdentity(request: (input: GoogleApiRequest) => Promise<GoogleApiResponse>,
+  calendar: string): Promise<GoogleCalendarIdentity> {
+  if (!calendarIdentifier(calendar)) throw Error('Invalid calendar identity')
+  const readId = async (id: string): Promise<string> => {
+    const result = await request({ service: 'calendar', path: 'calendars/' + encodeURIComponent(id) + '?fields=id' })
+    if (!result.ok || result.status < 200 || result.status >= 300 || result.body.length > 8192) throw Error('Calendar identity unavailable')
+    const row: unknown = JSON.parse(result.body)
+    if (!row || typeof row !== 'object' || !('id' in row) || !calendarIdentifier(row.id) || row.id === 'primary') {
+      throw Error('Unverified calendar identity')
+    }
+    return row.id
+  }
+  const primary = await readId('primary')
+  const calendarId = calendar === 'primary' || calendar === primary ? primary : await readId(calendar)
+  if (calendar !== 'primary' && calendarId !== calendar) throw Error('Calendar identity changed')
+  return { accountKey: createHash('sha256').update('phoenix-google-calendar-account-v1:' + primary).digest('hex'), calendarId }
 }
 
 interface LoopbackReceiver {
@@ -672,10 +749,7 @@ export default class GoogleApiBroker extends Service {
     const stillAuthorized = async (): Promise<boolean> => {
       const stored = await this.ctx.credentials.readRecord(GOOGLE_ACCOUNT_KEY)
       const durable = stored?.kind === 'grant' ? durableGoogleGrant(stored.payload) : undefined
-      return this.grant === initial && durable !== undefined
-        && durable.accessToken === initial.accessToken && durable.refreshToken === initial.refreshToken
-        && durable.expiresAt === initial.expiresAt && durable.scopes.length === initial.scopes.length
-        && initial.scopes.every(scope => durable.scopes.includes(scope))
+      return this.grant === initial && sameGoogleGrant(durable, initial)
     }
     if (!await stillAuthorized()) throw new AuthorizationError('Google native authorization is no longer current.', 'GOOGLE_TRANSACTION_CLOSED')
     let open = true
@@ -703,6 +777,46 @@ export default class GoogleApiBroker extends Service {
       return { status: response.status, ok: response.ok, ...(contentType === undefined ? {} : { contentType }), body }
     }
     try { return await operation(pinned) } finally { open = false }
+  }
+
+  /**
+   * Renew an already authorized native grant before a pinned READ-ONLY background operation.
+   * No CLI fallback, no mutation, no refresh during the callback. Account-bound callers must
+   * verify the current account identity before reading the exact authorized resource.
+   * @param services - Previously granted Google services needed for the read.
+   * @param operation - Host-only read sequence accepting a scoped requester.
+   * @param signal - Optional cancellation for the whole sequence.
+   * @returns The bounded operation's result.
+   */
+  async nativeWorkspaceReadTransaction<T>(services: readonly GoogleWorkspaceService[],
+    operation: (request: (request: GoogleApiRequest) => Promise<GoogleApiResponse>) => Promise<T>,
+    signal?: AbortSignal): Promise<T> {
+    await this.startupRestore
+    signal?.throwIfAborted()
+    if (await this.openClawMarkerAccount() !== undefined) {
+      throw new AuthorizationError('A native Google session is required for this read.', 'GOOGLE_NATIVE_REQUIRED')
+    }
+    const initial = this.grant
+    if (initial === undefined) throw new AuthorizationError('Google is not signed in.', 'GOOGLE_REAUTH_REQUIRED')
+    if (services.length === 0 || services.some(service => !Object.hasOwn(SERVICES, service)
+      || !initial.scopes.includes(SERVICES[service].scope))) {
+      throw new AuthorizationError('Google permission for the read was not granted.', 'GOOGLE_SCOPE_DENIED')
+    }
+    const stored = await this.ctx.credentials.readRecord(GOOGLE_ACCOUNT_KEY)
+    const durable = stored?.kind === 'grant' ? durableGoogleGrant(stored.payload) : undefined
+    if (this.grant !== initial || !sameGoogleGrant(durable, initial)) {
+      throw new AuthorizationError('Google native authorization is no longer current.', 'GOOGLE_TRANSACTION_CLOSED')
+    }
+    const first = services[0]
+    if (first !== undefined && initial.expiresAt <= internals.now() + EXPIRY_SKEW_MS) {
+      await this.refresh(initial, SERVICES[first].scope, signal, true)
+    }
+    return this.nativeWorkspaceTransaction(services, async request => operation(async (input) => {
+      if ((input.method ?? 'GET').toUpperCase() !== 'GET' || input.upload === true || input.body != null) {
+        throw new AuthorizationError('Background native read transactions cannot mutate Google Workspace.', 'GOOGLE_SCOPE_DENIED')
+      }
+      return request(input)
+    }), signal)
   }
 
   /**
@@ -901,17 +1015,21 @@ export default class GoogleApiBroker extends Service {
     return this.refresh(current, requiredScope, signal)
   }
 
-  private async refresh(current: GoogleGrant, requiredScope: string, signal?: AbortSignal): Promise<GoogleGrant> {
+  private async refresh(current: GoogleGrant, requiredScope: string, signal?: AbortSignal, strictNative = false): Promise<GoogleGrant> {
     const checkScope = (next: GoogleGrant): GoogleGrant => {
       if (!next.scopes.includes(requiredScope)) {
         throw new AuthorizationError('Google permission for this capability was not granted', 'GOOGLE_SCOPE_DENIED')
       }
       return next
     }
-    if (this.refreshInFlight !== undefined) return this.refreshInFlight.then(checkScope)
+    if (this.refreshInFlight !== undefined) {
+      if (strictNative) throw new AuthorizationError('Another Google refresh is in progress; retry the read later.', 'GOOGLE_TRANSACTION_CLOSED')
+      return this.refreshInFlight.then(checkScope)
+    }
     // A concurrent request may have already refreshed this grant. Do not
     // re-send its superseded refresh token, which can trigger invalid_grant.
     if (this.grant !== undefined && this.grant.accessToken !== current.accessToken) {
+      if (strictNative) throw new AuthorizationError('Google authorization changed before refresh.', 'GOOGLE_TRANSACTION_CLOSED')
       return checkScope(this.grant)
     }
     const refreshToken = current.refreshToken
@@ -923,7 +1041,7 @@ export default class GoogleApiBroker extends Service {
     const running = (async () => {
       const clientId = await this.resolveClientId()
       const clientSecret = await this.resolveClientSecret()
-      return this.refreshGrant(current, clientId, clientSecret, refreshToken, signal)
+      return this.refreshGrant(current, clientId, clientSecret, refreshToken, signal, strictNative)
     })().finally(() => {
       if (this.refreshInFlight === running) this.refreshInFlight = undefined
     })
@@ -983,6 +1101,7 @@ export default class GoogleApiBroker extends Service {
     clientSecret: string | undefined,
     refreshToken: string,
     signal?: AbortSignal,
+    strictNative = false,
   ): Promise<GoogleGrant> {
     const response = await internals.fetch(GOOGLE_TOKEN_ENDPOINT, {
       method: 'POST',
@@ -998,6 +1117,9 @@ export default class GoogleApiBroker extends Service {
     })
     if (!response.ok) {
       if (await revokedGoogleRefreshToken(response)) {
+        // A background read cannot establish whether a different durable token belongs to the
+        // same person. Leave the durable authorization untouched and let the owner reconnect.
+        if (strictNative) throw new AuthorizationError('Google rejected the native background refresh.', 'GOOGLE_REAUTH_REQUIRED')
         // Side-by-side old/new Hosts may have rotated the refresh token in
         // the same durable store. Adopt that newer grant instead of deleting
         // the account or telling the user to authorize again.
@@ -1032,12 +1154,15 @@ export default class GoogleApiBroker extends Service {
       expiresAt: internals.now() + token.expires_in * 1000,
       scopes: token.scope === undefined ? current.scopes : parseGrantedScopes(token.scope),
     }
-    await this.persistGrant(next)
+    // Conditional commit prevents a delayed refresh response from restoring a revoked grant
+    // or overwriting a different grant installed while the request was in flight.
+    await this.persistGrant(next, current)
+    if (this.grant !== current) throw new AuthorizationError('Google authorization changed during refresh.', 'GOOGLE_TRANSACTION_CLOSED')
     this.grant = next
     return next
   }
 
-  private async persistGrant(grant: GoogleGrant): Promise<void> {
+  private async persistGrant(grant: GoogleGrant, expected?: GoogleGrant): Promise<void> {
     const payload: DurableGoogleGrantV1 = {
       provider: 'google-oauth',
       version: GOOGLE_GRANT_VERSION,
@@ -1046,10 +1171,16 @@ export default class GoogleApiBroker extends Service {
       expiresAt: grant.expiresAt,
       scopes: [...grant.scopes],
     }
-    await this.ctx.credentials.modifyRecord(GOOGLE_ACCOUNT_KEY, () => Promise.resolve({
-      kind: 'grant',
-      payload,
-    }))
+    let committed = false
+    await this.ctx.credentials.modifyRecord(GOOGLE_ACCOUNT_KEY, (current) => {
+      if (expected !== undefined) {
+        const durable = current?.kind === 'grant' ? durableGoogleGrant(current.payload) : undefined
+        if (this.grant !== expected || !sameGoogleGrant(durable, expected)) return Promise.resolve(undefined)
+      }
+      committed = true
+      return Promise.resolve({ kind: 'grant', payload })
+    })
+    if (!committed) throw new AuthorizationError('Google authorization changed during refresh.', 'GOOGLE_TRANSACTION_CLOSED')
   }
 
   /** Read the durable, secret-free OpenClaw account adoption marker. */

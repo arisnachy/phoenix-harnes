@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { calendarReminderKey, calendarReminderText, parseCalendarReminderBinding, type CalendarReminderBinding, type CalendarReminderRevalidation } from './calendar-reminder-binding.ts'
 import type { BackgroundResourceGate } from './background-resource-governor.ts'
 import { matchesInitiativeDraftFile, type InitiativeDraft, type InitiativeDraftFile } from './initiative-draft.ts'
 import { INITIATIVE_OUTPUT_GUIDE, INITIATIVE_OUTPUT_SCHEMA, INITIATIVE_DRAFT_OUTPUT_GUIDE, INITIATIVE_DRAFT_OUTPUT_SCHEMA, initiativeSummary, observedInitiativeTools, prepareInitiativeDraft, NO_MATERIAL_UPDATE } from './initiative-proposal.ts'
@@ -90,6 +91,8 @@ export interface ProactivityRuntimeConfig {
   /** Protect recurring local inference without interrupting foreground user work. */
   readonly backgroundResources?: BackgroundResourceGate
   readonly executeResident?: (input: ProactivityExecution) => ProactivityExecutionResult
+  /** Fresh exact calendar event readback, through the original owner's authorized connector. */
+  readonly verifyCalendarReminder?: (binding: CalendarReminderBinding) => Promise<CalendarReminderRevalidation>
   /** Same-session completed companion messages, bounded and read-only. */
   readonly companionHistory?: (input: ProactivityExecution) => string
   /** Save only a committed, approved inert draft through the native attachment store. */
@@ -554,6 +557,47 @@ async function deliverNativeReminder(
   }finally{await lease.release()}
 }
 
+async function executeCalendarReminder(
+  agents: ProactivityAgentRegistry, input: ProactivityExecution, config: ProactivityRuntimeConfig,
+): Promise<ProactivityExecutionResult> {
+  const binding = parseCalendarReminderBinding(input.task.calendarReminder)
+  if (!binding || input.phase !== 'deliver' || input.task.targetAgentId !== binding.ownerAgentId
+    || input.task.nativeReminderText !== calendarReminderText(binding)) throw Error('Invalid calendar reminder association')
+  const defer = (): ProactivityExecutionResult => {
+    const next = Math.max(Date.now() + 300_000, Date.parse(input.scheduledFor) + 1000)
+    if (next >= Date.parse(binding.endAt)) return { summary: 'Calendar event could not be verified; no reminder delivered.', terminal: true }
+    return { summary: 'Calendar verification pending', calendarReschedule: { binding, runAt: new Date(next).toISOString(), text: calendarReminderText(binding) } }
+  }
+  let check: CalendarReminderRevalidation
+  try {
+    check = await config.verifyCalendarReminder?.(binding) ?? { kind: 'unverified' }
+  } catch {
+    return defer()
+  }
+  if (check.kind === 'unverified') return defer()
+  if (check.kind === 'cancelled') return { summary: 'Calendar event cancelled; no reminder delivered.', terminal: true }
+  if (check.kind === 'expired') return { summary: 'Calendar event expired; no reminder delivered.', terminal: true }
+  const plan = check.plan
+  const current = parseCalendarReminderBinding(plan.binding)
+  const run = Date.parse(plan.runAt)
+  if (!current || calendarReminderKey(current) !== calendarReminderKey(binding)
+    || current.leadMinutes !== binding.leadMinutes || calendarReminderText(current) !== plan.text
+    || !Number.isFinite(run) || new Date(run).toISOString() !== plan.runAt
+    || run < Date.parse(current.startAt) - current.leadMinutes * 60_000 || run >= Date.parse(current.endAt)) return defer()
+  const now = Date.now()
+  if (now >= Date.parse(current.endAt)) return { summary: 'Calendar event expired; no reminder delivered.', terminal: true }
+  if (run > now) return { summary: 'Calendar event rescheduled', calendarReschedule: { ...plan, binding: current } }
+  if (check.kind !== 'due') return defer()
+  // Persist any new title or appointment time before delivery. A second fresh read prevents stale notices.
+  if (current.title !== binding.title || current.startAt !== binding.startAt || current.endAt !== binding.endAt
+    || current.startOffset !== binding.startOffset) {
+    const next = Math.max(now + 1000, Date.parse(input.scheduledFor) + 1000)
+    if (next >= Date.parse(current.endAt)) return { summary: 'Calendar event expired; no reminder delivered.', terminal: true }
+    return { summary: 'Calendar event updated', calendarReschedule: { ...plan, binding: current, runAt: new Date(next).toISOString() } }
+  }
+  return deliverNativeReminder(agents, input, config)
+}
+
 async function confirmChat(parent: Agent, input: ProactivityExecution): Promise<void> {
   await parent.whenIdle()
   if (scheduledChatEvents(parent) !== undefined && !scheduledChatReceipt(parent, input)) throw Error('scheduled chat not confirmed')
@@ -578,6 +622,7 @@ export function createProactivityExecutor(
   if (cycleMaxMs > 86_400_000) throw new Error('companionCycleMaxMs must not exceed one day')
   return {
     async execute(input): Promise<ProactivityExecutionResult> {
+      if (input.task.calendarReminder !== undefined) return executeCalendarReminder(agents, input, config)
       if(input.task.nativeReminderText!==undefined)return deliverNativeReminder(agents,input,config)
       if (input.task.executionPolicy === 'companion-resident') {
         if (config.executeResident === undefined) throw new ProactivityDeferredError('Finix resident runtime unavailable')
@@ -833,6 +878,7 @@ function taskView(task: ProactivityTask): ProactivityTaskView {
     title: task.title,
     ...(task.visibility === 'visible' && task.createdBy !== 'system' && task.condition === undefined
       && task.preparationInstruction === undefined && task.missionScope === undefined && task.executionPolicy !== 'companion-resident'
+      && task.calendarReminder === undefined
       && (task.status === 'paused' || (task.status === 'scheduled' && Date.parse(task.nextRunAt) > Date.now()))
       ? { editable: true, instruction: task.nativeReminderText??task.instruction } : {}),
     ...(task.nativeReminderText===undefined?{}:{ nativeReminder:true as const }),
