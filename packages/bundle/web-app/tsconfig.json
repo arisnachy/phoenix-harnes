@@ -51,7 +51,7 @@
       "path": "../../interaction/mobile-access"
     },
     {
-      "path": "../../client/locale"
+      "path": "../../settings/settings"
     },
     {
       "path": "../../host/apiproxy"

@@ -1644,6 +1644,9 @@ importers:
       '@phoenix-ai/dsh-session-stats':
         specifier: workspace:^
         version: link:../../session/session-stats
+      '@phoenix-ai/dsh-settings':
+        specifier: workspace:^
+        version: link:../../settings/settings
       '@phoenix-ai/dsh-storage':
         specifier: workspace:^
         version: link:../../storage/storage

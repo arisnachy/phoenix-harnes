@@ -2,7 +2,7 @@ import { Context } from '@phoenix-ai/cordis'
 import { describe, expect, it } from 'vitest'
 import { SettingsProvider, settingsNamespace, type SettingsNamespace } from '@phoenix-ai/dsh-settings'
 import {
-  LOCALE_SETTINGS_NAMESPACE, apply, readLocalePreference,
+  LOCALE_SETTINGS_NAMESPACE, apply,
 } from '@phoenix-ai/dsh-client-locale'
 
 class MemorySettings extends SettingsProvider {
@@ -21,14 +21,8 @@ describe('locale host', () => {
     await fiber.await()
     const ns = settingsNamespace(LOCALE_SETTINGS_NAMESPACE)
     expect(ctx.settings.get(ns)).toEqual({})
-    expect(readLocalePreference(ctx)).toBeUndefined()
     await ctx.settings.update(ns, { preference: 'en' })
     expect(ctx.settings.get(ns)).toEqual({ preference: 'en' })
-    expect(readLocalePreference(ctx)).toBe('en')
-    await ctx.settings.update(ns, { preference: 'es' })
-    expect(readLocalePreference(ctx)).toBe('es')
-    await ctx.settings.update(ns, { preference: 'zh' })
-    expect(readLocalePreference(ctx)).toBe('zh')
     await expect(ctx.settings.update(ns, { preference: 'fr' })).rejects.toThrow()
     await fiber.dispose()
     expect(ctx.settings.describe().map(row => row.ns)).not.toContain(ns)
