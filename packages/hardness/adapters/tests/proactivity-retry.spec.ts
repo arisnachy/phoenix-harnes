@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryProactivityStore, ProactivityEngine } from '../src/proactivity-engine.ts'
 import { retryFailedProactivityTasks } from '../src/proactivity-runtime.ts'
+import { ensureFinixResident } from '../src/companion-resident.ts'
 
 describe('proactivity automatic retry', () => {
   afterEach(() => { vi.useRealTimers() })
@@ -69,6 +70,106 @@ describe('proactivity automatic retry', () => {
       retryMaxMs: 60_000,
     })).toBe(0)
     expect((await engine.get('bounded'))?.status).toBe('failed')
+  })
+  it('preserves the exhausted resident failure but re-arms the next regular cycle after restart', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2027-01-01T04:00:00.000Z'))
+    const store = new MemoryProactivityStore()
+    const failed = new ProactivityEngine(store, {
+      execute: async () => { throw new Error('local registry temporarily unavailable') },
+    }, { id: () => 'resident' })
+    await ensureFinixResident(failed, new Date())
+    await failed.runDue(new Date())
+    const before = await failed.get('resident')
+    expect(before?.status).toBe('failed')
+    const execute = vi.fn(async () => ({ summary: 'local observation' }))
+    const restarted = new ProactivityEngine(store, { execute })
+    const policy = { maxAttempts: 1, retryBaseMs: 1_000, retryMaxMs: 60_000 }
+    vi.setSystemTime(new Date('2027-01-01T04:00:00.999Z'))
+    expect(await retryFailedProactivityTasks(restarted, new Date(), policy)).toBe(0)
+    vi.setSystemTime(new Date('2027-01-01T04:00:01.000Z'))
+    expect(await retryFailedProactivityTasks(restarted, new Date(), policy)).toBe(1)
+    expect(await restarted.get('resident')).toMatchObject({
+      status: 'scheduled', nextRunAt: '2027-01-01T04:30:00.000Z', history: before?.history,
+    })
+    await ensureFinixResident(restarted, new Date())
+    expect((await restarted.list()).filter(task => task.executionPolicy === 'companion-resident')).toHaveLength(1)
+    await restarted.runDue(new Date())
+    expect(execute).not.toHaveBeenCalled()
+    const afterRestart = new ProactivityEngine(store, { execute })
+    vi.setSystemTime(new Date('2027-01-01T04:30:00.000Z'))
+    await afterRestart.runDue(new Date())
+    expect(execute).toHaveBeenCalledOnce()
+    expect(await afterRestart.get('resident')).toMatchObject({
+      status: 'scheduled', nextRunAt: '2027-01-01T05:00:00.000Z',
+      history: [{ status: 'failed' }, { status: 'completed', scheduledFor: '2027-01-01T04:30:00.000Z' }],
+    })
+  })
+  it('lets a pause or cancellation win over a stale resident rearm request', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2027-01-01T04:00:00.000Z'))
+    const store = new MemoryProactivityStore()
+    const engine = new ProactivityEngine(store, {
+      execute: async () => { throw new Error('unavailable') },
+    }, { id: () => 'resident' })
+    await ensureFinixResident(engine, new Date())
+    await engine.runDue(new Date())
+    const stale = await engine.get('resident')
+    const receipt = stale?.history.at(-1)
+    if (stale === undefined || receipt === undefined) throw Error('Missing failure')
+    vi.setSystemTime(new Date('2027-01-01T04:10:00.000Z'))
+    await engine.pause('resident')
+    expect(await engine.rearmExhaustedResident(stale, receipt, new Date())).toBe(false)
+    expect((await engine.get('resident'))?.status).toBe('paused')
+    await engine.cancel('resident')
+    expect(await engine.rearmExhaustedResident(stale, receipt, new Date())).toBe(false)
+    const restarted = new ProactivityEngine(store, { execute: vi.fn(async () => ({})) })
+    await ensureFinixResident(restarted, new Date())
+    expect((await restarted.list()).map(task => task.status)).toEqual(['cancelled'])
+  })
+
+  it('does not rearm other recurring tasks with exhausted retries', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2027-01-01T04:00:00.000Z'))
+    let id = 0
+    const engine = new ProactivityEngine(new MemoryProactivityStore(), {
+      execute: async () => { throw new Error('unavailable') },
+    }, { id: () => String(++id) })
+    await engine.create({ title: 'Email check', instruction: 'Check email', createdBy: 'user',
+      runAt: new Date().toISOString(), recurrence: { kind: 'interval', everyMs: 300_000 },
+      executionPolicy: 'companion-local', delivery: 'work', targetAgentId: 'owner' })
+    await engine.create({ title: 'Draft', instruction: 'Prepare a proposal', createdBy: 'user',
+      runAt: new Date().toISOString(), recurrence: { kind: 'interval', everyMs: 300_000 },
+      executionPolicy: 'companion-local', delivery: 'work', targetAgentId: 'owner',
+      companionInitiative: true, companionInitiativeDrafts: true })
+    await engine.runDue(new Date())
+    vi.setSystemTime(new Date('2027-01-01T04:10:00.000Z'))
+    expect(await retryFailedProactivityTasks(engine, new Date(), {
+      maxAttempts: 1, retryBaseMs: 1_000, retryMaxMs: 60_000,
+    })).toBe(0)
+    expect((await engine.list()).map(task => task.status)).toEqual(['failed', 'failed'])
+  })
+
+  it('rearms only the first future resident interval when the machine was offline across several cycles', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2027-01-01T04:00:00.000Z'))
+    const store = new MemoryProactivityStore()
+    const engine = new ProactivityEngine(store, {
+      execute: async () => { throw new Error('unavailable') },
+    }, { id: () => 'resident' })
+    await ensureFinixResident(engine, new Date())
+    await engine.runDue(new Date())
+    const execute = vi.fn(async () => ({ summary: 'healthy' }))
+    const restarted = new ProactivityEngine(store, { execute })
+    vi.setSystemTime(new Date('2027-01-01T06:17:00.000Z'))
+    const policy = { maxAttempts: 1, retryBaseMs: 1_000, retryMaxMs: 60_000 }
+    expect(await retryFailedProactivityTasks(restarted, new Date(), policy)).toBe(1)
+    expect(await restarted.get('resident')).toMatchObject({
+      status: 'scheduled', nextRunAt: '2027-01-01T06:30:00.000Z', history: [{ status: 'failed' }],
+    })
+    await restarted.runDue(new Date())
+    expect(execute).not.toHaveBeenCalled()
+    expect(await retryFailedProactivityTasks(restarted, new Date(), policy)).toBe(0)
   })
   it('parks expired ambiguous mail for owner review without automatic retries', async () => {
     vi.useFakeTimers()
