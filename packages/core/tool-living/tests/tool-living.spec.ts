@@ -66,6 +66,40 @@ describe('tool-living', () => {
       arguments: { operation: 'run', payload: { id: 'restock_needed', inputs: { target: 30, stock: 17 } } },
       agent: foreign, signal: new AbortController().signal })).isError).toBe(true)
   })
+  it('executes table recipes through the real tool registry, scoped to the root session', async () => {
+    const root = await bench()
+    const agent = { id: 'qa-table', session: { id: 'qa-table', header: {}, events: [], append: () => ({}) } } as unknown as Agent
+    const call = (id: string, args: Record<string, unknown>, owner = agent) => root.tools.execute({
+      name: 'phoenix_tool_factory', callId: CallId(id), arguments: args, agent: owner, signal: new AbortController().signal,
+    })
+    const payload = {
+      id: 'clean-names', title: 'Clean fictitious names', kind: 'table', columns: ['item'],
+      steps: [{ op: 'trim', column: 'item' }, { op: 'upper', column: 'item' }, { op: 'distinct' }],
+      fixtures: [' A ', ' b ', 'c'].map(item => ({ inputs: { rows: [{ item }] }, expected: { rows: [{ item: item.trim().toUpperCase() }] } })),
+    }
+    const verify = await root.tools.execute({ name: 'phoenix_amplifier', callId: CallId('qa-table-proof'),
+      arguments: { operation: 'table-recipe-test', payload }, signal: new AbortController().signal })
+    expect(verify.isError).toBe(false)
+    if (verify.isError || typeof verify.value !== 'string') throw Error('Expected pure table receipt')
+    expect(JSON.parse(verify.value)).toMatchObject({ kind: 'table', passed: 3, verifiedInputs: false,
+      persistent: false, externalValidation: false, externalPermissions: false })
+    expect(JSON.parse(verify.value)).not.toHaveProperty('fixtures')
+    const before = await call('qa-table-before-create', { operation: 'list' })
+    expect(before.isError ? undefined : before.value).toBe('{"tools":[]}')
+    const made = await call('qa-table-create', { operation: 'create', payload })
+    expect(made.isError).toBe(false)
+    if (made.isError || typeof made.value !== 'string') throw Error('Expected table receipt')
+    expect(JSON.parse(made.value)).toMatchObject({ id: 'clean-names', kind: 'table', fixturesPassed: 3,
+      persistent: false, externalPermissions: false, externalValidation: false })
+    const run = { operation: 'run', payload: { id: 'clean-names', inputs: { rows: [{ item: ' D ' }, { item: 'd' }, { item: ' e ' }] } } }
+    const result = await call('qa-table-run', run)
+    expect(result.isError).toBe(false)
+    if (result.isError || typeof result.value !== 'string') throw Error('Expected table result')
+    expect(JSON.parse(result.value)).toMatchObject({ results: { rows: [{ item: 'D' }, { item: 'E' }] }, fixtureCount: 3 })
+    const child = { id: 'qa-child', session: { id: 'qa-child', header: { origin: 'subagent' }, events: [], append: () => ({}) } } as unknown as Agent
+    expect((await call('qa-table-child', { operation: 'create', payload }, child)).isError).toBe(true)
+    expect((await call('qa-table-invalid', { operation: 'run', payload: { id: 'clean-names', inputs: { rows: [{ item: 1 }] } } })).isError).toBe(true)
+  })
   it('keeps legacy JSON transport and rejects ambiguous or missing payloads', async () => {
     const root = await bench()
     const agent = { id: 'qa-legacy', session: { id: 'qa-legacy', header: {}, events: [], append: () => ({}) } } as unknown as Agent

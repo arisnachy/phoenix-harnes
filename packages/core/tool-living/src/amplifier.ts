@@ -1,5 +1,6 @@
 /** Provider-neutral bounded deterministic reasoning. No eval, network, disk,
  * background workers, secret access, authority grants or automatic execution. */
+import { verifyTableRecipe } from './session-table-recipe.ts'
 type Obj=Record<string,unknown>
 const LIMIT=64
 const ID=/^[a-z][a-z0-9_.-]{0,63}$/u
@@ -356,7 +357,7 @@ function checkSegments(x:Obj){
   return { segments:results,valid:results.every(s=>s.valid),semanticEquivalenceVerified:false }
 }
 
-export const AMPLIFIER_OPERATIONS=['logos','compression','compile','epistemic','counterfactual','analogy','mentor','babel','sentinel','morphogenesis','compile-run','recipe-test','analogy-find','mentor-grade','babel-segments'] as const
+export const AMPLIFIER_OPERATIONS=['logos','compression','compile','epistemic','counterfactual','analogy','mentor','babel','sentinel','morphogenesis','compile-run','recipe-test','table-recipe-test','analogy-find','mentor-grade','babel-segments'] as const
 /** Parse only bounded explicit structured proposals. No raw transcripts. */
 export function runAmplifier(operation:string,raw:string):unknown{
   if(Buffer.byteLength(raw,'utf8')>32768)throw Error('AMPLIFIER_LIMIT')
@@ -374,6 +375,12 @@ export function runAmplifier(operation:string,raw:string):unknown{
     case 'morphogenesis':return morphology(x)
     case 'compile-run':return executeNumericRecipe(x.program,x.inputs)
     case 'recipe-test':return Object.hasOwn(x,'program')?verifyNumericRecipe(x):verifySingleExpressionRecipe(x)
+    case 'table-recipe-test': {
+      if (Buffer.byteLength(raw, 'utf8') > 8192) throw Error('FACTORY_INPUT_LIMIT')
+      const verified = verifyTableRecipe(x)
+      return { kind: 'table', passed: verified.passed, fixtureFingerprint: verified.fixtureFingerprint,
+        verifiedInputs: false, persistent: false, externalValidation: false, externalPermissions: false }
+    }
     case 'analogy-find':return findAnalogy(x)
     case 'mentor-grade':return gradePractice(x)
     case 'babel-segments':return checkSegments(x)

@@ -2687,13 +2687,21 @@ it('never restores a revoked personal read or file write merely because a reques
 it.each([
   ['Prueba privada y ficticia. Crea una herramienta numérica original, reutilizable y temporal para calcular cuántas unidades reponer. No instales nada.', true],
   ['Create a temporary numerical tool for a local calculation.', true],
+  ['Crea una herramienta tabular temporal para limpiar un catálogo ficticio.', true],
+  ['Crea una herramienta temporal para limpiar tablas de texto.', true],
+  ['Create a temporary table tool for cleaning sample rows.', true],
+  ['No crees una herramienta tabular temporal.', false],
+  ['Crea una herramienta tabular temporal. No la crees.', false],
+  ['Explica cómo crear una herramienta tabular temporal.', false],
+  ['Crea una herramienta tabular persistente.', false],
+  ['Crea una herramienta de metal temporal para mi mesa.', false],
   ["Create a temporary numerical tool. Don't create files.", true],
   ['No crees una herramienta numérica temporal.', false],
   ['Crea una herramienta numérica temporal. No la crees.', false],
   ['Explícame cómo crear una herramienta numérica temporal.', false],
   ['Crea una herramienta de metal para mi casa.', false],
   ['Crea una herramienta numérica persistente para la biblioteca.', false],
-] as const)('offers only the temporary numeric tool schema for a direct bounded request: %s', async (text, expected) => {
+] as const)('offers only the temporary tool schema for a direct bounded request: %s', async (text, expected) => {
   const { ctx, agent } = await mount()
   Object.assign(agent, { options: { provider: 'phoenix-local' } })
   for (const name of ['phoenix_tool_factory', 'phoenix_self_tool_library', 'pwsh', 'write']) ctx.tools.register(tool(name))

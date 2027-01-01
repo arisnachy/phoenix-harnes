@@ -49,6 +49,23 @@ describe('Finix host-owned cognitive preflight', () => {
 })
 
 describe('Finix engine execution evidence', () => {
+  it('counts only authentic bounded table verifier receipts, without leaking fixture data', () => {
+    const receipt = { kind: 'table', passed: 3, verifiedInputs: false, persistent: false,
+      externalPermissions: false, externalValidation: false, fixtureFingerprint: 'a'.repeat(64) }
+    const event = (id: string, value: unknown, error = false) => [
+      { type: 'tool/call', time: 2, data: { callId: id, name: 'phoenix_amplifier', arguments: '{"operation":"table-recipe-test"}' } },
+      { type: 'tool/result', time: 6, data: { message: { source: { callId: id }, content: [
+        { content: [{ type: 'text', text: JSON.stringify(value) }], isError: error },
+      ] } } },
+    ]
+    const events = [{ type: 'turn/start', time: 1, data: {} }, ...event('good', receipt),
+      ...event('unknown', { ...receipt, fixtureFingerprint: 'bad', secret: 'not evidence' }), ...event('failed', receipt, true)] as unknown as SessionEvent[]
+    expect(companionEngineReceipts(events)).toEqual([
+      { engine: 'phoenix_amplifier/table-recipe-test', status: 'completed', elapsedMs: 4, suppliedFixturesPassed: 3 },
+      { engine: 'phoenix_amplifier/table-recipe-test', status: 'unconfirmed', elapsedMs: 4 },
+      { engine: 'phoenix_amplifier/table-recipe-test', status: 'failed', elapsedMs: 4 },
+    ])
+  })
   it('adapts from a recorded task failure and admits the pure amplifier only when registered', () => {
     expect(companionCognitivePlan('Revisa avances', false, true).selected).toContain('failure-immunization')
     expect(companionAvailableTools(['phoenix_amplifier', 'phoenix_cognitive_execute', 'bash']).allow).toEqual(['tool_search', 'phoenix_amplifier'])
