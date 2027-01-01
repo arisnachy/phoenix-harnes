@@ -111,6 +111,35 @@ describe('ask_user_question tool', () => {
     }])
   })
 
+  it('forwards bounded context and tradeoffs to the native question renderer without changing answer labels', async () => {
+    const ctx = await setup()
+    const seen: AskUserQuestionRequest[] = []
+    ctx.userQuestions.registerProvider({
+      async ask(request) {
+        seen.push(request)
+        return { answers: [{ id: 'layout', selected: ['Editorial'] }] }
+      },
+    })
+    const question = {
+      id: 'layout', question: 'Which design should the report use?',
+      detail: 'Two layouts are ready. **Editorial** includes a cover; Compact saves two pages.',
+      options: [{ label: 'Editorial', description: 'Cover and figures.', recommended: true }, { label: 'Compact', description: 'Shorter report.' }],
+    }
+    const result = await ctx.tools.execute({
+      signal: testToolSignal, callId: CallId('ask-contextual'), name: 'ask_user_question',
+      arguments: { questions: [question] },
+    })
+    expect(result.isError).toBe(false)
+    expect(seen[0]?.questions[0]).toMatchObject(question)
+    expect(result.value).toEqual({ answers: [{ id: 'layout', selected: ['Editorial'] }] })
+    const invalid = await ctx.tools.execute({
+      signal: testToolSignal, callId: CallId('ask-context-oversize'), name: 'ask_user_question',
+      arguments: { questions: [{ ...question, detail: 'x'.repeat(2001) }] },
+    })
+    expect(invalid.isError).toBe(true)
+    expect(seen).toHaveLength(1)
+    await ctx.fiber.dispose()
+  })
   it('forwards sensitive questions to the existing ASK provider', async () => {
     const ctx = await setup()
     const seen: AskUserQuestionRequest[] = []
@@ -361,4 +390,40 @@ describe('ask_user_question tool', () => {
 
     expect(ctx.tools.get('ask_user_question')).toBeUndefined()
   })
+})
+
+it('forwards bounded native palette and comparison metadata without changing selected labels', async () => {
+  const ctx = await setup()
+  const seen: AskUserQuestionRequest[] = []
+  ctx.userQuestions.registerProvider({ async ask(request) {
+    seen.push(request)
+    return { answers: [{ id: 'design', selected: ['Editorial'] }] }
+  } })
+  const question = {
+    id: 'design', question: 'Choose a report design.',
+    options: [
+      { label: 'Editorial', visual: { kind: 'palette', colors: ['#B45B39', '#F8F7F4', '#263D2E'], caption: 'Warm palette' } },
+      { label: 'Compact', visual: { kind: 'comparison', metrics: [{ label: 'Pages', value: '3' }, { label: 'Layout', value: 'Dense' }] } },
+    ],
+  }
+  const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('visual-choice'),
+    name: 'ask_user_question', arguments: { questions: [question] } })
+  expect(result.isError).toBe(false)
+  expect(seen[0]?.questions).toEqual([question])
+  expect(result.content).toEqual([{ type: 'text', text: '{"answers":[{"id":"design","selected":["Editorial"]}]}' }])
+})
+
+it('does not present an option visual containing a remote URL or CSS payload', async () => {
+  const ctx = await setup()
+  const calls: AskUserQuestionRequest[] = []
+  ctx.userQuestions.registerProvider({ async ask(request) {
+    calls.push(request)
+    return { answers: [] }
+  } })
+  const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('invalid-visual'),
+    name: 'ask_user_question', arguments: { questions: [{ id: 'q', question: 'Choose',
+      options: [{ label: 'Unsafe', visual: { kind: 'palette', colors: ['url(https://example.invalid/x)', '#FFFFFF'] } }],
+    }] } })
+  expect(result.isError).toBe(true)
+  expect(calls).toHaveLength(0)
 })

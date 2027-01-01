@@ -5,12 +5,54 @@
  * @module @phoenix-ai/dsh-user-questions/types
  */
 
+/**
+ * Safe, native, decision-relevant visual metadata. The label remains the
+ * answer value. Text is literal and no visual can load an external resource.
+ */
+export type AskUserQuestionVisual =
+  | { kind: 'palette'; colors: string[]; caption?: string }
+  | { kind: 'comparison'; metrics: { label: string; value: string }[]; caption?: string }
+
+function visualRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function visualText(value: unknown, max: number): value is string {
+  return typeof value === 'string' && value.trim().length > 0 && value.length <= max
+    && !/[\u0000-\u001f\u007f]/u.test(value)
+}
+
+/**
+ * Accept only bounded native visual data. No option can request external
+ * resources or pass through arbitrary style fields.
+ * @param value - Untrusted option presentation metadata.
+ * @returns Whether the value is a supported visual payload.
+ */
+export function isAskUserQuestionVisual(value: unknown): value is AskUserQuestionVisual {
+  if (!visualRecord(value) || value.caption !== undefined && !visualText(value.caption, 120)) return false
+  if (value.kind === 'palette') {
+    return Object.keys(value).every(key => ['kind', 'colors', 'caption'].includes(key))
+      && Array.isArray(value.colors) && value.colors.length >= 2 && value.colors.length <= 5
+      && (value.colors as unknown[]).every(color => typeof color === 'string' && /^#[0-9a-fA-F]{6}$/u.test(color))
+  }
+  if (value.kind === 'comparison') {
+    return Object.keys(value).every(key => ['kind', 'metrics', 'caption'].includes(key))
+      && Array.isArray(value.metrics) && value.metrics.length >= 1 && value.metrics.length <= 4
+      && (value.metrics as unknown[]).every(metric => visualRecord(metric)
+        && Object.keys(metric).every(key => ['label', 'value'].includes(key))
+        && visualText(metric.label, 40) && visualText(metric.value, 80))
+  }
+  return false
+}
+
 /** One selectable answer offered to the user. */
 export interface AskUserQuestionOption {
   /** User-facing label. */
   label: string
   /** Optional extra context rendered by capable UIs. */
   description?: string
+  /** Optional native palette or comparison values, never the submitted answer. */
+  visual?: AskUserQuestionVisual
   /** Explicit system recommendation used when the user does not answer in time. */
   recommended?: boolean
 }

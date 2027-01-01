@@ -587,6 +587,29 @@ describe('Phoenix Local universal discovery', () => {
     expect(constrained.sections.find(section => section.name === 'tools:sdk')?.text).toBe('')
   })
 
+  it('keeps the admitted human decision tool visible through constrained local discovery without executing it', async () => {
+    const { ctx, agent } = await mount()
+    Object.assign(agent, { options: { provider: 'phoenix-local' } })
+    const ask = vi.fn(async () => 'answer')
+    ctx.tools.register({ ...tool('ask_user_question', 'Ask only for a human-owned decision'), execute: ask })
+    for (const name of ['file_read', 'report_compare', 'spreadsheet_edit', 'mcp__demo__lookup']) ctx.tools.register(tool(name))
+    const first = await ctx.systemPrompt.assemble({ scope: agent, requestProvider: 'phoenix-local',
+      incomingUserText: 'Prepara las dos opciones; necesito decidir antes de continuar.' })
+    expect(first.tools.map(item => item.name)).toContain('ask_user_question')
+    const lookup = await ctx.tools.execute({ signal, callId: CallId('ask-separate-lookup'), name: 'tool_search', agent,
+      arguments: { names: ['file_read', 'report_compare', 'spreadsheet_edit'], limit: 3 } })
+    expect(lookup.isError).toBe(false)
+    const later = await ctx.systemPrompt.assemble({ scope: agent, requestProvider: 'phoenix-local' })
+    expect(later.tools.map(item => item.name)).toContain('ask_user_question')
+    expect(ask).not.toHaveBeenCalled()
+    const denied = { id: 'ask-restricted' as SessionId, options: { provider: 'phoenix-local' } } as Agent
+    await ctx.plugin(Object.assign((inner: Context) => {
+      createScope(inner, denied).ctx.tools.restrict({ deny: ['ask_user_question'] })
+    }, { inject: ['tools', 'systemPrompt'] }))
+    const restricted = await ctx.systemPrompt.assemble({ scope: denied, requestProvider: 'phoenix-local' })
+    expect(restricted.tools.map(item => item.name)).not.toContain('ask_user_question')
+    expect(ask).not.toHaveBeenCalled()
+  })
   it('offers explicitly requested native and MCP names without discovery', async () => {
     const { ctx, agent } = await mount()
     Object.assign(agent, { options: { provider: 'phoenix-local' } })

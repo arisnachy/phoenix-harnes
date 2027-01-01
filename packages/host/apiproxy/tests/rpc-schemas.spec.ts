@@ -571,3 +571,13 @@ describe('agent-preset schemas', () => {
     expect(() => agentPresetOpenDocumentValueSchema.parse({ opened: false })).toThrow()
   })
 })
+
+it('preserves native visual option data in a question and rejects arbitrary style or URLs', () => {
+  const q = { id: 'design', question: 'Choose', sensitive: true, options: [
+    { label: 'Warm', visual: { kind: 'palette', colors: ['#AABBCC', '#FF5500'], caption: 'Warm colors' } },
+    { label: 'Fast', visual: { kind: 'comparison', metrics: [{ label: 'Time', value: '2 min' }] } },
+  ] }
+  expect(askUserQuestionItemSchema.parse(q)).toEqual(q)
+  expect(askUserQuestionItemSchema.safeParse({ ...q, options: [{ label: 'Unsafe',
+    visual: { kind: 'palette', colors: ['#FFFFFF', 'url(https://example.invalid/a)'] } }] }).success).toBe(false)
+})

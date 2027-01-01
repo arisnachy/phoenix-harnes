@@ -17,6 +17,8 @@ interface AskUserQuestionOption {
   label: string
   /** Optional extra context rendered by capable UIs. */
   description?: string
+  /** Optional native palette or comparison values, never the submitted answer. */
+  visual?: AskUserQuestionVisual
   /** Explicit system recommendation used when the user does not answer in time. */
   recommended?: boolean
 }

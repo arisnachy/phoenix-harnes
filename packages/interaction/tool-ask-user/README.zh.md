@@ -12,7 +12,9 @@
 - `id`：每个问题必填的稳定 id，会原样包含在回答中。
 - `question`：每个问题必填的问题文本。
 - `header`：可选的简短标题。
-- `options`：可选选项，包含 `label` 和 `description`。如需推荐某个选项，请将其置于首位，并在该标签末尾追加 `(Recommended)`。
+- `detail`：可选的 Markdown 决策背景（最多 2000 字符）。普通提问组件不会加载模型提供的远程图片。
+- `options`：可选的 `label` 和 `description` 选项。推荐项放在首位并设置 `recommended: true`，标签使用当前对话语言。
+- 选项的 `visual`：原生 `palette` 支持 2–5 个 `#RRGGBB` 颜色，`comparison` 支持 1–4 个事实标签和值。可附简短说明；仅提交选项原标签，不加载远程资源。
 - `multi_select`：该问题是否可以返回多个选中的选项。
 
 工具调用 `ctx.userQuestions.ask()`，并返回规范的 `{ answers: [{ id, selected, custom? }], automatic? }`。`selected` 包含选项标签；`custom` 携带自由填写的回答，对于多选题会补充 `selected`，对于单选题则会覆盖它。仅当截止时间选择了推荐项时才会带有 `automatic: true`；它只解决当前决定，从不表示任务完成。Native 渲染器会在适用时保留紧凑的 JSON 文本形式 `{ "answers": [{ "id": "...", "selected": ["..."], "custom": "..." }], "automatic": true }`。
@@ -27,7 +29,7 @@
 
 #### 模型看到的内容
 
-模型会看到生成的 [`ask_user_question` schema](../../../docs/tool-catalog.zh.md#phoenix-aidsh-tool-ask-user)，其中包含问题 id、提示语、标题、选项和多选标志。
+模型看到生成的 [`ask_user_question` schema](../../../docs/tool-catalog.zh.md#phoenix-aidsh-tool-ask-user)，包含问题 ID、提问、标题、背景、选项及多选标志。本地精简工具目录保留已准入的提问工具，不会扩大受限智能体的权限。
 
 #### Token 影响
 
