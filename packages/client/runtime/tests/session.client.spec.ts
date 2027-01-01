@@ -219,6 +219,53 @@ describe('open', () => {
     expect(snapshot.openError?.code).toBe('session-not-found')
   })
 
+  it('recovers one timed-out history read with a smaller page without ending the session', async () => {
+    const { api, session } = makeSession()
+    let attempts = 0
+    api.onHistory = () => (++attempts === 1
+      ? Promise.resolve(err({ code: 'internal', message: 'signal timed out', details: {} }))
+      : histResponse(plainTurn(10, 3, 'Q', 'A'), true))
+    await session.open()
+    expect(session.getSnapshot().openState).toBe('open')
+    expect(session.getSnapshot().openError).toBeNull()
+    expect(session.getSnapshot().nodes.map(n => n.kind)).toEqual(['user', 'assistant'])
+    expect(api.callsOf('session.history')).toHaveLength(2)
+    expect(api.callsOf('session.history')[1]).toMatchObject({ maxMessages: 10 })
+  })
+
+  it('recovers a transport-thrown timeout and never retries a superseded generation', async () => {
+    const recovered = makeSession()
+    let attempts = 0
+    recovered.api.onHistory = () => (++attempts === 1
+      ? Promise.reject(new Error('signal timed out')) : histResponse(plainTurn(20, 4, 'Q', 'A')))
+    await recovered.session.open()
+    expect(recovered.session.getSnapshot().openState).toBe('open')
+    expect(recovered.api.callsOf('session.history')).toHaveLength(2)
+
+    const { api, session } = makeSession()
+    const stale = deferred<Awaited<ReturnType<FakeApiClient['onHistory']>>>()
+    api.onHistory = () => stale.promise
+    const old = session.open()
+    api.onHistory = () => histResponse(plainTurn(30, 5, 'new', 'answer'))
+    await session.resync()
+    stale.resolve(err({ code: 'internal', message: 'signal timed out', details: {} }))
+    await old
+    expect(session.getSnapshot().openState).toBe('open')
+    expect(api.callsOf('session.history')).toHaveLength(2)
+  })
+
+  it('does not retry repeatedly or retry a business rejection during history recovery', async () => {
+    const timedOut = makeSession()
+    timedOut.api.onHistory = () => Promise.resolve(err({ code: 'internal', message: 'signal timed out', details: {} }))
+    await timedOut.session.open()
+    expect(timedOut.session.getSnapshot().openState).toBe('error')
+    expect(timedOut.api.callsOf('session.history')).toHaveLength(2)
+    const denied = makeSession()
+    denied.api.onHistory = () => Promise.resolve(err({ code: 'session-not-found', message: 'gone', details: { sessionId: SID } }))
+    await denied.session.open()
+    expect(denied.api.callsOf('session.history')).toHaveLength(1)
+  })
+
   it('folds a transport throw into openState=error / internal', async () => {
     const { api, session } = makeSession()
     api.onHistory = () => Promise.reject(new Error('socket died'))
