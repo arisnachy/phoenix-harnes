@@ -36,6 +36,8 @@ describe('Finix resident', () => {
     const alert = finixAttention(rows)[0]
     expect(alert?.revision).toBe(finixAttention(rows)[0]?.revision)
     expect(alert?.title).toContain('Finix')
+    expect(alert?.detail).toContain('capacidad declarada degradada')
+    expect(alert?.detail).not.toContain('0 casos fallidos')
     expect(latestFinixObservation(rows, new Date(Date.now() + 4 * 3600_000))).toBeUndefined()
   })
   it('keeps old and explicitly aborted failures in history without letting them block other notices', async () => {

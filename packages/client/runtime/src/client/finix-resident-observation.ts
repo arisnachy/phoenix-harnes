@@ -17,6 +17,30 @@ function record(value: unknown): value is Record<string, unknown> {
 function count(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000
 }
+function pendingReviewCount(raw: unknown): number {
+  if (!Array.isArray(raw) || raw.length > 4) return 0
+  const revisions = new Set<string>()
+  for (const item of raw as unknown[]) {
+    if (!record(item) || !record(item.candidate) || typeof item.at !== 'string'
+      || !Number.isFinite(Date.parse(item.at)) || new Date(item.at).toISOString() !== item.at) return 0
+    const candidate = item.candidate
+    if (typeof candidate.capability !== 'string' || !/^[a-z0-9][a-z0-9._:-]{0,95}$/iu.test(candidate.capability)
+      || typeof candidate.revision !== 'string' || !/^[a-f0-9]{64}$/u.test(candidate.revision)
+      || revisions.has(candidate.revision) || candidate.state !== 'review-required' || candidate.mayApply !== false
+      || typeof candidate.reason !== 'string'
+      || !['missing-dependency', 'dependency-not-ready', 'repeated-failure', 'degraded-capability'].includes(candidate.reason)
+      || !count(candidate.missingDependencies) || !count(candidate.unresolvedCases)
+      || (candidate.reason === 'missing-dependency' && candidate.missingDependencies < 1)
+      || (candidate.reason === 'repeated-failure' && candidate.unresolvedCases < 2)
+      || (candidate.reason === 'dependency-not-ready'
+        && (!record(candidate.investigation) || candidate.investigation.outcome !== 'structural-blocker'))
+      || (candidate.investigation !== undefined
+        && (!record(candidate.investigation) || candidate.investigation.mayExecute !== false))) return 0
+    revisions.add(candidate.revision)
+  }
+  return revisions.size
+}
+
 const actions = {
   diagnose: 'Investigar tareas fallidas',
   resources: 'Revisar recursos del equipo',
@@ -71,11 +95,14 @@ export function presentFinixResidentObservation(summary: string): FinixResidentP
     const action = inventoryState === 'reduced' && revision !== undefined && next === 'verify'
       ? 'Comprobar el inventario' : actions[next as keyof typeof actions]
     const memoryLabel = memory === 'normal' ? 'normal' : memory === 'pressure' ? 'bajo presión' : 'desconocida'
-    const detail = `Memoria: ${memoryLabel}. Fallos recientes: ${failed} (${repeated} repetidos); vencidas: ${due}; en ejecución: ${running}. Próxima iniciativa propuesta: ${action}.`
+    const reviews = pendingReviewCount(v.pendingReviews)
+    const pending = reviews > 0 ? ` Revisiones pendientes: ${reviews}. Permanecen disponibles para revisión.` : ''
+    const detail = `Memoria: ${memoryLabel}. Fallos recientes: ${failed} (${repeated} repetidos); vencidas: ${due}; en ejecución: ${running}. Próxima iniciativa propuesta: ${action}.${pending}`
     const cardInventory = inventoryDetail.replace(/^Inventario parcial, pendiente de confirmación: /u, 'Pendiente de confirmación. ')
       .replace(/^Inventario reducido: /u, '')
     return {
-      title: inventoryState === 'partial' ? 'Inventario parcial' : inventoryState === 'reduced' ? 'Inventario reducido' : 'Última supervisión',
+      title: inventoryState === 'partial' ? 'Inventario parcial' : inventoryState === 'reduced' ? 'Inventario reducido'
+        : reviews > 0 ? 'Revisiones pendientes' : 'Última supervisión',
       detail: cardInventory === '' ? detail : cardInventory.charAt(0).toUpperCase() + cardInventory.slice(1) + ' ' + detail,
       summary: `Observación del sistema: ${tools} herramientas registradas, ${capabilities} capacidades declaradas, ${degraded} degradadas. ${inventoryDetail === '' ? '' : inventoryDetail + ' '}${detail}`,
       tools, capabilities, inventoryState,

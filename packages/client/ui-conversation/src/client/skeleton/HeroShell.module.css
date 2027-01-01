@@ -315,6 +315,24 @@
   min-width: 0;
 }
 
+/* Resident review rows retain the useful diagnosis even when the home feed is narrow. */
+.attentionEntry[data-finix-review="true"] .attentionCopy {
+  display: grid;
+  gap: 2px;
+}
+
+.attentionEntry[data-finix-review="true"] .attentionTitle {
+  max-width: 100%;
+}
+
+.attentionEntry[data-finix-review="true"] .attentionDetail {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 18px;
+}
 .attentionDismiss {
   flex: 0 0 24px;
   height: 24px;

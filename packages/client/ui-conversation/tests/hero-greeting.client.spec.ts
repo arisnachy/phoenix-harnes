@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { Children, isValidElement, type ReactNode } from 'react'
 import {
-  greetingForHour, heroAttentionDetail, heroAttentionPrompt, preferredNameForHero,
+  greetingForHour, heroAttentionDetail, heroAttentionPrompt, preferredNameForHero, HeroAttentionList,
 } from '../src/client/skeleton/EmptyHero.tsx'
 import { adaptiveWelcome } from '../src/client/skeleton/adaptive-welcome.ts'
 
@@ -94,4 +95,14 @@ describe('balanced commemorative ornaments', () => {
       expect(svg).not.toContain('M42 410')
     }
   })
+})
+
+it('renders separate stable keys for two revisions of the same resident review', () => {
+  const item = { id: 'resident:finix-finding', taskId: 'resident', revision: 'a', kind: 'result' as const,
+    title: 'Finix review', detail: 'First', at: '2027-01-01T04:00:00Z', score: 105 }
+  const view = HeroAttentionList({ attention: [item, { ...item, revision: 'b', detail: 'Second' }] })
+  if (!isValidElement<{ children?: ReactNode }>(view)) throw Error('Missing hero review list')
+  const keys = Children.toArray(view.props.children).map(child => isValidElement(child) ? child.key : null)
+  expect(keys).toHaveLength(2)
+  expect(new Set(keys).size).toBe(2)
 })

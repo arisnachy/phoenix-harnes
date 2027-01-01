@@ -125,3 +125,20 @@ it('shows a confirmed inventory change naturally and keeps the revision stable a
   expect(JSON.stringify(first)).not.toContain('DO_NOT_SHOW')
   expect(parseFinixOutput([item('verify', { ...reduced, since: 'not-a-date' })])[0]?.initiative).toBeUndefined()
 })
+
+it('shows pending review count in resident output without repeating a quiet unsolicited initiative', () => {
+  const base = { identity: 'finix', tools: 802, capabilities: 955, degraded: 0, failed: 0, repeated: 0,
+    due: 0, running: 0, memory: 'normal', next: 'observe' }
+  const candidate = (revision: string) => ({ candidate: { capability: 'fixture-' + revision.slice(0, 1), revision,
+    reason: 'missing-dependency', missingDependencies: 1, unresolvedCases: 0, state: 'review-required', mayApply: false },
+  at: '2027-01-01T04:00:00.000Z' })
+  const rows = (pendingReviews: unknown) => parseFinixOutput([{ id: 'r', title: 'Monitor', status: 'scheduled',
+    executionPolicy: 'companion-resident', recentHistory: [{ status: 'completed', summary: JSON.stringify({ ...base, pendingReviews }) }] }])
+  const valid = rows([candidate('a'.repeat(64)), candidate('b'.repeat(64))])[0]
+  expect(valid?.recentHistory[0]?.summary).toContain('Revisiones pendientes: 2')
+  expect(valid?.initiative).toBeUndefined()
+  expect(JSON.stringify(valid)).not.toContain('fixture-a')
+  expect(rows([candidate('a'.repeat(64)), candidate('a'.repeat(64))])[0]?.recentHistory[0]?.summary).not.toContain('Revisiones pendientes')
+  const invalid = { ...candidate('b'.repeat(64)), candidate: { ...candidate('b'.repeat(64)).candidate, mayApply: true } }
+  expect(rows([invalid])[0]?.recentHistory[0]?.summary).not.toContain('Revisiones pendientes')
+})

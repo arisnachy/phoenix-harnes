@@ -446,7 +446,7 @@ function managementTool(
 export function createFinixStatusTool(engine: ProactivityEngine): ToolDefinition {
   return defineTool({
     name: 'phoenix_finix_status',
-    description: 'Read Finix resident identity, scheduler state, last verified self-observation and its proposed next action. Absence of fresh evidence means unknown. Does not start a model.',
+    description: 'Read Finix resident identity, scheduler state, last verified self-observation, proposed next action and bounded still-current pending review findings. An unresolved finding is not proof of repair or permission to act. Absence of fresh evidence means unknown. Does not start a model.',
     parameters: {},
     output: {
       schema: { type: 'object', additionalProperties: true },
