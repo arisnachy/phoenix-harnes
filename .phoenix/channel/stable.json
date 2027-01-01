@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "282dcc55cfbc5437fcf6c634e1c5e89046c54241",
-  "publishedAt": "2027-01-01T07:52:07Z",
+  "sourceCommit": "bf9abe8d219a3fd041be40c73c964a5cf2624313",
+  "publishedAt": "2027-01-01T08:14:51Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "bf9abe8d219a3fd041be40c73c964a5cf2624313",
+      "publishedAt": "2027-01-01T08:14:51Z",
+      "summary": "feat(qa): qualify local Finix evolution with real bounded evidence (#2911)",
+      "prNumber": 2911,
+      "changes": [
+        "feat(qa): qualify local Finix evolution with real bounded evidence (#2911)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "282dcc55cfbc5437fcf6c634e1c5e89046c54241",
       "publishedAt": "2027-01-01T07:52:07Z",
