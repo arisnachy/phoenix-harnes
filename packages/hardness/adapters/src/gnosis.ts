@@ -150,7 +150,14 @@ export function traceGnosis(graph: Graph, target: string) {
 
 export const GNOSIS_PROTOCOL = 'GNOSIS is a provider-neutral read-only semantic view of the currently visible tool registry and exact-version HARDNESS evidence. For a non-trivial task with uncertain capability, use phoenix_gnosis search/check before guessing tool names; trace dependencies or inspect conflicts only when relevant. Reuse the returned candidates and verify live access through the actual tool and existing permission gates. Registry presence and historical passes never prove current availability, authorization, quota or completion. No results means unknown, not impossible. Do not search routinely when an exact mounted tool is already known. Do not interpret lexical scores as probabilities. Use environment for existing Reality Context telemetry and context for a compact advisory tool shortlist, never to remove mandatory context. If mounted, phoenix_gnosis_memory retrieves scoped stored relations; memory_search remains the authority for content. GNOSIS cannot execute, certify, modify or install tools.'
 
-export function createGnosisTool(hardness: Pick<HardnessService,'snapshot'>, schemas: () => readonly ToolSchema[], reality?: (exec: ToolRunContext) => unknown): ToolDefinition {
+/** Build the read-only semantic discovery tool with the calling scope.
+ * @param hardness - Current versioned capability evidence service.
+ * @param schemas - Actual visible schema provider, called with the tool execution context.
+ * @param reality - Optional scoped operational telemetry projector.
+ * @returns Native GNOSIS definition; never confers execution or permissions.
+ */
+export function createGnosisTool(hardness: Pick<HardnessService,'snapshot'>,
+  schemas: (exec: ToolRunContext) => readonly ToolSchema[], reality?: (exec: ToolRunContext) => unknown): ToolDefinition {
   return defineTool({
     name: 'phoenix_gnosis',
     description: 'Read-only GNOSIS capability graph: search visible tool names/meaning (English/Spanish), check an exact tool, trace declared dependencies, list conflicts/stale evidence, or paginate the inventory. Results never grant execution or permissions.',
@@ -169,7 +176,7 @@ export function createGnosisTool(hardness: Pick<HardnessService,'snapshot'>, sch
         const result = reality === undefined ? { state: 'unknown' } : reality(exec)
         return JSON.parse(JSON.stringify({ schema: 'phoenix.gnosis.v1', authority: 'read-only-reality-context', privilegesGranted: false, result })) as Record<string, JsonValue>
       }
-      const graph = buildGnosisGraph(schemas(), hardness.snapshot())
+      const graph = buildGnosisGraph(schemas(exec), hardness.snapshot())
       const query = (args.query ?? '').trim().slice(0, MAX_QUERY)
       const offset = Math.max(0, Math.trunc(Number.isFinite(args.offset) ? args.offset ?? 0 : 0))
       let result: unknown

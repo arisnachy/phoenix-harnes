@@ -638,7 +638,7 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
       disposers.push(ctx.tools.register(createEvolutionStatusTool()))
       disposers.push(ctx.tools.register(createGnosisTool(
         hardness,
-        () => ctx.tools.schemas(),
+        exec => ctx.tools.schemas(exec.agent),
         exec => projectGnosisReality(reality.engine.snapshot(
           ctx,
           new Date(),
