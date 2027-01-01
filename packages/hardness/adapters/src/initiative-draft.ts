@@ -197,10 +197,14 @@ function tablePrototypeFromCurrentTurn(events: readonly SessionEvent[]): Initiat
     results.add(id)
     if (results.size > 256) return undefined
     const candidate = pending.get(id)
-    if (candidate === undefined || event.data.error || event.data.message.content.length !== 1) continue
-    const block = event.data.message.content[0]
-    if (block === undefined || block.isError || block.content.length !== 1 || block.content[0]?.type !== 'text') continue
-    const proof = readTableProof(json(block.content[0].text), true)
+    const rawContent: unknown = event.data.message.content
+    if (candidate === undefined || event.data.error || !Array.isArray(rawContent) || rawContent.length !== 1) continue
+    const block: unknown = rawContent[0]
+    if (!object(block) || (block.isError !== undefined && block.isError !== false)
+      || !Array.isArray(block.content) || block.content.length !== 1) continue
+    const chunk: unknown = block.content[0]
+    if (!object(chunk) || chunk.type !== 'text') continue
+    const proof = readTableProof(json(chunk.text), true)
     if (proof === undefined || proof.passed !== candidate.count || proof.definitionFingerprint !== candidate.fingerprint) continue
     // Use the legacy plain-text document kind: older hosts can still read the inert artifact.
     const document = { schema: 'phoenix.inert-table-prototype.v1', definition: candidate.definition,

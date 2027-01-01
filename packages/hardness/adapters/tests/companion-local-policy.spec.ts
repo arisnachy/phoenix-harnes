@@ -113,7 +113,7 @@ describe('Finix automatic compiler dispatch', () => {
     const signal = new AbortController().signal
     expect(await companionCompilePlan(plan, agent, signal)).toMatchObject({ engine: 'phoenix_amplifier/compile', status: 'completed' })
     expect(execute).toHaveBeenCalledOnce()
-    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ name: 'phoenix_amplifier', agent, signal, arguments: expect.objectContaining({ operation: 'compile' }) }))
+    expect(execute.mock.calls).toMatchObject([[{ name: 'phoenix_amplifier', agent, signal, arguments: { operation: 'compile' } }]])
     expect(JSON.stringify(execute.mock.calls)).not.toContain('error privado')
   })
   it('does not fabricate success when the compiler is missing or rejects execution', async () => {

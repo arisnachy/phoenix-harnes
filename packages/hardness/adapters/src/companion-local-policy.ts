@@ -179,8 +179,9 @@ export function companionEngineReceipts(events: readonly SessionEvent[]): readon
 /** Validate only a bounded result count from the real deterministic tool. Never return recipe inputs or outputs. */
 function recipeFixtureCount(content: Extract<SessionEvent, { type: 'tool/result' }>['data']['message']['content'],
   recipe: 'recipe-test' | 'table-recipe-test'): number | undefined {
-  if (recipe === 'table-recipe-test' && content.length !== 1) return undefined
-  const raw:unknown=content[0]
+  const rawContent: unknown = content
+  if (!Array.isArray(rawContent) || (recipe === 'table-recipe-test' && rawContent.length !== 1)) return undefined
+  const raw:unknown=rawContent[0]
   if(raw===null||typeof raw!=='object'||Array.isArray(raw))return undefined
   const blocks=(raw as { content?:unknown }).content
   if(!Array.isArray(blocks)||blocks.length!==1)return undefined

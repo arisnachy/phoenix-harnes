@@ -183,6 +183,10 @@ describe('verified inert table prototypes', () => {
     expect(prepare(request, true, [...events, events[2]!])).toBeUndefined()
     const failed = { ...events[2], data: { ...events[2]!.data, error: { code: 'rejected' } } } as SessionEvent
     expect(prepare(request, true, [events[0]!, events[1]!, failed])).toBeUndefined()
+    const ambiguousResult = { type: 'tool/result', data: { message: { source: { callId: 'qa-structured' }, content: [
+      { isError: 'unknown', content: [{ type: 'text', text: JSON.stringify(verified) }] },
+    ] } } } as unknown as SessionEvent
+    expect(prepare(request, true, [events[0]!, events[1]!, ambiguousResult])).toBeUndefined()
     expect(prepare({ kind: 'proposal', draft: { kind: 'table-tool', body: 'Model supplied content' } }, true, events)).toBeUndefined()
   })
 })

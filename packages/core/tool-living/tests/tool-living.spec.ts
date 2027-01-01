@@ -364,6 +364,6 @@ describe('provider-neutral intelligence amplifier integration',()=>{
     const output=await tool!.execute({ operation:'logos',input_json:JSON.stringify({ variables:{ x:3 },expression:{ op:'mul',args:[{ var:'x' },4] },constraints:[{ op:'eq',value:12 }] }) },{} as never) as string
     expect(JSON.parse(output)).toMatchObject({ value:12,valid:true,verifiedInputs:false })
     const raw=await root.tools.get('system_runtime_inspect')!.execute({},{} as never) as string
-    expect(JSON.parse(raw).offlineVerification).toMatchObject({ registered:true,requiresNetwork:false,requiresModelForCalculation:false,modelAvailability:'not-inspected' })
+    expect(JSON.parse(raw) as unknown).toMatchObject({ offlineVerification: { registered:true,requiresNetwork:false,requiresModelForCalculation:false,modelAvailability:'not-inspected' } })
   })
 })

@@ -79,7 +79,7 @@ function compile(raw:unknown){
     if(!node)throw Error('AMPLIFIER_UNKNOWN_DEPENDENCY')
     visiting.add(key);node.dependsOn.forEach(visit);visiting.delete(key);done.add(key);order.push(key)
   }
-  rows.forEach(x=>visit(x.id))
+  rows.forEach((x)=>{visit(x.id)})
   const ancestorOutputs=new Map<string,Set<string>>()
   const produced=new Set<string>()
   for(const key of order){
