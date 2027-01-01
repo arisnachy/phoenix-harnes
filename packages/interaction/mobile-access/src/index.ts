@@ -48,7 +48,9 @@ interface Active {
   noteReady: boolean
   pairs: Pairings
   dispatch:Parameters<typeof startMobileGateway>[0]['dispatch']
-  secondary?:{ offer:MigrationOffer;bridge:EmbeddedGatewayBridge;close:()=>void }
+  routes:MigrationRoutes
+  makeEmbeddedRelease:(address:string,pin:string)=>MobileDistribution
+  secondary?:{ offer:MigrationOffer;bridge:EmbeddedGatewayBridge;close:()=>void;routes:MigrationRoutes;release:MobileDistribution }
   voiceDiagnostics: MobileVoiceDiagnostics
   release: MobileDistribution
   close: () => void
@@ -62,6 +64,8 @@ export class MobileAccess {
   private starting = false
   private adding = false
   private generation = 0
+  private readonly gatewayFactory:typeof startMobileGateway
+  constructor(gatewayFactory:typeof startMobileGateway=startMobileGateway){this.gatewayFactory=gatewayFactory}
 
   async start(config: HostOptions): Promise<void> {
     if (config.enabled !== true || this.current || this.starting || !config.workspace) throw new Error('Mobile access unavailable')
@@ -208,19 +212,25 @@ export class MobileAccess {
             pairs.permits(input.deviceId,input.workspace,input.session,'chat.send') }
         return result
       })
-      const server = await startMobileGateway({
-        address,port,cert,key,overlay,pairs,...(config.embedded?{ embedded:config.embedded }:{}),takeApk:path=>release.take(path),
-        dispatch:execute,routes:config.migration?{ migration:config.migration }:config.embedded?{ complete:true }:{ offer:()=>{
+      const routes:MigrationRoutes=config.migration?{ migration:config.migration }:config.embedded?{ complete:true }:{
+        blockPair:()=>this.adding||!!this.current?.secondary,
+        offer:()=>{
           const candidate=this.current?.secondary
           return candidate?.bridge.isCurrent(candidate.offer.address)?candidate.offer:undefined
-        } },
+        },
+      }
+      const makeEmbeddedRelease=(peer:string,pin:string)=>new MobileDistribution({ address:peer,port:29443,fingerprint:pin,overlay:true,transport:'embedded' },
+        pairs,config.apk,config.sha256)
+      const server = await this.gatewayFactory({
+        address,port,cert,key,overlay,pairs,...(config.embedded?{ embedded:config.embedded }:{}),takeApk:path=>release.take(path),
+        dispatch:execute,routes,
       })
       if (generation !== this.generation) {
         server.close()
         throw new Error('Mobile access stopped')
       }
       this.current = {
-        pairs,dispatch:execute,voiceDiagnostics,release,close:server.close,workspace,resolve,address,overlay,...(config.embedded?{ transport:'embedded' as const }:{}),mediaReady:!!config.readMedia,
+        pairs,dispatch:execute,voiceDiagnostics,release,routes,makeEmbeddedRelease,close:server.close,workspace,resolve,address,overlay,...(config.embedded?{ transport:'embedded' as const }:{}),mediaReady:!!config.readMedia,
         noteReady:!!config.saveNote,calls,...(speaker?{ speaker }:{}),
         ...(config.closeVoice?{ closeVoice:config.closeVoice }:{}),...(speech?{ speech }:{}),
       }
@@ -237,12 +247,44 @@ export class MobileAccess {
     }
     this.adding=true
     try{
-      const server=await startMobileGateway({ address:config.address,port:29443,overlay:true,cert:config.cert,key:config.key,
-        pairs:active.pairs,dispatch:active.dispatch,embedded:config.bridge,routes:{ migration:config.migration } })
+      const routes:MigrationRoutes={ migration:config.migration }
+      const release=active.makeEmbeddedRelease(config.address,certificatePin(config.cert))
+      const server=await this.gatewayFactory({ address:config.address,port:29443,overlay:true,cert:config.cert,key:config.key,
+        pairs:active.pairs,dispatch:active.dispatch,embedded:config.bridge,routes,takeApk:path=>release.take(path) })
       if(this.current!==active){server.close();throw Error('Migration stopped')}
       active.secondary={ offer:{ address:config.address,port:29443,pin:server.fingerprint,overlay:true,transport:'embedded',offer:config.migration.offer },
-        bridge:config.bridge,close:server.close }
+        bridge:config.bridge,close:server.close,routes,release }
     }finally{this.adding=false}
+  }
+  /** Called by the owner Host only after the encrypted store atomically promotes
+   * every confirmed grant. Keep the established registry and call state; no
+   * additional QR or Host restart is necessary.
+   */
+  promoteEmbeddedMigration(offer:string):boolean{
+    const active=this.current
+    if(!active)return false
+    const secondary=active.secondary
+    if(secondary&&secondary.offer.offer===offer){
+      active.pairs.discardUnconfirmed()
+      const previousClose=active.close
+      // Existing old invitations can never admit a new device on the retired route.
+      active.routes.blockPair=()=>true
+      delete active.routes.offer
+      delete secondary.routes.migration
+      secondary.routes.complete=true
+      active.address=secondary.offer.address;active.overlay=true;active.transport='embedded'
+      active.release=secondary.release;active.routes=secondary.routes;active.close=secondary.close
+      delete active.secondary
+      previousClose()
+      return true
+    }
+    if(active.transport==='embedded'&&active.routes.migration?.offer===offer){
+      active.pairs.discardUnconfirmed()
+      delete active.routes.migration
+      active.routes.complete=true
+      return true
+    }
+    return false
   }
   stopEmbeddedMigration():void{
     const active=this.current
@@ -260,7 +302,9 @@ export class MobileAccess {
         ...this.current.voiceDiagnostics.snapshot() } }:{}) } }
   download() { return this.active().release.download() }
   invite(id: string, actions: Parameters<Pairings['invite']>[2]) {
-    const { workspace, resolve, release } = this.active()
+    const current=this.active()
+    if(this.adding||current.secondary||current.routes.migration)throw Error('Private route migration in progress')
+    const { workspace, resolve, release } = current
     if (!id || resolve(id)?.id !== id) throw new Error('No active session')
     if (actions.includes('voice.note')&&!this.active().noteReady)throw new Error('Voice note storage unavailable')
     if (actions.includes('attachment.read')&&!this.active().mediaReady) throw new Error('Attachment reader unavailable')
@@ -268,7 +312,11 @@ export class MobileAccess {
     return release.pair(workspace, id, actions)
   }
 
-  confirm(id: string) { this.active().pairs.confirm(id) }
+  confirm(id: string) {
+    const active=this.active()
+    if(this.adding||active.secondary||active.routes.migration)throw Error('Private route migration in progress')
+    active.pairs.confirm(id)
+  }
   deleted(session:string, createEmpty:()=>Promise<string>){
     const active=this.current
     if(!active)return

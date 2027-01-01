@@ -10,6 +10,7 @@ export interface MigrationRoutes {
   migration?:{ offer:string;acknowledge:(device:string,offer:string)=>void }
   offer?:()=>MigrationOffer|undefined
   complete?:true
+  blockPair?:()=>boolean
 }
 
 /** Owner-enabled app-scoped relay. Its control process is private to the Host. */
@@ -50,7 +51,7 @@ export async function route(pairs: Pairings, path: string, body: string, signatu
     }
     return result
   }
-  if (path !== '/pair' || body.length > 1024 || routes?.migration) throw new Error('Rejected')
+  if (path !== '/pair' || body.length > 1024 || routes?.migration || routes?.blockPair?.()) throw new Error('Rejected')
   const data = JSON.parse(body) as { token?: unknown; publicKey?: unknown }
   if (typeof data.token !== 'string' || typeof data.publicKey !== 'string' || Object.keys(data).length !== 2) throw new Error('Rejected')
   return { deviceId: pairs.claim(data.token, data.publicKey, signature), pending: true }

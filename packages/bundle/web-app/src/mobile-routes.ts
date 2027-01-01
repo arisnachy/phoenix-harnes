@@ -159,14 +159,16 @@ export function registerMobileRoutes(ctx:Context):void{
       const current=persist.gateway()
       // An ACK may be repeated after promotion but before the old listener closes.
       if(current?.transport==='embedded'&&current.address===pending.target.address&&current.cert===pending.target.cert)return
-      persist.proveMigration(device,offer)
-      const state=persist.pendingMigration()
-      const confirmed=mobile.status().devices.filter(item=>item.confirmed)
-      if(state&&confirmed.length&&confirmed.every(item=>state.proven.includes(item.id))){
-        persist.setGateway(state.target)
-        remembered=state.target
-      }
+      const confirmed=mobile.status().devices.filter(item=>item.confirmed).map(item=>item.id)
+      const promoted=persist.acknowledgeMigration(device,offer,confirmed)
+      if(promoted){remembered=promoted;mobile.promoteEmbeddedMigration(offer)}
     } }
+  }
+  function promoteIfComplete(pending:PendingGatewayMigration,persist:EncryptedPairingStore){
+    if(disposed||disabled||store!==persist)return
+    const required=mobile.status().devices.filter(item=>item.confirmed).map(item=>item.id)
+    const completed=persist.completeMigrationIfReady(pending.offer,required)
+    if(completed){remembered=completed;mobile.promoteEmbeddedMigration(pending.offer)}
   }
   async function ensureMigration():Promise<void>{
     if(migrating)return migrating
@@ -187,6 +189,7 @@ export function registerMobileRoutes(ctx:Context):void{
       if(pending.target.address!==address||!manager.isCurrent(address))return
       await mobile.addEmbeddedMigration({ address,cert:pending.target.cert,key:pending.target.key,bridge:manager,
         migration:migrationControl(pending,persist) })
+      promoteIfComplete(pending,persist)
     })().finally(()=>{migrating=undefined})
     return migrating
   }
@@ -232,6 +235,7 @@ export function registerMobileRoutes(ctx:Context):void{
       if(!pending||!privateManager?.enabled||!privateManager.isCurrent(pending.target.address)
         ||!rememberedInterface(pending.target,addresses))return
       await startGateway(pending.target,pending.target,store,privateManager,pending)
+      promoteIfComplete(pending,store)
     }else return
     recoveryError=false
     if(disposed||disabled)mobile.suspend()

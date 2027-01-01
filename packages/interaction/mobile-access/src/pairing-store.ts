@@ -130,10 +130,11 @@ export class EncryptedPairingStore implements PairingStore {
   }
   setGateway(value:RememberedGateway):void{
     check(value.transport===undefined||(value.transport==='embedded'&&value.overlay===true&&privateAddress(value.address,true)&&!privateAddress(value.address,false)))
-    this.transact(()=>{
-      this.db.prepare('INSERT INTO gateway(id,sealed) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET sealed=excluded.sealed').run(this.seal(value,'gateway-v1'))
-      this.db.exec('DELETE FROM gateway_migration')
-    })
+    this.transact(()=>this.writeGateway(value))
+  }
+  private writeGateway(value:RememberedGateway):void{
+    this.db.prepare('INSERT INTO gateway(id,sealed) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET sealed=excluded.sealed').run(this.seal(value,'gateway-v1'))
+    this.db.exec('DELETE FROM gateway_migration')
   }
   private gatewayFingerprint(gateway:RememberedGateway):string{
     return createHash('sha256').update(JSON.stringify([gateway.address,gateway.overlay,gateway.cert,gateway.transport??'legacy'])).digest('hex')
@@ -180,13 +181,48 @@ export class EncryptedPairingStore implements PairingStore {
   }
   /** Only call after the same remembered device has authenticated through the new route. */
   proveMigration(id:string,offer:string):void{
-    this.transact(()=>{
-      const prior=this.pendingMigration(),device=this.get(id)
-      check(prior&&prior.offer===offer&&device.expires>Date.now()&&Array.isArray(device.actions)&&device.actions.includes('session.read'))
-      if(prior.proven.includes(id))return
-      check(prior.proven.length<32)
-      this.putMigration({ ...prior,proven:[...prior.proven,id] })
+    this.transact(()=>this.recordMigrationProof(id,offer))
+  }
+  private recordMigrationProof(id:string,offer:string):PendingGatewayMigration{
+    const prior=this.pendingMigration(),device=this.get(id)
+    check(prior&&prior.offer===offer&&device.expires>Date.now()&&Array.isArray(device.actions)&&device.actions.includes('session.read'))
+    if(prior.proven.includes(id))return prior
+    check(prior.proven.length<32)
+    const next={ ...prior,proven:[...prior.proven,id] }
+    this.putMigration(next)
+    return next
+  }
+  /** Commit the new remembered endpoint only when every required device proves it.
+   * Include persisted grants as well as the live registry (which may be replacing a session).
+   * Proof and promotion share one transaction, without altering device keys or receipts.
+   */
+  acknowledgeMigration(id:string,offer:string,confirmed:readonly string[]):RememberedGateway|undefined{
+    check(confirmed.length<=32&&confirmed.every(value=>pidPattern.test(value)))
+    return this.transact(()=>this.completeMigration(this.recordMigrationProof(id,offer),confirmed))
+  }
+  /** After revocation or an empty remembered gateway, an ACK may no longer be
+   * necessary. Only the already prepared and attached route can be promoted by the Host.
+   */
+  completeMigrationIfReady(offer:string,confirmed:readonly string[]):RememberedGateway|undefined{
+    check(confirmed.length<=32&&confirmed.every(value=>pidPattern.test(value)))
+    return this.transact(()=>{
+      const state=this.pendingMigration()
+      if(state?.offer!==offer)return
+      return this.completeMigration(state,confirmed)
     })
+  }
+  private completeMigration(state:PendingGatewayMigration,confirmed:readonly string[]):RememberedGateway|undefined{
+    const required=new Set(confirmed)
+    const rows=this.db.prepare('SELECT id FROM devices LIMIT 33').all()
+    check(rows.length<=32)
+    for(const row of rows){
+      check(typeof row.id==='string')
+      if(this.get(row.id).expires>Date.now())required.add(row.id)
+    }
+    check(required.size<=32)
+    if(![...required].every(device=>state.proven.includes(device)))return
+    this.writeGateway(state.target)
+    return state.target
   }
   clearMigration():void{this.db.exec('DELETE FROM gateway_migration')}
   clearGateway():void{this.transact(()=>{this.db.exec('DELETE FROM gateway_migration;DELETE FROM gateway;DELETE FROM devices')})}

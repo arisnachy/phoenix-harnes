@@ -218,3 +218,17 @@ void test('migration probes use a read-only exact offer and cannot smuggle a sec
   }
   assert.throws(()=>parseCommand({ kind:'session.read',routeProbe:offer,routeAck:offer }))
 })
+
+void test('retiring a route discards only unfinished invitations, not confirmed devices',()=>{
+  const pairs=new Pairings()
+  const keys=generateKeyPairSync('ec',{ namedCurve:'prime256v1' })
+  const pub=keys.publicKey.export({ type:'spki',format:'der' }).toString('base64')
+  const proof=(s:string)=>sign('sha256',Buffer.from(s),keys.privateKey).toString('base64')
+  const claim=()=>{const token=pairs.invite('workspace','chat1',['session.read']);return pairs.claim(token,pub,proof(token))}
+  const confirmed=claim();pairs.confirm(confirmed)
+  const pending=claim(),token=pairs.invite('workspace','chat1',['session.read'])
+  pairs.discardUnconfirmed()
+  assert.deepEqual(pairs.list().map(item=>item.id),[confirmed])
+  assert.throws(()=>pairs.confirm(pending))
+  assert.throws(()=>pairs.claim(token,pub,proof(token)))
+})

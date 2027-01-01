@@ -156,3 +156,46 @@ test('embedded migration persists the old grant, requires same device and offer,
     assert.equal(new Pairings(Date.now,store).list()[0]?.id,id)
   }finally{store?.close();if(dirname(resolve(dir))===resolve(tmpdir()))rmSync(dir,{ recursive:true,force:true })}
 })
+
+test('migration ACK promotion is atomic and cannot omit another confirmed device',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'phoenix-migration-all-'))
+  const key=randomBytes(32),file=join(dir,'pairings.sqlite')
+  let store:EncryptedPairingStore|undefined
+  try{
+    store=new EncryptedPairingStore(file,key)
+    const pairs=new Pairings(Date.now,store)
+    const add=()=>{const phone=generateKeyPairSync('ec',{ namedCurve:'prime256v1' })
+      const token=pairs.invite('workspace','chat1',['session.read'])
+      const id=pairs.claim(token,phone.publicKey.export({ type:'spki',format:'der' }).toString('base64'),
+        sign('sha256',Buffer.from(token),phone.privateKey).toString('base64'))
+      pairs.confirm(id);return id}
+    const one=add(),two=add()
+    const legacy={ address:'100.70.1.1',overlay:true,cert:'legacy-cert',key:'legacy-key' }
+    const embedded={ address:'100.70.1.2',overlay:true,cert:'new-cert',key:'new-key',transport:'embedded' as const }
+    store.setGateway(legacy)
+    const pending=store.prepareMigration(embedded)
+    assert.equal(store.acknowledgeMigration(one,pending.offer,[one]),undefined)
+    assert.deepEqual(store.gateway(),legacy)
+    assert.deepEqual(store.pendingMigration()?.proven,[one])
+    store.close();store=new EncryptedPairingStore(file,key)
+    assert.deepEqual(store.acknowledgeMigration(two,pending.offer,[one,two]),embedded)
+    assert.deepEqual(store.gateway(),embedded)
+    assert.equal(store.pendingMigration(),undefined)
+    store.close();store=new EncryptedPairingStore(file,key)
+    assert.deepEqual(store.gateway(),embedded)
+    assert.deepEqual(new Pairings(Date.now,store).list().map(row=>row.id).sort(),[one,two].sort())
+  }finally{store?.close();if(dirname(resolve(dir))===resolve(tmpdir()))rmSync(dir,{ recursive:true,force:true })}
+})
+test('a remembered gateway with no confirmed phone can move without waiting for an impossible ACK',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'phoenix-empty-migration-'))
+  let store:EncryptedPairingStore|undefined
+  try{
+    store=new EncryptedPairingStore(join(dir,'pairs.sqlite'),randomBytes(32))
+    store.setGateway({ address:'100.70.1.1',overlay:true,cert:'legacy',key:'old' })
+    const target={ address:'100.70.1.2',overlay:true,cert:'new',key:'new-key',transport:'embedded' as const }
+    const pending=store.prepareMigration(target)
+    assert.equal(store.completeMigrationIfReady('wrong-offer',[]),undefined)
+    assert.deepEqual(store.completeMigrationIfReady(pending.offer,[]),target)
+    assert.deepEqual(store.gateway(),target)
+  }finally{store?.close();if(dirname(resolve(dir))===resolve(tmpdir()))rmSync(dir,{ recursive:true,force:true })}
+})

@@ -216,6 +216,11 @@ export class Pairings {
     return id
   }
 
+  /** A retired route must not leave a token or unconfirmed key usable for a later pairing. */
+  discardUnconfirmed():void{
+    delete this.invitation
+    for(const [id,device] of this.devices)if(!device.confirmed)this.devices.delete(id)
+  }
   list() {
     const now = this.now()
     return [...this.devices].flatMap(([id, item]) => {
