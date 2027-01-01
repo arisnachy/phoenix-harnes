@@ -2,16 +2,16 @@ import { mkdtemp,mkdir,writeFile,rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach,describe,expect,it,vi } from 'vitest'
-import { recoverReplacedManagedStrata } from '../src/local-model/strata-duplicate-recovery.ts'
+import { assertNoUntrackedStrata, recoverReplacedManagedStrata, windowsStrataListeners } from '../src/local-model/strata-duplicate-recovery.ts'
 
-const inventory=vi.hoisted(()=>({ listener: {} as object, retired: true }))
+const inventory=vi.hoisted(()=>({ listener: {} as object, rows: undefined as unknown[] | undefined, retired: true }))
 vi.mock('node:child_process', async (importOriginal)=>{
   const actual=await importOriginal<typeof import('node:child_process')>()
   const { promisify }=await import('node:util')
   const execFile=vi.fn()
   Object.defineProperty(execFile,promisify.custom,{ value:async (_exe: string,args: string[])=>{
     const script=args.at(-1)??''
-    if(script.includes('PHOENIX_STRATA_OWNER_PIDS'))return { stdout:JSON.stringify([inventory.listener]),stderr:'' }
+    if(script.includes('PHOENIX_STRATA_OWNER_PIDS'))return { stdout:JSON.stringify(inventory.rows ?? [inventory.listener]),stderr:'' }
     if(script.includes('Get-NetTCPConnection'))return { stdout:JSON.stringify({ pids:inventory.retired?[2288]:[2288,29056],ports:[49377] }),stderr:'' }
     throw new Error('Unexpected process inventory')
   } })
@@ -37,6 +37,7 @@ async function fixture() {
   const python=join(temp,'components','control','0.1.94','python','python.exe')
   inventory.listener={ pid:current.pid,port,token:current.ident,executable:python }
   inventory.retired=true
+  inventory.rows=undefined
   await writeFile(join(dir,'server.json'),JSON.stringify(current))
   await writeFile(join(dir,'phoenix-owner.json'),JSON.stringify([model.id,model.context,port,29056,'win:111','a'.repeat(64),true]))
   vi.stubGlobal('fetch',vi.fn(async (url:string)=>Response.json(url.endsWith('/health')?health:{ busy:false,queued:0 })))
@@ -55,6 +56,32 @@ afterEach(async()=>{
 })
 
 describe('Windows replaced-lease adapter',()=>{
+  it('routes decoded PowerShell listener rows through the strict shape boundary', async () => {
+    const f = await fixture()
+    inventory.rows = [null, 5, { ...inventory.listener, pid: '2288' }, { ...inventory.listener, extra: 'ignore' }]
+    expect(await windowsStrataListeners([current.pid])).toEqual([
+      { pid: current.pid, port, token: current.ident, executable: f.python },
+    ])
+  })
+
+  it('rejects malformed registration before liveness check and never unloads an untracked resident', async () => {
+    const f = await fixture()
+    const registrations = join(temp, 'procs')
+    await mkdir(registrations)
+    await writeFile(join(registrations, '2345.json'), JSON.stringify({ role: 'engine', pid: 2345, parent: { pid: current.pid, token: 'w:222' } }))
+    await writeFile(join(registrations, '2346.json'), JSON.stringify({ role: 'engine', pid: 2346, parent: { pid: current.pid, token: 'w:bad' } }))
+    const presence = vi.spyOn(process, 'kill').mockImplementation((_pid, signal) => {
+      if (signal !== 0) throw Error('Unexpected process action')
+      return true
+    })
+    try {
+      await expect(assertNoUntrackedStrata(f.root, [])).rejects.toThrow('Another registered Strata instance')
+      expect(presence).toHaveBeenCalledExactlyOnceWith(2345, 0)
+      await expect(assertNoUntrackedStrata(f.root, [port])).resolves.toBeUndefined()
+      expect(f.stop).not.toHaveBeenCalled()
+    } finally { presence.mockRestore() }
+  })
+
   it('reads bounded real local state and accepts only matching official OS inventory, health and status',async()=>{
     const f=await fixture()
     expect(await recoverReplacedManagedStrata(f.root,f.python,model,f.official,f.stop)).toBe(true)

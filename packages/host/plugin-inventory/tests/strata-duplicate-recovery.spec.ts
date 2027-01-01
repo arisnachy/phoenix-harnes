@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, writeFile, readdir, readFile, rm } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 import { join } from 'node:path'
-import { archiveInactiveStrataReceipts, parseStrataOwnerReceipt, readStrataOwnerReceipts, releaseOwnedStrataDuplicates } from '../src/local-model/strata-duplicate-recovery.ts'
+import { archiveInactiveStrataReceipts, parseStrataOwnerReceipt, readStrataOwnerReceipts, releaseOwnedStrataDuplicates, parseWindowsStrataListenerRows, parseStrataProcessRegistration } from '../src/local-model/strata-duplicate-recovery.ts'
 
 const root = join(process.cwd(), 'strata-install', 'install')
 const model = { id: 'strata:qwen', modelName: 'qwen', context: 131072, profileHash: 'same' }
@@ -20,6 +20,21 @@ function deps() {
 }
 
 describe('Strata duplicate recovery', () => {
+  it('accepts only verified-shaped Windows listener rows, dropping unknown fields and malformed entries', () => {
+    expect(parseWindowsStrataListenerRows([null, false, ['bad'], { pid: '321', port: 51172, token: 'win:1234567', executable: 'python.exe' },
+      { ...listener, port: 70000 }, { ...listener, token: null }, { ...listener, extra: 'not part of identity' }])).toEqual([listener])
+    expect(() => parseWindowsStrataListenerRows({ pid: 321 })).toThrow('Invalid Strata process inventory')
+  })
+
+  it('parses only a matching engine registration with a valid parent token', () => {
+    const data = { role: 'engine', pid: 321, parent: { pid: 322, token: 'w:1234567' } }
+    expect(parseStrataProcessRegistration('321.json', data)).toEqual({ pid: 321, parentPid: 322, token: 'win:1234567' })
+    for (const value of [null, [], { ...data, role: 'unrelated' }, { ...data, parent: null }, { ...data, parent: { pid: 322, token: 'w:bad' } }, { ...data, pid: 333 }]) {
+      expect(parseStrataProcessRegistration('321.json', value)).toBeUndefined()
+    }
+    expect(parseStrataProcessRegistration('322.json', data)).toBeUndefined()
+  })
+
   it('unloads an older same-profile idle owner and confirms memory release', async () => {
     const io = deps()
     expect(await releaseOwnedStrataDuplicates([receipt], 60979, model, root, io)).toEqual([51172])
