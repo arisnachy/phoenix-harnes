@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "044d4aef67c9cd1ed7141c6a94082289ef26cb54",
-  "publishedAt": "2026-12-31T22:42:16Z",
+  "sourceCommit": "59060f6bcc3e78dcb8bfb20ab9006a9661c030b2",
+  "publishedAt": "2027-01-01T00:31:39Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,21 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "59060f6bcc3e78dcb8bfb20ab9006a9661c030b2",
+      "publishedAt": "2027-01-01T00:31:39Z",
+      "summary": "Merge pull request #2897 from arisnachy/fix/public-stream-1231",
+      "prNumber": 2897,
+      "changes": [
+        "fix(google): preserve reviewed paragraph placement and strengthen validation",
+        "fix: guard public assistant streams, history and mobile speech from private planning",
+        "fix: cover editorial directive leaks across paginated history",
+        "docs: document the public assistant boundary contracts",
+        "test: split ASCII regression fixtures explicitly",
+        "docs: synchronize public streaming boundary contract"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "044d4aef67c9cd1ed7141c6a94082289ef26cb54",
       "publishedAt": "2026-12-31T22:42:16Z",
