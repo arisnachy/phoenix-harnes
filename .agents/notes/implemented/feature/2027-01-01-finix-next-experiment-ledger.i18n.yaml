@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2027-01-01-finix-next-experiment-ledger.md
-2027-01-01-finix-next-experiment-ledger.md: 876edc0e7c70e16fb7f5862fd299b1bf86e5d690
-2027-01-01-finix-next-experiment-ledger.zh.md: b7e21d3f1f62312b66c106aeaa656282df0ceef9
+2027-01-01-finix-next-experiment-ledger.md: c4a6d250edecb746771a0e2feb69e25c6e6056a4
+2027-01-01-finix-next-experiment-ledger.zh.md: 8a98064261a4bc0a64a8e2c125152aa3a2900732

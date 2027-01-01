@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2027-01-01-finix-experiment-task-center.md
-2027-01-01-finix-experiment-task-center.md: 8057633884de0807e98fa14f38980c70289dccd2
-2027-01-01-finix-experiment-task-center.zh.md: b4d40d22b36c6090441f053eea663daf01636524
+2027-01-01-finix-experiment-task-center.md: a9b74a969b23e5bec632bc7296692aae8b5961b2
+2027-01-01-finix-experiment-task-center.zh.md: 822178e4bc4398110d1fa73b867cee3c6bae05fa

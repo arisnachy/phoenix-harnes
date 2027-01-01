@@ -18,6 +18,10 @@ After bounded backoff and exhausted retries, only already-authorized recurring F
 
 A second queue would duplicate the owner and priority invariants. Treating a model assertion or a completed tool call as a successful implementation would misrepresent the evidence. Repeating all failures forever would waste resources and disregard explicit user stops; parking all recoverable standing work contradicts its approved recurrence.
 
+## Consequences
+
+The owner can track one bounded next experiment across restarts. A valid observation requires current tool evidence, and a bounded failure can advance only the already approved recurring schedule. This change does not prove that a production initiative has run or authorized further actions.
+
 ## Testing
 
 The isolated tests cover a pure three-attempt transition, cold ledger load, exact current-cycle review receipt, actual background executor schema/allowed-tool boundary with a scripted child, two goals and owner isolation, late pause/cancel/steer, material notice deduplication, transient exhausted failure rearm and rejection of ordinary/disabled/paused/stale recovery. No real owner task was activated. Real model-driven sustained work still requires separate qualification after installation.

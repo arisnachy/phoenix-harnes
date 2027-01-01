@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2027-01-01-finix-observation-contract.md
+2027-01-01-finix-observation-contract.md: 61d2a640ef81dccb3b2b62a948932814a9d3883a
+2027-01-01-finix-observation-contract.zh.md: e2972b19e444082e4bb3601d5b6346e6527e2dc5
