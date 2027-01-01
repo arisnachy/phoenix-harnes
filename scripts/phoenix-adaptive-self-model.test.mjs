@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdtemp, mkdir, rm, writeFile, symlink } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, writeFile, symlink, lstat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { inspectAdaptiveSource } from './phoenix-adaptive-self-model.mjs'
@@ -46,7 +46,14 @@ test('does not traverse symlink directories, hidden files or node_modules', asyn
   const other = join(root, 'untrusted')
   await mkdir(other)
   await writeFile(join(other, 'package.json'), JSON.stringify({ name: 'untrusted' }))
-  await symlink(other, join(root, 'packages', 'linked'), 'dir')
+  const linked = join(root, 'packages', 'linked')
+  // Directory junctions are real reparse points on Windows without administrator-only symlink privileges.
+  await symlink(other, linked, process.platform === 'win32' ? 'junction' : 'dir')
+  assert.equal((await lstat(linked)).isSymbolicLink(), true)
+  assert.equal((await lstat(join(linked, 'package.json'))).isFile(), true)
+  const dependency = join(root, 'packages', 'node_modules', 'untrusted')
+  await mkdir(dependency, { recursive: true })
+  await writeFile(join(dependency, 'package.json'), JSON.stringify({ name: 'hidden-dependency' }))
   const model = await inspectAdaptiveSource(root)
   assert.equal(model.packageCount, 1)
   assert.deepEqual(model.packages.map(v => v.id), ['@phoenix-ai/demo'])
