@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "59060f6bcc3e78dcb8bfb20ab9006a9661c030b2",
-  "publishedAt": "2027-01-01T00:31:39Z",
+  "sourceCommit": "1637624e4cb31f513bfe5dccf79d7709f03c66ce",
+  "publishedAt": "2027-01-01T01:30:18Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,18 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "1637624e4cb31f513bfe5dccf79d7709f03c66ce",
+      "publishedAt": "2027-01-01T01:30:18Z",
+      "summary": "Merge pull request #2898 from arisnachy/feat/ask-release-20261231",
+      "prNumber": 2898,
+      "changes": [
+        "feat(ask): provide contextual native decisions and visual alternatives",
+        "fix(chat): retain validated public summaries in settled conversation history",
+        "docs: refresh Ask config source catalog"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "59060f6bcc3e78dcb8bfb20ab9006a9661c030b2",
       "publishedAt": "2027-01-01T00:31:39Z",
