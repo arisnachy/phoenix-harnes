@@ -646,6 +646,7 @@ public final class MainActivity extends Activity {
             })).show());
         dialog.show();
     }
+    private boolean migrationInProgress;
     private void refresh() {
         ui.removeCallbacks(poll);
         if (!active || !prefs.contains("target")) return;
@@ -653,7 +654,7 @@ public final class MainActivity extends Activity {
             if (callService != null) callService.requestRefresh();
             return;
         }
-        if (reading || capture != null) return;
+        if (reading || capture != null || migrationInProgress) return;
         reading = true;
         int current = epoch;
         worker.execute(() -> {
@@ -677,6 +678,7 @@ public final class MainActivity extends Activity {
                     reading = false;
                     if (!active || current != epoch || CallService.ownsPolling()) return;
                     renderSessionRead(reply,false);
+                    maybeMigrate(reply,current);
                 });
             } catch (Exception e) {
                 android.util.Log.w("PhoenixMobile","Session sync: "+e.getClass().getSimpleName());
@@ -694,6 +696,20 @@ public final class MainActivity extends Activity {
                     ui.postDelayed(poll,5000);
                 });
             }
+        });
+    }
+    private void maybeMigrate(JSONObject reply,int current){
+        if(migrationInProgress||callActive||callConnecting||capture!=null||CallService.ownsPolling()||
+            !channel.migrationDue(reply))return;
+        migrationInProgress=true;
+        worker.execute(()->{
+            boolean migrated=false;
+            try{migrated=channel.migrateFromRead(reply);}catch(Exception ignored){/* Keep previously verified target. */}
+            final boolean changed=migrated;
+            ui.post(()->{
+                migrationInProgress=false;
+                if(active&&current==epoch){if(changed)notice("Conexión privada integrada · vínculo conservado");ui.removeCallbacks(poll);ui.postDelayed(poll,800);}
+            });
         });
     }
     /** The Activity renders the service's one authenticated snapshot during calls;
@@ -1081,6 +1097,7 @@ public final class MainActivity extends Activity {
     }
     private void beginCall(){
         if(!active||!authorized||!callAvailable||callActive||callConnecting)return;
+        if(migrationInProgress){ui.postDelayed(this::beginCall,500);return;}
         if(capture!=null){notice("Termina la nota de voz antes de llamar.");return;}
         try{
             android.content.Intent intent=new android.content.Intent(this,CallService.class).setAction(CallService.START);

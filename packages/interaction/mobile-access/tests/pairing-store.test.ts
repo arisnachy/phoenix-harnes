@@ -119,3 +119,40 @@ test('embedded gateway marker survives encrypted store reopen and cannot describ
     assert.deepEqual(store.gateway(),embedded)
   }finally{store?.close();if(dirname(resolve(dir))===resolve(tmpdir()))rmSync(dir,{ recursive:true,force:true })}
 })
+
+test('embedded migration persists the old grant, requires same device and offer, and rejects stale routes',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'phoenix-route-migration-'))
+  const k=randomBytes(32),file=join(dir,'pairs.sqlite')
+  let store:EncryptedPairingStore|undefined
+  try{
+    store=new EncryptedPairingStore(file,k)
+    const pairs=new Pairings(Date.now,store)
+    const phone=generateKeyPairSync('ec',{ namedCurve:'prime256v1' })
+    const proof=(raw:string)=>sign('sha256',Buffer.from(raw),phone.privateKey).toString('base64')
+    const token=pairs.invite('workspace','chat1',['session.read'])
+    const id=pairs.claim(token,phone.publicKey.export({ type:'spki',format:'der' }).toString('base64'),proof(token))
+    pairs.confirm(id)
+    const legacy={ address:'100.70.1.1',overlay:true,cert:'legacy-cert',key:'legacy-key' }
+    const embedded={ address:'100.70.1.2',overlay:true,cert:'new-cert',key:'new-key',transport:'embedded' as const }
+    store.setGateway(legacy)
+    const pending=store.prepareMigration(embedded)
+    assert.deepEqual(store.gateway(),legacy)
+    assert.equal(pending.target.address,embedded.address)
+    assert.deepEqual(pending.proven,[])
+    assert.equal(store.prepareMigration(embedded).offer,pending.offer)
+    assert.throws(()=>store!.prepareMigration({ ...embedded,address:'192.168.0.2' }))
+    assert.throws(()=>store!.proveMigration('00000000-0000-0000-0000-000000000000',pending.offer))
+    assert.throws(()=>store!.proveMigration(id,'wrong-offer'))
+    store.close();store=new EncryptedPairingStore(file,k)
+    assert.deepEqual(store.pendingMigration(),pending)
+    assert.equal(new Pairings(Date.now,store).list()[0]?.id,id)
+    store.proveMigration(id,pending.offer)
+    assert.deepEqual(store.pendingMigration()?.proven,[id])
+    assert.deepEqual(store.gateway(),legacy) // Never retire the old route merely on a probe.
+    store.proveMigration(id,pending.offer)
+    assert.deepEqual(store.pendingMigration()?.proven,[id])
+    store.setGateway({ ...legacy,address:'100.70.1.9' })
+    assert.equal(store.pendingMigration(),undefined)
+    assert.equal(new Pairings(Date.now,store).list()[0]?.id,id)
+  }finally{store?.close();if(dirname(resolve(dir))===resolve(tmpdir()))rmSync(dir,{ recursive:true,force:true })}
+})

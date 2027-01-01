@@ -23,6 +23,11 @@ final class EmbeddedTargetPolicy {
         int[] n=ipv4(peer);
         return n!=null&&(n[0]==10||n[0]==172&&n[1]>=16&&n[1]<=31||n[0]==192&&n[1]==168);
     }
+    static boolean migration(String currentAddress,String currentTransport,String address,int port,String pin,boolean overlay,String transport,String offer){
+        return (currentTransport==null||currentTransport.isEmpty())&&currentAddress!=null&&!currentAddress.equals(address)
+            &&"embedded".equals(route(address,port,overlay,transport,true,true))&&pin!=null&&pin.matches("[a-f0-9]{64}")
+            &&offer!=null&&offer.matches("[a-zA-Z0-9_-]{43}");
+    }
     static String route(String peer,int port,boolean overlay,String transport,boolean enabled,boolean ready){
         if(transport==null||transport.isEmpty()){
             // Older stored targets omitted the overlay flag, but their

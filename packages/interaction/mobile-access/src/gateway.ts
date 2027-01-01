@@ -5,6 +5,12 @@ import { Pairings, privateAddress } from './protocol.ts'
 import { startEmbeddedIngress, type EmbeddedIngress } from './embedded-ingress.ts'
 
 type Dispatch = (input: ReturnType<Pairings['authorize']>) => Promise<unknown>
+export interface MigrationOffer { address:string; port:29443; pin:string; overlay:true; transport:'embedded'; offer:string }
+export interface MigrationRoutes {
+  migration?:{ offer:string;acknowledge:(device:string,offer:string)=>void }
+  offer?:()=>MigrationOffer|undefined
+  complete?:true
+}
 
 /** Owner-enabled app-scoped relay. Its control process is private to the Host. */
 export interface EmbeddedGatewayBridge {
@@ -22,9 +28,29 @@ export function bindAllowed(address: string, port: number, assigned: readonly st
     || port < 1024 || port > 65535 || port === 3080) throw new Error('Private mobile listener required')
 }
 
-export async function route(pairs: Pairings, path: string, body: string, signature: string, dispatch: Dispatch): Promise<unknown> {
-  if (path === '/command') return dispatch(pairs.authorize(body, signature))
-  if (path !== '/pair' || body.length > 1024) throw new Error('Rejected')
+export async function route(pairs: Pairings, path: string, body: string, signature: string,
+  dispatch: Dispatch, routes?:MigrationRoutes): Promise<unknown> {
+  if(path==='/command'){
+    const input=pairs.authorize(body,signature),command=input.command
+    if(command.kind==='session.read'&&(command.routeProbe||command.routeAck)){
+      const migration=routes?.migration,offer=command.routeProbe??command.routeAck
+      if(!migration||offer!==migration.offer||input.replacing||!pairs.permits(input.deviceId,input.workspace,input.session,'session.read'))throw Error('Rejected')
+      if(command.routeProbe)return { routeVerified:offer }
+      migration.acknowledge(input.deviceId,migration.offer)
+      return { routeAcknowledged:offer }
+    }
+    const result=await dispatch(input)
+    if(command.kind==='session.read'&&!input.replacing&&!command.noticesOnly&&!command.notificationsOnly&&command.notificationPreviewSeq===undefined&&
+      pairs.permits(input.deviceId,input.workspace,input.session,'session.read')){
+      const offer=routes?.offer?.()
+      if(result&&typeof result==='object'&&!Array.isArray(result)){
+        if(offer)return { ...result,routeOffer:offer }
+        if(routes?.complete)return { ...result,routeMigrationComplete:true }
+      }
+    }
+    return result
+  }
+  if (path !== '/pair' || body.length > 1024 || routes?.migration) throw new Error('Rejected')
   const data = JSON.parse(body) as { token?: unknown; publicKey?: unknown }
   if (typeof data.token !== 'string' || typeof data.publicKey !== 'string' || Object.keys(data).length !== 2) throw new Error('Rejected')
   return { deviceId: pairs.claim(data.token, data.publicKey, signature), pending: true }
@@ -45,9 +71,11 @@ export async function startMobileGateway(options: {
   dispatch: Dispatch
   takeApk?: (path: string) => Buffer | undefined
   embedded?: EmbeddedGatewayBridge
+  routes?:MigrationRoutes
 }) {
   const { address, port, overlay, cert, key, pairs, dispatch } = options
   const embedded=options.embedded
+  if(options.routes?.migration&&!embedded)throw Error('Migration requires embedded private listener')
   if(embedded){
     if(!overlay||port!==29443||privateAddress(address,false)||!privateAddress(address,true)||!embedded.isCurrent(address))throw Error('Private embedded listener required')
   }else bindAllowed(address, port, assignedAddresses(), overlay)
@@ -89,7 +117,7 @@ export async function startMobileGateway(options: {
         if (finalSpeech) req.socket.setTimeout(95_000)
         try { return await dispatch(input) }
         finally { if (finalSpeech) req.socket.setTimeout(15_000) }
-      })
+      },options.routes)
       res.end(JSON.stringify(result))
     }
     void handle().catch(() => { res.writeHead(403); res.end('{}') })

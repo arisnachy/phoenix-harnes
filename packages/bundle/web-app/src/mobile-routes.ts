@@ -10,7 +10,7 @@ import type { IncomingMessage,ServerResponse } from 'node:http'
 import type { Context } from '@phoenix-ai/cordis'
 import { MobileAccess, EmbeddedNetworkManager, LocalAsr, ResidentTts, privateAddress, publicReleaseQr, openRememberedStore,
   rememberedPairingAvailable, rememberedOptIn, enableRemembered, disableRemembered,
-  type MobileMediaRef, type EncryptedPairingStore, type RememberedGateway } from '@phoenix-ai/dsh-mobile-access'
+  type MobileMediaRef, type EncryptedPairingStore, type RememberedGateway, type PendingGatewayMigration } from '@phoenix-ai/dsh-mobile-access'
 import { SessionId } from '@phoenix-ai/dsh-session'
 import { AttachmentId } from '@phoenix-ai/dsh-attachment'
 import { createUserMessage } from '@phoenix-ai/dsh-llm'
@@ -128,7 +128,7 @@ export function registerMobileRoutes(ctx:Context):void{
   }
   async function refreshEmbedded(){
     const manager=await embeddedManager
-    if(manager?.enabled)await manager.reconnect()
+    if(manager?.enabled){await manager.reconnect();await ensureMigration().catch(()=>{})}
   }
   ctx.on('session/durably-deleted',(id,createEmpty)=>mobile.deleted(id,createEmpty))
   const resolveAgent=(id:string)=>ctx.agents?.get(SessionId(id))
@@ -152,8 +152,46 @@ export function registerMobileRoutes(ctx:Context):void{
   let recoveryError=false
   let disposed=false
   let disabled=false
+  let migrating:Promise<void>|undefined
+  function migrationControl(pending:PendingGatewayMigration,persist:EncryptedPairingStore){
+    return { offer:pending.offer,acknowledge:(device:string,offer:string)=>{
+      if(store!==persist||disabled||disposed)throw Error('Migration stopped')
+      const current=persist.gateway()
+      // An ACK may be repeated after promotion but before the old listener closes.
+      if(current?.transport==='embedded'&&current.address===pending.target.address&&current.cert===pending.target.cert)return
+      persist.proveMigration(device,offer)
+      const state=persist.pendingMigration()
+      const confirmed=mobile.status().devices.filter(item=>item.confirmed)
+      if(state&&confirmed.length&&confirmed.every(item=>state.proven.includes(item.id))){
+        persist.setGateway(state.target)
+        remembered=state.target
+      }
+    } }
+  }
+  async function ensureMigration():Promise<void>{
+    if(migrating)return migrating
+    const persist=store,source=remembered
+    if(disposed||disabled||!persist||!source||source.transport==='embedded'||!mobile.status().active||mobile.status().transport==='embedded')return
+    const manager=await embeddedManager
+    const address=manager?.snapshot().address
+    if(!manager?.enabled||!address||!manager.isCurrent(address)||source.address===address)return
+    if(migrating)return migrating
+    migrating=(async()=>{
+      if(disposed||disabled||store!==persist||remembered!==source)return
+      let pending=persist.pendingMigration()
+      if(!pending){
+        const tls=await certificate(address,true,manager)
+        if(disposed||disabled||store!==persist||remembered!==source||!manager.isCurrent(address))return
+        pending=persist.prepareMigration({ address,overlay:true,transport:'embedded',...tls })
+      }
+      if(pending.target.address!==address||!manager.isCurrent(address))return
+      await mobile.addEmbeddedMigration({ address,cert:pending.target.cert,key:pending.target.key,bridge:manager,
+        migration:migrationControl(pending,persist) })
+    })().finally(()=>{migrating=undefined})
+    return migrating
+  }
   async function startGateway(selected:MobileAddress,tls:{ cert:string;key:string },
-    persist?:EncryptedPairingStore,embedded?:EmbeddedNetworkManager){
+    persist?:EncryptedPairingStore,embedded?:EmbeddedNetworkManager,migration?:PendingGatewayMigration){
     const { profile,apk }=await release()
     const local=profile.voice
     const asr=local?new LocalAsr(local.asrPython,['-I',resolve(runtimeDir,'local-asr.py'),local.asrModel]):undefined
@@ -161,6 +199,7 @@ export function registerMobileRoutes(ctx:Context):void{
     try{
       await mobile.start({ enabled:true,workspace:'phoenix-desktop',address:selected.address,port:29443,overlay:selected.overlay,
         ...tls,apk,sha256:profile.apkSha256,...(embedded?{ embedded }:{}),
+        ...(migration&&persist?{ migration:migrationControl(migration,persist) }:{}),
         resolve:resolveAgent,resume:resumeAgent,message:createUserMessage,readMedia:trustedRead,
         ...(persist?{ pairingStore:persist }:{}),
         savePhoto:bytes=>ctx.attachments.saveImage({ data:bytes,mediaType:'image/jpeg' }),
@@ -182,8 +221,18 @@ export function registerMobileRoutes(ctx:Context):void{
     const manager=remembered.transport==='embedded'?await embeddedManager:undefined
     if(remembered.transport==='embedded'&&!manager?.enabled)return
     if(manager)await manager.reconnect()
-    if(!rememberedInterface(remembered,await availableAddresses()))return
-    await startGateway(remembered,remembered,store,manager)
+    const addresses=await availableAddresses()
+    if(rememberedInterface(remembered,addresses)){
+      await startGateway(remembered,remembered,store,manager)
+      if(!remembered.transport)await ensureMigration().catch(()=>{})
+    }else if(remembered.transport===undefined&&store){
+      // A phone which already proved the embedded route can recover even if
+      // the system Tailscale interface is unavailable during a reboot.
+      const pending=store.pendingMigration(),privateManager=await embeddedManager
+      if(!pending||!privateManager?.enabled||!privateManager.isCurrent(pending.target.address)
+        ||!rememberedInterface(pending.target,addresses))return
+      await startGateway(pending.target,pending.target,store,privateManager,pending)
+    }else return
     recoveryError=false
     if(disposed||disabled)mobile.suspend()
   }
@@ -231,9 +280,12 @@ export function registerMobileRoutes(ctx:Context):void{
         if(data.action==='embedded-enable')await manager.enable()
         else if(data.action==='embedded-login')await manager.login()
         else if(data.action==='embedded-disable'){
+          await migrating?.catch(()=>{})
+          mobile.stopEmbeddedMigration()
           if(mobile.status().transport==='embedded')mobile.suspend()
           await manager.disable()
         }else if(manager.enabled)await manager.reconnect()
+        if(data.action!=='embedded-disable')await ensureMigration().catch(()=>{})
         // Only this explicit local-owner configuration action reveals the official login URL.
         const status=manager.snapshot()
         json(res,200,{ ...await embeddedStatus(),...(status.loginUrl?{ loginUrl:status.loginUrl }:{}),
@@ -265,7 +317,7 @@ export function registerMobileRoutes(ctx:Context):void{
         json(res,200,mobile.status());return
       }
       if(data.action==='stop'){
-        disabled=true;await restoreInFlight
+        disabled=true;await restoreInFlight;await migrating?.catch(()=>{})
         try{disableRemembered(profileDir());store?.clearGateway();mobile.stop()}
         finally{mobile.suspend();store?.close();store=undefined;remembered=undefined}
         recoveryError=false;json(res,200,mobile.status());return

@@ -66,9 +66,10 @@ final class Channel implements VoiceTransport {
             boolean typing=speech!=null&&"chat.activity".equals(speech.optString("kind"));
             boolean notices=speech!=null&&"session.read".equals(speech.optString("kind"))&&(speech.optBoolean("noticesOnly")||speech.optBoolean("notificationsOnly")||speech.has("notificationPreviewSeq"));
             boolean finalVoice=speech!=null&&speech.optBoolean("end")&&java.util.Arrays.asList("voice.frame","voice.note").contains(speech.optString("kind"));
-            long timeout=typing?TypingPulsePolicy.CONNECT_TIMEOUT_MS+TypingPulsePolicy.READ_TIMEOUT_MS:notices?4000:finalVoice?94000:12000;
+            boolean routeCheck=speech!=null&&"session.read".equals(speech.optString("kind"))&&(speech.has("routeProbe")||speech.has("routeAck"));
+            long timeout=routeCheck?3500:typing?TypingPulsePolicy.CONNECT_TIMEOUT_MS+TypingPulsePolicy.READ_TIMEOUT_MS:notices?4000:finalVoice?94000:12000;
             try{
-                byte[] reply=engine.post(target.getString("address"),target.getString("pin"),path,signature,body.getBytes(StandardCharsets.UTF_8),timeout,(typing||notices)?4096:4194304);
+                byte[] reply=engine.post(target.getString("address"),target.getString("pin"),path,signature,body.getBytes(StandardCharsets.UTF_8),timeout,(routeCheck||typing||notices)?4096:4194304);
                 return new JSONObject(new String(reply,StandardCharsets.UTF_8));
             }catch(Exception e){
                 String message=e.getMessage();
@@ -197,7 +198,9 @@ final class Channel implements VoiceTransport {
         if(changingChat)throw new AccessRejected();
         String target=prefs.getString("target","");
         if(identity!=null&&!identity.permits(target,ending))throw new AccessRejected();
-        JSONObject dest = new JSONObject(target);
+        return sendSigned(new JSONObject(target),command);
+    }
+    private JSONObject sendSigned(JSONObject dest,JSONObject command)throws Exception{
         long next = prefs.getLong("counter",0)+1;
         if (!prefs.edit().putLong("counter",next).commit()) throw new IOException();
         JSONObject payload = new JSONObject().put("version",1).put("requestId",UUID.randomUUID().toString())
@@ -207,6 +210,63 @@ final class Channel implements VoiceTransport {
         store.load(null);
         String body = payload.toString();
         return post(dest,"/command",body,MobileWire.sign((PrivateKey)store.getKey(ALIAS,null),body));
+    }
+    private volatile long migrationRetryAt;
+    boolean migrationDue(JSONObject reply){
+        EmbeddedTailnet engine=EmbeddedTailnet.current();
+        if(engine==null||!engine.enabled()||reply==null)return false;
+        if(prefs.contains("pending_route_ack")&&reply.optBoolean("routeMigrationComplete"))return true;
+        return android.os.SystemClock.elapsedRealtime()>=migrationRetryAt&&
+            (reply.has("routeOffer")||prefs.contains("pending_route_ack"));
+    }
+    private static String targetHash(String target)throws Exception{
+        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256").digest(target.getBytes(StandardCharsets.UTF_8)));
+    }
+    /** Only an ordinary foreground read can supply a migration offer. Verify the
+     * same signed identity over the new pinned private listener before persisting.
+     * Never retry a write, switch to a public address or replace the signing key.
+     */
+    synchronized boolean migrateFromRead(JSONObject reply)throws Exception{
+        if(changingChat||reply==null||reply.optBoolean("deleted")||reply.optJSONArray("messages")==null)return false;
+        EmbeddedTailnet engine=EmbeddedTailnet.current();
+        if(engine==null||!engine.enabled())return false;
+        String original=prefs.getString("target","");
+        if(original.isEmpty())return false;
+        JSONObject dest=new JSONObject(original);
+        String pending=prefs.getString("pending_route_ack","");
+        if("embedded".equals(dest.optString("transport",""))){
+            if(pending.isEmpty())return false;
+            if(reply.optBoolean("routeMigrationComplete")){
+                prefs.edit().remove("pending_route_ack").commit();return false;
+            }
+            if(android.os.SystemClock.elapsedRealtime()<migrationRetryAt)return false;
+            migrationRetryAt=android.os.SystemClock.elapsedRealtime()+30000;
+            acknowledgeRoute(dest,pending);
+            return false;
+        }
+        JSONObject offer=reply.optJSONObject("routeOffer");
+        if(offer==null||offer.length()!=6||android.os.SystemClock.elapsedRealtime()<migrationRetryAt)return false;
+        String address=offer.optString("address"),pin=offer.optString("pin"),transport=offer.optString("transport"),receipt=offer.optString("offer");
+        int port=offer.optInt("port",-1);
+        if(!EmbeddedTargetPolicy.migration(dest.optString("address"),dest.optString("transport",""),address,port,pin,offer.optBoolean("overlay"),transport,receipt))return false;
+        migrationRetryAt=android.os.SystemClock.elapsedRealtime()+30000;
+        JSONObject candidate=new JSONObject(original).put("address",address).put("port",port).put("pin",pin).put("overlay",true).put("transport","embedded");
+        JSONObject response=sendSigned(candidate,new JSONObject().put("kind","session.read").put("routeProbe",receipt));
+        if(!receipt.equals(response.optString("routeVerified"))||!original.equals(prefs.getString("target","")))throw new IOException("Candidate private route not verified");
+        String updated=candidate.toString(),oldHash=targetHash(original),newHash=targetHash(updated);
+        SharedPreferences.Editor edit=prefs.edit().putString("target",updated).putString("pending_route_ack",receipt);
+        // Preserve notification cursors for this same device and conversation.
+        for(String key:new String[]{"localNoticeBinding","nativeNoticeBinding"}){
+            if(oldHash.equals(prefs.getString(key,"")))edit.putString(key,newHash);
+        }
+        if(!edit.commit())throw new IOException("Private route could not be saved");
+        try{acknowledgeRoute(candidate,receipt);}catch(Exception ignored){/* Retry the ACK after the next authenticated read. */}
+        return true;
+    }
+    private void acknowledgeRoute(JSONObject dest,String receipt)throws Exception{
+        if(!receipt.matches("[a-zA-Z0-9_-]{43}"))throw new IOException("Invalid private route receipt");
+        JSONObject response=sendSigned(dest,new JSONObject().put("kind","session.read").put("routeAck",receipt));
+        if(receipt.equals(response.optString("routeAcknowledged")))prefs.edit().remove("pending_route_ack").commit();
     }
     synchronized void replaceDeleted(JSONObject receipt)throws Exception{
         JSONObject dest=new JSONObject(prefs.getString("target",""));
