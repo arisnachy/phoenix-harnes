@@ -434,7 +434,7 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
             <div className={css.taskHeading}><h3>Historial de ejecuciones</h3><button type="button" className={css.refresh} onClick={() => { void refresh() }}>Actualizar</button></div>
             {loading ? <p className={css.empty}>Cargando tareas…</p>
               : history.length === 0 ? <p className={css.empty}>Todavía no hay ejecuciones registradas.</p> : <ul className={css.list}>
-                {history.map(({ task, entry }, index) => <li key={task.id + ':' + String(entry.finishedAt) + ':' + String(index)} className={css.task}>
+                {history.map(({ task, entry }, index) => <li key={`${task.id}:${entry.finishedAt}:${index}`} className={css.task}>
                   <div className={css.taskTop}><strong>{task.title}</strong><span>{entry.status}</span></div>
                   <p className={css.next}>{dateLabel(entry.finishedAt)}</p>
                   <p className={css.history}>{entry.summary ?? entry.error ?? entry.status}</p>
@@ -488,7 +488,7 @@ export function TaskCenter({ connection, onClose, companion = false }: Props) {
                           {task.nextExperiment?.state === 'observed' && <p>Observación registrada; no confirma una mejora instalada.</p>}
                         </div>}
                         {latest && <p className={css.history} title={latest.summary ?? latest.error ?? ''}>
-                        Último resultado: {latest.summary ?? latest.error ?? latest.status}
+                          Último resultado: {latest.summary ?? latest.error ?? latest.status}
                         </p>}
                         <div className={css.actions}>
                           {task.editable && <button type="button" disabled={busy || actingId !== null} onClick={() => { startEdit(task) }}>Editar</button>}
