@@ -1090,6 +1090,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'The result of the bounded operation.',
       },
       {
+        signature: 'async nativeWorkspaceReadTransaction<T>(services: readonly GoogleWorkspaceService[], operation: (request: (request: GoogleApiRequest) => Promise<GoogleApiResponse>) => Promise<T>, signal?: AbortSignal): Promise<T>',
+        description: 'Renew an already authorized native grant before a pinned READ-ONLY background operation. No CLI fallback, no mutation, no refresh during the callback. Account-bound callers must verify the current account identity before reading the exact authorized resource.',
+        parameters: [{ name: 'services', description: 'Previously granted Google services needed for the read.' }, { name: 'operation', description: 'Host-only read sequence accepting a scoped requester.' }, { name: 'signal', description: 'Optional cancellation for the whole sequence.' }],
+        returns: 'The bounded operation\'s result.',
+      },
+      {
         signature: 'async request(request: GoogleApiRequest): Promise<GoogleApiResponse>',
         description: 'Execute one request inside a fixed Google service boundary.',
         parameters: [{ name: 'request', description: 'bounded Google service request.' }],

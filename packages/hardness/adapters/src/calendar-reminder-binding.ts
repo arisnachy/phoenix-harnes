@@ -8,6 +8,8 @@ export interface CalendarReminderBinding {
   readonly ownerAgentId: string
   readonly title: string
   readonly startAt: string
+  /** Explicit offset from the provider's start dateTime, absent for legacy receipts. */
+  readonly startOffset?: string
   readonly endAt: string
   readonly leadMinutes: number
 }
@@ -57,6 +59,29 @@ function normalizedInstant(value: unknown): string | undefined {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined
 }
 
+const CANONICAL_OFFSET = /^(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u
+
+function verifiedOffset(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const offset = /(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u.exec(value)?.[0]
+  return offset === '-00:00' || offset === '+00:00' ? 'Z' : offset
+}
+
+const MONTHS_ES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
+
+function appointmentWallClock(instant: string, offset: string): string {
+  const delta = offset === 'Z' ? 0 : (offset.startsWith('-') ? -1 : 1)
+    * (Number(offset.slice(1, 3)) * 60 + Number(offset.slice(4, 6))) * 60_000
+  const date = new Date(Date.parse(instant) + delta)
+  const hour = date.getUTCHours()
+  const pad = (part: number, length = 2): string => String(part).padStart(length, '0')
+  const seconds = date.getUTCSeconds(), ms = date.getUTCMilliseconds()
+  const clock = String(hour % 12 || 12) + ':' + pad(date.getUTCMinutes())
+    + (seconds || ms ? ':' + pad(seconds) + (ms ? '.' + pad(ms, 3) : '') : '')
+  const day = String(date.getUTCDate()) + ' ' + MONTHS_ES[date.getUTCMonth()] + ' ' + String(date.getUTCFullYear())
+  return day + ', ' + clock + (hour < 12 ? ' a. m.' : ' p. m.') + ' (' + (offset === 'Z' ? 'UTC' : 'UTC' + offset) + ')'
+}
+
 function literalTitle(value: unknown): string | undefined {
   if (typeof value !== 'string' || /[\p{Cc}\p{Cf}]/u.test(value)) return undefined
   const title = value.trim().normalize('NFC')
@@ -74,12 +99,14 @@ function bindingFrom(input: Omit<CalendarReminderInput, 'now'>): CalendarReminde
   const event = record(input.event)
   if (!event || event.id !== input.eventId || event.status !== 'confirmed') return undefined
   const title = literalTitle(event.summary)
-  const startAt = normalizedInstant(record(event.start)?.dateTime)
+  const rawStart = record(event.start)?.dateTime
+  const startAt = normalizedInstant(rawStart)
+  const startOffset = verifiedOffset(rawStart)
   const endAt = normalizedInstant(record(event.end)?.dateTime)
-  if (!title || !startAt || !endAt || Date.parse(endAt) <= Date.parse(startAt)) return undefined
+  if (!title || !startAt || !startOffset || !endAt || Date.parse(endAt) <= Date.parse(startAt)) return undefined
   return {
     accountKey: input.accountKey, calendarId: input.calendarId, eventId: input.eventId,
-    ownerAgentId: input.ownerAgentId, title, startAt, endAt, leadMinutes: input.leadMinutes,
+    ownerAgentId: input.ownerAgentId, title, startAt, startOffset, endAt, leadMinutes: input.leadMinutes,
   }
 }
 
@@ -88,7 +115,8 @@ function bindingFrom(input: Omit<CalendarReminderInput, 'now'>): CalendarReminde
  * @returns The bounded text displayed in the owner's chat.
  */
 export function calendarReminderText(binding: CalendarReminderBinding): string {
-  return `Cita: ${binding.title} | Inicio (UTC): ${binding.startAt}`
+  if (binding.startOffset === undefined) return 'Cita: ' + binding.title + ' | Inicio (UTC): ' + binding.startAt
+  return 'Cita: ' + binding.title + ' | Inicio: ' + appointmentWallClock(binding.startAt, binding.startOffset)
 }
 
 /** Strictly parse the durable binding after restoring a local ledger.
@@ -97,12 +125,14 @@ export function calendarReminderText(binding: CalendarReminderBinding): string {
  */
 export function parseCalendarReminderBinding(raw: unknown): CalendarReminderBinding | undefined {
   const row = record(raw)
-  if (!row || Object.keys(row).some(key => !['accountKey', 'calendarId', 'eventId', 'ownerAgentId', 'title', 'startAt', 'endAt', 'leadMinutes'].includes(key))
+  if (!row || Object.keys(row).some(key => !['accountKey', 'calendarId', 'eventId', 'ownerAgentId', 'title', 'startAt', 'startOffset', 'endAt', 'leadMinutes'].includes(key))
     || typeof row.accountKey !== 'string' || !identifier(row.calendarId) || !identifier(row.eventId) || !identifier(row.ownerAgentId)
     || typeof row.title !== 'string' || typeof row.startAt !== 'string' || typeof row.endAt !== 'string'
-    || typeof row.leadMinutes !== 'number') return undefined
+    || typeof row.leadMinutes !== 'number' || (row.startOffset !== undefined && (typeof row.startOffset !== 'string'
+      || verifiedOffset(row.startOffset) !== row.startOffset || !CANONICAL_OFFSET.test(row.startOffset)))) return undefined
   const binding = { accountKey: row.accountKey, calendarId: row.calendarId, eventId: row.eventId,
-    ownerAgentId: row.ownerAgentId, title: row.title, startAt: row.startAt, endAt: row.endAt, leadMinutes: row.leadMinutes }
+    ownerAgentId: row.ownerAgentId, title: row.title, startAt: row.startAt, endAt: row.endAt, leadMinutes: row.leadMinutes,
+    ...(typeof row.startOffset === 'string' ? { startOffset: row.startOffset } : {}) }
   if (!identityValid(binding) || literalTitle(binding.title) !== binding.title
     || normalizedInstant(binding.startAt) !== binding.startAt || normalizedInstant(binding.endAt) !== binding.endAt
     || Date.parse(binding.endAt) <= Date.parse(binding.startAt)) return undefined

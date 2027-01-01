@@ -1,6 +1,7 @@
 /** Model-facing Google Workspace tools backed by the host-owned OAuth broker. */
 
 import { AuthorizationError } from '@phoenix-ai/dsh-authorization'
+import { getGoogleCalendarReminderScheduler, readNativeCalendarIdentity, type GoogleCalendarIdentity } from '@phoenix-ai/dsh-authorization/google'
 import { Buffer } from 'node:buffer'
 import type { Context } from '@phoenix-ai/cordis'
 import type {
@@ -133,6 +134,19 @@ function calendarEventTime(data: JsonValue | undefined): number | undefined {
   return data && typeof data === 'object' && !Array.isArray(data) ? calendarInstant(data.dateTime) : undefined
 }
 
+type CalendarReminderOptions = { readonly enabled: boolean; readonly minutes: number }
+
+type CalendarReminderArgs = { readonly remind_in_phoenix?: unknown; readonly reminder_minutes?: unknown }
+
+function calendarReminderOptions(args: CalendarReminderArgs): CalendarReminderOptions {
+  const minutes = args.reminder_minutes ?? 30
+  if (typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < 0 || minutes > 10_080
+    || (args.remind_in_phoenix !== undefined && typeof args.remind_in_phoenix !== 'boolean')) {
+    throw new ToolArgsError(['Phoenix reminder must use a boolean and an integer lead time from 0 to 10080 minutes.'])
+  }
+  return { enabled: args.remind_in_phoenix !== false, minutes }
+}
+
 function verifyCalendarReceipt(result: WorkspaceToolResult, expected: { summary: string; start: number; end: number }): void {
   const data = result.data
   if (result.truncated || !data || typeof data !== 'object' || Array.isArray(data)
@@ -237,7 +251,13 @@ function installWorkspaceMutationReview(ctx: Context): void {
       return reviewExternalChange(`Revisa y autoriza este correo exacto antes de enviarlo.\n${headers.join('\n')}\n\n${format}:\n${args.body}`, prior)
     }
     if (exec.name === 'google_calendar_create_event') {
-      return reviewExternalChange(`Autoriza la creación de este evento de calendario:\n${JSON.stringify(args, null, 2)}`, prior)
+      try {
+        const reminder = calendarReminderOptions(args)
+        const notice = reminder.enabled
+          ? 'Aviso privado en PHOENIX: ' + String(reminder.minutes) + ' minutos antes, si el calendario nativo puede verificarse. No cambia los avisos de Google.'
+          : 'No crear un aviso adicional en PHOENIX.'
+        return reviewExternalChange('Autoriza la creaci\u00f3n de este evento de calendario:\n' + JSON.stringify(args, null, 2) + '\n\n' + notice, prior)
+      } catch { return { kind: 'deny', reason: 'El plazo de recordatorio no es v\u00e1lido.' } }
     }
     const method = typeof args.method === 'string' ? args.method.trim().toUpperCase() : 'GET'
     if (method === 'GET') return prior
@@ -410,7 +430,7 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'google_calendar_create_event',
-    description: 'Create an event in the connected Google Calendar. Use only when the user asked to schedule/create it.',
+    description: 'Create a Google Calendar event with a verified private Phoenix reminder by default. Use only when the user asked to schedule/create it.',
     parameters: {
       summary: { type: 'string', required: true },
       start: { type: 'string', required: true, description: 'RFC3339 start date-time.' },
@@ -419,14 +439,18 @@ export function apply(ctx: Context): void {
       time_zone: { type: 'string', description: 'Optional IANA time zone, such as America/Santo_Domingo.' },
       description: { type: 'string' },
       attendees: { type: 'array', items: { type: 'string' }, description: 'Optional attendee email addresses.' },
+      remind_in_phoenix: { type: 'boolean', description: 'Create a private local reminder linked to the event; defaults to true.' },
+      reminder_minutes: { type: 'number', description: 'Whole minutes before the appointment, 0-10080. Defaults to 30.' },
     },
     output: OUTPUT,
     async execute(args, exec) {
+      const reminder = calendarReminderOptions(args)
       const start = calendarInstant(args.start), end = calendarInstant(args.end)
       if (start === undefined || end === undefined) throw new ToolArgsError(['Start and end must be valid RFC3339 date-times with an explicit offset.'])
       if (end <= start) throw new ToolArgsError(['Event end must follow its start.'])
       if (!args.summary.trim()) throw new ToolArgsError(['Event summary must not be blank.'])
-      const calendarId = encodeURIComponent(args.calendar_id?.trim() || 'primary')
+      const requestedCalendar = args.calendar_id?.trim() || 'primary'
+      const calendarId = encodeURIComponent(requestedCalendar)
       const body = {
         summary: args.summary,
         ...(args.description === undefined ? {} : { description: args.description }),
@@ -442,16 +466,51 @@ export function apply(ctx: Context): void {
           attendees: args.attendees.map(email => ({ email: requireHeaderValue('attendee email', email) })),
         }),
       }
-      const result = await call(ctx, {
+      const request: GoogleApiRequest = {
         service: 'calendar',
-        path: `calendars/${calendarId}/events`,
+        path: 'calendars/' + calendarId + '/events',
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
         signal: exec.signal,
-      })
+      }
+      const scheduler = getGoogleCalendarReminderScheduler(ctx)
+      const ownerAgentId = exec.agent?.id
+      let identity: GoogleCalendarIdentity | undefined
+      if (reminder.enabled && scheduler !== undefined && ownerAgentId) {
+        try {
+          // This read-only preflight may safely renew the existing grant before the mutation.
+          identity = await ctx.googleApi.nativeWorkspaceReadTransaction(['calendar'],
+            dispatch => readNativeCalendarIdentity(dispatch, requestedCalendar), exec.signal)
+        } catch (error) {
+          exec.signal.throwIfAborted()
+          // Only an explicitly identified non-native connector can use the ordinary reviewed
+          // creation path. A revoked, changed or unverified native account cannot be substituted.
+          if (!(error instanceof AuthorizationError) || error.code !== 'GOOGLE_NATIVE_REQUIRED') throw error
+        }
+      }
+      let result: WorkspaceToolResult
+      if (identity !== undefined) {
+        const approvedIdentity = identity
+        result = await ctx.googleApi.nativeWorkspaceTransaction(['calendar'], async (dispatch) => {
+          const current = await readNativeCalendarIdentity(dispatch, requestedCalendar)
+          if (current.accountKey !== approvedIdentity.accountKey || current.calendarId !== approvedIdentity.calendarId) {
+            throw new AuthorizationError('Calendar account changed before the reviewed write.', 'GOOGLE_TRANSACTION_CLOSED')
+          }
+          return call(ctx, { ...request, path: 'calendars/' + encodeURIComponent(current.calendarId) + '/events' }, dispatch)
+        }, exec.signal)
+      } else result = await call(ctx, request)
       verifyCalendarReceipt(result, { summary: args.summary, start, end })
-      return result
+      // The external appointment is now confirmed. A local scheduling failure must not make the model repeat the POST.
+      let notice: JsonValue = { status: reminder.enabled ? 'unavailable' : 'not-requested' }
+      if (identity !== undefined && scheduler !== undefined && ownerAgentId && !exec.signal.aborted) {
+        try {
+          const linked = await scheduler.link({ identity, ownerAgentId, leadMinutes: reminder.minutes, event: result.data })
+          if (linked !== undefined) notice = { status: 'scheduled', runAt: linked.runAt, minutesBefore: reminder.minutes }
+        } catch { /* Keep the confirmed event, report the local reminder as unavailable. */ }
+      }
+      if (!result.data || typeof result.data !== 'object' || Array.isArray(result.data)) return result
+      return { ...result, data: { ...result.data, phoenixReminder: notice } }
     },
     presentCall: args => ({ card: 'generic', title: 'Create Google Calendar event', kind: 'execute', rawInput: args.summary }),
   }))

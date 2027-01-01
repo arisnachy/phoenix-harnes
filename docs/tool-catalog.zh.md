@@ -1912,7 +1912,7 @@ Send an email from the connected Gmail account after one-time approval of the co
 
 ### `google_calendar_create_event`
 
-在已连接的 Google Calendar 中创建活动。仅在用户要求安排或创建活动时使用。
+创建 Google Calendar 事件，默认附带经验证的 Phoenix 私有提醒。仅在用户要求安排或创建事件时使用。
 
 ```json
 {
@@ -1946,6 +1946,14 @@ Send an email from the connected Gmail account after one-time approval of the co
       "items": {
         "type": "string"
       }
+    },
+    "remind_in_phoenix": {
+      "type": "boolean",
+      "description": "Create a private local reminder linked to the event; defaults to true."
+    },
+    "reminder_minutes": {
+      "type": "number",
+      "description": "Whole minutes before the appointment, 0-10080. Defaults to 30."
     }
   },
   "required": [
@@ -1956,7 +1964,7 @@ Send an email from the connected Gmail account after one-time approval of the co
 }
 ```
 
-来源：[`packages/credentials/tool-google-workspace/src/index.ts`](../packages/credentials/tool-google-workspace/src/index.ts)
+Source: [`packages/credentials/tool-google-workspace/src/index.ts`](../packages/credentials/tool-google-workspace/src/index.ts)
 
 ### `google_calendar_list_events`
 

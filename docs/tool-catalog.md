@@ -1904,7 +1904,7 @@ Source: [`packages/credentials/tool-google-workspace/src/index.ts`](../packages/
 
 ### `google_calendar_create_event`
 
-Create an event in the connected Google Calendar. Use only when the user asked to schedule/create it.
+Create a Google Calendar event with a verified private Phoenix reminder by default. Use only when the user asked to schedule/create it.
 
 ```json
 {
@@ -1938,6 +1938,14 @@ Create an event in the connected Google Calendar. Use only when the user asked t
       "items": {
         "type": "string"
       }
+    },
+    "remind_in_phoenix": {
+      "type": "boolean",
+      "description": "Create a private local reminder linked to the event; defaults to true."
+    },
+    "reminder_minutes": {
+      "type": "number",
+      "description": "Whole minutes before the appointment, 0-10080. Defaults to 30."
     }
   },
   "required": [

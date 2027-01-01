@@ -261,6 +261,17 @@ async inspect(): Promise<AuthorizationTelemetry | undefined>
 async nativeWorkspaceTransaction<T>(services: readonly GoogleWorkspaceService[], operation: (request: (request: GoogleApiRequest) => Promise<GoogleApiResponse>) => Promise<T>, signal?: AbortSignal): Promise<T>
 
 /**
+ * Renew an already authorized native grant before a pinned READ-ONLY background operation.
+ * No CLI fallback, no mutation, no refresh during the callback. Account-bound callers must
+ * verify the current account identity before reading the exact authorized resource.
+ * @param services - Previously granted Google services needed for the read.
+ * @param operation - Host-only read sequence accepting a scoped requester.
+ * @param signal - Optional cancellation for the whole sequence.
+ * @returns The bounded operation's result.
+ */
+async nativeWorkspaceReadTransaction<T>(services: readonly GoogleWorkspaceService[], operation: (request: (request: GoogleApiRequest) => Promise<GoogleApiResponse>) => Promise<T>, signal?: AbortSignal): Promise<T>
+
+/**
  * Execute one request inside a fixed Google service boundary.
  * @param request - bounded Google service request.
  * @returns the bounded response without credential-bearing headers.

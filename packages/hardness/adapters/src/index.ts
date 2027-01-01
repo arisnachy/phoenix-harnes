@@ -52,6 +52,8 @@ import { installRealityContextProjection, realityConfigFromEnvironment, type Rea
 import { createRealitySnapshotTool } from './reality-tool.ts'
 import { createForegroundPriority, createProactivityExecutor, deliverFinixInitiativeNotice, installProactivityRuntime } from './proactivity-runtime.ts'
 import { BackgroundResourceGovernor } from './background-resource-governor.ts'
+import { createCalendarReminderScheduler, createCalendarReminderVerifier } from './calendar-reminder-provider.ts'
+import { installGoogleCalendarReminderScheduler } from '@phoenix-ai/dsh-authorization/google'
 import { createFinixAutonomyTool, installFinixAutonomyApproval } from './finix-autonomy-tool.ts'
 import { saveInitiativeDraftFile, type InitiativeDraft, type InitiativeDraftStore } from './initiative-draft.ts'
 import { createProactivityTools } from './proactivity-tools.ts'
@@ -709,7 +711,10 @@ export async function apply(ctx: Context, config: Config): Promise<() => void> {
     } else {
       const userMailIdentity = configuredIdentity(config.userMailIdentity)
       const harnessMailIdentity = configuredIdentity(config.harnessMailIdentity)
+      disposers.push(installGoogleCalendarReminderScheduler(ctx,
+        createCalendarReminderScheduler(proactivity.engine, id => agents.roots().some(root => root.id === id))))
       const baseRuntimeConfig = {
+        verifyCalendarReminder: createCalendarReminderVerifier(() => ctx.get('googleApi')),
         pollMs: config.taskPollMs ?? 15_000,
         privateWorkProvider: config.privateWorkProvider?.trim() || 'spawn',
         privateWorkResultChars: config.privateWorkResultChars ?? 12_000,

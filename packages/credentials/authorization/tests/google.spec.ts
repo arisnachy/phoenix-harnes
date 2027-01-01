@@ -746,6 +746,85 @@ describe('pinned native Google workspace transactions', () => {
       expect(received).toEqual([child.signal, parent.signal])
     } finally { await ctx.fiber.dispose() }
   })
+  it('refreshes an expired native grant before a pinned read-only background transaction', async () => {
+    const ctx = await harness()
+    try {
+      internals.now = () => 1_000_000
+      await authorize(ctx, { expires_in: 1 })
+      internals.now = () => 2_000_000
+      const requests: string[] = []
+      internals.fetch = async (input, init) => {
+        const url = String(input)
+        requests.push(url)
+        if (url === 'https://oauth2.googleapis.com/token') {
+          return tokenResponse({ access_token: 'fresh-native-read-token', refresh_token: 'fresh-native-read-refresh' })
+        }
+        expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fresh-native-read-token')
+        return new Response('{}')
+      }
+      await googleApi(ctx).nativeWorkspaceReadTransaction(['calendar'], async (request) => {
+        await expect(request({ service: 'calendar', path: 'calendars/primary?fields=id' })).resolves.toMatchObject({ ok: true })
+        await expect(request({ service: 'calendar', path: 'calendars/primary/events', method: 'POST', body: '{}' }))
+          .rejects.toMatchObject({ code: 'GOOGLE_SCOPE_DENIED' })
+      })
+      expect(requests).toHaveLength(2)
+      expect(requests[0]).toBe('https://oauth2.googleapis.com/token')
+      expect(requests[1]).toContain('/calendars/primary?fields=id')
+    } finally { await ctx.fiber.dispose() }
+  })
+  it('does not accept a delayed refresh response after the human has revoked the native authorization', async () => {
+    const ctx = await harness()
+    try {
+      internals.now = () => 1_000_000
+      await authorize(ctx, { expires_in: 1 })
+      internals.now = () => 2_000_000
+      const read = vi.fn(async () => {})
+      internals.fetch = async (input) => {
+        expect(String(input)).toBe('https://oauth2.googleapis.com/token')
+        await ctx.credentials.deleteRecord(GOOGLE_ACCOUNT_KEY)
+        return tokenResponse({ access_token: 'must-not-be-restored', refresh_token: 'must-not-be-restored-refresh' })
+      }
+      await expect(googleApi(ctx).nativeWorkspaceReadTransaction(['calendar'], read))
+        .rejects.toMatchObject({ code: 'GOOGLE_TRANSACTION_CLOSED' })
+      expect(read).not.toHaveBeenCalled()
+      expect(await ctx.credentials.readRecord(GOOGLE_ACCOUNT_KEY)).toBeUndefined()
+    } finally { await ctx.fiber.dispose() }
+  })
+  it('does not adopt a different durable account after a rejected background refresh', async () => {
+    const ctx = await harness()
+    try {
+      internals.now = () => 1_000_000
+      await authorize(ctx, { expires_in: 1 })
+      internals.now = () => 2_000_000
+      const read = vi.fn(async () => {})
+      internals.fetch = async (input) => {
+        expect(String(input)).toBe('https://oauth2.googleapis.com/token')
+        await ctx.credentials.modifyRecord(GOOGLE_ACCOUNT_KEY, () => Promise.resolve({ kind: 'grant',
+          payload: { provider: 'google-oauth', version: 1, accessToken: 'other-account-token',
+            refreshToken: 'other-account-refresh', expiresAt: 9_000_000, scopes: [...SCOPES] } }))
+        return new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 })
+      }
+      await expect(googleApi(ctx).nativeWorkspaceReadTransaction(['calendar'], read))
+        .rejects.toMatchObject({ code: 'GOOGLE_REAUTH_REQUIRED' })
+      expect(read).not.toHaveBeenCalled()
+      expect(await ctx.credentials.readRecord(GOOGLE_ACCOUNT_KEY)).toMatchObject({ payload: { accessToken: 'other-account-token' } })
+    } finally { await ctx.fiber.dispose() }
+  })
+  it('does not attempt a background refresh after another Host replaces the durable grant', async () => {
+    const ctx = await harness()
+    try {
+      internals.now = () => 1_000_000
+      await authorize(ctx, { expires_in: 1 })
+      internals.now = () => 2_000_000
+      await ctx.credentials.deleteRecord(GOOGLE_ACCOUNT_KEY)
+      const fetch = vi.fn(); internals.fetch = fetch
+      const read = vi.fn(async () => {})
+      await expect(googleApi(ctx).nativeWorkspaceReadTransaction(['calendar'], read))
+        .rejects.toMatchObject({ code: 'GOOGLE_TRANSACTION_CLOSED' })
+      expect(read).not.toHaveBeenCalled()
+      expect(fetch).not.toHaveBeenCalled()
+    } finally { await ctx.fiber.dispose() }
+  })
   it('does not enter the native transaction without a grant', async () => {
     const ctx = await harness()
     try {

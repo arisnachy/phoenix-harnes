@@ -6,6 +6,8 @@
 
 专用工具涵盖 Gmail 搜索/读取/发送、Calendar 事件列表/创建、Drive 与 Contacts 搜索，以及有界的 Docs、Sheets、Slides 读取和明确的 Docs 私有副本追加文本及新建私有样式文档功能。`google_workspace_request` 用于尚无专用工具的 Workspace 操作；它仅接受枚举的 Google 服务以及该服务根路径下的相对路径。
 
+经人工审查的 google_calendar_create_event 默认还会请求在已确认事件开始前 30 分钟发送 Phoenix 私有本地提醒（reminder_minutes 为 0–10080 的整数；remind_in_phoenix=false 可关闭）。原生关联路径在写入时固定同一账户与日历，并返回独立的 phoenixReminder 凭据。本地提醒无法排程时，不会重复创建已确认的事件。投递时，Host 使用同一账户重新验证确切事件，调整已移动事件的提醒，抑制已取消或无法验证的事件，并且不唤醒 LLM。既有 Google 提醒保持不变。非原生连接器可创建经审查的事件，但将本地关联提醒报告为不可用。
+
 ## 专用文档读取
 
 - `google_docs_read` 接受确切的文档 ID 或规范共享 URL，返回受限的标签页文本和表格。仅元数据模式列出标签页身份而不读取正文。部分投影会明确标记。

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { planCalendarReminder, reconcileCalendarReminder, calendarReminderKey, type CalendarReminderBinding } from '../src/calendar-reminder-binding.ts'
+import { planCalendarReminder, reconcileCalendarReminder, calendarReminderKey, calendarReminderText, parseCalendarReminderBinding, type CalendarReminderBinding } from '../src/calendar-reminder-binding.ts'
 
 const now = Date.parse('2027-01-05T12:00:00Z')
 const accountKey = 'a'.repeat(64)
@@ -20,6 +20,21 @@ describe('owner-bound native calendar reminder', () => {
       title: event.summary, startAt: '2027-01-05T13:00:00.000Z', endAt: '2027-01-05T13:30:00.000Z',
     } })
     expect(p?.text).toContain('Cita ficticia')
+  })
+  it('presents the verified wall-clock appointment in Spanish, without using the Host timezone', () => {
+    const p = planCalendarReminder({ ...base, event, now })
+    expect(p?.text).toBe('Cita: Cita ficticia | Inicio: 5 ene 2027, 9:00 a. m. (UTC-04:00)')
+    expect(p?.binding.startOffset).toBe('-04:00')
+    expect(parseCalendarReminderBinding(p?.binding)).toEqual(p?.binding)
+    const midnight = { ...event, start: { dateTime: '2027-01-06T00:15:00+05:30' }, end: { dateTime: '2027-01-06T01:00:00+05:30' } }
+    expect(planCalendarReminder({ ...base, event: midnight, now })?.text)
+      .toContain('6 ene 2027, 12:15 a. m. (UTC+05:30)')
+  })
+  it('does not change the stored format of a legacy association without offset evidence', () => {
+    const { startOffset: _, ...legacy } = plan()
+    expect(parseCalendarReminderBinding(legacy)).toEqual(legacy)
+    expect(calendarReminderText(legacy)).toBe('Cita: Cita ficticia | Inicio (UTC): 2027-01-05T13:00:00.000Z')
+    expect(parseCalendarReminderBinding({ ...legacy, startOffset: 'invalid' })).toBeUndefined()
   })
   it('never schedules an absent, cancelled, mismatched or already-started appointment', () => {
     for (const value of [null, { ...event, id: 'other' }, { ...event, status: 'cancelled' },

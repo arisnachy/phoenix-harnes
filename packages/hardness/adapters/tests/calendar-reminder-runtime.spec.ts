@@ -55,6 +55,19 @@ describe('revalidate a calendar notice before native delivery', () => {
         calendarReminder: { title: 'Cita actualizada' }, nativeReminderText: expect.stringContaining('Cita actualizada'), history: [] })
     } finally { vi.useRealTimers() }
   })
+  it('persists a verified change of event offset even when the actual instant is unchanged', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2027-01-05T12:30:00Z'))
+      const { engine, task } = await fixture(async binding => reconcileCalendarReminder(binding, {
+        accountKey, event: { ...event, start: { dateTime: '2027-01-05T09:00:00-04:00' } }, now: Date.now(),
+      }))
+      await engine.runDue(new Date())
+      expect(await engine.get(task.id)).toMatchObject({ status: 'scheduled', nextRunAt: '2027-01-05T12:30:01.000Z', history: [],
+        calendarReminder: { startAt: '2027-01-05T13:00:00.000Z', startOffset: '-04:00' },
+        nativeReminderText: expect.stringContaining('9:00 a. m. (UTC-04:00)') })
+    } finally { vi.useRealTimers() }
+  })
   it('cannot substitute another owner or event through a malformed verifier receipt', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     try {

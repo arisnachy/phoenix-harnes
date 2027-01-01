@@ -589,7 +589,8 @@ async function executeCalendarReminder(
   if (run > now) return { summary: 'Calendar event rescheduled', calendarReschedule: { ...plan, binding: current } }
   if (check.kind !== 'due') return defer()
   // Persist any new title or appointment time before delivery. A second fresh read prevents stale notices.
-  if (current.title !== binding.title || current.startAt !== binding.startAt || current.endAt !== binding.endAt) {
+  if (current.title !== binding.title || current.startAt !== binding.startAt || current.endAt !== binding.endAt
+    || current.startOffset !== binding.startOffset) {
     const next = Math.max(now + 1000, Date.parse(input.scheduledFor) + 1000)
     if (next >= Date.parse(current.endAt)) return { summary: 'Calendar event expired; no reminder delivered.', terminal: true }
     return { summary: 'Calendar event updated', calendarReschedule: { ...plan, binding: current, runAt: new Date(next).toISOString() } }
