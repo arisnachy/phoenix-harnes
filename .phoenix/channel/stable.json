@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "16c2d298e21d483b8773fec01867415d79e8f327",
-  "publishedAt": "2027-01-01T05:25:41Z",
+  "sourceCommit": "3bfd3a0c877e5d59ff6731d5f47aa1fe73005203",
+  "publishedAt": "2027-01-01T06:03:20Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "3bfd3a0c877e5d59ff6731d5f47aa1fe73005203",
+      "publishedAt": "2027-01-01T06:03:20Z",
+      "summary": "feat(autonomy): review and persist Finix initiative portfolios atomically (#2906)",
+      "prNumber": 2906,
+      "changes": [
+        "feat(autonomy): review and persist Finix initiative portfolios atomically (#2906)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "16c2d298e21d483b8773fec01867415d79e8f327",
       "publishedAt": "2027-01-01T05:25:41Z",
