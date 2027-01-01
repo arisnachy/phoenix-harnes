@@ -157,7 +157,8 @@ export function HeroAttentionList({
   return (
     <div className={css.attention} aria-label="Atención proactiva de Phoenix">
       {attention.slice(0, 3).map(item => (
-        <div className={css.attentionEntry} key={item.id}>
+        <div className={css.attentionEntry} key={item.id + ':' + item.revision}
+          data-finix-review={item.id.endsWith(':finix-finding') ? 'true' : undefined}>
           <button
             type="button"
             className={css.attentionRow}

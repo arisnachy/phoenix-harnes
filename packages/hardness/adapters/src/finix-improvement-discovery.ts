@@ -30,15 +30,12 @@ export type FinixInvestigation = {
 const SAFE_REF = /^[a-z0-9][a-z0-9._:-]{0,95}$/iu
 const revision = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
-/** Inspect only metadata and outcomes; a denied permission is not a defect.
- * Evidence recorded in the registry is a lead, not independent certification.
- * @param snapshot - Read-only capability atlas and verification evidence.
- * @param excluded - Revisions already proposed or reviewed.
- * @returns Highest-priority eligible improvement or undefined.
+/** Rank currently unresolved evidence-only review candidates in one atlas traversal.
+ * Permission denials are not defects; registry evidence is a lead, not independent certification.
+ * @param snapshot - Actual read-only capability atlas.
+ * @returns Ranked proposals for the resident; none authorize execution or repair.
  */
-export function discoverFinixImprovement(
-  snapshot: HardnessAtlasSnapshot, excluded: ReadonlySet<string> = new Set(),
-): FinixImprovement | undefined {
+export function rankFinixImprovements(snapshot: HardnessAtlasSnapshot): FinixImprovement[] {
   const dependencyIndex = new Map(snapshot.capabilities.map(item => [item.id, item]))
   const outcomes = new Map<string, Map<string, 'passed' | 'failed'>>()
   // A later successful verification clears that case; duplicate failures are one case.
@@ -65,7 +62,6 @@ export function discoverFinixImprovement(
     const reason = missing ? 'missing-dependency' : issues.length ? 'dependency-not-ready'
       : failed.length >= 2 ? 'repeated-failure' : 'degraded-capability'
     const hash = revision([descriptor.id, descriptor.version, descriptor.status, issues, failed])
-    if (excluded.has(hash)) continue
     const investigation: FinixInvestigation = {
       outcome: issues.length ? 'structural-blocker' : 'reproduction-required', missing, unverified, cycles, bounded,
       nextStep: !bounded || cycles ? 'review-dependency-graph' : missing || unverified ? 'restore-verified-dependency'
@@ -76,7 +72,7 @@ export function discoverFinixImprovement(
       reason, missingDependencies: missing, unresolvedCases: failed.length, state: 'review-required', mayApply: false, investigation,
     } })
   }
-  return candidates.sort((a, b) => b.severity - a.severity || a.plan.capability.localeCompare(b.plan.capability))[0]?.plan
+  return candidates.sort((a, b) => b.severity - a.severity || a.plan.capability.localeCompare(b.plan.capability)).map(item => item.plan)
 }
 
 /** Restore only the bounded public proposal shape, not unknown ledger data.

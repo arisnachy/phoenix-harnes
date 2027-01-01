@@ -62,3 +62,13 @@ it('removes the selected revision only after the host commits its receipt', asyn
   expect(store.getSnapshot()).toHaveLength(0)
   expect(call).toHaveBeenLastCalledWith('/phoenix-tasks', 'attention-record', { itemId: ROW.id, revision: ROW.revision, state: 'handled' })
 })
+
+it('keeps another pending revision of the same resident task after exact acknowledgement', async () => {
+  const rows = parseProactivityAttention([ROW, { ...ROW, revision: 'revision-2', detail: 'Another finding' }])
+  if (!rows?.[0]) throw Error('Missing attention fixture')
+  const store = createSnapshotStore<readonly ProactivityAttentionItem[]>(rows)
+  const call = vi.fn().mockResolvedValue({ ok: true, value: null })
+  await recordProactivityAttention({ rpc: { call } } as never, store, rows[0], 'dismissed')
+  expect(store.getSnapshot().map(row => row.revision)).toEqual(['revision-2'])
+  expect(call).toHaveBeenLastCalledWith('/phoenix-tasks', 'attention-record', { itemId: ROW.id, revision: ROW.revision, state: 'dismissed' })
+})
