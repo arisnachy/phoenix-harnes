@@ -782,7 +782,10 @@ function localAutonomyInitialCapabilities(query: string): readonly string[] | un
   // oxlint-disable-next-line @stylistic/max-len -- exact anchored bilingual action vocabulary
   const portfolioAction = /^(?:lista\w*|muestra\w*|crea\w*|agrega\w*|cancela\w*|pausa\w*|reanuda\w*|ajusta\w*|list|show|create|add|cancel|pause|resume|steer)\b/u
   const portfolioTopic = /\b(?:iniciativas? autonomas?|autonomous initiatives?|iniciativas? de finix|finix initiatives?)\b/u
-  if (portfolioAction.test(positive) && portfolioTopic.test(positive)) return ['phoenix_finix_autonomy', 'phoenix_finix_status', 'phoenix_task_list']
+  const namedPortfolioTopic = /\b(?:(?:cartera|portafolio) de (?:trabajo autonomo|autonomia)|autonomous (?:work|initiative) portfolio)\b/u
+  if (portfolioAction.test(positive) && (portfolioTopic.test(positive) || namedPortfolioTopic.test(positive))) {
+    return ['phoenix_finix_autonomy', 'phoenix_finix_status', 'phoenix_task_list']
+  }
   if (!/\b(?:autonomia|autonom[oa]|iniciativa propia|24\s*[/ -]\s*7)\b/u.test(query)) return undefined
   const task=query.trimStart().replace(/^(?:(?:por favor,?|please|quiero que|puedes|podrias|can you)\s+){0,3}/u,'')
   // oxlint-disable-next-line @stylistic/max-len -- explicit anchored bilingual autonomy commands

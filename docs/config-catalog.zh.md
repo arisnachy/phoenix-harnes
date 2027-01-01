@@ -3434,7 +3434,7 @@ export interface Config {
 export type ToolPresentationMode = 'native' | 'code' | 'both'
 ```
 
-Source: [`packages/core/tools/src/index.ts:1775`](../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:1778`](../packages/core/tools/src/index.ts)
 
 <a id="phoenix-aidsh-typert-loader"></a>
 
