@@ -3,8 +3,8 @@
   "product": "PHOENIX",
   "channel": "stable",
   "sourceBranch": "stable",
-  "sourceCommit": "b8aa573ceeede44e16064517bf6b220849b20458",
-  "publishedAt": "2027-01-01T09:08:52Z",
+  "sourceCommit": "9b491166beff9e5e089dafbffd8d608682375f46",
+  "publishedAt": "2027-01-01T09:35:31Z",
   "minimumNode": "22.19.0",
   "policy": {
     "installMode": "auto",
@@ -14,6 +14,16 @@
     "rollbackOnFailure": true
   },
   "history": [
+    {
+      "sha": "9b491166beff9e5e089dafbffd8d608682375f46",
+      "publishedAt": "2027-01-01T09:35:31Z",
+      "summary": "fix(gnosis): respect calling agent tool registry scope (#2914)",
+      "prNumber": 2914,
+      "changes": [
+        "fix(gnosis): respect calling agent tool registry scope (#2914)"
+      ],
+      "changesTruncated": false
+    },
     {
       "sha": "b8aa573ceeede44e16064517bf6b220849b20458",
       "publishedAt": "2027-01-01T09:08:52Z",
