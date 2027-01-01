@@ -4,10 +4,25 @@ import { Context } from '@phoenix-ai/cordis'
 import SessionStore, { SessionId } from '@phoenix-ai/dsh-session'
 import LearningMemoryService from '../packages/session/session-learning/src/index.ts'
 import { saveTableRecipe, runStoredTableRecipe, listStoredRecipes } from '../packages/core/tool-living/src/amplifier-memory.ts'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { localQaOrigin, verifyInventoryRecipe, createLocalQaClient } from './phoenix-finix-evolution-qa.ts'
+
+const requestUrl = (input: Parameters<typeof fetch>[0]): string => {
+  if (typeof input === 'string') return input
+  if (input instanceof URL) return input.href
+  return input.url
+}
+const parsedObject = (source: string): Record<string, unknown> => {
+  const value: unknown = JSON.parse(source)
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw Error('Expected JSON object')
+  return value as Record<string, unknown>
+}
+const requestBody = (body: RequestInit['body']): Record<string, unknown> => {
+  if (typeof body !== 'string') throw Error('Expected serialized request body')
+  return parsedObject(body)
+}
 
 const recipe = {
   inputs: ['objetivo', 'stock'],
@@ -20,7 +35,7 @@ const recipe = {
   ],
 }
 
-test('the evaluation admits only literal loopback HTTP origins', () => {
+void test('the evaluation admits only literal loopback HTTP origins', () => {
   assert.equal(localQaOrigin('http://127.0.0.1:17842/'), 'http://127.0.0.1:17842')
   assert.equal(localQaOrigin('http://[::1]:17842'), 'http://[::1]:17842')
   for (const bad of ['http://localhost:17842', 'https://example.com', 'http://10.0.0.1:17842',
@@ -30,7 +45,7 @@ test('the evaluation admits only literal loopback HTTP origins', () => {
   }
 })
 
-test('native numeric verifier evaluates declared and independent synthetic cases', () => {
+void test('native numeric verifier evaluates declared and independent synthetic cases', () => {
   const result = verifyInventoryRecipe({ operation: 'recipe-test', payload: recipe })
   assert.equal(result.passed, 3)
   assert.equal(result.heldOutPassed, 3)
@@ -45,26 +60,27 @@ test('native numeric verifier evaluates declared and independent synthetic cases
   } }))
 })
 
-test('selected model is discovered live and used without redirect or reasoning retention', async () => {
+void test('selected model is discovered live and used without redirect or reasoning retention', async () => {
   const paths: string[] = []
   const client = createLocalQaClient({
     proxyOrigin: 'http://127.0.0.1:17842',
-    ensureIdle: async () => { paths.push('idle') },
-    fetcher: async (url, init) => {
-      paths.push(String(url))
-      assert.equal(init?.redirect, 'error')
-      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer phoenix-local')
-      if (String(url).endsWith('/phoenix-local/metadata')) return Response.json({ selectedModelId: 'strata:another-local-model' })
-      const body = JSON.parse(String(init?.body))
-      assert.equal(new Headers(init?.headers).get('x-phoenix-local-model-id'), 'strata:another-local-model')
+    ensureIdle: () => { paths.push('idle'); return Promise.resolve() },
+    fetcher: (url, init) => {
+      paths.push(requestUrl(url))
+      assert.ok(init)
+      assert.equal(init.redirect, 'error')
+      assert.equal(new Headers(init.headers).get('authorization'), 'Bearer phoenix-local')
+      if (requestUrl(url).endsWith('/phoenix-local/metadata')) return Promise.resolve(Response.json({ selectedModelId: 'strata:another-local-model' }))
+      const body = requestBody(init.body)
+      assert.equal(new Headers(init.headers).get('x-phoenix-local-model-id'), 'strata:another-local-model')
       assert.equal(body.model, 'phoenix-local')
       assert.equal(body.stream, false)
       assert.equal(body.max_tokens, 1024)
-      return Response.json({ choices: [{ message: {
+      return Promise.resolve(Response.json({ choices: [{ message: {
         content: 'DO NOT RETAIN',
         reasoning_content: 'DO NOT RETAIN PRIVATE TEXT',
         tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'phoenix_amplifier', arguments: '{}' } }],
-      } }] })
+      } }] }))
     },
   })
   assert.equal(await client.selectedModel(), 'strata:another-local-model')
@@ -74,17 +90,17 @@ test('selected model is discovered live and used without redirect or reasoning r
   assert.ok(paths.includes('http://127.0.0.1:17842/v1/chat/completions'))
 })
 
-test('when foreground work appears or selected model changes, no inference is sent', async () => {
+void test('when foreground work appears or selected model changes, no inference is sent', async () => {
   let busy = false
   let model = 'strata:first'
   let inferenceCalls = 0
   const client = createLocalQaClient({
     proxyOrigin: 'http://127.0.0.1:17842',
-    ensureIdle: async () => { if (busy) throw new Error('Foreground busy') },
-    fetcher: async (url) => {
-      if (String(url).endsWith('/phoenix-local/metadata')) return Response.json({ selectedModelId: model })
+    ensureIdle: () => busy ? Promise.reject(Error('Foreground busy')) : Promise.resolve(),
+    fetcher: (url) => {
+      if (requestUrl(url).endsWith('/phoenix-local/metadata')) return Promise.resolve(Response.json({ selectedModelId: model }))
       inferenceCalls++
-      return Response.json({ choices: [] })
+      return Promise.resolve(Response.json({ choices: [] }))
     },
   })
   await client.selectedModel()
@@ -96,40 +112,40 @@ test('when foreground work appears or selected model changes, no inference is se
   assert.equal(inferenceCalls, 0)
 })
 
-test('native experiment engine qualifies only an exact current receipt after cold load', async () => {
+void test('native experiment engine qualifies only an exact current receipt after cold load', async () => {
   const { runEvolutionQualification } = await import('./phoenix-finix-evolution-qa.ts')
-  const { mkdtemp, readFile } = await import('node:fs/promises')
-  const { tmpdir } = await import('node:os')
-  const { join } = await import('node:path')
   const base = await mkdtemp(join(tmpdir(), 'finix-evolution-test-'))
   const outcome = (includeCurrentReceipt: boolean) => {
     const seen = new Set<string>()
     return {
-      selectedModel: async () => 'test:synthetic-driver',
-      complete: async (messages: readonly unknown[]) => {
+      selectedModel: () => Promise.resolve('test:synthetic-driver'),
+      complete: (messages: readonly unknown[]) => {
         const text = JSON.stringify(messages)
         const id = text.match(/exp-[a-f0-9]{24}/)?.[0]
         const cycle = id === undefined ? 'proposal' : 'review'
         const amp = { id: 'recipe_' + cycle, type: 'function' as const, function: { name: 'phoenix_amplifier', arguments: JSON.stringify({ operation: 'recipe-test', payload: recipe }) } }
         if (!seen.has(cycle) && (cycle === 'proposal' || includeCurrentReceipt)) {
           seen.add(cycle)
-          return [amp]
+          return Promise.resolve([amp])
         }
         const value = id === undefined
           ? { kind: 'proposal', title: 'Regla de reposicion', problem: 'Se necesita una comprobacion numerica reproducible.', idea: 'Verificar la formula con ejemplos sinteticos, sin acciones externas.', next: 'Ejecutar los tres ejemplos y casos independientes usando la herramienta pura.', basis: 'observed', evidenceTool: 'phoenix_amplifier' }
           : { kind: 'review', id, outcome: 'observed', observation: 'Se verificaron tres casos publicos y tres casos independientes, sin efectos externos.', evidenceTool: 'phoenix_amplifier' }
-        return [{ id: 'result_' + cycle, type: 'function' as const, function: { name: 'structured_output', arguments: JSON.stringify(value) } }]
+        return Promise.resolve([{ id: 'result_' + cycle, type: 'function' as const, function: { name: 'structured_output', arguments: JSON.stringify(value) } }])
       },
     }
   }
   const positive = await runEvolutionQualification({ outputParent: base, client: outcome(true) })
   assert.equal(positive.verdict, 'observed-with-real-pure-receipt')
   assert.equal(positive.sameExperiment, true)
-  assert.equal(positive.cycles[1]?.publicPassed, 3)
-  assert.equal(positive.cycles[1]?.heldOutPassed, 3)
+  assert.equal(positive.cycles.length, 2)
+  const reviewedCycle = positive.cycles[1]
+  assert.ok(reviewedCycle)
+  assert.equal(reviewedCycle.publicPassed, 3)
+  assert.equal(reviewedCycle.heldOutPassed, 3)
   assert.equal(positive.ledgerCancelled, true)
   assert.equal(positive.transport, 'isolated-qa-adapter')
-  const saved = JSON.parse(await readFile(join(positive.outputDirectory, 'public-receipt.json'), 'utf8'))
+  const saved = parsedObject(await readFile(join(positive.outputDirectory, 'public-receipt.json'), 'utf8'))
   assert.equal(saved.verdict, positive.verdict)
   assert.ok(!JSON.stringify(saved).includes('reasoning_content'))
   const negative = await runEvolutionQualification({ outputParent: base, client: outcome(false) })
@@ -139,11 +155,8 @@ test('native experiment engine qualifies only an exact current receipt after col
 })
 
 
-test('Desktop guard requires exact healthy installed revision, idle updater and no active conversation', async () => {
+void test('Desktop guard requires exact healthy installed revision, idle updater and no active conversation', async () => {
   const { createDesktopIdleGuard } = await import('./phoenix-finix-evolution-qa.ts')
-  const { mkdtemp, writeFile } = await import('node:fs/promises')
-  const { tmpdir } = await import('node:os')
-  const { join } = await import('node:path')
   const dir = await mkdtemp(join(tmpdir(), 'finix-idle-guard-'))
   const runtime = 'a'.repeat(40)
   const changeUpdate = (current: string, phase: string) => writeFile(join(dir, 'phoenix-update-state.json'), JSON.stringify({ current, status: 'current', phase }))
@@ -154,12 +167,13 @@ test('Desktop guard requires exact healthy installed revision, idle updater and 
   let invalid = false
   const guard = createDesktopIdleGuard({
     stateDirectory: dir, runtime, desktopOrigin: 'http://127.0.0.1:3080',
-    fetcher: async (url, init) => {
+    fetcher: (url, init) => {
       calls++
-      assert.equal(String(url), 'http://127.0.0.1:3080/api/session.list')
-      assert.equal(init?.redirect, 'error')
-      assert.equal(JSON.parse(String(init?.body)).method, 'session.list')
-      return Response.json(invalid ? {} : { result: { ok: true, value: { items: [{ running }] } } })
+      assert.equal(requestUrl(url), 'http://127.0.0.1:3080/api/session.list')
+      assert.ok(init)
+      assert.equal(init.redirect, 'error')
+      assert.equal(requestBody(init.body).method, 'session.list')
+      return Promise.resolve(Response.json(invalid ? {} : { result: { ok: true, value: { items: [{ running }] } } }))
     },
   })
   await guard()
@@ -178,16 +192,16 @@ test('Desktop guard requires exact healthy installed revision, idle updater and 
 })
 
 
-test('a long inference yields when foreground starts after admission', async () => {
+void test('a long inference yields when foreground starts after admission', async () => {
   let busy = false
   const client = createLocalQaClient({
     proxyOrigin: 'http://127.0.0.1:17842',
-    ensureIdle: async () => { if (busy) throw new Error('Foreground busy') },
-    fetcher: async (url, init) => {
-      if (String(url).endsWith('/phoenix-local/metadata')) return Response.json({ selectedModelId: 'strata:mock' })
+    ensureIdle: () => busy ? Promise.reject(Error('Foreground busy')) : Promise.resolve(),
+    fetcher: (url, init) => {
+      if (requestUrl(url).endsWith('/phoenix-local/metadata')) return Promise.resolve(Response.json({ selectedModelId: 'strata:mock' }))
       busy = true
       return new Promise<Response>((resolve, reject) => {
-        const timer = setTimeout(() => resolve(Response.json({ choices: [] })), 2200)
+        const timer = setTimeout(() => { resolve(Response.json({ choices: [] })) }, 2200)
         init?.signal?.addEventListener('abort', () => {
           clearTimeout(timer)
           reject(new Error('request aborted'))

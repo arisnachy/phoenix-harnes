@@ -39,6 +39,12 @@ const CREATION_TARGET_LEVELS: readonly LivingIntegrationLevel[] = ['connected', 
 /** Standing rule applied to every creation domain, including domains unknown to the harness. */
 export const LIVING_CREATION_POLICY = 'Universal Living Creation policy: the user\'s requested deliverable is the mission; Phoenix connectivity is an optional enhancement unless the user explicitly requested it, previously opted in for that creation, or the connector is itself required for the requested functionality. Do not register or install a connector merely because an artifact was created. When connectivity is desired and preference is unknown, ask once rather than silently enabling it. Connector setup is fail-soft: spend at most two bounded connect/repair attempts and roughly ten seconds of foreground wall time per creation; on transport, contract, or authorization failure, preserve any offline manifest, mark/report the connection as degraded, and continue every independent task step. Never let connector repair consume the main task, tests, or final delivery. If the user says to skip, forget, ignore, or finish without the connector, stop connector work immediately and continue the task; do not retry it again in the same turn. Do not call living_verify_creation as a universal completion gate: use it only when Phoenix connectivity is an explicit acceptance criterion. Prefer the generated JavaScript/Python connector kit or native Living tools for the control handshake; do not synthesize Invoke-WebRequest or other interactive PowerShell loops for /connect. Never expose or commit the bearer token. Keep agents optional and user-approved; connectivity never implies background workers. When a connector is used, expose only the smallest meaningful state/actions/events, keep telemetry bounded, and retain enough resources in the manifest to reconnect later.'
 
+// Operations originate outside TypeScript. Keep an explicit fail-closed literal
+// check even after the declared tool schema has narrowed the static union.
+function isRequestedOperation(value: unknown, expected: string): boolean {
+  return typeof value === 'string' && value === expected
+}
+
 interface Summary {
   id: string
   title: string
@@ -342,13 +348,16 @@ export function apply(ctx: Context): void {
       catch{return JSON.stringify({ status:'denied',reason:'HUMAN_APPROVAL_NOT_AVAILABLE' })}
       const approval=(detail:{ target:string;effect:string })=>confirmAdaptiveExternalAction({
         ...(provider===undefined?{}:{ ask:provider }),creationId:'local-network',action:args.operation,inputJson:JSON.stringify(detail),
-        ...(exec.agent===undefined?{}:{ agent:exec.agent }),...(exec.signal===undefined?{}:{ signal:exec.signal }),
+        ...(exec.agent===undefined?{}:{ agent:exec.agent }),signal:exec.signal,
       })
       if(args.operation==='discover')return JSON.stringify(await networkIntelligence.discover(approval,exec.signal))
       if(!args.user)return JSON.stringify({ status:'denied',reason:'EXPLICIT_SSH_USER_REQUIRED' })
-      const op=args.operation==='router-inspect'?'inspect':args.operation==='router-reboot'?'reboot':args.operation==='router-wifi-reload'?'wifi-reload':null
-      if(op===null)return JSON.stringify({ status:'denied',reason:'UNSUPPORTED_OPERATION' })
-      return JSON.stringify(await networkIntelligence.router(args.user,op,approval,exec.signal))
+      switch(args.operation){
+        case 'router-inspect':return JSON.stringify(await networkIntelligence.router(args.user,'inspect',approval,exec.signal))
+        case 'router-reboot':return JSON.stringify(await networkIntelligence.router(args.user,'reboot',approval,exec.signal))
+        case 'router-wifi-reload':return JSON.stringify(await networkIntelligence.router(args.user,'wifi-reload',approval,exec.signal))
+        default:return JSON.stringify({ status:'denied',reason:'UNSUPPORTED_OPERATION' })
+      }
     },
     presentCall:args=>({ card:'generic',title:'PHOENIX · Network Intelligence: '+args.operation,kind:args.operation==='router-reboot'||args.operation==='router-wifi-reload'?'execute' as const:'read' as const }),
   }))
@@ -381,13 +390,13 @@ export function apply(ctx: Context): void {
         if(!target||!/^[a-f0-9]{24}$/u.test(target))return JSON.stringify({ status:'denied',reason:'CURRENT_TARGET_REQUIRED' })
         return JSON.stringify(await networkRecovery.androidNetworkRestart(target,detail=>confirmAdaptiveExternalAction({
           ...(provider===undefined?{}:{ ask:provider }),creationId:target,action:'network-android-restart',inputJson:JSON.stringify(detail),
-          ...(exec.agent===undefined?{}:{ agent:exec.agent }),...(exec.signal===undefined?{}:{ signal:exec.signal }),
+          ...(exec.agent===undefined?{}:{ agent:exec.agent }),signal:exec.signal,
         }),exec.signal))
       }
-      if(args.operation!=='remote-linux'||!args.host||!args.user)return JSON.stringify({ status:'denied',reason:'EXPLICIT_HOST_AND_USER_REQUIRED' })
+      if(!isRequestedOperation(args.operation,'remote-linux')||!args.host||!args.user)return JSON.stringify({ status:'denied',reason:'EXPLICIT_HOST_AND_USER_REQUIRED' })
       return JSON.stringify(await networkRecovery.remoteLinux(args.host,args.user,detail=>confirmAdaptiveExternalAction({
         ...(provider===undefined?{}:{ ask:provider }),creationId:'private-linux-host',action:'ssh-read-diagnostics',inputJson:JSON.stringify(detail),
-        ...(exec.agent===undefined?{}:{ agent:exec.agent }),...(exec.signal===undefined?{}:{ signal:exec.signal }),
+        ...(exec.agent===undefined?{}:{ agent:exec.agent }),signal:exec.signal,
       }),exec.signal))
     },
     presentCall:args=>({ card:'generic',title:'PHOENIX · Device Network: '+args.operation,kind:args.operation==='android-restart'?'execute' as const:'read' as const }),
@@ -424,7 +433,7 @@ export function apply(ctx: Context): void {
       catch{return JSON.stringify({ status:'denied',reason:'HUMAN_APPROVAL_NOT_AVAILABLE' })}
       return JSON.stringify(await deviceAdapters.restart(target,detail=>confirmAdaptiveExternalAction({
         ...(provider===undefined?{}:{ ask:provider }),creationId:target,action:'device-restart',inputJson:JSON.stringify(detail),
-        ...(exec.agent===undefined?{}:{ agent:exec.agent }),...(exec.signal===undefined?{}:{ signal:exec.signal }),
+        ...(exec.agent===undefined?{}:{ agent:exec.agent }),signal:exec.signal,
       }),exec.signal))
     },
     presentCall:args=>({ card:'generic',title:'PHOENIX · Device Doctor: '+args.operation,kind:args.operation==='restart'?'execute' as const:'read' as const }),
@@ -446,7 +455,7 @@ export function apply(ctx: Context): void {
       const target=args.target
       if(!target || !/^[a-f0-9]{24}$/u.test(target)) return JSON.stringify({ status:'denied',reason:'CURRENT_TARGET_REQUIRED' })
       if(args.operation==='android-diagnose') return JSON.stringify(await devices.diagnose(target))
-      if(args.operation!=='android-reboot') return JSON.stringify({ status:'denied',reason:'UNSUPPORTED_OPERATION' })
+      if(!isRequestedOperation(args.operation,'android-reboot'))return JSON.stringify({ status:'denied',reason:'UNSUPPORTED_OPERATION' })
       let provider:AdaptiveApprovalService|undefined
       try { provider=(ctx as unknown as { get(name:string):unknown }).get('userQuestions') as AdaptiveApprovalService|undefined }
       catch { return JSON.stringify({ status:'denied',reason:'HUMAN_APPROVAL_NOT_AVAILABLE' }) }
@@ -454,7 +463,7 @@ export function apply(ctx: Context): void {
         ...(provider===undefined?{}:{ ask:provider }),
         creationId:target,action:'android-reboot',inputJson:JSON.stringify(detail),
         ...(exec.agent===undefined?{}:{ agent:exec.agent }),
-        ...(exec.signal===undefined?{}:{ signal:exec.signal }),
+        signal:exec.signal,
       }),exec.signal))
     },
     presentCall:args=>({ card:'generic',title:'PHOENIX · Device Doctor: '+args.operation,kind:args.operation==='android-reboot'?'execute' as const:'read' as const }),
@@ -571,7 +580,7 @@ export function apply(ctx: Context): void {
       let ask:AdaptiveApprovalService|undefined
       try{ask=services.get('userQuestions') as AdaptiveApprovalService|undefined}catch{/* fail closed for saves */}
       const context:RecipeContext={ memory,sessionId:String(exec.agent.session.id),eventSeq:exec.agent.session.seq,
-        agent:exec.agent,...(exec.signal===undefined?{}:{ signal:exec.signal }),...(ask===undefined?{}:{ ask }) }
+        agent:exec.agent,signal:exec.signal,...(ask===undefined?{}:{ ask }) }
       if(args.operation==='list') {
         const filter: unknown = raw===undefined ? {} : JSON.parse(raw)
         if(filter===null||typeof filter!=='object'||Array.isArray(filter)||Object.keys(filter).length!==0)throw Error('AMPLIFIER_RECIPE_FIELDS')
@@ -580,12 +589,14 @@ export function apply(ctx: Context): void {
       if(raw===undefined)throw Error('AMPLIFIER_RECIPE_FIELDS')
       if(args.operation==='save')return JSON.stringify(await saveNumericRecipe(raw,context))
       if(args.operation==='save-table')return JSON.stringify(await saveTableRecipe(raw,context))
-      const input=JSON.parse(raw) as { id?:unknown;inputs?:unknown }
+      const input:unknown=JSON.parse(raw)
+      if(input===null||typeof input!=='object'||Array.isArray(input))throw Error('AMPLIFIER_RECIPE_FIELDS')
+      const fields=input as Record<string,unknown>
       if(args.operation==='run-table') {
-        if(input===null||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length!==2||!Object.hasOwn(input,'id')||!Object.hasOwn(input,'inputs'))throw Error('AMPLIFIER_RECIPE_FIELDS')
-        return JSON.stringify(runStoredTableRecipe(input.id,input.inputs,context))
+        if(Object.keys(fields).length!==2||!Object.hasOwn(fields,'id')||!Object.hasOwn(fields,'inputs'))throw Error('AMPLIFIER_RECIPE_FIELDS')
+        return JSON.stringify(runStoredTableRecipe(fields.id,fields.inputs,context))
       }
-      return JSON.stringify(runStoredNumericRecipe(input.id,input.inputs,context))
+      return JSON.stringify(runStoredNumericRecipe(fields.id,fields.inputs,context))
     },
     presentCall: args => ({ card: 'generic', title: args.operation === 'list' ? 'PHOENIX · Consultar procedimientos aprobados'
       : args.operation === 'save-table' ? 'PHOENIX · Revisar procedimiento tabular'
@@ -716,8 +727,8 @@ export function apply(ctx: Context): void {
       render: (_args, value) => [{ type: 'text' as const, text: value }],
     },
     isConcurrencySafe: () => true,
-    async execute() {
-      return JSON.stringify(inspectSystemEnvironment())
+    execute() {
+      return Promise.resolve(JSON.stringify(inspectSystemEnvironment()))
     },
     presentCall: () => ({ card:'generic', title:'PHOENIX · Inspeccionar entorno y capacidades', kind:'read' as const }),
   }))
@@ -902,7 +913,7 @@ export function apply(ctx: Context): void {
         ...(provider===undefined?{}:{ ask:provider }),
         creationId:args.id,action:args.action,inputJson:args.input_json,
         ...(exec.agent===undefined?{}:{ agent:exec.agent }),
-        ...(exec.signal===undefined?{}:{ signal:exec.signal }),
+        signal:exec.signal,
       })
       if (!approved) return denied('HUMAN_APPROVAL_NOT_GIVEN')
       // Re-read live state AFTER the prompt to prevent stale/offline actions.
