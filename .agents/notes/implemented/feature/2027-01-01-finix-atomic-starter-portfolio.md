@@ -23,3 +23,5 @@ A model can propose user-specific lines such as personal assistance, environment
 ## Testing
 
 Registered tool tests first showed that `start-portfolio` was unavailable and no grouped approval was presented. The corrected tests use a real JSON ledger restart, exact replay, capacity rejection, a forced store failure, one-save commit, approval denial, subagent refusal, and the existing sequential and owner-scope checks. Routing tests reproduce deferred discovery and prove first-step availability for explicit Spanish and English requests while excluding negations, explanations and investment portfolios. The broader autonomy and personal workflow tests pass.
+
+The isolated full Web composition executes the registered native tool with a private memory ledger and observes a single Spanish approval in Chromium. Four short goals fit without scrolling; long goals scroll with buttons reachable in a 500 × 680 viewport. Both reviews are refused, leaving the ledger empty. Timer recommendation and remaining seconds are localized, and line breaks remain visible without duplicate justification. This test uses a prerecorded prior turn, not a live external model.

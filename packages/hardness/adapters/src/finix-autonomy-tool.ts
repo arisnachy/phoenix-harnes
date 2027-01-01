@@ -51,11 +51,11 @@ export function installFinixAutonomyApproval(ctx: Context): () => void {
         if (exec.agent.session.header.origin === 'subagent') return { kind:'deny', reason:'An authorized root conversation must review the portfolio' }
         const lines = portfolioParameters(raw)
         const reason = [
-          'Autorizar este portafolio persistente de Finix para esta conversación. Se guarda completo o nada.',
-          ...lines.map(line => `${line.name}: ${line.goal}\nCada ${line.everyMinutes} minutos; borradores privados inertes: ${line.drafts ? 'sí' : 'no'}.`),
-          'Subordinado a tu actividad y recursos; únicamente lectura autorizada y pruebas puras. No envíos, gastos, publicación, cambios externos ni instalación.',
-          'Cada iniciativa conserva pausa, cancelación, historial y alcance propios.',
-        ].join('\n\n')
+          `Activar ${lines.length} iniciativas persistentes de Finix en esta conversación. Se guardan juntas o ninguna.`,
+          'Trabajan bajo tus prioridades y recursos: lectura autorizada y pruebas puras. No envíos, gastos, publicación, cambios externos ni instalación.',
+          ...lines.map(line => `${line.name} · Cada ${line.everyMinutes} min · Borradores privados inertes: ${line.drafts ? 'sí' : 'no'}\n${line.goal}`),
+          'Puedes pausar, cancelar y revisar cada iniciativa por separado.',
+        ].join('\n')
         return { kind:'ask', reason: prior.kind === 'ask' && prior.reason ? prior.reason + '\n\n' + reason : reason, risk:'medium', reversible:true }
       }
       const { goal, everyMinutes, drafts, name } = parameters(raw)
