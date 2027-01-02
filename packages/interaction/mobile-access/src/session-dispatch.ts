@@ -1,6 +1,6 @@
 import { projectAssistantCanvas, projectDelivery } from './delivery.ts'
 import { projectAnswerProgress, projectProgress } from './progress.ts'
-import { mediaForSession, readMediaChunk, type MobileMediaRef, type ReadMedia } from './media.ts'
+import { mediaForSession, readMediaChunk, webArtifactsForSession, readWebChunk, type MobileMediaRef, type ReadMedia } from './media.ts'
 import type { Agent } from '@phoenix-ai/dsh-agent'
 import { publicBlocks, type createUserMessage } from '@phoenix-ai/dsh-llm'
 import type { Pairings } from './protocol.ts'
@@ -31,7 +31,7 @@ export function visibleAssistantText(agent:Agent,seq:number,conversation=false):
   const row=agent.session.events.find(event=>event.seq===seq)
   if(row?.type==='tool/result'){
     const delivery=!row.data.error&&projectDelivery(row.data.meta)
-    if(!delivery)return undefined
+    if(!delivery){const web=webArtifactsForSession(agent.session.events,new Set(agent.session.surface.nodes)).get(seq);return web?(conversation?'Te dejé el resultado en el chat.':speakableText(web.title)):undefined}
     return conversation?'Te dejé el resultado en el chat.':spokenDelivery(delivery)
   }
   if(row?.type!=='assistant/message')return undefined
@@ -70,6 +70,7 @@ function notificationCursors(agent: Agent, visible: ReadonlySet<number>, latestN
   const laterTool = new Set<number>()
   let latestReplySeq = 0, latestDeliverySeq = 0
   const events = agent.session.events
+  const web=webArtifactsForSession(events,visible)
   for (let i = events.length - 1; i >= 0; i--) {
     const row = events[i]
     if (!row) continue
@@ -88,7 +89,7 @@ function notificationCursors(agent: Agent, visible: ReadonlySet<number>, latestN
       latestReplySeq = row.seq
     }
     if (latestDeliverySeq === 0 && row.type === 'tool/result' && completed.has(row.data.turn)
-      && !row.data.error && projectDelivery(row.data.meta)) latestDeliverySeq = row.seq
+      && !row.data.error && (projectDelivery(row.data.meta)||web.has(row.seq))) latestDeliverySeq = row.seq
     if (latestReplySeq > 0 && latestDeliverySeq > 0) break
   }
   return { status: agent.status, latestNativeNoticeSeq, latestReplySeq, latestDeliverySeq }
@@ -113,6 +114,8 @@ function notificationPreview(agent: Agent, visible: ReadonlySet<number>, nativeS
   if (kind === 'delivery' && row?.type === 'tool/result' && !row.data.error) {
     const delivery = projectDelivery(row.data.meta)
     if (delivery) return { kind, seq, preview: shortPrivatePreview(delivery.title) }
+    const web=webArtifactsForSession(agent.session.events,visible).get(seq)
+    if(web)return { kind,seq,preview:shortPrivatePreview(web.title) }
   }
   if (row?.type !== 'assistant/message') throw new Error('Notification preview unavailable')
   const text = publicBlocks(row.data.message).flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
@@ -124,10 +127,15 @@ export function sessionDispatch(
   workspace: string, resolve: (session: string) => Agent | undefined,
   message: typeof createUserMessage, readMedia?: ReadMedia,
 ) {
+  let webTransfer:ReturnType<typeof readWebChunk>['continuation']
+  let transferSession:string|undefined
+  let transferTimer:ReturnType<typeof setTimeout>|undefined
+  const clearTransfer=()=>{if(transferTimer)clearTimeout(transferTimer);transferTimer=undefined;webTransfer=undefined}
   return async (input: Action,callAfter?:number) => {
     if (input.workspace !== workspace) throw new Error('Workspace mismatch')
     const agent = resolve(input.session)
-    if (!agent || agent.id !== input.session) throw new Error('Session unavailable')
+    if (!agent || agent.id !== input.session) {clearTransfer();throw new Error('Session unavailable')}
+    if(transferSession!==input.session){clearTransfer();transferSession=input.session}
     if (input.command.kind === 'session.stop') {
       if (agent.status === 'idle') return { status: 'idle' }
       agent.cancel({ kind: 'user' })
@@ -140,7 +148,16 @@ export function sessionDispatch(
     const visible = new Set(agent.session.surface.nodes)
     if (input.command.kind === 'attachment.read') {
       if (!readMedia) throw new Error('Attachment reader unavailable')
-      return readMediaChunk(mediaForSession(agent.session.events,visible),input.command.id,input.command.offset,readMedia)
+      const { id,offset }=input.command
+      const web=[...webArtifactsForSession(agent.session.events,visible).values()].find(entry=>entry.ref.attachmentId===id)
+      if(web){
+        const { reply,continuation }=readWebChunk(web,offset,webTransfer)
+        clearTransfer();webTransfer=continuation
+        if(continuation){transferTimer=setTimeout(clearTransfer,30000);transferTimer.unref()}
+        return reply
+      }
+      clearTransfer()
+      return readMediaChunk(mediaForSession(agent.session.events,visible),id,offset,readMedia)
     }
     const latestNativeNoticeSeq = agent.session.events.findLast((row) => {
       if (row.type !== 'assistant/message' || !visible.has(row.seq)) return false
@@ -168,6 +185,8 @@ export function sessionDispatch(
       & Partial<NonNullable<ReturnType<typeof projectDelivery>>>
     const messages: VisibleMessage[] = []
     const events=agent.session.events
+    const webArtifacts=readMedia?webArtifactsForSession(events,visible):undefined
+    if(webTransfer&&!Array.from(webArtifacts?.values()??[]).some(entry=>entry.ref===webTransfer?.ref))clearTransfer()
     const answerProgress=projectAnswerProgress(events,visible)
     // Tool calls and non-public events must not evict the actual conversation.
     for (let i=events.length-1;i>=0&&messages.length<100;i--) {
@@ -177,7 +196,9 @@ export function sessionDispatch(
       const media = readMedia ? [...mediaForSession([row],visible).values()] : []
       if (row.type === 'tool/result') {
         const delivery = !row.data.error && projectDelivery(row.data.meta)
-        if (delivery) messages.push({ seq: row.seq, role: 'delivery', ...delivery, voiceEligible:!!spokenDelivery(delivery), ...(media.length?{ media }:{}) })
+        const website=webArtifacts?.get(row.seq)
+        if(website)messages.push({ seq:row.seq,role:'delivery',title:website.title,text:'',voiceEligible:true,media:[website.ref,...media.filter(ref=>ref.attachmentId!==website.ref.attachmentId)] })
+        else if (delivery) messages.push({ seq: row.seq, role: 'delivery', ...delivery, voiceEligible:!!spokenDelivery(delivery), ...(media.length?{ media }:{}) })
         else if (media.length) messages.push({ seq:row.seq,role:'assistant',text:'',media })
         continue
       }

@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto'
 import { MailMessageId, MailThreadId } from './assistant-mail-types.ts'
 import type { AssistantMailTransport, MailDelivery, MailMessage, MailPage, MailReply } from './assistant-mail-types.ts'
 import { mailAddress, mailRecord, mailString } from './assistant-mail-store.ts'
+import type { VerifiedMailAttachment } from '@phoenix-ai/dsh-tools'
+import { buildAgentMailSendBody } from './assistant-mail-attachment.ts'
 
 /** Sanitized AgentMail rejection category used by Phoenix recovery logic without exposing provider bodies. */
 export type AgentMailFailureReason =
@@ -290,15 +292,13 @@ export class AgentMailTransport implements AssistantMailTransport {
    * @param subject Bounded message subject.
    * @param text Bounded message body.
    * @param idempotencyKey Stable provider deduplication key.
+   * @param attachments Exact durable attachment records, only from the versioned owner outbox.
    * @returns Confirmed delivery identity.
    */
-  async send(to: string, subject: string, text: string, idempotencyKey: string): Promise<MailDelivery> {
-    const data = mailRecord(await this.request(`${this.messagesPath()}/send`, {
-      to: [mailAddress(to)],
-      subject: mailString(subject, 1024),
-      text: mailString(text, 64_000),
-      headers: { 'Auto-Submitted': 'auto-generated' },
-    }, mailString(idempotencyKey)))
+  async send(to: string, subject: string, text: string, idempotencyKey: string,
+    attachments?: readonly VerifiedMailAttachment[]): Promise<MailDelivery> {
+    const request = buildAgentMailSendBody(to,subject,text,attachments)
+    const data = mailRecord(await this.request(`${this.messagesPath()}/send`, request, mailString(idempotencyKey)))
     return { messageId: MailMessageId(mailString(data.message_id)), threadId: MailThreadId(mailString(data.thread_id)) }
   }
 

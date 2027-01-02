@@ -10,6 +10,7 @@ import type {
   GoogleWorkspaceService,
 } from '@phoenix-ai/dsh-authorization/google'
 import {
+  attachmentRequested, buildAttachmentMime, resolveMailAttachments, type VerifiedMailAttachment,
   defineTool,
   ToolArgsError,
   ToolOutcomeUnknownError,
@@ -22,6 +23,7 @@ import {
   sheetRange, encodeRange, projectDocument, projectSheetsMetadata, projectSheetRange, projectSlidesMetadata, projectSlidePage,
 } from './office-reads.ts'
 import { readableGmailMessage } from './gmail-readable.ts'
+
 import {
   parseDocsCopyAppend, projectPrivateDriveRoot, verifyDocsCopySource, verifyPrivateDocsCopy, verifyPrivateDocsCreated,
   assertOwnerOnlyPermissions, readEditableDocsTab, buildDocsAppendRequest, verifyDocsAppendReadback,
@@ -212,8 +214,20 @@ function reviewExternalChange(reason: string, prior: PreToolDecision): PreToolDe
   return { kind: 'ask', reason: reviewed, risk: 'high', reversible: false }
 }
 
+function attachmentReviewKey(files: readonly VerifiedMailAttachment[]): string {
+  return JSON.stringify(files.map(({ id, name, mime, bytes, sha256 }) => ({ id, name, mime, bytes, sha256 })))
+}
+
+type AttachmentReview = { readonly key: string; readonly detach: () => void }
+function clearAttachmentReview(reviews: Map<symbol, AttachmentReview>, token: symbol): void {
+  const previous = reviews.get(token)
+  reviews.delete(token)
+  previous?.detach()
+}
+
 /** The native tool registry's shared approval gate covers every model and code-mode call. */
-function installWorkspaceMutationReview(ctx: Context): void {
+function installWorkspaceMutationReview(ctx: Context, reviewedAttachments: Map<symbol, AttachmentReview>): void {
+  ctx.on('tools/result', (exec) => { clearAttachmentReview(reviewedAttachments, exec.token); return undefined })
   ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
     if (!['gmail_send', 'gmail_reply', 'google_calendar_create_event', 'google_workspace_request', 'google_docs_copy_append', 'google_docs_create_styled'].includes(exec.name)) return next()
     const prior = await next()
@@ -234,6 +248,7 @@ function installWorkspaceMutationReview(ctx: Context): void {
       } catch { return { kind: 'deny', reason: 'Se requiere el documento, t\u00edtulo privado, pesta\u00f1a y texto exactos.' } }
     }
     if (exec.name === 'gmail_reply') {
+      if (attachmentRequested(exec.agent?.session.events)) return { kind: 'deny', reason: 'Esta respuesta de hilo no admite adjuntos; no sustituyas el archivo por texto. Consulta al usuario.' }
       try { return reviewExternalChange(gmailReplyPreview(parseGmailReply(args)), prior) }
       catch { return { kind: 'deny', reason: 'La respuesta requiere cuenta, hilo, destinatario, asunto y texto completos.' } }
     }
@@ -247,8 +262,28 @@ function installWorkspaceMutationReview(ctx: Context): void {
       }
       const headers = [`Para: ${args.to}`, ...(typeof args.cc === 'string' && args.cc.trim() ? [`CC: ${args.cc}`] : []),
         ...(typeof args.bcc === 'string' && args.bcc.trim() ? [`CCO: ${args.bcc}`] : []), `Asunto: ${args.subject}`]
+      let attachmentPreview = ''
+      let attachmentKey: string | undefined
+      if (args.attachment_artifact_ids !== undefined || attachmentRequested(exec.agent?.session.events)) {
+        try {
+          const files = resolveMailAttachments(args.attachment_artifact_ids, exec.agent?.session.events, exec.agent?.session.surface.nodes)
+          if (files.some(file => String(args.body).includes(file.data))) throw Error('El contenido del archivo debe estar únicamente en el adjunto.')
+          if (reviewedAttachments.size >= 64 && !reviewedAttachments.has(exec.token)) throw Error('Hay demasiadas revisiones pendientes.')
+          attachmentKey = attachmentReviewKey(files)
+          attachmentPreview = '\n\nArchivos adjuntos exactos (no código pegado):\n' + files.map(file =>
+            `${file.name} — ${file.mime} — ${file.bytes} bytes — SHA-256 ${file.sha256}`).join('\n')
+        } catch { return { kind: 'deny', reason: 'El usuario pidió un adjunto. Selecciona el artefacto nativo exacto en attachment_artifact_ids; no sustituyas con código ni texto.' } }
+      }
       const format = args.html === true ? 'HTML (código fuente)' : 'Texto'
-      return reviewExternalChange(`Revisa y autoriza este correo exacto antes de enviarlo.\n${headers.join('\n')}\n\n${format}:\n${args.body}`, prior)
+      const decision = reviewExternalChange(`Revisa y autoriza este correo exacto antes de enviarlo.\n${headers.join('\n')}\n\n${format}:\n${args.body}${attachmentPreview}`, prior)
+      if (decision.kind === 'ask' && attachmentKey !== undefined) {
+        clearAttachmentReview(reviewedAttachments, exec.token)
+        if (exec.signal.aborted) return { kind: 'deny', reason: 'Revisión de adjuntos cancelada.' }
+        const abort = () => { clearAttachmentReview(reviewedAttachments, exec.token) }
+        exec.signal.addEventListener('abort', abort, { once: true })
+        reviewedAttachments.set(exec.token, { key: attachmentKey, detach: () => { exec.signal.removeEventListener('abort', abort) } })
+      }
+      return decision
     }
     if (exec.name === 'google_calendar_create_event') {
       try {
@@ -276,7 +311,8 @@ function installWorkspaceMutationReview(ctx: Context): void {
 
 /** Register practical Gmail/Calendar/Drive tools plus one bounded advanced Workspace request tool. */
 export function apply(ctx: Context): void {
-  installWorkspaceMutationReview(ctx)
+  const reviewedAttachments = new Map<symbol, AttachmentReview>()
+  installWorkspaceMutationReview(ctx, reviewedAttachments)
   ctx.tools.register(defineTool({
     name: 'gmail_search',
     description: 'Search the connected Gmail mailbox using Gmail query syntax. Use this for account mail, not public web search.',
@@ -330,14 +366,16 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'gmail_send',
-    description: 'Send an email from the connected Gmail account after one-time approval of the complete recipients, subject and body. Draft first; never send to a guessed recipient.',
+    description: 'Send an email after exact one-time approval. For generated website/file attachments, use attachment_artifact_ids from native receipts; do NOT paste source into body. Body is a separate message. Draft first; do not send if an attachment cannot be verified.',
     parameters: {
       to: { type: 'string', required: true, description: 'Recipient address or comma-separated recipient addresses.' },
       subject: { type: 'string', required: true },
       body: { type: 'string', required: true },
       cc: { type: 'string', description: 'Optional comma-separated CC addresses.' },
       bcc: { type: 'string', description: 'Optional comma-separated BCC addresses.' },
-      html: { type: 'boolean', description: 'Send body as text/html instead of text/plain.' },
+      html: { type: 'boolean', description: 'Send body as text/html instead of text/plain. This never attaches a file.' },
+      attachment_artifact_ids: { type: 'array', items: { type: 'string' },
+        description: 'Exact native website/canvas or supported generated source file artifact IDs in this conversation; up to four, total 16 MiB. Never guess IDs, paths or copy the bytes into the body.' },
     },
     output: OUTPUT,
     async execute(args, exec) {
@@ -346,12 +384,24 @@ export function apply(ctx: Context): void {
         ...(args.cc === undefined || args.cc.trim() === '' ? [] : [`Cc: ${recipientHeader('cc', args.cc)}`]),
         ...(args.bcc === undefined || args.bcc.trim() === '' ? [] : [`Bcc: ${recipientHeader('bcc', args.bcc)}`]),
         `Subject: ${encodedSubject(args.subject)}`,
-        'MIME-Version: 1.0',
-        `Content-Type: ${args.html === true ? 'text/html' : 'text/plain'}; charset=UTF-8`,
-        'Content-Transfer-Encoding: 8bit',
       ]
-      const raw = base64url(`${headers.join('\r\n')}\r\n\r\n${args.body}`)
-      return call(ctx, {
+      let mime: string
+      let attachmentReceipts: readonly VerifiedMailAttachment[] = []
+      if (args.attachment_artifact_ids !== undefined || attachmentRequested(exec.agent?.session.events)) {
+        const files = resolveMailAttachments(args.attachment_artifact_ids, exec.agent?.session.events, exec.agent?.session.surface.nodes)
+        if (reviewedAttachments.get(exec.token)?.key !== attachmentReviewKey(files) || files.some(file => args.body.includes(file.data)))
+          throw new ToolArgsError(['Los adjuntos no coinciden con la revisión exacta; no se enviará el correo.'])
+        clearAttachmentReview(reviewedAttachments, exec.token)
+        attachmentReceipts = files
+        mime = buildAttachmentMime(headers, args.body, args.html === true, files)
+      } else {
+        headers.push('MIME-Version: 1.0', `Content-Type: ${args.html === true ? 'text/html' : 'text/plain'}; charset=UTF-8`,
+          'Content-Transfer-Encoding: 8bit')
+        mime = `${headers.join('\r\n')}\r\n\r\n${args.body}`
+      }
+      exec.signal.throwIfAborted()
+      const raw = base64url(mime)
+      const sent = await call(ctx, {
         service: 'gmail',
         path: 'users/me/messages/send',
         method: 'POST',
@@ -359,6 +409,9 @@ export function apply(ctx: Context): void {
         body: JSON.stringify({ raw }),
         signal: exec.signal,
       })
+      if (attachmentReceipts.length === 0 || sent.data === null || typeof sent.data !== 'object' || Array.isArray(sent.data)) return sent
+      const submitted_attachments = attachmentReceipts.map(({ name, mime, bytes, sha256 }) => ({ name, mime, bytes, sha256 }))
+      return { ...sent, data: { ...sent.data, submitted_attachments } }
     },
     presentCall: args => ({ card: 'generic', title: 'Send Gmail message', kind: 'execute', rawInput: { to: args.to, subject: args.subject } }),
   }))

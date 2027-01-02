@@ -129,7 +129,7 @@ public final class MainActivity extends Activity {
         if(finix!=null){finix.destroy();finix=null;}
         if(capture!=null)capture.cancel();
         progressCard=null;progressExpanded=false;voiceAvailable=false;voice=null;call=null;
-        epoch++;typingAvailable=false;lastTypingPulse=-1;
+        epoch++;visibleWebsiteReceipts.clear();typingAvailable=false;lastTypingPulse=-1;
         navigationAvailable=false;navigationBusy=false;
         last = "";renderedRows.clear();rowEnds.clear();followTail=true;renderingFeed=false;latest=null;progressIndicator=null;
         channel.chatReady();
@@ -836,6 +836,11 @@ public final class MainActivity extends Activity {
         if(rows==null||state.isEmpty())return;
         photoAvailable=reply.optBoolean("photoAvailable");typingAvailable=reply.optBoolean("typingAvailable",false);voiceAvailable=reply.optBoolean("voiceAvailable"); mediaAvailable=reply.optBoolean("mediaAvailable"); callAvailable=reply.optBoolean("callAvailable");
         if(callActive&&!callAvailable)endCall();
+        visibleWebsiteReceipts.clear();
+        for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);JSONArray attachments=row==null?null:row.optJSONArray("media");
+            if(attachments!=null)for(int j=0;j<attachments.length();j++){JSONObject ref=attachments.optJSONObject(j);
+                if(ref!=null&&AttachmentFilePolicy.webPreview(ref.optString("mediaType")))visibleWebsiteReceipts.add(ref.optString("attachmentId"));}}
+        if(mediaDialog!=null&&(!mediaAvailable||websiteDialogReceipt!=null&&!visibleWebsiteReceipts.contains(websiteDialogReceipt)))mediaDialog.dismiss();
         visibleSeq=ReplyWatch.latest(rows);
 
         if(ReplyWatch.enabled(prefs)&&ReplyWatch.hasReply(reply,prefs.getLong("watchAfter",Long.MAX_VALUE)))ReplyWatch.cancel(this);
@@ -895,6 +900,8 @@ public final class MainActivity extends Activity {
         if(!callOwned&&!CallService.ownsPolling())ui.postDelayed(poll,state.equals("running")?750:PhoneTools.conserve(this)?8000:3000);
     }
     private AlertDialog mediaDialog;
+    private String websiteDialogReceipt;
+    private final java.util.Set<String> visibleWebsiteReceipts=new java.util.HashSet<>();
     private void attachment(JSONObject ref) {
         if(ref==null)return;
         String name=AttachmentFilePolicy.safeName(ref.optString("name",MobileLocale.text("Adjunto"))),type=AttachmentFilePolicy.safeMime(ref.optString("mediaType",""));
@@ -903,7 +910,7 @@ public final class MainActivity extends Activity {
         card.setBackground(panel(0xfff7f0eb,18));card.setPadding(dp(12),dp(10),dp(12),dp(10));
         LinearLayout.LayoutParams box=new LinearLayout.LayoutParams(-1,-2);box.setMargins(0,dp(5),0,dp(8));feed.addView(card,box);
         TextView title=label(name,15,INK,true);title.setMaxLines(2);card.addView(title);
-        String meta=type+(size>0?"  \u00b7  "+android.text.format.Formatter.formatShortFileSize(this,size):"");
+        String meta=(AttachmentFilePolicy.webPreview(type)?MobileLocale.text("Página HTML"):type)+(size>0?"  \u00b7  "+android.text.format.Formatter.formatShortFileSize(this,size):"");
         card.addView(label(meta,11,GRAY,false));
         if(AttachmentFilePolicy.inlineImage(type,size)){
             ImageView image=new ImageView(this);image.setAdjustViewBounds(true);image.setMaxHeight(dp(300));image.setContentDescription(name);
@@ -918,12 +925,14 @@ public final class MainActivity extends Activity {
             });
         }
         LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.CENTER_VERTICAL);card.addView(actions);
-        Button open=button(type.startsWith("audio/")?MobileLocale.text("Reproducir"):MobileLocale.text("Abrir"),false);
+        Button open=button(AttachmentFilePolicy.webPreview(type)?MobileLocale.text("Ver página"):type.startsWith("audio/")?MobileLocale.text("Reproducir"):MobileLocale.text("Abrir"),false);
         Button download=button(MobileLocale.text("Descargar"),false),share=button(MobileLocale.text("Compartir"),false);
+        boolean webTooLarge=AttachmentFilePolicy.webPreview(type)&&!WebsitePreviewPolicy.canPreview(size);
         for(Button action:new Button[]{open,download,share}){
             action.setEnabled(mediaAvailable);action.setTextSize(12);action.setContentDescription(action.getText()+" "+name);
             actions.addView(action,new LinearLayout.LayoutParams(0,-2,1));
         }
+        if(webTooLarge){open.setEnabled(false);card.addView(label(MobileLocale.text("La página supera el límite de vista previa. Puedes descargar o compartir el HTML."),12,GRAY,false));}
         open.setOnClickListener(v->attachmentAction(ref,name,type,"open",open));
         download.setOnClickListener(v->attachmentAction(ref,name,type,"download",download));
         share.setOnClickListener(v->attachmentAction(ref,name,type,"share",share));
@@ -958,6 +967,11 @@ public final class MainActivity extends Activity {
 
     private void attachmentAction(JSONObject ref,String name,String type,String action,Button control){
         if(!active||!authorized||!mediaAvailable)return;
+        boolean webOpen=action.equals("open")&&AttachmentFilePolicy.webPreview(type);
+        if(webOpen&&!visibleWebsiteReceipts.contains(ref.optString("attachmentId")))return;
+        if(webOpen&&!WebsitePreviewPolicy.canPreview(ref.optLong("bytes",0))){
+            notice(MobileLocale.text("La página supera el límite de vista previa. Puedes descargar o compartir el HTML."));return;
+        }
         int current=epoch;control.setEnabled(false);notice(MobileLocale.text("Preparando adjunto privado."));
         attachmentWorker.execute(()->{
             java.io.File file=null;boolean handedOff=false;
@@ -966,7 +980,7 @@ public final class MainActivity extends Activity {
                     byte[] bytes=MobileAttachment.fetch(channel,ref,()->attachmentAllowed(current));
                     ui.post(()->{
                         control.setEnabled(authorized&&mediaAvailable);
-                        if(attachmentAllowed(current))showAttachment(name,type,bytes);else java.util.Arrays.fill(bytes,(byte)0);
+                        if(attachmentAllowed(current)&&(!webOpen||visibleWebsiteReceipts.contains(ref.optString("attachmentId"))))showAttachment(name,type,bytes,ref.optString("attachmentId"));else java.util.Arrays.fill(bytes,(byte)0);
                     });
                     return;
                 }
@@ -990,8 +1004,10 @@ public final class MainActivity extends Activity {
             finally{if(file!=null&&!handedOff)file.delete();}
         });
     }
-    private void showAttachment(String name,String type,byte[] bytes) {
+    private void showAttachment(String name,String type,byte[] bytes,String receipt) {
         if(mediaDialog!=null)mediaDialog.dismiss();
+        websiteDialogReceipt=AttachmentFilePolicy.webPreview(type)?receipt:null;
+        PrivateWebsitePreview pendingWebsite=null;
         try{
             LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);
             content.setPadding(dp(12),dp(8),dp(12),dp(8));
@@ -1006,6 +1022,14 @@ public final class MainActivity extends Activity {
                 ImageView img=new ImageView(this);img.setAdjustViewBounds(true);img.setImageBitmap(bitmap);
                 content.addView(img);mediaDialog=new AlertDialog.Builder(this).setTitle(name).setView(content).setPositiveButton(MobileLocale.text("Cerrar"),null).create();
                 mediaDialog.setOnDismissListener(v->bitmap.recycle());
+            } else if(AttachmentFilePolicy.webPreview(type)) {
+                TextView notice=label(MobileLocale.text("Vista web privada sin scripts ni conexión externa. Descarga o comparte el HTML original si lo necesitas."),12,GRAY,false);
+                content.addView(notice);
+                if(!WebsitePreviewPolicy.canPreview(bytes.length))throw new IllegalArgumentException("HTML preview size");
+                PrivateWebsitePreview page=new PrivateWebsitePreview(this,bytes);pendingWebsite=page;
+                content.addView(page,new LinearLayout.LayoutParams(-1,Math.max(dp(240),getResources().getDisplayMetrics().heightPixels*2/3)));
+                mediaDialog=new AlertDialog.Builder(this).setTitle(name).setView(content).setPositiveButton(MobileLocale.text("Cerrar"),null).create();
+                mediaDialog.setOnDismissListener(v->page.close());
             } else if(type.startsWith("text/")) {
                 ScrollView sc=new ScrollView(this);TextView text=label(new String(bytes,java.nio.charset.StandardCharsets.UTF_8).substring(0,Math.min(new String(bytes,java.nio.charset.StandardCharsets.UTF_8).length(),16000)),15,INK,false);
                 text.setTextIsSelectable(true);sc.addView(text);content.addView(sc);
@@ -1064,8 +1088,12 @@ public final class MainActivity extends Activity {
             } else {
                 mediaDialog=new AlertDialog.Builder(this).setTitle(name).setMessage(MobileLocale.text("Archivo recibido y verificado. La vista nativa para este formato aún no está disponible.")).setPositiveButton(MobileLocale.text("Cerrar"),null).create();
             }
+            Window mediaWindow=mediaDialog.getWindow();
+            if(mediaWindow==null){mediaDialog.dismiss();throw new IllegalStateException("Missing media window");}
+            if(screenCaptureAllowed)mediaWindow.clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            else mediaWindow.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
             mediaDialog.show();
-        }catch(Exception ex){notice(MobileLocale.text("No se pudo mostrar el archivo."));}
+        }catch(Exception ex){if(pendingWebsite!=null)pendingWebsite.close();notice(MobileLocale.text("No se pudo mostrar el archivo."));}
         finally{java.util.Arrays.fill(bytes,(byte)0);}
     }
     private void moveToTail(){if(scroll==null||feed==null)return;boolean previous=renderingFeed;renderingFeed=true;scroll.scrollTo(0,Math.max(0,chatTimeline.getHeight()-scroll.getHeight()));if(latest!=null)latest.setVisibility(View.GONE);followTail=true;renderingFeed=previous;}
@@ -1367,6 +1395,6 @@ public final class MainActivity extends Activity {
     @Override protected void onStop(){if(callBound){if(callService!=null)callService.unobserve(callObserver);unbindService(callConnection);callBound=false;callService=null;}super.onStop();}
     @Override protected void onResume() { super.onResume(); if(finix!=null)finix.onResume(); active=true; NativeNoticeWatch.foreground(true); LocalNoticeService.foreground(true); if(LocalNoticeService.enabled(prefs)){LocalNoticeService.ensureScheduled(this);if(!LocalNoticeService.running())LocalNoticeService.start(this);}else NativeNoticeWatch.ensureScheduled(this); screenCaptureAllowed=prefs.contains("target")&&prefs.getBoolean("allow_screenshots",false);if(screenCaptureAllowed)getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);else getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE); if(callService!=null)updateCallView(callService.snapshot()); resumeMicrophonePermission();resumeNativeNoticePermission();refresh();resumeUpdate(); }
     @Override protected void onPause() { active=false;NativeNoticeWatch.foreground(false);LocalNoticeService.foreground(false);screenCaptureAllowed=false;getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE); if(qrCamera!=null){qrCamera.close();qrCamera=null;} if(callScreen!=null)callScreen.hide(); if(mediaDialog!=null)mediaDialog.dismiss(); if(finix!=null)finix.onPause(); if(capture!=null) capture.cancel(); ui.removeCallbacks(poll);ui.removeCallbacks(updatePoll); super.onPause(); }
-    @Override protected void onDestroy() { epoch++; if(qrCamera!=null){qrCamera.close();qrCamera=null;} dismissCallView(); if(finix!=null)finix.destroy(); if(capture!=null) capture.cancel(); worker.shutdownNow(); attachmentWorker.shutdownNow(); super.onDestroy(); }
+    @Override protected void onDestroy() { epoch++; if(mediaDialog!=null)mediaDialog.dismiss(); if(qrCamera!=null){qrCamera.close();qrCamera=null;} dismissCallView(); if(finix!=null)finix.destroy(); if(capture!=null) capture.cancel(); worker.shutdownNow(); attachmentWorker.shutdownNow(); super.onDestroy(); }
 
 }

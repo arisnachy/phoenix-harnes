@@ -31,6 +31,12 @@ The tool uses exclusive destination creation, preserves all non-chunk rows (incl
 
 The ledger does not silently change permissions, credentials, or trusted plugins. Explicit retention signals such as “this is important”, “remember this”, “always”, and “I prefer” are promoted automatically to high-confidence semantic memory; ordinary events remain lower-confidence autobiographical and episodic history. Contradictory semantic values keep their old record and validity interval while the new record points to the superseded value. Summaries and content are bounded and redact bearer tokens, common credential assignments, URLs, and email addresses before persistence. Automatic model recall is project-scoped and remains untrusted evidence.
 
+## Personal memory in Settings
+
+On a loopback Desktop Host, open Settings → Personal memory. Choose a project to review user-provided facts, decisions and commitments. Correct a fact by retaining the subject of the original statement. Copying creates an independent record in a selected project and rejects conflicts. Forgetting withdraws a record from active cognitive recall. Original messages, the audit journal and independently copied records remain.
+
+The local route sends an `OwnerMemoryRequest` scoped to a project with a list, edit, copy or forget action. The service returns an `OwnerMemoryPage` of up to 25 items with source, date and category. Changes require the current record identifier. The model has no new tool for these operations.
+
 ## Model Experience
 
 ### Durable observation source
@@ -46,12 +52,6 @@ The observer adds no tokens. A future explicit memory consumer spends only the b
 #### KV Cache effect
 
 The ledger does not change model requests. An explicit memory read is appended to the next request and therefore begins a new dynamic context suffix.
-
-## Personal memory in Settings
-
-On a loopback Desktop Host, open Settings → Personal memory. Choose a project to review user-provided facts, decisions and commitments. Correct a fact by retaining the subject of the original statement. Copying creates an independent record in a selected project and rejects conflicts. Forgetting withdraws a record from active cognitive recall. Original messages, the audit journal and independently copied records remain.
-
-The local route sends an `OwnerMemoryRequest` scoped to a project with a list, edit, copy or forget action. The service returns an `OwnerMemoryPage` of up to 25 items with source, date and category. Changes require the current record identifier. The model has no new tool for these operations.
 
 ## Known Limitations and Deferred Work
 

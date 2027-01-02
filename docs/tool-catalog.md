@@ -1872,7 +1872,7 @@ Source: [`packages/credentials/tool-google-workspace/src/index.ts`](../packages/
 
 ### `gmail_send`
 
-Send an email from the connected Gmail account after one-time approval of the complete recipients, subject and body. Draft first; never send to a guessed recipient.
+Send an email after exact one-time approval. For generated website/file attachments, use attachment_artifact_ids from native receipts; do NOT paste source into body. Body is a separate message. Draft first; do not send if an attachment cannot be verified.
 
 ```json
 {
@@ -1898,7 +1898,14 @@ Send an email from the connected Gmail account after one-time approval of the co
     },
     "html": {
       "type": "boolean",
-      "description": "Send body as text/html instead of text/plain."
+      "description": "Send body as text/html instead of text/plain. This never attaches a file."
+    },
+    "attachment_artifact_ids": {
+      "type": "array",
+      "description": "Exact native website/canvas or supported generated source file artifact IDs in this conversation; up to four, total 16 MiB. Never guess IDs, paths or copy the bytes into the body.",
+      "items": {
+        "type": "string"
+      }
     }
   },
   "required": [
@@ -7160,7 +7167,7 @@ Search Phoenix cognitive memory with bounded provenance, layers, project, tempor
     },
     "project_id": {
       "type": "string",
-      "description": "Optional project filter. Automatic recall is scoped to the current project."
+      "description": "Optional exact current project. Other projects require owner sharing in Settings."
     },
     "layer": {
       "type": "string",

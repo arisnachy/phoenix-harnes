@@ -1,34 +1,58 @@
 /** Serialized private atomic JSON persistence for local mailbox state. */
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { Buffer } from 'node:buffer'
 
 /** File persistence with one owner per plugin instance. */
 export class MailFile<T> {
   private tail: Promise<unknown> = Promise.resolve()
-  constructor(private readonly path: string, private readonly empty: () => T, private readonly parse: (value: unknown) => T) {}
+  constructor(private readonly path: string, private readonly empty: () => T, private readonly parse: (value: unknown) => T,
+    private readonly maxBytes?: number) {}
   /** Read the latest committed state.
    * @returns Validated state.
    */
   async read(): Promise<T> { await this.tail; return this.load() }
   private async load(): Promise<T> {
     let source: string
-    try { source = await readFile(this.path, 'utf8') } catch (error) {
+    try { source = this.maxBytes === undefined ? await readFile(this.path, 'utf8') : await this.boundedRead(this.maxBytes) } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return this.empty()
       throw error
     }
     return this.parse(JSON.parse(source))
   }
+  private async boundedRead(maxBytes: number): Promise<string> {
+    const file = await open(this.path,'r')
+    try {
+      const stat=await file.stat()
+      if (!stat.isFile() || stat.size > maxBytes || !Number.isSafeInteger(stat.size)) throw Error('private mail file exceeds bounded storage budget')
+      const bytes=Buffer.alloc(stat.size)
+      let offset=0
+      while(offset<bytes.length){
+        const read=await file.read(bytes,offset,bytes.length-offset,offset)
+        if (read.bytesRead===0) throw Error('private mail file changed during read')
+        offset+=read.bytesRead
+      }
+      if ((await file.stat()).size!==stat.size) throw Error('private mail file changed during read')
+      return bytes.toString('utf8')
+    } finally { await file.close() }
+  }
   /** Serialize and atomically commit a mutation.
    * @param update Transformation of current durable state.
+   * @param syncWrite - flush the temporary file before atomic rename (reservation durability, no directory fsync guarantee).
    * @returns Newly committed state.
    */
-  change(update: (state: T) => T): Promise<T> {
+  change(update: (state: T) => T, syncWrite = false): Promise<T> {
     const next = this.tail.then(async () => {
       const state = this.parse(update(await this.load()))
+      const serialized=`${JSON.stringify(state)}\n`
+      if (this.maxBytes !== undefined && Buffer.byteLength(serialized,'utf8')>this.maxBytes) throw Error('private mail file exceeds bounded storage budget')
       await mkdir(dirname(this.path), { recursive: true })
       const temporary = `${this.path}.${randomUUID()}.tmp`
-      await writeFile(temporary, `${JSON.stringify(state)}\n`, { mode: 0o600 })
+      if (syncWrite) {
+        const handle = await open(temporary,'wx',0o600)
+        try { await handle.writeFile(serialized); await handle.sync() } finally { await handle.close() }
+      } else await writeFile(temporary, serialized, { mode: 0o600 })
       await rename(temporary, this.path)
       return state
     })

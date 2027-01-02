@@ -9,6 +9,11 @@ final class MobileLocale {
     private static volatile String current = supported(Locale.getDefault().getLanguage());
     private static final Map<String,String[]> STRINGS = new HashMap<>();
     static {
+        STRINGS.put("La página supera el límite de vista previa. Puedes descargar o compartir el HTML.",new String[]{"The page exceeds the preview size limit. You can download or share the HTML.","网页超出预览大小限制。您可以下载或分享 HTML。"});
+        STRINGS.put("Vista web privada",new String[]{"Private web preview","私密网页预览"});
+        STRINGS.put("Página HTML",new String[]{"HTML page","HTML 页面"});
+        STRINGS.put("Ver página",new String[]{"View page","查看网页"});
+        STRINGS.put("Vista web privada sin scripts ni conexión externa. Descarga o comparte el HTML original si lo necesitas.",new String[]{"Private web preview with no scripts or external connection. Download or share the original HTML if needed.","私密网页预览，无脚本或外部连接。需要时可下载或分享原始 HTML。"});
         STRINGS.put("No pude cambiar de conversación. Comprobando el vínculo.",new String[]{"Could not switch conversations. Checking the connection.","无法切换会话，正在检查连接。"});
         STRINGS.put("Conversación abierta",new String[]{"Conversation opened","会话已打开"});
         STRINGS.put("Envía o borra el borrador antes de abrir otra conversación.",new String[]{"Send or clear the draft before opening another conversation.","请先发送或清除草稿，再打开其他会话。"});

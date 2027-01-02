@@ -2,6 +2,8 @@ import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@phoenix-ai/cordis'
+import { createHash } from 'node:crypto'
+import { ownerAttachmentSend, mintOwnerAttachmentGrant } from '../src/assistant-mail-attachment.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { installAssistantMail } from '../src/assistant-mail-runtime.ts'
 import type { AssistantMailControl } from '../src/assistant-mail-runtime.ts'
@@ -632,6 +634,7 @@ it('exposes authenticated received mail and sends only to contacts allowed by Ki
     unset: async () => {},
   })
   let sends = 0
+  const attachedPayloads: unknown[] = []
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
     if (url.includes('/messages?')) {
       return Response.json({ count: 2, messages: [
@@ -651,7 +654,10 @@ it('exposes authenticated received mail and sends only to contacts allowed by Ki
     if (url.endsWith('/messages/send')) {
       sends++
       expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer am_console_approved')
-      expect(JSON.parse(String(init?.body))).toMatchObject({ to: ['trusted@example.com'], subject: 'Prueba', text: 'Hola' })
+      if (typeof init?.body !== 'string') throw Error('expected serialized fixture request')
+      const body = JSON.parse(init.body) as Record<string, unknown>
+      if (body.attachments !== undefined) attachedPayloads.push(body)
+      else expect(body).toMatchObject({ to: ['trusted@example.com'], subject: 'Prueba', text: 'Hola' })
       return Response.json({ message_id: 'provider-confirmed', thread_id: 'thread-sent' })
     }
     throw new Error(`unexpected AgentMail call: ${url}`)
@@ -685,6 +691,25 @@ it('exposes authenticated received mail and sends only to contacts allowed by Ki
       .resolves.toMatchObject({ from: 'kira@agentmail.to', to: 'trusted@example.com', messageId: 'provider-confirmed' })
     await service.sendToAuthorized('trusted@example.com', 'Prueba', 'Hola', 'chat-confirmed')
     expect(sends).toBe(1)
+    const data = '<html><h1>Fixture</h1></html>'
+    const sha256 = createHash('sha256').update(data).digest('hex')
+    const payload = { inboxId:'kira@agentmail.to',to:'owner@example.com',subject:'Adjunto',text:'Archivo separado',
+      key:'phoenix-chat-mail-session-web',sessionId:'session',callId:'web',token:Symbol('native fixture'),signal:new AbortController().signal,
+      attachments:[{ id:'phoenix-canvas:fixture',name:'Fixture.html',mime:'text/html',bytes:Buffer.byteLength(data),sha256,data }] }
+    const attachmentMethod = service[ownerAttachmentSend]?.bind(service)
+    expect(attachmentMethod).toBeDefined()
+    if (attachmentMethod===undefined) throw Error('missing private attachment method')
+    await expect(attachmentMethod({})).rejects.toThrow('absent')
+    await expect(attachmentMethod(mintOwnerAttachmentGrant({ ...payload,inboxId:'other@agentmail.to' }))).rejects.toThrow('inbox')
+    await expect(attachmentMethod(mintOwnerAttachmentGrant(payload))).resolves.toMatchObject({ messageId:'provider-confirmed' })
+    expect(attachedPayloads).toEqual([{ to:['owner@example.com'],subject:'Adjunto',text:'Archivo separado',headers:{ 'Auto-Submitted':'auto-generated' },
+      attachments:[{ filename:'Fixture.html',content_type:'text/html',content:Buffer.from(data).toString('base64') }] }])
+    await expect(service.sendToAuthorized(payload.to,payload.subject,payload.text,payload.key)).rejects.toThrow('different attachment mode')
+    await expect(attachmentMethod(mintOwnerAttachmentGrant(payload))).resolves.toMatchObject({ messageId:'provider-confirmed' })
+    expect(sends).toBe(2)
+    const persisted = await readFile(join(directory,'owner-attachment-outbox-v1.json'),'utf8')
+    expect(persisted).toContain(sha256)
+    expect(await readFile(join(directory,'owner-outbox.json'),'utf8')).not.toContain(sha256)
   } finally {
     await runtime.dispose()
     vi.unstubAllGlobals()

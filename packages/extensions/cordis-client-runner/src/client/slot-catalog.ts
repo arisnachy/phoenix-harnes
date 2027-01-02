@@ -1756,6 +1756,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       'client-ui-settings-general GeneralSection id \'general\'',
       'client-ui-settings-general TaskSettingsSection id \'tasks\'',
       'client-ui-settings-general MobileConnectionSection id \'mobile\'',
+      'client-ui-settings-general PersonalMemorySection id \'personal-memory\'',
       'client-ui-settings-general VersionHistorySection id \'versions\'',
       'client-ui-settings-general TokenTelemetrySection id \'telemetry\'',
       'client-ui-settings-models ModelsSection id \'models\'',

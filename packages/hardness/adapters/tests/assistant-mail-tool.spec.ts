@@ -20,7 +20,7 @@ function control(overrides: Partial<AssistantMailControl> = {}): AssistantMailCo
       messages: [{ messageId: 'message-1', from: 'owner@example.com', subject: 'Tarea', preview: 'Informe', taskState: 'replied' }],
     })),
     listMailJobs: overrides.listMailJobs ?? (async () => [{ id: 'job-1', from: 'owner@example.com', subject: 'Tarea', state: 'replied' }]),
-    manageMail: overrides.manageMail ?? (async (input) => ({ action: input.action, ok: true })),
+    manageMail: overrides.manageMail ?? (async input => ({ action: input.action, ok: true })),
     status: overrides.status ?? (async () => ({
       state: 'ready',
       inboxId: 'kira-real@agentmail.to',
@@ -96,7 +96,7 @@ it('exposes a real owner send and reports only the confirmed provider receipt', 
   const sendToOwner = vi.fn(service.sendToOwner.bind(service))
   const tool = createAssistantMailSendTool(() => control({ sendToOwner }))
   const result = await tool.execute({ subject: 'Prueba', text: 'Hola' },
-    { agent: { id: 'lead' }, callId: 'call-owner-mail', rootCallId: 'outer-code-call' } as never)
+    { agent: { id: 'lead', session: { events: [] } }, callId: 'call-owner-mail', rootCallId: 'outer-code-call' } as never)
   expect(sendToOwner).toHaveBeenCalledWith('Prueba', 'Hola', 'phoenix-chat-mail-lead-call-owner-mail')
   expect(result).toMatchObject({ state: 'sent', from: 'kira-real@agentmail.to', to: 'owner@example.com', messageId: 'sent' })
 })
@@ -119,7 +119,7 @@ it('keeps two nested sends distinct while sharing a code-mode root', async () =>
   const tool = createAssistantMailSendTool(() => control({ sendToOwner }))
   for (const callId of ['outer:code:1', 'outer:code:2']) {
     await tool.execute({ subject: 'Prueba', text: 'Hola' },
-      { agent: { id: 'lead' }, callId, rootCallId: 'outer' } as never)
+      { agent: { id: 'lead', session: { events: [] } }, callId, rootCallId: 'outer' } as never)
   }
   expect(sendToOwner.mock.calls.map(call => call[2])).toEqual([
     'phoenix-chat-mail-lead-outer:code:1', 'phoenix-chat-mail-lead-outer:code:2',
@@ -130,7 +130,7 @@ it('does not turn missing runtime or pending delivery into a sent result', async
     .execute({ subject: 'Prueba', text: 'Hola' }, {} as never)).rejects.toThrow('unavailable')
   const tool = createAssistantMailSendTool(() => control({ sendToOwner: async () => { throw new Error('provider confirmation pending') } }))
   await expect(tool.execute({ subject: 'Prueba', text: 'Hola' },
-    { agent: { id: 'lead' }, callId: 'mail' } as never)).rejects.toThrow('confirmation pending')
+    { agent: { id: 'lead', session: { events: [] } }, callId: 'mail' } as never)).rejects.toThrow('confirmation pending')
 })
 
 
@@ -183,7 +183,7 @@ it('sends to a previously authorized contact with the same stable chat call iden
   }))
   const tool = createAssistantMailSendTool(() => control({ sendToAuthorized }))
   const result = await tool.execute({ subject: 'Informe', text: 'Listo', to: 'trusted@example.com' },
-    { agent: { id: 'lead' }, callId: 'authorized-mail' } as never)
+    { agent: { id: 'lead', session: { events: [] } }, callId: 'authorized-mail' } as never)
   expect(sendToAuthorized).toHaveBeenCalledWith('trusted@example.com', 'Informe', 'Listo',
     'phoenix-chat-mail-lead-authorized-mail')
   expect(result).toMatchObject({ state: 'sent', to: 'trusted@example.com', messageId: 'confirmed' })
@@ -230,9 +230,24 @@ it('exposes mailbox message management with exact ids and stable manual reply id
   await tool.execute({ action: 'trash', message_id: 'message-10' }, {} as never)
   expect(manageMail).toHaveBeenCalledWith({ action: 'trash', messageId: 'message-10' })
   await tool.execute({ action: 'reply', message_id: 'message-10', text: 'Listo' },
-    { agent: { id: 'coordinator' }, callId: 'call:1' } as never)
+    { agent: { id: 'coordinator', session: { events: [] } }, callId: 'call:1' } as never)
   expect(manageMail).toHaveBeenLastCalledWith({
     action: 'reply', messageId: 'message-10', text: 'Listo',
     idempotencyKey: 'phoenix-mail-manual-reply-coordinator-call:1',
   })
+})
+
+
+it('never downgrades explicit attachment requests to an AgentMail body or draft', async () => {
+  const sendToOwner = vi.fn(async () => ({ from: 'fixture@example.invalid', to: 'owner@example.invalid', messageId: 'sent' as never, threadId: 'thread' as never }))
+  const manageMail = vi.fn(async () => ({ ok: true }))
+  const service = control({ sendToOwner, manageMail })
+  const execution = { agent: { id: 'lead', session: { events: [{ type: 'turn/start' },
+    { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'Adjunta la pagina al correo' }] } }] } }, callId: 'attachment' } as never
+  const send = createAssistantMailSendTool(() => service)
+  await expect(send.execute({ subject: 'Prueba', text: '<html>code</html>' }, execution)).rejects.toThrow('adjuntos no habilitados')
+  await expect(send.execute({ subject: 'Prueba', text: 'Archivo', attachment_artifact_ids: ['artifact'] }, execution)).rejects.toThrow('adjuntos no habilitados')
+  await expect(createAssistantMailManageTool(() => service).execute({ action: 'draft_create', text: 'codigo' }, execution)).rejects.toThrow('adjuntos salientes')
+  expect(sendToOwner).not.toHaveBeenCalled()
+  expect(manageMail).not.toHaveBeenCalled()
 })
