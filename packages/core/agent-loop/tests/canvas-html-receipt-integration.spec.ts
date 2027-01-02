@@ -90,7 +90,7 @@ it.each(['same-turn', 'revoked', 'stale'] as const)('binds actual native write t
             destinationCallId: String(exec.callId), destinationToken: exec.token, destinationSeq: target.seq,
             proof, events: agent.session.events, visibleSeqs: agent.session.surface.nodes }))
         } catch { denied = true }
-        return [{ type: 'text', text: denied ? 'fixture denied' : 'fixture accepted' }]
+        return Promise.resolve([{ type: 'text', text: denied ? 'fixture denied' : 'fixture accepted' }])
       } }))
     const send = (text: string) => { agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] })) }
     send('Create a synthetic HTML fixture and prepare an isolated receipt.')

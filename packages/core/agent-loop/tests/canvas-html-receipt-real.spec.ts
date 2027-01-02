@@ -20,6 +20,12 @@ import { MockAdapter, textResponse, toolCallResponse } from './mock-adapter.ts'
 
 const html = '<!doctype html><main>Exact receipt</main><!--' + 'x'.repeat(14875) + '-->'
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
+function artifactData(meta: unknown): string {
+  if (meta === null || typeof meta !== 'object' || Array.isArray(meta) || !('artifact' in meta)) return ''
+  const artifact = meta.artifact
+  return artifact !== null && typeof artifact === 'object' && !Array.isArray(artifact) && 'data' in artifact && typeof artifact.data === 'string'
+    ? artifact.data : ''
+}
 
 it.each(['once', 'duplicate', 'stale', 'forged', 'revoked', 'cross-session', 'both', 'wrong-purpose',
   'restored-write', 'restored-canvas', 'restored-global', 'restored-during-write', 'unrelated', 'capture-failure', 'complete-failure',
@@ -54,7 +60,7 @@ it.each(['once', 'duplicate', 'stale', 'forged', 'revoked', 'cross-session', 'bo
     let writeText = ''
     let artifactHash = ''
     if (mode === 'restored-during-write' || mode === 'ancestor-during-write') ctx.on('fs/observed', (_target, _observation, exec) => {
-      if (exec.agent === agent && exec.name === 'write') {
+      if (exec && 'agent' in exec && exec.agent === agent && 'name' in exec && exec.name === 'write') {
         if (mode === 'ancestor-during-write') standing.ctx.tools.restrict({ deny: ['write'] })()
         else agent.ctx.tools.restrict({ deny: ['write'] })()
       }
@@ -73,7 +79,7 @@ it.each(['once', 'duplicate', 'stale', 'forged', 'revoked', 'cross-session', 'bo
         writeSuccess = true
         const text = result.content.filter(item => item.type === 'text').map(item => item.text).join('\n')
         writeText = text
-        artifactHash = hash((result.meta?.artifact as { data?: string } | undefined)?.data ?? '')
+        artifactHash = hash(artifactData(result.meta))
         handle = /Canvas receipt: (canvas:[a-f0-9-]{36})/u.exec(text)?.[1] ?? ''
         if (mode === 'forged') handle = 'canvas:00000000-0000-0000-0000-000000000000'
         if (mode === 'revoked') agent.ctx.tools.restrict({ deny: ['write'] })
@@ -91,8 +97,7 @@ it.each(['once', 'duplicate', 'stale', 'forged', 'revoked', 'cross-session', 'bo
       if (exec.name === 'phoenix_canvas') {
         if (result.isError) failures++
         else {
-          const artifact = result.meta?.artifact as { data?: string } | undefined
-          receipts.push(hash(artifact?.data ?? ''))
+          receipts.push(hash(artifactData(result.meta)))
         }
       }
     })

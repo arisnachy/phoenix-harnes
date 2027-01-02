@@ -19,6 +19,9 @@ const create = 'Crea un simulador interactivo de un péndulo con controles para 
 const revise = 'La prueba funcional de tu interfaz pasó. Corrige tu interfaz y entrega directamente la nueva versión funcional en Canvas.'
 const source = '<main><input type="range"><output>1</output></main>'
 const updated = '<main><input type="range"><output>2</output></main>'
+function artifactOf(meta: unknown): unknown {
+  return meta !== null && typeof meta === 'object' && !Array.isArray(meta) && 'artifact' in meta ? meta.artifact : undefined
+}
 
 it.each(['revision', 'revoked', 'website', 'unrelated', 'plugin', 'negated', 'conflicting-negation', 'fork'] as const)('native contextual Canvas offer: %s', async (mode) => {
   const ctx = new Context()
@@ -46,7 +49,7 @@ it.each(['revision', 'revoked', 'website', 'unrelated', 'plugin', 'negated', 'co
     expect(adapter.requests[0]?.tools?.map(tool => tool.name)).toContain('phoenix_canvas')
     const first = agent.session.events.find(event => event.type === 'tool/result' && event.data.message.source.callId === 'first-canvas')
     expect(first?.type).toBe('tool/result')
-    expect(first?.type === 'tool/result' ? first.data.meta?.artifact : undefined).toMatchObject({ id: 'phoenix-canvas:first-canvas', data: source })
+    expect(first?.type === 'tool/result' ? artifactOf(first.data.meta) : undefined).toMatchObject({ id: 'phoenix-canvas:first-canvas', data: source })
     if (mode === 'revoked') agent.ctx.tools.restrict({ deny: ['phoenix_canvas'] })
     const target = mode === 'fork' ? (await ctx.agents.create({
       sessionId: SessionId('canvas-revision-fork-qa'), seed: [...agent.session.events],
@@ -65,7 +68,7 @@ it.each(['revision', 'revoked', 'website', 'unrelated', 'plugin', 'negated', 'co
     expect(offered).toContain('tool_search')
     expect(offered.includes('phoenix_canvas')).toBe(mode === 'revision')
     const second = target.session.events.find(event => event.type === 'tool/result' && event.data.message.source.callId === 'second-canvas')
-    if (mode === 'revision') expect(second?.type === 'tool/result' ? second.data.meta?.artifact : undefined).toMatchObject({ id: 'phoenix-canvas:second-canvas', data: updated })
+    if (mode === 'revision') expect(second?.type === 'tool/result' ? artifactOf(second.data.meta) : undefined).toMatchObject({ id: 'phoenix-canvas:second-canvas', data: updated })
     else expect(second).toBeUndefined()
     expect(agent.session.events.some(event => event.type === 'tool/call' && event.data.name === 'tool_search')).toBe(false)
   } finally { await ctx.fiber.dispose() }
@@ -113,7 +116,7 @@ it.each(['receipt', 'unrelated', 'inline-same', 'inline-other', 'multiple-canvas
     expect(agent.session.events.find(event => event.type === 'tool/result' && event.data.message.source.callId === 'first-write')).toMatchObject({ data: { meta: { artifact: { mime: 'text/html', data: source } } } })
     const first = agent.session.events.find(event => event.type === 'tool/result' && event.data.message.source.callId === 'first-canvas')
     if (mode !== 'forged') expect(first).toMatchObject({ data: { meta: { artifact: { id: 'phoenix-canvas:first-canvas', data: mode === 'inline-other' ? updated : source } } } })
-    else expect(first?.type === 'tool/result' ? first.data.meta?.artifact : undefined).toBeUndefined()
+    else expect(first?.type === 'tool/result' ? artifactOf(first.data.meta) : undefined).toBeUndefined()
     const before = adapter.requests.length
     const boundary = agent.session.events.length
     script.push(options => mode === 'receipt' && options.tools?.some(tool => tool.name === 'phoenix_canvas')
