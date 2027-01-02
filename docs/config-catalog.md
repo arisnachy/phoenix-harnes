@@ -1986,7 +1986,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/session/session-learning/src/index.ts:44`](../packages/session/session-learning/src/index.ts)
+Source: [`packages/session/session-learning/src/index.ts:45`](../packages/session/session-learning/src/index.ts)
 
 <a id="phoenix-aidsh-session-persistence-jsonl"></a>
 
@@ -3432,7 +3432,7 @@ export interface Config {
 export type ToolPresentationMode = 'native' | 'code' | 'both'
 ```
 
-Source: [`packages/core/tools/src/index.ts:1816`](../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:1817`](../packages/core/tools/src/index.ts)
 
 <a id="phoenix-aidsh-typert-loader"></a>
 
@@ -3611,7 +3611,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/bundle/web-app/src/index.ts:49`](../packages/bundle/web-app/src/index.ts)
+Source: [`packages/bundle/web-app/src/index.ts:50`](../packages/bundle/web-app/src/index.ts)
 
 <a id="phoenix-aidsh-web-fetch-http"></a>
 

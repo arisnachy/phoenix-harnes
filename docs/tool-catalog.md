@@ -7167,7 +7167,7 @@ Search Phoenix cognitive memory with bounded provenance, layers, project, tempor
     },
     "project_id": {
       "type": "string",
-      "description": "Optional project filter. Automatic recall is scoped to the current project."
+      "description": "Optional exact current project. Other projects require owner sharing in Settings."
     },
     "layer": {
       "type": "string",
